@@ -23,7 +23,7 @@ use crate::lifecycle::cone::Target;
 use crate::lifecycle::diag::{Diag, StateDiag};
 use crate::lifecycle::explore::{Broken, Caps, Checks, MOST_STATES};
 use crate::lifecycle::findings::{
-    ActionRuns, ArmTaken, Progress, StateModelFindings, ValueWitness,
+    ActionRuns, ArmTaken, Progress, StateModelFindings, Taken, ValueWitness, Witness,
 };
 use crate::lifecycle::types::{ActId, EntId};
 use crate::lifecycle::TransitionSystem;
@@ -59,9 +59,10 @@ pub(crate) enum Fallback {
     /// A reader's projection was too wide.
     Wide,
     /// A reader found a finding the engine does not report: one no trace shows (a state no
-    /// state holds, an action that never runs, an arm never taken, a vacuous check), or every
-    /// check of a run that stops once all fail, where explicit BFS stops early and prints the
-    /// states it reached.
+    /// state holds, an arm never taken, a vacuous check) within `MOST_STATES`, where explicit
+    /// BFS ends and prints it, an action that never runs at any count, or every check of a run
+    /// that stops once all fail, where explicit BFS stops early and prints the states it
+    /// reached.
     Found(Reader),
     /// The engine found no path to a finding's state (`witness::Search::path`): a bug of the
     /// engine, on which a `shadow` build panics.
@@ -121,6 +122,9 @@ pub(crate) struct Decided {
     pub(crate) diags: Vec<Diag>,
     /// Per entity target, by `whole`'s id, its findings in `findings.rs`'s order.
     pub(crate) entities: Vec<(EntId, StateModelFindings)>,
+    /// Each vacuous rule or assert target, an id of `whole`, with its `VacuousRule`: only past
+    /// `MOST_STATES`, where no explicit run ends to tell it.
+    pub(crate) vacuous: Vec<(Target, Diag)>,
     /// The time the certificate took.
     pub(crate) certified: Duration,
 }
@@ -160,6 +164,12 @@ struct Verdicts {
     /// The readers report the findings a trace shows, with one, unless `read` found every check
     /// of a run that stops once all fail broken.
     traced: bool,
+    /// The set passes `MOST_STATES`, where no explicit run ends: the readers report the findings
+    /// no trace shows that they read whole too, a state no state holds, an arm never taken and
+    /// a vacuous check.
+    past: bool,
+    /// Each vacuous rule or assert target, with its `VacuousRule`.
+    vacuous: Vec<(Target, Diag)>,
     rules: Vec<RuleBroken>,
     asserts: Vec<AssertBroken>,
     /// The violations of `rules` and `asserts`, each with its trace.
@@ -172,13 +182,17 @@ impl Verdicts {
         self.found.iter().find(|(.., f)| *f).map(|(r, ..)| *r)
     }
 
-    /// The first finding the engine does not report with a trace.
+    /// The first finding the engine does not report. An action that never runs it never does:
+    /// `NeverRuns` tells why from every reachable state (`never_runs`), which the set does not
+    /// list.
     fn untraced(&self) -> Option<Reader> {
-        let traced = |r: Reader| {
-            self.traced && matches!(r, Reader::Invariant | Reader::After | Reader::Deadlock)
+        let reported = |r: Reader| match r {
+            Reader::Invariant | Reader::After | Reader::Deadlock => self.traced,
+            Reader::Witness | Reader::Arm | Reader::Vacuity => self.past,
+            Reader::Runs => false,
         };
         (self.found.iter())
-            .find(|(r, _, f)| *f && !traced(*r))
+            .find(|(r, _, f)| *f && !reported(*r))
             .map(|(r, ..)| *r)
     }
 
@@ -364,7 +378,15 @@ fn decide_in(
     // of a complete explicit run (`ComponentRun::from_set`).
     let all = cfg!(feature = "shadow");
     let stops = caps.stop_when_all_violated;
-    let verdicts = read(whole, sys, &mut reached, checks, targets, (all, stops));
+    let past = count > MOST_STATES;
+    let verdicts = read(
+        whole,
+        sys,
+        &mut reached,
+        checks,
+        targets,
+        (all, stops, past),
+    );
     refused(&reached)?;
     #[cfg(feature = "shadow")]
     match count <= MOST_STATES {
@@ -406,6 +428,7 @@ fn decide_in(
         count,
         diags,
         entities,
+        vacuous: verdicts.vacuous,
         certified,
     })
 }
@@ -460,19 +483,20 @@ fn check_targets<'a>(
         .filter(move |t| whole.check_name(*t).is_some_and(holds))
 }
 
-/// Each reader's verdict, in the gate's order, stopping at the first finding unless `all`.
-/// A violated rule or assert and a deadlock are findings with a trace
-/// (`witness.rs`), which stop no reader; a finding no trace shows still stops them. A run that
-/// `stops` once every check fails, with every check broken, traces none: explicit BFS stops it
-/// at its first violation of the last check, and prints the states it reached by then, which
-/// the set does not tell.
+/// Each reader's verdict, in the gate's order, stopping at the first finding the engine does
+/// not report (`Verdicts::untraced`) unless `all`. A violated rule or assert and a deadlock
+/// are findings with a trace (`witness.rs`), which stop no reader; a finding no trace shows
+/// stops them, but `past` `MOST_STATES`, where the readers report those they read whole. A run
+/// that `stops` once every check fails, with every check broken, traces none: explicit BFS
+/// stops it at its first violation of the last check, and prints the states it reached by
+/// then, which the set does not tell.
 fn read(
     whole: &TransitionSystem,
     sys: &TransitionSystem,
     reached: &mut Reached,
     checks: &Checks,
     targets: &[Target],
-    (all, stops): (bool, bool),
+    (all, stops, past): (bool, bool, bool),
 ) -> Verdicts {
     let mut out = Verdicts {
         found: Vec::new(),
@@ -486,6 +510,8 @@ fn read(
         wide: false,
         lost: false,
         traced: true,
+        past,
+        vacuous: Vec::new(),
         rules: Vec::new(),
         asserts: Vec::new(),
         diags: Vec::new(),
@@ -497,7 +523,12 @@ fn read(
             if out.done(all) {
                 break;
             }
-            out.entities[i].2.witnesses = out.note(Reader::Witness, Some(i), witnesses(&v, e));
+            let got = out.note(Reader::Witness, Some(i), witnesses(&v, e));
+            if let Some(got) = &got {
+                let missing = |w: &ValueWitness| matches!(w.witness, Witness::Missing(_));
+                out.found.last_mut().expect("noted").2 = got.iter().any(missing);
+            }
+            out.entities[i].2.witnesses = got;
         }
         for (i, &e) in locals.iter().enumerate() {
             if out.done(all) {
@@ -540,7 +571,12 @@ fn read(
             if out.done(all) {
                 break;
             }
-            out.entities[i].2.arms = out.note(Reader::Arm, Some(i), arms(&v, e));
+            let got = out.note(Reader::Arm, Some(i), arms(&v, e));
+            if let Some(got) = &got {
+                let never = |a: &ArmTaken| matches!(a.taken, Taken::Never(_));
+                out.found.last_mut().expect("noted").2 = got.iter().any(never);
+            }
+            out.entities[i].2.arms = got;
         }
         // The vacuity of each rule and assert target, read on its own cells.
         for (k, t) in targets.iter().enumerate() {
@@ -556,12 +592,15 @@ fn read(
             if broken {
                 continue;
             }
-            let vacuous = match vacuous(&v, checks, whole, *t, name) {
-                Ok(true) => Err(Stop::Found(Reader::Vacuity)),
-                Ok(false) => Ok(()),
-                Err(why) => Err(why),
-            };
-            out.note(Reader::Vacuity, Some(k), vacuous);
+            let got = out.note(
+                Reader::Vacuity,
+                Some(k),
+                vacuous(&v, checks, whole, *t, name),
+            );
+            if let Some(Some(diag)) = got {
+                out.found.last_mut().expect("noted").2 = true;
+                out.vacuous.push((*t, diag));
+            }
         }
     }
     // The trace of each violated rule and assert.
@@ -663,7 +702,7 @@ fn twin(
     verdicts: &Verdicts,
 ) {
     use crate::lifecycle::diag::StateDiag;
-    use crate::lifecycle::findings::{Progress, Runs, Taken, Witness};
+    use crate::lifecycle::findings::Runs;
 
     let run = sys.clone().run_checking(
         Caps {
@@ -703,7 +742,17 @@ fn twin(
             (Reader::After, _) => violated(&|d| matches!(d, StateDiag::AfterAssertViolated { .. })),
             // A rule that is violated has no vacuity, explicitly; the reader reads it apart.
             (Reader::Vacuity, _) if !checks_hold => continue,
-            (Reader::Vacuity, Some(k)) => whole.vacuity(targets[k], &run).is_some(),
+            (Reader::Vacuity, Some(k)) => {
+                let explicit = whole.vacuity(targets[k], &run);
+                let read = (verdicts.vacuous.iter()).find(|(t, _)| *t == targets[k]);
+                assert!(
+                    read.map(|(_, d)| d) == explicit.as_ref(),
+                    "shadow: symbolic::decide: the vacuity of {:?} on the cone over {:?} is not explicit BFS's",
+                    targets[k],
+                    names(),
+                );
+                explicit.is_some()
+            }
             (Reader::Witness, Some(i)) => {
                 (findings(i).witnesses.iter()).any(|w| matches!(w.witness, Witness::Missing(_)))
             }

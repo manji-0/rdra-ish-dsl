@@ -23,9 +23,7 @@ use crate::lifecycle::cone::Target;
 use crate::lifecycle::diag::Diag;
 use crate::lifecycle::explore::{Checks, Ends, StoredRun};
 use crate::lifecycle::expr::{Env, State, StateSlice};
-use crate::lifecycle::findings::{
-    ActionRuns, ArmTaken, Runs, Taken, TakesArm, ValueWitness, Witness,
-};
+use crate::lifecycle::findings::{ActionRuns, ArmTaken, Runs, TakesArm, ValueWitness};
 use crate::lifecycle::types::{ActId, Effect, EntId, Pred, Value, VarId};
 use crate::lifecycle::{States, TransitionSystem};
 
@@ -333,7 +331,7 @@ fn arm_cells(ts: &TransitionSystem, e: EntId) -> Vec<usize> {
     out
 }
 
-/// `state_model_findings`' witnesses of `e` on R: a `NoWitness` is a finding.
+/// `state_model_findings`' witnesses of `e` on R, a `NoWitness` among them a finding.
 pub(super) fn witnesses(v: &View, e: EntId) -> Result<Vec<ValueWitness>, Stop> {
     let ts = v.ts;
     let targets = ts.state_model_values(e);
@@ -342,14 +340,7 @@ pub(super) fn witnesses(v: &View, e: EntId) -> Result<Vec<ValueWitness>, Stop> {
     for &(var, _) in &targets {
         cells_of(ts, var, &mut cells);
     }
-    let found = ts.witnesses(e, &targets, &v.stored(&cells)?, true);
-    match found
-        .iter()
-        .any(|w| matches!(w.witness, Witness::Missing(_)))
-    {
-        true => Err(Stop::Found(Reader::Witness)),
-        false => Ok(found),
-    }
+    Ok(ts.witnesses(e, &targets, &v.stored(&cells)?, true))
 }
 
 /// `state_model_findings`' runs of `e` on R: an action that never runs is a finding.
@@ -518,7 +509,7 @@ pub(super) fn afters(v: &View, checks: &Checks, every: bool) -> Result<Vec<Asser
     Ok(out)
 }
 
-/// `state_model_findings`' arms of `e` on R: an arm never taken is a finding.
+/// `state_model_findings`' arms of `e` on R, an arm never taken among them a finding.
 pub(super) fn arms(v: &View, e: EntId) -> Result<Vec<ArmTaken>, Stop> {
     let ts = v.ts;
     let cells = arm_cells(ts, e);
@@ -541,12 +532,9 @@ pub(super) fn arms(v: &View, e: EntId) -> Result<Vec<ArmTaken>, Stop> {
         }
     };
     let found = ts.guarded_arms_with(e, true, taken_by, any_state);
-    if let Some(why) = stop.get() {
-        return Err(why);
-    }
-    match found.iter().any(|a| matches!(a.taken, Taken::Never(_))) {
-        true => Err(Stop::Found(Reader::Arm)),
-        false => Ok(found),
+    match stop.get() {
+        Some(why) => Err(why),
+        None => Ok(found),
     }
 }
 
@@ -619,17 +607,17 @@ impl StoredRun for SetRun<'_> {
     }
 }
 
-/// Whether the rule or assert of the cone named `name`, target `t` of `whole`, is vacuous on
-/// R (`TransitionSystem::vacuity`): the premises of a rule are read per binding
-/// (`SetRun::meets_some`), the ends of an assert's steps by its moves. False when the cone
-/// holds neither.
+/// The `VacuousRule` of the rule or assert of the cone named `name`, target `t` of `whole`, on
+/// R (`TransitionSystem::vacuity`), when it is vacuous: the premises of a rule are read per
+/// binding (`SetRun::meets_some`), the ends of an assert's steps by its moves. `None` when the
+/// cone holds neither.
 pub(super) fn vacuous(
     v: &View,
     checks: &Checks,
     whole: &TransitionSystem,
     t: Target,
     name: &str,
-) -> Result<bool, Stop> {
+) -> Result<Option<Diag>, Stop> {
     let ts = v.ts;
     let mut ends = Vec::new();
     let rule = ts.invariants.iter().any(|x| x.name == name);
@@ -653,7 +641,7 @@ pub(super) fn vacuous(
             ));
         }
     } else if !rule {
-        return Ok(false);
+        return Ok(None);
     }
     let run = SetRun {
         view: v,
@@ -663,13 +651,13 @@ pub(super) fn vacuous(
         ends,
         stop: std::cell::Cell::new(None),
     };
-    let vacuous = whole.vacuity(t, &run).is_some();
+    let vacuous = whole.vacuity(t, &run);
     if let Some(why) = run.stop.get() {
         return Err(why);
     }
     #[cfg(feature = "shadow")]
     if rule {
-        super::reference::vacuous_twin(v, checks, whole, t, name, vacuous);
+        super::reference::vacuous_twin(v, checks, whole, t, name, vacuous.is_some());
     }
     Ok(vacuous)
 }

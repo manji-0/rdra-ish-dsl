@@ -12,6 +12,13 @@
   reads the traced violations as those of a complete run. A cone within that count runs
   explicitly as before.
 
+- Past those 4,294,967,295 states, the symbolic engine also prints a vacuous rule or assert,
+  a state no reachable state holds and a `.when` arm never taken, which it reads whole on its
+  set. Such a cone ran explicitly and did not end: a cone of 9,663,774,721 states with a
+  vacuous rule had not ended after 2 h 44 min. Now it is decided in under a second, with the
+  warning a complete run prints. An action that never runs still sends the cone to explicit
+  BFS, as does any of these findings within that count.
+
 - A GitHub release no longer has an `x86_64-apple-darwin` (Intel macOS) binary; the
   macOS binary is for Apple silicon. The PyPI package never had an Intel macOS wheel. On
   an Intel Mac, install with Cargo or Nix, which build from source.

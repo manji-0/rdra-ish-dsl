@@ -129,9 +129,10 @@ impl Shared {
     /// nothing here. The symbolic engine decides a shared cone from its set only past the
     /// states explicit BFS numbers (`symbolic::decide`), where no explicit run of it is
     /// complete: such a run decides its safety cone, with each broken check's violation traced
-    /// by the engine and none vacuous there, unless the cone may run up to symmetry or has a
-    /// havoc split (`--havoc-split`), which it runs as when the entity pass's run stops; and no
-    /// property, whose plain run reads the graph, which the set does not store.
+    /// by the engine and each vacuous check's `VacuousRule` read by it, unless the cone may run
+    /// up to symmetry or has a havoc split (`--havoc-split`), which it runs as when the entity
+    /// pass's run stops; and no property, whose plain run reads the graph, which the set does
+    /// not store.
     pub(super) fn decide_on(
         &mut self,
         ts: &TransitionSystem,
