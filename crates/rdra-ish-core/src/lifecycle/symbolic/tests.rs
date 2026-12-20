@@ -800,18 +800,11 @@ fn the_arms_reader_reads_the_moves_explicit_bfs_reads() {
             let v = View::new(&ts, &reached);
             for e in ts.entity_ids() {
                 let explicit = ts.state_model_findings(e, &run.graph()).arms;
-                let got = match arms(&v, e) {
-                    Ok(got) => got,
-                    Err(why) => {
-                        assert!(
-                            explicit.iter().any(|a| matches!(a.taken, Taken::Never(_))),
-                            "{case} {refine:?}: {why:?} where explicit BFS takes every arm"
-                        );
-                        never += 1;
-                        continue;
-                    }
-                };
+                let got = arms(&v, e).unwrap_or_else(|why| panic!("{case} {refine:?}: {why:?}"));
                 assert_eq!(got, explicit, "{case} {refine:?}");
+                if got.iter().any(|a| matches!(a.taken, Taken::Never(_))) {
+                    never += 1;
+                }
                 read += got.len();
             }
         }
@@ -1034,7 +1027,7 @@ fn the_invariant_reader_reads_each_binding_under_the_row_cap() {
             // Each premise is met alone, at some binding: the rule is not vacuous.
             let t = crate::lifecycle::cone::Target::Invariant(0);
             assert_eq!(
-                vacuous(&v, &Checks::All, &ts, t, &inv.name),
+                vacuous(&v, &Checks::All, &ts, t, &inv.name).map(|d| d.is_some()),
                 Ok(false),
                 "{name}"
             );

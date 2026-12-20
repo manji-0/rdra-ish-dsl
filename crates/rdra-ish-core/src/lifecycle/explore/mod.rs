@@ -59,6 +59,7 @@ use std::time::Instant;
 use crate::fasthash::FastMap;
 use crate::memory::{Charge, MemoryPool};
 
+use super::cone::Target;
 use super::diag::{Diag, StateDiag};
 use super::expr::{State, StateSlice};
 use super::trace::{ReplayError, Trace};
@@ -304,8 +305,15 @@ pub struct ComponentRun {
     /// The run kept only its system, diagnostics and end once its reader was done
     /// (`release`): a reader of its graph panics.
     released: bool,
-    /// The symbolic engine decided the run from its set (`from_set`): the count of states.
-    from_set: Option<usize>,
+    /// The symbolic engine decided the run from its set (`from_set`).
+    from_set: Option<Box<SetReads>>,
+}
+
+/// What the symbolic engine read of a run it decided from its set (`ComponentRun::from_set`).
+struct SetReads {
+    count: usize,
+    /// Each vacuous rule or assert target with its `VacuousRule`.
+    vacuous: Vec<(Target, Diag)>,
 }
 
 /// What a reader of state predicates and action labels reads of a run, plain or up to
@@ -329,6 +337,11 @@ pub trait StoredRun {
     /// engine instead.
     fn decided_from_set(&self) -> bool {
         false
+    }
+    /// The `VacuousRule` of `target`, a rule or an assert, that the symbolic engine read on the
+    /// set of a run it decided from its set (`decided_from_set`).
+    fn vacuous_from_set(&self, _target: Target) -> Option<Diag> {
+        None
     }
     /// Whether some stored state meets `pred` over `binders` (`TransitionSystem::meets`): the
     /// premise reader of a rule's vacuity.
@@ -359,6 +372,12 @@ impl StoredRun for ComponentRun {
     }
     fn decided_from_set(&self) -> bool {
         ComponentRun::decided_from_set(self)
+    }
+    fn vacuous_from_set(&self, target: Target) -> Option<Diag> {
+        let set = self.from_set.as_ref()?;
+        (set.vacuous.iter())
+            .find(|(t, _)| *t == target)
+            .map(|(_, d)| d.clone())
     }
 }
 
@@ -417,7 +436,8 @@ impl ComponentRun {
 
     /// A complete run of `system` evaluating `checks` that the symbolic engine decided from
     /// its set of `count` states (`symbolic::decide`), with `diags`, the violations it found,
-    /// each with a trace the engine found on the set. It keeps no state, no edge and nothing
+    /// each with a trace the engine found on the set, and `vacuous`, each vacuous rule or
+    /// assert target with its `VacuousRule`. It keeps no state, no edge and nothing
     /// charged to `Caps::memory`: a reader of its graph panics, as on a released run, and
     /// `state_count` gives its count.
     pub(crate) fn from_set(
@@ -425,6 +445,7 @@ impl ComponentRun {
         checks: Checks,
         count: usize,
         diags: Vec<Diag>,
+        vacuous: Vec<(Target, Diag)>,
     ) -> ComponentRun {
         ComponentRun {
             states: States::new(system.width),
@@ -444,14 +465,14 @@ impl ComponentRun {
             layers: Layers::default(),
             _charge: None,
             released: true,
-            from_set: Some(count),
+            from_set: Some(Box::new(SetReads { count, vacuous })),
         }
     }
 
     /// The states the run reached: those it stored, or the count of the set the symbolic
     /// engine decided it from (`from_set`).
     pub fn state_count(&self) -> usize {
-        self.from_set.unwrap_or(self.states.len())
+        (self.from_set.as_ref()).map_or(self.states.len(), |set| set.count)
     }
 
     /// Whether the symbolic engine decided the run from its set (`from_set`).

@@ -105,6 +105,7 @@ impl ConePlan {
                         self.checks,
                         decided.count,
                         decided.diags,
+                        decided.vacuous,
                     ),
                     set: Some(FromSet { reads }),
                 }
@@ -178,10 +179,9 @@ impl TransitionSystem {
     /// This system, a safety cone of `whole` with `targets`, ids of `whole`, decided from the
     /// symbolic engine's set, or why the cone runs explicitly. The engine decides it as it
     /// decides a cone a later pass reads (`symbolic::decide`): only past the `MOST_STATES`
-    /// states explicit BFS numbers, under `caps`' state cap, when none of the checks the system
-    /// holds is vacuous. The run is complete, evaluates every check, carries each broken
-    /// check's violation with the engine's trace, and stores no graph
-    /// (`ComponentRun::from_set`).
+    /// states explicit BFS numbers, under `caps`' state cap. The run is complete, evaluates
+    /// every check, carries each broken check's violation with the engine's trace and each
+    /// vacuous check's `VacuousRule`, and stores no graph (`ComponentRun::from_set`).
     pub fn decide_past_bfs(
         &self,
         whole: &TransitionSystem,
@@ -205,6 +205,7 @@ impl TransitionSystem {
                     Checks::All,
                     decided.count,
                     decided.diags,
+                    decided.vacuous,
                 )))
             }
             Err(why) => match cost_cap(caps).filter(|_| why.cost()) {
@@ -216,12 +217,14 @@ impl TransitionSystem {
 
     /// This system, a safety cone `decide_past_bfs` sent past the cost cap, decided from the
     /// symbolic engine's set without the cost guard, at any count within `caps`' state cap,
-    /// when none of `targets`, ids of `whole`, is vacuous and not every check is broken: the
-    /// checks that are carry the engine's traces in the run's `diags`, as a complete explicit
-    /// run's would (docs/design/symbolic-engine.md, stage 4). Otherwise `None`, and the cone
-    /// runs explicitly under its own caps, which stops once every check fails. The engine decides it as the cone's own run
-    /// that stops once every check fails, which no later pass reads, so it reads the vacuity of
-    /// `targets` alone. The run is complete, evaluates every check, and stores no graph.
+    /// when not every check is broken and, within `MOST_STATES`, none of `targets`, ids of
+    /// `whole`, is vacuous: the checks that are broken carry the engine's traces in the run's
+    /// `diags`, and past `MOST_STATES` the vacuous ones their `VacuousRule`, as a complete
+    /// explicit run's would (docs/design/symbolic-engine.md, stage 4). Otherwise `None`, and
+    /// the cone runs explicitly under its own caps, which stops once every check fails. The
+    /// engine decides it as the cone's own run that stops once every check fails, which no
+    /// later pass reads, so it reads the vacuity of `targets` alone. The run is complete,
+    /// evaluates every check, and stores no graph.
     pub fn decide_past_cost_cap(
         &self,
         whole: &TransitionSystem,
@@ -236,6 +239,7 @@ impl TransitionSystem {
             Checks::All,
             decided.count,
             decided.diags,
+            decided.vacuous,
         ))
     }
 }
@@ -1368,9 +1372,12 @@ impl TransitionSystem {
     /// holds there, the run is complete, and no reached state meets one of its premises.
     /// `run` explores the target's cone, reduced or not, at this system's bounds.
     pub fn vacuity(&self, target: Target, run: &impl StoredRun) -> Option<Diag> {
-        // The symbolic engine decides a cone only when no rule or assert target of it is
-        // vacuous (`symbolic::decide`).
-        if !run.whole() || run.decided_from_set() {
+        // The symbolic engine reads the vacuity of a run it decides from its set, only past
+        // `MOST_STATES` (`symbolic::decide`).
+        if run.decided_from_set() {
+            return run.vacuous_from_set(target);
+        }
+        if !run.whole() {
             return None;
         }
         let (name, label, site, unmet) = match target {

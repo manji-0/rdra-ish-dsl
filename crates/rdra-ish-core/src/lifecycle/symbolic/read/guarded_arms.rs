@@ -1,4 +1,5 @@
-use super::{arms, ArmTaken, Reader, Stop, Taken, View};
+use super::{arms, ArmTaken, View};
+use crate::lifecycle::findings::Taken;
 use crate::lifecycle::symbolic::learn::{reach_with, Budget, Order, Refine};
 use crate::lifecycle::symbolic::CALL_BUDGET;
 use crate::lifecycle::tests::{ent, system_from};
@@ -22,11 +23,7 @@ fn item_arms(src: &str) -> Vec<ArmTaken> {
     for refine in [Refine::Never, Refine::Always] {
         let reached = reach_with(&ts, Budget::calls(CALL_BUDGET), refine, Order::Actions).unwrap();
         let symbolic = arms(&View::new(&ts, &reached), item);
-        if explicit.iter().any(|a| matches!(a.taken, Taken::Never(_))) {
-            assert_eq!(symbolic, Err(Stop::Found(Reader::Arm)));
-        } else {
-            assert_eq!(symbolic.unwrap(), explicit);
-        }
+        assert_eq!(symbolic.unwrap(), explicit);
     }
     explicit
 }
