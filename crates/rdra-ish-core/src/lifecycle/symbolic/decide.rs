@@ -59,9 +59,9 @@ pub(crate) enum Fallback {
     /// A reader's projection was too wide.
     Wide,
     /// A reader found a finding the engine does not report: one no trace shows (a state no
-    /// state holds, an action that never runs, an arm never taken, a vacuous check), any
-    /// finding of a run a later pass reads, or every check of a run that stops once all fail,
-    /// where explicit BFS stops early and prints the states it reached.
+    /// state holds, an action that never runs, an arm never taken, a vacuous check), or every
+    /// check of a run that stops once all fail, where explicit BFS stops early and prints the
+    /// states it reached.
     Found(Reader),
     /// The engine found no path to a finding's state (`witness::Search::path`): a bug of the
     /// engine, on which a `shadow` build panics.
@@ -157,7 +157,8 @@ struct Verdicts {
     wide: bool,
     /// The engine found no path to a finding (`Stop::NoTrace`).
     lost: bool,
-    /// The readers report the findings a trace shows, with one (`every` of `read`).
+    /// The readers report the findings a trace shows, with one, unless `read` found every check
+    /// of a run that stops once all fail broken.
     traced: bool,
     rules: Vec<RuleBroken>,
     asserts: Vec<AssertBroken>,
@@ -358,19 +359,12 @@ fn decide_in(
     cert_failed.map_err(Fallback::Uncertified)?;
     let certified = cert.elapsed();
     // A `shadow` build reads every reader, to hold each verdict to explicit BFS's. The readers
-    // report a finding with a trace unless a later pass reads the run, which reads every check
-    // as holding.
+    // report a finding with a trace. A run a later pass reads gets here only past `MOST_STATES`,
+    // where no explicit run of it ends, so the later pass reads the traced violations as those
+    // of a complete explicit run (`ComponentRun::from_set`).
     let all = cfg!(feature = "shadow");
-    let every = !shared;
     let stops = caps.stop_when_all_violated;
-    let verdicts = read(
-        whole,
-        sys,
-        &mut reached,
-        checks,
-        targets,
-        (all, every, stops),
-    );
+    let verdicts = read(whole, sys, &mut reached, checks, targets, (all, stops));
     refused(&reached)?;
     #[cfg(feature = "shadow")]
     match count <= MOST_STATES {
@@ -467,7 +461,7 @@ fn check_targets<'a>(
 }
 
 /// Each reader's verdict, in the gate's order, stopping at the first finding unless `all`.
-/// With `every`, a violated rule or assert and a deadlock are findings with a trace
+/// A violated rule or assert and a deadlock are findings with a trace
 /// (`witness.rs`), which stop no reader; a finding no trace shows still stops them. A run that
 /// `stops` once every check fails, with every check broken, traces none: explicit BFS stops it
 /// at its first violation of the last check, and prints the states it reached by then, which
@@ -478,7 +472,7 @@ fn read(
     reached: &mut Reached,
     checks: &Checks,
     targets: &[Target],
-    (all, every, stops): (bool, bool, bool),
+    (all, stops): (bool, bool),
 ) -> Verdicts {
     let mut out = Verdicts {
         found: Vec::new(),
@@ -491,7 +485,7 @@ fn read(
             .collect(),
         wide: false,
         lost: false,
-        traced: every,
+        traced: true,
         rules: Vec::new(),
         asserts: Vec::new(),
         diags: Vec::new(),
@@ -512,14 +506,14 @@ fn read(
             out.entities[i].2.runs = out.note(Reader::Runs, Some(i), runs(&v, e));
         }
         if !out.done(all) {
-            let got = invariants(&v, checks, every);
+            let got = invariants(&v, checks, true);
             if let Some(rules) = out.note(Reader::Invariant, None, got) {
                 out.found.last_mut().expect("noted").2 = !rules.is_empty();
                 out.rules = rules;
             }
         }
         if !out.done(all) {
-            let got = afters(&v, checks, every);
+            let got = afters(&v, checks, true);
             if let Some(asserts) = out.note(Reader::After, None, got) {
                 out.found.last_mut().expect("noted").2 = !asserts.is_empty();
                 out.asserts = asserts;
