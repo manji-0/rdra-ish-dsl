@@ -4,6 +4,16 @@
 
 ### Changed
 
+- The symbolic engine leaves a cone it could decide to explicit BFS only up to 100,000,000
+  states, not 4,294,967,295: a cone a later pass reads (`verify`'s entity cone shared with a
+  safety cone, and a safety cone the safety pass runs alone), and a cone with a vacuous rule,
+  a state no state holds or an arm never taken. Explicit BFS took about 4 µs a state on a
+  4-core, 16 GB machine, the size of a GitHub runner, so the old limit let a cone run for
+  hours; 100,000,000 states take it about 400 s. Past that count the engine decides such a
+  cone with the same count, verdicts and warnings, and its cost guard no longer applies.
+  `RDRA_ISH_SYMBOLIC_BFS_CAP` sets another count, for tests
+  ([the BFS cap](docs/design/symbolic-engine.md#the-bfs-cap)).
+
 - The symbolic engine also prints the counterexamples it finds on a run a later pass reads:
   `verify`'s entity cone, and a safety cone it shares or that runs alone. The engine reads
   such a run only past the 4,294,967,295 states explicit BFS numbers, where explicit BFS

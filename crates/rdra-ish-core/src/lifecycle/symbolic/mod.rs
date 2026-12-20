@@ -87,6 +87,31 @@ pub(crate) fn cost_cap() -> usize {
     })
 }
 
+/// The most states of a cone the engine could decide that it still leaves to explicit BFS:
+/// a run a later pass reads (`decide::Fallback::Shared`), and a finding no trace shows
+/// (`decide::Fallback::Found`). The engine's cost guard also applies only up to this count
+/// (`learn::Budget::guards`). Past it explicit BFS takes over ten minutes on a 4-core, 16 GB
+/// machine, the size of GitHub's `ubuntu-latest` runner: there `verify --no-prove` with the
+/// engine off took 70 s on a toggle panel of 16,781,313 states and 154 s on its first
+/// 40,000,000 states at 150 B each, about 4 µs a state, so this count takes about 400 s and
+/// 15 GB; food-permit-ops' reduced `PermitApplication` cone of 166,571,283 states at three
+/// instances took 460 s at `RDRA_JOBS=1` and 16.5 GB. It used to be `MOST_STATES`, the most
+/// one explicit run numbers, where a run of a few billion states took hours.
+const BFS_CAP: usize = 100_000_000;
+
+/// `BFS_CAP`, or the count `RDRA_ISH_SYMBOLIC_BFS_CAP` names: a test sends a small cone past
+/// it. At most `MOST_STATES`, past which no explicit run ends.
+pub(crate) fn bfs_cap() -> usize {
+    static AT: OnceLock<usize> = OnceLock::new();
+    *AT.get_or_init(|| {
+        std::env::var("RDRA_ISH_SYMBOLIC_BFS_CAP")
+            .ok()
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(BFS_CAP)
+            .min(super::explore::MOST_STATES)
+    })
+}
+
 /// Whether the engine runs: on unless `RDRA_ISH_SYMBOLIC` is `0`, which leaves every cone to
 /// explicit BFS, for comparing the two and for debugging.
 pub(crate) fn enabled() -> bool {

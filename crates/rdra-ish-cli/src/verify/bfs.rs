@@ -1230,7 +1230,7 @@ fn safety_cone(jobs: &[Job], at: usize) -> Option<&ConeSystem> {
 /// gives no property its plain answer.
 ///
 /// Before any explicit run, the symbolic engine decides a cone from its set when it counts it
-/// past the states explicit BFS numbers (`TransitionSystem::decide_past_bfs`), as it decides
+/// past the states explicit BFS runs within minutes (`TransitionSystem::decide_past_bfs`), as it decides
 /// a shared cone (`Shared::decide_on`); that run gives no property its plain answer. A cone
 /// its cost guard stops runs explicitly up to the cost cap first, and past it the engine
 /// decides it without the guard (`TransitionSystem::decide_past_cost_cap`).
@@ -1303,8 +1303,8 @@ pub(super) fn bfs_cones(
         let (verdict, vacuous) = safety_on(ts, jobs, covers, at, &run);
         (verdict, vacuous, false, plains)
     };
-    // The cone decided from the symbolic engine's set, past the states explicit BFS numbers
-    // (`TransitionSystem::decide_past_bfs`), with the vacuity of every check it holds, so of
+    // The cone decided from the symbolic engine's set, past the states explicit BFS runs
+    // within minutes (`TransitionSystem::decide_past_bfs`), with the vacuity of every check it holds, so of
     // the cones it covers too. A cone that may run up to symmetry or has a havoc split runs as
     // without the engine, as `Shared::decide_on` leaves it.
     // A cone the engine's cost guard stopped (`Alone::CostCap`) runs explicitly up to the

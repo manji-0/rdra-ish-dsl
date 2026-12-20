@@ -178,8 +178,8 @@ pub enum Alone {
 impl TransitionSystem {
     /// This system, a safety cone of `whole` with `targets`, ids of `whole`, decided from the
     /// symbolic engine's set, or why the cone runs explicitly. The engine decides it as it
-    /// decides a cone a later pass reads (`symbolic::decide`): only past the `MOST_STATES`
-    /// states explicit BFS numbers, under `caps`' state cap. The run is complete, evaluates
+    /// decides a cone a later pass reads (`symbolic::decide`): only past the `symbolic::bfs_cap`
+    /// states explicit BFS runs within minutes, under `caps`' state cap. The run is complete, evaluates
     /// every check, carries each broken check's violation with the engine's trace and each
     /// vacuous check's `VacuousRule`, and stores no graph (`ComponentRun::from_set`).
     pub fn decide_past_bfs(
@@ -192,14 +192,14 @@ impl TransitionSystem {
             return Alone::Explicit;
         }
         // Every check to the end, as a later pass reads it: the shape the engine decides only
-        // past `MOST_STATES`, reading the vacuity of every check.
+        // past `symbolic::bfs_cap`, reading the vacuity of every check.
         let every = Caps {
             stop_when_all_violated: false,
             ..caps
         };
         match super::symbolic::decide(whole, self, every, &Checks::All, targets, true) {
             Ok(decided) => {
-                debug_assert!(decided.count > MOST_STATES);
+                debug_assert!(decided.count > super::symbolic::bfs_cap());
                 Alone::Decided(Box::new(ComponentRun::from_set(
                     self.clone(),
                     Checks::All,
@@ -217,9 +217,9 @@ impl TransitionSystem {
 
     /// This system, a safety cone `decide_past_bfs` sent past the cost cap, decided from the
     /// symbolic engine's set without the cost guard, at any count within `caps`' state cap,
-    /// when not every check is broken and, within `MOST_STATES`, none of `targets`, ids of
+    /// when not every check is broken and, within `symbolic::bfs_cap`, none of `targets`, ids of
     /// `whole`, is vacuous: the checks that are broken carry the engine's traces in the run's
-    /// `diags`, and past `MOST_STATES` the vacuous ones their `VacuousRule`, as a complete
+    /// `diags`, and past `symbolic::bfs_cap` the vacuous ones their `VacuousRule`, as a complete
     /// explicit run's would (docs/design/symbolic-engine.md, stage 4). Otherwise `None`, and
     /// the cone runs explicitly under its own caps, which stops once every check fails. The
     /// engine decides it as the cone's own run that stops once every check fails, which no
@@ -1373,7 +1373,7 @@ impl TransitionSystem {
     /// `run` explores the target's cone, reduced or not, at this system's bounds.
     pub fn vacuity(&self, target: Target, run: &impl StoredRun) -> Option<Diag> {
         // The symbolic engine reads the vacuity of a run it decides from its set, only past
-        // `MOST_STATES` (`symbolic::decide`).
+        // `symbolic::bfs_cap` (`symbolic::decide`).
         if run.decided_from_set() {
             return run.vacuous_from_set(target);
         }

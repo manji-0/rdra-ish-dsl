@@ -459,7 +459,7 @@ pub(super) struct Budget {
     /// The count up to which the projections it may ask grow with the count of the set
     /// (`calls_at`); 0 for none.
     pub(super) grows_to: u128,
-    /// Whether the cost guard applies (`over_cost`) while the set holds at most `MOST_STATES`.
+    /// Whether the cost guard applies (`over_cost`) while the set holds at most `bfs_cap`.
     pub(super) cost: bool,
     /// Whether a reduced system's non-steady T actions are learned split (`split.rs`).
     pub(super) split: bool,
@@ -507,10 +507,10 @@ impl Budget {
         (self.calls as u128).max(grown.min(super::MOST_CALLS as u128))
     }
 
-    /// Whether the cost guard applies at `count` states. Past `MOST_STATES` explicit BFS cannot
-    /// end, so no run of it is faster than the engine's.
+    /// Whether the cost guard applies at `count` states. Past `bfs_cap` explicit BFS takes
+    /// over ten minutes, or cannot end past `MOST_STATES`, so the engine goes on.
     fn guards(&self, count: u128) -> bool {
-        self.cost && count <= crate::lifecycle::explore::MOST_STATES as u128
+        self.cost && count <= super::bfs_cap() as u128
     }
 }
 
