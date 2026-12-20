@@ -10,18 +10,21 @@
 //!
 //! The engine decides a cone up to `--max-states` (`Caps::states`) states, past `MOST_STATES`
 //! too, the most explicit BFS numbers: such a cone's count prints in full, where explicit BFS
-//! would have stopped at that limit.
+//! would have stopped at that limit. Up to `bfs_cap` states it leaves a run a later pass reads,
+//! and a finding no trace shows, to explicit BFS; past them explicit BFS takes over ten minutes,
+//! and the engine decides those too.
 //!
-//! A `shadow` build runs explicit BFS beside every cone the engine finishes up to `MOST_STATES`
+//! A `shadow` build runs explicit BFS beside every cone the engine finishes up to `bfs_cap`
 //! states, holds the set and the count to it (`super::twin`), and each reader's verdict to the
-//! explicit run's, both ways: a finding one sees the other sees. A cone past `MOST_STATES` has
-//! no twin, since explicit BFS cannot run it to its end; the twin counts it as skipped.
+//! explicit run's, both ways: a finding one sees the other sees. A cone past `bfs_cap` has no
+//! twin, since explicit BFS takes too long to run it to its end, or cannot past `MOST_STATES`;
+//! the twin counts it as skipped.
 
 use std::time::{Duration, Instant};
 
 use crate::lifecycle::cone::Target;
 use crate::lifecycle::diag::{Diag, StateDiag};
-use crate::lifecycle::explore::{Broken, Caps, Checks, MOST_STATES};
+use crate::lifecycle::explore::{Broken, Caps, Checks};
 use crate::lifecycle::findings::{
     ActionRuns, ArmTaken, Progress, StateModelFindings, Taken, ValueWitness, Witness,
 };
@@ -49,8 +52,8 @@ pub(crate) enum Fallback {
     /// A `can_reach` target, which no reader reads.
     Reach,
     /// The run evaluates every check for a later pass (`every_check`), which reads its graph
-    /// (`verify`'s `Shared::decide_on`), and the engine counted at most `MOST_STATES` states:
-    /// explicit BFS can complete it.
+    /// (`verify`'s `Shared::decide_on`), and the engine counted at most `bfs_cap` states:
+    /// explicit BFS completes it within minutes.
     Shared,
     /// The engine gave up.
     GaveUp(GaveUp),
@@ -59,8 +62,8 @@ pub(crate) enum Fallback {
     /// A reader's projection was too wide.
     Wide,
     /// A reader found a finding the engine does not report: one no trace shows (a state no
-    /// state holds, an arm never taken, a vacuous check) within `MOST_STATES`, where explicit
-    /// BFS ends and prints it, an action that never runs at any count, or every check of a run
+    /// state holds, an arm never taken, a vacuous check) within `bfs_cap` states, where explicit
+    /// BFS ends within minutes and prints it, an action that never runs at any count, or every check of a run
     /// that stops once all fail, where explicit BFS stops early and prints the states it
     /// reached.
     Found(Reader),
@@ -114,7 +117,7 @@ impl Fallback {
 /// A cone the engine decided: its count, the violations of its checks and each entity
 /// target's findings, each finding with a trace the engine found (`witness.rs`).
 pub(crate) struct Decided {
-    /// At most `Caps::states`, and past `MOST_STATES` when the set is.
+    /// At most `Caps::states`, and past `bfs_cap` when the set is.
     pub(crate) count: usize,
     /// Each violated rule, then each violated assert, in the system's order, the first of each
     /// name. A reader reads them by name (`TransitionSystem::verdict`), not by their order,
@@ -123,7 +126,7 @@ pub(crate) struct Decided {
     /// Per entity target, by `whole`'s id, its findings in `findings.rs`'s order.
     pub(crate) entities: Vec<(EntId, StateModelFindings)>,
     /// Each vacuous rule or assert target, an id of `whole`, with its `VacuousRule`: only past
-    /// `MOST_STATES`, where no explicit run ends to tell it.
+    /// `bfs_cap`, where the engine reports it instead of explicit BFS.
     pub(crate) vacuous: Vec<(Target, Diag)>,
     /// The time the certificate took.
     pub(crate) certified: Duration,
@@ -164,7 +167,7 @@ struct Verdicts {
     /// The readers report the findings a trace shows, with one, unless `read` found every check
     /// of a run that stops once all fail broken.
     traced: bool,
-    /// The set passes `MOST_STATES`, where no explicit run ends: the readers report the findings
+    /// The set passes `bfs_cap`, where explicit BFS takes too long: the readers report the findings
     /// no trace shows that they read whole too, a state no state holds, an arm never taken and
     /// a vacuous check.
     past: bool,
@@ -340,12 +343,13 @@ fn decide_in(
     if reached.count > caps.states as u128 {
         return Err(Fallback::StateCap);
     }
-    // A later pass reads a shared cone's complete run: up to `MOST_STATES` states explicit BFS
-    // completes it, and the pass reads its graph. Past them it reads the run decided from the
+    // A later pass reads a shared cone's complete run: up to `bfs_cap` states explicit BFS
+    // completes it within minutes, and the pass reads its graph. Past them it reads the run decided from the
     // set (`verify`'s `Shared::decide_on`): the verdict on every check, which the readers
     // read, and each check's vacuity, read here for every check of the system.
     let shared = *checks == Checks::All && !caps.stop_when_all_violated;
-    if shared && reached.count <= MOST_STATES as u128 {
+    let bfs_cap = super::bfs_cap();
+    if shared && reached.count <= bfs_cap as u128 {
         return Err(Fallback::Shared);
     }
     let every: Vec<Target>;
@@ -373,12 +377,12 @@ fn decide_in(
     cert_failed.map_err(Fallback::Uncertified)?;
     let certified = cert.elapsed();
     // A `shadow` build reads every reader, to hold each verdict to explicit BFS's. The readers
-    // report a finding with a trace. A run a later pass reads gets here only past `MOST_STATES`,
-    // where no explicit run of it ends, so the later pass reads the traced violations as those
+    // report a finding with a trace. A run a later pass reads gets here only past `bfs_cap`,
+    // where an explicit run of it takes too long, so the later pass reads the traced violations as those
     // of a complete explicit run (`ComponentRun::from_set`).
     let all = cfg!(feature = "shadow");
     let stops = caps.stop_when_all_violated;
-    let past = count > MOST_STATES;
+    let past = count > bfs_cap;
     let verdicts = read(
         whole,
         sys,
@@ -389,7 +393,7 @@ fn decide_in(
     );
     refused(&reached)?;
     #[cfg(feature = "shadow")]
-    match count <= MOST_STATES {
+    match count <= bfs_cap {
         true => twin(whole, sys, caps, checks, targets, &reached, &verdicts),
         false => crate::shadow::skipped(
             crate::shadow::Twin::SymbolicReaders,
@@ -486,7 +490,7 @@ fn check_targets<'a>(
 /// Each reader's verdict, in the gate's order, stopping at the first finding the engine does
 /// not report (`Verdicts::untraced`) unless `all`. A violated rule or assert and a deadlock
 /// are findings with a trace (`witness.rs`), which stop no reader; a finding no trace shows
-/// stops them, but `past` `MOST_STATES`, where the readers report those they read whole. A run
+/// stops them, but `past` `bfs_cap`, where the readers report those they read whole. A run
 /// that `stops` once every check fails, with every check broken, traces none: explicit BFS
 /// stops it at its first violation of the last check, and prints the states it reached by
 /// then, which the set does not tell.

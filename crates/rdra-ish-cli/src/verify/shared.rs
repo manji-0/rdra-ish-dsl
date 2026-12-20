@@ -127,8 +127,8 @@ impl Shared {
     /// cone with the vacuous checks of the cones `covers` says it covers, and a property's
     /// plain run. A run that is not complete, or that did not evaluate every check, decides
     /// nothing here. The symbolic engine decides a shared cone from its set only past the
-    /// states explicit BFS numbers (`symbolic::decide`), where no explicit run of it is
-    /// complete: such a run decides its safety cone, with each broken check's violation traced
+    /// states explicit BFS runs within minutes (`symbolic::decide`), where it stores no graph:
+    /// such a run decides its safety cone, with each broken check's violation traced
     /// by the engine and each vacuous check's `VacuousRule` read by it, unless the cone may run
     /// up to symmetry or has a havoc split (`--havoc-split`), which it runs as when the entity
     /// pass's run stops; and no property, whose plain run reads the graph, which the set does
