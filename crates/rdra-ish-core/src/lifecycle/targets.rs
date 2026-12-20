@@ -178,9 +178,10 @@ impl TransitionSystem {
     /// This system, a safety cone of `whole` with `targets`, ids of `whole`, decided from the
     /// symbolic engine's set, or why the cone runs explicitly. The engine decides it as it
     /// decides a cone a later pass reads (`symbolic::decide`): only past the `MOST_STATES`
-    /// states explicit BFS numbers, under `caps`' state cap, when every check holds and none
-    /// the system holds is vacuous. The run is complete, evaluates every check, and stores no
-    /// graph (`ComponentRun::from_set`).
+    /// states explicit BFS numbers, under `caps`' state cap, when none of the checks the system
+    /// holds is vacuous. The run is complete, evaluates every check, carries each broken
+    /// check's violation with the engine's trace, and stores no graph
+    /// (`ComponentRun::from_set`).
     pub fn decide_past_bfs(
         &self,
         whole: &TransitionSystem,

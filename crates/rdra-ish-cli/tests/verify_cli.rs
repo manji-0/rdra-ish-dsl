@@ -2952,7 +2952,7 @@ fn guarded_panel_states(k: u32) -> u64 {
 
 /// A cone the entity pass runs for a later pass (`Shared`) and the symbolic engine counts past
 /// the 4,294,967,295 states explicit BFS numbers is decided from the set, and so is the safety
-/// cone the later pass reads off it: every check holds and none is vacuous. Up to that count the
+/// cone the later pass reads off it: none of its checks is vacuous. Up to that count the
 /// cone runs explicitly, as the later pass reads its graph, with the verdict the engine-off run
 /// prints. A vacuous rule in such a cone, which the later pass would report, leaves it to
 /// explicit BFS, which stops at the memory limit: the engine reads every check's vacuity.
@@ -3002,6 +3002,35 @@ fn the_symbolic_engine_decides_a_shared_cone_past_the_states_bfs_numbers() {
         stdout.contains("[Forbidden_Panel_0, Forbidden_Panel_1]: not decided ("),
         "{stdout}"
     );
+}
+
+/// A shared cone past the 4,294,967,295 states explicit BFS numbers with a broken rule is
+/// decided from the set too: the engine prints the violation with its trace, and the rule that
+/// holds is decided at the full count. Explicit BFS would stop such a cone at the memory limit
+/// and leave the rule that holds undecided.
+#[test]
+fn the_symbolic_engine_traces_a_violation_in_a_shared_cone_past_the_states_bfs_numbers() {
+    let dir = scratch("symbolic_engine_shared_past_u32_broken");
+    std::fs::create_dir_all(dir.join("no-tools")).unwrap();
+    let broken = dir.join("broken16.rdra");
+    // Reachable: On0..On15 in turn set b0..b15, and Finish then reaches done with b0 set.
+    let model = guarded_panel(16, false) + "forbidden(Panel, status == done, b0 == true)\n";
+    std::fs::write(&broken, model).unwrap();
+    let n = guarded_panel_states(16);
+    let (stdout, stderr) = verify_engine(&dir, &broken, &["--memory", "256MiB"], false);
+    assert!(
+        stderr.contains(&format!("symbolic: decided count={n} traced=1 ")),
+        "{stderr}"
+    );
+    assert!(
+        stdout.contains(&format!(
+            "Cone_Forbidden_Panel_0 [Forbidden_Panel_0, Forbidden_Panel_1]: counterexample ({n} states)\n"
+        )),
+        "{stdout}"
+    );
+    assert!(stderr.contains("error[Forbidden_Panel_1]"), "{stderr}");
+    assert!(!stderr.contains("error[Forbidden_Panel_0]"), "{stderr}");
+    assert!(stderr.contains("result: counterexample"), "{stderr}");
 }
 
 /// Under `--with-tlc`, a safety cone the native checker counts past TLC's limit gets no TLC run:

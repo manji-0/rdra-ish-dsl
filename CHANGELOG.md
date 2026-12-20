@@ -4,6 +4,14 @@
 
 ### Changed
 
+- The symbolic engine also prints the counterexamples it finds on a run a later pass reads:
+  `verify`'s entity cone, and a safety cone it shares or that runs alone. The engine reads
+  such a run only past the 4,294,967,295 states explicit BFS numbers, where explicit BFS
+  stopped at the memory limit and left the checks that hold undecided. Now the cone ends
+  `counterexample` at the full count, with the rules that hold decided, and the later pass
+  reads the traced violations as those of a complete run. A cone within that count runs
+  explicitly as before.
+
 - A GitHub release no longer has an `x86_64-apple-darwin` (Intel macOS) binary; the
   macOS binary is for Apple silicon. The PyPI package never had an Intel macOS wheel. On
   an Intel Mac, install with Cargo or Nix, which build from source.
