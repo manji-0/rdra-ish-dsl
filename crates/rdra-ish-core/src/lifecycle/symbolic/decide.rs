@@ -12,7 +12,9 @@
 //! too, the most explicit BFS numbers: such a cone's count prints in full, where explicit BFS
 //! would have stopped at that limit. Up to `bfs_cap` states it leaves a run a later pass reads,
 //! and a finding no trace shows, to explicit BFS; past them explicit BFS takes over ten minutes,
-//! and the engine decides those too.
+//! and the engine decides those too. When that explicit run stops at the memory limit,
+//! `decide_at_memory_limit` decides the cone as past `bfs_cap`, so that the engine keeps the
+//! decision it certifies (owner decision 2).
 //!
 //! A `shadow` build runs explicit BFS beside every cone the engine finishes up to `bfs_cap`
 //! states, holds the set and the count to it (`super::twin`), and each reader's verdict to the
@@ -79,6 +81,16 @@ impl Fallback {
     /// Whether the engine stopped at its cost guard (`learn::over_cost`).
     pub(crate) fn cost(self) -> bool {
         self == Fallback::GaveUp(GaveUp::Cost)
+    }
+
+    /// Whether the engine leaves the cone to explicit BFS only because it holds at most
+    /// `bfs_cap` states: a run a later pass reads, or a finding no trace shows. Past them the
+    /// engine decides it, and so does `decide_at_memory_limit`.
+    pub(crate) fn within_bfs_cap(self) -> bool {
+        matches!(
+            self,
+            Fallback::Shared | Fallback::Found(Reader::Witness | Reader::Arm | Reader::Vacuity)
+        )
     }
 
     /// Whether stage 1.1's run beside the cone's explicit run still runs: the engine left the
@@ -266,10 +278,52 @@ pub(crate) fn decide(
     targets: &[Target],
     guard: bool,
 ) -> Result<Decided, Fallback> {
+    let how = match guard {
+        true => How::Guarded,
+        false => How::Unguarded,
+    };
+    decide_as(whole, sys, caps, checks, targets, how)
+}
+
+/// The cone's run as `decide` decides it past `bfs_cap`, at any count within `caps`' state
+/// cap, without the cost guard. The caller ran the cone explicitly, as the engine left it
+/// within `bfs_cap` (`Fallback::within_bfs_cap`) or the cost guard stopped it, and that run
+/// stopped at the memory limit, where it prints `not decided`: the engine decides the cone as
+/// a complete explicit run would print it (owner decision 2). Its output is the one the cone
+/// gives past `bfs_cap`. A `shadow` build has no twin, as explicit BFS stopped.
+pub(crate) fn decide_at_memory_limit(
+    whole: &TransitionSystem,
+    sys: &TransitionSystem,
+    caps: Caps,
+    checks: &Checks,
+    targets: &[Target],
+) -> Result<Decided, Fallback> {
+    decide_as(whole, sys, caps, checks, targets, How::MemoryLimit)
+}
+
+/// How `decide_as` runs the engine.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum How {
+    /// Under the cost guard, leaving to explicit BFS what it runs within `bfs_cap`.
+    Guarded,
+    /// Without the cost guard: a cone explicit BFS ran past `cost_cap`.
+    Unguarded,
+    /// Without the cost guard, as past `bfs_cap`: explicit BFS stopped at the memory limit.
+    MemoryLimit,
+}
+
+fn decide_as(
+    whole: &TransitionSystem,
+    sys: &TransitionSystem,
+    caps: Caps,
+    checks: &Checks,
+    targets: &[Target],
+    how: How,
+) -> Result<Decided, Fallback> {
     let started = Instant::now();
     super::meter::last_held();
     let order = Order::of(sys);
-    let mut got = decide_in(whole, sys, caps, checks, targets, order, guard);
+    let mut got = decide_in(whole, sys, caps, checks, targets, order, how);
     // A set, or a reader's diagram, past its node cap or its pool in the bindings' order is
     // decided again in the actions' (`learn::Order`).
     let stopped = |got: &Result<Decided, Fallback>| {
@@ -279,7 +333,7 @@ pub(crate) fn decide(
         )
     };
     if order == Order::Bindings && stopped(&got) {
-        got = decide_in(whole, sys, caps, checks, targets, Order::Actions, guard);
+        got = decide_in(whole, sys, caps, checks, targets, Order::Actions, how);
     }
     let what = || match &got {
         Ok(d) => format!(
@@ -296,7 +350,11 @@ pub(crate) fn decide(
         eprintln!(
             "symbolic: {} engine_ms={ms:.2} reduced={reduced}{}{}",
             what(),
-            if guard { "" } else { " guard=off" },
+            match how {
+                How::Guarded => "",
+                How::Unguarded => " guard=off",
+                How::MemoryLimit => " guard=off at=memory_limit",
+            },
             super::meter::last_held()
         );
     }
@@ -319,7 +377,7 @@ fn decide_in(
     checks: &Checks,
     targets: &[Target],
     order: Order,
-    guard: bool,
+    how: How,
 ) -> Result<Decided, Fallback> {
     if caps.views {
         return Err(Fallback::Views);
@@ -333,9 +391,9 @@ fn decide_in(
     if reads_s_action(whole, sys, targets) {
         return Err(Fallback::SAction);
     }
-    let budget = match guard {
-        true => Budget::run(caps.states),
-        false => Budget::run(caps.states).unguarded(),
+    let budget = match how {
+        How::Guarded => Budget::run(caps.states),
+        How::Unguarded | How::MemoryLimit => Budget::run(caps.states).unguarded(),
     };
     // The engine stops once its set passes the state cap, where explicit BFS stops too.
     let mut seen = 0;
@@ -355,7 +413,9 @@ fn decide_in(
     // read, and each check's vacuity, read here for every check of the system.
     let shared = *checks == Checks::All && !caps.stop_when_all_violated;
     let bfs_cap = super::bfs_cap();
-    if shared && reached.count <= bfs_cap as u128 {
+    // At the memory limit the cone is past the cap at any count: explicit BFS stopped.
+    let within = how != How::MemoryLimit && reached.count <= bfs_cap as u128;
+    if shared && within {
         return Err(Fallback::Shared);
     }
     let every: Vec<Target>;
@@ -384,11 +444,12 @@ fn decide_in(
     let certified = cert.elapsed();
     // A `shadow` build reads every reader, to hold each verdict to explicit BFS's. The readers
     // report a finding with a trace. A run a later pass reads gets here only past `bfs_cap`,
-    // where an explicit run of it takes too long, so the later pass reads the traced violations as those
-    // of a complete explicit run (`ComponentRun::from_set`).
+    // where an explicit run of it takes too long, or at the memory limit, where it stopped, so
+    // the later pass reads the traced violations as those of a complete explicit run
+    // (`ComponentRun::from_set`).
     let all = cfg!(feature = "shadow");
     let stops = caps.stop_when_all_violated;
-    let past = count > bfs_cap;
+    let past = !within;
     let verdicts = read(
         whole,
         sys,
@@ -399,9 +460,13 @@ fn decide_in(
     );
     refused(&reached)?;
     #[cfg(feature = "shadow")]
-    match count <= bfs_cap {
-        true => twin(whole, sys, caps, checks, targets, &reached, &verdicts),
-        false => crate::shadow::skipped(
+    match (how, within) {
+        (How::MemoryLimit, _) => crate::shadow::skipped(
+            crate::shadow::Twin::SymbolicReaders,
+            crate::shadow::Skip::Stopped,
+        ),
+        (_, true) => twin(whole, sys, caps, checks, targets, &reached, &verdicts),
+        (_, false) => crate::shadow::skipped(
             crate::shadow::Twin::SymbolicReaders,
             crate::shadow::Skip::OverCap,
         ),

@@ -1310,41 +1310,70 @@ pub(super) fn bfs_cones(
     // A cone the engine's cost guard stopped (`Alone::CostCap`) runs explicitly up to the
     // cost cap under `caps`: to the end when `to_end` (a run properties wait on, as `decide`
     // runs it), else stopped once every check has failed. A run within the cap is the cone's
-    // run, unless it ran `to_end` and stopped at the memory limit, where the cone runs as
-    // without the engine. Past the cap the engine decides the cone without the guard
+    // run, unless it stopped at the memory limit: run `alone`, the cone then goes to the
+    // engine as past the cap, which decides it as past `BFS_CAP`; beside others, a run to the
+    // end leaves the cone to run as without the engine, and a stopped run runs again alone.
+    // Past the cap the engine decides the cone without the guard
     // (`TransitionSystem::decide_past_cost_cap`), with the vacuity of the checks of the cone
     // and of the cones it covers, and the violations of the checks it finds broken, each with
-    // the engine's trace, as a complete explicit run reports them. The engine runs under the pass's caps, also when the cone
-    // runs again alone.
+    // the engine's trace, as a complete explicit run reports them. The engine runs under the
+    // pass's caps, also when the cone runs again alone.
+    // `Err(true)`: the engine left the cone to explicit BFS only within `BFS_CAP`
+    // (`Alone::WithinBfsCap`, or past the cost cap a finding no trace shows), so an explicit
+    // run of it alone that stops at the memory limit goes back to it (`settle`).
     let engine_caps = caps;
-    let from_set = |at: usize, caps: Caps, to_end: bool| -> Option<Decided> {
+    let on_set = |at: usize, run: ComponentRun| -> Decided {
+        let (verdict, vacuous) = safety_on(ts, jobs, covers, at, &run);
+        (verdict, vacuous, false, Vec::new())
+    };
+    let from_set = |at: usize, caps: Caps, to_end: bool, alone: bool| -> Result<Decided, bool> {
         let me = cone(at).expect("a safety cone");
         if symmetric[at] || me.havoc.is_some() {
-            return None;
+            return Err(false);
         }
         let targets: Vec<Target> = vacuous_targets(jobs, covers, at).collect();
-        let on_set = |run: ComponentRun| {
-            let (verdict, vacuous) = safety_on(ts, jobs, covers, at, &run);
-            (verdict, vacuous, false, Vec::new())
-        };
         let cap = match me.system.decide_past_bfs(ts, engine_caps, &targets) {
-            Alone::Decided(run) => return Some(on_set(*run)),
+            Alone::Decided(run) => return Ok(on_set(at, *run)),
             Alone::CostCap(cap) => cap,
-            Alone::Explicit => return None,
+            Alone::WithinBfsCap => return Err(true),
+            Alone::Explicit => return Err(false),
         };
         let capped = caps.with_states(cap);
         let run = match to_end {
             true => me.system.clone().run(capped),
             false => me.system.clone().run(capped.until_all_violated()),
         };
-        match (run.past_cost_cap(cap), to_end) {
-            (false, false) => return Some(plain(at, capped, run)),
-            (false, true) if run.complete => return Some(partnered(at, run)),
-            (false, true) => return None,
+        let past = run.past_cost_cap(cap);
+        let memory = alone && crowded(&run);
+        match (past || memory, to_end) {
+            (false, false) => return Ok(plain(at, capped, run)),
+            (false, true) if run.complete => return Ok(partnered(at, run)),
+            (false, true) => return Err(false),
             (true, _) => drop(run),
         }
-        let run = me.system.decide_past_cost_cap(ts, engine_caps, &targets)?;
-        Some(on_set(run))
+        let run = me
+            .system
+            .decide_past_cost_cap(ts, engine_caps, &targets, memory);
+        run.map(|run| on_set(at, run))
+    };
+    // `got`, the cone's decision on its explicit runs, unless they ran `alone` and stopped at
+    // the memory limit where the engine left the cone within `BFS_CAP` (`within`): the engine
+    // then decides it as past `BFS_CAP` (`TransitionSystem::decide_at_memory_limit`), when it
+    // can. Only a run alone: where a run beside others stops depends on them, and such a run
+    // runs again alone.
+    let settle = |at: usize, within: bool, alone: bool, got: Decided| -> Decided {
+        if !(within && alone && got.2) {
+            return got;
+        }
+        let me = cone(at).expect("a safety cone");
+        let targets: Vec<Target> = vacuous_targets(jobs, covers, at).collect();
+        match me.system.decide_at_memory_limit(ts, engine_caps, &targets) {
+            Some(run) => {
+                drop(got);
+                on_set(at, run)
+            }
+            None => got,
+        }
     };
     // A safety cone decides its checks alone, so it stops once every one has failed: a check
     // it holds is then violated, so neither vacuous nor covering another. Under
@@ -1366,26 +1395,29 @@ pub(super) fn bfs_cones(
         }
         (verdict, vacuous, crowded, plains)
     };
-    let alone =
-        |at: usize, caps: Caps| from_set(at, caps, false).unwrap_or_else(|| explicit(at, caps));
+    let alone = |at: usize, caps: Caps| match from_set(at, caps, false, true) {
+        Ok(decided) => decided,
+        Err(within) => settle(at, within, true, explicit(at, caps)),
+    };
     // The verdict of the cone at `at`, the vacuous checks of it and of the cones it covers,
     // and the plain answers of the properties on its system, read off its run; the run is
     // dropped here.
     // A run that met the memory limit says `crowded`, the first run of a cone with partners
     // too: beside other runs it may stop where it completes alone, and the run after it
     // would then decide the cone where one job decides it on the complete run (claims N4, N17).
-    let decide = |at: usize, caps: Caps| -> (BfsCone, Vec<Diag>, bool, Vec<(usize, Plain)>) {
-        if let Some(decided) = from_set(at, caps, !partners[at].is_empty()) {
-            return decided;
-        }
+    let decide = |at: usize, caps: Caps, alone: bool| -> Decided {
+        let within = match from_set(at, caps, !partners[at].is_empty(), alone) {
+            Ok(decided) => return decided,
+            Err(within) => within,
+        };
         if partners[at].is_empty() {
-            return explicit(at, caps);
+            return settle(at, within, alone, explicit(at, caps));
         }
         let run = cone(at).expect("a safety cone").system.clone().run(caps);
         if !run.complete {
             let memory = crowded(&run);
             drop(run);
-            let (verdict, vacuous, crowded, plains) = explicit(at, caps);
+            let (verdict, vacuous, crowded, plains) = settle(at, within, alone, explicit(at, caps));
             return (verdict, vacuous, crowded || memory, plains);
         }
         partnered(at, run)
@@ -1404,7 +1436,9 @@ pub(super) fn bfs_cones(
     let open: Vec<usize> = (first.iter().copied())
         .filter(|at| !ran.iter().any(|(a, _, _)| a == at))
         .collect();
-    let decided = in_parallel(open.clone(), rdra_ish_core::jobs(), |at| decide(at, caps));
+    let decided = in_parallel(open.clone(), rdra_ish_core::jobs(), |at| {
+        decide(at, caps, false)
+    });
     // A run that met the memory limit runs again alone, with the whole room of the pool
     // (`Caps::alone`): where it stops then depends on the run alone, as at one job
     // (claims N4, N17).
@@ -1412,7 +1446,7 @@ pub(super) fn bfs_cones(
         let (verdict, vacuous, _, plains) = match crowded {
             true => {
                 drop((verdict, vacuous, plains));
-                decide(at, caps.alone())
+                decide(at, caps.alone(), true)
             }
             false => (verdict, vacuous, crowded, plains),
         };
