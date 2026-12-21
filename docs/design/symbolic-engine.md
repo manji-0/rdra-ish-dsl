@@ -495,9 +495,10 @@ there too. Both count projections and states, which do not depend on the machine
   in 0.86 s within 358 MB. A model of an authentication portal at two instances gave up on
   three cones in about 50 ms each, and explicit BFS stopped at a memory limit of 12 GiB;
   the engine now decides two of them, of 10,735,130,859 states, in under 2 s each, and the
-  third falls back when a reader's projection passes `ROW_CAP` (`fallback=wide`). A loser asks no more than before: within `BFS_CAP` the guard allows about one
-  projection per two states of the set so far, and stopped the losers the budget stopped
-  first (insurance-claim-ops' reduced cones of 0.8 to 4.6 M states, after 5 to 10 ms). On every
+  third falls back when a reader's projection passes `ROW_CAP` (`fallback=wide`). A loser
+  asks no more than before: within `BFS_CAP` the guard allows about one projection per two
+  states of the set so far, and stopped the losers the budget stopped first
+  (insurance-claim-ops' reduced cones of 0.8 to 4.6 M states, after 5 to 10 ms). On every
   sample at its `// expect` flags (104 runs) each cone falls back or is decided as before, and
   no cone gave up at the budget.
 - **Why the ceiling.** The ceiling bounds the time of a cone the engine cannot finish: oidc-auth's
