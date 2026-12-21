@@ -675,7 +675,12 @@ fn targets(model: &SemanticModel, rel: RelKind, from: &NodeRef, kind: &str) -> V
 }
 
 /// The ids of the `kind` nodes that reach `to` by `rel` relations, in relation order.
-fn sources(model: &SemanticModel, rel: RelKind, to: &NodeRef, kind: &str) -> Vec<String> {
+pub(super) fn sources(
+    model: &SemanticModel,
+    rel: RelKind,
+    to: &NodeRef,
+    kind: &str,
+) -> Vec<String> {
     linked(model, rel, kind, |r| (&r.to == to).then_some(&r.from))
 }
 

@@ -1459,3 +1459,57 @@ fn list_transition_site_is_file_and_line_from_a_loaded_project() {
         assert!(line.parse::<u32>().is_ok(), "{row}");
     }
 }
+
+const SCREEN_TRANSITION_MODEL: &str = r#"
+buc BucShop "購入"
+usecase Search "探す"
+usecase Pay "支払う"
+screen Top "トップ"
+screen Cart "カート"
+screen Done "完了"
+contains(BucShop, Search)
+contains(BucShop, Pay)
+displays(Search, Top)
+displays(Pay, Cart)
+navigates(Top, Cart).via(Search)
+navigates(Cart, Done).via(Pay)
+navigates(Done, Top)
+"#;
+
+/// One row per declared `navigates`, in declaration order; the `.via` use case and its BUCs
+/// are empty for one without `.via`, and the business order is not listed.
+#[test]
+fn list_screen_transition_has_a_row_per_navigates() {
+    let (ast, parse_errors) = rdra_ish_syntax::parse(SCREEN_TRANSITION_MODEL);
+    assert!(parse_errors.is_empty(), "parse errors: {parse_errors:?}");
+    let (model, diags) = rdra_ish_core::build_model(&ast);
+    assert!(diags.iter().all(|d| d.is_warning), "{diags:?}");
+    let csv = list_elements(&model, &ListKind::ScreenTransition, &ListFormat::Csv).unwrap();
+    assert_eq!(
+        csv,
+        "\
+from,to,usecase,usecase_label,bucs,site
+Top,Cart,Search,探す,BucShop,
+Cart,Done,Pay,支払う,BucShop,
+Done,Top,,,,
+"
+    );
+    let json = list_elements(&model, &ListKind::ScreenTransition, &ListFormat::Json).unwrap();
+    let rows: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(
+        rows[0],
+        serde_json::json!({
+            "from": "Top", "to": "Cart", "usecase": "Search",
+            "usecase_label": "探す", "bucs": "BucShop", "site": ""
+        })
+    );
+    assert_eq!(rows.as_array().unwrap().len(), 3);
+}
+
+#[test]
+fn list_screen_transition_without_navigates_says_so() {
+    let (ast, _) = rdra_ish_syntax::parse("screen Top \"トップ\"\n");
+    let (model, _) = rdra_ish_core::build_model(&ast);
+    let table = list_elements(&model, &ListKind::ScreenTransition, &ListFormat::Table).unwrap();
+    assert_eq!(table, "No screen transitions found.\n");
+}

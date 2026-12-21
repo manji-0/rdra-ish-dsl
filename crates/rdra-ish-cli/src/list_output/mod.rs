@@ -9,6 +9,7 @@ mod buc_roles;
 mod elements;
 mod node_ref;
 mod render;
+mod screen_transitions;
 mod transitions;
 
 use access::{format_actor_permission_audit, format_business_inputs, format_permission_callables};
@@ -19,6 +20,7 @@ pub(crate) use elements::{
     format_requirements, format_rules, format_usecases,
 };
 use render::{format_rows, format_sorted_id_labels};
+pub(crate) use screen_transitions::format_screen_transitions;
 pub(crate) use transitions::format_transitions;
 
 macro_rules! list_id_label {
@@ -88,6 +90,7 @@ pub(crate) fn list_elements(
         ListKind::BusinessInputs => format_business_inputs(model, format),
         ListKind::BucRoles => format_buc_roles(model, format),
         ListKind::Transition => format_transitions(model, None, format),
+        ListKind::ScreenTransition => format_screen_transitions(model, None, format),
         ListKind::Surface => Ok(rdra_ish_core::Surface::of(model).text()),
     }
 }

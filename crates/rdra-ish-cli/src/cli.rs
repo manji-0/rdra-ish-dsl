@@ -134,6 +134,8 @@ pub(crate) enum ListKind {
     BucRoles,
     /// State transitions: entity, column, from, to, use case, guards, actors and site, one per row
     Transition,
+    /// Screen transitions: each `navigates`, with its screens, `.via` use case, BUCs and site, one per row
+    ScreenTransition,
     /// The published surface (`exposes` and `shares`) as canonical text; takes no `--format`
     Surface,
 }
@@ -240,7 +242,7 @@ pub(crate) enum Commands {
     List {
         #[arg(required = true)]
         inputs: Vec<PathBuf>,
-        /// Element kind to list: actor, entity, requirement, adr, adr-impact, goal, nfr, quality, constraint, buc, flow, step, usecase, field, system, api, dto, variation, screen, event, timer, condition, rule, permission-callables, actor-permission-audit, business-inputs, buc-roles, transition, or surface
+        /// Element kind to list: actor, entity, requirement, adr, adr-impact, goal, nfr, quality, constraint, buc, flow, step, usecase, field, system, api, dto, variation, screen, event, timer, condition, rule, permission-callables, actor-permission-audit, business-inputs, buc-roles, transition, screen-transition, or surface
         #[arg(long, default_value = "actor")]
         kind: ListKind,
         /// Output format: table, json, csv, or markdown

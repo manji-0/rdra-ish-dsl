@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+
+- `list --kind screen-transition` writes the screen moves `navigates` declares, one row per
+  `navigates`: `from, to, usecase, usecase_label, bucs, site`, so a consumer can read a
+  model's screen transitions as data (`--format json` included).
+
 ### Fixed
 
 - A cone the symbolic engine leaves to explicit BFS no longer ends `not decided` when that

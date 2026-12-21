@@ -36,7 +36,7 @@ drops the `%%` header.
 | Which screen reaches which API, and which entities does it touch? | `diagram --kind robustness --buc <BucId>` | `references/usecase-and-flow.md` |
 | In what order does a use case run its guards, writes, and events? | `diagram --kind sequence --usecase <UcId>` (or `--buc <BucId>`) | `references/usecase-and-flow.md` |
 | In what order are a BUC's steps carried out? | `diagram --kind flow --buc <BucId>` | `references/usecase-and-flow.md` |
-| Which screen leads to which? | `diagram --kind screen --buc <BucId>` | `references/usecase-and-flow.md` |
+| Which screen leads to which? | `diagram --kind screen --buc <BucId>`; `list --kind screen-transition --format json` (the same moves as data) | `references/usecase-and-flow.md` |
 | How do the entities relate, and which hold a state model or variation? | `diagram --kind information` | `references/information-and-data.md` |
 | Which conditions select rules, and what values do the variations take? | `diagram --kind condition` | `references/information-and-data.md` |
 | What columns, keys, and cardinalities does the data have? | `diagram --kind er` (or `--entity <EntityId>`) | `references/information-and-data.md` |
