@@ -62,6 +62,17 @@ impl Classes {
         let (classified, count) = match got {
             Ok(got) => got,
             Err(why) => {
+                // A pool this cone filled alone stops S where the most nodes a store numbers
+                // stopped it before `--memory` bounded the stores: past `MOST_STATES` states,
+                // where an explicit run of S stops too.
+                let why = match why {
+                    NoPartition::Memory(n)
+                        if n > crate::lifecycle::MOST_STATES as u128 && !seen.crowded =>
+                    {
+                        NoPartition::PastBfs(n)
+                    }
+                    why => why,
+                };
                 if stats {
                     let states = match why {
                         NoPartition::Small(n)
@@ -87,7 +98,7 @@ impl Classes {
                     NoPartition::PastBfs(_) if !caps.s_up_to_h => Ok((Classified::Nothing, true)),
                     NoPartition::PastBfs(_) => explicit(false),
                     NoPartition::TooLarge => Ok((Classified::TooLarge, false)),
-                    NoPartition::Memory => explicit(seen.crowded),
+                    NoPartition::Memory(_) => explicit(seen.crowded),
                     NoPartition::Cost => Err(Fallback::Cost),
                     NoPartition::Limit | NoPartition::Small(_) | NoPartition::Bug(_) => {
                         explicit(false)
@@ -291,7 +302,7 @@ impl Classes {
                 | NoPartition::Small(_)
                 | NoPartition::OverCap(_)
                 | NoPartition::TooLarge
-                | NoPartition::Memory,
+                | NoPartition::Memory(_),
             ) => {
                 return skipped(Twin::SymbolicPartition, Skip::Stopped)
             }

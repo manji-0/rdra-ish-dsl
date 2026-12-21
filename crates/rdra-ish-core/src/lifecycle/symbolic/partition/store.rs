@@ -1,5 +1,9 @@
 //! The stores the refinement works in: interned sets and tuples, the relations as tries, and
 //! the map diagrams (`Maps`) with their node cap.
+//!
+//! Each store is charged to the engine's meter, which bounds it by the run's pool
+//! (`--memory`); the maps' node cap is the cost guard's (`refine_within`) or the most nodes
+//! their numbers name (`id_room`).
 
 use std::collections::HashMap;
 use std::mem::size_of;
@@ -26,9 +30,24 @@ pub(super) type Cell = (Option<u8>, Option<u8>);
 
 pub(super) const ZERO: u32 = 0;
 
-/// The most nodes the map store holds before the refinement gives up. One store at 34 M nodes
-/// held 7.8 GB on food-permit-ops at three instances.
-pub(super) const NODE_CAP: usize = 8_000_000;
+/// The most map nodes any store numbers: a node's number leaves its top bit to the loop marks'
+/// memo (`ops::DIFFERS`).
+pub(super) const MOST_IDS: usize = (1 << 31) - 1;
+
+/// The most nodes a map store over levels of `dom` values holds (`Maps::over` past it): within
+/// `MOST_IDS`, and a node's children's offset in `kids` is a `u32`. A limit of the
+/// representation, not of the refinement's resources: the pool (`--memory`) bounds the store
+/// long before it (one store of 34 M nodes held 7.8 GB on food-permit-ops at three instances).
+pub(super) fn id_room(dom: &[usize]) -> usize {
+    let widest = dom.iter().copied().max().unwrap_or(1).max(1);
+    MOST_IDS.min(u32::MAX as usize / widest)
+}
+
+/// The most nodes a map store whose meter charges no pool holds, as `read::ROW_CAP` bounds the
+/// readers there: with no pool nothing else bounds what it holds. Every command of the CLI
+/// charges its runs to a pool (`--memory`), so only the tests and a caller of the library
+/// with no pool, such as `export`'s reduced cones, meet this cap.
+pub(super) const NO_POOL_NODES: usize = 8_000_000;
 
 /// The end of a relation's trie: every level below is left as it is.
 pub(super) const END: u32 = u32::MAX;
@@ -278,15 +297,18 @@ pub(super) struct Maps {
     pub(super) kids: Vec<u32>,
     pub(super) unique: FastMap<Box<[u32]>, u32>,
     pub(super) scratch: Vec<u32>,
-    /// A node past `NODE_CAP` was asked for, or the meter refused the memory one needed:
-    /// every map made since is wrong.
+    /// A node past `cap` was asked for, or the meter refused the memory one needed: every map
+    /// made since is wrong.
     pub(super) over: bool,
     /// The bytes of the boxed keys of `unique`.
     keys: u64,
     slot: Option<Slot>,
-    /// The most nodes the store holds: `NODE_CAP`, or fewer under the cost guard of
+    /// The most nodes the store holds: `room`, or fewer under the cost guard of
     /// `refine_within`.
     pub(super) cap: usize,
+    /// The most nodes it may hold at all: what its numbers name (`id_room`), and
+    /// `NO_POOL_NODES` at the most when its meter charges no pool.
+    pub(super) room: usize,
 }
 
 impl Maps {
@@ -304,10 +326,15 @@ impl Maps {
             keys: self.keys,
             slot: None,
             cap: self.cap,
+            room: self.room,
         }
     }
 
     pub(super) fn new(dom: Vec<usize>, meter: Option<&Arc<Meter>>) -> Maps {
+        let room = match meter.is_some_and(|m| m.pooled()) {
+            true => id_room(&dom),
+            false => id_room(&dom).min(NO_POOL_NODES),
+        };
         Maps {
             dom,
             lvl: vec![u32::MAX],
@@ -318,19 +345,20 @@ impl Maps {
             over: false,
             keys: 0,
             slot: meter.map(|m| m.slot(Part::Partition)),
-            cap: NODE_CAP,
+            cap: room,
+            room,
         }
     }
 
-    /// This store, holding at most `cap` nodes, `NODE_CAP` at the most.
+    /// This store, holding at most `cap` nodes, `room` at the most.
     pub(super) fn capped(mut self, cap: usize) -> Maps {
-        self.cap = cap.min(NODE_CAP);
+        self.cap = cap.min(self.room);
         self
     }
 
-    /// Whether the store stopped at a cap below `NODE_CAP`: the cost guard's.
+    /// Whether the store stopped at a cap below `room`: the cost guard's.
     pub(super) fn costly(&self) -> bool {
-        self.over && self.cap < NODE_CAP && self.lvl.len() >= self.cap
+        self.over && self.cap < self.room && self.lvl.len() >= self.cap
     }
 
     /// The bytes the store holds once it holds one node more of `d` children.
@@ -417,4 +445,28 @@ pub(super) fn copy(
         to.over = true;
     }
     r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::memory::{MemoryPool, MemorySize};
+
+    /// With no pool to bound it, a store holds at most `NO_POOL_NODES` nodes, and the cost
+    /// guard's cap stays within that; a meter that charges a pool lifts the cap to what the
+    /// store's numbers name.
+    #[test]
+    fn a_store_with_no_pool_holds_at_most_no_pool_nodes() {
+        let dom = vec![4; 3];
+        assert!(NO_POOL_NODES < id_room(&dom));
+        let alone = Meter::new(None);
+        for meter in [None, Some(&alone)] {
+            let m = Maps::new(dom.clone(), meter);
+            assert_eq!(m.room, NO_POOL_NODES);
+            assert_eq!(m.capped(usize::MAX).cap, NO_POOL_NODES);
+        }
+        let pool = MemoryPool::for_command(MemorySize::from_bytes(1 << 30).unwrap(), "--memory");
+        let pooled = Meter::new(Some(pool));
+        assert_eq!(Maps::new(dom.clone(), Some(&pooled)).room, id_room(&dom));
+    }
 }

@@ -52,7 +52,6 @@ pub(super) fn on_set<T>(
     r: &mut Reached,
     f: impl FnOnce(&mut Ops, u32) -> Result<T, Stop>,
 ) -> Result<T, Stop> {
-    r.mdd.cap_by_pool();
     let whole = r.root;
     let got = {
         let mut ops = Ops::new(&mut r.mdd, &r.rels);

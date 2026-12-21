@@ -150,7 +150,7 @@ fn same(
 
 /// The `shadow` twin of the recanon split (`split.rs`): `reach` of `ts` with each non-steady
 /// T action learned whole, on its reads plus the class key with `recanon` (`Kind::Recanon`),
-/// under no call budget, held to `got`, the set learned split. Both are the least set closed
+/// under the whole work budget (`WORK`), held to `got`, the set learned split. Both are the least set closed
 /// under one relation, so when both finish they are one set over one order. A split set that
 /// gave up on a class, a cell read outside the reads or a value outside its domain where the
 /// reference finished, or one that finished where the reference gave up so, means the class
@@ -174,7 +174,7 @@ pub(super) fn split_twin(
         Err(_) => return,
     }
     let whole = super::Budget {
-        calls: crate::lifecycle::symbolic::MOST_CALLS,
+        work: crate::lifecycle::symbolic::WORK,
         states: u128::MAX,
         cost: false,
         split: false,

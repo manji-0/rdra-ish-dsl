@@ -1,7 +1,7 @@
 use super::{arms, ArmTaken, View};
 use crate::lifecycle::findings::Taken;
 use crate::lifecycle::symbolic::learn::{reach_with, Budget, Order, Refine};
-use crate::lifecycle::symbolic::MOST_CALLS;
+use crate::lifecycle::symbolic::WORK;
 use crate::lifecycle::tests::{ent, system_from};
 use crate::lifecycle::{Bounds, Caps, LabelledEdges};
 
@@ -21,7 +21,7 @@ fn item_arms(src: &str) -> Vec<ArmTaken> {
     assert_eq!(ts.state_model_findings(item, &graph).arms, explicit);
 
     for refine in [Refine::Never, Refine::Always] {
-        let reached = reach_with(&ts, Budget::calls(MOST_CALLS), refine, Order::Actions).unwrap();
+        let reached = reach_with(&ts, Budget::work(WORK), refine, Order::Actions).unwrap();
         let symbolic = arms(&View::new(&ts, &reached), item);
         assert_eq!(symbolic.unwrap(), explicit);
     }
