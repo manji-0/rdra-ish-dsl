@@ -33,14 +33,24 @@ pub(super) fn invariants(v: &View, checks: &Checks) -> Result<(), Stop> {
     Ok(())
 }
 
+/// Why a reference that stopped short (`Stop::Wide`) left its call unchecked: the memory pool
+/// refused its rows, a limit of the run (`Skip::Stopped`), or it passed `ROW_CAP` with no pool.
+fn skip_of(v: &View) -> crate::shadow::Skip {
+    match v.over() {
+        true => crate::shadow::Skip::Stopped,
+        false => crate::shadow::Skip::OverCap,
+    }
+}
+
 /// Holds the per-binding reader's verdict, `found`, to `invariants`'; a reference past
-/// `ROW_CAP` rows is skipped over its cap.
+/// `ROW_CAP` rows is skipped over its cap, and one the memory pool refused stopped
+/// (`skip_of`).
 pub(super) fn invariants_twin(v: &View, checks: &Checks, found: bool) {
-    use crate::shadow::{compared, skipped, Skip, Twin};
+    use crate::shadow::{compared, skipped, Twin};
     let reference = match invariants(v, checks) {
         Ok(()) => false,
         Err(Stop::Found(_)) => true,
-        Err(Stop::Wide) => return skipped(Twin::SymbolicInvariants, Skip::OverCap),
+        Err(Stop::Wide) => return skipped(Twin::SymbolicInvariants, skip_of(v)),
         Err(Stop::NoTrace) => unreachable!("the reference reads no trace"),
     };
     assert!(
@@ -63,7 +73,7 @@ pub(super) fn vacuous_twin(
     name: &str,
     found: bool,
 ) {
-    use crate::shadow::{compared, skipped, Skip, Twin};
+    use crate::shadow::{compared, skipped, Twin};
     let ts = v.ts;
     let inv = (ts.invariants.iter())
         .find(|x| x.name == name)
@@ -71,7 +81,7 @@ pub(super) fn vacuous_twin(
     let preds: Vec<&Pred> = inv.premises.iter().map(|p| &p.pred).collect();
     let stored = match v.stored(&pred_cells(ts, &inv.binders, &preds)) {
         Ok(stored) => stored.into_inner(),
-        Err(_) => return skipped(Twin::SymbolicVacuity, Skip::OverCap),
+        Err(_) => return skipped(Twin::SymbolicVacuity, skip_of(v)),
     };
     let reference = whole
         .vacuity(t, &SetRun::whole(v, checks, stored))

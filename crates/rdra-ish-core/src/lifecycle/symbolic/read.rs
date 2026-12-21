@@ -154,6 +154,12 @@ pub(super) struct View<'a> {
 }
 
 impl<'a> View<'a> {
+    /// Whether the memory pool refused what a reader would hold, which voids the decision.
+    #[cfg(feature = "shadow")]
+    pub(super) fn over(&self) -> bool {
+        self.r.meter().over()
+    }
+
     pub(super) fn new(ts: &'a TransitionSystem, r: &'a Reached) -> View<'a> {
         let mut acts: Vec<ActMoves> = (0..ts.actions.len()).map(|_| ActMoves::default()).collect();
         let mut add = |g: usize, params: &'a [u8], key: &'a [u8], written: &'a [usize], values| {
