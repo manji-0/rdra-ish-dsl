@@ -346,8 +346,8 @@ impl SymPartition {
     }
 
     /// Why the stores stopped after `refine` returned, as `refine` would have: `cycle_blocks`
-    /// makes maps in the store and memos charged beside them, and once the store passes
-    /// `NODE_CAP` or the pool refuses a map or a memo, every map made from then on is `ZERO`,
+    /// makes maps in the store and memos charged beside them, and once the store passes its
+    /// cap or the pool refuses a map or a memo, every map made from then on is `ZERO`,
     /// so its blocks may miss some that loop; a walk of `moves` the pool refused misses
     /// pairs. `None` while every map and pair is right.
     pub(crate) fn stopped(&self) -> Option<Stop> {
@@ -446,7 +446,7 @@ impl Labels {
 
 /// Why `refine` stopped.
 pub(crate) enum Stop {
-    /// The map store passed `NODE_CAP`.
+    /// The map store passed the most nodes its numbers name (`store::id_room`).
     Nodes,
     /// The run's memory pool refused what the stores would hold (`meter.rs`).
     Memory,
@@ -459,7 +459,7 @@ pub(crate) enum Stop {
 /// The partition of `r`, the engine's set of `ts`, refining the labels of `key` (cells), stable
 /// under the silent moves (divergence-blind stuttering) and the rises (strongly); `is_rise`
 /// per action.
-/// Stops when the map store passes `NODE_CAP`, or once a round has more than `most_blocks`
+/// Stops when the pool refuses a store or a memo, or once a round has more than `most_blocks`
 /// blocks: each round only splits blocks, so the partition would have more too.
 #[cfg(test)]
 pub(super) fn refine(
@@ -744,7 +744,7 @@ pub(super) fn refine_within(
         blocks = now;
     }
     // The readers make maps in the last store: the guard held the refinement alone.
-    rf.m.cap = store::NODE_CAP;
+    rf.m.cap = rf.m.room;
     Ok(SymPartition {
         root: p,
         blocks,
@@ -761,7 +761,7 @@ pub(super) fn refine_within(
 }
 
 /// Why the stores stopped: the meter's refusal, else the cost guard's cap when a store
-/// stopped at it (`costly`), else `NODE_CAP`.
+/// stopped at it (`costly`), else the most nodes a store numbers (`store::id_room`).
 fn stop_at(r: &Reached, costly: bool) -> Stop {
     match (r.meter().over(), costly) {
         (true, _) => Stop::Memory,

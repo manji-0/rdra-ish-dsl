@@ -24,12 +24,14 @@ pub(super) const EMPTY: u32 = 0;
 /// The set of the one empty row: the terminal below level 0.
 pub(super) const ONE: u32 = 1;
 
-/// The most nodes a diagram holds before it stops making them (`Mdd::full`). It bounds the
-/// diagram's memory, at about 30 bytes a node of three children, and with it the memos of
-/// saturation, which hold a few entries per node a round makes; it does not tell the cones
-/// that gain from those that lose, which the cost guard does (`learn::over_cost`). The largest
-/// diagram the gate prototype built on the samples made 218 k nodes (#256).
-pub(super) const NODE_CAP: usize = 4_000_000;
+/// The most nodes a diagram over levels of `dom` values holds (`Mdd::full` past it): a node's
+/// number and its children's offset in `kids` are `u32`s. A limit of the representation, not
+/// of the engine's resources: the pool (`--memory`) bounds what the diagram holds, and the
+/// work budget what the set's diagram makes (`Mdd::make_at_most`), long before it.
+pub(super) fn id_room(dom: &[usize]) -> usize {
+    let widest = dom.iter().copied().max().unwrap_or(1).max(1);
+    u32::MAX as usize / widest
+}
 
 pub(super) struct Mdd {
     /// Per level, how many values it has.
@@ -42,14 +44,18 @@ pub(super) struct Mdd {
     /// Every node but the terminals, filed under `hash` of its level and children.
     unique: HashTable<u32>,
     union_memo: FastMap<(u32, u32), u32>,
-    /// The cap of nodes held, `NODE_CAP` but in tests.
+    /// The cap of nodes held, `id_room` but in tests.
     cap: usize,
+    /// The most nodes the diagram may have made (`made`): what the work budget leaves the
+    /// set's diagram while saturation runs (`make_at_most`), else `usize::MAX`.
+    most_made: usize,
     /// The nodes `collect` dropped.
     dropped: usize,
     /// The most nodes held at once, as of the last `collect`.
     peak: usize,
-    /// A node past `cap` was asked for, or the meter refused the memory one needed: `mk` gave
-    /// `EMPTY` in its place, so every result since is wrong and the caller gives up.
+    /// A node past `cap` or `most_made` was asked for, or the meter refused the memory one
+    /// needed: `mk` gave `EMPTY` in its place, so every result since is wrong and the caller
+    /// gives up.
     pub(super) full: bool,
     /// What the diagram holds of the engine's meter (`metered`), set before it grows.
     slot: Option<Slot>,
@@ -57,18 +63,21 @@ pub(super) struct Mdd {
 
 impl Mdd {
     pub(super) fn new(dom: Vec<usize>) -> Mdd {
-        Mdd::with_cap(dom, NODE_CAP)
+        let cap = id_room(&dom);
+        Mdd::with_cap(dom, cap)
     }
 
+    /// A diagram that holds at most `cap` nodes, at most `id_room`.
     pub(super) fn with_cap(dom: Vec<usize>, cap: usize) -> Mdd {
         Mdd {
+            cap: cap.min(id_room(&dom)),
             dom,
             lvl: vec![u32::MAX, u32::MAX],
             off: vec![0, 0],
             kids: Vec::new(),
             unique: HashTable::new(),
             union_memo: HashMap::default(),
-            cap,
+            most_made: usize::MAX,
             dropped: 0,
             peak: 0,
             full: false,
@@ -140,15 +149,10 @@ impl Mdd {
         self.dropped + self.lvl.len()
     }
 
-    /// Lifts the cap of nodes held from `NODE_CAP` to the most a node's number and its
-    /// children's offset can name, when the diagram's meter charges a pool: the pool then bounds
-    /// the diagram, which charges each growth before it makes it. A diagram with no pool keeps
-    /// its cap.
-    pub(super) fn cap_by_pool(&mut self) {
-        if self.meter().is_some_and(|m| m.pooled()) {
-            let widest = self.dom.iter().copied().max().unwrap_or(1).max(1);
-            self.cap = self.cap.max(u32::MAX as usize / widest);
-        }
+    /// Lets the diagram make nodes while `made` stays below `most`; past it `mk` makes the
+    /// diagram `full`. `usize::MAX` lifts the limit, not `full`.
+    pub(super) fn make_at_most(&mut self, most: usize) {
+        self.most_made = most;
     }
 
     /// Sets the cap of nodes held.
@@ -188,6 +192,10 @@ impl Mdd {
             return n;
         }
         if self.lvl.len() >= self.cap {
+            self.full = true;
+            return EMPTY;
+        }
+        if self.made() >= self.most_made {
             self.full = true;
             return EMPTY;
         }
