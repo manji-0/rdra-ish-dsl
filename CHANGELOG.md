@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A cone the symbolic engine leaves to explicit BFS no longer ends `not decided` when that
+  run stops at `--memory`: the engine decides it as it decides a cone past 100,000,000
+  states, with the same output. This covers a cone a later pass reads (`fallback=shared`),
+  one with a vacuous rule, a state no state holds or an arm never taken
+  (`fallback=found_<reader>`), and one the cost guard stopped whose run up to the cost cap
+  stops at the limit first. A guarded panel of 9,440,257 states at `--memory 1GiB` ended
+  `not decided`; it now ends `ok`, the engine taking 6 ms after the 8 s explicit run
+  ([the BFS cap](docs/design/symbolic-engine.md#the-bfs-cap)).
+
 ## v5.2.0 - 2026-12-21
 
 A minor release. The symbolic engine decides more cones itself: it leaves a cone to explicit

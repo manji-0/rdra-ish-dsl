@@ -2857,7 +2857,7 @@ fit where the cone's run stopped: the engine counted it at no more states than t
 stored, or could not count it. A count the engine's cost guard stops (`FromSet::CostCap`)
 runs explicitly up to the cost cap first (`symbolic/mod.rs::COST_CAP`, 8,000,000 states,
 when that is below the run's state cap): a run that ends within the cap is the retry's run,
-and one the cap stops is dropped, after which the engine decides `C'` without the guard
+and one the cap or the memory limit stops is dropped, after which the engine decides `C'` without the guard
 (`classes.rs::TransitionSystem::from_set_past_cost_cap`), or `C'` runs explicitly as when the
 engine could not count it. A retry that does not decide leaves the cone's verdict and line
 as they were. The TLA+ module of the cone stays the cone's own. Evidence beyond the proof: the

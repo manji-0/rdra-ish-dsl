@@ -39,7 +39,7 @@ use super::explore::ComponentRun;
 use certify::{certify, Failed};
 use learn::{reach, Reached};
 
-pub(crate) use decide::decide;
+pub(crate) use decide::{decide, decide_at_memory_limit, Decided, Fallback};
 pub(crate) use learn::GaveUp;
 pub(crate) use meter::last_held;
 

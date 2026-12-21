@@ -3422,6 +3422,65 @@ fn the_symbolic_engine_decides_a_standalone_safety_cone_past_the_states_bfs_numb
     );
 }
 
+/// `verify_engine_bfs_cap`'s output without the symbolic engine's lines, which name the route.
+fn without_engine_lines((stdout, stderr): (String, String)) -> (String, String) {
+    let stderr = (stderr.lines())
+        .filter(|l| !l.starts_with("symbolic: "))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    (stdout, stderr)
+}
+
+/// A cone the engine leaves to explicit BFS within `symbolic::bfs_cap`, whose explicit run
+/// stops at the memory limit, is decided by the engine as past the cap (owner decision 2): it
+/// prints, to the byte, what it prints under a cap of 100 states (`RDRA_ISH_SYMBOLIC_BFS_CAP`),
+/// where the engine decides it at once. With the engine off the cone stops at the limit and is
+/// not decided.
+///
+/// - `guarded_panel(6, false)`'s Panel cone of 9,313 states, which the entity pass runs for the
+///   safety pass (`fallback=shared`), at `512KiB`.
+/// - `standalone_panel(6, true)`'s rule cone of 9,313 states with a vacuous rule, which the
+///   safety pass runs alone (`fallback=shared` in `decide_past_bfs`), at `192KiB`: its explicit
+///   run stops at the limit beside others and again alone, and the engine then decides it,
+///   with the vacuous rule's warning. The entity cone, which holds `note`, stops at the limit
+///   either way: the engine's own structures pass it.
+/// - `toggle_panel(5)` with a status `void` that nothing enters, a state no state holds
+///   (`fallback=found_witness`), at `256KiB`.
+#[test]
+fn the_symbolic_engine_decides_a_cone_within_its_bfs_cap_that_explicit_bfs_stops_at_the_memory_limit(
+) {
+    let dir = scratch("symbolic_engine_within_bfs_cap_memory");
+    std::fs::create_dir_all(dir.join("no-tools")).unwrap();
+    let void = toggle_panel(5).replacen("Enum(open, done)", "Enum(open, done, void)", 1)
+        + "transitions(Reopen, Panel.status, void -> open)\n";
+    let cases = [
+        ("guarded6", guarded_panel(6, false), "512KiB", 9_313),
+        ("standalone6", standalone_panel(6, true), "192KiB", 9_313),
+        ("void5", void, "256KiB", 4_161),
+    ];
+    for (name, text, memory, n) in cases {
+        let model = dir.join(format!("{name}.rdra"));
+        std::fs::write(&model, text).unwrap();
+        let args = ["--memory", memory];
+        let (stdout, stderr) = verify_engine(&dir, &model, &args, false);
+        let at = format!("symbolic: decided count={n} ");
+        assert!(
+            (stderr.lines()).any(|l| l.starts_with(&at) && l.contains(" at=memory_limit ")),
+            "{name}: {stderr}"
+        );
+        let past = verify_engine_bfs_cap(&dir, &model, &args, false, Some("100"));
+        assert!(!past.1.contains("at=memory_limit"), "{name}: {}", past.1);
+        let on = without_engine_lines((stdout, stderr));
+        assert_eq!(on, without_engine_lines(past), "{name}");
+        let (off, stderr) = verify_engine(&dir, &model, &args, true);
+        assert!(
+            stderr.lines().any(|l| l == "result: not decided"),
+            "{name}: {stderr}"
+        );
+        assert_ne!(off, on.0, "{name}");
+    }
+}
+
 /// Runs `verify` with the proof, z3 from the caller's PATH, no certificate cache and no TLC jar.
 fn verify_proving(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
