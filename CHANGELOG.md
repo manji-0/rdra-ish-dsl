@@ -1,6 +1,13 @@
 # Changelog
 
-## Unreleased
+## v5.2.0 - 2026-12-21
+
+A minor release. The symbolic engine decides more cones itself: it leaves a cone to explicit
+BFS only up to 100,000,000 states, stops at its cost guard rather than after a fixed number of
+projections, bounds a reader's rows by `--memory`, and prints the counterexamples, vacuous
+rules and arms never taken it finds on a run a later pass reads. Cones that ran for minutes or
+hours explicitly are now decided in seconds, with the same counts, verdicts and warnings. The
+GitHub release no longer ships an Intel macOS binary.
 
 ### Changed
 
