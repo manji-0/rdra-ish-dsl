@@ -27,19 +27,59 @@ use crate::lifecycle::findings::{ActionRuns, ArmTaken, Runs, TakesArm, ValueWitn
 use crate::lifecycle::types::{ActId, Effect, EntId, Pred, Value, VarId};
 use crate::lifecycle::{States, TransitionSystem};
 
-use super::learn::Reached;
+use super::learn::{rows_bytes, Reached};
 use super::mdd::Mdd;
+use super::meter::{boxed, vec, Part, Slot};
 
 #[cfg(test)]
 mod guarded_arms;
 
-/// The most distinct rows a reader reads of one projection: past it the cone runs explicitly.
+/// The most distinct rows a reader reads of one projection when the run has no memory pool:
+/// past it the cone runs explicitly. Under a pool the pool bounds them (`Held`).
 pub(super) const ROW_CAP: u128 = 1 << 20;
+
+/// A projection's cells, by descending level, and its distinct rows on them.
+pub(super) type Rows = (Vec<usize>, Vec<Vec<u8>>);
+
+/// What a reader holds of R, charged to the engine's meter as a projection while it holds it.
+pub(super) struct Held<T> {
+    value: T,
+    _slot: Option<Slot>,
+}
+
+impl<T> Held<T> {
+    /// What it holds, no longer charged.
+    pub(super) fn into_inner(self) -> T {
+        self.value
+    }
+}
+
+impl<T> std::ops::Deref for Held<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.value
+    }
+}
+
+/// A slot of `m`'s meter holding `bytes`, when the meter charges a pool; `None` with no pool.
+/// A refusal stops the reader (`Stop::Wide`) and leaves the meter over, so the cone gives up
+/// for memory (`decide`).
+fn charge(m: &Mdd, bytes: u64) -> Result<Option<Slot>, Stop> {
+    let Some(meter) = m.meter().filter(|m| m.pooled()) else {
+        return Ok(None);
+    };
+    let mut slot = meter.slot(Part::Projection);
+    match slot.set(bytes) {
+        true => Ok(Some(slot)),
+        false => Err(Stop::Wide),
+    }
+}
 
 /// Why a reader stopped short of a verdict.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Stop {
-    /// A projection passed `ROW_CAP` rows, or a diagram the node cap.
+    /// A projection passed `ROW_CAP` rows or the memory pool, or a diagram the node cap.
     Wide,
     /// The reader found a finding, which explicit BFS reports with its trace.
     Found(Reader),
@@ -114,6 +154,12 @@ pub(super) struct View<'a> {
 }
 
 impl<'a> View<'a> {
+    /// Whether the memory pool refused what a reader would hold, which voids the decision.
+    #[cfg(feature = "shadow")]
+    pub(super) fn over(&self) -> bool {
+        self.r.meter().over()
+    }
+
     pub(super) fn new(ts: &'a TransitionSystem, r: &'a Reached) -> View<'a> {
         let mut acts: Vec<ActMoves> = (0..ts.actions.len()).map(|_| ActMoves::default()).collect();
         let mut add = |g: usize, params: &'a [u8], key: &'a [u8], written: &'a [usize], values| {
@@ -178,8 +224,12 @@ impl<'a> View<'a> {
     }
 
     /// R on `cells`: its distinct rows, each filled into a whole state.
-    pub(super) fn states(&self, cells: &[usize]) -> Result<Vec<State>, Stop> {
-        let (cells, rows) = self.project(cells)?;
+    pub(super) fn states(&self, cells: &[usize]) -> Result<Held<Vec<State>>, Stop> {
+        let p = self.project(cells)?;
+        let (cells, rows) = &*p;
+        let n = rows.len();
+        let bytes = vec::<State>(n) + n as u64 * boxed(self.r.fill.len());
+        let slot = charge(&self.r.mdd, bytes)?;
         let fill = |row: &Vec<u8>| {
             let mut s = self.r.fill.clone();
             for (&c, &v) in cells.iter().zip(row) {
@@ -187,16 +237,23 @@ impl<'a> View<'a> {
             }
             State(s.into_boxed_slice())
         };
-        Ok(rows.iter().map(fill).collect())
+        Ok(Held {
+            value: rows.iter().map(fill).collect(),
+            _slot: slot,
+        })
     }
 
     /// `states`, stored.
-    pub(super) fn stored(&self, cells: &[usize]) -> Result<States, Stop> {
-        Ok(self.states(cells)?.into_iter().collect())
+    pub(super) fn stored(&self, cells: &[usize]) -> Result<Held<States>, Stop> {
+        let Held { value, _slot } = self.states(cells)?;
+        Ok(Held {
+            value: value.into_iter().collect(),
+            _slot,
+        })
     }
 
     /// The distinct rows of R on `cells`, by descending level, and the cells in that order.
-    fn project(&self, cells: &[usize]) -> Result<(Vec<usize>, Vec<Vec<u8>>), Stop> {
+    fn project(&self, cells: &[usize]) -> Result<Held<Rows>, Stop> {
         project_rows(&self.r.mdd, self.r.root, &self.r.level_of, cells)
     }
 
@@ -236,7 +293,7 @@ impl<'a> View<'a> {
                 let mut cells = reads.clone();
                 cells.extend_from_slice(w);
                 cells.extend_from_slice(extra);
-                for s in self.states(&cells)? {
+                for s in self.states(&cells)?.iter() {
                     key.clear();
                     key.extend(reads.iter().map(|&c| s.0[c]));
                     let Some(moves) = by_key.get(&key[..]) else {
@@ -250,7 +307,7 @@ impl<'a> View<'a> {
                         for (&c, &v) in written.iter().zip(values) {
                             t.0[c] = v;
                         }
-                        if f(&cells, &s, params, &t) {
+                        if f(&cells, s, params, &t) {
                             return Ok(true);
                         }
                     }
@@ -262,14 +319,15 @@ impl<'a> View<'a> {
 }
 
 /// The distinct rows of the set `root` of `m`, R's diagram whose levels `level_of` gives per
-/// cell, on `cells`, by descending level, and the cells in that order. Past `ROW_CAP` rows,
+/// cell, on `cells`, by descending level, and the cells in that order, charged to `m`'s meter
+/// while held. Past what its pool lets the rows hold, or past `ROW_CAP` rows with no pool,
 /// `Stop::Wide`.
 pub(super) fn project_rows(
     m: &Mdd,
     root: u32,
     level_of: &[usize],
     cells: &[usize],
-) -> Result<(Vec<usize>, Vec<Vec<u8>>), Stop> {
+) -> Result<Held<Rows>, Stop> {
     let mut cells = cells.to_vec();
     cells.sort_by_key(|&c| Reverse(level_of[c]));
     cells.dedup();
@@ -281,10 +339,17 @@ pub(super) fn project_rows(
     let dom = (0..k).map(|l| m.dom(level_of[cells[k - 1 - l]])).collect();
     let mut p = Mdd::new(dom);
     let root = m.project(root, &mut p, &at);
-    if p.full || p.count(root).is_none_or(|n| n > ROW_CAP) {
+    let Some(n) = p.count(root).filter(|_| !p.full) else {
+        return Err(Stop::Wide);
+    };
+    let slot = charge(m, rows_bytes(n, k))?;
+    if slot.is_none() && n > ROW_CAP {
         return Err(Stop::Wide);
     }
-    Ok((cells, p.rows(root)))
+    Ok(Held {
+        value: (cells, p.rows(root)),
+        _slot: slot,
+    })
 }
 
 /// The cells of every slot of `var`.
@@ -340,7 +405,7 @@ pub(super) fn witnesses(v: &View, e: EntId) -> Result<Vec<ValueWitness>, Stop> {
     for &(var, _) in &targets {
         cells_of(ts, var, &mut cells);
     }
-    Ok(ts.witnesses(e, &targets, &v.stored(&cells)?, true))
+    Ok(ts.witnesses(e, &targets, &*v.stored(&cells)?, true))
 }
 
 /// `state_model_findings`' runs of `e` on R: an action that never runs is a finding.
@@ -393,11 +458,11 @@ fn binding_at(
             .map(|((e, &slot), _)| ts.offset(ts.entity(*e).exists) + usize::from(slot))
             .collect();
         ts.pred_cells_bound(pred, &[], &binding, &mut cells);
-        for s in v.states(&cells)? {
+        for s in v.states(&cells)?.iter() {
             let present = rows().all(|((e, &slot), _)| s.is_present(ts, *e, usize::from(slot)));
             env.bound.clone_from(&binding);
-            if present && ts.eval(pred, &s, &mut env) == holds {
-                return Ok(Some(seen(&cells, &s)));
+            if present && ts.eval(pred, s, &mut env) == holds {
+                return Ok(Some(seen(&cells, s)));
             }
         }
         // The next binding, the last read binder first.
@@ -646,7 +711,7 @@ pub(super) fn vacuous(
     let run = SetRun {
         view: v,
         checks,
-        stored: v.stored(&[])?,
+        stored: v.stored(&[])?.into_inner(),
         whole: false,
         ends,
         stop: std::cell::Cell::new(None),

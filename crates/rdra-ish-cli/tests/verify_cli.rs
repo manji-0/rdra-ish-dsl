@@ -2925,6 +2925,49 @@ fn the_symbolic_engine_asks_past_fifty_thousand_projections_within_its_cost_guar
     );
 }
 
+/// `finish_panel(read, free)` with a third status, closed, that Finish enters from done when
+/// column `b{read}` is clear (`.when(Late)`): an arm the arms reader reads on the projection
+/// onto Finish's reads, `3 * 2^(read+1)` rows, while a row reaches `3 * 2^(read+free)` values.
+fn late_panel(read: usize, free: usize) -> String {
+    let out = finish_panel(read, free).replace("Enum(open, done)", "Enum(open, done, closed)");
+    out + &format!(
+        "condition Late \"遅れ\"\nholds(Late, Panel.b{read} == false)\n\
+         transitions(Finish, Panel.status, done -> closed).when(Late)\n\
+         transitions(Reopen, Panel.status, closed -> open)\n"
+    )
+}
+
+/// A reader's projection is bounded by `--memory`, as the engine's other structures are, not
+/// by a count of rows. The arms reader reads `late_panel(18, 4)` on about 1.57 M rows, past
+/// `ROW_CAP` (1,048,576), and the engine decides its cone of 12,582,913 states; the cone went
+/// to explicit BFS at the row cap. Under `--memory 200MiB` the set fits (it holds 178 MiB at
+/// most), the rows pass the pool, and the engine gives up for memory.
+#[test]
+fn a_readers_rows_are_bounded_by_the_memory_limit() {
+    let dir = scratch("symbolic_engine_rows_by_memory");
+    std::fs::create_dir_all(dir.join("no-tools")).unwrap();
+    let model = dir.join("late18.rdra");
+    std::fs::write(&model, late_panel(18, 4)).unwrap();
+    let one = ["--instance-count", "1"];
+    let (stdout, stderr) = verify_engine(&dir, &model, &one, false);
+    assert!(
+        stderr.contains("symbolic: decided count=12582913 "),
+        "{stderr}"
+    );
+    assert!(
+        stdout.contains("state models (BFS on 1 entity cone): 1 state model, 3 states witnessed, 0 deadlocks, 0 use cases that never run"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("result: ok"), "{stdout}");
+    let small = ["--instance-count", "1", "--memory", "200MiB"];
+    let (_, stderr) = verify_engine(&dir, &model, &small, false);
+    assert!(
+        (stderr.lines()).any(|l| l.starts_with("symbolic: fallback=gave_up_memory ")
+            && l.contains(" projection_mib=168.0 ")),
+        "{stderr}"
+    );
+}
+
 /// The symbolic engine's structures are charged to `--memory`, as explicit BFS's store is: the
 /// cone of 4,295,032,833 states it decides in about 1 MiB at `256MiB`, it gives up on for
 /// memory at `64KiB`, and the cone runs explicitly, which stops at the limit.
