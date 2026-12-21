@@ -325,6 +325,14 @@ jobs:
         # group rules is the witness of the rules kept without one of their own; it runs
         # here alone: about 3 s in release, a minute in debug.
         run: cargo test --release -p rdra-ish-core --lib -- symmetry::witnesses symmetry::snapshot
+      - name: The symbolic engine decides cones past its old call budget and row cap
+        if: matrix.part == 'models'
+        # Under a second each in release, about 300 s each in debug (main run 50785025109),
+        # so the debug test step skips them (scripts/diff-test.sh, release_only).
+        run: >-
+          cargo test --release -p rdra-ish-cli --test verify_cli --
+          the_symbolic_engine_asks_past_fifty_thousand_projections_within_its_cost_guard
+          a_readers_rows_are_bounded_by_the_memory_limit
       - name: The reduced-unreduced comparison gets each saved output pair right
         if: matrix.part == 'models'
         run: python3 -I scripts/reduction-diff.py selfcheck
