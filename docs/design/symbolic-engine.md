@@ -850,9 +850,10 @@ heavier cones and for the deadlock check after BFS.
 caps (`scripts/symbolic-diff.sh`, 104 runs, the same output, and the same `decided`,
 `fallback` and partition lines as before): every capped run ends, the largest a cone of
 4,580,087 states (insurance-claim-ops' reduced cone, which the cost cap ran explicitly too),
-and the largest S the guard stops has 708,940 states. Those S used to take the route again
-without the guard at once; they now run explicitly first, as their count is within the rule,
-and each one prints the same classes.
+and the largest S the guard stops has 708,940 states, which ran explicitly under the cap of
+4,000,000 states before and runs explicitly under the rule's caps now. The samples set no
+`--memory`, so the rule's room is half the default pool's, far above the store of any of
+those runs.
 
 **Measured.** Release builds of main (62a596f2) and of the rule, one run at a time, on a
 macOS machine of 18 cores, `verify --no-prove`; memory is the peak physical footprint
@@ -869,6 +870,11 @@ macOS machine of 18 cores, `verify --no-prove`; memory is the peak physical foot
 | the same, `--memory 20GiB` | as at 8 GiB; 112.3 s, 4.74 GB | S: explicit to 100,000,000, engine; cone: explicit to its end; 127.7 s, 11.54 GB |
 | insurance-claim-ops `--entity Investigation --instance-count 2 --memory 8GiB` | explicit (4,580,087 and 63,823 states); 1.5 s, 0.43 GB | the same, and an S of 93,904 states explicit; 1.5 s, 0.43 GB |
 | the same, `--instance-count 3` | cone of 52,429,935 states: explicit to 8,000,000, engine; 25.9 s, 1.57 GB | explicit to its end; 45.6 s, 1.84 GB |
+
+The process's resident set peaked higher than its footprint where a large run had ended
+before, since macOS keeps the pages the allocator freed: on clinic-ops at 8 GiB 5.54 GB on
+main and 9.56 GB with the rule, at 20 GiB 5.61 and 13.12 GB, and on insurance-claim-ops at
+three instances 1.60 and 1.88 GB.
 
 What the rule costs is in the last rows. A cone the guard stops and explicit BFS can finish
 now runs explicitly to its end, as the rule says, where the cost cap sent it to the engine
