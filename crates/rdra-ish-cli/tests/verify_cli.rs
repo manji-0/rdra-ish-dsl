@@ -2896,7 +2896,7 @@ fn finish_panel(read: usize, free: usize) -> String {
     out
 }
 
-/// The symbolic engine asks as many projections as a cone needs, up to `MOST_CALLS`, while
+/// The symbolic engine asks as many projections as a cone needs, within its work budget, while
 /// its cost guard holds: it does not give up on a cone after a fixed number of them. Finish
 /// in `finish_panel(16, 2)` asks one projection per value of the 17 cells it reads, over
 /// 65,536, on a cone of 524,289 states at one instance, which the engine decides from its
@@ -2922,6 +2922,72 @@ fn the_symbolic_engine_asks_past_fifty_thousand_projections_within_its_cost_guar
     assert!(
         (lines.iter()).any(|l| l.starts_with("symbolic: decided count=524289 ")),
         "{lines:?}"
+    );
+}
+
+/// The symbolic engine's work budget counts, so it stops a cone at the same point at any
+/// number of jobs (`RDRA_ISH_SYMBOLIC_WORK`). `finish_panel(12, 2)`'s cone, which the engine
+/// decides within the default budget, takes over 8,192 units for its 4,096 projections of
+/// Finish alone: under a budget of 1,000, below the cost guard's slack, the engine gives up
+/// (`fallback=gave_up_budget`), with the same figures at one job and at four, and the cone
+/// prints what the engine-off run prints, to the byte.
+#[test]
+fn the_symbolic_engine_stops_at_its_work_budget_at_any_number_of_jobs() {
+    let dir = scratch("symbolic_engine_work_budget");
+    std::fs::create_dir_all(dir.join("no-tools")).unwrap();
+    let model = dir.join("finish12.rdra");
+    std::fs::write(&model, finish_panel(12, 2)).unwrap();
+    let run = |work: Option<&str>, jobs: &str, off: bool| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_rdra-ish"));
+        cmd.current_dir(&dir)
+            .env("TMPDIR", &dir)
+            .env("PATH", dir.join("no-tools"))
+            .env_remove("RDRA_TLC_JAR")
+            .env_remove("RDRA_ISH_SYMBOLIC")
+            .env_remove("RDRA_ISH_SYMBOLIC_WORK")
+            .env("RDRA_ISH_SYMBOLIC_STATS", "1")
+            .env("RDRA_JOBS", jobs)
+            .env_remove("RDRA_ISH_SHADOW_STATS")
+            .args(["verify", "--no-prove", "--instance-count", "1"])
+            .arg(&model);
+        if let Some(work) = work {
+            cmd.env("RDRA_ISH_SYMBOLIC_WORK", work);
+        }
+        if off {
+            cmd.env("RDRA_ISH_SYMBOLIC", "0");
+        }
+        let out = cmd.output().expect("rdra-ish runs");
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        // The engine's lines but the times, in order: cones run side by side at four jobs.
+        let timed = |w: &&str| w.starts_with("engine_ms=") || w.starts_with("explicit_ms=");
+        let mut lines: Vec<String> = (engine_lines(&stderr).iter())
+            .map(|l| {
+                (l.split(' '))
+                    .filter(|w| !timed(w))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .collect();
+        lines.sort();
+        let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+        (out.status.code(), stdout, lines)
+    };
+    let off = run(None, "1", true);
+    let one = run(Some("1000"), "1", false);
+    let four = run(Some("1000"), "4", false);
+    assert_eq!((one.0, &one.1), (off.0, &off.1), "{:?}", one.2);
+    assert_eq!((four.0, &four.1), (off.0, &off.1), "{:?}", four.2);
+    assert!(
+        (one.2.iter()).any(|l| l.starts_with("symbolic: fallback=gave_up_budget ")),
+        "{:?}",
+        one.2
+    );
+    assert_eq!(one.2, four.2);
+    let whole = run(None, "1", false);
+    assert!(
+        (whole.2.iter()).any(|l| l.starts_with("symbolic: decided count=32769 ")),
+        "{:?}",
+        whole.2
     );
 }
 

@@ -43,12 +43,29 @@ pub(crate) use decide::{decide, decide_at_memory_limit, Decided, Fallback};
 pub(crate) use learn::GaveUp;
 pub(crate) use meter::last_held;
 
-/// The most projections the engine asks of the move generator on a cone, however many states
-/// its set holds: each is two calls of `each_raw_move` on one action. It bounds the time and
-/// the memory of the projections asked and the moves learned of a cone the engine cannot
-/// finish. Which cones the engine loses on, the cost guard tells (`learn::over_cost`), from
-/// what explicit BFS would spend on the set so far.
-pub(crate) const MOST_CALLS: usize = 10_000_000;
+/// The engine's work budget on a system, cone or S, in the cost guard's units
+/// (`learn::over_cost`) and a node term: two per projection asked of the move generator, one
+/// per 40 cells of relations built, and two per node the set's diagram makes (`learn::work`).
+/// It bounds the time of a run the engine cannot finish, as `--memory` bounds what its
+/// structures hold; it counts, so it stops a run at the same point on every machine. Which
+/// cones the engine loses on, the cost guard tells, from what explicit BFS would spend on the
+/// set so far. Measured without the guard (release, 2026-12-22), a unit took 0.19 to 1.1 µs
+/// and the largest run measured needed 45 M units; insurance-claim-ops' `Investigation` cone
+/// at three instances, 6.04 × 10^12 states, takes 16.4 M, and no set of the samples at their
+/// `// expect` flags more than 0.3 M. This budget is about twice the largest, and stops a run
+/// it cannot finish after about 20 to 110 s.
+const WORK: u128 = 100_000_000;
+
+/// `WORK`, or the units `RDRA_ISH_SYMBOLIC_WORK` names: a test stops a run at a small budget.
+pub(crate) fn work_budget() -> u128 {
+    static AT: OnceLock<u128> = OnceLock::new();
+    *AT.get_or_init(|| {
+        std::env::var("RDRA_ISH_SYMBOLIC_WORK")
+            .ok()
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(WORK)
+    })
+}
 
 /// The states explicit BFS runs a cone the engine's cost guard stopped (`learn::over_cost`) up
 /// to before the engine runs it again without the guard (`targets.rs::ConePlan::run`). The
@@ -135,8 +152,8 @@ pub(crate) fn beside(run: &ComponentRun, explicit: Duration) {
     if stats() {
         let what = match &reached {
             Ok(r) => format!(
-                "finished count={} calls={} recanon_calls={} class_calls={} rounds={} nodes={} peak_nodes={} relwork={} refined={} lifted={} {}",
-                r.count, r.calls, r.recanon_calls, r.class_calls, r.rounds, r.nodes, r.peak, r.relwork, r.refined, r.lifted,
+                "finished count={} calls={} recanon_calls={} class_calls={} rounds={} nodes={} peak_nodes={} relwork={} work={} refined={} lifted={} {}",
+                r.count, r.calls, r.recanon_calls, r.class_calls, r.rounds, r.nodes, r.peak, r.relwork, r.work, r.refined, r.lifted,
                 r.meter().summary()
             ),
             Err(why) => format!("gave_up={why:?}{}", meter::last_held()),
@@ -243,8 +260,8 @@ fn set_twin(run: &ComponentRun, reached: &learn::Reached) {
 
 /// Why `s_partition` has no partition.
 pub(crate) enum NoPartition {
-    /// The engine or the refinement stopped at a limit, the call budget, its nodes or the
-    /// refinement's `NODE_CAP`, within `MOST_STATES` states.
+    /// The engine or the refinement stopped at a limit, the work budget or the most nodes a
+    /// diagram or a map store can number, within `MOST_STATES` states.
     Limit,
     /// The set holds at most the states asked for, this many: explicit BFS reads S.
     Small(u128),
@@ -253,9 +270,11 @@ pub(crate) enum NoPartition {
     OverCap(u128),
     /// The partition has more blocks than asked for.
     TooLarge,
-    /// The engine's structures passed what the run's memory pool let them hold. A refusal
-    /// within the pool's room is a crowded one: the cone runs again alone.
-    Memory,
+    /// The engine's structures passed what the run's memory pool let them hold, on a set of
+    /// at least this many states. A refusal within the pool's room is a crowded one: the cone
+    /// runs again alone. One that is not, on a set of more than `MOST_STATES` states, routes
+    /// as `PastBfs` (`Classes::symbolic`).
+    Memory(u128),
     /// The engine or the refinement stopped at a limit on a set of more than `MOST_STATES`
     /// states, at least this many: an explicit run of S would stop at that limit.
     PastBfs(u128),
@@ -276,7 +295,7 @@ impl NoPartition {
             NoPartition::Small(_) => "small",
             NoPartition::OverCap(_) => "over_cap",
             NoPartition::TooLarge => "too_large",
-            NoPartition::Memory => "memory",
+            NoPartition::Memory(_) => "memory",
             NoPartition::PastBfs(_) => "past_bfs",
             NoPartition::Cost => "cost",
             NoPartition::Bug(_) => "bug",
@@ -291,7 +310,7 @@ impl NoPartition {
                 NoPartition::PastBfs(count)
             }
             partition::Stop::Nodes => NoPartition::Limit,
-            partition::Stop::Memory => NoPartition::Memory,
+            partition::Stop::Memory => NoPartition::Memory(count),
             partition::Stop::Blocks => NoPartition::TooLarge,
             partition::Stop::Cost => NoPartition::Cost,
         }
@@ -335,13 +354,13 @@ pub(crate) fn s_partition_within(
     let most = super::explore::MOST_STATES as u128;
     let mut seen = 0;
     let budget = learn::Budget {
-        calls: S_CALL_BUDGET,
+        work: work_budget(),
         states: u128::MAX,
         cost: guard,
         split: false,
     };
     let r = learn::reach_seen(ts, budget, memory, &mut seen).map_err(|why| match why {
-        GaveUp::Memory => NoPartition::Memory,
+        GaveUp::Memory => NoPartition::Memory(seen),
         GaveUp::Count => NoPartition::PastBfs(u128::MAX),
         GaveUp::Budget | GaveUp::Cost | GaveUp::Nodes if seen > most => NoPartition::PastBfs(seen),
         GaveUp::Cost => NoPartition::Cost,
@@ -363,8 +382,8 @@ pub(crate) fn s_partition_within(
         false => usize::MAX,
     };
     let got = match partition::refine_within(r, cells, is_rise, most_blocks, most_made) {
-        // A refinement past its node cap or its pool in the bindings' order runs again in the
-        // actions' (`learn::Order`).
+        // A refinement past its pool or what its store's numbers name in the bindings' order
+        // runs again in the actions' (`learn::Order`).
         Err(partition::Stop::Nodes | partition::Stop::Memory) if order == Order::Bindings => {
             let refine = learn::refinement();
             let again = learn::reach_in(ts, budget, refine, Order::Actions, memory, &mut seen);
@@ -413,7 +432,3 @@ pub(crate) fn s_symbolic_states() -> u128 {
             .unwrap_or(S_SYMBOLIC_STATES)
     })
 }
-
-/// The engine's call budget on an S system: food-permit-ops' largest S at three instances took
-/// 269,497 projections.
-const S_CALL_BUDGET: usize = 5_000_000;

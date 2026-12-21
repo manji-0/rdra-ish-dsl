@@ -359,9 +359,9 @@ impl Refine {
     }
 }
 
-/// Above every map node: the store stops at `NODE_CAP`.
+/// Above every map node: a store numbers at most `MOST_IDS` (`id_room`).
 const DIFFERS: u32 = 1 << 31;
-const _: () = assert!(NODE_CAP < DIFFERS as usize);
+const _: () = assert!(MOST_IDS < DIFFERS as usize);
 
 impl Refine {
     /// The map at `lvl` that holds set `{1}` where a row of `ps` (its block, 0 outside) has a

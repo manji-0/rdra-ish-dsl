@@ -48,7 +48,8 @@ pub(super) fn check_moves(sp: &SymPartition, got: &[EventMoves]) {
 
 /// A copy of `sp`'s store for a reference to make its own nodes in, which the run's meter
 /// does not count: a reference is a check beside the run, so its copy must neither take room
-/// from the run's pool nor be refused by it (#775). It stops at `NODE_CAP` alone.
+/// from the run's pool nor be refused by it (#775). It stops only at the most nodes its
+/// numbers name (`store::id_room`); it runs on a partition the run finished within the pool.
 fn store_copy(sp: &SymPartition) -> Refine {
     let rf = &sp.rf;
     Refine {
@@ -279,12 +280,8 @@ mod tests {
         let ts = TransitionSystem::build(&model, bounds, &Scope::ALL).ts;
         let rises = vec![false; ts.action_ids().count()];
         let pool = MemoryPool::for_command(MemorySize::from_bytes(1 << 30).unwrap(), "--memory");
-        let set = reach(
-            &ts,
-            Budget::calls(super::super::super::MOST_CALLS),
-            Some(pool),
-        )
-        .expect("within the budget");
+        let set = reach(&ts, Budget::work(super::super::super::WORK), Some(pool))
+            .expect("within the budget");
         let key: Vec<usize> = (0..set.level_of.len()).collect();
         let Ok(sp) = refine(set, &key, &rises, usize::MAX) else {
             panic!("{rel}: the partition finishes");

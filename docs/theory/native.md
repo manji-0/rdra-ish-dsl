@@ -647,7 +647,7 @@ its class part read off the rise table and joined to its raw relation,
 `symbolic/learn/split.rs`, or under `RDRA_ISH_SYMBOLIC_SPLIT=0` on its reads plus the class
 key), it asks for the moves twice, with the other cells filled in two ways, and
 keeps them only when the two calls agree (the two-fill check, `symbolic/learn.rs`). When the
-engine finishes `R` within its call budget, its cost guard, its node cap and the memory pool, `R` passes its
+engine finishes `R` within its work budget, its cost guard and the memory pool, `R` passes its
 certificate, and the readers decide every check of the cone with no finding, the cone runs no
 BFS (`symbolic/decide.rs::decide`). Every other cone runs explicit BFS, and the sections above
 apply to it.
@@ -740,13 +740,16 @@ state, and a trace no shorter than explicit BFS's).
 The cones the engine leaves to explicit BFS: a check no reader reads (`always`, `stable`,
 `unchanged`, `precedes`, liveness, `can_reach`), a run that gathers entity views (the entity cones of `check` and
 `states`) or has a deadline, a count past `--max-states` (so N15 holds as for BFS), a reader's
-projection past 2^20 rows (`ROW_CAP`) or diagram past its node cap, a reduced cone whose
+projection past the memory pool (or past 2^20 rows, `ROW_CAP`, in a run with no pool) or diagram past the most nodes its
+numbers name, a reduced cone whose
 reader would read an `S` action, or an `S` cell beside the moves of a T action learned split
-(the moves read there are the raw ones, whose `S` cells are the source's), a give-up (`symbolic/learn.rs::GaveUp`: the call budget, the
-cost guard, the memory pool, a diagram past `NODE_CAP` = 4,000,000 nodes, a count past
+(the moves read there are the raw ones, whose `S` cells are the source's), a give-up (`symbolic/learn.rs::GaveUp`: the work budget
+(`symbolic/mod.rs::WORK`, 10^8 units of 2 × projections + relation cells / 40 + 2 × nodes made, `symbolic/learn.rs::work`), the
+cost guard, the memory pool, a diagram past the most nodes its `u32` numbers name (`symbolic/mdd.rs::id_room`), a count past
 `u128::MAX`, moves the two-fill check rejects, a value outside its cell's domain, a class the
 reduction's tables do not hold), and a failed certificate, which a `shadow` build turns into a
-panic. A set or a reader's diagram that passes its node cap or its pool in the bindings' order,
+panic. A set whose nodes take its work past the budget while its projections and relations alone fit, or a set or a
+reader's diagram that passes its pool or the most nodes its numbers name, in the bindings' order,
 or a reader that gives up as too wide (`Fallback::Wide`) in that order,
 is decided once more in the actions' order before the cone is left to explicit BFS
 (`symbolic/decide.rs::decide`). A cone the cost guard stops runs explicitly up to `COST_CAP` states, and past them
@@ -812,8 +815,10 @@ stores, its first labels, the memos of its loop marks (`Part::Marks`,
 `symbolic/partition/ops.rs::Charged`), its tries and the memos of its operations on maps
 (`Part::Refinement`), and its class moves: the walks that read them
 (`symbolic/partition/mod.rs::PairWalk`) and the tables `of_symbolic` reads the classes into
-(`Part::Classes`, `symbolic/partition/mod.rs::SymPartition::hold`). Under a pool the deadlock reader's diagram is bounded
-by the pool in place of the node cap (`Mdd::cap_by_pool`). A refusal while the certificate or
+(`Part::Classes`, `symbolic/partition/mod.rs::SymPartition::hold`). The pool alone bounds the deadlock reader's diagram
+(`symbolic/deadlock.rs`), as it bounds the refinement's map stores: no node cap applies but the most nodes their numbers name
+(`symbolic/partition/store.rs::id_room`). In a run with no pool a diagram holds at most `symbolic/mdd.rs::NO_POOL_NODES` nodes
+and a map store `symbolic/partition/store.rs::NO_POOL_NODES`. A refusal while the certificate or
 a reader runs voids the decision as a give-up for memory does (`symbolic/decide.rs::decide_in`, which
 reads the meter after each), and a refusal while the loop marks are read stops the partition's
 route as a refusal during the refinement does (`symbolic/partition/mod.rs::SymPartition::stopped`, read by

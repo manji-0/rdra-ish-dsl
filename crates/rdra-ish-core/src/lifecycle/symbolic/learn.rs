@@ -52,13 +52,16 @@ pub(super) use split::{compose, Split};
 /// Why the engine gave up on a system.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum GaveUp {
-    /// The projections to ask passed the call budget.
+    /// The projections asked and the relations built passed the work budget (`work`,
+    /// `Budget::within`), or the set the run's state cap.
     Budget,
     /// A step's moves depended on a cell outside its action's `Plan::reads`.
     Inexact,
     /// A state held a value outside its cell's domain.
     OutOfDomain,
-    /// The diagram passed `NODE_CAP` nodes.
+    /// The set's diagram made more nodes than the work budget leaves it (`Budget::within`,
+    /// `Mdd::make_at_most`), or a diagram passed the most nodes its numbers name
+    /// (`Mdd::id_room`).
     Nodes,
     /// The count passed `u128::MAX`.
     Count,
@@ -89,6 +92,16 @@ pub(crate) enum GaveUp {
 fn over_cost(calls: u128, relwork: u128, count: u128) -> bool {
     const SLACK: u128 = 5_000;
     2 * calls + relwork / 40 > SLACK + count
+}
+
+/// The engine's work, in the cost guard's units, that the work budget bounds
+/// (`super::work_budget`): `calls` projections and `relwork` cells as the guard weighs them,
+/// and two per node of the `made` nodes the set's diagram made. A node took 0.9 to 2.3 µs on
+/// the samples and about 2 on insurance-claim-ops' `Investigation` cone at three instances,
+/// whose nodes took 14 of its 16 s; the guard has no node term (`over_cost`), the budget
+/// has, since a run the guard lets through can spend most of its time making nodes.
+fn work(calls: u128, relwork: u128, made: usize) -> u128 {
+    2 * calls + relwork / 40 + 2 * made as u128
 }
 
 impl Kind {
@@ -137,6 +150,8 @@ pub(super) struct Reached {
     pub(super) peak: usize,
     /// The cells of relations built, over every round (`over_cost`).
     pub(super) relwork: u128,
+    /// The work the run took, in the work budget's units (`work`).
+    pub(super) work: u128,
     /// What the projections asked and the moves learned hold of the meter, which the diagram
     /// and the relations count too: the set's charge lasts while it is read.
     pub(super) held: [Slot; 2],
@@ -304,8 +319,8 @@ fn every_binding(sizes: &[usize]) -> Vec<Vec<u8>> {
 
 /// Whether to split a `Step` action's group of `whole` projections into `parts`, its groups
 /// per binding, on the set `cur` of `m`: when the parts' projections, which they would ask
-/// afresh, are at most half of `whole`. `None` when a projection passed the node cap or the
-/// pool refused it or its count's table (`scratch`).
+/// afresh, are at most half of `whole`. `None` when a projection passed what its numbers name
+/// or the pool refused it or its count's table (`scratch`).
 fn split(
     m: &Mdd,
     cur: u32,
@@ -454,8 +469,8 @@ impl Layout {
 /// What the engine may spend on a system before it gives up.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Budget {
-    /// The most projections it asks of the move generator.
-    pub(super) calls: usize,
+    /// The most work it does, in the units of `work`.
+    pub(super) work: u128,
     /// The run's state cap: a set past it falls back whatever the engine finds, so the engine
     /// stops there (`GaveUp::Budget`).
     pub(super) states: u128,
@@ -466,11 +481,11 @@ pub(super) struct Budget {
 }
 
 impl Budget {
-    /// A cone's run under a state cap of `states`: up to `MOST_CALLS` projections, and the
-    /// cost guard.
+    /// A cone's run under a state cap of `states`: up to the work budget
+    /// (`super::work_budget`), and the cost guard.
     pub(super) fn run(states: usize) -> Budget {
         Budget {
-            calls: super::MOST_CALLS,
+            work: super::work_budget(),
             states: states as u128,
             cost: true,
             split: split::on(),
@@ -485,14 +500,28 @@ impl Budget {
         }
     }
 
-    /// `calls` projections, without the cost guard: what the tests of the set give it.
+    /// `work` units, without the cost guard: what the tests of the set give it.
     #[cfg(test)]
-    pub(super) fn calls(calls: usize) -> Budget {
+    pub(super) fn work(work: u128) -> Budget {
         Budget {
-            calls,
+            work,
             states: u128::MAX,
             cost: false,
             split: false,
+        }
+    }
+
+    /// Whether `calls` projections, `relwork` cells and `made` nodes are within the work
+    /// budget (`work`): `GaveUp::Budget` when the projections and relations alone pass it, and
+    /// `GaveUp::Nodes` when the nodes do, which the other order of the cells may make fewer of
+    /// (`reach_seen`).
+    fn within(&self, calls: u128, relwork: u128, made: usize) -> Result<(), GaveUp> {
+        if work(calls, relwork, 0) > self.work {
+            return Err(GaveUp::Budget);
+        }
+        match work(calls, relwork, made) > self.work {
+            true => Err(GaveUp::Nodes),
+            false => Ok(()),
         }
     }
 
@@ -527,8 +556,8 @@ fn rows_left(n: u128, taken: u128, len: usize) -> u64 {
     slots.saturating_add(left.saturating_mul(boxed(len)))
 }
 
-/// The reachable set of `ts`, or why the engine gave up: past `budget`'s projections asked of
-/// the move generator, or past its cost guard (`over_cost`), or past what `memory`, the run's
+/// The reachable set of `ts`, or why the engine gave up: past `budget`'s work (`work`), or
+/// past its cost guard (`over_cost`), or past what `memory`, the run's
 /// pool, lets its structures hold (`meter.rs`), among others. The set of a reduced system is
 /// that of its reduced run, whose states explicit BFS counts. A `shadow` build learns every
 /// system again on `Group::of`'s groups alone, and holds the sets to each other
@@ -615,6 +644,8 @@ pub(super) fn reach_refined(
 ) -> Result<Reached, GaveUp> {
     let meter = Meter::new(memory);
     let refused = |fits: bool| if fits { Ok(()) } else { Err(GaveUp::Memory) };
+    // Why a diagram is `full`: the pool refused it, or the set's diagram made the nodes the
+    // work budget leaves it (`Mdd::make_at_most`), or a diagram passed what its numbers name.
     let stopped = || match meter.over() {
         true => GaveUp::Memory,
         false => GaveUp::Nodes,
@@ -713,7 +744,8 @@ pub(super) fn reach_refined(
     let (mut recanon_calls, mut class_calls) = (0usize, 0usize);
     let mut relwork = 0u128;
     loop {
-        // A diagram past its cap, or refused memory, holds a wrong set (`Mdd::full`).
+        // A diagram past its cap or its share of the work budget, or refused memory, holds a
+        // wrong set (`Mdd::full`).
         if m.full {
             return Err(stopped());
         }
@@ -742,7 +774,7 @@ pub(super) fn reach_refined(
                 if let Some((parts, ways)) = parts_of(ts, act, &layout) {
                     let level_of = &layout.level_of;
                     // The parts' projections are metered as the group's are; one the pool
-                    // refused, or past the node cap, stops the engine.
+                    // refused, or past what its numbers name, stops the engine.
                     let split = split(&m, cur, rows, &parts, level_of, &mut scratch);
                     if split.ok_or_else(stopped)? {
                         // The group's moves are learned again, one binding or way at a time.
@@ -767,9 +799,10 @@ pub(super) fn reach_refined(
             // The set only grows, so every projection asked before is one of these.
             let new = rows - g.asked.len() as u128;
             let asking = (calls + fresh) as u128 + new;
-            if asking > budget.calls as u128 || count > budget.states {
+            if count > budget.states {
                 return Err(GaveUp::Budget);
             }
+            budget.within(asking, relwork, m.made())?;
             if budget.guards(count) && over_cost(asking, relwork, count) {
                 return Err(GaveUp::Cost);
             }
@@ -809,6 +842,7 @@ pub(super) fn reach_refined(
         relwork += (learner.events.iter())
             .map(|e| (e.tuples.len() * (groups[e.group].reads.len() + e.written.len())) as u128)
             .sum::<u128>();
+        budget.within(calls as u128, relwork, m.made())?;
         if budget.guards(count) && over_cost(calls as u128, relwork, count) {
             return Err(GaveUp::Cost);
         }
@@ -848,7 +882,13 @@ pub(super) fn reach_refined(
             relwork += composed.work;
         }
         scratch.set(0);
+        // Saturation makes at most the nodes the work budget has left, so a round never passes
+        // it: past them the diagram is `full`, and the next round gives up.
+        let spent = work(calls as u128, relwork, 0);
+        let left = budget.work.checked_sub(spent).ok_or(GaveUp::Budget)? / 2;
+        m.make_at_most(usize::try_from(left).unwrap_or(usize::MAX));
         cur = Sat::new(&rels, &roots, w, m.meter()).saturate(&mut m, cur);
+        m.make_at_most(usize::MAX);
         // The round's set is the only one kept: the sets saturation made on the way go, with
         // the memo of `union`, which names them.
         let mut kept = [cur];
@@ -866,6 +906,7 @@ pub(super) fn reach_refined(
     drop(scratch);
     Ok(Reached {
         count,
+        work: work(calls as u128, relwork, m.made()),
         nodes: m.made(),
         peak: m.peak(),
         mdd: m,

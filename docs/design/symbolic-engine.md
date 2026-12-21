@@ -79,6 +79,10 @@ Decided 2026-12-06 (#256):
 8. **The BFS cap** (2026-12-20). The engine leaves a cone it could decide to explicit BFS
    only up to the states explicit BFS checks within about ten minutes on a CI runner:
    `BFS_CAP`, 100,000,000 states, not `MOST_STATES`. See [the BFS cap](#the-bfs-cap).
+9. **One work budget** (2026-12-22). The engine's resources are bounded by `--memory` and by
+   one work budget alone, counted in the cost guard's units with a node term, never in
+   time, so its stops do not depend on the machine. It replaces the budgets of projections
+   and the node caps. See [the work budget](#the-work-budget).
 
 ## The engine
 
@@ -95,7 +99,8 @@ Decided 2026-12-06 (#256):
   CAV 2010).
 - **Collection.** After each round the diagram drops every node the round's set does not
   reach and numbers the rest anew (`Mdd::collect`), so the nodes held between rounds are the
-  set's. `NODE_CAP` bounds the nodes held, not those made. Within a round the engine collects
+  set's. The pool bounds the nodes held, and the work budget those made
+  ([the work budget](#the-work-budget)). Within a round the engine collects
   nothing: the nodes a round makes are nearly all keys or values of saturation's memos, so a
   collection inside the round either frees few nodes or drops memo entries the round needs
   again. On oidc-auth's Interaction cone at three instances under rule L (stage 3 measurement,
@@ -152,18 +157,15 @@ Decided 2026-12-06 (#256):
     which are of no use to the next pair, so after each pair the diagram drops every node R does
     not reach (`Mdd::collect`) and the reader's memos go with it. Without that, the nodes of
     every pair piled up: on insurance-claim-ops' Investigation cone at `--instance-count 3` each
-    of its six pairs makes about 2.5 M nodes, together past `NODE_CAP`; one pair at a time the
-    diagram holds at most 2.7 M after a pair, R included.
-  - Under a memory pool the pool, not `NODE_CAP`, bounds the deadlock reader's diagram
-    (`Mdd::cap_by_pool`): the diagram charges each growth before it makes it, and so do the
-    reader's memos (`Part::Memos`), so a refusal makes the diagram `full`, the reader stops,
-    and the decision is void (`fallback=gave_up_memory`). The cap rises only as far as a node's
-    number and its children's offset, both `u32`, can name. A run with no pool keeps
-    `NODE_CAP`, and `reach` keeps it in every run, where it also picks the route
-    ([Variable order](#variable-order)). On insurance-claim-ops' Claim cone at
-    `--instance-count 3` one pair alone passes `NODE_CAP`: the largest holds 4.6 M nodes. The
-    cost: what bounds the reader's time is now the pool, not 4 M nodes, and a cone it stops in
-    the bindings' order is read again in the actions' (`decide`).
+    of its six pairs makes about 2.5 M nodes, together past the 4 M-node cap the diagram then
+    had; one pair at a time the diagram holds at most 2.7 M after a pair, R included.
+  - The pool bounds the deadlock reader's diagram: the diagram charges each growth before it
+    makes it, and so do the reader's memos (`Part::Memos`), so a refusal makes the diagram
+    `full`, the reader stops, and the decision is void (`fallback=gave_up_memory`). No node
+    cap applies but the most a node's number and its children's offset, both `u32`, can name
+    (`Mdd::id_room`). On insurance-claim-ops' Claim cone at `--instance-count 3` one pair alone
+    holds 4.6 M nodes. What bounds the reader's time is the pool, and a cone it stops in the
+    bindings' order is read again in the actions' (`decide`).
   - With the three changes above, insurance-claim-ops at `--instance-count 3` (`verify
     --no-prove --entity E`, macOS, 2026-12-07) finishes `Claim` in 157 s at 3.4 GB,
     `Settlement` in 59 s at 1.8 GB, `Payment` in 69 s at 2.6 GB and `Investigation` in 49 s
@@ -231,7 +233,7 @@ the class key with `recanon`, for comparing and debugging:
   which also has `decide` try the cone again in the actions' order before it falls back;
   none does on the samples at their `// expect` flags.
 - **The twin.** A `shadow` build learns every split cone again with each recanon group whole
-  and no call budget, and holds the sets to each other (`symbolic_recanon_split`); CI's
+  under the whole work budget (`WORK`), and holds the sets to each other (`symbolic_recanon_split`); CI's
   shadow job runs it on the samples and the corpus. With the
   representative left unwritten in the class part, it panics on food-permit-ops'
   `PermitApplication` and `Inspection` cones at two instances.
@@ -377,7 +379,7 @@ group per way its guards can hold (`symbolic/lift.rs`, `Kind::Lifted`):
 <!-- constrained-by #soundness -->
 
 The order of the diagram's levels decides how many nodes a set and its rounds take, and with
-them whether a cone ends within `NODE_CAP` and the memory pool. It changes no set and no
+them whether a cone ends within the work budget and the memory pool. It changes no set and no
 count: each round asks the same projections in any order, so `calls`, `rounds` and the count
 after each round are the same, and only the diagram's nodes differ.
 
@@ -394,10 +396,12 @@ after each round are the same, and only the diagram's nodes differ.
   their top and bottom cell: the cost FORCE lowers. A tie keeps `Actions`. The choice is a
   function of the system alone, so the `shadow` twin of the groups per binding, which learns
   the same system on one group per action, lays it out in the same order.
-- **The fallback.** Whatever stops at `NODE_CAP` or the pool in the `Bindings` order runs
+- **The fallback.** Whatever stops for its nodes or at the pool in the `Bindings` order runs
   again in the `Actions` order: the set (`reach_seen`), a cone whose set, certificate or
   readers stopped there (`fallback=wide` or `gave_up_nodes`, `gave_up_memory`; `decide`), and
-  a partition of S (`partition::refine`, in `s_partition`). A cone the `Actions` order
+  a partition of S (`partition::refine`, in `s_partition`). A set stops for its nodes when the
+  nodes it made take its work past the budget while its projections and relations alone fit
+  ([the work budget](#the-work-budget)): only the nodes depend on the order. A cone the `Actions` order
   decides is therefore still decided, in the same count, and the order costs such a cone at
   most the run that stopped. `Order::of` builds the bindings' supports before the engine's
   meter exists; a set learned in that order charges its copy of them to the pool's scratch
@@ -437,7 +441,7 @@ case it hands the cone to explicit BFS, which then runs as today.
 
 | Case | What happens |
 |---|---|
-| The engine asks more than `MOST_CALLS` (10 M) projections, or its set passes the run's state cap (see [the call budget](#the-call-budget)) | Explicit BFS. Most winners took 7.5 k to 17 k calls; microblog-oidc's reduced cone of 59,949 states took 44 k and tied with explicit BFS. Losers took 570 k to 605 k. |
+| The engine's work passes `WORK` (10^8 units; `fallback=gave_up_budget`, or `gave_up_nodes` when the nodes it made take it past), or its set passes the run's state cap (see [the work budget](#the-work-budget)) | Explicit BFS, after the `Actions` order on `gave_up_nodes`. A run the budget stops has spent about 20 to 110 s. No cone of the samples at their `// expect` flags comes within 1% of it. |
 | The engine's work passes the cost guard (`fallback=gave_up_cost`) | Explicit BFS up to `COST_CAP` states; past them the engine again, without the guard. See [the cost cap](#the-cost-cap). |
 | A reader finds a violated rule, a violated assert or a deadlock | The engine prints it, with a trace it found on the set and, for a deadlock, the exits read over the states the stuck one reaches ([Stage 4: traces](#stage-4-traces)). A run a later pass reads gets here only past `BFS_CAP`, where explicit BFS takes over ten minutes or cannot end, and the later pass reads the traced violations as a complete explicit run's. Explicit BFS (`fallback=found_<reader>`) when the run stops once every check fails and every check it evaluates is broken: explicit BFS stops such a run at its first violation of the last check and prints the states it reached by then, which the set does not tell. |
 | A reader finds a state no state holds, an arm never taken or a vacuous check | Within `BFS_CAP`, explicit BFS (`fallback=found_<reader>`), which ends within minutes and prints it; when that run stops at the memory limit, the engine decides the cone as past `BFS_CAP` (see [the BFS cap](#the-bfs-cap)). Past them, where explicit BFS takes over ten minutes or cannot end, the engine prints it as a complete explicit run would: the readers read each whole on the set (`ValueWitness::Missing`, `Taken::Never`, `VacuousRule`), and none needs a trace. A cone of 9,663,774,721 states with a vacuous rule, which explicit BFS had not ended after 2 h 44 min, is decided in under 1 s. |
@@ -453,7 +457,7 @@ case it hands the cone to explicit BFS, which then runs as today.
 | A later pass reads the run's graph: `verify`'s entity cone whose system is a safety or property cone's (`every_check`, `Shared::decide_on`, which reads the closure check, the peak and the liveness verdicts), within `BFS_CAP` (`fallback=shared`) | Explicit BFS, after the engine counted the cone. When that run stops at the memory limit, the engine decides the cone as past `BFS_CAP`, as the next row says (see [the BFS cap](#the-bfs-cap)). |
 | The same, past `BFS_CAP` | The engine decides it, and reads the vacuity of every check the system holds, not only its targets'. `Shared::decide_on` decides the safety cone on the run decided from the set: each broken check carries the engine's trace and each vacuous one the `VacuousRule` the engine read, its closure check is the set's certificate (`ClosureSkip::Set`), and its line prints the count. It decides no property, whose plain run reads the graph, and no safety cone that may run up to symmetry or has a havoc split: those run as when the entity cone's explicit run stops. A cone the proof decides prints the count in place of the explicit run's stop. |
 | A safety cone no entity cone shares, which `verify`'s safety pass runs alone (`bfs_cones`) | The engine counts it as it counts a shared cone (`TransitionSystem::decide_past_bfs`): within `BFS_CAP` it runs explicitly as before (`fallback=shared`), unless the cost guard stopped the engine and the explicit run passes `COST_CAP` (see [the cost cap](#the-cost-cap)) or the explicit run alone stops at the memory limit (see [the BFS cap](#the-bfs-cap)), and past them the engine decides it, with the vacuity of every check its system holds, so of the cones it covers too. Its line prints the count, and its closure check is the set's certificate (`ClosureSkip::Set`). A cone that may run up to symmetry or has a havoc split runs as without the engine, and the properties on its system run on their own, as when its explicit run stops. A cone the proof decides prints the count in place of the explicit run's stop. Under `--with-tlc`, TLC does not run such a cone, on which it would not end (a cone of 9,663,774,721 states had not ended after 240 s): a cone run that starts after the count came is not started, and one that started before is stopped once it comes (`run_cfg`). Its `tlc:` line is `not decided (not run: ...)`, which fails nothing. |
-| A reader's projection passes 2^20 rows | Explicit BFS. |
+| A reader's projection passes what the memory pool holds (`fallback=gave_up_memory`), or 2^20 rows (`ROW_CAP`) in a run with no pool (`fallback=wide`), which only the tests run: every command charges a pool | Explicit BFS. |
 | A later cone with an equal plan (`run_cones`' twins) | It does not share a run decided from the set, which read the first cone's targets only: the engine decides it again for its own. |
 | The partition's S runs, orbit runs, mining | Explicit, as today. These runs do not go through the cone runs the engine decides. |
 
@@ -484,38 +488,73 @@ prints, whether or not explicit BFS would have finished within the limit.
 - The samples at their `// expect` flags never stop at the memory limit, with the engine on
   or off.
 
-### The call budget
+### The work budget
 
-The engine asks at most `MOST_CALLS` (10 M) projections of a cone (`Budget::run`). Which cones
-it loses on, the cost guard tells, from what explicit BFS would spend on the set so far; the
-budget only bounds the time and the memory of a cone the engine cannot finish. A set past the
-run's state cap (`--max-states`) falls back whatever the engine finds, so the engine stops
-there too. Both count projections and states, which do not depend on the machine.
+The engine does at most `WORK` (100,000,000) units of work on a system, a cone or an S
+(`learn::Budget::run`, `s_partition_within`), counted in the cost guard's units
+([the cost guard](#the-cost-guard)) with a node term (`learn::work`):
 
-- **Why no smaller budget.** The budget was 50,000 projections, or one per 5,000 states of
-  the set so far, whichever was more. It stopped cones the guard let through: a cone asks one
-  projection per value of the cells an action reads, and an action that reads many cells asks
-  many on a set the guard finds cheap to read. A row of 25 Bool columns, 20 of which one use
-  case reads (`finish_panel(20, 5)` of the tests), has 67,108,865 states at one instance; the
-  engine gave up after 1 ms, and explicit BFS took 212 s and 4.2 GB. It now decides the cone
-  in 0.86 s within 358 MB. A model of an authentication portal at two instances gave up on
-  three cones in about 50 ms each, and explicit BFS stopped at a memory limit of 12 GiB;
-  the engine now decides all three, of 10,735,130,859 states each, and the run ends in 22 s
-  with every check decided (the third cone's arms reader reads 12,396,507 rows, which
-  [the engine's own memory](#the-engines-own-memory) bounds). A loser asks no more than
-  before: within `BFS_CAP` the guard allows about one projection per two states of the set so
-  far, and stopped the losers the budget stopped first (insurance-claim-ops' reduced cones of
-  0.8 to 4.6 M states, after 5 to 10 ms). On every
-  sample at its `// expect` flags (104 runs) each cone falls back or is decided as before, and
-  no cone gave up at the budget.
-- **Why the ceiling.** The ceiling bounds the time of a cone the engine cannot finish: oidc-auth's
-  Interaction cone at three instances gives up on it after 8.9 s and falls back. The diagram's nodes
-  stay under `NODE_CAP`. The projections asked and the moves learned grow with the calls: the
-  two-instance cone's 1.23 M calls ran in 1.1 s within an 894 MB process, and the
-  three-instance cone's run to the ceiling took 9.9 s and 2.5 GB when the engine's memory was
-  outside the limit. Counted in `--memory`, under `--memory 256MiB` the engine gives up
-  on that cone after 0.46 s, holding 256 MiB, and under `1GiB` after 3.6 s (see
-  [the engine's own memory](#the-engines-own-memory)).
+`2 × projections + relation cells / 40 + 2 × nodes made`
+
+- **What it bounds.** The time of a run the engine cannot finish, as `--memory` bounds what
+  its structures hold ([the engine's own memory](#the-engines-own-memory)). Both count, so a
+  run stops at the same point on every machine and at any `RDRA_JOBS`. Which cones the engine
+  loses on, the cost guard tells; the budget only ends a run that would go on. A set past the
+  run's state cap (`--max-states`) falls back whatever the engine finds, so the engine stops
+  there too (`fallback=gave_up_budget`). `RDRA_ISH_SYMBOLIC_WORK` sets another budget, for
+  tests.
+- **Where it is checked.** Before each group asks its new projections and after each round's
+  relations are built, as the guard is, and within saturation: the set's diagram makes at
+  most the nodes the budget has left (`Mdd::make_at_most`), so no round passes it. The nodes
+  are counted as made, those `collect` dropped included, since each cost its time when made.
+  When the projections and relations alone pass the budget the engine gives up with
+  `gave_up_budget`. When the nodes take it past, it gives up with `gave_up_nodes`, and a run in
+  the `Bindings` order runs again in the `Actions` order, where the same set may take fewer
+  nodes ([Variable order](#variable-order)).
+- **The node term.** A node took 0.9 to 2.3 µs on the samples, and about 2 µs on
+  insurance-claim-ops' `Investigation` cone at three instances, whose 7.29 M nodes took 14 of
+  its 16 s. The cost guard has no node term ([the cost guard](#the-cost-guard)); the budget
+  has, since a run the guard lets through can spend most of its time making nodes.
+- **The value.** Measured on runs without the guard (release, macOS, 2026-12-22), a unit took
+  0.19 to 1.1 µs, and the largest run measured needed 45 M units. The budget is about twice
+  that, so a run it stops has spent about 20 to 110 s. The runs below take a fraction of it
+  (`work=` on the stats line):
+
+  | Run | States | Work | Engine |
+  |---|---:|---:|---:|
+  | `finish_panel(23, 1)` at one instance, `--memory 4GiB` | 33,554,433 | 33,556,800 | 7.5 s |
+  | insurance-claim-ops `--entity Investigation --instance-count 3 --memory 8GiB` | 6,039,844,951,671 | 16,360,205 | 21.4 s |
+  | the samples at their `// expect` flags (104 runs), the set of the most work, reduced | 4,846,569 | 298,154 | 0.1 s |
+
+- **Why no smaller budget.** The budget was once 50,000 projections, or one per 5,000 states
+  of the set so far, whichever was more. It stopped cones the guard let through: a cone asks
+  one projection per value of the cells an action reads, and an action that reads many cells
+  asks many on a set the guard finds cheap to read. A row of 25 Bool columns, 20 of which one
+  use case reads (`finish_panel(20, 5)` of the tests), has 67,108,865 states at one instance;
+  the engine gave up after 1 ms, and explicit BFS took 212 s and 4.2 GB, where the engine
+  decides the cone in 0.86 s within 358 MB. A model of an authentication portal at two
+  instances gave up on three cones in about 50 ms each, and explicit BFS stopped at a memory
+  limit of 12 GiB; the engine decides all three, of 10,735,130,859 states each, and the run
+  ends in 22 s with every check decided. A loser spends no more: within `BFS_CAP` the guard
+  allows about one projection per two states of the set so far, and stops the losers first
+  (insurance-claim-ops' reduced cones of 0.8 to 4.6 M states, after 5 to 10 ms).
+- **What it replaces.** A budget of 10 M projections a cone and 5 M an S, a cap of 4 M nodes a
+  diagram held, and one of 8 M nodes a map store of the refinement held. The node caps bounded
+  memory, which the pool now bounds ([the engine's own memory](#the-engines-own-memory)). The
+  projection budget stopped cones the engine finishes in seconds: `finish_panel(23, 1)` at one
+  instance asked 16.78 M projections; the engine gave up after 2.2 s, and explicit BFS stopped
+  at `--memory 4GiB` after 34 s with 4.7 GB resident, `not decided`. The engine now decides
+  it in 7.9 s within 2.4 GB.
+- **What is left of the node caps.** A diagram holds at most the nodes its `u32` numbers and
+  children's offsets can name (`Mdd::id_room`: 2^32 divided by the widest level), and a map
+  store of the refinement at most 2^31 − 1 (`store::id_room`; the top bit is the loop marks'
+  `DIFFERS`). These are shapes of the representation, past what any pool holds; a diagram
+  stopped there gives up with `gave_up_nodes`.
+- **A run with no pool.** Nothing then bounds what a structure holds, so the old caps stay
+  there, as `ROW_CAP` does for the readers: a diagram whose meter charges no pool holds at most
+  4 M nodes (`mdd::NO_POOL_NODES`), a map store 8 M (`store::NO_POOL_NODES`). Every command
+  charges a pool; the tests and a caller of the library with no pool, such as `export`'s
+  reduced cones (`Caps::VERIFY`), meet these caps.
 - **A cone it gives up on past `MOST_STATES`.** It runs explicitly, which stops at that count or
   the memory limit, as before.
 
@@ -535,7 +574,8 @@ allocation, and dropping a structure gives its bytes back. The slots are:
   which count it from then on;
 - a reader's projection, its diagram, its rows and the states it fills them into, while the
   reader holds them (`read::Held`). Under a pool the pool alone bounds them; `ROW_CAP` (1,048,576 rows)
-  bounds them only in a run with no pool, such as the tests of the set. The cap sent a cone the
+  bounds them only in a run with no pool, such as the tests of the set: every command charges
+  its runs to a pool. The cap sent a cone the
   engine had decided to explicit BFS: the arms reader of an authentication portal's cone of
   10,735,130,859 states reads 12,396,507 rows on 29 cells, which the engine holds in about
   2 GiB and decides in 17 s, where explicit BFS stopped at a memory limit of 12 GiB. A cone of
@@ -571,7 +611,9 @@ When the pool refuses, the structure that asked stops growing (`Mdd::full`, `Map
 and the engine gives up (`GaveUp::Memory`, `fallback=gave_up_memory`; for an S partition
 `why=memory`). A refusal during the certificate or the readers makes the decision void the
 same way. The engine's slots are dropped before the cone runs explicitly, so explicit BFS
-starts with the whole room.
+starts with the whole room. No node cap stands beside the pool: a diagram or a map store of
+the refinement stops only at the pool, at the most nodes its numbers name, or, for the set's
+diagram, at the nodes the work budget leaves it ([the work budget](#the-work-budget)).
 
 **Cones side by side.** The engine charges the pool as explicit BFS does (`Charge::cover`), so
 it shares the pool with the cones beside it in the same way. A refusal within the pool's room
@@ -650,9 +692,10 @@ the set so far:
     the weight of a projection, as does its plain cone of 315 states, also at half the slack;
   - patent-ops' cone of 549 stops at half the weight of a cell or half the slack;
   - insurance-claim-ops' tie of 39,205 stops at three of them.
-- **The call budget too.** The guard stops the cones a fixed budget of 50,000 projections
+- **The work budget too.** The guard stops the cones a fixed budget of 50,000 projections
   stopped, sooner: insurance-claim-ops' reduced cones of 0.8 to 4.6 M states after 5 to 10 ms
-  rather than 58 to 162 ms. So the budget is no longer fixed ([the call budget](#the-call-budget)).
+  rather than 58 to 162 ms. So the budget only ends a run that would go on
+  ([the work budget](#the-work-budget)).
 
 ### The cost cap
 
@@ -667,7 +710,7 @@ stops runs explicitly up to `COST_CAP` (8,000,000) states first (`targets.rs::Co
   (`symbolic::decide_at_memory_limit`); when it cannot, the cone runs explicitly under its
   own caps. Its second line carries `guard=off at=memory_limit`.
 - **Past the cap.** The run is dropped, and the engine runs again without the guard, under its
-  call budget and the memory pool. A cone it decides prints its verdict; on any fallback
+  work budget and the memory pool. A cone it decides prints its verdict; on any fallback
   (budget, memory, a finding, `shared` within `BFS_CAP`) the cone runs explicitly under its
   own caps, from the start, and when that run stops at the memory limit after `shared` or a
   finding no trace shows, the engine decides it as past `BFS_CAP`
@@ -1005,13 +1048,16 @@ The rest comes from the set:
 The rule must not depend on the machine, so not on a memory stop. With the engine on,
 `Classes::of` runs S explicitly under a state cap of `S_SYMBOLIC_STATES`. An S within the cap
 completes that run and is read as before. An S that reaches the cap is handed to the engine,
-and the symbolic route runs when the engine finishes S under its call budget and the
+and the symbolic route runs when the engine finishes S under its work budget and the
 refinement finishes. Otherwise S runs again explicitly without the cap:
 
 - the engine gives up (budget, nodes, `Inexact`, `Class`) within `MOST_STATES` states;
-- the refinement's store passes 8 M nodes on a set within `MOST_STATES` states. The largest
-  refinement that finished in the measurements below used 5,241,968 nodes, 28,928 blocks, in
-  2.8 s;
+- the pool refuses the engine or the refinement (`why=memory`), on a set of any count, as it
+  refuses a cone's engine: a refusal in a crowded pool runs again alone. Under a pool no node
+  cap bounds the refinement's stores but the most nodes their numbers name (`store::id_room`);
+  the largest refinement that finished in the measurements below used 5,241,968 nodes, 28,928
+  blocks, in 2.8 s. A refusal in a pool the cone filled alone on a set of more than
+  `MOST_STATES` states is `why=past_bfs` (below);
 - the cost guard stops the engine or the refinement (`NoPartition::Cost`, `why=cost`). The
   engine runs under the cones' guard (`learn::Budget::cost`, `over_cost`): it stops once its
   projections and relations cost more than explicit BFS of the states it has counted. The
@@ -1025,10 +1071,14 @@ refinement finishes. Otherwise S runs again explicitly without the cap:
 
 Three outcomes need no explicit run, and give what the explicit route would give:
 
-- The engine stops at its budget or its nodes after a round whose set held more than
-  `MOST_STATES` states, or the refinement stops at its nodes on such a set
-  (`NoPartition::PastBfs`, `why=past_bfs`): S reduces nothing, as its explicit run would stop
-  at `MOST_STATES`, the state cap or the memory limit, and the cone runs unreduced. Every
+- The engine stops at its budget, its nodes or a pool the cone filled alone after a round
+  whose set held more than `MOST_STATES` states, or the refinement's store passes the most
+  nodes it may hold or such a pool on such a set (`NoPartition::PastBfs`, `why=past_bfs`): S
+  reduces nothing, as its explicit run would stop at `MOST_STATES`, the state cap or the
+  memory limit, and the cone runs unreduced. Before the pool bounded the stores, an 8 M-node
+  cap stopped them there; oidc-auth `--entity Interaction --instance-count 3 --memory 6GiB`
+  has an S whose engine the pool now stops after counting 5.3 × 10^16 states, where the 4 M-node
+  cap stopped it at 2.8 × 10^15, and it keeps this route. Every
   state of a set the engine saturated is reachable, so that count is a lower bound
   (`learn::reach_seen`). Under `--symmetry always` S runs explicitly as before, since its run
   up to `H` may end.
@@ -1192,7 +1242,7 @@ branch.
   | both | 40,236,992 | 28,928 | 80 ms | 0.9 s | 1.0 s | finishes, same blocks |
   | both | 1,005,924,920 | 28,944 | 0.25 s | 27 s | 19 s | did not finish |
   | both | 2,595,279,360 | 51,200 | 0.12 s | 13 s | 9 s | did not finish |
-  | budget as is | 277,991,202,600 | | 0.25 s | `NODE_CAP` at 170 s | | not run |
+  | budget as is | 277,991,202,600 | | 0.25 s | 8 M-node cap at 170 s | | not run |
   | budget as is | 6,216,048,171,830 | 3,536 | 0.6 s | 170 s | 70 s | not run |
   | budget lifted | 8,544,400 | 43,952 | 0.47 s | 35 s | 16 s | not run |
   | budget lifted | 199,716,485 | 3,536 | 1.3 s | 45 s | 23 s | not run |
@@ -1201,9 +1251,9 @@ branch.
   engine finishes every S (up to 1.9 × 10^11 states,
   10 s). The refinement finishes all but two (52,717 classes on 193,377,764,480 states in
   38 s); the two S of 185,877,418,464 states, whose labels alone number 57,580, pass
-  `NODE_CAP` at 165 s. Reading the classes per representative took 375 and 385 s on the
+  the store's 8 M-node cap of the time at 165 s. Reading the classes per representative took 375 and 385 s on the
   38,136- and 52,717-class partitions, and both pass the cell budget (953,400 and 1,423,359
-  cells). The run was killed at the 16 GB cap at 775 s, with two stores at `NODE_CAP` among
+  cells). The run was killed at the 16 GB cap at 775 s, with two stores at that cap among
   what it held; 5 cones were decided from the set and 14 fell back to explicit BFS.
 
 - **The class moves at three instances.** `--instance-count 3 --entity E`, the preimage per
@@ -1268,8 +1318,8 @@ partition:
 1. **The TLA+ cell budget.** The inner reductions with inputs have 28,944 and 51,200
    classes, 665,712 and 1,792,000 cells against `TLA_CELL_BUDGET`'s 530,000. Each is retried
    without inputs, with 40 classes, and an outer S nested over that weaker reduction grows
-   from 8,544,400 states to 277,991,202,600, whose refinement passes `NODE_CAP`. The run was
-   killed at the 16 GB cap at 461 s, holding two stores at `NODE_CAP`; of its cones 5 were
+   from 8,544,400 states to 277,991,202,600, whose refinement passes the store's 8 M-node cap
+   of the time. The run was killed at the 16 GB cap at 461 s, holding two stores at that cap; of its cones 5 were
    decided from the set, and 6 fell back to explicit BFS (4 reduced, 2 plain).
 2. **The reduced cones.** With the budget lifted (probe only), every partition is accepted (at
    most 51,200 classes and 1,792,000 cells), and every S refines. The engine stops at its
@@ -1291,8 +1341,8 @@ lifted (probe only: 200 M calls, no cost guard, 30 M nodes), killed at a 32 GB c
 - **Clinic-ops.** The engine decides 26 cones, plain ones of up to 3,942,323,040 states in
   8.5 s and a reduced one of 45,345,701 in 55 s. Three plain cones, of 390,044,388,552 and
   743,509,524,816 states (twice), pass `MOST_STATES` and fall back; the run was killed at
-  659 s. Two S of 7,114,340 states with 57,580 labels pass the refinement's `NODE_CAP` and
-  would run explicitly, which they can.
+  659 s. Two S of 7,114,340 states with 57,580 labels pass the refinement's 8 M-node cap of
+  the time and would run explicitly, which they can.
 
 So neither sample finishes at three instances with the route, the cell budget lifted and the
 engine's guards raised: each has cones past `MOST_STATES`. Deciding those from the set would

@@ -350,7 +350,7 @@ fn the_engine_reaches_what_explicit_bfs_reaches() {
         ];
         let orders = [Order::Actions, Order::Bindings];
         for (refine, order) in refines.into_iter().flat_map(|r| orders.map(|o| (r, o))) {
-            let budget = Budget::calls(super::MOST_CALLS);
+            let budget = Budget::work(super::WORK);
             let reached = match reach_with(&ts, budget, refine, order) {
                 Ok(r) => r,
                 Err(why) => panic!("{rel} {refine:?}: the engine gave up: {why:?}"),
@@ -380,24 +380,119 @@ fn the_engine_reaches_what_explicit_bfs_reaches() {
     );
 }
 
-/// Past its budget of projections the engine gives up on a system; within it, it finishes.
+/// The engine's work counts two units a projection, one per 40 relation cells and two per node
+/// its set's diagram made. At the work it took it finishes the same set; past its budget it
+/// gives up, for its nodes (`GaveUp::Nodes`, which `reach_seen` runs again in the other order)
+/// once the projections and relations alone fit, and for the budget (`GaveUp::Budget`) once
+/// they do not.
 #[test]
-fn the_engine_gives_up_past_its_budget() {
+fn the_engine_gives_up_past_its_work_budget() {
     let ts = system("samples/formal-verification/order.rdra");
-    let calls = reach(&ts, Budget::calls(super::MOST_CALLS), None)
-        .expect("within the budget")
-        .calls;
-    assert!(calls > 1);
-    assert_eq!(
-        reach(&ts, Budget::calls(calls - 1), None).err(),
-        Some(GaveUp::Budget)
-    );
-    assert_eq!(
-        reach(&ts, Budget::calls(calls), None)
-            .expect("at the budget")
-            .calls,
-        calls
-    );
+    let run = |b| {
+        reach_with(
+            &ts,
+            Budget::work(b),
+            Refine::Asked(SPLIT_AT),
+            Order::Actions,
+        )
+    };
+    let whole = run(super::WORK).expect("within the budget");
+    let work = whole.work;
+    let asked = 2 * whole.calls as u128 + whole.relwork / 40;
+    assert_eq!(work, asked + 2 * whole.nodes as u128);
+    let at = run(work).expect("at the budget");
+    assert_eq!((at.count, at.work), (whole.count, work));
+    let nodes = (1..=32).chain((1..=8).map(|k| (work - asked) * k / 9));
+    for b in nodes.map(|k| work - k).filter(|&b| b >= asked) {
+        assert_eq!(run(b).err(), Some(GaveUp::Nodes), "{b} of {work} units");
+    }
+    for b in [0, 1, asked / 2, asked - 1] {
+        let got = run(b).err();
+        assert!(
+            matches!(got, Some(GaveUp::Budget | GaveUp::Nodes)),
+            "{b} of {work} units: {got:?}"
+        );
+    }
+    assert_eq!(run(1).err(), Some(GaveUp::Budget));
+}
+
+/// A diagram stops making nodes at the limit `make_at_most` sets, counting the nodes made, the
+/// ones `collect` dropped included, not those held; a lifted limit leaves it `full`.
+#[test]
+fn a_diagram_stops_at_the_nodes_it_may_make() {
+    let rows: Vec<Vec<u8>> = every_row(&[4, 4]);
+    let rows: Vec<&[u8]> = rows.iter().map(Vec::as_slice).collect();
+    let mut m = Mdd::new(vec![4, 4]);
+    m.of_rows(&rows);
+    let made = m.made();
+    let mut m = Mdd::new(vec![4, 4]);
+    m.make_at_most(made);
+    let r = m.of_rows(&rows);
+    assert_eq!(m.count(r), Some(16));
+    m.of_rows(&rows);
+    assert!(!m.full, "a node found again is not made");
+    let mut kept = [EMPTY];
+    m.collect(&mut kept);
+    m.of_rows(&rows);
+    assert!(m.full, "past the nodes it may make");
+    m.make_at_most(usize::MAX);
+    assert!(m.full);
+}
+
+/// With no cap of its own, a diagram charged to a pool stops where the pool refuses its
+/// growth: the pool bounds the nodes it holds. Each row's last value is a hash of the others,
+/// so the set takes thousands of nodes.
+#[test]
+fn a_diagram_is_bounded_by_its_pool() {
+    use super::meter::{Meter, Part};
+    use crate::memory::{MemoryPool, MemorySize};
+    let dom = vec![8; 6];
+    let rows: Vec<Vec<u8>> = (every_row(&dom[..5]).into_iter())
+        .map(|mut r| {
+            let mix = |h: u32| {
+                let h = (h ^ (h >> 15)).wrapping_mul(0x85eb_ca6b);
+                h ^ (h >> 13)
+            };
+            let h = (r.iter()).fold(7u32, |h, &v| {
+                mix(h ^ u32::from(v)).wrapping_mul(0x9e37_79b1)
+            });
+            r.push((mix(h) >> 29) as u8);
+            r
+        })
+        .collect();
+    let rows: Vec<&[u8]> = rows.iter().map(Vec::as_slice).collect();
+    let mut free = Mdd::new(dom.clone());
+    let r = free.of_rows(&rows);
+    assert_eq!(free.count(r), Some(8u128.pow(5)));
+    assert!(free.held() > 1000, "{}", free.held());
+    let pool = MemoryPool::for_command(MemorySize::from_bytes(64 << 10).unwrap(), "--memory");
+    let meter = Meter::new(Some(pool));
+    let mut m = Mdd::new(dom).metered(Some(&meter), Part::Diagram);
+    m.of_rows(&rows);
+    assert!(m.full && meter.over());
+    assert!(m.held() < free.held(), "{} of {}", m.held(), free.held());
+    assert!(meter.most() <= 64 << 10, "{}", meter.most());
+}
+
+/// With no pool to bound it, a diagram the engine meters holds at most `NO_POOL_NODES` nodes,
+/// as the readers hold at most `ROW_CAP` rows; a meter that charges a pool lifts the cap to
+/// what the diagram's numbers name.
+#[test]
+fn a_diagram_with_no_pool_holds_at_most_no_pool_nodes() {
+    use super::mdd::{id_room, NO_POOL_NODES};
+    use super::meter::{Meter, Part};
+    use crate::memory::{MemoryPool, MemorySize};
+    let dom = vec![4; 3];
+    assert!(NO_POOL_NODES < id_room(&dom));
+    let alone = Meter::new(None);
+    for meter in [None, Some(&alone)] {
+        let m = Mdd::new(dom.clone()).metered(meter, Part::Diagram);
+        assert_eq!(m.cap(), NO_POOL_NODES);
+    }
+    let pool = MemoryPool::for_command(MemorySize::from_bytes(1 << 30).unwrap(), "--memory");
+    let pooled = Meter::new(Some(pool));
+    let m = Mdd::new(dom.clone()).metered(Some(&pooled), Part::Diagram);
+    assert_eq!(m.cap(), id_room(&dom));
 }
 
 /// The engine charges what its structures hold to the run's memory pool: in a pool of the most
@@ -408,7 +503,7 @@ fn the_engine_gives_up_when_its_pool_refuses_what_it_holds() {
     use super::learn::reach_refined;
     use super::meter::Part;
     use crate::memory::{MemoryPool, MemorySize};
-    let budget = Budget::calls(super::MOST_CALLS);
+    let budget = Budget::work(super::WORK);
     let pool = |bytes| MemoryPool::for_command(MemorySize::from_bytes(bytes).unwrap(), "--memory");
     let (mut refined, mut lifted) = (0, 0);
     for rel in [
@@ -512,7 +607,10 @@ fn the_partition_stops_when_its_pool_refuses_what_it_holds() {
     let pool = |bytes| MemoryPool::for_command(MemorySize::from_bytes(bytes).unwrap(), "--memory");
     assert!(partition(Some(pool(most))).is_ok());
     let short = pool(most - 1);
-    assert!(matches!(partition(Some(short)), Err(NoPartition::Memory)));
+    assert!(matches!(
+        partition(Some(short)),
+        Err(NoPartition::Memory(_))
+    ));
     assert_eq!(short.held(), 0);
 }
 
@@ -555,7 +653,7 @@ fn each_reduced_run(ts: &TransitionSystem, what: &str, seen: &mut ReducedSeen) {
             }
             false => &**run,
         };
-        let reached = reach(&run.system, Budget::calls(super::MOST_CALLS), None)
+        let reached = reach(&run.system, Budget::work(super::WORK), None)
             .unwrap_or_else(|why| panic!("{what}: the engine gave up: {why:?}"));
         assert_eq!(reached.count, run.states.len() as u128, "{what}");
         for i in 0..run.states.len() {
@@ -569,7 +667,7 @@ fn each_reduced_run(ts: &TransitionSystem, what: &str, seen: &mut ReducedSeen) {
         // Learned split, the set is the same set over the same cells, and certified.
         let split = Budget {
             split: true,
-            ..Budget::calls(super::MOST_CALLS)
+            ..Budget::work(super::WORK)
         };
         let got = reach(&run.system, split, None)
             .unwrap_or_else(|why| panic!("{what}: the engine gave up split: {why:?}"));
@@ -645,8 +743,7 @@ fn the_engine_moves_the_s_part_a_rise_changes() {
 #[test]
 fn the_certificate_fails_a_set_missing_a_learned_move() {
     let ts = system("samples/formal-verification/order.rdra");
-    let mut reached =
-        reach(&ts, Budget::calls(super::MOST_CALLS), None).expect("within the budget");
+    let mut reached = reach(&ts, Budget::work(super::WORK), None).expect("within the budget");
     assert_eq!(certify(&ts, &reached), Ok(()));
     let mut rows: Vec<Vec<u8>> = (ts.initial_states().iter())
         .map(|s| reached.top_first.iter().map(|&c| s.0[c]).collect())
@@ -682,8 +779,7 @@ fn the_certificate_fails_a_set_missing_a_learned_move() {
 #[test]
 fn the_certificate_fails_a_set_without_an_initial_state_or_an_asked_projection() {
     let ts = system("samples/formal-verification/order.rdra");
-    let mut reached =
-        reach(&ts, Budget::calls(super::MOST_CALLS), None).expect("within the budget");
+    let mut reached = reach(&ts, Budget::work(super::WORK), None).expect("within the budget");
     let init: Vec<u8> = {
         let s = &ts.initial_states()[0];
         reached.top_first.iter().map(|&c| s.0[c]).collect()
@@ -819,13 +915,8 @@ fn the_arms_reader_reads_the_moves_explicit_bfs_reads() {
         let run = ts.clone().run(Caps::new(usize::MAX, 200_000));
         assert!(run.complete, "{case}");
         for refine in [Refine::Never, Refine::Always] {
-            let reached = reach_with(
-                &ts,
-                Budget::calls(super::MOST_CALLS),
-                refine,
-                Order::Actions,
-            )
-            .unwrap_or_else(|why| panic!("{case} {refine:?}: the engine gave up: {why:?}"));
+            let reached = reach_with(&ts, Budget::work(super::WORK), refine, Order::Actions)
+                .unwrap_or_else(|why| panic!("{case} {refine:?}: the engine gave up: {why:?}"));
             let v = View::new(&ts, &reached);
             for e in ts.entity_ids() {
                 let explicit = ts.state_model_findings(e, &run.graph()).arms;
@@ -868,16 +959,19 @@ fn the_engine_gives_up_past_the_state_cap() {
 #[test]
 fn the_engine_sees_a_lower_bound_of_the_count_when_it_gives_up() {
     let ts = system("samples/formal-verification/order.rdra");
-    let whole = reach(&ts, Budget::calls(super::MOST_CALLS), None).expect("within the budget");
+    let whole = reach(&ts, Budget::work(super::WORK), None).expect("within the budget");
     let initial = ts.initial_states().len() as u128;
-    for (calls, most) in [(1, initial), (whole.calls - 1, whole.count)] {
+    // Short of the projections and relations alone, which any order of the cells takes.
+    let asked = 2 * whole.calls as u128 + whole.relwork / 40;
+    for (work, most) in [(1, initial), (asked - 1, whole.count)] {
         let mut seen = 0;
-        let got = super::learn::reach_seen(&ts, Budget::calls(calls), None, &mut seen);
-        assert_eq!(got.err(), Some(GaveUp::Budget), "{calls} calls");
-        assert!(0 < seen && seen <= most, "{calls} calls: {seen} of {most}");
+        let got = super::learn::reach_seen(&ts, Budget::work(work), None, &mut seen);
+        let gave_up = matches!(got.err(), Some(GaveUp::Budget | GaveUp::Nodes));
+        assert!(gave_up, "{work} units");
+        assert!(0 < seen && seen <= most, "{work} units: {seen} of {most}");
     }
     let mut seen = 0;
-    super::learn::reach_seen(&ts, Budget::calls(whole.calls), None, &mut seen)
+    super::learn::reach_seen(&ts, Budget::work(whole.work), None, &mut seen)
         .expect("at the budget");
     assert_eq!(seen, whole.count);
     assert!(initial < whole.count);
@@ -893,7 +987,7 @@ fn the_partition_stops_numbering_labels_at_its_block_limit() {
     use super::partition::{refine, Stop};
     use crate::memory::{watch, MemoryPool, MemorySize};
     use std::num::NonZeroU8;
-    let budget = Budget::calls(super::MOST_CALLS);
+    let budget = Budget::work(super::WORK);
     for (rel, n) in [
         ("samples/formal-verification/int_stock.rdra", 4),
         ("samples/formal-verification/counting_rules.rdra", 3),
@@ -940,7 +1034,7 @@ fn the_partition_stops_numbering_labels_at_its_block_limit() {
 fn the_partition_stops_at_its_cost_guard() {
     use super::partition::{refine, refine_within, Stop};
     use std::num::NonZeroU8;
-    let budget = Budget::calls(super::MOST_CALLS);
+    let budget = Budget::work(super::WORK);
     let rel = "samples/formal-verification/int_stock.rdra";
     let root = crate::lifecycle::tests::repo_root();
     let model = crate::load_project(&[root.join(rel)], None)
@@ -1033,7 +1127,7 @@ fn the_invariant_reader_reads_each_binding_under_the_row_cap() {
             ),
         ] {
             let ts = panel(&name, k, &rule);
-            let budget = Budget::calls(super::MOST_CALLS);
+            let budget = Budget::work(super::WORK);
             let reached = reach_with(&ts, budget, Refine::Never, Order::Actions)
                 .unwrap_or_else(|why| panic!("{name}: the engine gave up: {why:?}"));
             let v = View::new(&ts, &reached);
@@ -1066,8 +1160,8 @@ fn the_invariant_reader_reads_each_binding_under_the_row_cap() {
 
 /// The deadlock reader drops the sets of each open value and slot before the next: under a
 /// node cap one below what R and every pair's sets make together, it reads what it reads
-/// uncapped, on every entity with two pairs or more and no deadlock. Under a pool, the pool
-/// bounds the reader's diagram in place of the node cap.
+/// uncapped, on every entity with two pairs or more and no deadlock. Under a pool it reads the
+/// same, and the pool alone bounds its diagram.
 #[test]
 fn the_deadlock_reader_holds_one_pair_at_a_time() {
     use super::deadlock::deadlocks;
@@ -1075,7 +1169,7 @@ fn the_deadlock_reader_holds_one_pair_at_a_time() {
     use crate::memory::{MemoryPool, MemorySize};
 
     let pool = MemoryPool::for_command(MemorySize::from_bytes(1 << 30).unwrap(), "--memory");
-    let budget = Budget::calls(super::MOST_CALLS);
+    let budget = Budget::work(super::WORK);
     let mut read = 0;
     for rel in [
         "samples/formal-verification/order.rdra",
@@ -1102,21 +1196,15 @@ fn the_deadlock_reader_holds_one_pair_at_a_time() {
                 Ok(uncapped.clone()),
                 "{rel} {e:?}"
             );
-            // Under a pool the pool bounds the reader in place of the cap: capped at the set's
-            // own nodes, it reads what it reads uncapped with a pool and goes wide without.
-            for pool in [Some(pool), None] {
-                let mut r = reach(&ts, budget, pool).expect(rel);
-                r.mdd.set_cap(r.mdd.held());
-                let want = match pool {
-                    Some(_) => Ok(uncapped.clone()),
-                    None => Err(Stop::Wide),
-                };
-                assert_eq!(
-                    deadlocks(&ts, &mut r, e, false),
-                    want,
-                    "{rel} {e:?} {pool:?}"
-                );
-            }
+            // The pool alone bounds the reader: under one it reads what it reads with none, and
+            // a diagram held to R's own nodes goes wide rather than read a wrong verdict.
+            let mut r = reach(&ts, budget, Some(pool)).expect(rel);
+            let got = deadlocks(&ts, &mut r, e, false);
+            assert_eq!(got, Ok(uncapped.clone()), "{rel} {e:?}");
+            let mut r = reach(&ts, budget, Some(pool)).expect(rel);
+            r.mdd.set_cap(r.mdd.held());
+            let got = deadlocks(&ts, &mut r, e, false);
+            assert_eq!(got, Err(Stop::Wide), "{rel} {e:?}");
             read += 1;
         }
     }
@@ -1132,7 +1220,7 @@ fn the_pool_stops_the_deadlock_reader() {
     use super::read::Stop;
     use crate::memory::{MemoryPool, MemorySize};
 
-    let budget = Budget::calls(super::MOST_CALLS);
+    let budget = Budget::work(super::WORK);
     let pool = |bytes| MemoryPool::for_command(MemorySize::from_bytes(bytes).unwrap(), "--memory");
     let mut stopped = 0;
     for rel in [
@@ -1169,7 +1257,7 @@ fn the_pool_stops_the_deadlock_reader() {
 #[test]
 fn the_class_moves_are_the_preimages_pairs() {
     use super::partition::refine;
-    let budget = Budget::calls(super::MOST_CALLS);
+    let budget = Budget::work(super::WORK);
     let mut pairs = 0;
     for (rel, n) in [
         ("samples/formal-verification/int_stock.rdra", 3),
@@ -1228,7 +1316,7 @@ transitions(Reopen, Ticket.status, closed -> open)
 fn the_loop_marks_are_the_whole_rounds_marks() {
     use super::partition::refine;
     use crate::lifecycle::tests::model_from;
-    let budget = Budget::calls(super::MOST_CALLS);
+    let budget = Budget::work(super::WORK);
     let file = |rel: &str| {
         let root = crate::lifecycle::tests::repo_root();
         (crate::load_project(&[root.join(rel)], None))
@@ -1292,7 +1380,7 @@ fn the_loop_marks_are_the_whole_rounds_marks() {
 fn the_loop_marks_stop_when_the_pool_refuses_their_maps() {
     use super::partition::{refine, Stop};
     use crate::memory::{MemoryPool, MemorySize};
-    let budget = Budget::calls(super::MOST_CALLS);
+    let budget = Budget::work(super::WORK);
     let pool = |bytes| MemoryPool::for_command(MemorySize::from_bytes(bytes).unwrap(), "--memory");
     let (mut lost, mut stopped) = (0, 0);
     for k in [3, 6, 9, 12] {
@@ -1338,7 +1426,7 @@ fn the_loop_marks_stop_when_the_pool_refuses_their_memos() {
     use super::meter::Part;
     use super::partition::{refine, Stop};
     use crate::memory::{Charge, MemoryPool, MemorySize};
-    let budget = Budget::calls(super::MOST_CALLS);
+    let budget = Budget::work(super::WORK);
     let mut stopped_for_memos = 0;
     for k in [6, 9, 12] {
         let ts = panel(&format!("memo_room_{k}"), k, "");
@@ -1397,7 +1485,7 @@ fn the_refinement_and_its_walks_stop_when_the_pool_refuses_them() {
     use super::meter::Part;
     use super::partition::{refine, Stop};
     use crate::memory::{watch, Charge, MemoryPool, MemorySize};
-    let budget = Budget::calls(super::MOST_CALLS);
+    let budget = Budget::work(super::WORK);
     let pool = || MemoryPool::for_command(MemorySize::from_bytes(1 << 40).unwrap(), "--memory");
     let (mut refused_refinement, mut refused_walks) = (0, 0);
     for k in [6, 9] {

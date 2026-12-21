@@ -142,6 +142,8 @@ pub(crate) struct Decided {
     pub(crate) vacuous: Vec<(Target, Diag)>,
     /// The time the certificate took.
     pub(crate) certified: Duration,
+    /// The work the engine's set took, in the work budget's units (`learn::work`).
+    pub(crate) work: u128,
 }
 
 impl Decided {
@@ -324,8 +326,9 @@ fn decide_as(
     super::meter::last_held();
     let order = Order::of(sys);
     let mut got = decide_in(whole, sys, caps, checks, targets, order, how);
-    // A set, or a reader's diagram, past its node cap or its pool in the bindings' order is
-    // decided again in the actions' (`learn::Order`).
+    // A set past the nodes the work budget leaves it, or a set or a reader's diagram past its
+    // pool or what its numbers name, in the bindings' order is decided again in the actions'
+    // (`learn::Order`).
     let stopped = |got: &Result<Decided, Fallback>| {
         matches!(
             got,
@@ -337,10 +340,11 @@ fn decide_as(
     }
     let what = || match &got {
         Ok(d) => format!(
-            "decided count={} traced={} cert_ms={:.2}",
+            "decided count={} traced={} cert_ms={:.2} work={}",
             d.count,
             d.traced(),
-            d.certified.as_secs_f64() * 1e3
+            d.certified.as_secs_f64() * 1e3,
+            d.work
         ),
         Err(why) => format!("fallback={}", why.name()),
     };
@@ -429,6 +433,7 @@ fn decide_in(
         }
     };
     let count = usize::try_from(reached.count).expect("a count within the state cap");
+    let work = reached.work;
     // The readers read a set that holds every reachable state, and nothing more once its count
     // is explicit BFS's.
     // The set stays charged to the pool while the certificate and the readers grow it: a
@@ -505,6 +510,7 @@ fn decide_in(
         entities,
         vacuous: verdicts.vacuous,
         certified,
+        work,
     })
 }
 
