@@ -550,6 +550,11 @@ The engine does at most `WORK` (100,000,000) units of work on a system, a cone o
   store of the refinement at most 2^31 − 1 (`store::id_room`; the top bit is the loop marks'
   `DIFFERS`). These are shapes of the representation, past what any pool holds; a diagram
   stopped there gives up with `gave_up_nodes`.
+- **A run with no pool.** Nothing then bounds what a structure holds, so the old caps stay
+  there, as `ROW_CAP` does for the readers: a diagram whose meter charges no pool holds at most
+  4 M nodes (`mdd::NO_POOL_NODES`), a map store 8 M (`store::NO_POOL_NODES`). Every command
+  charges a pool; the tests and a caller of the library with no pool, such as `export`'s
+  reduced cones (`Caps::VERIFY`), meet these caps.
 - **A cone it gives up on past `MOST_STATES`.** It runs explicitly, which stops at that count or
   the memory limit, as before.
 
@@ -1048,10 +1053,11 @@ refinement finishes. Otherwise S runs again explicitly without the cap:
 
 - the engine gives up (budget, nodes, `Inexact`, `Class`) within `MOST_STATES` states;
 - the pool refuses the engine or the refinement (`why=memory`), on a set of any count, as it
-  refuses a cone's engine: a refusal in a crowded pool runs again alone. No node cap bounds
-  the refinement's stores but the most nodes their numbers name (`store::id_room`); the
-  largest refinement that finished in the measurements below used 5,241,968 nodes, 28,928
-  blocks, in 2.8 s;
+  refuses a cone's engine: a refusal in a crowded pool runs again alone. Under a pool no node
+  cap bounds the refinement's stores but the most nodes their numbers name (`store::id_room`);
+  the largest refinement that finished in the measurements below used 5,241,968 nodes, 28,928
+  blocks, in 2.8 s. A refusal in a pool the cone filled alone on a set of more than
+  `MOST_STATES` states is `why=past_bfs` (below);
 - the cost guard stops the engine or the refinement (`NoPartition::Cost`, `why=cost`). The
   engine runs under the cones' guard (`learn::Budget::cost`, `over_cost`): it stops once its
   projections and relations cost more than explicit BFS of the states it has counted. The
@@ -1065,10 +1071,14 @@ refinement finishes. Otherwise S runs again explicitly without the cap:
 
 Three outcomes need no explicit run, and give what the explicit route would give:
 
-- The engine stops at its budget or its nodes after a round whose set held more than
-  `MOST_STATES` states, or the refinement's store passes the most nodes it numbers on such a
-  set (`NoPartition::PastBfs`, `why=past_bfs`): S reduces nothing, as its explicit run would stop
-  at `MOST_STATES`, the state cap or the memory limit, and the cone runs unreduced. Every
+- The engine stops at its budget, its nodes or a pool the cone filled alone after a round
+  whose set held more than `MOST_STATES` states, or the refinement's store passes the most
+  nodes it may hold or such a pool on such a set (`NoPartition::PastBfs`, `why=past_bfs`): S
+  reduces nothing, as its explicit run would stop at `MOST_STATES`, the state cap or the
+  memory limit, and the cone runs unreduced. Before the pool bounded the stores, an 8 M-node
+  cap stopped them there; oidc-auth `--entity Interaction --instance-count 3 --memory 6GiB`
+  has an S whose engine the pool now stops after counting 5.3 × 10^16 states, where the 4 M-node
+  cap stopped it at 2.8 × 10^15, and it keeps this route. Every
   state of a set the engine saturated is reachable, so that count is a lower bound
   (`learn::reach_seen`). Under `--symmetry always` S runs explicitly as before, since its run
   up to `H` may end.

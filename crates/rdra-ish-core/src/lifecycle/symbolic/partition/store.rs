@@ -43,6 +43,12 @@ pub(super) fn id_room(dom: &[usize]) -> usize {
     MOST_IDS.min(u32::MAX as usize / widest)
 }
 
+/// The most nodes a map store whose meter charges no pool holds, as `read::ROW_CAP` bounds the
+/// readers there: with no pool nothing else bounds what it holds. Every command of the CLI
+/// charges its runs to a pool (`--memory`), so only the tests and a caller of the library
+/// with no pool, such as `export`'s reduced cones, meet this cap.
+pub(super) const NO_POOL_NODES: usize = 8_000_000;
+
 /// The end of a relation's trie: every level below is left as it is.
 pub(super) const END: u32 = u32::MAX;
 
@@ -300,7 +306,8 @@ pub(super) struct Maps {
     /// The most nodes the store holds: `room`, or fewer under the cost guard of
     /// `refine_within`.
     pub(super) cap: usize,
-    /// The most nodes its numbers name (`id_room`).
+    /// The most nodes it may hold at all: what its numbers name (`id_room`), and
+    /// `NO_POOL_NODES` at the most when its meter charges no pool.
     pub(super) room: usize,
 }
 
@@ -324,7 +331,10 @@ impl Maps {
     }
 
     pub(super) fn new(dom: Vec<usize>, meter: Option<&Arc<Meter>>) -> Maps {
-        let room = id_room(&dom);
+        let room = match meter.is_some_and(|m| m.pooled()) {
+            true => id_room(&dom),
+            false => id_room(&dom).min(NO_POOL_NODES),
+        };
         Maps {
             dom,
             lvl: vec![u32::MAX],
@@ -435,4 +445,28 @@ pub(super) fn copy(
         to.over = true;
     }
     r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::memory::{MemoryPool, MemorySize};
+
+    /// With no pool to bound it, a store holds at most `NO_POOL_NODES` nodes, and the cost
+    /// guard's cap stays within that; a meter that charges a pool lifts the cap to what the
+    /// store's numbers name.
+    #[test]
+    fn a_store_with_no_pool_holds_at_most_no_pool_nodes() {
+        let dom = vec![4; 3];
+        assert!(NO_POOL_NODES < id_room(&dom));
+        let alone = Meter::new(None);
+        for meter in [None, Some(&alone)] {
+            let m = Maps::new(dom.clone(), meter);
+            assert_eq!(m.room, NO_POOL_NODES);
+            assert_eq!(m.capped(usize::MAX).cap, NO_POOL_NODES);
+        }
+        let pool = MemoryPool::for_command(MemorySize::from_bytes(1 << 30).unwrap(), "--memory");
+        let pooled = Meter::new(Some(pool));
+        assert_eq!(Maps::new(dom.clone(), Some(&pooled)).room, id_room(&dom));
+    }
 }

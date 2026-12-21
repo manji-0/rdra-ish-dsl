@@ -33,6 +33,12 @@ pub(super) fn id_room(dom: &[usize]) -> usize {
     u32::MAX as usize / widest
 }
 
+/// The most nodes a diagram whose meter charges no pool holds, as `read::ROW_CAP` bounds the
+/// readers there: with no pool nothing else bounds what it holds. Every command of the CLI
+/// charges its runs to a pool (`--memory`), so only the tests and a caller of the library
+/// with no pool, such as `export`'s reduced cones, meet this cap.
+pub(super) const NO_POOL_NODES: usize = 4_000_000;
+
 pub(super) struct Mdd {
     /// Per level, how many values it has.
     dom: Vec<usize>,
@@ -44,7 +50,8 @@ pub(super) struct Mdd {
     /// Every node but the terminals, filed under `hash` of its level and children.
     unique: HashTable<u32>,
     union_memo: FastMap<(u32, u32), u32>,
-    /// The cap of nodes held, `id_room` but in tests.
+    /// The cap of nodes held: `id_room`, `NO_POOL_NODES` when the meter charges no pool, or a
+    /// test's.
     cap: usize,
     /// The most nodes the diagram may have made (`made`): what the work budget leaves the
     /// set's diagram while saturation runs (`make_at_most`), else `usize::MAX`.
@@ -86,8 +93,11 @@ impl Mdd {
     }
 
     /// This diagram, its memory counted in `meter` as `part`: a growth the meter refuses
-    /// makes it `full`.
+    /// makes it `full`. With no pool to charge, it holds at most `NO_POOL_NODES` nodes.
     pub(super) fn metered(mut self, meter: Option<&Arc<Meter>>, part: Part) -> Mdd {
+        if !meter.is_some_and(|m| m.pooled()) {
+            self.cap = self.cap.min(NO_POOL_NODES);
+        }
         self.slot = meter.map(|m| m.slot(part));
         let bytes = self.bytes_with(0, 0, 0);
         self.fits(bytes);
@@ -153,6 +163,12 @@ impl Mdd {
     /// diagram `full`. `usize::MAX` lifts the limit, not `full`.
     pub(super) fn make_at_most(&mut self, most: usize) {
         self.most_made = most;
+    }
+
+    /// The cap of nodes held.
+    #[cfg(test)]
+    pub(super) fn cap(&self) -> usize {
+        self.cap
     }
 
     /// Sets the cap of nodes held.

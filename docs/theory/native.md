@@ -817,7 +817,8 @@ stores, its first labels, the memos of its loop marks (`Part::Marks`,
 (`symbolic/partition/mod.rs::PairWalk`) and the tables `of_symbolic` reads the classes into
 (`Part::Classes`, `symbolic/partition/mod.rs::SymPartition::hold`). The pool alone bounds the deadlock reader's diagram
 (`symbolic/deadlock.rs`), as it bounds the refinement's map stores: no node cap applies but the most nodes their numbers name
-(`symbolic/partition/store.rs::id_room`). A refusal while the certificate or
+(`symbolic/partition/store.rs::id_room`). In a run with no pool a diagram holds at most `symbolic/mdd.rs::NO_POOL_NODES` nodes
+and a map store `symbolic/partition/store.rs::NO_POOL_NODES`. A refusal while the certificate or
 a reader runs voids the decision as a give-up for memory does (`symbolic/decide.rs::decide_in`, which
 reads the meter after each), and a refusal while the loop marks are read stops the partition's
 route as a refusal during the refinement does (`symbolic/partition/mod.rs::SymPartition::stopped`, read by

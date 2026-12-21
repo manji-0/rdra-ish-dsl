@@ -270,9 +270,11 @@ pub(crate) enum NoPartition {
     OverCap(u128),
     /// The partition has more blocks than asked for.
     TooLarge,
-    /// The engine's structures passed what the run's memory pool let them hold. A refusal
-    /// within the pool's room is a crowded one: the cone runs again alone.
-    Memory,
+    /// The engine's structures passed what the run's memory pool let them hold, on a set of
+    /// at least this many states. A refusal within the pool's room is a crowded one: the cone
+    /// runs again alone. One that is not, on a set of more than `MOST_STATES` states, routes
+    /// as `PastBfs` (`Classes::symbolic`).
+    Memory(u128),
     /// The engine or the refinement stopped at a limit on a set of more than `MOST_STATES`
     /// states, at least this many: an explicit run of S would stop at that limit.
     PastBfs(u128),
@@ -293,7 +295,7 @@ impl NoPartition {
             NoPartition::Small(_) => "small",
             NoPartition::OverCap(_) => "over_cap",
             NoPartition::TooLarge => "too_large",
-            NoPartition::Memory => "memory",
+            NoPartition::Memory(_) => "memory",
             NoPartition::PastBfs(_) => "past_bfs",
             NoPartition::Cost => "cost",
             NoPartition::Bug(_) => "bug",
@@ -308,7 +310,7 @@ impl NoPartition {
                 NoPartition::PastBfs(count)
             }
             partition::Stop::Nodes => NoPartition::Limit,
-            partition::Stop::Memory => NoPartition::Memory,
+            partition::Stop::Memory => NoPartition::Memory(count),
             partition::Stop::Blocks => NoPartition::TooLarge,
             partition::Stop::Cost => NoPartition::Cost,
         }
@@ -358,7 +360,7 @@ pub(crate) fn s_partition_within(
         split: false,
     };
     let r = learn::reach_seen(ts, budget, memory, &mut seen).map_err(|why| match why {
-        GaveUp::Memory => NoPartition::Memory,
+        GaveUp::Memory => NoPartition::Memory(seen),
         GaveUp::Count => NoPartition::PastBfs(u128::MAX),
         GaveUp::Budget | GaveUp::Cost | GaveUp::Nodes if seen > most => NoPartition::PastBfs(seen),
         GaveUp::Cost => NoPartition::Cost,

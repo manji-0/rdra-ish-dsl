@@ -36,7 +36,10 @@
   diagram and 8,000,000 a map store of the S partition held. The budget counts, not times,
   the cost guard's units with two per node made: 2 × projections + relation cells / 40 +
   2 × nodes, at most 100,000,000, which a run the engine cannot finish spends in about 20 to
-  110 s. The pool alone bounds what the diagrams and the stores hold. A cone that passed the
+  110 s. The pool alone bounds what the diagrams and the stores hold; a run with no pool, which
+  only the tests and `export`'s reduced cones make, keeps the two node caps. An S whose engine
+  or refinement a pool the cone filled alone stops past 4,294,967,295 states reduces nothing,
+  as one past the node caps did. A cone that passed the
   projection budget ran explicitly: one of 33,554,433 states at `--memory 4GiB` stopped at the
   limit after 34 s, `not decided`, and the engine now decides it in 7.9 s within 2.4 GB. A cone
   the nodes take past the budget gives up with `gave_up_nodes` and runs again in the other

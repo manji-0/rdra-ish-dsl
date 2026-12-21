@@ -446,7 +446,7 @@ impl Labels {
 
 /// Why `refine` stopped.
 pub(crate) enum Stop {
-    /// The map store passed the most nodes its numbers name (`store::id_room`).
+    /// The map store passed the most nodes it may hold (`Maps::room`).
     Nodes,
     /// The run's memory pool refused what the stores would hold (`meter.rs`).
     Memory,
@@ -761,7 +761,7 @@ pub(super) fn refine_within(
 }
 
 /// Why the stores stopped: the meter's refusal, else the cost guard's cap when a store
-/// stopped at it (`costly`), else the most nodes a store numbers (`store::id_room`).
+/// stopped at it (`costly`), else the most nodes a store may hold (`Maps::room`).
 fn stop_at(r: &Reached, costly: bool) -> Stop {
     match (r.meter().over(), costly) {
         (true, _) => Stop::Memory,

@@ -474,6 +474,27 @@ fn a_diagram_is_bounded_by_its_pool() {
     assert!(meter.most() <= 64 << 10, "{}", meter.most());
 }
 
+/// With no pool to bound it, a diagram the engine meters holds at most `NO_POOL_NODES` nodes,
+/// as the readers hold at most `ROW_CAP` rows; a meter that charges a pool lifts the cap to
+/// what the diagram's numbers name.
+#[test]
+fn a_diagram_with_no_pool_holds_at_most_no_pool_nodes() {
+    use super::mdd::{id_room, NO_POOL_NODES};
+    use super::meter::{Meter, Part};
+    use crate::memory::{MemoryPool, MemorySize};
+    let dom = vec![4; 3];
+    assert!(NO_POOL_NODES < id_room(&dom));
+    let alone = Meter::new(None);
+    for meter in [None, Some(&alone)] {
+        let m = Mdd::new(dom.clone()).metered(meter, Part::Diagram);
+        assert_eq!(m.cap(), NO_POOL_NODES);
+    }
+    let pool = MemoryPool::for_command(MemorySize::from_bytes(1 << 30).unwrap(), "--memory");
+    let pooled = Meter::new(Some(pool));
+    let m = Mdd::new(dom.clone()).metered(Some(&pooled), Part::Diagram);
+    assert_eq!(m.cap(), id_room(&dom));
+}
+
 /// The engine charges what its structures hold to the run's memory pool: in a pool of the most
 /// it held it finishes, in one a byte smaller it gives up for memory and gives every byte
 /// back, and each structure it grows is counted.
@@ -586,7 +607,10 @@ fn the_partition_stops_when_its_pool_refuses_what_it_holds() {
     let pool = |bytes| MemoryPool::for_command(MemorySize::from_bytes(bytes).unwrap(), "--memory");
     assert!(partition(Some(pool(most))).is_ok());
     let short = pool(most - 1);
-    assert!(matches!(partition(Some(short)), Err(NoPartition::Memory)));
+    assert!(matches!(
+        partition(Some(short)),
+        Err(NoPartition::Memory(_))
+    ));
     assert_eq!(short.held(), 0);
 }
 
