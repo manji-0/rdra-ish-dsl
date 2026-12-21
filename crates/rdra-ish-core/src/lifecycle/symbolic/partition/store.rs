@@ -2,20 +2,20 @@
 //! the map diagrams (`Maps`) with their node cap.
 
 use std::collections::HashMap;
-
+use std::mem::size_of;
 use std::sync::Arc;
 
 use crate::fasthash::FastMap;
 use crate::lifecycle::narrow::id32;
 
-use super::super::meter::{boxed, table_with, vec_with, Meter, Part, Slot};
+use super::super::meter::{boxed, table_with, vec, vec_with, Meter, Part, Slot};
 
 /// How many nodes or sets a store makes between two checks of what it holds, besides the
 /// checks before its tables and vectors grow: each makes a boxed key.
 pub(super) const CHECK_EVERY: usize = 4096;
 
 /// Sets `slot` to `bytes`; false when the meter refused them. With no slot, true.
-fn fits(slot: &mut Option<Slot>, bytes: u64) -> bool {
+pub(super) fn fits(slot: &mut Option<Slot>, bytes: u64) -> bool {
     slot.as_mut().is_none_or(|s| s.set(bytes))
 }
 
@@ -196,14 +196,37 @@ pub(super) struct Trie {
 }
 
 impl Trie {
+    /// The bytes the trie holds: its nodes, and their entries at `entries` bytes.
+    fn bytes_with(&self, entries: u64, more: usize) -> u64 {
+        vec_with::<(usize, Vec<Entry>)>(self.nodes.len(), self.nodes.capacity(), more) + entries
+    }
+
+    /// The bytes of `rows`, a relation's rows of `len` cells each, held in a vector of
+    /// capacity `cap`.
+    pub(super) fn rows_bytes(rows: usize, cap: usize, len: usize) -> u64 {
+        vec::<Vec<Cell>>(cap) + rows as u64 * boxed(len * size_of::<Cell>())
+    }
+
     /// The union of `rows`, each over `levels` (descending), each cell `(source, target)`.
-    pub(super) fn of(levels: &[usize], rows: &[Vec<Cell>]) -> Trie {
+    /// `slot` is set to `held` and the trie's bytes before its nodes grow and every
+    /// `CHECK_EVERY` nodes; `None` when it refused them.
+    pub(super) fn of(
+        levels: &[usize],
+        rows: &[Vec<Cell>],
+        slot: &mut Option<Slot>,
+        held: u64,
+    ) -> Option<Trie> {
         let mut t = Trie {
             nodes: Vec::new(),
             root: END,
         };
         if levels.is_empty() || rows.is_empty() {
-            return t;
+            return Some(t);
+        }
+        // The bytes of the nodes' entries, at their vectors' capacities.
+        let mut entries = 0u64;
+        if !fits(slot, held + t.bytes_with(entries, 1)) {
+            return None;
         }
         t.nodes.push((levels[0], Vec::new()));
         t.root = 0;
@@ -218,18 +241,32 @@ impl Trie {
                         let next = match last {
                             true => END,
                             false => {
+                                let n = t.nodes.len();
+                                let due = n == t.nodes.capacity() || n.is_multiple_of(CHECK_EVERY);
+                                if due && !fits(slot, held + t.bytes_with(entries, 1)) {
+                                    return None;
+                                }
                                 t.nodes.push((levels[k + 1], Vec::new()));
-                                id32(t.nodes.len() - 1)
+                                id32(n)
                             }
                         };
-                        t.nodes[at as usize].1.push((s, g, next));
+                        let es = &mut t.nodes[at as usize].1;
+                        let cap = es.capacity();
+                        es.push((s, g, next));
+                        entries += vec::<Entry>(es.capacity()) - vec::<Entry>(cap);
                         next
                     }
                 };
                 at = next;
             }
         }
-        t
+        fits(slot, held + t.bytes_with(entries, 0)).then_some(t)
+    }
+
+    /// The bytes the trie holds.
+    pub(super) fn bytes(&self) -> u64 {
+        let entries = (self.nodes.iter()).map(|(_, es)| vec::<Entry>(es.capacity()));
+        vec::<(usize, Vec<Entry>)>(self.nodes.capacity()) + entries.sum::<u64>()
     }
 }
 
@@ -351,19 +388,20 @@ impl Maps {
     }
 }
 
-/// The map `n` of `from` at `lvl`, made again in `to`.
+/// The map `n` of `from` at `lvl`, made again in `to`. A refusal of the memo's growth stops
+/// `to` (`Maps::over`).
 pub(super) fn copy(
     from: &Maps,
     n: u32,
     lvl: usize,
     to: &mut Maps,
-    memo: &mut FastMap<u32, u32>,
+    memo: &mut impl super::ops::Table<u32>,
 ) -> u32 {
-    if n == ZERO {
+    if n == ZERO || to.over {
         return ZERO;
     }
-    if let Some(r) = memo.get(&n) {
-        return *r;
+    if let Some(r) = memo.find(&n) {
+        return r;
     }
     let d = from.dom[lvl];
     let mut ch = Vec::with_capacity(d);
@@ -375,6 +413,8 @@ pub(super) fn copy(
         });
     }
     let r = to.mk(lvl, &ch);
-    memo.insert(n, r);
+    if !memo.put(n, r) {
+        to.over = true;
+    }
     r
 }

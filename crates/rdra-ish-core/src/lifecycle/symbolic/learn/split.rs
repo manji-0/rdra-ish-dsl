@@ -177,7 +177,7 @@ pub(in crate::lifecycle::symbolic) fn compose(
     if !scratch.set(super::rows_bytes(rows_count, split.key.len())) {
         return Err(GaveUp::Memory);
     }
-    let rows = p.rows(root);
+    let rows = p.rows_of(root, rows_count);
     drop(p);
     let levels: Vec<usize> = split.key.iter().map(|&c| level_of[c]).collect();
     // Per cells written, the class relation and the relation of the pairs it misses.

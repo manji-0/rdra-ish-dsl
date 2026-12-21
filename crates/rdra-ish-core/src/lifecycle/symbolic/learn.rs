@@ -513,14 +513,18 @@ fn asked_bytes(groups: &[Group]) -> u64 {
         .sum()
 }
 
-/// The bytes the rows of a projection of `n` rows of `len` values hold (`Mdd::rows`).
+/// The bytes the rows of a projection of `n` rows of `len` values hold (`Mdd::rows_of`): the
+/// vector of `n` rows, and each row.
 pub(super) fn rows_bytes(n: u128, len: usize) -> u64 {
+    rows_left(n, 0, len)
+}
+
+/// `rows_bytes` once `taken` rows were moved out of the vector or dropped: the vector stays.
+fn rows_left(n: u128, taken: u128, len: usize) -> u64 {
     let n = u64::try_from(n).unwrap_or(u64::MAX);
-    let slots = n
-        .checked_next_power_of_two()
-        .unwrap_or(u64::MAX)
-        .saturating_mul(size_of::<Vec<u8>>() as u64);
-    slots.saturating_add(n.saturating_mul(boxed(len)))
+    let left = n.saturating_sub(u64::try_from(taken).unwrap_or(u64::MAX));
+    let slots = n.saturating_mul(size_of::<Vec<u8>>() as u64);
+    slots.saturating_add(left.saturating_mul(boxed(len)))
 }
 
 /// The reachable set of `ts`, or why the engine gave up: past `budget`'s projections asked of
@@ -770,7 +774,11 @@ pub(super) fn reach_refined(
                 return Err(GaveUp::Cost);
             }
             refused(scratch.set(rows_bytes(rows, g.reads.len())))?;
-            for key in p.rows(root) {
+            // A row the group asks moves into `asked`, which counts it from then on; one it
+            // asked before is dropped.
+            let mut taken = 0u128;
+            for key in p.rows_of(root, rows) {
+                taken += 1;
                 if g.asked.contains(&key[..]) {
                     continue;
                 }
@@ -783,6 +791,7 @@ pub(super) fn reach_refined(
                 learner.learn(gi, g, &key)?;
                 g.asked.insert(key.into_boxed_slice());
                 if fresh.is_multiple_of(CHECK_EVERY) {
+                    scratch.set(rows_left(rows, taken, g.reads.len()));
                     refused(learned_slot.set(learner.bytes()))?;
                     refused(asked_slot.set(others + asked_bytes(std::slice::from_ref(g))))?;
                 }

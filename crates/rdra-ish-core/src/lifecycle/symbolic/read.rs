@@ -337,7 +337,8 @@ pub(super) fn project_rows(
         at[level_of[c]] = Some(k - 1 - i);
     }
     let dom = (0..k).map(|l| m.dom(level_of[cells[k - 1 - l]])).collect();
-    let mut p = Mdd::new(dom);
+    // The projection's diagram is charged as the set's is; a refusal leaves it full.
+    let mut p = Mdd::new(dom).metered(m.meter(), Part::Projection);
     let root = m.project(root, &mut p, &at);
     let Some(n) = p.count(root).filter(|_| !p.full) else {
         return Err(Stop::Wide);
@@ -347,7 +348,7 @@ pub(super) fn project_rows(
         return Err(Stop::Wide);
     }
     Ok(Held {
-        value: (cells, p.rows(root)),
+        value: (cells, p.rows_of(root, n)),
         _slot: slot,
     })
 }

@@ -1155,11 +1155,12 @@ number, `0`, and a fraction are refused.
   order: a cone that met a pool the others filled runs again alone.
 - **The symbolic engine** (`verify`). A cone's set and what the engine learned for it, and
   an S partition's stores, count in the same pool while the engine holds them: the diagram,
-  saturation's memos, the projections asked, the moves learned, the relations, and the
-  partition's maps and sets, each at the size its tables and vectors were allocated. Past
-  the limit the engine gives up and the cone runs explicitly, with the engine's memory given
-  back, so the output is the one with the engine off. Its readers' and its certificate's
-  memos, and the partition's memos, are not counted. See
+  saturation's memos, the projections asked, the moves learned, the relations, the
+  readers' projections, and the partition's maps, sets, tries, memos and class moves, each
+  at the size its tables and vectors were allocated. Past the limit the engine gives up and
+  the cone runs explicitly, with the engine's memory given back, so the output is the one
+  with the engine off. The memos of a projection and the certificate's memos are not
+  counted. See
   [the engine's own memory](design/symbolic-engine.md#the-engines-own-memory).
 - **The deadlock check.** On a finished cone, the predecessor lists it builds count in the
   pool while it reads them: four bytes per move and twelve per state, and three bytes per

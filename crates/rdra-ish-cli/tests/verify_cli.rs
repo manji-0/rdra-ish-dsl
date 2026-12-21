@@ -2940,8 +2940,9 @@ fn late_panel(read: usize, free: usize) -> String {
 /// A reader's projection is bounded by `--memory`, as the engine's other structures are, not
 /// by a count of rows. The arms reader reads `late_panel(18, 4)` on about 1.57 M rows, past
 /// `ROW_CAP` (1,048,576), and the engine decides its cone of 12,582,913 states; the cone went
-/// to explicit BFS at the row cap. Under `--memory 200MiB` the set fits (it holds 178 MiB at
-/// most), the rows pass the pool, and the engine gives up for memory.
+/// to explicit BFS at the row cap. Under `--memory 200MiB` the set fits, the rows pass the
+/// pool, and the engine gives up for memory: the most it held is what the pool covered
+/// (`held_mib`), and what the pool refused is told apart (`refused_mib`).
 #[test]
 fn a_readers_rows_are_bounded_by_the_memory_limit() {
     let dir = scratch("symbolic_engine_rows_by_memory");
@@ -2961,11 +2962,15 @@ fn a_readers_rows_are_bounded_by_the_memory_limit() {
     assert!(stdout.contains("result: ok"), "{stdout}");
     let small = ["--instance-count", "1", "--memory", "200MiB"];
     let (_, stderr) = verify_engine(&dir, &model, &small, false);
-    assert!(
-        (stderr.lines()).any(|l| l.starts_with("symbolic: fallback=gave_up_memory ")
-            && l.contains(" projection_mib=168.0 ")),
-        "{stderr}"
-    );
+    let line = (stderr.lines())
+        .find(|l| l.starts_with("symbolic: fallback=gave_up_memory "))
+        .unwrap_or_else(|| panic!("{stderr}"));
+    let mib = |field: &str| -> f64 {
+        let at = line.find(&format!(" {field}=")).expect(field) + field.len() + 2;
+        line[at..].split(' ').next().unwrap().parse().unwrap()
+    };
+    assert!(mib("held_mib") <= 200.0, "{line}");
+    assert!(mib("refused_mib") > 200.0, "{line}");
 }
 
 /// The symbolic engine's structures are charged to `--memory`, as explicit BFS's store is: the

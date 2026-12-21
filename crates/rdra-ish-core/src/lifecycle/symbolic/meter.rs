@@ -45,9 +45,15 @@ pub(super) enum Part {
     /// The memos of the loop marks' cycle checks, unions and restrictions
     /// (`SymPartition::cycle_blocks`).
     Marks,
+    /// The refinement's tries and the rows they are built from, and the memos of its
+    /// operations on maps (`apply2`, `union`, `pre`, `wstep`, `copy`).
+    Refinement,
+    /// The class moves: the walks that read them off the partition (`SymPartition::moves`),
+    /// and the tables the classes are read into (`SymPartition::hold`).
+    Classes,
 }
 
-const PARTS: usize = 10;
+const PARTS: usize = 12;
 
 impl Part {
     pub(super) const ALL: [Part; PARTS] = [
@@ -61,6 +67,8 @@ impl Part {
         Part::Partition,
         Part::Labels,
         Part::Marks,
+        Part::Refinement,
+        Part::Classes,
     ];
 
     fn name(self) -> &'static str {
@@ -75,6 +83,8 @@ impl Part {
             Part::Partition => "partition",
             Part::Labels => "labels",
             Part::Marks => "marks",
+            Part::Refinement => "refinement",
+            Part::Classes => "classes",
         }
     }
 }
@@ -82,12 +92,16 @@ impl Part {
 /// The bytes the engine's structures hold, against the pool of the run it runs for.
 #[derive(Debug)]
 pub(super) struct Meter {
-    /// Per part, what its slots hold now, and the most they held at once.
+    /// Per part, what its slots hold now, and the most they held at once that the pool
+    /// covered.
     held: [AtomicU64; PARTS],
     peak: [AtomicU64; PARTS],
-    /// What every slot holds now, and the most at once.
+    /// What every slot holds now, and the most at once that the pool covered: a request the
+    /// pool refused was never allocated, so it raises neither.
     total: AtomicU64,
     most: AtomicU64,
+    /// The figure the pool refused: what the slots would have held at once.
+    refused: AtomicU64,
     /// The charge of `total` to the run's pool; `None` with no pool.
     charge: Mutex<Option<Charge>>,
     /// The pool refused a growth.
@@ -102,6 +116,7 @@ impl Meter {
             peak: Default::default(),
             total: AtomicU64::new(0),
             most: AtomicU64::new(0),
+            refused: AtomicU64::new(0),
             charge: Mutex::new(pool.map(Charge::new)),
             over: AtomicBool::new(false),
         })
@@ -152,10 +167,15 @@ impl Meter {
         self.peak[part as usize].load(Ordering::Relaxed)
     }
 
-    /// The stats line's figures: the most held at once, and the most each part held, in MiB.
+    /// The stats line's figures, in MiB: the most held at once, what the pool refused (0 when
+    /// it refused nothing), and the most each part held.
     pub(super) fn summary(&self) -> String {
         let mib = |b: u64| b as f64 / MIB as f64;
-        let mut out = format!("held_mib={:.1}", mib(self.most()));
+        let mut out = format!(
+            "held_mib={:.1} refused_mib={:.1}",
+            mib(self.most()),
+            mib(self.refused.load(Ordering::Relaxed))
+        );
         for (i, part) in Part::ALL.iter().enumerate() {
             let p = self.peak[i].load(Ordering::Relaxed);
             out.push_str(&format!(" {}_mib={:.1}", part.name(), mib(p)));
@@ -164,6 +184,7 @@ impl Meter {
     }
 
     /// Moves `part`'s figure from `old` to `new` bytes; false when the pool refused the sum.
+    /// The peaks take the new figures only once the pool covered them.
     fn moved(&self, part: Part, old: u64, new: u64) -> bool {
         let i = part as usize;
         let (held, total) = if new >= old {
@@ -179,24 +200,26 @@ impl Meter {
                 self.total.fetch_sub(d, Ordering::Relaxed) - d,
             )
         };
-        self.peak[i].fetch_max(held, Ordering::Relaxed);
-        self.most.fetch_max(total, Ordering::Relaxed);
         if self.over() {
             return false;
         }
         let mut charge = self.charge.lock().expect("the meter's charge");
-        let Some(charge) = charge.as_mut() else {
-            return true;
+        let covered = match charge.as_mut() {
+            None => true,
+            Some(charge) if new < old => {
+                // Gives back what the structures let go, but a mebibyte, so that a structure
+                // that shrinks and grows again seldom touches the pool.
+                charge.shrink_to(total + MIB);
+                true
+            }
+            Some(charge) => charge.cover(total),
         };
-        if new < old {
-            // Gives back what the structures let go, but a mebibyte, so that a structure that
-            // shrinks and grows again seldom touches the pool.
-            charge.shrink_to(total + MIB);
+        if covered {
+            self.peak[i].fetch_max(held, Ordering::Relaxed);
+            self.most.fetch_max(total, Ordering::Relaxed);
             return true;
         }
-        if charge.cover(total) {
-            return true;
-        }
+        self.refused.fetch_max(total, Ordering::Relaxed);
         self.over.store(true, Ordering::Relaxed);
         false
     }
