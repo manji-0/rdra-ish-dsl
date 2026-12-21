@@ -494,11 +494,12 @@ there too. Both count projections and states, which do not depend on the machine
   engine gave up after 1 ms, and explicit BFS took 212 s and 4.2 GB. It now decides the cone
   in 0.86 s within 358 MB. A model of an authentication portal at two instances gave up on
   three cones in about 50 ms each, and explicit BFS stopped at a memory limit of 12 GiB;
-  the engine now decides two of them, of 10,735,130,859 states, in under 2 s each, and the
-  third falls back when a reader's projection passes `ROW_CAP` (`fallback=wide`). A loser
-  asks no more than before: within `BFS_CAP` the guard allows about one projection per two
-  states of the set so far, and stopped the losers the budget stopped first
-  (insurance-claim-ops' reduced cones of 0.8 to 4.6 M states, after 5 to 10 ms). On every
+  the engine now decides all three, of 10,735,130,859 states each, and the run ends in 22 s
+  with every check decided (the third cone's arms reader reads 12,396,507 rows, which
+  [the engine's own memory](#the-engines-own-memory) bounds). A loser asks no more than
+  before: within `BFS_CAP` the guard allows about one projection per two states of the set so
+  far, and stopped the losers the budget stopped first (insurance-claim-ops' reduced cones of
+  0.8 to 4.6 M states, after 5 to 10 ms). On every
   sample at its `// expect` flags (104 runs) each cone falls back or is decided as before, and
   no cone gave up at the budget.
 - **Why the ceiling.** The ceiling bounds the time of a cone the engine cannot finish: oidc-auth's
@@ -524,6 +525,14 @@ allocation, and dropping a structure gives its bytes back. The slots are:
 - the set's diagram: the nodes, the unique table and the memo of `union`;
 - saturation's memos, and the deadlock reader's;
 - the projection being asked, and its rows;
+- a reader's projection, its rows and the states it fills them into, while the reader holds
+  them (`read::Held`). Under a pool the pool alone bounds them; `ROW_CAP` (1,048,576 rows)
+  bounds them only in a run with no pool, such as the tests of the set. The cap sent a cone the
+  engine had decided to explicit BFS: the arms reader of an authentication portal's cone of
+  10,735,130,859 states reads 12,396,507 rows on 29 cells, which the engine holds in about
+  2 GiB and decides in 17 s, where explicit BFS stopped at a memory limit of 12 GiB. A cone of
+  25,165,825 states whose arms reader reads about 3.1 M rows (`late_panel(19, 4)` of the
+  tests) took explicit BFS 88.7 s, and the engine decides it in 2.0 s within 616 MB;
 - the projections asked and the moves learned, checked every 1,024 projections, of every
   group, a group per binding too; a split gives back what the split group learned, and the
   projections it weighs are charged as the others;
@@ -812,8 +821,9 @@ set, with a counterexample found on it (`symbolic/witness.rs`), instead of runni
   the cells the exit's action reads (`Plan::reads`) and every entity's existence, filled from
   the stuck state: what blocks a step is a function of those cells, as the step cache keys a
   step by them. The same closure must keep the slot present at the stuck value, and so
-  must the end state; one that does not is `fallback=no_trace`. A projection past `ROW_CAP`
-  rows is `fallback=wide`.
+  must the end state; one that does not is `fallback=no_trace`. A projection past what the
+  memory pool lets its rows hold gives up for memory (`fallback=gave_up_memory`); with no pool,
+  one past `ROW_CAP` rows is `fallback=wide`.
 - **When not.** A run that stops once every check fails, when every check it evaluates is
   broken, runs explicitly, since explicit BFS prints its count at its stop (decision 1). A run
   a later pass reads is traced like any other: the engine reads it only past `BFS_CAP`

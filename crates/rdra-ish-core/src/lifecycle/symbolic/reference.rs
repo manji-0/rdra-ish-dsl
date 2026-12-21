@@ -24,8 +24,8 @@ pub(super) fn invariants(v: &View, checks: &Checks) -> Result<(), Stop> {
             continue;
         }
         let cells = pred_cells(ts, &inv.binders, &[&inv.body]);
-        for s in v.states(&cells)? {
-            if ts.invariant_violation(i, &s).is_some() {
+        for s in v.states(&cells)?.iter() {
+            if ts.invariant_violation(i, s).is_some() {
                 return Err(Stop::Found(Reader::Invariant));
             }
         }
@@ -70,7 +70,7 @@ pub(super) fn vacuous_twin(
         .expect("a rule of the cone");
     let preds: Vec<&Pred> = inv.premises.iter().map(|p| &p.pred).collect();
     let stored = match v.stored(&pred_cells(ts, &inv.binders, &preds)) {
-        Ok(stored) => stored,
+        Ok(stored) => stored.into_inner(),
         Err(_) => return skipped(Twin::SymbolicVacuity, Skip::OverCap),
     };
     let reference = whole

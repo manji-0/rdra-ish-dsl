@@ -4,6 +4,13 @@
 
 ### Changed
 
+- A reader of the symbolic engine's set no longer gives up past 1,048,576 rows of a
+  projection: under `--memory` the rows and the states it fills them into are charged to the
+  pool, which alone bounds them, as it bounds the engine's other structures. Such a cone ran
+  explicitly: one of 25,165,825 states whose arms reader reads about 3.1 M rows took 88.7 s,
+  and is now decided in 2.0 s. A run with no memory pool keeps the row cap
+  ([the engine's own memory](docs/design/symbolic-engine.md#the-engines-own-memory)).
+
 - The symbolic engine no longer gives up on a cone after 50,000 projections of the move
   generator. It asks up to 10,000,000, and its cost guard, which compares its work with what
   explicit BFS would spend on the set so far, stops the cones it would lose on, as before. An

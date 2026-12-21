@@ -379,15 +379,16 @@ fn boundary_set(
         let Some(boundary) = x.boundary(ts, var) else {
             continue;
         };
-        let (cells, rows) = project_rows(ops.m, stuck, level_of, &exit_cells(ts, x))?;
+        let p = project_rows(ops.m, stuck, level_of, &exit_cells(ts, x))?;
+        let (cells, rows) = &*p;
         let mut state = ts.base_state();
         for row in rows {
-            for (&c, &v) in cells.iter().zip(&row) {
+            for (&c, &v) in cells.iter().zip(row) {
                 state.0[c] = v;
             }
             if boundary(&state, k) {
                 let mut matching = stuck;
-                for (&c, &v) in cells.iter().zip(&row) {
+                for (&c, &v) in cells.iter().zip(row) {
                     matching = ops.select(matching, level_of[c], v);
                 }
                 seeds = ops.m.union(seeds, matching);
@@ -420,16 +421,18 @@ fn stuck_diag(
     // The slot is present at `value` at the trace's end and in every state it reaches there.
     let cells = [ts.offset(ts.entity(e).exists) + k, ts.offset(var) + k];
     let read = reached_from(r, at, |m, held| {
-        let (read, kept) = project_rows(m, held, &level_of, &cells)?;
+        let p = project_rows(m, held, &level_of, &cells)?;
+        let (read, kept) = &*p;
         let want: Vec<u8> = (read.iter())
             .map(|&c| if c == cells[0] { PRESENT } else { value.0 })
             .collect();
-        if kept != [want] || at.0[cells[0]] != PRESENT || at.0[cells[1]] != value.0 {
+        if *kept != [want] || at.0[cells[0]] != PRESENT || at.0[cells[1]] != value.0 {
             return Err(Stop::NoTrace);
         }
         let mut out = Vec::with_capacity(exits.len());
         for x in exits {
-            let (cells, rows) = project_rows(m, held, &level_of, &exit_cells(ts, x))?;
+            let p = project_rows(m, held, &level_of, &exit_cells(ts, x))?;
+            let (cells, rows) = &*p;
             let states: Vec<(State, u8)> = (rows.iter())
                 .map(|row| {
                     let mut s = at.clone();
