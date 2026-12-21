@@ -27,7 +27,7 @@ pub(super) const ONE: u32 = 1;
 /// The most nodes a diagram holds before it stops making them (`Mdd::full`). It bounds the
 /// diagram's memory, at about 30 bytes a node of three children, and with it the memos of
 /// saturation, which hold a few entries per node a round makes; it does not tell the cones
-/// that gain from those that lose, which the call budget does (`CALL_BUDGET`). The largest
+/// that gain from those that lose, which the cost guard does (`learn::over_cost`). The largest
 /// diagram the gate prototype built on the samples made 218 k nodes (#256).
 pub(super) const NODE_CAP: usize = 4_000_000;
 

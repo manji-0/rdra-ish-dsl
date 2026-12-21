@@ -337,8 +337,14 @@ fn decide_in(
         true => Budget::run(caps.states),
         false => Budget::run(caps.states).unguarded(),
     };
-    let mut reached = reach_in(sys, budget, refinement(), order, caps.memory, &mut 0)
-        .map_err(Fallback::GaveUp)?;
+    // The engine stops once its set passes the state cap, where explicit BFS stops too.
+    let mut seen = 0;
+    let mut reached = reach_in(sys, budget, refinement(), order, caps.memory, &mut seen).map_err(
+        |why| match seen > caps.states as u128 {
+            true => Fallback::StateCap,
+            false => Fallback::GaveUp(why),
+        },
+    )?;
     // Compared before it narrows: a count past `usize` is past every cap.
     if reached.count > caps.states as u128 {
         return Err(Fallback::StateCap);

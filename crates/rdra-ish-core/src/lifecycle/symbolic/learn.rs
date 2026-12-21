@@ -454,11 +454,11 @@ impl Layout {
 /// What the engine may spend on a system before it gives up.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Budget {
-    /// The most projections it asks of the move generator, whatever the count.
+    /// The most projections it asks of the move generator.
     pub(super) calls: usize,
-    /// The count up to which the projections it may ask grow with the count of the set
-    /// (`calls_at`); 0 for none.
-    pub(super) grows_to: u128,
+    /// The run's state cap: a set past it falls back whatever the engine finds, so the engine
+    /// stops there (`GaveUp::Budget`).
+    pub(super) states: u128,
     /// Whether the cost guard applies (`over_cost`) while the set holds at most `bfs_cap`.
     pub(super) cost: bool,
     /// Whether a reduced system's non-steady T actions are learned split (`split.rs`).
@@ -466,13 +466,12 @@ pub(super) struct Budget {
 }
 
 impl Budget {
-    /// A cone's run under a state cap of `states`: the call budget, grown with the count up
-    /// to that cap, past which the cone falls back whatever the engine finds, and the cost
-    /// guard.
+    /// A cone's run under a state cap of `states`: up to `MOST_CALLS` projections, and the
+    /// cost guard.
     pub(super) fn run(states: usize) -> Budget {
         Budget {
-            calls: super::CALL_BUDGET,
-            grows_to: states as u128,
+            calls: super::MOST_CALLS,
+            states: states as u128,
             cost: true,
             split: split::on(),
         }
@@ -491,20 +490,10 @@ impl Budget {
     pub(super) fn calls(calls: usize) -> Budget {
         Budget {
             calls,
-            grows_to: 0,
+            states: u128::MAX,
             cost: false,
             split: false,
         }
-    }
-
-    /// The most projections the engine may have asked once its set holds `count` states:
-    /// `calls`, or one per `STATES_PER_CALL` of them, counted up to `grows_to`, up to
-    /// `MOST_CALLS`, when that is more. The set only grows and holds reachable states alone,
-    /// so the budget only grows, and a cone the budget lets past `calls` has at least
-    /// `STATES_PER_CALL` states per projection asked.
-    pub(super) fn calls_at(&self, count: u128) -> u128 {
-        let grown = count.min(self.grows_to) / super::STATES_PER_CALL;
-        (self.calls as u128).max(grown.min(super::MOST_CALLS as u128))
     }
 
     /// Whether the cost guard applies at `count` states. Past `bfs_cap` explicit BFS takes
@@ -774,7 +763,7 @@ pub(super) fn reach_refined(
             // The set only grows, so every projection asked before is one of these.
             let new = rows - g.asked.len() as u128;
             let asking = (calls + fresh) as u128 + new;
-            if asking > budget.calls_at(count) {
+            if asking > budget.calls as u128 || count > budget.states {
                 return Err(GaveUp::Budget);
             }
             if budget.guards(count) && over_cost(asking, relwork, count) {
