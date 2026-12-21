@@ -940,14 +940,15 @@ fn the_arms_reader_reads_the_moves_explicit_bfs_reads() {
 #[test]
 fn the_engine_gives_up_past_the_state_cap() {
     let ts = system("samples/formal-verification/order.rdra");
-    let whole = reach(&ts, Budget::run(usize::MAX), None).expect("within the budget");
+    let whole =
+        reach(&ts, Budget::run(usize::MAX, super::bfs_states()), None).expect("within the budget");
     let count = usize::try_from(whole.count).unwrap();
     assert_eq!(
-        reach(&ts, Budget::run(count - 1), None).err(),
+        reach(&ts, Budget::run(count - 1, super::bfs_states()), None).err(),
         Some(GaveUp::Budget)
     );
     assert_eq!(
-        reach(&ts, Budget::run(count), None)
+        reach(&ts, Budget::run(count, super::bfs_states()), None)
             .expect("at the cap")
             .count,
         whole.count
@@ -1689,4 +1690,62 @@ fn every_broken_check_on_a_stopping_run_falls_back() {
             other.map(|d| d.diags.len())
         ),
     }
+}
+
+/// The moves the rule of `fit.rs` reads off a set are explicit BFS's: on a set of at most 1,024
+/// states the engine reads every state's moves, self-loops and repeats included, and they are
+/// the moves the complete explicit run counts; on a larger set the states spread over it
+/// estimate them within a tenth. A store `store_bytes` models within the room fits, and one
+/// state more than `most_states` does not, whatever its moves.
+#[test]
+fn the_rule_reads_explicit_bfs_moves_off_the_set() {
+    use crate::memory::{MemoryPool, MemorySize};
+    let mut large = 0;
+    for (rel, instances) in [
+        ("samples/formal-verification/order.rdra", 2),
+        ("samples/formal-verification/order.rdra", 4),
+        ("samples/formal-verification/quantifier_guard.rdra", 2),
+        ("samples/formal-verification/quantifier_guard.rdra", 3),
+        ("samples/formal-verification/counting_rules.rdra", 3),
+    ] {
+        let root = crate::lifecycle::tests::repo_root();
+        let model = (crate::load_project(&[root.join(rel)], None))
+            .unwrap_or_else(|e| panic!("{rel}: {e}"))
+            .model;
+        let bounds = Bounds {
+            instances: std::num::NonZeroU8::new(instances).expect("instances"),
+            ..Bounds::VERIFY
+        };
+        let ts = TransitionSystem::build(&model, bounds, &Scope::ALL).ts;
+        let rel = format!("{rel} at {instances}");
+        let run = ts.clone().run(Caps::new(usize::MAX, usize::MAX));
+        assert!(run.complete, "{rel}");
+        let reached = reach(&ts, Budget::work(super::WORK), None)
+            .unwrap_or_else(|why| panic!("{rel}: {why:?}"));
+        assert_eq!(reached.count, run.states.len() as u128, "{rel}");
+        let moves = super::fit::moves(&ts, &reached).expect("no pool");
+        let want = u128::from(run.moves());
+        if reached.count <= 1024 {
+            assert_eq!(moves, want, "{rel}");
+        } else {
+            large += 1;
+            assert!(
+                moves * 10 >= want * 9 && moves * 10 <= want * 11,
+                "{rel}: {moves} against {want}"
+            );
+        }
+        let limit = MemorySize::from_bytes(64 << 20).expect("a size");
+        let room = super::Room::of_pool(Some(MemoryPool::for_command(limit, "--memory")));
+        let most = room.most_states(&ts, true);
+        assert!(most < super::bfs_states(), "{rel}");
+        assert!(room.fits(&ts, most as u128, 0, true), "{rel}");
+        assert!(!room.fits(&ts, most as u128 + 1, 0, true), "{rel}");
+        assert!(
+            !room.fits(&ts, most as u128, 100 * most as u128, true),
+            "{rel}"
+        );
+        let unpooled = super::Room::of_pool(None).most_states(&ts, true);
+        assert_eq!(unpooled, super::bfs_states(), "{rel}");
+    }
+    assert!(large > 0, "a set past 1,024 states");
 }

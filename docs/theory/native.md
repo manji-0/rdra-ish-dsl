@@ -265,7 +265,7 @@ function of the thread count and the schedule, not of the admissions alone.
 
 **N15 (Stops give `not decided`).** On a stopped graph no reader prints `ok`: the run's
 result is `not decided` unless a violation was found in the part explored (a proof, B16, at the memory limit, the run up to symmetry under `--symmetry always`, A18, or the value classes, A31, may still decide the cone, and its line then says
-which; a cone whose explicit run the symbolic engine's cost cap stopped is decided from the engine's set without the guard, N22, and its line reads as a complete run's), and a counterexample found there is one of `T`.
+which; a cone whose explicit run the caps of `targets.rs::guard_capped` stopped, after the symbolic engine's cost guard, is decided from the engine's set without the guard, N22, and its line reads as a complete run's), and a counterexample found there is one of `T`.
 
 *Proof sketch.* Every reader below returns `Undecided` (or `NotDecided`, or leaves the
 finding open) on a stopped graph unless it found a violation in the part explored: N5 and the
@@ -752,21 +752,27 @@ panic. A set whose nodes take its work past the budget while its projections and
 reader's diagram that passes its pool or the most nodes its numbers name, in the bindings' order,
 or a reader that gives up as too wide (`Fallback::Wide`) in that order,
 is decided once more in the actions' order before the cone is left to explicit BFS
-(`symbolic/decide.rs::decide`). A cone the cost guard stops runs explicitly up to `COST_CAP` states, and past them
-the engine decides it again without the guard (`targets.rs::ConePlan::run`, and for the safety
-pass and the value-classes retry `TransitionSystem::decide_past_cost_cap` and
-`classes.rs::TransitionSystem::from_set_past_cost_cap`); a run that ends within the cap, or stops once every check fails, is
-the cone's run, as it is with the engine off; so a cone the guard stops prints what explicit
-BFS prints, unless its run passes the cap or stops at the memory limit, where the engine
-decides it without the guard as past `BFS_CAP` (`symbolic/decide.rs::decide_at_memory_limit`). A cone whose graph a later pass reads (`every_check`) runs explicitly within
-`MOST_STATES` states; past them, where explicit BFS cannot end, the engine decides it, and
-`Shared::decide_on` decides the safety cone on that system from the set, with every check
-holding and none vacuous and the set's certificate in place of the closure check
-(`ClosureSkip::Set`). A safety cone that no entity cone shares is decided the same way past
-`MOST_STATES` (`TransitionSystem::decide_past_bfs`), and, when the engine's cost guard stopped it, at any count once its explicit run
-passes `COST_CAP` or, run alone, stops at the memory limit before it, as its own run, which reads the vacuity of its checks and of the cones it
-covers; within `MOST_STATES` and past 1,048,576 states its line prints the closure note an
-explicit run's line prints. A safety cone that may run up to symmetry
+(`symbolic/decide.rs::decide`). Explicit BFS gets a cone only where it can finish it
+(`symbolic/fit.rs`): at most `symbolic::bfs_states()` states, and a store, as
+`explore::store_bytes` models it, within half the room of the command's pool. Both
+are counts, so the route is the same on every machine at the same `--memory`. A cone the cost
+guard stops runs explicitly under the caps that rule sets (`targets.rs::guard_capped`), and
+when they stop it (`ComponentRun::past_room`) the engine decides it again without the guard
+(`targets.rs::ConePlan::run`, and for the safety pass and the value-classes retry
+`TransitionSystem::decide_past_room` and `classes.rs::TransitionSystem::from_set_past_room`);
+a run that ends, or stops once every check fails, is the cone's run, as it is with the engine
+off; so a cone the guard stops prints what explicit BFS prints, unless its run passes those
+caps or stops at the memory limit, where the engine decides it without the guard
+(`symbolic/decide.rs::decide_at_memory_limit`). A cone whose graph a later pass reads
+(`every_check`) runs explicitly where explicit BFS can finish it, its moves read off the set
+(`fit::moves`); where it cannot, the engine decides it, and `Shared::decide_on` decides the
+safety cone on that system from the set, with every check holding and none vacuous and the
+set's certificate in place of the closure check (`ClosureSkip::Set`). A safety cone that no
+entity cone shares is decided the same way where explicit BFS cannot finish it
+(`TransitionSystem::decide_past_bfs`), and, when the engine's cost guard stopped it, once its
+explicit run passes those caps or, run alone, stops at the memory limit, as its own run, which
+reads the vacuity of its checks and of the cones it covers; within `MOST_STATES` and past
+1,048,576 states its line prints the closure note an explicit run's line prints. A safety cone that may run up to symmetry
 or has a havoc split runs as without the engine. The engine also decides the rewritten cone of
 the value-classes retry ([cones.md](./cones.md#value-classes-of-an-undecided-safety-cone)).
 
@@ -777,9 +783,9 @@ A cone explicit BFS stops on at the limit prints `not decided` with the engine o
 (`RDRA_ISH_SYMBOLIC=0`) and may print its verdict with it on. That includes a cone the
 engine first leaves to explicit BFS, one a later pass reads or with a finding no trace shows:
 when its explicit run stops at the limit (alone, in the safety pass), the run is dropped and
-the engine decides the cone as past `BFS_CAP` (`symbolic/decide.rs::decide_at_memory_limit`,
-`targets.rs::ConePlan::run`, `TransitionSystem::decide_at_memory_limit`), so it prints what
-it prints past that count. The cones after a decided cone
+the engine decides the cone as one explicit BFS cannot finish
+(`symbolic/decide.rs::decide_at_memory_limit`, `targets.rs::ConePlan::run`,
+`TransitionSystem::decide_at_memory_limit`), so it prints what it prints there. The cones after a decided cone
 have more room than with the engine off, by the store it would have held, so a later cone that
 stops at the limit with the engine off may finish with it on. A cone past `MOST_STATES` states
 that the engine decides from its set is `not decided` with the engine off at any limit. A

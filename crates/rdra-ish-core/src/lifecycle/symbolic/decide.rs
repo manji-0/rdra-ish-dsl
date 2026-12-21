@@ -10,17 +10,18 @@
 //!
 //! The engine decides a cone up to `--max-states` (`Caps::states`) states, past `MOST_STATES`
 //! too, the most explicit BFS numbers: such a cone's count prints in full, where explicit BFS
-//! would have stopped at that limit. Up to `bfs_cap` states it leaves a run a later pass reads,
-//! and a finding no trace shows, to explicit BFS; past them explicit BFS takes over ten minutes,
-//! and the engine decides those too. When that explicit run stops at the memory limit,
-//! `decide_at_memory_limit` decides the cone as past `bfs_cap`, so that the engine keeps the
-//! decision it certifies (owner decision 2).
+//! would have stopped at that limit. Where explicit BFS can finish the cone (`fit.rs`: within
+//! `bfs_states` states, and a store within what `--memory` leaves it) the engine leaves to it a
+//! run a later pass reads, and a finding no trace shows; where it cannot, the engine decides
+//! those too. When that explicit run stops at the memory limit all the same, the estimate was
+//! wrong: `decide_at_memory_limit` decides the cone as one explicit BFS cannot finish, so
+//! that the engine keeps the decision it certifies (owner decision 2).
 //!
-//! A `shadow` build runs explicit BFS beside every cone the engine finishes up to `bfs_cap`
-//! states, holds the set and the count to it (`super::twin`), and each reader's verdict to the
-//! explicit run's, both ways: a finding one sees the other sees. A cone past `bfs_cap` has no
-//! twin, since explicit BFS takes too long to run it to its end, or cannot past `MOST_STATES`;
-//! the twin counts it as skipped.
+//! A `shadow` build runs explicit BFS beside every cone the engine finishes up to
+//! `bfs_states` states, holds the set and the count to it (`super::twin`), and each reader's
+//! verdict to the explicit run's, both ways: a finding one sees the other sees. A cone past
+//! them has no twin, since explicit BFS takes too long to run it to its end, or cannot past
+//! `MOST_STATES`; the twin counts it as skipped, as it does a cone whose explicit run stopped.
 
 use std::time::{Duration, Instant};
 
@@ -54,8 +55,7 @@ pub(crate) enum Fallback {
     /// A `can_reach` target, which no reader reads.
     Reach,
     /// The run evaluates every check for a later pass (`every_check`), which reads its graph
-    /// (`verify`'s `Shared::decide_on`), and the engine counted at most `bfs_cap` states:
-    /// explicit BFS completes it within minutes.
+    /// (`verify`'s `Shared::decide_on`), and explicit BFS can finish it (`fit.rs`).
     Shared,
     /// The engine gave up.
     GaveUp(GaveUp),
@@ -64,8 +64,8 @@ pub(crate) enum Fallback {
     /// A reader's projection was too wide.
     Wide,
     /// A reader found a finding the engine does not report: one no trace shows (a state no
-    /// state holds, an arm never taken, a vacuous check) within `bfs_cap` states, where explicit
-    /// BFS ends within minutes and prints it, an action that never runs at any count, or every check of a run
+    /// state holds, an arm never taken, a vacuous check) where explicit BFS can finish the
+    /// cone and print it, an action that never runs at any count, or every check of a run
     /// that stops once all fail, where explicit BFS stops early and prints the states it
     /// reached.
     Found(Reader),
@@ -83,10 +83,10 @@ impl Fallback {
         self == Fallback::GaveUp(GaveUp::Cost)
     }
 
-    /// Whether the engine leaves the cone to explicit BFS only because it holds at most
-    /// `bfs_cap` states: a run a later pass reads, or a finding no trace shows. Past them the
-    /// engine decides it, and so does `decide_at_memory_limit`.
-    pub(crate) fn within_bfs_cap(self) -> bool {
+    /// Whether the engine leaves the cone to explicit BFS only because explicit BFS can
+    /// finish it (`fit.rs`): a run a later pass reads, or a finding no trace shows. Where it
+    /// cannot the engine decides it, and so does `decide_at_memory_limit`.
+    pub(crate) fn fits_bfs(self) -> bool {
         matches!(
             self,
             Fallback::Shared | Fallback::Found(Reader::Witness | Reader::Arm | Reader::Vacuity)
@@ -129,7 +129,7 @@ impl Fallback {
 /// A cone the engine decided: its count, the violations of its checks and each entity
 /// target's findings, each finding with a trace the engine found (`witness.rs`).
 pub(crate) struct Decided {
-    /// At most `Caps::states`, and past `bfs_cap` when the set is.
+    /// At most `Caps::states`.
     pub(crate) count: usize,
     /// Each violated rule, then each violated assert, in the system's order, the first of each
     /// name. A reader reads them by name (`TransitionSystem::verdict`), not by their order,
@@ -137,8 +137,8 @@ pub(crate) struct Decided {
     pub(crate) diags: Vec<Diag>,
     /// Per entity target, by `whole`'s id, its findings in `findings.rs`'s order.
     pub(crate) entities: Vec<(EntId, StateModelFindings)>,
-    /// Each vacuous rule or assert target, an id of `whole`, with its `VacuousRule`: only past
-    /// `bfs_cap`, where the engine reports it instead of explicit BFS.
+    /// Each vacuous rule or assert target, an id of `whole`, with its `VacuousRule`: only
+    /// where explicit BFS cannot finish the cone, and the engine reports it instead.
     pub(crate) vacuous: Vec<(Target, Diag)>,
     /// The time the certificate took.
     pub(crate) certified: Duration,
@@ -181,9 +181,9 @@ struct Verdicts {
     /// The readers report the findings a trace shows, with one, unless `read` found every check
     /// of a run that stops once all fail broken.
     traced: bool,
-    /// The set passes `bfs_cap`, where explicit BFS takes too long: the readers report the findings
-    /// no trace shows that they read whole too, a state no state holds, an arm never taken and
-    /// a vacuous check.
+    /// Explicit BFS cannot finish the cone (`fit.rs`): the readers report the findings no
+    /// trace shows that they read whole too, a state no state holds, an arm never taken and a
+    /// vacuous check.
     past: bool,
     /// Each vacuous rule or assert target, with its `VacuousRule`.
     vacuous: Vec<(Target, Diag)>,
@@ -287,12 +287,13 @@ pub(crate) fn decide(
     decide_as(whole, sys, caps, checks, targets, how)
 }
 
-/// The cone's run as `decide` decides it past `bfs_cap`, at any count within `caps`' state
-/// cap, without the cost guard. The caller ran the cone explicitly, as the engine left it
-/// within `bfs_cap` (`Fallback::within_bfs_cap`) or the cost guard stopped it, and that run
-/// stopped at the memory limit, where it prints `not decided`: the engine decides the cone as
-/// a complete explicit run would print it (owner decision 2). Its output is the one the cone
-/// gives past `bfs_cap`. A `shadow` build has no twin, as explicit BFS stopped.
+/// The cone's run as `decide` decides it where explicit BFS cannot finish it, at any count
+/// within `caps`' state cap, without the cost guard. The caller ran the cone explicitly, as
+/// the engine left it to explicit BFS (`Fallback::fits_bfs`) or the cost guard stopped it, and
+/// that run stopped at the memory limit, where it prints `not decided`: the engine decides the
+/// cone as a complete explicit run would print it (owner decision 2). Its output is the one
+/// the cone gives where explicit BFS cannot finish it. A `shadow` build has no twin, as
+/// explicit BFS stopped.
 pub(crate) fn decide_at_memory_limit(
     whole: &TransitionSystem,
     sys: &TransitionSystem,
@@ -306,11 +307,12 @@ pub(crate) fn decide_at_memory_limit(
 /// How `decide_as` runs the engine.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum How {
-    /// Under the cost guard, leaving to explicit BFS what it runs within `bfs_cap`.
+    /// Under the cost guard, leaving to explicit BFS what it can finish (`fit.rs`).
     Guarded,
-    /// Without the cost guard: a cone explicit BFS ran past `cost_cap`.
+    /// Without the cost guard, as a cone explicit BFS cannot finish: its run under
+    /// `fit::Room::capped` stopped there.
     Unguarded,
-    /// Without the cost guard, as past `bfs_cap`: explicit BFS stopped at the memory limit.
+    /// The same, after a run explicit BFS was to finish stopped at the memory limit.
     MemoryLimit,
 }
 
@@ -395,9 +397,13 @@ fn decide_in(
     if reads_s_action(whole, sys, targets) {
         return Err(Fallback::SAction);
     }
+    // A run that stops once every check fails keeps no edge list.
+    let graph = !caps.stop_when_all_violated;
+    let room = super::Room::of(caps);
+    let budget = Budget::run(caps.states, room.most_states(sys, graph));
     let budget = match how {
-        How::Guarded => Budget::run(caps.states),
-        How::Unguarded | How::MemoryLimit => Budget::run(caps.states).unguarded(),
+        How::Guarded => budget,
+        How::Unguarded | How::MemoryLimit => budget.unguarded(),
     };
     // The engine stops once its set passes the state cap, where explicit BFS stops too.
     let mut seen = 0;
@@ -411,14 +417,18 @@ fn decide_in(
     if reached.count > caps.states as u128 {
         return Err(Fallback::StateCap);
     }
-    // A later pass reads a shared cone's complete run: up to `bfs_cap` states explicit BFS
-    // completes it within minutes, and the pass reads its graph. Past them it reads the run decided from the
-    // set (`verify`'s `Shared::decide_on`): the verdict on every check, which the readers
-    // read, and each check's vacuity, read here for every check of the system.
+    // A later pass reads a shared cone's complete run: where explicit BFS can finish it, the
+    // pass reads its graph. Where it cannot, the pass reads the run decided from the set
+    // (`verify`'s `Shared::decide_on`): the verdict on every check, which the readers read,
+    // and each check's vacuity, read here for every check of the system.
     let shared = *checks == Checks::All && !caps.stop_when_all_violated;
-    let bfs_cap = super::bfs_cap();
-    // At the memory limit the cone is past the cap at any count: explicit BFS stopped.
-    let within = how != How::MemoryLimit && reached.count <= bfs_cap as u128;
+    // Without the guard the cone is one explicit BFS cannot finish, whatever the estimate:
+    // its explicit run stopped. The moves are read only where the count alone fits.
+    let within = how == How::Guarded
+        && reached.count <= room.most_states(sys, graph) as u128
+        && (!graph
+            || super::fit::moves(sys, &reached)
+                .is_some_and(|moves| room.fits(sys, reached.count, moves, graph)));
     if shared && within {
         return Err(Fallback::Shared);
     }
@@ -448,8 +458,8 @@ fn decide_in(
     cert_failed.map_err(Fallback::Uncertified)?;
     let certified = cert.elapsed();
     // A `shadow` build reads every reader, to hold each verdict to explicit BFS's. The readers
-    // report a finding with a trace. A run a later pass reads gets here only past `bfs_cap`,
-    // where an explicit run of it takes too long, or at the memory limit, where it stopped, so
+    // report a finding with a trace. A run a later pass reads gets here only where explicit
+    // BFS cannot finish it, or after its explicit run stopped, so
     // the later pass reads the traced violations as those of a complete explicit run
     // (`ComponentRun::from_set`).
     let all = cfg!(feature = "shadow");
@@ -465,7 +475,7 @@ fn decide_in(
     );
     refused(&reached)?;
     #[cfg(feature = "shadow")]
-    match (how, within) {
+    match (how, reached.count <= super::bfs_states() as u128) {
         (How::MemoryLimit, _) => crate::shadow::skipped(
             crate::shadow::Twin::SymbolicReaders,
             crate::shadow::Skip::Stopped,
@@ -567,7 +577,8 @@ fn check_targets<'a>(
 /// Each reader's verdict, in the gate's order, stopping at the first finding the engine does
 /// not report (`Verdicts::untraced`) unless `all`. A violated rule or assert and a deadlock
 /// are findings with a trace (`witness.rs`), which stop no reader; a finding no trace shows
-/// stops them, but `past` `bfs_cap`, where the readers report those they read whole. A run
+/// stops them, but where explicit BFS cannot finish the cone (`past`), where the readers
+/// report those they read whole. A run
 /// that `stops` once every check fails, with every check broken, traces none: explicit BFS
 /// stops it at its first violation of the last check, and prints the states it reached by
 /// then, which the set does not tell.

@@ -17,6 +17,7 @@
 mod certify;
 mod deadlock;
 mod decide;
+mod fit;
 mod learn;
 mod lift;
 mod mdd;
@@ -40,6 +41,7 @@ use certify::{certify, Failed};
 use learn::{reach, Reached};
 
 pub(crate) use decide::{decide, decide_at_memory_limit, Decided, Fallback};
+pub(crate) use fit::{bfs_states, Room};
 pub(crate) use learn::GaveUp;
 pub(crate) use meter::last_held;
 
@@ -64,54 +66,6 @@ pub(crate) fn work_budget() -> u128 {
             .ok()
             .and_then(|v| v.trim().parse().ok())
             .unwrap_or(WORK)
-    })
-}
-
-/// The states explicit BFS runs a cone the engine's cost guard stopped (`learn::over_cost`) up
-/// to before the engine runs it again without the guard (`targets.rs::ConePlan::run`). The
-/// guard stops the engine within milliseconds on a cone it would lose, but also on some cones
-/// explicit BFS cannot finish within the memory limit, such as clinic-ops' `Appointment` cone of
-/// 3,942,323,040 states at three instances. Past this many states explicit BFS has spent
-/// seconds, and the engine's run without the guard costs less than the rest of the explicit run
-/// would. The largest cone the guard stops at the samples' `// expect` flags has 4,580,087
-/// states (insurance-claim-ops), so every such cone ends within the cap and prints what it
-/// printed before.
-const COST_CAP: usize = 8_000_000;
-
-/// `COST_CAP`, or the count `RDRA_ISH_SYMBOLIC_COST_CAP` names: a test sends a small cone past
-/// it.
-pub(crate) fn cost_cap() -> usize {
-    static AT: OnceLock<usize> = OnceLock::new();
-    *AT.get_or_init(|| {
-        std::env::var("RDRA_ISH_SYMBOLIC_COST_CAP")
-            .ok()
-            .and_then(|v| v.trim().parse().ok())
-            .unwrap_or(COST_CAP)
-    })
-}
-
-/// The most states of a cone the engine could decide that it still leaves to explicit BFS:
-/// a run a later pass reads (`decide::Fallback::Shared`), and a finding no trace shows
-/// (`decide::Fallback::Found`). The engine's cost guard also applies only up to this count
-/// (`learn::Budget::guards`). Past it explicit BFS takes over ten minutes on a 4-core, 16 GB
-/// machine, the size of GitHub's `ubuntu-latest` runner: there `verify --no-prove` with the
-/// engine off took 70 s on a toggle panel of 16,781,313 states and 154 s on its first
-/// 40,000,000 states at 150 B each, about 4 µs a state, so this count takes about 400 s and
-/// 15 GB; food-permit-ops' reduced `PermitApplication` cone of 166,571,283 states at three
-/// instances took 460 s at `RDRA_JOBS=1` and 16.5 GB. It used to be `MOST_STATES`, the most
-/// one explicit run numbers, where a run of a few billion states took hours.
-const BFS_CAP: usize = 100_000_000;
-
-/// `BFS_CAP`, or the count `RDRA_ISH_SYMBOLIC_BFS_CAP` names: a test sends a small cone past
-/// it. At most `MOST_STATES`, past which no explicit run ends.
-pub(crate) fn bfs_cap() -> usize {
-    static AT: OnceLock<usize> = OnceLock::new();
-    *AT.get_or_init(|| {
-        std::env::var("RDRA_ISH_SYMBOLIC_BFS_CAP")
-            .ok()
-            .and_then(|v| v.trim().parse().ok())
-            .unwrap_or(BFS_CAP)
-            .min(super::explore::MOST_STATES)
     })
 }
 
@@ -147,7 +101,7 @@ pub(crate) fn beside(run: &ComponentRun, explicit: Duration) {
         return;
     }
     let started = Instant::now();
-    let reached = reach(ts, learn::Budget::run(usize::MAX), None);
+    let reached = reach(ts, learn::Budget::run(usize::MAX, bfs_states()), None);
     let took = started.elapsed();
     if stats() {
         let what = match &reached {
@@ -201,7 +155,9 @@ pub(crate) fn count(
     ts: &crate::lifecycle::TransitionSystem,
     memory: Option<&'static crate::memory::MemoryPool>,
 ) -> Result<u128, GaveUp> {
-    reach(ts, learn::Budget::run(usize::MAX), memory).map(|r| r.count)
+    // The retry runs the rewritten cone stopped once every check fails: no edge list.
+    let most = Room::of_pool(memory).most_states(ts, false);
+    reach(ts, learn::Budget::run(usize::MAX, most), memory).map(|r| r.count)
 }
 
 /// The `shadow` twin of the engine: explicit BFS's run of the same system. The set holds every
@@ -338,9 +294,11 @@ pub(crate) fn s_partition(
 
 /// `s_partition`, under the cost guard when `guard` holds: the engine's (`learn::Budget::cost`),
 /// which stops `reach` once its projections and relations cost more than explicit BFS of the
-/// states it has counted would, and, on an S of at most `S_GUARDED_STATES` states, the
-/// refinement's, which stops once its map stores have made one node per `S_STATES_PER_NODE`
-/// states and `S_NODE_SLACK` more (`refine_within`). Either stop is `NoPartition::Cost`.
+/// states it has counted would, and, on an S explicit BFS can finish (`fit::Room::fits`, with
+/// the moves of `fit::moves`), the refinement's, which stops once its map stores have made one
+/// node per `S_STATES_PER_NODE` states and `S_NODE_SLACK` more (`refine_within`). Either stop
+/// is `NoPartition::Cost`. Past what explicit BFS can finish neither guard applies: an
+/// explicit run of S would not end.
 /// `caps` are `above`, `most_states` and `most_blocks`.
 pub(crate) fn s_partition_within(
     ts: &crate::lifecycle::TransitionSystem,
@@ -353,10 +311,13 @@ pub(crate) fn s_partition_within(
     use learn::{GaveUp, Order};
     let most = super::explore::MOST_STATES as u128;
     let mut seen = 0;
+    // A run of S keeps its edge list: the quotient reads its graph.
+    let room = Room::of_pool(memory);
     let budget = learn::Budget {
         work: work_budget(),
         states: u128::MAX,
         cost: guard,
+        bfs_most: room.most_states(ts, true) as u128,
         split: false,
     };
     let r = learn::reach_seen(ts, budget, memory, &mut seen).map_err(|why| match why {
@@ -377,7 +338,8 @@ pub(crate) fn s_partition_within(
     }
     let count = r.count;
     let order = r.order;
-    let most_made = match guard && count <= S_GUARDED_STATES {
+    let fits = || fit::moves(ts, &r).is_some_and(|moves| room.fits(ts, count, moves, true));
+    let most_made = match guard && fits() {
         true => usize::try_from(count / S_STATES_PER_NODE).unwrap_or(usize::MAX) + S_NODE_SLACK,
         false => usize::MAX,
     };
@@ -405,15 +367,6 @@ pub(crate) fn s_partition_within(
 /// is about what explicit BFS of the whole S costs (docs/design/symbolic-engine.md, "Which
 /// route an S takes").
 const S_SYMBOLIC_STATES: u128 = 50_000;
-
-/// The most states of an S the cost guard holds. An S the guard stops runs explicitly up to
-/// this many states, and past them takes the symbolic route unguarded (`Classes::of`).
-const S_GUARDED_STATES: u128 = 4_000_000;
-
-/// `S_GUARDED_STATES`, or at least the threshold `s_symbolic_states()` reads.
-pub(crate) fn s_guarded_states() -> u128 {
-    S_GUARDED_STATES.max(s_symbolic_states())
-}
 
 /// The refinement's cost guard: the map stores may make one node per `S_STATES_PER_NODE`
 /// states, and `S_NODE_SLACK` more. On the samples the S the route won on made 0.2 to 0.6
