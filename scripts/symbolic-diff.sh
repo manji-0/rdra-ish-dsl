@@ -11,8 +11,8 @@
 # line, as `verify --prove` and, unless the flags name --instance-count, at 1 and 3 instances,
 # as engine_corpus runs them.
 # Lines that ask for --with-tlc are skipped: TLC's output varies between runs. Both runs set
-# RDRA_ISH_SYMBOLIC_STATS. The engine-on run's `symbolic:` lines go to <work>/<n>.stats, out of
-# the comparison, and the script prints how many cones the engine decided and why the others
+# RDRA_ISH_SYMBOLIC_STATS. The engine-on run's `symbolic:` and `symbolic-partition:` lines go to
+# <work>/<n>.stats, out of the comparison, and the script prints how many cones the engine decided and why the others
 # fell back. An engine-off run that prints such a line counts as a difference: the opt-out
 # did not leave every cone to explicit BFS.
 set -uo pipefail
@@ -90,9 +90,9 @@ for root in "${roots[@]}"; do
     PATH="$run_path" RDRA_ISH_SYMBOLIC_STATS=1 env -u RDRA_ISH_SYMBOLIC \
       "$bin" "$cmd" $flags "$root" >"$work/$n.on.out" 2>"$work/$n.on.raw"
     on=$?
-    grep '^symbolic: ' "$work/$n.on.raw" >"$work/$n.stats"
-    grep -v '^symbolic: ' "$work/$n.on.raw" >"$work/$n.on.err"
-    if [[ $off -eq $on ]] && ! grep -q '^symbolic: ' "$work/$n.off.err" && cmp -s "$work/$n.off.out" "$work/$n.on.out" &&
+    grep -E '^symbolic(-partition)?: ' "$work/$n.on.raw" >"$work/$n.stats"
+    grep -Ev '^symbolic(-partition)?: ' "$work/$n.on.raw" >"$work/$n.on.err"
+    if [[ $off -eq $on ]] && ! grep -Eq '^symbolic(-partition)?: ' "$work/$n.off.err" && cmp -s "$work/$n.off.out" "$work/$n.on.out" &&
       cmp -s "$work/$n.off.err" "$work/$n.on.err"; then
       verdict=same
     else

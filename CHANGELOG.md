@@ -13,6 +13,25 @@
   `not decided`; it now ends `ok`, the engine taking 6 ms after the 8 s explicit run
   ([the BFS cap](docs/design/symbolic-engine.md#the-bfs-cap)).
 
+### Changed
+
+- `--memory` now bounds what the symbolic engine's S partition holds as it refines: its
+  tries, the memos of its operations on maps, the walks that read the class moves and the
+  tables the classes are read into are charged to the pool before they grow, as its stores
+  were, and the readers' projection diagrams too. On clinic-ops' `Charge` at three instances
+  the engine's charge peaks at 2,648 MiB against 2,765 MiB the allocator held at most; it
+  peaked at 1,786 MiB against 2,662 MiB, and through the refinement it held on average
+  less than half of what the allocator held. A run with less room than the refinement needs
+  now stops it for memory, and the cone runs as it does when the engine gives up.
+- `RDRA_ISH_SYMBOLIC_STATS`: `held_mib` counts only what the pool covered, and a new
+  `refused_mib` tells what the structures would have held with the growth the pool refused,
+  so `held_mib` never passes `--memory`; the S partition's line adds `refinement_mib` and
+  `classes_mib`. A projection's rows are held in a vector of exactly their count, not the
+  next power of two, which the charge counted in full: on a cone whose projection has
+  16,777,217 rows the engine held 2,848 MiB by its count against 2,355 MiB in use, and now
+  2,464 MiB. A row that moves into the projections asked leaves the rows' charge, which
+  counted it twice until the next check.
+
 ## v5.2.0 - 2026-12-21
 
 A minor release. The symbolic engine decides more cones itself: it leaves a cone to explicit

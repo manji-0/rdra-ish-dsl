@@ -530,9 +530,11 @@ allocation, and dropping a structure gives its bytes back. The slots are:
 
 - the set's diagram: the nodes, the unique table and the memo of `union`;
 - saturation's memos, and the deadlock reader's;
-- the projection being asked, and its rows;
-- a reader's projection, its rows and the states it fills them into, while the reader holds
-  them (`read::Held`). Under a pool the pool alone bounds them; `ROW_CAP` (1,048,576 rows)
+- the projection being asked, and its rows: a vector of exactly as many rows as the
+  projection counts (`Mdd::rows_of`), and each row until it moves into the projections asked,
+  which count it from then on;
+- a reader's projection, its diagram, its rows and the states it fills them into, while the
+  reader holds them (`read::Held`). Under a pool the pool alone bounds them; `ROW_CAP` (1,048,576 rows)
   bounds them only in a run with no pool, such as the tests of the set. The cap sent a cone the
   engine had decided to explicit BFS: the arms reader of an authentication portal's cone of
   10,735,130,859 states reads 12,396,507 rows on 29 cells, which the engine holds in about
@@ -552,7 +554,18 @@ allocation, and dropping a structure gives its bytes back. The slots are:
   restriction's (`partition::ops::Charged`, `marks_mib`), each charged before its table
   doubles. A refusal stops the partition's store as a refusal of its own growth does
   (`Maps::over`), the operations return at once, and the read stops
-  (`SymPartition::stopped`).
+  (`SymPartition::stopped`);
+- the refinement's tries, each charged before it is built with the rows it is built from
+  and as its nodes grow, and the memos of its operations on maps (`apply2`, `union`, `pre`,
+  `wstep`, `copy`), each charged before its table doubles (`Charged`, `refinement_mib`). A
+  refusal stops the store as for the loop marks' memos, and the refinement stops for memory;
+- the class moves (`classes_mib`): the walks that read them off the partition (`PairWalk`),
+  charged before their table of the nodes walked doubles, and the tables `of_symbolic` reads
+  the classes into, charged before each event's pairs and each class's rises are added
+  (`SymPartition::hold`). A refusal cuts the walk short, and the partition stops for memory
+  (`SymPartition::stopped`). The walks run on helper threads; what each one's charge met is
+  noted on the cone's thread (`memory::note`), so a refusal there marks the cone crowded and
+  raises its peak as one on its own thread does.
 
 When the pool refuses, the structure that asked stops growing (`Mdd::full`, `Maps::over`),
 and the engine gives up (`GaveUp::Memory`, `fallback=gave_up_memory`; for an S partition
@@ -574,16 +587,32 @@ peak of the smaller bound's explicit run (`escalate.rs`), which on a small cone 
 than the engine's first tables, so there the engine gives up for memory and the recheck
 runs explicitly.
 
-**Not counted.** The readers' own projection diagrams and the memos of a projection, the
-certificate's memos, the refinement's memos (`apply2`, `pre`, `wstep`; the loop marks' are
-counted), its tries, the walks
-that read the class moves (`PairWalk`), and the tables `of_symbolic` builds. The engine runs
-beside an explicit run only under `RDRA_ISH_SYMBOLIC_STATS` or
-in a `shadow` build (`beside`); that run charges no pool, so the stats cannot change which
-cones run again.
+**Not counted.** The memo of a projection (`Mdd::project`, an entry per node of the set),
+the certificate's memos (`certify::Within`), the numbering of a round's new blocks in the
+refinement (an entry per block, which `most_blocks` bounds), the rise moves' index
+(`SymPartition::rise_successors`) and the walk of `blocks_where`, and a table's old buckets
+while it doubles: the slots count the table it grows into. The tables `of_symbolic` reads
+the classes into are charged at an upper bound, twice their entries' size.
+
+On clinic-ops' `Charge` at three instances (`verify --no-prove --entity Charge
+--instance-count 3 --memory 8GiB`, release build, macOS), sampled with `vmmap -summary`
+every half second through the S partition, 88 of 105 samples put what the slots held within
+10% of the bytes the allocator held in use (which `vmmap` gives in steps of 0.1 GiB), and
+the widest gap was 412 MiB, with the refinement's memos at 343 MiB, likely a table that
+doubled, whose old buckets are not counted. The slots held at most 2,648 MiB
+(`held_mib`, of which `classes_mib` 398 MiB at its upper bound), against at most 2,765 MiB
+in use. Before the refinement's memos, its tries and the class moves were counted, the slots
+held at most 1,786 MiB against 2,662 MiB, and through the refinement on average 46% of
+what was in use. The process's RSS is higher than either: it keeps the pages the allocator
+freed and holds for reuse, and the explicit runs' memory. The engine runs beside an explicit run only under `RDRA_ISH_SYMBOLIC_STATS` or in a
+`shadow` build (`beside`); that run charges no pool, so the stats cannot change which cones
+run again.
 
 Under `RDRA_ISH_SYMBOLIC_STATS` the engine's line ends with the most its structures held at
-once (`held_mib`) and the most each slot held.
+once (`held_mib`), what the pool refused (`refused_mib`: what the structures would have
+held at once with the growth it refused, 0 when it refused none), and the most each slot
+held. Both peaks take only what the pool covered: a growth the pool refused was never
+allocated, so `held_mib` never passes the pool.
 
 ### The cost guard
 
@@ -1227,8 +1256,9 @@ branch.
   read the marks and ran reduced cones of 4.0 M and 4.6 M states. Stdout is the same as
   main's there, since the sample's `Charge` scope checks nothing, and the process peaks at
   4.6 GB against main's 5.7 GB. It still peaks
-  above the limit: the pool counts the engine's structures, not the refinement's uncounted
-  memos above, the explicit runs' own tables or the process's other memory.
+  above the limit: the pool then counted the engine's structures, not the refinement's
+  other memos and its tries (counted since, see the next item), the explicit runs' own
+  tables or the process's other memory.
 
 ### What it unlocks
 

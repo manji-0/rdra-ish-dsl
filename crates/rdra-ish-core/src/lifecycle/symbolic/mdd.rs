@@ -429,7 +429,13 @@ impl Mdd {
 
     /// Each row of the set `n`, from the top down, in the order of the values.
     pub(super) fn rows(&self, n: u32) -> Vec<Vec<u8>> {
-        let mut out = Vec::new();
+        self.rows_of(n, 0)
+    }
+
+    /// `rows`, of the set `n` of `count` rows, in a vector of exactly that capacity, as
+    /// `learn::rows_bytes` charges it.
+    pub(super) fn rows_of(&self, n: u32, count: u128) -> Vec<Vec<u8>> {
+        let mut out = Vec::with_capacity(usize::try_from(count).unwrap_or(0));
         self.rows_into(n, &mut Vec::new(), &mut out);
         out
     }

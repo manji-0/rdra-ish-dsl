@@ -801,27 +801,37 @@ means cones beside it held the rest; the cone then runs again alone, in cone ord
 the engine gives up depends on the cone and the room, as where explicit BFS stops does (N17).
 
 What is charged (`symbolic/meter.rs::Part`): the set's diagram with its unique table and the
-memo of `union`; saturation's memos; the projection being asked and its rows; the projections
+memo of `union`; saturation's memos; the projection being asked and its rows; a reader's
+projection, its diagram and its rows; the projections
 asked and the moves learned; a round's relations, and the certificate's; the tables of a
 count, a projection and a collection; the deadlock reader's sets, which it makes in the set's
 diagram, and its memos, charged as saturation's are (`symbolic/deadlock.rs::Ops`); and, for
 the partition of a sub-lifecycle read off the set
 ([cones.md](./cones.md#the-partition-read-off-the-symbolic-set)), its map, set and tuple
-stores, its first labels, and the memos of its loop marks (`Part::Marks`,
-`symbolic/partition/ops.rs::Charged`). Under a pool the deadlock reader's diagram is bounded
+stores, its first labels, the memos of its loop marks (`Part::Marks`,
+`symbolic/partition/ops.rs::Charged`), its tries and the memos of its operations on maps
+(`Part::Refinement`), and its class moves: the walks that read them
+(`symbolic/partition/mod.rs::PairWalk`) and the tables `of_symbolic` reads the classes into
+(`Part::Classes`, `symbolic/partition/mod.rs::SymPartition::hold`). Under a pool the deadlock reader's diagram is bounded
 by the pool in place of the node cap (`Mdd::cap_by_pool`). A refusal while the certificate or
 a reader runs voids the decision as a give-up for memory does (`symbolic/decide.rs::decide_in`, which
 reads the meter after each), and a refusal while the loop marks are read stops the partition's
 route as a refusal during the refinement does (`symbolic/partition/mod.rs::SymPartition::stopped`, read by
-`reduce/partition/symbolic.rs::of_symbolic`), so no result made after a refusal is used.
+`reduce/partition/symbolic.rs::of_symbolic`), and so does a refusal of a walk or of
+`of_symbolic`'s tables, so no result made after a refusal is used. The most the structures
+held (`Meter::most`) takes only what the pool covered, so it never passes the pool; what
+the pool refused is told apart (`refused_mib`).
 Evidence: `symbolic/tests.rs::the_engine_gives_up_when_its_pool_refuses_what_it_holds`,
 `::the_pool_stops_the_deadlock_reader`, `::the_partition_stops_when_its_pool_refuses_what_it_holds`,
-`::the_loop_marks_stop_when_the_pool_refuses_their_maps` and
-`::the_loop_marks_stop_when_the_pool_refuses_their_memos`.
+`::the_loop_marks_stop_when_the_pool_refuses_their_maps`,
+`::the_loop_marks_stop_when_the_pool_refuses_their_memos`,
+`::the_refinement_and_its_walks_stop_when_the_pool_refuses_them` (whose walks charge from
+helper threads, whose refusals the cone's run reads through `memory::note`) and
+`core/symbolic/tests.rs::the_meter_counts_a_refused_growth_apart`.
 
-Not charged: the readers' own projection diagrams and their rows, the certificate's memos,
-the refinement's own memos and its tries, the walks that read the class moves
-(`symbolic/partition/mod.rs::PairWalk`), and the tables `of_symbolic` builds. A `shadow`
+Not charged: the memo of a projection (`symbolic/mdd.rs::Mdd::project`), the certificate's
+memos, the numbering of a refinement round's new blocks, the rise moves' index, the walk of
+`SymPartition::blocks_where`, and a table's old buckets while it doubles. A `shadow`
 build's references of the partition's class moves and loop marks run on copies of the store
 that no meter counts (`symbolic/partition/reference.rs::store_copy`), so a twin neither takes
 room from the run's pool nor is refused by it.

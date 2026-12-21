@@ -348,6 +348,17 @@ pub(crate) fn watch<R>(f: impl FnOnce() -> R) -> (R, Watched) {
     (r, inner)
 }
 
+/// Adds `seen`, what runs on a helper thread met (`watch` there), to what this thread's
+/// `watch` sees, as if they had run here: a helper's charge is the charge of the run that
+/// spawned it.
+pub(crate) fn note(seen: Watched) {
+    let here = WATCH.get();
+    WATCH.set(Watched {
+        crowded: here.crowded || seen.crowded,
+        peak: here.peak.max(seen.peak),
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
