@@ -4,6 +4,15 @@
 
 ### Changed
 
+- The symbolic engine no longer gives up on a cone after 50,000 projections of the move
+  generator. It asks up to 10,000,000, and its cost guard, which compares its work with what
+  explicit BFS would spend on the set so far, stops the cones it would lose on, as before. An
+  action that reads many cells asks one projection per value of them, and such a cone, which
+  the guard finds cheap, ran explicitly: a cone of 67,108,865 states took explicit BFS 212 s
+  and 4.2 GB, and the engine now decides it in 0.86 s. The engine still stops once its set
+  passes the state cap (`--max-states`), where the cone falls back whatever it finds
+  ([the call budget](docs/design/symbolic-engine.md#the-call-budget)).
+
 - The symbolic engine leaves a cone it could decide to explicit BFS only up to 100,000,000
   states, not 4,294,967,295: a cone a later pass reads (`verify`'s entity cone shared with a
   safety cone, and a safety cone the safety pass runs alone), and a cone with a vacuous rule,

@@ -270,7 +270,7 @@ mod tests {
         let pool = MemoryPool::for_command(MemorySize::from_bytes(1 << 30).unwrap(), "--memory");
         let set = reach(
             &ts,
-            Budget::calls(super::super::super::CALL_BUDGET),
+            Budget::calls(super::super::super::MOST_CALLS),
             Some(pool),
         )
         .expect("within the budget");

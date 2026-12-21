@@ -43,25 +43,11 @@ pub(crate) use decide::decide;
 pub(crate) use learn::GaveUp;
 pub(crate) use meter::last_held;
 
-/// The most projections the engine asks of the move generator on one system before it gives
-/// up on it: each is two calls of `each_raw_move` on one action. On the samples (#256) the
-/// cones where the engine gains took 7.5 k to 17 k projections on 1 to 5 M states (and
-/// microblog-oidc's reduced cone of 59,949 states, a tie, 44 k), and those where it loses,
-/// insurance-claim-ops' reduced cones, 570 k to 605 k. A count of calls does not depend on the
-/// machine; a count of nodes does not tell the two kinds of cone apart. The cost guard
-/// (`learn::over_cost`) stops most losing cones well before the budget.
-pub(crate) const CALL_BUDGET: usize = 50_000;
-
-/// The states of a set per projection the engine may ask past `CALL_BUDGET` (`Budget::calls_at`).
-/// A cone where explicit BFS is faster stops at its cost guard long before: with this many
-/// states a projection's 2 µs are 1/2,500 of the 5 ms explicit BFS spends on them. What it
-/// lets through are cones explicit BFS would take hours on, or could not end: oidc-auth's
-/// `Cone_Forbidden_Interaction_1` at two instances asks 53,014 projections with 428,605,209
-/// states in its set, so it passes at up to 8,085 states a projection.
-pub(crate) const STATES_PER_CALL: u128 = 5_000;
-
-/// The most projections the engine asks of a cone, however many states its set holds: it
-/// bounds the time and the memory of the projections asked and the moves learned.
+/// The most projections the engine asks of the move generator on a cone, however many states
+/// its set holds: each is two calls of `each_raw_move` on one action. It bounds the time and
+/// the memory of the projections asked and the moves learned of a cone the engine cannot
+/// finish. Which cones the engine loses on, the cost guard tells (`learn::over_cost`), from
+/// what explicit BFS would spend on the set so far.
 pub(crate) const MOST_CALLS: usize = 10_000_000;
 
 /// The states explicit BFS runs a cone the engine's cost guard stopped (`learn::over_cost`) up
@@ -350,7 +336,7 @@ pub(crate) fn s_partition_within(
     let mut seen = 0;
     let budget = learn::Budget {
         calls: S_CALL_BUDGET,
-        grows_to: 0,
+        states: u128::MAX,
         cost: guard,
         split: false,
     };

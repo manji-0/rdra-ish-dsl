@@ -2860,6 +2860,71 @@ fn the_symbolic_engine_decides_a_standalone_safety_cone_past_its_cost_cap_withou
     assert!(decided, "{past:?}");
 }
 
+/// A Panel of `read + free` Bool columns, each set and cleared by a use case of its own, that
+/// Finish closes only with the first `read` set: Finish reads every one of them, so the engine
+/// asks it one projection per value of those columns, `2^(read+1)` with the status, while a
+/// row reaches `2^(read+free+1)` values.
+fn finish_panel(read: usize, free: usize) -> String {
+    let k = read + free;
+    let mut out = String::from("entity Panel \"パネル\" {\n  id: Int @pk\n");
+    out += "  status: Enum(open, done) @default(open)\n";
+    for i in 0..k {
+        out += &format!("  b{i}: Bool @default(false)\n");
+    }
+    out += "}\n\nusecase Place \"設置\"\nusecase Finish \"完了\"\nusecase Reopen \"再開\"\n";
+    out += "buc BucPanel \"Panel\"\ncreates(Place, Panel)\n";
+    for uc in ["Place", "Finish", "Reopen"] {
+        out += &format!("contains(BucPanel, {uc})\n");
+    }
+    out += "updates(Finish, Panel)\nupdates(Reopen, Panel)\n";
+    out += "transitions(Finish, Panel.status, open -> done)\n";
+    out += "transitions(Reopen, Panel.status, done -> open)\n";
+    for i in 0..k {
+        out += &format!(
+            "usecase On{i} \"入{i}\"\nusecase Off{i} \"切{i}\"\n\
+             contains(BucPanel, On{i})\ncontains(BucPanel, Off{i})\n\
+             updates(On{i}, Panel)\nupdates(Off{i}, Panel)\n\
+             sets(On{i}, Panel.b{i} == true)\nsets(Off{i}, Panel.b{i} == false)\n"
+        );
+    }
+    for i in 0..read {
+        out += &format!(
+            "condition Ready{i} \"準備{i}\"\nholds(Ready{i}, Panel.b{i} == true)\n\
+             applies_to(Ready{i}, Finish)\n"
+        );
+    }
+    out
+}
+
+/// The symbolic engine asks as many projections as a cone needs, up to `MOST_CALLS`, while
+/// its cost guard holds: it does not give up on a cone after a fixed number of them. Finish
+/// in `finish_panel(16, 2)` asks one projection per value of the 17 cells it reads, over
+/// 65,536, on a cone of 524,289 states at one instance, which the engine decides from its
+/// set; it gave up at 50,000 projections, and the cone ran explicitly. It prints what the
+/// engine-off run prints, to the byte.
+#[test]
+fn the_symbolic_engine_asks_past_fifty_thousand_projections_within_its_cost_guard() {
+    let dir = scratch("symbolic_engine_many_projections");
+    std::fs::create_dir_all(dir.join("no-tools")).unwrap();
+    let model = dir.join("finish16.rdra");
+    std::fs::write(&model, finish_panel(16, 2)).unwrap();
+    let args = ["--instance-count", "1"];
+    let run = |off| verify_cost_cap(&dir, &model, &args, None, off);
+    let off = run(true);
+    let on = run(false);
+    assert_eq!((on.0, &on.1), (off.0, &off.1), "{}", on.2);
+    assert!(
+        (off.1.lines()).any(|l| l == "state models (BFS on 1 entity cone): 1 state model, 2 states witnessed, 0 deadlocks, 0 use cases that never run"),
+        "{}",
+        off.1
+    );
+    let lines = engine_lines(&on.2);
+    assert!(
+        (lines.iter()).any(|l| l.starts_with("symbolic: decided count=524289 ")),
+        "{lines:?}"
+    );
+}
+
 /// The symbolic engine's structures are charged to `--memory`, as explicit BFS's store is: the
 /// cone of 4,295,032,833 states it decides in about 1 MiB at `256MiB`, it gives up on for
 /// memory at `64KiB`, and the cone runs explicitly, which stops at the limit.

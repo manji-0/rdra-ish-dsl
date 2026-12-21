@@ -7,7 +7,7 @@ Status (2026-12-08): stages 1.1 (#734), 1.2 (#737), 1.3 (#736, #743, the recanon
 #779) and 1.4 (#741) are built (`crates/rdra-ish-core/src/lifecycle/symbolic/`), and the
 engine is on by default in `verify`: it decides plain and reduced cones, under a cost guard
 that a cone past `COST_CAP` explicit states lifts, past the `BFS_CAP` (100,000,000) states
-explicit BFS checks within minutes too, where its call budget grows with the count and a cone a later pass reads
+explicit BFS checks within minutes too, where a cone a later pass reads
 (`shared`) is decided as well, as is a safety cone the safety pass runs alone. It keeps every
 decision it certifies, at any memory limit.
 `RDRA_ISH_SYMBOLIC=0` turns it off and leaves every cone to explicit BFS. Stage 3 reads
@@ -437,7 +437,7 @@ case it hands the cone to explicit BFS, which then runs as today.
 
 | Case | What happens |
 |---|---|
-| The engine spends more than its interpreter-call budget (50 k calls, more on a set past 250 M states: see [the call budget](#the-call-budget)) | Explicit BFS. Most winners took 7.5 k to 17 k calls; microblog-oidc's reduced cone of 59,949 states took 44 k and tied with explicit BFS. Losers took 570 k to 605 k. |
+| The engine asks more than `MOST_CALLS` (10 M) projections, or its set passes the run's state cap (see [the call budget](#the-call-budget)) | Explicit BFS. Most winners took 7.5 k to 17 k calls; microblog-oidc's reduced cone of 59,949 states took 44 k and tied with explicit BFS. Losers took 570 k to 605 k. |
 | The engine's work passes the cost guard (`fallback=gave_up_cost`) | Explicit BFS up to `COST_CAP` states; past them the engine again, without the guard. See [the cost cap](#the-cost-cap). |
 | A reader finds a violated rule, a violated assert or a deadlock | The engine prints it, with a trace it found on the set and, for a deadlock, the exits read over the states the stuck one reaches ([Stage 4: traces](#stage-4-traces)). A run a later pass reads gets here only past `BFS_CAP`, where explicit BFS takes over ten minutes or cannot end, and the later pass reads the traced violations as a complete explicit run's. Explicit BFS (`fallback=found_<reader>`) when the run stops once every check fails and every check it evaluates is broken: explicit BFS stops such a run at its first violation of the last check and prints the states it reached by then, which the set does not tell. |
 | A reader finds a state no state holds, an arm never taken or a vacuous check | Within `BFS_CAP`, explicit BFS (`fallback=found_<reader>`), which ends within minutes and prints it. Past them, where explicit BFS takes over ten minutes or cannot end, the engine prints it as a complete explicit run would: the readers read each whole on the set (`ValueWitness::Missing`, `Taken::Never`, `VacuousRule`), and none needs a trace. A cone of 9,663,774,721 states with a vacuous rule, which explicit BFS had not ended after 2 h 44 min, is decided in under 1 s. |
@@ -480,24 +480,27 @@ prints, whether or not explicit BFS would have finished within the limit.
 
 ### The call budget
 
-The call budget counts interpreter calls, which do not depend on the machine. A node budget
-does not separate the cones that gain from those that lose: food-permit-ops' winning cone
-built 133 k nodes, and insurance-claim-ops' losing cones built 133 k to 218 k.
+The engine asks at most `MOST_CALLS` (10 M) projections of a cone (`Budget::run`). Which cones
+it loses on, the cost guard tells, from what explicit BFS would spend on the set so far; the
+budget only bounds the time and the memory of a cone the engine cannot finish. A set past the
+run's state cap (`--max-states`) falls back whatever the engine finds, so the engine stops
+there too. Both count projections and states, which do not depend on the machine.
 
-The budget is `CALL_BUDGET` (50,000) calls, or one call per `STATES_PER_CALL` (5,000) states
-of the set so far, whichever is more, up to `MOST_CALLS` (10 M) calls (`Budget::calls_at`).
-The count it grows with stops at the run's state cap, past which the cone falls back
-whatever the engine finds. It passes 50,000 only on a set past 250 M states, which explicit BFS
-takes minutes and gigabytes on, and the cost guard, which allows about one call per two
-states, binds first up to `BFS_CAP` on a cone explicit BFS ends within `COST_CAP` states.
-Past `BFS_CAP` the cost guard is off: explicit BFS takes over ten minutes there, or cannot end
-past `MOST_STATES`, so the engine goes on.
-
-- **Why it grows.** Oidc-auth's `Cone_Forbidden_Interaction_1` at two instances has
-  17,054,689,965 states and takes 1,230,118 calls in 10 rounds. Its set holds 428,605,209 states
-  after round 3, and by the end of round 4 the engine has asked 53,014 calls in all; from
-  round 5 on the set holds at least 11,000 states per call asked. So it passes at any rate up
-  to 8,085 states a call, and 5,000 leaves that margin.
+- **Why no smaller budget.** The budget was 50,000 projections, or one per 5,000 states of
+  the set so far, whichever was more. It stopped cones the guard let through: a cone asks one
+  projection per value of the cells an action reads, and an action that reads many cells asks
+  many on a set the guard finds cheap to read. A row of 25 Bool columns, 20 of which one use
+  case reads (`finish_panel(20, 5)` of the tests), has 67,108,865 states at one instance; the
+  engine gave up after 1 ms, and explicit BFS took 212 s and 4.2 GB. It now decides the cone
+  in 0.86 s within 358 MB. A model of an authentication portal at two instances gave up on
+  three cones in about 50 ms each, and explicit BFS stopped at a memory limit of 12 GiB;
+  the engine now decides two of them, of 10,735,130,859 states, in under 2 s each, and the
+  third falls back when a reader's projection passes `ROW_CAP` (`fallback=wide`). A loser
+  asks no more than before: within `BFS_CAP` the guard allows about one projection per two
+  states of the set so far, and stopped the losers the budget stopped first
+  (insurance-claim-ops' reduced cones of 0.8 to 4.6 M states, after 5 to 10 ms). On every
+  sample at its `// expect` flags (104 runs) each cone falls back or is decided as before, and
+  no cone gave up at the budget.
 - **Why the ceiling.** The ceiling bounds the time of a cone the engine cannot finish: oidc-auth's
   Interaction cone at three instances gives up on it after 8.9 s and falls back. The diagram's nodes
   stay under `NODE_CAP`. The projections asked and the moves learned grow with the calls: the
@@ -569,7 +572,7 @@ once (`held_mib`) and the most each slot held.
 
 ### The cost guard
 
-A cone within the call budget can still cost the engine more than explicit BFS. Clinic-ops'
+A cone can cost the engine more than explicit BFS. Clinic-ops'
 reduced cones of 8,723 states took 240 to 250 ms against 4 ms explicit. The guard
 (`learn::over_cost`) stops the engine once its work passes what explicit BFS would spend on
 the set so far:
@@ -603,9 +606,9 @@ the set so far:
     the weight of a projection, as does its plain cone of 315 states, also at half the slack;
   - patent-ops' cone of 549 stops at half the weight of a cell or half the slack;
   - insurance-claim-ops' tie of 39,205 stops at three of them.
-- **The call budget too.** The guard stops cones that would pass the call budget, sooner:
-  insurance-claim-ops' reduced cones of 0.8 to 4.6 M states after 5 to 10 ms rather than 58
-  to 162 ms.
+- **The call budget too.** The guard stops the cones a fixed budget of 50,000 projections
+  stopped, sooner: insurance-claim-ops' reduced cones of 0.8 to 4.6 M states after 5 to 10 ms
+  rather than 58 to 162 ms. So the budget is no longer fixed ([the call budget](#the-call-budget)).
 
 ### The cost cap
 

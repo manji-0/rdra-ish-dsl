@@ -350,7 +350,7 @@ fn the_engine_reaches_what_explicit_bfs_reaches() {
         ];
         let orders = [Order::Actions, Order::Bindings];
         for (refine, order) in refines.into_iter().flat_map(|r| orders.map(|o| (r, o))) {
-            let budget = Budget::calls(super::CALL_BUDGET);
+            let budget = Budget::calls(super::MOST_CALLS);
             let reached = match reach_with(&ts, budget, refine, order) {
                 Ok(r) => r,
                 Err(why) => panic!("{rel} {refine:?}: the engine gave up: {why:?}"),
@@ -384,7 +384,7 @@ fn the_engine_reaches_what_explicit_bfs_reaches() {
 #[test]
 fn the_engine_gives_up_past_its_budget() {
     let ts = system("samples/formal-verification/order.rdra");
-    let calls = reach(&ts, Budget::calls(super::CALL_BUDGET), None)
+    let calls = reach(&ts, Budget::calls(super::MOST_CALLS), None)
         .expect("within the budget")
         .calls;
     assert!(calls > 1);
@@ -408,7 +408,7 @@ fn the_engine_gives_up_when_its_pool_refuses_what_it_holds() {
     use super::learn::reach_refined;
     use super::meter::Part;
     use crate::memory::{MemoryPool, MemorySize};
-    let budget = Budget::calls(super::CALL_BUDGET);
+    let budget = Budget::calls(super::MOST_CALLS);
     let pool = |bytes| MemoryPool::for_command(MemorySize::from_bytes(bytes).unwrap(), "--memory");
     let (mut refined, mut lifted) = (0, 0);
     for rel in [
@@ -526,7 +526,7 @@ fn each_reduced_run(ts: &TransitionSystem, what: &str, seen: &mut ReducedSeen) {
             }
             false => &**run,
         };
-        let reached = reach(&run.system, Budget::calls(super::CALL_BUDGET), None)
+        let reached = reach(&run.system, Budget::calls(super::MOST_CALLS), None)
             .unwrap_or_else(|why| panic!("{what}: the engine gave up: {why:?}"));
         assert_eq!(reached.count, run.states.len() as u128, "{what}");
         for i in 0..run.states.len() {
@@ -540,7 +540,7 @@ fn each_reduced_run(ts: &TransitionSystem, what: &str, seen: &mut ReducedSeen) {
         // Learned split, the set is the same set over the same cells, and certified.
         let split = Budget {
             split: true,
-            ..Budget::calls(super::CALL_BUDGET)
+            ..Budget::calls(super::MOST_CALLS)
         };
         let got = reach(&run.system, split, None)
             .unwrap_or_else(|why| panic!("{what}: the engine gave up split: {why:?}"));
@@ -617,7 +617,7 @@ fn the_engine_moves_the_s_part_a_rise_changes() {
 fn the_certificate_fails_a_set_missing_a_learned_move() {
     let ts = system("samples/formal-verification/order.rdra");
     let mut reached =
-        reach(&ts, Budget::calls(super::CALL_BUDGET), None).expect("within the budget");
+        reach(&ts, Budget::calls(super::MOST_CALLS), None).expect("within the budget");
     assert_eq!(certify(&ts, &reached), Ok(()));
     let mut rows: Vec<Vec<u8>> = (ts.initial_states().iter())
         .map(|s| reached.top_first.iter().map(|&c| s.0[c]).collect())
@@ -654,7 +654,7 @@ fn the_certificate_fails_a_set_missing_a_learned_move() {
 fn the_certificate_fails_a_set_without_an_initial_state_or_an_asked_projection() {
     let ts = system("samples/formal-verification/order.rdra");
     let mut reached =
-        reach(&ts, Budget::calls(super::CALL_BUDGET), None).expect("within the budget");
+        reach(&ts, Budget::calls(super::MOST_CALLS), None).expect("within the budget");
     let init: Vec<u8> = {
         let s = &ts.initial_states()[0];
         reached.top_first.iter().map(|&c| s.0[c]).collect()
@@ -792,7 +792,7 @@ fn the_arms_reader_reads_the_moves_explicit_bfs_reads() {
         for refine in [Refine::Never, Refine::Always] {
             let reached = reach_with(
                 &ts,
-                Budget::calls(super::CALL_BUDGET),
+                Budget::calls(super::MOST_CALLS),
                 refine,
                 Order::Actions,
             )
@@ -815,23 +815,23 @@ fn the_arms_reader_reads_the_moves_explicit_bfs_reads() {
     );
 }
 
-/// A cone's call budget grows with the count of its set, one projection per `STATES_PER_CALL`
-/// states up to `MOST_CALLS`, but no further than the run's state cap, past which the cone
-/// falls back whatever the engine finds.
+/// A cone's run stops at its state cap: a set past it falls back whatever the engine finds, so
+/// the engine gives up there rather than finish it.
 #[test]
-fn the_call_budget_grows_with_the_count_up_to_the_state_cap() {
-    let (flat, per, most) = (
-        super::CALL_BUDGET as u128,
-        super::STATES_PER_CALL,
-        super::MOST_CALLS as u128,
+fn the_engine_gives_up_past_the_state_cap() {
+    let ts = system("samples/formal-verification/order.rdra");
+    let whole = reach(&ts, Budget::run(usize::MAX), None).expect("within the budget");
+    let count = usize::try_from(whole.count).unwrap();
+    assert_eq!(
+        reach(&ts, Budget::run(count - 1), None).err(),
+        Some(GaveUp::Budget)
     );
-    let open = Budget::run(usize::MAX);
-    assert_eq!(open.calls_at(0), flat);
-    assert_eq!(open.calls_at(per * flat), flat);
-    assert_eq!(open.calls_at(per * 1_000_000), 1_000_000);
-    assert_eq!(open.calls_at(u128::MAX), most);
-    assert_eq!(Budget::run(100).calls_at(u128::MAX), flat);
-    assert_eq!(Budget::calls(7).calls_at(u128::MAX), 7);
+    assert_eq!(
+        reach(&ts, Budget::run(count), None)
+            .expect("at the cap")
+            .count,
+        whole.count
+    );
 }
 
 /// When the engine gives up, the count it last saw is that of a set of reachable states, at
@@ -839,7 +839,7 @@ fn the_call_budget_grows_with_the_count_up_to_the_state_cap() {
 #[test]
 fn the_engine_sees_a_lower_bound_of_the_count_when_it_gives_up() {
     let ts = system("samples/formal-verification/order.rdra");
-    let whole = reach(&ts, Budget::calls(super::CALL_BUDGET), None).expect("within the budget");
+    let whole = reach(&ts, Budget::calls(super::MOST_CALLS), None).expect("within the budget");
     let initial = ts.initial_states().len() as u128;
     for (calls, most) in [(1, initial), (whole.calls - 1, whole.count)] {
         let mut seen = 0;
@@ -864,7 +864,7 @@ fn the_partition_stops_numbering_labels_at_its_block_limit() {
     use super::partition::{refine, Stop};
     use crate::memory::{watch, MemoryPool, MemorySize};
     use std::num::NonZeroU8;
-    let budget = Budget::calls(super::CALL_BUDGET);
+    let budget = Budget::calls(super::MOST_CALLS);
     for (rel, n) in [
         ("samples/formal-verification/int_stock.rdra", 4),
         ("samples/formal-verification/counting_rules.rdra", 3),
@@ -911,7 +911,7 @@ fn the_partition_stops_numbering_labels_at_its_block_limit() {
 fn the_partition_stops_at_its_cost_guard() {
     use super::partition::{refine, refine_within, Stop};
     use std::num::NonZeroU8;
-    let budget = Budget::calls(super::CALL_BUDGET);
+    let budget = Budget::calls(super::MOST_CALLS);
     let rel = "samples/formal-verification/int_stock.rdra";
     let root = crate::lifecycle::tests::repo_root();
     let model = crate::load_project(&[root.join(rel)], None)
@@ -1004,7 +1004,7 @@ fn the_invariant_reader_reads_each_binding_under_the_row_cap() {
             ),
         ] {
             let ts = panel(&name, k, &rule);
-            let budget = Budget::calls(super::CALL_BUDGET);
+            let budget = Budget::calls(super::MOST_CALLS);
             let reached = reach_with(&ts, budget, Refine::Never, Order::Actions)
                 .unwrap_or_else(|why| panic!("{name}: the engine gave up: {why:?}"));
             let v = View::new(&ts, &reached);
@@ -1046,7 +1046,7 @@ fn the_deadlock_reader_holds_one_pair_at_a_time() {
     use crate::memory::{MemoryPool, MemorySize};
 
     let pool = MemoryPool::for_command(MemorySize::from_bytes(1 << 30).unwrap(), "--memory");
-    let budget = Budget::calls(super::CALL_BUDGET);
+    let budget = Budget::calls(super::MOST_CALLS);
     let mut read = 0;
     for rel in [
         "samples/formal-verification/order.rdra",
@@ -1103,7 +1103,7 @@ fn the_pool_stops_the_deadlock_reader() {
     use super::read::Stop;
     use crate::memory::{MemoryPool, MemorySize};
 
-    let budget = Budget::calls(super::CALL_BUDGET);
+    let budget = Budget::calls(super::MOST_CALLS);
     let pool = |bytes| MemoryPool::for_command(MemorySize::from_bytes(bytes).unwrap(), "--memory");
     let mut stopped = 0;
     for rel in [
@@ -1140,7 +1140,7 @@ fn the_pool_stops_the_deadlock_reader() {
 #[test]
 fn the_class_moves_are_the_preimages_pairs() {
     use super::partition::refine;
-    let budget = Budget::calls(super::CALL_BUDGET);
+    let budget = Budget::calls(super::MOST_CALLS);
     let mut pairs = 0;
     for (rel, n) in [
         ("samples/formal-verification/int_stock.rdra", 3),
@@ -1199,7 +1199,7 @@ transitions(Reopen, Ticket.status, closed -> open)
 fn the_loop_marks_are_the_whole_rounds_marks() {
     use super::partition::refine;
     use crate::lifecycle::tests::model_from;
-    let budget = Budget::calls(super::CALL_BUDGET);
+    let budget = Budget::calls(super::MOST_CALLS);
     let file = |rel: &str| {
         let root = crate::lifecycle::tests::repo_root();
         (crate::load_project(&[root.join(rel)], None))
@@ -1263,7 +1263,7 @@ fn the_loop_marks_are_the_whole_rounds_marks() {
 fn the_loop_marks_stop_when_the_pool_refuses_their_maps() {
     use super::partition::{refine, Stop};
     use crate::memory::{MemoryPool, MemorySize};
-    let budget = Budget::calls(super::CALL_BUDGET);
+    let budget = Budget::calls(super::MOST_CALLS);
     let pool = |bytes| MemoryPool::for_command(MemorySize::from_bytes(bytes).unwrap(), "--memory");
     let (mut lost, mut stopped) = (0, 0);
     for k in [3, 6, 9, 12] {
@@ -1309,7 +1309,7 @@ fn the_loop_marks_stop_when_the_pool_refuses_their_memos() {
     use super::meter::Part;
     use super::partition::{refine, Stop};
     use crate::memory::{Charge, MemoryPool, MemorySize};
-    let budget = Budget::calls(super::CALL_BUDGET);
+    let budget = Budget::calls(super::MOST_CALLS);
     let mut stopped_for_memos = 0;
     for k in [6, 9, 12] {
         let ts = panel(&format!("memo_room_{k}"), k, "");

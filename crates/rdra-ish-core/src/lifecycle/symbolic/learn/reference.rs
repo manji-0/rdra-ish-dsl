@@ -175,7 +175,7 @@ pub(super) fn split_twin(
     }
     let whole = super::Budget {
         calls: crate::lifecycle::symbolic::MOST_CALLS,
-        grows_to: 0,
+        states: u128::MAX,
         cost: false,
         split: false,
     };
