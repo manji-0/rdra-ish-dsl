@@ -8,6 +8,36 @@
   `navigates`: `from, to, usecase, usecase_label, bucs, site`, so a consumer can read a
   model's screen transitions as data (`--format json` included).
 
+### Fixed
+
+- A cone the symbolic engine leaves to explicit BFS no longer ends `not decided` when that
+  run stops at `--memory`: the engine decides it as it decides a cone past 100,000,000
+  states, with the same output. This covers a cone a later pass reads (`fallback=shared`),
+  one with a vacuous rule, a state no state holds or an arm never taken
+  (`fallback=found_<reader>`), and one the cost guard stopped whose run up to the cost cap
+  stops at the limit first. A guarded panel of 9,440,257 states at `--memory 1GiB` ended
+  `not decided`; it now ends `ok`, the engine taking 6 ms after the 8 s explicit run
+  ([the BFS cap](docs/design/symbolic-engine.md#the-bfs-cap)).
+
+### Changed
+
+- `--memory` now bounds what the symbolic engine's S partition holds as it refines: its
+  tries, the memos of its operations on maps, the walks that read the class moves and the
+  tables the classes are read into are charged to the pool before they grow, as its stores
+  were, and the readers' projection diagrams too. On clinic-ops' `Charge` at three instances
+  the engine's charge peaks at 2,648 MiB against 2,765 MiB the allocator held at most; it
+  peaked at 1,786 MiB against 2,662 MiB, and through the refinement it held on average
+  less than half of what the allocator held. A run with less room than the refinement needs
+  now stops it for memory, and the cone runs as it does when the engine gives up.
+- `RDRA_ISH_SYMBOLIC_STATS`: `held_mib` counts only what the pool covered, and a new
+  `refused_mib` tells what the structures would have held with the growth the pool refused,
+  so `held_mib` never passes `--memory`; the S partition's line adds `refinement_mib` and
+  `classes_mib`. A projection's rows are held in a vector of exactly their count, not the
+  next power of two, which the charge counted in full: on a cone whose projection has
+  16,777,217 rows the engine held 2,848 MiB by its count against 2,355 MiB in use, and now
+  2,464 MiB. A row that moves into the projections asked leaves the rows' charge, which
+  counted it twice until the next check.
+
 ## v5.2.0 - 2026-12-21
 
 A minor release. The symbolic engine decides more cones itself: it leaves a cone to explicit

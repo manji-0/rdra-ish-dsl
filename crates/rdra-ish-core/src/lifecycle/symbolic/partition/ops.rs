@@ -21,9 +21,19 @@ pub(super) struct Refine {
     pub(super) tuples: Tuples,
     pub(super) tries: Vec<Trie>,
     pub(super) top: usize,
+    /// The meter the refinement's memos are charged to (`Part::Refinement`); `None` for a
+    /// reference's copy, which no meter counts.
+    pub(super) meter: Option<Arc<Meter>>,
+    /// What the tries hold, charged to `meter` (`Part::Refinement`).
+    pub(super) _held: Option<Slot>,
 }
 
 impl Refine {
+    /// A memo of the refinement's operations, charged to its meter as it grows.
+    pub(super) fn memo<K>(&self) -> Charged<K> {
+        Charged::new(self.meter.as_ref(), Part::Refinement)
+    }
+
     /// Applies `f` to the leaves of `a` and `b` (maps at `lvl`), memoized in `memo`.
     pub(super) fn apply2(
         &mut self,
@@ -99,12 +109,12 @@ impl Refine {
     /// The map at `lvl` that gives each row the set of `lift`ed leaves `z` gives its
     /// successors by trie node `tn`.
     pub(super) fn pre(&mut self, t: usize, tn: u32, z: u32, lvl: usize, memo: &mut Memo) -> u32 {
-        if z == ZERO {
+        if z == ZERO || self.m.over {
             return ZERO;
         }
         if tn == END {
-            if let Some(r) = memo.lift.get(&z) {
-                return *r;
+            if let Some(r) = memo.lift.find(&z) {
+                return r;
             }
             let d = self.m.dom[lvl];
             let mut ch = Vec::with_capacity(d);
@@ -119,11 +129,11 @@ impl Refine {
                 });
             }
             let r = self.m.mk(lvl, &ch);
-            memo.lift.insert(z, r);
+            self.keep(&mut memo.lift, z, r);
             return r;
         }
-        if let Some(r) = memo.pre.get(&(id32(t), tn, z)) {
-            return *r;
+        if let Some(r) = memo.pre.find(&(id32(t), tn, z)) {
+            return r;
         }
         let d = self.m.dom[lvl];
         let (tl, _) = &self.tries[t].nodes[tn as usize];
@@ -164,7 +174,7 @@ impl Refine {
             }
             self.m.mk(lvl, &ch)
         };
-        memo.pre.insert((id32(t), tn, z), r);
+        self.keep(&mut memo.pre, (id32(t), tn, z), r);
         r
     }
 
@@ -192,14 +202,14 @@ impl Refine {
         ps: u32,
         z: u32,
         lvl: usize,
-        memo: &mut FastMap<(u32, u32, u32, u32), u32>,
-        umemo: &mut FastMap<(u32, u32), u32>,
+        memo: &mut impl Table<(u32, u32, u32, u32)>,
+        umemo: &mut impl Table<(u32, u32)>,
     ) -> u32 {
-        if ps == ZERO || z == ZERO {
+        if ps == ZERO || z == ZERO || self.m.over {
             return ZERO;
         }
-        if let Some(r) = memo.get(&(id32(t), tn, ps, z)) {
-            return *r;
+        if let Some(r) = memo.find(&(id32(t), tn, ps, z)) {
+            return r;
         }
         let d = self.m.dom[lvl];
         let identity = tn == END || self.tries[t].nodes[tn as usize].0 < lvl;
@@ -239,13 +249,17 @@ impl Refine {
             }
             self.m.mk(lvl, &ch)
         };
-        memo.insert((id32(t), tn, ps, z), r);
+        self.keep(memo, (id32(t), tn, ps, z), r);
         r
     }
 
     /// The union over `which` tries of `pre` of `z`.
     pub(super) fn pre_all(&mut self, which: &[usize], z: u32) -> u32 {
-        let mut memo = Memo::default();
+        let mut memo = Memo {
+            pre: self.memo(),
+            lift: self.memo(),
+            union: self.memo(),
+        };
         let mut acc = ZERO;
         for &t in which {
             let root = self.tries[t].root;
@@ -259,11 +273,12 @@ impl Refine {
     }
 }
 
+/// The memos of `Refine::pre`; by default charged to no meter.
 #[derive(Default)]
 pub(super) struct Memo {
-    pub(super) pre: FastMap<(u32, u32, u32), u32>,
-    pub(super) lift: FastMap<u32, u32>,
-    pub(super) union: FastMap<(u32, u32), u32>,
+    pub(super) pre: Charged<(u32, u32, u32)>,
+    pub(super) lift: Charged<u32>,
+    pub(super) union: Charged<(u32, u32)>,
 }
 
 /// A memo of the operations on maps: a plain table, or one charged to the meter (`Charged`).
@@ -285,18 +300,27 @@ impl<K: Hash + Eq> Table<K> for FastMap<K, u32> {
     }
 }
 
-/// A memo charged to the meter as `Part::Marks` before its table grows, so the pool bounds
-/// it as it does the stores.
+/// A memo charged to the meter as `part` before its table grows, so the pool bounds it as it
+/// does the stores. With no meter, a plain table.
 pub(super) struct Charged<K> {
     map: FastMap<K, u32>,
     slot: Option<Slot>,
 }
 
 impl<K> Charged<K> {
-    pub(super) fn new(meter: Option<&Arc<Meter>>) -> Charged<K> {
+    pub(super) fn new(meter: Option<&Arc<Meter>>, part: Part) -> Charged<K> {
         Charged {
             map: FastMap::default(),
-            slot: meter.map(|m| m.slot(Part::Marks)),
+            slot: meter.map(|m| m.slot(part)),
+        }
+    }
+}
+
+impl<K> Default for Charged<K> {
+    fn default() -> Charged<K> {
+        Charged {
+            map: FastMap::default(),
+            slot: None,
         }
     }
 }

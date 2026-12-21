@@ -7,10 +7,12 @@
 //! at any level. A node at level 0 has leaves as children.
 
 use std::hash::BuildHasherDefault;
+use std::mem::size_of;
 
 use crate::fasthash::{FastHasher, FastMap};
 use crate::lifecycle::narrow::{id32, id8};
 use crate::lifecycle::types::ActId;
+use crate::memory::{note, watch, Watched};
 
 use super::learn::Reached;
 use super::meter::{boxed, table_with, Part, Slot};
@@ -45,6 +47,9 @@ pub(crate) struct SymPartition {
     pub(crate) blocks: usize,
     /// The engine's count of S's states.
     pub(crate) count: u128,
+    /// What the tables the classes are read into hold (`hold`), and its slot.
+    tables: u64,
+    tables_slot: Slot,
 }
 
 impl SymPartition {
@@ -52,6 +57,15 @@ impl SymPartition {
     #[cfg(test)]
     pub(super) fn meter(&self) -> &std::sync::Arc<super::meter::Meter> {
         self.r.meter()
+    }
+
+    /// Charges `n` entries more of `size` bytes, each with a boxed slice of `len` bytes, to
+    /// the tables a caller reads the classes into (`of_symbolic`), before they grow, as
+    /// `Part::Classes`. False when the pool refused them; `stopped` then tells why.
+    pub(crate) fn hold(&mut self, n: usize, size: usize, len: usize) -> bool {
+        let more = (n as u64).saturating_mul(size as u64 + boxed(len));
+        self.tables = self.tables.saturating_add(more);
+        self.tables_slot.set(self.tables)
     }
 
     /// The block of `state`, 0 when the set does not hold it.
@@ -188,29 +202,43 @@ impl SymPartition {
     }
 
     /// Per silent event, in the order the engine learned them: its action, params and the
-    /// `(from, to)` blocks of its moves between different blocks, ascending.
+    /// `(from, to)` blocks of its moves between different blocks, ascending. The walks are
+    /// charged to the meter as they grow (`Part::Classes`); a refusal cuts them short, and
+    /// `stopped` tells.
     pub(crate) fn moves(&mut self) -> Vec<EventMoves> {
         // Each event's pairs read the partition alone, so the helper threads share the store.
         let helpers = crate::parallel::Helpers::up_to(MOVES_THREADS - 1);
         let threads = helpers.count() + 1;
         let (rf, root, top) = (&self.rf, self.root, self.top());
-        let got: Vec<EventMoves> = crate::parallel::in_parallel(
+        // A walk charges the meter on a helper thread, whose `memory::watch` the cone's run
+        // does not see: each walk's is noted on this thread once it is back.
+        let got: Vec<(EventMoves, Watched)> = crate::parallel::in_parallel(
             self.event_tries.clone(),
             threads,
             |(_, act, params, t)| {
-                let mut walk = PairWalk {
-                    rf,
-                    t,
-                    seen: Default::default(),
-                    pairs: Default::default(),
-                };
-                if rf.tries[t].root != END {
-                    walk.walk(rf.tries[t].root, root, root, top);
-                }
-                (act, params, walk.pairs.into_iter().collect())
+                watch(|| {
+                    let mut walk = PairWalk {
+                        rf,
+                        t,
+                        seen: Default::default(),
+                        pairs: Default::default(),
+                        slot: rf.meter.as_ref().map(|m| m.slot(Part::Classes)),
+                        stopped: false,
+                    };
+                    if rf.tries[t].root != END {
+                        walk.walk(rf.tries[t].root, root, root, top);
+                    }
+                    (act, params, walk.pairs.into_iter().collect())
+                })
             },
         );
         drop(helpers);
+        let got: Vec<EventMoves> = (got.into_iter())
+            .map(|(moves, seen)| {
+                note(seen);
+                moves
+            })
+            .collect();
         #[cfg(any(test, feature = "shadow"))]
         reference::check_moves(self, &got);
         got
@@ -287,8 +315,11 @@ impl SymPartition {
             .filter(|&(_, root)| root != END)
             .collect();
         let meter = Some(self.r.meter());
-        let mut memos: Vec<CycMemo> = silent.iter().map(|_| Charged::new(meter)).collect();
-        let (mut umemo, mut kept) = (Charged::new(meter), Charged::new(meter));
+        let mut memos: Vec<CycMemo> = (silent.iter())
+            .map(|_| Charged::new(meter, Part::Marks))
+            .collect();
+        let mut umemo = Charged::new(meter, Part::Marks);
+        let mut kept = Charged::new(meter, Part::Marks);
         let mut x = self.root;
         loop {
             let mut y = ZERO;
@@ -317,7 +348,8 @@ impl SymPartition {
     /// Why the stores stopped after `refine` returned, as `refine` would have: `cycle_blocks`
     /// makes maps in the store and memos charged beside them, and once the store passes
     /// `NODE_CAP` or the pool refuses a map or a memo, every map made from then on is `ZERO`,
-    /// so its blocks may miss some that loop. `None` while every map is right.
+    /// so its blocks may miss some that loop; a walk of `moves` the pool refused misses
+    /// pairs. `None` while every map and pair is right.
     pub(crate) fn stopped(&self) -> Option<Stop> {
         (self.rf.m.over || self.r.meter().over()).then(|| stop_at(&self.r, false))
     }
@@ -478,76 +510,15 @@ pub(super) fn refine_within(
     for s in &mut supports {
         s.sort_by_key(|&c| std::cmp::Reverse(r.level_of[c]));
     }
-    for e in &r.events {
-        let (act, reads) = &r.groups[e.group];
-        let act = act.unwrap_or_else(|| {
-            ActId::at(u32::from_le_bytes(e.params[..4].try_into().unwrap()) as usize)
-        });
-        let i = slot[&(e.group, is_rise[act.index()])];
-        for (k, vals) in &e.tuples {
-            let row = (supports[i].iter())
-                .map(|c| {
-                    let src = reads.iter().position(|x| x == c).map(|p| k[p]);
-                    let tgt = e.written.iter().position(|x| x == c).map(|p| vals[p]);
-                    (src, tgt)
-                })
-                .collect();
-            rows[i].push(row);
-        }
-    }
-    let tries: Vec<Trie> = (rows.iter().zip(&supports))
-        .map(|(rows, s)| {
-            let levels: Vec<usize> = s.iter().map(|&c| r.level_of[c]).collect();
-            let mut rows = rows.clone();
-            rows.sort_unstable();
-            rows.dedup();
-            Trie::of(&levels, &rows)
-        })
-        .collect();
-    let silent: Vec<usize> = (0..tries.len()).filter(|&i| !rise_of[i]).collect();
-    let rise: Vec<usize> = (0..tries.len()).filter(|&i| rise_of[i]).collect();
-    let mut tries = tries;
-    // One trie per silent event, for the class moves.
-    let mut event_tries: Vec<EventTrie> = Vec::new();
-    for (ei, e) in r.events.iter().enumerate() {
-        let (act, reads) = &r.groups[e.group];
-        let (act, params): (ActId, Box<[u8]>) = match act {
-            Some(a) => (*a, e.params.clone()),
-            None => (
-                ActId::at(u32::from_le_bytes(e.params[..4].try_into().unwrap()) as usize),
-                e.params[4..].into(),
-            ),
-        };
-        if is_rise[act.index()] {
-            continue;
-        }
-        let mut support: Vec<usize> = reads.clone();
-        support.extend(e.written.iter().filter(|c| !reads.contains(c)));
-        support.sort_by_key(|&c| std::cmp::Reverse(r.level_of[c]));
-        let mut rows: Vec<Vec<Cell>> = (e.tuples.iter())
-            .map(|(k, vals)| {
-                (support.iter())
-                    .map(|c| {
-                        let src = reads.iter().position(|x| x == c).map(|p| k[p]);
-                        let tgt = e.written.iter().position(|x| x == c).map(|p| vals[p]);
-                        (src, tgt)
-                    })
-                    .collect()
-            })
-            .collect();
-        rows.sort_unstable();
-        rows.dedup();
-        let levels: Vec<usize> = support.iter().map(|&c| r.level_of[c]).collect();
-        tries.push(Trie::of(&levels, &rows));
-        event_tries.push((ei, act, params, tries.len() - 1));
-    }
     let mut rf = Refine {
         inert_only: false,
         m: Maps::new(dom, Some(r.meter())).capped(most_made),
         sets: Sets::new(Some(r.meter())),
         tuples: Tuples::new(Some(r.meter())),
-        tries,
+        tries: Vec::new(),
         top: w - 1,
+        meter: Some(std::sync::Arc::clone(r.meter())),
+        _held: None,
     };
     // The labels: each reachable row's projection onto `key`, numbered from 1.
     let mut key_at = vec![false; w];
@@ -565,6 +536,101 @@ pub(super) fn refine_within(
     let mut p = labels.walk(&r, &mut rf, r.root, w - 1, &mut Vec::new())?;
     let mut blocks = labels.of.len();
     drop(labels);
+    // The tries, after the labels, which may stop at the block limit first. They and the rows
+    // they are built from are charged before they are built: each trie's rows at once, and
+    // its nodes as they grow (`Trie::of`).
+    let stop = || stop_at(&r, false);
+    let mut held = Some(r.meter().slot(Part::Refinement));
+    let side = |e: &super::learn::Event| {
+        let (act, reads) = &r.groups[e.group];
+        let act = act.unwrap_or_else(|| {
+            ActId::at(u32::from_le_bytes(e.params[..4].try_into().unwrap()) as usize)
+        });
+        (slot[&(e.group, is_rise[act.index()])], reads)
+    };
+    let mut counts = vec![0usize; rows.len()];
+    for e in &r.events {
+        counts[side(e).0] += e.tuples.len();
+    }
+    let bytes_of = |i: usize| Trie::rows_bytes(counts[i], counts[i], supports[i].len());
+    let mut rows_left: u64 = (0..rows.len()).map(bytes_of).sum();
+    if !fits(&mut held, rows_left) {
+        return Err(stop());
+    }
+    for (i, rows) in rows.iter_mut().enumerate() {
+        rows.reserve_exact(counts[i]);
+    }
+    for e in &r.events {
+        let (i, reads) = side(e);
+        for (k, vals) in &e.tuples {
+            let row = (supports[i].iter())
+                .map(|c| {
+                    let src = reads.iter().position(|x| x == c).map(|p| k[p]);
+                    let tgt = e.written.iter().position(|x| x == c).map(|p| vals[p]);
+                    (src, tgt)
+                })
+                .collect();
+            rows[i].push(row);
+        }
+    }
+    let mut tries: Vec<Trie> = Vec::with_capacity(rows.len());
+    let mut tries_bytes = 0u64;
+    for (i, mut rows) in rows.into_iter().enumerate() {
+        let levels: Vec<usize> = supports[i].iter().map(|&c| r.level_of[c]).collect();
+        rows.sort_unstable();
+        rows.dedup();
+        let t = Trie::of(&levels, &rows, &mut held, tries_bytes + rows_left).ok_or_else(stop)?;
+        rows_left -= bytes_of(i);
+        tries_bytes += t.bytes();
+        tries.push(t);
+    }
+    let silent: Vec<usize> = (0..tries.len()).filter(|&i| !rise_of[i]).collect();
+    let rise: Vec<usize> = (0..tries.len()).filter(|&i| rise_of[i]).collect();
+    // One trie per silent event, for the class moves.
+    let mut event_tries: Vec<EventTrie> = Vec::new();
+    for (ei, e) in r.events.iter().enumerate() {
+        let (act, reads) = &r.groups[e.group];
+        let (act, params): (ActId, Box<[u8]>) = match act {
+            Some(a) => (*a, e.params.clone()),
+            None => (
+                ActId::at(u32::from_le_bytes(e.params[..4].try_into().unwrap()) as usize),
+                e.params[4..].into(),
+            ),
+        };
+        if is_rise[act.index()] {
+            continue;
+        }
+        let mut support: Vec<usize> = reads.clone();
+        support.extend(e.written.iter().filter(|c| !reads.contains(c)));
+        support.sort_by_key(|&c| std::cmp::Reverse(r.level_of[c]));
+        let rows_bytes = Trie::rows_bytes(e.tuples.len(), e.tuples.len(), support.len());
+        if !fits(&mut held, tries_bytes + rows_bytes) {
+            return Err(stop());
+        }
+        let mut rows: Vec<Vec<Cell>> = (e.tuples.iter())
+            .map(|(k, vals)| {
+                (support.iter())
+                    .map(|c| {
+                        let src = reads.iter().position(|x| x == c).map(|p| k[p]);
+                        let tgt = e.written.iter().position(|x| x == c).map(|p| vals[p]);
+                        (src, tgt)
+                    })
+                    .collect()
+            })
+            .collect();
+        rows.sort_unstable();
+        rows.dedup();
+        let levels: Vec<usize> = support.iter().map(|&c| r.level_of[c]).collect();
+        let t = Trie::of(&levels, &rows, &mut held, tries_bytes + rows_bytes).ok_or_else(stop)?;
+        tries_bytes += t.bytes();
+        tries.push(t);
+        event_tries.push((ei, act, params, tries.len() - 1));
+    }
+    if !fits(&mut held, tries_bytes) {
+        return Err(stop());
+    }
+    rf.tries = tries;
+    rf._held = held;
     // Nodes in the store after the last compaction.
     let mut live = 0usize;
     // Nodes the stores replaced so far made, and the cap of the next store: what the guard
@@ -586,25 +652,25 @@ pub(super) fn refine_within(
                     ZERO,
                     w - 1,
                     &mut |_, tu, p, _| tu.intern([p, 0, 0]),
-                    &mut FastMap::default(),
+                    &mut rf.memo(),
                 ),
                 false => rf.apply2(
                     p,
                     delta,
                     w - 1,
                     &mut |_, tu, p, d| if d == 0 { 0 } else { tu.intern([p, d, 0]) },
-                    &mut FastMap::default(),
+                    &mut rf.memo(),
                 ),
             };
             rf.inert_only = !first;
-            let mut umemo = FastMap::default();
+            let mut umemo = rf.memo();
             let mut add = ZERO;
             for &t in &silent {
                 let root = rf.tries[t].root;
                 if root == END {
                     continue;
                 }
-                let a = rf.wstep(t, root, p, z, w - 1, &mut FastMap::default(), &mut umemo);
+                let a = rf.wstep(t, root, p, z, w - 1, &mut rf.memo(), &mut umemo);
                 add = rf.union(add, a, w - 1, &mut umemo);
             }
             delta = rf.apply2(
@@ -612,9 +678,9 @@ pub(super) fn refine_within(
                 wmap,
                 w - 1,
                 &mut |sets, _, a, w| sets.diff(a, w),
-                &mut FastMap::default(),
+                &mut rf.memo(),
             );
-            wmap = rf.union(wmap, delta, w - 1, &mut FastMap::default());
+            wmap = rf.union(wmap, delta, w - 1, &mut rf.memo());
             first = false;
             if rf.m.over || r.meter().over() {
                 return Err(stop_at(&r, rf.m.costly()));
@@ -623,9 +689,9 @@ pub(super) fn refine_within(
             if rf.m.nodes() > 4 * live.max(100_000) {
                 let mut fresh =
                     Maps::new(rf.m.dom.clone(), Some(r.meter())).capped(left(spent, &rf.m));
-                p = copy(&rf.m, p, w - 1, &mut fresh, &mut FastMap::default());
-                wmap = copy(&rf.m, wmap, w - 1, &mut fresh, &mut FastMap::default());
-                delta = copy(&rf.m, delta, w - 1, &mut fresh, &mut FastMap::default());
+                p = copy(&rf.m, p, w - 1, &mut fresh, &mut rf.memo());
+                wmap = copy(&rf.m, wmap, w - 1, &mut fresh, &mut rf.memo());
+                delta = copy(&rf.m, delta, w - 1, &mut fresh, &mut rf.memo());
                 spent += rf.m.nodes();
                 rf.m = fresh;
                 live = rf.m.nodes();
@@ -645,7 +711,7 @@ pub(super) fn refine_within(
             wmap,
             w - 1,
             &mut |_, t, p, w| t.intern([p, w, 0]),
-            &mut FastMap::default(),
+            &mut rf.memo(),
         );
         let mut fresh: FastMap<(u32, u32), u32> = FastMap::default();
         let np = rf.apply2(
@@ -656,11 +722,11 @@ pub(super) fn refine_within(
                 let len = id32(fresh.len()) + 1;
                 *fresh.entry((pw, rz)).or_insert(len)
             },
-            &mut FastMap::default(),
+            &mut rf.memo(),
         );
         let now = fresh.len();
         let mut m2 = Maps::new(rf.m.dom.clone(), Some(r.meter())).capped(left(spent, &rf.m));
-        p = copy(&rf.m, np, w - 1, &mut m2, &mut FastMap::default());
+        p = copy(&rf.m, np, w - 1, &mut m2, &mut rf.memo());
         if rf.m.over || m2.over || r.meter().over() {
             return Err(stop_at(&r, rf.m.costly() || m2.costly()));
         }
@@ -683,6 +749,8 @@ pub(super) fn refine_within(
         root: p,
         blocks,
         count: r.count,
+        tables: 0,
+        tables_slot: r.meter().slot(Part::Classes),
         rf,
         r,
         silent,
@@ -717,6 +785,10 @@ struct PairWalk<'a> {
     /// The `(trie node, source map, successor map)` walked already.
     seen: std::collections::HashSet<(u32, u32, u32), BuildHasherDefault<FastHasher>>,
     pairs: std::collections::BTreeSet<(u32, u32)>,
+    /// What `seen` and `pairs` hold, charged before `seen` doubles and as `pairs` doubles.
+    slot: Option<Slot>,
+    /// The meter refused the walk's growth: the pairs miss some.
+    stopped: bool,
 }
 
 impl PairWalk<'_> {
@@ -725,7 +797,13 @@ impl PairWalk<'_> {
     fn walk(&mut self, tn: u32, ps: u32, z: u32, lvl: usize) {
         // Past the trie's end each successor keeps the source's values, so the same map gives
         // each row its own block.
-        if ps == ZERO || z == ZERO || (tn == END && ps == z) || !self.seen.insert((tn, ps, z)) {
+        if self.stopped || ps == ZERO || z == ZERO || (tn == END && ps == z) {
+            return;
+        }
+        if self.seen.len() == self.seen.capacity() && !self.charge(1, 0) {
+            return;
+        }
+        if !self.seen.insert((tn, ps, z)) {
             return;
         }
         let m = &self.rf.m;
@@ -749,12 +827,24 @@ impl PairWalk<'_> {
         }
     }
 
+    /// Sets the walk's slot to what `seen` holds with `more` entries more and `pairs` with
+    /// `pairs` more, a B-tree's entry counted twice for its nodes' room; false, and the walk
+    /// stops, when the meter refused it.
+    fn charge(&mut self, more: usize, pairs: usize) -> bool {
+        let (len, cap) = (self.seen.len(), self.seen.capacity());
+        let bytes = table_with::<(u32, u32, u32)>(len, cap, more)
+            + 2 * ((self.pairs.len() + pairs) * size_of::<(u32, u32)>()) as u64;
+        self.stopped = !store::fits(&mut self.slot, bytes);
+        !self.stopped
+    }
+
     /// One level down from `lvl`: at level 0, `a` and `b` are the blocks.
     fn step(&mut self, tn: u32, a: u32, b: u32, lvl: usize) {
         match lvl {
             0 => {
-                if a != ZERO && b != ZERO && a != b {
-                    self.pairs.insert((a, b));
+                let new = a != ZERO && b != ZERO && a != b && self.pairs.insert((a, b));
+                if new && self.pairs.len().is_power_of_two() {
+                    self.charge(0, 0);
                 }
             }
             _ => self.walk(tn, a, b, lvl - 1),

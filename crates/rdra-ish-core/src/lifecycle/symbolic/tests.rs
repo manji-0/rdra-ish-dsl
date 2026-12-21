@@ -432,10 +432,12 @@ fn the_engine_gives_up_when_its_pool_refuses_what_it_holds() {
                 lifted += alone.lifted;
             }
             let most = alone.meter().most();
-            for part in Part::ALL
-                .into_iter()
-                .filter(|p| !matches!(p, Part::Partition | Part::Labels | Part::Marks))
-            {
+            for part in Part::ALL.into_iter().filter(|p| {
+                !matches!(
+                    p,
+                    Part::Partition | Part::Labels | Part::Marks | Part::Refinement | Part::Classes
+                )
+            }) {
                 assert!(
                     alone.meter().peak_of(part) > 0,
                     "{rel} {refine:?}: {part:?} counted nothing"
@@ -464,6 +466,28 @@ fn the_engine_gives_up_when_its_pool_refuses_what_it_holds() {
     assert!(refined > 0 && lifted > 0, "{refined} {lifted}");
 }
 
+/// The most the meter held is what the pool covered: a growth the pool refused was never
+/// allocated, so the stats line tells it apart (`refused_mib`), and `held_mib` stays within
+/// the pool.
+#[test]
+fn the_meter_counts_a_refused_growth_apart() {
+    use super::meter::{Meter, Part};
+    use crate::memory::{MemoryPool, MemorySize};
+    let size = MemorySize::from_bytes(64 << 20).unwrap();
+    let meter = Meter::new(Some(MemoryPool::for_command(size, "--memory")));
+    let mut set = meter.slot(Part::Diagram);
+    assert!(set.set(40 << 20));
+    let mut rows = meter.slot(Part::Projection);
+    assert!(!rows.set(30 << 20), "70 MiB pass a pool of 64 MiB");
+    assert_eq!(meter.most(), 40 << 20);
+    assert_eq!(meter.peak_of(Part::Projection), 0);
+    let line = meter.summary();
+    assert!(
+        line.starts_with("held_mib=40.0 refused_mib=70.0 diagram_mib=40.0 "),
+        "{line}"
+    );
+}
+
 /// The partition's stores are charged to the pool with the set they refine: in a pool of the
 /// most both held the partition finishes, in one a byte smaller it stops for memory.
 #[test]
@@ -474,11 +498,16 @@ fn the_partition_stops_when_its_pool_refuses_what_it_holds() {
     let ts = system("samples/formal-verification/order.rdra");
     let rises = vec![false; ts.action_ids().count()];
     let partition = |pool| super::s_partition(&ts, &[0], &rises, 0, u128::MAX, usize::MAX, pool);
-    let Ok(alone) = partition(None) else {
+    let Ok(mut alone) = partition(None) else {
         panic!("the partition finishes");
     };
     let most = alone.meter().most();
-    assert!(alone.meter().peak_of(Part::Partition) > 0);
+    for part in [Part::Partition, Part::Labels, Part::Refinement] {
+        assert!(alone.meter().peak_of(part) > 0, "{part:?} counted nothing");
+    }
+    // The walks that read the class moves are charged too.
+    alone.moves();
+    assert!(alone.meter().peak_of(Part::Classes) > 0);
     drop(alone);
     let pool = |bytes| MemoryPool::for_command(MemorySize::from_bytes(bytes).unwrap(), "--memory");
     assert!(partition(Some(pool(most))).is_ok());
@@ -1354,6 +1383,81 @@ fn the_loop_marks_stop_when_the_pool_refuses_their_memos() {
     assert!(
         stopped_for_memos > 0,
         "no run with room for the maps stopped for the memos"
+    );
+}
+
+/// The refinement's tries and memos are charged as they grow (`Part::Refinement`), and so are
+/// the walks that read the class moves (`Part::Classes`). Each run has the room a charge
+/// beside it leaves, swept from none past the most a run held. A run that stops stops for
+/// memory, in a pool that alone had room for it, so it is crowded, though the walks charge
+/// from helper threads (`memory::note`); one that does not stop reads the blocks and the class
+/// moves of a run with the whole pool.
+#[test]
+fn the_refinement_and_its_walks_stop_when_the_pool_refuses_them() {
+    use super::meter::Part;
+    use super::partition::{refine, Stop};
+    use crate::memory::{watch, Charge, MemoryPool, MemorySize};
+    let budget = Budget::calls(super::MOST_CALLS);
+    let pool = || MemoryPool::for_command(MemorySize::from_bytes(1 << 40).unwrap(), "--memory");
+    let (mut refused_refinement, mut refused_walks) = (0, 0);
+    for k in [6, 9] {
+        let ts = panel(&format!("refine_room_{k}"), k, "");
+        let rises = vec![false; ts.action_ids().count()];
+        let key = vec![0];
+        // The partition, or `None` when the set or the refinement stopped for memory.
+        let partition = |pool| match reach(&ts, budget, Some(pool)) {
+            Err(GaveUp::Memory) => None,
+            Err(why) => panic!("Panel of {k}: {why:?}"),
+            Ok(r) => match refine(r, &key, &rises, usize::MAX) {
+                Ok(p) => Some(p),
+                Err(Stop::Memory) => None,
+                Err(_) => panic!("Panel of {k}: the refinement stops for memory alone"),
+            },
+        };
+        let (whole, alone) = watch(|| partition(pool()));
+        let mut whole = whole.expect("the partition finishes in the whole pool");
+        let want = (whole.blocks, whole.moves());
+        let walks = whole.meter().peak_of(Part::Classes);
+        assert!(whole.meter().peak_of(Part::Refinement) > 0, "Panel of {k}");
+        assert!(walks > 0, "Panel of {k}: the walks are charged");
+        drop(whole);
+        let steps = 16;
+        for i in 0..=steps + 2 {
+            let room = alone.peak * i / steps;
+            let pool = pool();
+            let _beside = Charge::hold(pool, pool.left() - room).expect("the pool has it");
+            let (got, seen) = watch(|| partition(pool));
+            let at = format!("Panel of {k}, room {room} of {}", alone.peak);
+            match got {
+                Some(mut p) => assert_eq!((p.blocks, p.moves()), want, "{at}"),
+                None => {
+                    assert!(seen.crowded, "{at}: a stop the pool alone had room for");
+                    refused_refinement += 1;
+                }
+            }
+        }
+        // The walks alone: a partition made in the whole pool, then the room of the sweep.
+        for i in 0..=steps + 2 {
+            let room = walks * i / steps;
+            let pool = pool();
+            let mut p = partition(pool).expect("the partition finishes in the whole pool");
+            p.meter().trim();
+            let _beside = Charge::hold(pool, pool.left() - room).expect("the pool has it");
+            let (moves, seen) = watch(|| p.moves());
+            let at = format!("Panel of {k}, room {room} for walks of {walks}");
+            match p.stopped() {
+                None => assert_eq!((p.blocks, moves), want, "{at}"),
+                Some(Stop::Memory) => {
+                    assert!(seen.crowded, "{at}: a stop the pool alone had room for");
+                    refused_walks += 1;
+                }
+                Some(_) => panic!("{at}: stopped for nodes"),
+            }
+        }
+    }
+    assert!(
+        refused_refinement > 0 && refused_walks > 0,
+        "{refused_refinement} runs stopped in the set or the refinement, {refused_walks} in the walks"
     );
 }
 

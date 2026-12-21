@@ -158,7 +158,18 @@ impl Classes {
         }
         let mut moves: Vec<Vec<ClassMove>> = vec![Vec::new(); reps.len()];
         let mut seen: BTreeSet<(u32, ActId, Box<[u8]>, u32)> = BTreeSet::new();
+        // Each pair may add a move and an entry of `seen`, each with its params boxed and each
+        // at most twice its size, in a vector that doubles and in a B-tree's half-full nodes:
+        // charged before they are added, to the meter the partition is charged to.
+        let pair = size_of::<ClassMove>() + size_of::<(u32, ActId, Box<[u8]>, u32)>();
+        let refused = |sym: &crate::lifecycle::symbolic::partition::SymPartition| {
+            let stop = sym.stopped().expect("a refusal stops the partition");
+            crate::lifecycle::symbolic::NoPartition::of(stop, sym.count)
+        };
         for (act, params, pairs) in sym.moves() {
+            if !sym.hold(2 * pairs.len(), pair, params.len()) {
+                return Err(refused(sym));
+            }
             for (p, q) in pairs {
                 let (x, y) = (class_of_block[&p], class_of_block[&q]);
                 if seen.insert((x, act, params.clone(), y)) {
@@ -169,7 +180,14 @@ impl Classes {
         let mut rises: BTreeMap<(u32, Box<[u8]>), u32> = BTreeMap::new();
         let mut rise_function = true;
         for (c, rep) in reps.iter().enumerate() {
-            for next in sym.rise_successors(rep) {
+            // Each successor may add an entry of `rises`, as `seen`'s, its inputs at most a
+            // state's width.
+            let nexts = sym.rise_successors(rep);
+            let entry = size_of::<((u32, Box<[u8]>), u32)>();
+            if !sym.hold(nexts.len(), 2 * entry, sub.width) {
+                return Err(refused(sym));
+            }
+            for next in nexts {
                 let inputs = sub
                     .project(
                         crate::lifecycle::expr::StateSlice::new(&next),

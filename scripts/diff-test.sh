@@ -39,6 +39,8 @@ release_only=(
   the_group_rules_of_every_cone_are_the_snapshot
   no_proved_rule_has_a_bounded_counterexample
   a_proof_is_the_same_on_any_number_of_solvers
+  the_symbolic_engine_asks_past_fifty_thousand_projections_within_its_cost_guard
+  a_readers_rows_are_bounded_by_the_memory_limit
 )
 filter=$(printf ' | test(%s)' "${release_only[@]}")
 filter="not (${filter# | }) and not binary_id(rdra-ish-cli::diagram_contract)"

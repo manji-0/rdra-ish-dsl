@@ -1721,7 +1721,9 @@ the representative, a reachable state of `X`.
 *Run-time checks.* A rise of a representative that enters two classes under the same inputs
 decides the cone unreduced (`Classified::Untrusted`). The loop marks are read after the
 refinement has returned, and reading them makes maps in the partition's store and memos
-beside it, which are charged to the run's pool (`Part::Partition` and `Part::Marks`, N23). Once the marks are read,
+beside it, which are charged to the run's pool (`Part::Partition` and `Part::Marks`, N23), and
+reading the class moves walks the store and fills `of_symbolic`'s tables, which are
+charged too (`Part::Classes`); a refusal there stops the route at once. Once the marks are read,
 `of_symbolic` asks `SymPartition::stopped`: a store past its node cap, or a map or a memo the
 pool refused, stops the route as the same stop of the refinement would, so no mark read after
 a stop is used (`symbolic/tests.rs::the_loop_marks_stop_when_the_pool_refuses_their_maps`,
@@ -2857,7 +2859,7 @@ fit where the cone's run stopped: the engine counted it at no more states than t
 stored, or could not count it. A count the engine's cost guard stops (`FromSet::CostCap`)
 runs explicitly up to the cost cap first (`symbolic/mod.rs::COST_CAP`, 8,000,000 states,
 when that is below the run's state cap): a run that ends within the cap is the retry's run,
-and one the cap stops is dropped, after which the engine decides `C'` without the guard
+and one the cap or the memory limit stops is dropped, after which the engine decides `C'` without the guard
 (`classes.rs::TransitionSystem::from_set_past_cost_cap`), or `C'` runs explicitly as when the
 engine could not count it. A retry that does not decide leaves the cone's verdict and line
 as they were. The TLA+ module of the cone stays the cone's own. Evidence beyond the proof: the

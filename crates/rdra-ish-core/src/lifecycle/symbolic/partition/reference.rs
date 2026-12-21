@@ -15,6 +15,15 @@ use super::*;
 /// Holds `got`, what `SymPartition::moves` returned on `sp`, to `moves`, and panics naming the
 /// call when the two differ.
 pub(super) fn check_moves(sp: &SymPartition, got: &[EventMoves]) {
+    // A walk the pool refused stopped short (`SymPartition::stopped`).
+    if sp.r.meter().over() {
+        #[cfg(feature = "shadow")]
+        crate::shadow::skipped(
+            crate::shadow::Twin::SymbolicClassMoves,
+            crate::shadow::Skip::Stopped,
+        );
+        return;
+    }
     let want = moves(sp);
     assert!(
         got.len() == want.len(),
@@ -49,6 +58,8 @@ fn store_copy(sp: &SymPartition) -> Refine {
         tuples: rf.tuples.unmetered(),
         tries: rf.tries.clone(),
         top: rf.top,
+        meter: None,
+        _held: None,
     }
 }
 

@@ -440,7 +440,7 @@ case it hands the cone to explicit BFS, which then runs as today.
 | The engine asks more than `MOST_CALLS` (10 M) projections, or its set passes the run's state cap (see [the call budget](#the-call-budget)) | Explicit BFS. Most winners took 7.5 k to 17 k calls; microblog-oidc's reduced cone of 59,949 states took 44 k and tied with explicit BFS. Losers took 570 k to 605 k. |
 | The engine's work passes the cost guard (`fallback=gave_up_cost`) | Explicit BFS up to `COST_CAP` states; past them the engine again, without the guard. See [the cost cap](#the-cost-cap). |
 | A reader finds a violated rule, a violated assert or a deadlock | The engine prints it, with a trace it found on the set and, for a deadlock, the exits read over the states the stuck one reaches ([Stage 4: traces](#stage-4-traces)). A run a later pass reads gets here only past `BFS_CAP`, where explicit BFS takes over ten minutes or cannot end, and the later pass reads the traced violations as a complete explicit run's. Explicit BFS (`fallback=found_<reader>`) when the run stops once every check fails and every check it evaluates is broken: explicit BFS stops such a run at its first violation of the last check and prints the states it reached by then, which the set does not tell. |
-| A reader finds a state no state holds, an arm never taken or a vacuous check | Within `BFS_CAP`, explicit BFS (`fallback=found_<reader>`), which ends within minutes and prints it. Past them, where explicit BFS takes over ten minutes or cannot end, the engine prints it as a complete explicit run would: the readers read each whole on the set (`ValueWitness::Missing`, `Taken::Never`, `VacuousRule`), and none needs a trace. A cone of 9,663,774,721 states with a vacuous rule, which explicit BFS had not ended after 2 h 44 min, is decided in under 1 s. |
+| A reader finds a state no state holds, an arm never taken or a vacuous check | Within `BFS_CAP`, explicit BFS (`fallback=found_<reader>`), which ends within minutes and prints it; when that run stops at the memory limit, the engine decides the cone as past `BFS_CAP` (see [the BFS cap](#the-bfs-cap)). Past them, where explicit BFS takes over ten minutes or cannot end, the engine prints it as a complete explicit run would: the readers read each whole on the set (`ValueWitness::Missing`, `Taken::Never`, `VacuousRule`), and none needs a trace. A cone of 9,663,774,721 states with a vacuous rule, which explicit BFS had not ended after 2 h 44 min, is decided in under 1 s. |
 | A reader finds an action that never runs | Explicit BFS (`fallback=found_runs`). `NeverRuns` tells why from every reachable state (`never_runs`), which the set does not list. |
 | The engine finds no path to a finding's state (`fallback=no_trace`) | Explicit BFS. A bug of the engine; the `shadow` twin `symbolic_traces` holds every trace it finds. |
 | The count exceeds `--max-states` (`fallback=state_cap`) | Explicit BFS, which stops and prints `not decided`. The count is compared before it narrows, so a count past `usize` is past every cap. |
@@ -450,9 +450,9 @@ case it hands the cone to explicit BFS, which then runs as today.
 | A check the engine does not read (`always`, `stable`, `precedes`, liveness, `can_reach`) | Explicit BFS for that run. |
 | The run gathers entity views (`check`, `states`, the language server) | Explicit BFS. |
 | The run has a deadline (`Caps::until`) | Explicit BFS, which may stop at it. |
-| A later pass reads the run's graph: `verify`'s entity cone whose system is a safety or property cone's (`every_check`, `Shared::decide_on`, which reads the closure check, the peak and the liveness verdicts), within `BFS_CAP` (`fallback=shared`) | Explicit BFS, after the engine counted the cone. |
+| A later pass reads the run's graph: `verify`'s entity cone whose system is a safety or property cone's (`every_check`, `Shared::decide_on`, which reads the closure check, the peak and the liveness verdicts), within `BFS_CAP` (`fallback=shared`) | Explicit BFS, after the engine counted the cone. When that run stops at the memory limit, the engine decides the cone as past `BFS_CAP`, as the next row says (see [the BFS cap](#the-bfs-cap)). |
 | The same, past `BFS_CAP` | The engine decides it, and reads the vacuity of every check the system holds, not only its targets'. `Shared::decide_on` decides the safety cone on the run decided from the set: each broken check carries the engine's trace and each vacuous one the `VacuousRule` the engine read, its closure check is the set's certificate (`ClosureSkip::Set`), and its line prints the count. It decides no property, whose plain run reads the graph, and no safety cone that may run up to symmetry or has a havoc split: those run as when the entity cone's explicit run stops. A cone the proof decides prints the count in place of the explicit run's stop. |
-| A safety cone no entity cone shares, which `verify`'s safety pass runs alone (`bfs_cones`) | The engine counts it as it counts a shared cone (`TransitionSystem::decide_past_bfs`): within `BFS_CAP` it runs explicitly as before (`fallback=shared`), unless the cost guard stopped the engine and the explicit run passes `COST_CAP` (see [the cost cap](#the-cost-cap)), and past them the engine decides it, with the vacuity of every check its system holds, so of the cones it covers too. Its line prints the count, and its closure check is the set's certificate (`ClosureSkip::Set`). A cone that may run up to symmetry or has a havoc split runs as without the engine, and the properties on its system run on their own, as when its explicit run stops. A cone the proof decides prints the count in place of the explicit run's stop. Under `--with-tlc`, TLC does not run such a cone, on which it would not end (a cone of 9,663,774,721 states had not ended after 240 s): a cone run that starts after the count came is not started, and one that started before is stopped once it comes (`run_cfg`). Its `tlc:` line is `not decided (not run: ...)`, which fails nothing. |
+| A safety cone no entity cone shares, which `verify`'s safety pass runs alone (`bfs_cones`) | The engine counts it as it counts a shared cone (`TransitionSystem::decide_past_bfs`): within `BFS_CAP` it runs explicitly as before (`fallback=shared`), unless the cost guard stopped the engine and the explicit run passes `COST_CAP` (see [the cost cap](#the-cost-cap)) or the explicit run alone stops at the memory limit (see [the BFS cap](#the-bfs-cap)), and past them the engine decides it, with the vacuity of every check its system holds, so of the cones it covers too. Its line prints the count, and its closure check is the set's certificate (`ClosureSkip::Set`). A cone that may run up to symmetry or has a havoc split runs as without the engine, and the properties on its system run on their own, as when its explicit run stops. A cone the proof decides prints the count in place of the explicit run's stop. Under `--with-tlc`, TLC does not run such a cone, on which it would not end (a cone of 9,663,774,721 states had not ended after 240 s): a cone run that starts after the count came is not started, and one that started before is stopped once it comes (`run_cfg`). Its `tlc:` line is `not decided (not run: ...)`, which fails nothing. |
 | A reader's projection passes 2^20 rows | Explicit BFS. |
 | A later cone with an equal plan (`run_cones`' twins) | It does not share a run decided from the set, which read the first cone's targets only: the engine decides it again for its own. |
 | The partition's S runs, orbit runs, mining | Explicit, as today. These runs do not go through the cone runs the engine decides. |
@@ -468,8 +468,14 @@ whatever the memory limit (decision 2): the cone prints what a complete explicit
 prints, whether or not explicit BFS would have finished within the limit.
 
 - A cone explicit BFS stops on at the memory limit prints `not decided` with the engine off
-  (`RDRA_ISH_SYMBOLIC=0`). With it on, the engine may decide it, and the cone prints its
-  verdict.
+  (`RDRA_ISH_SYMBOLIC=0`). With it on, the engine decides it whenever it certifies the set
+  within its own budget and memory, and the cone prints its verdict. That holds also for a
+  cone the engine first leaves to explicit BFS, within `BFS_CAP` or after its cost guard
+  stopped it: an explicit run of it that stops at the memory limit is dropped, and the
+  engine decides the cone as past `BFS_CAP` (see [the BFS cap](#the-bfs-cap) and
+  [the cost cap](#the-cost-cap)). The cone pays for the explicit run first: a toggle panel
+  of 9,440,257 states at `--memory 1GiB` runs explicitly for 8 s before the engine decides
+  it in 6 ms.
 - The cones after a decided cone have more room than they would have had with the engine
   off, by the store the cone would have held. Output differs only where such a later cone
   stops at the memory limit with the engine off: with it on it may finish.
@@ -524,9 +530,11 @@ allocation, and dropping a structure gives its bytes back. The slots are:
 
 - the set's diagram: the nodes, the unique table and the memo of `union`;
 - saturation's memos, and the deadlock reader's;
-- the projection being asked, and its rows;
-- a reader's projection, its rows and the states it fills them into, while the reader holds
-  them (`read::Held`). Under a pool the pool alone bounds them; `ROW_CAP` (1,048,576 rows)
+- the projection being asked, and its rows: a vector of exactly as many rows as the
+  projection counts (`Mdd::rows_of`), and each row until it moves into the projections asked,
+  which count it from then on;
+- a reader's projection, its diagram, its rows and the states it fills them into, while the
+  reader holds them (`read::Held`). Under a pool the pool alone bounds them; `ROW_CAP` (1,048,576 rows)
   bounds them only in a run with no pool, such as the tests of the set. The cap sent a cone the
   engine had decided to explicit BFS: the arms reader of an authentication portal's cone of
   10,735,130,859 states reads 12,396,507 rows on 29 cells, which the engine holds in about
@@ -546,7 +554,18 @@ allocation, and dropping a structure gives its bytes back. The slots are:
   restriction's (`partition::ops::Charged`, `marks_mib`), each charged before its table
   doubles. A refusal stops the partition's store as a refusal of its own growth does
   (`Maps::over`), the operations return at once, and the read stops
-  (`SymPartition::stopped`).
+  (`SymPartition::stopped`);
+- the refinement's tries, each charged before it is built with the rows it is built from
+  and as its nodes grow, and the memos of its operations on maps (`apply2`, `union`, `pre`,
+  `wstep`, `copy`), each charged before its table doubles (`Charged`, `refinement_mib`). A
+  refusal stops the store as for the loop marks' memos, and the refinement stops for memory;
+- the class moves (`classes_mib`): the walks that read them off the partition (`PairWalk`),
+  charged before their table of the nodes walked doubles, and the tables `of_symbolic` reads
+  the classes into, charged before each event's pairs and each class's rises are added
+  (`SymPartition::hold`). A refusal cuts the walk short, and the partition stops for memory
+  (`SymPartition::stopped`). The walks run on helper threads; what each one's charge met is
+  noted on the cone's thread (`memory::note`), so a refusal there marks the cone crowded and
+  raises its peak as one on its own thread does.
 
 When the pool refuses, the structure that asked stops growing (`Mdd::full`, `Maps::over`),
 and the engine gives up (`GaveUp::Memory`, `fallback=gave_up_memory`; for an S partition
@@ -568,16 +587,32 @@ peak of the smaller bound's explicit run (`escalate.rs`), which on a small cone 
 than the engine's first tables, so there the engine gives up for memory and the recheck
 runs explicitly.
 
-**Not counted.** The readers' own projection diagrams and the memos of a projection, the
-certificate's memos, the refinement's memos (`apply2`, `pre`, `wstep`; the loop marks' are
-counted), its tries, the walks
-that read the class moves (`PairWalk`), and the tables `of_symbolic` builds. The engine runs
-beside an explicit run only under `RDRA_ISH_SYMBOLIC_STATS` or
-in a `shadow` build (`beside`); that run charges no pool, so the stats cannot change which
-cones run again.
+**Not counted.** The memo of a projection (`Mdd::project`, an entry per node of the set),
+the certificate's memos (`certify::Within`), the numbering of a round's new blocks in the
+refinement (an entry per block, which `most_blocks` bounds), the rise moves' index
+(`SymPartition::rise_successors`) and the walk of `blocks_where`, and a table's old buckets
+while it doubles: the slots count the table it grows into. The tables `of_symbolic` reads
+the classes into are charged at an upper bound, twice their entries' size.
+
+On clinic-ops' `Charge` at three instances (`verify --no-prove --entity Charge
+--instance-count 3 --memory 8GiB`, release build, macOS), sampled with `vmmap -summary`
+every half second through the S partition, 88 of 105 samples put what the slots held within
+10% of the bytes the allocator held in use (which `vmmap` gives in steps of 0.1 GiB), and
+the widest gap was 412 MiB, with the refinement's memos at 343 MiB, likely a table that
+doubled, whose old buckets are not counted. The slots held at most 2,648 MiB
+(`held_mib`, of which `classes_mib` 398 MiB at its upper bound), against at most 2,765 MiB
+in use. Before the refinement's memos, its tries and the class moves were counted, the slots
+held at most 1,786 MiB against 2,662 MiB, and through the refinement on average 46% of
+what was in use. The process's RSS is higher than either: it keeps the pages the allocator
+freed and holds for reuse, and the explicit runs' memory. The engine runs beside an explicit run only under `RDRA_ISH_SYMBOLIC_STATS` or in a
+`shadow` build (`beside`); that run charges no pool, so the stats cannot change which cones
+run again.
 
 Under `RDRA_ISH_SYMBOLIC_STATS` the engine's line ends with the most its structures held at
-once (`held_mib`) and the most each slot held.
+once (`held_mib`), what the pool refused (`refused_mib`: what the structures would have
+held at once with the growth it refused, 0 when it refused none), and the most each slot
+held. Both peaks take only what the pool covered: a growth the pool refused was never
+allocated, so `held_mib` never passes the pool.
 
 ### The cost guard
 
@@ -626,12 +661,17 @@ the engine on clinic-ops' `Appointment` cone at three instances after 38 ms, and
 3,942,323,040 states, which explicit BFS does not finish within 16 GiB. So a cone the guard
 stops runs explicitly up to `COST_CAP` (8,000,000) states first (`targets.rs::ConePlan::run`):
 
-- **Within the cap.** A run that ends there is the cone's run, as is a run that stops for any
-  other reason (the memory limit, every check failed). The cone prints what it printed before.
+- **Within the cap.** A run that ends there is the cone's run, as is a run that stops once
+  every check fails. The cone prints what it printed before. A run that stops at the memory
+  limit is dropped, and the engine decides the cone without the guard, as past `BFS_CAP`
+  (`symbolic::decide_at_memory_limit`); when it cannot, the cone runs explicitly under its
+  own caps. Its second line carries `guard=off at=memory_limit`.
 - **Past the cap.** The run is dropped, and the engine runs again without the guard, under its
   call budget and the memory pool. A cone it decides prints its verdict; on any fallback
   (budget, memory, a finding, `shared` within `BFS_CAP`) the cone runs explicitly under its
-  own caps, from the start. Under `RDRA_ISH_SYMBOLIC_STATS` the capped run prints a
+  own caps, from the start, and when that run stops at the memory limit after `shared` or a
+  finding no trace shows, the engine decides it as past `BFS_CAP`
+  ([the BFS cap](#the-bfs-cap)). Under `RDRA_ISH_SYMBOLIC_STATS` the capped run prints a
   `cost_cap=` line, and the engine's second line carries `guard=off`.
 - **The cap.** The largest cone the guard stops at the samples' `// expect` flags has 4,580,087
   states (insurance-claim-ops' reduced cone; the 17 such cones run from 372 states up). The
@@ -651,11 +691,14 @@ stops runs explicitly up to `COST_CAP` (8,000,000) states first (`targets.rs::Co
     and under included (`TransitionSystem::decide_past_cost_cap`), as that cone's own run,
     which no later pass reads: it reads the vacuity of the cone's checks and of the cones it
     covers, and a property on its system runs on its own, as when the cone's explicit run
-    stops. A capped run to the end that stops at the memory limit leaves the cone to run as
-    without the engine.
+    stops. A capped run that stops at the memory limit before the cap goes to the engine the
+    same way, as past `BFS_CAP` (`decide_past_cost_cap` with `memory`), once it runs alone:
+    a run beside others that stops at the limit runs again alone first, so that where it
+    stops does not depend on them.
   - The rewritten cone of the value-classes retry, whose count the guard stopped
-    (`FromSet::CostCap`): it runs explicitly up to the cap, and past it the engine decides it
-    without the guard (`TransitionSystem::from_set_past_cost_cap`), or it runs explicitly as
+    (`FromSet::CostCap`): it runs explicitly up to the cap, and past it, or at the memory
+    limit before it, the engine decides it without the guard
+    (`TransitionSystem::from_set_past_cost_cap`), or it runs explicitly as
     when the engine gave up counting. With the engine off it runs as when the count gave up.
 - **The closure note.** A safety cone decided from the set has no stored graph, so no closure
   check (`ClosureSkip::Set`). Within `MOST_STATES`, past the check's 1,048,576 states, its
@@ -671,6 +714,27 @@ Up to `BFS_CAP` (`symbolic/mod.rs`, 100,000,000 states) the engine leaves to exp
 cone it could decide: a run a later pass reads (`fallback=shared`), and a finding no trace
 shows (`fallback=found_<reader>`: a state no state holds, an arm never taken, a vacuous check).
 The cost guard applies up to the same count. Past it the engine decides those cones too.
+
+An explicit run of such a cone that stops at the memory limit would print `not decided`
+where the engine certifies a decision, which owner decision 2 rules out. So the run is
+dropped, and the engine decides the cone as past the cap at any count, without the guard
+(`symbolic::decide_at_memory_limit`, `TransitionSystem::decide_at_memory_limit`): the cone
+prints, to the byte, what it prints under `RDRA_ISH_SYMBOLIC_BFS_CAP` below its count
+(`verify_cli.rs::the_symbolic_engine_decides_a_cone_within_its_bfs_cap_that_explicit_bfs_stops_at_the_memory_limit`).
+When the engine cannot (its budget, its own memory, a reader too wide), the cone runs
+explicitly again and stops as before. Under `RDRA_ISH_SYMBOLIC_STATS` the engine's second
+line carries `guard=off at=memory_limit`. Where the explicit run stops must not depend on
+the runs beside it: the entity pass runs a crowded cone again with its own room
+(`run_cones`), and the safety pass sends a cone to the engine only after its run alone
+(`Caps::alone`) stops at the limit. A `shadow` build has no twin there, as explicit BFS
+stopped (`symbolic_readers` counts it as stopped).
+
+Measured at release: the guarded panel of 147,841 states (`guarded_panel(8, false)`) at
+`--memory 4MiB` ended `not decided` without this route; with it the engine decides the cone
+in 3.7 ms after 26 ms of explicit BFS. At 11 columns, 9,440,257 states at `--memory 1GiB`, the
+run ended `not decided` after its explicit run; now it ends `ok` in 8.0 s, of which the
+explicit run takes 8.0 s and the engine 6 ms. The explicit run before the engine is the
+cost.
 
 The cap was `MOST_STATES` (4,294,967,295), the most one explicit run numbers, until
 2026-12-20; a cone of a few billion states then ran explicitly for hours. The cap is where
@@ -1192,8 +1256,9 @@ branch.
   read the marks and ran reduced cones of 4.0 M and 4.6 M states. Stdout is the same as
   main's there, since the sample's `Charge` scope checks nothing, and the process peaks at
   4.6 GB against main's 5.7 GB. It still peaks
-  above the limit: the pool counts the engine's structures, not the refinement's uncounted
-  memos above, the explicit runs' own tables or the process's other memory.
+  above the limit: the pool then counted the engine's structures, not the refinement's
+  other memos and its tries (counted since, see the next item), the explicit runs' own
+  tables or the process's other memory.
 
 ### What it unlocks
 

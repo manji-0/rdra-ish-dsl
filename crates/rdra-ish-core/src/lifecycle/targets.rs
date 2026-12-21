@@ -59,9 +59,17 @@ impl ConePlan {
     /// changes nothing the run gives.
     ///
     /// A cone the engine's cost guard stopped runs explicitly up to `symbolic::cost_cap`
-    /// states. A run that ends there, or stops for any other reason, is the cone's run, as
-    /// without the cap. A run the cap stops is dropped, and the engine decides the cone again
-    /// without the guard; when it cannot, the cone runs explicitly under its own caps.
+    /// states. A run that ends there, or stops for any other reason but the memory limit, is
+    /// the cone's run, as without the cap. A run the cap stops is dropped, and the engine
+    /// decides the cone again without the guard; when it cannot, the cone runs explicitly under
+    /// its own caps.
+    ///
+    /// An explicit run that stops at the memory limit, where the engine left the cone within
+    /// `symbolic::bfs_cap` (`Fallback::within_bfs_cap`) or its cost guard stopped it, is
+    /// dropped too, and the engine decides the cone as past `symbolic::bfs_cap`
+    /// (`symbolic::decide_at_memory_limit`); when it cannot, the cone runs explicitly again.
+    /// A crowded run is one `run_cones` runs again with its own room, so where it stops does
+    /// not depend on the runs beside it.
     fn run(self, whole: &TransitionSystem, targets: &[Target]) -> Explored {
         if !super::symbolic::enabled() {
             return Explored {
@@ -69,61 +77,107 @@ impl ConePlan {
                 set: None,
             };
         }
-        let decide = |guard| {
-            let checks = &self.checks;
-            super::symbolic::decide(whole, &self.system, self.caps, checks, targets, guard)
-        };
-        let mut got = decide(true);
+        let mut got = self.decide(whole, targets, Engine::Guarded);
         if let Some(cap) = cost_cap(self.caps).filter(|_| matches!(got, Err(why) if why.cost())) {
             let capped =
                 (self.system.clone()).run_checking(self.caps.with_states(cap), self.checks.clone());
-            if !capped.past_cost_cap(cap) {
+            let past = capped.past_cost_cap(cap);
+            let memory = met_memory_limit(&capped);
+            if !past && !memory {
                 return Explored {
                     run: capped,
                     set: None,
                 };
             }
             drop(capped);
-            got = decide(false);
+            got = match memory {
+                true => self.decide(whole, targets, Engine::MemoryLimit),
+                false => self.decide(whole, targets, Engine::Unguarded),
+            };
         }
-        match got {
-            Ok(decided) => {
-                let reads = (decided.entities.into_iter())
-                    .map(|(e, findings)| {
-                        (
-                            e,
-                            EntityRead {
-                                findings,
-                                why: None,
-                            },
-                        )
-                    })
-                    .collect();
-                Explored {
-                    run: ComponentRun::from_set(
-                        self.system,
-                        self.checks,
-                        decided.count,
-                        decided.diags,
-                        decided.vacuous,
-                    ),
-                    set: Some(FromSet { reads }),
-                }
-            }
-            Err(why) => {
-                let started = std::time::Instant::now();
-                let run = self.explicit();
-                if why.before_engine() {
-                    super::symbolic::beside(&run, started.elapsed());
-                }
-                Explored { run, set: None }
+        let why = match got {
+            Ok(decided) => return self.on_set(decided),
+            Err(why) => why,
+        };
+        let started = std::time::Instant::now();
+        let run = self.explicit();
+        if why.before_engine() {
+            super::symbolic::beside(&run, started.elapsed());
+        }
+        if !(why.within_bfs_cap() && met_memory_limit(&run)) {
+            return Explored { run, set: None };
+        }
+        drop(run);
+        match self.decide(whole, targets, Engine::MemoryLimit) {
+            Ok(decided) => self.on_set(decided),
+            Err(_) => Explored {
+                run: self.explicit(),
+                set: None,
+            },
+        }
+    }
+
+    /// The engine's run of the cone for `targets`, ids of `whole` (`symbolic::decide`).
+    fn decide(
+        &self,
+        whole: &TransitionSystem,
+        targets: &[Target],
+        engine: Engine,
+    ) -> Result<super::symbolic::Decided, super::symbolic::Fallback> {
+        let (sys, caps, checks) = (&self.system, self.caps, &self.checks);
+        match engine {
+            Engine::Guarded => super::symbolic::decide(whole, sys, caps, checks, targets, true),
+            Engine::Unguarded => super::symbolic::decide(whole, sys, caps, checks, targets, false),
+            Engine::MemoryLimit => {
+                super::symbolic::decide_at_memory_limit(whole, sys, caps, checks, targets)
             }
         }
     }
 
-    fn explicit(self) -> ComponentRun {
-        self.system.run_checking(self.caps, self.checks)
+    /// The cone's run decided from the engine's set, with each entity target's findings.
+    fn on_set(self, decided: super::symbolic::Decided) -> Explored {
+        let reads = (decided.entities.into_iter())
+            .map(|(e, findings)| {
+                (
+                    e,
+                    EntityRead {
+                        findings,
+                        why: None,
+                    },
+                )
+            })
+            .collect();
+        Explored {
+            run: ComponentRun::from_set(
+                self.system,
+                self.checks,
+                decided.count,
+                decided.diags,
+                decided.vacuous,
+            ),
+            set: Some(FromSet { reads }),
+        }
     }
+
+    fn explicit(&self) -> ComponentRun {
+        (self.system.clone()).run_checking(self.caps, self.checks.clone())
+    }
+}
+
+/// How `ConePlan::decide` runs the engine.
+#[derive(Clone, Copy)]
+enum Engine {
+    /// Under its cost guard.
+    Guarded,
+    /// Without it: explicit BFS ran past `cost_cap`.
+    Unguarded,
+    /// As past `symbolic::bfs_cap`: explicit BFS stopped at the memory limit.
+    MemoryLimit,
+}
+
+/// Whether `run` stopped at the memory limit.
+fn met_memory_limit(run: &ComponentRun) -> bool {
+    matches!(stopped_at(run), Some(UndecidedWhy::MemoryCap(..)))
 }
 
 /// The states explicit BFS runs a cone the symbolic engine's cost guard stopped up to, under
@@ -171,6 +225,10 @@ pub enum Alone {
     /// (`cost_cap`); a run the cap stops (`ComponentRun::past_cost_cap`) is dropped, and the
     /// cone goes to `TransitionSystem::decide_past_cost_cap`.
     CostCap(usize),
+    /// The cone runs explicitly, as it holds at most `symbolic::bfs_cap` states
+    /// (`Fallback::within_bfs_cap`). A run of it alone that stops at the memory limit is
+    /// dropped, and the cone goes to `TransitionSystem::decide_at_memory_limit`.
+    WithinBfsCap,
     /// The cone runs explicitly.
     Explicit,
 }
@@ -210,9 +268,37 @@ impl TransitionSystem {
             }
             Err(why) => match cost_cap(caps).filter(|_| why.cost()) {
                 Some(cap) => Alone::CostCap(cap),
+                None if why.within_bfs_cap() => Alone::WithinBfsCap,
                 None => Alone::Explicit,
             },
         }
+    }
+
+    /// This system, a safety cone `decide_past_bfs` left to explicit BFS within
+    /// `symbolic::bfs_cap` (`Alone::WithinBfsCap`) whose explicit run alone stopped at the
+    /// memory limit, decided from the symbolic engine's set as `decide_past_bfs` decides it
+    /// past `symbolic::bfs_cap` (`symbolic::decide_at_memory_limit`), without the cost guard.
+    /// `None` when the engine cannot, and the cone's explicit run stands.
+    pub fn decide_at_memory_limit(
+        &self,
+        whole: &TransitionSystem,
+        caps: Caps,
+        targets: &[Target],
+    ) -> Option<ComponentRun> {
+        let every = Caps {
+            stop_when_all_violated: false,
+            ..caps
+        };
+        let decided =
+            super::symbolic::decide_at_memory_limit(whole, self, every, &Checks::All, targets)
+                .ok()?;
+        Some(ComponentRun::from_set(
+            self.clone(),
+            Checks::All,
+            decided.count,
+            decided.diags,
+            decided.vacuous,
+        ))
     }
 
     /// This system, a safety cone `decide_past_bfs` sent past the cost cap, decided from the
@@ -220,21 +306,33 @@ impl TransitionSystem {
     /// when not every check is broken and, within `symbolic::bfs_cap`, none of `targets`, ids of
     /// `whole`, is vacuous: the checks that are broken carry the engine's traces in the run's
     /// `diags`, and past `symbolic::bfs_cap` the vacuous ones their `VacuousRule`, as a complete
-    /// explicit run's would (docs/design/symbolic-engine.md, stage 4). Otherwise `None`, and
-    /// the cone runs explicitly under its own caps, which stops once every check fails. The
+    /// explicit run's would (docs/design/symbolic-engine.md, stage 4). Otherwise `Err`, and
+    /// the cone runs explicitly under its own caps, which stops once every check fails;
+    /// `Err(true)` when the engine left it to that run only within `symbolic::bfs_cap`
+    /// (`Fallback::within_bfs_cap`), so that a run of it alone that stops at the memory limit
+    /// goes to `decide_at_memory_limit`. The
     /// engine decides it as the cone's own run that stops once every check fails, which no
     /// later pass reads, so it reads the vacuity of `targets` alone. The run is complete,
     /// evaluates every check, and stores no graph.
+    ///
+    /// With `memory`, the capped run alone stopped at the memory limit before the cost cap:
+    /// the engine decides the cone as past `symbolic::bfs_cap` at any count
+    /// (`symbolic::decide_at_memory_limit`), vacuous targets included.
     pub fn decide_past_cost_cap(
         &self,
         whole: &TransitionSystem,
         caps: Caps,
         targets: &[Target],
-    ) -> Option<ComponentRun> {
+        memory: bool,
+    ) -> Result<ComponentRun, bool> {
         let caps = caps.until_all_violated();
-        let decided =
-            super::symbolic::decide(whole, self, caps, &Checks::All, targets, false).ok()?;
-        Some(ComponentRun::from_set(
+        let checks = &Checks::All;
+        let decided = match memory {
+            true => super::symbolic::decide_at_memory_limit(whole, self, caps, checks, targets),
+            false => super::symbolic::decide(whole, self, caps, checks, targets, false),
+        };
+        let decided = decided.map_err(|why| why.within_bfs_cap())?;
+        Ok(ComponentRun::from_set(
             self.clone(),
             Checks::All,
             decided.count,
