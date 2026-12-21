@@ -2376,6 +2376,7 @@ only, Markdown the header and separator, JSON `[]`. **Exit codes:** `0`; `1` on 
 | `business-inputs` (alias `actor-inputs`) | Inferred actor-entered fields |
 | `buc-roles` | See below |
 | `transition` | See below |
+| `screen-transition` | See below |
 | `surface` | See [Surface text](#surface-text) |
 
 **`--kind buc-roles`** is a matrix: rows are the actors, then the external systems, each by
@@ -2393,6 +2394,13 @@ Enum order of `from` and `to`, then use case id. `from` and `to` are `label (val
 guards the use case; `actors` are the labels of its direct performers plus those of each
 containing BUC (an event- or timer-started use case: direct `performs` only); `site` is the
 `transitions` line. Several values are `|`-joined.
+
+**`--kind screen-transition`** is one row per `navigates`, in declaration order:
+`from,to,usecase,usecase_label,bucs,site`. `from` and `to` are screen ids; `usecase` and
+`usecase_label` are the `.via` use case, empty when the `navigates` has none; `bucs` are the ids
+of the BUCs that contain that use case, `|`-joined; `site` is the `navigates` `file:line`. The
+dashed business-order edges of `diagram --kind screen` are not transitions the UI offers, and
+are not listed. With `--format json` every cell is a string, as in the other kinds.
 
 ### Surface text
 

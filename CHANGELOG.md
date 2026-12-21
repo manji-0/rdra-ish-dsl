@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `list --kind screen-transition` writes the screen moves `navigates` declares, one row per
+  `navigates`: `from, to, usecase, usecase_label, bucs, site`, so a consumer can read a
+  model's screen transitions as data (`--format json` included).
+
 ## v5.2.0 - 2026-12-21
 
 A minor release. The symbolic engine decides more cones itself: it leaves a cone to explicit

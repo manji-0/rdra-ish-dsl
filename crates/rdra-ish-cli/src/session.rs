@@ -13,7 +13,9 @@ use rdra_ish_core::{ResolvedProgram, SemanticModel};
 
 use crate::cli::{Cli, Commands, ListFormat, ListKind};
 use crate::lifecycle_gate::{gate, Exploration, Lifecycle};
-use crate::list_output::{format_rules, format_transitions, list_elements};
+use crate::list_output::{
+    format_rules, format_screen_transitions, format_transitions, list_elements,
+};
 use crate::load::load_clean;
 use crate::memory::generator_caps;
 
@@ -84,6 +86,9 @@ impl Session {
         Ok(match kind {
             ListKind::Rule => format_rules(&self.model, Some(&self.program), format)?,
             ListKind::Transition => format_transitions(&self.model, Some(&self.program), format)?,
+            ListKind::ScreenTransition => {
+                format_screen_transitions(&self.model, Some(&self.program), format)?
+            }
             _ => list_elements(&self.model, kind, format)?,
         })
     }

@@ -67,6 +67,7 @@ const EXPECTED: &[(&str, &[(&str, Gate)])] = &[
             ("business-inputs", Writes),
             ("buc-roles", Writes),
             ("transition", Writes),
+            ("screen-transition", Writes),
             ("surface", Writes),
         ],
     ),

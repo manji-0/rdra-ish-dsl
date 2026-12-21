@@ -130,6 +130,7 @@ impl ListKind {
             | ListKind::BusinessInputs
             | ListKind::BucRoles
             | ListKind::Transition
+            | ListKind::ScreenTransition
             | ListKind::Surface => Reads::Declared,
         }
     }
