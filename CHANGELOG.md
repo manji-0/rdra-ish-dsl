@@ -13,6 +13,12 @@
   cone is decided on the set too, so a reduced cone explicit BFS cannot finish no longer needs
   the unreduced one when the property holds there
   ([liveness on sets](docs/design/symbolic-engine.md#liveness-on-sets)).
+- The whole-model run of a property its cone leaves undecided is decided on the engine's set too,
+  so a model BFS cannot finish in `--temporal-budget` can get a verdict. patent-ops without the
+  `.fair` of `GrantEnds` gets its counterexample in 0.9 s, where BFS had none after 400 s. The
+  engine runs before BFS and takes up to about as long as the budget, so a run neither decides
+  can take twice the budget
+  ([liveness on sets](docs/design/symbolic-engine.md#liveness-on-sets)).
 - `verify --work <UNITS>`, and `work` under `[verify]` in `rdra.toml`, set the symbolic
   engine's work budget, which only the test variable
   `RDRA_ISH_SYMBOLIC_WORK` set before ([work budget](docs/cli-reference.md#work-budget)). A

@@ -8,7 +8,7 @@ use crate::property_cone::{AfterPlain, ConeRun, PropertyCone, Verdict};
 use crate::tlc_output::Outcome;
 use rdra_ish_core::in_parallel;
 use rdra_ish_core::lifecycle::{
-    Caps, ComponentRun, Diag, Fairness, LassoFault, LiveRun, OrbitRun, PropertyVerdict,
+    Caps, ComponentRun, Diag, Fairness, LassoFault, LiveRun, OnSet, OrbitRun, PropertyVerdict,
     ReducedVerdict, RunEnd, StateDiag, TransitionSystem, WorkStop, MOST_STATES,
 };
 use rdra_ish_emit::tla::TlaNames;
@@ -642,11 +642,11 @@ pub(super) fn native_properties(
     (out, vacuous)
 }
 
-/// The properties `open` names, which their cones leave undecided, on the whole model: one
-/// exploration under the budget and the whole-model state cap, and each property decided on
-/// its graph with `WF_vars(Next)`. A run that stopped decides a property only by a
-/// counterexample, which is real on the states it reached, as TLC's verdict printed before a
-/// kill is.
+/// The properties `open` names, which their cones leave undecided, on the whole model with
+/// `WF_vars(Next)`: on the symbolic engine's set, and those it leaves on one explicit
+/// exploration under the budget and the whole-model state cap. A run that stopped decides a
+/// property only by a counterexample, which is real on the states it reached, as TLC's verdict
+/// printed before a kill is.
 pub(super) fn native_wholes(
     ts: &TransitionSystem,
     open: &[usize],
@@ -656,62 +656,104 @@ pub(super) fn native_wholes(
     if open.is_empty() {
         return Vec::new();
     }
-    let run = ts.clone().run(budget.caps(caps));
-    let states = run.states.len() as u64;
-    let stop = run.diags.iter().find_map(|d| match &d.diag {
-        StateDiag::StateCapReached { cap, .. } if *cap >= MOST_STATES => Some((
-            Stop::StateNumbers,
-            format!("stopped at {cap} states, the most one run numbers"),
-        )),
-        StateDiag::StateCapReached { cap, .. } => Some((
-            Stop::StateCap,
-            format!("stopped at the state cap of {cap} states"),
-        )),
-        StateDiag::MemoryCapReached { limit, .. } => Some((
-            Stop::Memory,
-            format!("stopped at the memory limit of {limit}"),
-        )),
-        StateDiag::TimeBudgetReached { .. } => Some((
-            Stop::Budget,
-            format!(
-                "stopped at the time budget of {} s",
-                budget.budget.as_secs()
-            ),
-        )),
-        _ => None,
-    });
-    open.iter()
-        .map(|&i| {
-            let mut native = Native {
-                decision: Decision::Decided(Outcome::Ok),
-                states: (states > 0).then_some(states),
-                notes: Vec::new(),
-                runs: Vec::new(),
-                found: None,
-                fault: None,
-                cone_capped: false,
-                work: None,
-                crowded: false,
-                counted: None,
-            };
-            match Answer::of(&run, i, Fairness::WfNext) {
-                Answer::Verdict(outcome, found) => {
-                    native.decision = Decision::Decided(outcome);
-                    native.found = found;
-                }
-                Answer::Stopped => {
-                    let (stop, why) = stop.clone().expect("a run that stopped says why");
-                    native.notes.push(why.clone());
-                    native.decision = Decision::Undecided {
-                        why,
-                        stop: Some(stop),
-                    };
-                }
-                Answer::Fault(fault) => native = native.faulty(&fault),
+    let secs = budget.budget.as_secs();
+    let (counted, on_set) = ts
+        .decide_on_set(open, budget.states(caps), secs)
+        .unwrap_or_else(|| (0, open.iter().map(|_| OnSet::Left).collect()));
+    let run = (on_set.iter())
+        .any(|v| !matches!(v, OnSet::Decided(_)))
+        .then(|| WholeGraph::of(ts.clone().run(budget.caps(caps)), budget));
+    (open.iter().zip(on_set))
+        .map(|(&i, on_set)| match on_set {
+            OnSet::Decided(verdict) => whole_native(Answer::from(verdict), counted, None),
+            OnSet::Left => {
+                let run = run.as_ref().expect("a property the engine left has a run");
+                run.decide(i)
             }
-            native
+            OnSet::Fits(verdict) => {
+                let run = run
+                    .as_ref()
+                    .expect("a violation explicit BFS prints has a run");
+                match run.decide(i) {
+                    native if matches!(native.decision, Decision::Undecided { .. }) => {
+                        whole_native(Answer::from(verdict), counted, None)
+                    }
+                    native => native,
+                }
+            }
         })
         .collect()
+}
+
+/// The explicit run of the whole model, and why it stopped, when it did.
+struct WholeGraph {
+    run: ComponentRun,
+    stop: Option<(Stop, String)>,
+}
+
+impl WholeGraph {
+    fn of(run: ComponentRun, budget: WholeRun) -> WholeGraph {
+        let stop = run.diags.iter().find_map(|d| match &d.diag {
+            StateDiag::StateCapReached { cap, .. } if *cap >= MOST_STATES => Some((
+                Stop::StateNumbers,
+                format!("stopped at {cap} states, the most one run numbers"),
+            )),
+            StateDiag::StateCapReached { cap, .. } => Some((
+                Stop::StateCap,
+                format!("stopped at the state cap of {cap} states"),
+            )),
+            StateDiag::MemoryCapReached { limit, .. } => Some((
+                Stop::Memory,
+                format!("stopped at the memory limit of {limit}"),
+            )),
+            StateDiag::TimeBudgetReached { .. } => Some((
+                Stop::Budget,
+                format!(
+                    "stopped at the time budget of {} s",
+                    budget.budget.as_secs()
+                ),
+            )),
+            _ => None,
+        });
+        WholeGraph { run, stop }
+    }
+
+    fn decide(&self, i: usize) -> Native {
+        let answer = Answer::of(&self.run, i, Fairness::WfNext);
+        whole_native(answer, self.run.states.len() as u64, self.stop.as_ref())
+    }
+}
+
+/// The whole model's `answer` on a property, over `states` states; `stop` is why its run stopped.
+fn whole_native(answer: Answer, states: u64, stop: Option<&(Stop, String)>) -> Native {
+    let mut native = Native {
+        decision: Decision::Decided(Outcome::Ok),
+        states: (states > 0).then_some(states),
+        notes: Vec::new(),
+        runs: Vec::new(),
+        found: None,
+        fault: None,
+        cone_capped: false,
+        work: None,
+        crowded: false,
+        counted: None,
+    };
+    match answer {
+        Answer::Verdict(outcome, found) => {
+            native.decision = Decision::Decided(outcome);
+            native.found = found;
+        }
+        Answer::Stopped => {
+            let (stop, why) = stop.cloned().expect("a run that stopped says why");
+            native.notes.push(why.clone());
+            native.decision = Decision::Undecided {
+                why,
+                stop: Some(stop),
+            };
+        }
+        Answer::Fault(fault) => native = native.faulty(&fault),
+    }
+    native
 }
 
 /// What the native checker decided: per job, a safety cone's verdict or a property's on its

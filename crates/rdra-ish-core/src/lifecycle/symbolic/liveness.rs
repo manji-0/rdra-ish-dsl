@@ -25,7 +25,7 @@
 //! the property and to be fair, as it does an explicit run's.
 
 use crate::fasthash::FastMap;
-use crate::lifecycle::explore::Caps;
+use crate::lifecycle::explore::{Caps, PropertyVerdict};
 use crate::lifecycle::expr::{State, StateSlice};
 use crate::lifecycle::lasso::{Fairness, Loop};
 use crate::lifecycle::reduce::Step;
@@ -234,6 +234,19 @@ impl LiveSet {
             }
             Err(_) => Err(NoSet::OTHER),
         }
+    }
+
+    /// The verdict on `properties()[i]`, a safety form (`property::read_property`), under the work
+    /// budget of `caps`; `None` when the reader stopped, after which the set answers no further
+    /// search.
+    pub(crate) fn safety(
+        &mut self,
+        ts: &TransitionSystem,
+        i: usize,
+        caps: Caps,
+    ) -> Option<PropertyVerdict> {
+        let read = super::property::read_property(ts, &mut self.reached, i, caps, true);
+        read.ok().map(|read| read.verdict)
     }
 
     /// `meets`; a predicate whose rows the pool has no room for counts as met.

@@ -352,7 +352,8 @@ native checker decides each on the graph BFS explores:
 2. `Cone_<P>_WF`: the same cone with `WF_vars(Next)`, after a counterexample in run 1. A
    counterexample decides. An `ok` decides only when the cone holds every variable an action
    writes.
-3. `RdraSpec_<P>`: the whole model, for a property its cone leaves undecided. It stops at
+3. `RdraSpec_<P>`: the whole model, for a property its cone leaves undecided. The symbolic
+   engine tries first, and can decide a model BFS cannot finish. BFS stops at
    `--temporal-budget` seconds (default 300), at the memory limit, or at `--max-states`.
    Stopped before a counterexample, the property is `not decided`: it is listed under `not
    checked:`, the run prints `result: not decided` and a `warning:`, and exits 0 unless

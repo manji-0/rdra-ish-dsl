@@ -1770,7 +1770,18 @@ counterexample is lifted to the unreduced cone and checked there
 (`TransitionSystem::lifted_verdict`), or left to explicit BFS where it can finish the reduced
 cone; a spurious one goes to the unreduced cone, which is routed the same way.
 
-**What stays explicit.** The whole-model run and `--symmetry always`.
+**The whole-model run.** The properties no cone decides are read on one set of the whole model
+under `WF_vars(Next)`, an `always` by the reader of [the safety
+forms](#stage-6-safety-properties) (`TransitionSystem::decide_on_set`). The routes are a
+cone's: a property that holds is decided there, a violation prints explicit BFS's lasso where
+explicit BFS can finish the run, and the set's elsewhere. When that explicit run stops before it
+finds the violation, the set's lasso prints. The engine gets the work budget, or the units it
+spends in `--temporal-budget` seconds when they are fewer (a unit is about a microsecond, and a
+count stops the engine at the same point on every machine). When it makes no set, explicit BFS
+runs with the whole `--temporal-budget`, as it did before, so the two together can take up to
+twice that. The twin is `symbolic_whole`.
+
+**What stays explicit.** `--symmetry always`.
 
 **The `shadow` twin.** `symbolic_liveness` decides each liveness property of a complete explicit
 run on the engine's set too. The verdicts must be equal, and the set's lasso must certify itself.
@@ -1791,7 +1802,15 @@ as well.
 1.2 GiB with the set asked first, against 160 s and 10.3 GiB when explicit BFS got every cone it
 can finish (M-series Mac, 18 cores, one run each, `--memory 20GiB`).
 
-The explicit run of the first row held 8.6 GB. The last row is why the cost guard stays: that
+Whole-model runs, on that Mac (time of the whole `verify --no-prove`):
+
+| Model | Whole-model states | Explicit BFS | Set |
+|---|---:|---:|---:|
+| 8 flags a job, 2 instances, holds | 37,834,868 | 46 s, 6.9 GiB | 0.02 s |
+| 10 flags a job, holds | 604,323,956 | not done after 400 s, 28.9 GiB | 0.04 s |
+| patent-ops without the `.fair` of `GrantEnds`, fails | 17,923,073,344,687,869 | not done after 400 s, 30 GiB | 0.9 s |
+
+The explicit run of `GrantEnds` held 8.6 GB. The `ClaimEventuallyDecided` row is why the cost guard stays: that
 cone's relations cost the engine more than the whole explicit run. In `verify`, two `leads_to` on
 a guarded panel of 9,663,774,721 states are decided in 0.1 s
 (`cli/tests/verify_cli.rs::a_liveness_property_is_decided_on_the_symbolic_engines_set`). In every

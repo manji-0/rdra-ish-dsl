@@ -8,6 +8,7 @@ classes_guarded_choice
 classes_reduced_cone
 classes_two_columns_differ
 cone_always_frees_slots
+cone_always_long_way_round
 cone_copy_from_parent
 cone_entity_mark_left_out
 cone_fold_key_dropped
