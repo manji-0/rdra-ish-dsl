@@ -3721,6 +3721,52 @@ fn the_symbolic_engine_decides_a_shared_cone_past_its_bfs_cap() {
     assert!(stderr.contains(warning), "off: {stderr}");
 }
 
+/// `guarded_panel(k, false)` with two liveness properties on its whole cone. `Closes` fails: the
+/// other switches may turn on and off forever, so `Finish` is never enabled for good.
+/// `Reopens` holds: `Reopen` stays enabled until it runs.
+fn live_panel(k: usize) -> String {
+    guarded_panel(k, false)
+        + "property Closes leads_to(Panel.status == open, Panel.status == done).fair(Finish)\n"
+        + "property Reopens leads_to(Panel.status == done, Panel.status == open).fair(Reopen)\n"
+}
+
+/// A `leads_to` whose cone explicit BFS cannot finish is decided on the symbolic engine's set,
+/// past the 4,294,967,295 states explicit BFS numbers, with a lasso for the one that fails. On
+/// a cone explicit BFS finishes, the set gives the verdict and the count the engine-off run
+/// gives.
+#[test]
+fn a_liveness_property_is_decided_on_the_symbolic_engines_set() {
+    let dir = scratch("symbolic_engine_liveness");
+    std::fs::create_dir_all(dir.join("no-tools")).unwrap();
+    let holds = |stdout: &str, n: u64| {
+        for line in [
+            format!("Cone_Closes [Closes]: counterexample ({n} states, Cone_Closes_WF: counterexample)\n"),
+            format!("Cone_Reopens [Reopens]: ok ({n} states)\n"),
+        ] {
+            assert!(stdout.contains(&line), "{line}: {stdout}");
+        }
+    };
+    let small = dir.join("live3.rdra");
+    std::fs::write(&small, live_panel(3)).unwrap();
+    let n = guarded_panel_states(3);
+    for (off, cap, sets) in [(true, None, 0), (false, None, 0), (false, Some("156"), 3)] {
+        let (stdout, stderr) = verify_engine_bfs_cap(&dir, &small, &[], off, cap);
+        holds(&stdout, n);
+        let on_set = format!("symbolic: liveness count={n} ");
+        assert_eq!(
+            stderr.matches(&on_set).count(),
+            sets,
+            "{off} {cap:?}: {stderr}"
+        );
+    }
+
+    let large = dir.join("live16.rdra");
+    std::fs::write(&large, live_panel(16)).unwrap();
+    let (stdout, stderr) = verify_engine(&dir, &large, &["--memory", "256MiB"], false);
+    holds(&stdout, guarded_panel_states(16));
+    assert!(stderr.contains("then loops back to step 2"), "{stderr}");
+}
+
 /// A shared cone past the 4,294,967,295 states explicit BFS numbers with a broken rule is
 /// decided from the set too: the engine prints the violation with its trace, and the rule that
 /// holds is decided at the full count. Explicit BFS would stop such a cone at the memory limit

@@ -277,7 +277,7 @@ rule's site, then one line per step with the use case, the instances it binds
 trace is BFS's shortest path to the violation, or, when the symbolic engine decided the
 cone, a valid path it found on its set, which may be longer (`RDRA_ISH_SYMBOLIC=0` prints
 BFS's). An `eventually` or `leads_to` counterexample
-is a lasso: it ends with `then loops back to step K` (steps K to the last repeat forever) or
+is a lasso, found the same two ways: it ends with `then loops back to step K` (steps K to the last repeat forever) or
 `then nothing changes forever`. The head names the instance and the step where the trigger
 holds and the goal never follows:
 
