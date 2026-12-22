@@ -521,7 +521,17 @@ A stopped graph must not be read: an unexpanded state has no out-edges and would
 stuck. The guard is the match arm `Target::Reach(i) if !cones[at].run.complete` in
 `targets.rs::TransitionSystem::answer_targets`, which records the property as
 undecided; `reach_failure` and `TransitionSystem::verdict` also `assert!` completeness in
-every build. The tests, the naive oracle of `tests/oracle.rs` and what they leave open
+every build.
+
+**On the engine's set.** The symbolic engine (N21) reads the same set off `R = Reach(C)`
+(`symbolic/reach.rs::unreached`): with `A = {s ∈ R. pres_b(s)}`, `symbolic/deadlock.rs::into`
+joins to `{s ∈ A. g_b(s)}` the states of `A` that step into it, until none joins. *Lean.*
+`proofs/lean/RdraIsh/SetClosure.lean`: the loop ends at the states of `A` with a path inside `A`
+into the goal, in whatever order the relations join (`grow_iff`), and `can_reach(g)` holds iff
+every reachable triggered state is among them (`LTS.canReach_iff`). Not derived: that
+`Ops::pre` returns the pre-image, which the comparison with `reach_failure` in row N8 tests.
+
+The tests, the naive oracle of `tests/oracle.rs` and what they leave open
 (among it, that the reported state is the first in BFS order rests on the proof above) are
 in [row N8](./claims.md#c-the-native-verifier).
 
@@ -738,7 +748,7 @@ traced finding to explicit BFS's (the same check, the same deadlock's exits at t
 state, and a trace no shorter than explicit BFS's).
 
 The cones the engine leaves to explicit BFS: a check no reader reads (`always`, `stable`,
-`unchanged`, `precedes`, liveness, `can_reach`), a run that gathers entity views (the entity cones of `check` and
+`unchanged`, `precedes`, liveness), a run that gathers entity views (the entity cones of `check` and
 `states`) or has a deadline, a count past `--max-states` (so N15 holds as for BFS), a reader's
 projection past the memory pool (or past 2^20 rows, `ROW_CAP`, in a run with no pool) or diagram past the most nodes its
 numbers name, a reduced cone whose

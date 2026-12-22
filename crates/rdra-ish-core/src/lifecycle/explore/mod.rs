@@ -343,6 +343,8 @@ struct SetReads {
     count: usize,
     /// Each vacuous rule or assert target with its `VacuousRule`.
     vacuous: Vec<(Target, Diag)>,
+    /// Each violated `can_reach` target with its violation.
+    reach: Vec<(Target, StateDiag)>,
 }
 
 /// What a reader of state predicates and action labels reads of a run, plain or up to
@@ -494,9 +496,28 @@ impl ComponentRun {
             layers: Layers::default(),
             _charge: None,
             released: true,
-            from_set: Some(Box::new(SetReads { count, vacuous })),
+            from_set: Some(Box::new(SetReads {
+                count,
+                vacuous,
+                reach: Vec::new(),
+            })),
             engine: None,
         }
+    }
+
+    /// This run, decided from the engine's set, with each violated `can_reach` target it read.
+    pub(crate) fn with_reach(mut self, reach: Vec<(Target, StateDiag)>) -> ComponentRun {
+        self.from_set.as_mut().expect("a run from the set").reach = reach;
+        self
+    }
+
+    /// The violation of `target`, a `can_reach`, that the symbolic engine read on the set of a
+    /// run it decided from its set.
+    pub(crate) fn reach_from_set(&self, target: Target) -> Option<StateDiag> {
+        let set = self.from_set.as_ref().expect("a run from the set");
+        (set.reach.iter())
+            .find(|(t, _)| *t == target)
+            .map(|(_, d)| d.clone())
     }
 
     /// The states the run reached: those it stored, or the count of the set the symbolic

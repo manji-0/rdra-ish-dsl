@@ -37,6 +37,7 @@ use crate::lifecycle::TransitionSystem;
 use super::certify::Failed;
 use super::deadlock::{deadlocks_at, StuckAt};
 use super::learn::{reach_in, refinement, Budget, GaveUp, Order, Reached};
+use super::reach::{unreached, Unreached};
 use super::read::{
     afters, arms, invariants, runs, vacuous, witnesses, AssertBroken, Reader, RuleBroken, Stop,
     View,
@@ -52,8 +53,6 @@ pub(crate) enum Fallback {
     SAction,
     /// The run has a deadline: explicit BFS may stop at it.
     Deadline,
-    /// A `can_reach` target, which no reader reads.
-    Reach,
     /// The run evaluates every check for a later pass (`every_check`), which reads its graph
     /// (`verify`'s `Shared::decide_on`), and explicit BFS can finish it (`fit.rs`).
     Shared,
@@ -99,7 +98,8 @@ impl Fallback {
     pub(crate) fn fits_bfs(self) -> bool {
         matches!(
             self,
-            Fallback::Shared | Fallback::Found(Reader::Witness | Reader::Arm | Reader::Vacuity)
+            Fallback::Shared
+                | Fallback::Found(Reader::Witness | Reader::Arm | Reader::Vacuity | Reader::Reach)
         )
     }
 
@@ -108,11 +108,7 @@ impl Fallback {
     pub(crate) fn before_engine(self) -> bool {
         matches!(
             self,
-            Fallback::Views
-                | Fallback::SAction
-                | Fallback::Deadline
-                | Fallback::Reach
-                | Fallback::Shared
+            Fallback::Views | Fallback::SAction | Fallback::Deadline | Fallback::Shared
         )
     }
 
@@ -121,7 +117,6 @@ impl Fallback {
             Fallback::Views => "views".into(),
             Fallback::SAction => "s_action".into(),
             Fallback::Deadline => "deadline".into(),
-            Fallback::Reach => "can_reach".into(),
             Fallback::Shared => "shared".into(),
             Fallback::GaveUp(why) => format!("gave_up_{why:?}").to_lowercase(),
             Fallback::StateCap => "state_cap".into(),
@@ -150,6 +145,9 @@ pub(crate) struct Decided {
     /// Each vacuous rule or assert target, an id of `whole`, with its `VacuousRule`: only
     /// where explicit BFS cannot finish the cone, and the engine reports it instead.
     pub(crate) vacuous: Vec<(Target, Diag)>,
+    /// Each violated `can_reach` target, an id of `whole`, with its violation: only where
+    /// explicit BFS cannot finish the cone, as `vacuous`.
+    pub(crate) reach: Vec<(Target, StateDiag)>,
     /// The time the certificate took.
     pub(crate) certified: Duration,
     /// The work the engine's set took, in the work budget's units (`learn::work`).
@@ -163,7 +161,7 @@ impl Decided {
             .flat_map(|(_, f)| &f.deadlocks)
             .filter(|d| matches!(d.progress, Progress::Stuck { .. }))
             .count();
-        self.diags.len() + stuck
+        self.diags.len() + stuck + self.reach.len()
     }
 }
 
@@ -197,6 +195,8 @@ struct Verdicts {
     past: bool,
     /// Each vacuous rule or assert target, with its `VacuousRule`.
     vacuous: Vec<(Target, Diag)>,
+    /// Each violated `can_reach` target.
+    reach: Vec<(Target, Unreached)>,
     rules: Vec<RuleBroken>,
     asserts: Vec<AssertBroken>,
     /// The violations of `rules` and `asserts`, each with its trace.
@@ -215,7 +215,7 @@ impl Verdicts {
     fn untraced(&self) -> Option<Reader> {
         let reported = |r: Reader| match r {
             Reader::Invariant | Reader::After | Reader::Deadlock => self.traced,
-            Reader::Witness | Reader::Arm | Reader::Vacuity => self.past,
+            Reader::Witness | Reader::Arm | Reader::Vacuity | Reader::Reach => self.past,
             Reader::Runs => false,
         };
         (self.found.iter())
@@ -421,9 +421,6 @@ fn decide_in(
     if caps.deadline.is_some() {
         return Err(Fallback::Deadline);
     }
-    if targets.iter().any(|t| matches!(t, Target::Reach(_))) {
-        return Err(Fallback::Reach);
-    }
     if reads_s_action(whole, sys, targets) {
         return Err(Fallback::SAction);
     }
@@ -499,6 +496,8 @@ fn decide_in(
     let all = cfg!(feature = "shadow");
     let stops = caps.stop_when_all_violated;
     let past = !within;
+    // The nodes the readers may make: two units each (`learn::work`).
+    let left = super::work_of(caps).saturating_sub(work) / 2;
     let verdicts = read(
         whole,
         sys,
@@ -506,8 +505,12 @@ fn decide_in(
         checks,
         targets,
         (all, stops, past),
+        usize::try_from(left).unwrap_or(usize::MAX),
     );
     refused(&reached)?;
+    if reached.mdd.past_made {
+        return Err(Fallback::GaveUp(GaveUp::Nodes));
+    }
     #[cfg(feature = "shadow")]
     match (how, reached.count <= super::bfs_states() as u128) {
         (How::MemoryLimit, _) => crate::shadow::skipped(
@@ -553,6 +556,9 @@ fn decide_in(
         diags,
         entities,
         vacuous: verdicts.vacuous,
+        reach: (verdicts.reach.into_iter())
+            .map(|(t, u)| (t, u.diag))
+            .collect(),
         certified,
         work,
     })
@@ -623,6 +629,7 @@ fn read(
     checks: &Checks,
     targets: &[Target],
     (all, stops, past): (bool, bool, bool),
+    nodes: usize,
 ) -> Verdicts {
     let mut out = Verdicts {
         found: Vec::new(),
@@ -638,6 +645,7 @@ fn read(
         traced: true,
         past,
         vacuous: Vec::new(),
+        reach: Vec::new(),
         rules: Vec::new(),
         asserts: Vec::new(),
         diags: Vec::new(),
@@ -749,6 +757,25 @@ fn read(
             out.found.last_mut().expect("noted").2 = stuck;
             out.entities[i].2.deadlocks = Some(found);
             out.entities[i].2.stuck_at = at;
+        }
+    }
+    for (k, t) in targets.iter().enumerate() {
+        if out.done(all) {
+            break;
+        }
+        let Target::Reach(i) = *t else {
+            continue;
+        };
+        let local = sys.local_reach(&whole.reach_properties()[i].name);
+        // Its closures are the reader's only sets that grow with the paths to a goal, not with
+        // the checks: they stop at what the work budget leaves.
+        let made = reached.mdd.made();
+        reached.mdd.make_at_most(made.saturating_add(nodes));
+        let got = unreached(sys, reached, local, past || all);
+        reached.mdd.make_at_most(usize::MAX);
+        if let Some(Some(found)) = out.note(Reader::Reach, Some(k), got) {
+            out.found.last_mut().expect("noted").2 = true;
+            out.reach.push((*t, found));
         }
     }
     out
@@ -890,6 +917,7 @@ fn twin(
                 .arms
                 .iter()
                 .any(|a| matches!(a.taken, Taken::Never(_))),
+            (Reader::Reach, Some(k)) => reach_twin(whole, sys, targets[k], &run, verdicts),
             (Reader::Deadlock, Some(i)) => {
                 (findings(i).deadlocks.iter()).any(|d| matches!(d.progress, Progress::Stuck { .. }))
             }
@@ -936,6 +964,30 @@ fn twin(
     if sys.reduction().is_some() {
         crate::shadow::compared(crate::shadow::Twin::SymbolicReducedReaders);
     }
+}
+
+/// Whether explicit BFS finds the `can_reach` `target` violated on `run`, its complete run of
+/// `sys`; the violation the engine traced is held to it (`reach::differs`).
+#[cfg(feature = "shadow")]
+fn reach_twin(
+    whole: &TransitionSystem,
+    sys: &TransitionSystem,
+    target: Target,
+    run: &crate::lifecycle::ComponentRun,
+    verdicts: &Verdicts,
+) -> bool {
+    let Target::Reach(i) = target else {
+        unreachable!("a can_reach target's reader names it");
+    };
+    let local = sys.local_reach(&whole.reach_properties()[i].name);
+    let violated = sys.reach_failure(local, &run.graph()).is_some();
+    if let Some((_, got)) = (verdicts.reach.iter()).find(|(t, _)| *t == target) {
+        if let Some(why) = super::reach::differs(sys, local, run, got) {
+            panic!("shadow: symbolic::reach: {why}");
+        }
+        crate::shadow::compared(crate::shadow::Twin::SymbolicReach);
+    }
+    violated
 }
 
 /// The `shadow` twin of the findings the engine traced (`witness.rs`), held to `run`, explicit

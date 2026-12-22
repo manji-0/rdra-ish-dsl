@@ -38,6 +38,11 @@
 
 ### Changed
 
+- `verify` decides a `can_reach` on the symbolic engine's set, as it does the entity cones, so a
+  cone BFS cannot finish no longer ends `not decided`. `can_reach_met.rdra` at 6 instances,
+  17,895,697 states, takes 0.03 s in place of 25 s, and at 7, 286,331,153 states, is decided
+  where it stopped at 4 GiB. A violation in a cone BFS can finish is still BFS's, so no
+  output of such a cone changes.
 - `verify` no longer runs BFS to the memory limit on a cone the symbolic engine left at its
   work budget when BFS cannot finish it: BFS stops at 8,000,000 states or half of `--memory`,
   still reports the violations it meets, and the cone is `not decided` with the budget as the

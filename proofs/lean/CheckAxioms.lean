@@ -684,3 +684,5 @@ an axiom outside Lean's three standard ones (`propext`, `Classical.choice`, `Quo
 #print axioms RdraIsh.SymAct.Lift.reader_label
 #print axioms RdraIsh.SymAct.Lift.next_eq
 #print axioms RdraIsh.SymAct.Lift.reach_eq
+#print axioms RdraIsh.grow_iff
+#print axioms RdraIsh.LTS.canReach_iff

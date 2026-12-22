@@ -189,18 +189,29 @@ pub(super) fn reached_from<T>(
     from: &State,
     f: impl FnOnce(&Mdd, u32) -> Result<T, Stop>,
 ) -> Result<T, Stop> {
+    reached_within(r, from, |_, whole| whole, f)
+}
+
+/// `reached_from`, by paths inside the set `within` makes of R, which holds `from`.
+pub(super) fn reached_within<T>(
+    r: &mut Reached,
+    from: &State,
+    within: impl FnOnce(&mut Ops, u32) -> u32,
+    f: impl FnOnce(&Mdd, u32) -> Result<T, Stop>,
+) -> Result<T, Stop> {
     let goal = row_of(r, from);
     let roots: Vec<u32> = (r.roots.iter().copied())
         .filter(|&x| x != IDENTITY)
         .collect();
     on_set(r, |ops, whole| {
+        let a = within(ops, whole);
         let mut x = ops.m.of_rows(&[&goal]);
         // Chaotic iteration: each relation's image joins at once.
         loop {
             let before = x;
             for &root in &roots {
                 let p = ops.post(x, root);
-                let p = ops.and(p, whole);
+                let p = ops.and(p, a);
                 x = ops.m.union(x, p);
             }
             if ops.m.full {

@@ -854,6 +854,61 @@ fn verify_decides_a_can_reach_natively() {
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
+/// A `can_reach` cone explicit BFS cannot finish (here past one state,
+/// `RDRA_ISH_SYMBOLIC_BFS_CAP`) is decided on the symbolic engine's set and prints, to the byte,
+/// what explicit BFS prints: a violation with its trace and what the instance is confined to,
+/// and one that holds. A work budget the set fits in and the reader does not leaves it not
+/// decided, and names the budget.
+#[test]
+fn the_symbolic_engine_decides_a_can_reach_bfs_cannot_finish() {
+    let dir = scratch("verify_cli_can_reach_engine");
+    std::fs::create_dir_all(dir.join("no-tools")).unwrap();
+    let of = |rel: &str| repo().join(rel);
+    for (model, traced) in [
+        (of("samples/formal-verification/can_reach_unmet.rdra"), 1),
+        (of("samples/formal-verification/can_reach_met.rdra"), 0),
+        (
+            of("crates/rdra-ish-cli/tests/fixtures/reach/two_queues.rdra"),
+            1,
+        ),
+    ] {
+        let name = model.display();
+        let explicit = verify_engine(&dir, &model, &[], true);
+        let (stdout, stderr) = verify_engine_bfs_cap(&dir, &model, &[], false, Some("1"));
+        let decided = (stderr.lines())
+            .filter(|l| l.starts_with("symbolic: decided "))
+            .filter(|l| l.contains(&format!(" traced={traced} ")));
+        assert!(decided.count() >= 1, "{name}: {stderr}");
+        assert!(!stderr.contains("fallback="), "{name}: {stderr}");
+        assert_eq!(
+            without_engine_lines((stdout, stderr)),
+            without_engine_lines(explicit),
+            "{name}"
+        );
+    }
+    let model = of("samples/formal-verification/can_reach_unmet.rdra");
+    let args = ["--work", "1500"];
+    let (stdout, stderr) = verify_engine_bfs_cap(&dir, &model, &args, false, Some("1"));
+    assert!(
+        stderr.contains("symbolic: decided count=273 ")
+            && stderr.contains("symbolic: fallback=gave_up_nodes "),
+        "the entity cone's set fits the budget: {stderr}"
+    );
+    assert!(
+        stdout.contains(
+            "can_reach OrderCanFinish is not decided: on the OrderCanFinish cone the symbolic \
+             engine stopped at its work budget (1500 units; raise it with --work"
+        ),
+        "{stdout}"
+    );
+    assert!(
+        (stdout.lines())
+            .any(|l| l == "can_reach (BFS on 1 cone): 1 checked, 0 violated, 1 not decided"),
+        "{stdout}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// `two_queues.rdra`: each entity cone finishes under `--max-states 40`, while the cone of the
 /// `can_reach`, the product of both, stops at it. That `can_reach` is not decided: it is listed
 /// under `not checked:` with the cap, the `result:` line says `not decided`, and

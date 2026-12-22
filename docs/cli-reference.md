@@ -1932,7 +1932,7 @@ rdra-ish verify <INPUTS...> [--format text|json]
   properties: <n>, each decided by BFS on its cone`, then `property <P> (BFS on its cone):
   ok|violated|not decided: ...` per property
   ([Order and stability properties](./formal-verification.md#order-and-stability-properties)).
-- `can_reach` is decided by BFS on its cone, with no TLC run: `can_reach properties: <n>,
+- `can_reach` is decided by BFS on its cone, or by [the symbolic engine](./design/symbolic-engine.md#stage-5-can_reach), with no TLC run: `can_reach properties: <n>,
   decided natively by BFS on each one's cone (TLC cannot check AG EF)`, then `can_reach (BFS on
   <k> cones): <n> checked, <v> violated` (and `, <u> not decided`)
   ([Recoverability on a cone](./formal-verification.md#recoverability-on-a-cone)).

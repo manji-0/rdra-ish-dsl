@@ -882,6 +882,8 @@ fn the_readers_read_a_reduced_cone_as_explicit_bfs_does() {
                             .any(|d| matches!(d.progress, Progress::Stuck { .. })),
                         // A check's finding the shadow twin holds to the run's diagnostics.
                         Reader::Invariant | Reader::After | Reader::Vacuity => true,
+                        // No `can_reach` cone is reduced.
+                        Reader::Reach => false,
                     };
                     assert!(
                         found,
@@ -1808,4 +1810,109 @@ fn the_rule_reads_explicit_bfs_moves_off_the_set() {
         assert_eq!(unpooled, super::bfs_states(), "{rel}");
     }
     assert!(large > 0, "a set past 1,024 states");
+}
+
+/// The `can_reach` reader decides what explicit BFS does, and traces a violation as short as
+/// its shortest that reads at its end what explicit BFS reads there: on the cone of each entity
+/// of every small sample and corpus case, for every pair of values of its state
+/// model, `can_reach(value).along(the other)`, so that a trigger narrower than the rows'
+/// presence is read too. A pool of what the set alone took, and a node budget of nothing, stop
+/// the reader rather than decide.
+#[test]
+fn the_reach_reader_decides_what_explicit_bfs_does() {
+    use super::reach::{differs, unreached};
+    use super::read::{Reader, Stop};
+    use crate::lifecycle::cone::Target;
+    use crate::lifecycle::types::{At, CmpOp, ModelRef, Pred, Reach, Site, Term};
+
+    let root = crate::lifecycle::tests::repo_root();
+    let corpus = root.join("crates/rdra-ish-cli/tests/engine_corpus");
+    let list = |p: std::path::PathBuf| std::fs::read_to_string(p).expect("a list");
+    let lines = |text: String| -> Vec<String> {
+        (text.lines().map(str::trim))
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+            .map(str::to_string)
+            .collect()
+    };
+    let samples = lines(list(root.join("samples.txt")));
+    let cases = lines(list(corpus.join("CASES")));
+    // A domain sample takes long to build in debug, for the same shapes.
+    let small = |l: &&String| l.starts_with("samples/formal-verification/");
+    let files = (samples.iter().filter(small).map(|l| root.join(l)))
+        .chain(cases.iter().map(|c| corpus.join(format!("{c}.rdra"))));
+    let (mut holds, mut violated) = (0, 0);
+    let (mut stopped, mut seen) = (0, std::collections::HashSet::new());
+    for file in files {
+        let Ok(p) = crate::load_project(std::slice::from_ref(&file), None) else {
+            continue;
+        };
+        let bounds = Bounds::uniform(std::num::NonZeroU8::new(2).unwrap(), 2);
+        let ts = TransitionSystem::build(&p.model, bounds, &Scope::ALL).ts;
+        for e in ts.entity_ids() {
+            let cone = ts.target_cone(Target::Entity(e));
+            let mut sys = ts.restrict_to(&cone.vars, &cone.keep);
+            let e = sys.local_entity(ts.entity(e).key);
+            let values = sys.state_model_values(e);
+            if values.is_empty() {
+                continue;
+            }
+            let budget = Budget::work(100_000);
+            match reach(&sys, budget, None) {
+                Ok(r) if r.count <= 200 => {}
+                _ => continue,
+            }
+            let is = |(var, v): (_, _)| {
+                let at = At::Bound(0);
+                Pred::Cmp(Term::Slot { var, at }, CmpOp::Eq, Term::Lit(v))
+            };
+            sys.reach = (values.iter())
+                .flat_map(|&from| values.iter().map(move |&to| (from, to)))
+                .map(|(from, to)| Reach {
+                    name: format!("{from:?} to {to:?}"),
+                    binders: vec![e],
+                    link: is(from),
+                    goal: is(to),
+                    site: Site::new(ModelRef::Synthesized, &None),
+                })
+                .collect();
+            let run = sys.clone().run(Caps::new(usize::MAX, usize::MAX));
+            assert!(run.complete);
+            for i in 0..sys.reach.len() {
+                let what = format!("{} {}", file.display(), sys.reach[i].name);
+                let want = sys.reach_failure(i, &run.graph());
+                let mut r = reach(&sys, budget, None).expect("within the budget");
+                let got = unreached(&sys, &mut r, i, true);
+                match (&got, &want) {
+                    (Ok(None), None) => holds += 1,
+                    (Ok(Some(got)), Some(_)) => {
+                        assert_eq!(differs(&sys, i, &run, got), None, "{what}");
+                        violated += 1;
+                        let again = unreached(&sys, &mut r, i, false).map(|x| x.is_some());
+                        assert_eq!(again, Err(Stop::Found(Reader::Reach)), "{what}");
+                    }
+                    _ => panic!(
+                        "{what}: {:?}, explicit BFS {want:?}",
+                        got.map(|x| x.is_some())
+                    ),
+                }
+                if seen.insert((file.clone(), e)) {
+                    let mut r = reach(&sys, budget, None).expect("within the budget");
+                    r.mdd.make_at_most(r.mdd.made());
+                    match unreached(&sys, &mut r, i, true) {
+                        Err(Stop::Wide) => stopped += 1,
+                        // It needed no node the set did not hold.
+                        other => assert_eq!(
+                            other.map(|x| x.is_some()),
+                            Ok(want.is_some()),
+                            "{what}: out of nodes"
+                        ),
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        holds >= 100 && violated >= 100 && stopped >= 20,
+        "{holds} hold, {violated} violated, {stopped} stopped"
+    );
 }

@@ -587,12 +587,16 @@ jobs:
           # explicit BFS's at the trace's last state (`symbolic_traces`).
           RDRA_ISH_SHADOW_STATS=1 target/release/rdra-ish verify --no-prove crates/rdra-ish-cli/tests/engine_corpus/cone_reduced_loop_unreached.rdra 2>&1 >/dev/null \
             | grep '^shadow: compared/skipped/stopped ' >> shadow-stats.txt || true
+          # can_reach_unmet's goal fails: the engine's violation is held to explicit BFS's, the
+          # length of its trace and what the goal reads from its end (`symbolic_reach`).
+          RDRA_ISH_SHADOW_STATS=1 target/release/rdra-ish verify --no-prove samples/formal-verification/can_reach_unmet.rdra 2>&1 >/dev/null \
+            | grep '^shadow: compared/skipped/stopped ' >> shadow-stats.txt || true
           # A cone stopped at the state cap names what its states vary in, read off them in
           # one pass (`cap_growth`); no run above stops at a cap.
           RDRA_ISH_SHADOW_STATS=1 target/release/rdra-ish check --max-states 3 samples/formal-verification/order.rdra 2>&1 >/dev/null \
             | grep '^shadow: compared/skipped/stopped ' >> shadow-stats.txt || true
           cat shadow-stats.txt
-          test "$(wc -l < shadow-stats.txt)" -eq 17
+          test "$(wc -l < shadow-stats.txt)" -eq 18
           python3 - <<'EOF'
           import collections, re
           runs = []

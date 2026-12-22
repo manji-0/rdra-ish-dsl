@@ -55,26 +55,85 @@ impl TransitionSystem {
         }
         let (at, binding, present) = worst?;
         graph.forward(&mut adjacency);
+        Some((
+            at,
+            self.stuck_at(r, graph, &adjacency, at, &binding, &present),
+        ))
+    }
+
+    /// The violation at state `at` for `binding`, when no path from there reaches the goal: what
+    /// the symbolic engine's is held to (`symbolic/reach.rs`).
+    #[cfg(any(test, feature = "shadow"))]
+    pub(crate) fn reach_failure_at(
+        &self,
+        i: usize,
+        graph: &Graph,
+        at: u32,
+        binding: &[u8],
+    ) -> Option<StateDiag> {
+        let r = &self.reach[i];
+        let present: Vec<bool> = (graph.states.iter())
+            .map(|s| self.all_present(&r.binders, binding, &s))
+            .collect();
+        let mut adjacency = graph.backward();
+        graph.forward(&mut adjacency);
+        let s = graph.states.at(at as usize);
+        let confined = adjacency.forward_from(at, |to| present[to as usize]);
+        let meets = |&k: &u32| self.holds_for(&r.goal, binding, &graph.states.at(k as usize));
+        let stuck = present[at as usize]
+            && self.holds_for(&r.link, binding, &s)
+            && !confined.iter().any(meets);
+        stuck.then(|| self.stuck_at(r, graph, &adjacency, at, binding, &present))
+    }
+
+    fn stuck_at(
+        &self,
+        r: &super::types::Reach,
+        graph: &Graph,
+        adjacency: &super::explore::Adjacency,
+        at: u32,
+        binding: &[u8],
+        present: &[bool],
+    ) -> StateDiag {
         // The states reachable from `at` through states where the instance is present.
         let confined = adjacency.forward_from(at, |to| present[to as usize]);
-        let diag = StateDiag::GoalUnreachable {
+        let readings = self.goal_readings(
+            r,
+            binding,
+            confined.iter().map(|&s| graph.states.at(s as usize)),
+        );
+        self.goal_unreachable(r, binding, confined.len(), readings)
+    }
+
+    /// The violation of `r` for `binding`, confined to `states` states where the goal reads
+    /// `confined`. The trace is left empty for the caller.
+    pub(super) fn goal_unreachable(
+        &self,
+        r: &super::types::Reach,
+        binding: &[u8],
+        states: usize,
+        confined: Vec<String>,
+    ) -> StateDiag {
+        StateDiag::GoalUnreachable {
             name: r.name.clone(),
             instance: r
                 .binders
                 .iter()
-                .zip(&binding)
+                .zip(binding)
                 .map(|(e, slot)| self.inst(*e, usize::from(*slot)))
                 .collect(),
-            confined: self.goal_readings(
-                r,
-                &binding,
-                confined.iter().map(|&s| graph.states.at(s as usize)),
-            ),
-            states: confined.len(),
+            confined,
+            states,
             site: r.site.clone(),
             trace: Trace::default(),
-        };
-        Some((at, diag))
+        }
+    }
+
+    /// The index of the `can_reach` named `name` in this system, a cone that holds what it reads.
+    pub(super) fn local_reach(&self, name: &str) -> usize {
+        (self.reach.iter())
+            .position(|r| r.name == name)
+            .expect("the cone holds what the property reads")
     }
 
     fn all_present(&self, binders: &[EntId], binding: &[u8], s: &StateSlice) -> bool {
@@ -84,7 +143,7 @@ impl TransitionSystem {
             .all(|(e, slot)| s.is_present(self, *e, usize::from(*slot)))
     }
 
-    fn holds_for(&self, pred: &Pred, binding: &[u8], s: &StateSlice) -> bool {
+    pub(super) fn holds_for(&self, pred: &Pred, binding: &[u8], s: &StateSlice) -> bool {
         let mut env = Env::new(&[]);
         env.bound = binding.to_vec();
         self.eval(pred, s, &mut env)
@@ -93,7 +152,7 @@ impl TransitionSystem {
     /// What the goal reads of the bound instances in each of `states`, one line per distinct
     /// reading in the order first seen: `status = on_hold`, or `Order#1.status = on_hold`
     /// with more than one binder.
-    fn goal_readings(
+    pub(super) fn goal_readings(
         &self,
         r: &super::types::Reach,
         binding: &[u8],
