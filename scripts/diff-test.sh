@@ -41,6 +41,8 @@ release_only=(
   a_proof_is_the_same_on_any_number_of_solvers
   the_symbolic_engine_asks_past_fifty_thousand_projections_within_its_cost_guard
   a_readers_rows_are_bounded_by_the_memory_limit
+  the_symbolic_engine_stops_at_its_work_budget_at_any_number_of_jobs
+  the_symbolic_engine_decides_a_cone_explicit_bfs_cannot_fit_in_memory_without_running_it
 )
 filter=$(printf ' | test(%s)' "${release_only[@]}")
 filter="not (${filter# | }) and not binary_id(rdra-ish-cli::diagram_contract)"
