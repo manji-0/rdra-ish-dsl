@@ -3861,7 +3861,16 @@ fn a_liveness_property_explicit_bfs_can_finish_is_decided_on_the_set_first() {
             on.1
         );
     }
-    assert_eq!(without_engine_lines(on), without_engine_lines(off));
+    let off = without_engine_lines(off);
+    assert_eq!(without_engine_lines(on), off);
+    // A search past its nodes leaves the cone to explicit BFS too.
+    let short = verify_engine(&dir, &path, &["--work", "1000"], false);
+    assert!(
+        (short.1).contains("symbolic: liveness stopped fits=true\n"),
+        "{}",
+        short.1
+    );
+    assert_eq!(without_engine_lines(short), off);
 }
 
 /// A shared cone past the 4,294,967,295 states explicit BFS numbers with a broken rule is

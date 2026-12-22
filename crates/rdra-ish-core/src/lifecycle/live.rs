@@ -132,11 +132,14 @@ impl LiveRun {
             On::Set(on) => {
                 let (ts, set) = *on;
                 let fits = set.fits();
-                match set.lasso(&ts, i, fairness) {
-                    Ok((_, Some(_))) | Err(_) if fits => {
-                        let run = ts.run_live_explicit(caps, caps, alone);
-                        return run.decide_liveness(i, fairness);
-                    }
+                let got = set.lasso(&ts, i, fairness);
+                if fits && !matches!(got, Ok((_, None))) {
+                    // The explicit run gets the room the set held.
+                    drop(got);
+                    let run = ts.run_live_explicit(caps, caps, alone);
+                    return run.decide_liveness(i, fairness);
+                }
+                match got {
                     Ok((set, found)) => {
                         // The graph's search holds the set's verdict to its own (`liveness_twin`).
                         #[cfg(feature = "shadow")]
