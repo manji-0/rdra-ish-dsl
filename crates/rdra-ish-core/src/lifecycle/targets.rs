@@ -15,7 +15,7 @@ use super::types::{
     Site, Term, VarKind,
 };
 use super::view::{entity_view, AbstractValue, EntityStateResult};
-use super::work::{After, OverWork, WorkStop};
+use super::work::{After, EngineStop, OverWork, WorkStop};
 use super::{QuotientCache, TransitionSystem};
 use crate::memory::{watch, MemoryPool, MemorySize, Watched};
 use crate::model::{EntityKey, SemanticModel};
@@ -64,7 +64,8 @@ impl ConePlan {
     /// there, or stops for any other reason, is the cone's run. A run the caps stop is
     /// dropped, and the engine decides the cone again without the guard, as one explicit BFS
     /// cannot finish; when it cannot, the cone runs explicitly under its own caps, but for one
-    /// the engine left at its work budget, which explicit BFS runs as `run_after_engine` says.
+    /// the engine left at its work budget or the memory limit, which explicit BFS runs as
+    /// `run_after_engine` says.
     ///
     /// An explicit run that stops at the memory limit where the engine left the cone to it
     /// (`Fallback::fits_bfs`), as explicit BFS was to finish it, is dropped too, and the
@@ -75,7 +76,7 @@ impl ConePlan {
     fn run(self, whole: &TransitionSystem, targets: &[Target]) -> Explored {
         if !super::symbolic::enabled() {
             return Explored {
-                run: self.explicit(None),
+                run: self.explicit(EngineStop::default()),
                 set: None,
             };
         }
@@ -106,7 +107,7 @@ impl ConePlan {
         };
         let why = left.why;
         let started = std::time::Instant::now();
-        let run = self.explicit(self.over_work(left).map(|w| w.after_capped(tried)));
+        let run = self.explicit(EngineStop::of(left, self.caps).after_capped(tried));
         if why.before_engine() {
             super::symbolic::beside(&run, self.caps, started.elapsed());
         }
@@ -117,15 +118,10 @@ impl ConePlan {
         match self.decide(whole, targets, Engine::MemoryLimit) {
             Ok(decided) => self.on_set(decided),
             Err(left) => Explored {
-                run: self.explicit(self.over_work(left)),
+                run: self.explicit(EngineStop::of(left, self.caps)),
                 set: None,
             },
         }
-    }
-
-    /// The engine's stop, when it is at its work budget.
-    fn over_work(&self, left: super::symbolic::Left) -> Option<OverWork> {
-        OverWork::of(left, self.caps)
     }
 
     /// The engine's run of the cone for `targets`, ids of `whole` (`symbolic::decide`).
@@ -171,21 +167,26 @@ impl ConePlan {
         }
     }
 
-    fn explicit(&self, engine: Option<OverWork>) -> ComponentRun {
+    fn explicit(&self, engine: EngineStop) -> ComponentRun {
         (self.system.clone()).run_after_engine(self.caps, self.checks.clone(), engine)
     }
 }
 
-impl OverWork {
-    pub(super) fn of(left: super::symbolic::Left, caps: Caps) -> Option<OverWork> {
+impl EngineStop {
+    pub(super) fn of(left: super::symbolic::Left, caps: Caps) -> EngineStop {
         let units = super::symbolic::work_of(caps);
-        left.at_work.map(|seen| OverWork {
-            units,
-            seen,
-            tried: false,
-        })
+        EngineStop {
+            work: left.at_work.map(|seen| OverWork {
+                units,
+                seen,
+                tried: false,
+            }),
+            memory: left.why.at_memory(),
+        }
     }
+}
 
+impl OverWork {
     /// Whether explicit BFS cannot finish `ts` under `caps`, which cap such a run
     /// (`Caps::capped_over_work`): the engine counted more states of
     /// it than such a run ends at (`symbolic::Room::most_states`), or a run under
@@ -203,18 +204,21 @@ impl TransitionSystem {
     }
 
     /// The explicit run of this system under `caps`, evaluating `checks`, once the symbolic
-    /// engine left it to explicit BFS: at its work budget when `engine` says so. A cone the
+    /// engine left it to explicit BFS, where `engine` says. A cone the
     /// engine counted past what explicit BFS can finish (`OverWork::past_bfs`) runs under
     /// `guard_capped`, as one the cost guard stopped does, in place of running to the memory
     /// limit: it reports the violations it meets, and one those caps stop is not decided for
-    /// want of work (`BfsStop::CannotFinish`).
-    pub fn run_after_engine(
-        self,
-        caps: Caps,
-        checks: Checks,
-        engine: Option<OverWork>,
-    ) -> ComponentRun {
-        let Some(over) = engine else {
+    /// want of work (`BfsStop::CannotFinish`). After a stop at the memory limit the run ends
+    /// at the most states explicit BFS finishes a run at (`symbolic::bfs_states`), as at the
+    /// memory limit (`Caps::states_past_memory`): the engine's stop does not say how many states
+    /// the cone holds, and a run of small states may go on long within the limit.
+    pub fn run_after_engine(self, caps: Caps, checks: Checks, engine: EngineStop) -> ComponentRun {
+        let caps = Caps {
+            states_past_memory: (engine.memory && caps.capped_over_work)
+                .then(super::symbolic::bfs_states),
+            ..caps
+        };
+        let Some(over) = engine.work else {
             return self.run_checking(caps, checks);
         };
         let capped = match over.past_bfs(&self, caps) {
@@ -324,15 +328,15 @@ pub struct LeftToBfs {
     /// the memory limit is dropped, and the cone goes to
     /// `TransitionSystem::decide_at_memory_limit`.
     pub fits: bool,
-    /// The engine's stop, when it is at its work budget (`TransitionSystem::run_after_engine`).
-    pub work: Option<OverWork>,
+    /// Where the engine stopped (`TransitionSystem::run_after_engine`).
+    pub stop: EngineStop,
 }
 
 impl LeftToBfs {
     fn of(left: super::symbolic::Left, caps: Caps) -> LeftToBfs {
         LeftToBfs {
             fits: left.why.fits_bfs(),
-            work: OverWork::of(left, caps),
+            stop: EngineStop::of(left, caps),
         }
     }
 }
@@ -455,7 +459,7 @@ fn shadow_shared_cone(plan: &ConePlan, shared: &ComponentRun) {
         },
         ..plan.clone()
     }
-    .explicit(None);
+    .explicit(EngineStop::default());
     assert!(
         fresh.complete && fresh.same_graph(shared) && fresh.checks() == shared.checks(),
         "shadow: run_cones: the run of an earlier cone with an equal plan ({} states, {} moves) is not a fresh run of this cone's system over {:?} ({} states, {} moves, complete {})",

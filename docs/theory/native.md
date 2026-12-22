@@ -754,7 +754,7 @@ projection past the memory pool (or past 2^20 rows, `ROW_CAP`, in a run with no 
 numbers name, a reduced cone whose
 reader would read an `S` action, or an `S` cell beside the moves of a T action learned split
 (the moves read there are the raw ones, whose `S` cells are the source's), a give-up (`symbolic/learn.rs::GaveUp`: the work budget
-(`symbolic/mod.rs::work_of`: `--work`, by default 10^8 units of 2 × projections + relation cells / 40 + 2 × nodes made, `symbolic/learn.rs::work`), the
+(`symbolic/mod.rs::work_of`: `--work`, by default 5 × 10^8 units, and on an S 10^8 (`s_work_of`), of 2 × projections + relation cells / 40 + 2 × nodes made, `symbolic/learn.rs::work`), the
 cost guard, the memory pool, a diagram past the most nodes its `u32` numbers name (`symbolic/mdd.rs::id_room`), a count past
 `u128::MAX`, moves the two-fill check rejects, a value outside its cell's domain, a class the
 reduction's tables do not hold), and a failed certificate, which a `shadow` build turns into a
@@ -770,7 +770,9 @@ guard stops runs explicitly under the caps that rule sets and the cost cap
 (`symbolic/fit.rs::cost_cap()`, 8,000,000 states), the time term of a run whose count is
 not known (`targets.rs::guard_capped`), as does one the engine left at its work budget having
 counted more states than explicit BFS can finish, or after such a run had stopped
-(`targets.rs::TransitionSystem::run_after_engine`, in `verify` alone), which is `not decided` when those caps stop it; and, for the guard,
+(`targets.rs::TransitionSystem::run_after_engine`, in `verify` alone), which is `not decided` when those caps stop it, and one the engine left at the memory pool
+runs to at most `symbolic::bfs_states()` states, where it stops as at the memory limit
+(`explore/mod.rs::Caps::states_past_memory`, in `verify` alone); and, for the guard,
 when they stop it (`ComponentRun::past_room`) the engine decides it again without the guard
 (`targets.rs::ConePlan::run`, and for the safety pass and the value-classes retry
 `TransitionSystem::decide_past_room` and `classes.rs::TransitionSystem::from_set_past_room`);
