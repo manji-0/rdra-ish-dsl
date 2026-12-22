@@ -131,6 +131,10 @@ impl ListKind {
             | ListKind::BucRoles
             | ListKind::Transition
             | ListKind::ScreenTransition
+            | ListKind::Effect
+            | ListKind::EventFlow
+            | ListKind::FlowStep
+            | ListKind::Value
             | ListKind::Surface => Reads::Declared,
         }
     }

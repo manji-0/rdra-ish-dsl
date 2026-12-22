@@ -2359,15 +2359,15 @@ only, Markdown the header and separator, JSON `[]`. **Exit codes:** `0`; `1` on 
 |---|---|
 | `actor` | `id,label,description` |
 | `buc` | `id,label,business,usecases,description` (use cases in declaration order) |
-| `usecase` | Preconditions, guards, postconditions, alternatives, errors, then `description,bucs,screens,apis` |
+| `usecase` | Preconditions, guards, postconditions, alternatives, errors, then `description,bucs,screens,apis,actors,permissions,media`; see [Links](#list-links) |
 | `goal` | `id,label,metric,baseline,target,window,description,requirements` (achieving requirements, `\|`-joined) |
 | `requirement` | Requirement metadata, ending `rationale,goals,bucs,description` (`\|`-joined) |
 | `adr` | Decision metadata and the targets of `decides` |
 | `adr-impact` | One row per pair of an ADR and a target |
 | `nfr`, `constraint` | Non-functional metadata |
 | `quality`, `flow`, `step`, `system`, `variation`, `screen`, `event`, `timer` | Id and label |
-| `field` | Field metadata and `Entity.column` mappings |
-| `api` | API contract metadata: `api_id,api_label,method,path,idempotency,mode,auth_scheme` |
+| `field` | Field metadata, `Entity.column` mappings, then `screens`; see [Links](#list-links) |
+| `api` | API contract metadata: `api_id,api_label,method,path,idempotency,mode,auth_scheme`, then `request,responses,errors,permissions`; see [Links](#list-links) |
 | `dto` | DTO fields |
 | `entity` | Each column with type, PK / unique / index / FK flags, FK optionality and actions, checks, soft-delete / history / tenant markers, derived expressions |
 | `condition` | The `holds` body, the variations and state models it combines (from the body, or `combines` when there is none), and the `applies_to` targets |
@@ -2378,6 +2378,10 @@ only, Markdown the header and separator, JSON `[]`. **Exit codes:** `0`; `1` on 
 | `buc-roles` | See below |
 | `transition` | See below |
 | `screen-transition` | See below |
+| `effect` | See below |
+| `event-flow` | See below |
+| `flow-step` | See below |
+| `value` | See below |
 | `surface` | See [Surface text](#surface-text) |
 
 **`--kind buc-roles`** is a matrix: rows are the actors, then the external systems, each by
@@ -2402,6 +2406,63 @@ containing BUC (an event- or timer-started use case: direct `performs` only); `s
 of the BUCs that contain that use case, `|`-joined; `site` is the `navigates` `file:line`. The
 dashed business-order edges of `diagram --kind screen` are not transitions the UI offers, and
 are not listed. With `--format json` every cell is a string, as in the other kinds.
+
+### List links
+
+The last columns of three kinds hold ids, `|`-joined:
+
+- `usecase`: `actors` are its direct performers plus those of each containing BUC (an event-
+  or timer-started use case: direct `performs` only); `permissions` and `media` are those
+  `requires_permission` and `requires_medium` declare on the use case, not on its APIs.
+- `api`: `request`, `responses` and `errors` are the DTOs of `request`, `response` and
+  `error_response` (the DSL declares no status code); `permissions` are its
+  `requires_permission`.
+- `field`: `screens` are the screens that `contains` it. A DTO declares its own fields and
+  contains no `field`; `list --kind dto` lists them.
+
+### Implementation facts
+
+`effect`, `event-flow`, `flow-step` and `value` list what a use case's implementation reads
+from the model and the other kinds do not carry. `site` is `file:line`; several values are
+`|`-joined.
+
+**`--kind effect`** is one row per declared write, in declaration order:
+`usecase,op,entity,column,from,to,via,condition,site`.
+
+| `op` | Declaration | `column`, `from`, `to` |
+|---|---|---|
+| `create`, `update`, `delete` | `creates`, `updates`, `deletes` | All empty |
+| `set` | `sets`, or a `drives` of a value equality | `to` is `present`, `null`, `true`, a number, an enum value id, or the source of a copy or addition (`Order.total`, `Order.total + 1`) |
+| `transition` | `transitions` (one row per source) | Value ids |
+| `choose` | `chooses` | `to` is the value id, empty when any value may follow |
+| `drive` | `drives` of a comparison | `to` is `stock < selling is true` |
+| `link`, `relink`, `unlink` | `links`, `relinks`, `unlinks` | `entity` is the child, `column` its key columns, `to` the parent entity |
+
+A `creates`, `updates` or `deletes` declared on an API has one row per use case that
+`invokes` it, with the API id in `via`; `usecase` is empty when none does. `condition` is the
+body of the declaration's `.when(Cond)`, as `--kind condition` prints it. A condition that
+`applies_to` puts on the whole use case is in `--kind condition`, not here.
+
+**`--kind event-flow`** is one row per `raises` and `triggers`, in declaration order:
+`event,event_label,event_kind,direction,node_kind,node,bucs,site`. `event_kind` is `event` or
+`timer`. `direction` is `raised_by` (`node` raises the event) or `starts` (the event starts
+`node`; for an external system, is delivered to it). `node_kind` is `usecase`, `buc` or
+`extsystem`; `bucs` are the node itself for a BUC, the BUCs that contain a use case, and empty
+for an external system.
+
+**`--kind flow-step`** is one row per step of a flow:
+`flow,flow_label,bucs,step,step_label,actors,usecases,apis,events,next,branches,exceptions,repeats,site`.
+Flows are in declaration order, and steps in the order the flow `contains` them; a step no
+flow contains comes last, with `flow` empty. `actors` `performs` the step; `usecases`, `apis`
+and `events` (timers included) are what it `covers`; `next`, `branches`, `exceptions` and
+`repeats` are the targets of its `precedes`, `branches`, `excepts` and `repeats`. `site` is
+the step's declaration.
+
+**`--kind value`** is one row per value of each `Enum` or variation column, by entity id, then
+column and value in declaration order: `entity,column,type,value,label,is_default,site`.
+`type` is the variation id, empty for an inline `Enum`; `label` is empty when the value
+declares none; `is_default` is `true` for the column's `@default`. `site` is the column of an
+inline `Enum`, and the declaration of a variation. A variation no column uses is not listed.
 
 ### Surface text
 

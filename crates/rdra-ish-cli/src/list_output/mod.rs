@@ -6,22 +6,30 @@ use rdra_ish_core::LintIssue;
 use crate::cli::{ListFormat, ListKind};
 mod access;
 mod buc_roles;
+mod effects;
 mod elements;
+mod event_flows;
+mod flow_steps;
 mod node_ref;
 mod render;
 mod screen_transitions;
 mod transitions;
+mod values;
 
 use access::{format_actor_permission_audit, format_business_inputs, format_permission_callables};
 use buc_roles::format_buc_roles;
+pub(crate) use effects::format_effects;
 pub(crate) use elements::{
     format_actors, format_adr_impacts, format_adrs, format_apis, format_bucs, format_conditions,
     format_constraints, format_dtos, format_entities, format_fields, format_goals, format_nfrs,
     format_requirements, format_rules, format_usecases,
 };
+pub(crate) use event_flows::format_event_flows;
+pub(crate) use flow_steps::format_flow_steps;
 use render::{format_rows, format_sorted_id_labels};
 pub(crate) use screen_transitions::format_screen_transitions;
 pub(crate) use transitions::format_transitions;
+pub(crate) use values::format_values;
 
 macro_rules! list_id_label {
     ($model:expr, $field:ident, $format:expr, $label:expr) => {
@@ -91,6 +99,10 @@ pub(crate) fn list_elements(
         ListKind::BucRoles => format_buc_roles(model, format),
         ListKind::Transition => format_transitions(model, None, format),
         ListKind::ScreenTransition => format_screen_transitions(model, None, format),
+        ListKind::Effect => format_effects(model, None, format),
+        ListKind::EventFlow => format_event_flows(model, None, format),
+        ListKind::FlowStep => format_flow_steps(model, None, format),
+        ListKind::Value => format_values(model, None, format),
         ListKind::Surface => Ok(rdra_ish_core::Surface::of(model).text()),
     }
 }
