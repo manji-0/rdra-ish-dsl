@@ -100,7 +100,8 @@ const FANOUT_SAMPLES: u128 = 64;
 
 /// The moves a state of the set so far has, which the cost guard weighs a state of explicit BFS
 /// by. A state took explicit BFS about 0.25 us and 0.05 more a move (2026-12-22, 84 runs of
-/// 20,000 states or more, 3 to 49 moves a state; median error 14%), so a state of over 15 moves
+/// 20,000 states or more, 3 to 49 moves a state; median error 14%), and the move generator
+/// alone 0.04 to 0.05 a move on sets of up to 1,950 moves a state, so a state of over 15 moves
 /// costs more than the guard's 1. Below that the weight stays 1: a lower one stops
 /// food-permit-ops' winning cone of 138,298 states.
 ///
@@ -125,20 +126,22 @@ impl Fanout {
         (top_first, fill): (&[usize], &[u8]),
         (calls, relwork): (u128, u128),
         scratch: &mut Slot,
-    ) -> Result<bool, GaveUp> {
+    ) -> bool {
         if !over_cost(calls, relwork, count) {
-            return Ok(false);
+            return false;
         }
         if self.of == 0 || count / 2 >= self.at {
+            // With no room for the read a state weighs 1, and the guard stops the engine.
             if !scratch.set(m.walk_bytes::<(u32, u128)>()) {
-                return Err(GaveUp::Memory);
+                return true;
             }
             let of = count.min(FANOUT_SAMPLES);
+            assert!(of > 0, "the set holds the initial states");
             self.moves = super::fit::moves_of_samples(ts, (m, root, count), top_first, fill, of);
             (self.of, self.at) = (of, count);
             scratch.set(0);
         }
-        Ok(over_cost(calls, relwork, self.explicit(count)))
+        over_cost(calls, relwork, self.explicit(count))
     }
 
     /// What explicit BFS would spend on `count` states, in the guard's units, by the moves read
@@ -870,7 +873,7 @@ pub(super) fn reach_refined(
             if budget.guards(count) {
                 let set = (&m, cur, count);
                 let cells = (&layout.top_first[..], &learner.fills[0][..]);
-                if fanout.stops(ts, set, cells, (asking, relwork), &mut scratch)? {
+                if fanout.stops(ts, set, cells, (asking, relwork), &mut scratch) {
                     return Err(GaveUp::Cost);
                 }
             }
@@ -914,7 +917,7 @@ pub(super) fn reach_refined(
         if budget.guards(count) {
             let set = (&m, cur, count);
             let cells = (&layout.top_first[..], &learner.fills[0][..]);
-            if fanout.stops(ts, set, cells, (calls as u128, relwork), &mut scratch)? {
+            if fanout.stops(ts, set, cells, (calls as u128, relwork), &mut scratch) {
                 return Err(GaveUp::Cost);
             }
         }

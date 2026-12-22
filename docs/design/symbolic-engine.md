@@ -688,8 +688,11 @@ the set so far:
   guard reads the moves of 64 states spread evenly over the set so far by rank
   (`fit::moves_of_samples`), only once the work passes the set at 1 a state, and again once the
   set has doubled since: 0.05 to 0.35 ms a read on the samples and panels, 3 ms on
-  clinic-ops' S of `Charge` at three instances, whose states have about 900 moves. A cone that
-  stays under pays nothing. The weight is never below 1: one of 0.25 + 0.05 × moves alone stops
+  clinic-ops' S of `Charge` at three instances, where the 73,444 states so far have about 900
+  moves each. A cone that stays under pays nothing. The set so far can have far more moves a
+  state than the first states explicit BFS reaches (about 10 on that S), and more than the 49 the
+  weight was fitted to; there the move generator alone took 0.04 to 0.05 µs a move, on sets of
+  up to 1,950 moves a state. The weight is never below 1: one of 0.25 + 0.05 × moves alone stops
   clinic-ops' cone of 78,752 states and food-permit-ops' of 138,298, which the engine wins.
 - **No node term.** Saturation's nodes cost 0.9 to 2.3 µs each, but food-permit-ops'
   winning cone of 4.8 M states makes more nodes than its count in its early rounds, so a node
