@@ -281,7 +281,7 @@ enum Engine {
 }
 
 /// Whether `run` stopped at the memory limit.
-fn met_memory_limit(run: &ComponentRun) -> bool {
+pub(super) fn met_memory_limit(run: &ComponentRun) -> bool {
     matches!(stopped_at(run), Some(UndecidedWhy::MemoryCap(..)))
 }
 
@@ -1828,16 +1828,19 @@ impl TransitionSystem {
 
     /// The `VacuousRule` of property `i` on a run of its cone, reduced or not.
     pub fn property_vacuity(&self, i: usize, run: &impl StoredRun) -> Option<Diag> {
-        let property = &self.properties[i];
         let sys = run.system();
+        let name = &self.properties[i].name;
         let unmet = match run.decided_from_set() {
-            true => run.unmet_from_set(&property.name)?,
-            false => {
-                let local = sys.properties.iter().find(|p| p.name == property.name)?;
-                sys.unmet_on_run(local, run)?
-            }
+            true => run.unmet_from_set(name)?,
+            false => sys.unmet_on_run(sys.properties.iter().find(|p| p.name == *name)?, run)?,
         };
-        Some(Diag {
+        Some(self.vacuous_diag(i, unmet))
+    }
+
+    /// The `VacuousRule` of property `i`, whose premise `unmet` no reachable state meets.
+    pub(super) fn vacuous_diag(&self, i: usize, unmet: UnmetPremise) -> Diag {
+        let property = &self.properties[i];
+        Diag {
             entities: property
                 .binders
                 .iter()
@@ -1850,7 +1853,7 @@ impl TransitionSystem {
                 one_instance: self.most_slots() == 1,
                 site: property.site.clone(),
             },
-        })
+        }
     }
 }
 

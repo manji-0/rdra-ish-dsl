@@ -36,7 +36,7 @@ use crate::lifecycle::TransitionSystem;
 
 use super::certify::Failed;
 use super::deadlock::{deadlocks_at, StuckAt};
-use super::learn::{reach_in, refinement, Budget, GaveUp, Order, Reached};
+use super::learn::{reach_among, Budget, GaveUp, Order, Reached};
 use super::property::PropertyRead;
 use super::reach::{unreached, Unreached};
 use super::read::{
@@ -149,7 +149,7 @@ impl Fallback {
             Fallback::NoTrace => "no_trace".into(),
             Fallback::Uncertified(Failed::Initial) => "uncertified_initial".into(),
             Fallback::Uncertified(Failed::Image(_)) => "uncertified_image".into(),
-            Fallback::Uncertified(Failed::Asked(_)) => "uncertified_asked".into(),
+            Fallback::Uncertified(Failed::Asked) => "uncertified_asked".into(),
             Fallback::Uncertified(Failed::Class) => "uncertified_class".into(),
         }
     }
@@ -378,27 +378,37 @@ fn decide_as(
     targets: &[Target],
     how: How,
 ) -> Result<Decided, Left> {
-    in_orders(sys, how, |order, seen| {
-        decide_in(whole, sys, caps, checks, targets, order, how, seen)
+    in_orders(sys, how, |orders, closed, seen| {
+        decide_in(
+            whole,
+            sys,
+            caps,
+            checks,
+            targets,
+            (how, orders),
+            closed,
+            seen,
+        )
     })
 }
 
-/// What `decide`, given an order of the cells and the most states counted so far, decides of
-/// `sys`, in one order or both, with its stats line.
+/// What `decide` decides of `sys`, with its stats line. It gets the orders its set may be closed
+/// in, sets the one it was, and raises the most states counted so far.
 pub(super) fn in_orders(
     sys: &TransitionSystem,
     how: How,
-    mut decide: impl FnMut(Order, &mut u128) -> Result<Decided, Fallback>,
+    mut decide: impl FnMut(&[Order], &mut Option<Order>, &mut u128) -> Result<Decided, Fallback>,
 ) -> Result<Decided, Left> {
     let started = Instant::now();
     super::meter::last_held();
-    let order = Order::of(sys);
-    // The most states either order counted: each counts reachable states alone.
+    let mut orders = Order::all(sys);
+    // The most states any order counted: each counts reachable states alone.
     let mut seen = 0;
-    let mut got = decide(order, &mut seen);
-    // A set past the nodes the work budget leaves it, or a set or a reader's diagram past its
-    // pool or what its numbers name, in the bindings' order is decided again in the actions'
-    // (`learn::Order`).
+    // The order the set was closed in, once one was.
+    let mut closed = None;
+    let mut got = decide(&orders, &mut closed, &mut seen);
+    // A certificate or a reader's diagram past its pool or what its numbers name, on the set
+    // closed in one order, is read again on the set closed in another (`learn::Order`).
     let stopped = |got: &Result<Decided, Fallback>| {
         matches!(
             got,
@@ -407,8 +417,12 @@ pub(super) fn in_orders(
     };
     let at_work = |got: &Result<Decided, Fallback>| matches!(got, Err(Fallback::GaveUp(why)) if why.at_work());
     let mut over = at_work(&got);
-    if order == Order::Bindings && stopped(&got) {
-        got = decide(Order::Actions, &mut seen);
+    while let Some(order) = closed.take().filter(|_| stopped(&got)) {
+        orders.retain(|&o| o != order);
+        if orders.is_empty() {
+            break;
+        }
+        got = decide(&orders, &mut closed, &mut seen);
         over |= at_work(&got);
     }
     let what = || match &got {
@@ -450,6 +464,7 @@ pub(super) fn in_orders(
     })
 }
 
+/// `decide_as` with the set closed in one of the orders given, which `closed` is set to;
 /// `most_seen` is raised to the states the engine counted.
 #[allow(clippy::too_many_arguments)]
 fn decide_in(
@@ -458,8 +473,8 @@ fn decide_in(
     caps: Caps,
     checks: &Checks,
     targets: &[Target],
-    order: Order,
-    how: How,
+    (how, orders): (How, &[Order]),
+    closed: &mut Option<Order>,
     most_seen: &mut u128,
 ) -> Result<Decided, Fallback> {
     if caps.views {
@@ -473,7 +488,7 @@ fn decide_in(
     }
     // A run that stops once every check fails keeps no edge list.
     let graph = !caps.stop_when_all_violated;
-    let (mut reached, within) = counted(sys, caps, how, order, graph, most_seen)?;
+    let (mut reached, within) = counted(sys, caps, (how, orders), graph, closed, most_seen)?;
     // A later pass reads a shared cone's complete run: where explicit BFS can finish it, the
     // pass reads its graph. Where it cannot, the pass reads the run decided from the set
     // (`verify`'s `Shared::decide_on`): the verdict on every check, which the readers read,
@@ -574,15 +589,15 @@ fn decide_in(
     })
 }
 
-/// The engine's set of `sys` in `order`, and whether explicit BFS can finish the cone
-/// (`fit.rs`), whose run keeps its edge list when `graph` is set. `most_seen` is raised to the
-/// states the engine counted.
+/// The engine's set of `sys` in one of `orders`, which `closed` is set to, and whether explicit
+/// BFS can finish the cone (`fit.rs`), whose run keeps its edge list when `graph` is set.
+/// `most_seen` is raised to the states the engine counted.
 pub(super) fn counted(
     sys: &TransitionSystem,
     caps: Caps,
-    how: How,
-    order: Order,
+    (how, orders): (How, &[Order]),
     graph: bool,
+    closed: &mut Option<Order>,
     most_seen: &mut u128,
 ) -> Result<(Reached, bool), Fallback> {
     let room = super::Room::of(caps);
@@ -597,12 +612,13 @@ pub(super) fn counted(
     };
     // The engine stops once its set passes the state cap, where explicit BFS stops too.
     let mut seen = 0;
-    let got = reach_in(sys, budget, refinement(), order, caps.memory, &mut seen);
+    let got = reach_among(sys, budget, orders, caps.memory, &mut seen);
     *most_seen = seen.max(*most_seen);
     let reached = got.map_err(|why| match seen > caps.states as u128 {
         true => Fallback::StateCap,
         false => Fallback::GaveUp(why),
     })?;
+    *closed = Some(reached.order);
     // Compared before it narrows: a count past `usize` is past every cap.
     if reached.count > caps.states as u128 {
         return Err(Fallback::StateCap);

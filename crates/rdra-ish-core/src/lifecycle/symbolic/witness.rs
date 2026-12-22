@@ -148,6 +148,34 @@ impl Search {
     ) -> Result<Option<(State, Vec<Step>)>, Stop> {
         let refs: Vec<&[u8]> = self.inits.iter().map(Vec::as_slice).collect();
         let init = ops.m.of_rows(&refs);
+        self.path_between(ts, ops, init, whole, target)
+    }
+
+    /// The steps of a shortest path from `from` to a state of `target` through states of
+    /// `whole`, a set of R that holds `from`: none when `target` holds `from`.
+    /// `Stop::NoTrace` when there is none.
+    pub(super) fn path_from(
+        &self,
+        ts: &TransitionSystem,
+        ops: &mut Ops,
+        from: &State,
+        whole: u32,
+        target: u32,
+    ) -> Result<Vec<Step>, Stop> {
+        let from = ops.m.of_rows(&[&self.row(from)]);
+        let path = self.path_between(ts, ops, from, whole, target)?;
+        path.map(|(_, steps)| steps).ok_or(Stop::NoTrace)
+    }
+
+    /// `find`, from a state of `init`.
+    fn path_between(
+        &self,
+        ts: &TransitionSystem,
+        ops: &mut Ops,
+        init: u32,
+        whole: u32,
+        target: u32,
+    ) -> Result<Option<(State, Vec<Step>)>, Stop> {
         let mut ring = ops.and(target, whole);
         if ring == EMPTY {
             return Ok(None);

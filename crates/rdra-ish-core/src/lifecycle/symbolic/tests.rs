@@ -153,6 +153,46 @@ fn random_rel(seed: &mut u64, doms: &[usize]) -> Rel {
     (levels, tuples)
 }
 
+/// The merge of relations (`Rels::merge`) steps as each of them does, whatever their supports,
+/// and so does the union of relations over one support (`Rels::unite`): saturation under it
+/// reaches the explicit closure, on random relations over random domains.
+#[test]
+fn a_merge_makes_the_moves_of_each_relation() {
+    let mut seed = 13u64;
+    for case in 0..500 {
+        let k = 1 + below(&mut seed, 5);
+        let doms: Vec<usize> = (0..k).map(|_| 1 + below(&mut seed, 3)).collect();
+        let rels: Vec<Rel> = (0..1 + below(&mut seed, 4))
+            .map(|_| random_rel(&mut seed, &doms))
+            .collect();
+        let top_down: Vec<usize> = doms.iter().rev().copied().collect();
+        let all = every_row(&top_down);
+        let init = all[below(&mut seed, all.len())].clone();
+        let mut r = Rels::new();
+        let (mut unite, mut merge) = Default::default();
+        // The first relation's tuples in two halves, united.
+        let (levels, tuples) = rels[0].clone();
+        let (a, b) = tuples.split_at(tuples.len() / 2);
+        let first = match a {
+            [] => r.build(b, &levels),
+            _ => {
+                let (a, b) = (r.build(a, &levels), r.build(b, &levels));
+                r.unite(a, b, &mut unite)
+            }
+        };
+        let merged = rels[1..].iter().fold(first, |acc, (levels, t)| {
+            let next = r.build(t, levels);
+            r.merge(acc, next, &doms, &mut merge)
+        });
+        let want = closure(std::slice::from_ref(&init), &rels, k);
+        let mut m = Mdd::new(doms.clone());
+        let start = m.of_rows(&[&init]);
+        let got = Sat::new(&r, &[merged], k, None).saturate(&mut m, start);
+        let rows: BTreeSet<Vec<u8>> = m.rows(got).into_iter().collect();
+        assert_eq!(rows, want, "case {case}: {rels:?} from {init:?}");
+    }
+}
+
 /// The join of two relations (`Rels::conjoin`) makes the moves of the explicit join of their
 /// tuples, each level stepped by the relations whose support holds it: saturation under it
 /// reaches the explicit closure, on random relations over random domains.
@@ -218,7 +258,7 @@ fn a_conjunction_makes_the_moves_both_relations_make() {
     }
 }
 
-/// The diagram's set operations on the rows they are given: union, projection, count.
+/// The diagram's set operations on the rows they are given: union, difference, projection, count.
 #[test]
 fn a_diagram_holds_the_rows_it_is_given() {
     let mut m = Mdd::new(vec![3, 2, 4]);
@@ -233,6 +273,8 @@ fn a_diagram_holds_the_rows_it_is_given() {
     let mut p = Mdd::new(vec![3, 4]);
     let r = m.project(u, &mut p, &[Some(0), None, Some(1)]);
     assert_eq!(p.rows(r), vec![vec![0, 2], vec![1, 0], vec![3, 1]]);
+    let less = m.minus(u, b, &mut Default::default());
+    assert_eq!(m.rows(less), vec![vec![3, 0, 1]]);
     let mut none = Mdd::new(vec![]);
     assert_eq!(m.project(u, &mut none, &[None, None, None]), ONE);
 }
@@ -341,14 +383,14 @@ fn the_engine_reaches_what_explicit_bfs_reaches() {
         assert!(run.complete, "{rel}");
         // One group per action; `reach`'s own groups; groups split on the way, after some of
         // their moves were learned; and every action split into groups per binding and ways
-        // from the start; each in either order of the cells (`Order`).
+        // from the start; each in every order of the cells (`Order`).
         let refines = [
             Refine::Never,
             Refine::Asked(SPLIT_AT),
             Refine::Asked(2),
             Refine::Always,
         ];
-        let orders = [Order::Actions, Order::Bindings];
+        let orders = [Order::Actions, Order::Bindings, Order::Ways];
         for (refine, order) in refines.into_iter().flat_map(|r| orders.map(|o| (r, o))) {
             let budget = Budget::work(super::WORK);
             let reached = match reach_with(&ts, budget, refine, order) {
@@ -362,7 +404,7 @@ fn the_engine_reaches_what_explicit_bfs_reaches() {
             }
             assert_eq!(certify(&ts, &reached), Ok(()), "{rel} {refine:?}");
             match (refine, order) {
-                (_, Order::Bindings) => {}
+                (_, Order::Bindings | Order::Ways) => {}
                 (Refine::Asked(2), _) => split += reached.refined,
                 (Refine::Always, _) => {
                     refined += reached.refined;
@@ -666,18 +708,26 @@ fn each_reduced_run(ts: &TransitionSystem, what: &str, seen: &mut ReducedSeen) {
         seen.recanon += reached.recanon_calls;
         seen.class += reached.class_calls;
         // Learned split, the set is the same set over the same cells, and certified.
-        let split = Budget {
-            split: true,
-            ..Budget::work(super::WORK)
+        let split = |live| {
+            let budget = Budget {
+                split: true,
+                live,
+                ..Budget::work(super::WORK)
+            };
+            let got = reach(&run.system, budget, None)
+                .unwrap_or_else(|why| panic!("{what}: the engine gave up split: {why:?}"));
+            assert_eq!(got.live, live, "{what}");
+            assert_eq!(got.count, run.states.len() as u128, "{what}: split");
+            for i in 0..run.states.len() {
+                let s = run.states.get(i).expect("a stored state");
+                assert!(got.contains(&s.0), "{what}: split, state {i}");
+            }
+            assert_eq!(certify(&run.system, &got), Ok(()), "{what}: split");
+            got
         };
-        let got = reach(&run.system, split, None)
-            .unwrap_or_else(|why| panic!("{what}: the engine gave up split: {why:?}"));
-        assert_eq!(got.count, run.states.len() as u128, "{what}: split");
-        for i in 0..run.states.len() {
-            let s = run.states.get(i).expect("a stored state");
-            assert!(got.contains(&s.0), "{what}: split, state {i}");
-        }
-        assert_eq!(certify(&run.system, &got), Ok(()), "{what}: split");
+        // In one pass, and in rounds.
+        split(true);
+        let got = split(false);
         if got.split {
             assert_eq!(
                 got.recanon_calls, 0,
@@ -798,7 +848,7 @@ fn the_certificate_fails_a_set_without_an_initial_state_or_an_asked_projection()
         .expect("a group asked something");
     let key = reached.asked[g].iter().next().expect("a key").clone();
     reached.asked[g].remove(&key);
-    assert_eq!(certify(&ts, &reached), Err(Failed::Asked(g)));
+    assert_eq!(certify(&ts, &reached), Err(Failed::Asked));
 }
 
 /// On reduced cones the readers read what explicit BFS's reduced run reads: each entity
@@ -1091,7 +1141,8 @@ fn the_partition_stops_numbering_labels_at_its_block_limit() {
 
 /// The refinement's cost guard stops it with `Stop::Cost` once its map stores, counted across
 /// rounds and compactions, made more nodes than it allows, and lets it finish, with the same
-/// blocks, under a guard past what it makes.
+/// blocks, under a guard past what it makes. What the work budget leaves stops it the same way,
+/// with `Stop::Work`.
 #[test]
 fn the_partition_stops_at_its_cost_guard() {
     use super::partition::{refine, refine_within, Stop};
@@ -1110,15 +1161,20 @@ fn the_partition_stops_at_its_cost_guard() {
     let Ok(whole) = refine(set(), &key, &rises, usize::MAX) else {
         panic!("{rel}: the partition finishes");
     };
-    let got = refine_within(set(), &key, &rises, usize::MAX, 2);
+    let got = refine_within(set(), &key, &rises, usize::MAX, 2, usize::MAX);
     assert!(
         matches!(got, Err(Stop::Cost)),
         "{rel}: two nodes stop the refinement"
     );
-    let Ok(guarded) = refine_within(set(), &key, &rises, usize::MAX, 1 << 30) else {
+    let Ok(guarded) = refine_within(set(), &key, &rises, usize::MAX, 1 << 30, usize::MAX) else {
         panic!("{rel}: a guard past what it makes lets the refinement finish");
     };
     assert_eq!(guarded.blocks, whole.blocks, "{rel}");
+    let got = refine_within(set(), &key, &rises, usize::MAX, 1 << 30, 2);
+    assert!(
+        matches!(got, Err(Stop::Work)),
+        "{rel}: two nodes past the work budget stop the refinement"
+    );
 }
 
 /// A Panel of `k` Bool columns, each set and cleared on its own, whose status goes from open
@@ -1295,10 +1351,10 @@ fn the_pool_stops_the_deadlock_reader() {
             let mut r = reach(&ts, budget, Some(pool(1 << 30))).expect(rel);
             let most = r.meter().most();
             assert!(deadlocks(&ts, &mut r, e, false).is_ok(), "{rel} {e:?}");
-            assert!(
-                r.meter().most() > most,
-                "{rel} {e:?}: the reader holds more than reach did"
-            );
+            // `reach` frees what it learned with, so a small reader can fit where it did.
+            if r.meter().most() <= most {
+                continue;
+            }
             let mut r = reach(&ts, budget, Some(pool(most))).expect("in a pool of its most");
             assert_eq!(
                 deadlocks(&ts, &mut r, e, false),

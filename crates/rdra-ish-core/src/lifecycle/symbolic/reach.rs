@@ -13,11 +13,10 @@ use crate::lifecycle::diag::StateDiag;
 use crate::lifecycle::expr::{State, StateSlice};
 use crate::lifecycle::TransitionSystem;
 
-use super::deadlock::{into, Ops};
+use super::deadlock::{into, Moves, Ops};
 use super::learn::Reached;
 use super::mdd::EMPTY;
 use super::read::{pred_cells, project_rows, Reader, Stop, PRESENT};
-use super::saturate::IDENTITY;
 use super::witness::{on_set, reached_within, Search};
 
 /// A violated `can_reach`: its diagnostic, with a trace, the binding it fails for and the
@@ -39,7 +38,7 @@ pub(super) fn unreached(
     traced: bool,
 ) -> Result<Option<Unreached>, Stop> {
     let p = &ts.reach_properties()[i];
-    let roots: Vec<u32> = r.roots.iter().copied().filter(|&x| x != IDENTITY).collect();
+    let moves = Moves::of(r)?;
     let search = Search::new(ts, r);
     let (level_of, fill) = (r.level_of.clone(), r.fill.clone());
     let present_levels = |b: &[u8]| -> Vec<usize> {
@@ -64,7 +63,7 @@ pub(super) fn unreached(
             }
             let goal = |s: &StateSlice| ts.holds_for(&p.goal, &b, s);
             let goals = set_where(ops, present, &level_of, &fill, &cells(&p.goal), goal)?;
-            let can = into(ops, present, &roots, goals)?;
+            let can = into(ops, present, &moves, goals)?;
             let set = ops.minus(trigger, can);
             if set == EMPTY {
                 continue;

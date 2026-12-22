@@ -49,8 +49,8 @@ pub(crate) fn decide_property(
     caps: Caps,
     how: How,
 ) -> Result<Decided, Left> {
-    in_orders(sys, how, |order, seen| {
-        decide_in(sys, i, caps, how, order, seen)
+    in_orders(sys, how, |orders, closed, seen| {
+        decide_in(sys, i, caps, (how, orders), closed, seen)
     })
 }
 
@@ -58,8 +58,8 @@ fn decide_in(
     sys: &TransitionSystem,
     i: usize,
     caps: Caps,
-    how: How,
-    order: Order,
+    (how, orders): (How, &[Order]),
+    closed: &mut Option<Order>,
     seen: &mut u128,
 ) -> Result<Decided, Fallback> {
     if caps.deadline.is_some() {
@@ -69,7 +69,7 @@ fn decide_in(
     if kind.is_liveness() {
         return Err(Fallback::Liveness);
     }
-    let (mut reached, within) = counted(sys, caps, how, order, true, seen)?;
+    let (mut reached, within) = counted(sys, caps, (how, orders), true, closed, seen)?;
     let certified = certify_set(sys, &reached)?;
     let traced = !within || cfg!(feature = "shadow");
     let read = read_property(sys, &mut reached, i, caps, traced)?;

@@ -12,10 +12,12 @@
 //! gives up (`GaveUp::Memory`); its slots drop with it, so the cone's explicit run starts with
 //! the engine's charge given back.
 
+use std::hash::Hash;
 use std::mem::size_of;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use crate::fasthash::FastMap;
 use crate::memory::{Charge, MemoryPool};
 
 const MIB: u64 = 1 << 20;
@@ -142,7 +144,6 @@ impl Meter {
     }
 
     /// What the slots hold now.
-    #[cfg(test)]
     pub(super) fn held(&self) -> u64 {
         self.total.load(Ordering::Relaxed)
     }
@@ -284,6 +285,49 @@ impl Clone for Slot {
 impl Drop for Slot {
     fn drop(&mut self) {
         self.meter.moved(self.part, self.bytes, 0);
+    }
+}
+
+/// A memo charged to the meter before its table grows. With no meter, a plain table.
+pub(super) struct Memo<K, V> {
+    map: FastMap<K, V>,
+    slot: Option<Slot>,
+}
+
+impl<K: Hash + Eq, V> Memo<K, V> {
+    /// An empty memo counted in `meter` as `part`.
+    pub(super) fn new(meter: Option<&Arc<Meter>>, part: Part) -> Memo<K, V> {
+        Memo {
+            map: FastMap::default(),
+            slot: meter.map(|m| m.slot(part)),
+        }
+    }
+
+    pub(super) fn get(&self, key: &K) -> Option<&V> {
+        self.map.get(key)
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.map.len()
+    }
+
+    pub(super) fn values(&self) -> impl Iterator<Item = &V> {
+        self.map.values()
+    }
+
+    /// Remembers `value` for `key`; false, remembering nothing, when the meter refused the
+    /// growth it takes.
+    #[must_use]
+    pub(super) fn put(&mut self, key: K, value: V) -> bool {
+        let (len, cap) = (self.map.len(), self.map.capacity());
+        if len == cap {
+            let bytes = table_with::<(K, V)>(len, cap, 1);
+            if !self.slot.as_mut().is_none_or(|s| s.set(bytes)) {
+                return false;
+            }
+        }
+        self.map.insert(key, value);
+        true
     }
 }
 
