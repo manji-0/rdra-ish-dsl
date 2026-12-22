@@ -601,8 +601,12 @@ jobs:
           # one pass (`cap_growth`); no run above stops at a cap.
           RDRA_ISH_SHADOW_STATS=1 target/release/rdra-ish check --max-states 3 samples/formal-verification/order.rdra 2>&1 >/dev/null \
             | grep '^shadow: compared/skipped/stopped ' >> shadow-stats.txt || true
+          # order has properties no cone decides, which are read on one set of the whole model
+          # and held to explicit BFS's verdicts there (`symbolic_whole`).
+          RDRA_ISH_SHADOW_STATS=1 target/release/rdra-ish verify --no-prove samples/formal-verification/order.rdra 2>&1 >/dev/null \
+            | grep '^shadow: compared/skipped/stopped ' >> shadow-stats.txt || true
           cat shadow-stats.txt
-          test "$(wc -l < shadow-stats.txt)" -eq 19
+          test "$(wc -l < shadow-stats.txt)" -eq 20
           python3 - <<'EOF'
           import collections, re
           runs = []
