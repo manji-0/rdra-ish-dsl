@@ -25,6 +25,14 @@ impl WorkBudget {
         self.0.get().into()
     }
 
+    /// This budget's units, or those the engine spends in `secs` seconds when they are fewer: a
+    /// unit is about a microsecond (`symbolic/learn.rs::work`). `None` for no second at all.
+    pub(super) fn within_secs(units: u128, secs: u64) -> Option<WorkBudget> {
+        const UNITS_A_SECOND: u64 = 1_000_000;
+        let units = u64::try_from(units).unwrap_or(u64::MAX);
+        NonZeroU64::new(units.min(secs.saturating_mul(UNITS_A_SECOND))).map(WorkBudget)
+    }
+
     fn refused(text: impl fmt::Display) -> String {
         format!(
             "`{text}` is not a work budget: a whole number of units above 0, such as 1000000000"

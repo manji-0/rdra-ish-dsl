@@ -208,7 +208,7 @@ reads no nextest filter, so they run it on every pull request that can change a 
 
 ## Cases by trap
 
-The corpus has 99 cases with 234 `expect` lines. Each row gives the case, its trap, its `flags`, and every `expect` line of its header. A verdict
+The corpus has 100 cases with 235 `expect` lines. Each row gives the case, its trap, its `flags`, and every `expect` line of its header. A verdict
 stands for both the native checker and TLC unless it names TLC apart. `cex` is
 `counterexample` and `nd` is `not_decided`; `BFS a/b/c[/d]` is the `bfs=` list. `cap_memory_limit`
 skips TLC, since `verify` refuses `--with-tlc` under `64MiB`.
@@ -223,6 +223,7 @@ skips TLC, since `verify` refuses `--with-tlc` under `64MiB`.
 | `classes_reduced_cone` | Value classes on a cone the reduction folds, rewritten and reduced again under the caps of a run that stops once every check fails | `--instances Gate=1` | `Forbidden_Job_0` ok, z3 proved, BFS ok/ok/ok |
 | `classes_two_columns_differ` | Value classes on a column a rule compares with another column | `--max-states 10 --instance-count 1` | `Forbidden_Request_0` nd, TLC cex, z3 unproved |
 | `cone_always_frees_slots` | `always` on a cone that frees slots |  | `NeverD` ok |
+| `cone_always_long_way_round` | An `always` whose first counterexample on its cone is not one of the whole model, which breaks it by a longer way |  | `NeverD` cex |
 | `cone_copy_from_parent` | A fair use case copies its parent's column into the cone |  | `IssueEventually`, `IssueEventuallyPlain` ok |
 | `cone_entity_mark_left_out` | An entity cone that leaves a raised mark out, and its state-model findings |  | `Deadlock_Order_status_placed`, `Deadlock_Payment_status_unpaid`, `Witness_Order_status_shipped`, `Witness_Payment_status_paid`, `Witness_Notice_status_received`, `Witness_Notice_status_read` cex |
 | `cone_fold_key_dropped` | A fold whose key, the acting row on an entity no var of the sub-lifecycle names, the extended sub-lifecycle drops, so the action stays unfolded |  | `Forbidden_Order_0` cex, z3 refuted |

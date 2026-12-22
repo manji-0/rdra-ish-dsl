@@ -1,0 +1,21 @@
+// trap: an `always` whose first counterexample on its cone is not one of the whole model.
+// Three Bumps reach `d` first on the cone, but need 3 receipts where the whole model has 2.
+// The way by `x`, `y` and `z` is a step longer and creates none, so the whole model breaks
+// the property too, and its run has to say so.
+// expect NeverD: native=counterexample tlc=counterexample
+entity Order "注文" { id: Int @pk  status: Enum(a, b, c, x, y, z, d) @default(a) }
+entity Receipt "領収書" { id: Int @pk }
+relate(Receipt, Order, N:1)
+usecase Place "注文"
+usecase Bump "進行"
+usecase Detour "迂回"
+creates(Place, Order)
+transitions(Bump, Order.status, a -> b)
+transitions(Bump, Order.status, b -> c)
+transitions(Bump, Order.status, c -> d)
+creates(Bump, Receipt)
+transitions(Detour, Order.status, a -> x)
+transitions(Detour, Order.status, x -> y)
+transitions(Detour, Order.status, y -> z)
+transitions(Detour, Order.status, z -> d)
+property NeverD always(Order.status != d)
