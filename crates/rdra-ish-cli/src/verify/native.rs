@@ -162,32 +162,39 @@ impl Plain {
             "a property's plain answer is read off a run of its reduced cone"
         );
         let answer = Answer::of(run, cone.reduced_index, Fairness::Plain);
-        Plain::answered(ts, p, run, answer)
+        let reduced_wf = match (&answer, Plain::unreduced(p)) {
+            (Answer::Verdict(Outcome::Counterexample, _), Some((full, i))) => {
+                Some(run.decide_liveness_reduced(cone.reduced_index, full, i))
+            }
+            _ => None,
+        };
+        Plain::answered(ts, p, run, (answer, reduced_wf))
     }
 
-    /// `of`, given the answer `run` gave.
+    /// The unreduced cone and the property's index in it, when a counterexample on the reduced
+    /// cone asks for the run with `WF_vars(Next)`.
+    ///
+    /// That run reads the reduced cone first, with every class that can loop taken as a place
+    /// to stop: its `ok` is the unreduced cone's, and a counterexample that lifts and
+    /// certifies on the unreduced cone is real. Anything else falls back to the unreduced
+    /// cone (`native_property_after`).
+    fn unreduced(p: &PropertyJob) -> Option<(&TransitionSystem, usize)> {
+        let cone = &p.cone;
+        (p.wf.is_some()
+            && cone.is_reduced()
+            && cone.after_plain(Outcome::Counterexample) == AfterPlain::NeedsWfNext
+            && std::env::var_os("RDRA_ISH_NO_WF_REDUCED").is_none())
+        .then_some((&cone.system, cone.index))
+    }
+
+    /// `of`, given the answer `run` gave and the one under `WF_vars(Next)`.
     fn answered(
         ts: &TransitionSystem,
         p: &PropertyJob,
         run: &ComponentRun,
-        answer: Answer,
+        (answer, reduced_wf): (Answer, Option<ReducedVerdict>),
     ) -> Plain {
         let cone = &p.cone;
-        // A liveness counterexample on the reduced cone asks for the run with `WF_vars(Next)`.
-        // It runs first on the reduced graph, with every class that can loop taken as a place
-        // to stop: its `ok` is the unreduced cone's, and a counterexample that lifts and
-        // certifies on the unreduced cone is real. Anything else falls back to the unreduced
-        // cone (`native_property_after`).
-        let reduced_wf = match (&answer, &p.wf) {
-            (Answer::Verdict(Outcome::Counterexample, _), Some(_))
-                if cone.is_reduced()
-                    && cone.after_plain(Outcome::Counterexample) == AfterPlain::NeedsWfNext
-                    && std::env::var_os("RDRA_ISH_NO_WF_REDUCED").is_none() =>
-            {
-                Some(run.decide_liveness_reduced(cone.reduced_index, &cone.system, cone.index))
-            }
-            _ => None,
-        };
         if let Some(verdict) = &reduced_wf {
             wf_reduced_stats(ts, p, &cone.reduced, verdict);
         }
@@ -203,21 +210,24 @@ impl Plain {
     }
 
     /// What the run of `p.cone.reduced`, a liveness property's, says of `p`
-    /// (`TransitionSystem::run_live`). A counterexample on the symbolic
-    /// engine's set goes to the unreduced cone: the run with `WF_vars(Next)` on the reduced
-    /// graph needs a graph.
+    /// (`TransitionSystem::run_live`, `LiveRun::decide`).
     fn of_live(ts: &TransitionSystem, p: &PropertyJob, caps: Caps, alone: bool) -> Plain {
         let cone = &p.cone;
         let run = cone.reduced.clone().run_live(caps, alone);
-        let (run, answer) = Answer::of_live(run, cone.reduced_index, Fairness::Plain);
+        let (run, verdict, reduced_wf) =
+            run.decide(cone.reduced_index, Fairness::Plain, Plain::unreduced(p));
+        let answer = Answer::from(verdict);
         if let Some(run) = run.explicit() {
-            return Plain::answered(ts, p, run, answer);
+            return Plain::answered(ts, p, run, (answer, reduced_wf));
+        }
+        if let Some(verdict) = &reduced_wf {
+            wf_reduced_stats(ts, p, &cone.reduced, verdict);
         }
         Plain {
             vacuous: run.property_vacuity(ts, p.index, cone.reduced_index),
             states: run.state_count(),
             answer,
-            reduced_wf: None,
+            reduced_wf,
             crowded: false,
             complete: true,
             work: None,

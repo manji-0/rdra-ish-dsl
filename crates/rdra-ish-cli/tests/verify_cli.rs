@@ -3873,6 +3873,56 @@ fn a_liveness_property_explicit_bfs_can_finish_is_decided_on_the_set_first() {
     assert_eq!(without_engine_lines(short), off);
 }
 
+/// The run with `WF_vars(Next)` on a reduced cone, with the classes that can loop as stops, is
+/// decided on the symbolic engine's set where explicit BFS cannot finish the reduced cone (here
+/// past one state), with the verdict line explicit BFS gives. Where explicit BFS can finish it,
+/// a property that holds there needs no explicit run.
+#[test]
+fn a_reduced_cones_wf_next_run_is_decided_on_the_symbolic_engines_set() {
+    let dir = scratch("symbolic_engine_reduced_wf");
+    std::fs::create_dir_all(dir.join("no-tools")).unwrap();
+    let lines = |(stdout, _): &(String, String)| -> Vec<String> {
+        (stdout.lines())
+            .filter(|l| l.starts_with("Cone_"))
+            .map(str::to_string)
+            .collect()
+    };
+    let corpus = repo().join("crates/rdra-ish-cli/tests/engine_corpus");
+    for (case, what) in [
+        ("cone_reduced_no_loop_capped", "holds"),
+        ("cone_reduced_loop_fair_enabled", "fails"),
+        ("cone_reduced_loop_unreached", "fails"),
+        ("cone_reduced_class_loops", "fails"),
+        ("cone_reduced_inner_class_loops", "fails"),
+    ] {
+        let model = corpus.join(format!("{case}.rdra"));
+        let off = verify_engine(&dir, &model, &[], true);
+        let on = verify_engine_bfs_cap(&dir, &model, &[], false, Some("1"));
+        let note = "WF_vars(Next) on the reduced cone (native only)";
+        assert!(off.0.contains(note), "{case}: {}", off.0);
+        assert_eq!(lines(&on), lines(&off), "{case}");
+        let looping = format!("symbolic: liveness {what} fits=false rule=looping\n");
+        assert!(on.1.contains(&looping), "{case}: {}", on.1);
+    }
+    // A column no property reads, so the entity's cone is not the property's.
+    let model = std::fs::read_to_string(corpus.join("cone_reduced_no_loop_capped.rdra")).unwrap();
+    let model = model.replacen(
+        "@default(waiting) }",
+        "@default(waiting)  mark: Enum(m0, m1) @default(m0) }",
+        1,
+    ) + "usecase Mark \"印\"\ntransitions(Mark, Job.mark, m0 -> m1)\n";
+    let path = dir.join("marked.rdra");
+    std::fs::write(&path, model).unwrap();
+    let on = verify_engine(&dir, &path, &[], false);
+    assert!(
+        (on.1).contains("symbolic: liveness holds fits=true rule=looping\n"),
+        "{}",
+        on.1
+    );
+    let off = verify_engine(&dir, &path, &[], true);
+    assert_eq!(without_engine_lines(on), without_engine_lines(off));
+}
+
 /// A shared cone past the 4,294,967,295 states explicit BFS numbers with a broken rule is
 /// decided from the set too: the engine prints the violation with its trace, and the rule that
 /// holds is decided at the full count. Explicit BFS would stop such a cone at the memory limit
@@ -3984,9 +4034,9 @@ fn tlc_leaves_a_cone_past_the_states_bfs_numbers_to_the_native_checker() {
     }
 }
 
-/// A reduction's S whose set the engine stops on past the 4,294,967,295 states explicit BFS
-/// numbers is not run explicitly: the cone runs unreduced, as it does once that explicit run
-/// stops. Oidc-auth's Interaction cone at three instances has two such S, of more than 10^14
+/// A reduction's S whose set passes the 4,294,967,295 states explicit BFS numbers, whether the
+/// engine counts it to its end (`over_cap`) or stops on it (`past_bfs`), is not run explicitly:
+/// the cone runs unreduced, as it does once that explicit run stops. Oidc-auth's Interaction cone at three instances has two such S, of more than 10^14
 /// states each, and so does its value-classes rewrite, which the cone, undecided at the state
 /// cap, is retried on (rule Q1): four in all. The symbolic route is forced on them, and the
 /// state cap keeps the unreduced cones short. Its output is the engine-off run's.
@@ -4014,10 +4064,13 @@ fn an_s_past_the_states_bfs_numbers_leaves_its_cone_unreduced() {
         )
     };
     let (on, stderr) = run(false);
-    let past: Vec<&str> = (stderr.lines())
-        .filter(|l| l.starts_with("symbolic-partition: no route why=past_bfs states="))
-        .collect();
-    assert_eq!(past.len(), 4, "{stderr}");
+    let past = (stderr.lines())
+        .filter_map(|l| l.strip_prefix("symbolic-partition: no route why="))
+        .filter_map(|l| l.split_once(" states="))
+        .filter(|(why, _)| ["over_cap", "past_bfs"].contains(why))
+        .filter_map(|(_, rest)| rest.split(' ').next()?.parse::<u128>().ok())
+        .filter(|&states| states > u128::from(u32::MAX));
+    assert_eq!(past.count(), 4, "{stderr}");
     assert!(on.contains("not decided (100 states"), "{on}");
     let (off, _) = run(true);
     assert_eq!(on, off);

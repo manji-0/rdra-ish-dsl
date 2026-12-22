@@ -904,8 +904,9 @@ So the component meets every fair instance and has a move: it is a fair componen
 
 The sets are finite and only shrink, so both searches end. They must agree, and one step of
 each move from `F` must stay in `F` or leave `N`; otherwise the engine gives no verdict. A lasso
-passes N11's checks before it prints, so a wrong search cannot invent one. On a reduced cone the engine decides `Plain` only, since a class that loops inside
-itself is a stop under `WF_vars(Next)` that the moves do not show. Lean proves that each
+passes N11's checks before it prints, so a wrong search cannot invent one. On a reduced cone a class that loops inside itself is a stop under `WF_vars(Next)` that
+the moves do not show, so there the engine decides `Plain`, and `WF_vars(Next)` with the marks of
+`Reduction::can_loop` as stops ([A15](./cones.md#wf_varsnext-on-a-reduced-cone)). Lean proves that each
 search ends at a set that is empty exactly when `F` holds no fair component
 (`SetSearch.lean::LTS.forward_iff`, `::LTS.backward_iff`), that `cyclic` drops no move on a cycle
 (`::Pruned.keeps_cycle`), and the verdict (`::LTS.liveHolds_iff_loop`). Not derived: that the

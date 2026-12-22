@@ -502,7 +502,7 @@ impl Reduction {
 
     /// The cells of a `ts` state that `class` reads: the key's spans and the vars the input
     /// bits' folds read (`push_bits`), which may lie outside the key.
-    pub(super) fn class_cells(&self, ts: &TransitionSystem) -> Vec<usize> {
+    pub(in crate::lifecycle) fn class_cells(&self, ts: &TransitionSystem) -> Vec<usize> {
         let mut cells: Vec<usize> = (self.runs.key.iter())
             .flat_map(|&(at, w)| at..at + w)
             .collect();
