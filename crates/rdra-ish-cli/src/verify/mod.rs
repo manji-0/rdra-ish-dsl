@@ -98,8 +98,12 @@ pub(super) struct WholeRun {
 impl WholeRun {
     /// `caps` for a run that starts now: this cap on states, and the time budget from now.
     pub(super) fn caps(self, caps: Caps) -> Caps {
+        self.states(caps).until(Instant::now() + self.budget)
+    }
+
+    /// `caps` with this cap on states alone.
+    pub(super) fn states(self, caps: Caps) -> Caps {
         caps.with_states(self.states.unwrap_or(usize::MAX))
-            .until(Instant::now() + self.budget)
     }
 }
 

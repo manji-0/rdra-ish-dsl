@@ -3938,6 +3938,72 @@ fn a_reduced_cones_wf_next_run_is_decided_on_the_symbolic_engines_set() {
     assert_eq!(without_engine_lines(on), without_engine_lines(off));
 }
 
+/// The whole-model run is decided on the symbolic engine's set where explicit BFS cannot finish
+/// it: here past one state, with the verdict lines explicit BFS gives, and past the states
+/// explicit BFS numbers. Without a second of budget the engine makes no set either.
+#[test]
+fn the_whole_model_run_is_decided_on_the_symbolic_engines_set() {
+    let dir = scratch("symbolic_engine_whole");
+    std::fs::create_dir_all(dir.join("no-tools")).unwrap();
+    let said = |(stdout, stderr): &(String, String)| -> Vec<String> {
+        (stdout.lines().filter(|l| l.starts_with("RdraSpec_")))
+            .chain(stderr.lines().filter(|l| l.starts_with("error[")))
+            .map(|l| l.split(" is violated").next().unwrap().to_string())
+            .collect()
+    };
+    let corpus = repo().join("crates/rdra-ish-cli/tests/engine_corpus");
+    for (case, what) in [
+        ("cone_outside_monotone", "holds"),
+        ("cone_independent_loop", "fails"),
+        // An `always` its cone cannot decide, and one the whole model breaks.
+        ("cone_always_frees_slots", "count=11 "),
+        ("cone_always_long_way_round", "count=55 "),
+    ] {
+        let model = corpus.join(format!("{case}.rdra"));
+        let off = verify_engine(&dir, &model, &[], true);
+        let on = verify_engine_bfs_cap(&dir, &model, &[], false, Some("1"));
+        assert!(off.0.contains("\nRdraSpec_"), "{case}: {}", off.0);
+        assert_eq!(said(&on), said(&off), "{case}");
+        let on_set = format!("symbolic: liveness {what}");
+        assert!(on.1.contains(&on_set), "{case}: {}", on.1);
+    }
+    // 13 flags, each set once in any order, and a column no property reads.
+    let mut model = std::fs::read_to_string(corpus.join("cone_reduced_no_loop_capped.rdra"))
+        .unwrap()
+        .replacen(
+            "@default(waiting) }",
+            &format!(
+                "@default(waiting)  mark: Enum(m0, m1) @default(m0){} }}",
+                (0..13)
+                    .map(|i| format!("  b{i}: Bool @default(false)"))
+                    .collect::<String>()
+            ),
+            1,
+        );
+    model += "usecase Mark \"印\"\ntransitions(Mark, Job.mark, m0 -> m1)\n";
+    for i in 0..13 {
+        model += &format!(
+            "usecase On{i} \"入{i}\"\nsets(On{i}, Job.b{i} == true)\n\
+             condition Off{i} \"未{i}\"\nholds(Off{i}, Job.b{i} == false)\napplies_to(Off{i}, On{i})\n\
+             condition Set{i} \"済{i}\"\nholds(Set{i}, Job.b{i} == true)\napplies_to(Set{i}, Start)\n"
+        );
+    }
+    let path = dir.join("wide13.rdra");
+    std::fs::write(&path, model).unwrap();
+    let (stdout, stderr) = verify_engine(&dir, &path, &[], false);
+    assert!(
+        stdout.contains("\nRdraSpec_JobStarts [JobStarts]: ok (38657458292 states)\n"),
+        "{stdout}{stderr}"
+    );
+
+    let order = repo().join("samples/formal-verification/order.rdra");
+    let (stdout, stderr) = verify_engine(&dir, &order, &["--temporal-budget", "0"], false);
+    assert!(
+        stdout.contains("stopped at the time budget of 0 s"),
+        "{stdout}{stderr}"
+    );
+}
+
 /// A shared cone past the 4,294,967,295 states explicit BFS numbers with a broken rule is
 /// decided from the set too: the engine prints the violation with its trace, and the rule that
 /// holds is decided at the full count. Explicit BFS would stop such a cone at the memory limit

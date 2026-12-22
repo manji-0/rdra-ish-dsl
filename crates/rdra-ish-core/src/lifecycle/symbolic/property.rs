@@ -86,7 +86,7 @@ fn decide_in(
 
 /// The verdict on `properties()[i]` and its unmet premise on R. Without `traced` a violation is
 /// `Fallback::Found`.
-fn read_property(
+pub(super) fn read_property(
     sys: &TransitionSystem,
     r: &mut Reached,
     i: usize,

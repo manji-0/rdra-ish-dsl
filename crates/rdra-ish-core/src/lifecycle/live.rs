@@ -10,7 +10,7 @@ use super::lasso::Fairness;
 use super::symbolic::{self, LiveSet, NoSet, Stops};
 use super::targets::{guard_capped, met_memory_limit};
 use super::types::Pred;
-use super::work::EngineStop;
+use super::work::{EngineStop, WorkBudget};
 use super::TransitionSystem;
 
 /// A run of a liveness property's cone.
@@ -26,7 +26,75 @@ enum On {
     Set(Box<(TransitionSystem, LiveSet)>),
 }
 
+/// What the symbolic engine's set of the whole model says of one property
+/// (`TransitionSystem::decide_on_set`).
+pub enum OnSet {
+    /// The verdict, which stands.
+    Decided(Result<PropertyVerdict, LassoFault>),
+    /// A violation where explicit BFS can finish the run, whose lasso is the one to print. The
+    /// set's stands when that run stops before it finds one.
+    Fits(Result<PropertyVerdict, LassoFault>),
+    /// The engine stopped first.
+    Left,
+}
+
 impl TransitionSystem {
+    /// `properties()[i]` for each `i` of `open`, an `always`, an `eventually` or a `leads_to`,
+    /// under `WF_vars(Next)` on the symbolic engine's set of this system, the whole model, and the
+    /// states it holds. `None` when the engine makes no set: past `caps`, past its cost guard,
+    /// or past the work of `secs` seconds. The caller then runs explicit BFS, as it does for a
+    /// property that is not `Decided`.
+    pub fn decide_on_set(
+        &self,
+        open: &[usize],
+        caps: Caps,
+        secs: u64,
+    ) -> Option<(u64, Vec<OnSet>)> {
+        if !symbolic::enabled() {
+            return None;
+        }
+        let work = WorkBudget::within_secs(symbolic::work_of(caps), secs)?;
+        let caps = caps.without_views().with_work(Some(work));
+        let start = std::time::Instant::now();
+        let set = LiveSet::of(self, caps, false);
+        if symbolic::stats() {
+            let made = if set.is_ok() { "set" } else { "none" };
+            let (units, ms) = (symbolic::work_of(caps), start.elapsed().as_millis());
+            eprintln!("symbolic: whole {made} budget={units} set_ms={ms}");
+        }
+        let mut set = set.ok()?;
+        let fits = set.fits();
+        let states = u64::try_from(set.count()).ok()?;
+        let fairness = Fairness::WfNext;
+        let mut verdict = |i: usize| {
+            if !self.properties()[i].formula.kind().is_liveness() {
+                return set.safety(self, i, caps).map(Ok);
+            }
+            let found = set.lasso(self, i, Stops::Fair(fairness)).ok()?;
+            Some(found.map_or(Ok(PropertyVerdict::Holds), |l| {
+                let (states, actions) = l.path();
+                self.certified_lasso(i, (states, &actions, l.tail), fairness)
+            }))
+        };
+        let mut stopped = false;
+        let mut verdicts = Vec::with_capacity(open.len());
+        for &i in open {
+            let got = if stopped { None } else { verdict(i) };
+            stopped |= got.is_none();
+            verdicts.push(match got {
+                None => OnSet::Left,
+                Some(Ok(PropertyVerdict::Holds)) => OnSet::Decided(Ok(PropertyVerdict::Holds)),
+                Some(broken) if fits => OnSet::Fits(broken),
+                Some(broken) => OnSet::Decided(broken),
+            });
+        }
+        #[cfg(feature = "shadow")]
+        if fits {
+            held_whole(self, caps, open, &verdicts);
+        }
+        Some((states, verdicts))
+    }
+
     /// Runs this system, a liveness property's cone, under `caps`: on the symbolic engine's
     /// set, which `LiveRun::decide_liveness` may leave for an explicit run. A cone the
     /// engine's cost guard stops runs explicitly under `guard_capped` first, and goes to the
@@ -253,4 +321,34 @@ fn held_to_explicit(
         same,
         "shadow: symbolic::liveness: property {i} on the set differs from explicit BFS: {verdict:?} {reduced:?}"
     );
+}
+
+/// Holds each verdict of `decide_on_set` where explicit BFS can finish the run to one explicit
+/// run.
+#[cfg(feature = "shadow")]
+fn held_whole(ts: &TransitionSystem, caps: Caps, open: &[usize], verdicts: &[OnSet]) {
+    let caps = Caps {
+        memory: None,
+        ..caps
+    };
+    let run = ts.clone().run_checking(caps, Checks::none());
+    for (&i, got) in open.iter().zip(verdicts) {
+        let holds = match got {
+            OnSet::Decided(_) => true,
+            OnSet::Fits(_) => false,
+            OnSet::Left => continue,
+        };
+        let on_graph = match ts.properties()[i].formula.kind().is_liveness() {
+            true => run.decide_liveness(i, Fairness::WfNext),
+            false => Ok(run.decide_property(i).expect("an always")),
+        };
+        assert!(
+            matches!(
+                (&on_graph, holds),
+                (Ok(PropertyVerdict::Holds), true) | (Ok(PropertyVerdict::Violated(_)), false)
+            ),
+            "shadow: symbolic::liveness: the set of the whole model holds {i}: {holds}, explicit BFS {on_graph:?}"
+        );
+        crate::shadow::compared(crate::shadow::Twin::SymbolicWhole);
+    }
 }
