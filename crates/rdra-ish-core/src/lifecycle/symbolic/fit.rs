@@ -22,7 +22,7 @@ use crate::lifecycle::TransitionSystem;
 use crate::memory::MemoryPool;
 
 use super::learn::Reached;
-use super::mdd::{EMPTY, ONE};
+use super::mdd::{Mdd, EMPTY, ONE};
 use super::meter::Part;
 
 /// The most states explicit BFS gets a run of. Past it explicit BFS takes over ten minutes on
@@ -212,20 +212,34 @@ pub(crate) fn moves(ts: &TransitionSystem, reached: &Reached) -> Option<u128> {
     if count == 0 {
         return Some(0);
     }
-    let m = &reached.mdd;
     let mut scratch = reached.meter().slot(Part::Scratch);
-    if !scratch.set(m.walk_bytes::<(u32, u128)>()) {
+    if !scratch.set(reached.mdd.walk_bytes::<(u32, u128)>()) {
         return None;
     }
-    let mut counts: FastMap<u32, u128> = FastMap::default();
+    let set = (&reached.mdd, reached.root, count);
     let samples = count.min(SAMPLES);
-    let mut row = vec![0u8; reached.top_first.len()];
-    let mut state = reached.fill.clone();
+    let total = moves_of_samples(ts, set, &reached.top_first, &reached.fill, samples);
+    Some((total * count).div_ceil(samples))
+}
+
+/// The moves explicit BFS reads on `samples` states of the set `root` of `m`, of `count`
+/// states, spread evenly over it by rank. `top_first` is the cells by descending level, and
+/// `fill` a state. The caller charges the count's table (`Mdd::walk_bytes`).
+pub(super) fn moves_of_samples(
+    ts: &TransitionSystem,
+    (m, root, count): (&Mdd, u32, u128),
+    top_first: &[usize],
+    fill: &[u8],
+    samples: u128,
+) -> u128 {
+    let mut counts: FastMap<u32, u128> = FastMap::default();
+    let mut row = vec![0u8; top_first.len()];
+    let mut state = fill.to_vec();
     let mut total = 0u128;
     for i in 0..samples {
         // The middle of the `i`th of `samples` equal slices of the ranks.
         let mut rank = (2 * i + 1) * count / (2 * samples);
-        let mut n = reached.root;
+        let mut n = root;
         for slot in row.iter_mut() {
             let mut picked = None;
             for (v, &k) in m.kids(n).iter().enumerate() {
@@ -241,17 +255,17 @@ pub(crate) fn moves(ts: &TransitionSystem, reached: &Reached) -> Option<u128> {
             n = k;
         }
         debug_assert_eq!(n, ONE);
-        for (d, &c) in reached.top_first.iter().enumerate() {
+        for (d, &c) in top_first.iter().enumerate() {
             state[c] = row[d];
         }
         total += ts.moves(StateSlice::new(&state)).count() as u128;
     }
-    Some((total * count).div_ceil(samples))
+    total
 }
 
 /// How many rows the set `n` holds, memoized in `counts`; it fits `u128`, as the set's count
 /// does.
-fn count_of(m: &super::mdd::Mdd, n: u32, counts: &mut FastMap<u32, u128>) -> u128 {
+fn count_of(m: &Mdd, n: u32, counts: &mut FastMap<u32, u128>) -> u128 {
     match n {
         EMPTY => return 0,
         ONE => return 1,
