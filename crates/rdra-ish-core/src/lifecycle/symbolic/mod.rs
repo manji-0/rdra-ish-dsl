@@ -159,14 +159,19 @@ fn certified(ts: &crate::lifecycle::TransitionSystem, reached: &Reached) -> Resu
 }
 
 /// The engine's count of `ts`, plain or reduced, within a cone's budget and cost guard, or why
-/// it gave up. The value-classes retry reads it (`classes.rs`): the count of the cone before
+/// it gave up, with the most states it counted. The value-classes retry reads it (`classes.rs`): the count of the cone before
 /// the rewrite, and whether the rewritten cone fits where the cone's run stopped. Its
 /// structures are held to the pool of `caps`, as a decided cone's are.
-pub(crate) fn count(ts: &crate::lifecycle::TransitionSystem, caps: Caps) -> Result<u128, GaveUp> {
+pub(crate) fn count(
+    ts: &crate::lifecycle::TransitionSystem,
+    caps: Caps,
+) -> Result<u128, (GaveUp, u128)> {
     // The retry runs the rewritten cone stopped once every check fails: no edge list.
     let most = Room::of(caps).most_states(ts, false);
     let budget = learn::Budget::run(work_of(caps), usize::MAX, most);
-    reach(ts, budget, caps.memory).map(|r| r.count)
+    let mut seen = 0;
+    let got = learn::reach_seen(ts, budget, caps.memory, &mut seen);
+    got.map(|r| r.count).map_err(|why| (why, seen))
 }
 
 /// The `shadow` twin of the engine: explicit BFS's run of the same system. The set holds every

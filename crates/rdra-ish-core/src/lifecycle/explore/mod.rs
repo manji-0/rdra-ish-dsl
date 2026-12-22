@@ -64,7 +64,7 @@ use super::diag::{Diag, StateDiag};
 use super::expr::{State, StateSlice};
 use super::trace::{ReplayError, Trace};
 use super::types::{ActId, EntId};
-use super::work::{WorkBudget, WorkStop};
+use super::work::{After, WorkBudget, WorkStop};
 use super::TransitionSystem;
 
 /// The invariants and after-asserts a run evaluates: the ones its caller reads. A check the
@@ -317,9 +317,9 @@ pub struct ComponentRun {
     released: bool,
     /// The symbolic engine decided the run from its set (`from_set`).
     from_set: Option<Box<SetReads>>,
-    /// The work budget the symbolic engine stopped at before it left the cone to this run
-    /// (`after_engine`).
-    engine: Option<u128>,
+    /// The symbolic engine stopped at its work budget before it left the cone to this run
+    /// (`TransitionSystem::run_after_engine`).
+    pub(super) engine: Option<After>,
 }
 
 /// What the symbolic engine read of a run it decided from its set (`ComponentRun::from_set`).
@@ -489,9 +489,13 @@ impl ComponentRun {
         (self.from_set.as_ref()).map_or(self.states.len(), |set| set.count)
     }
 
-    /// This run, an explicit one, after the symbolic engine stopped on its cone at `engine`,
-    /// its work budget, when that is why the cone runs explicitly.
-    pub fn after_engine(self, engine: Option<u128>) -> Self {
+    /// This run, of a cone left unreduced because the symbolic engine stopped at `units`, its
+    /// work budget, on the cone's S.
+    pub fn after_s(self, units: Option<u128>) -> Self {
+        let engine = units.map(|units| After {
+            units,
+            capped: None,
+        });
         ComponentRun { engine, ..self }
     }
 

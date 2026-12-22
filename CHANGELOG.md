@@ -34,6 +34,11 @@
 
 ### Changed
 
+- `verify` no longer runs BFS to the memory limit on a cone the symbolic engine left at its
+  work budget when BFS cannot finish it: BFS stops at 8,000,000 states or half of `--memory`,
+  still reports the violations it meets, and the cone is `not decided` with the budget as the
+  reason. A cone too large for those caps that BFS could still hold in `--memory` ran to its end
+  before; raise `--work` for it ([work budget](docs/cli-reference.md#work-budget)) (#894).
 - `--memory` now bounds what the symbolic engine's S partition holds as it refines: its
   tries, the memos of its operations on maps, the walks that read the class moves and the
   tables the classes are read into are charged to the pool before they grow, as its stores

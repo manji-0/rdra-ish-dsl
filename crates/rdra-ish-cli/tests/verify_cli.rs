@@ -2884,6 +2884,150 @@ fn a_cone_left_unreduced_at_the_work_budget_says_so() {
     }
 }
 
+/// What a finding left open says when the work budget of `units` stopped the engine and explicit
+/// BFS stopped after `states`, as it cannot finish the cone.
+fn over_work_capped(units: u64, states: usize) -> String {
+    format!(
+        "the symbolic engine stopped at its work budget ({units} units; raise it with --work or \
+         `work` under [verify] in rdra.toml), and explicit BFS at {states} states, as it cannot \
+         finish the cone"
+    )
+}
+
+/// The explicit runs the symbolic engine's caps bounded, by their `capped` lines: the states each
+/// reached and whether the caps stopped it.
+fn capped_runs(stderr: &str) -> Vec<(usize, bool)> {
+    (stderr.lines())
+        .filter(|l| l.starts_with("symbolic: capped "))
+        .map(|l| {
+            let field = |name: &str| {
+                (l.split_whitespace())
+                    .find_map(|w| w.strip_prefix(name))
+                    .unwrap_or_else(|| panic!("{name} in {l}"))
+            };
+            (field("ran=").parse().unwrap(), field("past=") == "true")
+        })
+        .collect()
+}
+
+/// A cone the engine counted past what explicit BFS can finish (here 400 states) before it
+/// stopped at the work budget runs explicitly up to the cost cap (300), not to the memory limit,
+/// and is left undecided for the budget. The run that stops there still reports the violation it
+/// met of a rule, beside one it did not decide. A cone the engine counted no further than BFS
+/// can finish runs to its end as before, and `--max-states` keeps its own reason.
+#[test]
+fn a_cone_past_what_bfs_finishes_runs_capped_after_the_work_budget() {
+    let dir = scratch("work_budget_capped");
+    let env = [
+        ("RDRA_ISH_SYMBOLIC_STATS", "1"),
+        ("RDRA_ISH_SYMBOLIC_BFS_CAP", "400"),
+        ("RDRA_ISH_SYMBOLIC_COST_CAP", "300"),
+    ];
+    let why = over_work_capped(1000, 300);
+    let states = 3073;
+    let second = "forbidden(Panel, status == open, b10 == false)\n";
+    for (name, model_of) in [
+        ("shared", guarded_panel(11, false)),
+        ("alone", standalone_panel(11, false)),
+    ] {
+        let model = dir.join(format!("{name}.rdra"));
+        std::fs::write(&model, &model_of).unwrap();
+        let (code, stdout, stderr) = verify_work(&dir, &model, &["--work", "1000"], &env);
+        assert_eq!(code, Some(0), "{name}: {stderr}");
+        assert_eq!(
+            capped_runs(&stderr),
+            [(300, true), (300, true)],
+            "{name}: {stderr}"
+        );
+        let entity = format!("whether Finish can run is not decided: on the Panel cone {why}");
+        assert!(
+            stdout.lines().any(|l| l.trim() == entity),
+            "{name}: {stdout}"
+        );
+        let end = format!("]: not decided (300 states, {why})");
+        assert!(cone_line(&stdout).ends_with(&end), "{name}: {stdout}");
+
+        // Counted within 400 states: run to its end.
+        let (code, stdout, stderr) = verify_work(&dir, &model, &["--work", "300"], &env);
+        assert_eq!(code, Some(0), "{name}: {stderr}");
+        assert_eq!(capped_runs(&stderr), [], "{name}: {stderr}");
+        let ok = format!("]: ok ({states} states)");
+        assert!(cone_line(&stdout).ends_with(&ok), "{name}: {stdout}");
+
+        // Stopped by the state cap, not the budget.
+        let capped = ["--work", "1000", "--max-states", "200"];
+        let (_, stdout, stderr) = verify_work(&dir, &model, &capped, &env);
+        assert!(
+            stdout.contains("cone stopped at the state cap (200 states)"),
+            "{name}: {stdout}"
+        );
+        assert!(!stdout.contains("work budget"), "{name}: {stdout}");
+        assert!(!stderr.contains("work budget"), "{name}: {stderr}");
+
+        // The first rule holds and keeps the run going; the initial state breaks the second.
+        std::fs::write(&model, model_of + second).unwrap();
+        let (code, stdout, stderr) = verify_work(&dir, &model, &["--work", "1000"], &env);
+        assert_eq!(code, Some(1), "{name}: {stderr}");
+        assert_eq!(
+            capped_runs(&stderr),
+            [(300, true), (300, true)],
+            "{name}: {stderr}"
+        );
+        assert!(
+            stderr.contains("error[Forbidden_Panel_1]: invariant Forbidden_Panel_1 is violated"),
+            "{name}: {stderr}"
+        );
+        assert!(
+            !stderr.contains("error[Forbidden_Panel_0]"),
+            "{name}: {stderr}"
+        );
+        let line = cone_line(&stdout);
+        let ran = format!("]: counterexample (300 states, {why})");
+        assert!(line.ends_with(&ran), "{name}: {line}");
+    }
+}
+
+/// A cone the cost guard stopped, then the caps of its explicit run, then the work budget of the
+/// engine without the guard, runs explicitly no further than those caps, though explicit BFS could
+/// hold what the engine counted: microblog-oidc's AppSession cone of 4,489 states in the entity
+/// pass, and `Cone_AfterAssert_PublishPost_2` of 1,864 in the safety pass, past a cost cap of 1,000.
+#[test]
+fn a_cone_past_its_cost_cap_runs_no_further_after_the_work_budget() {
+    let dir = scratch("work_budget_after_cost_cap");
+    let model = repo().join("samples/microblog-oidc");
+    std::fs::create_dir_all(dir.join("no-tools")).unwrap();
+    let why = over_work_capped(20000, 1000);
+    let entity = ["--work", "20000", "--entity", "AppSession"];
+    let (_, stdout, stderr) = verify_cost_cap(&dir, &model, &entity, Some("1000"), false);
+    let finding = format!(
+        "whether some AppSession can get stuck at status = anonymous is not decided: on the \
+         AppSession cone {why}"
+    );
+    assert!(stdout.lines().any(|l| l.trim() == finding), "{stdout}");
+    let runs = capped_runs(&stderr);
+    assert_eq!(runs[..2], [(1000, true), (1000, true)], "{stderr}");
+
+    let bucs = [
+        "--work",
+        "20000",
+        "--buc",
+        "BucSignIn",
+        "--buc",
+        "BucSignOut",
+        "--buc",
+        "BucPosts",
+    ];
+    let (_, stdout, stderr) = verify_cost_cap(&dir, &model, &bucs, Some("1000"), false);
+    let end = format!("]: not decided (1000 states, {why})");
+    assert!(
+        (stdout.lines())
+            .any(|l| l.starts_with("Cone_AfterAssert_PublishPost_2 [") && l.ends_with(&end)),
+        "{stdout}"
+    );
+    let runs = capped_runs(&stderr);
+    assert!(runs.iter().all(|r| *r == (1000, true)), "{runs:?}");
+}
+
 /// A cone the symbolic engine decides keeps its verdict at a memory limit explicit BFS stops
 /// at: the Panel cone of 65,793 states fits the engine at `1MiB`, where its explicit store does
 /// not. With the engine off the cone stops at the limit and its findings are not decided.

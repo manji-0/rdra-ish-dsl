@@ -42,6 +42,7 @@ release_only=(
   the_symbolic_engine_asks_past_fifty_thousand_projections_within_its_cost_guard
   a_readers_rows_are_bounded_by_the_memory_limit
   the_symbolic_engine_stops_at_its_work_budget_at_any_number_of_jobs
+  a_cone_past_its_cost_cap_runs_no_further_after_the_work_budget
   the_symbolic_engine_decides_a_cone_explicit_bfs_cannot_fit_in_memory_without_running_it
 )
 filter=$(printf ' | test(%s)' "${release_only[@]}")

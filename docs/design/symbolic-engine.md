@@ -90,7 +90,9 @@ Decided 2026-12-06 (#256):
     cost cap (`COST_CAP`, 8,000,000 states) stays as the time term of a run whose count is
     not known, one the cost guard stopped: it runs explicitly up to the least of the cost
     cap, `BFS_STATES` and what fits the room, and past that the engine takes it without the
-    guard. The rule replaces the BFS cap (`BFS_CAP`) and the cap of an S the guard stopped
+    guard. A cone the engine left at its work budget (decision 9) takes the same cap when
+    explicit BFS cannot finish it: a run to the memory limit would decide nothing more
+    (#894). The rule replaces the BFS cap (`BFS_CAP`) and the cap of an S the guard stopped
     (`S_GUARDED_STATES`), whose role the cost cap takes; `S_SYMBOLIC_STATES` stays. See
     [where explicit BFS can finish](#where-explicit-bfs-can-finish).
 
@@ -451,7 +453,7 @@ case it hands the cone to explicit BFS, which then runs as today.
 
 | Case | What happens |
 |---|---|
-| The engine's work passes its budget (`--work`, by default 10^8 units; `fallback=gave_up_budget`, or `gave_up_nodes` when the nodes it made take it past; see [the work budget](#the-work-budget)) | Explicit BFS, after the `Actions` order on `gave_up_nodes`. When that run stops too, the cone is `not decided` and names the budget beside where BFS stopped (`WorkStop`). A run the default budget stops has spent about 20 to 110 s. No cone of the samples at their `// expect` flags comes within 1% of it. |
+| The engine's work passes its budget (`--work`, by default 10^8 units; `fallback=gave_up_budget`, or `gave_up_nodes` when the nodes it made take it past; see [the work budget](#the-work-budget)) | Explicit BFS, after the `Actions` order on `gave_up_nodes`. Where the engine had counted more states than explicit BFS can finish, or its capped run after the cost guard had stopped, that run stops at the cost cap ([where explicit BFS can finish](#where-explicit-bfs-can-finish)). When it stops, the cone is `not decided` and names the budget beside where BFS stopped (`WorkStop`). A run the default budget stops has spent about 20 to 110 s. No cone of the samples at their `// expect` flags comes within 1% of it. |
 | The engine's work passes the cost guard (`fallback=gave_up_cost`) | Explicit BFS where it can finish the cone; where it cannot, the engine again, without the guard. See [where explicit BFS can finish](#where-explicit-bfs-can-finish). |
 | A reader finds a violated rule, a violated assert or a deadlock | The engine prints it, with a trace it found on the set and, for a deadlock, the exits read over the states the stuck one reaches ([Stage 4: traces](#stage-4-traces)). A run a later pass reads gets here only where explicit BFS cannot finish it, and the later pass reads the traced violations as a complete explicit run's. Explicit BFS (`fallback=found_<reader>`) when the run stops once every check fails and every check it evaluates is broken: explicit BFS stops such a run at its first violation of the last check and prints the states it reached by then, which the set does not tell. |
 | A reader finds a state no state holds, an arm never taken or a vacuous check | Where explicit BFS can finish the cone, explicit BFS (`fallback=found_<reader>`), which prints it; when that run stops at the memory limit all the same, the engine decides the cone as one explicit BFS cannot finish (see [where explicit BFS can finish](#where-explicit-bfs-can-finish)). Where it cannot, the engine prints it as a complete explicit run would: the readers read each whole on the set (`ValueWitness::Missing`, `Taken::Never`, `VacuousRule`), and none needs a trace. A cone of 9,663,774,721 states with a vacuous rule, which explicit BFS had not ended after 2 h 44 min, is decided in under 1 s. |
@@ -517,9 +519,10 @@ The engine does at most `verify --work` units of work (`Caps::work`; by default 
   the entity pass, the safety cones, the S of a reduction and the value-classes retry.
 - **What a cone left undecided says.** The engine tells a stop at the budget
   (`GaveUp::at_work`) from its other stops, which no budget lifts. The explicit run that
-  follows keeps the budget (`ComponentRun::after_engine`), and a cone that runs unreduced
+  follows keeps the budget (`TransitionSystem::run_after_engine`), and a cone that runs unreduced
   because the engine stopped on its S keeps it in its system (`TransitionSystem::s_over_work`).
-  When that run stops at the memory limit or at `MOST_STATES`, the reason names the budget with
+  When that run stops at the memory limit, at `MOST_STATES` or under the caps of a cone
+  explicit BFS cannot finish (`BfsStop::CannotFinish`), the reason names the budget with
   its settings, then where BFS stopped (`work.rs::WorkStop`). A run `--max-states` stopped keeps
   its own reason: the set holds more states than the cap, where the engine stops under any
   budget. A cone decided on the way says nothing of it.
@@ -845,7 +848,8 @@ was the cheaper route on every model measured (below).
   the carved pool's limit with a store past its room). The run is dropped, and the engine runs
   again without the guard, as on a cone explicit BFS cannot finish: a cone it decides prints
   its verdict, with the findings no trace shows read whole; on any other fallback (budget,
-  memory, a reader too wide) the cone runs explicitly under its own caps, from the start.
+  memory, a reader too wide) the cone runs explicitly from the start: under its own caps, or,
+  after the budget, under the same capped ones (below).
   Under `RDRA_ISH_SYMBOLIC_STATS` the capped run prints a `capped states=… room_mib=… ran=…
   past=…` line, and the engine's second line carries `guard=off`.
 - **Where it applies.**
@@ -866,6 +870,21 @@ was the cheaper route on every model measured (below).
 - **The guard's reach.** The cost guard compares only while the set so far holds at most
   `Room::most_states` states (`learn::Budget::bfs_most`): past them explicit BFS cannot finish
   the run, so the engine goes on.
+- **After the work budget.** An engine that stops at its budget leaves a lower bound of the
+  count: the most states either cell order had counted, each of them reachable
+  (`Left::at_work`, `OverWork::seen`). Past `Room::most_states` explicit BFS cannot finish the
+  cone, so it runs under the same caps (`TransitionSystem::run_after_engine`,
+  `OverWork::past_bfs`), and so it does when the capped run after the cost guard had stopped
+  there (`OverWork::tried`). The run is not skipped, as it reports each violation it meets
+  before it stops, with its trace. Nothing takes the cone after it: a run those caps stop is
+  the cone's run, `not decided` for want of work. It then goes where a run stopped at the
+  memory limit goes: to the proof, to the run up to symmetry under `--symmetry always`, and to
+  the value classes, which it leaves alone only past what explicit BFS can finish. Where the
+  engine counted no more than `Room::most_states`, and the guard had not stopped it, the cone
+  runs under its own caps. It applies to the cones `run_cones` runs, the safety cones and the
+  rewritten cone of the value-classes retry; an S keeps its own route
+  ([Which route an S takes](#which-route-an-s-takes)). The cost is a cone between the caps and
+  `--memory`, which ran to its end before: it is now `not decided` until `--work` is raised.
 - **What pays for it.** A guard-stopped cone runs explicitly up to 8,000,000 states, or less
   where its store would not fit, before the engine, as under the cost cap before; an S the
   guard stopped now runs to 8,000,000 states where it ran to 4,000,000. See the measurements

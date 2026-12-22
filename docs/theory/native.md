@@ -264,7 +264,7 @@ contents depend on which chunks a thread expanded, so charging it would make the
 function of the thread count and the schedule, not of the admissions alone.
 
 **N15 (Stops give `not decided`).** On a stopped graph no reader prints `ok`: the run's
-result is `not decided` unless a violation was found in the part explored (a proof, B16, at the memory limit, the run up to symmetry under `--symmetry always`, A18, or the value classes, A31, may still decide the cone, and its line then says
+result is `not decided` unless a violation was found in the part explored (a proof, B16, at the memory limit or at the caps of `targets.rs::TransitionSystem::run_after_engine`, the run up to symmetry under `--symmetry always`, A18, or the value classes, A31, may still decide the cone, and its line then says
 which; a cone whose explicit run the caps of `targets.rs::guard_capped` stopped, after the symbolic engine's cost guard, is decided from the engine's set without the guard, N22, and its line reads as a complete run's), and a counterexample found there is one of `T`.
 
 *Proof sketch.* Every reader below returns `Undecided` (or `NotDecided`, or leaves the
@@ -758,7 +758,9 @@ is decided once more in the actions' order before the cone is left to explicit B
 are counts, so the route is the same on every machine at the same `--memory`. A cone the cost
 guard stops runs explicitly under the caps that rule sets and the cost cap
 (`symbolic/fit.rs::cost_cap()`, 8,000,000 states), the time term of a run whose count is
-not known (`targets.rs::guard_capped`), and
+not known (`targets.rs::guard_capped`), as does one the engine left at its work budget having
+counted more states than explicit BFS can finish, or after such a run had stopped
+(`targets.rs::TransitionSystem::run_after_engine`), which is `not decided` when those caps stop it; and, for the guard,
 when they stop it (`ComponentRun::past_room`) the engine decides it again without the guard
 (`targets.rs::ConePlan::run`, and for the safety pass and the value-classes retry
 `TransitionSystem::decide_past_room` and `classes.rs::TransitionSystem::from_set_past_room`);
