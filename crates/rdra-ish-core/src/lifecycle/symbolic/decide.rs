@@ -83,7 +83,8 @@ pub(crate) struct Left {
     pub(crate) why: Fallback,
     /// The engine finished the set in no order of the cells, and stopped at its work budget in
     /// one at least (`GaveUp::at_work`): under a larger budget it may decide the cone.
-    pub(crate) at_work: bool,
+    /// Then the most states it counted, a lower bound of the cone's.
+    pub(crate) at_work: Option<u128>,
 }
 
 impl Fallback {
@@ -336,7 +337,9 @@ fn decide_as(
     let started = Instant::now();
     super::meter::last_held();
     let order = Order::of(sys);
-    let mut got = decide_in(whole, sys, caps, checks, targets, order, how);
+    // The most states either order counted: each counts reachable states alone.
+    let mut seen = 0;
+    let mut got = decide_in(whole, sys, caps, checks, targets, order, how, &mut seen);
     // A set past the nodes the work budget leaves it, or a set or a reader's diagram past its
     // pool or what its numbers name, in the bindings' order is decided again in the actions'
     // (`learn::Order`).
@@ -349,7 +352,16 @@ fn decide_as(
     let at_work = |got: &Result<Decided, Fallback>| matches!(got, Err(Fallback::GaveUp(why)) if why.at_work());
     let mut over = at_work(&got);
     if order == Order::Bindings && stopped(&got) {
-        got = decide_in(whole, sys, caps, checks, targets, Order::Actions, how);
+        got = decide_in(
+            whole,
+            sys,
+            caps,
+            checks,
+            targets,
+            Order::Actions,
+            how,
+            &mut seen,
+        );
         over |= at_work(&got);
     }
     let what = || match &got {
@@ -387,10 +399,12 @@ fn decide_as(
     }
     got.map_err(|why| Left {
         why,
-        at_work: over && matches!(why, Fallback::GaveUp(_) | Fallback::Wide),
+        at_work: (over && matches!(why, Fallback::GaveUp(_) | Fallback::Wide)).then_some(seen),
     })
 }
 
+/// `most_seen` is raised to the states the engine counted.
+#[allow(clippy::too_many_arguments)]
 fn decide_in(
     whole: &TransitionSystem,
     sys: &TransitionSystem,
@@ -399,6 +413,7 @@ fn decide_in(
     targets: &[Target],
     order: Order,
     how: How,
+    most_seen: &mut u128,
 ) -> Result<Decided, Fallback> {
     if caps.views {
         return Err(Fallback::Views);
@@ -426,12 +441,12 @@ fn decide_in(
     };
     // The engine stops once its set passes the state cap, where explicit BFS stops too.
     let mut seen = 0;
-    let mut reached = reach_in(sys, budget, refinement(), order, caps.memory, &mut seen).map_err(
-        |why| match seen > caps.states as u128 {
-            true => Fallback::StateCap,
-            false => Fallback::GaveUp(why),
-        },
-    )?;
+    let got = reach_in(sys, budget, refinement(), order, caps.memory, &mut seen);
+    *most_seen = seen.max(*most_seen);
+    let mut reached = got.map_err(|why| match seen > caps.states as u128 {
+        true => Fallback::StateCap,
+        false => Fallback::GaveUp(why),
+    })?;
     // Compared before it narrows: a count past `usize` is past every cap.
     if reached.count > caps.states as u128 {
         return Err(Fallback::StateCap);

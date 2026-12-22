@@ -64,7 +64,7 @@ use super::diag::{Diag, StateDiag};
 use super::expr::{State, StateSlice};
 use super::trace::{ReplayError, Trace};
 use super::types::{ActId, EntId};
-use super::work::{WorkBudget, WorkStop};
+use super::work::{After, WorkBudget, WorkStop};
 use super::TransitionSystem;
 
 /// The invariants and after-asserts a run evaluates: the ones its caller reads. A check the
@@ -144,6 +144,12 @@ pub struct Caps {
     /// The symbolic engine's work budget on a cone or an S (`verify --work`); `None` is its
     /// default (`symbolic::default_work`).
     pub work: Option<WorkBudget>,
+    /// A cone the symbolic engine left at its work budget runs under `guard_capped` where
+    /// explicit BFS cannot finish it (`TransitionSystem::run_after_engine`): on in `verify`
+    /// alone, which reads such a stop as one of the budget (`ComponentRun::work_stop`) and has
+    /// `--work` to raise it. The other commands read a stop as the run's own state cap or
+    /// memory limit, an error, so there the cone runs under its own caps.
+    pub capped_over_work: bool,
 }
 
 impl Caps {
@@ -179,6 +185,7 @@ impl Caps {
             entity_orbits: false,
             cell_budget: true,
             work: None,
+            capped_over_work: false,
         }
     }
 
@@ -208,6 +215,15 @@ impl Caps {
     /// These caps, with the symbolic engine's work budget (`work`).
     pub const fn with_work(self, work: Option<WorkBudget>) -> Self {
         Caps { work, ..self }
+    }
+
+    /// These caps, with a cone past what explicit BFS can finish capped after the work budget
+    /// (`capped_over_work`).
+    pub const fn with_capped_over_work(self) -> Self {
+        Caps {
+            capped_over_work: true,
+            ..self
+        }
     }
 
     /// These caps, with the reduction bounded by `TLA_CELL_BUDGET` or not (`cell_budget`).
@@ -317,9 +333,9 @@ pub struct ComponentRun {
     released: bool,
     /// The symbolic engine decided the run from its set (`from_set`).
     from_set: Option<Box<SetReads>>,
-    /// The work budget the symbolic engine stopped at before it left the cone to this run
-    /// (`after_engine`).
-    engine: Option<u128>,
+    /// The symbolic engine stopped at its work budget before it left the cone to this run
+    /// (`TransitionSystem::run_after_engine`).
+    pub(super) engine: Option<After>,
 }
 
 /// What the symbolic engine read of a run it decided from its set (`ComponentRun::from_set`).
@@ -489,9 +505,13 @@ impl ComponentRun {
         (self.from_set.as_ref()).map_or(self.states.len(), |set| set.count)
     }
 
-    /// This run, an explicit one, after the symbolic engine stopped on its cone at `engine`,
-    /// its work budget, when that is why the cone runs explicitly.
-    pub fn after_engine(self, engine: Option<u128>) -> Self {
+    /// This run, of a cone left unreduced because the symbolic engine stopped at `units`, its
+    /// work budget, on the cone's S.
+    pub fn after_s(self, units: Option<u128>) -> Self {
+        let engine = units.map(|units| After {
+            units,
+            capped: None,
+        });
         ComponentRun { engine, ..self }
     }
 

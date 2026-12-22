@@ -8,8 +8,8 @@ use crate::state_findings::{render_violation, Finding, TraceSource};
 use crate::tlc_output::Outcome;
 use rdra_ish_core::lifecycle::{
     guard_capped, Alone, Caps, Checks, Closure, ClosureSkip, ComponentRun, Diag, EntId, HavocCut,
-    LeftToBfs, NotChecked, OrbitRun, PropertyVerdict, QuotientCache, Recheck, RunEnd, Scope,
-    Selection, Severity, StateDiag, StoredRun, Subject, Target, TargetExploration,
+    LeftToBfs, NotChecked, OrbitRun, OverWork, PropertyVerdict, QuotientCache, Recheck, RunEnd,
+    Scope, Selection, Severity, StateDiag, StoredRun, Subject, Target, TargetExploration,
     TransitionSystem, Undecided, UndecidedWhy, WorkStop, CLOSURE_MOVES, CLOSURE_STATES,
     MOST_STATES,
 };
@@ -416,7 +416,8 @@ pub(super) enum BfsCone {
         rechecks: Vec<(String, Recheck)>,
         /// How the run ended: a run stops once every check has failed.
         end: RunEnd,
-        /// The run stopped at the memory limit.
+        /// The run stopped at the memory limit, or where it would have gone on to it but for the
+        /// symbolic engine's count (`WorkStop::cannot_finish`).
         memory: bool,
         /// The symbolic engine stopped at its work budget on the cone before the run stopped,
         /// or on its value classes (`classes.rs`).
@@ -450,9 +451,9 @@ pub(super) enum BfsCone {
         /// The refinements its havoc systems took (`HavocSplit::refine`).
         refined: usize,
     },
-    /// BFS stopped at the memory limit after `states` states and before a violation, and
-    /// the proof proved every check of the cone for any number of rows (`decide_by_proof`).
-    Proved { states: usize },
+    /// BFS stopped at the memory limit, or as it could not finish the cone (`cannot_finish`),
+    /// after `states` states and before a violation, and the proof proved every check of the cone for any number of rows (`decide_by_proof`).
+    Proved { states: usize, cannot_finish: bool },
     /// No other route decided the cone, and its value classes did (`classes.rs`): the cone
     /// rewritten by `TransitionSystem::value_classes_cone` reaches the same verdict on every
     /// check, and its counterexamples are runs of the cone.
@@ -507,7 +508,7 @@ impl BfsCone {
             }
             | Self::Classes { states, .. }
             | Self::Havoc { states, .. }
-            | Self::Proved { states } => Some(*states as u64),
+            | Self::Proved { states, .. } => Some(*states as u64),
             Self::Covered(_)
             | Self::Ran {
                 orbits: Some(_), ..
@@ -597,10 +598,12 @@ impl BfsCone {
             closure,
             faults,
             work,
+            memory,
             ..
         } = &mut out
         {
             *work = run.work_stop();
+            *memory |= work.is_some_and(|w| w.cannot_finish());
             *states = run.state_count();
             *peak = run.peak;
             // A run whose violation did not lift is a tool error already.
@@ -681,6 +684,7 @@ impl BfsCone {
             faults,
             end: RunEnd::Capped,
             memory: true,
+            work,
             ..
         } = &self
         else {
@@ -705,7 +709,10 @@ impl BfsCone {
                 .iter()
                 .all(|inv| is_proved(&inv.name));
         match (found.is_empty() && all_proved, unchecked) {
-            (true, None) => BfsCone::Proved { states: *states },
+            (true, None) => BfsCone::Proved {
+                states: *states,
+                cannot_finish: work.is_some_and(|w| w.cannot_finish()),
+            },
             (true, Some(why)) => {
                 let mut out = self;
                 if let BfsCone::Ran {
@@ -914,13 +921,20 @@ impl BfsCone {
                 }
                 run_line(module, checks, verdict, Some(*states as u64), &[note])
             }
-            BfsCone::Proved { states } => run_line(
+            BfsCone::Proved {
+                states,
+                cannot_finish,
+            } => run_line(
                 module,
                 checks,
                 verdict,
                 Some(*states as u64),
                 &[
-                    "BFS stopped at the memory limit".to_string(),
+                    match cannot_finish {
+                        true => "BFS stopped, as it cannot finish the cone",
+                        false => "BFS stopped at the memory limit",
+                    }
+                    .to_string(),
                     "decided by proof: z3 proved every check for any number of rows".to_string(),
                 ],
             ),
@@ -1056,9 +1070,10 @@ pub(super) fn stopped_by(work: Option<WorkStop>) -> String {
     }
 }
 
-/// The run met the memory limit, maybe only because the runs beside it held the rest.
+/// The run met the memory limit, maybe only because the runs beside it held the rest: not one
+/// that met the smaller room of a cone explicit BFS cannot finish, which it has alone too.
 pub(super) fn crowded(run: &ComponentRun) -> bool {
-    met_memory_limit(&run.diags)
+    met_memory_limit(&run.diags) && !run.work_stop().is_some_and(|w| w.cannot_finish())
 }
 
 /// Some diagnostic says the run met the memory limit.
@@ -1396,7 +1411,13 @@ pub(super) fn bfs_cones(
             let run = me
                 .system
                 .decide_past_room(ts, engine_caps, &targets, memory);
-            run.map(|run| on_set(at, run))
+            match run {
+                Ok(run) => Ok(on_set(at, run)),
+                Err(left) => Err(LeftToBfs {
+                    work: left.work.map(|w| w.after_capped(past)),
+                    ..left
+                }),
+            }
         };
     // `got`, the cone's decision on its explicit runs, unless they ran `alone` and stopped at
     // the memory limit where the engine left the cone to explicit BFS as one it can finish
@@ -1421,8 +1442,8 @@ pub(super) fn bfs_cones(
     // A safety cone decides its checks alone, so it stops once every one has failed: a check
     // it holds is then violated, so neither vacuous nor covering another. Under
     // `--havoc-split` its havoc split runs first, and decides the cone when it passes.
-    // `engine` is the work budget the engine stopped at on it.
-    let explicit = |at: usize, caps: Caps, engine: Option<u128>| {
+    // `engine` is the engine's stop at its work budget on it (`run_after_engine`).
+    let explicit = |at: usize, caps: Caps, engine: Option<OverWork>| {
         let havoc = match havoc_first(ts, jobs, covers, at, caps) {
             Ok(decided) => return decided,
             Err(why) => why,
@@ -1431,8 +1452,9 @@ pub(super) fn bfs_cones(
             true => orbits(at, caps),
             false => {
                 let me = cone(at).expect("a safety cone");
-                let run = me.system.clone().run(caps.until_all_violated());
-                plain(at, caps, run.after_engine(engine))
+                let own = caps.until_all_violated();
+                let run = (me.system.clone()).run_after_engine(own, Checks::All, engine);
+                plain(at, caps, run)
             }
         };
         if let BfsCone::Ran { havoc: note, .. } = &mut verdict {
@@ -1456,10 +1478,13 @@ pub(super) fn bfs_cones(
             Err(left) => left,
         };
         let again = || settle(at, left.fits, alone, explicit(at, caps, left.work));
-        if partners[at].is_empty() {
+        // A run to the end for the properties would not end where the engine counted more than
+        // explicit BFS can finish.
+        let me = cone(at).expect("a safety cone");
+        if partners[at].is_empty() || left.work.is_some_and(|w| w.past_bfs(&me.system, caps)) {
             return again();
         }
-        let run = cone(at).expect("a safety cone").system.clone().run(caps);
+        let run = me.system.clone().run(caps);
         if !run.complete {
             let memory = crowded(&run);
             drop(run);
@@ -1786,7 +1811,7 @@ mod tests {
         assert!(cone.system.after_asserts().is_empty());
         let proved: BTreeSet<usize> = (0..ts.invariants().len()).collect();
         let checked = capped().decided_by_proof(&ts, &cone, &proved, None);
-        assert!(matches!(checked, BfsCone::Proved { states: 5 }));
+        assert!(matches!(checked, BfsCone::Proved { states: 5, .. }));
         assert_eq!(checked.verdict(), Some(Outcome::Ok));
         let why = "no explored state was read for 1 of the 3 formulas of the proof's kept set (x)";
         let unchecked = capped().decided_by_proof(&ts, &cone, &proved, Some(why));

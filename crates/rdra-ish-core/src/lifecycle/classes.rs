@@ -29,6 +29,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::cone::{Cone, Seed};
 use super::explore::Caps;
 use super::types::{CmpOp, Domain, Effect, Pred, Rhs, Start, Term, VarId, VarKind};
+use super::OverWork;
 use super::{QuotientCache, TransitionSystem};
 
 /// One column whose choices the rewrite cut.
@@ -323,11 +324,15 @@ impl TransitionSystem {
         // not either: with the engine off the cone runs explicitly to the same count.
         let count = match super::symbolic::count(sys, caps) {
             Ok(count) => count,
-            Err(why) => {
+            Err((why, seen)) => {
                 return match why {
                     _ if !super::symbolic::enabled() => FromSet::Unknown(None),
                     super::symbolic::GaveUp::Cost => FromSet::Capped,
-                    why => FromSet::Unknown(why.at_work().then(|| super::symbolic::work_of(caps))),
+                    why => FromSet::Unknown(why.at_work().then(|| OverWork {
+                        units: super::symbolic::work_of(caps),
+                        seen,
+                        tried: false,
+                    })),
                 };
             }
         };
@@ -348,20 +353,20 @@ impl TransitionSystem {
     /// `sys`, a cone whose run under `guard_capped` (`FromSet::Capped`) stopped where
     /// explicit BFS cannot finish it, decided from the symbolic engine's set without the cost
     /// guard, as `from_set` decides it: its count, or `Err` and the cone runs explicitly as
-    /// when the engine gave up counting, with the work budget when the engine stopped at it.
+    /// when the engine gave up counting, with the engine's stop when it is at its work budget.
     pub fn from_set_past_room(
         &self,
         sys: &TransitionSystem,
         caps: Caps,
         targets: &[super::Target],
-    ) -> Result<usize, Option<u128>> {
+    ) -> Result<usize, Option<OverWork>> {
         let checks = super::explore::Checks::All;
         let caps = caps.until_all_violated();
         let decided = super::symbolic::decide(self, sys, caps, &checks, targets, false);
         match decided {
             Ok(d) if d.diags.is_empty() && d.vacuous.is_empty() => Ok(d.count),
             Ok(_) => Err(None),
-            Err(left) => Err(left.at_work.then(|| super::symbolic::work_of(caps))),
+            Err(left) => Err(OverWork::of(left, caps)),
         }
     }
 
@@ -382,8 +387,8 @@ pub enum FromSet {
     /// a reader found a violation or a vacuous check, or read too wide, or the count passed
     /// the state cap.
     Counted(u128),
-    /// The engine gave up counting, at this work budget when that is why.
-    Unknown(Option<u128>),
+    /// The engine gave up counting, at its work budget when that is why.
+    Unknown(Option<OverWork>),
     /// The engine's cost guard stopped the count. The cone runs explicitly under
     /// `guard_capped`; a run those caps stop (`ComponentRun::past_room`) is dropped, and the
     /// cone goes to `TransitionSystem::from_set_past_room`.

@@ -114,7 +114,7 @@ impl Answer {
 /// Explores the unreduced cone of `cone` under `caps`, and marks `crowded` when the run met the
 /// memory limit. A run that stops says when the engine's work budget left the cone unreduced.
 fn explore(cone: &PropertyCone, caps: Caps, crowded_run: &mut bool) -> ComponentRun {
-    let run = (cone.system.clone().run(caps)).after_engine(cone.reduced.s_over_work());
+    let run = (cone.system.clone().run(caps)).after_s(cone.reduced.s_over_work());
     *crowded_run |= crowded(&run);
     run
 }

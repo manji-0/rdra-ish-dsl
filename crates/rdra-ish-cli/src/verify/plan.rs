@@ -33,7 +33,7 @@ fn bfs_of(job: &Job, k: usize, natives: &Natives, explored: &Explored) -> Bfs {
             Bfs {
                 verdict: cone.and_then(BfsCone::verdict),
                 states: cone.and_then(|c| match c {
-                    BfsCone::Ran { states, .. } | BfsCone::Proved { states } => {
+                    BfsCone::Ran { states, .. } | BfsCone::Proved { states, .. } => {
                         Some(*states as u64)
                     }
                     // The havoc system's states, and the rewritten cone's, are not the

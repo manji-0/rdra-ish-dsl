@@ -2752,7 +2752,7 @@ memory limit, or a time budget.
 1. A state BFS admitted is a reachable state of `U`: BFS admits only initial states and successors of
    admitted states. So a safety violation found before the stop is a counterexample of `U`, with the
    same meaning (Theorems A1, A2, A28) as on a complete run.
-2. The stopped run yields no `ok` (a proof, B16, at the memory limit, the run up to symmetry under `--symmetry always`, A18, or the value classes, A31, may still decide the
+2. The stopped run yields no `ok` (a proof, B16, at the memory limit or at the caps of `targets.rs::TransitionSystem::run_after_engine`, the run up to symmetry under `--symmetry always`, A18, or the value classes, A31, may still decide the
 cone, and its line then says which; a cone whose explicit run the caps of `targets.rs::guard_capped` stopped, after the symbolic engine's cost guard, is decided from the engine's set without the guard, N22, and its line reads as a complete run's): `cli/src/verify/bfs.rs::BfsCone::verdict` maps a `Capped` run with no violation of
    the whole system (`BfsCone::violations`) to `None` (`not decided`), and `decide_liveness` and `decide_liveness_reduced` return `Undecided` when the
    graph is incomplete and no counterexample was found.
@@ -2856,7 +2856,8 @@ the cone's line says so. `C'` goes to the symbolic engine first
 (`classes.rs::TransitionSystem::from_set`), which decides it from its set when every check
 holds and none is vacuous. Otherwise `C'` runs explicitly, stopped once every check fails, but only when it may
 fit where the cone's run stopped: the engine counted it at no more states than that run
-stored, or could not count it. A count the engine's cost guard stops (`FromSet::Capped`)
+stored, or could not count it; a run the caps of `targets.rs::TransitionSystem::run_after_engine` stopped counts as one of the most
+states explicit BFS can finish of `C'`. A count the engine's cost guard stops (`FromSet::Capped`)
 runs explicitly under the caps of `targets.rs::guard_capped` first (up to the cost cap of 8,000,000 states, or less where its store would not fit):
 a run that ends is the retry's run, and one those caps or the memory limit stop is dropped, after which the engine decides `C'` without the guard
 (`classes.rs::TransitionSystem::from_set_past_room`), or `C'` runs explicitly as when the

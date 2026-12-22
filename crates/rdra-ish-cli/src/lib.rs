@@ -546,7 +546,7 @@ where
                 .or(manifest.as_ref().and_then(|m| m.verify.symmetry))
                 .unwrap_or_default();
             if manifest.as_ref().is_some_and(|m| m.check.work.is_some()) {
-                eprintln!("warning: `work` under [check] in rdra.toml is not read: check and states decide no cone with the symbolic engine; verify reads it under [verify]");
+                eprintln!("warning: `work` under [check] in rdra.toml is not read: check and states keep the default work budget; verify reads it under [verify]");
             }
             let work = work.or(manifest.as_ref().and_then(|m| m.verify.work));
             let memory = memory::VerifySplit::of(memory, with_tlc)?;

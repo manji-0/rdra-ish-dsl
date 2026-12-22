@@ -12,8 +12,8 @@ use super::targets::{stopped_in, UndecidedWhy};
 use super::TransitionSystem;
 use crate::memory::MemorySize;
 
-/// How to raise the work budget. Only `verify` runs the engine to decide a cone, so only it
-/// has the setting.
+/// How to raise the work budget. Only `verify` has the setting: `check` and `states` run the
+/// engine on the cones of rules under the default.
 const RAISE: &str = "--work or `work` under [verify] in rdra.toml";
 
 /// A work budget of the symbolic engine, in its units (`symbolic::learn::work`): above 0.
@@ -49,6 +49,40 @@ impl<'de> serde::Deserialize<'de> for WorkBudget {
     }
 }
 
+/// The symbolic engine's stop at its work budget on a cone, which explicit BFS then runs
+/// (`TransitionSystem::run_after_engine`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OverWork {
+    /// The budget, in units.
+    pub units: u128,
+    /// The most states the engine counted of the cone, each of them reachable: a lower bound
+    /// of what an explicit run would store.
+    pub seen: u128,
+    /// The cost guard had stopped the engine before, and an explicit run under `guard_capped`
+    /// had stopped there too (`ComponentRun::past_room`).
+    pub tried: bool,
+}
+
+impl OverWork {
+    /// This stop, after an explicit run of the cone under `guard_capped` stopped there when
+    /// `past`: the run after it goes no further.
+    pub fn after_capped(self, past: bool) -> OverWork {
+        OverWork {
+            tried: self.tried || past,
+            ..self
+        }
+    }
+}
+
+/// The engine's stop a run came after (`ComponentRun::work_stop`).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct After {
+    pub(super) units: u128,
+    /// The states the run stored when the caps of a cone explicit BFS cannot finish stopped it
+    /// (`guard_capped`); `None` when it ran under its own caps, or they stopped it.
+    pub(super) capped: Option<usize>,
+}
+
 /// Why a cone is not decided when the symbolic engine stopped at its work budget on it, or on
 /// the sub-lifecycle that would have reduced it: the budget, and where explicit BFS stopped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,25 +99,41 @@ pub enum BfsStop {
     Memory(MemorySize, &'static str),
     /// At the most states one run numbers (`MOST_STATES`).
     Numbers(usize),
+    /// After this many states, under the caps of a cone it cannot finish: the engine had
+    /// counted more states than explicit BFS runs to the end (`symbolic::Room::most_states`).
+    CannotFinish(usize),
 }
 
 impl WorkStop {
-    /// Why a run of `system` with `diags` stopped, when `engine`, the budget the engine
-    /// stopped at on it, or its sub-lifecycle's (`TransitionSystem::s_over_work`) is a reason.
+    /// Why a run of `system` with `diags` stopped, when `engine`, the engine's stop at its
+    /// budget on it, or its sub-lifecycle's (`TransitionSystem::s_over_work`) is a reason.
     /// A run `--max-states` stopped has its own: the set holds more states than the cap, so
     /// the engine would stop there under any budget.
     pub(super) fn of(
-        engine: Option<u128>,
+        engine: Option<After>,
         system: &TransitionSystem,
         diags: &[Diag],
     ) -> Option<WorkStop> {
-        let units = engine.or(system.s_over_work())?;
+        if let Some(After {
+            units,
+            capped: Some(states),
+        }) = engine
+        {
+            let bfs = BfsStop::CannotFinish(states);
+            return Some(WorkStop { units, bfs });
+        }
+        let units = engine.map(|e| e.units).or(system.s_over_work())?;
         let bfs = match stopped_in(diags)? {
             UndecidedWhy::MemoryCap(limit, raise) => BfsStop::Memory(limit, raise),
             UndecidedWhy::StateCap(at) if at >= MOST_STATES => BfsStop::Numbers(at),
             _ => return None,
         };
         Some(WorkStop { units, bfs })
+    }
+
+    /// Whether explicit BFS stopped under the caps of a cone it cannot finish.
+    pub fn cannot_finish(&self) -> bool {
+        matches!(self.bfs, BfsStop::CannotFinish(_))
     }
 
     /// The budget it stopped at, and how to raise it.
@@ -105,6 +155,9 @@ impl fmt::Display for WorkStop {
                 write!(f, "the memory limit ({limit}; raise it with {raise})")
             }
             BfsStop::Numbers(at) => write!(f, "{at} states, the most one run numbers"),
+            BfsStop::CannotFinish(at) => {
+                write!(f, "{at} states, as it cannot finish the cone")
+            }
         }
     }
 }

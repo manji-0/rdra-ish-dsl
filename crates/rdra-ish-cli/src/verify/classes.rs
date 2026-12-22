@@ -30,7 +30,8 @@ use std::time::Instant;
 use super::bfs::{crowded, recheck_cones, BfsCone};
 use super::jobs::{Job, JobKind};
 use rdra_ish_core::lifecycle::{
-    guard_capped, Caps, ComponentRun, Diag, FromSet, Recheck, RunEnd, Target, TransitionSystem,
+    guard_capped, Caps, Checks, ComponentRun, Diag, FromSet, OverWork, Recheck, RunEnd, Target,
+    TransitionSystem,
 };
 
 /// Each safety cone of `cones` that nothing decided before a violation, decided on its value
@@ -47,7 +48,7 @@ pub(super) fn value_classes(
         let JobKind::Cone(me) = &job.kind else {
             continue;
         };
-        let stopped_at = match &cones[at] {
+        let (stopped_at, cannot_finish) = match &cones[at] {
             Some(
                 cone @ BfsCone::Ran {
                     found,
@@ -56,7 +57,9 @@ pub(super) fn value_classes(
                     states,
                     ..
                 },
-            ) if cone.verdict().is_none() && found.is_empty() && faults.is_empty() => *states,
+            ) if cone.verdict().is_none() && found.is_empty() && faults.is_empty() => {
+                (*states, cone.work().is_some_and(|w| w.cannot_finish()))
+            }
             _ => continue,
         };
         let started = Instant::now();
@@ -66,10 +69,12 @@ pub(super) fn value_classes(
             continue;
         };
         let alone = caps.alone().until_all_violated();
+        let after = |engine: Option<OverWork>| {
+            (classes.system.clone()).run_after_engine(alone, Checks::All, engine)
+        };
         // What a retry the engine's work budget left undecided says of the cone.
         let mut over_work = None;
-        let mut explicit = |run: ComponentRun, engine: Option<u128>| {
-            let run = run.after_engine(engine);
+        let mut explicit = |run: ComponentRun| {
             let mut verdict = BfsCone::of(ts, me, &run);
             let states = run.states.len();
             let found = (me.targets.iter())
@@ -83,9 +88,15 @@ pub(super) fn value_classes(
             }
             Some((Some(Box::new(verdict)), states, found))
         };
+        // Where the cone's run stopped short of what explicit BFS can finish, the rewritten
+        // cone may still fit there.
+        let fits = match cannot_finish {
+            true => stopped_at.max(classes.system.most_explicit(alone)),
+            false => stopped_at,
+        };
         let decided = match ts.from_set(&classes.system, caps, &me.targets) {
             FromSet::Decided(states) => Some((None, states, Vec::new())),
-            FromSet::Counted(n) if n > stopped_at as u128 => {
+            FromSet::Counted(n) if n > fits as u128 => {
                 stats(
                     &job.module,
                     &format!("past_stop count={n} stopped={stopped_at}"),
@@ -93,19 +104,20 @@ pub(super) fn value_classes(
                 );
                 continue;
             }
-            FromSet::Counted(_) => explicit(classes.system.clone().run(alone), None),
-            FromSet::Unknown(engine) => explicit(classes.system.clone().run(alone), engine),
+            FromSet::Counted(_) => explicit(after(None)),
+            FromSet::Unknown(engine) => explicit(after(engine)),
             FromSet::Capped => {
                 let capped = guard_capped(&classes.system, alone);
                 let run = (classes.system.clone()).run(capped);
                 // A run that stops at the memory limit of the pass's pool goes to the engine too.
-                match run.past_room(capped, alone) || crowded(&run) {
-                    false => explicit(run, None),
+                let past = run.past_room(capped, alone);
+                match past || crowded(&run) {
+                    false => explicit(run),
                     true => {
                         drop(run);
                         match ts.from_set_past_room(&classes.system, caps, &me.targets) {
                             Ok(states) => Some((None, states, Vec::new())),
-                            Err(engine) => explicit(classes.system.clone().run(alone), engine),
+                            Err(engine) => explicit(after(engine.map(|w| w.after_capped(past)))),
                         }
                     }
                 }
