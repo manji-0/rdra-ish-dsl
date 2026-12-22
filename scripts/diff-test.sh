@@ -44,6 +44,9 @@ release_only=(
   the_symbolic_engine_stops_at_its_work_budget_at_any_number_of_jobs
   a_cone_past_its_cost_cap_runs_no_further_after_the_work_budget
   the_symbolic_engine_decides_a_cone_explicit_bfs_cannot_fit_in_memory_without_running_it
+  the_reach_reader_decides_what_explicit_bfs_does
+  the_property_reader_decides_what_explicit_bfs_does
+  the_liveness_reader_decides_what_explicit_bfs_does
 )
 filter=$(printf ' | test(%s)' "${release_only[@]}")
 filter="not (${filter# | }) and not binary_id(rdra-ish-cli::diagram_contract)"

@@ -336,6 +336,14 @@ jobs:
           the_symbolic_engine_stops_at_its_work_budget_at_any_number_of_jobs
           a_cone_past_its_cost_cap_runs_no_further_after_the_work_budget
           the_symbolic_engine_decides_a_cone_explicit_bfs_cannot_fit_in_memory_without_running_it
+      - name: The symbolic engine's readers decide what explicit BFS does
+        if: matrix.part == 'models'
+        # A second in release, 15 to 23 s each in debug on #900's checks (release_only, as above).
+        run: >-
+          cargo test --release -p rdra-ish-core --lib --
+          the_reach_reader_decides_what_explicit_bfs_does
+          the_property_reader_decides_what_explicit_bfs_does
+          the_liveness_reader_decides_what_explicit_bfs_does
       - name: The reduced-unreduced comparison gets each saved output pair right
         if: matrix.part == 'models'
         run: python3 -I scripts/reduction-diff.py selfcheck
