@@ -1048,8 +1048,9 @@ impl<'t> Bfs<'t, '_> {
             );
         }
         self.peak_admitted = bytes;
+        let past_memory = (self.caps.states_past_memory).is_some_and(|n| self.states.len() >= n);
         if let Some(charge) = &mut self.charge {
-            if !charge.cover(bytes) {
+            if past_memory || !charge.cover(bytes) {
                 let pool = charge.pool();
                 self.complete = false;
                 let entities = self.ts.entities.iter().map(|e| e.key).collect();

@@ -100,7 +100,7 @@ pub use view::{
     AbstractValue, AxisKind, EntityStateResult, Provenance, ReachablePattern, StateAxis,
     StatePattern,
 };
-pub use work::{BfsStop, OverWork, WorkBudget, WorkStop};
+pub use work::{BfsStop, EngineStop, OverWork, WorkBudget, WorkStop};
 
 use crate::model::SemanticModel;
 

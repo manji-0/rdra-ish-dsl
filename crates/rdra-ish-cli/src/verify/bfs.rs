@@ -7,8 +7,8 @@ use super::WholeRun;
 use crate::state_findings::{render_violation, Finding, TraceSource};
 use crate::tlc_output::Outcome;
 use rdra_ish_core::lifecycle::{
-    guard_capped, Alone, Caps, Checks, Closure, ClosureSkip, ComponentRun, Diag, EntId, HavocCut,
-    LeftToBfs, NotChecked, OrbitRun, OverWork, PropertyVerdict, QuotientCache, Recheck, RunEnd,
+    guard_capped, Alone, Caps, Checks, Closure, ClosureSkip, ComponentRun, Diag, EngineStop, EntId,
+    HavocCut, LeftToBfs, NotChecked, OrbitRun, PropertyVerdict, QuotientCache, Recheck, RunEnd,
     Scope, Selection, Severity, StateDiag, StoredRun, Subject, Target, TargetExploration,
     TransitionSystem, Undecided, UndecidedWhy, WorkStop, CLOSURE_MOVES, CLOSURE_STATES,
     MOST_STATES,
@@ -1414,7 +1414,7 @@ pub(super) fn bfs_cones(
             match run {
                 Ok(run) => Ok(on_set(at, run)),
                 Err(left) => Err(LeftToBfs {
-                    work: left.work.map(|w| w.after_capped(past)),
+                    stop: left.stop.after_capped(past),
                     ..left
                 }),
             }
@@ -1442,8 +1442,8 @@ pub(super) fn bfs_cones(
     // A safety cone decides its checks alone, so it stops once every one has failed: a check
     // it holds is then violated, so neither vacuous nor covering another. Under
     // `--havoc-split` its havoc split runs first, and decides the cone when it passes.
-    // `engine` is the engine's stop at its work budget on it (`run_after_engine`).
-    let explicit = |at: usize, caps: Caps, engine: Option<OverWork>| {
+    // `engine` is where the engine stopped on it (`run_after_engine`).
+    let explicit = |at: usize, caps: Caps, engine: EngineStop| {
         let havoc = match havoc_first(ts, jobs, covers, at, caps) {
             Ok(decided) => return decided,
             Err(why) => why,
@@ -1464,7 +1464,7 @@ pub(super) fn bfs_cones(
     };
     let alone = |at: usize, caps: Caps| match from_set(at, caps, false, true) {
         Ok(decided) => decided,
-        Err(left) => settle(at, left.fits, true, explicit(at, caps, left.work)),
+        Err(left) => settle(at, left.fits, true, explicit(at, caps, left.stop)),
     };
     // The verdict of the cone at `at`, the vacuous checks of it and of the cones it covers,
     // and the plain answers of the properties on its system, read off its run; the run is
@@ -1477,14 +1477,15 @@ pub(super) fn bfs_cones(
             Ok(decided) => return decided,
             Err(left) => left,
         };
-        let again = || settle(at, left.fits, alone, explicit(at, caps, left.work));
+        let again = || settle(at, left.fits, alone, explicit(at, caps, left.stop));
         // A run to the end for the properties would not end where the engine counted more than
         // explicit BFS can finish.
         let me = cone(at).expect("a safety cone");
-        if partners[at].is_empty() || left.work.is_some_and(|w| w.past_bfs(&me.system, caps)) {
+        if partners[at].is_empty() || (left.stop.work).is_some_and(|w| w.past_bfs(&me.system, caps))
+        {
             return again();
         }
-        let run = me.system.clone().run(caps);
+        let run = (me.system.clone()).run_after_engine(caps, Checks::All, left.stop);
         if !run.complete {
             let memory = crowded(&run);
             drop(run);

@@ -74,6 +74,26 @@ impl OverWork {
     }
 }
 
+/// Where the symbolic engine stopped on a cone it left to explicit BFS, when more work or more
+/// memory may decide it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EngineStop {
+    /// Its stop at its work budget.
+    pub work: Option<OverWork>,
+    /// Its last run stopped at the memory limit.
+    pub memory: bool,
+}
+
+impl EngineStop {
+    /// This stop, after an explicit run of the cone under `guard_capped` (`OverWork::after_capped`).
+    pub fn after_capped(self, past: bool) -> EngineStop {
+        EngineStop {
+            work: self.work.map(|w| w.after_capped(past)),
+            ..self
+        }
+    }
+}
+
 /// The engine's stop a run came after (`ComponentRun::work_stop`).
 #[derive(Clone, Copy, Debug)]
 pub(super) struct After {

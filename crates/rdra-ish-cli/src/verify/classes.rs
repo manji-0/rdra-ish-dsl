@@ -30,7 +30,7 @@ use std::time::Instant;
 use super::bfs::{crowded, recheck_cones, BfsCone};
 use super::jobs::{Job, JobKind};
 use rdra_ish_core::lifecycle::{
-    guard_capped, Caps, Checks, ComponentRun, Diag, FromSet, OverWork, Recheck, RunEnd, Target,
+    guard_capped, Caps, Checks, ComponentRun, Diag, EngineStop, FromSet, Recheck, RunEnd, Target,
     TransitionSystem,
 };
 
@@ -69,7 +69,7 @@ pub(super) fn value_classes(
             continue;
         };
         let alone = caps.alone().until_all_violated();
-        let after = |engine: Option<OverWork>| {
+        let after = |engine: EngineStop| {
             (classes.system.clone()).run_after_engine(alone, Checks::All, engine)
         };
         // What a retry the engine's work budget left undecided says of the cone.
@@ -104,7 +104,7 @@ pub(super) fn value_classes(
                 );
                 continue;
             }
-            FromSet::Counted(_) => explicit(after(None)),
+            FromSet::Counted(_) => explicit(after(EngineStop::default())),
             FromSet::Unknown(engine) => explicit(after(engine)),
             FromSet::Capped => {
                 let capped = guard_capped(&classes.system, alone);
@@ -117,7 +117,7 @@ pub(super) fn value_classes(
                         drop(run);
                         match ts.from_set_past_room(&classes.system, caps, &me.targets) {
                             Ok(states) => Some((None, states, Vec::new())),
-                            Err(engine) => explicit(after(engine.map(|w| w.after_capped(past)))),
+                            Err(engine) => explicit(after(engine.after_capped(past))),
                         }
                     }
                 }
