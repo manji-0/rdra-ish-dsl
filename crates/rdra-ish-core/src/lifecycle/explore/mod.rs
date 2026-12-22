@@ -64,6 +64,7 @@ use super::diag::{Diag, StateDiag};
 use super::expr::{State, StateSlice};
 use super::trace::{ReplayError, Trace};
 use super::types::{ActId, EntId};
+use super::work::{WorkBudget, WorkStop};
 use super::TransitionSystem;
 
 /// The invariants and after-asserts a run evaluates: the ones its caller reads. A check the
@@ -140,6 +141,9 @@ pub struct Caps {
     /// (`export`, `verify -o` and `--with-tlc`), off for a `verify` that writes no module,
     /// which TLC never checks.
     pub cell_budget: bool,
+    /// The symbolic engine's work budget on a cone or an S (`verify --work`); `None` is its
+    /// default (`symbolic::default_work`).
+    pub work: Option<WorkBudget>,
 }
 
 impl Caps {
@@ -174,6 +178,7 @@ impl Caps {
             force_s_up_to_h: false,
             entity_orbits: false,
             cell_budget: true,
+            work: None,
         }
     }
 
@@ -198,6 +203,11 @@ impl Caps {
             entity_orbits: on,
             ..self
         }
+    }
+
+    /// These caps, with the symbolic engine's work budget (`work`).
+    pub const fn with_work(self, work: Option<WorkBudget>) -> Self {
+        Caps { work, ..self }
     }
 
     /// These caps, with the reduction bounded by `TLA_CELL_BUDGET` or not (`cell_budget`).
@@ -307,6 +317,9 @@ pub struct ComponentRun {
     released: bool,
     /// The symbolic engine decided the run from its set (`from_set`).
     from_set: Option<Box<SetReads>>,
+    /// The work budget the symbolic engine stopped at before it left the cone to this run
+    /// (`after_engine`).
+    engine: Option<u128>,
 }
 
 /// What the symbolic engine read of a run it decided from its set (`ComponentRun::from_set`).
@@ -466,6 +479,7 @@ impl ComponentRun {
             _charge: None,
             released: true,
             from_set: Some(Box::new(SetReads { count, vacuous })),
+            engine: None,
         }
     }
 
@@ -473,6 +487,17 @@ impl ComponentRun {
     /// engine decided it from (`from_set`).
     pub fn state_count(&self) -> usize {
         (self.from_set.as_ref()).map_or(self.states.len(), |set| set.count)
+    }
+
+    /// This run, an explicit one, after the symbolic engine stopped on its cone at `engine`,
+    /// its work budget, when that is why the cone runs explicitly.
+    pub fn after_engine(self, engine: Option<u128>) -> Self {
+        ComponentRun { engine, ..self }
+    }
+
+    /// Why the run stopped, when the symbolic engine stopping at its work budget is a reason.
+    pub fn work_stop(&self) -> Option<WorkStop> {
+        WorkStop::of(self.engine, &self.system, &self.diags)
     }
 
     /// Whether the symbolic engine decided the run from its set (`from_set`).
@@ -979,6 +1004,7 @@ impl TransitionSystem {
             _charge: charge,
             released: false,
             from_set: None,
+            engine: None,
         };
         #[cfg(feature = "perf")]
         perf::line(&run, clock, caps.stop_when_all_violated);

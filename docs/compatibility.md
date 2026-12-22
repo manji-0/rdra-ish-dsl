@@ -335,7 +335,8 @@ instead of relying on the defaults: `--instance-count`, `--int-range-max`,
 `--max-patterns` follows `--instance-count` in `check` and `states`; it caps only a run that
 builds an entity view, and no run of `verify` builds one. `--max-states` has no default. The [Bounds](./state-derivation.md#bounds) table lists each
 command's defaults. The [memory limit](./cli-reference.md#memory-limit) (`--memory`) can
-leave a cone undecided as `--max-states` does; its count of a cone's bytes is the same on
+leave a cone undecided as `--max-states` does, and so can the
+[work budget](./cli-reference.md#work-budget) (`--work`); the memory limit's count of a cone's bytes is the same on
 every machine, but a release may change it.
 [Known verification gaps](./formal-verification.md#known-verification-gaps) lists what the
 bounds leave unchecked.

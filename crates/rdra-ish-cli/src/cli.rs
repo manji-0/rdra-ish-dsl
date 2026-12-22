@@ -589,6 +589,12 @@ pub(crate) enum Commands {
         /// `never` or `always`. Default: `symmetry` under [verify] in rdra.toml, else never
         #[arg(long, value_name = "MODE")]
         symmetry: Option<rdra_ish_core::lifecycle::Symmetry>,
+        /// What the symbolic engine may spend on one cone before it leaves the cone to
+        /// explicit BFS, in units of its own work, not of time. Raise it when a finding is not
+        /// decided and its line names the work budget. Default: `work` under [verify] in
+        /// rdra.toml, else 100000000
+        #[arg(long, value_name = "UNITS")]
+        work: Option<rdra_ish_core::lifecycle::WorkBudget>,
         #[command(flatten)]
         scope: ScopeArgs,
     },

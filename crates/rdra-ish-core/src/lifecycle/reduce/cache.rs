@@ -63,6 +63,7 @@ use super::partition::{Classes, Classified, Ended};
 use super::{ClassMove, Reduction};
 use crate::lifecycle::cone::VarSet;
 use crate::lifecycle::explore::{Caps, ComponentRun};
+use crate::lifecycle::WorkBudget;
 use crate::lifecycle::{Action, TransitionSystem};
 use crate::memory::{watch, Charge, Watched};
 
@@ -177,6 +178,7 @@ fn same_runs(a: &TransitionSystem, b: &TransitionSystem) -> bool {
         reduction,
         plans,
         reference: _,
+        s_over_work: _,
     } = a;
     let same_action = |(x, y): (&Action, &Action)| {
         let Action {
@@ -240,6 +242,8 @@ struct Key {
     s_up_to_h: bool,
     force_s_up_to_h: bool,
     cell_budget: bool,
+    /// The engine's work budget decides which S it leaves to an explicit run.
+    work: Option<WorkBudget>,
 }
 
 impl Key {
@@ -254,6 +258,7 @@ impl Key {
             s_up_to_h: caps.s_up_to_h,
             force_s_up_to_h: caps.force_s_up_to_h,
             cell_budget: caps.cell_budget,
+            work: caps.work,
         }
     }
 
@@ -268,11 +273,13 @@ impl Key {
             s_up_to_h,
             force_s_up_to_h,
             cell_budget,
+            work,
         } = self;
         *stops == Stops::of(caps)
             && *s_up_to_h == caps.s_up_to_h
             && *force_s_up_to_h == caps.force_s_up_to_h
             && *cell_budget == caps.cell_budget
+            && *work == caps.work
             && *rise == ext.rise
             && *obs == ext.obs_local
             && *inputs == ext.inputs_local
@@ -469,7 +476,10 @@ impl QuotientCache {
         if store {
             let bytes = match &classes {
                 Classified::Classes(c) => c.bytes(),
-                Classified::Nothing | Classified::TooLarge | Classified::Untrusted => 0,
+                Classified::Nothing
+                | Classified::OverWork
+                | Classified::TooLarge
+                | Classified::Untrusted => 0,
             };
             let charge = caps.memory.map(|pool| Charge::hold(pool.root(), bytes));
             // A pool too full to hold the entry leaves it out; the result is the same.
@@ -689,7 +699,10 @@ mod tests {
     fn quotient(c: Classified) -> Arc<Classes> {
         match c {
             Classified::Classes(c) => c,
-            Classified::Nothing | Classified::TooLarge | Classified::Untrusted => {
+            Classified::Nothing
+            | Classified::OverWork
+            | Classified::TooLarge
+            | Classified::Untrusted => {
                 panic!("a quotient")
             }
         }
@@ -779,6 +792,8 @@ mod tests {
         let pool = MemoryPool::for_command(MemorySize::VERIFY, "--memory");
         near.push(("a charged pool", job_ext(true), caps.charged_to(pool)));
         near.push(("S up to H", job_ext(true), caps.with_s_up_to_h(true)));
+        let work = caps.with_work("7".parse().ok());
+        near.push(("the work budget", job_ext(true), work));
         for (what, e, caps) in &near {
             let ran = Cell::new(false);
             cache.classes(e, *caps, |_| {

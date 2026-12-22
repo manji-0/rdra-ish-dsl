@@ -101,7 +101,7 @@ pub(super) fn escalate(
                     broken += 1;
                     break;
                 }
-                Recheck::Undecided(_) => {
+                Recheck::Undecided(..) => {
                     said.push(format!("not decided at {n} instances"));
                     break;
                 }
@@ -145,7 +145,7 @@ fn decide(
     if let Some(taken) = Clean::taken(clean, system, target, room, caps) {
         let decided = match taken.complete {
             true => Recheck::Holds,
-            false => Recheck::Undecided(Vec::new()),
+            false => Recheck::Undecided(Vec::new(), None),
         };
         return (decided, cone_instances(system, &system.target_cone(target)));
     }
@@ -182,7 +182,7 @@ fn verdict(
     let Some(mut d) = found.cloned() else {
         return match run.complete {
             true => (Recheck::Holds, n),
-            false => (Recheck::Undecided(Vec::new()), n),
+            false => (Recheck::Undecided(Vec::new(), None), n),
         };
     };
     let trace = d
@@ -393,7 +393,7 @@ forbidden(Lamp, state == broken)
         let (decided, n) = decide(clean, ts, rule, None, caps);
         let decided = match decided {
             Recheck::Holds => "ok",
-            Recheck::Undecided(_) => "not decided",
+            Recheck::Undecided(..) => "not decided",
             Recheck::Violated(_) => "counterexample",
             Recheck::Fault(_) => "tool error",
         };
@@ -435,7 +435,7 @@ forbidden(Light, state == broken)
         assert!(ts.explore_check_reduced(target, caps).run.complete);
         let mut clean = Vec::new();
         let (decided, _) = decide(&mut clean, &ts, (&ts.invariants()[0], target), None, caps);
-        assert!(matches!(decided, Recheck::Undecided(ref why)
+        assert!(matches!(decided, Recheck::Undecided(ref why, _)
             if matches!(why.as_slice(), [StateDiag::StateCapReached { cap: 19, .. }])));
         assert!(clean.is_empty());
         assert_eq!(

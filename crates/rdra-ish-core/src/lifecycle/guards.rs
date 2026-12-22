@@ -7,7 +7,7 @@
 
 use super::cone::{Cone, Target};
 use super::explore::Caps;
-use super::targets::{stopped_at, UndecidedWhy};
+use super::targets::{undecided_at, UndecidedWhy};
 use super::types::{ActId, ActionOrigin, Guard, GuardWhy, ModelRef, Site};
 use super::TransitionSystem;
 use crate::model::{ConditionKey, UseCaseKey};
@@ -102,7 +102,7 @@ impl TransitionSystem {
                     if cone.diags.iter().any(|d| self.reports(target, &d.diag)) {
                         deps.protects.push(target);
                     } else if !cone.complete {
-                        let why = stopped_at(cone).expect("an incomplete run stopped at a cap");
+                        let why = undecided_at(cone).expect("an incomplete run stopped at a cap");
                         deps.undecided.push((target, why));
                     }
                 }

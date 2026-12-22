@@ -296,8 +296,11 @@ impl VerifyJsonReport {
                 );
                 check.proof = status;
                 if check.verdict == Verdict::NotDecided {
+                    let why = cone
+                        .work()
+                        .map_or(String::new(), |work| format!(": {work}"));
                     self.undecided
-                        .push(format!("{name}: not decided on {}", job.module));
+                        .push(format!("{name}: not decided on {}{why}", job.module));
                 }
                 self.checks.push(check);
             }
@@ -321,8 +324,11 @@ impl VerifyJsonReport {
                 None => (cone, &job.module),
             };
             if native.cone_capped {
+                let why = native
+                    .work
+                    .map_or(String::new(), |work| format!(": {work}"));
                 self.undecided
-                    .push(format!("{name}: not decided on {module}"));
+                    .push(format!("{name}: not decided on {module}{why}"));
             }
             self.checks.push(Check::new(
                 name,

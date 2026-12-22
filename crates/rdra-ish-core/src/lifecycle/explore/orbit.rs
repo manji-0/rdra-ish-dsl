@@ -25,7 +25,7 @@ use crate::lifecycle::expr::{State, StateSlice};
 use crate::lifecycle::narrow::id32;
 use crate::lifecycle::reduce::Step;
 use crate::lifecycle::types::{ActId, EntId, Ltl};
-use crate::lifecycle::{LassoFault, ReplayError, TransitionSystem};
+use crate::lifecycle::{LassoFault, ReplayError, TransitionSystem, WorkStop};
 
 mod findings;
 mod liveness;
@@ -404,6 +404,11 @@ pub(super) fn replays(
 }
 
 impl OrbitRun {
+    /// `ComponentRun::work_stop` for a run up to symmetry: the engine ran on its S alone.
+    pub fn work_stop(&self) -> Option<WorkStop> {
+        WorkStop::of(None, self.system(), self.diags())
+    }
+
     /// The stored graph, for `Classes::of` and the lift of a reduced trace alone (#212 phase
     /// 2): a run up to `H` keeps what the quotient reads on every edge, so its stuttering
     /// partition is the plain one's, class for class. No other reader walks it.

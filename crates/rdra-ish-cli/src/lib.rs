@@ -503,6 +503,7 @@ where
             plan,
             memory,
             symmetry,
+            work,
             scope,
         } => {
             if format == VerifyFormat::Json && plan.is_some() {
@@ -544,6 +545,10 @@ where
             let symmetry = symmetry
                 .or(manifest.as_ref().and_then(|m| m.verify.symmetry))
                 .unwrap_or_default();
+            if manifest.as_ref().is_some_and(|m| m.check.work.is_some()) {
+                eprintln!("warning: `work` under [check] in rdra.toml is not read: check and states decide no cone with the symbolic engine; verify reads it under [verify]");
+            }
+            let work = work.or(manifest.as_ref().and_then(|m| m.verify.work));
             let memory = memory::VerifySplit::of(memory, with_tlc)?;
             let scope = scope.resolve(&model)?;
             let bounds = export::verify_bounds(
@@ -568,6 +573,7 @@ where
                     }),
                     memory,
                     symmetry,
+                    work,
                     certify,
                     havoc_split,
                     refines_skip: !no_refines_skip,

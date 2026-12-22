@@ -77,6 +77,15 @@ pub(crate) enum Fallback {
     Uncertified(Failed),
 }
 
+/// Why the engine left a cone to explicit BFS, and whether its work budget is a reason.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Left {
+    pub(crate) why: Fallback,
+    /// The engine finished the set in no order of the cells, and stopped at its work budget in
+    /// one at least (`GaveUp::at_work`): under a larger budget it may decide the cone.
+    pub(crate) at_work: bool,
+}
+
 impl Fallback {
     /// Whether the engine stopped at its cost guard (`learn::over_cost`).
     pub(crate) fn cost(self) -> bool {
@@ -279,7 +288,7 @@ pub(crate) fn decide(
     checks: &Checks,
     targets: &[Target],
     guard: bool,
-) -> Result<Decided, Fallback> {
+) -> Result<Decided, Left> {
     let how = match guard {
         true => How::Guarded,
         false => How::Unguarded,
@@ -300,7 +309,7 @@ pub(crate) fn decide_at_memory_limit(
     caps: Caps,
     checks: &Checks,
     targets: &[Target],
-) -> Result<Decided, Fallback> {
+) -> Result<Decided, Left> {
     decide_as(whole, sys, caps, checks, targets, How::MemoryLimit)
 }
 
@@ -323,7 +332,7 @@ fn decide_as(
     checks: &Checks,
     targets: &[Target],
     how: How,
-) -> Result<Decided, Fallback> {
+) -> Result<Decided, Left> {
     let started = Instant::now();
     super::meter::last_held();
     let order = Order::of(sys);
@@ -334,11 +343,14 @@ fn decide_as(
     let stopped = |got: &Result<Decided, Fallback>| {
         matches!(
             got,
-            Err(Fallback::Wide | Fallback::GaveUp(GaveUp::Nodes | GaveUp::Memory))
+            Err(Fallback::Wide | Fallback::GaveUp(GaveUp::Nodes | GaveUp::Ids | GaveUp::Memory))
         )
     };
+    let at_work = |got: &Result<Decided, Fallback>| matches!(got, Err(Fallback::GaveUp(why)) if why.at_work());
+    let mut over = at_work(&got);
     if order == Order::Bindings && stopped(&got) {
         got = decide_in(whole, sys, caps, checks, targets, Order::Actions, how);
+        over |= at_work(&got);
     }
     let what = || match &got {
         Ok(d) => format!(
@@ -373,7 +385,10 @@ fn decide_as(
             what()
         );
     }
-    got
+    got.map_err(|why| Left {
+        why,
+        at_work: over && matches!(why, Fallback::GaveUp(_) | Fallback::Wide),
+    })
 }
 
 fn decide_in(
@@ -400,7 +415,11 @@ fn decide_in(
     // A run that stops once every check fails keeps no edge list.
     let graph = !caps.stop_when_all_violated;
     let room = super::Room::of(caps);
-    let budget = Budget::run(caps.states, room.most_states(sys, graph));
+    let budget = Budget::run(
+        super::work_of(caps),
+        caps.states,
+        room.most_states(sys, graph),
+    );
     let budget = match how {
         How::Guarded => budget,
         How::Unguarded | How::MemoryLimit => budget.unguarded(),

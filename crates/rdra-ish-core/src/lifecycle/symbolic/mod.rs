@@ -35,12 +35,13 @@ mod witness;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use super::explore::ComponentRun;
+use super::explore::{Caps, ComponentRun};
+use super::work::WorkBudget;
 
 use certify::{certify, Failed};
 use learn::{reach, Reached};
 
-pub(crate) use decide::{decide, decide_at_memory_limit, Decided, Fallback};
+pub(crate) use decide::{decide, decide_at_memory_limit, Decided, Left};
 pub(crate) use fit::{bfs_states, Room};
 pub(crate) use learn::GaveUp;
 pub(crate) use meter::last_held;
@@ -58,8 +59,14 @@ pub(crate) use meter::last_held;
 /// it cannot finish after about 20 to 110 s.
 const WORK: u128 = 100_000_000;
 
+/// The work budget of a run under `caps`: the one `verify --work` or `rdra.toml` sets
+/// (`Caps::work`), else `default_work`.
+pub(crate) fn work_of(caps: Caps) -> u128 {
+    caps.work.map_or_else(default_work, WorkBudget::units)
+}
+
 /// `WORK`, or the units `RDRA_ISH_SYMBOLIC_WORK` names: a test stops a run at a small budget.
-pub(crate) fn work_budget() -> u128 {
+fn default_work() -> u128 {
     static AT: OnceLock<u128> = OnceLock::new();
     *AT.get_or_init(|| {
         std::env::var("RDRA_ISH_SYMBOLIC_WORK")
@@ -82,9 +89,9 @@ pub(crate) fn stats() -> bool {
 }
 
 /// The engine run beside `run`, a cone's explicit run that took `explicit`, plain or reduced.
-/// It runs on a run that completed; a cone explicit BFS stopped on it leaves alone. Only the
+/// `caps` give the work budget. It runs on a run that completed; a cone explicit BFS stopped on it leaves alone. Only the
 /// stats line and the `shadow` twin read what it finds, so without either it does not run.
-pub(crate) fn beside(run: &ComponentRun, explicit: Duration) {
+pub(crate) fn beside(run: &ComponentRun, caps: Caps, explicit: Duration) {
     if !stats() && !cfg!(feature = "shadow") {
         return;
     }
@@ -101,7 +108,11 @@ pub(crate) fn beside(run: &ComponentRun, explicit: Duration) {
         return;
     }
     let started = Instant::now();
-    let reached = reach(ts, learn::Budget::run(usize::MAX, bfs_states()), None);
+    let reached = reach(
+        ts,
+        learn::Budget::run(work_of(caps), usize::MAX, bfs_states()),
+        None,
+    );
     let took = started.elapsed();
     if stats() {
         let what = match &reached {
@@ -150,14 +161,12 @@ fn certified(ts: &crate::lifecycle::TransitionSystem, reached: &Reached) -> Resu
 /// The engine's count of `ts`, plain or reduced, within a cone's budget and cost guard, or why
 /// it gave up. The value-classes retry reads it (`classes.rs`): the count of the cone before
 /// the rewrite, and whether the rewritten cone fits where the cone's run stopped. Its
-/// structures are held to `memory`, the run's pool, as a decided cone's are.
-pub(crate) fn count(
-    ts: &crate::lifecycle::TransitionSystem,
-    memory: Option<&'static crate::memory::MemoryPool>,
-) -> Result<u128, GaveUp> {
+/// structures are held to the pool of `caps`, as a decided cone's are.
+pub(crate) fn count(ts: &crate::lifecycle::TransitionSystem, caps: Caps) -> Result<u128, GaveUp> {
     // The retry runs the rewritten cone stopped once every check fails: no edge list.
-    let most = Room::of_pool(memory).most_states(ts, false);
-    reach(ts, learn::Budget::run(usize::MAX, most), memory).map(|r| r.count)
+    let most = Room::of(caps).most_states(ts, false);
+    let budget = learn::Budget::run(work_of(caps), usize::MAX, most);
+    reach(ts, budget, caps.memory).map(|r| r.count)
 }
 
 /// The `shadow` twin of the engine: explicit BFS's run of the same system. The set holds every
@@ -174,9 +183,15 @@ fn twin(run: &ComponentRun, reached: &Result<learn::Reached, learn::GaveUp>) {
     };
     let reached = match reached {
         Ok(reached) => reached,
-        Err(GaveUp::Budget | GaveUp::Cost | GaveUp::Nodes | GaveUp::Count | GaveUp::Memory) => {
-            return
-        }
+        Err(
+            GaveUp::Budget
+            | GaveUp::States
+            | GaveUp::Cost
+            | GaveUp::Nodes
+            | GaveUp::Ids
+            | GaveUp::Count
+            | GaveUp::Memory,
+        ) => return,
         Err(why @ (GaveUp::Inexact | GaveUp::OutOfDomain | GaveUp::Class)) => panic!(
             "shadow: symbolic::reach: the engine gave up on the cone over {:?}, which explicit BFS completed with {} states: {why:?}",
             names(),
@@ -216,9 +231,13 @@ fn set_twin(run: &ComponentRun, reached: &learn::Reached) {
 
 /// Why `s_partition` has no partition.
 pub(crate) enum NoPartition {
-    /// The engine or the refinement stopped at a limit, the work budget or the most nodes a
-    /// diagram or a map store can number, within `MOST_STATES` states.
+    /// The engine or the refinement stopped at the most nodes a diagram or a map store can
+    /// number, within `MOST_STATES` states.
     Limit,
+    /// The engine stopped at its work budget, on a set of at least this many states. Past
+    /// `MOST_STATES` it routes as `PastBfs`, within them as `Limit`; an S that ends without
+    /// classes says the budget is why (`Classified::OverWork`).
+    Work(u128),
     /// The set holds at most the states asked for, this many: explicit BFS reads S.
     Small(u128),
     /// The set holds more states than the run's state cap, this many: an explicit run of S
@@ -247,7 +266,8 @@ impl NoPartition {
     /// The name the stats line prints.
     pub(crate) fn name(&self) -> &'static str {
         match self {
-            NoPartition::Limit => "limit",
+            NoPartition::Work(n) if *n > super::explore::MOST_STATES as u128 => "past_bfs",
+            NoPartition::Limit | NoPartition::Work(_) => "limit",
             NoPartition::Small(_) => "small",
             NoPartition::OverCap(_) => "over_cap",
             NoPartition::TooLarge => "too_large",
@@ -288,8 +308,12 @@ pub(crate) fn s_partition(
     most_blocks: usize,
     memory: Option<&'static crate::memory::MemoryPool>,
 ) -> Result<partition::SymPartition, NoPartition> {
-    let caps = (above, most_states, most_blocks);
-    s_partition_within(ts, cells, is_rise, caps, memory, false)
+    let limits = (above, most_states, most_blocks);
+    let caps = Caps {
+        memory,
+        ..Caps::new(usize::MAX, usize::MAX)
+    };
+    s_partition_within(ts, cells, is_rise, limits, caps, false)
 }
 
 /// `s_partition`, under the cost guard when `guard` holds: the engine's (`learn::Budget::cost`),
@@ -299,22 +323,23 @@ pub(crate) fn s_partition(
 /// node per `S_STATES_PER_NODE` states and `S_NODE_SLACK` more (`refine_within`). Either stop
 /// is `NoPartition::Cost`. Past what explicit BFS can finish neither guard applies: an
 /// explicit run of S would not end.
-/// `caps` are `above`, `most_states` and `most_blocks`.
+/// The limits are `above`, `most_states` and `most_blocks`; `caps` give the pool and the work
+/// budget.
 pub(crate) fn s_partition_within(
     ts: &crate::lifecycle::TransitionSystem,
     cells: &[usize],
     is_rise: &[bool],
     (above, most_states, most_blocks): (u128, u128, usize),
-    memory: Option<&'static crate::memory::MemoryPool>,
+    caps: Caps,
     guard: bool,
 ) -> Result<partition::SymPartition, NoPartition> {
     use learn::{GaveUp, Order};
     let most = super::explore::MOST_STATES as u128;
     let mut seen = 0;
     // A run of S keeps its edge list: the quotient reads its graph.
-    let room = Room::of_pool(memory);
+    let (room, memory) = (Room::of(caps), caps.memory);
     let budget = learn::Budget {
-        work: work_budget(),
+        work: work_of(caps),
         states: u128::MAX,
         cost: guard,
         bfs_most: room.most_states(ts, true) as u128,
@@ -323,9 +348,10 @@ pub(crate) fn s_partition_within(
     let r = learn::reach_seen(ts, budget, memory, &mut seen).map_err(|why| match why {
         GaveUp::Memory => NoPartition::Memory(seen),
         GaveUp::Count => NoPartition::PastBfs(u128::MAX),
-        GaveUp::Budget | GaveUp::Cost | GaveUp::Nodes if seen > most => NoPartition::PastBfs(seen),
+        GaveUp::Budget | GaveUp::Nodes => NoPartition::Work(seen),
+        GaveUp::Cost | GaveUp::Ids | GaveUp::States if seen > most => NoPartition::PastBfs(seen),
         GaveUp::Cost => NoPartition::Cost,
-        GaveUp::Budget | GaveUp::Nodes => NoPartition::Limit,
+        GaveUp::Ids | GaveUp::States => NoPartition::Limit,
         GaveUp::Inexact | GaveUp::OutOfDomain | GaveUp::Class => {
             NoPartition::Bug(format!("{why:?}"))
         }
@@ -352,6 +378,7 @@ pub(crate) fn s_partition_within(
             match again {
                 Ok(r) => partition::refine_within(r, cells, is_rise, most_blocks, most_made),
                 Err(GaveUp::Memory) => Err(partition::Stop::Memory),
+                Err(why) if why.at_work() => return Err(NoPartition::Work(count)),
                 Err(_) => Err(partition::Stop::Nodes),
             }
         }

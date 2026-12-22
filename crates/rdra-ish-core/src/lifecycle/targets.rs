@@ -15,6 +15,7 @@ use super::types::{
     Site, Term, VarKind,
 };
 use super::view::{entity_view, AbstractValue, EntityStateResult};
+use super::work::WorkStop;
 use super::{QuotientCache, TransitionSystem};
 use crate::memory::{watch, MemoryPool, MemorySize, Watched};
 use crate::model::{EntityKey, SemanticModel};
@@ -78,7 +79,7 @@ impl ConePlan {
             };
         }
         let mut got = self.decide(whole, targets, Engine::Guarded);
-        if matches!(got, Err(why) if why.cost()) {
+        if matches!(got, Err(left) if left.why.cost()) {
             let caps = guard_capped(&self.system, self.caps);
             let capped = (self.system.clone()).run_checking(caps, self.checks.clone());
             let past = capped.past_room(caps, self.caps);
@@ -95,14 +96,15 @@ impl ConePlan {
                 false => self.decide(whole, targets, Engine::Unguarded),
             };
         }
-        let why = match got {
+        let left = match got {
             Ok(decided) => return self.on_set(decided),
-            Err(why) => why,
+            Err(left) => left,
         };
+        let why = left.why;
         let started = std::time::Instant::now();
-        let run = self.explicit();
+        let run = self.explicit().after_engine(self.over_work(left));
         if why.before_engine() {
-            super::symbolic::beside(&run, started.elapsed());
+            super::symbolic::beside(&run, self.caps, started.elapsed());
         }
         if !(why.fits_bfs() && met_memory_limit(&run)) {
             return Explored { run, set: None };
@@ -110,11 +112,16 @@ impl ConePlan {
         drop(run);
         match self.decide(whole, targets, Engine::MemoryLimit) {
             Ok(decided) => self.on_set(decided),
-            Err(_) => Explored {
-                run: self.explicit(),
+            Err(left) => Explored {
+                run: self.explicit().after_engine(self.over_work(left)),
                 set: None,
             },
         }
+    }
+
+    /// The work budget, when the engine stopped at it.
+    fn over_work(&self, left: super::symbolic::Left) -> Option<u128> {
+        left.at_work.then(|| super::symbolic::work_of(self.caps))
     }
 
     /// The engine's run of the cone for `targets`, ids of `whole` (`symbolic::decide`).
@@ -123,7 +130,7 @@ impl ConePlan {
         whole: &TransitionSystem,
         targets: &[Target],
         engine: Engine,
-    ) -> Result<super::symbolic::Decided, super::symbolic::Fallback> {
+    ) -> Result<super::symbolic::Decided, super::symbolic::Left> {
         let (sys, caps, checks) = (&self.system, self.caps, &self.checks);
         match engine {
             Engine::Guarded => super::symbolic::decide(whole, sys, caps, checks, targets, true),
@@ -245,12 +252,28 @@ pub enum Alone {
     /// (`guard_capped`); a run they stop (`ComponentRun::past_room`) is dropped, and the cone
     /// goes to `TransitionSystem::decide_past_room`.
     Capped(Caps),
-    /// The cone runs explicitly, as explicit BFS can finish it (`Fallback::fits_bfs`). A run
-    /// of it alone that stops at the memory limit is dropped, and the cone goes to
-    /// `TransitionSystem::decide_at_memory_limit`.
-    FitsBfs,
     /// The cone runs explicitly.
-    Explicit,
+    Explicit(LeftToBfs),
+}
+
+/// Why the symbolic engine left a safety cone to explicit BFS.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LeftToBfs {
+    /// Explicit BFS can finish the cone (`Fallback::fits_bfs`). A run of it alone that stops at
+    /// the memory limit is dropped, and the cone goes to
+    /// `TransitionSystem::decide_at_memory_limit`.
+    pub fits: bool,
+    /// The work budget the engine stopped at (`ComponentRun::after_engine`).
+    pub work: Option<u128>,
+}
+
+impl LeftToBfs {
+    fn of(left: super::symbolic::Left, caps: Caps) -> LeftToBfs {
+        LeftToBfs {
+            fits: left.why.fits_bfs(),
+            work: left.at_work.then(|| super::symbolic::work_of(caps)),
+        }
+    }
 }
 
 impl TransitionSystem {
@@ -267,7 +290,7 @@ impl TransitionSystem {
         targets: &[Target],
     ) -> Alone {
         if !super::symbolic::enabled() {
-            return Alone::Explicit;
+            return Alone::Explicit(LeftToBfs::default());
         }
         // Every check to the end, as a later pass reads it: the shape the engine decides only
         // where explicit BFS cannot finish it, reading the vacuity of every check.
@@ -283,14 +306,13 @@ impl TransitionSystem {
                 decided.diags,
                 decided.vacuous,
             ))),
-            Err(why) if why.cost() => Alone::Capped(guard_capped(self, every)),
-            Err(why) if why.fits_bfs() => Alone::FitsBfs,
-            Err(_) => Alone::Explicit,
+            Err(left) if left.why.cost() => Alone::Capped(guard_capped(self, every)),
+            Err(left) => Alone::Explicit(LeftToBfs::of(left, caps)),
         }
     }
 
-    /// This system, a safety cone `decide_past_bfs` left to explicit BFS (`Alone::FitsBfs`)
-    /// whose explicit run alone stopped at the memory limit, decided from the symbolic
+    /// This system, a safety cone `decide_past_bfs` left to explicit BFS as one it can finish
+    /// (`LeftToBfs::fits`) whose explicit run alone stopped at the memory limit, decided from the symbolic
     /// engine's set as `decide_past_bfs` decides one explicit BFS cannot finish
     /// (`symbolic::decide_at_memory_limit`), without the cost guard.
     /// `None` when the engine cannot, and the cone's explicit run stands.
@@ -322,9 +344,7 @@ impl TransitionSystem {
     /// broken carry the engine's traces in the run's `diags`, and the vacuous ones of
     /// `targets`, ids of `whole`, their `VacuousRule`, as a complete explicit run's would
     /// (docs/design/symbolic-engine.md, stage 4). Otherwise `Err`, and the cone runs
-    /// explicitly under its own caps, which stops once every check fails; `Err(true)` when the
-    /// engine left it to that run as one explicit BFS can finish (`Fallback::fits_bfs`), so
-    /// that a run of it alone that stops at the memory limit goes to `decide_at_memory_limit`.
+    /// explicitly under its own caps, which stops once every check fails.
     /// The engine decides it as the cone's own run that stops once every check fails, which no
     /// later pass reads, so it reads the vacuity of `targets` alone. The run is complete,
     /// evaluates every check, and stores no graph.
@@ -337,14 +357,14 @@ impl TransitionSystem {
         caps: Caps,
         targets: &[Target],
         memory: bool,
-    ) -> Result<ComponentRun, bool> {
+    ) -> Result<ComponentRun, LeftToBfs> {
         let caps = caps.until_all_violated();
         let checks = &Checks::All;
         let decided = match memory {
             true => super::symbolic::decide_at_memory_limit(whole, self, caps, checks, targets),
             false => super::symbolic::decide(whole, self, caps, checks, targets, false),
         };
-        let decided = decided.map_err(|why| why.fits_bfs())?;
+        let decided = decided.map_err(|left| LeftToBfs::of(left, caps))?;
         Ok(ComponentRun::from_set(
             self.clone(),
             Checks::All,
@@ -467,6 +487,9 @@ pub enum UndecidedWhy {
     /// The entity's cone passed its deadline (`Caps::until`), as the language server's
     /// background check sets one.
     TimeBudget,
+    /// The symbolic engine stopped at its work budget on the entity's cone, and explicit BFS
+    /// did not finish it.
+    WorkBudget(WorkStop),
     /// `--buc` leaves use cases out, so what they would reach or enable is not ruled out.
     Scope,
     /// `--entity` explores no cone that keeps the action.
@@ -529,6 +552,7 @@ impl fmt::Display for Undecided {
             UndecidedWhy::TimeBudget => {
                 write!(f, "the {cone} cone stopped at its time budget")
             }
+            UndecidedWhy::WorkBudget(stop) => write!(f, "on the {cone} cone {stop}"),
             UndecidedWhy::Scope => write!(f, "--buc leaves use cases out of the run"),
             UndecidedWhy::Unselected => write!(f, "no cone of a selected entity keeps it"),
         }
@@ -537,8 +561,19 @@ impl fmt::Display for Undecided {
 
 /// The cap, the limit, or the deadline a run stopped at, read off its diagnostics; `None` for
 /// a run that did not stop.
-pub(super) fn stopped_at(run: &ComponentRun) -> Option<UndecidedWhy> {
-    run.diags.iter().find_map(|d| d.diag.stopped_why())
+fn stopped_at(run: &ComponentRun) -> Option<UndecidedWhy> {
+    stopped_in(&run.diags)
+}
+
+/// `stopped_at` for a run with `diags`.
+pub(super) fn stopped_in(diags: &[Diag]) -> Option<UndecidedWhy> {
+    diags.iter().find_map(|d| d.diag.stopped_why())
+}
+
+/// Why a run that stopped left something undecided: where it stopped, and the symbolic
+/// engine's work budget when that is a reason (`WorkStop`).
+pub(super) fn undecided_at(run: &ComponentRun) -> Option<UndecidedWhy> {
+    (run.work_stop().map(UndecidedWhy::WorkBudget)).or_else(|| stopped_at(run))
 }
 
 /// Whether a `shadow` build runs every entity cone up to symmetry as well, so that the
@@ -953,7 +988,7 @@ impl TransitionSystem {
                     out.undecided.push(Undecided {
                         subject: Subject::Reach { name: name.clone() },
                         cone: Some(name),
-                        why: stopped_at(&cones[at].run)
+                        why: undecided_at(&cones[at].run)
                             .expect("an incomplete run stopped at a cap"),
                     });
                 }
@@ -1230,7 +1265,7 @@ impl TransitionSystem {
         }
         EntityRead {
             findings,
-            why: stopped_at(run),
+            why: undecided_at(run),
         }
     }
 
@@ -1463,7 +1498,7 @@ impl TransitionSystem {
                 match self.recheck(target, false, caps) {
                     Recheck::Violated(d) | Recheck::Fault(d) => out.push(*d),
                     Recheck::Holds => {}
-                    Recheck::Undecided(why) => out.extend(why.into_iter().map(|diag| Diag {
+                    Recheck::Undecided(why, _) => out.extend(why.into_iter().map(|diag| Diag {
                         entities: entities.clone(),
                         diag,
                     })),
@@ -1701,8 +1736,8 @@ pub enum Recheck {
     /// The exact cone ran to the end without a violation, so the check holds.
     Holds,
     /// The exact cone stopped at a cap or the memory limit before a violation: the
-    /// diagnostics of the stop.
-    Undecided(Vec<StateDiag>),
+    /// diagnostics of the stop, and the symbolic engine's work budget when it is a reason.
+    Undecided(Vec<StateDiag>, Option<WorkStop>),
     /// A counterexample failed to lift or the exact cone cannot vouch for it: a tool
     /// error (`LiftFault` or `TraceFault`), never a verdict on the check.
     Fault(Box<Diag>),
@@ -1774,6 +1809,7 @@ impl TransitionSystem {
                             .filter(|d| d.diag.stopped_why().is_some())
                             .map(|d| d.diag.clone())
                             .collect(),
+                        run.work_stop(),
                     ),
                 };
                 return (verdict, cone);

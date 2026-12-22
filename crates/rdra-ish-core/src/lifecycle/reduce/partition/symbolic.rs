@@ -11,7 +11,8 @@ pub(super) enum Fallback {
     Cost,
     /// S runs explicitly without a cap. `crowded`: the pool refused the engine within its
     /// room, which others held, so the classes of the explicit run are not to be cached.
-    Explicit { crowded: bool },
+    /// `work`: the engine stopped at its work budget.
+    Explicit { crowded: bool, work: bool },
 }
 
 impl Classes {
@@ -42,7 +43,7 @@ impl Classes {
                 &cells,
                 &ext.rise,
                 (above, caps.states as u128, most_blocks),
-                caps.memory,
+                caps,
                 guard,
             )
         });
@@ -75,7 +76,9 @@ impl Classes {
                 };
                 if stats {
                     let states = match why {
-                        NoPartition::Small(n)
+                        NoPartition::Work(_) if why.name() == "limit" => String::new(),
+                        NoPartition::Work(n)
+                        | NoPartition::Small(n)
                         | NoPartition::OverCap(n)
                         | NoPartition::PastBfs(n) => {
                             format!(" states={n}")
@@ -89,7 +92,12 @@ impl Classes {
                         symbolic::last_held()
                     );
                 }
-                let explicit = |crowded| Err(Fallback::Explicit { crowded });
+                let explicit = |crowded| {
+                    Err(Fallback::Explicit {
+                        crowded,
+                        work: false,
+                    })
+                };
                 return match why {
                     NoPartition::OverCap(_) => Ok((Classified::Nothing, true)),
                     // The explicit run of S stops at `MOST_STATES`, and the cone runs unreduced
@@ -97,6 +105,15 @@ impl Classes {
                     // may end.
                     NoPartition::PastBfs(_) if !caps.s_up_to_h => Ok((Classified::Nothing, true)),
                     NoPartition::PastBfs(_) => explicit(false),
+                    NoPartition::Work(n)
+                        if n > crate::lifecycle::MOST_STATES as u128 && !caps.s_up_to_h =>
+                    {
+                        Ok((Classified::OverWork, true))
+                    }
+                    NoPartition::Work(_) => Err(Fallback::Explicit {
+                        crowded: false,
+                        work: true,
+                    }),
                     NoPartition::TooLarge => Ok((Classified::TooLarge, false)),
                     NoPartition::Memory(_) => explicit(seen.crowded),
                     NoPartition::Cost => Err(Fallback::Cost),
@@ -111,7 +128,7 @@ impl Classes {
         if stats {
             let classes = match &classified {
                 Classified::Classes(c) => c.reps.len().to_string(),
-                Classified::Nothing => "nothing".into(),
+                Classified::Nothing | Classified::OverWork => "nothing".into(),
                 Classified::TooLarge => "too_large".into(),
                 Classified::Untrusted => "untrusted".into(),
             };
@@ -298,6 +315,7 @@ impl Classes {
             Ok(sym) => sym,
             Err(
                 NoPartition::Limit
+                | NoPartition::Work(_)
                 | NoPartition::Cost
                 | NoPartition::Small(_)
                 | NoPartition::OverCap(_)

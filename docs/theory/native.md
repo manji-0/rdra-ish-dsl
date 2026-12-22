@@ -744,7 +744,7 @@ projection past the memory pool (or past 2^20 rows, `ROW_CAP`, in a run with no 
 numbers name, a reduced cone whose
 reader would read an `S` action, or an `S` cell beside the moves of a T action learned split
 (the moves read there are the raw ones, whose `S` cells are the source's), a give-up (`symbolic/learn.rs::GaveUp`: the work budget
-(`symbolic/mod.rs::WORK`, 10^8 units of 2 × projections + relation cells / 40 + 2 × nodes made, `symbolic/learn.rs::work`), the
+(`symbolic/mod.rs::work_of`: `--work`, by default 10^8 units of 2 × projections + relation cells / 40 + 2 × nodes made, `symbolic/learn.rs::work`), the
 cost guard, the memory pool, a diagram past the most nodes its `u32` numbers name (`symbolic/mdd.rs::id_room`), a count past
 `u128::MAX`, moves the two-fill check rejects, a value outside its cell's domain, a class the
 reduction's tables do not hold), and a failed certificate, which a `shadow` build turns into a

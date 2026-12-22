@@ -176,6 +176,9 @@ pub struct CommandSection {
     /// `symmetry = "always"`: when `verify` explores a safety cone up to instance symmetry
     /// (`--symmetry`). Only `[verify]` reads it.
     pub symmetry: Option<crate::lifecycle::Symmetry>,
+    /// `work = 1000000000`: the symbolic engine's work budget (`--work`). Only `[verify]` reads
+    /// it.
+    pub work: Option<crate::lifecycle::WorkBudget>,
 }
 
 #[derive(Debug)]
@@ -545,12 +548,15 @@ mod tests {
     }
 
     #[test]
-    fn a_bad_memory_value_names_the_file_line_and_value() {
+    fn a_bad_setting_names_the_file_line_and_value() {
         for (body, line, what) in [
             ("[verify]\nmemory = \"4096\"\n", 4, "\"4096\""),
             ("[check]\n\nmemory = \"lots\"\n", 5, "\"lots\""),
             ("[check]\nmemory = 4\n", 4, "string"),
             ("[check]\nmemroy = \"4GiB\"\n", 4, "memroy"),
+            ("[verify]\nwork = 0\n", 4, "`0` is not a work budget"),
+            ("[verify]\nwork = -5\n", 4, "`-5` is not a work budget"),
+            ("[verify]\nwork = \"lots\"\n", 4, "\"lots\""),
         ] {
             let dir = repo();
             write(

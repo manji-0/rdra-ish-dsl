@@ -1,15 +1,15 @@
-use super::bfs::{about, crowded, BfsCone};
+use super::bfs::{about, crowded, stopped_by, BfsCone};
 use super::jobs::{Job, JobKind, PropertyJob, RunOn};
 use super::report::run_line;
 use super::shared::Shared;
 use super::tlc::{undecided_hint, Decision, Stop};
 use super::WholeRun;
-use crate::property_cone::{AfterPlain, ConeRun, Verdict};
+use crate::property_cone::{AfterPlain, ConeRun, PropertyCone, Verdict};
 use crate::tlc_output::Outcome;
 use rdra_ish_core::in_parallel;
 use rdra_ish_core::lifecycle::{
     Caps, ComponentRun, Diag, Fairness, LassoFault, OrbitRun, PropertyVerdict, ReducedVerdict,
-    RunEnd, StateDiag, TransitionSystem, MOST_STATES,
+    RunEnd, StateDiag, TransitionSystem, WorkStop, MOST_STATES,
 };
 use rdra_ish_emit::tla::TlaNames;
 
@@ -32,6 +32,8 @@ pub(super) struct Native {
     /// A cone run stopped at the state cap or the memory limit: a finding the cone leaves
     /// undecided, which no whole-model run takes up.
     pub(super) cone_capped: bool,
+    /// The symbolic engine's work budget, when it is a reason the cone run stopped.
+    pub(super) work: Option<WorkStop>,
     /// A run met the memory limit, maybe only because the runs beside it held the rest.
     pub(super) crowded: bool,
     /// The states of the reduced cone, when its plain run explored all of them: the size of
@@ -109,9 +111,10 @@ impl Answer {
     }
 }
 
-/// Explores `system` under `caps`, and marks `crowded` when the run met the memory limit.
-fn explore(system: &TransitionSystem, caps: Caps, crowded_run: &mut bool) -> ComponentRun {
-    let run = system.clone().run(caps);
+/// Explores the unreduced cone of `cone` under `caps`, and marks `crowded` when the run met the
+/// memory limit. A run that stops says when the engine's work budget left the cone unreduced.
+fn explore(cone: &PropertyCone, caps: Caps, crowded_run: &mut bool) -> ComponentRun {
+    let run = (cone.system.clone().run(caps)).after_engine(cone.reduced.s_over_work());
     *crowded_run |= crowded(&run);
     run
 }
@@ -127,6 +130,8 @@ pub(super) struct Plain {
     crowded: bool,
     /// The run explored every state of the reduced cone.
     complete: bool,
+    /// The symbolic engine's work budget, when it is a reason the run stopped.
+    work: Option<WorkStop>,
 }
 
 impl Plain {
@@ -164,6 +169,7 @@ impl Plain {
             reduced_wf,
             crowded: crowded(run),
             complete: run.end() == RunEnd::Complete,
+            work: run.work_stop(),
         }
     }
 
@@ -208,12 +214,14 @@ fn native_property_after(p: &PropertyJob, caps: Caps, plain: Plain) -> (Native, 
         found: None,
         fault: None,
         cone_capped: false,
+        work: None,
         crowded: false,
         counted: plain.counted(),
     };
     let mut crowded_run = plain.crowded;
     let vacuous = plain.vacuous;
     let mut last = plain.answer;
+    let mut work = plain.work;
     out.runs.push((p.run_on(ConeRun::Plain), last.outcome()));
     let reduced_wf = plain.reduced_wf;
     let reduced_wf = match reduced_wf {
@@ -239,8 +247,9 @@ fn native_property_after(p: &PropertyJob, caps: Caps, plain: Plain) -> (Native, 
     // A counterexample on the reduced cone is real, but its lasso is read on the unreduced
     // cone, whose run gives the verdict from here on.
     if let (Answer::Verdict(Outcome::Counterexample, _), Some(full)) = (&last, &p.full) {
-        let run = explore(&cone.system, caps, &mut crowded_run);
+        let run = explore(cone, caps, &mut crowded_run);
         let again = Answer::of(&run, cone.index, Fairness::Plain);
+        work = run.work_stop();
         unreduced = Some(run);
         out.runs.push((p.run_on(ConeRun::Full), again.outcome()));
         out.notes
@@ -257,7 +266,7 @@ fn native_property_after(p: &PropertyJob, caps: Caps, plain: Plain) -> (Native, 
     out.crowded = crowded_run;
     let (plain, found) = match last {
         Answer::Verdict(outcome, found) => (outcome, found),
-        Answer::Stopped => return (out.capped(), vacuous),
+        Answer::Stopped => return (out.capped(work), vacuous),
         Answer::Fault(fault) => return (out.faulty(&fault), vacuous),
     };
     out.found = found;
@@ -269,7 +278,7 @@ fn native_property_after(p: &PropertyJob, caps: Caps, plain: Plain) -> (Native, 
                     .expect("an eventually or leads_to has a WF module");
             let run = match unreduced {
                 Some(run) => run,
-                None => explore(&cone.system, caps, &mut crowded_run),
+                None => explore(cone, caps, &mut crowded_run),
             };
             out.crowded = crowded_run;
             let second = Answer::of(&run, cone.index, Fairness::WfNext);
@@ -281,7 +290,7 @@ fn native_property_after(p: &PropertyJob, caps: Caps, plain: Plain) -> (Native, 
                     out.found = found.or(out.found.take());
                     cone.after_wf(plain, outcome)
                 }
-                Answer::Stopped => return (out.capped(), vacuous),
+                Answer::Stopped => return (out.capped(run.work_stop()), vacuous),
                 Answer::Fault(fault) => return (out.faulty(&fault), vacuous),
             }
         }
@@ -305,6 +314,7 @@ fn always_up_to_symmetry(
         found: None,
         fault: None,
         cone_capped: false,
+        work: None,
         crowded: false,
         counted: None,
     };
@@ -333,7 +343,7 @@ fn always_up_to_symmetry(
                 AfterPlain::NeedsWfNext => unreachable!("an always needs no WF_vars(Next)"),
             }
         }
-        Answer::Stopped => (out.capped(), vacuous),
+        Answer::Stopped => (out.capped(run.work_stop()), vacuous),
         Answer::Fault(fault) => (out.faulty(&fault), vacuous),
     }
 }
@@ -360,6 +370,7 @@ fn liveness_up_to_symmetry(
         found: None,
         fault: None,
         cone_capped: false,
+        work: None,
         crowded: false,
         counted: None,
     };
@@ -382,7 +393,7 @@ fn liveness_up_to_symmetry(
                 AfterPlain::NeedsWfNext => unreachable!("only a counterexample asks for WfNext"),
             };
         }
-        Answer::Stopped => return (out.capped(), vacuous),
+        Answer::Stopped => return (out.capped(run.work_stop()), vacuous),
         Answer::Fault(fault) => return (out.faulty(&fault), vacuous),
     };
     if cone.is_reduced() {
@@ -412,7 +423,7 @@ fn liveness_up_to_symmetry(
             let verdict = cone.after_wf(Outcome::Counterexample, outcome);
             (out.decided(verdict), vacuous)
         }
-        Answer::Stopped => (out.capped(), vacuous),
+        Answer::Stopped => (out.capped(run.work_stop()), vacuous),
         Answer::Fault(fault) => (out.faulty(&fault), vacuous),
     }
 }
@@ -472,8 +483,9 @@ impl Native {
     }
 
     /// A cone run stopped at the state cap or the memory limit before it decided.
-    pub(super) fn capped(mut self) -> Native {
-        let why = "stopped at the state cap (--max-states) or the memory limit".to_string();
+    pub(super) fn capped(mut self, work: Option<WorkStop>) -> Native {
+        let why = stopped_by(work);
+        self.work = work;
         self.notes.push(why.clone());
         self.decision = Decision::Undecided { why, stop: None };
         self.cone_capped = true;
@@ -597,6 +609,7 @@ pub(super) fn native_wholes(
                 found: None,
                 fault: None,
                 cone_capped: false,
+                work: None,
                 crowded: false,
                 counted: None,
             };
