@@ -28,6 +28,9 @@ pub(super) enum Classified {
     /// A run stopped at a cap or a limit, or the quotient is the identity on an S that no
     /// inner reduction shrank (#101): it reduces nothing.
     Nothing,
+    /// As `Nothing`, for want of work: the symbolic engine stopped at its work budget on S, and
+    /// no explicit run of S ended.
+    OverWork,
     /// More classes than the tables of any cone it would reduce may print for TLC
     /// (`TLA_CELL_BUDGET`): a cone prints at least one cell per class and observed var.
     TooLarge,
@@ -76,6 +79,8 @@ impl Ended {
 /// Why `Quotient::of` gives no quotient.
 pub(super) enum NoQuotient {
     Nothing,
+    /// `Classified::OverWork`.
+    OverWork,
     /// `Classified::TooLarge`.
     TooLarge,
     /// `Classified::Untrusted`.
@@ -264,6 +269,7 @@ impl Quotient {
         let clean = clean.is_clean();
         let classes = match classified {
             Classified::Nothing => return (Err(NoQuotient::Nothing), clean),
+            Classified::OverWork => return (Err(NoQuotient::OverWork), clean),
             Classified::TooLarge => return (Err(NoQuotient::TooLarge), clean),
             Classified::Untrusted => return (Err(NoQuotient::Untrusted), clean),
             Classified::Classes(classes) => classes,
@@ -395,6 +401,8 @@ impl Classes {
         // (docs/design/symbolic-engine.md, "Stage 3: the partition"). An S within the first
         // cap, or any S with the engine off, takes the explicit run alone.
         let mut ran = None;
+        // The nested reduction, or the route, stopped at the engine's work budget.
+        let mut over_work = sub.s_over_work().is_some();
         let above = crate::lifecycle::symbolic::s_symbolic_states();
         'route: {
             if !crate::lifecycle::symbolic::enabled() || (caps.states as u128) <= above {
@@ -427,8 +435,9 @@ impl Classes {
                     // A refusal others' charges decided: the cone runs again alone, and what it
                     // gives now is not cached (`Ended::Stopped`). Without the guard the route
                     // has no cost stop.
-                    Err(symbolic::Fallback::Explicit { crowded }) => {
+                    Err(symbolic::Fallback::Explicit { crowded, work }) => {
                         clean &= !crowded;
+                        over_work |= work;
                         break 'route;
                     }
                     Err(symbolic::Fallback::Cost) => break 'route,
@@ -459,7 +468,11 @@ impl Classes {
             // A run the pool refused because others held it is no reason: alone it may fit.
             let alone = memory && !seen.crowded;
             if !(caps.s_up_to_h && alone && sub.reduction().is_none()) {
-                return (Classified::Nothing, ended);
+                let nothing = match over_work {
+                    true => Classified::OverWork,
+                    false => Classified::Nothing,
+                };
+                return (nothing, ended);
             }
             let stopped_at = Some(run.states.len());
             drop(run);

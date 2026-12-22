@@ -2697,6 +2697,193 @@ fn verify_engine_bfs_cap(
     )
 }
 
+/// `verify --no-prove` at one instance of `model` with `args`, under `env`: the exit code,
+/// stdout and stderr.
+fn verify_work(
+    dir: &Path,
+    model: &Path,
+    args: &[&str],
+    env: &[(&str, &str)],
+) -> (Option<i32>, String, String) {
+    std::fs::create_dir_all(dir.join("no-tools")).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
+        .current_dir(dir)
+        .env("TMPDIR", dir)
+        .env("PATH", dir.join("no-tools"))
+        .env("RDRA_JOBS", "1")
+        .env_remove("RDRA_TLC_JAR")
+        .env_remove("RDRA_ISH_SYMBOLIC")
+        .env_remove("RDRA_ISH_SYMBOLIC_WORK")
+        .env_remove("RDRA_ISH_SHADOW_STATS")
+        .envs(env.iter().copied())
+        .args(["verify", "--no-prove", "--instance-count", "1"])
+        .args(args)
+        .arg(model)
+        .output()
+        .expect("rdra-ish runs");
+    (
+        out.status.code(),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+/// What a finding left open by the work budget of `units` and the memory limit `memory` says.
+fn over_work(units: u64, memory: &str) -> String {
+    format!(
+        "the symbolic engine stopped at its work budget ({units} units; raise it with --work or \
+         `work` under [verify] in rdra.toml), and explicit BFS at the memory limit ({memory}; \
+         raise it with --memory or `memory` under [verify] in rdra.toml)"
+    )
+}
+
+/// A cone the symbolic engine leaves at its work budget, and explicit BFS does not finish, says
+/// that the budget is why and how to raise it, beside the memory limit: in the entity findings,
+/// the safety cone's line, the warning, `--deny-undecided`'s error, and the JSON report. A cone
+/// decided all the same says nothing of it, and one `--max-states` stopped keeps its own reason:
+/// it holds more states than the cap, whatever the budget.
+#[test]
+fn a_cone_left_at_the_work_budget_says_how_to_raise_it() {
+    let dir = scratch("work_budget_message");
+    let model = dir.join("standalone11.rdra");
+    std::fs::write(&model, standalone_panel(11, false)).unwrap();
+    let low = ["--work", "100", "--memory", "16KiB"];
+    let why = over_work(100, "16KiB");
+    let (code, stdout, stderr) = verify_work(&dir, &model, &low, &[]);
+    assert_eq!(code, Some(0), "{stderr}");
+    let entity = format!("whether Finish can run is not decided: on the Panel cone {why}");
+    assert!(stdout.lines().any(|l| l.trim() == entity), "{stdout}");
+    let line = cone_line(&stdout);
+    assert!(
+        line.contains("not decided (") && line.ends_with(&format!(" states, {why})")),
+        "{line}"
+    );
+    let named = "stopped at the symbolic engine's work budget (--work), the state cap or the memory limit left undecided";
+    assert!(stderr.contains(named), "{stderr}");
+    let deny: Vec<&str> = low.into_iter().chain(["--deny-undecided"]).collect();
+    let (code, _, stderr) = verify_work(&dir, &model, &deny, &[]);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(
+        stderr.contains(&format!("{named} (--deny-undecided)")),
+        "{stderr}"
+    );
+
+    let json: Vec<&str> = low.into_iter().chain(["--format", "json"]).collect();
+    let (_, stdout, _) = verify_work(&dir, &model, &json, &[]);
+    let report: serde_json::Value = serde_json::from_str(&stdout).expect("a JSON report");
+    let open: Vec<&str> = (report["undecided"].as_array().unwrap().iter())
+        .map(|u| u.as_str().unwrap())
+        .collect();
+    assert!(open.contains(&entity.as_str()), "{open:?}");
+    let rule = format!("Forbidden_Panel_0: not decided on Cone_Forbidden_Panel_0: {why}");
+    assert!(open.contains(&rule.as_str()), "{open:?}");
+
+    // Decided by the engine under a larger budget, or by explicit BFS in more memory.
+    for args in [
+        ["--work", "100000", "--memory", "1MiB"],
+        ["--work", "100", "--memory", "1GiB"],
+    ] {
+        let (_, stdout, stderr) = verify_work(&dir, &model, &args, &[]);
+        assert!(stdout.contains("result: ok"), "{args:?}: {stderr}");
+        assert!(
+            !format!("{stdout}{stderr}").contains("work budget"),
+            "{args:?}: {stdout}"
+        );
+    }
+    let capped: Vec<&str> = low.into_iter().chain(["--max-states", "50"]).collect();
+    let (_, stdout, stderr) = verify_work(&dir, &model, &capped, &[]);
+    assert!(
+        stdout.contains("the Panel cone stopped at the state cap (50 states)"),
+        "{stdout}"
+    );
+    assert!(
+        cone_line(&stdout).contains("stopped at the state cap (--max-states) or the memory limit"),
+        "{stdout}"
+    );
+    assert!(
+        !format!("{stdout}{stderr}").contains("work budget"),
+        "{stdout}{stderr}"
+    );
+}
+
+/// The work budget is `--work`, else `work` under `[verify]` in rdra.toml, else what
+/// `RDRA_ISH_SYMBOLIC_WORK` names. A value that is no whole number above 0 is an error, and
+/// `work` under `[check]` is not read, with a warning.
+#[test]
+fn the_work_budget_is_the_flag_then_the_manifest_then_the_variable() {
+    let dir = scratch("work_budget_setting");
+    let model = dir.join("toggle14.rdra");
+    std::fs::write(&model, toggle_panel(14)).unwrap();
+    let manifest = |body: &str| {
+        let text = format!("[model]\nname = \"panel\"\n{body}");
+        std::fs::write(dir.join("rdra.toml"), text).unwrap();
+    };
+    let budget = |work: &[&str], env: &[(&str, &str)]| {
+        let args: Vec<&str> = ["--memory", "64KiB"].iter().chain(work).copied().collect();
+        let (_, stdout, _) = verify_work(&dir, &model, &args, env);
+        let units = stdout.split("work budget (").nth(1)?.split(' ').next()?;
+        Some(units.to_string())
+    };
+    let env = [("RDRA_ISH_SYMBOLIC_WORK", "103")];
+    manifest("[verify]\nwork = 102\n");
+    assert_eq!(budget(&["--work", "101"], &env).as_deref(), Some("101"));
+    assert_eq!(budget(&[], &env).as_deref(), Some("102"));
+    manifest("");
+    assert_eq!(budget(&[], &env).as_deref(), Some("103"));
+
+    for bad in ["0", "-3", "1e9", "lots"] {
+        let flag = format!("--work={bad}");
+        let (code, _, stderr) = verify_work(&dir, &model, &[&flag], &[]);
+        assert_eq!(code, Some(2), "{bad}: {stderr}");
+        let says = format!("`{bad}` is not a work budget: a whole number of units above 0");
+        assert!(stderr.contains(&says), "{bad}: {stderr}");
+    }
+    manifest("[verify]\nwork = 0\n");
+    let (code, _, stderr) = verify_work(&dir, &model, &[], &[]);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(stderr.contains("`0` is not a work budget"), "{stderr}");
+    manifest("[check]\nwork = 102\n");
+    let (_, _, stderr) = verify_work(&dir, &model, &["--memory", "64KiB"], &[]);
+    assert!(
+        stderr.contains("`work` under [check] in rdra.toml is not read"),
+        "{stderr}"
+    );
+}
+
+/// A cone that runs unreduced because the engine stopped at its work budget on its S, and whose
+/// explicit run of S stopped too, says so when it is not decided: the property's cone, which
+/// the engine never runs on itself.
+#[test]
+fn a_cone_left_unreduced_at_the_work_budget_says_so() {
+    let dir = scratch("work_budget_of_s");
+    let model =
+        repo().join("crates/rdra-ish-cli/tests/engine_corpus/cone_reduced_class_loops.rdra");
+    let env = [("RDRA_ISH_SYMBOLIC_PARTITION_ABOVE", "0")];
+    let args = ["--instance-count", "2", "--memory", "3KiB", "--work", "1"];
+    let run = |args: &[&str]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_rdra-ish"));
+        cmd.current_dir(&dir)
+            .env_remove("RDRA_ISH_SYMBOLIC")
+            .envs(env)
+            .args(["verify", "--no-prove"])
+            .args(args)
+            .arg(&model);
+        String::from_utf8_lossy(&cmd.output().expect("rdra-ish runs").stdout).into_owned()
+    };
+    let stdout = run(&args);
+    let line = |name: &str| {
+        (stdout.lines().find(|l| l.starts_with(name))).unwrap_or_else(|| panic!("{name}: {stdout}"))
+    };
+    let why = over_work(1, "3KiB");
+    for name in ["Cone_JobWaits ", "Cone_JobStarts "] {
+        let line = line(name);
+        assert!(
+            line.contains(": not decided (") && line.contains(&why),
+            "{line}"
+        );
+    }
+}
+
 /// A cone the symbolic engine decides keeps its verdict at a memory limit explicit BFS stops
 /// at: the Panel cone of 65,793 states fits the engine at `1MiB`, where its explicit store does
 /// not. With the engine off the cone stops at the limit and its findings are not decided.

@@ -64,6 +64,8 @@ pub(super) struct Mdd {
     /// needed: `mk` gave `EMPTY` in its place, so every result since is wrong and the caller
     /// gives up.
     pub(super) full: bool,
+    /// The diagram is `full` for a node past `most_made`, not for its cap or its meter.
+    pub(super) past_made: bool,
     /// What the diagram holds of the engine's meter (`metered`), set before it grows.
     slot: Option<Slot>,
 }
@@ -88,6 +90,7 @@ impl Mdd {
             dropped: 0,
             peak: 0,
             full: false,
+            past_made: false,
             slot: None,
         }
     }
@@ -212,6 +215,7 @@ impl Mdd {
             return EMPTY;
         }
         if self.made() >= self.most_made {
+            self.past_made |= !self.full;
             self.full = true;
             return EMPTY;
         }

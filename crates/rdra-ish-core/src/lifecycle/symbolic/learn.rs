@@ -53,16 +53,20 @@ pub(super) use split::{compose, Split};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum GaveUp {
     /// The projections asked and the relations built passed the work budget (`work`,
-    /// `Budget::within`), or the set the run's state cap.
+    /// `Budget::within`).
     Budget,
+    /// The set passed the run's state cap (`Budget::states`).
+    States,
     /// A step's moves depended on a cell outside its action's `Plan::reads`.
     Inexact,
     /// A state held a value outside its cell's domain.
     OutOfDomain,
     /// The set's diagram made more nodes than the work budget leaves it (`Budget::within`,
-    /// `Mdd::make_at_most`), or a diagram passed the most nodes its numbers name
-    /// (`Mdd::id_room`).
+    /// `Mdd::make_at_most`).
     Nodes,
+    /// A diagram passed the most nodes its numbers name (`mdd::id_room`), or the most it holds
+    /// with no pool: no work budget lifts it.
+    Ids,
     /// The count passed `u128::MAX`.
     Count,
     /// A reduced state's class, or a rise of it, is not in the reduction's tables.
@@ -71,6 +75,13 @@ pub(crate) enum GaveUp {
     Cost,
     /// The run's memory pool refused what the engine's structures would hold (`meter.rs`).
     Memory,
+}
+
+impl GaveUp {
+    /// Whether the engine stopped at its work budget, which `verify --work` raises.
+    pub(crate) fn at_work(self) -> bool {
+        matches!(self, GaveUp::Budget | GaveUp::Nodes)
+    }
 }
 
 /// The cost guard: whether the engine's work, `calls` projections asked of the move generator
@@ -154,7 +165,7 @@ impl Fanout {
 }
 
 /// The engine's work, in the cost guard's units, that the work budget bounds
-/// (`super::work_budget`): `calls` projections and `relwork` cells as the guard weighs them,
+/// (`super::work_of`): `calls` projections and `relwork` cells as the guard weighs them,
 /// and two per node of the `made` nodes the set's diagram made. A node took 0.9 to 2.3 µs on
 /// the samples and about 2 on insurance-claim-ops' `Investigation` cone at three instances,
 /// whose nodes took 14 of its 16 s; the guard has no node term (`over_cost`), the budget
@@ -531,7 +542,7 @@ pub(super) struct Budget {
     /// The most work it does, in the units of `work`.
     pub(super) work: u128,
     /// The run's state cap: a set past it falls back whatever the engine finds, so the engine
-    /// stops there (`GaveUp::Budget`).
+    /// stops there (`GaveUp::States`).
     pub(super) states: u128,
     /// Whether the cost guard applies (`over_cost`) while the set holds at most `bfs_most`.
     pub(super) cost: bool,
@@ -544,11 +555,11 @@ pub(super) struct Budget {
 
 impl Budget {
     /// A cone's run under a state cap of `states`, which explicit BFS could finish at
-    /// `bfs_most` states at the most: up to the work budget (`super::work_budget`), and the
-    /// cost guard.
-    pub(super) fn run(states: usize, bfs_most: usize) -> Budget {
+    /// `bfs_most` states at the most: up to `work` units, the work budget (`super::work_of`),
+    /// and the cost guard.
+    pub(super) fn run(work: u128, states: usize, bfs_most: usize) -> Budget {
         Budget {
-            work: super::work_budget(),
+            work,
             states: states as u128,
             cost: true,
             bfs_most: bfs_most as u128,
@@ -647,7 +658,7 @@ pub(super) fn reach_seen(
     let order = Order::of(ts);
     let got = reach_in(ts, budget, refine, order, memory, seen);
     match got {
-        Err(GaveUp::Nodes | GaveUp::Memory) if order == Order::Bindings => {
+        Err(GaveUp::Nodes | GaveUp::Ids | GaveUp::Memory) if order == Order::Bindings => {
             reach_in(ts, budget, refine, Order::Actions, memory, seen)
         }
         got => got,
@@ -712,9 +723,10 @@ pub(super) fn reach_refined(
     let refused = |fits: bool| if fits { Ok(()) } else { Err(GaveUp::Memory) };
     // Why a diagram is `full`: the pool refused it, or the set's diagram made the nodes the
     // work budget leaves it (`Mdd::make_at_most`), or a diagram passed what its numbers name.
-    let stopped = || match meter.over() {
-        true => GaveUp::Memory,
-        false => GaveUp::Nodes,
+    let stopped = |past_made: bool| match (meter.over(), past_made) {
+        (true, _) => GaveUp::Memory,
+        (false, true) => GaveUp::Nodes,
+        (false, false) => GaveUp::Ids,
     };
     let mut asked_slot = meter.slot(Part::Asked);
     let mut learned_slot = meter.slot(Part::Learned);
@@ -814,7 +826,7 @@ pub(super) fn reach_refined(
         // A diagram past its cap or its share of the work budget, or refused memory, holds a
         // wrong set (`Mdd::full`).
         if m.full {
-            return Err(stopped());
+            return Err(stopped(m.past_made));
         }
         rounds += 1;
         refused(scratch.set(m.walk_bytes::<(u32, Option<u128>)>()))?;
@@ -829,7 +841,7 @@ pub(super) fn reach_refined(
             refused(scratch.set(m.walk_bytes::<(u32, u32)>()))?;
             let (p, root) = projection(&m, cur, &groups[gi].reads, &layout.level_of);
             if p.full {
-                return Err(stopped());
+                return Err(stopped(false));
             }
             refused(scratch.set(p.walk_bytes::<(u32, Option<u128>)>()))?;
             let rows = p.count(root).ok_or(GaveUp::Count)?;
@@ -843,7 +855,7 @@ pub(super) fn reach_refined(
                     // The parts' projections are metered as the group's are; one the pool
                     // refused, or past what its numbers name, stops the engine.
                     let split = split(&m, cur, rows, &parts, level_of, &mut scratch);
-                    if split.ok_or_else(stopped)? {
+                    if split.ok_or_else(|| stopped(false))? {
                         // The group's moves are learned again, one binding or way at a time.
                         learner.forget(gi);
                         let mut parts = parts.into_iter();
@@ -867,7 +879,7 @@ pub(super) fn reach_refined(
             let new = rows - g.asked.len() as u128;
             let asking = (calls + fresh) as u128 + new;
             if count > budget.states {
-                return Err(GaveUp::Budget);
+                return Err(GaveUp::States);
             }
             budget.within(asking, relwork, m.made())?;
             if budget.guards(count) {

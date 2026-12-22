@@ -179,6 +179,9 @@ OK: no errors in the selected scope, within 1 instance per entity, Int 0..5
   counts the stored states, not the whole process, which can take up to about twice it:
   give about half the memory you can spare. `check` reports the same stop as the error
   `MemoryCapReached_<E>`, which estimates what finishing needs when it can.
+- A `not decided` line that names the symbolic engine's work budget is raised with
+  `verify --work <units>` (or `work = <units>` under `[verify]`), ten times the figure it
+  names at a time, before `--memory`. The default is `100000000`.
 - `verify --symmetry always` (or `symmetry = "always"` under `[verify]`) stores one state
   per permutation of interchangeable rows, so a cone that outgrows the limit can finish. Its
   cone lines read `(about <m> states)`. The default is `never`.

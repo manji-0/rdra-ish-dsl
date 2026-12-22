@@ -159,6 +159,11 @@ impl End {
         self.bfs.capped + self.explored.capped + self.safety.capped + self.temporal.capped
     }
 
+    /// Whether the symbolic engine's work budget is a reason for one of `capped`.
+    fn over_work(&self) -> bool {
+        self.bfs.over_work || self.safety.over_work || self.temporal.over_work
+    }
+
     /// Rules left unproved when `--deny-unproved` makes that fail the run.
     fn unproved_denied(&self) -> usize {
         self.proof
@@ -187,12 +192,19 @@ impl End {
         if !failed.is_empty() {
             bail!("verification failed: {}", failed.join(" and "));
         }
-        let open = [
-            (
-                self.capped(),
+        // The work budget is named only when it is why a cone was left open.
+        let (one_capped, many_capped) = match self.over_work() {
+            true => (
+                "finding a cone stopped at the symbolic engine's work budget (--work), the state cap or the memory limit left",
+                "findings a cone stopped at the symbolic engine's work budget (--work), the state cap or the memory limit left",
+            ),
+            false => (
                 "finding a cone stopped at the state cap or the memory limit left",
                 "findings a cone stopped at the state cap or the memory limit left",
             ),
+        };
+        let open = [
+            (self.capped(), one_capped, many_capped),
             (
                 undecided.len(),
                 "temporal property the budget left",

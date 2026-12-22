@@ -103,12 +103,7 @@ impl Room {
     /// command's pool, the one `caps.memory` is carved from (`MemoryPool::root`), so
     /// that the rule does not depend on what ran beside the run or before it.
     pub(crate) fn of(caps: Caps) -> Room {
-        Room::of_pool(caps.memory)
-    }
-
-    /// `of`, for a run charged to `memory`.
-    pub(crate) fn of_pool(memory: Option<&'static MemoryPool>) -> Room {
-        let pool = memory.map(MemoryPool::root);
+        let pool = caps.memory.map(MemoryPool::root);
         let bytes = pool.map_or(u64::MAX, |p| {
             let (num, den) = HEADROOM;
             let share = u64::try_from(u128::from(p.room()) * u128::from(num) / u128::from(den))

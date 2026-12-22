@@ -4,6 +4,12 @@
 
 ### Added
 
+- `verify --work <UNITS>`, and `work` under `[verify]` in `rdra.toml`, set the symbolic
+  engine's work budget, 100,000,000 units by default, which only the test variable
+  `RDRA_ISH_SYMBOLIC_WORK` set before ([work budget](docs/cli-reference.md#work-budget)). A
+  cone left `not decided` after the engine stopped at the budget now says so and names both
+  settings, in the text, the warning, `--deny-undecided`'s error and the `undecided` lines of
+  `--format json`; it named the memory limit alone, which more memory seldom fixes (#894).
 - `list --kind screen-transition` writes the screen moves `navigates` declares, one row per
   `navigates`: `from, to, usecase, usecase_label, bucs, site`, so a consumer can read a
   model's screen transitions as data (`--format json` included).

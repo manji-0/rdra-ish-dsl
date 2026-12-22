@@ -80,7 +80,9 @@ Decided 2026-12-06 (#256):
 9. **One work budget** (2026-12-22). The engine's resources are bounded by `--memory` and by
    one work budget alone, counted in the cost guard's units with a node term, never in
    time, so its stops do not depend on the machine. It replaces the budgets of projections
-   and the node caps. See [the work budget](#the-work-budget).
+   and the node caps. `verify --work` and `work` under `[verify]` in `rdra.toml` set it, and
+   a cone left undecided after the engine stopped at it says so (#894). See
+   [the work budget](#the-work-budget).
 10. **One routing rule** (2026-12-22). Explicit BFS gets a cone, or an S, only where it can
     finish it: its states within `BFS_STATES`, a count derived from time on a CI runner, and
     its store within what `--memory` leaves it. Routing may depend on `--memory`; it reads
@@ -449,7 +451,7 @@ case it hands the cone to explicit BFS, which then runs as today.
 
 | Case | What happens |
 |---|---|
-| The engine's work passes `WORK` (10^8 units; `fallback=gave_up_budget`, or `gave_up_nodes` when the nodes it made take it past), or its set passes the run's state cap (see [the work budget](#the-work-budget)) | Explicit BFS, after the `Actions` order on `gave_up_nodes`. A run the budget stops has spent about 20 to 110 s. No cone of the samples at their `// expect` flags comes within 1% of it. |
+| The engine's work passes its budget (`--work`, by default 10^8 units; `fallback=gave_up_budget`, or `gave_up_nodes` when the nodes it made take it past; see [the work budget](#the-work-budget)) | Explicit BFS, after the `Actions` order on `gave_up_nodes`. When that run stops too, the cone is `not decided` and names the budget beside where BFS stopped (`WorkStop`). A run the default budget stops has spent about 20 to 110 s. No cone of the samples at their `// expect` flags comes within 1% of it. |
 | The engine's work passes the cost guard (`fallback=gave_up_cost`) | Explicit BFS where it can finish the cone; where it cannot, the engine again, without the guard. See [where explicit BFS can finish](#where-explicit-bfs-can-finish). |
 | A reader finds a violated rule, a violated assert or a deadlock | The engine prints it, with a trace it found on the set and, for a deadlock, the exits read over the states the stuck one reaches ([Stage 4: traces](#stage-4-traces)). A run a later pass reads gets here only where explicit BFS cannot finish it, and the later pass reads the traced violations as a complete explicit run's. Explicit BFS (`fallback=found_<reader>`) when the run stops once every check fails and every check it evaluates is broken: explicit BFS stops such a run at its first violation of the last check and prints the states it reached by then, which the set does not tell. |
 | A reader finds a state no state holds, an arm never taken or a vacuous check | Where explicit BFS can finish the cone, explicit BFS (`fallback=found_<reader>`), which prints it; when that run stops at the memory limit all the same, the engine decides the cone as one explicit BFS cannot finish (see [where explicit BFS can finish](#where-explicit-bfs-can-finish)). Where it cannot, the engine prints it as a complete explicit run would: the readers read each whole on the set (`ValueWitness::Missing`, `Taken::Never`, `VacuousRule`), and none needs a trace. A cone of 9,663,774,721 states with a vacuous rule, which explicit BFS had not ended after 2 h 44 min, is decided in under 1 s. |
@@ -498,8 +500,8 @@ prints, whether or not explicit BFS would have finished within the limit.
 
 ### The work budget
 
-The engine does at most `WORK` (100,000,000) units of work on a system, a cone or an S
-(`learn::Budget::run`, `s_partition_within`), counted in the cost guard's units
+The engine does at most `verify --work` units of work (`Caps::work`; by default `WORK`, 100,000,000) on a system, a cone or an S
+(`symbolic::work_of`, `learn::Budget::run`, `s_partition_within`), counted in the cost guard's units
 ([the cost guard](#the-cost-guard)) with a node term (`learn::work`):
 
 `2 × projections + relation cells / 40 + 2 × nodes made`
@@ -509,8 +511,18 @@ The engine does at most `WORK` (100,000,000) units of work on a system, a cone o
   run stops at the same point on every machine and at any `RDRA_JOBS`. Which cones the engine
   loses on, the cost guard tells; the budget only ends a run that would go on. A set past the
   run's state cap (`--max-states`) falls back whatever the engine finds, so the engine stops
-  there too (`fallback=gave_up_budget`). `RDRA_ISH_SYMBOLIC_WORK` sets another budget, for
-  tests.
+  there too (`fallback=state_cap`).
+- **Who sets it.** `--work`, else `work` under `[verify]`, else `RDRA_ISH_SYMBOLIC_WORK`, which
+  the tests use, else the default. It reaches every run of the engine in `verify`: the cones of
+  the entity pass, the safety cones, the S of a reduction and the value-classes retry.
+- **What a cone left undecided says.** The engine tells a stop at the budget
+  (`GaveUp::at_work`) from its other stops, which no budget lifts. The explicit run that
+  follows keeps the budget (`ComponentRun::after_engine`), and a cone that runs unreduced
+  because the engine stopped on its S keeps it in its system (`TransitionSystem::s_over_work`).
+  When that run stops at the memory limit or at `MOST_STATES`, the reason names the budget with
+  its settings, then where BFS stopped (`work.rs::WorkStop`). A run `--max-states` stopped keeps
+  its own reason: the set holds more states than the cap, where the engine stops under any
+  budget. A cone decided on the way says nothing of it.
 - **Where it is checked.** Before each group asks its new projections and after each round's
   relations are built, as the guard is, and within saturation: the set's diagram makes at
   most the nodes the budget has left (`Mdd::make_at_most`), so no round passes it. The nodes
@@ -558,10 +570,10 @@ The engine does at most `WORK` (100,000,000) units of work on a system, a cone o
   children's offsets can name (`Mdd::id_room`: 2^32 divided by the widest level), and a map
   store of the refinement at most 2^31 − 1 (`store::id_room`; the top bit is the loop marks'
   `DIFFERS`). These are shapes of the representation, past what any pool holds; a diagram
-  stopped there gives up with `gave_up_nodes`.
+  stopped there gives up with `gave_up_ids`.
 - **A run with no pool.** Nothing then bounds what a structure holds, so the old caps stay
   there, as `ROW_CAP` does for the readers: a diagram whose meter charges no pool holds at most
-  4 M nodes (`mdd::NO_POOL_NODES`), a map store 8 M (`store::NO_POOL_NODES`). Every command
+  4 M nodes (`mdd::NO_POOL_NODES`; `gave_up_ids` too), a map store 8 M (`store::NO_POOL_NODES`). Every command
   charges a pool; the tests and a caller of the library with no pool, such as `export`'s
   reduced cones (`Caps::VERIFY`), meet these caps.
 - **A cone it gives up on past `MOST_STATES`.** It runs explicitly, which stops at that count or
@@ -1187,7 +1199,9 @@ completes that run and is read as before. An S that reaches the cap is handed to
 and the symbolic route runs when the engine finishes S under its work budget and the
 refinement finishes. Otherwise S runs again explicitly without the cap:
 
-- the engine gives up (budget, nodes, `Inexact`, `Class`) within `MOST_STATES` states;
+- the engine gives up (budget, nodes, `Inexact`, `Class`) within `MOST_STATES` states. When it
+  is the work budget (`NoPartition::Work`) and the explicit run of S stops too, the cone runs
+  unreduced and, left undecided, names the budget (`Classified::OverWork`);
 - the pool refuses the engine or the refinement (`why=memory`), on a set of any count, as it
   refuses a cone's engine: a refusal in a crowded pool runs again alone. Under a pool no node
   cap bounds the refinement's stores but the most nodes their numbers name (`store::id_room`);

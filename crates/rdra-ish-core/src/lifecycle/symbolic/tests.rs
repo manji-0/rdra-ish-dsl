@@ -243,7 +243,7 @@ fn a_diagram_past_its_cap_is_full() {
     let mut m = Mdd::with_cap(vec![4, 4], 3);
     let rows: Vec<Vec<u8>> = every_row(&[4, 4]);
     m.of_rows(&rows.iter().map(Vec::as_slice).collect::<Vec<_>>());
-    assert!(m.full);
+    assert!(m.full && !m.past_made);
 }
 
 /// Saturation stops once the diagram passes its cap. The set is every row of 60 levels above
@@ -435,6 +435,7 @@ fn a_diagram_stops_at_the_nodes_it_may_make() {
     m.collect(&mut kept);
     m.of_rows(&rows);
     assert!(m.full, "past the nodes it may make");
+    assert!(m.past_made, "for want of work");
     m.make_at_most(usize::MAX);
     assert!(m.full);
 }
@@ -862,7 +863,10 @@ fn the_readers_read_a_reduced_cone_as_explicit_bfs_does() {
                     assert_eq!(d.count, run.states.len(), "{case}");
                     decided += 1;
                 }
-                Err(super::decide::Fallback::Found(reader)) => {
+                Err(super::Left {
+                    why: super::decide::Fallback::Found(reader),
+                    ..
+                }) => {
                     use super::read::Reader;
                     use crate::lifecycle::findings::{Progress, Runs, Taken};
                     let found = match reader {
@@ -940,17 +944,30 @@ fn the_arms_reader_reads_the_moves_explicit_bfs_reads() {
 #[test]
 fn the_engine_gives_up_past_the_state_cap() {
     let ts = system("samples/formal-verification/order.rdra");
-    let whole =
-        reach(&ts, Budget::run(usize::MAX, super::bfs_states()), None).expect("within the budget");
+    let whole = reach(
+        &ts,
+        Budget::run(super::WORK, usize::MAX, super::bfs_states()),
+        None,
+    )
+    .expect("within the budget");
     let count = usize::try_from(whole.count).unwrap();
     assert_eq!(
-        reach(&ts, Budget::run(count - 1, super::bfs_states()), None).err(),
-        Some(GaveUp::Budget)
+        reach(
+            &ts,
+            Budget::run(super::WORK, count - 1, super::bfs_states()),
+            None
+        )
+        .err(),
+        Some(GaveUp::States)
     );
     assert_eq!(
-        reach(&ts, Budget::run(count, super::bfs_states()), None)
-            .expect("at the cap")
-            .count,
+        reach(
+            &ts,
+            Budget::run(super::WORK, count, super::bfs_states()),
+            None
+        )
+        .expect("at the cap")
+        .count,
         whole.count
     );
 }
@@ -988,7 +1005,7 @@ fn switches(ways: usize) -> TransitionSystem {
 /// the engine finish the one of 52, which costs explicit BFS more.
 #[test]
 fn the_cost_guard_weighs_a_state_by_its_moves() {
-    let guarded = || Budget::run(usize::MAX, super::bfs_states());
+    let guarded = || Budget::run(super::WORK, usize::MAX, super::bfs_states());
     let (few, many) = (switches(1), switches(4));
     let count = |ts| (reach(ts, Budget::work(super::WORK), None).expect("no guard")).count;
     assert_eq!(count(&few), count(&many));
@@ -1726,7 +1743,7 @@ fn every_broken_check_on_a_stopping_run_falls_back() {
         &targets,
         false,
     ) {
-        Err(Fallback::Found(_)) => {}
+        Err(left) if matches!(left.why, Fallback::Found(_)) => {}
         other => panic!(
             "expected a fallback on a finding, got {:?}",
             other.map(|d| d.diags.len())
@@ -1777,7 +1794,8 @@ fn the_rule_reads_explicit_bfs_moves_off_the_set() {
             );
         }
         let limit = MemorySize::from_bytes(64 << 20).expect("a size");
-        let room = super::Room::of_pool(Some(MemoryPool::for_command(limit, "--memory")));
+        let room =
+            super::Room::of(Caps::VERIFY.charged_to(MemoryPool::for_command(limit, "--memory")));
         let most = room.most_states(&ts, true);
         assert!(most < super::bfs_states(), "{rel}");
         assert!(room.fits(&ts, most as u128, 0, true), "{rel}");
@@ -1786,7 +1804,7 @@ fn the_rule_reads_explicit_bfs_moves_off_the_set() {
             !room.fits(&ts, most as u128, 100 * most as u128, true),
             "{rel}"
         );
-        let unpooled = super::Room::of_pool(None).most_states(&ts, true);
+        let unpooled = super::Room::of(Caps::VERIFY).most_states(&ts, true);
         assert_eq!(unpooled, super::bfs_states(), "{rel}");
     }
     assert!(large > 0, "a set past 1,024 states");

@@ -66,7 +66,10 @@ pub(super) fn value_classes(
             continue;
         };
         let alone = caps.alone().until_all_violated();
-        let mut explicit = |run: ComponentRun| {
+        // What a retry the engine's work budget left undecided says of the cone.
+        let mut over_work = None;
+        let mut explicit = |run: ComponentRun, engine: Option<u128>| {
+            let run = run.after_engine(engine);
             let mut verdict = BfsCone::of(ts, me, &run);
             let states = run.states.len();
             let found = (me.targets.iter())
@@ -74,7 +77,10 @@ pub(super) fn value_classes(
                 .collect();
             drop(run);
             recheck_cones(ts, [&mut verdict], caps, &mut rechecked);
-            verdict.verdict()?;
+            if verdict.verdict().is_none() {
+                over_work = verdict.work();
+                return None;
+            }
             Some((Some(Box::new(verdict)), states, found))
         };
         let decided = match ts.from_set(&classes.system, caps, &me.targets) {
@@ -87,18 +93,19 @@ pub(super) fn value_classes(
                 );
                 continue;
             }
-            FromSet::Counted(_) | FromSet::Unknown => explicit(classes.system.clone().run(alone)),
+            FromSet::Counted(_) => explicit(classes.system.clone().run(alone), None),
+            FromSet::Unknown(engine) => explicit(classes.system.clone().run(alone), engine),
             FromSet::Capped => {
                 let capped = guard_capped(&classes.system, alone);
                 let run = (classes.system.clone()).run(capped);
                 // A run that stops at the memory limit of the pass's pool goes to the engine too.
                 match run.past_room(capped, alone) || crowded(&run) {
-                    false => explicit(run),
+                    false => explicit(run, None),
                     true => {
                         drop(run);
                         match ts.from_set_past_room(&classes.system, caps, &me.targets) {
-                            Some(states) => Some((None, states, Vec::new())),
-                            None => explicit(classes.system.clone().run(alone)),
+                            Ok(states) => Some((None, states, Vec::new())),
+                            Err(engine) => explicit(classes.system.clone().run(alone), engine),
                         }
                     }
                 }
@@ -106,6 +113,9 @@ pub(super) fn value_classes(
         };
         let Some((run, states, found)) = decided else {
             stats(&job.module, "undecided", started);
+            if let Some(BfsCone::Ran { work, .. }) = &mut cones[at] {
+                *work = work.or(over_work);
+            }
             continue;
         };
         stats(
@@ -129,7 +139,7 @@ pub(super) fn value_classes(
         cones[at] = Some(BfsCone::Classes {
             run,
             states,
-            before: me.system.count_from_set(caps.memory),
+            before: me.system.count_from_set(caps),
         });
     }
     (cones, vacuous)

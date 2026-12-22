@@ -170,7 +170,7 @@ pub(in crate::lifecycle::symbolic) fn compose(
     }
     let (p, root) = projection(m, cur, &split.key, level_of);
     if p.full {
-        return Err(GaveUp::Nodes);
+        return Err(GaveUp::Ids);
     }
     let rows_count = p.count(root).ok_or(GaveUp::Count)?;
     let tuple_bytes = size_of::<Tuple>() as u64 + boxed(2 * split.key.len());

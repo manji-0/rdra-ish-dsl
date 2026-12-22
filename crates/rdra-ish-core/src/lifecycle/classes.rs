@@ -321,13 +321,13 @@ impl TransitionSystem {
     ) -> FromSet {
         // The count does not depend on `RDRA_ISH_SYMBOLIC`, so the line a retry prints does
         // not either: with the engine off the cone runs explicitly to the same count.
-        let count = match super::symbolic::count(sys, caps.memory) {
+        let count = match super::symbolic::count(sys, caps) {
             Ok(count) => count,
             Err(why) => {
-                let cost = why == super::symbolic::GaveUp::Cost && super::symbolic::enabled();
-                return match cost {
-                    true => FromSet::Capped,
-                    false => FromSet::Unknown,
+                return match why {
+                    _ if !super::symbolic::enabled() => FromSet::Unknown(None),
+                    super::symbolic::GaveUp::Cost => FromSet::Capped,
+                    why => FromSet::Unknown(why.at_work().then(|| super::symbolic::work_of(caps))),
                 };
             }
         };
@@ -347,30 +347,29 @@ impl TransitionSystem {
 
     /// `sys`, a cone whose run under `guard_capped` (`FromSet::Capped`) stopped where
     /// explicit BFS cannot finish it, decided from the symbolic engine's set without the cost
-    /// guard, as `from_set` decides it: its count, or `None` and the cone runs explicitly as
-    /// when the engine gave up counting.
+    /// guard, as `from_set` decides it: its count, or `Err` and the cone runs explicitly as
+    /// when the engine gave up counting, with the work budget when the engine stopped at it.
     pub fn from_set_past_room(
         &self,
         sys: &TransitionSystem,
         caps: Caps,
         targets: &[super::Target],
-    ) -> Option<usize> {
+    ) -> Result<usize, Option<u128>> {
         let checks = super::explore::Checks::All;
         let caps = caps.until_all_violated();
         let decided = super::symbolic::decide(self, sys, caps, &checks, targets, false);
-        (decided.ok())
-            .filter(|d| d.diags.is_empty() && d.vacuous.is_empty())
-            .map(|d| d.count)
+        match decided {
+            Ok(d) if d.diags.is_empty() && d.vacuous.is_empty() => Ok(d.count),
+            Ok(_) => Err(None),
+            Err(left) => Err(left.at_work.then(|| super::symbolic::work_of(caps))),
+        }
     }
 
     /// The engine's count of this system, plain or reduced, within a cone's budget; `None`
-    /// when it gave up, also when `memory`, the run's pool, refused what it held. It counts
+    /// when it gave up, also when the pool of `caps` refused what it held. It counts
     /// with `RDRA_ISH_SYMBOLIC=0` too.
-    pub fn count_from_set(
-        &self,
-        memory: Option<&'static crate::memory::MemoryPool>,
-    ) -> Option<u128> {
-        super::symbolic::count(self, memory).ok()
+    pub fn count_from_set(&self, caps: Caps) -> Option<u128> {
+        super::symbolic::count(self, caps).ok()
     }
 }
 
@@ -383,8 +382,8 @@ pub enum FromSet {
     /// a reader found a violation or a vacuous check, or read too wide, or the count passed
     /// the state cap.
     Counted(u128),
-    /// The engine gave up counting.
-    Unknown,
+    /// The engine gave up counting, at this work budget when that is why.
+    Unknown(Option<u128>),
     /// The engine's cost guard stopped the count. The cone runs explicitly under
     /// `guard_capped`; a run those caps stop (`ComponentRun::past_room`) is dropped, and the
     /// cone goes to `TransitionSystem::from_set_past_room`.

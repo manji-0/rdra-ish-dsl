@@ -104,6 +104,8 @@ pub(super) struct Temporal {
     pub(super) faults: usize,
     /// Properties a cone run stopped at the state cap or the memory limit left undecided.
     pub(super) capped: usize,
+    /// The symbolic engine's work budget is a reason for one of `capped`.
+    pub(super) over_work: bool,
 }
 
 /// Prints each property's cone line and then its whole-model line, renders each
@@ -134,11 +136,12 @@ pub(super) fn report_properties(
             out.faults += 1;
         }
     };
-    let mut capped = 0;
+    let (mut capped, mut over_work) = (0, false);
     for (job, native) in jobs.iter().zip(&natives.properties) {
         if let Some(native) = native {
             report(&job.module, &job.checks, native);
             capped += usize::from(native.cone_capped);
+            over_work |= native.work.is_some();
         }
     }
     for (i, native) in &natives.wholes {
@@ -146,6 +149,7 @@ pub(super) fn report_properties(
         report(&whole_modules[*i], &checks, native);
     }
     out.capped = capped;
+    out.over_work = over_work;
     out
 }
 

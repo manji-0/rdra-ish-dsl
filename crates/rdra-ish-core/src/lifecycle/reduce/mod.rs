@@ -90,6 +90,8 @@ enum Unreduced {
     OverBudgetWithInputs,
     /// Nothing reduces.
     Nothing,
+    /// S has no classes because the symbolic engine stopped at its work budget on it.
+    OverWork,
     /// The split failed the check every build makes on it (`split_faults`, Lemma 5), the
     /// extended sub-lifecycle failed its own (`StubCheck`, and `lemma6_faults` for Lemma 6's
     /// syntactic hypotheses), the sweeps' partition that replaces an uncertified one failed
@@ -883,10 +885,26 @@ impl TransitionSystem {
             Ok(out) => out,
             Err(Unreduced::OverBudgetWithInputs) => self
                 .reduced_with(seeds, caps, false, cache, &mut clean)
-                .unwrap_or_else(|_| self.clone()),
-            Err(Unreduced::Nothing | Unreduced::Untrusted) => self.clone(),
+                .unwrap_or_else(|why| self.unreduced(&why, caps)),
+            Err(why) => self.unreduced(&why, caps),
         };
         (out, clean)
+    }
+
+    /// The work budget the symbolic engine stopped at on this cone's S, when the cone is left
+    /// unreduced for it (`ComponentRun::after_engine`).
+    pub fn s_over_work(&self) -> Option<u128> {
+        self.s_over_work.0
+    }
+
+    /// This cone unreduced for `why`, with the work budget the engine stopped at on S noted
+    /// for a run that stops (`WorkStop`).
+    fn unreduced(&self, why: &Unreduced, caps: Caps) -> TransitionSystem {
+        let mut out = self.clone();
+        if matches!(why, Unreduced::OverWork) {
+            out.s_over_work.0 = Some(super::symbolic::work_of(caps));
+        }
+        out
     }
 
     /// `RDRA_ISH_SPLIT_STATS`: one stderr line per cone whose reduction leaves out an S that
@@ -1001,6 +1019,7 @@ impl TransitionSystem {
         let Quotient { classes, moves } = match quotient {
             Ok(quotient) => quotient,
             Err(NoQuotient::Nothing) => return Err(Unreduced::Nothing),
+            Err(NoQuotient::OverWork) => return Err(Unreduced::OverWork),
             Err(NoQuotient::TooLarge) => return Err(over_budget()),
             Err(NoQuotient::Untrusted) => return Err(Unreduced::Untrusted),
         };

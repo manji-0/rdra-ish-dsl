@@ -172,6 +172,11 @@ fn undecided_text(why: rdra_ish_core::lifecycle::UndecidedWhy) -> String {
         UndecidedWhy::TimeBudget => {
             "without the guard its cone stopped at its time budget".to_string()
         }
+        // `check` has no setting for the budget.
+        UndecidedWhy::WorkBudget(stop) => format!(
+            "without the guard the symbolic engine stopped at its work budget ({} units) on its cone, and explicit BFS did not finish it",
+            stop.units
+        ),
         UndecidedWhy::Scope | UndecidedWhy::Unselected => {
             unreachable!("a rule's own cone is explored")
         }

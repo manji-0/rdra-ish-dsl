@@ -41,6 +41,7 @@ mod ts_dump;
 mod types;
 mod view;
 mod vouch;
+mod work;
 
 #[cfg(test)]
 mod tests;
@@ -83,7 +84,7 @@ pub use states::{
     CheckVerdict, Checked, FindingTally, StatesReport,
 };
 pub use targets::{
-    guard_capped, Alone, ConeRun, Recheck, Subject, Tally, TargetExploration, Undecided,
+    guard_capped, Alone, ConeRun, LeftToBfs, Recheck, Subject, Tally, TargetExploration, Undecided,
     UndecidedWhy,
 };
 pub use trace::{Change, Inst, Replay, ReplayError, Trace, TraceStep};
@@ -97,6 +98,7 @@ pub use view::{
     AbstractValue, AxisKind, EntityStateResult, Provenance, ReachablePattern, StateAxis,
     StatePattern,
 };
+pub use work::{BfsStop, WorkBudget, WorkStop};
 
 use crate::model::SemanticModel;
 
@@ -135,6 +137,8 @@ pub struct TransitionSystem {
     /// The semantic reference the build read of the model, when the model is in its subset
     /// (`refcheck.rs`); a cone keeps it. No run reads it but the checks against it.
     reference: Option<refcheck::Reference>,
+    /// The work budget the symbolic engine stopped at on S, when the cone runs unreduced for it.
+    s_over_work: work::SOverWork,
 }
 
 impl TransitionSystem {
@@ -159,6 +163,7 @@ impl TransitionSystem {
             reduction: None,
             plans: explore::Plans::default(),
             reference: None,
+            s_over_work: work::SOverWork::default(),
         }
     }
 
