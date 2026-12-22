@@ -474,25 +474,31 @@ pub(super) struct Budget {
     /// The run's state cap: a set past it falls back whatever the engine finds, so the engine
     /// stops there (`GaveUp::Budget`).
     pub(super) states: u128,
-    /// Whether the cost guard applies (`over_cost`) while the set holds at most `bfs_cap`.
+    /// Whether the cost guard applies (`over_cost`) while the set holds at most `bfs_most`.
     pub(super) cost: bool,
+    /// The most states explicit BFS could finish the run at (`fit::Room::most_states`): past
+    /// them it cannot, so the guard no longer compares against it.
+    pub(super) bfs_most: u128,
     /// Whether a reduced system's non-steady T actions are learned split (`split.rs`).
     pub(super) split: bool,
 }
 
 impl Budget {
-    /// A cone's run under a state cap of `states`: up to the work budget
-    /// (`super::work_budget`), and the cost guard.
-    pub(super) fn run(states: usize) -> Budget {
+    /// A cone's run under a state cap of `states`, which explicit BFS could finish at
+    /// `bfs_most` states at the most: up to the work budget (`super::work_budget`), and the
+    /// cost guard.
+    pub(super) fn run(states: usize, bfs_most: usize) -> Budget {
         Budget {
             work: super::work_budget(),
             states: states as u128,
             cost: true,
+            bfs_most: bfs_most as u128,
             split: split::on(),
         }
     }
 
-    /// This budget without the cost guard: a cone explicit BFS ran past `cost_cap` states.
+    /// This budget without the cost guard: a cone explicit BFS cannot finish
+    /// (`fit::Room::capped`).
     pub(super) fn unguarded(self) -> Budget {
         Budget {
             cost: false,
@@ -507,6 +513,7 @@ impl Budget {
             work,
             states: u128::MAX,
             cost: false,
+            bfs_most: 0,
             split: false,
         }
     }
@@ -525,10 +532,10 @@ impl Budget {
         }
     }
 
-    /// Whether the cost guard applies at `count` states. Past `bfs_cap` explicit BFS takes
-    /// over ten minutes, or cannot end past `MOST_STATES`, so the engine goes on.
+    /// Whether the cost guard applies at `count` states. Past `bfs_most` explicit BFS cannot
+    /// finish the run (`fit.rs`), so the engine goes on.
     fn guards(&self, count: u128) -> bool {
-        self.cost && count <= super::bfs_cap() as u128
+        self.cost && count <= self.bfs_most
     }
 }
 

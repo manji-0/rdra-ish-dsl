@@ -15,9 +15,10 @@
 //! every check holds. Otherwise it runs explicitly, stopped once every check fails, with the
 //! whole room of the pool, but only when it may fit where the cone's run stopped: the engine
 //! counted it below the states that run stored, or could not count it. A count the engine's
-//! cost guard stopped runs explicitly up to the cost cap first (`FromSet::CostCap`): past it,
-//! or at the memory limit before it, the engine decides the cone without the guard, or the
-//! cone runs as when the engine could not count it.
+//! cost guard stopped runs explicitly first under caps that stop it where explicit BFS cannot
+//! finish it (`FromSet::Capped`, `guard_capped`): past them, or at the memory limit, the
+//! engine decides the cone without the guard, or the cone runs as when the engine could not
+//! count it.
 //!
 //! The TLA+ module of the cone is the cone's own (`-o`, `--with-tlc`): the rewrite is native
 //! only, and TLC on the module checks the cone itself, whose verdict the rewritten cone
@@ -29,7 +30,7 @@ use std::time::Instant;
 use super::bfs::{crowded, recheck_cones, BfsCone};
 use super::jobs::{Job, JobKind};
 use rdra_ish_core::lifecycle::{
-    Caps, ComponentRun, Diag, FromSet, Recheck, RunEnd, Target, TransitionSystem,
+    guard_capped, Caps, ComponentRun, Diag, FromSet, Recheck, RunEnd, Target, TransitionSystem,
 };
 
 /// Each safety cone of `cones` that nothing decided before a violation, decided on its value
@@ -87,14 +88,15 @@ pub(super) fn value_classes(
                 continue;
             }
             FromSet::Counted(_) | FromSet::Unknown => explicit(classes.system.clone().run(alone)),
-            FromSet::CostCap(cap) => {
-                let run = (classes.system.clone()).run(alone.with_states(cap));
-                // A run that stops at the memory limit before the cap goes to the engine too.
-                match run.past_cost_cap(cap) || crowded(&run) {
+            FromSet::Capped => {
+                let capped = guard_capped(&classes.system, alone);
+                let run = (classes.system.clone()).run(capped);
+                // A run that stops at the memory limit of the pass's pool goes to the engine too.
+                match run.past_room(capped, alone) || crowded(&run) {
                     false => explicit(run),
                     true => {
                         drop(run);
-                        match ts.from_set_past_cost_cap(&classes.system, caps, &me.targets) {
+                        match ts.from_set_past_room(&classes.system, caps, &me.targets) {
                             Some(states) => Some((None, states, Vec::new())),
                             None => explicit(classes.system.clone().run(alone)),
                         }

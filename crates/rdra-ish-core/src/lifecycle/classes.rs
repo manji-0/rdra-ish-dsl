@@ -311,8 +311,8 @@ impl TransitionSystem {
     /// entity cone): decided when it finished within its budget, the set passed its
     /// certificate, and no reader found a violation or a vacuous check; else its count, when
     /// it finished the set, which it counts with the engine off (`RDRA_ISH_SYMBOLIC=0`) too.
-    /// With the engine on, a count its cost guard stopped sends the cone explicitly up to the
-    /// cost cap first (`FromSet::CostCap`).
+    /// With the engine on, a count its cost guard stopped sends the cone explicitly under
+    /// `guard_capped` first (`FromSet::Capped`).
     pub fn from_set(
         &self,
         sys: &TransitionSystem,
@@ -325,9 +325,9 @@ impl TransitionSystem {
             Ok(count) => count,
             Err(why) => {
                 let cost = why == super::symbolic::GaveUp::Cost && super::symbolic::enabled();
-                return match super::targets::cost_cap(caps).filter(|_| cost) {
-                    Some(cap) => FromSet::CostCap(cap),
-                    None => FromSet::Unknown,
+                return match cost {
+                    true => FromSet::Capped,
+                    false => FromSet::Unknown,
                 };
             }
         };
@@ -345,10 +345,11 @@ impl TransitionSystem {
         }
     }
 
-    /// `sys`, a cone `from_set` sent past the cost cap (`FromSet::CostCap`), decided from the
-    /// symbolic engine's set without the cost guard, as `from_set` decides it: its count, or
-    /// `None` and the cone runs explicitly as when the engine gave up counting.
-    pub fn from_set_past_cost_cap(
+    /// `sys`, a cone whose run under `guard_capped` (`FromSet::Capped`) stopped where
+    /// explicit BFS cannot finish it, decided from the symbolic engine's set without the cost
+    /// guard, as `from_set` decides it: its count, or `None` and the cone runs explicitly as
+    /// when the engine gave up counting.
+    pub fn from_set_past_room(
         &self,
         sys: &TransitionSystem,
         caps: Caps,
@@ -384,10 +385,10 @@ pub enum FromSet {
     Counted(u128),
     /// The engine gave up counting.
     Unknown,
-    /// The engine's cost guard stopped the count. The cone runs explicitly up to this many
-    /// states (`cost_cap`); a run the cap stops (`ComponentRun::past_cost_cap`) is dropped,
-    /// and the cone goes to `TransitionSystem::from_set_past_cost_cap`.
-    CostCap(usize),
+    /// The engine's cost guard stopped the count. The cone runs explicitly under
+    /// `guard_capped`; a run those caps stop (`ComponentRun::past_room`) is dropped, and the
+    /// cone goes to `TransitionSystem::from_set_past_room`.
+    Capped,
 }
 
 /// The `shadow` twin of the rewrite (`TransitionSystem::value_classes_cone`): `run`, a plain

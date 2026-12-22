@@ -7,10 +7,10 @@ use super::WholeRun;
 use crate::state_findings::{render_violation, Finding, TraceSource};
 use crate::tlc_output::Outcome;
 use rdra_ish_core::lifecycle::{
-    Alone, Caps, Checks, Closure, ClosureSkip, ComponentRun, Diag, EntId, HavocCut, NotChecked,
-    OrbitRun, PropertyVerdict, QuotientCache, Recheck, RunEnd, Scope, Selection, Severity,
-    StateDiag, StoredRun, Subject, Target, TargetExploration, TransitionSystem, Undecided,
-    CLOSURE_MOVES, CLOSURE_STATES, MOST_STATES,
+    guard_capped, Alone, Caps, Checks, Closure, ClosureSkip, ComponentRun, Diag, EntId, HavocCut,
+    NotChecked, OrbitRun, PropertyVerdict, QuotientCache, Recheck, RunEnd, Scope, Selection,
+    Severity, StateDiag, StoredRun, Subject, Target, TargetExploration, TransitionSystem,
+    Undecided, CLOSURE_MOVES, CLOSURE_STATES, MOST_STATES,
 };
 use rdra_ish_core::{in_parallel, ResolvedProgram, SemanticModel};
 use std::collections::{BTreeMap, BTreeSet};
@@ -1229,11 +1229,12 @@ fn safety_cone(jobs: &[Job], at: usize) -> Option<&ConeSystem> {
 /// a reduced one up to `G_T` (#212 phase 3), alone (`Shared::up_to_symmetry`), and its run
 /// gives no property its plain answer.
 ///
-/// Before any explicit run, the symbolic engine decides a cone from its set when it counts it
-/// past the states explicit BFS runs within minutes (`TransitionSystem::decide_past_bfs`), as it decides
-/// a shared cone (`Shared::decide_on`); that run gives no property its plain answer. A cone
-/// its cost guard stops runs explicitly up to the cost cap first, and past it the engine
-/// decides it without the guard (`TransitionSystem::decide_past_cost_cap`).
+/// Before any explicit run, the symbolic engine decides a cone from its set where explicit BFS
+/// cannot finish it (`TransitionSystem::decide_past_bfs`), as it decides a shared cone
+/// (`Shared::decide_on`); that run gives no property its plain answer. A cone its cost guard
+/// stops runs explicitly under caps that stop it where explicit BFS cannot finish it
+/// (`guard_capped`) first, and past them the engine decides it without the guard
+/// (`TransitionSystem::decide_past_room`).
 pub(super) fn bfs_cones(
     ts: &TransitionSystem,
     jobs: &[Job],
@@ -1303,24 +1304,24 @@ pub(super) fn bfs_cones(
         let (verdict, vacuous) = safety_on(ts, jobs, covers, at, &run);
         (verdict, vacuous, false, plains)
     };
-    // The cone decided from the symbolic engine's set, past the states explicit BFS runs
-    // within minutes (`TransitionSystem::decide_past_bfs`), with the vacuity of every check it holds, so of
+    // The cone decided from the symbolic engine's set where explicit BFS cannot finish it
+    // (`TransitionSystem::decide_past_bfs`), with the vacuity of every check it holds, so of
     // the cones it covers too. A cone that may run up to symmetry or has a havoc split runs as
     // without the engine, as `Shared::decide_on` leaves it.
-    // A cone the engine's cost guard stopped (`Alone::CostCap`) runs explicitly up to the
-    // cost cap under `caps`: to the end when `to_end` (a run properties wait on, as `decide`
-    // runs it), else stopped once every check has failed. A run within the cap is the cone's
-    // run, unless it stopped at the memory limit: run `alone`, the cone then goes to the
-    // engine as past the cap, which decides it as past `BFS_CAP`; beside others, a run to the
+    // A cone the engine's cost guard stopped (`Alone::Capped`) runs explicitly under the
+    // capped caps, carved from `caps`: to the end when `to_end` (a run properties wait on, as
+    // `decide` runs it), else stopped once every check has failed. A run that ends is the
+    // cone's run, unless it stopped at the memory limit of `caps`' pool: run `alone`, the cone
+    // then goes to the engine as one explicit BFS cannot finish; beside others, a run to the
     // end leaves the cone to run as without the engine, and a stopped run runs again alone.
-    // Past the cap the engine decides the cone without the guard
-    // (`TransitionSystem::decide_past_cost_cap`), with the vacuity of the checks of the cone
+    // A run the capped caps stop (`ComponentRun::past_room`) goes to the engine without the
+    // guard (`TransitionSystem::decide_past_room`), with the vacuity of the checks of the cone
     // and of the cones it covers, and the violations of the checks it finds broken, each with
     // the engine's trace, as a complete explicit run reports them. The engine runs under the
     // pass's caps, also when the cone runs again alone.
-    // `Err(true)`: the engine left the cone to explicit BFS only within `BFS_CAP`
-    // (`Alone::WithinBfsCap`, or past the cost cap a finding no trace shows), so an explicit
-    // run of it alone that stops at the memory limit goes back to it (`settle`).
+    // `Err(true)`: the engine left the cone to explicit BFS as one it can finish
+    // (`Alone::FitsBfs`), so an explicit run of it alone that stops at the memory limit goes
+    // back to it (`settle`).
     let engine_caps = caps;
     let on_set = |at: usize, run: ComponentRun| -> Decided {
         let (verdict, vacuous) = safety_on(ts, jobs, covers, at, &run);
@@ -1332,19 +1333,20 @@ pub(super) fn bfs_cones(
             return Err(false);
         }
         let targets: Vec<Target> = vacuous_targets(jobs, covers, at).collect();
-        let cap = match me.system.decide_past_bfs(ts, engine_caps, &targets) {
+        match me.system.decide_past_bfs(ts, engine_caps, &targets) {
             Alone::Decided(run) => return Ok(on_set(at, *run)),
-            Alone::CostCap(cap) => cap,
-            Alone::WithinBfsCap => return Err(true),
+            Alone::Capped(_) => {}
+            Alone::FitsBfs => return Err(true),
             Alone::Explicit => return Err(false),
+        }
+        let own = match to_end {
+            true => caps,
+            false => caps.until_all_violated(),
         };
-        let capped = caps.with_states(cap);
-        let run = match to_end {
-            true => me.system.clone().run(capped),
-            false => me.system.clone().run(capped.until_all_violated()),
-        };
-        let past = run.past_cost_cap(cap);
-        let memory = alone && crowded(&run);
+        let capped = guard_capped(&me.system, own);
+        let run = me.system.clone().run(capped);
+        let past = run.past_room(capped, own);
+        let memory = !past && alone && crowded(&run);
         match (past || memory, to_end) {
             (false, false) => return Ok(plain(at, capped, run)),
             (false, true) if run.complete => return Ok(partnered(at, run)),
@@ -1353,13 +1355,13 @@ pub(super) fn bfs_cones(
         }
         let run = me
             .system
-            .decide_past_cost_cap(ts, engine_caps, &targets, memory);
+            .decide_past_room(ts, engine_caps, &targets, memory);
         run.map(|run| on_set(at, run))
     };
     // `got`, the cone's decision on its explicit runs, unless they ran `alone` and stopped at
-    // the memory limit where the engine left the cone within `BFS_CAP` (`within`): the engine
-    // then decides it as past `BFS_CAP` (`TransitionSystem::decide_at_memory_limit`), when it
-    // can. Only a run alone: where a run beside others stops depends on them, and such a run
+    // the memory limit where the engine left the cone to explicit BFS as one it can finish
+    // (`within`): the engine then decides it as one explicit BFS cannot finish
+    // (`TransitionSystem::decide_at_memory_limit`), when it can. Only a run alone: where a run beside others stops depends on them, and such a run
     // runs again alone.
     let settle = |at: usize, within: bool, alone: bool, got: Decided| -> Decided {
         if !(within && alone && got.2) {

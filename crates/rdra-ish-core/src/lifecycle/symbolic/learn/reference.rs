@@ -177,6 +177,7 @@ pub(super) fn split_twin(
         work: crate::lifecycle::symbolic::WORK,
         states: u128::MAX,
         cost: false,
+        bfs_most: 0,
         split: false,
     };
     let want = super::reach_refined(ts, whole, refine, order, None, &mut 0);

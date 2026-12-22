@@ -1658,13 +1658,13 @@ first cap below), `Classes::of` runs `X` explicitly under a state cap of `S_SYMB
 partitioned from its run as above. An `X` that reaches the cap goes to the symbolic engine
 (`reduce/partition/symbolic.rs::Classes::symbolic`) under a cost guard
 (`symbolic::s_partition_within`): the engine's own, and, on a set of at most
-`S_GUARDED_STATES` (4,000,000) states, the refinement's, which stops once its map stores,
+states explicit BFS can finish (`symbolic/fit.rs::Room::fits`, with the moves read off the set), the refinement's, which stops once its map stores,
 counted over every round and compaction, have made more than one node per two states and
 50,000 more (`symbolic/partition/mod.rs::refine_within`, `Stop::Cost`). When the engine
 finishes `X` and the refinement finishes, its classes are read off the engine's set
-(`reduce/partition/symbolic.rs::Classes::of_symbolic`). An `X` the guard stops (`NoPartition::Cost`) runs explicitly under a cap of
-`symbolic/mod.rs::s_guarded_states()` states (`S_GUARDED_STATES`, or the first cap when that is larger): within the cap it is partitioned from that run, and one that
-reaches it takes the route again without the guard, unless `--max-states` is at or below that cap, when the explicit run is the run's own. An `X` the route gives up on for another
+(`reduce/partition/symbolic.rs::Classes::of_symbolic`). An `X` the guard stops (`NoPartition::Cost`) runs explicitly under the caps where explicit BFS can finish it
+(`targets.rs::guard_capped`: a state cap of the cost cap `symbolic/fit.rs::cost_cap()` (8,000,000) or `Room::most_states`, whichever is less, and half the command's room): a run that ends is partitioned from, and one those caps stop
+(`ComponentRun::past_room`) takes the route again without the guard; a run that stops at the run's own `--max-states` is the run's own. An `X` the route gives up on for another
 reason, other than the two of the next sentence (among them a limit of the engine or the
 refinement, or a store that stops at its node cap while the loop marks are read, below, on a set of at most
 `MOST_STATES` states, and a refusal of the run's memory pool), runs again explicitly under the
@@ -2753,7 +2753,7 @@ memory limit, or a time budget.
    admitted states. So a safety violation found before the stop is a counterexample of `U`, with the
    same meaning (Theorems A1, A2, A28) as on a complete run.
 2. The stopped run yields no `ok` (a proof, B16, at the memory limit, the run up to symmetry under `--symmetry always`, A18, or the value classes, A31, may still decide the
-cone, and its line then says which; a cone whose explicit run the symbolic engine's cost cap stopped is decided from the engine's set without the guard, N22, and its line reads as a complete run's): `cli/src/verify/bfs.rs::BfsCone::verdict` maps a `Capped` run with no violation of
+cone, and its line then says which; a cone whose explicit run the caps of `targets.rs::guard_capped` stopped, after the symbolic engine's cost guard, is decided from the engine's set without the guard, N22, and its line reads as a complete run's): `cli/src/verify/bfs.rs::BfsCone::verdict` maps a `Capped` run with no violation of
    the whole system (`BfsCone::violations`) to `None` (`not decided`), and `decide_liveness` and `decide_liveness_reduced` return `Undecided` when the
    graph is incomplete and no counterexample was found.
 3. A liveness lasso on an incomplete graph takes only recorded edges and ends in expanded
@@ -2856,16 +2856,15 @@ the cone's line says so. `C'` goes to the symbolic engine first
 (`classes.rs::TransitionSystem::from_set`), which decides it from its set when every check
 holds and none is vacuous. Otherwise `C'` runs explicitly, stopped once every check fails, but only when it may
 fit where the cone's run stopped: the engine counted it at no more states than that run
-stored, or could not count it. A count the engine's cost guard stops (`FromSet::CostCap`)
-runs explicitly up to the cost cap first (`symbolic/mod.rs::COST_CAP`, 8,000,000 states,
-when that is below the run's state cap): a run that ends within the cap is the retry's run,
-and one the cap or the memory limit stops is dropped, after which the engine decides `C'` without the guard
-(`classes.rs::TransitionSystem::from_set_past_cost_cap`), or `C'` runs explicitly as when the
+stored, or could not count it. A count the engine's cost guard stops (`FromSet::Capped`)
+runs explicitly under the caps of `targets.rs::guard_capped` first (up to the cost cap of 8,000,000 states, or less where its store would not fit):
+a run that ends is the retry's run, and one those caps or the memory limit stop is dropped, after which the engine decides `C'` without the guard
+(`classes.rs::TransitionSystem::from_set_past_room`), or `C'` runs explicitly as when the
 engine could not count it. A retry that does not decide leaves the cone's verdict and line
 as they were. The TLA+ module of the cone stays the cone's own. Evidence beyond the proof: the
 `shadow` twin `value_classes` holds, on each cone whose plain run ended before a cap, stored its states (was not decided from the symbolic set), was not run to the end for a property on its system (`cli/src/verify/bfs.rs::bfs_cones`'s `partnered` run, which calls no twin) and that the rewrite changes, the rewritten run to the same violated checks, the same end and, when the cone's run is
-complete and both runs have the same form, at most the cone's states; and the five `classes_*` corpus cases. No test sends a retry past the
-cost cap: `FromSet::CostCap` and `from_set_past_cost_cap` are read from the code.
+complete and both runs have the same form, at most the cone's states; and the five `classes_*` corpus cases. No test sends a retry past those
+caps: `FromSet::Capped` and `from_set_past_room` are read from the code.
 
 ---
 

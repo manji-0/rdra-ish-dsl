@@ -389,18 +389,16 @@ impl Classes {
         };
         // With the engine on, the explicit run stops past `s_symbolic_states()` states, and
         // the partition of a larger S comes from the engine's set under its cost guard. When
-        // the guard stops it, S runs explicitly up to `s_guarded_states()` states, and past
-        // them the engine runs again unguarded. When the engine gives up, S runs again without
-        // a cap (docs/design/symbolic-engine.md, "Stage 3: the partition"). An S within the
-        // first cap, or any S with the engine off, takes the explicit run alone.
-        let stages = [
-            (crate::lifecycle::symbolic::s_symbolic_states(), true),
-            (crate::lifecycle::symbolic::s_guarded_states(), false),
-        ];
+        // the guard stops it, S runs explicitly under `guard_capped`, which stops it where
+        // explicit BFS cannot finish it (`symbolic::Room`), and past that the engine runs again
+        // unguarded. When the engine gives up, S runs again without a cap
+        // (docs/design/symbolic-engine.md, "Stage 3: the partition"). An S within the first
+        // cap, or any S with the engine off, takes the explicit run alone.
         let mut ran = None;
-        for (above, guard) in stages {
+        let above = crate::lifecycle::symbolic::s_symbolic_states();
+        'route: {
             if !crate::lifecycle::symbolic::enabled() || (caps.states as u128) <= above {
-                break;
+                break 'route;
             }
             let capped = Caps {
                 states: usize::try_from(above).unwrap_or(usize::MAX),
@@ -411,25 +409,39 @@ impl Classes {
                 && (run.diags.iter()).any(|d| matches!(d.diag, StateDiag::StateCapReached { .. }));
             if !past_cap {
                 ran = Some((run, seen));
-                break;
+                break 'route;
             }
             drop(run);
-            match Self::symbolic(ext, &sub, above, caps, guard) {
-                Ok((classified, capped)) => {
-                    let ended = match clean && !capped {
-                        true => Ended::Clean,
-                        false => Ended::Stopped,
-                    };
-                    return (classified, ended);
+            let mut above = above;
+            for guard in [true, false] {
+                match Self::symbolic(ext, &sub, above, caps, guard) {
+                    Ok((classified, capped)) => {
+                        let ended = match clean && !capped {
+                            true => Ended::Clean,
+                            false => Ended::Stopped,
+                        };
+                        return (classified, ended);
+                    }
+                    // The cost guard stopped the route: S runs explicitly where it can finish.
+                    Err(symbolic::Fallback::Cost) if guard => {}
+                    // A refusal others' charges decided: the cone runs again alone, and what it
+                    // gives now is not cached (`Ended::Stopped`). Without the guard the route
+                    // has no cost stop.
+                    Err(symbolic::Fallback::Explicit { crowded }) => {
+                        clean &= !crowded;
+                        break 'route;
+                    }
+                    Err(symbolic::Fallback::Cost) => break 'route,
                 }
-                // The cost guard stopped the route: the next stage.
-                Err(symbolic::Fallback::Cost) => continue,
-                // A refusal others' charges decided: the cone runs again alone, and what it
-                // gives now is not cached (`Ended::Stopped`).
-                Err(symbolic::Fallback::Explicit { crowded }) => {
-                    clean &= !crowded;
-                    break;
+                let capped = crate::lifecycle::guard_capped(&sub, caps);
+                let (run, seen) = run_of(capped);
+                if !run.past_room(capped, caps) {
+                    ran = Some((run, seen));
+                    break 'route;
                 }
+                // S holds more states than the run reached before it stopped.
+                above = run.states.len() as u128;
+                drop(run);
             }
         }
         let (run, seen) = match ran {

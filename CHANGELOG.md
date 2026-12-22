@@ -11,13 +11,13 @@
 ### Fixed
 
 - A cone the symbolic engine leaves to explicit BFS no longer ends `not decided` when that
-  run stops at `--memory`: the engine decides it as it decides a cone past 100,000,000
-  states, with the same output. This covers a cone a later pass reads (`fallback=shared`),
+  run stops at `--memory`: the engine decides it as a cone explicit BFS cannot finish,
+  with the same output. This covers a cone a later pass reads (`fallback=shared`),
   one with a vacuous rule, a state no state holds or an arm never taken
-  (`fallback=found_<reader>`), and one the cost guard stopped whose run up to the cost cap
-  stops at the limit first. A guarded panel of 9,440,257 states at `--memory 1GiB` ended
-  `not decided`; it now ends `ok`, the engine taking 6 ms after the 8 s explicit run
-  ([the BFS cap](docs/design/symbolic-engine.md#the-bfs-cap)).
+  (`fallback=found_<reader>`), and one the cost guard stopped whose capped explicit run
+  stops at the limit. A guarded panel of 9,440,257 states at `--memory 1GiB` ended
+  `not decided`; it now ends `ok`
+  ([where explicit BFS can finish](docs/design/symbolic-engine.md#where-explicit-bfs-can-finish)).
 
 ### Changed
 
@@ -52,6 +52,23 @@
   order of the cells, as one past the node cap did. `RDRA_ISH_SYMBOLIC_WORK` sets another
   budget, for tests, and `RDRA_ISH_SYMBOLIC_STATS` prints the work a set took (`work=`)
   ([the work budget](docs/design/symbolic-engine.md#the-work-budget)).
+- One rule decides where explicit BFS gets a cone or an S and where the symbolic engine takes
+  it, in place of the BFS cap (100,000,000 states) and the cap of an S the cost guard stopped
+  (4,000,000 states): explicit BFS gets a run only where it can finish it, with at most
+  100,000,000 states and a store, as the explicit run counts it, within half the room
+  `--memory` leaves it. The route reads counts only, so it depends on `--memory` but not on
+  the machine. Where the engine finished the set it reads the moves off it, and a cone whose
+  store would not fit goes to the engine at once: a guarded panel of 9,440,257 states at
+  `--memory 1GiB` is now decided at once, where it ran explicitly for 7 s first. A run the
+  cost guard stopped, whose count is not known, runs explicitly up to the cost cap
+  (8,000,000 states), or less where its store would not fit, and past that the engine takes
+  it without the guard; an S the guard stopped now takes the same cap, where it ran to
+  4,000,000 states. Every sample at its `// expect` flags routes as before, and clinic-ops'
+  `Charge` and insurance-claim-ops' `Investigation` at three instances take the time and
+  memory they took. `RDRA_ISH_SYMBOLIC_BFS_CAP` sets the most states and the new
+  `RDRA_ISH_SYMBOLIC_BFS_BYTES` the store, for tests; `RDRA_ISH_SYMBOLIC_STATS` prints a
+  `capped` line in place of `cost_cap`
+  ([where explicit BFS can finish](docs/design/symbolic-engine.md#where-explicit-bfs-can-finish)).
 
 ## v5.2.0 - 2026-12-21
 
@@ -88,7 +105,7 @@ GitHub release no longer ships an Intel macOS binary.
   hours; 100,000,000 states take it about 400 s. Past that count the engine decides such a
   cone with the same count, verdicts and warnings, and its cost guard no longer applies.
   `RDRA_ISH_SYMBOLIC_BFS_CAP` sets another count, for tests
-  ([the BFS cap](docs/design/symbolic-engine.md#the-bfs-cap)).
+  ([where explicit BFS can finish](docs/design/symbolic-engine.md#where-explicit-bfs-can-finish)).
 
 - The symbolic engine also prints the counterexamples it finds on a run a later pass reads:
   `verify`'s entity cone, and a safety cone it shares or that runs alone. The engine reads
