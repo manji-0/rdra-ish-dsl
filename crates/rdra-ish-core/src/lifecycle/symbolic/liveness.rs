@@ -29,6 +29,7 @@ use crate::lifecycle::explore::Caps;
 use crate::lifecycle::expr::{State, StateSlice};
 use crate::lifecycle::lasso::{Fairness, Loop};
 use crate::lifecycle::types::{ActId, Ltl, Pred, Property};
+use crate::lifecycle::work::{EngineStop, OverWork};
 use crate::lifecycle::TransitionSystem;
 
 use super::deadlock::Ops;
@@ -68,16 +69,39 @@ pub(crate) enum NoSet {
     Fits,
     /// The cost guard stopped the engine.
     Cost,
-    /// The engine stopped at its work budget, on a set of at least this many states.
-    Work(u128),
-    /// It stopped for any other reason, or the set passes the run's state cap.
-    Other,
+    /// The engine stopped elsewhere, or the set passes the run's state cap.
+    Stop(EngineStop),
+}
+
+impl NoSet {
+    const MEMORY: NoSet = NoSet::Stop(EngineStop {
+        work: None,
+        memory: true,
+    });
+    const OTHER: NoSet = NoSet::Stop(EngineStop {
+        work: None,
+        memory: false,
+    });
+
+    /// A stop at a work budget of `units`, on a set of at least `seen` states.
+    fn at_work(units: u128, seen: u128) -> NoSet {
+        NoSet::Stop(EngineStop {
+            work: Some(OverWork {
+                units,
+                seen,
+                tried: false,
+            }),
+            memory: false,
+        })
+    }
 }
 
 /// The engine's set of a liveness cone, certified.
 pub(crate) struct LiveSet {
     reached: Reached,
-    /// The nodes the searches on it may make: what the work budget has left.
+    /// The work budget it was made under, in units.
+    work: u128,
+    /// The nodes the searches on it may make: what the budget has left.
     room: usize,
 }
 
@@ -91,11 +115,12 @@ impl LiveSet {
         let budget = if stopped { budget.unguarded() } else { budget };
         let mut seen = 0;
         let reached = match reach_seen(ts, budget, caps.memory, &mut seen) {
-            Ok(reached) if reached.count > caps.states as u128 => return Err(NoSet::Other),
+            Ok(reached) if reached.count > caps.states as u128 => return Err(NoSet::OTHER),
             Ok(reached) => reached,
             Err(GaveUp::Cost) => return Err(NoSet::Cost),
-            Err(why) if why.at_work() => return Err(NoSet::Work(seen)),
-            Err(_) => return Err(NoSet::Other),
+            Err(why) if why.at_work() => return Err(NoSet::at_work(work, seen)),
+            Err(GaveUp::Memory) => return Err(NoSet::MEMORY),
+            Err(_) => return Err(NoSet::OTHER),
         };
         let fits = || {
             reached.count <= room.most_states(ts, true) as u128
@@ -105,8 +130,12 @@ impl LiveSet {
         if !stopped && fits() {
             return Err(NoSet::Fits);
         }
-        if super::certified(ts, &reached).is_err() || reached.meter().over() {
-            return Err(NoSet::Other);
+        let certified = super::certified(ts, &reached);
+        if reached.meter().over() {
+            return Err(NoSet::MEMORY);
+        }
+        if certified.is_err() {
+            return Err(NoSet::OTHER);
         }
         if super::stats() {
             eprintln!(
@@ -120,6 +149,7 @@ impl LiveSet {
         let left = work.saturating_sub(reached.work) / 2;
         Ok(LiveSet {
             reached,
+            work,
             room: usize::try_from(left).unwrap_or(usize::MAX),
         })
     }
@@ -143,17 +173,19 @@ impl LiveSet {
         self.room = (self.room).saturating_sub(self.reached.mdd.made() - made);
         self.reached.mdd.make_at_most(usize::MAX);
         match found {
-            Ok(_) if self.reached.meter().over() => Err(NoSet::Other),
+            _ if self.reached.meter().over() => Err(NoSet::MEMORY),
             Ok(found) => Ok((self, found)),
-            Err(_) if self.reached.mdd.past_made => Err(NoSet::Work(self.reached.count)),
+            Err(_) if self.reached.mdd.past_made => {
+                Err(NoSet::at_work(self.work, self.reached.count))
+            }
             Err(Stop::NoTrace) if !self.reached.mdd.full => {
                 crate::shadow_assert!(
                     false,
                     "shadow: symbolic::liveness: property {i} has a fair end and no lasso, or its two searches differ"
                 );
-                Err(NoSet::Other)
+                Err(NoSet::OTHER)
             }
-            Err(_) => Err(NoSet::Other),
+            Err(_) => Err(NoSet::OTHER),
         }
     }
 
@@ -225,7 +257,12 @@ pub(crate) fn twin(
         return;
     };
     let room = usize::try_from(work).unwrap_or(usize::MAX);
-    let Ok((_, found)) = (LiveSet { reached, room }).lasso(ts, i, fairness) else {
+    let Ok((_, found)) = (LiveSet {
+        reached,
+        work,
+        room,
+    })
+    .lasso(ts, i, fairness) else {
         return;
     };
     let name = &ts.properties()[i].name;

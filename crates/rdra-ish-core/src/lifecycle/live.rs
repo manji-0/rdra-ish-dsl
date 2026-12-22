@@ -7,7 +7,7 @@ use super::explore::{Caps, Checks, ComponentRun, LassoFault, PropertyVerdict};
 use super::lasso::Fairness;
 use super::symbolic::{self, LiveSet, NoSet};
 use super::targets::{guard_capped, met_memory_limit};
-use super::work::OverWork;
+use super::work::EngineStop;
 use super::TransitionSystem;
 
 /// A run of a liveness property's cone.
@@ -35,8 +35,7 @@ impl TransitionSystem {
         }
         let tried = match LiveSet::of(&self, caps, false) {
             Ok(set) => return LiveRun::set(self, set, caps),
-            Err(NoSet::Work(seen)) => return LiveRun::after_work(self, caps, seen, false),
-            Err(NoSet::Other) => return explicit(self),
+            Err(NoSet::Stop(stop)) => return LiveRun::after_engine(self, caps, stop),
             Err(NoSet::Fits) => caps,
             Err(NoSet::Cost) => guard_capped(&self, caps),
         };
@@ -49,8 +48,8 @@ impl TransitionSystem {
         let ts = run.system;
         match LiveSet::of(&ts, caps, true) {
             Ok(set) => LiveRun::set(ts, set, caps),
-            Err(NoSet::Work(seen)) => LiveRun::after_work(ts, caps, seen, true),
-            Err(_) => explicit(ts),
+            Err(NoSet::Stop(stop)) => LiveRun::after_engine(ts, caps, stop.after_capped(true)),
+            Err(NoSet::Fits | NoSet::Cost) => unreachable!("neither is asked of a stopped run"),
         }
     }
 }
@@ -71,15 +70,10 @@ impl LiveRun {
         }
     }
 
-    /// The explicit run of `ts` once the engine stopped at its work budget with `seen` states
-    /// counted, after an explicit run stopped where explicit BFS cannot finish when `tried`.
-    fn after_work(ts: TransitionSystem, caps: Caps, seen: u128, tried: bool) -> LiveRun {
-        let over = OverWork {
-            units: symbolic::work_of(caps),
-            seen,
-            tried,
-        };
-        LiveRun::graph(ts.run_after_engine(caps, Checks::All, Some(over)), caps)
+    /// The explicit run of `ts` once the engine left it at `stop`
+    /// (`TransitionSystem::run_after_engine`).
+    fn after_engine(ts: TransitionSystem, caps: Caps, stop: EngineStop) -> LiveRun {
+        LiveRun::graph(ts.run_after_engine(caps, Checks::All, stop), caps)
     }
 
     /// This run, of a cone left unreduced because the symbolic engine stopped at `units`, its
@@ -140,8 +134,8 @@ impl LiveRun {
             }
         };
         let run = match left {
-            NoSet::Work(seen) => LiveRun::after_work(ts, caps, seen, true),
-            NoSet::Fits | NoSet::Cost | NoSet::Other => LiveRun::graph(ts.run(caps), caps),
+            NoSet::Stop(stop) => LiveRun::after_engine(ts, caps, stop.after_capped(true)),
+            NoSet::Fits | NoSet::Cost => unreachable!("a search weighs neither"),
         };
         run.decide_liveness(i, fairness)
     }
