@@ -16,8 +16,8 @@
 - The whole-model run of a property its cone leaves undecided is decided on the engine's set too,
   so a model BFS cannot finish in `--temporal-budget` can get a verdict. patent-ops without the
   `.fair` of `GrantEnds` gets its counterexample in 0.9 s, where BFS had none after 400 s. The
-  engine runs before BFS and takes up to about as long as the budget, so a run neither decides
-  can take twice the budget
+  engine runs before BFS, on a million units of work for each second of the budget, so a run
+  neither decides takes longer than before
   ([liveness on sets](docs/design/symbolic-engine.md#liveness-on-sets)).
 - `verify --work <UNITS>`, and `work` under `[verify]` in `rdra.toml`, set the symbolic
   engine's work budget, which only the test variable

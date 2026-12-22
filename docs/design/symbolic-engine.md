@@ -1775,13 +1775,16 @@ under `WF_vars(Next)`, an `always` by the reader of [the safety
 forms](#stage-6-safety-properties) (`TransitionSystem::decide_on_set`). The routes are a
 cone's: a property that holds is decided there, a violation prints explicit BFS's lasso where
 explicit BFS can finish the run, and the set's elsewhere. When that explicit run stops before it
-finds the violation, the set's lasso prints. The engine gets the work budget, or the units it
-spends in `--temporal-budget` seconds when they are fewer (a unit is about a microsecond, and a
-count stops the engine at the same point on every machine). When it makes no set, explicit BFS
-runs with the whole `--temporal-budget`, as it did before, so the two together can take up to
-twice that. The twin is `symbolic_whole`.
+finds the violation, the set's lasso prints. The engine gets the work budget, or
+1,000,000 units for each second of `--temporal-budget` when they are fewer: a count stops the
+engine at the same point on every machine, where a clock would not. When it makes no set, explicit
+BFS runs with the whole `--temporal-budget`, as it did before, so the engine's time is on top. A
+unit took 0.15 to 0.26 µs in whole-model runs of insurance-claim-ops without its `.fair`, on the
+Mac of the table below, and about 2.6 µs in a run of 359 M units on a loaded 4-core
+Linux machine, so that time can pass the budget. The run never went up to symmetry, so `--symmetry
+always` changes nothing here. The twin is `symbolic_whole`.
 
-**What stays explicit.** `--symmetry always`.
+**What stays explicit.** The cones under `--symmetry always`.
 
 **The `shadow` twin.** `symbolic_liveness` decides each liveness property of a complete explicit
 run on the engine's set too. The verdicts must be equal, and the set's lasso must certify itself.

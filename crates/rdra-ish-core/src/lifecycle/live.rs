@@ -55,9 +55,16 @@ impl TransitionSystem {
         }
         let work = WorkBudget::within_secs(symbolic::work_of(caps), secs)?;
         let caps = caps.without_views().with_work(Some(work));
-        let mut set = LiveSet::of(self, caps, false).ok()?;
+        let start = std::time::Instant::now();
+        let set = LiveSet::of(self, caps, false);
+        if symbolic::stats() {
+            let made = if set.is_ok() { "set" } else { "none" };
+            let (units, ms) = (symbolic::work_of(caps), start.elapsed().as_millis());
+            eprintln!("symbolic: whole {made} budget={units} set_ms={ms}");
+        }
+        let mut set = set.ok()?;
         let fits = set.fits();
-        let states = u64::try_from(set.count()).expect("a count within the state cap");
+        let states = u64::try_from(set.count()).ok()?;
         let fairness = Fairness::WfNext;
         let mut verdict = |i: usize| {
             if !self.properties()[i].formula.kind().is_liveness() {
