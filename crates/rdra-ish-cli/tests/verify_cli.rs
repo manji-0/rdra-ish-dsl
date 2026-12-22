@@ -3961,10 +3961,10 @@ fn verify_engine_jobs(
 /// The engine leaves a cone it could decide to explicit BFS only where explicit BFS can finish
 /// it: within the states it checks in minutes, and with a store within half of what
 /// `--memory` leaves it (`symbolic::Room`). A cone that fits runs explicitly; the same cone
-/// under a memory limit its store would not fit goes to the engine at once, with no explicit
-/// run first and no stop at the memory limit (owner decision 10), and prints, to the byte, what
-/// it prints when explicit BFS gets 100 states at most (`RDRA_ISH_SYMBOLIC_BFS_CAP`), at one job
-/// and at four. With the engine off the cone stops at the limit and is not decided. When the
+/// under a memory limit its store would not fit goes to the engine at once, with no explicit run
+/// first and no stop at the memory limit (owner decision 10), and prints, to the byte, what it
+/// prints when explicit BFS gets a state less than it holds (`RDRA_ISH_SYMBOLIC_BFS_CAP`), at one
+/// job and at four. With the engine off the cone stops at the limit and is not decided. When the
 /// rule takes the room to be 1 TiB (`RDRA_ISH_SYMBOLIC_BFS_BYTES`), as a wrong estimate of the
 /// store would, the cone runs explicitly, stops at the limit, and the engine decides it then
 /// (`guard=off at=memory_limit`), with the same output.
@@ -4021,7 +4021,10 @@ fn the_symbolic_engine_decides_a_cone_explicit_bfs_cannot_fit_in_memory_without_
             !stderr.contains(&format!("symbolic: fallback={fallback} ")),
             "{name}: {stderr}"
         );
-        let past = verify_engine_bfs_cap(&dir, &model, &args, false, Some("100"));
+        // One state short of this cone: the entity cone `standalone6` leaves to explicit BFS at the
+        // memory limit, which the same count bounds, still stops at the limit.
+        let short = (n - 1).to_string();
+        let past = verify_engine_bfs_cap(&dir, &model, &args, false, Some(&short));
         let on = without_engine_lines((stdout, stderr));
         assert_eq!(on, without_engine_lines(past), "{name}");
         let four = verify_engine_jobs(&dir, &model, &args, "4", &[]);
