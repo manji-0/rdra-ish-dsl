@@ -1476,6 +1476,8 @@ a group's read cells was asked of the move generator (`Reached::asked`). The fil
 |---|---|---|---|
 | `grow_iff` | `SetClosure.lean` | N8 | The loop of `symbolic/deadlock.rs::into`, which grows a set backward inside `A` from `T`, ends at the states of `A` with a path inside `A` into `T`, in whatever order the relations join. |
 | `LTS.canReach_iff` | `SetClosure.lean` | N8 | `can_reach` (D22) holds iff every reachable triggered state is in that closure of the present goal states inside the reachable present ones. |
+| `LTS.stable_iff` | `SetClosure.lean` | N6 | A step form (D19) holds iff no reachable triggered state of `x` is a predecessor of a reachable state that holds the bound rows and not `x`. |
+| `LTS.precedes_iff` | `SetClosure.lean` | N7 | `precedes` fails iff an initial state is in the closure of the late states inside the reachable states not latched. |
 
 ### What these hypotheses are
 

@@ -114,7 +114,12 @@ impl Answer {
 /// Explores the unreduced cone of `cone` under `caps`, and marks `crowded` when the run met the
 /// memory limit. A run that stops says when the engine's work budget left the cone unreduced.
 fn explore(cone: &PropertyCone, caps: Caps, crowded_run: &mut bool) -> ComponentRun {
-    let run = (cone.system.clone().run(caps)).after_s(cone.reduced.s_over_work());
+    let system = cone.system.clone();
+    let run = match cone.kind.is_liveness() {
+        true => system.run(caps),
+        false => system.run_property(cone.index, caps),
+    };
+    let run = run.after_s(cone.reduced.s_over_work());
     *crowded_run |= crowded(&run);
     run
 }
@@ -164,7 +169,7 @@ impl Plain {
         }
         Plain {
             vacuous: ts.property_vacuity(p.index, run),
-            states: run.states.len() as u64,
+            states: run.state_count() as u64,
             answer,
             reduced_wf,
             crowded: crowded(run),
@@ -199,7 +204,13 @@ fn native_property(
             false => always_up_to_symmetry(ts, p, caps),
         };
     }
-    let plain = Plain::of(ts, p, &p.cone.reduced.clone().run(caps));
+    let reduced = p.cone.reduced.clone();
+    let run = match p.cone.kind.is_liveness() {
+        true => reduced.run(caps),
+        false => reduced.run_property(p.cone.reduced_index, caps),
+    };
+    let plain = Plain::of(ts, p, &run);
+    drop(run);
     native_property_after(p, caps, plain)
 }
 

@@ -43,6 +43,12 @@
   17,895,697 states, takes 0.03 s in place of 25 s, and at 7, 286,331,153 states, is decided
   where it stopped at 4 GiB. A violation in a cone BFS can finish is still BFS's, so no
   output of such a cone changes.
+- `verify` decides `always`, `stable`, `unchanged` and `precedes` on the engine's set too, with
+  the same rule for a violation. BFS explored the cone of a `stable`, `unchanged` or
+  `precedes` twice, once for its verdict and once for its unmet premise; one run now gives
+  both. `order_stability.rdra` at 6 instances takes 16 s in place of 47 s, and at 7 its six
+  properties are decided in 18 s, where two were after 60 s.
+  One left `not decided` after the engine stopped at `--work` now names that budget.
 - `verify` no longer runs BFS to the memory limit on a cone the symbolic engine left at its
   work budget when BFS cannot finish it: BFS stops at 8,000,000 states or half of `--memory`,
   still reports the violations it meets, and the cone is `not decided` with the budget as the

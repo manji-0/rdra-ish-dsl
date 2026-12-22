@@ -46,7 +46,7 @@ pub use liveness::{
 };
 pub use orbit::{LabelledEdge, OrbitRun};
 pub(crate) use plan::Plans;
-pub use properties::PropertyVerdict;
+pub use properties::{ExploredVerdict, PropertyVerdict};
 pub use reach::{Estimate, Layers};
 pub(crate) use step_cache::StepCache;
 pub use store::{store_bytes, Held, Shape};
@@ -60,8 +60,9 @@ use crate::fasthash::FastMap;
 use crate::memory::{Charge, MemoryPool};
 
 use super::cone::Target;
-use super::diag::{Diag, StateDiag};
+use super::diag::{Diag, StateDiag, UnmetPremise};
 use super::expr::{State, StateSlice};
+use super::symbolic::PropertyRead;
 use super::trace::{ReplayError, Trace};
 use super::types::{ActId, EntId};
 use super::work::{After, WorkBudget, WorkStop};
@@ -345,6 +346,8 @@ struct SetReads {
     vacuous: Vec<(Target, Diag)>,
     /// Each violated `can_reach` target with its violation.
     reach: Vec<(Target, StateDiag)>,
+    /// The property the run was for (`TransitionSystem::run_property`).
+    property: Option<PropertyRead>,
 }
 
 /// What a reader of state predicates and action labels reads of a run, plain or up to
@@ -368,6 +371,11 @@ pub trait StoredRun {
     /// engine instead.
     fn decided_from_set(&self) -> bool {
         false
+    }
+    /// The premise no state meets that the symbolic engine read of the property named `name`, on
+    /// the set of a run it decided for that property.
+    fn unmet_from_set(&self, _name: &str) -> Option<UnmetPremise> {
+        None
     }
     /// The `VacuousRule` of `target`, a rule or an assert, that the symbolic engine read on the
     /// set of a run it decided from its set (`decided_from_set`).
@@ -403,6 +411,10 @@ impl StoredRun for ComponentRun {
     }
     fn decided_from_set(&self) -> bool {
         ComponentRun::decided_from_set(self)
+    }
+    fn unmet_from_set(&self, name: &str) -> Option<UnmetPremise> {
+        let i = self.system.properties.iter().position(|p| p.name == name)?;
+        self.property_from_set(i)?.unmet.clone()
     }
     fn vacuous_from_set(&self, target: Target) -> Option<Diag> {
         let set = self.from_set.as_ref()?;
@@ -500,6 +512,7 @@ impl ComponentRun {
                 count,
                 vacuous,
                 reach: Vec::new(),
+                property: None,
             })),
             engine: None,
         }
@@ -509,6 +522,19 @@ impl ComponentRun {
     pub(crate) fn with_reach(mut self, reach: Vec<(Target, StateDiag)>) -> ComponentRun {
         self.from_set.as_mut().expect("a run from the set").reach = reach;
         self
+    }
+
+    /// This run, decided from the engine's set for one property, with what it read of it.
+    pub(crate) fn with_property(mut self, property: Option<PropertyRead>) -> ComponentRun {
+        self.from_set.as_mut().expect("a run from the set").property = property;
+        self
+    }
+
+    /// What the symbolic engine read of `properties()[i]` on a run it decided from its set for
+    /// that property.
+    pub(crate) fn property_from_set(&self, i: usize) -> Option<&PropertyRead> {
+        let read = self.from_set.as_ref()?.property.as_ref();
+        read.filter(|read| read.index == i)
     }
 
     /// The violation of `target`, a `can_reach`, that the symbolic engine read on the set of a

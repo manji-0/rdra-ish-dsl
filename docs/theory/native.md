@@ -489,6 +489,15 @@ Shortest: `breaking_step` takes the first breaking edge in edge order; edges are
 the order of their sources' `idx`, so its source has least depth among the sources of
 breaking edges, and the trace (parent path plus the edge) has depth + 1 steps. ∎
 
+**On the engine's set.** The symbolic engine (N21) reads N5's `always`, N6 and N7 off
+`R = Reach(C)` (`symbolic/property.rs::breaks`). For N6 it asks whether a state of `R` with
+`trig_b` and `x` is in the pre-image of the states of `R` with `pres_b` and `¬x`
+(`unchanged` once per value of the column, with `x` "the column holds it"). *Lean.*
+`proofs/lean/RdraIsh/SetClosure.lean`, `LTS.stable_iff`: the property holds iff none is. The
+pre-image keeps the steps with `s' = s`, which go from no state of `x` to one of `¬x`. For N7
+it grows the states with `trig_b ∧ q_b` backward inside those without `trig_b ∧ p_b`;
+`LTS.precedes_iff`: the property fails iff an initial state is in that closure.
+
 **N7 (`precedes(p, q)`).** On a complete `G` the property is violated iff for some binding
 `b` there is a path of `G` from an initial state, through states where `trig_b ∧ p_b` is
 false, to a state where `trig_b ∧ q_b` holds (and, being on the path, `trig_b ∧ p_b` is
@@ -747,8 +756,8 @@ with the engine on to the output with it off, byte for byte; `symbolic_traces` h
 traced finding to explicit BFS's (the same check, the same deadlock's exits at the trace's last
 state, and a trace no shorter than explicit BFS's).
 
-The cones the engine leaves to explicit BFS: a check no reader reads (`always`, `stable`,
-`unchanged`, `precedes`, liveness), a run that gathers entity views (the entity cones of `check` and
+The cones the engine leaves to explicit BFS: a check no reader reads
+(liveness), a run that gathers entity views (the entity cones of `check` and
 `states`) or has a deadline, a count past `--max-states` (so N15 holds as for BFS), a reader's
 projection past the memory pool (or past 2^20 rows, `ROW_CAP`, in a run with no pool) or diagram past the most nodes its
 numbers name, a reduced cone whose

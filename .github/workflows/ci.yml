@@ -591,12 +591,16 @@ jobs:
           # length of its trace and what the goal reads from its end (`symbolic_reach`).
           RDRA_ISH_SHADOW_STATS=1 target/release/rdra-ish verify --no-prove samples/formal-verification/can_reach_unmet.rdra 2>&1 >/dev/null \
             | grep '^shadow: compared/skipped/stopped ' >> shadow-stats.txt || true
+          # order_stability's step and order forms, held and broken, are decided on the set and
+          # held to explicit BFS's verdict, trace length and premise (`symbolic_property`).
+          RDRA_ISH_SHADOW_STATS=1 target/release/rdra-ish verify --no-prove samples/formal-verification/order_stability.rdra 2>&1 >/dev/null \
+            | grep '^shadow: compared/skipped/stopped ' >> shadow-stats.txt || true
           # A cone stopped at the state cap names what its states vary in, read off them in
           # one pass (`cap_growth`); no run above stops at a cap.
           RDRA_ISH_SHADOW_STATS=1 target/release/rdra-ish check --max-states 3 samples/formal-verification/order.rdra 2>&1 >/dev/null \
             | grep '^shadow: compared/skipped/stopped ' >> shadow-stats.txt || true
           cat shadow-stats.txt
-          test "$(wc -l < shadow-stats.txt)" -eq 18
+          test "$(wc -l < shadow-stats.txt)" -eq 19
           python3 - <<'EOF'
           import collections, re
           runs = []

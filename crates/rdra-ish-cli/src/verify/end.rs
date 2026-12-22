@@ -161,7 +161,10 @@ impl End {
 
     /// Whether the symbolic engine's work budget is a reason for one of `capped`.
     fn over_work(&self) -> bool {
-        self.bfs.over_work || self.safety.over_work || self.temporal.over_work
+        self.bfs.over_work
+            || self.explored.over_work
+            || self.safety.over_work
+            || self.temporal.over_work
     }
 
     /// Rules left unproved when `--deny-unproved` makes that fail the run.

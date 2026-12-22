@@ -909,6 +909,65 @@ fn the_symbolic_engine_decides_a_can_reach_bfs_cannot_finish() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The cones of `stable`, `unchanged`, `precedes` and `always` explicit BFS cannot finish (here
+/// past one state, `RDRA_ISH_SYMBOLIC_BFS_CAP`) are decided on the symbolic engine's set with
+/// explicit BFS's verdicts and vacuous premises, and each violation with a trace as long as
+/// its shortest. A work budget the sets do not fit in leaves them not decided.
+#[test]
+fn the_symbolic_engine_decides_the_safety_properties_bfs_cannot_finish() {
+    let dir = scratch("verify_cli_properties_engine");
+    std::fs::create_dir_all(dir.join("no-tools")).unwrap();
+    // What a run says of the properties, and the length of each counterexample.
+    let said = |(stdout, stderr): &(String, String)| -> Vec<String> {
+        let all = stdout.lines().chain(stderr.lines());
+        all.filter(|l| {
+            l.starts_with("property ")
+                || l.starts_with("error[")
+                || l.starts_with("warning[Vacuous")
+                || l.starts_with("  counterexample (")
+                || l.starts_with("result:")
+        })
+        .map(str::to_string)
+        .collect()
+    };
+    let corpus = "crates/rdra-ish-cli/tests/engine_corpus";
+    for rel in [
+        "samples/formal-verification/order_stability.rdra".to_string(),
+        "samples/formal-verification/temporal_along.rdra".to_string(),
+        format!("{corpus}/safety_vacuity.rdra"),
+        format!("{corpus}/safety_precedes_latch.rdra"),
+        format!("{corpus}/safety_stable_across_delete.rdra"),
+        format!("{corpus}/safety_stable_frees_slots.rdra"),
+    ] {
+        let model = repo().join(&rel);
+        let explicit = verify_engine(&dir, &model, &[], true);
+        let engine = verify_engine_bfs_cap(&dir, &model, &[], false, Some("1"));
+        assert!(!said(&explicit).is_empty(), "{rel}: {}", explicit.0);
+        assert_eq!(said(&engine), said(&explicit), "{rel}");
+        assert!(
+            !engine.1.contains("symbolic: fallback=found_property"),
+            "{rel}: {}",
+            engine.1
+        );
+    }
+    let model = repo().join("samples/formal-verification/order_stability.rdra");
+    let small = verify_engine_bfs_cap(&dir, &model, &["--work", "150"], false, Some("1"));
+    let undecided =
+        "(BFS on its cone): not decided: the symbolic engine stopped at its work budget \
+                     (150 units; raise it with --work";
+    let named = small.0.lines().filter(|l| l.contains(undecided)).count();
+    assert_eq!(named, 6, "{}", small.0);
+    assert!(!small
+        .0
+        .contains("property ShippedStaysShipped (BFS on its cone): ok"));
+    assert!(
+        small.1.contains("work budget"),
+        "the closing warning names it: {}",
+        small.1
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// `two_queues.rdra`: each entity cone finishes under `--max-states 40`, while the cone of the
 /// `can_reach`, the product of both, stops at it. That `can_reach` is not decided: it is listed
 /// under `not checked:` with the cap, the `result:` line says `not decided`, and

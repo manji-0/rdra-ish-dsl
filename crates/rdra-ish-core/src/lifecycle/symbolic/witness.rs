@@ -135,11 +135,22 @@ impl Search {
         whole: u32,
         target: u32,
     ) -> Result<(State, Vec<Step>), Stop> {
+        self.find(ts, ops, whole, target)?.ok_or(Stop::NoTrace)
+    }
+
+    /// `path`, by states of `whole` alone, a set of R; `None` when no such path reaches `target`.
+    pub(super) fn find(
+        &self,
+        ts: &TransitionSystem,
+        ops: &mut Ops,
+        whole: u32,
+        target: u32,
+    ) -> Result<Option<(State, Vec<Step>)>, Stop> {
         let refs: Vec<&[u8]> = self.inits.iter().map(Vec::as_slice).collect();
         let init = ops.m.of_rows(&refs);
         let mut ring = ops.and(target, whole);
         if ring == EMPTY {
-            return Err(Stop::NoTrace);
+            return Ok(None);
         }
         let mut rings = vec![ring];
         let mut seen = ring;
@@ -160,7 +171,7 @@ impl Search {
                 return Err(Stop::Wide);
             }
             if ring == EMPTY {
-                return Err(Stop::NoTrace);
+                return Ok(None);
             }
             seen = ops.m.union(seen, ring);
             rings.push(ring);
@@ -177,7 +188,7 @@ impl Search {
             at = m.next.clone();
             steps.push((m.act, m.params, m.next));
         }
-        Ok((first, steps))
+        Ok(Some((first, steps)))
     }
 }
 
