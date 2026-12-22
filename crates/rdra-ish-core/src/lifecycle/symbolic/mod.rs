@@ -256,7 +256,7 @@ pub(crate) enum NoPartition {
     /// The engine or the refinement stopped at the most nodes a diagram or a map store can
     /// number, within `MOST_STATES` states.
     Limit,
-    /// The engine stopped at its work budget, on a set of at least this many states. Past
+    /// The engine or the refinement stopped at the work budget, on a set of at least this many states. Past
     /// `MOST_STATES` it routes as `PastBfs`, within them as `Limit`; an S that ends without
     /// classes says the budget is why (`Classified::OverWork`).
     Work(u128),
@@ -311,6 +311,7 @@ impl NoPartition {
             partition::Stop::Memory => NoPartition::Memory(count),
             partition::Stop::Blocks => NoPartition::TooLarge,
             partition::Stop::Cost => NoPartition::Cost,
+            partition::Stop::Work => NoPartition::Work(count),
         }
     }
 }
@@ -360,54 +361,70 @@ pub(crate) fn s_partition_within(
     let mut seen = 0;
     // A run of S keeps its edge list: the quotient reads its graph.
     let (room, memory) = (Room::of(caps), caps.memory);
-    let budget = learn::Budget {
+    let mut budget = learn::Budget {
         work: s_work_of(caps),
         states: u128::MAX,
         cost: guard,
         bfs_most: room.most_states(ts, true) as u128,
         split: false,
+        live: true,
     };
-    let r = learn::reach_seen(ts, budget, memory, &mut seen).map_err(|why| match why {
-        GaveUp::Memory => NoPartition::Memory(seen),
-        GaveUp::Count => NoPartition::PastBfs(u128::MAX),
-        GaveUp::Budget | GaveUp::Nodes => NoPartition::Work(seen),
-        GaveUp::Cost | GaveUp::Ids | GaveUp::States if seen > most => NoPartition::PastBfs(seen),
-        GaveUp::Cost => NoPartition::Cost,
-        GaveUp::Ids | GaveUp::States => NoPartition::Limit,
-        GaveUp::Inexact | GaveUp::OutOfDomain | GaveUp::Class => {
-            NoPartition::Bug(format!("{why:?}"))
-        }
-    })?;
-    if r.count <= above {
-        return Err(NoPartition::Small(r.count));
-    }
-    if r.count > most_states {
-        return Err(NoPartition::OverCap(r.count));
-    }
-    let count = r.count;
-    let order = r.order;
-    let fits = || fit::moves(ts, &r).is_some_and(|moves| room.fits(ts, count, moves, true));
-    let most_made = match guard && fits() {
-        true => usize::try_from(count / S_STATES_PER_NODE).unwrap_or(usize::MAX) + S_NODE_SLACK,
-        false => usize::MAX,
-    };
-    let got = match partition::refine_within(r, cells, is_rise, most_blocks, most_made) {
-        // A refinement past its pool or what its store's numbers name in the bindings' order
-        // runs again in the actions' (`learn::Order`).
-        Err(partition::Stop::Nodes | partition::Stop::Memory) if order == Order::Bindings => {
-            let refine = learn::refinement();
-            let again = learn::reach_in(ts, budget, refine, Order::Actions, memory, &mut seen);
-            match again {
-                Ok(r) => partition::refine_within(r, cells, is_rise, most_blocks, most_made),
-                Err(GaveUp::Memory) => Err(partition::Stop::Memory),
-                Err(why) if why.at_work() => return Err(NoPartition::Work(count)),
-                Err(_) => Err(partition::Stop::Nodes),
+    let mut orders = Order::all(ts);
+    // Why the refinement of the set closed in the last order stopped, and the set's count.
+    let mut stopped: Option<(partition::Stop, u128)> = None;
+    loop {
+        let r = match learn::reach_among(ts, budget, &orders, memory, &mut seen) {
+            Ok(r) => r,
+            Err(why) => {
+                return Err(match (why, stopped) {
+                    (why, Some((_, count))) if why.at_work() => NoPartition::Work(count),
+                    (_, Some((stop, count))) => NoPartition::of(stop, count),
+                    (GaveUp::Memory, _) => NoPartition::Memory(seen),
+                    (GaveUp::Count, _) => NoPartition::PastBfs(u128::MAX),
+                    (GaveUp::Budget | GaveUp::Nodes, _) => NoPartition::Work(seen),
+                    (GaveUp::Cost | GaveUp::Ids | GaveUp::States, _) if seen > most => {
+                        NoPartition::PastBfs(seen)
+                    }
+                    (GaveUp::Cost, _) => NoPartition::Cost,
+                    (GaveUp::Ids | GaveUp::States, _) => NoPartition::Limit,
+                    (why @ (GaveUp::Inexact | GaveUp::OutOfDomain | GaveUp::Class), _) => {
+                        NoPartition::Bug(format!("{why:?}"))
+                    }
+                })
             }
+        };
+        let (count, order) = (r.count, r.order);
+        if count <= above {
+            return Err(NoPartition::Small(count));
         }
-        got => got,
-    };
-    got.map_err(|stop| NoPartition::of(stop, count))
+        if count > most_states {
+            return Err(NoPartition::OverCap(count));
+        }
+        let fits = || fit::moves(ts, &r).is_some_and(|moves| room.fits(ts, count, moves, true));
+        let guarded = match guard && fits() {
+            true => usize::try_from(count / S_STATES_PER_NODE).unwrap_or(usize::MAX) + S_NODE_SLACK,
+            false => usize::MAX,
+        };
+        budget.work = budget.work.saturating_sub(r.work);
+        let worked = usize::try_from(budget.work / S_NODE_WORK).unwrap_or(usize::MAX);
+        orders.retain(|&o| o != order);
+        match partition::refine_within(r, cells, is_rise, most_blocks, guarded, worked) {
+            // A refinement past its pool or what its store's numbers name on the set closed in
+            // one order runs again on the set closed in another (`learn::Order`).
+            Err(stop @ (partition::Stop::Nodes | partition::Stop::Memory))
+                if !orders.is_empty() =>
+            {
+                stopped = Some((stop, count));
+            }
+            got => return got.map_err(|stop| NoPartition::of(stop, count)),
+        }
+    }
 }
+
+/// The work of one node the refinement's map stores make, in the units of the work budget
+/// (`learn::work`): a node of the set's own diagram counts the same. On food-permit-ops and
+/// clinic-ops at three instances a map node took 3 to 7 us, its leaves being sets of blocks.
+const S_NODE_WORK: u128 = 2;
 
 /// The fewest states of S, counted by the engine, past which `Classes::of` reads the partition
 /// off the engine's set instead of an explicit run, under the cost guard

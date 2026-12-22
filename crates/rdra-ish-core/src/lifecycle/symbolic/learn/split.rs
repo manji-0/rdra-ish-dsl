@@ -27,10 +27,10 @@ use std::mem::size_of;
 use super::super::mdd::Mdd;
 use super::super::meter::{boxed, table, Slot};
 use super::super::saturate::{Rels, IDENTITY};
-use super::{projection, Event, GaveUp};
+use super::{projection, Bytes, Event, GaveUp};
 
 /// One tuple of a relation: per support level, the value read (any for `None`) and written.
-type Tuple = Vec<(Option<u8>, u8)>;
+pub(super) type Tuple = Vec<(Option<u8>, u8)>;
 
 /// Whether the engine learns a reduced system's non-steady T actions split: by default, unless
 /// `RDRA_ISH_SYMBOLIC_SPLIT=0` keeps each recanon group whole, for comparing and debugging.
@@ -96,10 +96,72 @@ impl Split {
     }
 
     /// The cells of `written` that may change the inputs, ascending as `written` is.
-    fn moving(&self, written: &[usize]) -> Vec<usize> {
+    pub(super) fn moving(&self, written: &[usize]) -> Vec<usize> {
         (written.iter().copied())
             .filter(|&c| self.moves_inputs[c])
             .collect()
+    }
+
+    /// The values each of `tuples`, the moves of an event that writes `written`, writes on
+    /// `moving`, some of those cells.
+    pub(super) fn moved(
+        &self,
+        written: &[usize],
+        moving: &[usize],
+        tuples: &[(Bytes, Bytes)],
+    ) -> Vec<Vec<u8>> {
+        let at: Vec<usize> = (moving.iter())
+            .map(|c| {
+                (written.iter())
+                    .position(|w| w == c)
+                    .expect("a written cell")
+            })
+            .collect();
+        (tuples.iter())
+            .map(|(_, v)| at.iter().map(|&i| v[i]).collect())
+            .collect()
+    }
+
+    /// The class part of one key projection `kb` and written values `v` on `cells`: whether
+    /// the tables hold its class, and its tuple over the key. `states` fill the cells outside
+    /// the key two ways, as the learner's two fills do (`Learner::learn`): parts that differ
+    /// read such a cell, `GaveUp::Inexact`.
+    pub(super) fn part(
+        &self,
+        ts: &TransitionSystem,
+        states: &mut [State; 2],
+        kb: &[u8],
+        cells: &[usize],
+        v: &[u8],
+    ) -> Result<(bool, Tuple), GaveUp> {
+        let r = ts.reduction().expect("the split of a reduced system");
+        let [a, b] = states.each_mut().map(|state| {
+            for (&c, &x) in self.key.iter().zip(kb) {
+                state.0[c] = x;
+            }
+            let before = r.input_bytes(ts, state);
+            let class = r.class(ts, state);
+            let mut next = state.clone();
+            for (&c, &x) in cells.iter().zip(v) {
+                next.0[c] = x;
+            }
+            let after = r.input_bytes(ts, &next);
+            let mut fine = true;
+            if after != before {
+                match class.and_then(|c| r.recanon(c, &before, &after)) {
+                    Some(to) => r.write(StateSlice::new_mut(&mut next.0), r.rep(to)),
+                    None => fine = false,
+                }
+            }
+            let tuple: Tuple = (self.key.iter().zip(kb))
+                .map(|(&c, &b)| (Some(b), next.0[c]))
+                .collect();
+            (fine, tuple)
+        });
+        match a == b {
+            true => Ok(a),
+            false => Err(GaveUp::Inexact),
+        }
     }
 }
 
@@ -130,7 +192,6 @@ pub(in crate::lifecycle::symbolic) fn compose(
     fills: [&[u8]; 2],
     scratch: &mut Slot,
 ) -> Result<Composed, GaveUp> {
-    let r = ts.reduction().expect("the split of a reduced system");
     // Per cells written that may move the inputs, the values the raw events write there.
     let mut by_cells: BTreeMap<Vec<usize>, Vec<Vec<u8>>> = BTreeMap::new();
     let mut moving_of: Vec<Option<Vec<usize>>> = Vec::with_capacity(events.len());
@@ -147,17 +208,8 @@ pub(in crate::lifecycle::symbolic) fn compose(
             moving_of.push(None);
             continue;
         }
-        let at: Vec<usize> = (moving.iter())
-            .map(|c| {
-                e.written
-                    .iter()
-                    .position(|w| w == c)
-                    .expect("a written cell")
-            })
-            .collect();
         let values = by_cells.entry(moving.clone()).or_default();
-        values
-            .extend((e.tuples.iter()).map(|(_, v)| at.iter().map(|&i| v[i]).collect::<Vec<u8>>()));
+        values.extend(split.moved(&e.written, &moving, &e.tuples));
         moving_of.push(Some(moving));
     }
     let mut out = Composed {
@@ -182,32 +234,6 @@ pub(in crate::lifecycle::symbolic) fn compose(
     let levels: Vec<usize> = split.key.iter().map(|&c| level_of[c]).collect();
     // Per cells written, the class relation and the relation of the pairs it misses.
     let mut class_of: FastMap<Vec<usize>, (u32, Option<u32>)> = FastMap::default();
-    // The class part of one key projection `kb` and written values `v` on `cells`, with the
-    // cells outside the key filled from `state`: whether the tables hold its class, and its
-    // tuple over the key.
-    let part = |state: &mut State, kb: &[u8], cells: &[usize], v: &[u8]| -> (bool, Tuple) {
-        for (&c, &x) in split.key.iter().zip(kb) {
-            state.0[c] = x;
-        }
-        let before = r.input_bytes(ts, state);
-        let class = r.class(ts, state);
-        let mut next = state.clone();
-        for (&c, &x) in cells.iter().zip(v) {
-            next.0[c] = x;
-        }
-        let after = r.input_bytes(ts, &next);
-        let mut fine = true;
-        if after != before {
-            match class.and_then(|c| r.recanon(c, &before, &after)) {
-                Some(to) => r.write(StateSlice::new_mut(&mut next.0), r.rep(to)),
-                None => fine = false,
-            }
-        }
-        let tuple = (split.key.iter().zip(kb))
-            .map(|(&c, &b)| (Some(b), next.0[c]))
-            .collect();
-        (fine, tuple)
-    };
     let mut states = [State(fills[0].into()), State(fills[1].into())];
     let mut held = 0u64;
     for (cells, mut values) in by_cells {
@@ -221,16 +247,9 @@ pub(in crate::lifecycle::symbolic) fn compose(
         let (mut ok, mut lost): (Vec<Tuple>, Vec<Tuple>) = (Vec::new(), Vec::new());
         for kb in &rows {
             for v in &values {
-                // As the learner's two fills (`Learner::learn`): the class part must read no
-                // cell outside the key.
-                let [a, b] = &mut states;
-                let got = part(a, kb, &cells, v);
-                if part(b, kb, &cells, v) != got {
-                    return Err(GaveUp::Inexact);
-                }
-                match got.0 {
-                    true => ok.push(got.1),
-                    false => lost.push(got.1),
+                match split.part(ts, &mut states, kb, &cells, v)? {
+                    (true, tuple) => ok.push(tuple),
+                    (false, tuple) => lost.push(tuple),
                 }
             }
         }

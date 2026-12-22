@@ -47,6 +47,73 @@ pub(super) fn force(width: usize, supports: &[Vec<usize>]) -> Vec<usize> {
     order
 }
 
+/// `order`, top first, with one cell at a time moved to where the levels between each support's
+/// top and bottom cell, summed over `supports`, are fewest, until no move lowers the sum
+/// (Rudell's sifting, ICCAD 1993, on the spans in place of the nodes). A tie keeps a cell where
+/// it is, or moves it to the topmost of the best places.
+pub(super) fn sift(mut order: Vec<usize>, supports: &[Vec<usize>]) -> Vec<usize> {
+    let width = order.len();
+    // Per cell, the supports that hold it.
+    let mut of = vec![Vec::new(); width];
+    for (i, s) in supports.iter().enumerate() {
+        for &c in s {
+            of[c].push(i);
+        }
+    }
+    let mut at = vec![0; width];
+    for (i, &c) in order.iter().enumerate() {
+        at[c] = i;
+    }
+    let ends = |at: &[usize], s: &[usize]| -> usize {
+        let lo = s.iter().map(|&c| at[c]).min();
+        let hi = s.iter().map(|&c| at[c]).max();
+        hi.zip(lo).map_or(0, |(hi, lo)| hi - lo)
+    };
+    // The spans of the supports that hold just one of two neighbours: all their swap changes.
+    let near = |at: &[usize], a: usize, b: usize| -> usize {
+        let only = |x: usize, y: usize| {
+            (of[x].iter())
+                .map(|&i| &supports[i])
+                .filter(move |s| !s.contains(&y))
+        };
+        only(a, b).chain(only(b, a)).map(|s| ends(at, s)).sum()
+    };
+    let mut moved = true;
+    while moved {
+        moved = false;
+        for c in 0..width {
+            let from = at[c];
+            // The cell goes down to the bottom, up to the top, and back to the best place; the
+            // sum is kept as the change since it started.
+            let swap = |order: &mut [usize], at: &mut [usize], i: usize| -> isize {
+                let (a, b) = (order[i], order[i + 1]);
+                let before = near(at, a, b);
+                order.swap(i, i + 1);
+                (at[a], at[b]) = (i + 1, i);
+                near(at, a, b).cast_signed() - before.cast_signed()
+            };
+            let (mut sum, mut best) = (0isize, (0isize, from));
+            for i in from..width - 1 {
+                sum += swap(&mut order, &mut at, i);
+                if sum < best.0 {
+                    best = (sum, i + 1);
+                }
+            }
+            for i in (0..width - 1).rev() {
+                sum += swap(&mut order, &mut at, i);
+                if sum < best.0 || (sum == best.0 && best.1 != from && i < best.1) {
+                    best = (sum, i);
+                }
+            }
+            for i in 0..best.1 {
+                swap(&mut order, &mut at, i);
+            }
+            moved |= best.1 != from;
+        }
+    }
+    order
+}
+
 /// Whether FORCE's order over `fine`, the supports of the actions' bindings, makes `whole`,
 /// the actions' supports, span fewer levels (`span`) than its order over `whole` does.
 pub(super) fn least(width: usize, whole: &[Vec<usize>], fine: &[Vec<usize>]) -> bool {
@@ -71,7 +138,7 @@ fn span(order: &[usize], supports: &[Vec<usize>]) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::{force, least, span};
+    use super::{force, least, sift, span};
 
     /// Cells that act together end side by side, whatever the layout put between them; the
     /// order is the same on every call.
@@ -105,5 +172,19 @@ mod tests {
         assert!(least(4, &whole, &fine));
         // The other way round the bindings' order spans more, and the actions' is kept.
         assert!(!least(4, &fine, &whole));
+    }
+
+    /// Sifting only ever shortens the span, and finds the order that FORCE's fixed point misses:
+    /// over these supports FORCE keeps a layout of span 7, and the best has 3.
+    #[test]
+    fn sifting_shortens_the_span() {
+        let supports = vec![vec![0, 3], vec![0, 3], vec![1, 2]];
+        let from = force(4, &supports);
+        let to = sift(from.clone(), &supports);
+        assert_eq!((span(&from, &supports), span(&to, &supports)), (7, 3));
+        let mut sorted = to.clone();
+        sorted.sort_unstable();
+        assert_eq!(sorted, (0..4).collect::<Vec<_>>());
+        assert_eq!(sift(to.clone(), &supports), to, "a best order stays");
     }
 }

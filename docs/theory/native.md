@@ -647,7 +647,9 @@ and of the bound escalation of `verify --prove`. `RDRA_ISH_SYMBOLIC=0` stops the
 deciding anything; the count that gates the value-classes retry is still the engine's (A31). The engine
 holds the cone's reachable set `R` as a multi-valued decision diagram over the cone's cells, in
 a variable order computed per system from the read and write sets of its actions or of their
-bindings, whichever spans fewer levels (`symbolic/order.rs`, `symbolic/learn.rs::Order`), and computes it by saturation (`symbolic/saturate.rs`). It learns each
+bindings, or of its actions' ways, whichever closes the set first within a share of the work (`symbolic/order.rs`, `symbolic/learn.rs::Order`, `::reach_among`), and computes it by saturation, in rounds
+(`symbolic/saturate.rs`) while its cost guard applies and past it in one pass that learns as it
+saturates (`symbolic/learn/live.rs`). It learns each
 action's relation from the move generator, which is its only semantics: for each distinct
 projection of the set onto the cells a group reads (`Plan::reads`; a large action is learned
 one binding at a time on `TransitionSystem::step_cells`, and a binding one way its guard
@@ -694,7 +696,9 @@ cell outside its group only where the two fills tell that cell's values apart. S
 `hfill`: the certificate does not check it either, and it is read from the code as said above
 (the two fills of `symbolic/learn.rs`, and `GaveUp::OutOfDomain`). Third, that
 saturation computes the least set: `symbolic/tests.rs::saturation_reaches_the_explicit_closure`
-holds it to an explicit closure on random relations, and the `symbolic_set` twin holds `R` and
+holds it to an explicit closure on random relations,
+`symbolic/learn/live/tests.rs::the_pass_reaches_what_explicit_bfs_reaches` holds the one pass to
+explicit BFS, the `symbolic_live` twin holds its set to the rounds', and the `symbolic_set` twin holds `R` and
 its count to explicit BFS's, in a `shadow` build, on every cone the engine decides within
 `MOST_STATES` states, on a cone a reader's finding or width sends to a complete explicit run, and on the cones whose explicit run it runs beside (`symbolic/mod.rs::beside`); a set past `--max-states`
 (`Fallback::StateCap`), one a later pass reads past `MOST_STATES` states, one decided after its explicit run stopped at the memory limit (`symbolic/decide.rs::decide_at_memory_limit`), or one only counted (A31) is not compared. The count printed is `R`'s, so the count is `|Reach(C)|` by equality. A cone whose
@@ -722,7 +726,8 @@ the cells those moves write and the reader's own, each row stepped by the moves 
 onto the group's reads. Whether an action runs is whether some move of it was learned
 (`View::runs`), on the projections of `R` that the certificate's clause (3) shows were all asked. A successor differs from its source only on the cells its move
 writes, so the cells outside that projection change nothing the reader reads. The deadlock reader is a
-backward closure on the learned relations, constrained to `R` (`symbolic/deadlock.rs`). A
+backward closure on the learned relations, constrained to `R` (`symbolic/deadlock.rs`), computed
+by saturation and held to the plain iteration by the `symbolic_stuck` twin. A
 finding no trace shows sends the cone to explicit BFS (`symbolic/decide.rs::Fallback`). A
 violated rule or assert and a deadlock the engine prints with a trace it found on `R`
 (`symbolic/witness.rs`): a path from an initial state built of moves of the move generator,
@@ -754,14 +759,12 @@ projection past the memory pool (or past 2^20 rows, `ROW_CAP`, in a run with no 
 numbers name, a reduced cone whose
 reader would read an `S` action, or an `S` cell beside the moves of a T action learned split
 (the moves read there are the raw ones, whose `S` cells are the source's), a give-up (`symbolic/learn.rs::GaveUp`: the work budget
-(`symbolic/mod.rs::work_of`: `--work`, by default 5 × 10^8 units, and on an S 10^8 (`s_work_of`), of 2 × projections + relation cells / 40 + 2 × nodes made, `symbolic/learn.rs::work`), the
+(`symbolic/mod.rs::work_of`: `--work`, by default 5 × 10^8 units, and on an S 10^8 (`s_work_of`), of 2 × projections + relation cells / 40 + 2 × nodes made and the steps of the one pass, over every order tried, `symbolic/learn.rs::work`; the refinement of an S spends what the engine left of it), the
 cost guard, the memory pool, a diagram past the most nodes its `u32` numbers name (`symbolic/mdd.rs::id_room`), a count past
 `u128::MAX`, moves the two-fill check rejects, a value outside its cell's domain, a class the
 reduction's tables do not hold), and a failed certificate, which a `shadow` build turns into a
-panic. A set whose nodes take its work past the budget while its projections and relations alone fit, or a set or a
-reader's diagram that passes its pool or the most nodes its numbers name, in the bindings' order,
-or a reader that gives up as too wide (`Fallback::Wide`) in that order,
-is decided once more in the actions' order before the cone is left to explicit BFS
+panic. A set whose certificate or a reader's diagram passes its pool or the most nodes its numbers
+name is decided once more on the set closed in another order before the cone is left to explicit BFS
 (`symbolic/decide.rs::decide`). Explicit BFS gets a cone only where it can finish it
 (`symbolic/fit.rs`): at most `symbolic::bfs_states()` states, and a store, as
 `explore::store_bytes` models it, within half the room of the command's pool. Both

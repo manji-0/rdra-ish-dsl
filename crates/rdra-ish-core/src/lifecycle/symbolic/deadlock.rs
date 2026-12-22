@@ -9,6 +9,10 @@
 //! The relations are exact on R: each was learned from every projection of R onto its
 //! action's reads, so `pre(Y) ∩ R` is the states of R with a move into `Y`.
 //!
+//! The least `X` is a saturation backward and within `A` (Zhao and Ciardo, ATVA 2009): over
+//! one relation a level (`merged`), each node is closed under the relations below it before
+//! its own fire, and no node outside `A` is made.
+//!
 //! The sets of one value and slot are made in R's diagram and are of no use to the next, so
 //! after each the diagram drops every node R does not reach (`Mdd::collect`), and the memos,
 //! keyed by those nodes, go with it. The memos are charged to the engine's meter as
@@ -33,6 +37,9 @@ use super::read::{project_rows, Reader, Stop, PRESENT};
 use super::saturate::{sources, Rels, IDENTITY};
 use super::witness::{on_set, reached_from, Search};
 
+#[cfg(any(test, feature = "shadow"))]
+mod reference;
+
 /// The set operations of the reader, with their memos, on one diagram. The traces of
 /// `witness.rs` use them too.
 pub(super) struct Ops<'a> {
@@ -43,6 +50,10 @@ pub(super) struct Ops<'a> {
     pre: FastMap<(u32, u32), u32>,
     post: FastMap<(u32, u32), u32>,
     select: FastMap<(u32, usize, u8), u32>,
+    /// `within`'s, and `closed`'s and `closed_pre`'s.
+    within: FastMap<(u32, u32, u32), u32>,
+    closed: FastMap<(u32, u32), u32>,
+    closed_pre: FastMap<(u32, u32, u32), u32>,
     /// What the memos hold of the engine's meter, as `Part::Memos`.
     slot: Option<Slot>,
 }
@@ -58,6 +69,9 @@ impl<'a> Ops<'a> {
             pre: HashMap::default(),
             post: HashMap::default(),
             select: HashMap::default(),
+            within: HashMap::default(),
+            closed: HashMap::default(),
+            closed_pre: HashMap::default(),
             slot,
         }
     }
@@ -67,13 +81,16 @@ impl<'a> Ops<'a> {
     /// result is wrong, so the operations stop there, as saturation does.
     fn fits(&mut self) -> bool {
         let (a, m, p, s) = (&self.and, &self.minus, &self.pre, &self.select);
-        let q = &self.post;
+        let (q, w, c, b) = (&self.post, &self.within, &self.closed, &self.closed_pre);
         let room = |len: usize, cap: usize| len < cap;
         if room(a.len(), a.capacity())
             && room(m.len(), m.capacity())
             && room(p.len(), p.capacity())
             && room(q.len(), q.capacity())
             && room(s.len(), s.capacity())
+            && room(w.len(), w.capacity())
+            && room(c.len(), c.capacity())
+            && room(b.len(), b.capacity())
         {
             return !self.m.full;
         }
@@ -81,7 +98,10 @@ impl<'a> Ops<'a> {
             + table_with::<((u32, u32), u32)>(m.len(), m.capacity(), 1)
             + table_with::<((u32, u32), u32)>(p.len(), p.capacity(), 1)
             + table_with::<((u32, u32), u32)>(q.len(), q.capacity(), 1)
-            + table_with::<((u32, usize, u8), u32)>(s.len(), s.capacity(), 1);
+            + table_with::<((u32, usize, u8), u32)>(s.len(), s.capacity(), 1)
+            + table_with::<((u32, u32, u32), u32)>(w.len(), w.capacity(), 1)
+            + table_with::<((u32, u32), u32)>(c.len(), c.capacity(), 1)
+            + table_with::<((u32, u32, u32), u32)>(b.len(), b.capacity(), 1);
         let fits = self.slot.as_mut().is_none_or(|s| s.set(bytes));
         self.m.full |= !fits;
         fits
@@ -206,6 +226,115 @@ impl<'a> Ops<'a> {
         t
     }
 
+    /// The rows of `a` with a step under relation node `r` into a row of `s`.
+    fn within(&mut self, a: u32, s: u32, r: u32) -> u32 {
+        if a == EMPTY || s == EMPTY || self.m.full {
+            return EMPTY;
+        }
+        if r == IDENTITY {
+            return self.and(a, s);
+        }
+        if let Some(x) = self.within.get(&(a, s, r)) {
+            return *x;
+        }
+        let t = self.step_back(a, s, r, Ops::within);
+        if self.fits() {
+            self.within.insert((a, s, r), t);
+        }
+        t
+    }
+
+    /// One level of the pre-image of `s` under `r` within `a`, `below` giving the level under
+    /// it.
+    fn step_back(
+        &mut self,
+        a: u32,
+        s: u32,
+        r: u32,
+        mut below: impl FnMut(&mut Self, u32, u32, u32) -> u32,
+    ) -> u32 {
+        let l = self.m.level(s);
+        let d = self.m.dom(l);
+        let mut ch = vec![EMPTY; d];
+        if l > self.rels.lvl[r as usize] {
+            for (i, c) in ch.iter_mut().enumerate() {
+                let (x, y) = (self.m.kid(a, i), self.m.kid(s, i));
+                *c = below(self, x, y, r);
+            }
+        } else {
+            let rels = self.rels;
+            for &(x, y, next) in &rels.ents[r as usize] {
+                let to = self.m.kid(s, usize::from(y));
+                for from in sources(x, d) {
+                    let f = below(self, self.m.kid(a, from), to, next);
+                    ch[from] = self.m.union(ch[from], f);
+                }
+            }
+        }
+        self.m.mk(l, &ch)
+    }
+
+    /// The rows of `a` with a path inside `a` to a row of `s`, a subset of `a`, that steps by
+    /// the relations of `by_top` (`merged`) whose support lies in the levels of `a`.
+    fn closed(&mut self, a: u32, s: u32, by_top: &[Option<u32>]) -> u32 {
+        // All of `a` holds nothing more.
+        if s == EMPTY || s == a || self.m.full {
+            return s;
+        }
+        if let Some(x) = self.closed.get(&(a, s)) {
+            return *x;
+        }
+        let l = self.m.level(s);
+        let mut ch: Vec<u32> = (0..self.m.dom(l))
+            .map(|i| {
+                let (x, y) = (self.m.kid(a, i), self.m.kid(s, i));
+                self.closed(x, y, by_top)
+            })
+            .collect();
+        // A union of sets closed under the relations below this level is closed under them.
+        let rels = self.rels;
+        let ents = by_top[l].map_or(&[][..], |r| &rels.ents[r as usize]);
+        let mut changed = true;
+        while changed && !self.m.full {
+            changed = false;
+            for &(x, y, below) in ents {
+                for from in sources(x, ch.len()) {
+                    let to = ch[usize::from(y)];
+                    let f = self.closed_pre(self.m.kid(a, from), to, below, by_top);
+                    let u = self.m.union(ch[from], f);
+                    changed |= u != ch[from];
+                    ch[from] = u;
+                }
+            }
+        }
+        let t = self.m.mk(l, &ch);
+        if self.fits() {
+            self.closed.insert((a, s), t);
+        }
+        t
+    }
+
+    /// `within`, then `closed`.
+    fn closed_pre(&mut self, a: u32, s: u32, r: u32, by_top: &[Option<u32>]) -> u32 {
+        if a == EMPTY || s == EMPTY || self.m.full {
+            return EMPTY;
+        }
+        if r == IDENTITY {
+            // `s` was closed within another set than `a`.
+            let both = self.and(a, s);
+            return self.closed(a, both, by_top);
+        }
+        if let Some(x) = self.closed_pre.get(&(a, s, r)) {
+            return *x;
+        }
+        let t = self.step_back(a, s, r, |ops, a, s, r| ops.closed_pre(a, s, r, by_top));
+        let t = self.closed(a, t, by_top);
+        if self.fits() {
+            self.closed_pre.insert((a, s, r), t);
+        }
+        t
+    }
+
     /// The rows a step under relation node `r` takes a row of `s` to: `Sat::image`, without
     /// saturating.
     pub(super) fn post(&mut self, s: u32, r: u32) -> u32 {
@@ -275,7 +404,7 @@ pub(super) fn deadlocks_at(
     if open.is_empty() {
         return Ok((Vec::new(), at));
     }
-    let roots: Vec<u32> = r.roots.iter().copied().filter(|&x| x != IDENTITY).collect();
+    let moves = Moves::of(r)?;
     let exists = ts.offset(ts.entity(e).exists);
     let level_of = r.level_of.clone();
     let search = Search::new(ts, r);
@@ -289,7 +418,7 @@ pub(super) fn deadlocks_at(
         if !every {
             // One slot's sets at a time: the diagram drops them before the next.
             for &l in &levels {
-                if on_set(r, |ops, whole| stuck_set(ops, whole, &roots, l, value.0))? != EMPTY {
+                if on_set(r, |ops, whole| stuck_set(ops, whole, &moves, l, value.0))? != EMPTY {
                     return Err(Stop::Found(Reader::Deadlock));
                 }
             }
@@ -298,12 +427,12 @@ pub(super) fn deadlocks_at(
                 let mut sets = Vec::with_capacity(levels.len());
                 let (mut any, mut errors) = (EMPTY, EMPTY);
                 for (k, &l) in levels.iter().enumerate() {
-                    let set = stuck_set(ops, whole, &roots, l, value.0)?;
+                    let set = stuck_set(ops, whole, &moves, l, value.0)?;
                     let seeds = boundary_set(ts, ops, set, &level_of, &exits, var, id8(k))?;
                     let permanent = if seeds == EMPTY {
                         set
                     } else {
-                        without_path_to(ops, set, &roots, seeds)?
+                        without_path_to(ops, set, &moves, seeds)?
                     };
                     any = ops.m.union(any, set);
                     errors = ops.m.union(errors, permanent);
@@ -451,58 +580,78 @@ fn stuck_diag(
     Ok(diag)
 }
 
+/// The relations of R's moves.
+pub(super) struct Moves {
+    /// Per level, the union of the events' relations whose top support level it is.
+    by_top: Vec<Option<u32>>,
+    /// The events' relations, which `by_top` is held to.
+    #[cfg(any(test, feature = "shadow"))]
+    roots: Vec<u32>,
+}
+
+impl Moves {
+    /// The moves of `r`, their unions made in its relations.
+    pub(super) fn of(r: &mut Reached) -> Result<Moves, Stop> {
+        let dom: Vec<usize> = (0..r.top_first.len()).map(|l| r.mdd.dom(l)).collect();
+        let mut memo = FastMap::default();
+        let mut by_top: Vec<Option<u32>> = vec![None; dom.len()];
+        let roots = r.roots.iter().copied().filter(|&x| x != IDENTITY);
+        for root in roots.clone() {
+            let at = &mut by_top[r.rels.level(root)];
+            *at = Some(match *at {
+                None => root,
+                Some(old) => r.rels.merge(old, root, &dom, &mut memo),
+            });
+        }
+        match r.rels.report() {
+            true => Ok(Moves {
+                by_top,
+                #[cfg(any(test, feature = "shadow"))]
+                roots: roots.collect(),
+            }),
+            false => Err(Stop::Wide),
+        }
+    }
+}
+
 /// The states of R that hold a present slot at `levels[0]` whose column at `levels[1]` holds
 /// `value` and no path moves off it: the states of `A` outside the least `X` above.
 fn stuck_set(
     ops: &mut Ops,
     whole: u32,
-    roots: &[u32],
+    moves: &Moves,
     levels: [usize; 2],
     value: u8,
 ) -> Result<u32, Stop> {
     let present = ops.select(whole, levels[0], PRESENT);
     let a = ops.select(present, levels[1], value);
-    if a == EMPTY {
-        return match ops.m.full {
-            true => Err(Stop::Wide),
-            false => Ok(EMPTY),
-        };
-    }
     let rest = ops.minus(whole, a);
     let mut leave = EMPTY;
-    for &root in roots {
-        let p = ops.pre(rest, root);
-        let p = ops.and(a, p);
+    for &root in moves.by_top.iter().flatten() {
+        let p = ops.within(a, rest, root);
         leave = ops.m.union(leave, p);
     }
-    without_path_to(ops, a, roots, leave)
+    #[cfg(any(test, feature = "shadow"))]
+    reference::check_leave(ops, (a, rest), &moves.roots, leave);
+    without_path_to(ops, a, moves, leave)
 }
 
 /// The states of `a` with a path inside `a` into `to`, a subset of `a`: the backward closure of
 /// `to` within `a` (`SetClosure.lean::grow_iff`).
-pub(super) fn into(ops: &mut Ops, a: u32, roots: &[u32], to: u32) -> Result<u32, Stop> {
-    let mut x = to;
-    // Chaotic iteration: each relation's pre-image joins at once.
-    loop {
-        let before = x;
-        for &root in roots {
-            let p = ops.pre(x, root);
-            let p = ops.and(a, p);
-            x = ops.m.union(x, p);
-        }
-        if ops.m.full {
-            return Err(Stop::Wide);
-        }
-        if x == before {
-            return Ok(x);
-        }
+pub(super) fn into(ops: &mut Ops, a: u32, moves: &Moves, to: u32) -> Result<u32, Stop> {
+    let paths = ops.closed(a, to, &moves.by_top);
+    #[cfg(any(test, feature = "shadow"))]
+    reference::check_paths(ops, (a, to), &moves.roots, paths);
+    match ops.m.full {
+        true => Err(Stop::Wide),
+        false => Ok(paths),
     }
 }
 
-/// `a` minus the backward closure of `leave` within `a`.
-fn without_path_to(ops: &mut Ops, a: u32, roots: &[u32], leave: u32) -> Result<u32, Stop> {
-    let leave = into(ops, a, roots, leave)?;
-    let stuck = ops.minus(a, leave);
+/// `a` minus the backward closure of `leave`, a subset of it, within `a`.
+fn without_path_to(ops: &mut Ops, a: u32, moves: &Moves, leave: u32) -> Result<u32, Stop> {
+    let paths = into(ops, a, moves, leave)?;
+    let stuck = ops.minus(a, paths);
     match ops.m.full {
         true => Err(Stop::Wide),
         false => Ok(stuck),
