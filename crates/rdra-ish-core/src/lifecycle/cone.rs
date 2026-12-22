@@ -228,6 +228,23 @@ impl TransitionSystem {
         self.step_cells_but(action, binding, |_| false)
     }
 
+    /// The cells `is_candidate` reads of a state.
+    pub(crate) fn candidate_cells(
+        &self,
+        param: &crate::lifecycle::types::Param,
+        slot: u8,
+    ) -> Vec<usize> {
+        let exists = self.offset(self.entity(param.entity).exists);
+        let slot = usize::from(slot);
+        match param.role {
+            ParamRole::New => (exists..=exists + slot).collect(),
+            ParamRole::Earlier { .. } => Vec::new(),
+            ParamRole::Existing | ParamRole::Parent { .. } | ParamRole::Triggered => {
+                vec![exists + slot]
+            }
+        }
+    }
+
     /// `step_cells` without the cells of the guards `skip` names: the symbolic
     /// engine adds those of the way it reads them (`symbolic/lift.rs`).
     pub(crate) fn step_cells_but(
@@ -238,15 +255,7 @@ impl TransitionSystem {
     ) -> Vec<usize> {
         let mut out = Vec::new();
         for (param, &slot) in action.params.iter().zip(binding) {
-            let exists = self.offset(self.entity(param.entity).exists);
-            let slot = usize::from(slot);
-            match param.role {
-                ParamRole::New => out.extend(exists..=exists + slot),
-                ParamRole::Earlier { .. } => {}
-                ParamRole::Existing | ParamRole::Parent { .. } | ParamRole::Triggered => {
-                    out.push(exists + slot);
-                }
-            }
+            out.extend(self.candidate_cells(param, slot));
         }
         for (i, g) in action.guards.iter().enumerate() {
             if !skip(i) {

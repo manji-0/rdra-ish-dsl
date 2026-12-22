@@ -249,6 +249,15 @@ impl Mdd {
         self.lvl[n as usize] as usize == level && self.kids(n) == ch
     }
 
+    /// Empties the memo of `union` if it holds over `most` entries.
+    pub(super) fn trim_memo(&mut self, most: usize) {
+        if self.union_memo.len() > most {
+            self.union_memo = HashMap::default();
+            let bytes = self.bytes_with(0, 0, 0);
+            self.fits(bytes);
+        }
+    }
+
     /// Drops every node that no node of `roots` reaches and numbers the rest anew, in the
     /// order they were made, rewriting `roots` to the new numbers. Any other number of a node
     /// is void after it, and the memo of `union` is emptied.

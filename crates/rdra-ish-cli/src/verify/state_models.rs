@@ -44,7 +44,7 @@ const CONTINUE_STATES: u64 = 1_000;
 /// Up to this many states by BFS a run compiles with C1 only (`Jit::C1`): it ends within a
 /// second or two, where C1 saves CPU and start-up time, and C2 would pay off only on a long
 /// run (#309). A cone run's states are not known when it starts, so this is for state models.
-const SMALL_RUN_STATES: usize = 10_000;
+const SMALL_RUN_STATES: u128 = 10_000;
 
 /// One cone's `StateModel_` module, printed and written into the spec dir.
 pub(super) struct StateModelJob {
@@ -55,7 +55,7 @@ pub(super) struct StateModelJob {
     pub(super) deadlocks: Vec<String>,
     pub(super) witnesses: Vec<String>,
     /// BFS's state count.
-    states: usize,
+    states: u128,
     /// The bytes of the module: TLC's heap follows it (`TlcHeap::of`).
     module_bytes: u64,
     /// What the print-time checks found wrong with the module (`TlaBundle::faults`): TLC
@@ -523,7 +523,7 @@ mod tests {
         (ts, reduced)
     }
 
-    fn job(system: TransitionSystem, states: usize) -> StateModelJob {
+    fn job(system: TransitionSystem, states: u128) -> StateModelJob {
         StateModelJob {
             module: "StateModel_Order".to_string(),
             witnesses_cfg: "StateModel_Order_witnesses".to_string(),

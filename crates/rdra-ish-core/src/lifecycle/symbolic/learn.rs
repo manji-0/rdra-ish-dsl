@@ -44,12 +44,13 @@ use super::meter::{boxed, table, vec, Meter, Part, Slot};
 use super::order::{force, least};
 use super::saturate::{Rels, Sat};
 
+mod blocked;
 mod covers;
 mod live;
 mod reference;
 mod split;
 
-pub(super) use covers::every_asked;
+pub(super) use covers::{every_asked, Asks};
 use live::Live;
 pub(super) use split::{compose, Split};
 
@@ -201,9 +202,8 @@ pub(super) struct Reached {
     /// Per group, its action (`None` for the class moves of a reduced system) and the cells
     /// it reads, by descending level. A plain system has one group per action, in action order.
     pub(super) groups: Vec<(Option<ActId>, Vec<usize>)>,
-    /// Per group, the projections asked of the move generator whose two calls passed the
-    /// two-fill check, which the certificate reads (`certify.rs`).
-    pub(super) asked: Vec<FastSet<Bytes>>,
+    /// The projections each group asked, which the certificate reads (`certify.rs`).
+    pub(super) asked: Asks,
     /// The events learned, in the order first learned, and the relation of each in `rels`.
     pub(super) events: Vec<Event>,
     pub(super) rels: Rels,
@@ -283,10 +283,12 @@ enum Kind {
     Class,
 }
 
-/// A group: what it asks, the cells it reads, by descending level, and the projections asked.
+/// A group: what it asks, and the cells it reads, by descending level.
 struct Group {
     kind: Kind,
     reads: Vec<usize>,
+    /// The projections the rounds asked. The pass keeps its own as diagrams (`covers::Asked`),
+    /// and here only the one projection of a group that reads nothing.
     asked: FastSet<Box<[u8]>>,
 }
 
@@ -405,7 +407,7 @@ fn split_all(
 const MOST_PARTS: usize = 4096;
 
 /// The most ways of one action at one binding for the engine to learn them apart.
-const MOST_WAYS: usize = 64;
+const MOST_WAYS: usize = 128;
 
 /// Every binding of params with `sizes` slots each, the last param varying fastest, as
 /// `TransitionSystem::bindings` lists them.
@@ -486,6 +488,9 @@ pub(crate) enum Order {
     /// The actions' supports, then each cell moved where the reads of the actions' ways
     /// (`parts_of`) span the fewest levels in all (`order::sift`).
     Ways,
+    /// Each row's cells side by side, the rows of an entity side by side: the entities and the
+    /// cells of a row as they come in the actions' order.
+    Rows,
 }
 
 impl Order {
@@ -509,8 +514,8 @@ impl Order {
     pub(crate) fn all(ts: &TransitionSystem) -> Vec<Order> {
         match Order::of(ts) {
             _ if actions_only() => vec![Order::Actions],
-            Order::Bindings => vec![Order::Bindings, Order::Ways, Order::Actions],
-            first => vec![first, Order::Ways],
+            Order::Bindings => vec![Order::Bindings, Order::Rows, Order::Ways, Order::Actions],
+            first => vec![first, Order::Rows, Order::Ways],
         }
     }
 }
@@ -580,6 +585,35 @@ fn way_reads(
     out.into_iter().collect()
 }
 
+/// The cells of `flat` with each row's side by side (`Order::Rows`), top first.
+fn by_rows(ts: &TransitionSystem, flat: &Layout) -> Vec<usize> {
+    let mean = |cells: &mut dyn Iterator<Item = usize>| -> usize {
+        let (sum, n) = cells.fold((0, 0), |(s, n), c| (s + flat.level_of[c], n + 1));
+        1000 * sum / usize::max(n, 1)
+    };
+    // Per cell, where its entity goes, its slot, and where its var goes.
+    let mut key = vec![(0, 0, 0, 0, 0); ts.width];
+    let cells_of = |v| ts.offset(v)..ts.offset(v) + ts.slots_of(&ts.var(v).kind);
+    for v in ts.var_ids() {
+        let e = ts.var(v).kind.entity();
+        let of_entity = |w: &crate::lifecycle::types::VarId| ts.var(*w).kind.entity() == e;
+        let entity = mean(&mut ts.var_ids().filter(of_entity).flat_map(cells_of));
+        let var = mean(&mut cells_of(v));
+        for (slot, c) in cells_of(v).enumerate() {
+            key[c] = (
+                usize::MAX - entity,
+                e.map_or(0, |e| e.0.into()),
+                slot,
+                usize::MAX - var,
+                c,
+            );
+        }
+    }
+    let mut out: Vec<usize> = (0..ts.width).collect();
+    out.sort_by_key(|&c| key[c]);
+    out
+}
+
 impl Layout {
     /// The layout of `ts`, its cells ordered by FORCE over `supports`, the groups' or their
     /// bindings' (`Order`).
@@ -646,10 +680,10 @@ impl Budget {
     /// A cone's run under a state cap of `states`, which explicit BFS could finish at
     /// `bfs_most` states at the most: up to `work` units, the work budget (`super::work_of`),
     /// and the cost guard.
-    pub(super) fn run(work: u128, states: usize, bfs_most: usize) -> Budget {
+    pub(super) fn run(work: u128, states: u128, bfs_most: usize) -> Budget {
         Budget {
             work,
-            states: states as u128,
+            states,
             cost: true,
             bfs_most: bfs_most as u128,
             split: split::on(),
@@ -795,12 +829,27 @@ fn turns(
     let (mut turn, mut i) = (TURN, 0);
     while !runs.is_empty() {
         if i == runs.len() {
+            if turn == TURN {
+                // The order that reached the most states in its first turn goes first.
+                let reached = |run: &Run| run.1.as_ref().map_or(0, |live| live.seen());
+                runs.sort_by_cached_key(|run| std::cmp::Reverse(reached(run)));
+            }
             (turn, i) = (turn.saturating_mul(4), 0);
+            // After its second turn it has what is left of the budget to itself: at 4 times the
+            // turn no two fit in it.
+            if turn > 4 * TURN {
+                turn = u128::MAX;
+                spent += drop_waiting(&mut runs, 0);
+            }
         }
         // A pass may hold four times as much by the end of its turn. Where the pool has no room
-        // for that, the waiting passes give theirs back, and start over at their next turn.
+        // for that, the waiting passes give theirs back and start over at their next turn, but
+        // after the first turns the order that reached the most states goes on alone.
         let grown = runs[i].1.as_ref().map_or(0, |live| 3 * live.held());
         if memory.is_some_and(|pool| pool.left() < grown) {
+            if i > 0 && turn > TURN {
+                (turn, i) = (u128::MAX, 0);
+            }
             spent += drop_waiting(&mut runs, i);
         }
         let others = spent + runs.iter().map(work_of).sum::<u128>() - work_of(&runs[i]);
@@ -974,6 +1023,10 @@ fn rounds<'a>(
     let (mut groups, supports): (Vec<Group>, Vec<Vec<usize>>) = Group::of(ts).into_iter().unzip();
     let layout = match order {
         Order::Actions => Layout::of(ts, &supports),
+        Order::Rows => {
+            let flat = Layout::of(ts, &supports);
+            Layout::ordered(ts, by_rows(ts, &flat))
+        }
         Order::Ways => {
             let flat = Layout::of(ts, &supports);
             let ways = way_reads(ts, &groups, &supports, &flat);
@@ -1219,7 +1272,7 @@ fn rounds<'a>(
             fails,
             work: 0,
         },
-        steps: None,
+        pass: None,
     };
     let spent = Before {
         calls,
@@ -1256,8 +1309,9 @@ struct Learned<'a> {
     split: bool,
     held: [Slot; 2],
     built: Built,
-    /// The steps of the pass that closed the set; `None` when the rounds did.
-    steps: Option<u128>,
+    /// The steps of the pass that closed the set, and the projections it asked; `None` when
+    /// the rounds did, whose groups hold them.
+    pass: Option<(u128, Asks)>,
 }
 
 impl Learned<'_> {
@@ -1275,9 +1329,13 @@ impl Learned<'_> {
             split,
             held,
             built,
-            steps,
+            pass,
         } = self;
-        let live = steps.is_some();
+        let live = pass.is_some();
+        let (steps, asked) = pass.unwrap_or_else(|| {
+            let rows = (groups.iter_mut()).map(|g| std::mem::take(&mut g.asked));
+            (0, Asks::Rows(rows.collect()))
+        });
         let Built {
             rels, roots, fails, ..
         } = built;
@@ -1293,21 +1351,14 @@ impl Learned<'_> {
         let [fill, _] = learner.fills;
         Ok(Reached {
             count,
-            work: work(
-                spent.calls as u128,
-                spent.relwork,
-                m.made(),
-                steps.unwrap_or(0),
-            ),
+            work: work(spent.calls as u128, spent.relwork, m.made(), steps),
             nodes: m.made(),
             peak: m.peak(),
             mdd: m,
             root: cur,
             top_first: layout.top_first,
             level_of: layout.level_of,
-            asked: (groups.iter_mut())
-                .map(|g| std::mem::take(&mut g.asked))
-                .collect(),
+            asked,
             groups: (groups.into_iter())
                 .map(|g| (g.kind.act(), g.reads))
                 .collect(),

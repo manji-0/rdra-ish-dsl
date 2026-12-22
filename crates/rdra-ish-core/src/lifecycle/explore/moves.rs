@@ -629,17 +629,19 @@ impl TransitionSystem {
     /// Whether each of `action`'s params can take its slot in `params` in `s`: the slot is one
     /// of its `candidate_slots`.
     fn binds(&self, action: &Action, params: &[u8], s: &StateSlice) -> bool {
-        let candidate = |p: &Param, slot: u8| {
-            let exists = self.entity(p.entity).exists;
-            let at = usize::from(slot);
-            let wanted = p.role.binds_exists();
-            at < self.slots(p.entity)
-                && wanted.is_none_or(|w| s.get(self, exists, at) == w)
-                && (p.role != ParamRole::New
-                    || (0..at).all(|j| s.get(self, exists, j) != Value::ABSENT))
-        };
         params.len() == action.params.len()
-            && (action.params.iter().zip(params)).all(|(p, &slot)| candidate(p, slot))
+            && (action.params.iter().zip(params)).all(|(p, &slot)| self.is_candidate(p, slot, s))
+    }
+
+    /// Whether `slot` is one of `p`'s `candidate_slots` in `s`.
+    pub(crate) fn is_candidate(&self, p: &Param, slot: u8, s: &StateSlice) -> bool {
+        let exists = self.entity(p.entity).exists;
+        let at = usize::from(slot);
+        let wanted = p.role.binds_exists();
+        at < self.slots(p.entity)
+            && wanted.is_none_or(|w| s.get(self, exists, at) == w)
+            && (p.role != ParamRole::New
+                || (0..at).all(|j| s.get(self, exists, j) != Value::ABSENT))
     }
 
     /// The moves of `each_bound_move` at `params` for which `over` holds of each guard it

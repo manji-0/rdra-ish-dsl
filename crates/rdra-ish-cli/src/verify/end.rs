@@ -348,7 +348,7 @@ mod tests {
         for (inner, expected) in [(lift, (1, 0)), (closure, (0, 1))] {
             let cone = BfsCone::Classes {
                 run: Some(Box::new(inner)),
-                states: run.states.len(),
+                states: run.states.len() as u128,
                 before: None,
             };
             assert_eq!(cone.verdict(), Some(Outcome::ToolError));

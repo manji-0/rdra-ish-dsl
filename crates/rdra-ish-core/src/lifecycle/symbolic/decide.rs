@@ -159,7 +159,7 @@ impl Fallback {
 /// target's findings, each finding with a trace the engine found (`witness.rs`).
 pub(crate) struct Decided {
     /// At most `Caps::states`.
-    pub(crate) count: usize,
+    pub(crate) count: u128,
     /// Each violated rule, then each violated assert, in the system's order, the first of each
     /// name. A reader reads them by name (`TransitionSystem::verdict`), not by their order,
     /// which in an explicit run is the order found.
@@ -182,7 +182,7 @@ pub(crate) struct Decided {
 
 impl Decided {
     /// A cone of `count` states with no finding.
-    pub(super) fn counted(count: usize, certified: Duration, work: u128) -> Decided {
+    pub(super) fn counted(count: u128, certified: Duration, work: u128) -> Decided {
         Decided {
             count,
             diags: Vec::new(),
@@ -507,7 +507,7 @@ fn decide_in(
             &every[..]
         }
     };
-    let count = usize::try_from(reached.count).expect("a count within the state cap");
+    let count = reached.count;
     let work = reached.work;
     // The readers read a set that holds every reachable state, and nothing more once its count
     // is explicit BFS's.
@@ -603,7 +603,7 @@ pub(super) fn counted(
     let room = super::Room::of(caps);
     let budget = Budget::run(
         super::work_of(caps),
-        caps.states,
+        caps.most_counted(),
         room.most_states(sys, graph),
     );
     let budget = match how {
@@ -614,13 +614,12 @@ pub(super) fn counted(
     let mut seen = 0;
     let got = reach_among(sys, budget, orders, caps.memory, &mut seen);
     *most_seen = seen.max(*most_seen);
-    let reached = got.map_err(|why| match seen > caps.states as u128 {
+    let reached = got.map_err(|why| match seen > caps.most_counted() {
         true => Fallback::StateCap,
         false => Fallback::GaveUp(why),
     })?;
     *closed = Some(reached.order);
-    // Compared before it narrows: a count past `usize` is past every cap.
-    if reached.count > caps.states as u128 {
+    if reached.count > caps.most_counted() {
         return Err(Fallback::StateCap);
     }
     // Without the guard the cone is one explicit BFS cannot finish, whatever the estimate:

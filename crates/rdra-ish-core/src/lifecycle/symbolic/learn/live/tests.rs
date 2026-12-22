@@ -40,7 +40,7 @@ fn the_pass_reaches_what_explicit_bfs_reaches() {
         let ts = system(rel);
         let run = ts.clone().run(Caps::new(usize::MAX, 200_000));
         assert!(run.complete, "{rel}");
-        for order in [Order::Actions, Order::Bindings, Order::Ways] {
+        for order in [Order::Actions, Order::Bindings, Order::Rows, Order::Ways] {
             for turn in [WORK, 500] {
                 let begun = rounds(&ts, budget(WORK, true), refinement(), order, None, &mut 0);
                 let Ok(Begun::Live(mut live)) = begun else {
@@ -95,7 +95,7 @@ fn the_readers_read_every_move_the_pass_learned() {
 #[test]
 fn the_orders_share_the_budget_and_the_pool() {
     let ts = system(SAMPLES[2]);
-    let orders = [Order::Bindings, Order::Ways, Order::Actions];
+    let orders = [Order::Bindings, Order::Rows, Order::Ways, Order::Actions];
     let among = |work, memory| reach_among(&ts, budget(work, true), &orders, memory, &mut 0);
     let whole = among(WORK, None).expect("within the budget");
     let most = whole.meter().most();
@@ -110,4 +110,34 @@ fn the_orders_share_the_budget_and_the_pool() {
     let short = pool(most / 4);
     assert_eq!(among(WORK, Some(short)).err(), Some(GaveUp::Memory));
     assert_eq!(short.held(), 0);
+}
+
+/// Over every row of a group's cells, reachable or not, the rows its guards rule out before
+/// anything is asked have no move, and on these samples they are most of the rows with none.
+#[test]
+fn the_guards_rule_out_only_rows_with_no_move() {
+    let (mut out, mut still) = (0, 0);
+    for rel in SAMPLES {
+        let ts = system(rel);
+        let begun = rounds(
+            &ts,
+            budget(WORK, true),
+            refinement(),
+            Order::Rows,
+            None,
+            &mut 0,
+        );
+        let Ok(Begun::Live(live)) = begun else {
+            panic!("{rel}: no guard keeps the rounds");
+        };
+        for gi in 0..live.groups.len() {
+            for (row, blocked) in live.every_row(gi, 4096) {
+                let moves = live.moves_from(gi, &row);
+                assert!(!blocked || moves == 0, "{rel}: group {gi} at {row:?}");
+                out += usize::from(blocked);
+                still += usize::from(!blocked && moves == 0);
+            }
+        }
+    }
+    assert!(out > 10 * still, "{out} ruled out, {still} left");
 }

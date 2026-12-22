@@ -32,6 +32,9 @@
 
 ### Fixed
 
+- A cone of more than 18,446,744,073,709,551,615 states (2^64 - 1) that the symbolic engine
+  counted ended as one past the state cap, with no `--max-states` given. It is decided now, and
+  its whole count is printed.
 - BFS no longer slows to a near stop on some cones of more than about 60 million states. Its
   table of states placed them by a hash bit that every state of such a cone could share, so
   half the table stayed empty and each look-up scanned the full half. A panel of 27 flags
@@ -49,10 +52,11 @@
 
 - The symbolic engine closes a large set in one pass that learns the moves as it goes, in place
   of rounds that each built every relation and saturated the whole set again; it tries up to
-  three orders of the cells in turns, within one work budget; and it reads deadlocks and checks
+  four orders of the cells in turns, within one work budget; and it reads deadlocks and checks
   its certificate in one walk each. insurance-claim-ops' `Investigation` at three instances
-  (6.04 × 10^12 states) takes 20 s in place of 106 s, and at four (1.24 × 10^18 states) it is
-  decided in 146 s, where it ended `not decided` after 690 s (`--memory 5GiB`, 4 cores). A cone
+  (6.04 × 10^12 states) takes 18 s in place of 106 s, and at four (1.24 × 10^18 states) it is
+  decided in 51 s, where it ended `not decided` after 690 s (`--memory 5GiB`, 4 cores). At five
+  (5.03 × 10^23 states) it is decided in 942 s at `--memory 8GiB`. A cone
   within the cost guard runs as before
   ([one pass past the guard](docs/design/symbolic-engine.md#one-pass-past-the-guard)).
 - The work budget of the sub-lifecycle a reduction reads now bounds the merging of its states

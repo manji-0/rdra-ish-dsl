@@ -15,14 +15,14 @@ pub(super) const NONE: u32 = u32::MAX;
 /// The set's nodes projected onto the groups' reads, in one diagram the groups share. A level of
 /// that diagram is a tail of some group's reads: the levels it reads from one down. Groups that
 /// read the same cells below a node share the node's projection.
-pub(super) struct Projector {
+pub(in super::super) struct Projector {
     /// Per tail, the level of the set it reads first, and the tail below it, `NONE` below the
-    /// last.
-    pub(super) tails: Vec<(usize, u32)>,
+    /// last, and every row of the tail.
+    pub(super) tails: Vec<(usize, u32, u32)>,
     tail_of: FastMap<(usize, u32), u32>,
     pub(super) p: Mdd,
-    /// Per node of the set's diagram and tail, its projection.
-    pub(super) of: Memo<(u32, u32), u32>,
+    /// Per node of the set's diagram, tail and rows done, the rest of its projection.
+    pub(super) of: Memo<(u32, u32, u32), u32>,
 }
 
 impl Projector {
@@ -36,13 +36,18 @@ impl Projector {
     }
 
     /// The tail that reads `levels`, descending.
-    fn tail(&mut self, m: &Mdd, levels: &[usize]) -> u32 {
+    pub(super) fn tail(&mut self, m: &Mdd, levels: &[usize]) -> u32 {
         levels.iter().rev().fold(NONE, |below, &l| {
             if let Some(&t) = self.tail_of.get(&(l, below)) {
                 return t;
             }
             let t = id32(self.p.add_level(m.dom(l)));
-            self.tails.push((l, below));
+            let every = match below {
+                NONE => ONE,
+                t => self.tails[t as usize].2,
+            };
+            let every = self.p.mk(t as usize, &vec![every; m.dom(l)]);
+            self.tails.push((l, below, every));
             self.tail_of.insert((l, below), t);
             t
         })
@@ -61,29 +66,42 @@ impl Projector {
         self.p.mk(tail as usize, &kids)
     }
 
-    /// The set `n` projected onto the levels of `tail`, none above `n`'s own. Wrong once
-    /// `p` is `full`.
-    fn project(&mut self, m: &Mdd, n: u32, tail: u32) -> u32 {
-        if n == EMPTY || tail == NONE {
-            return n.min(ONE);
+    /// The set `n` projected onto the levels of `tail`, none above `n`'s own, but for the rows
+    /// `done` of `tail`. A part of the diagram whose every projection `done` holds is not
+    /// walked. Wrong once `p` is `full`.
+    pub(super) fn missing(&mut self, m: &Mdd, n: u32, tail: u32, done: u32) -> u32 {
+        if n == EMPTY {
+            return EMPTY;
         }
-        if let Some(&r) = self.of.get(&(n, tail)) {
+        if tail == NONE {
+            return if done == ONE { EMPTY } else { ONE };
+        }
+        let (at, below, every) = self.tails[tail as usize];
+        if done == every {
+            return EMPTY;
+        }
+        if let Some(&r) = self.of.get(&(n, tail, done)) {
             return r;
         }
         let l = m.level(n);
-        let (at, below) = self.tails[tail as usize];
         let r = if l == at {
             let kids: Vec<u32> = (0..m.dom(l))
-                .map(|v| self.project(m, m.kid(n, v), below))
+                .map(|v| {
+                    let done = match done {
+                        EMPTY => EMPTY,
+                        d => self.p.kid(d, v),
+                    };
+                    self.missing(m, m.kid(n, v), below, done)
+                })
                 .collect();
             self.p.mk(tail as usize, &kids)
         } else {
             (0..m.dom(l)).fold(EMPTY, |acc, v| {
-                let k = self.project(m, m.kid(n, v), tail);
+                let k = self.missing(m, m.kid(n, v), tail, done);
                 self.p.union(acc, k)
             })
         };
-        self.p.full |= !self.of.put((n, tail), r);
+        self.p.full |= !self.of.put((n, tail, done), r);
         r
     }
 }
@@ -98,6 +116,25 @@ pub(super) struct Asked {
 }
 
 impl Asked {
+    /// A group that reads `levels`, descending, and asked the rows `asked` of the tail that
+    /// reads them.
+    pub(super) fn of(m: &Mdd, pj: &mut Projector, levels: &[usize], asked: u32) -> Asked {
+        let top = m.dom(levels[0]);
+        let done = match asked {
+            EMPTY => vec![EMPTY; top],
+            n => (0..top).map(|v| pj.p.kid(n, v)).collect(),
+        };
+        Asked {
+            done,
+            ..Asked::new(m, pj, levels)
+        }
+    }
+
+    /// The rows asked, over `whole`, the tail that reads every level of the group.
+    pub(super) fn rows(&self, pj: &mut Projector, whole: u32) -> u32 {
+        pj.p.mk(whole as usize, &self.done)
+    }
+
     /// Nothing asked yet of a group that reads `levels`, descending.
     pub(super) fn new(m: &Mdd, pj: &mut Projector, levels: &[usize]) -> Asked {
         Asked {
@@ -116,10 +153,9 @@ impl Asked {
         (v, n): (usize, u32),
         scratch: &mut Slot,
     ) -> Option<Vec<Vec<u8>>> {
-        let all = pj.project(m, n, self.below);
         let done = self.done[v];
-        let new = pj.p.minus(all, done, &mut FastMap::default());
-        self.done[v] = pj.p.union(done, all);
+        let new = pj.missing(m, n, self.below, done);
+        self.done[v] = pj.p.union(done, new);
         if pj.p.full {
             return None;
         }
@@ -180,7 +216,11 @@ impl Covers {
     }
 
     /// The set of `members`, whose tails are `tails`.
-    pub(super) fn intern(&mut self, tails: &[(usize, u32)], mut members: Vec<(u32, u32)>) -> u32 {
+    pub(super) fn intern(
+        &mut self,
+        tails: &[(usize, u32, u32)],
+        mut members: Vec<(u32, u32)>,
+    ) -> u32 {
         members.sort_unstable();
         members.dedup();
         let members: Members = members.into();
@@ -209,13 +249,14 @@ impl Covers {
         let (members, top) = &self.sets[set as usize];
         let mut out = Vec::with_capacity(members.len());
         let asked = members.iter().all(|&(t, asked)| {
-            let (l, below) = pj.tails[t as usize];
+            let (l, below, _) = pj.tails[t as usize];
             if l < *top {
                 out.push((t, asked));
                 return true;
             }
             let k = pj.p.kid(asked, v);
-            if k != EMPTY && below != NONE {
+            // What the member asked everything of covers any node.
+            if k != EMPTY && below != NONE && k != pj.tails[below as usize].2 {
                 out.push((below, k));
             }
             k != EMPTY
@@ -252,29 +293,75 @@ impl Covers {
     }
 }
 
+/// The projections each group asked of the move generator, whose two calls passed the two-fill
+/// check, or cannot fire from (`blocked.rs`).
+pub(in super::super) enum Asks {
+    /// Per group, its rows: the rounds'.
+    Rows(Vec<FastSet<Bytes>>),
+    /// Per group, the tail that reads its cells and its rows over it: the pass's (`live.rs`).
+    /// A group that reads nothing has the tail `NONE`, and `ONE` once it asked.
+    Sets(Box<Projector>, Vec<(u32, u32)>),
+}
+
+#[cfg(any(test, feature = "shadow"))]
+impl Asks {
+    /// Whether the `g`th group holds `row`.
+    pub(in super::super) fn holds(&self, g: usize, row: &[u8]) -> bool {
+        match self {
+            Asks::Rows(rows) => rows[g].contains(row),
+            Asks::Sets(pj, asked) => {
+                let (_, n) = asked[g];
+                ONE == (row.iter()).fold(n, |n, &v| match n {
+                    EMPTY => EMPTY,
+                    n => pj.p.kid(n, usize::from(v)),
+                })
+            }
+        }
+    }
+}
+
 /// Whether every projection of the set `root` of `m` onto the levels each of `groups` reads,
-/// descending, is among those it asked. Its structures are counted in `m`'s meter; once that is
-/// `over` the answer may be wrong.
-pub(in super::super) fn every_asked<'a>(
+/// descending, is among those `asks` holds of it. Its structures are counted in `m`'s meter;
+/// once that is `over` the answer may be wrong.
+pub(in super::super) fn every_asked(
     m: &Mdd,
     root: u32,
-    groups: impl Iterator<Item = (Vec<usize>, &'a FastSet<Bytes>)>,
+    groups: impl Iterator<Item = Vec<usize>>,
+    asks: &Asks,
 ) -> bool {
-    let mut pj = Projector::new(m);
+    let mut own = Projector::new(m);
+    let (pj, asked): (&Projector, Vec<(u32, u32)>) = match asks {
+        Asks::Sets(pj, asked) => (pj, asked.clone()),
+        Asks::Rows(rows) => {
+            let asked = (groups.zip(rows))
+                .map(|(levels, asked)| {
+                    let tail = own.tail(m, &levels);
+                    let mut rows: Vec<&[u8]> = asked.iter().map(|k| &k[..]).collect();
+                    rows.sort_unstable();
+                    let none = rows.is_empty();
+                    (
+                        tail,
+                        if none {
+                            EMPTY
+                        } else {
+                            own.of_rows(&rows, tail)
+                        },
+                    )
+                })
+                .collect();
+            (&own, asked)
+        }
+    };
+    if root != EMPTY && asked.iter().any(|&(_, rows)| rows == EMPTY) {
+        return false;
+    }
     let mut covers = Covers::new(m);
     // Per level, the groups that read it first: each holds the projections of the nodes there.
     let mut members = vec![Vec::new(); m.levels()];
-    for (levels, asked) in groups {
-        if asked.is_empty() && root != EMPTY {
-            return false;
+    for (tail, rows) in asked {
+        if tail != NONE {
+            members[pj.tails[tail as usize].0].push((tail, rows));
         }
-        let Some(&top) = levels.first() else {
-            continue;
-        };
-        let tail = pj.tail(m, &levels);
-        let mut rows: Vec<&[u8]> = asked.iter().map(|k| &k[..]).collect();
-        rows.sort_unstable();
-        members[top].push((tail, pj.of_rows(&rows, tail)));
     }
     let sets: Vec<u32> = (members.into_iter())
         .map(|members| covers.intern(&pj.tails, members))
@@ -285,7 +372,7 @@ pub(in super::super) fn every_asked<'a>(
         if n <= ONE || !seen.insert(n) {
             continue;
         }
-        if pj.p.full || covers.over || !covers.covered(m, &pj, n, sets[m.level(n)]) {
+        if pj.p.full || covers.over || !covers.covered(m, pj, n, sets[m.level(n)]) {
             return false;
         }
         left.extend_from_slice(m.kids(n));

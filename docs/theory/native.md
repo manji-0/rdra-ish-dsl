@@ -656,7 +656,7 @@ and of the bound escalation of `verify --prove`. `RDRA_ISH_SYMBOLIC=0` stops the
 deciding anything; the count that gates the value-classes retry is still the engine's (A31). The engine
 holds the cone's reachable set `R` as a multi-valued decision diagram over the cone's cells, in
 a variable order computed per system from the read and write sets of its actions or of their
-bindings, or of its actions' ways, whichever closes the set first within a share of the work (`symbolic/order.rs`, `symbolic/learn.rs::Order`, `::reach_among`), and computes it by saturation, in rounds
+bindings, or of its actions' ways, or row by row, whichever closes the set first within a share of the work (`symbolic/order.rs`, `symbolic/learn.rs::Order`, `::reach_among`), and computes it by saturation, in rounds
 (`symbolic/saturate.rs`) while its cost guard applies and past it in one pass that learns as it
 saturates (`symbolic/learn/live.rs`). It learns each
 action's relation from the move generator, which is its only semantics: for each distinct
@@ -679,7 +679,8 @@ apply to it.
 (`symbolic/certify.rs::certify`): (1) every initial state of `C` is in `R`; (2) the image of
 `R` under every learned move lies in `R`, through relations built again from the moves the
 learner recorded; (3) every projection of `R` onto a group's read cells was asked of the move
-generator and passed the two-fill check; on a set learned split, (4) each split event's
+generator and passed the two-fill check, or fails a condition the group's step needs
+(`symbolic/learn/blocked.rs`), so that no step fires from it; on a set learned split, (4) each split event's
 relation is built again as the join of its raw moves and its class part, and no state of `R`
 takes a raw move into a pair of key and written values the rise table does not hold, so the
 learned relation of a split action is the reduced move function's on `R`. Let `L` be the learned relation, and assume `Local`:
@@ -699,11 +700,16 @@ cone's relation (`SymAct.Refine.next_eq`); a group per way a guard holds is cove
 `SymLift.lean`. For equality, saturation builds `R` from the initial states by adding images
 under `L` only, so `R` is the least set that holds them and is closed under `L`; its states
 are `L`-reachable, and the `L` steps from `R` are steps of `C`, so `R = Reach(C)`
-(`SymCert.eq_reach_of_least`). ∎ Three steps are not derived. First, `Local` of the code's
+(`SymCert.eq_reach_of_least`). ∎ Four steps are not derived. First, `Local` of the code's
 groups: the certificate does not check it, and the two-fill check catches a step that reads a
 cell outside its group only where the two fills tell that cell's values apart. Second,
 `hfill`: the certificate does not check it either, and it is read from the code as said above
-(the two fills of `symbolic/learn.rs`, and `GaveUp::OutOfDomain`). Third, that
+(the two fills of `symbolic/learn.rs`, and `GaveUp::OutOfDomain`). Third, that a projection
+the guards rule out has no move: each condition read there is one `each_bound_move` or
+`each_lifted_move` requires, evaluated by the same `eval` on the cells `pred_cells_bound`
+names; `symbolic/learn/live/tests.rs::the_guards_rule_out_only_rows_with_no_move` asks the
+move generator every such row of some samples, and the `symbolic_blocked` twin those of the
+sets a `shadow` build closes. Fourth, that
 saturation computes the least set: `symbolic/tests.rs::saturation_reaches_the_explicit_closure`
 holds it to an explicit closure on random relations,
 `symbolic/learn/live/tests.rs::the_pass_reaches_what_explicit_bfs_reaches` holds the one pass to

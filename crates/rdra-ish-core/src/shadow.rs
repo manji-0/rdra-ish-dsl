@@ -145,13 +145,17 @@ pub(crate) enum Twin {
     SymbolicLive,
     SymbolicStuck,
     SymbolicAsked,
+    /// The first learned relation whose image leaves the engine's set, walked from the level the
+    /// relation starts at.
+    SymbolicImages,
+    SymbolicBlocked,
     ValueClasses,
     CapGrowth,
     Stable,
     DraftMoves,
 }
 
-const TWINS: [(Twin, &str); 64] = [
+const TWINS: [(Twin, &str); 66] = [
     (Twin::EachEnabled, "each_enabled"),
     (Twin::EnableMask, "enable_mask"),
     (Twin::Seen, "seen"),
@@ -212,6 +216,8 @@ const TWINS: [(Twin, &str); 64] = [
     (Twin::SymbolicLive, "symbolic_live"),
     (Twin::SymbolicStuck, "symbolic_stuck"),
     (Twin::SymbolicAsked, "symbolic_asked"),
+    (Twin::SymbolicImages, "symbolic_images"),
+    (Twin::SymbolicBlocked, "symbolic_blocked"),
     (Twin::ValueClasses, "value_classes"),
     (Twin::CapGrowth, "cap_growth"),
     (Twin::Stable, "stable"),

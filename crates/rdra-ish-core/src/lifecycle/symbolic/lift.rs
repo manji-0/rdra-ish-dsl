@@ -54,6 +54,18 @@ pub(super) struct Way {
 }
 
 impl Way {
+    /// The witnesses, each an entity and the slot whose row it takes.
+    pub(super) fn witnesses(&self) -> impl Iterator<Item = (EntId, u8)> + '_ {
+        self.witnesses.iter().copied()
+    }
+
+    /// The parts of guard `g` that all hold this way, each with the slots of its first
+    /// binders; `None` for a guard this way reads whole.
+    pub(super) fn parts(&self, g: usize) -> Option<&[(Pred, Vec<u8>)]> {
+        let (_, parts) = self.guards.iter().find(|(i, _)| *i == g)?;
+        Some(parts)
+    }
+
     /// Whether guard `g` holds this way in `s` (its successor `next`, for a post-state guard)
     /// under `params`, or `None` for a guard this way reads whole.
     pub(super) fn holds(

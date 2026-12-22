@@ -315,6 +315,19 @@ impl<K: Hash + Eq, V> Memo<K, V> {
         self.map.values()
     }
 
+    /// Empties the memo if it holds over `most` entries; how many it dropped.
+    pub(super) fn trim(&mut self, most: usize) -> usize {
+        let n = self.map.len();
+        if n <= most {
+            return 0;
+        }
+        self.map = FastMap::default();
+        if let Some(s) = self.slot.as_mut() {
+            s.set(0);
+        }
+        n
+    }
+
     /// Remembers `value` for `key`; false, remembering nothing, when the meter refused the
     /// growth it takes.
     #[must_use]

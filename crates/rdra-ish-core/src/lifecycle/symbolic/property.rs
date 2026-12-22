@@ -78,7 +78,7 @@ fn decide_in(
     if within && matches!(read.verdict, PropertyVerdict::Violated(_)) {
         return Err(Fallback::Found(Reader::Property));
     }
-    let count = usize::try_from(reached.count).expect("a count within the state cap");
+    let count = reached.count;
     let mut out = Decided::counted(count, certified, reached.work);
     out.property = Some(read);
     Ok(out)
