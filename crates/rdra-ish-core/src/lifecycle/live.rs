@@ -5,9 +5,9 @@
 use std::convert::Infallible;
 
 use super::diag::Diag;
-use super::explore::{Caps, Checks, ComponentRun, LassoFault, PropertyVerdict};
+use super::explore::{Caps, Checks, ComponentRun, LassoFault, PropertyVerdict, ReducedVerdict};
 use super::lasso::Fairness;
-use super::symbolic::{self, LiveSet, NoSet};
+use super::symbolic::{self, LiveSet, NoSet, Stops};
 use super::targets::{guard_capped, met_memory_limit};
 use super::types::Pred;
 use super::work::EngineStop;
@@ -114,64 +114,92 @@ impl LiveRun {
         }
     }
 
-    /// `properties()[i]`, an `eventually` or a `leads_to`, under `fairness`
-    /// (`ComponentRun::decide_liveness`). A set the search leaves undecided is dropped, and the
-    /// run returned is the cone's explicit one; so is one that shows a violation where explicit
-    /// BFS can finish the cone, whose lasso is what prints there.
+    /// `properties()[i]`, an `eventually` or a `leads_to`, under `fairness`, and the run that
+    /// decided it (`decide`).
     pub fn decide_liveness(
         self,
         i: usize,
         fairness: Fairness,
     ) -> (LiveRun, Result<PropertyVerdict, LassoFault>) {
+        let (run, verdict, _) = self.decide(i, fairness, None);
+        (run, verdict)
+    }
+
+    /// `properties()[i]`, an `eventually` or a `leads_to`, under `fairness`
+    /// (`ComponentRun::decide_liveness`). With `cone`, the unreduced cone of this reduced one
+    /// and the property's index there, a violation is decided under `WF_vars(Next)` on this
+    /// cone too (`ComponentRun::decide_liveness_reduced`); `None` when nothing decided that.
+    ///
+    /// On a set, a violation where explicit BFS can finish the cone goes to its explicit run,
+    /// whose lasso is what prints there, unless the property holds under `WF_vars(Next)`,
+    /// where no lasso prints. A set the search leaves undecided is dropped for the explicit
+    /// run too. The run returned is the one that decided.
+    pub fn decide(
+        self,
+        i: usize,
+        fairness: Fairness,
+        cone: Option<(&TransitionSystem, usize)>,
+    ) -> (
+        LiveRun,
+        Result<PropertyVerdict, LassoFault>,
+        Option<ReducedVerdict>,
+    ) {
         let (caps, alone) = (self.caps, self.alone);
-        let (ts, left) = match self.on {
+        let (ts, mut set) = match self.on {
             On::Graph(run) => {
                 let verdict = run.decide_liveness(i, fairness);
-                return (LiveRun::graph(*run, caps), verdict);
-            }
-            On::Set(on) => {
-                let (ts, set) = *on;
-                let fits = set.fits();
-                let got = set.lasso(&ts, i, fairness);
-                if fits && !matches!(got, Ok((_, None))) {
-                    // The explicit run gets the room the set held.
-                    drop(got);
-                    let run = ts.run_live_explicit(caps, caps, alone);
-                    return run.decide_liveness(i, fairness);
-                }
-                match got {
-                    Ok((set, found)) => {
-                        // The graph's search holds the set's verdict to its own (`liveness_twin`).
-                        #[cfg(feature = "shadow")]
-                        if fits {
-                            let caps = Caps {
-                                memory: None,
-                                ..caps
-                            };
-                            let run = ts.clone().run_checking(caps, Checks::none());
-                            let on_graph = run.decide_liveness(i, fairness);
-                            assert!(
-                                matches!(on_graph, Ok(PropertyVerdict::Holds)),
-                                "shadow: symbolic::liveness: the set decides {i} ok, explicit BFS {on_graph:?}"
-                            );
-                        }
-                        let verdict = match found {
-                            None => Ok(PropertyVerdict::Holds),
-                            Some(l) => {
-                                ts.certified_lasso(i, (l.states, &l.actions, l.tail), fairness)
-                            }
-                        };
-                        return (LiveRun::set(ts, set, caps, alone), verdict);
+                let reduced = match (&verdict, cone) {
+                    (Ok(PropertyVerdict::Violated(_)), Some((cone, at))) => {
+                        Some(run.decide_liveness_reduced(i, cone, at))
                     }
-                    Err(left) => (ts, left),
-                }
+                    _ => None,
+                };
+                return (LiveRun::graph(*run, caps), verdict, reduced);
+            }
+            On::Set(on) => *on,
+        };
+        let fits = set.fits();
+        let lasso = match set.lasso(&ts, i, Stops::Fair(fairness)) {
+            Ok(lasso) => lasso,
+            Err(why) => {
+                // The explicit run gets the room the set held.
+                drop(set);
+                let run = match why {
+                    _ if fits => ts.run_live_explicit(caps, caps, alone),
+                    NoSet::Stop(stop) => LiveRun::after_engine(ts, caps, stop.after_capped(true)),
+                    NoSet::Cost => unreachable!("a search has no cost guard"),
+                };
+                return run.decide(i, fairness, cone);
             }
         };
-        let run = match left {
-            NoSet::Stop(stop) => LiveRun::after_engine(ts, caps, stop.after_capped(true)),
-            NoSet::Cost => unreachable!("a search has no cost guard"),
+        let Some(lasso) = lasso else {
+            #[cfg(feature = "shadow")]
+            if fits {
+                held_to_explicit(&ts, caps, i, fairness, None);
+            }
+            let run = LiveRun::set(ts, set, caps, alone);
+            return (run, Ok(PropertyVerdict::Holds), None);
         };
-        run.decide_liveness(i, fairness)
+        let looping = cone.map(|_| set.lasso(&ts, i, Stops::Looping));
+        if fits && !matches!(looping, Some(Ok(None))) {
+            drop(set);
+            let run = ts.run_live_explicit(caps, caps, alone);
+            return run.decide(i, fairness, cone);
+        }
+        #[cfg(feature = "shadow")]
+        if fits {
+            held_to_explicit(&ts, caps, i, fairness, cone);
+        }
+        let reduced = match (looping, cone) {
+            (Some(Ok(None)), _) => Some(ReducedVerdict::Holds),
+            (Some(Ok(Some(l))), Some((cone, at))) => {
+                Some(ts.lifted_verdict((&l.first, &l.steps, l.tail), cone, at))
+            }
+            _ => None,
+        };
+        let (states, actions) = lasso.path();
+        let verdict = ts.certified_lasso(i, (states, &actions, lasso.tail), fairness);
+        (LiveRun::set(ts, set, caps, alone), verdict, reduced)
     }
 
     /// `TransitionSystem::property_vacuity` of `whole`'s property `i` on this run of its cone,
@@ -192,4 +220,37 @@ impl LiveRun {
             }
         }
     }
+}
+
+/// Holds what the set decided where explicit BFS can finish the cone to an explicit run: that
+/// `properties()[i]` holds, or with `cone` that it fails and holds under `WF_vars(Next)`. The
+/// graph's searches hold each verdict to the set's (`symbolic::liveness_twin`).
+#[cfg(feature = "shadow")]
+fn held_to_explicit(
+    ts: &TransitionSystem,
+    caps: Caps,
+    i: usize,
+    fairness: Fairness,
+    cone: Option<(&TransitionSystem, usize)>,
+) {
+    let caps = Caps {
+        memory: None,
+        ..caps
+    };
+    let run = LiveRun::graph(ts.clone().run_checking(caps, Checks::none()), caps);
+    let (_, verdict, reduced) = run.decide(i, fairness, cone);
+    let same = match cone {
+        None => matches!(verdict, Ok(PropertyVerdict::Holds)),
+        Some(_) => matches!(
+            (&verdict, &reduced),
+            (
+                Ok(PropertyVerdict::Violated(_)),
+                Some(ReducedVerdict::Holds)
+            )
+        ),
+    };
+    assert!(
+        same,
+        "shadow: symbolic::liveness: property {i} on the set differs from explicit BFS: {verdict:?} {reduced:?}"
+    );
 }

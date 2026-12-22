@@ -49,7 +49,7 @@ pub(crate) use fit::{bfs_states, Room};
 pub(crate) use learn::GaveUp;
 #[cfg(feature = "shadow")]
 pub(crate) use liveness::twin as liveness_twin;
-pub(crate) use liveness::{LiveSet, NoSet};
+pub(crate) use liveness::{LiveSet, NoSet, Stops};
 pub(crate) use meter::last_held;
 pub(crate) use property::{decide_property, PropertyRead};
 

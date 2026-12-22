@@ -17,6 +17,7 @@ use std::collections::VecDeque;
 use crate::fasthash::FastMap;
 use crate::lifecycle::expr::State;
 use crate::lifecycle::lasso::{Fairness, Loop, Unfair};
+use crate::lifecycle::reduce::Step;
 use crate::lifecycle::trace::ReplayError;
 use crate::lifecycle::types::{ActId, Ltl, Pred};
 use crate::lifecycle::TransitionSystem;
@@ -138,6 +139,44 @@ pub enum Spurious {
 }
 
 impl TransitionSystem {
+    /// What a counterexample of this reduced cone under `WF_vars(Next)`, a path from `first`,
+    /// says of `cone`, the unreduced cone with the property at `cone_i`: lifted, it must replay
+    /// there, fail the property, and pass `unfair_loop`.
+    pub(in crate::lifecycle) fn lifted_verdict(
+        &self,
+        (first, steps, tail): (&State, &[Step], Loop),
+        cone: &TransitionSystem,
+        cone_i: usize,
+    ) -> ReducedVerdict {
+        let lifted = match tail {
+            Loop::Stutter => self.lift_stop(cone, first, steps),
+            Loop::Back { to } => self.lift_cycle(first, &steps[..to - 1], &steps[to - 1..]),
+        };
+        let (states, actions, tail) = match lifted {
+            Ok(lasso) => lasso,
+            Err(why) => return ReducedVerdict::Spurious(why),
+        };
+        let replay = match cone.replay_lasso(states, &actions, tail) {
+            Ok(replay) => replay,
+            // A lifted lasso that is no run of the semantic reference is a fault of the system
+            // both are read from, not a spurious counterexample (C20).
+            Err(e @ ReplayError::Reference(_)) => {
+                return ReducedVerdict::Fault(LassoFault::Replay(e))
+            }
+            Err(_) => return ReducedVerdict::Spurious(Spurious::Fails),
+        };
+        let Some(diag) = cone.explain_property(cone_i, &replay) else {
+            return ReducedVerdict::Spurious(Spurious::Fails);
+        };
+        if cone
+            .unfair_loop(cone_i, &replay, Fairness::WfNext)
+            .is_some()
+        {
+            return ReducedVerdict::Spurious(Spurious::Fails);
+        }
+        ReducedVerdict::Violated(Box::new(diag))
+    }
+
     /// The violation of `properties()[i]` a search claims with the lasso `states`, `actions`
     /// and `tail` (`replay_lasso`): it replays through `moves`, fails the property
     /// (`explain_property`), and passes `unfair_loop` under `fairness`, or it is a
@@ -171,7 +210,12 @@ impl ComponentRun {
         let found = self.liveness_search(i, StopRule::Fair(fairness));
         let found = found.map_err(LassoFault::Search)?;
         #[cfg(feature = "shadow")]
-        crate::lifecycle::symbolic::liveness_twin(self, i, fairness, found.is_some());
+        crate::lifecycle::symbolic::liveness_twin(
+            self,
+            i,
+            crate::lifecycle::symbolic::Stops::Fair(fairness),
+            found.is_some(),
+        );
         let Some((fair, avoid, start)) = found else {
             return Ok(match self.complete {
                 true => PropertyVerdict::Holds,
@@ -207,6 +251,13 @@ impl ComponentRun {
             Ok(found) => found,
             Err(fault) => return ReducedVerdict::Fault(LassoFault::Search(fault)),
         };
+        #[cfg(feature = "shadow")]
+        crate::lifecycle::symbolic::liveness_twin(
+            self,
+            i,
+            crate::lifecycle::symbolic::Stops::Looping,
+            found.is_some(),
+        );
         let Some((fair, avoid, start)) = found else {
             return match self.complete {
                 true => ReducedVerdict::Holds,
@@ -222,44 +273,9 @@ impl ComponentRun {
                 self.states.at(e.to as usize).into_state(),
             )
         };
-        let lifted = match tail {
-            Loop::Stutter => {
-                let prefix: Vec<_> = walk.iter().map(step).collect();
-                ts.lift_stop(cone, &self.states.at(first as usize).into_state(), &prefix)
-            }
-            Loop::Back { to } => {
-                let prefix: Vec<_> = walk[..to - 1].iter().map(step).collect();
-                let cycle: Vec<_> = walk[to - 1..].iter().map(step).collect();
-                ts.lift_cycle(
-                    &self.states.at(first as usize).into_state(),
-                    &prefix,
-                    &cycle,
-                )
-            }
-        };
-        let (states, actions, tail) = match lifted {
-            Ok(lasso) => lasso,
-            Err(why) => return ReducedVerdict::Spurious(why),
-        };
-        let replay = match cone.replay_lasso(states, &actions, tail) {
-            Ok(replay) => replay,
-            // A lifted lasso that is no run of the semantic reference is a fault of the system
-            // both are read from, not a spurious counterexample (C20).
-            Err(e @ ReplayError::Reference(_)) => {
-                return ReducedVerdict::Fault(LassoFault::Replay(e))
-            }
-            Err(_) => return ReducedVerdict::Spurious(Spurious::Fails),
-        };
-        let Some(diag) = cone.explain_property(cone_i, &replay) else {
-            return ReducedVerdict::Spurious(Spurious::Fails);
-        };
-        if cone
-            .unfair_loop(cone_i, &replay, Fairness::WfNext)
-            .is_some()
-        {
-            return ReducedVerdict::Spurious(Spurious::Fails);
-        }
-        ReducedVerdict::Violated(Box::new(diag))
+        let steps: Vec<Step> = walk.iter().map(step).collect();
+        let first = self.states.at(first as usize).into_state();
+        ts.lifted_verdict((&first, &steps, tail), cone, cone_i)
     }
 
     /// The search of the binding whose failing triggered state BFS found first, the first

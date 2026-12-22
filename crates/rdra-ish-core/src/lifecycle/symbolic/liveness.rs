@@ -28,6 +28,7 @@ use crate::fasthash::FastMap;
 use crate::lifecycle::explore::Caps;
 use crate::lifecycle::expr::{State, StateSlice};
 use crate::lifecycle::lasso::{Fairness, Loop};
+use crate::lifecycle::reduce::Step;
 use crate::lifecycle::types::{ActId, Ltl, Pred, Property};
 use crate::lifecycle::work::{EngineStop, OverWork};
 use crate::lifecycle::TransitionSystem;
@@ -44,13 +45,35 @@ use super::witness;
 #[cfg(test)]
 mod tests;
 
-/// A path of a system from an initial state, `actions[k]` taking `states[k]` to
-/// `states[k + 1]`, and how it goes on: with `Loop::Back` the last action takes the last
-/// state back.
+/// A path of a system from `first`, an initial state, and how it goes on: with `Loop::Back`
+/// the last step returns to the state the loop starts at.
 pub(crate) struct Lasso {
-    pub(crate) states: Vec<State>,
-    pub(crate) actions: Vec<ActId>,
+    pub(crate) first: State,
+    pub(crate) steps: Vec<Step>,
     pub(crate) tail: Loop,
+}
+
+impl Lasso {
+    /// Its states, the one a loop returns to once, and its actions
+    /// (`TransitionSystem::certified_lasso`).
+    pub(crate) fn path(&self) -> (Vec<State>, Vec<ActId>) {
+        let mut states: Vec<State> = std::iter::once(self.first.clone())
+            .chain(self.steps.iter().map(|s| s.2.clone()))
+            .collect();
+        if matches!(self.tail, Loop::Back { .. }) {
+            states.pop();
+        }
+        (states, self.steps.iter().map(|s| s.0).collect())
+    }
+}
+
+/// Where a behavior may stop, as `StopRule` of `explore/liveness.rs`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Stops {
+    Fair(Fairness),
+    /// `WF_vars(Next)` on a reduced system: also at a class that can loop inside itself
+    /// (`Reduction::can_loop`).
+    Looping,
 }
 
 /// A fair instance some event steps (`Property::fair_instance`).
@@ -170,18 +193,18 @@ impl LiveSet {
         self.reached.count
     }
 
-    /// `lasso` within the work budget, and this set back.
+    /// `lasso` within the work budget. After an `Err` the set answers no further search.
     pub(crate) fn lasso(
-        mut self,
+        &mut self,
         ts: &TransitionSystem,
         i: usize,
-        fairness: Fairness,
-    ) -> Result<(LiveSet, Option<Lasso>), NoSet> {
+        rule: Stops,
+    ) -> Result<Option<Lasso>, NoSet> {
         let made = self.reached.mdd.made();
         self.reached
             .mdd
             .make_at_most(made.saturating_add(self.room));
-        let found = lasso(ts, &mut self.reached, i, fairness);
+        let found = lasso(ts, &mut self.reached, i, rule);
         self.room = (self.room).saturating_sub(self.reached.mdd.made() - made);
         self.reached.mdd.make_at_most(usize::MAX);
         if super::stats() {
@@ -190,11 +213,15 @@ impl LiveSet {
                 Ok(Some(_)) => "fails",
                 Err(_) => "stopped",
             };
-            eprintln!("symbolic: liveness {what} fits={}", self.fits);
+            let looping = match rule {
+                Stops::Looping => " rule=looping",
+                Stops::Fair(_) => "",
+            };
+            eprintln!("symbolic: liveness {what} fits={}{looping}", self.fits);
         }
         match found {
             _ if self.reached.meter().over() => Err(NoSet::MEMORY),
-            Ok(found) => Ok((self, found)),
+            Ok(found) => Ok(found),
             Err(_) if self.reached.mdd.past_made => {
                 Err(NoSet::at_work(self.work, self.reached.count))
             }
@@ -260,14 +287,9 @@ fn meets(ts: &TransitionSystem, r: &Reached, i: usize, pred: &Pred) -> Result<bo
 /// set it finished, the property fails exactly when it is `violated`, by a lasso that certifies
 /// itself.
 #[cfg(feature = "shadow")]
-pub(crate) fn twin(
-    run: &crate::lifecycle::ComponentRun,
-    i: usize,
-    fairness: Fairness,
-    violated: bool,
-) {
+pub(crate) fn twin(run: &crate::lifecycle::ComponentRun, i: usize, rule: Stops, violated: bool) {
     let ts = &run.system;
-    let read = fairness == Fairness::Plain || ts.reduction().is_none();
+    let read = rule != Stops::Fair(Fairness::WfNext) || ts.reduction().is_none();
     if !run.complete || !read || !super::enabled() {
         return;
     }
@@ -277,22 +299,24 @@ pub(crate) fn twin(
         return;
     };
     let room = usize::try_from(work).unwrap_or(usize::MAX);
-    let Ok((_, found)) = (LiveSet {
+    let Ok(found) = (LiveSet {
         reached,
         work,
         room,
         fits: false,
     })
-    .lasso(ts, i, fairness) else {
+    .lasso(ts, i, rule) else {
         return;
     };
     let name = &ts.properties()[i].name;
     assert!(
         found.is_some() == violated,
-        "shadow: symbolic::liveness: {name} under {fairness:?}: explicit BFS finds it violated={violated}, the engine's set does not agree",
+        "shadow: symbolic::liveness: {name} under {rule:?}: explicit BFS finds it violated={violated}, the engine's set does not agree",
     );
-    if let Some(l) = found {
-        let got = ts.certified_lasso(i, (l.states, &l.actions, l.tail), fairness);
+    // A lasso under `Looping` certifies itself once lifted, or is spurious.
+    if let (Some(l), Stops::Fair(fairness)) = (found, rule) {
+        let (states, actions) = l.path();
+        let got = ts.certified_lasso(i, (states, &actions, l.tail), fairness);
         assert!(
             got.is_ok(),
             "shadow: symbolic::liveness: the lasso of {name} under {fairness:?} fails its check: {got:?}"
@@ -301,16 +325,20 @@ pub(crate) fn twin(
     crate::shadow::compared(crate::shadow::Twin::SymbolicLiveness);
 }
 
-/// `properties()[i]`, an `eventually` or a `leads_to`, on R under `fairness`: a lasso that
+/// `properties()[i]`, an `eventually` or a `leads_to`, on R under `rule`: a lasso that
 /// breaks it, or `None` when it holds. With `Fairness::WfNext` `ts` is a plain system: on a
-/// reduced one a class that loops inside itself is a stop too, which this does not read.
+/// reduced one a class that loops inside itself is a stop too, which `Stops::Looping` reads.
 fn lasso(
     ts: &TransitionSystem,
     r: &mut Reached,
     i: usize,
-    fairness: Fairness,
+    rule: Stops,
 ) -> Result<Option<Lasso>, Stop> {
-    assert!(fairness == Fairness::Plain || ts.reduction().is_none());
+    assert!(match rule {
+        Stops::Fair(Fairness::Plain) => true,
+        Stops::Fair(Fairness::WfNext) => ts.reduction().is_none(),
+        Stops::Looping => ts.reduction().is_some(),
+    });
     let p = &ts.properties()[i];
     let kept = cyclic(ts, r);
     if r.meter().over() {
@@ -342,13 +370,21 @@ fn lasso(
         fair[at].moves.push(root);
         fair[at].cyclic.extend(*kept);
     }
+    let looping = match (rule, ts.reduction()) {
+        (Stops::Looping, Some(red)) => Some(rows_where(r, &red.class_cells(ts), |s| {
+            red.class(ts, s).is_some_and(|c| red.can_loop(c))
+        })?),
+        _ => None,
+    };
     let search = Search {
         ts,
         p,
         every,
         loops: kept.into_iter().flatten().collect(),
         fair,
-        fairness,
+        rule,
+        looping,
+        level_of: r.level_of.clone(),
         levels: r.level_of.len(),
         paths: witness::Search::new(ts, r),
     };
@@ -380,7 +416,10 @@ struct Search<'a> {
     every: Vec<u32>,
     loops: Vec<u32>,
     fair: Vec<Instance>,
-    fairness: Fairness,
+    rule: Stops,
+    /// The classes that can loop, under `Stops::Looping`.
+    looping: Option<Rows>,
+    level_of: Vec<usize>,
     levels: usize,
     paths: witness::Search,
 }
@@ -408,11 +447,20 @@ impl Search<'_> {
         let enabled: Vec<u32> = (self.fair.iter())
             .map(|a| steps.pre_any(ops, whole, &a.moves, f))
             .collect();
-        let stops = match self.fairness {
-            Fairness::Plain => enabled.iter().fold(f, |acc, &en| ops.minus(acc, en)),
-            Fairness::WfNext => {
-                let on = steps.pre_any(ops, whole, &self.every, f);
-                ops.minus(f, on)
+        let idle = |ops: &mut Ops| enabled.iter().fold(f, |acc, &en| ops.minus(acc, en));
+        let still = |ops: &mut Ops, steps: &mut Steps| {
+            let on = steps.pre_any(ops, whole, &self.every, f);
+            ops.minus(f, on)
+        };
+        let stops = match (self.rule, &self.looping) {
+            (Stops::Fair(Fairness::Plain), _) => idle(ops),
+            // A state with no move enables no fair instance.
+            (Stops::Fair(Fairness::WfNext), _) | (Stops::Looping, None) => still(ops, &mut steps),
+            (Stops::Looping, Some(looping)) => {
+                let idle = idle(ops);
+                let looping = within(ops, idle, looping, &self.level_of);
+                let still = still(ops, &mut steps);
+                ops.m.union(looping, still)
             }
         };
         let cycle = match stops == EMPTY && !self.loops.is_empty() {
@@ -515,7 +563,7 @@ impl Search<'_> {
         mut walk: Walk,
     ) -> Result<Lasso, Stop> {
         loop {
-            let (from, entry) = (walk.at().clone(), walk.states.len());
+            let (from, entry) = (walk.at().clone(), walk.states());
             for (a, &en) in self.fair.iter().zip(enabled) {
                 let off = ops.minus(z, en);
                 let steps_in = steps.pre_any(ops, z, &a.moves, z);
@@ -529,15 +577,13 @@ impl Search<'_> {
                     })?;
                 }
             }
-            if walk.states.len() == entry {
+            if walk.states() == entry {
                 self.step(ops, z, &mut walk, |_, _| true)?;
             }
             let home = ops.m.of_rows(&[&self.paths.row(&from)]);
             match self.paths.path_from(self.ts, ops, walk.at(), z, home) {
                 Ok(back) => {
                     walk.extend(back);
-                    // The last step returns to `from`, which the loop names by its place.
-                    walk.states.pop();
                     return Ok(walk.lasso(Loop::Back { to: entry }));
                 }
                 Err(Stop::NoTrace) if !ops.m.full => {}
@@ -561,41 +607,41 @@ impl Search<'_> {
                     && ops.m.contains(z, &self.paths.row(&m.next))
             })
             .ok_or(Stop::NoTrace)?;
-        walk.states.push(m.next);
-        walk.actions.push(m.act);
+        walk.steps.push((m.act, m.params, m.next));
         Ok(())
     }
 }
 
-/// A lasso while it grows: at least one state.
+/// A lasso while it grows.
 struct Walk {
-    states: Vec<State>,
-    actions: Vec<ActId>,
+    first: State,
+    steps: Vec<Step>,
 }
 
 impl Walk {
     fn new(first: State) -> Walk {
         Walk {
-            states: vec![first],
-            actions: Vec::new(),
+            first,
+            steps: Vec::new(),
         }
     }
 
     fn at(&self) -> &State {
-        self.states.last().expect("a walk has a state")
+        self.steps.last().map_or(&self.first, |s| &s.2)
     }
 
-    fn extend(&mut self, steps: Vec<crate::lifecycle::reduce::Step>) {
-        for (act, _, next) in steps {
-            self.states.push(next);
-            self.actions.push(act);
-        }
+    fn states(&self) -> usize {
+        self.steps.len() + 1
+    }
+
+    fn extend(&mut self, steps: Vec<Step>) {
+        self.steps.extend(steps);
     }
 
     fn lasso(self, tail: Loop) -> Lasso {
         Lasso {
-            states: self.states,
-            actions: self.actions,
+            first: self.first,
+            steps: self.steps,
             tail,
         }
     }

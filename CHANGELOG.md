@@ -9,7 +9,9 @@
   9,663,774,721 states take 0.1 s. A property that fails prints a lasso that replays, which
   need not be the shortest. Cones explicit BFS can finish print what they did, and a property
   that holds there needs no explicit run: `verify --no-prove` of patent-ops at 3 instances takes
-  22 s and 1.2 GiB in place of 160 s and 10.3 GiB
+  22 s and 1.2 GiB in place of 160 s and 10.3 GiB. The run with `WF_vars(Next)` on a reduced
+  cone is decided on the set too, so a reduced cone explicit BFS cannot finish no longer needs
+  the unreduced one when the property holds there
   ([liveness on sets](docs/design/symbolic-engine.md#liveness-on-sets)).
 - `verify --work <UNITS>`, and `work` under `[verify]` in `rdra.toml`, set the symbolic
   engine's work budget, which only the test variable

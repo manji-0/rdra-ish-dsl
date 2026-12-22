@@ -1760,8 +1760,17 @@ A search that passes its limit, or the memory pool, leaves the cone to explicit 
 A property whose cone is an entity's cone is read off that cone's explicit run, which the
 entity pass makes anyway (`fallback=shared`).
 
-**What stays explicit.** The set decides a reduced cone under the plain fairness only. A
-counterexample there goes to the unreduced cone, which is routed the same way. The whole-model run and `--symmetry always` stay explicit.
+**A reduced cone.** A counterexample under the plain fairness asks for the run with
+`WF_vars(Next)`, on the reduced cone first
+([the theorem](../theory/cones.md#wf_varsnext-on-a-reduced-cone)). The set answers it as
+explicit BFS does: a state where no fair instance is enabled is also a stop when its class can
+loop (`Stops::Looping`, off `Reduction::can_loop`). When the property holds there, neither the
+reduced cone's explicit run nor the unreduced cone is needed (`LiveRun::decide`). A
+counterexample is lifted to the unreduced cone and checked there
+(`TransitionSystem::lifted_verdict`), or left to explicit BFS where it can finish the reduced
+cone; a spurious one goes to the unreduced cone, which is routed the same way.
+
+**What stays explicit.** The whole-model run and `--symmetry always`.
 
 **The `shadow` twin.** `symbolic_liveness` decides each liveness property of a complete explicit
 run on the engine's set too. The verdicts must be equal, and the set's lasso must certify itself.
@@ -1847,7 +1856,3 @@ S past `MOST_STATES` now leaves its cone unreduced instead of running explicitly
   (`relation cells / 40`), so its weight must change with it.
 - **The refinement of an S.** With the set of an S closed in a second or less, its refinement
   is what takes the time: each round computes every signature again.
-- **`WF_vars(Next)` on a reduced set.** A counterexample on a reduced cone's set goes to the
-  unreduced cone, which can be much larger. Explicit BFS first tries the reduced graph with the
-  looping classes marked (`Reduction::can_loop`). The engine reads those marks for the
-  partition, so the set could try it too.

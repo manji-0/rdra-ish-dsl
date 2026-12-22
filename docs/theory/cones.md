@@ -1758,12 +1758,14 @@ runs no `S` up to `H`.
 
 **The run.** `explore/liveness.rs::ComponentRun::decide_liveness_reduced` searches `R`'s explored graph
 with `StopRule::Looping`: a state may stop when no fair instance is enabled and either no move leaves it
-or its class can loop.
+or its class can loop. `symbolic/liveness.rs` decides the same run on the engine's set of `R`
+(`Stops::Looping`), by the criterion [N24](./native.md#cones-decided-from-a-symbolic-set) proves
+for any stop rule.
 
 **Theorem A15.** Assume Theorem A8's hypotheses, that `X` and `R` have finitely many reachable
 states, and that every block whose silent edges between two different states contain a cycle
 from a reachable state can loop (case 1 of Definition 5). If the run finds no counterexample
-and `R`'s graph is complete, then `C ⊨ P` under `WfNext`. The steps below name their Lean
+and `R`'s graph is complete, or the run read the certified set of `R`, then `C ⊨ P` under `WfNext`. The steps below name their Lean
 theorems in `Fairness.lean` (`a15`, `a15_image`).
 
 *Proof.* Suppose `σ` is a behavior of `C` that satisfies `Fair_P ∧ WF_vars(Next)`, has a state where
