@@ -77,6 +77,14 @@
   `capped` line in place of `cost_cap`
   ([where explicit BFS can finish](docs/design/symbolic-engine.md#where-explicit-bfs-can-finish)).
 
+- The symbolic engine's cost guard weighs a state of explicit BFS by its moves: 1 up to 15
+  moves a state, as before, and 0.25 + 0.05 × moves past that, read off 64 states of the set
+  so far. The engine now decides cones of many moves a state that it left to a slower explicit
+  run: a panel of 4,194,305 states with 42 moves each takes 2.1 s, where it took 5.0 s, and
+  clinic-ops' `Charge` at three instances takes 7% fewer instructions. Every sample at its
+  `// expect` flags routes as before, and the work budget keeps its units
+  ([the cost guard](docs/design/symbolic-engine.md#the-cost-guard)).
+
 ## v5.2.0 - 2026-12-21
 
 A minor release. The symbolic engine decides more cones itself: it leaves a cone to explicit

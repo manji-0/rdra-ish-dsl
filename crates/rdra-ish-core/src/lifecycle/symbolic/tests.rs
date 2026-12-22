@@ -955,6 +955,48 @@ fn the_engine_gives_up_past_the_state_cap() {
     );
 }
 
+/// A Panel of thirteen switches, each set by `ways` use cases that do the same, that Finish
+/// closes once all are set: the engine asks Finish one projection per state, while a state has
+/// `13 * ways` moves or one more, on the same states whatever `ways` is.
+fn switches(ways: usize) -> TransitionSystem {
+    let mut src = String::from(
+        "entity Panel \"P\" {\n  id: Int @pk\n  status: Enum(open, done) @default(open)\n",
+    );
+    for i in 0..13 {
+        src += &format!("  b{i}: Bool @default(false)\n");
+    }
+    src += "}\nbuc B \"B\"\nusecase Finish \"F\"\ncontains(B, Finish)\nupdates(Finish, Panel)\n";
+    src += "transitions(Finish, Panel.status, open -> done)\n";
+    for i in 0..13 {
+        src += &format!("condition Ready{i} \"R\"\nholds(Ready{i}, Panel.b{i} == true)\n");
+        src += &format!("applies_to(Ready{i}, Finish)\n");
+        for w in 0..ways {
+            let uc = format!("Set{i}_{w}");
+            src += &format!("usecase {uc} \"S\"\ncontains(B, {uc})\nupdates({uc}, Panel)\n");
+            src += &format!("sets({uc}, Panel.b{i} == true)\n");
+        }
+    }
+    let one = Bounds {
+        instances: std::num::NonZeroU8::MIN,
+        ..Bounds::VERIFY
+    };
+    crate::lifecycle::tests::system_from(&src, one)
+}
+
+/// The cost guard weighs a state of explicit BFS by its moves: of two cones of the same states,
+/// each asking the engine a projection a state, it stops the one of 13 moves a state and lets
+/// the engine finish the one of 52, which costs explicit BFS more.
+#[test]
+fn the_cost_guard_weighs_a_state_by_its_moves() {
+    let guarded = || Budget::run(usize::MAX, super::bfs_states());
+    let (few, many) = (switches(1), switches(4));
+    let count = |ts| (reach(ts, Budget::work(super::WORK), None).expect("no guard")).count;
+    assert_eq!(count(&few), count(&many));
+    assert_eq!(reach(&few, guarded(), None).err(), Some(GaveUp::Cost));
+    let decided = reach(&many, guarded(), None).expect("within the guard");
+    assert_eq!(decided.count, count(&many));
+}
+
 /// When the engine gives up, the count it last saw is that of a set of reachable states, at
 /// most the whole count, and the whole count once it finishes.
 #[test]

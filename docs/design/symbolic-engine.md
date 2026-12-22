@@ -672,9 +672,9 @@ reduced cones of 8,723 states took 240 to 250 ms against 4 ms explicit. The guar
 (`learn::over_cost`) stops the engine once its work passes what explicit BFS would spend on
 the set so far:
 
-`2 × projections + relation cells / 40 > 5,000 + count`
+`2 × projections + relation cells / 40 > 5,000 + count × max(1, 0.25 + 0.05 × moves a state)`
 
-- **The terms.** All three are counts, so the guard stops a cone at the same point on every
+- **The terms.** All are counts, so the guard stops a cone at the same point on every
   machine. It is checked before each group asks its new projections and before the relations
   are built again, so the engine never pays for the step that crosses it. The count is that of
   the set so far, which only grows.
@@ -682,6 +682,18 @@ the set so far:
   costs about 2 (0.4 to 4.7 across cones). A relation cell costs about 1/40: each round
   builds every relation again from its tuples, at a steady 26 ns a cell. Explicit BFS costs
   about 1 a state (0.3 to 2.3). The slack of 5,000 lets every cone spend about 5 ms first.
+- **The moves a state** (`learn::Fanout`). Explicit BFS reads every move of every state: over
+  84 runs of 20,000 states or more, 3 to 49 moves a state, a state took about 0.25 µs and
+  0.05 µs more a move (median error 14%). So a state of over 15 moves weighs more than 1. The
+  guard reads the moves of 64 states spread evenly over the set so far by rank
+  (`fit::moves_of_samples`), only once the work passes the set at 1 a state, and again once the
+  set has doubled since: 0.05 to 0.35 ms a read on the samples and panels, 3 ms on
+  clinic-ops' S of `Charge` at three instances, where the 73,444 states so far have about 900
+  moves each. A cone that stays under pays nothing. The set so far can have far more moves a
+  state than the first states explicit BFS reaches (about 10 on that S), and more than the 49 the
+  weight was fitted to; there the move generator alone took 0.04 to 0.05 µs a move, on sets of
+  up to 1,950 moves a state. The weight is never below 1: one of 0.25 + 0.05 × moves alone stops
+  clinic-ops' cone of 78,752 states and food-permit-ops' of 138,298, which the engine wins.
 - **No node term.** Saturation's nodes cost 0.9 to 2.3 µs each, but food-permit-ops'
   winning cone of 4.8 M states makes more nodes than its count in its early rounds, so a node
   term stops it.
@@ -701,6 +713,45 @@ the set so far:
     the weight of a projection, as does its plain cone of 315 states, also at half the slack;
   - patent-ops' cone of 549 stops at half the weight of a cell or half the slack;
   - insurance-claim-ops' tie of 39,205 stops at three of them.
+- **Other weights, scored** (2026-12-22). Every cone and S of the samples at their `// expect`
+  flags, of 22 generated panels at one and two instances, and of clinic-ops' `Charge` and
+  insurance-claim-ops' `Investigation` at three, ran both ways, the engine without the guard
+  and explicit BFS, and each rule was replayed on the counts and times recorded. The time each rule
+  adds to the rule before (2 a projection, 1/40 a cell, 1 a state), summed over the runs:
+
+  | Rule | Samples (15.5 s) | Panels (196 s) | Large samples (119 s) |
+  |---|---|---|---|
+  | the rule above | 0, no cone moves | −39 s | −8.6 s |
+  | 1.5 a projection | +0.17 s | 0 | 0 |
+  | 1 a projection | +5.7 s at least | −37 s | 0 |
+  | 0.4 a projection | +6.2 s at least | −37 s | +42 s |
+  | 3 a projection | −0.03 s | +61 s | +5.0 s |
+  | 0.3 to 4 by the kind of projection | +5.7 s at least | −37 s | 0 |
+  | 1/50 a cell | +0.08 s | 0 | −8.3 s |
+  | 1/20 a cell | −0.09 s | 0 | 0 |
+  | 2 a state | +5.6 s at least | −37 s | −8.3 s |
+
+  An S counts the engine's time but not the refinement's, and one panel run, which did not end
+  in ten minutes, is left out. The panels are synthetic and weigh less than a sample; all of
+  their −39 s comes from two of them, `finish21_0` and `finish22_0`. The rules that gain on the
+  samples stop food-permit-ops' cone of 138,298 states, which the engine wins by 15 ms in 106.
+  A projection takes 0.2 to 0.9 µs to ask on most groups and 2 to 4 µs where the class is
+  moved, yet a lower weight loses: it lets the engine go on with insurance-claim-ops' cone of
+  4,580,087 states, which it had not finished when the budget of the measurement stopped it at
+  5.4 s, against 5.4 s explicit. What a projection brings on later, relations and nodes, is in its
+  weight.
+- **What the moves change** (2026-12-22, `RDRA_JOBS=1`, `verify --no-prove`, the same output on
+  each run). Every sample at its `// expect` flags routes as before.
+
+  | Run | Before | After |
+  |---|---|---|
+  | clinic-ops `Charge`, three instances, `--memory 20GiB` | 139.6 s, 2,783 G instructions, 3.7 GiB | 128.0 s, 2,589 G (−7.0%), 3.6 GiB |
+  | insurance-claim-ops `Investigation`, three instances, `--memory 8GiB` | 29.5 s, 474 G | 29.5 s, 474 G |
+  | `finish21_0`, one instance (4,194,305 states, 42 moves each) | 10.4 s, 241 G, 1.1 GiB | 1.6 s, 29 G, 0.6 GiB |
+  | `finish21_0`, two instances | 10.9 s, 219 G | 4.1 s, 76 G |
+
+  On `Charge` it is S that moves: the engine reads its partition at once, where the guard
+  stopped it and S ran explicitly to 8,000,000 states first.
 - **The work budget too.** The guard stops the cones a fixed budget of 50,000 projections
   stopped, sooner: insurance-claim-ops' reduced cones of 0.8 to 4.6 M states after 5 to 10 ms
   rather than 58 to 162 ms. So the budget only ends a run that would go on

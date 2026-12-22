@@ -74,24 +74,83 @@ pub(crate) enum GaveUp {
 }
 
 /// The cost guard: whether the engine's work, `calls` projections asked of the move generator
-/// and `relwork` cells of relations built, passes what explicit BFS would spend on `count`
-/// states, the count of the set so far, which only grows. All three are counts, not times, so
-/// the guard stops a cone at the same point on every machine.
+/// and `relwork` cells of relations built, passes `explicit`, what explicit BFS would spend on
+/// the set so far (`Fanout::explicit`), which only grows. All are counts, not times, so the
+/// guard stops a cone at the same point on every machine.
 ///
 /// The weights are times measured on the samples (#743), in microseconds: a projection costs
 /// about 2 (two calls of the move generator; 0.4 to 4.7 across cones), a cell of a relation
 /// about 1/40 (`relation` builds every relation again each round; 26 ns, steady across
-/// cones), and explicit BFS about 1 a state (0.3 to 2.3). The slack lets every cone spend
-/// about 5 ms before the guard compares. On the six large samples it stops, within 4 to 40 ms,
+/// cones), and explicit BFS about 1 a state (0.3 to 2.3), more on a set of many moves a state
+/// (`Fanout`). The slack lets every cone spend about 5 ms before the guard compares. On the six large samples it stops, within 4 to 40 ms,
 /// every cone where the engine took over 10 ms and lost (clinic-ops' reduced cones of 8,723
 /// and 38,533 states among them), and no cone where the engine won by more than a few percent.
 /// The slack lets small losers through, at up to about 7 ms each. The cones whose verdict a
 /// halved or doubled weight flips are listed in docs/design/symbolic-engine.md ("The cost
 /// guard"). The diagram's nodes are no term: food-permit-ops' winning cone of 4.8 M states
 /// makes 129 k of them, more than its count in its early rounds.
-fn over_cost(calls: u128, relwork: u128, count: u128) -> bool {
+fn over_cost(calls: u128, relwork: u128, explicit: u128) -> bool {
     const SLACK: u128 = 5_000;
-    2 * calls + relwork / 40 > SLACK + count
+    2 * calls + relwork / 40 > SLACK + explicit
+}
+
+/// The states the cost guard reads the moves of (`Fanout::stops`): 64 take 0.05 to 0.35 ms, and
+/// give the mean of 1,024 within a tenth on most of the samples' sets.
+const FANOUT_SAMPLES: u128 = 64;
+
+/// The moves a state of the set so far has, which the cost guard weighs a state of explicit BFS
+/// by. A state took explicit BFS about 0.25 us and 0.05 more a move (2026-12-22, 84 runs of
+/// 20,000 states or more, 3 to 49 moves a state; median error 14%), and the move generator
+/// alone 0.04 to 0.05 a move on sets of up to 1,950 moves a state, so a state of over 15 moves
+/// costs more than the guard's 1. Below that the weight stays 1: a lower one stops
+/// food-permit-ops' winning cone of 138,298 states.
+///
+/// The moves are read only once the engine's work passes the set at 1 a state, and again once
+/// the set has doubled since, so a cone that stays under pays nothing.
+#[derive(Default)]
+struct Fanout {
+    /// The moves of `of` states of the set when it held `at`; no state read yet when `of` is 0.
+    moves: u128,
+    of: u128,
+    at: u128,
+}
+
+impl Fanout {
+    /// Whether the cost guard stops the engine on the set `root` of `m`, of `count` states,
+    /// after `calls` projections and `relwork` cells. `top_first` is the cells by descending
+    /// level, `fill` a state, and `scratch` the slot the read's table is charged to.
+    fn stops(
+        &mut self,
+        ts: &TransitionSystem,
+        (m, root, count): (&Mdd, u32, u128),
+        (top_first, fill): (&[usize], &[u8]),
+        (calls, relwork): (u128, u128),
+        scratch: &mut Slot,
+    ) -> bool {
+        if !over_cost(calls, relwork, count) {
+            return false;
+        }
+        if self.of == 0 || count / 2 >= self.at {
+            // With no room for the read a state weighs 1, and the guard stops the engine.
+            if !scratch.set(m.walk_bytes::<(u32, u128)>()) {
+                return true;
+            }
+            let of = count.min(FANOUT_SAMPLES);
+            assert!(of > 0, "the set holds the initial states");
+            self.moves = super::fit::moves_of_samples(ts, (m, root, count), top_first, fill, of);
+            (self.of, self.at) = (of, count);
+            scratch.set(0);
+        }
+        over_cost(calls, relwork, self.explicit(count))
+    }
+
+    /// What explicit BFS would spend on `count` states, in the guard's units, by the moves read
+    /// last: each
+    /// `max(1, 0.25 + 0.05 * moves a state)`.
+    fn explicit(&self, count: u128) -> u128 {
+        let per = (5 * self.of + self.moves).max(20 * self.of);
+        count.saturating_mul(per) / (20 * self.of)
+    }
 }
 
 /// The engine's work, in the cost guard's units, that the work budget bounds
@@ -750,6 +809,7 @@ pub(super) fn reach_refined(
     let (mut calls, mut rounds) = (0usize, 0usize);
     let (mut recanon_calls, mut class_calls) = (0usize, 0usize);
     let mut relwork = 0u128;
+    let mut fanout = Fanout::default();
     loop {
         // A diagram past its cap or its share of the work budget, or refused memory, holds a
         // wrong set (`Mdd::full`).
@@ -810,8 +870,12 @@ pub(super) fn reach_refined(
                 return Err(GaveUp::Budget);
             }
             budget.within(asking, relwork, m.made())?;
-            if budget.guards(count) && over_cost(asking, relwork, count) {
-                return Err(GaveUp::Cost);
+            if budget.guards(count) {
+                let set = (&m, cur, count);
+                let cells = (&layout.top_first[..], &learner.fills[0][..]);
+                if fanout.stops(ts, set, cells, (asking, relwork), &mut scratch) {
+                    return Err(GaveUp::Cost);
+                }
             }
             refused(scratch.set(rows_bytes(rows, g.reads.len())))?;
             // A row the group asks moves into `asked`, which counts it from then on; one it
@@ -850,8 +914,12 @@ pub(super) fn reach_refined(
             .map(|e| (e.tuples.len() * (groups[e.group].reads.len() + e.written.len())) as u128)
             .sum::<u128>();
         budget.within(calls as u128, relwork, m.made())?;
-        if budget.guards(count) && over_cost(calls as u128, relwork, count) {
-            return Err(GaveUp::Cost);
+        if budget.guards(count) {
+            let set = (&m, cur, count);
+            let cells = (&layout.top_first[..], &learner.fills[0][..]);
+            if fanout.stops(ts, set, cells, (calls as u128, relwork), &mut scratch) {
+                return Err(GaveUp::Cost);
+            }
         }
         rels = Rels::metered(Some(&meter));
         roots = Vec::with_capacity(learner.events.len());
