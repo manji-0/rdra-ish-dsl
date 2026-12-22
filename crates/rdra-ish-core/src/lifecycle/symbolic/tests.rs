@@ -1809,3 +1809,55 @@ fn the_rule_reads_explicit_bfs_moves_off_the_set() {
     }
     assert!(large > 0, "a set past 1,024 states");
 }
+
+/// PROBE.
+#[test]
+#[ignore]
+fn probe_liveness() {
+    use crate::lifecycle::{Fairness, PropertyVerdict};
+    use crate::memory::{MemoryPool, MemorySize};
+    use std::num::NonZeroU8;
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut files: Vec<_> = std::fs::read_to_string(root.join("samples.txt")).unwrap().lines()
+        .filter(|l| !l.starts_with('#') && !l.trim().is_empty()).map(|l| root.join(l)).collect();
+    let corpus = root.join("crates/rdra-ish-cli/tests/engine_corpus");
+    files.extend(std::fs::read_to_string(corpus.join("CASES")).unwrap().lines()
+        .filter(|l| !l.starts_with('#') && !l.is_empty()).map(|c| corpus.join(format!("{c}.rdra"))));
+    let big = std::env::var("BIG").ok();
+    let (mut same, mut bad, mut hits) = (0, 0, 0);
+    for f in &files {
+        let name = f.strip_prefix(&root).unwrap().display().to_string();
+        if big.as_ref().is_some_and(|b| !name.contains(b.as_str())) { continue }
+        let Ok(p) = crate::project::load_project(&[f.clone()], None) else { continue };
+        for n in if big.is_some() { 3..=4u8 } else { 1..=3 } {
+            let b = Bounds::uniform(NonZeroU8::new(n).unwrap(), 5);
+            let built = TransitionSystem::build(&p.model, b, &Scope::ALL);
+            let ts = built.ts;
+            for i in 0..ts.properties().len() {
+                if !ts.properties()[i].formula.kind().is_liveness() { continue }
+                let cone = ts.property_cone(i);
+                let sys = ts.restrict_to(&cone.vars, &cone.keep);
+                let at = sys.properties().iter().position(|q| q.name == ts.properties()[i].name).unwrap();
+                let pool = MemoryPool::for_command("20GiB".parse::<MemorySize>().unwrap(), "x");
+                let t = std::time::Instant::now();
+                let mut r = match super::learn::reach_seen(&sys, Budget::work(if big.is_some() { 60_000_000 } else { 400_000 }), Some(pool), &mut 0) { Ok(r) => r, Err(w) => { eprintln!("SET {name} n={n} {}: {w:?}", ts.properties()[i].name); continue } };
+                let reach_s = t.elapsed().as_secs_f64();
+                let run = (r.count <= 300_000).then(|| sys.clone().run(Caps::new(usize::MAX, usize::MAX)));
+                if big.is_none() && run.is_none() { continue }
+                for fairness in [Fairness::Plain, Fairness::WfNext] {
+                    let t = std::time::Instant::now();
+                    let got = super::liveness::accepts(&sys, &mut r, at, fairness);
+                    let took = t.elapsed().as_secs_f64();
+                    if let Some(run) = &run {
+                        let want = matches!(run.decide_liveness(at, fairness), Ok(PropertyVerdict::Violated(_)));
+                        hits += usize::from(want);
+                        match got == Ok(want) { true => same += 1, false => { bad += 1; eprintln!("DIFFER {name} n={n} {} {fairness:?}: set {got:?} bfs {want}", ts.properties()[i].name) } }
+                    } else {
+                        eprintln!("SET {name} n={n} {} {fairness:?}: {got:?} states={} reach {reach_s:.1}s live {took:.1}s held {} MiB", ts.properties()[i].name, r.count, r.meter().summary().split_whitespace().next().unwrap_or(""));
+                    }
+                }
+            }
+        }
+    }
+    eprintln!("TOTAL same={same} differ={bad} violated={hits}");
+}

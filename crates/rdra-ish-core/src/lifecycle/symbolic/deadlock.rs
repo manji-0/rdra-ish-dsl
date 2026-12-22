@@ -42,6 +42,7 @@ pub(super) struct Ops<'a> {
     minus: FastMap<(u32, u32), u32>,
     pre: FastMap<(u32, u32), u32>,
     post: FastMap<(u32, u32), u32>,
+    leaving: FastMap<(u32, u32), u32>,
     select: FastMap<(u32, usize, u8), u32>,
     /// What the memos hold of the engine's meter, as `Part::Memos`.
     slot: Option<Slot>,
@@ -57,6 +58,7 @@ impl<'a> Ops<'a> {
             minus: HashMap::default(),
             pre: HashMap::default(),
             post: HashMap::default(),
+            leaving: HashMap::default(),
             select: HashMap::default(),
             slot,
         }
@@ -67,12 +69,13 @@ impl<'a> Ops<'a> {
     /// result is wrong, so the operations stop there, as saturation does.
     fn fits(&mut self) -> bool {
         let (a, m, p, s) = (&self.and, &self.minus, &self.pre, &self.select);
-        let q = &self.post;
+        let (q, v) = (&self.post, &self.leaving);
         let room = |len: usize, cap: usize| len < cap;
         if room(a.len(), a.capacity())
             && room(m.len(), m.capacity())
             && room(p.len(), p.capacity())
             && room(q.len(), q.capacity())
+            && room(v.len(), v.capacity())
             && room(s.len(), s.capacity())
         {
             return !self.m.full;
@@ -81,6 +84,7 @@ impl<'a> Ops<'a> {
             + table_with::<((u32, u32), u32)>(m.len(), m.capacity(), 1)
             + table_with::<((u32, u32), u32)>(p.len(), p.capacity(), 1)
             + table_with::<((u32, u32), u32)>(q.len(), q.capacity(), 1)
+            + table_with::<((u32, u32), u32)>(v.len(), v.capacity(), 1)
             + table_with::<((u32, usize, u8), u32)>(s.len(), s.capacity(), 1);
         let fits = self.slot.as_mut().is_none_or(|s| s.set(bytes));
         self.m.full |= !fits;
@@ -202,6 +206,44 @@ impl<'a> Ops<'a> {
         let t = self.m.mk(l, &ch);
         if self.fits() {
             self.pre.insert((s, r), t);
+        }
+        t
+    }
+
+    /// `pre`, of the steps that change a value alone: the rows with a step under relation node
+    /// `r` into another row of `s`.
+    pub(super) fn pre_moving(&mut self, s: u32, r: u32) -> u32 {
+        if s == EMPTY || r == IDENTITY || self.m.full {
+            return EMPTY;
+        }
+        if let Some(x) = self.leaving.get(&(s, r)) {
+            return *x;
+        }
+        let l = self.m.level(s);
+        let d = self.m.dom(l);
+        let mut ch = vec![EMPTY; d];
+        if l > self.rels.lvl[r as usize] {
+            for (i, c) in ch.iter_mut().enumerate() {
+                let k = self.m.kid(s, i);
+                *c = self.pre_moving(k, r);
+            }
+        } else {
+            let rels = self.rels;
+            for &(x, y, below) in &rels.ents[r as usize] {
+                let k = self.m.kid(s, usize::from(y));
+                for i in sources(x, d) {
+                    // Once a level changed, the levels below may stay.
+                    let f = match i == usize::from(y) {
+                        true => self.pre_moving(k, below),
+                        false => self.pre(k, below),
+                    };
+                    ch[i] = self.m.union(ch[i], f);
+                }
+            }
+        }
+        let t = self.m.mk(l, &ch);
+        if self.fits() {
+            self.leaving.insert((s, r), t);
         }
         t
     }

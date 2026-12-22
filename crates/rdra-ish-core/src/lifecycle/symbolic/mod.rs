@@ -19,6 +19,7 @@ mod deadlock;
 mod decide;
 mod fit;
 mod learn;
+mod liveness;
 mod lift;
 mod mdd;
 mod meter;
