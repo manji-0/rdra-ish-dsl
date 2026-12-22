@@ -8,10 +8,10 @@ use crate::state_findings::{render_violation, Finding, TraceSource};
 use crate::tlc_output::Outcome;
 use rdra_ish_core::lifecycle::{
     guard_capped, Alone, Caps, Checks, Closure, ClosureSkip, ComponentRun, Diag, EngineStop, EntId,
-    HavocCut, LeftToBfs, NotChecked, OrbitRun, PropertyVerdict, QuotientCache, Recheck, RunEnd,
-    Scope, Selection, Severity, StateDiag, StoredRun, Subject, Target, TargetExploration,
-    TransitionSystem, Undecided, UndecidedWhy, WorkStop, CLOSURE_MOVES, CLOSURE_STATES,
-    MOST_STATES,
+    ExploredVerdict, HavocCut, LeftToBfs, NotChecked, OrbitRun, PropertyVerdict, QuotientCache,
+    Recheck, RunEnd, Scope, Selection, Severity, StateDiag, StoredRun, Subject, Target,
+    TargetExploration, TransitionSystem, Undecided, UndecidedWhy, WorkStop, CLOSURE_MOVES,
+    CLOSURE_STATES, MOST_STATES,
 };
 use rdra_ish_core::{in_parallel, ResolvedProgram, SemanticModel};
 use std::collections::{BTreeMap, BTreeSet};
@@ -299,6 +299,8 @@ pub(super) struct Explored {
     pub(super) violated: usize,
     /// Properties whose cone BFS stopped at the state cap or the memory limit before a violation.
     pub(super) capped: usize,
+    /// The symbolic engine's work budget is a reason one of them is undecided.
+    pub(super) over_work: bool,
     /// Properties whose counterexample fails its own check: a path that does not replay or
     /// lift (claim N16), a tool error.
     pub(super) faults: usize,
@@ -335,16 +337,24 @@ pub(super) fn explored_properties(
             continue;
         }
         out.checked += 1;
-        let verdict = ts.decide_property(i, caps, budget.caps(caps));
-        // BFS decides this property, so no other run looks for its premises.
-        if let (PropertyVerdict::Holds, Some(d)) = (&verdict, ts.vacuous_property(i, caps)) {
+        // No other run looks for this property's premises.
+        let ExploredVerdict {
+            verdict,
+            vacuous,
+            work,
+        } = ts.decide_explored(i, caps, budget.caps(caps));
+        if let Some(d) = vacuous {
             if let Some(text) = render_violation(program, model, &d.diag, TraceSource::Bfs) {
                 eprintln!("{}", Finding::new(&d.diag, &[], text));
             }
         }
+        let over_work = work.map(|w| format!("not decided: {}", stopped_by(Some(w))));
         let said = match &verdict {
             PropertyVerdict::Holds => "ok",
             PropertyVerdict::Violated(_) => "violated",
+            PropertyVerdict::Undecided if over_work.is_some() => {
+                over_work.as_deref().expect("checked")
+            }
             PropertyVerdict::Undecided => {
                 "not decided: BFS stopped at the state cap (--max-states), the memory limit, or the time budget (--temporal-budget)"
             }
@@ -376,7 +386,10 @@ pub(super) fn explored_properties(
         }
         match verdict {
             PropertyVerdict::Holds => {}
-            PropertyVerdict::Undecided => out.capped += 1,
+            PropertyVerdict::Undecided => {
+                out.capped += 1;
+                out.over_work |= work.is_some();
+            }
             PropertyVerdict::Fault(fault) => {
                 eprintln!(
                     "error[LassoFault]: {} [{}]: the counterexample fails its own check ({fault:?}); a tool bug, not a finding about the model",

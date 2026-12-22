@@ -12,7 +12,7 @@ use super::findings::{Progress, Runs, StateModelFindings, Taken, Witness};
 use super::trace::Trace;
 use super::types::{
     ActId, ActionOrigin, AfterAssert, AfterStep, EntId, GuardWhy, Invariant, Ltl, Pred, Premise,
-    Site, Term, VarKind,
+    Property, Site, Term, VarKind,
 };
 use super::view::{entity_view, AbstractValue, EntityStateResult};
 use super::work::{After, EngineStop, OverWork, WorkStop};
@@ -74,13 +74,21 @@ impl ConePlan {
     /// A crowded run is one `run_cones` runs again with its own room, so where it stops does
     /// not depend on the runs beside it.
     fn run(self, whole: &TransitionSystem, targets: &[Target]) -> Explored {
+        self.route(|plan, engine| plan.decide(whole, targets, engine))
+    }
+
+    /// `run`, where `decide` is the engine's run of the cone.
+    fn route(
+        self,
+        decide: impl Fn(&ConePlan, Engine) -> Result<super::symbolic::Decided, super::symbolic::Left>,
+    ) -> Explored {
         if !super::symbolic::enabled() {
             return Explored {
                 run: self.explicit(EngineStop::default()),
                 set: None,
             };
         }
-        let mut got = self.decide(whole, targets, Engine::Guarded);
+        let mut got = decide(&self, Engine::Guarded);
         // A run under `guard_capped` stopped there.
         let mut tried = false;
         if matches!(got, Err(left) if left.why.cost()) {
@@ -97,8 +105,8 @@ impl ConePlan {
             drop(capped);
             tried = past;
             got = match memory {
-                true => self.decide(whole, targets, Engine::MemoryLimit),
-                false => self.decide(whole, targets, Engine::Unguarded),
+                true => decide(&self, Engine::MemoryLimit),
+                false => decide(&self, Engine::Unguarded),
             };
         }
         let left = match got {
@@ -115,7 +123,7 @@ impl ConePlan {
             return Explored { run, set: None };
         }
         drop(run);
-        match self.decide(whole, targets, Engine::MemoryLimit) {
+        match decide(&self, Engine::MemoryLimit) {
             Ok(decided) => self.on_set(decided),
             Err(left) => Explored {
                 run: self.explicit(EngineStop::of(left, self.caps)),
@@ -162,13 +170,38 @@ impl ConePlan {
                 decided.diags,
                 decided.vacuous,
             )
-            .with_reach(decided.reach),
+            .with_reach(decided.reach)
+            .with_property(decided.property),
             set: Some(FromSet { reads }),
         }
     }
 
     fn explicit(&self, engine: EngineStop) -> ComponentRun {
         (self.system.clone()).run_after_engine(self.caps, self.checks.clone(), engine)
+    }
+}
+
+impl TransitionSystem {
+    /// This system's run for its `properties()[i]` alone, an `always` or a form
+    /// `LtlKind::is_explored` names, as a cone's run is routed (`ConePlan::run`): the symbolic
+    /// engine decides it from its set when it can (`symbolic::decide_property`), else explicit
+    /// BFS runs it. It evaluates no rule and no assert.
+    pub fn run_property(self, i: usize, caps: Caps) -> ComponentRun {
+        use super::symbolic::{decide_property, How};
+        let plan = ConePlan {
+            system: self,
+            caps,
+            checks: Checks::none(),
+        };
+        plan.route(|plan, engine| {
+            let how = match engine {
+                Engine::Guarded => How::Guarded,
+                Engine::Unguarded => How::Unguarded,
+                Engine::MemoryLimit => How::MemoryLimit,
+            };
+            decide_property(&plan.system, i, plan.caps, how)
+        })
+        .run
     }
 }
 
@@ -1735,66 +1768,79 @@ impl TransitionSystem {
         self.property_vacuity(i, &run)
     }
 
-    /// The `VacuousRule` of property `i` on a run of its cone, reduced or not.
-    pub fn property_vacuity(&self, i: usize, run: &impl StoredRun) -> Option<Diag> {
-        let name = &self.properties[i].name;
-        let sys = run.system();
-        let local = sys.properties.iter().position(|p| p.name == *name)?;
+    /// The premise of `p`, a property of this system, that no state of `run`, its run, meets;
+    /// `None` when each is met, or when the run stopped first.
+    pub(super) fn unmet_on_run(&self, p: &Property, run: &impl StoredRun) -> Option<UnmetPremise> {
         if !run.whole() {
             return None;
         }
-        // The formula is read per binding of every binder to a present row, as TLC reads it:
-        // a trigger that holds only while another binder has no row never fires.
-        self.vacuity_of(i, sys, local, |pred| {
-            let binders = &sys.properties[local].binders;
+        let met = |pred: &Pred| {
             let absent = Pred::Not(Box::new(pred.clone()));
-            (run.stored().iter()).any(|s| sys.find_violation(binders, &absent, &s, &[]).is_some())
-        })
+            (run.stored().iter())
+                .any(|s| self.find_violation(&p.binders, &absent, &s, &[]).is_some())
+        };
+        let unmet = self.unmet_of_property(p, |pred| Ok::<_, std::convert::Infallible>(met(pred)));
+        match unmet {
+            Ok(unmet) => unmet,
+            Err(never) => match never {},
+        }
     }
 
-    /// The `VacuousRule` of property `i`, `sys`' property `local`, where `met` tells whether a
-    /// reachable state of `sys` holds a predicate at some binding of the property's binders to
-    /// present rows.
-    pub(super) fn vacuity_of(
+    /// The premise of `p`, a property of this system, that no reachable state meets. `met` says
+    /// whether some reachable state does: with a present row for every binder, as TLC reads the
+    /// formula, so a trigger that holds only while another binder has no row never fires.
+    pub(super) fn unmet_of_property<E>(
         &self,
-        i: usize,
-        sys: &TransitionSystem,
-        local: usize,
-        met: impl Fn(&Pred) -> bool,
-    ) -> Option<Diag> {
-        let property = &self.properties[i];
-        let local = &sys.properties[local];
+        p: &Property,
+        mut met: impl FnMut(&Pred) -> Result<bool, E>,
+    ) -> Result<Option<UnmetPremise>, E> {
         // A formula the build could not express is `False` and has its own error.
         let unbuilt = |pred: &Pred| pred.nodes().any(|n| matches!(n, Pred::False));
-        if local.preds().any(unbuilt) {
-            return None;
+        if p.preds().any(unbuilt) {
+            return Ok(None);
         }
         // Every form speaks of the rows its `.along` links, and beyond that of the states
         // where its condition holds: the trigger of a `leads_to`, what a `stable` keeps, the
         // `.when` of an `unchanged`, and what a `precedes` asks a predecessor for.
-        let linked = |pred: &Pred| Pred::And(vec![local.link.clone(), pred.clone()]);
-        let asks = match &local.formula {
+        let asks = match &p.formula {
             Ltl::Always(_) | Ltl::Eventually(_) => None,
             Ltl::LeadsTo(trigger, _) => Some(("leads_to trigger", trigger)),
             Ltl::Stable(kept) => Some(("stable condition", kept)),
             Ltl::Unchanged { when, .. } => Some(("unchanged `.when`", when)),
             Ltl::Precedes(_, later) => Some(("precedes second condition", later)),
         };
-        let unmet = match asks {
-            _ if !met(&local.link) => UnmetPremise::Rows {
-                rows: property
-                    .binders
-                    .iter()
+        if !met(&p.link)? {
+            return Ok(Some(UnmetPremise::Rows {
+                rows: (p.binders.iter())
                     .map(|e| self.entity(*e).id.clone())
                     .collect(),
                 text: String::new(),
-            },
-            Some((what, pred)) if !met(&linked(pred)) => UnmetPremise::Trigger {
-                what: what.to_string(),
-            },
-            _ => return None,
+            }));
+        }
+        let Some((what, pred)) = asks else {
+            return Ok(None);
         };
-        Some(Diag {
+        let linked = Pred::And(vec![p.link.clone(), pred.clone()]);
+        Ok((!met(&linked)?).then(|| UnmetPremise::Trigger {
+            what: what.to_string(),
+        }))
+    }
+
+    /// The `VacuousRule` of property `i` on a run of its cone, reduced or not.
+    pub fn property_vacuity(&self, i: usize, run: &impl StoredRun) -> Option<Diag> {
+        let sys = run.system();
+        let name = &self.properties[i].name;
+        let unmet = match run.decided_from_set() {
+            true => run.unmet_from_set(name)?,
+            false => sys.unmet_on_run(sys.properties.iter().find(|p| p.name == *name)?, run)?,
+        };
+        Some(self.vacuous_diag(i, unmet))
+    }
+
+    /// The `VacuousRule` of property `i`, whose premise `unmet` no reachable state meets.
+    pub(super) fn vacuous_diag(&self, i: usize, unmet: UnmetPremise) -> Diag {
+        let property = &self.properties[i];
+        Diag {
             entities: property
                 .binders
                 .iter()
@@ -1807,7 +1853,7 @@ impl TransitionSystem {
                 one_instance: self.most_slots() == 1,
                 site: property.site.clone(),
             },
-        })
+        }
     }
 }
 

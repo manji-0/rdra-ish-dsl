@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 
 use crate::lifecycle::cone::Target;
 use crate::lifecycle::diag::{Diag, StateDiag};
-use crate::lifecycle::explore::{Broken, Caps, Checks};
+use crate::lifecycle::explore::{Broken, Caps, Checks, PropertyVerdict};
 use crate::lifecycle::findings::{
     ActionRuns, ArmTaken, Progress, StateModelFindings, Taken, ValueWitness, Witness,
 };
@@ -37,6 +37,7 @@ use crate::lifecycle::TransitionSystem;
 use super::certify::Failed;
 use super::deadlock::{deadlocks_at, StuckAt};
 use super::learn::{reach_among, Budget, GaveUp, Order, Reached};
+use super::property::PropertyRead;
 use super::reach::{unreached, Unreached};
 use super::read::{
     afters, arms, invariants, runs, vacuous, witnesses, AssertBroken, Reader, RuleBroken, Stop,
@@ -56,6 +57,8 @@ pub(crate) enum Fallback {
     /// The run evaluates every check for a later pass (`every_check`), which reads its graph
     /// (`verify`'s `Shared::decide_on`), and explicit BFS can finish it (`fit.rs`).
     Shared,
+    /// The run is for an `eventually` or a `leads_to`, which no reader reads.
+    Liveness,
     /// The engine gave up.
     GaveUp(GaveUp),
     /// The count passes the state cap (`--max-states`), where explicit BFS stops.
@@ -92,6 +95,21 @@ impl Fallback {
         self == Fallback::GaveUp(GaveUp::Cost)
     }
 
+    /// Why a reader of `reached` that stopped decides nothing. A reader that lost its trace is a
+    /// bug of the engine (`NoTrace`).
+    pub(super) fn stopped(stop: Stop, reached: &Reached) -> Fallback {
+        match stop {
+            _ if reached.meter().over() => Fallback::GaveUp(GaveUp::Memory),
+            _ if reached.mdd.past_made => Fallback::GaveUp(GaveUp::Nodes),
+            Stop::Found(r) => Fallback::Found(r),
+            Stop::Wide => Fallback::Wide,
+            #[cfg(feature = "shadow")]
+            Stop::NoTrace => panic!("shadow: symbolic::witness: the engine found no trace"),
+            #[cfg(not(feature = "shadow"))]
+            Stop::NoTrace => Fallback::NoTrace,
+        }
+    }
+
     /// Whether the engine, or a reader of its set, stopped at the memory limit.
     pub(crate) fn at_memory(self) -> bool {
         self == Fallback::GaveUp(GaveUp::Memory)
@@ -122,6 +140,7 @@ impl Fallback {
             Fallback::Views => "views".into(),
             Fallback::SAction => "s_action".into(),
             Fallback::Deadline => "deadline".into(),
+            Fallback::Liveness => "liveness".into(),
             Fallback::Shared => "shared".into(),
             Fallback::GaveUp(why) => format!("gave_up_{why:?}").to_lowercase(),
             Fallback::StateCap => "state_cap".into(),
@@ -153,6 +172,8 @@ pub(crate) struct Decided {
     /// Each violated `can_reach` target, an id of `whole`, with its violation: only where
     /// explicit BFS cannot finish the cone, as `vacuous`.
     pub(crate) reach: Vec<(Target, StateDiag)>,
+    /// The property the run was for (`property::decide_property`).
+    pub(crate) property: Option<PropertyRead>,
     /// The time the certificate took.
     pub(crate) certified: Duration,
     /// The work the engine's set took, in the work budget's units (`learn::work`).
@@ -160,13 +181,30 @@ pub(crate) struct Decided {
 }
 
 impl Decided {
+    /// A cone of `count` states with no finding.
+    pub(super) fn counted(count: usize, certified: Duration, work: u128) -> Decided {
+        Decided {
+            count,
+            diags: Vec::new(),
+            entities: Vec::new(),
+            vacuous: Vec::new(),
+            reach: Vec::new(),
+            property: None,
+            certified,
+            work,
+        }
+    }
+
     /// The findings the engine traced: violations and deadlocks.
     fn traced(&self) -> usize {
         let stuck = (self.entities.iter())
             .flat_map(|(_, f)| &f.deadlocks)
             .filter(|d| matches!(d.progress, Progress::Stuck { .. }))
             .count();
-        self.diags.len() + stuck + self.reach.len()
+        let property = (self.property.iter())
+            .filter(|p| matches!(p.verdict, PropertyVerdict::Violated(_)))
+            .count();
+        self.diags.len() + stuck + self.reach.len() + property
     }
 }
 
@@ -222,6 +260,7 @@ impl Verdicts {
             Reader::Invariant | Reader::After | Reader::Deadlock => self.traced,
             Reader::Witness | Reader::Arm | Reader::Vacuity | Reader::Reach => self.past,
             Reader::Runs => false,
+            Reader::Property => unreachable!("`property.rs` reads a property"),
         };
         (self.found.iter())
             .find(|(r, _, f)| *f && !reported(*r))
@@ -321,7 +360,7 @@ pub(crate) fn decide_at_memory_limit(
 
 /// How `decide_as` runs the engine.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum How {
+pub(crate) enum How {
     /// Under the cost guard, leaving to explicit BFS what it can finish (`fit.rs`).
     Guarded,
     /// Without the cost guard, as a cone explicit BFS cannot finish: its run under
@@ -339,6 +378,27 @@ fn decide_as(
     targets: &[Target],
     how: How,
 ) -> Result<Decided, Left> {
+    in_orders(sys, how, |orders, closed, seen| {
+        decide_in(
+            whole,
+            sys,
+            caps,
+            checks,
+            targets,
+            (how, orders),
+            closed,
+            seen,
+        )
+    })
+}
+
+/// What `decide` decides of `sys`, with its stats line. It gets the orders its set may be closed
+/// in, sets the one it was, and raises the most states counted so far.
+pub(super) fn in_orders(
+    sys: &TransitionSystem,
+    how: How,
+    mut decide: impl FnMut(&[Order], &mut Option<Order>, &mut u128) -> Result<Decided, Fallback>,
+) -> Result<Decided, Left> {
     let started = Instant::now();
     super::meter::last_held();
     let mut orders = Order::all(sys);
@@ -346,11 +406,7 @@ fn decide_as(
     let mut seen = 0;
     // The order the set was closed in, once one was.
     let mut closed = None;
-    let mut decide_among = |orders: &[Order], closed: &mut Option<Order>| {
-        let run = (how, orders);
-        decide_in(whole, sys, caps, checks, targets, run, closed, &mut seen)
-    };
-    let mut got = decide_among(&orders, &mut closed);
+    let mut got = decide(&orders, &mut closed, &mut seen);
     // A certificate or a reader's diagram past its pool or what its numbers name, on the set
     // closed in one order, is read again on the set closed in another (`learn::Order`).
     let stopped = |got: &Result<Decided, Fallback>| {
@@ -366,7 +422,7 @@ fn decide_as(
         if orders.is_empty() {
             break;
         }
-        got = decide_among(&orders, &mut closed);
+        got = decide(&orders, &mut closed, &mut seen);
         over |= at_work(&got);
     }
     let what = || match &got {
@@ -432,41 +488,12 @@ fn decide_in(
     }
     // A run that stops once every check fails keeps no edge list.
     let graph = !caps.stop_when_all_violated;
-    let room = super::Room::of(caps);
-    let budget = Budget::run(
-        super::work_of(caps),
-        caps.states,
-        room.most_states(sys, graph),
-    );
-    let budget = match how {
-        How::Guarded => budget,
-        How::Unguarded | How::MemoryLimit => budget.unguarded(),
-    };
-    // The engine stops once its set passes the state cap, where explicit BFS stops too.
-    let mut seen = 0;
-    let got = reach_among(sys, budget, orders, caps.memory, &mut seen);
-    *most_seen = seen.max(*most_seen);
-    let mut reached = got.map_err(|why| match seen > caps.states as u128 {
-        true => Fallback::StateCap,
-        false => Fallback::GaveUp(why),
-    })?;
-    *closed = Some(reached.order);
-    // Compared before it narrows: a count past `usize` is past every cap.
-    if reached.count > caps.states as u128 {
-        return Err(Fallback::StateCap);
-    }
+    let (mut reached, within) = counted(sys, caps, (how, orders), graph, closed, most_seen)?;
     // A later pass reads a shared cone's complete run: where explicit BFS can finish it, the
     // pass reads its graph. Where it cannot, the pass reads the run decided from the set
     // (`verify`'s `Shared::decide_on`): the verdict on every check, which the readers read,
     // and each check's vacuity, read here for every check of the system.
     let shared = *checks == Checks::All && !caps.stop_when_all_violated;
-    // Without the guard the cone is one explicit BFS cannot finish, whatever the estimate:
-    // its explicit run stopped. The moves are read only where the count alone fits.
-    let within = how == How::Guarded
-        && reached.count <= room.most_states(sys, graph) as u128
-        && (!graph
-            || super::fit::moves(sys, &reached)
-                .is_some_and(|moves| room.fits(sys, reached.count, moves, graph)));
     if shared && within {
         return Err(Fallback::Shared);
     }
@@ -486,15 +513,7 @@ fn decide_in(
     // is explicit BFS's.
     // The set stays charged to the pool while the certificate and the readers grow it: a
     // diagram the pool refused a node holds a wrong set, so whatever was read since is void.
-    let refused = |reached: &Reached| match reached.meter().over() {
-        true => Err(Fallback::GaveUp(GaveUp::Memory)),
-        false => Ok(()),
-    };
-    let cert = Instant::now();
-    let cert_failed = super::certified(sys, &reached);
-    refused(&reached)?;
-    cert_failed.map_err(Fallback::Uncertified)?;
-    let certified = cert.elapsed();
+    let certified = certify_set(sys, &reached)?;
     // A `shadow` build reads every reader, to hold each verdict to explicit BFS's. The readers
     // report a finding with a trace. A run a later pass reads gets here only where explicit
     // BFS cannot finish it, or after its explicit run stopped, so
@@ -503,8 +522,6 @@ fn decide_in(
     let all = cfg!(feature = "shadow");
     let stops = caps.stop_when_all_violated;
     let past = !within;
-    // The nodes the readers may make: two units each (`learn::work`).
-    let left = super::work_of(caps).saturating_sub(work) / 2;
     let verdicts = read(
         whole,
         sys,
@@ -512,7 +529,7 @@ fn decide_in(
         checks,
         targets,
         (all, stops, past),
-        usize::try_from(left).unwrap_or(usize::MAX),
+        caps,
     );
     refused(&reached)?;
     if reached.mdd.past_made {
@@ -563,12 +580,91 @@ fn decide_in(
         diags,
         entities,
         vacuous: verdicts.vacuous,
+        property: None,
         reach: (verdicts.reach.into_iter())
             .map(|(t, u)| (t, u.diag))
             .collect(),
         certified,
         work,
     })
+}
+
+/// The engine's set of `sys` in one of `orders`, which `closed` is set to, and whether explicit
+/// BFS can finish the cone (`fit.rs`), whose run keeps its edge list when `graph` is set.
+/// `most_seen` is raised to the states the engine counted.
+pub(super) fn counted(
+    sys: &TransitionSystem,
+    caps: Caps,
+    (how, orders): (How, &[Order]),
+    graph: bool,
+    closed: &mut Option<Order>,
+    most_seen: &mut u128,
+) -> Result<(Reached, bool), Fallback> {
+    let room = super::Room::of(caps);
+    let budget = Budget::run(
+        super::work_of(caps),
+        caps.states,
+        room.most_states(sys, graph),
+    );
+    let budget = match how {
+        How::Guarded => budget,
+        How::Unguarded | How::MemoryLimit => budget.unguarded(),
+    };
+    // The engine stops once its set passes the state cap, where explicit BFS stops too.
+    let mut seen = 0;
+    let got = reach_among(sys, budget, orders, caps.memory, &mut seen);
+    *most_seen = seen.max(*most_seen);
+    let reached = got.map_err(|why| match seen > caps.states as u128 {
+        true => Fallback::StateCap,
+        false => Fallback::GaveUp(why),
+    })?;
+    *closed = Some(reached.order);
+    // Compared before it narrows: a count past `usize` is past every cap.
+    if reached.count > caps.states as u128 {
+        return Err(Fallback::StateCap);
+    }
+    // Without the guard the cone is one explicit BFS cannot finish, whatever the estimate:
+    // its explicit run stopped. The moves are read only where the count alone fits.
+    let within = how == How::Guarded
+        && reached.count <= room.most_states(sys, graph) as u128
+        && (!graph
+            || super::fit::moves(sys, &reached)
+                .is_some_and(|moves| room.fits(sys, reached.count, moves, graph)));
+    Ok((reached, within))
+}
+
+/// A diagram the pool refused a node holds a wrong set, so whatever was read since is void.
+fn refused(reached: &Reached) -> Result<(), Fallback> {
+    match reached.meter().over() {
+        true => Err(Fallback::GaveUp(GaveUp::Memory)),
+        false => Ok(()),
+    }
+}
+
+/// The certificate of `reached`, and the time it took.
+pub(super) fn certify_set(sys: &TransitionSystem, reached: &Reached) -> Result<Duration, Fallback> {
+    let started = Instant::now();
+    let failed = super::certified(sys, reached);
+    refused(reached)?;
+    failed.map_err(Fallback::Uncertified)?;
+    Ok(started.elapsed())
+}
+
+/// `read` on `reached`, whose diagram may make the nodes the work budget of `caps` leaves after
+/// the set, two units each (`learn::work`): the sets of a reader that closes over paths grow
+/// with the paths, not with the checks. Past them the diagram is `past_made`.
+pub(super) fn within_nodes<T>(
+    reached: &mut Reached,
+    caps: Caps,
+    read: impl FnOnce(&mut Reached) -> Result<T, Stop>,
+) -> Result<T, Stop> {
+    let left = super::work_of(caps).saturating_sub(reached.work) / 2;
+    let nodes = usize::try_from(left).unwrap_or(usize::MAX);
+    let most = reached.mdd.made().saturating_add(nodes);
+    reached.mdd.make_at_most(most);
+    let got = read(reached);
+    reached.mdd.make_at_most(usize::MAX);
+    got
 }
 
 /// Whether a reader of `targets`, ids of `whole`, would read the moves of an S action of `sys`,
@@ -636,7 +732,7 @@ fn read(
     checks: &Checks,
     targets: &[Target],
     (all, stops, past): (bool, bool, bool),
-    nodes: usize,
+    caps: Caps,
 ) -> Verdicts {
     let mut out = Verdicts {
         found: Vec::new(),
@@ -774,12 +870,7 @@ fn read(
             continue;
         };
         let local = sys.local_reach(&whole.reach_properties()[i].name);
-        // Its closures are the reader's only sets that grow with the paths to a goal, not with
-        // the checks: they stop at what the work budget leaves.
-        let made = reached.mdd.made();
-        reached.mdd.make_at_most(made.saturating_add(nodes));
-        let got = unreached(sys, reached, local, past || all);
-        reached.mdd.make_at_most(usize::MAX);
+        let got = within_nodes(reached, caps, |r| unreached(sys, r, local, past || all));
         if let Some(Some(found)) = out.note(Reader::Reach, Some(k), got) {
             out.found.last_mut().expect("noted").2 = true;
             out.reach.push((*t, found));
@@ -928,6 +1019,7 @@ fn twin(
             (Reader::Deadlock, Some(i)) => {
                 (findings(i).deadlocks.iter()).any(|d| matches!(d.progress, Progress::Stuck { .. }))
             }
+            (Reader::Property, _) => unreachable!("`property.rs` reads a property"),
             (_, None) => unreachable!("an entity's or a target's reader names it"),
         };
         assert!(

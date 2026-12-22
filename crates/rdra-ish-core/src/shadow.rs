@@ -131,6 +131,8 @@ pub(crate) enum Twin {
     SymbolicTraces,
     /// A violated `can_reach` the engine traced (`symbolic/reach.rs`).
     SymbolicReach,
+    /// A property the engine decided (`symbolic/property.rs`).
+    SymbolicProperty,
     SymbolicPartition,
     SymbolicGroups,
     SymbolicCollect,
@@ -149,7 +151,7 @@ pub(crate) enum Twin {
     DraftMoves,
 }
 
-const TWINS: [(Twin, &str); 63] = [
+const TWINS: [(Twin, &str); 64] = [
     (Twin::EachEnabled, "each_enabled"),
     (Twin::EnableMask, "enable_mask"),
     (Twin::Seen, "seen"),
@@ -197,6 +199,7 @@ const TWINS: [(Twin, &str); 63] = [
     (Twin::SymbolicReducedReaders, "symbolic_reduced_readers"),
     (Twin::SymbolicTraces, "symbolic_traces"),
     (Twin::SymbolicReach, "symbolic_reach"),
+    (Twin::SymbolicProperty, "symbolic_property"),
     (Twin::SymbolicPartition, "symbolic_partition"),
     (Twin::SymbolicGroups, "symbolic_groups"),
     (Twin::SymbolicCollect, "symbolic_collect"),

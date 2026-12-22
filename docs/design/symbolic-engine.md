@@ -531,7 +531,7 @@ case it hands the cone to explicit BFS, which then runs as today.
 | The engine's structures would pass what the cone's memory pool holds (`fallback=gave_up_memory`) | Explicit BFS. See [the engine's own memory](#the-engines-own-memory). |
 | A reader of a reduced cone would read an S action, whose moves are class moves (`fallback=s_action`) | Explicit BFS. No sample or corpus case has one. |
 | A reader finds a violated `can_reach` | Where explicit BFS can finish the cone, explicit BFS (`fallback=found_reach`): several states may end a trace of the shortest length, and it prints the first it finds. Where it cannot, the engine prints it, with a shortest trace and what the goal reads in the states the instance is confined to from there ([Stage 5: `can_reach`](#stage-5-can_reach)). |
-| A check the engine does not read (`always`, `stable`, `precedes`) | Explicit BFS for that run. |
+| A property's reader finds a violated `always`, `stable`, `unchanged` or `precedes` | As a violated `can_reach` (`fallback=found_property`; [Stage 6: safety properties](#stage-6-safety-properties)). |
 | An `eventually` or a `leads_to` on its own cone | The engine where explicit BFS cannot finish the cone, else explicit BFS. See [liveness on sets](#liveness-on-sets). |
 | The run gathers entity views (`check`, `states`, the language server) | Explicit BFS. |
 | The run has a deadline (`Caps::until`) | Explicit BFS, which may stop at it. |
@@ -1287,6 +1287,40 @@ what the set took: a reader past it stops as the set does (`fallback=gave_up_nod
 `symbolic/tests.rs::the_reach_reader_decides_what_explicit_bfs_does` each verdict, for every
 pair of values of each state model of the small samples and the corpus.
 
+### Stage 6: safety properties
+
+<!-- constrained-by ../theory/native.md#step-forms-and-order-forms -->
+
+`verify` runs the cone of each `always`, `stable`, `unchanged` and `precedes` through
+`TransitionSystem::run_property`, which routes it as an entity cone is routed: the engine
+under its cost guard, explicit BFS where it can finish the cone, and the engine again where it
+cannot ([where explicit BFS can finish](#where-explicit-bfs-can-finish)).
+`symbolic/property.rs` reads the property off the set, per binding:
+
+| Form | Violated iff this set is not empty |
+|---|---|
+| `always(x)` | The triggered states where `x` fails. |
+| `stable(x)` | The triggered states of `x` in the pre-image of the states that hold the bound rows and not `x`. |
+| `unchanged(c).when(w)` | Over each value `v` of `c`: the triggered states of `w` with `c = v` in the pre-image of the states that hold the bound rows and another value. |
+| `precedes(x, y)` | The initial states in the closure of the late states (triggered, `y` holds) grown backward inside the states not latched (triggered, `x` holds). |
+
+`SetClosure.lean::LTS.stable_iff` and `LTS.precedes_iff` prove the last three. The premise a
+property that holds may leave unmet is read by the invariant reader's code. The trace is a
+shortest one: to a state of the set, then for a step form the first breaking move of the
+move generator. A reduced cone's trace is lifted, as an explicit run's is. The twin
+`symbolic_property` holds the verdict, the trace's length and the premise to explicit BFS's, and
+`symbolic/tests.rs::the_property_reader_decides_what_explicit_bfs_does` does so for every pair of
+values of each state model of the small samples and the corpus.
+
+| `order_stability.rdra`, instances | Before | With the engine |
+|---:|---:|---:|
+| 5 | 2.1 s | 0.8 s |
+| 6 | 47 s | 16 s |
+| 7 | 2 of 6 properties after 60 s | 18 s |
+
+Three of its six properties fail. At 6 instances BFS can finish their cones, so it runs them
+for their traces, which is most of the 16 s.
+
 ### The partition, symbolically
 
 The blocks are the coarsest partition that refines the labels, is divergence-blind stuttering
@@ -1718,7 +1752,7 @@ leaves the cone to explicit BFS.
 
 **What stays explicit.** The set decides a reduced cone under the plain fairness only. A
 counterexample there goes to the unreduced cone, on its own set where explicit BFS cannot finish
-that one. The whole-model run, `--symmetry always`, `always` and the order forms stay explicit.
+that one. The whole-model run and `--symmetry always` stay explicit.
 
 **The `shadow` twin.** `symbolic_liveness` decides each liveness property of a complete explicit
 run on the engine's set too. The verdicts must be equal, and the set's lasso must certify itself.

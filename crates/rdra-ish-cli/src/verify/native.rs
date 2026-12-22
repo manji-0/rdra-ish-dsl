@@ -127,7 +127,7 @@ fn explore(cone: &PropertyCone, caps: Caps, alone: bool) -> LiveRun {
     let system = cone.system.clone();
     let run = match cone.kind.is_liveness() {
         true => system.run_live(caps, alone),
-        false => LiveRun::graph(system.run(caps), caps),
+        false => LiveRun::graph(system.run_property(cone.index, caps), caps),
     };
     run.after_s(cone.reduced.s_over_work())
 }
@@ -182,7 +182,7 @@ impl Plain {
         }
         Plain {
             vacuous: ts.property_vacuity(p.index, run),
-            states: run.states.len() as u64,
+            states: run.state_count() as u64,
             answer,
             reduced_wf,
             crowded: crowded(run),
@@ -249,7 +249,10 @@ fn native_property(
     }
     let plain = match live {
         true => Plain::of_live(ts, p, caps, alone),
-        false => Plain::of(ts, p, &p.cone.reduced.clone().run(caps)),
+        false => {
+            let reduced = p.cone.reduced.clone();
+            Plain::of(ts, p, &reduced.run_property(p.cone.reduced_index, caps))
+        }
     };
     native_property_after(p, caps, plain, alone)
 }

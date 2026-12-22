@@ -135,6 +135,17 @@ impl Search {
         whole: u32,
         target: u32,
     ) -> Result<(State, Vec<Step>), Stop> {
+        self.find(ts, ops, whole, target)?.ok_or(Stop::NoTrace)
+    }
+
+    /// `path`, by states of `whole` alone, a set of R; `None` when no such path reaches `target`.
+    pub(super) fn find(
+        &self,
+        ts: &TransitionSystem,
+        ops: &mut Ops,
+        whole: u32,
+        target: u32,
+    ) -> Result<Option<(State, Vec<Step>)>, Stop> {
         let refs: Vec<&[u8]> = self.inits.iter().map(Vec::as_slice).collect();
         let init = ops.m.of_rows(&refs);
         self.path_between(ts, ops, init, whole, target)
@@ -152,10 +163,11 @@ impl Search {
         target: u32,
     ) -> Result<Vec<Step>, Stop> {
         let from = ops.m.of_rows(&[&self.row(from)]);
-        (self.path_between(ts, ops, from, whole, target)).map(|(_, steps)| steps)
+        let path = self.path_between(ts, ops, from, whole, target)?;
+        path.map(|(_, steps)| steps).ok_or(Stop::NoTrace)
     }
 
-    /// `path`, from a state of `init` through states of `whole`.
+    /// `find`, from a state of `init`.
     fn path_between(
         &self,
         ts: &TransitionSystem,
@@ -163,10 +175,10 @@ impl Search {
         init: u32,
         whole: u32,
         target: u32,
-    ) -> Result<(State, Vec<Step>), Stop> {
+    ) -> Result<Option<(State, Vec<Step>)>, Stop> {
         let mut ring = ops.and(target, whole);
         if ring == EMPTY {
-            return Err(Stop::NoTrace);
+            return Ok(None);
         }
         let mut rings = vec![ring];
         let mut seen = ring;
@@ -187,7 +199,7 @@ impl Search {
                 return Err(Stop::Wide);
             }
             if ring == EMPTY {
-                return Err(Stop::NoTrace);
+                return Ok(None);
             }
             seen = ops.m.union(seen, ring);
             rings.push(ring);
@@ -204,7 +216,7 @@ impl Search {
             at = m.next.clone();
             steps.push((m.act, m.params, m.next));
         }
-        Ok((first, steps))
+        Ok(Some((first, steps)))
     }
 }
 

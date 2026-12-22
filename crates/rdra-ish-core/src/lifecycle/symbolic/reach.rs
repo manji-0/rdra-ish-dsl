@@ -154,7 +154,7 @@ pub(super) fn differs(
 }
 
 /// The rows of `s` with a row present at each of `levels`.
-fn select_present(ops: &mut Ops, s: u32, levels: &[usize]) -> u32 {
+pub(super) fn select_present(ops: &mut Ops, s: u32, levels: &[usize]) -> u32 {
     (levels.iter()).fold(s, |s, &l| ops.select(s, l, PRESENT))
 }
 

@@ -25,6 +25,7 @@ mod mdd;
 mod meter;
 mod order;
 pub(crate) mod partition;
+mod property;
 mod reach;
 mod read;
 #[cfg(feature = "shadow")]
@@ -43,13 +44,14 @@ use super::work::WorkBudget;
 use certify::{certify, Failed};
 use learn::{reach, Reached};
 
-pub(crate) use decide::{decide, decide_at_memory_limit, Decided, Left};
+pub(crate) use decide::{decide, decide_at_memory_limit, Decided, How, Left};
 pub(crate) use fit::{bfs_states, Room};
 pub(crate) use learn::GaveUp;
 #[cfg(feature = "shadow")]
 pub(crate) use liveness::twin as liveness_twin;
 pub(crate) use liveness::{LiveSet, NoSet};
 pub(crate) use meter::last_held;
+pub(crate) use property::{decide_property, PropertyRead};
 
 /// The engine's work budget on a cone, in the cost guard's units
 /// (`learn::over_cost`) and a node term: two per projection asked of the move generator, one

@@ -9,10 +9,11 @@
 use crate::lifecycle::narrow::id32;
 use std::collections::VecDeque;
 
-use crate::lifecycle::diag::StateDiag;
+use crate::lifecycle::diag::{Diag, StateDiag};
 use crate::lifecycle::expr::{State, StateSlice};
+use crate::lifecycle::trace::{ReplayError, Trace};
 use crate::lifecycle::types::{Ltl, Pred, Property};
-use crate::lifecycle::LassoFault;
+use crate::lifecycle::{LassoFault, WorkStop};
 
 use super::{Caps, ComponentRun, Edge};
 use crate::lifecycle::TransitionSystem;
@@ -32,6 +33,16 @@ pub enum PropertyVerdict {
     Fault(LassoFault),
 }
 
+/// What `TransitionSystem::decide_explored` decides of a property.
+#[derive(Clone, Debug)]
+pub struct ExploredVerdict {
+    pub verdict: PropertyVerdict,
+    /// The `VacuousRule` the run of the cone shows of a property that holds.
+    pub vacuous: Option<Diag>,
+    /// The symbolic engine's work budget, when it is a reason the property is undecided.
+    pub work: Option<WorkStop>,
+}
+
 impl TransitionSystem {
     /// `properties()[i]`, `always` or a form `LtlKind::is_explored` names, decided by BFS on
     /// its cone under `caps`. An `always` reads the cone reduced by its independent
@@ -41,6 +52,11 @@ impl TransitionSystem {
     /// reaches a superset, so a violation there is decided again on the whole system, under `whole`: a whole-model run is bounded as `verify`
     /// bounds one, by its own state cap and `--temporal-budget`.
     pub fn decide_property(&self, i: usize, caps: Caps, whole: Caps) -> PropertyVerdict {
+        self.decide_explored(i, caps, whole).verdict
+    }
+
+    /// `decide_property`, with what the run of the cone shows beside the verdict.
+    pub fn decide_explored(&self, i: usize, caps: Caps, whole: Caps) -> ExploredVerdict {
         let cone = self.property_cone(i);
         let system = match self.properties()[i].formula {
             Ltl::Always(_) => self.reduced_cone(&cone, [self.property_seed(i)], caps),
@@ -52,11 +68,15 @@ impl TransitionSystem {
             .iter()
             .position(|p| p.name == *name)
             .expect("the cone holds what the property reads");
-        let verdict = system
-            .run(caps)
-            .decide_property(index)
-            .expect("an explored form");
-        match verdict {
+        let run = system.run_property(index, caps);
+        let verdict = run.decide_property(index).expect("an explored form");
+        let vacuous = match verdict {
+            PropertyVerdict::Violated(_) => None,
+            _ => self.property_vacuity(i, &run),
+        };
+        let work = run.work_stop();
+        drop(run);
+        let verdict = match verdict {
             PropertyVerdict::Violated(_)
                 if self.cone_frees_slots(&cone) || self.cone_leaves_marks(&cone) =>
             {
@@ -66,6 +86,13 @@ impl TransitionSystem {
                     .expect("an explored form")
             }
             verdict => verdict,
+        };
+        let vacuous = vacuous.filter(|_| matches!(verdict, PropertyVerdict::Holds));
+        let work = work.filter(|_| matches!(verdict, PropertyVerdict::Undecided));
+        ExploredVerdict {
+            verdict,
+            vacuous,
+            work,
         }
     }
 }
@@ -76,6 +103,9 @@ impl ComponentRun {
     pub fn decide_property(&self, i: usize) -> Option<PropertyVerdict> {
         let ts = &self.system;
         let p = &ts.properties()[i];
+        if self.decided_from_set() {
+            return self.property_from_set(i).map(|read| read.verdict.clone());
+        }
         let found = match &p.formula {
             Ltl::Always(x) => self.unsafe_state(p, x),
             Ltl::Stable(_) | Ltl::Unchanged { .. } => self.breaking_step(p),
@@ -94,44 +124,59 @@ impl ComponentRun {
             .collect();
         // The path the search found breaks the property at its last state, checked in every
         // build: one that does not is a fault of the search, never a verdict (claim N16).
-        let Some((instance, at)) = ts.property_failure(p, &states, states.len() - 1) else {
-            return Some(PropertyVerdict::Fault(LassoFault::Satisfies));
+        Some(ts.property_violated(p, &states, || self.trace_along_to(first, &path)))
+    }
+}
+
+impl TransitionSystem {
+    /// The violation of `p` on the path through `states`, which breaks it at its last state,
+    /// with the trace `traced` makes of it; a fault when the path does not, or its trace does
+    /// not replay or lift.
+    pub(crate) fn property_violated(
+        &self,
+        p: &Property,
+        states: &[State],
+        traced: impl FnOnce() -> Result<(Trace, State), ReplayError>,
+    ) -> PropertyVerdict {
+        let ts = self;
+        let Some((instance, at)) = ts.property_failure(p, states, states.len() - 1) else {
+            return PropertyVerdict::Fault(LassoFault::Satisfies);
         };
-        if at != path.len() {
-            return Some(PropertyVerdict::Fault(LassoFault::Satisfies));
+        if at + 1 != states.len() {
+            return PropertyVerdict::Fault(LassoFault::Satisfies);
         }
         // On a reduced system the trace is lifted and may take more steps than the path; the
         // property fails at its last state either way, and an `always` is read again there.
-        let (trace, last) = match self.trace_along_to(first, &path) {
+        let (trace, last) = match traced() {
             Ok(found) => found,
-            Err(e) => return Some(PropertyVerdict::Fault(LassoFault::Replay(e))),
+            Err(e) => return PropertyVerdict::Fault(LassoFault::Replay(e)),
         };
         if matches!(p.formula, Ltl::Always(_))
-            && self.system.reduction().is_some()
+            && ts.reduction().is_some()
             && ts
                 .property_failure(p, std::slice::from_ref(&last), 0)
                 .is_none()
         {
-            return Some(PropertyVerdict::Fault(LassoFault::Satisfies));
+            return PropertyVerdict::Fault(LassoFault::Satisfies);
         }
-        Some(PropertyVerdict::Violated(Box::new(
-            StateDiag::PropertyViolated {
-                name: p.name.clone(),
-                kind: p.formula.kind(),
-                instance: p
-                    .binders
-                    .iter()
-                    .zip(&instance)
-                    .map(|(e, slot)| ts.inst(*e, usize::from(*slot)))
-                    .collect(),
-                witness: trace.steps.len(),
-                lasso: None,
-                site: p.site.clone(),
-                trace,
-            },
-        )))
+        PropertyVerdict::Violated(Box::new(StateDiag::PropertyViolated {
+            name: p.name.clone(),
+            kind: p.formula.kind(),
+            instance: p
+                .binders
+                .iter()
+                .zip(&instance)
+                .map(|(e, slot)| ts.inst(*e, usize::from(*slot)))
+                .collect(),
+            witness: trace.steps.len(),
+            lasso: None,
+            site: p.site.clone(),
+            trace,
+        }))
     }
+}
 
+impl ComponentRun {
     /// The first state, in the order BFS found them, where the trigger holds and `x` fails for
     /// some binding, and the BFS path to it: the shortest walk to a state that breaks
     /// `always(x)`.

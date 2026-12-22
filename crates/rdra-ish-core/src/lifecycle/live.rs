@@ -2,11 +2,14 @@
 //! can finish the cone, the symbolic engine's set where it cannot
 //! (docs/design/symbolic-engine.md, "Liveness on sets").
 
+use std::convert::Infallible;
+
 use super::diag::Diag;
 use super::explore::{Caps, Checks, ComponentRun, LassoFault, PropertyVerdict};
 use super::lasso::Fairness;
 use super::symbolic::{self, LiveSet, NoSet};
 use super::targets::{guard_capped, met_memory_limit};
+use super::types::Pred;
 use super::work::EngineStop;
 use super::TransitionSystem;
 
@@ -152,7 +155,9 @@ impl LiveRun {
             On::Graph(run) => whole.property_vacuity(i, &**run),
             On::Set(on) => {
                 let (ts, set) = &**on;
-                whole.vacuity_of(i, ts, local, |pred| set.meets(ts, local, pred))
+                let met = |pred: &Pred| Ok::<_, Infallible>(set.meets(ts, local, pred));
+                let Ok(unmet) = ts.unmet_of_property(&ts.properties()[local], met);
+                unmet.map(|unmet| whole.vacuous_diag(i, unmet))
             }
         }
     }

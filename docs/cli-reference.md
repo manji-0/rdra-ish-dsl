@@ -1935,7 +1935,8 @@ rdra-ish verify <INPUTS...> [--format text|json]
   use cases its `.fair` lists: one run (`Cone_<P>`) or two (`Cone_<P>_WF` adds `WF_vars(Next)`).
   When neither decides it, the whole model decides it (`RdraSpec_<P>`) after the cones, under
   `--temporal-budget`. See [Temporal properties on a cone](./formal-verification.md#temporal-properties-on-a-cone).
-- `stable`, `unchanged`, and `precedes` are decided by BFS on their cones: `order and stability
+- `stable`, `unchanged`, and `precedes` are decided by BFS on their cones, or by [the symbolic
+  engine](./design/symbolic-engine.md#stage-6-safety-properties): `order and stability
   properties: <n>, each decided by BFS on its cone`, then `property <P> (BFS on its cone):
   ok|violated|not decided: ...` per property
   ([Order and stability properties](./formal-verification.md#order-and-stability-properties)).

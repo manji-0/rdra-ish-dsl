@@ -110,6 +110,8 @@ pub(crate) enum Reader {
     Vacuity,
     /// A `can_reach` some triggered instance cannot meet (`GoalUnreachable`, N8).
     Reach,
+    /// A violated `always`, `stable`, `unchanged` or `precedes` (`property.rs`).
+    Property,
 }
 
 impl Reader {
@@ -123,6 +125,7 @@ impl Reader {
             Reader::Deadlock => "deadlock",
             Reader::Vacuity => "vacuity",
             Reader::Reach => "reach",
+            Reader::Property => "property",
         }
     }
 }
@@ -438,7 +441,7 @@ pub(super) fn runs(v: &View, e: EntId) -> Result<Vec<ActionRuns>, Stop> {
 /// reads with the binders fixed there (`pred_cells_bound`), a slot term at a binder one cell
 /// where the whole of `pred` reads every slot of its var. The cells outside that projection,
 /// filled from an initial state, change nothing `pred` reads at that binding.
-fn some_binding(
+pub(super) fn some_binding(
     v: &View,
     binders: &[EntId],
     read: &[bool],
