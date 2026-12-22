@@ -12,8 +12,8 @@ use super::targets::{stopped_in, UndecidedWhy};
 use super::TransitionSystem;
 use crate::memory::MemorySize;
 
-/// How to raise the work budget. Only `verify` runs the engine to decide a cone, so only it
-/// has the setting.
+/// How to raise the work budget. Only `verify` has the setting: `check` and `states` run the
+/// engine on the cones of rules under the default.
 const RAISE: &str = "--work or `work` under [verify] in rdra.toml";
 
 /// A work budget of the symbolic engine, in its units (`symbolic::learn::work`): above 0.
