@@ -2987,6 +2987,56 @@ fn a_cone_past_what_bfs_finishes_runs_capped_after_the_work_budget() {
     }
 }
 
+/// A cone the engine left at the memory limit runs explicitly up to the states explicit BFS
+/// finishes a run at (here 300), though the limit holds more, and is then left undecided for
+/// memory, which `--memory` raises. The run still reports a violation it met before. A cone
+/// within those states runs to its end, and so does one under the default count.
+#[test]
+fn a_cone_left_at_the_memory_limit_runs_no_further_than_bfs_finishes() {
+    let dir = scratch("engine_memory_stop_capped");
+    let model = dir.join("finish10_1.rdra");
+    let late = finish_panel(10, 1) + "forbidden(Panel, status == done, b0 == false)\n";
+    std::fs::write(&model, &late).unwrap();
+    let args = ["--memory", "256KiB"];
+    let env = |cap: &'static str| {
+        [
+            ("RDRA_ISH_SYMBOLIC_STATS", "1"),
+            ("RDRA_ISH_SYMBOLIC_BFS_CAP", cap),
+        ]
+    };
+    let (code, stdout, stderr) = verify_work(&dir, &model, &args, &env("300"));
+    assert_eq!(code, Some(0), "{stderr}");
+    assert!(
+        stderr.contains("symbolic: fallback=gave_up_memory"),
+        "{stderr}"
+    );
+    let entity = "whether Finish can run is not decided: the Panel cone stopped at the memory \
+                  limit (256KiB; raise it with --memory or `memory` under [verify] in rdra.toml)";
+    assert!(stdout.lines().any(|l| l.trim() == entity), "{stdout}");
+    let line = cone_line(&stdout);
+    assert!(line.contains("]: not decided (300 states, "), "{line}");
+
+    // The rule breaks at the 1,027th state, and the entity's cone ends within the limit.
+    let (code, stdout, stderr) = verify_work(&dir, &model, &args, &env("100000"));
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(
+        stderr.contains("symbolic: fallback=gave_up_memory"),
+        "{stderr}"
+    );
+    assert!(!stdout.contains("whether Finish can run"), "{stdout}");
+    let line = cone_line(&stdout);
+    assert!(line.ends_with("]: counterexample (1027 states)"), "{line}");
+
+    // A second rule the first row breaks: reported by the run that stops.
+    let early = late + "forbidden(Panel, status == open, b1 == false)\n";
+    std::fs::write(&model, early).unwrap();
+    let (code, stdout, stderr) = verify_work(&dir, &model, &args, &env("300"));
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(stdout.contains("counterexample (300 states"), "{stdout}");
+    assert!(stderr.contains("error[Forbidden_Panel_1]"), "{stderr}");
+    assert!(!stderr.contains("error[Forbidden_Panel_0]"), "{stderr}");
+}
+
 /// `check` has no work budget to raise and reports a stopped run as an error, so a rule's cone
 /// the engine left at the budget runs there under its own caps, as it did before `verify` capped
 /// such a run: no state cap the user did not set is named.
