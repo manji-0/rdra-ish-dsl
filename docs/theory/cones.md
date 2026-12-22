@@ -1663,7 +1663,7 @@ counted over every round and compaction, have made more than one node per two st
 50,000 more (`symbolic/partition/mod.rs::refine_within`, `Stop::Cost`). When the engine
 finishes `X` and the refinement finishes, its classes are read off the engine's set
 (`reduce/partition/symbolic.rs::Classes::of_symbolic`). An `X` the guard stops (`NoPartition::Cost`) runs explicitly under the caps where explicit BFS can finish it
-(`targets.rs::guard_capped`: a state cap of `Room::most_states`, at most `symbolic::bfs_states()`, and half the command's room): a run that ends is partitioned from, and one those caps stop
+(`targets.rs::guard_capped`: a state cap of the cost cap `symbolic/fit.rs::cost_cap()` (8,000,000) or `Room::most_states`, whichever is less, and half the command's room): a run that ends is partitioned from, and one those caps stop
 (`ComponentRun::past_room`) takes the route again without the guard; a run that stops at the run's own `--max-states` is the run's own. An `X` the route gives up on for another
 reason, other than the two of the next sentence (among them a limit of the engine or the
 refinement, or a store that stops at its node cap while the loop marks are read, below, on a set of at most
@@ -2857,7 +2857,7 @@ the cone's line says so. `C'` goes to the symbolic engine first
 holds and none is vacuous. Otherwise `C'` runs explicitly, stopped once every check fails, but only when it may
 fit where the cone's run stopped: the engine counted it at no more states than that run
 stored, or could not count it. A count the engine's cost guard stops (`FromSet::Capped`)
-runs explicitly under the caps where explicit BFS can finish it first (`targets.rs::guard_capped`):
+runs explicitly under the caps of `targets.rs::guard_capped` first (up to the cost cap of 8,000,000 states, or less where its store would not fit):
 a run that ends is the retry's run, and one those caps or the memory limit stop is dropped, after which the engine decides `C'` without the guard
 (`classes.rs::TransitionSystem::from_set_past_room`), or `C'` runs explicitly as when the
 engine could not count it. A retry that does not decide leaves the cone's verdict and line

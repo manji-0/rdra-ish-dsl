@@ -9,8 +9,9 @@
 //! The rule reads the count, and the moves a run of that count reads. Where the engine
 //! finished the set, both are known: the count exactly, the moves from states spread evenly
 //! over the set (`moves`). Where the cost guard stopped the engine, neither is: explicit BFS
-//! then runs under `capped`, which stops it where the rule says it cannot finish, and past
-//! that the engine runs again without the guard.
+//! then runs under `capped`, which stops it at the cost cap (`cost_cap`, the time term of a
+//! run whose count is not known) or where the rule says it cannot finish, and past that the
+//! engine runs again without the guard.
 
 use std::sync::OnceLock;
 
@@ -42,6 +43,26 @@ pub(crate) fn bfs_states() -> usize {
             .and_then(|v| v.trim().parse().ok())
             .unwrap_or(BFS_STATES)
             .min(MOST_STATES)
+    })
+}
+
+/// The most states explicit BFS runs a run the engine's cost guard stopped to, before the
+/// engine takes it again without the guard: the guard stops the engine before it counts the
+/// set, so the rule cannot tell whether explicit BFS ends the run, and past this count the
+/// engine is the cheaper route on the samples and the larger models (owner decision 10, the
+/// time term of a run whose count is not known). It is above the largest run the guard stops
+/// at the samples' `// expect` flags, 4,580,087 states.
+const COST_CAP: usize = 8_000_000;
+
+/// `COST_CAP`, or the count `RDRA_ISH_SYMBOLIC_COST_CAP` names: a test sends a small run past
+/// it.
+pub(crate) fn cost_cap() -> usize {
+    static AT: OnceLock<usize> = OnceLock::new();
+    *AT.get_or_init(|| {
+        std::env::var("RDRA_ISH_SYMBOLIC_COST_CAP")
+            .ok()
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(COST_CAP)
     })
 }
 
@@ -132,12 +153,14 @@ impl Room {
     }
 
     /// The caps explicit BFS runs a run of `ts` under, `caps` being its own, when the
-    /// engine's cost guard stopped it before it counted the set: at most `most_states`
-    /// states, and the pool's room at most `HEADROOM` of the command's. A run that stops at
+    /// engine's cost guard stopped it before it counted the set: at most `cost_cap()` and
+    /// `most_states` states, and the pool's room at most `HEADROOM` of the command's. A run that stops at
     /// either (`ComponentRun::past_room`) cannot finish within the rule, and the engine runs
     /// it again without the guard; one that ends is the run's own.
     pub(crate) fn capped(&self, ts: &TransitionSystem, caps: Caps, graph: bool) -> Caps {
-        let states = caps.states.min(self.most_states(ts, graph));
+        let states = (caps.states)
+            .min(cost_cap())
+            .min(self.most_states(ts, graph));
         let memory = match (caps.memory, self.pool) {
             (Some(pool), Some(_)) if pool.room() > self.bytes => Some(pool.with_room(self.bytes)),
             (memory, _) => memory,

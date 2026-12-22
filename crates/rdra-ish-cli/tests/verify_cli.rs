@@ -2732,8 +2732,8 @@ fn the_symbolic_engine_keeps_a_cone_explicit_bfs_stops_on_at_the_memory_limit() 
 
 /// `verify --no-prove` of `model` with `args` at one job, which keeps the symbolic engine's
 /// lines in cone order: the exit code, stdout and stderr. The engine's lines are asked for, the
-/// most states explicit BFS gets a run of is `cap` when given (`RDRA_ISH_SYMBOLIC_BFS_CAP`),
-/// and the engine is on unless `off`.
+/// most states explicit BFS runs a cone the cost guard stopped to is `cap` when given
+/// (`RDRA_ISH_SYMBOLIC_COST_CAP`), and the engine is on unless `off`.
 fn verify_cost_cap(
     dir: &Path,
     model: &Path,
@@ -2747,7 +2747,7 @@ fn verify_cost_cap(
         .env("PATH", dir.join("no-tools"))
         .env_remove("RDRA_TLC_JAR")
         .env_remove("RDRA_ISH_SYMBOLIC")
-        .env_remove("RDRA_ISH_SYMBOLIC_BFS_CAP")
+        .env_remove("RDRA_ISH_SYMBOLIC_COST_CAP")
         .env("RDRA_ISH_SYMBOLIC_STATS", "1")
         .env("RDRA_JOBS", "1")
         .env_remove("RDRA_ISH_SHADOW_STATS")
@@ -2755,7 +2755,7 @@ fn verify_cost_cap(
         .args(args)
         .arg(model);
     if let Some(cap) = cap {
-        cmd.env("RDRA_ISH_SYMBOLIC_BFS_CAP", cap);
+        cmd.env("RDRA_ISH_SYMBOLIC_COST_CAP", cap);
     }
     if off {
         cmd.env("RDRA_ISH_SYMBOLIC", "0");
@@ -2776,11 +2776,12 @@ fn engine_lines(stderr: &str) -> Vec<String> {
         .collect()
 }
 
-/// A cone the symbolic engine's cost guard stops runs explicitly where explicit BFS can finish
-/// it; past that the engine decides the cone without the guard. microblog-oidc's AppSession
-/// cone of 4,489 states, which the guard stops, ends within the default room and runs
-/// explicitly. When explicit BFS gets 2,000 states at most (`RDRA_ISH_SYMBOLIC_BFS_CAP`) the
-/// explicit run stops there and the engine decides the cone from its set. Each prints what the
+/// A cone the symbolic engine's cost guard stops runs explicitly up to the cost cap, where
+/// explicit BFS can finish it; past that the engine decides the cone without the guard.
+/// microblog-oidc's AppSession cone of 4,489 states, which the guard stops, ends within the
+/// cost cap and runs explicitly. When the cost cap is 1,000 states
+/// (`RDRA_ISH_SYMBOLIC_COST_CAP`) the explicit run stops there and the engine decides the
+/// cone from its set. Each prints what the
 /// engine-off run prints, to the byte.
 #[test]
 fn the_symbolic_engine_decides_a_cone_past_its_cost_cap_without_the_guard() {
@@ -2791,22 +2792,22 @@ fn the_symbolic_engine_decides_a_cone_past_its_cost_cap_without_the_guard() {
     let run = |cap, off| verify_cost_cap(&dir, &model, &args, cap, off);
     let off = run(None, true);
     let within = run(None, false);
-    let past = run(Some("2000"), false);
-    for (name, got) in [("default cap", &within), ("cap 2000", &past)] {
+    let past = run(Some("1000"), false);
+    for (name, got) in [("default cap", &within), ("cap 1000", &past)] {
         assert_eq!((got.0, &got.1), (off.0, &off.1), "{name}: {}", got.2);
     }
     let within = engine_lines(&within.2);
     assert!(
         within
             .iter()
-            .any(|l| l.starts_with("symbolic: capped states=100000000 ")
+            .any(|l| l.starts_with("symbolic: capped states=8000000 ")
                 && l.ends_with(" ran=4489 past=false")),
         "{within:?}"
     );
     let past = engine_lines(&past.2);
     let at = (past.iter())
         .position(|l| {
-            l.starts_with("symbolic: capped states=2000 ") && l.ends_with(" ran=2000 past=true")
+            l.starts_with("symbolic: capped states=1000 ") && l.ends_with(" ran=1000 past=true")
         })
         .unwrap_or_else(|| panic!("{past:?}"));
     assert!(
@@ -2819,8 +2820,8 @@ fn the_symbolic_engine_decides_a_cone_past_its_cost_cap_without_the_guard() {
 /// A safety cone the safety pass runs alone takes the same rule as a cone the entity pass
 /// runs. microblog-oidc's sign-in, sign-out and posts use cases leave
 /// `Cone_AfterAssert_PublishPost_2`, a reduced cone of 1,864 states that the cost guard stops,
-/// to the safety pass. It ends within the default room and runs explicitly. When explicit BFS
-/// gets 1,000 states at most the explicit run stops there, and the engine decides the cone
+/// to the safety pass. It ends within the cost cap and runs explicitly. When the cost cap is
+/// 1,000 states the explicit run stops there, and the engine decides the cone
 /// from its set without the guard. Each prints what the engine-off run prints, to the byte.
 #[test]
 fn the_symbolic_engine_decides_a_standalone_safety_cone_past_its_cost_cap_without_the_guard() {
@@ -2852,7 +2853,7 @@ fn the_symbolic_engine_decides_a_standalone_safety_cone_past_its_cost_cap_withou
     assert!(
         within
             .iter()
-            .any(|l| l.starts_with("symbolic: capped states=100000000 ")
+            .any(|l| l.starts_with("symbolic: capped states=8000000 ")
                 && l.ends_with(" ran=1864 past=false")),
         "{within:?}"
     );

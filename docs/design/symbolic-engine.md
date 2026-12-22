@@ -85,8 +85,11 @@ Decided 2026-12-06 (#256):
     finish it: its states within `BFS_STATES`, a count derived from time on a CI runner, and
     its store within what `--memory` leaves it. Routing may depend on `--memory`; it reads
     counts only, never the clock, so where a run goes does not depend on the machine. The
-    rule replaces the cost cap (`COST_CAP`), the BFS cap (`BFS_CAP`) and the cap of an S the
-    guard stopped (`S_GUARDED_STATES`); `S_SYMBOLIC_STATES` stays. See
+    cost cap (`COST_CAP`, 8,000,000 states) stays as the time term of a run whose count is
+    not known, one the cost guard stopped: it runs explicitly up to the least of the cost
+    cap, `BFS_STATES` and what fits the room, and past that the engine takes it without the
+    guard. The rule replaces the BFS cap (`BFS_CAP`) and the cap of an S the guard stopped
+    (`S_GUARDED_STATES`), whose role the cost cap takes; `S_SYMBOLIC_STATES` stays. See
     [where explicit BFS can finish](#where-explicit-bfs-can-finish).
 
 ## The engine
@@ -718,10 +721,12 @@ is when
   the same for every run of the command, whatever ran beside it or before).
 
 Both are counts, so where a run goes does not depend on the machine, the time or `RDRA_JOBS`.
-The rule replaces three caps: the cost cap (`COST_CAP`, 8,000,000 states), the BFS cap
-(`BFS_CAP`, 100,000,000 states) and the cap of an S the guard stopped (`S_GUARDED_STATES`,
-4,000,000 states). `RDRA_ISH_SYMBOLIC_BFS_CAP` sets another `BFS_STATES`, at most
-`MOST_STATES`, for tests that send a small run past it.
+A run whose count is not known, one the cost guard stopped, has a third term: the cost cap
+(`fit::cost_cap`, 8,000,000 states), the time term the owner kept for such a run (below).
+The rule replaces the BFS cap (`BFS_CAP`, 100,000,000 states) and the cap of an S the guard
+stopped (`S_GUARDED_STATES`, 4,000,000 states), whose role the cost cap takes.
+`RDRA_ISH_SYMBOLIC_BFS_CAP` sets another `BFS_STATES`, at most `MOST_STATES`, and
+`RDRA_ISH_SYMBOLIC_COST_CAP` another cost cap, for tests that send a small run past them.
 
 **The store.** `store_bytes(states, width, moves, shape)` is the store a complete explicit run
 charges to the pool (`Bfs::bytes_with_one_more`), never under it
@@ -765,8 +770,11 @@ cost guard only where explicit BFS can finish S, read the same way
 large cone is still small: it stops the engine on clinic-ops' reduced `Charge` cone at three
 instances after 7 ms, and the cone has 45,345,701 states. Such a cone, S or rewritten cone
 of the value-classes retry runs explicitly under caps that stop it where the rule says it
-cannot finish (`targets.rs::guard_capped`, `fit::Room::capped`): a state cap of
-`Room::most_states`, and a pool carved from its own with half the command's room.
+cannot finish, or at the cost cap (`targets.rs::guard_capped`, `fit::Room::capped`): a state
+cap of the cost cap or `Room::most_states`, whichever is less, and a pool carved from its own
+with half the command's room. The cost cap is the time term of such a run: the rule cannot
+tell whether explicit BFS ends it, and past 8,000,000 states the engine without the guard
+was the cheaper route on every model measured (below).
 
 - **It ends.** The run is the cone's run, as is a run that stops once every check fails or at
   a cap of its own (`--max-states`). The cone prints what it printed before.
@@ -795,11 +803,10 @@ cannot finish (`targets.rs::guard_capped`, `fit::Room::capped`): a state cap of
 - **The guard's reach.** The cost guard compares only while the set so far holds at most
   `Room::most_states` states (`learn::Budget::bfs_most`): past them explicit BFS cannot finish
   the run, so the engine goes on.
-- **What pays for it.** A guard-stopped cone explicit BFS cannot finish runs explicitly until
-  the caps stop it, up to 100,000,000 states or half the room, before the engine.
-  The cost cap stopped it at 8,000,000 states; the rule sends to explicit BFS every cone it
-  can finish, the guard-stopped ones included, as the guard found it the cheaper route. See
-  the measurements below.
+- **What pays for it.** A guard-stopped cone runs explicitly up to 8,000,000 states, or less
+  where its store would not fit, before the engine, as under the cost cap before; an S the
+  guard stopped now runs to 8,000,000 states where it ran to 4,000,000. See the measurements
+  below.
 
 **When the estimate is wrong.** A run the rule left to explicit BFS that stops at the memory
 limit all the same, which no sample does, would print `not decided` where the engine certifies
@@ -849,42 +856,35 @@ heavier cones and for the deadlock check after BFS.
 **The samples.** At their `// expect` flags every cone and every S routes as under the three
 caps (`scripts/symbolic-diff.sh`, 104 runs, the same output, and the same `decided`,
 `fallback` and partition lines as before): every capped run ends, the largest a cone of
-4,580,087 states (insurance-claim-ops' reduced cone, which the cost cap ran explicitly too),
-and the largest S the guard stops has 708,940 states, which ran explicitly under the cap of
-4,000,000 states before and runs explicitly under the rule's caps now. The samples set no
+4,580,087 states (insurance-claim-ops' reduced cone), and the largest S the guard stops has
+708,940 states, which ran explicitly under the cap of 4,000,000 states before and runs
+explicitly under the cost cap now. The samples set no
 `--memory`, so the rule's room is half the default pool's, far above the store of any of
 those runs.
 
 **Measured.** Release builds of main (62a596f2) and of the rule, one run at a time, on a
-macOS machine of 18 cores, `verify --no-prove`; memory is the peak physical footprint
-(`/usr/bin/time -l`). Every run prints the same stdout on both.
+macOS machine of 18 cores, `verify --no-prove`; memory is the peak resident set and, after
+the slash, the peak physical footprint (`/usr/bin/time -l`), in GB. Every run prints the same
+stdout on both.
 
 | Run | Main | The rule |
 |---|---|---|
 | Guarded panel, 8 columns, `--memory 4MiB` | explicit, stopped at the limit, engine (`at=memory_limit`); 0.1 s | engine at once; 0.2 s |
-| Guarded panel, 11 columns (9,440,257 states), `--memory 1GiB` | explicit 7.3 s, stopped at the limit, engine; 1.10 GB | engine at once; 0.0 s, 0.01 GB |
-| Guarded panel, 12 columns, `--memory 16GiB` (shared) | explicit; 81.9 s, 9.88 GB | explicit; 71.8 s, 9.88 GB |
-| `finish21_0` (4,194,305 states, guard stops) | explicit; 5.7 s, 1.13 GB | explicit; 5.0 s, 1.13 GB |
-| `finish22_0` (8,388,609 states, guard stops) | explicit to 8,000,000, engine without the guard; 12.6 s, 1.47 GB | explicit to its end; 11.2 s, 2.38 GB |
-| clinic-ops `--entity Charge --instance-count 3 --memory 8GiB` | S: engine; cone of 45,345,701 states: explicit to 8,000,000, engine; 114.5 s, 4.70 GB | S: explicit to 54,263,808 (memory), engine; cone: explicit to 27,426,816 (memory), engine; 146.6 s, 6.26 GB |
-| the same, `--memory 20GiB` | as at 8 GiB; 112.3 s, 4.74 GB | S: explicit to 100,000,000, engine; cone: explicit to its end; 127.7 s, 11.54 GB |
-| insurance-claim-ops `--entity Investigation --instance-count 2 --memory 8GiB` | explicit (4,580,087 and 63,823 states); 1.5 s, 0.43 GB | the same, and an S of 93,904 states explicit; 1.5 s, 0.43 GB |
-| the same, `--instance-count 3` | cone of 52,429,935 states: explicit to 8,000,000, engine; 25.9 s, 1.57 GB | explicit to its end; 45.6 s, 1.84 GB |
+| Guarded panel, 11 columns (9,440,257 states), `--memory 1GiB` | explicit 7.3 s, stopped at the limit, engine; 1.11 / 1.10 | engine at once; 0.0 s, 0.01 / 0.01 |
+| Guarded panel, 12 columns, `--memory 16GiB` (shared) | explicit; 81.9 s, 9.89 / 9.88 | explicit; 74.4 s, 9.89 / 9.88 |
+| `finish21_0` (4,194,305 states, guard stops) | explicit; 5.7 s, 1.14 / 1.13 | explicit; 5.1 s, 1.14 / 1.13 |
+| `finish22_0` (8,388,609 states, guard stops) | explicit to 8,000,000, engine; 12.6 s, 2.47 / 1.47 | the same; 11.0 s, 2.47 / 1.47 |
+| clinic-ops `--entity Charge --instance-count 3 --memory 8GiB` | S explicit to 4,000,000, engine; cone of 45,345,701 states explicit to 8,000,000, engine; 114.5 s, 5.54 / 4.70 | S explicit to 8,000,000, engine; cone the same; 116.0 s, 5.82 / 4.62 |
+| the same, `--memory 20GiB` | 112.3 s, 5.61 / 4.74 | 111.8 s, 5.71 / 4.51 |
+| insurance-claim-ops `--entity Investigation --instance-count 2 --memory 8GiB` | explicit; 1.5 s, 0.44 / 0.43 | explicit; 1.5 s, 0.44 / 0.43 |
+| the same, `--instance-count 3` | cone of 52,429,935 states explicit to 8,000,000, engine; 25.9 s, 1.60 / 1.57 | the same; 26.4 s, 1.47 / 1.43 |
 
-The process's resident set peaked higher than its footprint where a large run had ended
-before, since macOS keeps the pages the allocator freed: on clinic-ops at 8 GiB 5.54 GB on
-main and 9.56 GB with the rule, at 20 GiB 5.61 and 13.12 GB, and on insurance-claim-ops at
-three instances 1.60 and 1.88 GB.
-
-What the rule costs is in the last rows. A cone the guard stops and explicit BFS can finish
-now runs explicitly to its end, as the rule says, where the cost cap sent it to the engine
-past 8,000,000 states: on clinic-ops at 20 GiB and insurance-claim-ops at three instances
-that takes more time and memory than the engine did. An S or a cone whose count is not known
-runs explicitly until the caps stop it before the engine takes it: clinic-ops' S of
-193,377,764,480 states runs to 54 or 100 million states first, 20 to 30 s, and at 8 GiB its
-cone runs to 27 million. Counting the set first, without the guard, would skip such a run,
-but the engine without the guard can spend its whole work budget on a cone explicit BFS ends
-in a second, which is what the guard is for.
+Without the cost cap, with explicit BFS given every guard-stopped run the rule lets it
+finish, the same clinic-ops runs took 146.6 s and 6.26 GB of footprint at 8 GiB (the S run
+to 54 million states and the cone to 27 million before the engine) and 127.7 s and 11.54 GB
+at 20 GiB (the S run to 100 million, the cone to its end), and insurance-claim-ops at three
+instances 45.6 s: a run whose count is not known is where the engine without the guard pays
+off, so the owner kept the cost cap as its time term (decision 10).
 
 ## Soundness
 

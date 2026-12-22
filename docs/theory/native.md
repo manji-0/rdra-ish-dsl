@@ -756,7 +756,9 @@ is decided once more in the actions' order before the cone is left to explicit B
 (`symbolic/fit.rs`): at most `symbolic::bfs_states()` states, and a store, as
 `explore::store_bytes` models it, within half the room of the command's pool. Both
 are counts, so the route is the same on every machine at the same `--memory`. A cone the cost
-guard stops runs explicitly under the caps that rule sets (`targets.rs::guard_capped`), and
+guard stops runs explicitly under the caps that rule sets and the cost cap
+(`symbolic/fit.rs::cost_cap()`, 8,000,000 states), the time term of a run whose count is
+not known (`targets.rs::guard_capped`), and
 when they stop it (`ComponentRun::past_room`) the engine decides it again without the guard
 (`targets.rs::ConePlan::run`, and for the safety pass and the value-classes retry
 `TransitionSystem::decide_past_room` and `classes.rs::TransitionSystem::from_set_past_room`);
