@@ -688,3 +688,9 @@ an axiom outside Lean's three standard ones (`propext`, `Classical.choice`, `Quo
 #print axioms RdraIsh.LTS.canReach_iff
 #print axioms RdraIsh.LTS.stable_iff
 #print axioms RdraIsh.LTS.precedes_iff
+#print axioms RdraIsh.Pruned.keeps_cycle
+#print axioms RdraIsh.LTS.Kept.of_pruned
+#print axioms RdraIsh.LTS.Shrunk.keeps
+#print axioms RdraIsh.LTS.backward_iff
+#print axioms RdraIsh.LTS.forward_iff
+#print axioms RdraIsh.LTS.liveHolds_iff_loop
