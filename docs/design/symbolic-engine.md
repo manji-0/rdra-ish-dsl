@@ -883,7 +883,10 @@ was the cheaper route on every model measured (below).
   engine counted no more than `Room::most_states`, and the guard had not stopped it, the cone
   runs under its own caps. It applies to the cones `run_cones` runs, the safety cones and the
   rewritten cone of the value-classes retry; an S keeps its own route
-  ([Which route an S takes](#which-route-an-s-takes)). The cost is a cone between the caps and
+  ([Which route an S takes](#which-route-an-s-takes)). It applies in `verify` alone
+  (`Caps::capped_over_work`), which has `--work` and reads the stop as one of the budget:
+  `check` and `states`, whose rule cones the engine decides too, report a stopped run as an
+  error, so there the cone runs under its own caps. The cost is a cone between the caps and
   `--memory`, which ran to its end before: it is now `not decided` until `--work` is raised.
 - **What pays for it.** A guard-stopped cone runs explicitly up to 8,000,000 states, or less
   where its store would not fit, before the engine, as under the cost cap before; an S the

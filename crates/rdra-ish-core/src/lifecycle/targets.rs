@@ -185,11 +185,12 @@ impl OverWork {
         })
     }
 
-    /// Whether explicit BFS cannot finish `ts` under `caps`: the engine counted more states of
+    /// Whether explicit BFS cannot finish `ts` under `caps`, which cap such a run
+    /// (`Caps::capped_over_work`): the engine counted more states of
     /// it than such a run ends at (`symbolic::Room::most_states`), or a run under
     /// `guard_capped` has stopped there (`tried`).
     pub fn past_bfs(&self, ts: &TransitionSystem, caps: Caps) -> bool {
-        self.tried || self.seen > ts.most_explicit(caps) as u128
+        caps.capped_over_work && (self.tried || self.seen > ts.most_explicit(caps) as u128)
     }
 }
 

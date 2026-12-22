@@ -760,7 +760,7 @@ guard stops runs explicitly under the caps that rule sets and the cost cap
 (`symbolic/fit.rs::cost_cap()`, 8,000,000 states), the time term of a run whose count is
 not known (`targets.rs::guard_capped`), as does one the engine left at its work budget having
 counted more states than explicit BFS can finish, or after such a run had stopped
-(`targets.rs::TransitionSystem::run_after_engine`), which is `not decided` when those caps stop it; and, for the guard,
+(`targets.rs::TransitionSystem::run_after_engine`, in `verify` alone), which is `not decided` when those caps stop it; and, for the guard,
 when they stop it (`ComponentRun::past_room`) the engine decides it again without the guard
 (`targets.rs::ConePlan::run`, and for the safety pass and the value-classes retry
 `TransitionSystem::decide_past_room` and `classes.rs::TransitionSystem::from_set_past_room`);

@@ -269,6 +269,7 @@ fn run_checks(
     // checks the cones BFS explores; one that writes none is not bounded by it (2026-12-06).
     .with_cell_budget(keep || with_tlc.is_some())
     .with_work(work)
+    .with_capped_over_work()
     .charged_to(MemoryPool::share_of(
         memory.limit,
         memory.bfs,

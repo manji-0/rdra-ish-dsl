@@ -2987,6 +2987,45 @@ fn a_cone_past_what_bfs_finishes_runs_capped_after_the_work_budget() {
     }
 }
 
+/// `check` has no work budget to raise and reports a stopped run as an error, so a rule's cone
+/// the engine left at the budget runs there under its own caps, as it did before `verify` capped
+/// such a run: no state cap the user did not set is named.
+#[test]
+fn check_does_not_cap_a_cone_after_the_work_budget() {
+    let dir = scratch("work_budget_check");
+    let model = dir.join("guarded7.rdra");
+    std::fs::write(&model, guarded_panel(7, false)).unwrap();
+    let check = |work: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
+            .current_dir(&dir)
+            .env("RDRA_JOBS", "1")
+            .env_remove("RDRA_ISH_SYMBOLIC")
+            .env("RDRA_ISH_SYMBOLIC_WORK", work)
+            .env("RDRA_ISH_SYMBOLIC_BFS_CAP", "40")
+            .env("RDRA_ISH_SYMBOLIC_COST_CAP", "30")
+            .env("RDRA_ISH_SYMBOLIC_STATS", "1")
+            .args(["check", "--instance-count", "1"])
+            .arg(&model)
+            .output()
+            .expect("rdra-ish runs");
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    };
+    let (code, stdout, stderr) = check("500");
+    assert!(
+        stderr.contains("symbolic: fallback=gave_up_nodes"),
+        "{stderr}"
+    );
+    assert_eq!(capped_runs(&stderr), [], "{stderr}");
+    assert!(!stderr.contains("StateCapReached"), "{stderr}");
+    let (decided, out, stderr) = check("100000");
+    assert!(stderr.contains("symbolic: decided count=193 "), "{stderr}");
+    assert_eq!((code, stdout), (decided, out));
+}
+
 /// A cone the cost guard stopped, then the caps of its explicit run, then the work budget of the
 /// engine without the guard, runs explicitly no further than those caps, though explicit BFS could
 /// hold what the engine counted: microblog-oidc's AppSession cone of 4,489 states in the entity

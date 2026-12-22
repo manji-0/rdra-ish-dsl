@@ -1276,7 +1276,8 @@ Cone_Forbidden_CartLine_0 [Forbidden_CartLine_0, Check_CartLine_qty_0]: ok (16 s
 each of them, so it can decide a cone far past what BFS can hold. The work budget bounds what
 it spends on one cone, or on the sub-lifecycle that reduces one, before it gives up and
 leaves the cone to BFS. The budget is `verify --work <UNITS>`, else `work` under `[verify]`,
-else `RDRA_ISH_SYMBOLIC_WORK`, else `100000000`. No other command has it.
+else `RDRA_ISH_SYMBOLIC_WORK`, else `100000000`. No other command has the setting: `check`
+and `states` run the engine on the cones of rules under the default.
 
 A **unit** is work, not time, so a cone stops at the same point on every machine: 2 for each
 question the engine asks about a use case's steps, 1 for each 40 relation cells it builds, and
