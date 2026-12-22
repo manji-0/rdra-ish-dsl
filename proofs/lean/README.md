@@ -1478,6 +1478,12 @@ a group's read cells was asked of the move generator (`Reached::asked`). The fil
 | `LTS.canReach_iff` | `SetClosure.lean` | N8 | `can_reach` (D22) holds iff every reachable triggered state is in that closure of the present goal states inside the reachable present ones. |
 | `LTS.stable_iff` | `SetClosure.lean` | N6 | A step form (D19) holds iff no reachable triggered state of `x` is a predecessor of a reachable state that holds the bound rows and not `x`. |
 | `LTS.precedes_iff` | `SetClosure.lean` | N7 | `precedes` fails iff an initial state is in the closure of the late states inside the reachable states not latched. |
+| `Pruned.keeps_cycle` | `SetSearch.lean` | N24 | Dropping the tuples that take a cell they read to a value no kept tuples lead back from (`symbolic/liveness.rs::cyclic`) drops no move on a cycle. |
+| `LTS.Kept.of_pruned` | `SetSearch.lean` | N24 | So the tuples kept after any number of rounds give the searches moves that `LTS.Kept` allows. |
+| `LTS.Shrunk.keeps` | `SetSearch.lean` | N24 | No operation of either search drops a state of a fair component that the set held whole. |
+| `LTS.backward_iff` | `SetSearch.lean` | N24 | On finitely many reachable states, the set `Search::fair_paths` ends at, from `F` or from the last layer, is empty iff `F` holds no fair component. |
+| `LTS.forward_iff` | `SetSearch.lean` | N24 | The same of the last layer of `Search::layers`. |
+| `LTS.liveHolds_iff_loop` | `SetSearch.lean` | N24 | A liveness property holds under its fairness and stop rule (D21) iff `F` holds no stop and the set a search ends at is empty. |
 
 ### What these hypotheses are
 

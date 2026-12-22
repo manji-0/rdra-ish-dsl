@@ -1733,6 +1733,8 @@ instance.
 
 When the two disagree the engine gives no verdict and the cone runs explicitly. A `shadow` build
 panics.
+`proofs/lean/RdraIsh/SetSearch.lean` proves that each search ends at a set that is empty exactly
+when `F` holds no fair cycle.
 
 **Moves that lie on no cycle.** Both searches use only the moves that may lie on a cycle
 (`cyclic`). A cycle returns each cell to its value, so a move on one changes each cell inside a
