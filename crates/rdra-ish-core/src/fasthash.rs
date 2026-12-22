@@ -18,10 +18,21 @@ pub(crate) struct FastHasher(u64);
 
 const SEED: u64 = 0x51_7c_c1_b7_27_22_0a_95;
 
-/// One step of the scheme: `h` with `word` mixed in, before `finish`'s rotation.
+/// One step of the scheme: `h` with `word` mixed in, before `fx_finish`.
 #[inline]
 pub(crate) fn fx_step(h: u64, word: u64) -> u64 {
     (h.rotate_left(5) ^ word).wrapping_mul(SEED)
+}
+
+/// The multiply leaves the low bits weak, and the table indexes by them: the rotation
+/// gives it the high 26 bits first. A table of more than 2^26 buckets indexes by the low
+/// bits next, so the high half is folded into them. Unfolded, the lowest is the parity of
+/// the words, which the rows of a store may all share: half the buckets then stayed empty,
+/// and look-ups scanned the full half once it held 2^26 states. The fold leaves the high
+/// 26 bits, and so the order of a smaller table, as they were.
+#[inline]
+pub(crate) fn fx_finish(h: u64) -> u64 {
+    (h ^ (h >> 32)).rotate_left(26)
 }
 
 impl FastHasher {
@@ -59,15 +70,41 @@ impl Hasher for FastHasher {
         self.add(n as u64);
     }
 
-    /// The multiply leaves the low bits weak, and the table indexes by them.
     fn finish(&self) -> u64 {
-        self.0.rotate_left(26)
+        fx_finish(self.0)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::FastMap;
+    use super::{FastHasher, FastMap};
+    use std::hash::Hasher;
+
+    /// Keys whose low bits are all alike still spread over every bit a table of up to 2^32
+    /// buckets indexes by: each is set in about half of the keys.
+    #[test]
+    fn keys_alike_in_their_low_bits_spread_over_a_large_table() {
+        const KEYS: u32 = 1 << 14;
+        for words in [1, 2] {
+            let mut set = [0u32; 32];
+            for key in 0..KEYS {
+                let mut hasher = FastHasher::default();
+                for _ in 0..words {
+                    hasher.write(&(u64::from(key) << 8).to_le_bytes());
+                }
+                let hash = hasher.finish();
+                for (bit, n) in set.iter_mut().enumerate() {
+                    *n += u32::from(hash >> bit & 1 == 1);
+                }
+            }
+            for (bit, n) in set.into_iter().enumerate() {
+                assert!(
+                    (KEYS * 2 / 5..=KEYS * 3 / 5).contains(&n),
+                    "{words} words: bit {bit} is set in {n} of {KEYS} keys"
+                );
+            }
+        }
+    }
 
     /// Keys that differ in one byte, at any position and of any length, stay distinct keys.
     #[test]

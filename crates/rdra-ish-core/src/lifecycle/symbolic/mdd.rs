@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use hashbrown::HashTable;
 
-use crate::fasthash::{fx_step, FastMap};
+use crate::fasthash::{fx_finish, fx_step, FastMap};
 use crate::lifecycle::narrow::{id32, id8};
 
 use super::meter::{table, table_with, vec, vec_with, Meter, Part, Slot};
@@ -517,9 +517,7 @@ impl Mdd {
 
 /// The hash a node of `level` with children `ch` is filed under in the unique table.
 fn hash(level: u32, ch: &[u32]) -> u64 {
-    (ch.iter())
-        .fold(u64::from(level), |h, &c| fx_step(h, u64::from(c)))
-        .rotate_left(26)
+    fx_finish((ch.iter()).fold(u64::from(level), |h, &c| fx_step(h, u64::from(c))))
 }
 
 /// `hash` of node `n` of the diagram whose domains, levels, offsets and children these are.

@@ -23,6 +23,10 @@
 
 ### Fixed
 
+- BFS no longer slows to a near stop on some cones of more than about 60 million states. Its
+  table of states placed them by a hash bit that every state of such a cone could share, so
+  half the table stayed empty and each look-up scanned the full half. A panel of 27 flags
+  and a status that had not ended after 1,500 s now ends in 316 s. No output changes.
 - A cone the symbolic engine leaves to explicit BFS no longer ends `not decided` when that
   run stops at `--memory`: the engine decides it as a cone explicit BFS cannot finish,
   with the same output. This covers a cone a later pass reads (`fallback=shared`),
