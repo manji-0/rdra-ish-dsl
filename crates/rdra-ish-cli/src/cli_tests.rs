@@ -83,7 +83,7 @@ fn structured_empty_lists_stay_machine_readable() {
 
     assert_eq!(
         csv,
-        "api_id,api_label,method,path,idempotency,mode,auth_scheme\n"
+        "api_id,api_label,method,path,idempotency,mode,auth_scheme,request,responses,errors,permissions\n"
     );
     assert_eq!(json, "[]\n");
 }
@@ -96,7 +96,7 @@ fn a_markdown_list_is_a_table_even_when_empty() {
 
     assert_eq!(
         md,
-        "| api_id | api_label | method | path | idempotency | mode | auth_scheme |\n| --- | --- | --- | --- | --- | --- | --- |\n"
+        "| api_id | api_label | method | path | idempotency | mode | auth_scheme | request | responses | errors | permissions |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n"
     );
 }
 
@@ -398,7 +398,7 @@ motivates(ReqPay, BucPay)
         "id,label,business,usecases,description\nBucPay,Payment,Revenue,Settle,Settles a visit.\n"
     );
     assert!(
-        csv(ListKind::Usecase).ends_with(",Settles at the window.,BucPay,PayScreen,SettleApi\n")
+        csv(ListKind::Usecase).ends_with(",Settles at the window.,BucPay,PayScreen,SettleApi,,,\n")
     );
     assert!(csv(ListKind::Requirement).contains(",BucPay,"));
 }
@@ -1512,4 +1512,229 @@ fn list_screen_transition_without_navigates_says_so() {
     let (model, _) = rdra_ish_core::build_model(&ast);
     let table = list_elements(&model, &ListKind::ScreenTransition, &ListFormat::Table).unwrap();
     assert_eq!(table, "No screen transitions found.\n");
+}
+
+const FACTS_MODEL: &str = r#"
+actor Clerk "店員"
+actor Manager "店長"
+extsystem Gateway "決済代行"
+buc BucShop "購入"
+flow ShopFlow "購入の流れ"
+step Order "注文"
+step Settle "精算"
+step Refuse "拒否"
+step Loose "流れの外"
+usecase Place "注文する"
+usecase Capture "確定する"
+usecase Sweep "掃除する"
+event Placed "注文された"
+timer Nightly "毎晩"
+screen Cart "カート"
+field NoteField "備考"
+medium Terminal "端末"
+permission Sell "販売"
+variation Method "支払方法" {
+  cash "現金"
+  card "カード"
+}
+api PlaceApi "注文 API"
+api SpareApi "未使用 API"
+dto PlaceRequest "PlaceRequest" {
+  note: String
+}
+dto PlaceResponse "PlaceResponse" {
+  id: Int
+}
+dto PlaceError "PlaceError" {
+  code: Int
+}
+entity Shop "店" {
+  id: Int @pk
+  open: Bool
+}
+entity Order "注文" {
+  id: Int @pk
+  status: Enum(open "受付", paid, void) @default(open)
+  method: Method @default(card)
+  total: Int
+  paid_total: Int
+  paid_at: DateTime @null
+  stock: Int
+  selling: Int
+}
+relate(Order, Shop, N:1).optional()
+condition ShopOpen "開店中"
+holds(ShopOpen, Shop.open == true)
+performs(Clerk, Place)
+performs(Manager, BucShop)
+contains(BucShop, Place)
+contains(BucShop, Capture)
+contains(BucShop, ShopFlow)
+contains(ShopFlow, Order)
+contains(ShopFlow, Settle)
+contains(ShopFlow, Refuse)
+performs(Clerk, Order)
+covers(Order, Place)
+covers(Order, PlaceApi)
+covers(Settle, Placed)
+covers(Settle, Nightly)
+precedes(Order, Settle)
+precedes(Order, Refuse)
+branches(Order, Refuse)
+excepts(Settle, Refuse)
+repeats(Refuse, Order)
+displays(Place, Cart)
+contains(Cart, NoteField)
+invokes(Place, PlaceApi)
+creates(PlaceApi, Order)
+deletes(SpareApi, Shop)
+updates(Capture, Order)
+request(PlaceApi, PlaceRequest)
+response(PlaceApi, PlaceResponse)
+error_response(PlaceApi, PlaceError)
+requires_permission(PlaceApi, Sell)
+requires_permission(Place, Sell)
+requires_medium(Place, Terminal)
+transitions(Capture, Order.status, (open, void) -> paid).when(ShopOpen)
+sets(Capture, Order.paid_at == present)
+sets(Capture, Order.paid_total == Order.total)
+sets(Capture, Order.total == Order.total + 1)
+sets(Sweep, Order.paid_at == null).when(ShopOpen)
+chooses(Place, Order.method, cash).when(ShopOpen)
+chooses(Capture, Order.method)
+drives(Sweep, Order.stock < selling, true)
+unlinks(Sweep, Order, Shop)
+raises(Place, Placed)
+raises(Gateway, Placed)
+triggers(Placed, Capture)
+triggers(Placed, Gateway)
+triggers(Nightly, BucShop)
+"#;
+
+fn facts_rows(kind: ListKind) -> Vec<Vec<String>> {
+    let (ast, parse_errors) = rdra_ish_syntax::parse(FACTS_MODEL);
+    assert!(parse_errors.is_empty(), "parse errors: {parse_errors:?}");
+    let (model, diags) = rdra_ish_core::build_model(&ast);
+    assert!(diags.iter().all(|d| d.is_warning), "{diags:?}");
+    let csv = list_elements(&model, &kind, &ListFormat::Csv).unwrap();
+    csv.lines()
+        .map(|line| line.split(',').map(str::to_string).collect())
+        .collect()
+}
+
+fn assert_rows(kind: ListKind, expected: &str) {
+    let rows: Vec<String> = facts_rows(kind).iter().map(|r| r.join(",")).collect();
+    assert_eq!(rows.join("\n"), expected.trim());
+}
+
+#[test]
+fn list_effect_has_a_row_per_declared_write() {
+    assert_rows(
+        ListKind::Effect,
+        r#"
+usecase,op,entity,column,from,to,via,condition,site
+Place,create,Order,,,,PlaceApi,,
+,delete,Shop,,,,SpareApi,,
+Capture,update,Order,,,,,,
+Capture,transition,Order,status,open,paid,,Shop.open == true,
+Capture,transition,Order,status,void,paid,,Shop.open == true,
+Capture,set,Order,paid_at,,present,,,
+Capture,set,Order,paid_total,,Order.total,,,
+Capture,set,Order,total,,Order.total + 1,,,
+Sweep,set,Order,paid_at,,null,,Shop.open == true,
+Place,choose,Order,method,,cash,,Shop.open == true,
+Capture,choose,Order,method,,,,,
+Sweep,drive,Order,stock,,stock < selling is true,,,
+Sweep,unlink,Order,shop_id,,Shop,,,
+"#,
+    );
+}
+
+#[test]
+fn list_event_flow_has_a_row_per_raises_and_triggers() {
+    assert_rows(
+        ListKind::EventFlow,
+        r#"
+event,event_label,event_kind,direction,node_kind,node,bucs,site
+Placed,注文された,event,raised_by,usecase,Place,BucShop,
+Placed,注文された,event,raised_by,extsystem,Gateway,,
+Placed,注文された,event,starts,usecase,Capture,BucShop,
+Placed,注文された,event,starts,extsystem,Gateway,,
+Nightly,毎晩,timer,starts,buc,BucShop,BucShop,
+"#,
+    );
+}
+
+#[test]
+fn list_flow_step_has_a_row_per_step_with_its_edges() {
+    assert_rows(
+        ListKind::FlowStep,
+        r#"
+flow,flow_label,bucs,step,step_label,actors,usecases,apis,events,next,branches,exceptions,repeats,site
+ShopFlow,購入の流れ,BucShop,Order,注文,Clerk,Place,PlaceApi,,Settle|Refuse,Refuse,,,
+ShopFlow,購入の流れ,BucShop,Settle,精算,,,,Placed|Nightly,,,Refuse,,
+ShopFlow,購入の流れ,BucShop,Refuse,拒否,,,,,,,,Order,
+,,,Loose,流れの外,,,,,,,,,
+"#,
+    );
+}
+
+#[test]
+fn list_value_has_a_row_per_enumerated_value() {
+    assert_rows(
+        ListKind::Value,
+        r#"
+entity,column,type,value,label,is_default,site
+Order,status,,open,受付,true,
+Order,status,,paid,,false,
+Order,status,,void,,false,
+Order,method,Method,cash,現金,false,
+Order,method,Method,card,カード,true,
+"#,
+    );
+}
+
+/// The columns appended to `usecase`, `api` and `field`.
+#[test]
+fn list_usecase_api_and_field_end_with_their_links() {
+    let tail = |kind, id: &str, n: usize| {
+        let rows = facts_rows(kind);
+        let cells = |row: &[String]| row[row.len() - n..].join(",");
+        let row = rows.iter().find(|r| r[0] == id).unwrap();
+        (cells(&rows[0]), cells(row))
+    };
+    assert_eq!(
+        tail(ListKind::Usecase, "Place", 3),
+        (
+            "actors,permissions,media".into(),
+            "Clerk|Manager,Sell,Terminal".into()
+        )
+    );
+    assert_eq!(
+        tail(ListKind::Api, "PlaceApi", 4),
+        (
+            "request,responses,errors,permissions".into(),
+            "PlaceRequest,PlaceResponse,PlaceError,Sell".into()
+        )
+    );
+    assert_eq!(
+        tail(ListKind::Field, "NoteField", 1),
+        ("screens".into(), "Cart".into())
+    );
+}
+
+#[test]
+fn list_fact_sites_are_file_and_line_from_a_loaded_project() {
+    let session = crate::session::Session::load(&[errors_fixture("samples/clinic-ops")]).unwrap();
+    for kind in ["effect", "event-flow", "flow-step", "value"] {
+        let json = session.list(&["--kind", kind, "--format", "json"]).unwrap();
+        let rows: Vec<std::collections::HashMap<String, String>> =
+            serde_json::from_str(&json).unwrap();
+        assert!(!rows.is_empty(), "{kind}");
+        for row in rows {
+            let (file, line) = row["site"].rsplit_once(':').expect(kind);
+            assert!(file.ends_with(".rdra"), "{kind}: {file}");
+            assert!(line.parse::<u32>().is_ok(), "{kind}: {line}");
+        }
+    }
 }

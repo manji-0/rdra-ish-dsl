@@ -54,6 +54,11 @@ equivalence). `codegen` and
    and columns for a database mapper. Its `model_hash` names the model it came from.
    `--buc`, `--usecase`, `--entity`, and `--event` slice it to the use cases one part of the
    model needs, checked against the whole model (`references/contracts.md`).
+   The model also holds what each use case is to do beyond its contract. Read it with
+   `rdra-ish list model --kind <kind> --format json`: `effect` (every write), `event-flow`
+   (what raises and starts what), `flow-step` (the order of the work and its exceptions) and
+   `value` (the ids behind the labels `condition` and `rule` print); `usecase` and `api` end
+   with their actors, permissions and DTOs.
 5. Write the service against the contracts (`references/contracts.md`): implement each
    `<UseCase>UseCase` and the `ConformancePort`, load rows through `fromRow`, call the
    dispatcher, and store each row in one transaction only where it still is what the
