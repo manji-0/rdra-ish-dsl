@@ -162,6 +162,17 @@ impl Plain {
             "a property's plain answer is read off a run of its reduced cone"
         );
         let answer = Answer::of(run, cone.reduced_index, Fairness::Plain);
+        Plain::answered(ts, p, run, answer)
+    }
+
+    /// `of`, given the answer `run` gave.
+    fn answered(
+        ts: &TransitionSystem,
+        p: &PropertyJob,
+        run: &ComponentRun,
+        answer: Answer,
+    ) -> Plain {
+        let cone = &p.cone;
         // A liveness counterexample on the reduced cone asks for the run with `WF_vars(Next)`.
         // It runs first on the reduced graph, with every class that can loop taken as a place
         // to stop: its `ok` is the unreduced cone's, and a counterexample that lifts and
@@ -191,20 +202,16 @@ impl Plain {
         }
     }
 
-    /// What the run of `p.cone.reduced`, a liveness property's, says of `p` where explicit BFS
-    /// may not finish it (`TransitionSystem::run_live`). A counterexample on the symbolic
+    /// What the run of `p.cone.reduced`, a liveness property's, says of `p`
+    /// (`TransitionSystem::run_live`). A counterexample on the symbolic
     /// engine's set goes to the unreduced cone: the run with `WF_vars(Next)` on the reduced
     /// graph needs a graph.
     fn of_live(ts: &TransitionSystem, p: &PropertyJob, caps: Caps, alone: bool) -> Plain {
         let cone = &p.cone;
         let run = cone.reduced.clone().run_live(caps, alone);
-        if let Some(run) = run.explicit() {
-            return Plain::of(ts, p, run);
-        }
         let (run, answer) = Answer::of_live(run, cone.reduced_index, Fairness::Plain);
-        // The search left the set undecided.
         if let Some(run) = run.explicit() {
-            return Plain::of(ts, p, run);
+            return Plain::answered(ts, p, run, answer);
         }
         Plain {
             vacuous: run.property_vacuity(ts, p.index, cone.reduced_index),

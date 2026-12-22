@@ -3785,7 +3785,12 @@ fn the_symbolic_engine_decides_a_shared_cone_past_its_bfs_cap() {
 /// other switches may turn on and off forever, so `Finish` is never enabled for good.
 /// `Reopens` holds: `Reopen` stays enabled until it runs.
 fn live_panel(k: usize) -> String {
-    guarded_panel(k, false)
+    with_live_properties(guarded_panel(k, false))
+}
+
+/// `panel` with the two properties of `live_panel`.
+fn with_live_properties(panel: String) -> String {
+    panel
         + "property Closes leads_to(Panel.status == open, Panel.status == done).fair(Finish)\n"
         + "property Reopens leads_to(Panel.status == done, Panel.status == open).fair(Reopen)\n"
 }
@@ -3793,7 +3798,8 @@ fn live_panel(k: usize) -> String {
 /// A `leads_to` whose cone explicit BFS cannot finish is decided on the symbolic engine's set,
 /// past the 4,294,967,295 states explicit BFS numbers, with a lasso for the one that fails. On
 /// a cone explicit BFS finishes, the set gives the verdict and the count the engine-off run
-/// gives.
+/// gives; without a cap the shared explicit run answers both, and only the run after the
+/// violation asks for a set.
 #[test]
 fn a_liveness_property_is_decided_on_the_symbolic_engines_set() {
     let dir = scratch("symbolic_engine_liveness");
@@ -3809,7 +3815,7 @@ fn a_liveness_property_is_decided_on_the_symbolic_engines_set() {
     let small = dir.join("live3.rdra");
     std::fs::write(&small, live_panel(3)).unwrap();
     let n = guarded_panel_states(3);
-    for (off, cap, sets) in [(true, None, 0), (false, None, 0), (false, Some("156"), 3)] {
+    for (off, cap, sets) in [(true, None, 0), (false, None, 1), (false, Some("156"), 3)] {
         let (stdout, stderr) = verify_engine_bfs_cap(&dir, &small, &[], off, cap);
         holds(&stdout, n);
         let on_set = format!("symbolic: liveness count={n} ");
@@ -3825,6 +3831,46 @@ fn a_liveness_property_is_decided_on_the_symbolic_engines_set() {
     let (stdout, stderr) = verify_engine(&dir, &large, &["--memory", "256MiB"], false);
     holds(&stdout, guarded_panel_states(16));
     assert!(stderr.contains("then loops back to step 2"), "{stderr}");
+}
+
+/// A `leads_to` on a cone of its own is decided on the symbolic engine's set where explicit BFS
+/// can finish the cone too: one that holds needs no explicit run, and one that fails gets
+/// explicit BFS's lasso. The output is the engine-off run's.
+#[test]
+fn a_liveness_property_explicit_bfs_can_finish_is_decided_on_the_set_first() {
+    let dir = scratch("symbolic_engine_liveness_first");
+    std::fs::create_dir_all(dir.join("no-tools")).unwrap();
+    // A column no property reads, so the entity's cone is not the properties', and no rule, whose
+    // cone would be.
+    let model = with_live_properties(toggle_panel(3)).replacen(
+        "  b0: Bool",
+        "  mark: Enum(m0, m1) @default(m0)\n  b0: Bool",
+        1,
+    ) + "usecase Mark \"印\"\ncontains(BucPanel, Mark)\nupdates(Mark, Panel)\n"
+        + "transitions(Mark, Panel.mark, m0 -> m1)\n";
+    let path = dir.join("live3_marked.rdra");
+    std::fs::write(&path, model).unwrap();
+    let off = verify_engine(&dir, &path, &[], true);
+    let on = verify_engine(&dir, &path, &[], false);
+    assert!(off.0.contains("Cone_Reopens [Reopens]: ok ("), "{}", off.0);
+    assert!(off.1.contains("error[Closes]"), "{}", off.1);
+    for what in ["holds", "fails"] {
+        assert!(
+            (on.1).contains(&format!("symbolic: liveness {what} fits=true\n")),
+            "{what}: {}",
+            on.1
+        );
+    }
+    let off = without_engine_lines(off);
+    assert_eq!(without_engine_lines(on), off);
+    // A search past its nodes leaves the cone to explicit BFS too.
+    let short = verify_engine(&dir, &path, &["--work", "1000"], false);
+    assert!(
+        (short.1).contains("symbolic: liveness stopped fits=true\n"),
+        "{}",
+        short.1
+    );
+    assert_eq!(without_engine_lines(short), off);
 }
 
 /// A shared cone past the 4,294,967,295 states explicit BFS numbers with a broken rule is

@@ -65,8 +65,6 @@ struct Instance {
 /// Why a liveness cone has no set to decide it on.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum NoSet {
-    /// Explicit BFS can finish the cone (`fit::Room`).
-    Fits,
     /// The cost guard stopped the engine.
     Cost,
     /// The engine stopped elsewhere, or the set passes the run's state cap.
@@ -101,13 +99,23 @@ pub(crate) struct LiveSet {
     reached: Reached,
     /// The work budget it was made under, in units.
     work: u128,
-    /// The nodes the searches on it may make: what the budget has left.
+    /// The nodes the searches on it may make: what the budget has left, and on a cone that
+    /// `fits`, no more than explicit BFS and its search would cost.
     room: usize,
+    /// Explicit BFS can finish the cone (`fit::Room`), so a violation is its to print.
+    fits: bool,
+}
+
+/// The nodes the searches may make on a cone of `count` states that explicit BFS can finish. A
+/// node costs about what explicit BFS and its search spend on a state, and the slack is the
+/// cost guard's (`learn::over_cost`).
+fn cheaper_than_bfs(count: u128) -> u128 {
+    2_500 + count
 }
 
 impl LiveSet {
-    /// The set of `ts` under `caps`: where explicit BFS cannot finish the run, under the cost
-    /// guard; at any count without it once an explicit run stopped (`stopped`).
+    /// The set of `ts` under `caps` and the cost guard, or without the guard once an explicit
+    /// run stopped (`stopped`), as a cone explicit BFS cannot finish.
     pub(crate) fn of(ts: &TransitionSystem, caps: Caps, stopped: bool) -> Result<LiveSet, NoSet> {
         let room = Room::of(caps);
         let work = super::work_of(caps);
@@ -122,14 +130,10 @@ impl LiveSet {
             Err(GaveUp::Memory) => return Err(NoSet::MEMORY),
             Err(_) => return Err(NoSet::OTHER),
         };
-        let fits = || {
-            reached.count <= room.most_states(ts, true) as u128
-                && super::fit::moves(ts, &reached)
-                    .is_some_and(|moves| room.fits(ts, reached.count, moves, true))
-        };
-        if !stopped && fits() {
-            return Err(NoSet::Fits);
-        }
+        let fits = !stopped
+            && reached.count <= room.most_states(ts, true) as u128
+            && super::fit::moves(ts, &reached)
+                .is_some_and(|moves| room.fits(ts, reached.count, moves, true));
         let certified = super::certified(ts, &reached);
         if reached.meter().over() {
             return Err(NoSet::MEMORY);
@@ -139,19 +143,27 @@ impl LiveSet {
         }
         if super::stats() {
             eprintln!(
-                "symbolic: liveness count={} work={} reduced={} {}",
+                "symbolic: liveness count={} work={} reduced={} fits={fits} {}",
                 reached.count,
                 reached.work,
                 ts.reduction().is_some(),
                 reached.meter().summary()
             );
         }
-        let left = work.saturating_sub(reached.work) / 2;
+        let mut left = work.saturating_sub(reached.work) / 2;
+        if fits {
+            left = left.min(cheaper_than_bfs(reached.count));
+        }
         Ok(LiveSet {
             reached,
             work,
             room: usize::try_from(left).unwrap_or(usize::MAX),
+            fits,
         })
+    }
+
+    pub(crate) fn fits(&self) -> bool {
+        self.fits
     }
 
     pub(crate) fn count(&self) -> u128 {
@@ -172,6 +184,14 @@ impl LiveSet {
         let found = lasso(ts, &mut self.reached, i, fairness);
         self.room = (self.room).saturating_sub(self.reached.mdd.made() - made);
         self.reached.mdd.make_at_most(usize::MAX);
+        if super::stats() {
+            let what = match &found {
+                Ok(None) => "holds",
+                Ok(Some(_)) => "fails",
+                Err(_) => "stopped",
+            };
+            eprintln!("symbolic: liveness {what} fits={}", self.fits);
+        }
         match found {
             _ if self.reached.meter().over() => Err(NoSet::MEMORY),
             Ok(found) => Ok((self, found)),
@@ -261,6 +281,7 @@ pub(crate) fn twin(
         reached,
         work,
         room,
+        fits: false,
     })
     .lasso(ts, i, fairness) else {
         return;
