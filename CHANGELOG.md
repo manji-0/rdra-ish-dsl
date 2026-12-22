@@ -7,6 +7,13 @@
 - `list --kind screen-transition` writes the screen moves `navigates` declares, one row per
   `navigates`: `from, to, usecase, usecase_label, bucs, site`, so a consumer can read a
   model's screen transitions as data (`--format json` included).
+- `list --kind effect`, `event-flow`, `flow-step` and `value` write what a use case's
+  implementation reads from the model and no `list` kind carried: each declared write
+  (`creates` to `unlinks`, through APIs too), each `raises` and `triggers`, each flow step
+  with its actors, covered elements and edges, and each value of each `Enum` or variation
+  column.
+- `list --kind usecase` ends with `actors,permissions,media`, `api` with
+  `request,responses,errors,permissions`, and `field` with `screens`.
 
 ### Fixed
 

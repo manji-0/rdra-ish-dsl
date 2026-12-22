@@ -1,7 +1,10 @@
 //! Structured element list formatters (requirements, APIs, entities, etc.).
 
 use anyhow::Result;
-use rdra_ish_core::model::{NodeRef, RefAction, RelKind, RequirementKey, SemanticModel};
+use rdra_ish_core::actors_for_usecase;
+use rdra_ish_core::model::{
+    NodeRef, RefAction, RelKind, RequirementKey, SemanticModel, UseCaseKey,
+};
 use std::collections::HashMap;
 
 use crate::cli::ListFormat;
@@ -241,8 +244,11 @@ pub(crate) fn format_usecases(
         "bucs",
         "screens",
         "apis",
+        "actors",
+        "permissions",
+        "media",
     ];
-    let rows: Vec<[String; 11]> = usecases
+    let rows: Vec<[String; 14]> = usecases
         .into_iter()
         .map(|(key, usecase)| {
             let node = NodeRef::UseCase(key);
@@ -258,6 +264,14 @@ pub(crate) fn format_usecases(
                 repeated_cell(&sources(model, RelKind::Contains, &node, "buc")),
                 repeated_cell(&targets(model, RelKind::Displays, &node, "screen")),
                 repeated_cell(&targets(model, RelKind::Invokes, &node, "api")),
+                repeated_cell(&actor_ids(model, key)),
+                repeated_cell(&targets(
+                    model,
+                    RelKind::RequiresPermission,
+                    &node,
+                    "permission",
+                )),
+                repeated_cell(&targets(model, RelKind::RequiresMedium, &node, "medium")),
             ]
         })
         .collect();
@@ -407,10 +421,16 @@ pub(crate) fn format_apis(
         "idempotency",
         "mode",
         "auth_scheme",
+        "request",
+        "responses",
+        "errors",
+        "permissions",
     ];
-    let rows: Vec<[String; 7]> = apis
+    let rows: Vec<[String; 11]> = apis
         .into_iter()
-        .map(|(_, api)| {
+        .map(|(key, api)| {
+            let node = NodeRef::Api(key);
+            let linked = |rel, kind| repeated_cell(&targets(model, rel, &node, kind));
             [
                 api.id.clone(),
                 api.label.clone(),
@@ -419,6 +439,10 @@ pub(crate) fn format_apis(
                 optional_cell(&api.idempotency),
                 optional_cell(&api.mode),
                 optional_cell(&api.auth_scheme),
+                linked(RelKind::Request, "dto"),
+                linked(RelKind::Response, "dto"),
+                linked(RelKind::ErrorResponse, "dto"),
+                linked(RelKind::RequiresPermission, "permission"),
             ]
         })
         .collect();
@@ -481,14 +505,17 @@ pub(crate) fn format_fields(
         "source",
         "entity_id",
         "column_name",
+        "screens",
     ];
-    let mut rows: Vec<[String; 7]> = Vec::new();
+    let mut rows: Vec<[String; 8]> = Vec::new();
     for (field_key, field) in fields {
         let mappings: Vec<_> = model
             .field_mappings
             .iter()
             .filter(|mapping| mapping.field == field_key)
             .collect();
+        let node = NodeRef::Field(field_key);
+        let screens = repeated_cell(&sources(model, RelKind::Contains, &node, "screen"));
         if mappings.is_empty() {
             rows.push([
                 field.id.clone(),
@@ -498,6 +525,7 @@ pub(crate) fn format_fields(
                 optional_cell(&field.source),
                 String::new(),
                 String::new(),
+                screens,
             ]);
             continue;
         }
@@ -510,6 +538,7 @@ pub(crate) fn format_fields(
                 optional_cell(&field.source),
                 model.entities[mapping.entity].id.clone(),
                 mapping.column.clone(),
+                screens.clone(),
             ]);
         }
     }
@@ -669,8 +698,21 @@ pub(crate) fn format_rules(
     format_rows(&headers, &rows, format, "rules")
 }
 
+/// The ids of the actors who perform `usecase`, as `actors_for_usecase` finds them.
+fn actor_ids(model: &SemanticModel, usecase: UseCaseKey) -> Vec<String> {
+    actors_for_usecase(model, usecase)
+        .into_iter()
+        .map(|actor| model.actors[actor].id.clone())
+        .collect()
+}
+
 /// The ids of the `kind` nodes `from` reaches by `rel` relations, in relation order.
-fn targets(model: &SemanticModel, rel: RelKind, from: &NodeRef, kind: &str) -> Vec<String> {
+pub(super) fn targets(
+    model: &SemanticModel,
+    rel: RelKind,
+    from: &NodeRef,
+    kind: &str,
+) -> Vec<String> {
     linked(model, rel, kind, |r| (&r.from == from).then_some(&r.to))
 }
 

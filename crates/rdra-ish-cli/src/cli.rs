@@ -136,6 +136,14 @@ pub(crate) enum ListKind {
     Transition,
     /// Screen transitions: each `navigates`, with its screens, `.via` use case, BUCs and site, one per row
     ScreenTransition,
+    /// Writes: each create, update, delete, set, transition, choose, drive and link, one per row
+    Effect,
+    /// Event flow: each `raises` and `triggers`, with the event or timer and what it connects, one per row
+    EventFlow,
+    /// Flow steps: each step of a flow, with its actors, covered elements and edges, one per row
+    FlowStep,
+    /// Enumerated values: each value of each `Enum` or variation column, one per row
+    Value,
     /// The published surface (`exposes` and `shares`) as canonical text; takes no `--format`
     Surface,
 }
@@ -242,7 +250,7 @@ pub(crate) enum Commands {
     List {
         #[arg(required = true)]
         inputs: Vec<PathBuf>,
-        /// Element kind to list: actor, entity, requirement, adr, adr-impact, goal, nfr, quality, constraint, buc, flow, step, usecase, field, system, api, dto, variation, screen, event, timer, condition, rule, permission-callables, actor-permission-audit, business-inputs, buc-roles, transition, screen-transition, or surface
+        /// Element kind to list: actor, entity, requirement, adr, adr-impact, goal, nfr, quality, constraint, buc, flow, step, usecase, field, system, api, dto, variation, screen, event, timer, condition, rule, permission-callables, actor-permission-audit, business-inputs, buc-roles, transition, screen-transition, effect, event-flow, flow-step, value, or surface
         #[arg(long, default_value = "actor")]
         kind: ListKind,
         /// Output format: table, json, csv, or markdown
