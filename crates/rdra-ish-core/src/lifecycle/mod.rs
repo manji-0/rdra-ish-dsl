@@ -83,6 +83,7 @@ pub use states::{
     derive_states, derive_states_built, derive_states_checked, BoundsLine, CheckOutcome,
     CheckVerdict, Checked, FindingTally, StatesReport,
 };
+pub use symbolic::LivenessRead;
 pub use targets::{
     guard_capped, Alone, ConeRun, LeftToBfs, Recheck, Subject, Tally, TargetExploration, Undecided,
     UndecidedWhy,

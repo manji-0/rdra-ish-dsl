@@ -182,10 +182,10 @@ impl ConePlan {
 }
 
 impl TransitionSystem {
-    /// This system's run for its `properties()[i]` alone, an `always` or a form
-    /// `LtlKind::is_explored` names, as a cone's run is routed (`ConePlan::run`): the symbolic
-    /// engine decides it from its set when it can (`symbolic::decide_property`), else explicit
-    /// BFS runs it. It evaluates no rule and no assert.
+    /// This system's run for its `properties()[i]` alone, as a cone's run is routed
+    /// (`ConePlan::run`): the symbolic engine decides it from its set when it can
+    /// (`symbolic::decide_property`), else explicit BFS runs it. It evaluates no rule and no
+    /// assert.
     pub fn run_property(self, i: usize, caps: Caps) -> ComponentRun {
         use super::symbolic::{decide_property, How};
         let plan = ConePlan {

@@ -20,6 +20,7 @@ mod decide;
 mod fit;
 mod learn;
 mod lift;
+mod liveness;
 mod mdd;
 mod meter;
 mod order;
@@ -46,8 +47,9 @@ use learn::{reach, Reached};
 pub(crate) use decide::{decide, decide_at_memory_limit, Decided, How, Left};
 pub(crate) use fit::{bfs_states, Room};
 pub(crate) use learn::GaveUp;
+pub use liveness::LivenessRead;
 pub(crate) use meter::last_held;
-pub(crate) use property::{decide_property, PropertyRead};
+pub(crate) use property::{decide_property, PropertyRead, Said};
 
 /// The engine's work budget on a cone, in the cost guard's units
 /// (`learn::over_cost`) and a node term: two per projection asked of the move generator, one

@@ -983,6 +983,20 @@ lie in a list, with a component as mutual reachability by `E_N` and the stop rul
 (`oAccepts_iff`), also with the commutation only on Theorem A18's set `W` (`oAccepts_on_iff`). Neither reads the code: Tarjan's components, the bit sets and N10's cut are
 read from it ([proofs/lean/README.md](../../proofs/lean/README.md#the-liveness-searches)).
 
+**On the engine's set.** The symbolic engine (N21) reads N9 off `R = Reach(C)`
+(`symbolic/liveness.rs::holds`) without components. With `N_b` the states of `R` where
+`¬goal_b`, it takes the greatest `Z ⊆ N_b` each of whose states has an edge of `E_N` into `Z`
+and, for each fair instance, a path inside `Z` to a state where the instance is not enabled or
+takes a step into `Z`. It finds a counterexample iff a state of `N_b` with `trig_b ∧ cause_b`
+has a path inside `N_b` into `Z` or a stop. *Lean.* `proofs/lean/RdraIsh/SetSearch.lean`: the
+loop ends at that greatest set (`LTS.loop_iff`), the search accepts iff the one over fair
+components does (`LTS.setAccepts_iff`), so its verdict is D21's
+(`LTS.liveHolds_iff_not_setAccepts`), for any stop rule. The stops under `WfNext` and `Looping`
+are among those under `Plain`, so a property that holds under `Plain` holds under both. The
+engine prints no lasso: a property that fails under `WfNext` (`Looping` on a reduced cone) goes
+to explicit BFS. Not derived: that `Ops::pre` and `Ops::pre_moving` return the pre-images, which
+the comparison with explicit BFS in row N9 tests.
+
 *Certificate.* Every build holds the witness of each binding whose search finds no start to
 the criterion above on the recorded graph, until some binding finds one
 (`explore/liveness/certify.rs::ComponentRun::search_faults`). The witness is what `avoid`

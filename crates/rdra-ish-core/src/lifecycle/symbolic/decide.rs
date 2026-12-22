@@ -37,7 +37,7 @@ use crate::lifecycle::TransitionSystem;
 use super::certify::Failed;
 use super::deadlock::{deadlocks_at, StuckAt};
 use super::learn::{reach_in, refinement, Budget, GaveUp, Order, Reached};
-use super::property::PropertyRead;
+use super::property::{PropertyRead, Said};
 use super::reach::{unreached, Unreached};
 use super::read::{
     afters, arms, invariants, runs, vacuous, witnesses, AssertBroken, Reader, RuleBroken, Stop,
@@ -57,8 +57,9 @@ pub(crate) enum Fallback {
     /// The run evaluates every check for a later pass (`every_check`), which reads its graph
     /// (`verify`'s `Shared::decide_on`), and explicit BFS can finish it (`fit.rs`).
     Shared,
-    /// The run is for an `eventually` or a `leads_to`, which no reader reads.
-    Liveness,
+    /// The run is for an `eventually` or a `leads_to` that fails under `WF_vars(Next)` too:
+    /// explicit BFS finds its lasso (`liveness.rs`).
+    Lasso,
     /// The engine gave up.
     GaveUp(GaveUp),
     /// The count passes the state cap (`--max-states`), where explicit BFS stops.
@@ -140,7 +141,7 @@ impl Fallback {
             Fallback::Views => "views".into(),
             Fallback::SAction => "s_action".into(),
             Fallback::Deadline => "deadline".into(),
-            Fallback::Liveness => "liveness".into(),
+            Fallback::Lasso => "lasso".into(),
             Fallback::Shared => "shared".into(),
             Fallback::GaveUp(why) => format!("gave_up_{why:?}").to_lowercase(),
             Fallback::StateCap => "state_cap".into(),
@@ -202,7 +203,7 @@ impl Decided {
             .filter(|d| matches!(d.progress, Progress::Stuck { .. }))
             .count();
         let property = (self.property.iter())
-            .filter(|p| matches!(p.verdict, PropertyVerdict::Violated(_)))
+            .filter(|p| matches!(p.said, Said::Safety(PropertyVerdict::Violated(_))))
             .count();
         self.diags.len() + stuck + self.reach.len() + property
     }

@@ -17,6 +17,7 @@ use std::collections::VecDeque;
 use crate::fasthash::FastMap;
 use crate::lifecycle::expr::State;
 use crate::lifecycle::lasso::{Fairness, Loop, Unfair};
+use crate::lifecycle::symbolic::{LivenessRead, Said};
 use crate::lifecycle::trace::ReplayError;
 use crate::lifecycle::types::{ActId, Ltl, Pred};
 
@@ -141,7 +142,8 @@ impl ComponentRun {
     /// `fairness`. A counterexample is a lasso that replays through `moves`, fails the
     /// property (`explain_property`), and passes `unfair_loop`; one that does not is a
     /// `LassoFault`. On a graph a cap stopped, a state the run did not finish expanding is no
-    /// end, so a counterexample is real, and no counterexample is `Undecided`.
+    /// end, so a counterexample is real, and no counterexample is `Undecided`. A run decided from
+    /// the symbolic engine's set holds no graph: `liveness_from_set` says what it decided.
     pub fn decide_liveness(
         &self,
         i: usize,
@@ -181,13 +183,15 @@ impl ComponentRun {
         cone: &crate::lifecycle::TransitionSystem,
         cone_i: usize,
     ) -> ReducedVerdict {
+        if self.decided_from_set() {
+            // It fails under `Plain` alone, or nothing would ask for this run.
+            let read = self.liveness_from_set(i).expect("the property's own run");
+            return match read {
+                LivenessRead::Holds | LivenessRead::HoldsUnderWfNext => ReducedVerdict::Holds,
+            };
+        }
         let ts = &self.system;
-        let r = ts.reduction().expect("a reduced cone");
-        let looping: Vec<bool> = self
-            .states
-            .iter()
-            .map(|s| r.class(ts, &s).is_some_and(|c| r.can_loop(c)))
-            .collect();
+        let looping = self.looping();
         let found = match self.liveness_search(i, StopRule::Looping(&looping)) {
             Ok(found) => found,
             Err(fault) => return ReducedVerdict::Fault(LassoFault::Search(fault)),
@@ -247,6 +251,31 @@ impl ComponentRun {
         ReducedVerdict::Violated(Box::new(diag))
     }
 
+    /// Per state of this run of a reduced cone, whether its class can loop inside itself.
+    fn looping(&self) -> Vec<bool> {
+        let ts = &self.system;
+        let r = ts.reduction().expect("a reduced cone");
+        (self.states.iter())
+            .map(|s| r.class(ts, &s).is_some_and(|c| r.can_loop(c)))
+            .collect()
+    }
+
+    /// Whether `decide_liveness_reduced` finds no counterexample on this run's reduced graph.
+    #[cfg(any(test, feature = "shadow"))]
+    pub(crate) fn holds_looping(&self, i: usize) -> bool {
+        let found = self.liveness_search(i, StopRule::Looping(&self.looping()));
+        found.expect("a certified search").is_none()
+    }
+
+    /// What the symbolic engine read of `properties()[i]`, an `eventually` or a `leads_to`, on a
+    /// run it decided from its set for that property.
+    pub fn liveness_from_set(&self, i: usize) -> Option<LivenessRead> {
+        match self.property_from_set(i)?.said {
+            Said::Liveness(read) => Some(read),
+            Said::Safety(_) => None,
+        }
+    }
+
     /// The search of the binding whose failing triggered state BFS found first, the first
     /// binding on a tie, with that state; `None` when every binding holds. Until a binding
     /// finds a start, each binding's witness is held to its certificate (`search_faults`), in
@@ -258,6 +287,10 @@ impl ComponentRun {
         i: usize,
         rule: StopRule,
     ) -> Result<Option<(FairSteps, Avoid, u32)>, SearchFault> {
+        assert!(
+            !self.decided_from_set(),
+            "a liveness search reads the graph"
+        );
         let ts = &self.system;
         let p = &ts.properties()[i];
         let (cause, goal) = match &p.formula {

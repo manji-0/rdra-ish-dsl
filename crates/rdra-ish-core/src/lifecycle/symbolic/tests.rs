@@ -1823,6 +1823,25 @@ fn small_cones() -> Vec<(
     Vec<(crate::lifecycle::VarId, crate::lifecycle::types::Value)>,
 )> {
     use crate::lifecycle::cone::Target;
+    let mut out = Vec::new();
+    for (file, ts) in small_systems() {
+        for e in ts.entity_ids() {
+            let cone = ts.target_cone(Target::Entity(e));
+            let sys = ts.restrict_to(&cone.vars, &cone.keep);
+            let local = sys.local_entity(ts.entity(e).key);
+            let values = sys.state_model_values(local);
+            let small = reach(&sys, Budget::work(100_000), None).is_ok_and(|r| r.count <= 200);
+            if !values.is_empty() && small {
+                let name = format!("{file} {}", ts.entity(e).id);
+                out.push((name, sys, local, values));
+            }
+        }
+    }
+    out
+}
+
+/// Every small sample and corpus case at 2 instances, with its file.
+fn small_systems() -> Vec<(String, TransitionSystem)> {
     let root = crate::lifecycle::tests::repo_root();
     let corpus = root.join("crates/rdra-ish-cli/tests/engine_corpus");
     let lines = |p: std::path::PathBuf| -> Vec<String> {
@@ -1849,17 +1868,7 @@ fn small_cones() -> Vec<(
         };
         let bounds = Bounds::uniform(std::num::NonZeroU8::new(2).unwrap(), 2);
         let ts = TransitionSystem::build(&p.model, bounds, &Scope::ALL).ts;
-        for e in ts.entity_ids() {
-            let cone = ts.target_cone(Target::Entity(e));
-            let sys = ts.restrict_to(&cone.vars, &cone.keep);
-            let local = sys.local_entity(ts.entity(e).key);
-            let values = sys.state_model_values(local);
-            let small = reach(&sys, Budget::work(100_000), None).is_ok_and(|r| r.count <= 200);
-            if !values.is_empty() && small {
-                let name = format!("{} {}", file.display(), ts.entity(e).id);
-                out.push((name, sys, local, values));
-            }
-        }
+        out.push((file.display().to_string(), ts));
     }
     out
 }
@@ -1942,7 +1951,7 @@ fn the_reach_reader_decides_what_explicit_bfs_does() {
 /// `a`, and `precedes(a, b)`. With no node to make it stops rather than decide.
 #[test]
 fn the_property_reader_decides_what_explicit_bfs_does() {
-    use super::property::{breaks, differs, read_for_test};
+    use super::property::{breaks, differs, read_for_test, Said};
     use super::read::{Reader, Stop};
     use crate::lifecycle::types::{At, Ltl, ModelRef, Pred, Property, Site, Term};
     use crate::lifecycle::PropertyVerdict;
@@ -1991,7 +2000,7 @@ fn the_property_reader_decides_what_explicit_bfs_does() {
             let read = read_for_test(&sys, &mut r, i, true);
             let read = read.unwrap_or_else(|why| panic!("{what}: {why:?}"));
             assert_eq!(differs(&sys, i, &run, &read), None, "{what}");
-            let holds = matches!(read.verdict, PropertyVerdict::Holds);
+            let holds = matches!(read.said, Said::Safety(PropertyVerdict::Holds));
             *seen
                 .entry((format!("{:?}", p.formula.kind()), holds))
                 .or_insert(0) += 1;
@@ -2011,6 +2020,123 @@ fn the_property_reader_decides_what_explicit_bfs_does() {
     }
     assert!(
         seen.len() == 8 && seen.values().all(|&n| n >= 40) && stopped >= 20,
+        "{seen:?}, {stopped} stopped"
+    );
+}
+
+/// The liveness reader decides what explicit BFS does (`property::differs`): on `small_cones`,
+/// for every pair of values `a` and `b` of the state model, `eventually(b)` where `a` and
+/// `leads_to(a, b)`, with no `.fair`, with every use case fair and with
+/// each alone, and the same with `b` negated; and on the reduced cones of
+/// the samples' and the corpus's own properties, with every class that can loop a place to
+/// stop, the same for each pair of values the T side holds. With no node to make it stops
+/// rather than decide.
+#[test]
+fn the_liveness_reader_decides_what_explicit_bfs_does() {
+    use super::liveness::{holds, LivenessRead};
+    use super::property::explicit_liveness;
+    use super::read::Stop;
+    use crate::lifecycle::types::{ActionOrigin, Ltl, ModelRef, Pred, Property, Site};
+
+    let budget = Budget::work(100_000);
+    let mut seen = std::collections::BTreeMap::new();
+    let mut stopped = 0;
+    let mut hold = |name: &str, sys: &TransitionSystem, at: std::ops::Range<usize>| {
+        let run = sys.clone().run(Caps::new(usize::MAX, usize::MAX));
+        assert!(run.complete);
+        let mut r = reach(sys, budget, None).expect("within the budget");
+        for i in at {
+            let p = &sys.properties[i];
+            let what = format!("{name} {} fair={}", p.name, !p.fair.is_empty());
+            let want = explicit_liveness(sys, i, &run);
+            assert_eq!(holds(sys, &mut r, p), Ok(want), "{what}");
+            *seen
+                .entry((
+                    sys.reduction().is_some(),
+                    !p.fair.is_empty(),
+                    want.map(|w| w == LivenessRead::Holds),
+                ))
+                .or_insert(0) += 1;
+            if i < 4 {
+                let mut r = reach(sys, budget, None).expect("within the budget");
+                r.mdd.make_at_most(r.mdd.made());
+                match holds(sys, &mut r, p) {
+                    Err(Stop::Wide) => stopped += 1,
+                    other => assert_eq!(other, Ok(want), "{what}"),
+                }
+            }
+        }
+    };
+    // Per pair and form, with no `.fair`, with every use case fair, and with each alone.
+    let pairs = |sys: &TransitionSystem, e, values: &[(_, _)]| -> Vec<Property> {
+        let mut cases: Vec<_> = (sys.action_ids())
+            .filter(|a| !sys.reduction().is_some_and(|r| r.skips(*a)))
+            .filter_map(|a| match &sys.actions()[a.index()].origin {
+                ActionOrigin::UseCase { uc, .. } => Some(*uc),
+                _ => None,
+            })
+            .collect();
+        cases.dedup();
+        let mut fairs = vec![Vec::new(), cases.clone()];
+        fairs.extend(cases.into_iter().map(|uc| vec![uc]));
+        let mut out = Vec::new();
+        for (&a, &b) in values
+            .iter()
+            .flat_map(|a| values.iter().map(move |b| (a, b)))
+        {
+            for goal in [is(b), Pred::Not(Box::new(is(b)))] {
+                let forms = [
+                    (is(a), Ltl::Eventually(goal.clone())),
+                    (Pred::True, Ltl::LeadsTo(is(a), goal)),
+                ];
+                for ((link, formula), fair) in forms
+                    .iter()
+                    .flat_map(|form| fairs.iter().map(move |f| (form.clone(), f)))
+                {
+                    out.push(Property {
+                        name: format!("{:?} {a:?} {b:?}", formula.kind()),
+                        binders: vec![e],
+                        link,
+                        formula,
+                        fair: fair.clone(),
+                        site: Site::new(ModelRef::Synthesized, &None),
+                    });
+                }
+            }
+        }
+        out
+    };
+    for (name, mut sys, e, values) in small_cones() {
+        // One in thirteen, over 2,000 in all: each explicit search certifies itself, slow in debug.
+        sys.properties = pairs(&sys, e, &values).into_iter().step_by(13).collect();
+        let n = sys.properties.len();
+        hold(&name, &sys, 0..n);
+    }
+    for (name, ts) in small_systems() {
+        for i in 0..ts.properties().len() {
+            let cone = ts.property_cone(i);
+            let mut sys = ts.reduced_cone(&cone, [ts.property_seed(i)], Caps::VERIFY);
+            let small = reach(&sys, budget, None).is_ok_and(|r| r.count <= 2_000);
+            if sys.reduction().is_none() || !small {
+                continue;
+            }
+            let own = sys.properties.clone();
+            for e in sys.entity_ids() {
+                let r = sys.reduction().expect("checked");
+                let values = match r.is_s_entity(e) {
+                    true => continue,
+                    false => sys.state_model_values(e),
+                };
+                let made = pairs(&sys, e, &values);
+                sys.properties.extend(made);
+            }
+            sys.properties.drain(..own.len());
+            let n = sys.properties.len();
+            hold(&format!("{name} {}", ts.properties()[i].name), &sys, 0..n);
+        }
+    }
+    assert!(
+        seen.len() == 12 && seen.values().all(|&n| n >= 4) && stopped >= 20,
         "{seen:?}, {stopped} stopped"
     );
 }

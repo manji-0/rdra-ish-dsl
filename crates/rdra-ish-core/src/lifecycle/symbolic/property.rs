@@ -1,5 +1,5 @@
 //! `always`, `stable`, `unchanged` and `precedes` read off the engine's set R (claims N6, N7),
-//! without its graph.
+//! without its graph; `liveness.rs` reads the two liveness forms.
 //!
 //! Each form fails iff R holds a state of a set pre-images and projections make, per binding:
 //!
@@ -25,6 +25,7 @@ use crate::lifecycle::TransitionSystem;
 use super::deadlock::Ops;
 use super::decide::{certify_set, counted, in_orders, within_nodes, Decided, Fallback, How, Left};
 use super::learn::{Order, Reached};
+use super::liveness::{holds, LivenessRead};
 use super::mdd::EMPTY;
 use super::reach::{select_present, set_where};
 use super::read::{some_binding, Reader, Stop, View};
@@ -36,9 +37,16 @@ use super::witness::{on_set, Search};
 pub(crate) struct PropertyRead {
     /// The property's index in the cone.
     pub(crate) index: usize,
-    pub(crate) verdict: PropertyVerdict,
+    pub(crate) said: Said,
     /// The premise no state of the cone meets (`TransitionSystem::unmet_of_property`).
     pub(crate) unmet: Option<UnmetPremise>,
+}
+
+/// What the engine reads of one property.
+#[derive(Clone, Debug)]
+pub(crate) enum Said {
+    Safety(PropertyVerdict),
+    Liveness(LivenessRead),
 }
 
 /// The run of `sys` for its `properties()[i]` alone, decided from the engine's set, or why it
@@ -65,17 +73,27 @@ fn decide_in(
     if caps.deadline.is_some() {
         return Err(Fallback::Deadline);
     }
-    let kind = sys.properties()[i].formula.kind();
-    if kind.is_liveness() {
-        return Err(Fallback::Liveness);
-    }
+    // A class move names no action, so the steps of a fair S action would be lost; a reduced
+    // cone keeps no property with one (`drop_unreadable_checks`).
+    crate::shadow_assert!(
+        sys.reduction().is_none_or(|r| {
+            let p = &sys.properties()[i];
+            !(sys.action_ids()).any(|a| r.skips(a) && p.is_fair(&sys.actions()[a.index()]))
+        }),
+        "shadow: symbolic::property: a fair action of S"
+    );
     let (mut reached, within) = counted(sys, caps, how, order, true, seen)?;
     let certified = certify_set(sys, &reached)?;
     let traced = !within || cfg!(feature = "shadow");
-    let read = read_property(sys, &mut reached, i, caps, traced)?;
+    let read = read_property(sys, &mut reached, i, caps, traced);
     #[cfg(feature = "shadow")]
-    twin(sys, i, caps, how, &reached, &read);
-    if within && matches!(read.verdict, PropertyVerdict::Violated(_)) {
+    match &read {
+        Ok(read) => twin(sys, i, caps, how, &reached, Some(read)),
+        Err(Fallback::Lasso) => twin(sys, i, caps, how, &reached, None),
+        Err(_) => {}
+    }
+    let read = read?;
+    if within && matches!(read.said, Said::Safety(PropertyVerdict::Violated(_))) {
         return Err(Fallback::Found(Reader::Property));
     }
     let count = usize::try_from(reached.count).expect("a count within the state cap");
@@ -99,6 +117,15 @@ fn read_property(
         let read = vec![true; p.binders.len()];
         sys.unmet_of_property(p, |pred| some_binding(&v, &p.binders, &read, pred, true))
     };
+    if p.formula.kind().is_liveness() {
+        let got = unmet.and_then(|unmet| Ok((unmet, within_nodes(r, caps, |r| holds(sys, r, p))?)));
+        let (unmet, read) = got.map_err(|stop| Fallback::stopped(stop, r))?;
+        return Ok(PropertyRead {
+            index: i,
+            said: Said::Liveness(read.ok_or(Fallback::Lasso)?),
+            unmet,
+        });
+    }
     let got = unmet.and_then(|unmet| {
         let broken = within_nodes(r, caps, |r| breaks(sys, r, p, traced))?;
         Ok((unmet, broken))
@@ -120,7 +147,7 @@ fn read_property(
     };
     Ok(PropertyRead {
         index: i,
-        verdict,
+        said: Said::Safety(verdict),
         unmet,
     })
 }
@@ -256,7 +283,8 @@ fn cell_of(ts: &TransitionSystem, term: &Term, binding: &[u8]) -> Option<usize> 
 }
 
 /// The `shadow` twin: explicit BFS on the same system, its set held to the engine's, and the
-/// verdict, the length of the trace and the unmet premise to its own.
+/// verdict, the length of the trace and the unmet premise to its own. `None` is a liveness form
+/// the engine left to explicit BFS for its lasso.
 #[cfg(feature = "shadow")]
 fn twin(
     sys: &TransitionSystem,
@@ -264,14 +292,18 @@ fn twin(
     caps: Caps,
     how: How,
     reached: &Reached,
-    read: &PropertyRead,
+    read: Option<&PropertyRead>,
 ) {
     use crate::shadow::{compared, skipped, Skip, Twin};
+    let twin = match sys.properties()[i].formula.kind().is_liveness() {
+        true => Twin::SymbolicLiveness,
+        false => Twin::SymbolicProperty,
+    };
     if how == How::MemoryLimit {
-        return skipped(Twin::SymbolicProperty, Skip::Stopped);
+        return skipped(twin, Skip::Stopped);
     }
     if reached.count > super::bfs_states() as u128 {
-        return skipped(Twin::SymbolicProperty, Skip::OverCap);
+        return skipped(twin, Skip::OverCap);
     }
     let caps = Caps {
         memory: None,
@@ -280,13 +312,20 @@ fn twin(
     };
     let run = (sys.clone()).run_checking(caps, crate::lifecycle::explore::Checks::none());
     if !run.complete {
-        return skipped(Twin::SymbolicProperty, Skip::Stopped);
+        return skipped(twin, Skip::Stopped);
     }
     super::set_twin(&run, reached);
-    if let Some(why) = differs(sys, i, &run, read) {
+    let why = match read {
+        Some(read) => differs(sys, i, &run, read),
+        None => explicit_liveness(sys, i, &run).map(|want| {
+            let name = &sys.properties()[i].name;
+            format!("{name} reads a counterexample, explicit BFS {want:?}")
+        }),
+    };
+    if let Some(why) = why {
         panic!("shadow: symbolic::property: {why}");
     }
-    compared(Twin::SymbolicProperty);
+    compared(twin);
 }
 
 /// How `read` differs from what explicit BFS reads of `properties()[i]` on `run`, its complete
@@ -300,25 +339,58 @@ pub(super) fn differs(
 ) -> Option<String> {
     use crate::lifecycle::diag::StateDiag;
     let p = &sys.properties()[i];
+    let unmet = sys.unmet_on_run(p, run);
+    if read.unmet != unmet {
+        let got = &read.unmet;
+        return Some(format!(
+            "{}'s premise reads {got:?}, explicit BFS {unmet:?}",
+            p.name
+        ));
+    }
+    let verdict = match &read.said {
+        Said::Safety(verdict) => verdict,
+        Said::Liveness(got) => {
+            let want = explicit_liveness(sys, i, run);
+            return (Some(*got) != want)
+                .then(|| format!("{} reads {got:?}, explicit BFS {want:?}", p.name));
+        }
+    };
     let want = run.decide_property(i).expect("a safety form");
     // The states a trace takes: on a reduced system the lifted ones, which may be more.
     let steps = |d: &StateDiag| d.trace().map(|t| t.steps.len());
-    let same = match (&read.verdict, &want) {
+    let same = match (verdict, &want) {
         (PropertyVerdict::Holds, PropertyVerdict::Holds) => true,
         (PropertyVerdict::Violated(a), PropertyVerdict::Violated(b)) => {
             sys.reduction().is_some() || steps(a) == steps(b)
         }
         _ => false,
     };
-    if !same {
-        let got = &read.verdict;
-        return Some(format!("{} reads {got:?}, explicit BFS {want:?}", p.name));
+    (!same).then(|| format!("{} reads {verdict:?}, explicit BFS {want:?}", p.name))
+}
+
+/// What explicit BFS finds of `properties()[i]`, an `eventually` or a `leads_to`, on `run`, as
+/// `liveness::holds` says it.
+#[cfg(any(test, feature = "shadow"))]
+pub(super) fn explicit_liveness(
+    sys: &TransitionSystem,
+    i: usize,
+    run: &crate::lifecycle::ComponentRun,
+) -> Option<LivenessRead> {
+    use crate::lifecycle::Fairness;
+    let holds = |fairness| {
+        let verdict = run
+            .decide_liveness(i, fairness)
+            .expect("a certified search");
+        matches!(verdict, PropertyVerdict::Holds)
+    };
+    if holds(Fairness::Plain) {
+        return Some(LivenessRead::Holds);
     }
-    let unmet = sys.unmet_on_run(p, run);
-    (read.unmet != unmet).then(|| {
-        let got = &read.unmet;
-        format!("{}'s premise reads {got:?}, explicit BFS {unmet:?}", p.name)
-    })
+    let again = match sys.reduction() {
+        Some(_) => run.holds_looping(i),
+        None => holds(Fairness::WfNext),
+    };
+    again.then_some(LivenessRead::HoldsUnderWfNext)
 }
 
 /// `decide_property`'s read of `properties()[i]` of a set a test made.

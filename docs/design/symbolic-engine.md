@@ -468,7 +468,7 @@ case it hands the cone to explicit BFS, which then runs as today.
 | A reader of a reduced cone would read an S action, whose moves are class moves (`fallback=s_action`) | Explicit BFS. No sample or corpus case has one. |
 | A reader finds a violated `can_reach` | Where explicit BFS can finish the cone, explicit BFS (`fallback=found_reach`): several states may end a trace of the shortest length, and it prints the first it finds. Where it cannot, the engine prints it, with a shortest trace and what the goal reads in the states the instance is confined to from there ([Stage 5: `can_reach`](#stage-5-can_reach)). |
 | A property's reader finds a violated `always`, `stable`, `unchanged` or `precedes` | As a violated `can_reach` (`fallback=found_property`; [Stage 6: safety properties](#stage-6-safety-properties)). |
-| A check the engine does not read (liveness: `fallback=liveness`) | Explicit BFS for that run. |
+| An `eventually` or a `leads_to` that fails under `WF_vars(Next)` too (`fallback=lasso`) | Explicit BFS for that run: the engine finds no lasso ([Stage 7](#stage-7-liveness)). |
 | The run gathers entity views (`check`, `states`, the language server) | Explicit BFS. |
 | The run has a deadline (`Caps::until`) | Explicit BFS, which may stop at it. |
 | A later pass reads the run's graph: `verify`'s entity cone whose system is a safety or property cone's (`every_check`, `Shared::decide_on`, which reads the closure check, the peak and the liveness verdicts), where explicit BFS can finish it (`fallback=shared`) | Explicit BFS, after the engine counted the cone. When that run stops at the memory limit all the same, the engine decides the cone as the next row says (see [where explicit BFS can finish](#where-explicit-bfs-can-finish)). |
@@ -1244,6 +1244,50 @@ values of each state model of the small samples and the corpus.
 
 Three of its six properties fail. At 6 instances BFS can finish their cones, so it runs them
 for their traces, which is most of the 16 s.
+
+### Stage 7: liveness
+
+<!-- constrained-by ../theory/native.md#the-check -->
+
+`symbolic/liveness.rs` reads an `eventually` or a `leads_to` off the set (claim N9), through the
+same `run_property`. Explicit BFS looks for a fair component among the states where the goal
+fails. The reader needs no component. Per binding, with `N` the states of `R` where the goal
+fails:
+
+1. `Z` starts as `N`. A round keeps the states with a step to another state of `Z`, then, per
+   fair instance, those with a path inside `Z` to a state where the instance is disabled or
+   steps inside `Z`. `Z` is final when a round drops nothing.
+2. The property fails when a triggered state of `N` has a path inside `N` into `Z` or to a state
+   where a behavior may stop.
+
+`SetSearch.lean::LTS.setAccepts_iff` proves that this accepts exactly when the search over fair
+components does. A step that changes nothing is no step of a component, so step 1 reads the
+pre-image of the steps that change the state (`Ops::pre_moving`).
+
+Only the states where a behavior may stop differ between the runs `verify` asks for, so one `Z`
+serves them all. The reader first asks for the property's `.fair` alone, then for
+`WF_vars(Next)`: on a reduced cone, with every class that can loop taken as a place to stop, as
+`decide_liveness_reduced` does. It says one of two things (`LivenessRead`):
+
+- `Holds`: the property holds under its `.fair` alone.
+- `HoldsUnderWfNext`: it fails there and holds under `WF_vars(Next)`. On a reduced cone this
+  saves the run of the unreduced one.
+
+In every other case the property has a counterexample to show, and explicit BFS runs the cone for
+its lasso. Where BFS cannot finish that cone, the property stays `not decided`, as before.
+
+patent-ops at 3 instances and `--memory 4GiB`, whose `GrantEnds` is a `leads_to` on a cone of
+87,050,485 states (one run each, the whole `verify --no-prove`):
+
+| | `GrantEnds` | Time |
+|---|---|---:|
+| Before | `not decided`: BFS stopped at the memory limit after 72,961,469 states | 292 s |
+| With the engine | `ok` | 25 s |
+
+The twin `symbolic_liveness` holds what the reader says, a hand-over to explicit BFS included, to
+explicit BFS's search, and
+`symbolic/tests.rs::the_liveness_reader_decides_what_explicit_bfs_does` does so for over 2,000
+properties on the small samples and the corpus, reduced cones among them.
 
 ### The partition, symbolically
 

@@ -11,6 +11,7 @@ use std::collections::VecDeque;
 
 use crate::lifecycle::diag::{Diag, StateDiag};
 use crate::lifecycle::expr::{State, StateSlice};
+use crate::lifecycle::symbolic::Said;
 use crate::lifecycle::trace::{ReplayError, Trace};
 use crate::lifecycle::types::{Ltl, Pred, Property};
 use crate::lifecycle::{LassoFault, WorkStop};
@@ -104,7 +105,10 @@ impl ComponentRun {
         let ts = &self.system;
         let p = &ts.properties()[i];
         if self.decided_from_set() {
-            return self.property_from_set(i).map(|read| read.verdict.clone());
+            return match &self.property_from_set(i)?.said {
+                Said::Safety(verdict) => Some(verdict.clone()),
+                Said::Liveness(_) => None,
+            };
         }
         let found = match &p.formula {
             Ltl::Always(x) => self.unsafe_state(p, x),

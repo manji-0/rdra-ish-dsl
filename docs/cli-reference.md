@@ -1933,6 +1933,9 @@ rdra-ish verify <INPUTS...> [--format text|json]
   decided`.
 - Each `always`, `eventually`, and `leads_to` is checked on a cone of what it reads and of the
   use cases its `.fair` lists: one run (`Cone_<P>`) or two (`Cone_<P>_WF` adds `WF_vars(Next)`).
+  BFS decides it there, or [the symbolic
+  engine](./design/symbolic-engine.md#stage-7-liveness), which leaves an `eventually` or
+  `leads_to` that fails to BFS for its counterexample.
   When neither decides it, the whole model decides it (`RdraSpec_<P>`) after the cones, under
   `--temporal-budget`. See [Temporal properties on a cone](./formal-verification.md#temporal-properties-on-a-cone).
 - `stable`, `unchanged`, and `precedes` are decided by BFS on their cones, or by [the symbolic

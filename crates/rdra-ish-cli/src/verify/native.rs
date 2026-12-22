@@ -8,8 +8,8 @@ use crate::property_cone::{AfterPlain, ConeRun, PropertyCone, Verdict};
 use crate::tlc_output::Outcome;
 use rdra_ish_core::in_parallel;
 use rdra_ish_core::lifecycle::{
-    Caps, ComponentRun, Diag, Fairness, LassoFault, OrbitRun, PropertyVerdict, ReducedVerdict,
-    RunEnd, StateDiag, TransitionSystem, WorkStop, MOST_STATES,
+    Caps, ComponentRun, Diag, Fairness, LassoFault, LivenessRead, OrbitRun, PropertyVerdict,
+    ReducedVerdict, RunEnd, StateDiag, TransitionSystem, WorkStop, MOST_STATES,
 };
 use rdra_ish_emit::tla::TlaNames;
 
@@ -68,8 +68,19 @@ enum Answer {
 
 impl Answer {
     /// `properties()[i]` of `run`'s system on its graph: an `always` by its states, an
-    /// `eventually` or `leads_to` by its fair components under `fairness`.
+    /// `eventually` or `leads_to` by its fair components under `fairness`. One the symbolic
+    /// engine decided from its set shows no lasso: a later run gives the verdict, and it holds.
     pub(super) fn of(run: &ComponentRun, i: usize, fairness: Fairness) -> Answer {
+        if let Some(read) = run.liveness_from_set(i) {
+            return match (read, fairness) {
+                (LivenessRead::HoldsUnderWfNext, Fairness::Plain) => {
+                    Answer::Verdict(Outcome::Counterexample, None)
+                }
+                (LivenessRead::Holds, _) | (LivenessRead::HoldsUnderWfNext, Fairness::WfNext) => {
+                    Answer::Verdict(Outcome::Ok, None)
+                }
+            };
+        }
         let verdict = match run.system.properties()[i].formula.kind().is_liveness() {
             true => run.decide_liveness(i, fairness),
             false => Ok(run.decide_property(i).expect("an always")),
@@ -114,11 +125,7 @@ impl Answer {
 /// Explores the unreduced cone of `cone` under `caps`, and marks `crowded` when the run met the
 /// memory limit. A run that stops says when the engine's work budget left the cone unreduced.
 fn explore(cone: &PropertyCone, caps: Caps, crowded_run: &mut bool) -> ComponentRun {
-    let system = cone.system.clone();
-    let run = match cone.kind.is_liveness() {
-        true => system.run(caps),
-        false => system.run_property(cone.index, caps),
-    };
+    let run = cone.system.clone().run_property(cone.index, caps);
     let run = run.after_s(cone.reduced.s_over_work());
     *crowded_run |= crowded(&run);
     run
@@ -204,11 +211,7 @@ fn native_property(
             false => always_up_to_symmetry(ts, p, caps),
         };
     }
-    let reduced = p.cone.reduced.clone();
-    let run = match p.cone.kind.is_liveness() {
-        true => reduced.run(caps),
-        false => reduced.run_property(p.cone.reduced_index, caps),
-    };
+    let run = (p.cone.reduced.clone()).run_property(p.cone.reduced_index, caps);
     let plain = Plain::of(ts, p, &run);
     drop(run);
     native_property_after(p, caps, plain)

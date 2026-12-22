@@ -968,6 +968,43 @@ fn the_symbolic_engine_decides_the_safety_properties_bfs_cannot_finish() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The cones of `eventually` and `leads_to` explicit BFS cannot finish (here past one state,
+/// `RDRA_ISH_SYMBOLIC_BFS_CAP`) are decided on the symbolic engine's set with explicit BFS's
+/// verdicts: one that holds under its `.fair`, one that needs `WF_vars(Next)`, and one on a
+/// reduced cone. One that fails is explicit BFS's, with its lasso.
+#[test]
+fn the_symbolic_engine_decides_the_liveness_properties_bfs_cannot_finish() {
+    let dir = scratch("verify_cli_liveness_engine");
+    std::fs::create_dir_all(dir.join("no-tools")).unwrap();
+    // What a run prints, but for the engine's own figures.
+    let said = |(stdout, stderr): &(String, String)| -> Vec<String> {
+        let lines = stdout.lines().chain(stderr.lines());
+        lines
+            .filter(|l| !l.starts_with("symbolic: "))
+            .map(str::to_string)
+            .collect()
+    };
+    let corpus = "crates/rdra-ish-cli/tests/engine_corpus";
+    let (mut decided, mut lassos) = (0, 0);
+    for rel in [
+        "samples/formal-verification/order.rdra".to_string(),
+        "samples/formal-verification/temporal_unmet.rdra".to_string(),
+        format!("{corpus}/fair_stop_vs_wf_next.rdra"),
+        format!("{corpus}/fair_enabled_disabled_forever.rdra"),
+        format!("{corpus}/cone_independent_loop.rdra"),
+    ] {
+        let model = repo().join(&rel);
+        let explicit = verify_engine(&dir, &model, &[], true);
+        let engine = verify_engine_bfs_cap(&dir, &model, &[], false, Some("1"));
+        assert_eq!(said(&engine), said(&explicit), "{rel}");
+        let count = |what: &str| engine.1.lines().filter(|l| l.contains(what)).count();
+        decided += count("symbolic: decided");
+        lassos += count("symbolic: fallback=lasso");
+    }
+    assert!(decided >= 4 && lassos >= 2, "{decided} {lassos}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// `two_queues.rdra`: each entity cone finishes under `--max-states 40`, while the cone of the
 /// `can_reach`, the product of both, stops at it. That `can_reach` is not decided: it is listed
 /// under `not checked:` with the cap, the `result:` line says `not decided`, and

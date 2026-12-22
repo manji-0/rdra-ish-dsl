@@ -49,6 +49,11 @@
   both. `order_stability.rdra` at 6 instances takes 16 s in place of 47 s, and at 7 its six
   properties are decided in 18 s, where two were after 60 s.
   One left `not decided` after the engine stopped at `--work` now names that budget.
+- `verify` decides an `eventually` or a `leads_to` that holds on the engine's set too, so one
+  whose cone BFS cannot finish no longer ends `not decided`. patent-ops at 3 instances under
+  `--memory 4GiB` decides `GrantEnds`, on 87,050,485 states, in 25 s, where it stopped at the
+  memory limit after 292 s. A counterexample is still BFS's, so where BFS cannot finish the
+  cone a property that fails stays `not decided`.
 - The symbolic engine's work budget on a cone is 500,000,000 units by default, up from
   100,000,000; the sub-lifecycle a reduction reads keeps 100,000,000. `--work` still sets
   both. oidc-auth's `Interaction` at three instances is now decided, in 440 s, where it ended

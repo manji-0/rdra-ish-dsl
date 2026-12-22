@@ -1478,6 +1478,9 @@ a group's read cells was asked of the move generator (`Reached::asked`). The fil
 | `LTS.canReach_iff` | `SetClosure.lean` | N8 | `can_reach` (D22) holds iff every reachable triggered state is in that closure of the present goal states inside the reachable present ones. |
 | `LTS.stable_iff` | `SetClosure.lean` | N6 | A step form (D19) holds iff no reachable triggered state of `x` is a predecessor of a reachable state that holds the bound rows and not `x`. |
 | `LTS.precedes_iff` | `SetClosure.lean` | N7 | `precedes` fails iff an initial state is in the closure of the late states inside the reachable states not latched. |
+| `LTS.loop_iff` | `SetSearch.lean` | N9 | The loop of `symbolic/liveness.rs::cycles`, once a round drops nothing, holds the greatest set of reachable goal-free states each of which steps on inside it and meets every fair instance inside it. |
+| `LTS.setAccepts_iff` | `SetSearch.lean` | N9 | On finitely many reachable states, a triggered goal-free state has a goal-free path into that set or a stop iff the search over fair components accepts. |
+| `LTS.liveHolds_iff_not_setAccepts` | `SetSearch.lean` | N9 | A liveness property holds under its fairness and stop rule (D21) iff the search on sets does not accept. |
 
 ### What these hypotheses are
 
