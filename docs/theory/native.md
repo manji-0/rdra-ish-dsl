@@ -874,9 +874,10 @@ build's references of the partition's class moves and loop marks run on copies o
 that no meter counts (`symbolic/partition/reference.rs::store_copy`), so a twin neither takes
 room from the run's pool nor is refused by it.
 
-**N24 (liveness on the set).** Where explicit BFS cannot finish the cone of an `eventually` or
-a `leads_to`, the engine decides it on `R` (`symbolic/liveness.rs`). It gives the verdict the
-criterion of N9 gives on the complete graph.
+**N24 (liveness on the set).** The engine decides the cone of an `eventually` or a `leads_to`
+on `R` (`symbolic/liveness.rs`), and gives the verdict the criterion of N9 gives on the complete
+graph. A violation where explicit BFS can finish the cone is not printed from `R`: the explicit
+run decides the property again (`live.rs::LiveRun::decide_liveness`).
 
 *Proof sketch.* `R = Reach(C)` by N21, and the learned relations are the moves of `C` from it,
 less those that change nothing, which N9 leaves out too. Fix a binding. Let `N` be the states of

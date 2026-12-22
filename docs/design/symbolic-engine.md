@@ -532,7 +532,7 @@ case it hands the cone to explicit BFS, which then runs as today.
 | A reader of a reduced cone would read an S action, whose moves are class moves (`fallback=s_action`) | Explicit BFS. No sample or corpus case has one. |
 | A reader finds a violated `can_reach` | Where explicit BFS can finish the cone, explicit BFS (`fallback=found_reach`): several states may end a trace of the shortest length, and it prints the first it finds. Where it cannot, the engine prints it, with a shortest trace and what the goal reads in the states the instance is confined to from there ([Stage 5: `can_reach`](#stage-5-can_reach)). |
 | A property's reader finds a violated `always`, `stable`, `unchanged` or `precedes` | As a violated `can_reach` (`fallback=found_property`; [Stage 6: safety properties](#stage-6-safety-properties)). |
-| An `eventually` or a `leads_to` on its own cone | The engine where explicit BFS cannot finish the cone, else explicit BFS. See [liveness on sets](#liveness-on-sets). |
+| An `eventually` or a `leads_to` on its own cone | The engine; a violation goes to explicit BFS where it can finish the cone. See [liveness on sets](#liveness-on-sets). |
 | The run gathers entity views (`check`, `states`, the language server) | Explicit BFS. |
 | The run has a deadline (`Caps::until`) | Explicit BFS, which may stop at it. |
 | A later pass reads the run's graph: `verify`'s entity cone whose system is a safety or property cone's (`every_check`, `Shared::decide_on`, which reads the closure check, the peak and the liveness verdicts), where explicit BFS can finish it (`fallback=shared`) | Explicit BFS, after the engine counted the cone. When that run stops at the memory limit all the same, the engine decides the cone as the next row says (see [where explicit BFS can finish](#where-explicit-bfs-can-finish)). |
@@ -1708,7 +1708,7 @@ guard stops every one of them in its early rounds.
 ## Liveness on sets
 
 `eventually` and `leads_to` were explicit only, so a liveness property was `not decided` on every
-cone explicit BFS could not finish. The engine now decides them on its set there
+cone explicit BFS could not finish. The engine now decides them on its set
 (`symbolic/liveness.rs`).
 
 **What it looks for.** The criterion is the one explicit BFS uses
@@ -1745,19 +1745,28 @@ pass. With it, a deep acyclic model of 2,176,828,993 states took 13 ms, against 
 and passes the fairness check, as an explicit run's does
 (`TransitionSystem::certified_lasso`). It need not be the shortest.
 
-**When the set decides.** `TransitionSystem::run_live` routes a liveness cone as the safety pass
-routes its cones ([where explicit BFS can finish](#where-explicit-bfs-can-finish)): the engine
-counts the cone, explicit BFS runs it where it can finish, and the set decides it elsewhere,
-once it passes its certificate. The two searches may make as many nodes as half the work left
-in [the work budget](#the-work-budget). A search that passes that limit, or the memory pool,
-leaves the cone to explicit BFS.
+**When the set decides.** `TransitionSystem::run_live` computes the set of every liveness cone
+under the cost guard, and the searches run on it once it passes its certificate. A property
+that holds is decided there. For one that fails, what explicit BFS can finish
+([the rule](#where-explicit-bfs-can-finish)) decides who prints: explicit BFS runs such a cone,
+so its lasso is the one that printed before, and the set's lasso prints elsewhere. A cone the
+cost guard stops runs explicitly first, as in the safety pass.
+
+The two searches may make as many nodes as half the work left in
+[the work budget](#the-work-budget). On a cone explicit BFS can finish they may make at most one
+node a state and 2,500 more (`cheaper_than_bfs`), about what explicit BFS and its search cost.
+A search that passes its limit, or the memory pool, leaves the cone to explicit BFS.
+
+A property whose cone is an entity's cone is read off that cone's explicit run, which the
+entity pass makes anyway (`fallback=shared`).
 
 **What stays explicit.** The set decides a reduced cone under the plain fairness only. A
-counterexample there goes to the unreduced cone, on its own set where explicit BFS cannot finish
-that one. The whole-model run and `--symmetry always` stay explicit.
+counterexample there goes to the unreduced cone, which is routed the same way. The whole-model run and `--symmetry always` stay explicit.
 
 **The `shadow` twin.** `symbolic_liveness` decides each liveness property of a complete explicit
 run on the engine's set too. The verdicts must be equal, and the set's lasso must certify itself.
+Where the set decides a cone explicit BFS can finish, a `shadow` build runs the cone explicitly
+as well.
 
 **Measurements.** Release build, 4 cores and 15 GB, one run each. "Set" is the time to compute
 `R`, and "search" is one of the two searches.
@@ -1768,6 +1777,10 @@ run on the engine's set too. The verdicts must be equal, and the set's lasso mus
 | the same, 4 instances | 114,143,761,001 | 6.2 s | 2.7 s | 1.0 s | cannot finish | |
 | 8 flags beside a rework loop, 2 instances | 1,639,681 | 4 ms in all | | | 11.0 s | 5.4 s |
 | insurance-claim-ops `ClaimEventuallyDecided`, 2 instances, reduced | 633,787 | 8.5 s | | | 1.06 s | 0.81 s |
+
+`verify --no-prove` of patent-ops at 3 instances, where that cone is the first row's, took 22 s and
+1.2 GiB with the set asked first, against 160 s and 10.3 GiB when explicit BFS got every cone it
+can finish (M-series Mac, 18 cores, one run each, `--memory 20GiB`).
 
 The explicit run of the first row held 8.6 GB. The last row is why the cost guard stays: that
 cone's relations cost the engine more than the whole explicit run. In `verify`, two `leads_to` on
@@ -1838,7 +1851,3 @@ S past `MOST_STATES` now leaves its cone unreduced instead of running explicitly
   unreduced cone, which can be much larger. Explicit BFS first tries the reduced graph with the
   looping classes marked (`Reduction::can_loop`). The engine reads those marks for the
   partition, so the set could try it too.
-- **Where the set should decide liveness.** The set decides only the cones explicit BFS cannot
-  finish, so that the printed lassos of the others do not change. On the 87,050,485 states of
-  `GrantEnds` the set took 0.4 s and explicit BFS 549 s, so a lower limit for liveness would
-  save minutes near it.
