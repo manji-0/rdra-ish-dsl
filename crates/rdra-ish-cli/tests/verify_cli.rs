@@ -3052,7 +3052,8 @@ fn a_cone_left_at_the_memory_limit_runs_no_further_than_bfs_finishes() {
     let model = dir.join("finish10_1.rdra");
     let late = finish_panel(10, 1) + "forbidden(Panel, status == done, b0 == false)\n";
     std::fs::write(&model, &late).unwrap();
-    let args = ["--memory", "256KiB"];
+    // Too little for the engine on either cone, and enough for explicit BFS of the entity's.
+    let args = ["--memory", "184KiB"];
     let env = |cap: &'static str| {
         [
             ("RDRA_ISH_SYMBOLIC_STATS", "1"),
@@ -3066,7 +3067,7 @@ fn a_cone_left_at_the_memory_limit_runs_no_further_than_bfs_finishes() {
         "{stderr}"
     );
     let entity = "whether Finish can run is not decided: the Panel cone stopped at the memory \
-                  limit (256KiB; raise it with --memory or `memory` under [verify] in rdra.toml)";
+                  limit (184KiB; raise it with --memory or `memory` under [verify] in rdra.toml)";
     assert!(stdout.lines().any(|l| l.trim() == entity), "{stdout}");
     let line = cone_line(&stdout);
     assert!(line.contains("]: not decided (300 states, "), "{line}");
