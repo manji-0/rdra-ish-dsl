@@ -76,7 +76,7 @@ pub(super) fn value_classes(
         let mut over_work = None;
         let mut explicit = |run: ComponentRun| {
             let mut verdict = BfsCone::of(ts, me, &run);
-            let states = run.states.len();
+            let states = run.states.len() as u128;
             let found = (me.targets.iter())
                 .filter_map(|t| ts.vacuity(*t, &run))
                 .collect();
@@ -91,12 +91,12 @@ pub(super) fn value_classes(
         // Where the cone's run stopped short of what explicit BFS can finish, the rewritten
         // cone may still fit there.
         let fits = match cannot_finish {
-            true => stopped_at.max(classes.system.most_explicit(alone)),
+            true => stopped_at.max(classes.system.most_explicit(alone) as u128),
             false => stopped_at,
         };
         let decided = match ts.from_set(&classes.system, caps, &me.targets) {
             FromSet::Decided(states) => Some((None, states, Vec::new())),
-            FromSet::Counted(n) if n > fits as u128 => {
+            FromSet::Counted(n) if n > fits => {
                 stats(
                     &job.module,
                     &format!("past_stop count={n} stopped={stopped_at}"),

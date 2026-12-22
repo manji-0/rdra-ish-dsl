@@ -887,7 +887,7 @@ fn the_symbolic_engine_decides_a_can_reach_bfs_cannot_finish() {
         );
     }
     let model = of("samples/formal-verification/can_reach_unmet.rdra");
-    let args = ["--work", "1500"];
+    let args = ["--work", "1000"];
     let (stdout, stderr) = verify_engine_bfs_cap(&dir, &model, &args, false, Some("1"));
     assert!(
         stderr.contains("symbolic: decided count=273 ")
@@ -897,7 +897,7 @@ fn the_symbolic_engine_decides_a_can_reach_bfs_cannot_finish() {
     assert!(
         stdout.contains(
             "can_reach OrderCanFinish is not decided: on the OrderCanFinish cone the symbolic \
-             engine stopped at its work budget (1500 units; raise it with --work"
+             engine stopped at its work budget (1000 units; raise it with --work"
         ),
         "{stdout}"
     );
@@ -2766,8 +2766,8 @@ fn toggle_panel(k: usize) -> String {
 }
 
 /// `toggle_panel(k)`'s cone at two instances: no row, the first, or both.
-fn toggle_panel_states(k: u32) -> u64 {
-    let row = 1u64 << (k + 1);
+fn toggle_panel_states(k: u32) -> u128 {
+    let row = 1u128 << (k + 1);
     1 + row + row * row
 }
 
@@ -3102,36 +3102,36 @@ fn a_cone_past_what_bfs_finishes_runs_capped_after_the_work_budget() {
 }
 
 /// A cone the engine left at the memory limit runs explicitly up to the states explicit BFS
-/// finishes a run at (here 300), though the limit holds more, and is then left undecided for
+/// finishes a run at (here 200), though the limit holds more, and is then left undecided for
 /// memory, which `--memory` raises. The run still reports a violation it met before. A cone
 /// within those states runs to its end, and so does one under the default count.
 #[test]
 fn a_cone_left_at_the_memory_limit_runs_no_further_than_bfs_finishes() {
     let dir = scratch("engine_memory_stop_capped");
-    let model = dir.join("finish10_1.rdra");
-    let late = finish_panel(10, 1) + "forbidden(Panel, status == done, b0 == false)\n";
+    let model = dir.join("finish8.rdra");
+    let late = finish_panel(8, 0) + "forbidden(Panel, status == done, b0 == false)\n";
     std::fs::write(&model, &late).unwrap();
     // Too little for the engine on either cone, and enough for explicit BFS of the entity's.
-    let args = ["--memory", "184KiB"];
+    let args = ["--memory", "36KiB"];
     let env = |cap: &'static str| {
         [
             ("RDRA_ISH_SYMBOLIC_STATS", "1"),
             ("RDRA_ISH_SYMBOLIC_BFS_CAP", cap),
         ]
     };
-    let (code, stdout, stderr) = verify_work(&dir, &model, &args, &env("300"));
+    let (code, stdout, stderr) = verify_work(&dir, &model, &args, &env("200"));
     assert_eq!(code, Some(0), "{stderr}");
     assert!(
         stderr.contains("symbolic: fallback=gave_up_memory"),
         "{stderr}"
     );
     let entity = "whether Finish can run is not decided: the Panel cone stopped at the memory \
-                  limit (184KiB; raise it with --memory or `memory` under [verify] in rdra.toml)";
+                  limit (36KiB; raise it with --memory or `memory` under [verify] in rdra.toml)";
     assert!(stdout.lines().any(|l| l.trim() == entity), "{stdout}");
     let line = cone_line(&stdout);
-    assert!(line.contains("]: not decided (300 states, "), "{line}");
+    assert!(line.contains("]: not decided (200 states, "), "{line}");
 
-    // The rule breaks at the 1,027th state, and the entity's cone ends within the limit.
+    // The rule breaks at the 259th state, and the entity's cone ends within the limit.
     let (code, stdout, stderr) = verify_work(&dir, &model, &args, &env("100000"));
     assert_eq!(code, Some(1), "{stderr}");
     assert!(
@@ -3140,14 +3140,14 @@ fn a_cone_left_at_the_memory_limit_runs_no_further_than_bfs_finishes() {
     );
     assert!(!stdout.contains("whether Finish can run"), "{stdout}");
     let line = cone_line(&stdout);
-    assert!(line.ends_with("]: counterexample (1027 states)"), "{line}");
+    assert!(line.ends_with("]: counterexample (259 states)"), "{line}");
 
     // A second rule the first row breaks: reported by the run that stops.
     let early = late + "forbidden(Panel, status == open, b1 == false)\n";
     std::fs::write(&model, early).unwrap();
-    let (code, stdout, stderr) = verify_work(&dir, &model, &args, &env("300"));
+    let (code, stdout, stderr) = verify_work(&dir, &model, &args, &env("200"));
     assert_eq!(code, Some(1), "{stderr}");
-    assert!(stdout.contains("counterexample (300 states"), "{stdout}");
+    assert!(stdout.contains("counterexample (200 states"), "{stdout}");
     assert!(stderr.contains("error[Forbidden_Panel_1]"), "{stderr}");
     assert!(!stderr.contains("error[Forbidden_Panel_0]"), "{stderr}");
 }
@@ -3194,7 +3194,8 @@ fn check_does_not_cap_a_cone_after_the_work_budget() {
 /// A cone the cost guard stopped, then the caps of its explicit run, then the work budget of the
 /// engine without the guard, runs explicitly no further than those caps, though explicit BFS could
 /// hold what the engine counted: microblog-oidc's AppSession cone of 4,489 states in the entity
-/// pass, and `Cone_AfterAssert_PublishPost_2` of 1,864 in the safety pass, past a cost cap of 1,000.
+/// pass, and `Cone_AfterAssert_PublishPost_2` of 235,952 at three instances in the safety pass,
+/// past a cost cap of 1,000.
 #[test]
 fn a_cone_past_its_cost_cap_runs_no_further_after_the_work_budget() {
     let dir = scratch("work_budget_after_cost_cap");
@@ -3211,9 +3212,12 @@ fn a_cone_past_its_cost_cap_runs_no_further_after_the_work_budget() {
     let runs = capped_runs(&stderr);
     assert_eq!(runs[..2], [(1000, true), (1000, true)], "{stderr}");
 
+    let why = over_work_capped(14000, 1000);
     let bucs = [
         "--work",
-        "20000",
+        "14000",
+        "--instance-count",
+        "3",
         "--buc",
         "BucSignIn",
         "--buc",
@@ -3548,7 +3552,7 @@ fn late_panel(read: usize, free: usize) -> String {
 /// A reader's projection is bounded by `--memory`, as the engine's other structures are, not
 /// by a count of rows. The arms reader reads `late_panel(18, 4)` on about 1.57 M rows, past
 /// `ROW_CAP` (1,048,576), and the engine decides its cone of 12,582,913 states; the cone went
-/// to explicit BFS at the row cap. Under `--memory 200MiB` the set fits, the rows pass the
+/// to explicit BFS at the row cap. Under `--memory 100MiB` the set fits, the rows pass the
 /// pool, and the engine gives up for memory: the most it held is what the pool covered
 /// (`held_mib`), and what the pool refused is told apart (`refused_mib`).
 #[test]
@@ -3568,7 +3572,7 @@ fn a_readers_rows_are_bounded_by_the_memory_limit() {
         "{stdout}"
     );
     assert!(stdout.contains("result: ok"), "{stdout}");
-    let small = ["--instance-count", "1", "--memory", "200MiB"];
+    let small = ["--instance-count", "1", "--memory", "100MiB"];
     let (_, stderr) = verify_engine(&dir, &model, &small, false);
     let line = (stderr.lines())
         .find(|l| l.starts_with("symbolic: fallback=gave_up_memory "))
@@ -3577,8 +3581,8 @@ fn a_readers_rows_are_bounded_by_the_memory_limit() {
         let at = line.find(&format!(" {field}=")).expect(field) + field.len() + 2;
         line[at..].split(' ').next().unwrap().parse().unwrap()
     };
-    assert!(mib("held_mib") <= 200.0, "{line}");
-    assert!(mib("refused_mib") > 200.0, "{line}");
+    assert!(mib("held_mib") <= 100.0, "{line}");
+    assert!(mib("refused_mib") > 100.0, "{line}");
 }
 
 /// The symbolic engine's structures are charged to `--memory`, as explicit BFS's store is: the
@@ -3638,7 +3642,7 @@ fn the_symbolic_engine_decides_a_cone_past_the_states_bfs_numbers() {
     std::fs::write(&large, toggle_panel(15)).unwrap();
     let n = toggle_panel_states(15);
     assert_eq!(n, 4_295_032_833);
-    assert!(n > u64::from(u32::MAX));
+    assert!(n > u128::from(u32::MAX));
     let memory = ["--memory", "256MiB"];
     let capped = ["--memory", "256MiB", "--max-states", &n.to_string()];
     for args in [&memory[..], &capped[..]] {
@@ -3653,6 +3657,17 @@ fn the_symbolic_engine_decides_a_cone_past_the_states_bfs_numbers() {
         );
         assert!(stdout.contains("result: ok"), "{args:?}: {stdout}");
     }
+
+    // Past the states a `u64` counts.
+    let huge = dir.join("panel32.rdra");
+    std::fs::write(&huge, toggle_panel(32)).unwrap();
+    let n = toggle_panel_states(32);
+    assert!(n > u128::from(u64::MAX));
+    let (stdout, stderr) = verify_engine(&dir, &huge, &memory, false);
+    let decided = format!("symbolic: decided count={n} ");
+    assert!(stderr.contains(&decided), "{stderr}");
+    assert!(stdout.contains("result: ok"), "{stdout}");
+
     let under = ["--memory", "256MiB", "--max-states", "100"];
     let (stdout, stderr) = verify_engine(&dir, &large, &under, false);
     assert!(stderr.contains("symbolic: fallback=state_cap "), "{stderr}");
@@ -4122,6 +4137,8 @@ fn an_s_past_the_states_bfs_numbers_leaves_its_cone_unreduced() {
             .env("RDRA_ISH_SYMBOLIC_PARTITION_ABOVE", "0")
             .args(["verify", "--no-prove", "--entity", "Interaction"])
             .args(["--instance-count", "3", "--max-states", "100"])
+            // Within the default budget the engine closes each S.
+            .args(["--work", "2000000"])
             .arg(&sample);
         let out = cmd.output().expect("rdra-ish runs");
         (

@@ -24,11 +24,11 @@
 //! moves (`eq_reach_of_least`), makes R the reachable set.
 //!
 //! No state is enumerated: 1 walks one path per initial state, 2 walks R against itself
-//! through each relation without building the image, and 3 walks R once, beside the
+//! through each relation, from the level it starts at, without building the image, and 3 walks R once, beside the
 //! projections every group asked (`learn::every_asked`). A failed certificate is a bug of the engine: the cone runs
 //! explicitly, and a `shadow` build panics.
 
-use crate::fasthash::FastMap;
+use crate::fasthash::{FastMap, FastSet};
 use crate::lifecycle::narrow::id8;
 use crate::lifecycle::TransitionSystem;
 
@@ -105,22 +105,15 @@ pub(super) fn certify(ts: &TransitionSystem, reached: &Reached) -> Result<(), Fa
     if (fails.iter()).any(|&f| !image_empty(&reached.mdd, &rels, reached.root, f)) {
         return Err(Failed::Class);
     }
-    let mut within = Within {
-        m: &reached.mdd,
-        rels: &rels,
-        memo: FastMap::default(),
-        subset: FastMap::default(),
-    };
-    for (i, &r) in roots.iter().enumerate() {
-        if !within.image_within(reached.root, r, reached.root) {
-            return Err(Failed::Image(i));
-        }
+    let left = leaves(&reached.mdd, reached.root, &rels, &roots);
+    #[cfg(any(test, feature = "shadow"))]
+    reference::check_images(&reached.mdd, reached.root, &rels, &roots, left);
+    if let Some(i) = left {
+        return Err(Failed::Image(i));
     }
-    let groups = (reached.groups.iter().zip(&reached.asked)).map(|((_, reads), asked)| {
-        let levels = reads.iter().map(|&c| reached.level_of[c]).collect();
-        (levels, asked)
-    });
-    let all = every_asked(&reached.mdd, reached.root, groups);
+    let levels = (reached.groups.iter())
+        .map(|(_, reads)| reads.iter().map(|&c| reached.level_of[c]).collect());
+    let all = every_asked(&reached.mdd, reached.root, levels, &reached.asked);
     #[cfg(any(test, feature = "shadow"))]
     if !reached.meter().over() {
         reference::check_asked(reached, all);
@@ -133,14 +126,38 @@ pub(super) fn certify(ts: &TransitionSystem, reached: &Reached) -> Result<(), Fa
 
 /// Whether the image of set `s` of `m` under relation `r` of `rels` is empty.
 pub(super) fn image_empty(m: &Mdd, rels: &Rels, s: u32, r: u32) -> bool {
-    let mut within = Within {
-        m,
-        rels,
-        memo: FastMap::default(),
-        subset: FastMap::default(),
-    };
-    within.image_within(s, r, EMPTY)
+    Within::new(m, rels).image_within(s, r, EMPTY)
 }
+
+/// The first of `roots` whose image of the set `root` of `m` leaves the set. Above the level a
+/// relation starts at a step changes nothing, so the set and its image are walked in step, node
+/// for node: what is left to check is each node of the set at that level against itself.
+fn leaves(m: &Mdd, root: u32, rels: &Rels, roots: &[u32]) -> Option<usize> {
+    let nodes = by_level(m, root);
+    let mut within = Within::new(m, rels);
+    roots.iter().position(|&r| {
+        r != IDENTITY
+            && !(nodes[rels.lvl[r as usize]].iter()).all(|&n| within.image_within(n, r, n))
+    })
+}
+
+/// The nodes of the set `root` of `m`, per level.
+fn by_level(m: &Mdd, root: u32) -> Vec<Vec<u32>> {
+    let mut out = vec![Vec::new(); m.levels()];
+    let mut seen = FastSet::default();
+    let mut left = vec![root];
+    while let Some(n) = left.pop() {
+        if n > ONE && seen.insert(n) {
+            out[m.level(n)].push(n);
+            left.extend(m.kids(n));
+        }
+    }
+    out
+}
+
+/// The entries a memo of `Within` may hold: past them it is emptied, and what is met again is
+/// worked out again.
+const MOST_KEPT: usize = 1 << 23;
 
 /// Whether the image of a set under a relation lies in another set, read on the diagram
 /// without building the image, so the check makes no node and cannot fill the diagram.
@@ -153,7 +170,16 @@ struct Within<'a> {
     subset: FastMap<(u32, u32), bool>,
 }
 
-impl Within<'_> {
+impl<'a> Within<'a> {
+    fn new(m: &'a Mdd, rels: &'a Rels) -> Within<'a> {
+        Within {
+            m,
+            rels,
+            memo: FastMap::default(),
+            subset: FastMap::default(),
+        }
+    }
+
     /// The child of `n` at `value`, `EMPTY` for the empty set.
     fn kid(&self, n: u32, value: usize) -> u32 {
         if n == EMPTY {
@@ -187,6 +213,9 @@ impl Within<'_> {
                 })
             })
         };
+        if self.memo.len() >= MOST_KEPT {
+            self.memo = FastMap::default();
+        }
         self.memo.insert((s, r, t), ok);
         ok
     }
@@ -204,6 +233,9 @@ impl Within<'_> {
         }
         let l = self.m.level(s);
         let ok = (0..self.m.dom(l)).all(|v| self.subset_of(self.m.kid(s, v), self.m.kid(t, v)));
+        if self.subset.len() >= MOST_KEPT {
+            self.subset = FastMap::default();
+        }
         self.subset.insert((s, t), ok);
         ok
     }

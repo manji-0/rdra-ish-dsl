@@ -51,6 +51,25 @@ impl Group {
     }
 }
 
+/// Holds the rows each group of `pass` cannot fire from (`blocked.rs`), those the closed set
+/// projects onto, to the move generator, which finds no move from them. A group with over
+/// `MOST` of them is left out.
+#[cfg(any(test, feature = "shadow"))]
+pub(super) fn check_blocked(pass: &mut super::live::Live) {
+    const MOST: u128 = 10_000;
+    for (gi, rows) in pass.skipped(MOST) {
+        for row in rows {
+            let moves = pass.moves_from(gi, &row);
+            assert!(
+                moves == 0,
+                "shadow: symbolic::blocked: group {gi} skipped {row:?}, which has {moves} moves"
+            );
+            #[cfg(feature = "shadow")]
+            crate::shadow::compared(crate::shadow::Twin::SymbolicBlocked);
+        }
+    }
+}
+
 /// Holds `got`, what `reach` made of `ts` in `order`, to each of its `shadow` twins.
 #[cfg(feature = "shadow")]
 pub(super) fn twins(

@@ -41,7 +41,7 @@ pub(super) struct Bfs {
 pub(super) struct StateModels {
     pub(super) cones: Vec<StateModelCone>,
     /// Too large for TLC: each module's name and BFS's state count.
-    pub(super) skipped: Vec<(String, usize)>,
+    pub(super) skipped: Vec<(String, u128)>,
     pub(super) found: BTreeSet<String>,
 }
 
@@ -53,13 +53,13 @@ pub(super) struct StateModelCone {
     pub(super) entities: Vec<EntId>,
     /// `StateModel_<E>`, `E` the first of them, as `export --kind tla` names it.
     pub(super) first: String,
-    pub(super) states: usize,
+    pub(super) states: u128,
 }
 
 /// The largest entity cone, in BFS's states, whose state models TLC checks under
 /// `--with-tlc`. Each rerun explores the cone again, and a witnesses run above 1,000 states
 /// finds one witness per run.
-pub(super) const STATE_MODEL_TLC_STATES: usize = 100_000;
+pub(super) const STATE_MODEL_TLC_STATES: u128 = 100_000;
 
 /// BFS on each selected entity cone at the verify bounds: the `NoWitness` errors, the
 /// `Deadlock`s (errors, or warnings at the bound), and the `NeverRuns` warnings, rendered;
@@ -417,7 +417,7 @@ pub(super) fn explored_properties(
 pub(super) enum BfsCone {
     Ran {
         /// The states stored: under symmetry, one per class.
-        states: usize,
+        states: u128,
         /// The violated invariants and after-asserts of the cone's module, each with BFS's
         /// shortest trace: what TLC's run of the module is compared with.
         found: Vec<Diag>,
@@ -456,7 +456,7 @@ pub(super) enum BfsCone {
     /// cone passes them (Theorem A29 of docs/theory/cones.md).
     Havoc {
         /// The states the havoc systems stored, summed.
-        states: usize,
+        states: u128,
         /// The vars of the cone.
         cone_vars: usize,
         /// Per havoc system: its cut and its vars.
@@ -466,7 +466,7 @@ pub(super) enum BfsCone {
     },
     /// BFS stopped at the memory limit, or as it could not finish the cone (`cannot_finish`),
     /// after `states` states and before a violation, and the proof proved every check of the cone for any number of rows (`decide_by_proof`).
-    Proved { states: usize, cannot_finish: bool },
+    Proved { states: u128, cannot_finish: bool },
     /// No other route decided the cone, and its value classes did (`classes.rs`): the cone
     /// rewritten by `TransitionSystem::value_classes_cone` reaches the same verdict on every
     /// check, and its counterexamples are runs of the cone.
@@ -475,7 +475,7 @@ pub(super) enum BfsCone {
         /// its set, every check holding.
         run: Option<Box<BfsCone>>,
         /// The states of the rewritten cone.
-        states: usize,
+        states: u128,
         /// The states of the cone itself, when the engine counted them.
         before: Option<u128>,
     },
@@ -577,7 +577,7 @@ impl BfsCone {
         } = &mut out
         {
             *work = run.work_stop();
-            *states = run.orbits();
+            *states = run.orbits() as u128;
             *orbits = Some(Box::new(Orbits {
                 estimate: run.estimate(),
                 cut: run.cut(),
@@ -1062,10 +1062,12 @@ fn closure_of(run: &ComponentRun) -> Closure {
 /// explicit run of its count prints past `CLOSURE_STATES`, up to the `MOST_STATES` states one
 /// explicit run numbers; past them it prints none. Under `CLOSURE_STATES` states it prints
 /// none, though an explicit run past `CLOSURE_MOVES` moves would: the set does not count moves.
-fn closure_note(closure: &Closure, states: usize) -> Option<String> {
+fn closure_note(closure: &Closure, states: u128) -> Option<String> {
     let past = match closure {
         Closure::Skipped(ClosureSkip::Cap { .. }) => true,
-        Closure::Skipped(ClosureSkip::Set) => (CLOSURE_STATES + 1..=MOST_STATES).contains(&states),
+        Closure::Skipped(ClosureSkip::Set) => {
+            (CLOSURE_STATES as u128 + 1..=MOST_STATES as u128).contains(&states)
+        }
         Closure::Skipped(ClosureSkip::Incomplete)
         | Closure::Checked { .. }
         | Closure::Faults(_) => false,
@@ -1196,7 +1198,7 @@ fn havoc_first(
             // are read: another check the system holds may read a step of the dropped side,
             // which the havoc system does not keep whole.
             let run = group.reduced(caps).run(caps.until_all_violated());
-            states += run.states.len();
+            states += run.states.len() as u128;
             let candidate = run.diags.iter().find(|d| {
                 matches!(
                     &d.diag,
@@ -1728,7 +1730,7 @@ mod tests {
         assert_eq!(faults[0].clause, ClosureClause::Rule);
         let cone = |closure: Closure| BfsCone::Ran {
             closure,
-            states: run.states.len(),
+            states: run.states.len() as u128,
             found: Vec::new(),
             faults: Vec::new(),
             rechecks: Vec::new(),

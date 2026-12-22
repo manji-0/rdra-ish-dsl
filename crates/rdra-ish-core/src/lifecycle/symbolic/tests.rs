@@ -843,11 +843,12 @@ fn the_certificate_fails_a_set_without_an_initial_state_or_an_asked_projection()
     assert_eq!(certify(&ts, &reached), Err(Failed::Initial));
     reached.root = full;
 
-    let g = (reached.asked.iter())
-        .position(|a| !a.is_empty())
-        .expect("a group asked something");
-    let key = reached.asked[g].iter().next().expect("a key").clone();
-    reached.asked[g].remove(&key);
+    let super::learn::Asks::Rows(asked) = &mut reached.asked else {
+        panic!("the rounds closed the set");
+    };
+    let asked = (asked.iter_mut().find(|a| !a.is_empty())).expect("a group asked something");
+    let key = asked.iter().next().expect("a key").clone();
+    asked.remove(&key);
     assert_eq!(certify(&ts, &reached), Err(Failed::Asked));
 }
 
@@ -910,7 +911,7 @@ fn the_readers_read_a_reduced_cone_as_explicit_bfs_does() {
                         d
                     };
                     assert_eq!(untraced(f), untraced(&explicit), "{case}");
-                    assert_eq!(d.count, run.states.len(), "{case}");
+                    assert_eq!(d.count, run.states.len() as u128, "{case}");
                     decided += 1;
                 }
                 Err(super::Left {
@@ -998,11 +999,11 @@ fn the_engine_gives_up_past_the_state_cap() {
     let ts = system("samples/formal-verification/order.rdra");
     let whole = reach(
         &ts,
-        Budget::run(super::WORK, usize::MAX, super::bfs_states()),
+        Budget::run(super::WORK, u128::MAX, super::bfs_states()),
         None,
     )
     .expect("within the budget");
-    let count = usize::try_from(whole.count).unwrap();
+    let count = whole.count;
     assert_eq!(
         reach(
             &ts,
@@ -1057,7 +1058,7 @@ fn switches(ways: usize) -> TransitionSystem {
 /// the engine finish the one of 52, which costs explicit BFS more.
 #[test]
 fn the_cost_guard_weighs_a_state_by_its_moves() {
-    let guarded = || Budget::run(super::WORK, usize::MAX, super::bfs_states());
+    let guarded = || Budget::run(super::WORK, u128::MAX, super::bfs_states());
     let (few, many) = (switches(1), switches(4));
     let count = |ts| (reach(ts, Budget::work(super::WORK), None).expect("no guard")).count;
     assert_eq!(count(&few), count(&many));

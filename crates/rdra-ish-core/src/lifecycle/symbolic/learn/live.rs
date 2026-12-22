@@ -28,7 +28,8 @@ use crate::lifecycle::TransitionSystem;
 use super::super::mdd::{Mdd, EMPTY, ONE};
 use super::super::meter::{table, Memo, Part, Slot};
 use super::super::saturate::{sources, Rels, IDENTITY};
-use super::covers::{Asked, Covers, Projector, NONE};
+use super::blocked::blocked;
+use super::covers::{Asked, Asks, Covers, Projector, NONE};
 use super::split::{Split, Tuple};
 use super::{
     asked_bytes, relation_of, work, Before, FastSet, GaveUp, Group, Kind, Layout, Learned, Learner,
@@ -62,6 +63,9 @@ struct ClassPart {
     events: Vec<usize>,
 }
 
+/// The entries past which `Live::forget` empties a memo.
+const MOST_KEPT: usize = 1 << 24;
+
 /// One pass of saturation over a set, which learns the moves of the groups as it goes. The pass
 /// stops where its work passes what `go` allows, and goes on from there: the memos keep every
 /// node closed so far.
@@ -87,8 +91,13 @@ pub(super) struct Live<'a> {
     rel_slot: Slot,
     pj: Projector,
     covers: Covers,
-    /// Per group, what it asked; `None` for a group that reads nothing.
+    /// Per group, what it asked or cannot fire from; `None` for a group that reads nothing.
     asked: Vec<Option<Asked>>,
+    /// Per group, the tail that reads its cells, `NONE` for none, and the rows over it that it
+    /// cannot fire from (`blocked.rs`).
+    blocked: Vec<(u32, u32)>,
+    /// How many times a guard was read for them.
+    evals: usize,
     /// The class key's projections taken up, and each as a row.
     key: Option<Asked>,
     keys: Vec<Vec<u8>>,
@@ -102,6 +111,8 @@ pub(super) struct Live<'a> {
     fired: Vec<Fired>,
     /// Per level, how many values it has.
     dom: Vec<usize>,
+    /// The steps of the memo entries `forget` dropped, times four (`steps`).
+    gone: u128,
     saturated: Memo<u32, u32>,
     images: Memo<(u32, u32), u32>,
     /// What the projections asked, the moves learned and the rows on the way hold.
@@ -132,11 +143,19 @@ impl<'a> Live<'a> {
             |cells: &[usize]| -> Vec<usize> { cells.iter().map(|&c| layout.level_of[c]).collect() };
         let key = (split.as_ref()).map(|s| Asked::new(&m, &mut pj, &levels_of(&s.key)));
         let mut ask_at = vec![Vec::new(); m.levels()];
+        let (mut out_of, mut evals) = (Vec::with_capacity(groups.len()), 0);
         let asked = (groups.iter().enumerate())
             .map(|(gi, g)| {
                 let levels = levels_of(&g.reads);
+                let tail = pj.tail(&m, &levels);
+                let (rows, read) = match levels.is_empty() || pj.p.full {
+                    true => (EMPTY, 0),
+                    false => blocked(ts, &mut pj, g, tail, &learner.fills[0]),
+                };
+                out_of.push((tail, rows));
+                evals += read;
                 ask_at[*levels.first()?].push(gi);
-                Some(Asked::new(&m, &mut pj, &levels))
+                Some(Asked::of(&m, &mut pj, &levels, rows))
             })
             .collect();
         Live {
@@ -156,6 +175,8 @@ impl<'a> Live<'a> {
             pj,
             covers: Covers::new(&m),
             asked,
+            blocked: out_of,
+            evals,
             key,
             keys: Vec::new(),
             parts: BTreeMap::new(),
@@ -163,6 +184,7 @@ impl<'a> Live<'a> {
             fire_at: vec![None; m.levels()],
             fired: Vec::new(),
             dom: layout.levels(),
+            gone: 0,
             saturated: Memo::new(Some(&meter), Part::Memos),
             images: Memo::new(Some(&meter), Part::Memos),
             asked_slot: meter.slot(Part::Asked),
@@ -198,8 +220,15 @@ impl<'a> Live<'a> {
     }
 
     /// The set a call of `go` closed, as the readers read it.
-    pub(super) fn finish(self) -> Result<Reached, GaveUp> {
+    pub(super) fn finish(mut self) -> Result<Reached, GaveUp> {
+        #[cfg(any(test, feature = "shadow"))]
+        super::reference::check_blocked(&mut self);
         let steps = self.steps();
+        let asked = self.asks();
+        self.check();
+        if let Some(why) = self.stop {
+            return Err(why);
+        }
         let Live {
             ts,
             layout,
@@ -244,9 +273,76 @@ impl<'a> Live<'a> {
             split: split.is_some(),
             held: [asked_slot, learned_slot],
             built,
-            steps: Some(steps),
+            pass: Some((steps, asked)),
         };
         learned.reached(spent)
+    }
+
+    /// What every group asked, for the certificate; the projections of the set's nodes go.
+    fn asks(&mut self) -> Asks {
+        let meter = Arc::clone(self.scratch.meter());
+        self.pj.of = Memo::new(Some(&meter), Part::Projection);
+        let rows = (self.blocked.iter().zip(&self.asked).zip(&self.groups))
+            .map(|((&(tail, _), asked), g)| match asked {
+                Some(asked) => (tail, asked.rows(&mut self.pj, tail)),
+                None => (NONE, if g.asked.is_empty() { EMPTY } else { ONE }),
+            })
+            .collect();
+        let pj = std::mem::replace(&mut self.pj, Projector::new(&self.m));
+        Asks::Sets(Box::new(pj), rows)
+    }
+
+    /// Per group, the projections of the closed set it cannot fire from, unless over `most`.
+    #[cfg(any(test, feature = "shadow"))]
+    pub(super) fn skipped(&mut self, most: u128) -> Vec<(usize, Vec<Vec<u8>>)> {
+        let mut out = Vec::new();
+        for (gi, &(tail, blocked)) in self.blocked.iter().enumerate() {
+            let all = self.pj.missing(&self.m, self.set, tail, EMPTY);
+            let p = &mut self.pj.p;
+            let rest = p.minus(all, blocked, &mut FastMap::default());
+            let rows = p.minus(all, rest, &mut FastMap::default());
+            if blocked != EMPTY && !p.full {
+                out.extend(
+                    (p.count(rows).filter(|&n| n <= most)).map(|n| (gi, p.rows_of(rows, n))),
+                );
+            }
+        }
+        out
+    }
+
+    /// Every row of the cells group `gi` reads, unless over `most`, and whether its guards rule
+    /// it out.
+    #[cfg(test)]
+    fn every_row(&self, gi: usize, most: u128) -> Vec<(Vec<u8>, bool)> {
+        let (tail, blocked) = self.blocked[gi];
+        if tail == NONE {
+            return Vec::new();
+        }
+        let (p, every) = (&self.pj.p, self.pj.tails[tail as usize].2);
+        let holds = |row: &[u8]| {
+            let at = |n: u32, &v: &u8| match n {
+                EMPTY => EMPTY,
+                n => p.kid(n, usize::from(v)),
+            };
+            row.iter().fold(blocked, at) == ONE
+        };
+        let rows = (p.count(every).filter(|&n| n <= most)).map(|n| p.rows_of(every, n));
+        (rows.into_iter().flatten())
+            .map(|row| (row.clone(), holds(&row)))
+            .collect()
+    }
+
+    /// How many moves the move generator finds for group `gi` from projection `row`.
+    #[cfg(any(test, feature = "shadow"))]
+    pub(super) fn moves_from(&self, gi: usize, row: &[u8]) -> usize {
+        let (g, mut state) = (&self.groups[gi], self.learner.fills[0].clone());
+        for (&c, &v) in g.reads.iter().zip(row) {
+            state[c] = v;
+        }
+        let (mut next, mut out) = (State(state.clone().into()), Vec::new());
+        let s = crate::lifecycle::expr::StateSlice::new(&state);
+        super::moves(self.ts, &g.kind, s, &mut next, &mut out).expect("a step of no class");
+        out.len()
     }
 
     /// Whether the pass lays its cells out as `other` does, which then makes the same nodes.
@@ -275,8 +371,15 @@ impl<'a> Live<'a> {
     /// instances); a relation node made is weighed as an image.
     fn steps(&self) -> u128 {
         let images = self.images.len() + self.rels.lvl.len();
-        let walks = self.covers.memo.len() + self.pj.of.len();
-        (3 * images + walks) as u128 / 4
+        let walks = self.covers.memo.len() + self.pj.of.len() + self.evals;
+        (self.gone + (3 * images + walks) as u128) / 4
+    }
+
+    /// Empties each memo past `MOST_KEPT` entries that only saves working its entries out
+    /// again: what the walks read, and the unions. The pass comes back to few of them.
+    fn forget(&mut self) {
+        self.gone += (self.covers.memo.trim(MOST_KEPT) + self.pj.of.trim(MOST_KEPT)) as u128;
+        self.m.trim_memo(MOST_KEPT);
     }
 
     /// Stops the pass once a diagram or a table is past what it may hold, or the work past
@@ -285,6 +388,7 @@ impl<'a> Live<'a> {
         if self.stop.is_some() {
             return;
         }
+        self.forget();
         self.stop = if self.scratch.meter().over() {
             Some(GaveUp::Memory)
         } else if self.m.full || self.pj.p.full {
@@ -311,7 +415,6 @@ impl<'a> Live<'a> {
     /// Asks group `gi` its projections `rows` and takes up the moves they have.
     fn ask(&mut self, gi: usize, rows: Vec<Vec<u8>>) {
         let g = &mut self.groups[gi];
-        let before = self.spent.calls / CHECK_EVERY;
         for key in rows {
             self.spent.calls += 1;
             match g.kind {
@@ -323,13 +426,12 @@ impl<'a> Live<'a> {
                 self.stop = Some(why);
                 return;
             }
-            g.asked.insert(key.into_boxed_slice());
+            if key.is_empty() {
+                g.asked.insert(key.into_boxed_slice());
+            }
             if self.spent.calls.is_multiple_of(CHECK_EVERY) {
                 self.learned_slot.set(self.learner.bytes());
             }
-        }
-        if self.spent.calls / CHECK_EVERY > before {
-            self.asked_slot.set(asked_bytes(&self.groups));
         }
         let mut grown = std::mem::take(&mut self.learner.grown);
         grown.sort_unstable();
@@ -503,7 +605,9 @@ impl<'a> Live<'a> {
         {
             match a.done[v] {
                 EMPTY => return false,
-                asked if a.below != NONE => members.push((a.below, asked)),
+                asked if a.below != NONE && asked != self.pj.tails[a.below as usize].2 => {
+                    members.push((a.below, asked));
+                }
                 _ => {}
             }
         }

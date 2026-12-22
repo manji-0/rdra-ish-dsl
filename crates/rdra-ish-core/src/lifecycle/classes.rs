@@ -362,7 +362,7 @@ impl TransitionSystem {
         sys: &TransitionSystem,
         caps: Caps,
         targets: &[super::Target],
-    ) -> Result<usize, EngineStop> {
+    ) -> Result<u128, EngineStop> {
         let checks = super::explore::Checks::All;
         let caps = caps.until_all_violated();
         let decided = super::symbolic::decide(self, sys, caps, &checks, targets, false);
@@ -385,7 +385,7 @@ impl TransitionSystem {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FromSet {
     /// Every check holds, none is vacuous, on a set of this many states.
-    Decided(usize),
+    Decided(u128),
     /// The set holds this many states, and the engine did not decide the cone: it is off, or
     /// a reader found a violation or a vacuous check, or read too wide, or the count passed
     /// the state cap.

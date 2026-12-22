@@ -178,6 +178,15 @@ impl Caps {
         Caps::new(patterns, usize::MAX)
     }
 
+    /// The most states a set of the symbolic engine may count, the state cap: a count is a
+    /// `u128`, so with no cap (`usize::MAX`) one past `usize` is within it too.
+    pub(crate) fn most_counted(&self) -> u128 {
+        match self.states {
+            usize::MAX => u128::MAX,
+            states => states as u128,
+        }
+    }
+
     pub const fn new(patterns: usize, states: usize) -> Self {
         Caps {
             patterns,
@@ -347,7 +356,7 @@ pub struct ComponentRun {
 
 /// What the symbolic engine read of a run it decided from its set (`ComponentRun::from_set`).
 struct SetReads {
-    count: usize,
+    count: u128,
     /// Each vacuous rule or assert target with its `VacuousRule`.
     vacuous: Vec<(Target, Diag)>,
     /// Each violated `can_reach` target with its violation.
@@ -492,7 +501,7 @@ impl ComponentRun {
     pub(crate) fn from_set(
         system: TransitionSystem,
         checks: Checks,
-        count: usize,
+        count: u128,
         diags: Vec<Diag>,
         vacuous: Vec<(Target, Diag)>,
     ) -> ComponentRun {
@@ -554,8 +563,8 @@ impl ComponentRun {
 
     /// The states the run reached: those it stored, or the count of the set the symbolic
     /// engine decided it from (`from_set`).
-    pub fn state_count(&self) -> usize {
-        (self.from_set.as_ref()).map_or(self.states.len(), |set| set.count)
+    pub fn state_count(&self) -> u128 {
+        (self.from_set.as_ref()).map_or(self.states.len() as u128, |set| set.count)
     }
 
     /// This run, of a cone left unreduced because the symbolic engine stopped at `units`, its

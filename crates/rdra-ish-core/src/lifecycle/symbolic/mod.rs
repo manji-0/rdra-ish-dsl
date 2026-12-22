@@ -129,7 +129,7 @@ pub(crate) fn beside(run: &ComponentRun, caps: Caps, explicit: Duration) {
     let started = Instant::now();
     let reached = reach(
         ts,
-        learn::Budget::run(work_of(caps), usize::MAX, bfs_states()),
+        learn::Budget::run(work_of(caps), u128::MAX, bfs_states()),
         None,
     );
     let took = started.elapsed();
@@ -187,7 +187,7 @@ pub(crate) fn count(
 ) -> Result<u128, (GaveUp, u128)> {
     // The retry runs the rewritten cone stopped once every check fails: no edge list.
     let most = Room::of(caps).most_states(ts, false);
-    let budget = learn::Budget::run(work_of(caps), usize::MAX, most);
+    let budget = learn::Budget::run(work_of(caps), u128::MAX, most);
     let mut seen = 0;
     let got = learn::reach_seen(ts, budget, caps.memory, &mut seen);
     got.map(|r| r.count).map_err(|why| (why, seen))

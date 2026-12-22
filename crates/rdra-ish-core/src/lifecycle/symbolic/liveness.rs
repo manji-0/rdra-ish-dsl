@@ -142,11 +142,11 @@ impl LiveSet {
     pub(crate) fn of(ts: &TransitionSystem, caps: Caps, stopped: bool) -> Result<LiveSet, NoSet> {
         let room = Room::of(caps);
         let work = super::work_of(caps);
-        let budget = Budget::run(work, caps.states, room.most_states(ts, true));
+        let budget = Budget::run(work, caps.most_counted(), room.most_states(ts, true));
         let budget = if stopped { budget.unguarded() } else { budget };
         let mut seen = 0;
         let reached = match reach_seen(ts, budget, caps.memory, &mut seen) {
-            Ok(reached) if reached.count > caps.states as u128 => return Err(NoSet::OTHER),
+            Ok(reached) if reached.count > caps.most_counted() => return Err(NoSet::OTHER),
             Ok(reached) => reached,
             Err(GaveUp::Cost) => return Err(NoSet::Cost),
             Err(why) if why.at_work() => return Err(NoSet::at_work(work, seen)),
@@ -307,7 +307,7 @@ pub(crate) fn twin(run: &crate::lifecycle::ComponentRun, i: usize, rule: Stops, 
         return;
     }
     let work = super::work_of(Caps::VERIFY);
-    let budget = Budget::run(work, usize::MAX, super::bfs_states());
+    let budget = Budget::run(work, u128::MAX, super::bfs_states());
     let Ok(reached) = super::reach(ts, budget, None) else {
         return;
     };

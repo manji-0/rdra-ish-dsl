@@ -122,7 +122,7 @@ pub(super) fn assert_cones_exact(
             _ if cr.run.decided_from_set() => {
                 rerun = cr.run.system.clone().run(caps);
                 assert_eq!(
-                    rerun.states.len(),
+                    rerun.states.len() as u128,
                     cr.run.state_count(),
                     "{sample} {target:?}: the engine's count is explicit BFS's"
                 );
