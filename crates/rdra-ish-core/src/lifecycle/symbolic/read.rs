@@ -108,6 +108,8 @@ pub(crate) enum Reader {
     Deadlock,
     /// A rule or an assert no reachable state or step meets (`VacuousRule`).
     Vacuity,
+    /// A `can_reach` some triggered instance cannot meet (`GoalUnreachable`, N8).
+    Reach,
 }
 
 impl Reader {
@@ -120,6 +122,7 @@ impl Reader {
             Reader::Arm => "arm",
             Reader::Deadlock => "deadlock",
             Reader::Vacuity => "vacuity",
+            Reader::Reach => "reach",
         }
     }
 }

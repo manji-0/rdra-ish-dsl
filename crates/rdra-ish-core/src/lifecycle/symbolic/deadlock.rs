@@ -478,23 +478,30 @@ fn stuck_set(
     without_path_to(ops, a, roots, leave)
 }
 
-/// `a` minus the backward closure of `leave` within `a`.
-fn without_path_to(ops: &mut Ops, a: u32, roots: &[u32], mut leave: u32) -> Result<u32, Stop> {
+/// The states of `a` with a path inside `a` into `to`, a subset of `a`: the backward closure of
+/// `to` within `a` (`SetClosure.lean::grow_iff`).
+pub(super) fn into(ops: &mut Ops, a: u32, roots: &[u32], to: u32) -> Result<u32, Stop> {
+    let mut x = to;
     // Chaotic iteration: each relation's pre-image joins at once.
     loop {
-        let before = leave;
+        let before = x;
         for &root in roots {
-            let p = ops.pre(leave, root);
+            let p = ops.pre(x, root);
             let p = ops.and(a, p);
-            leave = ops.m.union(leave, p);
+            x = ops.m.union(x, p);
         }
         if ops.m.full {
             return Err(Stop::Wide);
         }
-        if leave == before {
-            break;
+        if x == before {
+            return Ok(x);
         }
     }
+}
+
+/// `a` minus the backward closure of `leave` within `a`.
+fn without_path_to(ops: &mut Ops, a: u32, roots: &[u32], leave: u32) -> Result<u32, Stop> {
+    let leave = into(ops, a, roots, leave)?;
     let stuck = ops.minus(a, leave);
     match ops.m.full {
         true => Err(Stop::Wide),

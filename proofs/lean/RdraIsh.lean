@@ -97,3 +97,4 @@ import RdraIsh.SymbolicCert
 import RdraIsh.Lump
 import RdraIsh.SymRefine
 import RdraIsh.SymLift
+import RdraIsh.SetClosure

@@ -161,7 +161,8 @@ impl ConePlan {
                 decided.count,
                 decided.diags,
                 decided.vacuous,
-            ),
+            )
+            .with_reach(decided.reach),
             set: Some(FromSet { reads }),
         }
     }
@@ -1515,13 +1516,17 @@ impl TransitionSystem {
         let entities = self.target_entities(target);
         if let Target::Reach(i) = target {
             assert!(run.complete, "a stopped can_reach cone is undecided");
-            let name = &self.reach[i].name;
-            let local = run
-                .system
-                .reach_properties()
-                .iter()
-                .position(|r| r.name == *name)
-                .expect("the cone holds what the property reads");
+            if run.decided_from_set() {
+                let mut diag = run.reach_from_set(target);
+                if let Some(trace) = diag.as_mut().and_then(StateDiag::trace_mut) {
+                    self.annotate(&cone.cone, trace);
+                }
+                return diag
+                    .map(|diag| Diag { entities, diag })
+                    .into_iter()
+                    .collect();
+            }
+            let local = run.system.local_reach(&self.reach[i].name);
             if let Some((at, mut diag)) = run.system.reach_failure(local, &run.graph()) {
                 match run.trace_to(at) {
                     Ok(found) => {
