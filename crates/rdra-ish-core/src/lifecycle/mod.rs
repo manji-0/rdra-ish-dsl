@@ -20,6 +20,7 @@ mod findings;
 mod guards;
 mod havoc;
 mod lasso;
+mod live;
 mod narrow;
 mod offsets;
 pub mod prove;
@@ -69,6 +70,7 @@ pub use findings::{
 pub use guards::{GuardDeps, GuardKind, GuardSubject};
 pub use havoc::{HavocCut, HavocGroup, HavocSplit};
 pub use lasso::{Fairness, LassoReplay, Loop, Unfair};
+pub use live::LiveRun;
 pub use reduce::{
     ClassMove, ClassTable, Divergence, Fold, FoldKey, NoClassTable, QuotientCache, Reduction, Step,
     CLASS_TABLE_CAP,

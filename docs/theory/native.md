@@ -5,7 +5,7 @@
 
 This document states how rdra-ish's native verifier decides a check on a graph that its
 breadth-first search (BFS) explored, or on the reachable set its symbolic engine computed, and
-on what evidence each step rests. It owns rows N1 to N18 and N21 to N23 of the [claims inventory](./claims.md#c-the-native-verifier) and uses the notation
+on what evidence each step rests. It owns rows N1 to N18 and N21 to N24 of the [claims inventory](./claims.md#c-the-native-verifier) and uses the notation
 of [semantics.md](./semantics.md) (D1 to D25) without redefining it. `T` is the system the
 build returns; that it is `T_β(M)` (D13) is claim [I1](./claims.md#0-the-build), not a step
 of any proof here.
@@ -753,7 +753,7 @@ traced finding to explicit BFS's (the same check, the same deadlock's exits at t
 state, and a trace no shorter than explicit BFS's).
 
 The cones the engine leaves to explicit BFS: a check no reader reads (`always`, `stable`,
-`unchanged`, `precedes`, liveness), a run that gathers entity views (the entity cones of `check` and
+`unchanged`, `precedes`), a run that gathers entity views (the entity cones of `check` and
 `states`) or has a deadline, a count past `--max-states` (so N15 holds as for BFS), a reader's
 projection past the memory pool (or past 2^20 rows, `ROW_CAP`, in a run with no pool) or diagram past the most nodes its
 numbers name, a reduced cone whose
@@ -865,6 +865,40 @@ memos, the numbering of a refinement round's new blocks, the rise moves' index, 
 build's references of the partition's class moves and loop marks run on copies of the store
 that no meter counts (`symbolic/partition/reference.rs::store_copy`), so a twin neither takes
 room from the run's pool nor is refused by it.
+
+**N24 (liveness on the set).** Where explicit BFS cannot finish the cone of an `eventually` or
+a `leads_to`, the engine decides it on `R` (`symbolic/liveness.rs`). It gives the verdict the
+criterion of N9 gives on the complete graph.
+
+*Proof sketch.* `R = Reach(C)` by N21, and the learned relations are the moves of `C` from it,
+less those that change nothing, which N9 leaves out too. Fix a binding. Let `N` be the states of
+`R` where the goal fails, and `F` the closure of the triggered states of `N` under the moves
+inside `N`. N9's criterion asks for a stop or a fair component that a triggered state reaches
+inside `N`, and every state so reached is in `F`. The stops are the states of `F` where no fair
+instance has a move, read against all of `R`, since a step that leaves `N` still enables its
+instance.
+
+A move on a cycle changes each cell from one value to another that the cycle leads back from,
+so it lies inside a strongly connected part of that cell's values. Dropping the other moves
+(`cyclic`) keeps every cycle, and the kept moves are moves of `C`, so it adds none.
+
+*Layers.* `Z_0 = F`. `Z_{k+1}` keeps, per fair instance in turn, the states a path inside the set
+reaches from a state where the instance is disabled or that its step inside the set enters, and
+then those a path reaches after one move. A fair cycle inside `Z_k` stays: each of its states
+is reached along the cycle from where it meets the instance. So an empty layer shows there is no
+fair cycle. When `Z_{k+1} = Z_k` is not empty, take a component of it that no other component of
+it leads to. Each of its states is reached from a state that meets the instance, and that state,
+and the source of the step that entered it, lie in the component, as nothing outside leads in.
+So the component meets every fair instance and has a move: it is a fair component.
+
+*Fixpoint.* `fair_paths` is the same argument backward, on a component that leads to no other. ∎
+
+The sets are finite and only shrink, so both searches end. They must agree, and one step of
+each move from `F` must stay in `F` or leave `N`; otherwise the engine gives no verdict. A lasso
+passes N11's checks before it prints, so a wrong search cannot invent one. On a reduced cone the engine decides `Plain` only, since a class that loops inside
+itself is a stop under `WF_vars(Next)` that the moves do not show. Not derived: that the
+code of the set operations computes them. The `shadow` twin `symbolic_liveness` holds the verdict
+to every complete explicit run's.
 
 ## Liveness
 
@@ -1207,6 +1241,9 @@ each of its variants a fair action whose enabledness reads its mark (event-order
   linear specification", POPL 1985.
 - Emerson and Lei, "Modalities for model checking: branching time logic strikes back",
   Science of Computer Programming 8, 1987.
+- Claessen and Sörensson, "A liveness checking algorithm that counts", FMCAD 2012.
+- Zhao and Ciardo, "Symbolic CTL model checking of asynchronous systems using constrained
+  saturation", ATVA 2009.
 
 ## Threats to validity
 

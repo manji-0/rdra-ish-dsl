@@ -44,7 +44,7 @@ mod reference;
 /// `witness.rs` use them too.
 pub(super) struct Ops<'a> {
     pub(super) m: &'a mut Mdd,
-    rels: &'a Rels,
+    pub(super) rels: &'a Rels,
     and: FastMap<(u32, u32), u32>,
     minus: FastMap<(u32, u32), u32>,
     pre: FastMap<(u32, u32), u32>,

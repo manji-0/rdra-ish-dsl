@@ -19,6 +19,7 @@ use crate::lifecycle::expr::State;
 use crate::lifecycle::lasso::{Fairness, Loop, Unfair};
 use crate::lifecycle::trace::ReplayError;
 use crate::lifecycle::types::{ActId, Ltl, Pred};
+use crate::lifecycle::TransitionSystem;
 
 use super::graph::Adjacency;
 use super::symmetry::dropped;
@@ -136,6 +137,26 @@ pub enum Spurious {
     Fails,
 }
 
+impl TransitionSystem {
+    /// The violation of `properties()[i]` a search claims with the lasso `states`, `actions`
+    /// and `tail` (`replay_lasso`): it replays through `moves`, fails the property
+    /// (`explain_property`), and passes `unfair_loop` under `fairness`, or it is a
+    /// `LassoFault`.
+    pub(in crate::lifecycle) fn certified_lasso(
+        &self,
+        i: usize,
+        (states, actions, tail): (Vec<State>, &[ActId], Loop),
+        fairness: Fairness,
+    ) -> Result<PropertyVerdict, LassoFault> {
+        let replay = (self.replay_lasso(states, actions, tail)).map_err(LassoFault::Replay)?;
+        let diag = (self.explain_property(i, &replay)).ok_or(LassoFault::Satisfies)?;
+        if let Some(unfair) = self.unfair_loop(i, &replay, fairness) {
+            return Err(LassoFault::Unfair(unfair));
+        }
+        Ok(PropertyVerdict::Violated(Box::new(diag)))
+    }
+}
+
 impl ComponentRun {
     /// `properties()[i]`, an `eventually` or a `leads_to`, decided on this run's graph under
     /// `fairness`. A counterexample is a lasso that replays through `moves`, fails the
@@ -148,24 +169,18 @@ impl ComponentRun {
         fairness: Fairness,
     ) -> Result<PropertyVerdict, LassoFault> {
         let found = self.liveness_search(i, StopRule::Fair(fairness));
-        let Some((fair, avoid, start)) = found.map_err(LassoFault::Search)? else {
+        let found = found.map_err(LassoFault::Search)?;
+        #[cfg(feature = "shadow")]
+        crate::lifecycle::symbolic::liveness_twin(self, i, fairness, found.is_some());
+        let Some((fair, avoid, start)) = found else {
             return Ok(match self.complete {
                 true => PropertyVerdict::Holds,
                 false => PropertyVerdict::Undecided,
             });
         };
         let lasso = self.lasso(&fair, &avoid, start);
-        let ts = &self.system;
-        let replay = ts
-            .replay_lasso(lasso.states, &lasso.actions, lasso.tail)
-            .map_err(LassoFault::Replay)?;
-        let diag = ts
-            .explain_property(i, &replay)
-            .ok_or(LassoFault::Satisfies)?;
-        if let Some(unfair) = ts.unfair_loop(i, &replay, fairness) {
-            return Err(LassoFault::Unfair(unfair));
-        }
-        Ok(PropertyVerdict::Violated(Box::new(diag)))
+        let found = (lasso.states, &lasso.actions[..], lasso.tail);
+        self.system.certified_lasso(i, found, fairness)
     }
 
     /// `properties()[i]` under `WF_vars(Next)` on this run of a reduced cone, with every state

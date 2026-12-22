@@ -248,7 +248,7 @@ enum Engine {
 }
 
 /// Whether `run` stopped at the memory limit.
-fn met_memory_limit(run: &ComponentRun) -> bool {
+pub(super) fn met_memory_limit(run: &ComponentRun) -> bool {
     matches!(stopped_at(run), Some(UndecidedWhy::MemoryCap(..)))
 }
 
@@ -1737,26 +1737,38 @@ impl TransitionSystem {
 
     /// The `VacuousRule` of property `i` on a run of its cone, reduced or not.
     pub fn property_vacuity(&self, i: usize, run: &impl StoredRun) -> Option<Diag> {
-        let property = &self.properties[i];
+        let name = &self.properties[i].name;
         let sys = run.system();
-        let local = sys.properties.iter().find(|p| p.name == property.name)?;
+        let local = sys.properties.iter().position(|p| p.name == *name)?;
         if !run.whole() {
             return None;
         }
+        // The formula is read per binding of every binder to a present row, as TLC reads it:
+        // a trigger that holds only while another binder has no row never fires.
+        self.vacuity_of(i, sys, local, |pred| {
+            let binders = &sys.properties[local].binders;
+            let absent = Pred::Not(Box::new(pred.clone()));
+            (run.stored().iter()).any(|s| sys.find_violation(binders, &absent, &s, &[]).is_some())
+        })
+    }
+
+    /// The `VacuousRule` of property `i`, `sys`' property `local`, where `met` tells whether a
+    /// reachable state of `sys` holds a predicate at some binding of the property's binders to
+    /// present rows.
+    pub(super) fn vacuity_of(
+        &self,
+        i: usize,
+        sys: &TransitionSystem,
+        local: usize,
+        met: impl Fn(&Pred) -> bool,
+    ) -> Option<Diag> {
+        let property = &self.properties[i];
+        let local = &sys.properties[local];
         // A formula the build could not express is `False` and has its own error.
         let unbuilt = |pred: &Pred| pred.nodes().any(|n| matches!(n, Pred::False));
         if local.preds().any(unbuilt) {
             return None;
         }
-        // The formula is read per binding of every binder to a present row, as TLC reads it:
-        // a trigger that holds only while another binder has no row never fires.
-        let met = |pred: &Pred| {
-            let absent = Pred::Not(Box::new(pred.clone()));
-            run.stored().iter().any(|s| {
-                sys.find_violation(&local.binders, &absent, &s, &[])
-                    .is_some()
-            })
-        };
         // Every form speaks of the rows its `.along` links, and beyond that of the states
         // where its condition holds: the trigger of a `leads_to`, what a `stable` keeps, the
         // `.when` of an `unchanged`, and what a `precedes` asks a predecessor for.

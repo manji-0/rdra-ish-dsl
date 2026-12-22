@@ -8,8 +8,8 @@ use crate::property_cone::{AfterPlain, ConeRun, PropertyCone, Verdict};
 use crate::tlc_output::Outcome;
 use rdra_ish_core::in_parallel;
 use rdra_ish_core::lifecycle::{
-    Caps, ComponentRun, Diag, Fairness, LassoFault, OrbitRun, PropertyVerdict, ReducedVerdict,
-    RunEnd, StateDiag, TransitionSystem, WorkStop, MOST_STATES,
+    Caps, ComponentRun, Diag, Fairness, LassoFault, LiveRun, OrbitRun, PropertyVerdict,
+    ReducedVerdict, RunEnd, StateDiag, TransitionSystem, WorkStop, MOST_STATES,
 };
 use rdra_ish_emit::tla::TlaNames;
 
@@ -74,6 +74,21 @@ impl Answer {
             true => run.decide_liveness(i, fairness),
             false => Ok(run.decide_property(i).expect("an always")),
         };
+        Answer::from(verdict)
+    }
+
+    /// `properties()[i]` on `run`, and the run that decided it: on an explicit one as
+    /// `Answer::of`, on the symbolic engine's set by `LiveRun::decide_liveness`.
+    fn of_live(run: LiveRun, i: usize, fairness: Fairness) -> (LiveRun, Answer) {
+        if let Some(graph) = run.explicit() {
+            let answer = Answer::of(graph, i, fairness);
+            return (run, answer);
+        }
+        let (run, verdict) = run.decide_liveness(i, fairness);
+        (run, Answer::from(verdict))
+    }
+
+    fn from(verdict: Result<PropertyVerdict, LassoFault>) -> Answer {
         match verdict {
             Ok(PropertyVerdict::Holds) => Answer::Verdict(Outcome::Ok, None),
             Ok(PropertyVerdict::Violated(d)) => Answer::Verdict(Outcome::Counterexample, Some(d)),
@@ -85,12 +100,7 @@ impl Answer {
     /// `properties()[i]`, an `eventually` or `leads_to`, of `run`'s system on its stored
     /// graph under `fairness` (`OrbitRun::decide_liveness`).
     fn of_orbits(run: &OrbitRun, i: usize, fairness: Fairness) -> Answer {
-        match run.decide_liveness(i, fairness) {
-            Ok(PropertyVerdict::Holds) => Answer::Verdict(Outcome::Ok, None),
-            Ok(PropertyVerdict::Violated(d)) => Answer::Verdict(Outcome::Counterexample, Some(d)),
-            Ok(PropertyVerdict::Undecided) => Answer::Stopped,
-            Ok(PropertyVerdict::Fault(fault)) | Err(fault) => Answer::Fault(fault),
-        }
+        Answer::from(run.decide_liveness(i, fairness))
     }
 
     pub(super) fn as_str(&self) -> &'static str {
@@ -111,12 +121,20 @@ impl Answer {
     }
 }
 
-/// Explores the unreduced cone of `cone` under `caps`, and marks `crowded` when the run met the
-/// memory limit. A run that stops says when the engine's work budget left the cone unreduced.
-fn explore(cone: &PropertyCone, caps: Caps, crowded_run: &mut bool) -> ComponentRun {
-    let run = (cone.system.clone().run(caps)).after_s(cone.reduced.s_over_work());
-    *crowded_run |= crowded(&run);
-    run
+/// Runs the unreduced cone of `cone` under `caps`, a liveness property's as `run_live` does. A
+/// run that stops says when the engine's work budget left the cone unreduced.
+fn explore(cone: &PropertyCone, caps: Caps, alone: bool) -> LiveRun {
+    let system = cone.system.clone();
+    let run = match cone.kind.is_liveness() {
+        true => system.run_live(caps, alone),
+        false => LiveRun::graph(system.run(caps), caps),
+    };
+    run.after_s(cone.reduced.s_over_work())
+}
+
+/// `crowded`, of a run the symbolic engine's set may stand in for, which no limit stopped.
+fn crowded_live(run: &LiveRun) -> bool {
+    run.explicit().is_some_and(crowded)
 }
 
 /// What the `Plain` run of a property's reduced cone says: read off a run of
@@ -173,13 +191,41 @@ impl Plain {
         }
     }
 
+    /// What the run of `p.cone.reduced`, a liveness property's, says of `p` where explicit BFS
+    /// may not finish it (`TransitionSystem::run_live`). A counterexample on the symbolic
+    /// engine's set goes to the unreduced cone: the run with `WF_vars(Next)` on the reduced
+    /// graph needs a graph.
+    fn of_live(ts: &TransitionSystem, p: &PropertyJob, caps: Caps, alone: bool) -> Plain {
+        let cone = &p.cone;
+        let run = cone.reduced.clone().run_live(caps, alone);
+        if let Some(run) = run.explicit() {
+            return Plain::of(ts, p, run);
+        }
+        let (run, answer) = Answer::of_live(run, cone.reduced_index, Fairness::Plain);
+        // The search left the set undecided.
+        if let Some(run) = run.explicit() {
+            return Plain::of(ts, p, run);
+        }
+        Plain {
+            vacuous: run.property_vacuity(ts, p.index, cone.reduced_index),
+            states: run.state_count(),
+            answer,
+            reduced_wf: None,
+            crowded: false,
+            complete: true,
+            work: None,
+        }
+    }
+
     /// The states of the reduced cone, when the run explored all of them.
     pub(super) fn counted(&self) -> Option<u64> {
         self.complete.then_some(self.states)
     }
 }
 
-/// `p` on its cone by the runs `property_cone` defines, each on a graph BFS explores: `Plain`
+/// `p` on its cone by the runs `property_cone` defines, an `eventually` or `leads_to` on the
+/// symbolic engine's set where explicit BFS cannot finish the cone, `alone` when no run goes
+/// beside it: `Plain`
 /// on the reduced cone, then, when `after_plain` asks for `WfNext`, `WfNext` on the same
 /// reduced graph with the classes that can loop marked. When that does not decide, `Full` on
 /// the unreduced cone after the counterexample, and `WfNext` on the same unreduced graph.
@@ -192,19 +238,29 @@ fn native_property(
     p: &PropertyJob,
     caps: Caps,
     orbits: bool,
+    alone: bool,
 ) -> (Native, Option<Diag>) {
+    let live = p.cone.kind.is_liveness();
     if orbits {
-        return match p.cone.kind.is_liveness() {
-            true => liveness_up_to_symmetry(ts, p, caps),
+        return match live {
+            true => liveness_up_to_symmetry(ts, p, caps, alone),
             false => always_up_to_symmetry(ts, p, caps),
         };
     }
-    let plain = Plain::of(ts, p, &p.cone.reduced.clone().run(caps));
-    native_property_after(p, caps, plain)
+    let plain = match live {
+        true => Plain::of_live(ts, p, caps, alone),
+        false => Plain::of(ts, p, &p.cone.reduced.clone().run(caps)),
+    };
+    native_property_after(p, caps, plain, alone)
 }
 
 /// `native_property` from what its `Plain` run said, once that run is dropped.
-fn native_property_after(p: &PropertyJob, caps: Caps, plain: Plain) -> (Native, Option<Diag>) {
+fn native_property_after(
+    p: &PropertyJob,
+    caps: Caps,
+    plain: Plain,
+    alone: bool,
+) -> (Native, Option<Diag>) {
     let cone = &p.cone;
     let mut out = Native {
         decision: Decision::Decided(Outcome::Ok),
@@ -243,13 +299,14 @@ fn native_property_after(p: &PropertyJob, caps: Caps, plain: Plain) -> (Native, 
             vacuous,
         );
     }
-    let mut unreduced: Option<ComponentRun> = None;
+    let mut unreduced: Option<LiveRun> = None;
     // A counterexample on the reduced cone is real, but its lasso is read on the unreduced
     // cone, whose run gives the verdict from here on.
     if let (Answer::Verdict(Outcome::Counterexample, _), Some(full)) = (&last, &p.full) {
-        let run = explore(cone, caps, &mut crowded_run);
-        let again = Answer::of(&run, cone.index, Fairness::Plain);
-        work = run.work_stop();
+        let run = explore(cone, caps, alone);
+        let (run, again) = Answer::of_live(run, cone.index, Fairness::Plain);
+        crowded_run |= crowded_live(&run);
+        work = run.explicit().and_then(ComponentRun::work_stop);
         unreduced = Some(run);
         out.runs.push((p.run_on(ConeRun::Full), again.outcome()));
         out.notes
@@ -278,10 +335,10 @@ fn native_property_after(p: &PropertyJob, caps: Caps, plain: Plain) -> (Native, 
                     .expect("an eventually or leads_to has a WF module");
             let run = match unreduced {
                 Some(run) => run,
-                None => explore(cone, caps, &mut crowded_run),
+                None => explore(cone, caps, alone),
             };
-            out.crowded = crowded_run;
-            let second = Answer::of(&run, cone.index, Fairness::WfNext);
+            let (run, second) = Answer::of_live(run, cone.index, Fairness::WfNext);
+            out.crowded = crowded_run || crowded_live(&run);
             out.runs.push((p.run_on(ConeRun::WfNext), second.outcome()));
             out.notes
                 .push(format!("{}: {}", wf.module, second.as_str()));
@@ -290,7 +347,10 @@ fn native_property_after(p: &PropertyJob, caps: Caps, plain: Plain) -> (Native, 
                     out.found = found.or(out.found.take());
                     cone.after_wf(plain, outcome)
                 }
-                Answer::Stopped => return (out.capped(run.work_stop()), vacuous),
+                Answer::Stopped => {
+                    let work = run.explicit().and_then(ComponentRun::work_stop);
+                    return (out.capped(work), vacuous);
+                }
                 Answer::Fault(fault) => return (out.faulty(&fault), vacuous),
             }
         }
@@ -360,6 +420,7 @@ fn liveness_up_to_symmetry(
     ts: &TransitionSystem,
     p: &PropertyJob,
     caps: Caps,
+    alone: bool,
 ) -> (Native, Option<Diag>) {
     let cone = &p.cone;
     let mut out = Native {
@@ -398,7 +459,7 @@ fn liveness_up_to_symmetry(
     };
     if cone.is_reduced() {
         drop(run);
-        let (plain, vacuous) = native_property(ts, p, caps, false);
+        let (plain, vacuous) = native_property(ts, p, caps, false, alone);
         if plain.runs.first().and_then(|(_, o)| *o) == Some(Outcome::Ok) {
             let mut plain = plain;
             plain.fault = Some(
@@ -537,12 +598,12 @@ pub(super) fn native_properties(
             unreachable!("a property's job")
         }
     };
-    let decide = |(k, plain): (usize, Option<Plain>), caps: Caps| match plain {
-        Some(plain) => native_property_after(job(k), caps, plain),
-        None => native_property(ts, job(k), caps, orbits[k]),
+    let decide = |(k, plain): (usize, Option<Plain>), caps: Caps, alone: bool| match plain {
+        Some(plain) => native_property_after(job(k), caps, plain, alone),
+        None => native_property(ts, job(k), caps, orbits[k], alone),
     };
     let ks: Vec<usize> = at.iter().map(|(k, _)| *k).collect();
-    let ran = in_parallel(at, rdra_ish_core::jobs(), |job| decide(job, caps));
+    let ran = in_parallel(at, rdra_ish_core::jobs(), |job| decide(job, caps, false));
     let mut out: Vec<Option<Native>> = jobs.iter().map(|_| None).collect();
     let mut vacuous = Vec::new();
     for (k, (native, vacuity)) in ks.into_iter().zip(ran) {
@@ -551,7 +612,7 @@ pub(super) fn native_properties(
             // then depends on them alone, as at one job (claims N4, N17 of docs/theory/claims.md).
             true => {
                 drop((native, vacuity));
-                decide((k, None), caps.alone())
+                decide((k, None), caps.alone(), true)
             }
             false => (native, vacuity),
         };

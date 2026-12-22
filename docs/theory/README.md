@@ -246,6 +246,7 @@ not a claim. The list is what has been found, not a bound on what exists.
 - **N21.** [claims.md, (c)](./claims.md#c-the-native-verifier)
 - **N22.** [claims.md, (c)](./claims.md#c-the-native-verifier)
 - **N23.** [claims.md, (c)](./claims.md#c-the-native-verifier)
+- **N24.** [claims.md, (c)](./claims.md#c-the-native-verifier)
 
 **Agreement with TLC**
 
@@ -289,7 +290,7 @@ not a claim. The list is what has been found, not a bound on what exists.
 | Document | Contents |
 |---|---|
 | [Semantics and notation](./semantics.md) | The transition system `T_β(M)` a model denotes, defined from the model's text, the meaning of every rule and property on it, fairness, scopes, and the verdict vocabulary. Definitions D1 to D25. |
-| [Claims inventory](./claims.md) | One row per guarantee the tools make or the docs claim, with its evidence classes, code, tests, and open gap: I1 to I3 (the build), A1 to A31, B1 to B18, N1 to N23, T1 to T16, S1 to S6, F1 to F6, and the summary by evidence class. |
+| [Claims inventory](./claims.md) | One row per guarantee the tools make or the docs claim, with its evidence classes, code, tests, and open gap: I1 to I3 (the build), A1 to A31, B1 to B18, N1 to N24, T1 to T16, S1 to S6, F1 to F6, and the summary by evidence class. |
 | [(a) Cones of influence and reductions](./cones.md) | The cone of a check and its closure; when a cone's reachable set is the projection of the model's and when it is a superset; the reduction by an independent sub-lifecycle and its quotient; `_WF` runs on reduced cones; instance symmetry (the group, orbits, entity cones, the keys of a deleted row); the havoc split of a safety cone; bound escalation to N+1 and N+2 instances; memory caps and the meaning of `not decided`; the partition read off the symbolic engine's set; the value-classes retry of an undecided safety cone. Claims A1 to A31. |
 | [(b) Theorem proving with z3](./z3.md) | The SMT encoding (`core/prove/smt.rs`, `core/prove/encode.rs`), what is folded and how Int terms are bounded; induction with Houdini; the lemma candidate shapes; what `proved` covers for any number of rows and what `.lemma()` adds to the trust base; rlimit determinism; the certificate cache; how proof and BFS refutation interact. Claims B1 to B18. |
 | [(c) The native verifier](./native.md) | BFS and the packed state store; parallel exploration and why it computes the one-thread result; safety, liveness under fairness, the temporal operators, `can_reach`; lifting a counterexample from a reduced or symmetric run to the model; cones decided from the symbolic engine's set, its certificate, readers and memory. Claims N1 to N18 and N21 to N23 (N19 and N20 are in [refinement.md](./refinement.md)). |
