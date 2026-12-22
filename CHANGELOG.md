@@ -5,7 +5,7 @@
 ### Added
 
 - `verify --work <UNITS>`, and `work` under `[verify]` in `rdra.toml`, set the symbolic
-  engine's work budget, 100,000,000 units by default, which only the test variable
+  engine's work budget, which only the test variable
   `RDRA_ISH_SYMBOLIC_WORK` set before ([work budget](docs/cli-reference.md#work-budget)). A
   cone left `not decided` after the engine stopped at the budget now says so and names both
   settings, in the text, the warning, `--deny-undecided`'s error and the `undecided` lines of
@@ -38,6 +38,16 @@
 
 ### Changed
 
+- The symbolic engine's work budget on a cone is 500,000,000 units by default, up from
+  100,000,000; the sub-lifecycle a reduction reads keeps 100,000,000. `--work` still sets
+  both. oidc-auth's `Interaction` at three instances is now decided, in 440 s, where it ended
+  `not decided` after 544 s. A cone the engine cannot decide takes longer to say so:
+  clinic-ops' `Charge` at four instances 436 s, up from 184 s
+  ([work budget](docs/cli-reference.md#work-budget)).
+- After the symbolic engine stops at `--memory` on a cone, `verify` runs BFS on it up to
+  100,000,000 states only, still reports the violations it meets, and says that the cone
+  stopped at the memory limit. BFS ran on to the limit itself before
+  ([where explicit BFS can finish](docs/design/symbolic-engine.md#where-explicit-bfs-can-finish)).
 - `verify` no longer runs BFS to the memory limit on a cone the symbolic engine left at its
   work budget when BFS cannot finish it: BFS stops at 8,000,000 states or half of `--memory`,
   still reports the violations it meets, and the cone is `not decided` with the budget as the
@@ -63,8 +73,7 @@
   a budget of 10,000,000 projections a cone (5,000,000 an S) and caps of 4,000,000 nodes a
   diagram and 8,000,000 a map store of the S partition held. The budget counts, not times,
   the cost guard's units with two per node made: 2 × projections + relation cells / 40 +
-  2 × nodes, at most 100,000,000, which a run the engine cannot finish spends in about 20 to
-  110 s. The pool alone bounds what the diagrams and the stores hold; a run with no pool, which
+  2 × nodes. The pool alone bounds what the diagrams and the stores hold; a run with no pool, which
   only the tests and `export`'s reduced cones make, keeps the two node caps. An S whose engine
   or refinement a pool the cone filled alone stops past 4,294,967,295 states reduces nothing,
   as one past the node caps did. A cone that passed the

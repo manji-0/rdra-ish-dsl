@@ -902,7 +902,7 @@ impl TransitionSystem {
     fn unreduced(&self, why: &Unreduced, caps: Caps) -> TransitionSystem {
         let mut out = self.clone();
         if matches!(why, Unreduced::OverWork) {
-            out.s_over_work.0 = Some(super::symbolic::work_of(caps));
+            out.s_over_work.0 = Some(super::symbolic::s_work_of(caps));
         }
         out
     }

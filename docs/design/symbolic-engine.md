@@ -81,7 +81,9 @@ Decided 2026-12-06 (#256):
    one work budget alone, counted in the cost guard's units with a node term, never in
    time, so its stops do not depend on the machine. It replaces the budgets of projections
    and the node caps. `verify --work` and `work` under `[verify]` in `rdra.toml` set it, and
-   a cone left undecided after the engine stopped at it says so (#894). See
+   a cone left undecided after the engine stopped at it says so (#894). By default it is
+   500,000,000 units on a cone, about what the default `--memory` holds, and 100,000,000 on an
+   S, whose stop leaves the cone to run unreduced. See
    [the work budget](#the-work-budget).
 10. **One routing rule** (2026-12-22). Explicit BFS gets a cone, or an S, only where it can
     finish it: its states within `BFS_STATES`, a count derived from time on a CI runner, and
@@ -92,7 +94,8 @@ Decided 2026-12-06 (#256):
     cap, `BFS_STATES` and what fits the room, and past that the engine takes it without the
     guard. A cone the engine left at its work budget (decision 9) takes the same cap when
     explicit BFS cannot finish it: a run to the memory limit would decide nothing more
-    (#894). The rule replaces the BFS cap (`BFS_CAP`) and the cap of an S the guard stopped
+    (#894). After the engine stops at `--memory`, explicit BFS runs to `BFS_STATES` at the
+    most. The rule replaces the BFS cap (`BFS_CAP`) and the cap of an S the guard stopped
     (`S_GUARDED_STATES`), whose role the cost cap takes; `S_SYMBOLIC_STATES` stays. See
     [where explicit BFS can finish](#where-explicit-bfs-can-finish).
 
@@ -453,7 +456,7 @@ case it hands the cone to explicit BFS, which then runs as today.
 
 | Case | What happens |
 |---|---|
-| The engine's work passes its budget (`--work`, by default 10^8 units; `fallback=gave_up_budget`, or `gave_up_nodes` when the nodes it made take it past; see [the work budget](#the-work-budget)) | Explicit BFS, after the `Actions` order on `gave_up_nodes`. Where the engine had counted more states than explicit BFS can finish, or its capped run after the cost guard had stopped, that run stops at the cost cap ([where explicit BFS can finish](#where-explicit-bfs-can-finish)). When it stops, the cone is `not decided` and names the budget beside where BFS stopped (`WorkStop`). A run the default budget stops has spent about 20 to 110 s. No cone of the samples at their `// expect` flags comes within 1% of it. |
+| The engine's work passes its budget (`--work`, by default 5 × 10^8 units; `fallback=gave_up_budget`, or `gave_up_nodes` when the nodes it made take it past; see [the work budget](#the-work-budget)) | Explicit BFS, after the `Actions` order on `gave_up_nodes`. Where the engine had counted more states than explicit BFS can finish, or its capped run after the cost guard had stopped, that run stops at the cost cap ([where explicit BFS can finish](#where-explicit-bfs-can-finish)). When it stops, the cone is `not decided` and names the budget beside where BFS stopped (`WorkStop`). A run the default budget stops had spent 57 to 375 s where measured. No cone of the samples at their `// expect` flags comes within 1% of it. |
 | The engine's work passes the cost guard (`fallback=gave_up_cost`) | Explicit BFS where it can finish the cone; where it cannot, the engine again, without the guard. See [where explicit BFS can finish](#where-explicit-bfs-can-finish). |
 | A reader finds a violated rule, a violated assert or a deadlock | The engine prints it, with a trace it found on the set and, for a deadlock, the exits read over the states the stuck one reaches ([Stage 4: traces](#stage-4-traces)). A run a later pass reads gets here only where explicit BFS cannot finish it, and the later pass reads the traced violations as a complete explicit run's. Explicit BFS (`fallback=found_<reader>`) when the run stops once every check fails and every check it evaluates is broken: explicit BFS stops such a run at its first violation of the last check and prints the states it reached by then, which the set does not tell. |
 | A reader finds a state no state holds, an arm never taken or a vacuous check | Where explicit BFS can finish the cone, explicit BFS (`fallback=found_<reader>`), which prints it; when that run stops at the memory limit all the same, the engine decides the cone as one explicit BFS cannot finish (see [where explicit BFS can finish](#where-explicit-bfs-can-finish)). Where it cannot, the engine prints it as a complete explicit run would: the readers read each whole on the set (`ValueWitness::Missing`, `Taken::Never`, `VacuousRule`), and none needs a trace. A cone of 9,663,774,721 states with a vacuous rule, which explicit BFS had not ended after 2 h 44 min, is decided in under 1 s. |
@@ -502,8 +505,8 @@ prints, whether or not explicit BFS would have finished within the limit.
 
 ### The work budget
 
-The engine does at most `verify --work` units of work (`Caps::work`; by default `WORK`, 100,000,000) on a system, a cone or an S
-(`symbolic::work_of`, `learn::Budget::run`, `s_partition_within`), counted in the cost guard's units
+The engine does at most `verify --work` units of work (`Caps::work`; by default `WORK`, 500,000,000, on a cone, and `S_WORK`, 100,000,000, on an S)
+(`symbolic::work_of`, `s_work_of`, `learn::Budget::run`, `s_partition_within`), counted in the cost guard's units
 ([the cost guard](#the-cost-guard)) with a node term (`learn::work`):
 
 `2 × projections + relation cells / 40 + 2 × nodes made`
@@ -538,10 +541,23 @@ The engine does at most `verify --work` units of work (`Caps::work`; by default 
   insurance-claim-ops' `Investigation` cone at three instances, whose 7.29 M nodes took 14 of
   its 16 s. The cost guard has no node term ([the cost guard](#the-cost-guard)); the budget
   has, since a run the guard lets through can spend most of its time making nodes.
-- **The value.** Measured on runs without the guard (release, macOS, 2026-12-22), a unit took
-  0.19 to 1.1 µs, and the largest run measured needed 45 M units. The budget is about twice
-  that, so a run it stops has spent about 20 to 110 s. The runs below take a fraction of it
-  (`work=` on the stats line):
+- **The value.** It is set where the default `--memory` of `verify`, 20 GiB, runs out: a
+  larger default would decide little more, and keep the user waiting longer. Large cones at
+  three budgets with 20 GiB (release, macOS, 18 cores, three runs side by side, one run each,
+  2026-12-22), the whole command's time:
+
+  | Run | 10^8 | 5 × 10^8 | 10^9 |
+  |---|---|---|---|
+  | `finish_panel(25, 1)`, one instance | not decided, 25 s | decided at 134 M units, 57 s | |
+  | `finish_panel(26, 1)`, one instance | not decided, 8 s | decided at 268 M units, 88 s, 19.7 GiB held | |
+  | `finish_panel(27, 1)`, one instance | not decided, 7 s | not decided, 76 s | the engine stops at the memory limit |
+  | oidc-auth `Interaction`, three instances | not decided, 544 s | decided at 177 M units, 697 s | the same, 829 s |
+  | insurance-claim-ops `Investigation`, four instances | not decided, 353 s | one cone decided at 106 M units, the other stops at the memory limit, 764 s | |
+  | clinic-ops `Charge`, four instances | not decided, 184 s | not decided, 665 s | the engine stops at the memory limit; explicit BFS then finds the use case runs, 1,052 s |
+
+  A private model of #894 needed 454 M and 455 M units a cone. Measured on runs without the
+  guard, a unit took 0.19 to 1.1 µs, and 2.1 to 2.7 µs on that model. The runs below take a
+  fraction of the budget (`work=` on the stats line):
 
   | Run | States | Work | Engine |
   |---|---:|---:|---:|
@@ -549,6 +565,12 @@ The engine does at most `verify --work` units of work (`Caps::work`; by default 
   | insurance-claim-ops `--entity Investigation --instance-count 3 --memory 8GiB` | 6,039,844,951,671 | 16,360,205 | 21.4 s |
   | the samples at their `// expect` flags (104 runs), the set of the most work, reduced | 4,846,569 | 298,154 | 0.1 s |
 
+- **Why less on an S.** At 5 × 10^8 units on both, oidc-auth's `Interaction` spent 415 s and
+  147 s on two S that gave no reduction, then decided the cone unreduced in 135 s; clinic-ops'
+  `Charge` spent 275 s on one. No S measured gave a reduction past 10^8 units. With `S_WORK`
+  the two commands took 440 s and 436 s, in place of 697 s and 665 s. The two budgets are not
+  one sum: an S that spent it all would leave none for the cone, which the engine may decide.
+  The refinement of an S is not counted in units.
 - **Why no smaller budget.** The budget was once 50,000 projections, or one per 5,000 states
   of the set so far, whichever was more. It stopped cones the guard let through: a cone asks
   one projection per value of the cells an action reads, and an action that reads many cells
@@ -888,6 +910,13 @@ was the cheaper route on every model measured (below).
   `check` and `states`, whose rule cones the engine decides too, report a stopped run as an
   error, so there the cone runs under its own caps. The cost is a cone between the caps and
   `--memory`, which ran to its end before: it is now `not decided` until `--work` is raised.
+- **After the memory limit.** An engine that stops at `--memory` leaves a cone whose count it
+  does not know, and explicit BFS takes it. In `verify` (`Caps::capped_over_work`) that run ends
+  at `BFS_STATES` as at the memory limit (`EngineStop::memory`, `Caps::states_past_memory`), so
+  it prints that limit and goes where a run stopped there goes, again alone when it was crowded.
+  Small states would let it go on well past what explicit BFS finishes. The cap is not the
+  cost cap: on clinic-ops' `Charge` at four instances and `--work 1000000000` this run finds
+  that `CreateCharge` runs, past 8,000,000 states.
 - **What pays for it.** A guard-stopped cone runs explicitly up to 8,000,000 states, or less
   where its store would not fit, before the engine, as under the cost cap before; an S the
   guard stopped now runs to 8,000,000 states where it ran to 4,000,000. See the measurements

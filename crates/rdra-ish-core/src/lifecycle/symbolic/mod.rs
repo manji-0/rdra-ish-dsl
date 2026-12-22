@@ -46,34 +46,46 @@ pub(crate) use fit::{bfs_states, Room};
 pub(crate) use learn::GaveUp;
 pub(crate) use meter::last_held;
 
-/// The engine's work budget on a system, cone or S, in the cost guard's units
+/// The engine's work budget on a cone, in the cost guard's units
 /// (`learn::over_cost`) and a node term: two per projection asked of the move generator, one
 /// per 40 cells of relations built, and two per node the set's diagram makes (`learn::work`).
 /// It bounds the time of a run the engine cannot finish, as `--memory` bounds what its
 /// structures hold; it counts, so it stops a run at the same point on every machine. Which
 /// cones the engine loses on, the cost guard tells, from what explicit BFS would spend on the
-/// set so far. Measured without the guard (release, 2026-12-22), a unit took 0.19 to 1.1 µs
-/// and the largest run measured needed 45 M units; insurance-claim-ops' `Investigation` cone
-/// at three instances, 6.04 × 10^12 states, takes 16.4 M, and no set of the samples at their
-/// `// expect` flags more than 0.3 M. This budget is about twice the largest, and stops a run
-/// it cannot finish after about 20 to 110 s.
-const WORK: u128 = 100_000_000;
+/// set so far. It is about what the default `--memory` of `verify` holds: of the large cones
+/// measured (docs/design/symbolic-engine.md, "The work budget"), those that needed more than
+/// 268 M units met 20 GiB first or soon after. No set of the samples at their `// expect`
+/// flags takes more than 0.3 M.
+const WORK: u128 = 500_000_000;
 
-/// The work budget of a run under `caps`: the one `verify --work` or `rdra.toml` sets
-/// (`Caps::work`), else `default_work`.
+/// The engine's work budget on an S: less than a cone's, as a stop there leaves the cone to
+/// run unreduced, where the engine may still decide it, and not undecided. No S measured that
+/// took more gave a reduction.
+const S_WORK: u128 = 100_000_000;
+
+/// The work budget of a cone's run under `caps`: the one `verify --work` or `rdra.toml` sets
+/// (`Caps::work`), else `RDRA_ISH_SYMBOLIC_WORK`'s, else `WORK`.
 pub(crate) fn work_of(caps: Caps) -> u128 {
-    caps.work.map_or_else(default_work, WorkBudget::units)
+    set_work(caps).unwrap_or(WORK)
 }
 
-/// `WORK`, or the units `RDRA_ISH_SYMBOLIC_WORK` names: a test stops a run at a small budget.
-fn default_work() -> u128 {
-    static AT: OnceLock<u128> = OnceLock::new();
-    *AT.get_or_init(|| {
-        std::env::var("RDRA_ISH_SYMBOLIC_WORK")
-            .ok()
-            .and_then(|v| v.trim().parse().ok())
-            .unwrap_or(WORK)
-    })
+/// The work budget of an S under `caps`: the one set, as a cone's, else `S_WORK`.
+pub(crate) fn s_work_of(caps: Caps) -> u128 {
+    set_work(caps).unwrap_or(S_WORK)
+}
+
+/// The work budget `caps` set, or the units `RDRA_ISH_SYMBOLIC_WORK` names: a test stops a
+/// run at a small budget.
+fn set_work(caps: Caps) -> Option<u128> {
+    static AT: OnceLock<Option<u128>> = OnceLock::new();
+    let named = || {
+        *AT.get_or_init(|| {
+            std::env::var("RDRA_ISH_SYMBOLIC_WORK")
+                .ok()
+                .and_then(|v| v.trim().parse().ok())
+        })
+    };
+    caps.work.map(WorkBudget::units).or_else(named)
 }
 
 /// Whether the engine runs: on unless `RDRA_ISH_SYMBOLIC` is `0`, which leaves every cone to
@@ -344,7 +356,7 @@ pub(crate) fn s_partition_within(
     // A run of S keeps its edge list: the quotient reads its graph.
     let (room, memory) = (Room::of(caps), caps.memory);
     let budget = learn::Budget {
-        work: work_of(caps),
+        work: s_work_of(caps),
         states: u128::MAX,
         cost: guard,
         bfs_most: room.most_states(ts, true) as u128,
