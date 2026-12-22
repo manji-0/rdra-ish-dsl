@@ -592,7 +592,8 @@ pub(crate) enum Commands {
         /// What the symbolic engine may spend on one cone before it leaves the cone to
         /// explicit BFS, in units of its own work, not of time. Raise it when a finding is not
         /// decided and its line names the work budget. Default: `work` under [verify] in
-        /// rdra.toml, else 100000000
+        /// rdra.toml, else 500000000 on a cone and 100000000 on the sub-lifecycle a reduction
+        /// reads
         #[arg(long, value_name = "UNITS")]
         work: Option<rdra_ish_core::lifecycle::WorkBudget>,
         #[command(flatten)]

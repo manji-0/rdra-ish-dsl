@@ -149,8 +149,13 @@ pub struct Caps {
     /// explicit BFS cannot finish it (`TransitionSystem::run_after_engine`): on in `verify`
     /// alone, which reads such a stop as one of the budget (`ComponentRun::work_stop`) and has
     /// `--work` to raise it. The other commands read a stop as the run's own state cap or
-    /// memory limit, an error, so there the cone runs under its own caps.
+    /// memory limit, an error, so there the cone runs under its own caps. It bounds the run
+    /// after the engine's stop at the memory limit the same way (`states_past_memory`).
     pub capped_over_work: bool,
+    /// The states at which a run stops as at the memory limit: the symbolic engine stopped
+    /// there on the cone before, so only more memory decides one that holds more states than
+    /// explicit BFS finishes (`TransitionSystem::run_after_engine`).
+    pub(super) states_past_memory: Option<usize>,
 }
 
 impl Caps {
@@ -187,6 +192,7 @@ impl Caps {
             cell_budget: true,
             work: None,
             capped_over_work: false,
+            states_past_memory: None,
         }
     }
 

@@ -110,6 +110,11 @@ impl Fallback {
         }
     }
 
+    /// Whether the engine, or a reader of its set, stopped at the memory limit.
+    pub(crate) fn at_memory(self) -> bool {
+        self == Fallback::GaveUp(GaveUp::Memory)
+    }
+
     /// Whether the engine leaves the cone to explicit BFS only because explicit BFS can
     /// finish it (`fit.rs`): a run a later pass reads, or a finding no trace shows. Where it
     /// cannot the engine decides it, and so does `decide_at_memory_limit`.
