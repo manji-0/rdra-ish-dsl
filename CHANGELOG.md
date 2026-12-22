@@ -4,6 +4,11 @@
 
 ### Added
 
+- `verify` decides an `eventually` or a `leads_to` on the symbolic engine's set where explicit
+  BFS cannot finish its cone, which it left `not decided` before. Two `leads_to` on a cone of
+  9,663,774,721 states take 0.1 s. A property that fails prints a lasso that replays, which
+  need not be the shortest. Cones explicit BFS can finish print what they did
+  ([liveness on sets](docs/design/symbolic-engine.md#liveness-on-sets)).
 - `verify --work <UNITS>`, and `work` under `[verify]` in `rdra.toml`, set the symbolic
   engine's work budget, 100,000,000 units by default, which only the test variable
   `RDRA_ISH_SYMBOLIC_WORK` set before ([work budget](docs/cli-reference.md#work-budget)). A

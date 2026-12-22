@@ -20,6 +20,7 @@ mod decide;
 mod fit;
 mod learn;
 mod lift;
+mod liveness;
 mod mdd;
 mod meter;
 mod order;
@@ -44,6 +45,9 @@ use learn::{reach, Reached};
 pub(crate) use decide::{decide, decide_at_memory_limit, Decided, Left};
 pub(crate) use fit::{bfs_states, Room};
 pub(crate) use learn::GaveUp;
+#[cfg(feature = "shadow")]
+pub(crate) use liveness::twin as liveness_twin;
+pub(crate) use liveness::{LiveSet, NoSet};
 pub(crate) use meter::last_held;
 
 /// The engine's work budget on a system, cone or S, in the cost guard's units
