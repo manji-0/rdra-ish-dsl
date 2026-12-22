@@ -25,6 +25,7 @@ mod mdd;
 mod meter;
 mod order;
 pub(crate) mod partition;
+mod reach;
 mod read;
 #[cfg(feature = "shadow")]
 mod reference;

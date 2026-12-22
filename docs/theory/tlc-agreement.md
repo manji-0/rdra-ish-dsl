@@ -954,7 +954,7 @@ matter: they fix the native reading of null and ordering that `emit/tla/pred.rs:
 mirror. Nothing ties `emit/tla/pred.rs` to them except tests. No harness concerns the printer, the
 decoder, the TLC readers, or the comparison of the engines' verdicts.
 
-**Shadow twins (T14) [read].** A `shadow` build runs 59 twins (`crates/rdra-ish-core/src/shadow.rs::TWINS`). Among them are twins of the
+**Shadow twins (T14) [read].** A `shadow` build runs 60 twins (`crates/rdra-ish-core/src/shadow.rs::TWINS`). Among them are twins of the
 step relation whose graph TLC's is compared with edge by edge: of the moves from a state (`EnableMask`, `EachEnabled`, `StepCache`, `Fork`, and
 `Recycled`, a chunk's moves expanded into reused buffers), of the edge store (`Edges`, `StepEnds`, and `DenseBinding`, the id of an edge's
 binding), and of the reduced step (`ClassMoves`, its class moves; `ReductionRuns`, its copies of the key, the inputs and the S part;

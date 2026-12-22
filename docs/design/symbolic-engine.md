@@ -467,7 +467,8 @@ case it hands the cone to explicit BFS, which then runs as today.
 | The count exceeds `MOST_STATES`, within `--max-states` | The engine decides it when its own structures fit the memory limit. Explicit BFS would stop at `MOST_STATES` or at the memory limit. |
 | The engine's structures would pass what the cone's memory pool holds (`fallback=gave_up_memory`) | Explicit BFS. See [the engine's own memory](#the-engines-own-memory). |
 | A reader of a reduced cone would read an S action, whose moves are class moves (`fallback=s_action`) | Explicit BFS. No sample or corpus case has one. |
-| A check the engine does not read (`always`, `stable`, `precedes`, `can_reach`) | Explicit BFS for that run. |
+| A reader finds a violated `can_reach` | Where explicit BFS can finish the cone, explicit BFS (`fallback=found_reach`): several states may end a trace of the shortest length, and it prints the first it finds. Where it cannot, the engine prints it, with a shortest trace and what the goal reads in the states the instance is confined to from there ([Stage 5: `can_reach`](#stage-5-can_reach)). |
+| A check the engine does not read (`always`, `stable`, `precedes`) | Explicit BFS for that run. |
 | An `eventually` or a `leads_to` on its own cone | The engine where explicit BFS cannot finish the cone, else explicit BFS. See [liveness on sets](#liveness-on-sets). |
 | The run gathers entity views (`check`, `states`, the language server) | Explicit BFS. |
 | The run has a deadline (`Caps::until`) | Explicit BFS, which may stop at it. |
@@ -1182,6 +1183,34 @@ these off the run (`partition.rs`, `draft`):
 The reduced cone's count depends on the blocks as sets, `init`, the class moves and the
 rises, and not on which state represents a class or on the order of the moves. A1 therefore
 holds when the symbolic partition has the explicit one's blocks.
+
+### Stage 5: `can_reach`
+
+<!-- constrained-by ../theory/native.md#recoverability -->
+
+`symbolic/reach.rs` decides `can_reach(goal)` on the set `R` (claim N8). Per binding, let `A` be
+the states of `R` that hold the bound rows. The reader selects the states of `A` where the goal
+holds, on the projection onto the cells the goal reads, and grows them backward inside `A`
+(`symbolic/deadlock.rs::into`, the closure the deadlock reader uses). The triggered states
+left outside are those the instance cannot finish from. `SetClosure.lean::LTS.canReach_iff`
+proves that none is left iff the property holds. A violation's trace is a shortest path to any
+such state over every binding, as explicit BFS's is, and what the goal reads from its end is
+read over the forward closure of that end inside `A`.
+
+A `can_reach` cone is never reduced, so its states grow with every row of the bound entity,
+where a diagram of independent rows grows by a few nodes:
+
+| `can_reach_met.rdra`, instances | States | Explicit BFS | Engine |
+|---:|---:|---:|---:|
+| 5 | 1,118,481 | 0.9 s | 0.02 s |
+| 6 | 17,895,697 | 25 s | 0.03 s |
+| 7 | 286,331,153 | `not decided` at 4 GiB, after 46 s | 0.03 s |
+
+The nodes the reader's closures make count toward [the work budget](#the-work-budget), after
+what the set took: a reader past it stops as the set does (`fallback=gave_up_nodes`). The twin
+`symbolic_reach` holds each violation to explicit BFS's, and
+`symbolic/tests.rs::the_reach_reader_decides_what_explicit_bfs_does` each verdict, for every
+pair of values of each state model of the small samples and the corpus.
 
 ### The partition, symbolically
 

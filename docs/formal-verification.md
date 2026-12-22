@@ -396,7 +396,9 @@ check it, and `check` and `states` do not evaluate it.
 
 `verify` decides it by BFS on its cone. One backward pass per binding marks every state that
 can still reach the goal; a present state left unmarked fails the property, and the first one
-in BFS order ends a shortest trace. The cone must be exact, since a step the whole model lacks
+in BFS order ends a shortest trace. The [symbolic
+engine](./design/symbolic-engine.md#stage-5-can_reach) makes the same pass on its set, without
+listing the states, and decides a cone BFS cannot finish. The cone must be exact, since a step the whole model lacks
 could reach the goal and hide a violation. So a `can_reach` cone keeps every action that
 writes into it, counts the slots of what they create, and is never reduced. A cone stopped at
 `--max-states` or the memory limit decides nothing: the property is listed under `not

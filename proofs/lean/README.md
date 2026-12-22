@@ -1470,6 +1470,13 @@ a group's read cells was asked of the move generator (`Reached::asked`). The fil
 | `SymCert.decode_upd` | `SymbolicCert.lean` | N21 | The move the learner reads off the two calls of one projection, filled from `f₁` and from `f₂`, has the generator's effect on every state with that projection, given that the two fills differ on every cell whose value can differ. |
 | `SymCert.step_iff_learned`, `SymCert.certificate_covers` | `SymbolicCert.lean` | N21 | When each action's moves depend only on its read cells (`Local`) and every projection of `R` was asked, the steps from a state of `R` are the learned ones; with the first two checks, `R` holds every reachable state. |
 
+`SetClosure.lean` proves what a reader of that set computes with pre-images alone.
+
+| Lean (`RdraIsh.`) | File | Claim | Statement |
+|---|---|---|---|
+| `grow_iff` | `SetClosure.lean` | N8 | The loop of `symbolic/deadlock.rs::into`, which grows a set backward inside `A` from `T`, ends at the states of `A` with a path inside `A` into `T`, in whatever order the relations join. |
+| `LTS.canReach_iff` | `SetClosure.lean` | N8 | `can_reach` (D22) holds iff every reachable triggered state is in that closure of the present goal states inside the reachable present ones. |
+
 ### What these hypotheses are
 
 - **`Local`**: an action's list of moves, each a binding and the cells it writes, depends

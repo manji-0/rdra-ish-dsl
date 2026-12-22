@@ -43,6 +43,11 @@
 
 ### Changed
 
+- `verify` decides a `can_reach` on the symbolic engine's set, as it does the entity cones, so a
+  cone BFS cannot finish no longer ends `not decided`. `can_reach_met.rdra` at 6 instances,
+  17,895,697 states, takes 0.03 s in place of 25 s, and at 7, 286,331,153 states, is decided
+  where it stopped at 4 GiB. A violation in a cone BFS can finish is still BFS's, so no
+  output of such a cone changes.
 - The symbolic engine's work budget on a cone is 500,000,000 units by default, up from
   100,000,000; the sub-lifecycle a reduction reads keeps 100,000,000. `--work` still sets
   both. oidc-auth's `Interaction` at three instances is now decided, in 440 s, where it ended
