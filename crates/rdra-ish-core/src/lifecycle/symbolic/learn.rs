@@ -44,9 +44,13 @@ use super::meter::{boxed, table, vec, Meter, Part, Slot};
 use super::order::{force, least};
 use super::saturate::{Rels, Sat};
 
+mod covers;
+mod live;
 mod reference;
 mod split;
 
+pub(super) use covers::every_asked;
+use live::Live;
 pub(super) use split::{compose, Split};
 
 /// Why the engine gave up on a system.
@@ -166,12 +170,13 @@ impl Fanout {
 
 /// The engine's work, in the cost guard's units, that the work budget bounds
 /// (`super::work_of`): `calls` projections and `relwork` cells as the guard weighs them,
-/// and two per node of the `made` nodes the set's diagram made. A node took 0.9 to 2.3 µs on
+/// two per node of the `made` nodes the set's diagram made, and the `steps` of the pass that
+/// learns as it saturates (`live.rs`), which weighs them. A node took 0.9 to 2.3 µs on
 /// the samples and about 2 on insurance-claim-ops' `Investigation` cone at three instances,
 /// whose nodes took 14 of its 16 s; the guard has no node term (`over_cost`), the budget
 /// has, since a run the guard lets through can spend most of its time making nodes.
-fn work(calls: u128, relwork: u128, made: usize) -> u128 {
-    2 * calls + relwork / 40 + 2 * made as u128
+fn work(calls: u128, relwork: u128, made: usize, steps: u128) -> u128 {
+    2 * calls + relwork / 40 + 2 * made as u128 + steps
 }
 
 impl Kind {
@@ -234,6 +239,9 @@ pub(super) struct Reached {
     /// Whether the non-steady T actions were learned split (`split.rs`): their events'
     /// relations are conjoined with their class part.
     pub(super) split: bool,
+    /// Whether one pass closed the set (`live.rs`), not the rounds.
+    #[cfg_attr(not(feature = "shadow"), allow(dead_code))]
+    pub(super) live: bool,
 }
 
 impl Reached {
@@ -363,6 +371,36 @@ fn parts_of(ts: &TransitionSystem, act: ActId, layout: &Layout) -> Option<(Vec<G
     Some((out, bound.len()))
 }
 
+/// `groups` with each `Step` group split into its bindings and ways where it can be
+/// (`parts_of`), nothing asked of any; how many were split, and how many of their bindings into
+/// ways.
+fn split_all(
+    ts: &TransitionSystem,
+    groups: Vec<Group>,
+    layout: &Layout,
+) -> (Vec<Group>, usize, usize) {
+    let (mut refined, mut lifted) = (0, 0);
+    let mut out = Vec::with_capacity(groups.len());
+    for g in groups {
+        let parts = match g.kind {
+            Kind::Step(act) => parts_of(ts, act, layout),
+            _ => None,
+        };
+        match parts {
+            Some((parts, ways)) => {
+                refined += 1;
+                lifted += ways;
+                out.extend(parts);
+            }
+            None => out.push(Group {
+                asked: HashSet::default(),
+                ..g
+            }),
+        }
+    }
+    (out, refined, lifted)
+}
+
 /// The most groups one action splits into, its bindings times its ways.
 const MOST_PARTS: usize = 4096;
 
@@ -445,6 +483,9 @@ pub(crate) enum Order {
     Actions,
     /// Their bindings' supports (`binding_supports`).
     Bindings,
+    /// The actions' supports, then each cell moved where the reads of the actions' ways
+    /// (`parts_of`) span the fewest levels in all (`order::sift`).
+    Ways,
 }
 
 impl Order {
@@ -453,11 +494,7 @@ impl Order {
     /// fewest levels, `Actions` on a tie (`order::least`); `Actions` under
     /// `RDRA_ISH_SYMBOLIC_ORDER=actions`.
     pub(crate) fn of(ts: &TransitionSystem) -> Order {
-        static ACTIONS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        let actions = *ACTIONS.get_or_init(|| {
-            std::env::var_os("RDRA_ISH_SYMBOLIC_ORDER").is_some_and(|v| v == "actions")
-        });
-        if actions {
+        if actions_only() {
             return Order::Actions;
         }
         let (groups, supports): (Vec<Group>, Vec<Vec<usize>>) = Group::of(ts).into_iter().unzip();
@@ -467,6 +504,22 @@ impl Order {
             false => Order::Actions,
         }
     }
+
+    /// The orders the engine tries `ts` in, the one of `of` first.
+    pub(crate) fn all(ts: &TransitionSystem) -> Vec<Order> {
+        match Order::of(ts) {
+            _ if actions_only() => vec![Order::Actions],
+            Order::Bindings => vec![Order::Bindings, Order::Ways, Order::Actions],
+            first => vec![first, Order::Ways],
+        }
+    }
+}
+
+/// Whether `RDRA_ISH_SYMBOLIC_ORDER=actions` lays every system out in the actions' order.
+fn actions_only() -> bool {
+    static ACTIONS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ACTIONS
+        .get_or_init(|| std::env::var_os("RDRA_ISH_SYMBOLIC_ORDER").is_some_and(|v| v == "actions"))
 }
 
 /// Per group, the supports FORCE moves the cells by under `Order::Bindings`: a `Step` action
@@ -498,10 +551,44 @@ fn binding_supports(
     out
 }
 
+/// Per group, the cells its order under `Order::Ways` keeps together: a `Step` action has one
+/// set of them per way of each binding, the cells the way reads (`parts_of`); any other group,
+/// and an action not split, its support. Each once, however many ways read it.
+fn way_reads(
+    ts: &TransitionSystem,
+    groups: &[Group],
+    supports: &[Vec<usize>],
+    layout: &Layout,
+) -> Vec<Vec<usize>> {
+    let mut out = std::collections::BTreeSet::new();
+    for (g, support) in groups.iter().zip(supports) {
+        let parts = match g.kind {
+            Kind::Step(act) => parts_of(ts, act, layout),
+            _ => None,
+        };
+        match parts {
+            Some((parts, _)) => out.extend(parts.into_iter().map(|p| {
+                let mut reads = p.reads;
+                reads.sort_unstable();
+                reads
+            })),
+            None => {
+                out.insert(support.clone());
+            }
+        }
+    }
+    out.into_iter().collect()
+}
+
 impl Layout {
     /// The layout of `ts`, its cells ordered by FORCE over `supports`, the groups' or their
     /// bindings' (`Order`).
     fn of(ts: &TransitionSystem, supports: &[Vec<usize>]) -> Layout {
+        Layout::ordered(ts, force(ts.width, supports))
+    }
+
+    /// The layout of `ts` with its cells as `top_first` lists them.
+    fn ordered(ts: &TransitionSystem, top_first: Vec<usize>) -> Layout {
         let w = ts.width;
         let mut dom = vec![1usize; w];
         for v in ts.var_ids() {
@@ -510,7 +597,6 @@ impl Layout {
             let at = ts.offset(v);
             dom[at..at + ts.slots_of(&decl.kind)].fill(size);
         }
-        let top_first = force(w, supports);
         let mut level_of = vec![0; w];
         for (i, &c) in top_first.iter().enumerate() {
             level_of[c] = w - 1 - i;
@@ -551,6 +637,9 @@ pub(super) struct Budget {
     pub(super) bfs_most: u128,
     /// Whether a reduced system's non-steady T actions are learned split (`split.rs`).
     pub(super) split: bool,
+    /// Whether the engine closes the set in one pass that learns as it saturates (`live.rs`),
+    /// once the cost guard no longer applies; otherwise in rounds to the end.
+    pub(super) live: bool,
 }
 
 impl Budget {
@@ -564,6 +653,7 @@ impl Budget {
             cost: true,
             bfs_most: bfs_most as u128,
             split: split::on(),
+            live: true,
         }
     }
 
@@ -585,6 +675,7 @@ impl Budget {
             cost: false,
             bfs_most: 0,
             split: false,
+            live: false,
         }
     }
 
@@ -593,10 +684,10 @@ impl Budget {
     /// `GaveUp::Nodes` when the nodes do, which the other order of the cells may make fewer of
     /// (`reach_seen`).
     fn within(&self, calls: u128, relwork: u128, made: usize) -> Result<(), GaveUp> {
-        if work(calls, relwork, 0) > self.work {
+        if work(calls, relwork, 0, 0) > self.work {
             return Err(GaveUp::Budget);
         }
-        match work(calls, relwork, made) > self.work {
+        match work(calls, relwork, made, 0) > self.work {
             true => Err(GaveUp::Nodes),
             false => Ok(()),
         }
@@ -654,15 +745,143 @@ pub(super) fn reach_seen(
     memory: Option<&'static MemoryPool>,
     seen: &mut u128,
 ) -> Result<Reached, GaveUp> {
-    let refine = refinement();
-    let order = Order::of(ts);
-    let got = reach_in(ts, budget, refine, order, memory, seen);
-    match got {
-        Err(GaveUp::Nodes | GaveUp::Ids | GaveUp::Memory) if order == Order::Bindings => {
-            reach_in(ts, budget, refine, Order::Actions, memory, seen)
+    reach_among(ts, budget, &Order::all(ts), memory, seen)
+}
+
+/// The work of an order's first turn in `reach_among`; each later turn may do four times the
+/// one before. Most sets close within the first (insurance-claim-ops' `Investigation` cone at
+/// three instances, 6.04 * 10^12 states, takes 3 M units).
+const TURN: u128 = 8_000_000;
+
+/// `reach_seen` in the first of `orders` that closes the set. Which order takes the fewest
+/// nodes cannot be told from the system (docs/design/symbolic-engine.md, "Variable order"), so
+/// the orders take turns, each going on from where its last turn stopped, and share the work
+/// budget. The turns are measured in work, so the order that ends first does not depend on the
+/// machine.
+pub(super) fn reach_among(
+    ts: &TransitionSystem,
+    budget: Budget,
+    orders: &[Order],
+    memory: Option<&'static MemoryPool>,
+    seen: &mut u128,
+) -> Result<Reached, GaveUp> {
+    let got = turns(ts, budget, orders, memory, seen);
+    #[cfg(feature = "shadow")]
+    reference::twins(
+        ts,
+        budget,
+        refinement(),
+        got.as_ref().map_or(orders[0], |r| r.order),
+        &got,
+    );
+    got
+}
+
+/// An order in the running: its pass once begun.
+type Run<'a> = (Order, Option<Box<Live<'a>>>);
+
+/// `reach_among`, not held to its twins.
+fn turns(
+    ts: &TransitionSystem,
+    mut budget: Budget,
+    orders: &[Order],
+    memory: Option<&'static MemoryPool>,
+    seen: &mut u128,
+) -> Result<Reached, GaveUp> {
+    let work_of = |run: &Run| run.1.as_ref().map_or(0, |live| live.work());
+    let mut runs: Vec<Run> = orders.iter().map(|&o| (o, None)).collect();
+    // The work of the passes that are gone, and why the last order left the running.
+    let (mut spent, mut why) = (0u128, GaveUp::Memory);
+    let (mut turn, mut i) = (TURN, 0);
+    while !runs.is_empty() {
+        if i == runs.len() {
+            (turn, i) = (turn.saturating_mul(4), 0);
         }
-        got => got,
+        // A pass may hold four times as much by the end of its turn. Where the pool has no room
+        // for that, the waiting passes give theirs back, and start over at their next turn.
+        let grown = runs[i].1.as_ref().map_or(0, |live| 3 * live.held());
+        if memory.is_some_and(|pool| pool.left() < grown) {
+            spent += drop_waiting(&mut runs, i);
+        }
+        let others = spent + runs.iter().map(work_of).sum::<u128>() - work_of(&runs[i]);
+        let left = budget.work.saturating_sub(others);
+        let last = runs.len() == 1 || left <= turn;
+        let order = runs[i].0;
+        let got = match &mut runs[i].1 {
+            Some(live) => live.go(if last { left } else { turn }),
+            none => {
+                let own = Budget {
+                    work: left,
+                    ..budget
+                };
+                let mut counted = 0;
+                let begun = rounds(ts, own, refinement(), order, memory, &mut counted);
+                *seen = counted.max(*seen);
+                match begun {
+                    Ok(Begun::Closed(mut r)) => {
+                        r.work += others;
+                        return Ok(*r);
+                    }
+                    Ok(Begun::Live(live)) => {
+                        *none = Some(live);
+                        // The rounds ask the same projections in any order, so the guard, which
+                        // let this order through, lets the others through.
+                        budget.cost = false;
+                        let (own, rest) = (runs[i].1.as_ref(), &runs[..i]);
+                        let same = |run: &Run| {
+                            (run.1.as_ref().zip(own)).is_some_and(|(a, b)| a.lies_as(b))
+                        };
+                        if rest.iter().any(same) {
+                            runs.remove(i);
+                        }
+                        // The order's turn is the pass's.
+                        continue;
+                    }
+                    Err(e) => Err(e),
+                }
+            }
+        };
+        match got {
+            Ok(()) => {
+                let (_, live) = runs.swap_remove(i);
+                // The other orders give back what they hold before the set is read.
+                drop(runs);
+                let mut r = live.expect("a pass begun").finish()?;
+                r.work += others;
+                return Ok(r);
+            }
+            Err(e) if e.at_work() && runs[i].1.is_some() => {
+                if last {
+                    let live = runs[i].1.as_ref().expect("a pass begun");
+                    *seen = live.seen().max(*seen);
+                    return Err(e);
+                }
+                i += 1;
+            }
+            Err(e @ (GaveUp::Nodes | GaveUp::Ids | GaveUp::Memory)) => {
+                spent += work_of(&runs[i]);
+                runs[i].1 = None;
+                // An order the pool refused beside another may fit alone.
+                if e == GaveUp::Memory && runs.iter().any(|run| run.1.is_some()) {
+                    spent += drop_waiting(&mut runs, i);
+                    continue;
+                }
+                why = e;
+                runs.remove(i);
+            }
+            Err(e) => return Err(e),
+        }
     }
+    Err(why)
+}
+
+/// Drops the passes of `runs` but that of run `i`; the work they had done.
+fn drop_waiting(runs: &mut [Run], i: usize) -> u128 {
+    let waiting = runs.iter_mut().enumerate().filter(|&(j, _)| j != i);
+    waiting
+        .filter_map(|(_, run)| run.1.take())
+        .map(|live| live.work())
+        .sum()
 }
 
 /// The refinement `reach_seen` learns groups by.
@@ -674,28 +893,18 @@ pub(super) fn refinement() -> Refine {
     }
 }
 
-/// `reach_seen` in `order` alone, held to its `shadow` twin.
-pub(super) fn reach_in(
-    ts: &TransitionSystem,
-    budget: Budget,
-    refine: Refine,
-    order: Order,
-    memory: Option<&'static MemoryPool>,
-    seen: &mut u128,
-) -> Result<Reached, GaveUp> {
-    let got = reach_refined(ts, budget, refine, order, memory, seen);
-    #[cfg(feature = "shadow")]
-    reference::twin(ts, budget, order, &got);
-    #[cfg(feature = "shadow")]
-    reference::split_twin(ts, budget, refine, order, &got);
-    got
-}
-
 /// Whether a `shadow` build splits every action into its groups per binding from the start,
 /// so that the readers and the certificate of the cones at small bounds read the groups per
 /// binding beside their twins: `RDRA_ISH_FORCE_SPLIT`. A release build never does.
 fn forced_split() -> bool {
     cfg!(feature = "shadow") && std::env::var_os("RDRA_ISH_FORCE_SPLIT").is_some()
+}
+
+/// Whether a `shadow` build closes every set in one pass from the initial states
+/// (`live.rs`), the cost guard's cones among them, so that the pass is held to its twins at
+/// small bounds: `RDRA_ISH_FORCE_LIVE`. A release build never does.
+fn forced_live() -> bool {
+    cfg!(feature = "shadow") && std::env::var_os("RDRA_ISH_FORCE_LIVE").is_some()
 }
 
 /// `reach`, with `Group::of`'s groups split into groups per binding as `refine` says, the
@@ -711,6 +920,7 @@ pub(super) fn reach_with(
 }
 
 /// `reach_with`, charged to `memory`, with `seen` as `reach_seen` sets it.
+#[cfg(any(test, feature = "shadow"))]
 pub(super) fn reach_refined(
     ts: &TransitionSystem,
     budget: Budget,
@@ -719,6 +929,35 @@ pub(super) fn reach_refined(
     memory: Option<&'static MemoryPool>,
     seen: &mut u128,
 ) -> Result<Reached, GaveUp> {
+    match rounds(ts, budget, refine, order, memory, seen)? {
+        Begun::Closed(r) => Ok(*r),
+        Begun::Live(mut live) => {
+            live.go(budget.work)?;
+            live.finish()
+        }
+    }
+}
+
+/// How the rounds of `rounds` ended.
+enum Begun<'a> {
+    /// A round found no new projection.
+    Closed(Box<Reached>),
+    /// The cost guard no longer applies: the pass that closes the set, not begun yet.
+    Live(Box<Live<'a>>),
+}
+
+/// The set of `ts` round by round: each round projects the set onto every group's reads, asks
+/// the projections it did not ask before and saturates the set under the relations built
+/// again from every move learned. With `budget.live` the rounds end once the cost guard no
+/// longer applies, and `Live` closes the set from theirs.
+fn rounds<'a>(
+    ts: &'a TransitionSystem,
+    budget: Budget,
+    refine: Refine,
+    order: Order,
+    memory: Option<&'static MemoryPool>,
+    seen: &mut u128,
+) -> Result<Begun<'a>, GaveUp> {
     let meter = Meter::new(memory);
     let refused = |fits: bool| if fits { Ok(()) } else { Err(GaveUp::Memory) };
     // Why a diagram is `full`: the pool refused it, or the set's diagram made the nodes the
@@ -735,6 +974,13 @@ pub(super) fn reach_refined(
     let (mut groups, supports): (Vec<Group>, Vec<Vec<usize>>) = Group::of(ts).into_iter().unzip();
     let layout = match order {
         Order::Actions => Layout::of(ts, &supports),
+        Order::Ways => {
+            let flat = Layout::of(ts, &supports);
+            let ways = way_reads(ts, &groups, &supports, &flat);
+            let bytes = (ways.iter()).map(|s| vec::<usize>(s.capacity()) + vec::<Vec<usize>>(1));
+            refused(scratch.set(bytes.sum()))?;
+            Layout::ordered(ts, super::order::sift(flat.top_first, &ways))
+        }
         Order::Bindings => {
             let fine = binding_supports(ts, &groups, &supports);
             let bytes = (fine.iter()).map(|s| vec::<usize>(s.capacity()) + vec::<Vec<usize>>(1));
@@ -762,21 +1008,7 @@ pub(super) fn reach_refined(
     }
     let (mut refined, mut lifted) = (0, 0);
     if refine == Refine::Always {
-        let mut out = Vec::with_capacity(groups.len());
-        for g in groups {
-            match g.kind {
-                Kind::Step(act) => match parts_of(ts, act, &layout) {
-                    Some((parts, ways)) => {
-                        refined += 1;
-                        lifted += ways;
-                        out.extend(parts);
-                    }
-                    None => out.push(g),
-                },
-                _ => out.push(g),
-            }
-        }
-        groups = out;
+        (groups, refined, lifted) = split_all(ts, groups, &layout);
     }
     // Per group, the projections past which `Refine::Asked` weighs splitting it.
     let mut weigh_at: Vec<u128> = (groups.iter())
@@ -796,25 +1028,7 @@ pub(super) fn reach_refined(
         .collect();
     rows.sort_unstable();
     let mut cur = m.of_rows(&rows.iter().map(Vec::as_slice).collect::<Vec<_>>());
-    let mut learner = Learner {
-        ts,
-        fills: match inits.first() {
-            Some(first) => {
-                let a = first.0.to_vec();
-                let b = (0..w)
-                    .map(|c| id8((usize::from(a[c]) + 1) % layout.dom[c]))
-                    .collect();
-                [a, b]
-            }
-            None => [vec![0; w], vec![0; w]],
-        },
-        scratch: State(vec![0u8; w].into_boxed_slice()),
-        dom: &layout.dom,
-        events: Vec::new(),
-        event_of: HashMap::default(),
-        loops: Vec::new(),
-        heap: 0,
-    };
+    let mut learner = Learner::new(ts, &layout.dom, inits.first());
     let (mut rels, mut roots) = (Rels::new(), Vec::new());
     // The moves a split event's class part misses, of the last relations built (`split.rs`).
     let mut fails: Vec<u32> = Vec::new();
@@ -832,6 +1046,34 @@ pub(super) fn reach_refined(
         refused(scratch.set(m.walk_bytes::<(u32, Option<u128>)>()))?;
         let count = m.count(cur).ok_or(GaveUp::Count)?;
         *seen = count;
+        if budget.live && (forced_live() || !budget.guards(count)) {
+            drop((asked_slot, learned_slot, scratch));
+            // The pass learns anew, one binding or way at a time: what the rounds asked is at
+            // most what the guard let through.
+            let groups = (groups.into_iter())
+                .map(|g| Group {
+                    asked: HashSet::default(),
+                    ..g
+                })
+                .collect();
+            let (groups, split, ways) = match refine {
+                Refine::Never => (groups, 0, 0),
+                _ => split_all(ts, groups, &layout),
+            };
+            let learner = Learner::new(ts, &layout.dom, inits.first());
+            let before = Before {
+                calls,
+                recanon_calls,
+                class_calls,
+                rounds,
+                relwork,
+                refined: refined + split,
+                lifted: lifted + ways,
+            };
+            return Ok(Begun::Live(Box::new(Live::new(
+                ts, layout, order, m, cur, learner, groups, splits, before,
+            ))));
+        }
         let mut fresh = 0usize;
         let mut gi = 0;
         while gi < groups.len() {
@@ -912,6 +1154,7 @@ pub(super) fn reach_refined(
                     refused(asked_slot.set(others + asked_bytes(std::slice::from_ref(g))))?;
                 }
             }
+            learner.grown.clear();
             scratch.set(0);
             drop(p);
             refused(learned_slot.set(learner.bytes()))?;
@@ -933,45 +1176,23 @@ pub(super) fn reach_refined(
                 return Err(GaveUp::Cost);
             }
         }
-        rels = Rels::metered(Some(&meter));
-        roots = Vec::with_capacity(learner.events.len());
-        for e in &learner.events {
-            let reads = &groups[e.group].reads;
-            // The tuples `relation` sorts, one pair per support cell.
-            let support = reads.len() + e.written.len();
-            let tuple = size_of::<Vec<(Option<u8>, u8)>>() as u64 + boxed(2 * support);
-            refused(scratch.set(e.tuples.len() as u64 * tuple))?;
-            roots.push(relation(&mut rels, e, reads, &layout.level_of));
-            refused(rels.report())?;
-        }
-        if let Some(sp) = &splits {
-            let split_event =
-                |e: &Event| (groups[e.group].kind.act()).is_some_and(|a| sp.applies(a));
-            let events = &learner.events;
-            let fills = [&learner.fills[0][..], &learner.fills[1][..]];
-            let level_of = &layout.level_of;
-            let composed = compose(
+        (rels, roots, fails) = {
+            let round = Round {
                 ts,
-                sp,
-                &m,
-                cur,
-                level_of,
-                &mut rels,
-                events,
-                &split_event,
-                &roots,
-                fills,
-                &mut scratch,
-            )?;
-            refused(rels.report())?;
-            roots = composed.roots;
-            fails = composed.fails;
-            relwork += composed.work;
-        }
+                layout: &layout,
+                set: (&m, cur),
+                learner: &learner,
+                groups: &groups,
+                split: splits.as_ref(),
+            };
+            let built = round.relations(&meter, &mut scratch)?;
+            relwork += built.work;
+            (built.rels, built.roots, built.fails)
+        };
         scratch.set(0);
         // Saturation makes at most the nodes the work budget has left, so a round never passes
         // it: past them the diagram is `full`, and the next round gives up.
-        let spent = work(calls as u128, relwork, 0);
+        let spent = work(calls as u128, relwork, 0, 0);
         let left = budget.work.checked_sub(spent).ok_or(GaveUp::Budget)? / 2;
         m.make_at_most(usize::try_from(left).unwrap_or(usize::MAX));
         cur = Sat::new(&rels, &roots, w, m.meter()).saturate(&mut m, cur);
@@ -982,48 +1203,201 @@ pub(super) fn reach_refined(
         m.collect(&mut kept);
         cur = kept[0];
     }
-    // A state of the set that takes a move the class part misses has a class the tables do
-    // not hold, as the unsplit learner's `recanon` would find.
-    if (fails.iter()).any(|&f| !super::certify::image_empty(&m, &rels, cur, f)) {
-        return Err(GaveUp::Class);
-    }
-    let fill = learner.fills[0].clone();
-    refused(scratch.set(m.walk_bytes::<(u32, Option<u128>)>()))?;
-    let count = m.count(cur).ok_or(GaveUp::Count)?;
     drop(scratch);
-    Ok(Reached {
-        count,
-        work: work(calls as u128, relwork, m.made()),
-        nodes: m.made(),
-        peak: m.peak(),
-        mdd: m,
-        root: cur,
-        top_first: layout.top_first,
-        level_of: layout.level_of,
-        asked: groups
-            .iter_mut()
-            .map(|g| std::mem::take(&mut g.asked))
-            .collect(),
-        groups: groups
-            .into_iter()
-            .map(|g| (g.kind.act(), g.reads))
-            .collect(),
-        events: learner.events,
-        rels,
-        roots,
-        loops: learner.loops,
-        fill,
+    let learned = Learned {
+        layout,
+        order,
+        m,
+        cur,
+        learner,
+        groups,
+        split: splits.is_some(),
+        held: [asked_slot, learned_slot],
+        built: Built {
+            rels,
+            roots,
+            fails,
+            work: 0,
+        },
+        steps: None,
+    };
+    let spent = Before {
         calls,
         recanon_calls,
         class_calls,
         rounds,
         relwork,
-        held: [asked_slot, learned_slot],
         refined,
         lifted,
-        order,
-        split: splits.is_some(),
-    })
+    };
+    learned.reached(spent).map(|r| Begun::Closed(Box::new(r)))
+}
+
+/// What the engine asked and built so far on the way to a set.
+#[derive(Clone, Copy)]
+struct Before {
+    calls: usize,
+    recanon_calls: usize,
+    class_calls: usize,
+    rounds: usize,
+    relwork: u128,
+    refined: usize,
+    lifted: usize,
+}
+
+/// A closed set, every projection of it asked, with the relations of what was learned.
+struct Learned<'a> {
+    layout: Layout,
+    order: Order,
+    m: Mdd,
+    cur: u32,
+    learner: Learner<'a>,
+    groups: Vec<Group>,
+    split: bool,
+    held: [Slot; 2],
+    built: Built,
+    /// The steps of the pass that closed the set; `None` when the rounds did.
+    steps: Option<u128>,
+}
+
+impl Learned<'_> {
+    /// The set as the readers read it, unless a state of it takes a move the class part misses:
+    /// its class is not in the reduction's tables, as the unsplit learner's `recanon` would
+    /// find.
+    fn reached(self, spent: Before) -> Result<Reached, GaveUp> {
+        let Learned {
+            layout,
+            order,
+            m,
+            cur,
+            learner,
+            mut groups,
+            split,
+            held,
+            built,
+            steps,
+        } = self;
+        let live = steps.is_some();
+        let Built {
+            rels, roots, fails, ..
+        } = built;
+        if (fails.iter()).any(|&f| !super::certify::image_empty(&m, &rels, cur, f)) {
+            return Err(GaveUp::Class);
+        }
+        let mut scratch = held[0].meter().slot(Part::Scratch);
+        if !scratch.set(m.walk_bytes::<(u32, Option<u128>)>()) {
+            return Err(GaveUp::Memory);
+        }
+        let count = m.count(cur).ok_or(GaveUp::Count)?;
+        drop(scratch);
+        let [fill, _] = learner.fills;
+        Ok(Reached {
+            count,
+            work: work(
+                spent.calls as u128,
+                spent.relwork,
+                m.made(),
+                steps.unwrap_or(0),
+            ),
+            nodes: m.made(),
+            peak: m.peak(),
+            mdd: m,
+            root: cur,
+            top_first: layout.top_first,
+            level_of: layout.level_of,
+            asked: (groups.iter_mut())
+                .map(|g| std::mem::take(&mut g.asked))
+                .collect(),
+            groups: (groups.into_iter())
+                .map(|g| (g.kind.act(), g.reads))
+                .collect(),
+            events: learner.events,
+            rels,
+            roots,
+            loops: learner.loops,
+            fill,
+            calls: spent.calls,
+            recanon_calls: spent.recanon_calls,
+            class_calls: spent.class_calls,
+            rounds: spent.rounds,
+            relwork: spent.relwork,
+            held,
+            refined: spent.refined,
+            lifted: spent.lifted,
+            order,
+            split,
+            live,
+        })
+    }
+}
+
+/// What the relations of a set are built from.
+struct Round<'c, 'a> {
+    ts: &'a TransitionSystem,
+    layout: &'c Layout,
+    /// The diagram and the set.
+    set: (&'c Mdd, u32),
+    learner: &'c Learner<'a>,
+    groups: &'c [Group],
+    split: Option<&'c Split>,
+}
+
+/// The relations of every event learned.
+struct Built {
+    rels: Rels,
+    /// Per event, its relation.
+    roots: Vec<u32>,
+    /// The moves a split event's class part misses (`split.rs`).
+    fails: Vec<u32>,
+    /// The cells of the class relations built.
+    work: u128,
+}
+
+impl Round<'_, '_> {
+    /// The relations, each built whole from what its event holds. `scratch` is the slot of the
+    /// tuples on the way.
+    fn relations(&self, meter: &Arc<Meter>, scratch: &mut Slot) -> Result<Built, GaveUp> {
+        let refused = |fits: bool| if fits { Ok(()) } else { Err(GaveUp::Memory) };
+        let (events, groups, level_of) = (&self.learner.events, self.groups, &self.layout.level_of);
+        let mut rels = Rels::metered(Some(meter));
+        let mut roots = Vec::with_capacity(events.len());
+        for e in events {
+            let reads = &groups[e.group].reads;
+            // The tuples `relation` sorts, one pair per support cell.
+            let support = reads.len() + e.written.len();
+            let tuple = size_of::<Vec<(Option<u8>, u8)>>() as u64 + boxed(2 * support);
+            refused(scratch.set(e.tuples.len() as u64 * tuple))?;
+            roots.push(relation(&mut rels, e, reads, level_of));
+            refused(rels.report())?;
+        }
+        let (mut fails, mut work) = (Vec::new(), 0);
+        if let Some(sp) = self.split {
+            let split_event =
+                |e: &Event| (groups[e.group].kind.act()).is_some_and(|a| sp.applies(a));
+            let [a, b] = &self.learner.fills;
+            let composed = compose(
+                self.ts,
+                sp,
+                self.set.0,
+                self.set.1,
+                level_of,
+                &mut rels,
+                events,
+                &split_event,
+                &roots,
+                [a, b],
+                scratch,
+            )?;
+            refused(rels.report())?;
+            (roots, fails, work) = (composed.roots, composed.fails, composed.work);
+        }
+        Ok(Built {
+            rels,
+            roots,
+            fails,
+            work,
+        })
+    }
 }
 
 /// The cells of `act`'s `Plan::reads`, ascending.
@@ -1055,11 +1429,22 @@ pub(super) fn projection(m: &Mdd, root: u32, cells: &[usize], level_of: &[usize]
 /// The relation of event `e`, over the cells its group reads and the cells it writes;
 /// `level_of` gives each cell's level.
 pub(super) fn relation(rels: &mut Rels, e: &Event, reads: &[usize], level_of: &[usize]) -> u32 {
+    relation_of(rels, e, 0, reads, level_of)
+}
+
+/// `relation` of the tuples of `e` from the `from`th on.
+fn relation_of(
+    rels: &mut Rels,
+    e: &Event,
+    from: usize,
+    reads: &[usize],
+    level_of: &[usize],
+) -> u32 {
     let mut support: Vec<usize> = reads.to_vec();
     support.extend(e.written.iter().filter(|c| !reads.contains(c)));
     support.sort_by_key(|&c| std::cmp::Reverse(level_of[c]));
     let levels: Vec<usize> = support.iter().map(|&c| level_of[c]).collect();
-    let mut tuples: Vec<Vec<(Option<u8>, u8)>> = (e.tuples.iter())
+    let mut tuples: Vec<Vec<(Option<u8>, u8)>> = (e.tuples[from..].iter())
         .map(|(key, values)| {
             (support.iter())
                 .map(|c| {
@@ -1083,7 +1468,7 @@ struct Learner<'a> {
     /// The two fills of the cells outside a projection.
     fills: [Vec<u8>; 2],
     scratch: State,
-    dom: &'a [usize],
+    dom: Vec<usize>,
     events: Vec<Event>,
     /// Per (group, binding, written cells), its index in `events`, which keeps the order the
     /// events were first learned in.
@@ -1093,9 +1478,38 @@ struct Learner<'a> {
     /// The bytes held by what `events`, `event_of` and `loops` point to, added as each is
     /// pushed and counted again when a group is forgotten (`forget`), so the sum stays exact.
     heap: u64,
+    /// The events that gained a tuple, each once a tuple, since `live.rs` last emptied it.
+    grown: Vec<usize>,
 }
 
-impl Learner<'_> {
+impl<'a> Learner<'a> {
+    /// A learner of `ts`, whose cells have `dom` values, that learned nothing; `first` is an
+    /// initial state.
+    fn new(ts: &'a TransitionSystem, dom: &[usize], first: Option<&State>) -> Learner<'a> {
+        let w = ts.width;
+        let fills = match first {
+            Some(first) => {
+                let a = first.0.to_vec();
+                let b = (0..w)
+                    .map(|c| id8((usize::from(a[c]) + 1) % dom[c]))
+                    .collect();
+                [a, b]
+            }
+            None => [vec![0; w], vec![0; w]],
+        };
+        Learner {
+            ts,
+            fills,
+            scratch: State(vec![0u8; w].into_boxed_slice()),
+            dom: dom.to_vec(),
+            events: Vec::new(),
+            event_of: HashMap::default(),
+            loops: Vec::new(),
+            heap: 0,
+            grown: Vec::new(),
+        }
+    }
+
     /// The bytes what the engine learned holds.
     fn bytes(&self) -> u64 {
         self.heap
@@ -1186,6 +1600,7 @@ impl Learner<'_> {
                     });
                     self.events.len() - 1
                 });
+            self.grown.push(at);
             let tuples = &mut self.events[at].tuples;
             let cap = tuples.capacity();
             tuples.push((key.into(), values.into()));

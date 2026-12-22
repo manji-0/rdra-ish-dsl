@@ -1660,7 +1660,7 @@ partitioned from its run as above. An `X` that reaches the cap goes to the symbo
 (`symbolic::s_partition_within`): the engine's own, and, on a set of at most
 states explicit BFS can finish (`symbolic/fit.rs::Room::fits`, with the moves read off the set), the refinement's, which stops once its map stores,
 counted over every round and compaction, have made more than one node per two states and
-50,000 more (`symbolic/partition/mod.rs::refine_within`, `Stop::Cost`). When the engine
+50,000 more (`symbolic/partition/mod.rs::refine_within`, `Stop::Cost`). The refinement also stops once those nodes, 2 units each, spend what the engine left of the work budget of `X` (`Stop::Work`), a limit as the engine's own. When the engine
 finishes `X` and the refinement finishes, its classes are read off the engine's set
 (`reduce/partition/symbolic.rs::Classes::of_symbolic`). An `X` the guard stops (`NoPartition::Cost`) runs explicitly under the caps where explicit BFS can finish it
 (`targets.rs::guard_capped`: a state cap of the cost cap `symbolic/fit.rs::cost_cap()` (8,000,000) or `Room::most_states`, whichever is less, and half the command's room): a run that ends is partitioned from, and one those caps stop

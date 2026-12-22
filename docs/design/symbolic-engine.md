@@ -111,7 +111,9 @@ Decided 2026-12-06 (#256):
   semantics; the engine adds no second interpreter.
 - **Saturation.** The engine computes the fixpoint by saturation (Ciardo et al., TACAS 2001),
   and learns relations on the fly as new projections appear (Blom, van de Pol and Weber,
-  CAV 2010).
+  CAV 2010). While the cost guard applies it learns in rounds: each round projects the whole
+  set, asks what is new, builds every relation again and saturates the set anew. Past the
+  guard it closes the set in one pass ([One pass past the guard](#one-pass-past-the-guard)).
 - **Collection.** After each round the diagram drops every node the round's set does not
   reach and numbers the rest anew (`Mdd::collect`), so the nodes held between rounds are the
   set's. The pool bounds the nodes held, and the work budget those made
@@ -168,6 +170,12 @@ Decided 2026-12-06 (#256):
     goes on.) In a `shadow` build
     the reader is held to the whole projection wherever that stays within `ROW_CAP`
     (`symbolic_invariants`).
+  - The deadlock reader's closure is a saturation backward, held within the states at the open
+    value (Zhao and Ciardo, ATVA 2009; `Ops::closed`), over one relation a level as in
+    [the pass](#one-pass-past-the-guard). It makes no node outside those states. The chaotic
+    iteration it replaces took the pre-image of each event's relation over all of R, round
+    after round, and is its twin (`symbolic_stuck`). On insurance-claim-ops' `Investigation`
+    cone at three instances the reader fell from about 20 s to under 1 s.
   - The deadlock reader makes the sets of one open value and slot in the set's diagram,
     which are of no use to the next pair, so after each pair the diagram drops every node R does
     not reach (`Mdd::collect`) and the reader's memos go with it. Without that, the nodes of
@@ -180,7 +188,7 @@ Decided 2026-12-06 (#256):
     cap applies but the most a node's number and its children's offset, both `u32`, can name
     (`Mdd::id_room`). On insurance-claim-ops' Claim cone at `--instance-count 3` one pair alone
     holds 4.6 M nodes. What bounds the reader's time is the pool, and a cone it stops in the
-    bindings' order is read again in the actions' (`decide`).
+    one order is read again in another ([Variable order](#variable-order)).
   - With the three changes above, insurance-claim-ops at `--instance-count 3` (`verify
     --no-prove --entity E`, macOS, 2026-12-07) finishes `Claim` in 157 s at 3.4 GB,
     `Settlement` in 59 s at 1.8 GB, `Payment` in 69 s at 2.6 GB and `Investigation` in 49 s
@@ -212,6 +220,48 @@ Decided 2026-12-06 (#256):
     (`drop_unreadable_checks`), and an S action writes no T entity. The deadlock check takes
     every relation, the class moves' and the recanon groups' included, as `leave_cells` takes
     every edge.
+
+### One pass past the guard
+
+The rounds end once the cost guard no longer applies (`learn::rounds`), and one pass of
+saturation closes the set from theirs (`learn/live.rs`), learning as it goes (Meijer and van
+de Pol, NFM 2019). On a large set the rounds spent most of their time on sets of the way:
+insurance-claim-ops' `Investigation` cone at three instances took 15 rounds and made 7.29 M
+nodes, and its closed set needs far fewer.
+
+- **A saturated node is done.** A group is asked at the level of its highest read, on the
+  children of the node there, before that node is saturated for good. Every projection of a
+  saturated node was asked, so a move learned later starts from a projection no saturated node
+  holds, and no memo of the pass is ever void.
+- **One relation a level.** The relations of the events whose top is one level are merged
+  into one (`Rels::merge`), which spells out the levels only some of them step. An image is
+  then saturated once for the level, not once per event.
+- **One walk for every group.** Whether a node holds a projection not asked yet is read in
+  one walk down the node beside all that the groups asked (`learn/covers.rs::Covers`). Only a
+  node that holds one is projected, group by group, in a diagram the groups share
+  (`Projector`).
+- **What it leaves.** The groups are split into their bindings and ways from the start. Once
+  the set is closed the relations the readers read are built once, from every move learned
+  (`Live::finish`): relations built before would lack the moves the pass learned, and a reader
+  would report a deadlock that is not there.
+- **What it takes.** The whole command, on main before it and with it, with the orders'
+  turns and the two readers' changes below (`--no-prove --work 500000000 --memory 5GiB`,
+  `RDRA_JOBS=1`, Linux, 4 cores, 15 GB, up to three commands side by side, one run each,
+  2026-12-22):
+
+  | Run | Largest cone, states | Before | With it |
+  |---|---:|---|---|
+  | insurance-claim-ops `Investigation`, three instances | 6,039,844,951,671 | 106 s, 0.93 GB | 20 s, 0.28 GB |
+  | the same, four instances | 1,238,312,303,535,497,879 | not decided at the memory limit, 690 s | decided at 90 M units, 146 s, 4.45 GB |
+  | oidc-auth `Interaction`, three instances | 49,199,418,898,676,045 | engine out of memory after 188 s, then no result from BFS when stopped at 1,200 s | decided at 61 M units, 127 s, 3.17 GB |
+
+  At five instances insurance-claim-ops' cone spends the 5 × 10^8 units and stays undecided:
+  the projections asked, not the nodes, are what grows there (5.6 of the 5.8 GB held).
+- **Twin.** Under `shadow` the rounds close the same set again, up to 10 M units of work, and
+  the pass's set must have their count and their diagram (`symbolic_live`). A set past that
+  is counted by no twin, but by explicit BFS where it runs beside. `RDRA_ISH_FORCE_LIVE`, in a
+  `shadow` build alone, starts the pass at the initial states of every cone, so that small
+  cones run it.
 
 ### The recanon split
 
@@ -310,7 +360,7 @@ have far fewer distinct projections onto one binding's cells than onto the actio
 - **Why on demand.** Split from the start (by an estimate of each group's projections from
   its cells' domains), the samples' cones at their `// expect` flags gained nothing:
   clinic-ops' 29 cones took 1.80 s of engine time against 1.46 s on one group per action,
-  since each group projects the set once a round and once more in the certificate. A split
+  since in the rounds each group projects the set once a round. A split
   on demand looks at the set it has, and pays only where the projections grow. At the
   `// expect` flags it splits one action of one cone (patent-ops' reduced cone of 1.3 M
   states); the samples' output, decisions and instructions retired (within 0.5%) are main's.
@@ -398,7 +448,7 @@ them whether a cone ends within the work budget and the memory pool. It changes 
 count: each round asks the same projections in any order, so `calls`, `rounds` and the count
 after each round are the same, and only the diagram's nodes differ.
 
-- **Two orders.** FORCE (`order.rs`) moves each cell to the mean of the centres of the
+- **Three orders.** FORCE (`order.rs`) moves each cell to the mean of the centres of the
   supports that hold it. It is a local search, and which local minimum it finds depends on
   the supports it moves the cells by:
   - `Order::Actions`: each action's whole support, every slot of each variable its params and
@@ -406,27 +456,40 @@ after each round are the same, and only the diagram's nodes differ.
   - `Order::Bindings`: one support per binding of each `Step` action with at most
     `MOST_BINDINGS` bindings (`TransitionSystem::step_cells`), and the whole support of any
     other group (`binding_supports`). This pulls the cells of one row together.
-- **The choice.** `Order::of` computes both and keeps the one under which the actions' whole
-  supports span the fewest levels in all, the sum over the supports of the levels between
-  their top and bottom cell: the cost FORCE lowers. A tie keeps `Actions`. The choice is a
-  function of the system alone, so the `shadow` twin of the groups per binding, which learns
-  the same system on one group per action, lays it out in the same order.
-- **The fallback.** Whatever stops for its nodes or at the pool in the `Bindings` order runs
-  again in the `Actions` order: the set (`reach_seen`), a cone whose set, certificate or
-  readers stopped there (`fallback=wide` or `gave_up_nodes`, `gave_up_memory`; `decide`), and
-  a partition of S (`partition::refine`, in `s_partition`). A set stops for its nodes when the
-  nodes it made take its work past the budget while its projections and relations alone fit
-  ([the work budget](#the-work-budget)): only the nodes depend on the order. A cone the `Actions` order
-  decides is therefore still decided, in the same count, and the order costs such a cone at
-  most the run that stopped. `Order::of` builds the bindings' supports before the engine's
-  meter exists; a set learned in that order charges its copy of them to the pool's scratch
-  part. `RDRA_ISH_SYMBOLIC_ORDER=actions` lays every system out in the `Actions` order.
+  - `Order::Ways`: the `Actions` order, then sifted (`order::sift`): each cell in turn moves to
+    the place where the reads of the actions' ways (`way_reads`, each distinct set once) span
+    the fewest levels in all, until none moves. FORCE stops at a layout where every cell sits at
+    its mean; sifting goes on from there. On oidc-auth's `Interaction` cone at two instances it
+    took the set from 91 k nodes made to 28 k, and at three it is the one order measured that
+    closes the set of 4.92 × 10^16 states within 10^8 units.
+- **The first order.** `Order::of` computes the first two and puts first the one under which
+  the actions' whole supports span the fewest levels in all, the sum over the supports of the
+  levels between their top and bottom cell: the cost FORCE lowers. A tie puts `Actions` first.
+  It is a function of the system alone.
+- **The orders take turns.** No score told which order wins. On insurance-claim-ops'
+  `Investigation` at three instances the order of `Order::of` makes 289 k nodes and `Ways`
+  828 k; on oidc-auth it is the other way round, by more; and the sets of the first rounds do
+  not foretell it. So past the cost guard the orders take turns (`learn::reach_among`): each
+  pass goes on for a share of work, 8 M units at first and four times as much each time round,
+  then waits with its memos, and the first to close the set ends the race. They share one work
+  budget, and the work of all counts. The turns are measured in work, so which order wins does
+  not depend on the machine. Most sets close in the first turn, and then the other orders never
+  start.
+- **Memory.** A waiting pass holds its memos. When the pool has no room for the running pass
+  to grow four times over, or refuses it, the waiting passes give theirs back and start over at
+  their next turn.
+- **The fallback.** A certificate or a reader that stops at the pool, or at the most nodes a
+  number names, on the set closed in one order is read again on the set closed in another
+  (`decide`), and so is the refinement of an S (`s_partition_within`). `Order::of` builds the
+  bindings' supports before the engine's meter exists; a set learned in that order charges its
+  copy of them to the pool's scratch part. `RDRA_ISH_SYMBOLIC_ORDER=actions` lays every system
+  out in the `Actions` order alone.
 - **No twin.** The order is a choice between two layouts of the same set, not a faster path
   to the same result, so it has no `reference.rs` twin. Each order is held to explicit BFS by
-  the engine's tests (`the_engine_reaches_what_explicit_bfs_reaches` runs both), and the
+  the engine's tests (`the_engine_reaches_what_explicit_bfs_reaches` runs all three), and the
   `shadow` twin of the groups per binding learns its reference in the order the set was
   learned in.
-- **Why this score.** At three instances (`RDRA_JOBS=1`, node cap raised to 40 M to see past
+- **Why this score for the first order.** At three instances (`RDRA_JOBS=1`, node cap raised to 40 M to see past
   the default), the order with the smaller span held fewer nodes on every system measured
   but one, where the two were within 3 %:
 
@@ -456,7 +519,7 @@ case it hands the cone to explicit BFS, which then runs as today.
 
 | Case | What happens |
 |---|---|
-| The engine's work passes its budget (`--work`, by default 5 × 10^8 units; `fallback=gave_up_budget`, or `gave_up_nodes` when the nodes it made take it past; see [the work budget](#the-work-budget)) | Explicit BFS, after the `Actions` order on `gave_up_nodes`. Where the engine had counted more states than explicit BFS can finish, or its capped run after the cost guard had stopped, that run stops at the cost cap ([where explicit BFS can finish](#where-explicit-bfs-can-finish)). When it stops, the cone is `not decided` and names the budget beside where BFS stopped (`WorkStop`). A run the default budget stops had spent 57 to 375 s where measured. No cone of the samples at their `// expect` flags comes within 1% of it. |
+| The engine's work passes its budget (`--work`, by default 5 × 10^8 units; `fallback=gave_up_budget`, or `gave_up_nodes` when the nodes it made take it past; see [the work budget](#the-work-budget)) | Explicit BFS. Where the engine had counted more states than explicit BFS can finish, or its capped run after the cost guard had stopped, that run stops at the cost cap ([where explicit BFS can finish](#where-explicit-bfs-can-finish)). When it stops, the cone is `not decided` and names the budget beside where BFS stopped (`WorkStop`). A run the default budget stops had spent 57 to 375 s where measured. No cone of the samples at their `// expect` flags comes within 1% of it. |
 | The engine's work passes the cost guard (`fallback=gave_up_cost`) | Explicit BFS where it can finish the cone; where it cannot, the engine again, without the guard. See [where explicit BFS can finish](#where-explicit-bfs-can-finish). |
 | A reader finds a violated rule, a violated assert or a deadlock | The engine prints it, with a trace it found on the set and, for a deadlock, the exits read over the states the stuck one reaches ([Stage 4: traces](#stage-4-traces)). A run a later pass reads gets here only where explicit BFS cannot finish it, and the later pass reads the traced violations as a complete explicit run's. Explicit BFS (`fallback=found_<reader>`) when the run stops once every check fails and every check it evaluates is broken: explicit BFS stops such a run at its first violation of the last check and prints the states it reached by then, which the set does not tell. |
 | A reader finds a state no state holds, an arm never taken or a vacuous check | Where explicit BFS can finish the cone, explicit BFS (`fallback=found_<reader>`), which prints it; when that run stops at the memory limit all the same, the engine decides the cone as one explicit BFS cannot finish (see [where explicit BFS can finish](#where-explicit-bfs-can-finish)). Where it cannot, the engine prints it as a complete explicit run would: the readers read each whole on the set (`ValueWitness::Missing`, `Taken::Never`, `VacuousRule`), and none needs a trace. A cone of 9,663,774,721 states with a vacuous rule, which explicit BFS had not ended after 2 h 44 min, is decided in under 1 s. |
@@ -510,7 +573,7 @@ The engine does at most `verify --work` units of work (`Caps::work`; by default 
 (`symbolic::work_of`, `s_work_of`, `learn::Budget::run`, `s_partition_within`), counted in the cost guard's units
 ([the cost guard](#the-cost-guard)) with a node term (`learn::work`):
 
-`2 × projections + relation cells / 40 + 2 × nodes made`
+`2 × projections + relation cells / 40 + 2 × nodes made + steps of the pass`
 
 - **What it bounds.** The time of a run the engine cannot finish, as `--memory` bounds what
   its structures hold ([the engine's own memory](#the-engines-own-memory)). Both count, so a
@@ -530,14 +593,26 @@ The engine does at most `verify --work` units of work (`Caps::work`; by default 
   its settings, then where BFS stopped (`work.rs::WorkStop`). A run `--max-states` stopped keeps
   its own reason: the set holds more states than the cap, where the engine stops under any
   budget. A cone decided on the way says nothing of it.
+- **The steps of the pass.** [The pass](#one-pass-past-the-guard) weighs three quarters of a
+  unit for each image and each relation node made, and a quarter for each entry of the walks'
+  memos (`Live::steps`). An image took about 0.75 µs and a step of a walk 0.3 µs
+  on oidc-auth's `Interaction` cone at three instances.
+- **The refinement of an S.** It may spend what the engine left of the S's budget, 2 units for
+  each node its map stores make (`S_NODE_WORK`), as for a node of the set. Past it the S has no
+  partition (`Stop::Work`, `NoPartition::Work`), as when the engine itself stops there.
+  Before, no budget bounded it: on clinic-ops' `Charge` at three instances the set of an S took
+  0.7 s, and its refinement had made 11 M map nodes in the 80 s of its first round. A map node took
+  3 to 7 µs there and on food-permit-ops, more than a node of the set, as its leaves are sets
+  of blocks. The weight stays 2 so that the S of 10^9 states of food-permit-ops, whose 28,944
+  classes take 32 M map nodes, keeps its partition under the default.
 - **Where it is checked.** Before each group asks its new projections and after each round's
   relations are built, as the guard is, and within saturation: the set's diagram makes at
   most the nodes the budget has left (`Mdd::make_at_most`), so no round passes it. The nodes
   are counted as made, those `collect` dropped included, since each cost its time when made.
   When the projections and relations alone pass the budget the engine gives up with
-  `gave_up_budget`. When the nodes take it past, it gives up with `gave_up_nodes`, and a run in
-  the `Bindings` order runs again in the `Actions` order, where the same set may take fewer
-  nodes ([Variable order](#variable-order)).
+  `gave_up_budget`. When the nodes take it past, it gives up with `gave_up_nodes`. The pass
+  checks as it goes, and the budget is that of all the orders together
+  ([Variable order](#variable-order)).
 - **The node term.** A node took 0.9 to 2.3 µs on the samples, and about 2 µs on
   insurance-claim-ops' `Investigation` cone at three instances, whose 7.29 M nodes took 14 of
   its 16 s. The cost guard has no node term ([the cost guard](#the-cost-guard)); the budget
@@ -571,7 +646,6 @@ The engine does at most `verify --work` units of work (`Caps::work`; by default 
   `Charge` spent 275 s on one. No S measured gave a reduction past 10^8 units. With `S_WORK`
   the two commands took 440 s and 436 s, in place of 697 s and 665 s. The two budgets are not
   one sum: an S that spent it all would leave none for the cone, which the engine may decide.
-  The refinement of an S is not counted in units.
 - **Why no smaller budget.** The budget was once 50,000 projections, or one per 5,000 states
   of the set so far, whichever was more. It stopped cones the guard let through: a cone asks
   one projection per value of the cells an action reads, and an action that reads many cells
@@ -1031,8 +1105,9 @@ off, so the owner kept the cost cap as its time term (decision 10).
      passed the two-fill check.
 
   It enumerates no state: 1 walks one path per initial state, 2 walks R against itself
-  through each relation without building the image, and 3 projects R once per group, as one
-  round of the learner does. A failed certificate is a bug of the engine: the cone runs
+  through each relation without building the image, and 3 walks R once beside the projections
+  every group asked (`learn::every_asked`), which `shadow` holds to one projection of R per group
+  (`symbolic_asked`). A failed certificate is a bug of the engine: the cone runs
   explicitly (`fallback=uncertified_*`), and a `shadow` build panics with
   `shadow: symbolic::certificate:`. `RDRA_ISH_SHADOW_STATS` counts the checks
   (`symbolic_certificate`).
@@ -1644,12 +1719,13 @@ S past `MOST_STATES` now leaves its cone unreduced instead of running explicitly
 
 ## Open questions
 
-- **Building the relations once.** Each round builds every relation again from all its
-  tuples (`learn::relation`). On clinic-ops' reduced cones of 8,723 states that takes about
-  204 of their 250 ms: 20 k tuples over wide class keys, 15 rounds. Saturation takes 35 to
-  45 ms there, and the move generator 15 ms. Building only the relations of events that
-  gained tuples would cut most of that time, but these cones would still lose to explicit BFS's
-  4 ms. The cost guard weighs the rebuild (`relation cells / 40`), so its weight must change
-  with it.
+- **Building the relations once under the guard.** While the cost guard applies, each round
+  still builds every relation again from all its tuples (`learn::relation`); past it
+  [the pass](#one-pass-past-the-guard) does not. On clinic-ops' reduced cones of 8,723 states
+  the rebuild takes about 204 of their 250 ms: 20 k tuples over wide class keys, 15 rounds.
+  These cones would still lose to explicit BFS's 4 ms, and the guard weighs the rebuild
+  (`relation cells / 40`), so its weight must change with it.
+- **The refinement of an S.** With the set of an S closed in a second or less, its refinement
+  is what takes the time: each round computes every signature again.
 - **Liveness on sets.** Liveness stays explicit unless a later measurement shows it worth
   moving.

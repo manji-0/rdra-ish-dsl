@@ -38,6 +38,17 @@
 
 ### Changed
 
+- The symbolic engine closes a large set in one pass that learns the moves as it goes, in place
+  of rounds that each built every relation and saturated the whole set again; it tries up to
+  three orders of the cells in turns, within one work budget; and it reads deadlocks and checks
+  its certificate in one walk each. insurance-claim-ops' `Investigation` at three instances
+  (6.04 × 10^12 states) takes 20 s in place of 106 s, and at four (1.24 × 10^18 states) it is
+  decided in 146 s, where it ended `not decided` after 690 s (`--memory 5GiB`, 4 cores). A cone
+  within the cost guard runs as before
+  ([one pass past the guard](docs/design/symbolic-engine.md#one-pass-past-the-guard)).
+- The work budget of the sub-lifecycle a reduction reads now bounds the merging of its states
+  into classes too, 2 units a map node; before, only `--memory` did. A stop there leaves the
+  cone unreduced ([work budget](docs/cli-reference.md#work-budget)).
 - `verify` decides a `can_reach` on the symbolic engine's set, as it does the entity cones, so a
   cone BFS cannot finish no longer ends `not decided`. `can_reach_met.rdra` at 6 instances,
   17,895,697 states, takes 0.03 s in place of 25 s, and at 7, 286,331,153 states, is decided

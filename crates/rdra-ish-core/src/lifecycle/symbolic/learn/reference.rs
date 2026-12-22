@@ -51,6 +51,85 @@ impl Group {
     }
 }
 
+/// Holds `got`, what `reach` made of `ts` in `order`, to each of its `shadow` twins.
+#[cfg(feature = "shadow")]
+pub(super) fn twins(
+    ts: &TransitionSystem,
+    budget: super::Budget,
+    refine: super::Refine,
+    order: super::Order,
+    got: &Result<super::Reached, super::GaveUp>,
+) {
+    // The twins learn in rounds, whether or not `got` was closed in one pass.
+    let rounds = super::Budget {
+        live: false,
+        ..budget
+    };
+    if budget.live {
+        live_twin(ts, rounds, refine, order, got);
+    }
+    twin(ts, rounds, order, got);
+    split_twin(ts, rounds, refine, order, got);
+}
+
+/// The `shadow` twin of the pass that learns as it saturates (`live.rs`): `reach` of `ts` in
+/// rounds, which the pass replaces past the cost guard, without the guard and under at most
+/// `TWIN_WORK`. Both are the least set closed under one relation, so when both finish they are
+/// one set with one count over one order. A pass that gave up other than at a limit where the
+/// rounds finished learned a wrong move.
+#[cfg(feature = "shadow")]
+fn live_twin(
+    ts: &TransitionSystem,
+    budget: super::Budget,
+    refine: super::Refine,
+    order: super::Order,
+    got: &Result<super::Reached, super::GaveUp>,
+) {
+    use super::GaveUp;
+    /// About ten seconds of the rounds.
+    const TWIN_WORK: u128 = 10_000_000;
+    let bug = |why: &GaveUp| matches!(why, GaveUp::Inexact | GaveUp::OutOfDomain | GaveUp::Class);
+    match got {
+        Ok(r) if r.live => {}
+        Err(why) if bug(why) => {}
+        _ => return,
+    }
+    let budget = super::Budget {
+        work: TWIN_WORK,
+        cost: false,
+        ..budget
+    };
+    let names = || {
+        (ts.entities.iter())
+            .map(|e| e.id.as_str())
+            .collect::<Vec<_>>()
+    };
+    match (got, super::reach_refined(ts, budget, refine, order, None, &mut 0)) {
+        (Ok(r), Ok(w)) => {
+            assert!(
+                r.count == w.count,
+                "shadow: symbolic::live: the pass counted {} states of the cone over {:?}, the rounds {}",
+                r.count,
+                names(),
+                w.count,
+            );
+            assert!(
+                r.top_first == w.top_first
+                    && same(&r.mdd, r.root, &w.mdd, w.root, &mut Default::default()),
+                "shadow: symbolic::live: the pass's set of the cone over {:?} is not the rounds'",
+                names(),
+            );
+            crate::shadow::compared(crate::shadow::Twin::SymbolicLive);
+        }
+        (Err(why), Ok(w)) => panic!(
+            "shadow: symbolic::live: the pass gave up on the cone over {:?} ({why:?}), which the rounds finished at {} states",
+            names(),
+            w.count,
+        ),
+        _ => {}
+    }
+}
+
 /// The `shadow` twin of the groups per binding: `reach` of `ts` on `Group::of`'s groups alone
 /// (`Refine::Never`), held to `got`, the set `reach` learned, when it split a group or gave up
 /// other than at a limit. Both are the least set closed under one relation, so when both
@@ -60,7 +139,7 @@ impl Group {
 /// is the reference's own, and limits leave nothing to compare, so neither runs the reference.
 /// `RDRA_ISH_FORCE_SPLIT` splits every action (`learn::forced_split`).
 #[cfg(feature = "shadow")]
-pub(super) fn twin(
+fn twin(
     ts: &TransitionSystem,
     budget: super::Budget,
     order: super::Order,
@@ -162,7 +241,7 @@ fn same(
 /// reference finished, or one that finished where the reference gave up so, means the class
 /// part and the raw moves do not make the reduced moves.
 #[cfg(feature = "shadow")]
-pub(super) fn split_twin(
+fn split_twin(
     ts: &TransitionSystem,
     budget: super::Budget,
     refine: super::Refine,
@@ -185,6 +264,7 @@ pub(super) fn split_twin(
         cost: false,
         bfs_most: 0,
         split: false,
+        live: false,
     };
     let want = super::reach_refined(ts, whole, refine, order, None, &mut 0);
     let names = || {

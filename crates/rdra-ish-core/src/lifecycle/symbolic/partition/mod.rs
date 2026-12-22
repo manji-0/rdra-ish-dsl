@@ -454,6 +454,8 @@ pub(crate) enum Stop {
     Blocks,
     /// The map stores made more nodes than the cost guard of `refine_within` allows.
     Cost,
+    /// The map stores made more nodes than the work budget had left.
+    Work,
 }
 
 /// The partition of `r`, the engine's set of `ts`, refining the labels of `key` (cells), stable
@@ -468,18 +470,26 @@ pub(super) fn refine(
     is_rise: &[bool],
     most_blocks: usize,
 ) -> Result<SymPartition, Stop> {
-    refine_within(r, key, is_rise, most_blocks, usize::MAX)
+    refine_within(r, key, is_rise, most_blocks, usize::MAX, usize::MAX)
 }
 
-/// `refine`, stopped with `Stop::Cost` once its map stores, counted over every round and
-/// compaction, have made more than `most_made` nodes.
+/// `refine`, stopped once its map stores, counted over every round and compaction, have made
+/// more nodes than one of two caps: with `Stop::Cost` past the cost guard's, `guarded`, and
+/// with `Stop::Work` past what the work budget has left, `worked`.
 pub(super) fn refine_within(
     r: Reached,
     key: &[usize],
     is_rise: &[bool],
     most_blocks: usize,
-    most_made: usize,
+    guarded: usize,
+    worked: usize,
 ) -> Result<SymPartition, Stop> {
+    let most_made = guarded.min(worked);
+    // Why a store stopped at its cap stopped the refinement.
+    let past = |stop: Stop| match stop {
+        Stop::Cost if worked < guarded => Stop::Work,
+        stop => stop,
+    };
     let w = r.top_first.len();
     let dom: Vec<usize> = (0..w).map(|l| r.mdd.dom(l)).collect();
     // One trie per group and side: silent or rise. A class group's events are silent unless
@@ -533,7 +543,7 @@ pub(super) fn refine_within(
         heap: 0,
         slot: r.meter().slot(Part::Labels),
     };
-    let mut p = labels.walk(&r, &mut rf, r.root, w - 1, &mut Vec::new())?;
+    let mut p = (labels.walk(&r, &mut rf, r.root, w - 1, &mut Vec::new())).map_err(past)?;
     let mut blocks = labels.of.len();
     drop(labels);
     // The tries, after the labels, which may stop at the block limit first. They and the rows
@@ -683,7 +693,7 @@ pub(super) fn refine_within(
             wmap = rf.union(wmap, delta, w - 1, &mut rf.memo());
             first = false;
             if rf.m.over || r.meter().over() {
-                return Err(stop_at(&r, rf.m.costly()));
+                return Err(past(stop_at(&r, rf.m.costly())));
             }
             // Compact when the store has grown well past what it held after the last one.
             if rf.m.nodes() > 4 * live.max(100_000) {
@@ -697,7 +707,7 @@ pub(super) fn refine_within(
                 live = rf.m.nodes();
             }
             if rf.m.over || r.meter().over() {
-                return Err(stop_at(&r, rf.m.costly()));
+                return Err(past(stop_at(&r, rf.m.costly())));
             }
             if delta == ZERO {
                 break;
@@ -728,7 +738,7 @@ pub(super) fn refine_within(
         let mut m2 = Maps::new(rf.m.dom.clone(), Some(r.meter())).capped(left(spent, &rf.m));
         p = copy(&rf.m, np, w - 1, &mut m2, &mut rf.memo());
         if rf.m.over || m2.over || r.meter().over() {
-            return Err(stop_at(&r, rf.m.costly() || m2.costly()));
+            return Err(past(stop_at(&r, rf.m.costly() || m2.costly())));
         }
         if now > most_blocks {
             return Err(Stop::Blocks);
@@ -743,7 +753,7 @@ pub(super) fn refine_within(
         }
         blocks = now;
     }
-    // The readers make maps in the last store: the guard held the refinement alone.
+    // The readers make maps in the last store: the caps held the refinement alone.
     rf.m.cap = rf.m.room;
     Ok(SymPartition {
         root: p,
@@ -760,7 +770,7 @@ pub(super) fn refine_within(
     })
 }
 
-/// Why the stores stopped: the meter's refusal, else the cost guard's cap when a store
+/// Why the stores stopped: the meter's refusal, else the cap of `refine_within` when a store
 /// stopped at it (`costly`), else the most nodes a store may hold (`Maps::room`).
 fn stop_at(r: &Reached, costly: bool) -> Stop {
     match (r.meter().over(), costly) {

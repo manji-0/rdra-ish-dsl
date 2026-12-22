@@ -141,6 +141,14 @@ impl Mdd {
         table::<T>(self.lvl.len())
     }
 
+    /// Adds a level of `d` values and gives its number. A node names the level of each child, so
+    /// a level need not lie above the ones before it (`learn/live.rs`).
+    pub(super) fn add_level(&mut self, d: usize) -> usize {
+        self.dom.push(d);
+        self.cap = self.cap.min(id_room(&self.dom));
+        self.dom.len() - 1
+    }
+
     /// How many levels the diagram has.
     pub(super) fn levels(&self) -> usize {
         self.dom.len()
@@ -394,12 +402,37 @@ impl Mdd {
         r
     }
 
+    /// The rows of `a` that `b` does not hold, two sets of one level. `memo` holds the pairs
+    /// already walked.
+    pub(super) fn minus(&mut self, a: u32, b: u32, memo: &mut FastMap<(u32, u32), u32>) -> u32 {
+        if a == b || a == EMPTY {
+            return EMPTY;
+        }
+        if b == EMPTY {
+            return a;
+        }
+        if let Some(&r) = memo.get(&(a, b)) {
+            return r;
+        }
+        let l = self.level(a);
+        let ch: Vec<u32> = (0..self.dom[l])
+            .map(|v| {
+                let (x, y) = (self.kid(a, v), self.kid(b, v));
+                self.minus(x, y, memo)
+            })
+            .collect();
+        let r = self.mk(l, &ch);
+        memo.insert((a, b), r);
+        r
+    }
+
     /// How many rows the set `n` holds, `None` past `u128::MAX`.
     pub(super) fn count(&self, n: u32) -> Option<u128> {
         self.count_in(n, &mut HashMap::default())
     }
 
-    fn count_in(&self, n: u32, memo: &mut FastMap<u32, Option<u128>>) -> Option<u128> {
+    /// `count`, with `memo` holding the count of each node walked.
+    pub(super) fn count_in(&self, n: u32, memo: &mut FastMap<u32, Option<u128>>) -> Option<u128> {
         match n {
             EMPTY => return Some(0),
             ONE => return Some(1),
@@ -456,6 +489,7 @@ impl Mdd {
     }
 
     /// Each row of the set `n`, from the top down, in the order of the values.
+    #[cfg(any(test, feature = "shadow"))]
     pub(super) fn rows(&self, n: u32) -> Vec<Vec<u8>> {
         self.rows_of(n, 0)
     }

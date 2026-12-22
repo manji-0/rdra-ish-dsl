@@ -24,18 +24,21 @@
 //! moves (`eq_reach_of_least`), makes R the reachable set.
 //!
 //! No state is enumerated: 1 walks one path per initial state, 2 walks R against itself
-//! through each relation without building the image, and 3 projects R once per group, as one
-//! round of the learner does. A failed certificate is a bug of the engine: the cone runs
+//! through each relation without building the image, and 3 walks R once, beside the
+//! projections every group asked (`learn::every_asked`). A failed certificate is a bug of the engine: the cone runs
 //! explicitly, and a `shadow` build panics.
 
 use crate::fasthash::FastMap;
 use crate::lifecycle::narrow::id8;
 use crate::lifecycle::TransitionSystem;
 
-use super::learn::{compose, projection, relation, Reached, Split};
+use super::learn::{compose, every_asked, relation, Reached, Split};
 use super::mdd::{Mdd, EMPTY, ONE};
 use super::meter::Part;
 use super::saturate::{sources, Rels, IDENTITY};
+
+#[cfg(any(test, feature = "shadow"))]
+mod reference;
 
 /// The condition a set failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,8 +47,8 @@ pub(crate) enum Failed {
     Initial,
     /// The image of the set under a learned move leaves it: the event's index.
     Image(usize),
-    /// A projection of the set onto a group's reads was not asked: the group's index.
-    Asked(usize),
+    /// A projection of the set onto a group's reads was not asked.
+    Asked,
     /// A state of the set takes a split move whose class the reduction's tables do not hold,
     /// or the class part could not be built.
     Class,
@@ -113,20 +116,19 @@ pub(super) fn certify(ts: &TransitionSystem, reached: &Reached) -> Result<(), Fa
             return Err(Failed::Image(i));
         }
     }
-    for (g, (_, reads)) in reached.groups.iter().enumerate() {
-        let (p, root) = projection(&reached.mdd, reached.root, reads, &reached.level_of);
-        // A projection past its cap holds too few rows; `reach` gave up on the same projection
-        // in its last round, so a full one here is a bug too.
-        if p.full
-            || !p
-                .rows(root)
-                .iter()
-                .all(|k| reached.asked[g].contains(&k[..]))
-        {
-            return Err(Failed::Asked(g));
-        }
+    let groups = (reached.groups.iter().zip(&reached.asked)).map(|((_, reads), asked)| {
+        let levels = reads.iter().map(|&c| reached.level_of[c]).collect();
+        (levels, asked)
+    });
+    let all = every_asked(&reached.mdd, reached.root, groups);
+    #[cfg(any(test, feature = "shadow"))]
+    if !reached.meter().over() {
+        reference::check_asked(reached, all);
     }
-    Ok(())
+    match all {
+        true => Ok(()),
+        false => Err(Failed::Asked),
+    }
 }
 
 /// Whether the image of set `s` of `m` under relation `r` of `rels` is empty.

@@ -7,10 +7,10 @@
 //! does not read) to value `y`, then `child` on the next support level, or `IDENTITY` below
 //! the last.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::fasthash::FastMap;
-use crate::lifecycle::narrow::id32;
+use crate::lifecycle::narrow::{id32, id8};
 
 use super::mdd::{Mdd, EMPTY, ONE};
 use super::meter::{table, table_with, vec, Meter, Part, Slot};
@@ -113,8 +113,91 @@ impl Rels {
     }
 
     /// The top support level of relation node `r`, which is not `IDENTITY`.
-    fn level(&self, r: u32) -> usize {
+    pub(super) fn level(&self, r: u32) -> usize {
         self.lvl[r as usize]
+    }
+
+    /// The union of relations `a` and `b` over one support: it steps as either does. `memo`
+    /// holds the pairs already joined.
+    pub(super) fn unite(&mut self, a: u32, b: u32, memo: &mut FastMap<(u32, u32), u32>) -> u32 {
+        if a == b {
+            return a;
+        }
+        debug_assert!(
+            a != IDENTITY && b != IDENTITY,
+            "one support ends at one level"
+        );
+        let key = (a.min(b), a.max(b));
+        if let Some(&r) = memo.get(&key) {
+            return r;
+        }
+        debug_assert_eq!(self.level(a), self.level(b), "one support, level by level");
+        let mut of: BTreeMap<(Option<u8>, u8), u32> = (self.ents[a as usize].iter())
+            .map(|&(x, y, below)| ((x, y), below))
+            .collect();
+        for k in 0..self.ents[b as usize].len() {
+            let (x, y, below) = self.ents[b as usize][k];
+            let kid = match of.get(&(x, y)) {
+                Some(&old) => self.unite(old, below, memo),
+                None => below,
+            };
+            of.insert((x, y), kid);
+        }
+        let ents = of.into_iter().map(|((x, y), kid)| (x, y, kid)).collect();
+        let r = self.intern(self.level(a), ents);
+        memo.insert(key, r);
+        r
+    }
+
+    /// The relation that steps as `a` or as `b` does, whatever their supports: a level outside
+    /// one's support it leaves as it is, which the merge spells out where the other steps.
+    /// `dom` gives each level's values, and `memo` holds the pairs already merged. A merged
+    /// node that leaves every level as it is is `IDENTITY`, so a merge skips the levels both
+    /// relations skip.
+    pub(super) fn merge(
+        &mut self,
+        a: u32,
+        b: u32,
+        dom: &[usize],
+        memo: &mut FastMap<(u32, u32), u32>,
+    ) -> u32 {
+        if a == b {
+            return a;
+        }
+        let key = (a.min(b), a.max(b));
+        if let Some(&r) = memo.get(&key) {
+            return r;
+        }
+        let tops = [a, b].map(|r| (r != IDENTITY).then(|| self.level(r)));
+        let l = (tops[0].max(tops[1])).expect("two relations, one not the identity");
+        let mut of: BTreeMap<(u8, u8), u32> = BTreeMap::new();
+        for (r, top) in [a, b].into_iter().zip(tops) {
+            let ents: Vec<Entry> = match top == Some(l) {
+                true => self.ents[r as usize].clone(),
+                false => (0..dom[l]).map(|v| (Some(id8(v)), id8(v), r)).collect(),
+            };
+            for (x, y, below) in ents {
+                for x in sources(x, dom[l]).map(id8) {
+                    let kid = match of.get(&(x, y)) {
+                        Some(&old) => self.merge(old, below, dom, memo),
+                        None => below,
+                    };
+                    of.insert((x, y), kid);
+                }
+            }
+        }
+        let same = of.len() == dom[l] && of.iter().all(|(&(x, y), &k)| x == y && k == IDENTITY);
+        let r = match same {
+            true => IDENTITY,
+            false => {
+                let ents = (of.into_iter())
+                    .map(|((x, y), kid)| (Some(x), y, kid))
+                    .collect();
+                self.intern(l, ents)
+            }
+        };
+        memo.insert(key, r);
+        r
     }
 
     /// The join of relations `a` and `b` over the union of their supports: a move steps each
