@@ -699,6 +699,27 @@ impl Seen {
     }
 }
 
+/// The index of each state of a finished store, for a reader that comes once the run and its
+/// `Seen` are gone.
+pub(crate) struct Lookup(HashTable<u32>);
+
+impl Lookup {
+    pub(crate) fn of(states: &States) -> Lookup {
+        let row = |i: u32| hash(states.packed_row(i as usize));
+        Lookup(grown_in_store_order(states.len(), row))
+    }
+
+    /// The index of `s` in `states`, the store this was made of.
+    pub(crate) fn find(&self, states: &States, s: &StateSlice) -> Option<usize> {
+        let mut packed = Vec::new();
+        states.pack(s, &mut packed);
+        (self
+            .0
+            .find(hash(&packed), |&i| states.packed_row(i as usize) == packed))
+        .map(|&i| i as usize)
+    }
+}
+
 /// The fault `Seen::check_rows` found: row `i` of a store of `len` states is not found at `i`.
 #[cold]
 #[inline(never)]

@@ -309,6 +309,12 @@ impl Adjacency {
     /// state's component, numbered in the order the components close (a component comes
     /// before every component that reaches it), and the number of components.
     pub fn components(&self) -> (Vec<u32>, usize) {
+        self.components_within(|_| true)
+    }
+
+    /// `components` of the moves between states `inside` holds. A state it does not hold is a
+    /// component of its own.
+    pub(crate) fn components_within(&self, inside: impl Fn(u32) -> bool) -> (Vec<u32>, usize) {
         const UNSEEN: u32 = u32::MAX;
         let n = self.preds.start.rows();
         let mut index = vec![UNSEEN; n];
@@ -330,8 +336,15 @@ impl Adjacency {
                     counter += 1;
                     stack.push(at);
                 }
-                if let Some(&to) = self.forward().of(at).get(next) {
+                let to = match inside(at) {
+                    true => self.forward().of(at).get(next),
+                    false => None,
+                };
+                if let Some(&to) = to {
                     call.last_mut().expect("just read").1 += 1;
+                    if !inside(to) {
+                        continue;
+                    }
                     let t = to as usize;
                     if index[t] == UNSEEN {
                         call.push((to, 0));

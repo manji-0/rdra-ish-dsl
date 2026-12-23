@@ -13,6 +13,8 @@
 use crate::lifecycle::narrow::id32;
 use std::collections::hash_map::Entry;
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::time::Instant;
 
 use crate::fasthash::FastMap;
@@ -20,15 +22,18 @@ use crate::lifecycle::expr::State;
 use crate::lifecycle::lasso::{Fairness, Loop, Unfair};
 use crate::lifecycle::reduce::Step;
 use crate::lifecycle::trace::ReplayError;
-use crate::lifecycle::types::{ActId, Ltl, Pred};
+use crate::lifecycle::types::{ActId, Ltl, Pred, Property};
 use crate::lifecycle::TransitionSystem;
+use crate::parallel::{in_parallel, Helpers};
 
-use super::graph::Adjacency;
+use super::graph::{Adjacency, Hold};
 use super::symmetry::dropped;
 use super::{ComponentRun, Edge, PropertyVerdict};
 
 mod certify;
 mod deadline;
+#[cfg(feature = "shadow")]
+mod reference;
 pub(crate) use certify::Faults;
 pub use certify::{EquiFault, EquiPart, SearchClause, SearchFault};
 use deadline::Clock;
@@ -91,6 +96,7 @@ impl FairSteps {
 
 /// What one binding's search found: per state of `N`, the next state on a shortest walk
 /// inside `N` to the nearest fair end, and how each end ends.
+#[cfg_attr(feature = "shadow", derive(Debug, PartialEq))]
 struct Avoid {
     comp: Vec<u32>,
     /// Per component: it admits a fair cycle.
@@ -109,6 +115,20 @@ struct Lasso {
     actions: Vec<ActId>,
     tail: Loop,
 }
+
+/// What a search of one property's bindings reads.
+struct Bindings<'a> {
+    p: &'a Property,
+    cause: Option<&'a Pred>,
+    goal: &'a Pred,
+    fair: &'a FairSteps,
+    rule: StopRule<'a>,
+    adjacency: &'a Adjacency,
+    slots: Vec<Vec<u8>>,
+}
+
+/// The best start of a search with its binding's witness, and whether a clock stopped it.
+type InTurn = (Option<(u32, Avoid)>, bool);
 
 /// Which states of `N` may stop.
 #[derive(Clone, Copy)]
@@ -346,45 +366,181 @@ impl ComponentRun {
         // A run that holds no state has nothing to search.
         let clock = Clock(until.filter(|_| !self.states.is_empty()));
         let fair = self.fair_steps(i);
-        let mut best: Option<(u32, Avoid)> = None;
-        let mut stopped = false;
-        for b in ts.binder_slots(&p.binders) {
-            let Some(avoid) = self.avoid(&fair, goal, &b, rule, clock) else {
-                stopped = true;
-                break;
-            };
-            let found = (0..id32(self.states.len())).find(|&s| {
-                stopped |= clock.past_at(s as usize);
-                if stopped {
-                    return true;
-                }
-                let st = &self.states.at(s as usize);
-                avoid.toward[s as usize] != NONE
-                    && ts.triggers(p, &b, st)
-                    && cause.is_none_or(|x| ts.holds_bound(x, st, &b))
-            });
-            if stopped {
-                break;
-            }
-            if found.is_none() && best.is_none() && until.is_none() {
-                let faults = self.search_faults(p, cause, goal, &b, &fair, rule, &avoid);
-                if let Some(fault) = faults.into_iter().next() {
-                    crate::shadow_assert!(
-                        dropped("fair_components"),
-                        "shadow: liveness_search({}): {fault}",
+        let adjacency = self.graph().adjacency();
+        let search = Bindings {
+            p,
+            cause,
+            goal,
+            fair: &fair,
+            rule,
+            adjacency: &adjacency,
+            slots: ts.binder_slots(&p.binders).collect(),
+        };
+        let (best, stopped) = match self.binding_helpers(search.slots.len(), until) {
+            Some((helpers, _held)) => {
+                let best = self.search_beside(&search, helpers.count());
+                #[cfg(feature = "shadow")]
+                {
+                    let in_turn = self.search_in_turn(&search, clock).map(|(best, _)| best);
+                    assert!(
+                        best == in_turn,
+                        "shadow: liveness_search({}): the bindings searched side by side give another witness",
                         p.name
                     );
-                    return Err(fault);
+                    crate::shadow::compared(crate::shadow::Twin::LiveBindings);
                 }
+                (best?, false)
+            }
+            None => self.search_in_turn(&search, clock)?,
+        };
+        Ok(match best {
+            None if stopped => Searched::Stopped,
+            best => Searched::Done(best.map(|(start, avoid)| (fair, avoid, start))),
+        })
+    }
+
+    /// Helpers to search bindings beside one another, with what each search holds charged to
+    /// the run's pool: its marks and the witness. `None` when there is one binding, a deadline,
+    /// no helper, or no room; the bindings are then searched in turn.
+    fn binding_helpers(&self, bindings: usize, until: Option<Instant>) -> Option<(Helpers, Hold)> {
+        if bindings < 2 || until.is_some() {
+            return None;
+        }
+        let helpers = Helpers::up_to(bindings - 1);
+        if helpers.count() == 0 {
+            return None;
+        }
+        // Per state: two words of the witness, and five words and three marks of the search.
+        let each = 32 * self.states.len() as u64;
+        let held = self.graph().hold(each * helpers.count() as u64)?;
+        Some((helpers, held))
+    }
+
+    /// The bindings in turn, for `liveness_search`: its best start, and whether the clock
+    /// stopped it.
+    fn search_in_turn(&self, search: &Bindings<'_>, clock: Clock) -> Result<InTurn, SearchFault> {
+        let mut best: Option<(u32, Avoid)> = None;
+        for b in &search.slots {
+            let Some(avoid) = self.avoid_of(search, b, clock) else {
+                return Ok((best, true));
+            };
+            let Some(found) = self.first_start(search, b, &avoid, clock) else {
+                return Ok((best, true));
+            };
+            if found.is_none() && best.is_none() && clock.0.is_none() {
+                self.hold_to_certificate(search, b, &avoid)?;
             }
             if let Some(s) = found.filter(|s| best.as_ref().is_none_or(|(at, _)| s < at)) {
                 best = Some((s, avoid));
             }
         }
-        Ok(match best {
-            None if stopped => Searched::Stopped,
-            best => Searched::Done(best.map(|(start, avoid)| (fair, avoid, start))),
-        })
+        Ok((best, false))
+    }
+
+    /// What `search_in_turn` finds without a clock, on `helpers` threads beside one more.
+    fn search_beside(
+        &self,
+        search: &Bindings<'_>,
+        helpers: usize,
+    ) -> Result<Option<(u32, Avoid)>, SearchFault> {
+        // The least start, then the first binding, with that binding's witness: the others'
+        // witnesses go as soon as they are read.
+        let best: Mutex<Option<(u32, usize, Avoid)>> = Mutex::new(None);
+        // The first binding known to have a start: a later one's certificate is not read.
+        let failing = AtomicUsize::new(usize::MAX);
+        let ends = in_parallel((0..search.slots.len()).collect(), helpers + 1, |k| {
+            let b = &search.slots[k];
+            let avoid = self
+                .avoid_of(search, b, Clock(None))
+                .expect("no clock stops the search");
+            let found = self
+                .first_start(search, b, &avoid, Clock(None))
+                .expect("no clock stops the search");
+            let Some(s) = found else {
+                return match failing.load(Ordering::Relaxed) < k {
+                    true => Ok(false),
+                    false => self.hold_to_certificate(search, b, &avoid).map(|()| false),
+                };
+            };
+            failing.fetch_min(k, Ordering::Relaxed);
+            let mut best = best.lock().unwrap_or_else(PoisonError::into_inner);
+            if best.as_ref().is_none_or(|(at, j, _)| (s, k) < (*at, *j)) {
+                *best = Some((s, k, avoid));
+            }
+            Ok(true)
+        });
+        // In turn, a fault past the first start is not looked for.
+        for end in ends {
+            if end? {
+                break;
+            }
+        }
+        let best = best.into_inner().unwrap_or_else(PoisonError::into_inner);
+        Ok(best.map(|(s, _, avoid)| (s, avoid)))
+    }
+
+    fn avoid_of(&self, search: &Bindings<'_>, b: &[u8], clock: Clock) -> Option<Avoid> {
+        let Bindings {
+            adjacency,
+            goal,
+            fair,
+            rule,
+            ..
+        } = *search;
+        self.avoid(adjacency, fair, goal, b, rule, clock)
+    }
+
+    /// The first state BFS found that triggers binding `b` with the cause and can avoid the
+    /// goal forever, or that there is none; `None` past the clock's deadline.
+    fn first_start(
+        &self,
+        search: &Bindings<'_>,
+        b: &[u8],
+        avoid: &Avoid,
+        clock: Clock,
+    ) -> Option<Option<u32>> {
+        let ts = &self.system;
+        for s in 0..id32(self.states.len()) {
+            if clock.past_at(s as usize) {
+                return None;
+            }
+            if avoid.toward[s as usize] == NONE {
+                continue;
+            }
+            let st = &self.states.at(s as usize);
+            if ts.triggers(search.p, b, st) && search.cause.is_none_or(|x| ts.holds_bound(x, st, b))
+            {
+                return Some(Some(s));
+            }
+        }
+        Some(None)
+    }
+
+    /// The certificate of a binding with no start (`search_faults`).
+    fn hold_to_certificate(
+        &self,
+        search: &Bindings<'_>,
+        b: &[u8],
+        avoid: &Avoid,
+    ) -> Result<(), SearchFault> {
+        let Bindings {
+            p,
+            cause,
+            goal,
+            fair,
+            rule,
+            ..
+        } = *search;
+        let faults = self.search_faults(p, cause, goal, b, fair, rule, avoid);
+        let Some(fault) = faults.into_iter().next() else {
+            return Ok(());
+        };
+        crate::shadow_assert!(
+            dropped("fair_components"),
+            "shadow: liveness_search({}): {fault}",
+            p.name
+        );
+        Err(fault)
     }
 
     /// The fair instances of `properties()[i]` and where each is enabled.
@@ -439,9 +595,11 @@ impl ComponentRun {
     }
 
     /// The search for one binding: `N`, its components, the fair ends, and the backward walk.
-    /// `None` past the clock's deadline.
+    /// `adjacency` is the whole graph's, which the bindings of a property share. `None` past
+    /// the clock's deadline.
     fn avoid(
         &self,
+        adjacency: &Adjacency,
         fair: &FairSteps,
         goal: &Pred,
         b: &[u8],
@@ -458,13 +616,7 @@ impl ComponentRun {
             .map(|(k, s)| (!clock.past_at(k)).then(|| !ts.holds_bound(goal, &s, b)))
             .collect::<Option<_>>()?;
         let inside = |e: &Edge| in_n[e.from as usize] && in_n[e.to as usize];
-        let adjacency = Adjacency::new(n, || {
-            self.edges().iter().filter(inside).map(|e| (e.from, e.to))
-        });
-        if clock.past() {
-            return None;
-        }
-        let (comp, count) = adjacency.components();
+        let (comp, count) = adjacency.components_within(|s| in_n[s as usize]);
         if clock.past() {
             return None;
         }
@@ -481,15 +633,18 @@ impl ComponentRun {
             }
         }
         let mut taken = vec![0u64; count * w];
-        self.edges().iter().filter(inside).for_each(|e| {
-            let c = comp[e.from as usize];
-            if e.from != e.to && c == comp[e.to as usize] {
-                set(
-                    &mut taken[c as usize * w..],
-                    fair.instance[e.binding as usize],
-                );
-            }
-        });
+        // Only a component of two states or more can hold a fair cycle.
+        if size.iter().any(|s| *s >= 2) {
+            self.edges().iter().filter(inside).for_each(|e| {
+                let c = comp[e.from as usize];
+                if e.from != e.to && c == comp[e.to as usize] {
+                    set(
+                        &mut taken[c as usize * w..],
+                        fair.instance[e.binding as usize],
+                    );
+                }
+            });
+        }
         let fair_cycle: Vec<bool> = (0..count)
             .map(|c| {
                 let range = c * w..(c + 1) * w;
@@ -531,18 +686,28 @@ impl ComponentRun {
         }
         while let Some(at) = queue.pop_front() {
             for &from in adjacency.preds(at) {
-                if toward[from as usize] == NONE {
+                if in_n[from as usize] && toward[from as usize] == NONE {
                     toward[from as usize] = at;
                     queue.push_back(from);
                 }
             }
         }
-        Some(Avoid {
+        let avoid = Avoid {
             comp,
             fair_cycle,
             toward,
             stops,
-        })
+        };
+        #[cfg(feature = "shadow")]
+        {
+            let alone = self.avoid_alone(fair, goal, b, rule, Clock(None));
+            assert!(
+                alone.as_ref() == Some(&avoid),
+                "shadow: avoid: the witness of a binding on {n} states is not the one its own lists give"
+            );
+            crate::shadow::compared(crate::shadow::Twin::SharedAdjacency);
+        }
+        Some(avoid)
     }
 
     /// The lasso from `start`: the BFS path to it, a shortest walk inside `N` to the nearest
@@ -723,7 +888,14 @@ impl ComponentRun {
             .map(|b| {
                 let rule = StopRule::Fair(fairness);
                 let avoid = self
-                    .avoid(&fair, goal, &b, rule, Clock(None))
+                    .avoid(
+                        &self.graph().adjacency(),
+                        &fair,
+                        goal,
+                        &b,
+                        rule,
+                        Clock(None),
+                    )
                     .expect("no deadline");
                 let in_n = self
                     .states

@@ -540,10 +540,7 @@ impl Classes {
         }
         if let Classified::Classes(c) = &mut classified {
             let c = Arc::get_mut(c).expect("new classes");
-            c.basis = Some(Arc::new(Basis::Run {
-                run: Arc::downgrade(&run),
-                class: Arc::new(class),
-            }));
+            c.basis = Some(Arc::new(Basis::run(&run, class)));
         }
         (classified, ended)
     }
@@ -914,65 +911,70 @@ fn draft(
             .expect("an initial S state is reached");
         init.insert(st.0.clone(), class[at]);
     }
-    let mut moves: Vec<Vec<ClassMove>> = vec![Vec::new(); reps.len()];
-    let mut rises: BTreeMap<(u32, Box<[u8]>), u32> = BTreeMap::new();
-    let keyed_by_source = dropped("rise_table_by_source");
-    let mut rise_function = true;
-    // Each class move once; the set is never iterated, so its order reaches no output.
-    let mut seen: FastSet<(u32, ActId, &[u8], u32)> = FastSet::default();
-    for e in run.edges() {
-        let (x, y) = (e.from as usize, e.to as usize);
-        let (act, params) = run.step(e);
-        if ext.rise[act.index()] {
-            // Every state of a block rises into the same blocks; the representative's
-            // edges are enough.
-            // The run's states are distinct: the representative is state `x` when its
-            // index is.
-            let is_rep = rep_at[class[x] as usize] == id32(x);
-            #[cfg(feature = "shadow")]
-            reference::check_rep(run, &reps[class[x] as usize], x, is_rep);
-            if is_rep {
-                // A test may plant a fault: the rise keyed by the inputs it leaves.
-                let at = if keyed_by_source { x } else { y };
-                let inputs = sub.project(&run.states.at(at), &ext.inputs_local).0;
-                let was = rises.insert((class[x], inputs), class[y]);
-                rise_function &= keyed_by_source || was.is_none_or(|c| c == class[y]);
+    // The loop marks read the partition alone: they are made beside the moves when a helper is
+    // free, and go unused after a rise fault.
+    let read_moves = || {
+        let mut moves: Vec<Vec<ClassMove>> = vec![Vec::new(); reps.len()];
+        let mut rises: BTreeMap<(u32, Box<[u8]>), u32> = BTreeMap::new();
+        let keyed_by_source = dropped("rise_table_by_source");
+        let mut rise_function = true;
+        // Each class move once; the set is never iterated, so its order reaches no output.
+        let mut seen: FastSet<(u32, ActId, &[u8], u32)> = FastSet::default();
+        for e in run.edges() {
+            let (x, y) = (e.from as usize, e.to as usize);
+            let (act, params) = run.step(e);
+            if ext.rise[act.index()] {
+                // Every state of a block rises into the same blocks; the representative's
+                // edges are enough.
+                // The run's states are distinct: the representative is state `x` when its
+                // index is.
+                let is_rep = rep_at[class[x] as usize] == id32(x);
+                #[cfg(feature = "shadow")]
+                reference::check_rep(run, &reps[class[x] as usize], x, is_rep);
+                if is_rep {
+                    // A test may plant a fault: the rise keyed by the inputs it leaves.
+                    let at = if keyed_by_source { x } else { y };
+                    let inputs = sub.project(&run.states.at(at), &ext.inputs_local).0;
+                    let was = rises.insert((class[x], inputs), class[y]);
+                    rise_function &= keyed_by_source || was.is_none_or(|c| c == class[y]);
+                }
+                continue;
             }
-            continue;
+            if class[x] == class[y] {
+                continue;
+            }
+            if seen.insert((class[x], act, params, class[y])) {
+                moves[class[x] as usize].push((act, params.into(), class[y]));
+            }
         }
-        if class[x] == class[y] {
-            continue;
-        }
-        if seen.insert((class[x], act, params, class[y])) {
-            moves[class[x] as usize].push((act, params.into(), class[y]));
-        }
-    }
-    drop(seen);
-    #[cfg(feature = "shadow")]
-    reference::check_moves(ext, run, &class, &moves);
-    // `RiseTable` and `Lemma6Staged`: the table holds the rises of the run, each one stage.
-    // A test may plant a fault: the raw inputs listed as a stage whether they move or not.
-    let raw_always = dropped("stages_raw_always");
-    let stage = |raw: usize, before: &[u8], after: &[u8]| {
-        let mut out = hypotheses::stages(raw, before, after);
-        if raw_always && before[..raw] == after[..raw] {
-            out.insert(0, before.to_vec());
-        }
-        out
+        drop(seen);
+        #[cfg(feature = "shadow")]
+        reference::check_moves(ext, run, &class, &moves);
+        // `RiseTable` and `Lemma6Staged`: the table holds the rises of the run, each one stage.
+        // A test may plant a fault: the raw inputs listed as a stage whether they move or not.
+        let raw_always = dropped("stages_raw_always");
+        let stage = |raw: usize, before: &[u8], after: &[u8]| {
+            let mut out = hypotheses::stages(raw, before, after);
+            if raw_always && before[..raw] == after[..raw] {
+                out.insert(0, before.to_vec());
+            }
+            out
+        };
+        // `succ_covers` on every rise edge: a raw input byte moves along an edge of its write
+        // graph in the cone.
+        let rise_faults = hypotheses::rise_faults(
+            hypotheses::raw_width(ext),
+            hypotheses::input_bytes(ext, sub, run),
+            rise_edges,
+            &class,
+            &rises,
+            stage,
+            &hypotheses::cell_graphs(ext),
+        );
+        (moves, rises, rise_function, rise_faults)
     };
-    // `succ_covers` on every rise edge: a raw input byte moves along an edge of its write
-    // graph in the cone.
-    let rise_faults = hypotheses::rise_faults(
-        hypotheses::raw_width(ext),
-        hypotheses::input_bytes(ext, sub, run),
-        rise_edges,
-        &class,
-        &rises,
-        stage,
-        &hypotheses::cell_graphs(ext),
-    );
-    let loops = match rise_faults.is_empty() {
-        true => Some(loops(
+    let mark_loops = || {
+        loops(
             ext,
             sub,
             run,
@@ -982,9 +984,11 @@ fn draft(
             &class,
             reps.len(),
             orbits,
-        )),
-        false => None,
+        )
     };
+    let ((moves, rises, rise_function, rise_faults), marked) =
+        crate::parallel::join(read_moves, mark_loops);
+    let loops = rise_faults.is_empty().then_some(marked);
     Drafted::Classes {
         class,
         rep_at,

@@ -33,6 +33,7 @@ mod table;
 mod views;
 mod violations;
 
+pub(crate) use arena::Lookup;
 pub use arena::{States, Unpacked};
 pub use bfs::MOST_STATES;
 pub use closure::{
@@ -516,6 +517,11 @@ impl ComponentRun {
             }
             None => false,
         }
+    }
+
+    /// The pool the run's result is charged to.
+    pub(crate) fn pool(&self) -> Option<&'static crate::memory::MemoryPool> {
+        self._charge.as_ref().map(Charge::pool)
     }
 
     /// The system and the stored states, the rest dropped: what the check of a proof's kept

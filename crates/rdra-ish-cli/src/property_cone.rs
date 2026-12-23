@@ -31,8 +31,9 @@
 //! (docs/formal-verification.md, "WF_vars(Next) on a reduced cone").
 
 use rdra_ish_core::lifecycle::{Caps, ClassCut, Cone, LtlKind, QuotientCache, TransitionSystem};
-use rdra_ish_emit::tla::{self, PrintMode, TlaBundle};
+use rdra_ish_emit::tla::{PrintMode, TlaBundle};
 
+use crate::export::Modules;
 use crate::tlc_output::Outcome;
 
 pub struct PropertyCone {
@@ -158,15 +159,23 @@ impl PropertyCone {
         self.reduced.reduction().is_some()
     }
 
+    /// The module of `run`, named `module`.
     pub fn bundle(&self, run: ConeRun, module: &str) -> TlaBundle {
+        self.bundle_in(run, &Modules::default(), module)
+    }
+
+    /// `bundle`, or its names alone when nothing reads `modules`.
+    pub(crate) fn bundle_in(&self, run: ConeRun, modules: &Modules, module: &str) -> TlaBundle {
         match run {
-            ConeRun::Plain => tla::print(
+            ConeRun::Plain => modules.print(
                 &self.reduced,
                 PrintMode::ConeProperty(self.reduced_index),
                 module,
             ),
-            ConeRun::Full => tla::print(&self.system, PrintMode::ConeProperty(self.index), module),
-            ConeRun::WfNext => tla::print(&self.system, PrintMode::Property(self.index), module),
+            ConeRun::Full => {
+                modules.print(&self.system, PrintMode::ConeProperty(self.index), module)
+            }
+            ConeRun::WfNext => modules.print(&self.system, PrintMode::Property(self.index), module),
         }
     }
 

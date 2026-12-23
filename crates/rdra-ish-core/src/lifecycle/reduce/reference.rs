@@ -160,3 +160,24 @@ pub(super) fn check_written(got: &StateSlice, want: &State) {
     );
     crate::shadow::compared(crate::shadow::Twin::ReductionRuns);
 }
+
+/// Holds `got`, the class `Reduction::recanon` moves `class` to when the inputs change from
+/// `before` to `after`, to the stages one by one, each rise found by a scan of the class's.
+pub(super) fn check_recanon(
+    r: &Reduction,
+    class: u32,
+    (before, after): (&[u8], &[u8]),
+    got: Option<u32>,
+) {
+    let rise = |c: u32, inputs: &[u8]| {
+        (r.rises_from(c).into_iter())
+            .find(|(k, _)| *k == inputs)
+            .map(|(_, to)| to)
+    };
+    let want = (r.stages(before, after).iter()).try_fold(class, |c, stage| rise(c, stage));
+    assert!(
+        got == want,
+        "shadow: Reduction::recanon: class {class} from {before:?} to {after:?} rises to {got:?}, stage by stage to {want:?}"
+    );
+    crate::shadow::compared(crate::shadow::Twin::Recanon);
+}

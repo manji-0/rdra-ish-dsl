@@ -3,13 +3,13 @@
 //!
 //! `Stored` walks the graph of a complete run of S. `Lazy` generates the moves of the states
 //! it meets, in the order BFS reads them, so it finds the same path without the run; it needs
-//! the class of a state, which the partition of the engine's set gives, or an S that is one
-//! class (`Basis`).
+//! the class of a state, which the partition of the engine's set gives, the states a run of S left,
+//! or an S that is one class (`Basis`).
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
-use super::basis::{partition_of, Basis};
+use super::basis::{lock, partition_of, Basis, ClassOf, OfRun};
 use super::extended::Extended;
 use super::partition::{partition, Succ};
 use super::*;
@@ -130,14 +130,17 @@ enum Oracle<'a> {
     /// S is one class (`Classes::unobserved`).
     One,
     Set(&'a SymPartition),
+    /// The states a run of S left.
+    States(Arc<ClassOf>),
 }
 
 impl Oracle<'_> {
     /// The block of a state of S, and `None` for a state the set does not hold.
-    fn block(&self, s: &[u8]) -> Option<u32> {
+    fn block(&self, s: &StateSlice) -> Option<u32> {
         match self {
             Oracle::One => Some(0),
-            Oracle::Set(sym) => Some(sym.block(s)).filter(|b| *b != 0),
+            Oracle::Set(sym) => Some(sym.block(&s.0)).filter(|b| *b != 0),
+            Oracle::States(of) => of.of(s),
         }
     }
 }
@@ -180,10 +183,17 @@ impl<'a> Walk<'a> {
             return lazy(Oracle::One);
         }
         match basis {
-            Some(Basis::Run { run, class }) => {
-                if let Some(run) = run.upgrade() {
-                    let labels = Labels::Held(Arc::clone(class));
-                    return Walk::Stored(Stored::over(Graph::Plain(run), labels, ext, sub));
+            Some(Basis::Run(of)) => {
+                let of = lock(of).clone();
+                match of {
+                    OfRun::Graph(run, class) => {
+                        if let Some(run) = run.upgrade() {
+                            let (graph, labels) = (Graph::Plain(run), Labels::Held(class));
+                            return Walk::Stored(Stored::over(graph, labels, ext, sub));
+                        }
+                    }
+                    OfRun::States(class) => return lazy(Oracle::States(class)),
+                    OfRun::Gone => {}
                 }
             }
             Some(Basis::Set(held)) => {
@@ -208,9 +218,9 @@ impl<'a> Walk<'a> {
                 Some(w.graph.run().states.at(at).into_state())
             }
             Walk::Lazy(w) => {
-                let block = w.oracle.block(w.r.rep(class))?;
+                let block = w.oracle.block(StateSlice::new(w.r.rep(class)))?;
                 w.at = (w.sub.initial_states().into_iter())
-                    .find(|s| w.oracle.block(&s.0) == Some(block))?;
+                    .find(|s| w.oracle.block(s) == Some(block))?;
                 Some(w.at.clone())
             }
         }
@@ -294,8 +304,8 @@ impl Lazy<'_> {
     /// `Succ::shortest_path` over generated moves: the same path, since a run's edges are the
     /// moves of each state in this order.
     fn enter(&mut self, class: u32) -> Option<Vec<Step>> {
-        let block = self.oracle.block(self.r.rep(class))?;
-        let done = |s: &State| self.oracle.block(&s.0) == Some(block);
+        let block = self.oracle.block(StateSlice::new(self.r.rep(class)))?;
+        let done = |s: &State| self.oracle.block(s) == Some(block);
         if done(&self.at) {
             return Some(Vec::new());
         }

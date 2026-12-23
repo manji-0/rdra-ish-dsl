@@ -145,7 +145,7 @@ impl Job {
         }
     }
 
-    /// The bytes of the largest module the job runs, the `_Full` and `_WF` ones of a
+    /// The bytes of the largest printed module the job runs, the `_Full` and `_WF` ones of a
     /// property included: TLC's heap follows it (`TlcHeap::of`).
     pub(super) fn module_bytes(&self) -> u64 {
         let extra = match &self.kind {
@@ -251,8 +251,9 @@ pub(super) fn cone_jobs(
             (cone, module, shared, sub)
         })
         .collect();
+    let modules = &*modules;
     in_parallel(named, jobs(), |(cone, module, shared, sub)| {
-        let bundle = tla::print(&sub, PrintMode::Safety, &module);
+        let bundle = modules.print(&sub, PrintMode::Safety, &module);
         let n = &bundle.names;
         let checks = (0..sub.invariants().len())
             .map(|i| n.invariant(i).to_string())
@@ -313,7 +314,7 @@ pub(super) fn property_jobs(
         .zip(plain.into_iter().zip(cones))
         .map(|(i, (module, cone))| {
             let name = names.property(i);
-            let plain = cone.bundle(ConeRun::Plain, &module);
+            let plain = cone.bundle_in(ConeRun::Plain, modules, &module);
             let spec = |b: TlaBundle| Spec {
                 module: b.module_name,
                 tla: b.tla,
@@ -322,13 +323,14 @@ pub(super) fn property_jobs(
             };
             let mut names = plain.names;
             let full = cone.is_reduced().then(|| {
-                let b = cone.bundle(ConeRun::Full, &modules.claim(&format!("{module}_Full")));
+                let module = modules.claim(&format!("{module}_Full"));
+                let b = cone.bundle_in(ConeRun::Full, modules, &module);
                 names = b.names.clone();
                 spec(b)
             });
             let wf = cone.kind.is_liveness().then(|| {
                 let module = modules.claim(&format!("{module}_WF"));
-                spec(cone.bundle(ConeRun::WfNext, &module))
+                spec(cone.bundle_in(ConeRun::WfNext, modules, &module))
             });
             Job {
                 module: plain.module_name,

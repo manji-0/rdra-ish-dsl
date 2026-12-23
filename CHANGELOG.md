@@ -71,6 +71,17 @@
 
 ### Changed
 
+- `verify` is faster on most models, with the same output. It searches the bindings of an
+  `eventually` or a `leads_to` side by side. It lifts a counterexample over the states the
+  reduction left, where it explored the sub-lifecycle again. It looks up in a flat table the
+  class an input change moves a sub-lifecycle to. It allocates with mimalloc. On 4 cores,
+  `verify --no-prove` takes 9 to 50% less time on 13 models that ran for half a second or more,
+  8 of them models no speedup was tuned on: a hotel model at two instances takes 0.7 s in
+  place of 1.4 s, and insurance-claim-ops 5.5 s in place of 7.1 s. A small model takes about
+  55 MB in place of 20 MB, which mimalloc reserves.
+- `verify` with neither `-o` nor `--with-tlc` no longer prints the text of TLA+ modules nothing
+  reads. It still checks the modules' names, and reads the class tables of a reduced cone back
+  only on a run that prints them, as `export --kind tla` does.
 - Lifting a counterexample of a reduced cone no longer explores and partitions the
   sub-lifecycle again for each trace: the lift reads the classes the reduction found. A model
   whose rules fail on a sub-lifecycle of 2.8 million states takes 5 s in place of 20 s. The

@@ -56,13 +56,15 @@
 //! order; the entity pass reduces side by side, but there a run's result is the one it has
 //! alone in its room in cone order (`explore_targets_with`), which a hit or an entry held
 //! beside it does not change; and the cache is dropped when that pass, the last to reduce,
-//! ends, before the runs that follow.
+//! ends, before the runs that follow. It then leaves the states and classes of its runs of S
+//! to the lifts that follow, up to a small part of the memory (`basis::leave_states`).
 
 use crate::fasthash::FastMap;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap};
 use std::mem::size_of;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use super::basis::leave_states;
 use super::extended::Extended;
 use super::partition::{Classes, Classified, Ended};
 use super::{ClassMove, Reduction};
@@ -428,8 +430,15 @@ impl QuotientCache {
         over_cells: &mut bool,
         compute: impl FnOnce(&QuotientCache, &mut bool) -> (Classified, Ended),
     ) -> (Classified, Ended) {
+        let forget_run = |classes: &Classified| {
+            if let Classified::Classes(c) = classes {
+                c.basis.iter().for_each(|b| b.forget_run());
+            }
+        };
         if self.off || caps.deadline.is_some() {
-            return compute(self, over_cells);
+            let (classes, ended) = compute(self, over_cells);
+            forget_run(&classes);
+            return (classes, ended);
         }
         let slot = slot_of(
             &self.slots,
@@ -492,6 +501,7 @@ impl QuotientCache {
             Ended::Declined => entry.is_none(),
             Ended::Stopped => false,
         };
+        let mut held = false;
         if store {
             let bytes = match &classes {
                 Classified::Classes(c) => c.bytes(),
@@ -503,6 +513,7 @@ impl QuotientCache {
             let charge = caps.memory.map(|pool| Charge::hold(pool.root(), bytes));
             // A pool too full to hold the entry leaves it out; the result is the same.
             if !matches!(charge, Some(None)) {
+                held = true;
                 self.note(|s| {
                     s.stored += 1;
                     s.bytes += bytes;
@@ -520,6 +531,9 @@ impl QuotientCache {
                 });
             }
         }
+        if !held {
+            forget_run(&classes);
+        }
         (classes, ended)
     }
 
@@ -532,6 +546,32 @@ impl QuotientCache {
             off: true,
             stats: Mutex::new(Stats::default()),
         }
+    }
+
+    /// Empties the cache, leaving the states of its runs with the bases of the reductions made
+    /// from its entries (`basis::leave_states`).
+    fn leave_states(&mut self) {
+        let slots = std::mem::take(self.slots.get_mut().unwrap_or_else(PoisonError::into_inner));
+        let bases = (slots.iter())
+            .flat_map(|slot| {
+                let entries = slot.entries.lock().unwrap_or_else(PoisonError::into_inner);
+                (entries.iter().flatten())
+                    .filter_map(|e| match &e.classes {
+                        Classified::Classes(c) => c.basis.clone(),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        drop(slots);
+        let runs = std::mem::take(self.runs.get_mut().unwrap_or_else(PoisonError::into_inner));
+        let runs = (runs.iter())
+            .filter_map(|slot| {
+                let mut held = slot.run.lock().unwrap_or_else(PoisonError::into_inner);
+                held.take().map(|held| held.run)
+            })
+            .collect();
+        leave_states(bases, runs);
     }
 
     fn note(&self, f: impl FnOnce(&mut Stats)) {
@@ -564,6 +604,7 @@ impl Drop for QuotientCache {
                 s.run_bytes
             );
         }
+        self.leave_states();
     }
 }
 
@@ -611,7 +652,7 @@ fn map_bytes(n: usize, entry: usize) -> u64 {
 
 /// What a quotient's tables take, counted from their lengths as `store_bytes` counts a run:
 /// each boxed key once per table that holds it, the maps' buckets, the move lists, the rises
-/// at half again their entries for the B-tree's slack, the loop marks, and an inner
+/// (`rises_bytes`), the loop marks, and an inner
 /// reduction's tables.
 #[allow(clippy::too_many_arguments)]
 fn tables_bytes(
@@ -619,7 +660,7 @@ fn tables_bytes(
     class_of: &FastMap<Box<[u8]>, u32>,
     init: &HashMap<Box<[u8]>, u32>,
     moves: &[Vec<ClassMove>],
-    rises: &BTreeMap<(u32, Box<[u8]>), u32>,
+    rises: u64,
     loops: &[bool],
     inner: Option<&Reduction>,
 ) -> u64 {
@@ -628,10 +669,8 @@ fn tables_bytes(
     let boxes_of: u64 = boxes(&mut reps.iter())
         + boxes(&mut class_of.keys())
         + boxes(&mut init.keys())
-        + boxes(&mut moves.iter().flatten().map(|(_, p, _)| p))
-        + boxes(&mut rises.keys().map(|(_, k)| k));
+        + boxes(&mut moves.iter().flatten().map(|(_, p, _)| p));
     let entry = size_of::<(Box<[u8]>, u32)>();
-    let rise = size_of::<((u32, Box<[u8]>), u32)>() as u64;
     boxes_of
         + std::mem::size_of_val(reps) as u64
         + map_bytes(class_of.len(), entry)
@@ -640,9 +679,17 @@ fn tables_bytes(
             .iter()
             .map(|m| (size_of::<Vec<ClassMove>>() + m.len() * size_of::<ClassMove>()) as u64)
             .sum::<u64>()
-        + rises.len() as u64 * rise * 3 / 2
+        + rises
         + loops.len() as u64
         + inner.map_or(0, Reduction::tables_bytes)
+}
+
+/// What `rises` rises of `width` input bytes take in a map of boxed keys (`Classes::rises`),
+/// at half again their entries for the B-tree's slack. A `Rises` takes less and is counted as
+/// the map is, so what the cache is charged does not depend on where a table lies.
+fn rises_bytes(rises: usize, width: usize) -> u64 {
+    let rise = size_of::<((u32, Box<[u8]>), u32)>() as u64;
+    rises as u64 * block(width) + rises as u64 * rise * 3 / 2
 }
 
 impl Classes {
@@ -653,7 +700,10 @@ impl Classes {
             &self.class_of,
             &self.init,
             &self.moves,
-            &self.rises,
+            rises_bytes(
+                self.rises.len(),
+                self.rises.keys().next().map_or(0, |(_, k)| k.len()),
+            ),
             &self.loops,
             self.inner.as_deref(),
         ) + self.basis.as_ref().map_or(0, |b| b.bytes())
@@ -668,7 +718,7 @@ impl Reduction {
             &self.class_of,
             &self.init,
             &self.moves,
-            &self.rises,
+            rises_bytes(self.rises.len(), self.rises.width()),
             &self.loops,
             self.inner.as_deref(),
         )
@@ -738,6 +788,70 @@ mod tests {
             Classes::of(ext, caps, cache, &mut false)
         });
         ran.get()
+    }
+
+    /// The job's cone, reduced through `cache` under `caps`.
+    fn job_reduced(cache: &QuotientCache, caps: Caps) -> TransitionSystem {
+        let model = model_from(&model(true));
+        let ts = TransitionSystem::build(&model, Bounds::VERIFY, &Scope::ALL).ts;
+        ts.reduced_cone_in(&ts.property_cone(0), [ts.property_seed(0)], caps, cache)
+    }
+
+    /// Lifts a path to every state of `reduced`: `TransitionSystem::lift` holds each to a new
+    /// run of S in a test build.
+    fn lift_every_state(reduced: &TransitionSystem) {
+        let run = reduced.clone().run(Caps::VERIFY);
+        assert!(run.complete && run.states.len() > 1);
+        for i in 0..run.states.len() {
+            run.trace_to(u32::try_from(i).unwrap())
+                .expect("a path that lifts");
+        }
+    }
+
+    /// A cache that goes leaves the states of its run with the reduction, and a lift finds the
+    /// path it found on the run's graph.
+    #[test]
+    fn a_dropped_cache_leaves_the_states_a_lift_reads() {
+        let cache = cache();
+        let reduced = job_reduced(&cache, Caps::VERIFY);
+        let left = || reduced.reduction().expect("a reduced cone").basis.left();
+        assert_eq!(left(), "graph");
+        lift_every_state(&reduced);
+        drop(cache);
+        assert_eq!(left(), "states");
+        lift_every_state(&reduced);
+    }
+
+    /// States past their part of the command's memory are not left, and nor is a run no cache
+    /// held: the lift then runs S again.
+    #[test]
+    fn a_dropped_cache_leaves_no_more_than_its_part_of_the_memory() {
+        let left = |ts: &TransitionSystem| ts.reduction().map(|r| r.basis.left());
+        let mut seen = Vec::new();
+        for bits in 8..24 {
+            let size = MemorySize::from_bytes(1 << bits).unwrap();
+            let pool = MemoryPool::for_command(size, "--memory");
+            let kept = cache();
+            let reduced = job_reduced(&kept, Caps::VERIFY.charged_to(pool));
+            if left(&reduced) != Some("graph") {
+                // The pool is too small to run S, or to hold what the cache would.
+                continue;
+            }
+            drop(kept);
+            lift_every_state(&reduced);
+            assert_eq!(
+                pool.left(),
+                pool.room(),
+                "what the cache held is given back"
+            );
+            seen.extend(left(&reduced));
+        }
+        seen.dedup();
+        assert_eq!(seen, ["gone", "states"], "the room decides");
+
+        let mut off = cache();
+        off.off = true;
+        assert_eq!(left(&job_reduced(&off, Caps::VERIFY)), Some("gone"));
     }
 
     /// Two equal extended sub-lifecycles share one quotient, and what the second gets is what

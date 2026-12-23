@@ -65,6 +65,10 @@
 //! | the relations of a set's moves merged into one per top level, for the rings of a path to a violation and for the steps and closures of the fair-cycle search (`Moves::merged`, `symbolic/deadlock.rs`) | `symbolic/deadlock/reference.rs`: the same set made through each relation on its own, counted as `symbolic_merged` |
 //! | an `eventually` or `leads_to` decided on the engine's set (`LiveSet::lasso`, `symbolic/liveness.rs`, docs/design/symbolic-engine.md#liveness-on-sets) | `ComponentRun::decide_liveness` on the explicit graph, whenever that graph is complete: the property fails on both or on neither, and the set's lasso replays and is fair, counted as `symbolic_liveness`; not on a reduced cone under `WF_vars(Next)`, which the set does not decide. A give-up of the engine at a limit compares nothing |
 //! | the choices of a column only literal atoms read, cut to one value per class (`TransitionSystem::value_classes`, `lifecycle/classes.rs`, rule Q1), on a cone before its reduction | the cone itself, plain and up to 200,000 states: both explicit runs violate the same checks, have the same state-model findings by name and the same verdict on each property (an `eventually` or `leads_to` only where the cut keeps every step), and the cut cone holds at most the cone's states, counted as `value_classes` |
+//! | an `eventually` or `leads_to` with several bindings, each searched on a thread of its own (`search_beside`, `explore/liveness.rs`) | the bindings searched in turn (`search_in_turn`): the start, its binding's witness and any fault are the same, counted as `live_bindings` |
+//! | a liveness binding searched over the adjacency its property's bindings share, the moves that leave `N` skipped (`avoid`, `explore/liveness.rs`) | `explore/liveness/reference.rs`: the search over the moves inside `N`, listed for the binding alone, counted as `shared_adjacency` |
+//! | the class a T step's change of the inputs moves a class to, the rises looked up in a table by class and the stages not listed (`Reduction::recanon`, `Rises`, `reduce/rises.rs`) | `reduce/reference.rs`: the stages one by one, each rise found by a scan of the class's, counted as `recanon` |
+//! | the class part of an event's relation, the rows of the key side by side and each row's class read once (`Split::parts`, `symbolic/learn/split.rs`) | each pair of a row and written values on its own (`Split::part`), counted as `class_parts` |
 //! | the input bits of a reduction read from a table by the cells their folds read (`Reduction::push_bits`, `reduce/bits.rs`) | the same bits by `Fold::holds`, on every read, counted as `bit_table` |
 //! | every step of an action changes only the vars `action_writes` names, which the cones read as `Wr(a)` (claims A1 and B6 of docs/theory/claims.md) | the bytes the step changed, against `Plan::writes`; not a fast path but the over-approximation Lemma 2 of docs/theory/cones.md rests on, also checked by a debug build |
 //!
@@ -134,6 +138,12 @@ pub(crate) enum Twin {
     Consecution,
     /// The walk of S under a lifted trace (`reduce/walk.rs`).
     LiftWalk,
+    /// The bindings of a liveness property searched side by side (`explore/liveness.rs`).
+    LiveBindings,
+    /// One adjacency for every binding of a liveness property (`explore/liveness.rs`).
+    SharedAdjacency,
+    Recanon,
+    ClassParts,
     SymbolicSet,
     SymbolicReaders,
     SymbolicCertificate,
@@ -173,7 +183,7 @@ pub(crate) enum Twin {
     DraftMoves,
 }
 
-const TWINS: [(Twin, &str); 74] = [
+const TWINS: [(Twin, &str); 78] = [
     (Twin::EachEnabled, "each_enabled"),
     (Twin::EnableMask, "enable_mask"),
     (Twin::Seen, "seen"),
@@ -218,6 +228,10 @@ const TWINS: [(Twin, &str); 74] = [
     (Twin::MinedSeen, "mined_seen"),
     (Twin::Consecution, "consecution"),
     (Twin::LiftWalk, "lift_walk"),
+    (Twin::LiveBindings, "live_bindings"),
+    (Twin::SharedAdjacency, "shared_adjacency"),
+    (Twin::Recanon, "recanon"),
+    (Twin::ClassParts, "class_parts"),
     (Twin::SymbolicSet, "symbolic_set"),
     (Twin::SymbolicReaders, "symbolic_readers"),
     (Twin::SymbolicCertificate, "symbolic_certificate"),

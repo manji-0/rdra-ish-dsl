@@ -51,6 +51,7 @@ mod lift;
 mod partition;
 #[cfg(feature = "shadow")]
 mod reference;
+mod rises;
 mod split;
 mod table;
 mod walk;
@@ -191,7 +192,7 @@ pub struct Reduction {
     runs: Runs,
     /// Per class and the input bytes a T step leaves, the class the representative is in
     /// under those inputs.
-    rises: BTreeMap<(u32, Box<[u8]>), u32>,
+    rises: rises::Rises,
     /// The input bits: per group of S actions whose reads of T fold into one bit, the folds.
     /// A bit is a function of the T state (`push_bits`); in the extended sub-lifecycle it is
     /// a var that flips freely.
@@ -231,7 +232,7 @@ pub struct Reduction {
     /// The digest of the extended sub-lifecycle the classes were read off
     /// (`Extended::digest`), which a rebuild for a lift or a class table must reproduce.
     digest: u64,
-    /// What the classes were read off, for a lift, while the cache holds it.
+    /// What the classes were read off, for a lift, as much as is left.
     basis: basis::Kept,
 }
 
@@ -540,7 +541,7 @@ impl Reduction {
 
     /// The class a T step moves `class` to when it leaves the inputs at `inputs`.
     pub fn rise(&self, class: u32, inputs: &[u8]) -> Option<u32> {
-        self.rises.get(&(class, inputs.into())).copied()
+        self.rises.get(class, inputs)
     }
 
     /// The stages of a T step's change of the inputs from `before` to `after`: first the raw
@@ -560,21 +561,36 @@ impl Reduction {
     /// The class a T step moves `class` to when it changes the inputs from `before` to
     /// `after`, stage by stage.
     pub fn recanon(&self, class: u32, before: &[u8], after: &[u8]) -> Option<u32> {
-        let mut c = class;
-        for stage in self.stages(before, after) {
-            c = self.rise(c, &stage)?;
-        }
-        Some(c)
+        let raw = self.raw_width();
+        let raw_moves = before[..raw] != after[..raw];
+        let flips = (raw..after.len()).filter(|&k| before[k] != after[k]);
+        let to = match usize::from(raw_moves) + flips.clone().count() {
+            0 => Some(class),
+            // The one stage ends at `after`.
+            1 => self.rise(class, after),
+            _ => {
+                let mut cur = before.to_vec();
+                let mut c = Some(class);
+                if raw_moves {
+                    cur[..raw].copy_from_slice(&after[..raw]);
+                    c = self.rise(class, &cur);
+                }
+                for k in flips {
+                    cur[k] = after[k];
+                    c = c.and_then(|c| self.rise(c, &cur));
+                }
+                c
+            }
+        };
+        #[cfg(feature = "shadow")]
+        reference::check_recanon(self, class, (before, after), to);
+        to
     }
 
     /// The rises from a class, sorted: the input bytes a T step leaves and the class they put
     /// the representative in.
     pub fn rises_from(&self, class: u32) -> Vec<(&[u8], u32)> {
-        self.rises
-            .range((class, Box::default())..)
-            .take_while(|((c, _), _)| *c == class)
-            .map(|((_, k), to)| (k.as_ref(), *to))
-            .collect()
+        self.rises.from(class).collect()
     }
 
     /// Whether the var is in S.
@@ -1042,7 +1058,7 @@ impl TransitionSystem {
             classes.init.clone(),
         );
         let (rises, inner, loops, divergence) = (
-            classes.rises.clone(),
+            rises::Rises::of(&classes.rises, classes.reps.len()),
             classes.inner.clone(),
             classes.loops.clone(),
             classes.divergence,

@@ -73,6 +73,11 @@ impl Helpers {
     /// Up to `most` helpers of those the budget has left, which may be none.
     pub(crate) fn up_to(most: usize) -> Helpers {
         use std::sync::atomic::Ordering;
+        // A test plants a fault on its own thread, which a helper would not see.
+        #[cfg(test)]
+        if crate::lifecycle::any_dropped() {
+            return Helpers(0);
+        }
         let budget = bfs_threads().saturating_sub(1);
         let mut held = HELPING.load(Ordering::Relaxed);
         loop {
