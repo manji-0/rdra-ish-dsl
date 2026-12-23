@@ -680,10 +680,9 @@ jobs:
             RDRA_ISH_FORCE_LIVE=1 RDRA_ISH_FORCE_SPLIT=1 RDRA_ISH_SHADOW_STATS=1 target/release/rdra-ish verify --no-prove "$model" 2>&1 >/dev/null \
               | grep '^shadow: compared/skipped/stopped ' >> shadow-stats.txt || true
           done
-          # classes_choice_lumped's cone has columns to lump, so its complete run is held to the
-          # run of its value classes (`value_classes`, docs/cli-reference.md#value-classes). With
-          # the engine on, the cone is decided from its set and has no such run. Request's entity
-          # cone is held to the run of its value classes too (`entity_classes`).
+          # classes_choice_lumped's cones have columns to lump, so each is explored on its value
+          # classes, and its complete run is held to that one (`value_classes`,
+          # docs/cli-reference.md#value-classes).
           RDRA_ISH_SYMBOLIC=0 RDRA_ISH_SHADOW_STATS=1 target/release/rdra-ish verify --no-prove crates/rdra-ish-cli/tests/engine_corpus/classes_choice_lumped.rdra 2>&1 >/dev/null \
             | grep '^shadow: compared/skipped/stopped ' >> shadow-stats.txt || true
           # guarded16's cone of 9,663,774,721 states is decided past MOST_STATES, where its rule
