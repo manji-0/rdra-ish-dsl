@@ -3,7 +3,7 @@
 # header names it, and compare each run with the `// expect` headers in the root's first .rdra
 # file in load order (`rdra-ish files`).
 # The header grammar is in docs/formal-verification.md ("Sample expectations").
-# Usage: scripts/verify-samples.sh [--with-tlc [--tlc-roots FILE]] [--symmetry MODE] <rdra-ish binary>
+# Usage: scripts/verify-samples.sh [--with-tlc [--tlc-roots FILE]] [--symmetry MODE] [--only ROOT | --except ROOT] <rdra-ish binary>
 #
 # Without --with-tlc every run has no `tlc` or `tlc2` on PATH and no RDRA_TLC_JAR, so a
 # passing run proves that `verify` needs no JVM. With --with-tlc every `verify` run also
@@ -17,12 +17,17 @@
 #
 # --symmetry MODE passes `--symmetry MODE` to every `verify` run, which must still match the
 # same header (#212: a run up to instance symmetry gives the verdicts of a plain run).
+#
+# --only ROOT runs that root of samples.txt alone and --except ROOT every other, so two runners
+# share the samples; a ROOT samples.txt does not list fails --only and leaves nothing out.
 set -uo pipefail
 
-usage='usage: scripts/verify-samples.sh [--with-tlc [--tlc-roots FILE]] [--symmetry MODE] <rdra-ish binary>'
+usage='usage: scripts/verify-samples.sh [--with-tlc [--tlc-roots FILE]] [--symmetry MODE] [--only ROOT | --except ROOT] <rdra-ish binary>'
 with_tlc=false
 tlc_roots_file=""
 symmetry=()
+only=""
+except=""
 while [[ "${1:-}" == --* ]]; do
   case "$1" in
     --with-tlc)
@@ -36,6 +41,14 @@ while [[ "${1:-}" == --* ]]; do
       ;;
     --symmetry)
       symmetry=(--symmetry "${2:?--symmetry needs never or always; $usage}")
+      shift 2
+      ;;
+    --only)
+      only="${2:?$usage}"
+      shift 2
+      ;;
+    --except)
+      except="${2:?$usage}"
       shift 2
       ;;
     *)
@@ -132,6 +145,8 @@ mismatches=0
 
 while IFS= read -r root; do
   [[ -z "$root" || "$root" == \#* ]] && continue
+  [[ -n "$only" && "$root" != "$only" ]] && continue
+  [[ -n "$except" && "$root" == "$except" ]] && continue
   roots=$((roots + 1))
 
   if ! "$bin" files "$root" >"$work/files" 2>&1; then
