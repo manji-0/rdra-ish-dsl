@@ -232,6 +232,9 @@
             # `verify --prove` (tests/prove_cli.rs, tests/proof_equivalence.rs)
             pkgs.z3
 
+            # Packs the state graphs TLC's kept answers hold (tests/tlc_memo/mod.rs)
+            pkgs.zstd
+
             # VS Code extension (editors/vscode)
             pkgs.nodejs
 

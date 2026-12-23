@@ -52,6 +52,8 @@ use rdra_ish_core::lifecycle::{
 use rdra_ish_core::{load_project, SemanticModel};
 use rdra_ish_emit::tla::{self, PrintMode, TlaNames};
 
+mod tlc_memo;
+
 /// The largest cone the test compares. At `Bounds::STATES` every cone of every sample is far
 /// below it. At `Bounds::VERIFY` it admits the patent-ops cones of `PatentApplication` (293,833
 /// states reduced) and `Patent`, and the food-permit-ops cone of `Inspection`; the next cone
@@ -367,12 +369,13 @@ fn assert_batch_ran() {
         return;
     };
     let counts = pool.counts();
+    let (hits, kept) = tlc_memo::counts();
     println!(
-        "TLC batch JVMs: {counts:?}; jobs compared with a process: {}",
+        "TLC batch JVMs: {counts:?}; jobs compared with a process: {}; from the memo: {hits}, added to it: {kept}",
         BOTH_WAYS.load(Ordering::SeqCst)
     );
     assert!(
-        !required || (counts.answered > 0 && pool.sound()),
+        !required || (counts.answered + hits > 0 && pool.sound()),
         "TLC batch JVMs lost jobs: {counts:?}, {:?}\n{}",
         pool.why_off(),
         pool.losses().join("\n")
@@ -405,7 +408,36 @@ fn run_tlc_on(
     all.push("-config".into());
     all.push(dir.join("Cone.cfg").into());
     all.push(dir.join("Cone.tla").into());
-    tlc_run(route, pool.map(|p| (p, BATCH_LIMIT)), tlc, dir, &all)
+    // Only the runs of the shared pool: the tests of the batch JVMs give a pool of their own.
+    let shared = pool.is_some_and(|p| batch_pool().is_some_and(|q| std::ptr::eq(p, q)));
+    let slot = shared.then(|| memo_slot(route, tlc, dir, &all, tla, cfg));
+    let slot = slot.flatten();
+    if let Some(answer) = slot.as_ref().and_then(tlc_memo::Slot::get) {
+        return answer;
+    }
+    let answer = tlc_run(route, pool.map(|p| (p, BATCH_LIMIT)), tlc, dir, &all);
+    if let Some(slot) = slot {
+        slot.keep(&answer);
+    }
+    answer
+}
+
+/// Where the answer of a run is kept (`RDRA_TLC_MEMO`). `tlc` is a store path in the devShell,
+/// so it names the jar, the JVM and the batch driver. The answer is the same from a batch JVM
+/// and a process; under `RDRA_TLC_BATCH=both` only one the two were seen to agree on will do.
+fn memo_slot(
+    route: Route,
+    tlc: &Path,
+    dir: &Path,
+    args: &[OsString],
+    tla: &str,
+    cfg: &str,
+) -> Option<tlc_memo::Slot> {
+    let tool = dunce::canonicalize(tlc).ok()?;
+    let mode = std::env::var(tlc_batch::BATCH_ENV).unwrap_or_default();
+    let both = mode == "both" && route == Route::Batch;
+    let args = args.join(std::ffi::OsStr::new("\n"));
+    tlc_memo::Slot::new(dir, &[tool.to_str()?, args.to_str()?, tla, cfg], both)
 }
 
 /// TLC checks liveness at times set by the clock (`doPeriodicWork`) as well as at the end, so a
