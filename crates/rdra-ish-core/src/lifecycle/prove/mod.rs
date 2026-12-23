@@ -13,6 +13,7 @@
 //! from a state where the set holds: a counterexample to induction, which need not be
 //! reachable. The bounded engines, not this one, find counterexamples.
 
+mod consecution;
 mod encode;
 #[cfg(not(kani))]
 mod explored;
@@ -38,6 +39,7 @@ pub use uniform::same_up_to_bound;
 use crate::lifecycle::cone::VarSet;
 use crate::lifecycle::types::{ActId, CmpOp, Domain, EntId, Pred, Term, VarId, VarKind};
 use crate::lifecycle::TransitionSystem;
+use consecution::{groups, Implied, Unbroken};
 use encode::{Enc, Formula, Frame, Unsupported};
 use smt::{Command, Expr, Opt, Script, Sort};
 use solver::Sexp;
@@ -255,7 +257,9 @@ pub struct ProveOptions {
 /// times that. With the Houdini rounds run without MBQI, on every sample on 1 and 4
 /// solvers, no such check spent more than 169,000 and 146,000 units: about 120 and 14 times
 /// below the limits. With the set asserted through activation literals, on every sample
-/// on 4 solvers, at most 158,000 and 144,000: about 120 and 14 times below. Only such a check
+/// on 4 solvers, at most 158,000 and 144,000: about 120 and 14 times below. With the checks
+/// and lemmas `consecution` leaves out, on the samples on 1, 2 and 3 solvers, at most 120,000
+/// and 62,000: about 160 and 32 times below. Only such a check
 /// must fit: a lemma check past its limit drops the
 /// lemma, as a step that breaks it does.
 impl Default for ProveOptions {
@@ -906,7 +910,12 @@ fn prove_round<S: Solver + Send>(
     // to 68 s without, and the same `Proof` (rules proved, CTIs, lemmas kept) on each.
     let declarations = enc.declarations();
     let restart = |mbqi: bool| {
-        let mut s = Script::from([Command::Reset, Command::SetOption(Opt::Mbqi(mbqi))]);
+        // The rounds read unsat cores (`Asked::Under`); the option outlives a reset.
+        let mut s = Script::from([
+            Command::Reset,
+            Command::SetOption(Opt::Mbqi(mbqi)),
+            Command::SetOption(Opt::UnsatCores(!mbqi)),
+        ]);
         s.append(&declarations);
         s
     };
@@ -941,6 +950,12 @@ fn prove_round<S: Solver + Send>(
         &steps,
         options,
     );
+    let implied = Implied::of(
+        &cands
+            .iter()
+            .map(|c| matches!(c.origin, Origin::Lemma(_)).then_some(&c.formula))
+            .collect::<Vec<_>>(),
+    );
     let offered = match (offer, &initial) {
         (Some(offer), Ok(init)) if offer.digest == digest => {
             // A certificate that keeps a lemma that waits needs its literal.
@@ -949,7 +964,9 @@ fn prove_round<S: Solver + Send>(
                     run_each(solvers, script.text())?;
                 }
             }
-            reusable(solvers, &enc, &cands, offer, init, &steps, &breaks)?
+            reusable(
+                solvers, &enc, &cands, offer, init, &steps, &breaks, &implied,
+            )?
         }
         _ => None,
     };
@@ -958,6 +975,7 @@ fn prove_round<S: Solver + Send>(
         // The proof runs as without a certificate, on solvers as they were.
         run_each(solvers, houdini.text())?;
     }
+    let mut unbroken = Unbroken::default();
     let mut set = Set {
         fell: offered.unwrap_or_else(|| vec![None; cands.len()]),
         wait: &wait,
@@ -976,13 +994,19 @@ fn prove_round<S: Solver + Send>(
         //   them lacked those lemmas, so its counterexamples may no longer stand.
         // - A step is checked only against the candidates that read what it writes (`breaks`):
         //   a step that writes none of a candidate's vars cannot break it.
-        // - The set is asserted once per step, and every candidate the step may break is checked
-        //   under it; one that falls still stands for that step's other checks, so the answers
+        // - Every candidate a step may break is checked under the set as it stood when the step
+        //   came up; one that falls still stands for that step's other checks, so the answers
         //   do not depend on the order of the checks or on how many solvers share them.
-        // - Each candidate is asserted once per solver behind an activation literal, and a step
-        //   asserts the literals of the set (`activate`): the same `Proof` on every sample as
-        //   asserting the candidates in each step, with about a seventh of the text.
-        //   The CTI stage starts over without the literals, and asserts the set itself.
+        // - A lemma another member implies is neither asserted nor checked while that member
+        //   stands (`consecution::Implied`). It stays in the set, and is checked once every
+        //   member that implies it has fallen.
+        // - A check z3 answered `unsat` is not made again while the members its unsat core names
+        //   are in the set (`consecution::Unbroken`): most falls touch no other check.
+        // - Each candidate is asserted once per solver behind an activation literal, and a check
+        //   assumes the literals of the set (`Asked::Under`), so its core names members: the
+        //   same `Proof` on every sample as asserting the candidates in each step, with about
+        //   a seventh of the text. The CTI stage starts over without the literals, and asserts
+        //   the set itself.
         // - `unknown` counts as a fall: the kept set stays inductive, and a rule z3 gave up on is
         //   never proved. Without MBQI every `sat` is `unknown` (see above).
         // - The CTIs come from a solver that starts over, with MBQI on: the model z3 gives
@@ -1004,20 +1028,34 @@ fn prove_round<S: Solver + Send>(
             loop {
                 let before = set.fallen();
                 for (a, step) in steps.iter().enumerate() {
-                    let hit: Vec<usize> = (0..cands.len())
-                        .filter(|k| set.contains(*k) && breaks(a, &cands[*k]))
+                    let member = |k: usize| set.contains(k);
+                    let asserted: Vec<usize> = (0..cands.len())
+                        .filter(|k| member(*k) && !implied.covers(*k, member))
+                        .collect();
+                    let hit: Vec<usize> = (asserted.iter().copied())
+                        .filter(|k| breaks(a, &cands[*k]) && !unbroken.stands(a, *k, member))
                         .collect();
                     if hit.is_empty() {
                         continue;
                     }
-                    // The set is asserted once for the step, so a candidate that falls here
-                    // still stands for the step's other checks, on one solver or on several.
-                    let mut scope = step.commands.clone();
-                    scope.append(&activate(&cands, &set));
-                    let answers = violated_each(solvers, &enc, &cands, &hit, &scope, Frame::Post)?;
-                    for (k, sat) in hit.into_iter().zip(answers) {
+                    // Every check of the step is asked under the set as it stands here, so a
+                    // candidate that falls still stands for the step's other checks, on one
+                    // solver or on several.
+                    let answers = violated_each(
+                        solvers,
+                        &enc,
+                        &cands,
+                        &hit,
+                        &step.commands,
+                        Asked::Under(&asserted),
+                        Frame::Post,
+                    )?;
+                    for (k, (sat, core)) in hit.into_iter().zip(answers) {
                         let fall = match sat {
-                            Sat::Unsat => continue,
+                            Sat::Unsat => {
+                                unbroken.record(a, k, core);
+                                continue;
+                            }
                             Sat::Sat => Fall::Step(ActId::at_index(a)),
                             Sat::Unknown => Fall::GaveUp(Some(ActId::at_index(a))),
                         };
@@ -1054,6 +1092,21 @@ fn prove_round<S: Solver + Send>(
                 }
             }
         }
+        #[cfg(all(feature = "shadow", not(kani)))]
+        consecution::reference::check(
+            solvers,
+            &houdini,
+            &consecution::reference::Rounds {
+                enc: &enc,
+                cands: &cands,
+                wait: &wait,
+                initial: &initial,
+                steps: &steps,
+                joining: &joining,
+                breaks: &breaks,
+            },
+            &set,
+        )?;
     }
 
     // Each rule that fell: its step again from the kept set plus the rule, for the CTI. The
@@ -1218,7 +1271,7 @@ fn digest(
     // Bump the tag with any change to which set the rounds keep that the text hashed here
     // does not show (the order of the checks, how a fall is decided): a certificate of the
     // older rounds then misses instead of standing for a set they no longer keep.
-    add("rdra-ish proof certificate 3");
+    add("rdra-ish proof certificate 4");
     add(env!("CARGO_PKG_VERSION"));
     add(&format!("{options:?}"));
     add(declarations.text());
@@ -1250,8 +1303,9 @@ fn initiation<S: Solver + Send>(
 ) -> Result<(), SolverError> {
     match initial {
         Ok(init) => {
-            let answers = violated_each(solvers, enc, cands, which, init, Frame::Pre)?;
-            for (k, sat) in which.iter().zip(answers) {
+            let answers =
+                violated_each(solvers, enc, cands, which, init, Asked::Whole, Frame::Pre)?;
+            for (k, (sat, _)) in which.iter().zip(answers) {
                 let fall = match sat {
                     Sat::Unsat => continue,
                     Sat::Sat => Fall::Initial,
@@ -1272,6 +1326,7 @@ fn initiation<S: Solver + Send>(
 /// The candidates' falls with `offer`'s set kept, when it is one that holds every rule and one
 /// round finds it inductive: initiation over it, then each step against the candidates in it
 /// the step may break, under the set. `None` when it fails, which only costs the round.
+#[allow(clippy::too_many_arguments)]
 fn reusable<S: Solver + Send>(
     solvers: &mut [S],
     enc: &Enc,
@@ -1280,6 +1335,7 @@ fn reusable<S: Solver + Send>(
     initial: &Script,
     steps: &[encode::Step],
     breaks: &dyn Fn(usize, &Candidate) -> bool,
+    implied: &Implied,
 ) -> Result<Option<Vec<Option<Fall>>>, SolverError> {
     let kept: BTreeSet<usize> = offer.kept.iter().copied().collect();
     let holds_every_rule = (cands.iter().enumerate())
@@ -1292,44 +1348,56 @@ fn reusable<S: Solver + Send>(
     let fell: Vec<Option<Fall>> = (0..cands.len())
         .map(|k| (!kept.contains(&k)).then_some(Fall::Initial))
         .collect();
-    let set = Set {
-        fell,
-        wait: &vec![0; cands.len()],
-        joined: 0,
-    };
-    let all: Vec<usize> = kept.iter().copied().collect();
-    let answers = violated_each(solvers, enc, cands, &all, initial, Frame::Pre)?;
-    if answers.iter().any(|sat| *sat != Sat::Unsat) {
+    // A lemma another one of the set implies needs no check of its own, and is not asserted.
+    let all: Vec<usize> = (kept.iter().copied())
+        .filter(|k| !implied.covers(*k, |a| kept.contains(&a)))
+        .collect();
+    let answers = violated_each(solvers, enc, cands, &all, initial, Asked::Whole, Frame::Pre)?;
+    if answers.iter().any(|(sat, _)| *sat != Sat::Unsat) {
         return Ok(None);
     }
     for (a, step) in steps.iter().enumerate() {
-        let hit: Vec<usize> = all
-            .iter()
-            .copied()
+        let hit: Vec<usize> = (all.iter().copied())
             .filter(|k| breaks(a, &cands[*k]))
             .collect();
         if hit.is_empty() {
             continue;
         }
         let mut scope = step.commands.clone();
-        scope.append(&activate(cands, &set));
-        let answers = violated_each(solvers, enc, cands, &hit, &scope, Frame::Post)?;
-        if answers.iter().any(|sat| *sat != Sat::Unsat) {
+        scope.append(&activate(cands, &all));
+        if !none_violated(
+            solvers,
+            enc,
+            cands,
+            groups(cands, &hit),
+            &scope,
+            Frame::Post,
+        )? {
             return Ok(None);
         }
     }
-    Ok(Some(set.fell))
+    Ok(Some(fell))
 }
 
-/// Asserts the activation literal of every candidate still in the set: in a Houdini round,
-/// where each candidate was asserted once behind its literal, the same as asserting the
-/// candidates themselves, in a fraction of the text.
-fn activate(cands: &[Candidate], set: &Set) -> Script {
+/// Asserts the activation literals of the candidates `ks`: where each candidate was asserted
+/// once behind its literal, the same as asserting the candidates themselves, in a fraction
+/// of the text.
+fn activate(cands: &[Candidate], ks: &[usize]) -> Script {
     let mut s = Script::default();
-    for (_, c) in cands.iter().enumerate().filter(|(k, _)| set.contains(*k)) {
-        s.push(Command::Assert(c.act.clone()));
+    for k in ks {
+        s.push(Command::Assert(cands[*k].act.clone()));
     }
     s
+}
+
+/// What a check assumes beside its scope.
+#[derive(Clone, Copy)]
+enum Asked<'a> {
+    /// Nothing: the scope asserts all of it.
+    Whole,
+    /// The candidates, through their activation literals: an `unsat` comes with the ones z3
+    /// used (its unsat core).
+    Under(&'a [usize]),
 }
 
 /// Asserts every candidate still in the set over the pre-state.
@@ -1348,41 +1416,104 @@ fn violation(enc: &Enc, c: &Candidate, frame: Frame) -> Script {
 }
 
 /// Whether some state of `scope` violates each of `cands[ks]` in `frame`: one answer per
-/// candidate, in the order of `ks`. The candidates are dealt out to the solvers, each of
-/// which opens `scope` for itself. A check leaves nothing in its solver that another reads,
-/// so the answers are those one solver gives.
+/// candidate, in the order of `ks`, with the candidates its unsat core names (none unless
+/// `asked` is `Under`). The candidates are dealt out to the solvers, each of which opens
+/// `scope` for itself. A check leaves nothing in its solver that another reads, so the answers
+/// are those one solver gives.
 fn violated_each<S: Solver + Send>(
     solvers: &mut [S],
     enc: &Enc,
     cands: &[Candidate],
     ks: &[usize],
     scope: &Script,
+    asked: Asked,
     frame: Frame,
-) -> Result<Vec<Sat>, SolverError> {
-    let hands = solvers.len().min(ks.len()).max(1);
+) -> Result<Vec<(Sat, Vec<usize>)>, SolverError> {
+    let under: Vec<String> = match asked {
+        Asked::Whole => Vec::new(),
+        Asked::Under(set) => set.iter().map(|k| cands[*k].act.to_string()).collect(),
+    };
+    deal(solvers, ks, scope, |solver, k| {
+        let mut s = Script::from([Command::Push]);
+        s.append(&violation(enc, &cands[*k], frame));
+        solver.run(s.text())?;
+        let sat = solver.check_sat_under(&under, cands[*k].rlimit)?;
+        let core = match (asked, sat) {
+            (Asked::Under(set), Sat::Unsat) => {
+                (solver.unsat_core(&under)?.into_iter().map(|i| set[i])).collect()
+            }
+            _ => Vec::new(),
+        };
+        solver.run(&Command::Pop.to_string())?;
+        Ok((sat, core))
+    })
+}
+
+/// Whether z3 finds that no state of `scope` violates a candidate of any of `groups` in
+/// `frame`: each group in one check, and one that z3 does not refute whole candidate by
+/// candidate.
+fn none_violated<S: Solver + Send>(
+    solvers: &mut [S],
+    enc: &Enc,
+    cands: &[Candidate],
+    groups: Vec<Vec<usize>>,
+    scope: &Script,
+    frame: Frame,
+) -> Result<bool, SolverError> {
+    let answers = deal(solvers, &groups, scope, |solver, group| {
+        let formulas: Vec<&Formula> = group.iter().map(|k| &cands[*k].formula).collect();
+        let any = enc
+            .violates_any(&formulas, frame)
+            .expect("candidates that encode have a violation that encodes");
+        let mut s = Script::from([Command::Push]);
+        s.append(&any);
+        solver.run(s.text())?;
+        let sat = solver.check_sat(cands[group[0]].rlimit)?;
+        solver.run(&Command::Pop.to_string())?;
+        if sat == Sat::Unsat || group.len() == 1 {
+            return Ok(sat == Sat::Unsat);
+        }
+        for k in group {
+            if violated(solver, enc, &cands[*k], frame)? != Sat::Unsat {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    })?;
+    Ok(answers.into_iter().all(|held| held))
+}
+
+/// `ask` of each of `items`, in order: they are dealt out to the solvers, each of which opens
+/// `scope` for itself and closes it after its last.
+fn deal<S: Solver + Send, T: Sync, A: Send>(
+    solvers: &mut [S],
+    items: &[T],
+    scope: &Script,
+    ask: impl Fn(&mut S, &T) -> Result<A, SolverError> + Sync,
+) -> Result<Vec<A>, SolverError> {
+    let hands = solvers.len().min(items.len()).max(1);
     let mut open = Script::from([Command::Push]);
     open.append(scope);
     let (open, pop) = (open.text(), Command::Pop.to_string());
-    let deal = |solver: &mut S, hand: usize| -> Result<Vec<(usize, Sat)>, SolverError> {
+    let hand = |solver: &mut S, hand: usize| -> Result<Vec<(usize, A)>, SolverError> {
         solver.run(open)?;
         let mut answers = Vec::new();
-        for (at, k) in ks.iter().enumerate().skip(hand).step_by(hands) {
-            answers.push((at, violated(solver, enc, &cands[*k], frame)?));
+        for (at, item) in items.iter().enumerate().skip(hand).step_by(hands) {
+            answers.push((at, ask(solver, item)?));
         }
         solver.run(&pop)?;
         Ok(answers)
     };
     let dealt: Vec<_> = if hands == 1 {
-        vec![deal(&mut solvers[0], 0)]
+        vec![hand(&mut solvers[0], 0)]
     } else {
+        let hand = &hand;
         std::thread::scope(|threads| {
             let running: Vec<_> = solvers
                 .iter_mut()
                 .take(hands)
                 .enumerate()
-                .map(|(hand, solver)| {
-                    crate::stack::spawn_scoped(threads, move || deal(solver, hand))
-                })
+                .map(|(h, solver)| crate::stack::spawn_scoped(threads, move || hand(solver, h)))
                 .collect();
             running
                 .into_iter()
@@ -1393,13 +1524,12 @@ fn violated_each<S: Solver + Send>(
                 .collect()
         })
     };
-    let mut sat = vec![Sat::Unknown; ks.len()];
+    let mut all = Vec::with_capacity(items.len());
     for answers in dealt {
-        for (at, answer) in answers? {
-            sat[at] = answer;
-        }
+        all.extend(answers?);
     }
-    Ok(sat)
+    all.sort_by_key(|(at, _)| *at);
+    Ok(all.into_iter().map(|(_, a)| a).collect())
 }
 
 /// Runs `commands` on every solver, side by side: each gets the one batch it would get were

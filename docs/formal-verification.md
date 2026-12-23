@@ -761,17 +761,16 @@ spends, and the note changes nothing else. The release test `proof_equivalence` 
 check: it fails when a check that keeps a rule or lemma spends more than a tenth of its limit,
 when a check runs out of its limit (z3 answers `unknown` and `get-info :reason-unknown` says
 `canceled`), or when a check that answers spends nine tenths of it. With the lemma limit at
-50,000, insurance-claim-ops has 44 lemma checks that run out, and the test fails on them. On
+20,000, insurance-claim-ops has 227 lemma checks that run out, and the test fails on them. On
 every sample on 2 solvers, and on the formal-verification samples, insurance-claim-ops, and
-oidc-auth on 1 and 3, a check that keeps its candidate spends at most 161,000 units for a
-rule (1/124 of its limit) and 116,000 for a lemma (1/17); on 4 solvers, which the test does
-not run, a lemma check has spent 144,000 (1/14). No check runs out. The checks z3 gives up on
-by itself (on 2 solvers, 303 lemma checks and 14 rule checks) stop on a quantifier it cannot
-decide, not on the budget: the test prints what they spend and does not assert it, since that
-depends on what the solver checked before. On 2 solvers it is at most 1,887,000 units for a
-lemma, in food-permit-ops, and 10,000 for a rule; food-permit-ops has such lemma checks from
-1,200,000 units up on 1 to 6 solvers, and on 3 one of them runs out, which the test, running
-food-permit-ops on 2, does not see. The rounds that find the inductive set run z3 without model-based quantifier
+oidc-auth on 1 and 3, a check that keeps its candidate spends at most 120,000 units for a
+rule (1/167 of its limit) and 62,000 for a lemma (1/32). No check runs out. The checks z3
+gives up on by itself (on 2 solvers, 335 lemma checks and 14 rule checks) stop on a quantifier
+it cannot decide, not on the budget: the test prints what they spend and does not assert it,
+since that depends on what the solver checked before. On 2 solvers it is at most 786,000 units
+for a lemma and 8,100 for a rule. A pass skips a check whose answer it already has: a
+candidate that a wider one still in the set implies, and one whose last proof used only
+candidates still in the set ([What a pass leaves out](./theory/z3.md)). The rounds that find the inductive set run z3 without model-based quantifier
 instantiation (MBQI), which settles the checks that keep a rule several times faster; the
 counterexamples to induction are then found with it on. A rule z3 gives up on is `unproved` with
 `z3 gave up on <action>`. The checks are shared out over several z3 processes (`RDRA_JOBS`); the result does

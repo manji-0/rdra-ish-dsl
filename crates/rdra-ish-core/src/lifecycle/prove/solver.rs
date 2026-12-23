@@ -53,22 +53,55 @@ pub trait Solver {
         silent(&self.exec(commands)?)
     }
 
-    /// `check-sat`, which gives up once it has spent `rlimit` of z3's resource units. The
-    /// limit holds for this check only: z3 5.1.0 also holds a `push` to a limit left set, and
-    /// a `push` that runs out is an error. The check is a batch of its own, and its answer is
-    /// the one line that batch prints (`answer`).
+    /// `check-sat`, which gives up once it has spent `rlimit` of z3's resource units
+    /// (`check_sat_under`).
     fn check_sat(&mut self, rlimit: u32) -> Result<Sat, SolverError> {
-        answer(&self.exec(check(rlimit).line())?)
+        self.check_sat_under(&[], rlimit)
+    }
+
+    /// `check-sat` with the literals `under`, by name, taken as true for this check only,
+    /// which gives up once it has spent `rlimit` of z3's resource units. The limit holds for
+    /// this check only: z3 5.1.0 also holds a `push` to a limit left set, and a `push` that runs
+    /// out is an error. The check is a batch of its own, and its answer is the one line that
+    /// batch prints (`answer`).
+    fn check_sat_under(&mut self, under: &[String], rlimit: u32) -> Result<Sat, SolverError> {
+        answer(&self.exec(check(under, rlimit).line())?)
+    }
+
+    /// The literals of `under`, by index, that z3 used for the `unsat` it has just answered to
+    /// `check_sat_under(under, ..)`: the check is `unsat` under them alone.
+    fn unsat_core(&mut self, under: &[String]) -> Result<Vec<usize>, SolverError> {
+        core(&self.exec(&Smt::GetUnsatCore.to_string())?, under)
     }
 }
 
-/// The batch `Solver::check_sat` sends.
-fn check(rlimit: u32) -> Script {
+/// The batch `Solver::check_sat_under` sends.
+fn check(under: &[String], rlimit: u32) -> Script {
     Script::from([
         Smt::SetOption(Opt::Rlimit(rlimit)),
-        Smt::CheckSat,
+        match under {
+            [] => Smt::CheckSat,
+            under => Smt::CheckSatAssuming(under.to_vec()),
+        },
         Smt::SetOption(Opt::Rlimit(0)),
     ])
+}
+
+/// The literals of `under`, by index, that a `get-unsat-core` batch printed: one list, each of
+/// its names one that was assumed. Anything else is a `SolverError`.
+fn core(out: &[String], under: &[String]) -> Result<Vec<usize>, SolverError> {
+    let text = out.join(" ");
+    let refuse = || SolverError(format!("unexpected unsat core: {text}"));
+    let Some(Sexp::List(names)) = Sexp::parse(&text) else {
+        return Err(refuse());
+    };
+    names
+        .iter()
+        .map(|name| match name {
+            Sexp::Atom(name) => under.iter().position(|u| u == name).ok_or_else(refuse),
+            Sexp::List(_) => Err(refuse()),
+        })
+        .collect()
 }
 
 /// What `Solver::run` takes of a batch's output: no line.
@@ -211,8 +244,17 @@ impl Solver for Z3 {
         self.fail_on(out)
     }
 
-    fn check_sat(&mut self, rlimit: u32) -> Result<Sat, SolverError> {
-        let out = self.exec(check(rlimit).line()).and_then(|out| answer(&out));
+    fn check_sat_under(&mut self, under: &[String], rlimit: u32) -> Result<Sat, SolverError> {
+        let out = self
+            .exec(check(under, rlimit).line())
+            .and_then(|out| answer(&out));
+        self.fail_on(out)
+    }
+
+    fn unsat_core(&mut self, under: &[String]) -> Result<Vec<usize>, SolverError> {
+        let out = self
+            .exec(&Smt::GetUnsatCore.to_string())
+            .and_then(|out| core(&out, under));
         self.fail_on(out)
     }
 }
@@ -408,6 +450,21 @@ mod tests {
 
     fn read(out: &str, n: u64) -> Result<Vec<String>, SolverError> {
         read_batch(&mut Cursor::new(out.as_bytes()), n)
+    }
+
+    /// An unsat core names assumed literals and nothing else, in one list.
+    #[test]
+    fn a_core_names_only_what_was_assumed() {
+        let under = ["act3", "act12"].map(String::from);
+        let read = |out: &[&str]| {
+            let out: Vec<String> = out.iter().map(|l| l.to_string()).collect();
+            super::core(&out, &under)
+        };
+        assert_eq!(read(&["(act12 act3)"]), Ok(vec![1, 0]));
+        assert_eq!(read(&["()"]), Ok(vec![]));
+        for bad in [&["(act1)"][..], &["unsat"], &[], &["((act3))"]] {
+            assert!(read(bad).is_err(), "{bad:?}");
+        }
     }
 
     /// A batch's lines are those before its own marker; a marker of another batch, a
