@@ -99,8 +99,7 @@ impl TransitionSystem {
         let ext = Extended::rebuild_checked(self, r).ok_or(ReplayError::Rebuilt)?;
         let mut sub = ext.system.clone();
         sub.reduction = r.inner.clone();
-        let basis = r.basis.get();
-        let mut walk = Walk::of(r, &ext, &sub, basis.as_deref());
+        let mut walk = Walk::of(r, &ext, &sub, r.basis.get());
         let found = self.s_path(r, &mut walk, start, steps);
         #[cfg(any(test, feature = "shadow"))]
         {

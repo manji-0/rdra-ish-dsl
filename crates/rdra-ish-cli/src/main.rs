@@ -1,3 +1,9 @@
+/// The checker takes and gives back many small blocks on many threads, which mimalloc does in
+/// less time than the allocators of the C libraries. It reserves about 35 MB at the start.
+#[cfg(not(feature = "perf"))]
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 /// A `perf` build counts every allocation (`rdra_ish_core::perf`).
 #[cfg(feature = "perf")]
 #[global_allocator]

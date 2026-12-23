@@ -1094,11 +1094,13 @@ tuples, sets and `:>`/`@@` functions, decodes each cell by its var's domain, and
 `Reduction::classes`, `initial_classes`, `rep_value`, `class_moves` and `rises_from`. A fault
 gives the module a comment per fault and `ASSUME FALSE`, so TLC stops before it checks
 anything and every run of the module is a tool error; `export --kind tla` writes nothing and
-names the faults; a debug or `shadow` build panics with `shadow: tla::print(<module>)`. Since
-`verify` prints its cone modules with or without TLC, the checks run on every `verify`. A
-release `verify` reads each printed module's faults: it prints `error[TlaPrintFault]:
-<module> [<clause>]: …` per fault and ends `tool_error`, with or without TLC (`End`'s
-`print_faults`), and under `--with-tlc` it starts no TLC run of a job or state model with a
+names the faults; a debug or `shadow` build panics with `shadow: tla::print(<module>)`. The
+name checks run on every `verify`. The table checks need the text, and a release `verify`
+prints it only under `-o` or `--with-tlc`: without either, nothing reads a module and no
+verdict rests on one, so it makes the names alone (`Modules::unread`). A debug or `shadow`
+build always prints the text. A release `verify` reads the faults found: it prints
+`error[TlaPrintFault]: <module> [<clause>]: …` per fault and ends `tool_error`, with or
+without TLC (`End`'s `print_faults`), and under `--with-tlc` it starts no TLC run of a job or state model with a
 faulted module, whose run line says `tool_error (not run: …)`.
 
 ## 3. Phases

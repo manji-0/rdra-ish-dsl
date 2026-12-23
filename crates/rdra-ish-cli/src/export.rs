@@ -360,14 +360,36 @@ fn state_model_specs(ts: &TransitionSystem, modules: &mut Modules) -> Vec<(TlaBu
 /// kept apart ignoring ASCII case, as a file system that folds case would see them
 /// (`Cone_Ready.tla` and `Cone_ready.tla` are one file on macOS and Windows).
 #[derive(Default)]
-pub(crate) struct Modules(BTreeSet<String>);
+pub(crate) struct Modules {
+    claimed: BTreeSet<String>,
+    /// Nothing writes or runs the modules (`unread`).
+    unread: bool,
+}
 
 impl Modules {
+    /// The names of a run that writes no module and starts no TLC. `print` then gives the
+    /// names alone. A debug or `shadow` build prints the text all the same, for the
+    /// print-time checks.
+    pub(crate) fn unread() -> Self {
+        Modules {
+            unread: !cfg!(any(debug_assertions, feature = "shadow")),
+            ..Modules::default()
+        }
+    }
+
+    /// The module `name` of `ts`, or its names alone when nothing reads the module.
+    pub(crate) fn print(&self, ts: &TransitionSystem, mode: PrintMode, name: &str) -> TlaBundle {
+        match self.unread {
+            true => tla::print_names(ts, name),
+            false => tla::print(ts, mode, name),
+        }
+    }
+
     pub(crate) fn claim(&mut self, want: &str) -> String {
         let base = tla::module_name_of(want);
         let mut name = base.clone();
         let mut k = 2;
-        while !self.0.insert(name.to_ascii_lowercase()) {
+        while !self.claimed.insert(name.to_ascii_lowercase()) {
             name = format!("{base}_{k}");
             k += 1;
         }
@@ -381,7 +403,7 @@ impl Modules {
         let base = format!("{module}_rest{n}");
         let mut name = base.clone();
         let mut k = 2;
-        while self.0.contains(&name.to_ascii_lowercase()) {
+        while self.claimed.contains(&name.to_ascii_lowercase()) {
             name = format!("{base}_{k}");
             k += 1;
         }

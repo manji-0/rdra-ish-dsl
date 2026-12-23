@@ -1019,7 +1019,8 @@ both cases `σ_i` reaches the end by the non-stuttering steps of `σ`, which are
 the components by iterative Tarjan (`explore/graph.rs::Adjacency::components`), the `always` and
 `taken` bit sets per component, the stops, and a backward BFS from the ends over the
 predecessors in `E_N` (`toward`). The binding whose failing trigger state comes first in BFS
-order is chosen. For weak fairness a single pass over the maximal components suffices,
+order is chosen. The bindings are searched side by side where the process has threads to spare
+(`ComponentRun::search_beside`), and the choice does not depend on which search ends first. For weak fairness a single pass over the maximal components suffices,
 because enlarging a cycle can only add states where an instance is disabled and edges where
 it is taken; strong fairness would need the recursive decomposition of Lichtenstein–Pnueli
 and Emerson–Lei, which is why the design note keeps it out of scope.

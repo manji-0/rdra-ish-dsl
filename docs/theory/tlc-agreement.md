@@ -81,7 +81,9 @@ the module text, decodes each cell by its var's domain, and holds it to the `Red
 either gets `ASSUME FALSE`, so TLC stops before it checks anything and every run of it is a
 tool error; `export --kind tla` refuses to write it, and a debug or `shadow` build panics.
 `verify` prints `error[TlaPrintFault]: <module> [<clause>]: …` for each faulted clause of each module
-it printed (the clause's first fault and how many more), with or without TLC, and ends `tool_error`; under `--with-tlc` it starts no TLC
+it made (the clause's first fault and how many more), with or without TLC, and ends `tool_error`. A
+release `verify` with neither `-o` nor `--with-tlc` checks the names alone, since it prints no
+module text to read tables back from. Under `--with-tlc` it starts no TLC
 run of a job or state model with a faulted module, whose run line says `tool_error (not run:
 …)` (`cli/src/verify/tlc.rs::run_some`, `cli/src/verify/state_models.rs::run_state_models`).
 

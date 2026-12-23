@@ -96,7 +96,7 @@ pub(crate) fn dropped(name: &str) -> bool {
 
 /// Whether a test or a `shadow` build drops some rule (`dropped`), so that the group may on
 /// purpose fail the hypotheses `spec.rs` checks.
-fn any_dropped() -> bool {
+pub(crate) fn any_dropped() -> bool {
     #[cfg(test)]
     let by_test = witnesses::DROPPED.with(|d| d.borrow().is_some());
     #[cfg(not(test))]

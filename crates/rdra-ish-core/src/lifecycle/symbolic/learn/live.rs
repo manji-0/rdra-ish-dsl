@@ -22,7 +22,6 @@ use std::mem::size_of;
 use std::sync::Arc;
 
 use crate::fasthash::FastMap;
-use crate::lifecycle::expr::State;
 use crate::lifecycle::narrow::id8;
 use crate::lifecycle::TransitionSystem;
 
@@ -33,7 +32,7 @@ use super::super::saturate::{Kernel, Rels, Saturate};
 use super::blocked::blocked;
 use super::covers::{Asked, Asks, Covers, Projector, NONE};
 use super::search::Random;
-use super::split::{Split, Tuple};
+use super::split::Split;
 use super::{
     asked_bytes, projection, relation_of, rows_bytes, work, Before, Event, FastSet, GaveUp, Group,
     Kind, Layout, Learned, Learner, Order, Reached, Round, CHECK_EVERY,
@@ -374,7 +373,10 @@ impl<'a> Live<'a> {
         for (&c, &v) in g.reads.iter().zip(row) {
             state[c] = v;
         }
-        let (mut next, mut out) = (State(state.clone().into()), Vec::new());
+        let (mut next, mut out) = (
+            crate::lifecycle::expr::State(state.clone().into()),
+            Vec::new(),
+        );
         let s = crate::lifecycle::expr::StateSlice::new(&state);
         super::moves(self.ts, &g.kind, s, &mut next, &mut out).expect("a step of no class");
         out.len()
@@ -726,26 +728,19 @@ impl<'a> Live<'a> {
         }
         let sp = (self.split.as_ref()).expect("a class part of a split system");
         let levels: Vec<usize> = (sp.key.iter()).map(|&c| self.layout.level_of[c]).collect();
-        let mut states = (self.learner.fills.clone()).map(|f| State(f.into_boxed_slice()));
-        let mut tuples: Vec<Tuple> = Vec::new();
-        for kb in keys {
-            for v in values {
-                match sp.part(self.ts, &mut states, kb, moving, v) {
-                    Err(why) => {
-                        self.stop = Some(why);
-                        return;
-                    }
-                    // A pair the tables do not hold: the closed set is checked against it.
-                    Ok((false, _)) => {}
-                    Ok((true, tuple)) => tuples.push(tuple),
-                }
+        let [a, b] = &self.learner.fills;
+        // A pair the tables do not hold is left out: the closed set is checked against it.
+        let tuples = match sp.parts(self.ts, [a, b], keys, moving, values) {
+            Ok((tuples, _)) => tuples,
+            Err(why) => {
+                self.stop = Some(why);
+                return;
             }
-        }
+        };
         self.spent.relwork += (keys.len() * values.len() * levels.len()) as u128;
         if tuples.is_empty() {
             return;
         }
-        tuples.sort_unstable();
         let new = self.k.rels.build(&tuples, &levels);
         let part = self.parts.get_mut(moving).expect("the events' part");
         part.root = Some(match part.root {

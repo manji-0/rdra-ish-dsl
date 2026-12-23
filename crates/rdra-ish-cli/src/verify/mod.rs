@@ -235,7 +235,10 @@ fn run_checks(
     // `--entity` defers may sit in a property's cone.
     let temporal = !ts.properties().is_empty() && scope.is_whole();
     // The whole-model module keeps the name `-o` gives it; the generated names yield.
-    let mut modules = Modules::default();
+    let mut modules = match keep || with_tlc.is_some() {
+        true => Modules::default(),
+        false => Modules::unread(),
+    };
     let whole_stem = whole_name.clone();
     let whole_name = match temporal {
         true => modules.claim(&whole_name),

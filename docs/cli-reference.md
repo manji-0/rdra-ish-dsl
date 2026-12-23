@@ -2017,7 +2017,8 @@ check's cap says so on its line: `ok (<n> states, closure not checked: over 1048
 16777216 moves)`.
 A TLA+ module the print-time checks fault prints `error[TlaPrintFault]: <module> [<clause>]:
 ...; the module does not print the system, so TLC does not run it (a tool bug, not a finding
-about the model)`, one line per clause, with or without `--with-tlc`.
+about the model)`, one line per clause. The names are checked on every run, the class tables of a
+reduced cone only under `-o` or `--with-tlc`, where the module's text is printed.
 
 **Result line.** Every run that reaches its checks prints `result:
 ok|not decided|counterexample|tool_error`: `ok` on stdout only when the run exits 0 with

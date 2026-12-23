@@ -73,6 +73,21 @@ pub fn print_bound(ts: &TransitionSystem, mode: PrintMode, module_name: &str) ->
     print_with(ts, mode, module_name, true)
 }
 
+/// The names of the module `print` would write, with no text and no cfg: what a caller that
+/// writes no file and starts no TLC reads. The names are held to the system as `print` holds
+/// them; there are no printed tables to read back.
+pub fn print_names(ts: &TransitionSystem, module_name: &str) -> TlaBundle {
+    let names = TlaNames::new(ts);
+    TlaBundle {
+        module_name: module_name_of(module_name),
+        tla: String::new(),
+        cfg: String::new(),
+        witness_cfg: None,
+        faults: names.faults(ts),
+        names,
+    }
+}
+
 fn print_with(ts: &TransitionSystem, mode: PrintMode, module_name: &str, bound: bool) -> TlaBundle {
     let module_name = module_name_of(module_name);
     let names = TlaNames::new(ts);
