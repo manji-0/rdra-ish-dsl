@@ -1,0 +1,19 @@
+name: devShell
+description: >-
+  Install Nix and fetch the flake's devShell, which every later step runs in. A download from
+  cache.nixos.org that breaks off fails `nix develop` as a whole (run 51369594645 lost a job
+  so), and each job fetches the shell for itself, so the fetch is tried up to four times; what
+  arrived stays in the store.
+runs:
+  using: composite
+  steps:
+    - uses: cachix/install-nix-action@v31
+    - shell: bash
+      run: |
+        for wait in 5 15 30 0; do
+          if nix develop --command true; then exit 0; fi
+          if [ "$wait" = 0 ]; then break; fi
+          echo "::warning title=devShell::nix develop failed; trying again in $wait s"
+          sleep "$wait"
+        done
+        exit 1
