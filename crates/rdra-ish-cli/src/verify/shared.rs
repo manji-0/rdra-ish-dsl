@@ -126,13 +126,11 @@ impl Shared {
     /// Decides on `run` each job of `jobs` on `run`'s system that is not decided yet: a safety
     /// cone with the vacuous checks of the cones `covers` says it covers, and a property's
     /// plain run. A run that is not complete, or that did not evaluate every check, decides
-    /// nothing here. The symbolic engine decides a shared cone from its set only past the
-    /// states explicit BFS runs within minutes (`symbolic::decide`), where it stores no graph:
-    /// such a run decides its safety cone, with each broken check's violation traced
-    /// by the engine and each vacuous check's `VacuousRule` read by it, unless the cone may run
-    /// up to symmetry or has a havoc split (`--havoc-split`), which it runs as when the entity
-    /// pass's run stops; and no property, whose plain run reads the graph, which the set does
-    /// not store.
+    /// nothing here. A run the symbolic engine decided from its set (`symbolic::decide`) stores
+    /// no graph: it decides its safety cone, with each broken check's violation traced by the
+    /// engine and each vacuous check's `VacuousRule` read by it, and no property, whose plain
+    /// run reads the graph. The property pass decides those on a set of its own
+    /// (`TransitionSystem::run_live`).
     pub(super) fn decide_on(
         &mut self,
         ts: &TransitionSystem,
@@ -148,12 +146,7 @@ impl Shared {
                 continue;
             }
             match &job.kind {
-                JobKind::Cone(cone)
-                    if self.safety[k].is_none()
-                        && cone.system == run.system
-                        && !(run.decided_from_set()
-                            && (self.symmetric[k] || cone.havoc.is_some())) =>
-                {
+                JobKind::Cone(cone) if self.safety[k].is_none() && cone.system == run.system => {
                     #[cfg(feature = "shadow")]
                     ts.value_classes_twin(
                         &cone.cone,

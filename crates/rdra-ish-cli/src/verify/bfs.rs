@@ -8,10 +8,10 @@ use crate::state_findings::{render_violation, Finding, TraceSource};
 use crate::tlc_output::Outcome;
 use rdra_ish_core::lifecycle::{
     Alone, Capped, Caps, Checks, Closure, ClosureSkip, ComponentRun, Diag, EngineStop, EntId,
-    ExploredVerdict, HavocCut, LeftToBfs, NotChecked, OrbitRun, PropertyVerdict, QuotientCache,
-    Recheck, RunEnd, Scope, Selection, Severity, StateDiag, StoredRun, Subject, Target,
-    TargetExploration, TransitionSystem, Undecided, UndecidedWhy, WorkStop, CLOSURE_MOVES,
-    CLOSURE_STATES, MOST_STATES,
+    ExploredVerdict, HavocCut, NotChecked, OrbitRun, PropertyVerdict, QuotientCache, Recheck,
+    RunEnd, Scope, Selection, Severity, StateDiag, StoredRun, Subject, Target, TargetExploration,
+    TransitionSystem, Undecided, UndecidedWhy, WorkStop, CLOSURE_MOVES, CLOSURE_STATES,
+    MOST_STATES,
 };
 use rdra_ish_core::{in_parallel, ResolvedProgram, SemanticModel};
 use std::collections::{BTreeMap, BTreeSet};
@@ -214,7 +214,7 @@ pub(super) fn state_models(
                     CheckKind::CanReach,
                     verdict,
                     Some(name),
-                    Some(cone.run.state_count() as u64),
+                    Some(cone.run.state_count()),
                 ));
             }
         }
@@ -438,7 +438,9 @@ pub(super) enum BfsCone {
         /// The run was up to instance symmetry (`--symmetry`).
         orbits: Option<Box<Orbits>>,
         /// The largest store a plain run asked `Caps::memory` to cover
-        /// (`ComponentRun::peak`); 0 for a run up to symmetry.
+        /// (`ComponentRun::peak`), or on a cone decided from the symbolic engine's set, the one
+        /// explicit BFS would ask for; 0 for a run up to symmetry and where explicit BFS cannot
+        /// finish the cone.
         peak: u64,
         /// The closure check of a complete plain run (`ComponentRun::closure`): a fault makes
         /// the verdict a tool error, and a run past its cap says so on the cone's line.
@@ -512,7 +514,7 @@ pub(super) fn about(n: u128) -> String {
 }
 
 impl BfsCone {
-    pub(super) fn states(&self) -> Option<u64> {
+    pub(super) fn states(&self) -> Option<u128> {
         match self {
             Self::Ran {
                 states,
@@ -521,7 +523,7 @@ impl BfsCone {
             }
             | Self::Classes { states, .. }
             | Self::Havoc { states, .. }
-            | Self::Proved { states, .. } => Some(*states as u64),
+            | Self::Proved { states, .. } => Some(*states),
             Self::Covered(_)
             | Self::Ran {
                 orbits: Some(_), ..
@@ -589,7 +591,7 @@ impl BfsCone {
     /// The states of the cone's module, when a plain run explored all of them: not a run
     /// stopped once every check failed, at a cap or the memory limit, nor one up to symmetry,
     /// which counts orbits. The TLC scheduler sizes the cone's run by it (#384).
-    pub(super) fn counted(&self) -> Option<u64> {
+    pub(super) fn counted(&self) -> Option<u128> {
         match self {
             BfsCone::Ran {
                 states,
@@ -597,7 +599,7 @@ impl BfsCone {
                 memory: false,
                 orbits: None,
                 ..
-            } => Some(*states as u64),
+            } => Some(*states),
             _ => None,
         }
     }
@@ -868,7 +870,7 @@ impl BfsCone {
                 if let Some(why) = havoc {
                     notes.push(format!("the havoc split did not decide it: {why}"));
                 }
-                let mut count = Some(*states as u64);
+                let mut count = Some(*states);
                 if let Some(o) = orbits {
                     count = None;
                     notes.push(format!("about {} states", about(o.estimate)));
@@ -932,7 +934,7 @@ impl BfsCone {
                 if *refined > 0 {
                     note.push_str(&format!(", {refined} refined"));
                 }
-                run_line(module, checks, verdict, Some(*states as u64), &[note])
+                run_line(module, checks, verdict, Some(*states), &[note])
             }
             BfsCone::Proved {
                 states,
@@ -941,7 +943,7 @@ impl BfsCone {
                 module,
                 checks,
                 verdict,
-                Some(*states as u64),
+                Some(*states),
                 &[
                     match cannot_finish {
                         true => "BFS stopped, as it cannot finish the cone",
@@ -967,7 +969,7 @@ impl BfsCone {
                         let notes: Vec<String> = std::iter::once(note)
                             .chain(closure_note(&set, *states))
                             .collect();
-                        run_line(module, checks, verdict, Some(*states as u64), &notes)
+                        run_line(module, checks, verdict, Some(*states), &notes)
                     }
                 }
             }
@@ -1299,10 +1301,10 @@ fn safety_cone(jobs: &[Job], at: usize) -> Option<&ConeSystem> {
 /// a reduced one up to `G_T` (#212 phase 3), alone (`Shared::up_to_symmetry`), and its run
 /// gives no property its plain answer.
 ///
-/// Before any explicit run, the symbolic engine decides a cone from its set where explicit BFS
-/// cannot finish it (`TransitionSystem::decide_past_bfs`), as it decides a shared cone
-/// (`Shared::decide_on`); that run gives no property its plain answer. A cone its cost guard
-/// stops runs explicitly under caps that stop it where explicit BFS cannot finish it
+/// Before any explicit run, the symbolic engine decides a cone from its set
+/// (`TransitionSystem::decide_alone`), as it decides a shared cone (`Shared::decide_on`); that
+/// run gives no property its plain answer. A cone its cost guard stops, or whose every check it
+/// finds broken, runs explicitly under caps that stop it where explicit BFS cannot finish it
 /// (`guard_capped`) first, and past them the engine decides it without the guard
 /// (`TransitionSystem::decide_past_room`).
 pub(super) fn bfs_cones(
@@ -1374,11 +1376,12 @@ pub(super) fn bfs_cones(
         let (verdict, vacuous) = safety_on(ts, jobs, covers, at, &run);
         (verdict, vacuous, false, plains)
     };
-    // The cone decided from the symbolic engine's set where explicit BFS cannot finish it
-    // (`TransitionSystem::decide_past_bfs`), with the vacuity of every check it holds, so of
+    // The cone decided from the symbolic engine's set
+    // (`TransitionSystem::decide_alone`), with the vacuity of every check it holds, so of
     // the cones it covers too. A cone that may run up to symmetry or has a havoc split runs as
     // without the engine, as `Shared::decide_on` leaves it.
-    // A cone the engine's cost guard stopped (`Alone::Capped`) runs explicitly under the
+    // A cone the engine's cost guard stopped or whose every check it found broken
+    // (`Alone::Capped`) runs explicitly under the
     // capped caps, carved from `caps`: to the end when `to_end` (a run properties wait on, as
     // `decide` runs it), else stopped once every check has failed. A run that ends is the
     // cone's run, unless it stopped at the memory limit of `caps`' pool: run `alone`, the cone
@@ -1389,22 +1392,25 @@ pub(super) fn bfs_cones(
     // and of the cones it covers, and the violations of the checks it finds broken, each with
     // the engine's trace, as a complete explicit run reports them. The engine runs under the
     // pass's caps, also when the cone runs again alone.
-    // `Err` says why the engine left the cone to explicit BFS: when as one it can finish
-    // (`LeftToBfs::fits`), an explicit run of it alone that stops at the memory limit goes
-    // back to the engine (`settle`).
+    // `Err` says where the engine stopped, when it left the cone to explicit BFS.
     let engine_caps = caps;
     let on_set = |at: usize, run: ComponentRun| -> Decided {
         let (verdict, vacuous) = safety_on(ts, jobs, covers, at, &run);
         (verdict, vacuous, false, Vec::new())
     };
     let from_set =
-        |at: usize, caps: Caps, to_end: bool, alone: bool| -> Result<Decided, LeftToBfs> {
+        |at: usize, caps: Caps, to_end: bool, alone: bool| -> Result<Decided, EngineStop> {
             let me = cone(at).expect("a safety cone");
             if symmetric[at] || me.havoc.is_some() {
-                return Err(LeftToBfs::default());
+                return Err(EngineStop::default());
             }
             let targets: Vec<Target> = vacuous_targets(jobs, covers, at).collect();
-            match me.system.decide_past_bfs(ts, engine_caps, &targets) {
+            // A run properties wait on goes to the end, and prints every state.
+            let asked = match to_end {
+                true => engine_caps,
+                false => engine_caps.until_all_violated(),
+            };
+            match me.system.decide_alone(ts, asked, &targets) {
                 Alone::Decided(run) => return Ok(on_set(at, *run)),
                 Alone::Capped(_) => {}
                 Alone::Explicit(left) => return Err(left),
@@ -1422,7 +1428,7 @@ pub(super) fn bfs_cones(
             match (past || memory, to_end) {
                 (false, false) => return Ok(plain(at, capped, run)),
                 (false, true) if run.complete => return Ok(partnered(at, run)),
-                (false, true) => return Err(LeftToBfs::default()),
+                (false, true) => return Err(EngineStop::default()),
                 (true, _) => drop(run),
             }
             let run = me
@@ -1430,32 +1436,9 @@ pub(super) fn bfs_cones(
                 .decide_past_room(ts, engine_caps, &targets, memory);
             match run {
                 Ok(run) => Ok(on_set(at, run)),
-                Err(left) => Err(LeftToBfs {
-                    stop: left.stop.after_capped(past),
-                    ..left
-                }),
+                Err(stop) => Err(stop.after_capped(past)),
             }
         };
-    // `got`, the cone's decision on its explicit runs, unless they ran `alone` and stopped at
-    // the memory limit where the engine left the cone to explicit BFS as one it can finish
-    // (`within`): the engine then decides it as one explicit BFS cannot finish
-    // (`TransitionSystem::decide_at_memory_limit`), when it can; it finished the set within its
-    // work budget before, so the budget does not stop it. Only a run alone: where a run beside others stops depends on them, and such a run
-    // runs again alone.
-    let settle = |at: usize, within: bool, alone: bool, got: Decided| -> Decided {
-        if !(within && alone && got.2) {
-            return got;
-        }
-        let me = cone(at).expect("a safety cone");
-        let targets: Vec<Target> = vacuous_targets(jobs, covers, at).collect();
-        match me.system.decide_at_memory_limit(ts, engine_caps, &targets) {
-            Some(run) => {
-                drop(got);
-                on_set(at, run)
-            }
-            None => got,
-        }
-    };
     // A safety cone decides its checks alone, so it stops once every one has failed: a check
     // it holds is then violated, so neither vacuous nor covering another. Under
     // `--havoc-split` its havoc split runs first, and decides the cone when it passes.
@@ -1481,7 +1464,7 @@ pub(super) fn bfs_cones(
     };
     let alone = |at: usize, caps: Caps| match from_set(at, caps, false, true) {
         Ok(decided) => decided,
-        Err(left) => settle(at, left.fits, true, explicit(at, caps, left.stop)),
+        Err(stop) => explicit(at, caps, stop),
     };
     // The verdict of the cone at `at`, the vacuous checks of it and of the cones it covers,
     // and the plain answers of the properties on its system, read off its run; the run is
@@ -1490,19 +1473,18 @@ pub(super) fn bfs_cones(
     // too: beside other runs it may stop where it completes alone, and the run after it
     // would then decide the cone where one job decides it on the complete run (claims N4, N17).
     let decide = |at: usize, caps: Caps, alone: bool| -> Decided {
-        let left = match from_set(at, caps, !partners[at].is_empty(), alone) {
+        let stop = match from_set(at, caps, !partners[at].is_empty(), alone) {
             Ok(decided) => return decided,
-            Err(left) => left,
+            Err(stop) => stop,
         };
-        let again = || settle(at, left.fits, alone, explicit(at, caps, left.stop));
+        let again = || explicit(at, caps, stop);
         // A run to the end for the properties would not end where the engine counted more than
         // explicit BFS can finish.
         let me = cone(at).expect("a safety cone");
-        if partners[at].is_empty() || (left.stop.work).is_some_and(|w| w.past_bfs(&me.system, caps))
-        {
+        if partners[at].is_empty() || (stop.work).is_some_and(|w| w.past_bfs(&me.system, caps)) {
             return again();
         }
-        let run = (me.system.clone()).run_after_engine(caps, Checks::All, left.stop);
+        let run = (me.system.clone()).run_after_engine(caps, Checks::All, stop);
         if !run.complete {
             let memory = crowded(&run);
             drop(run);

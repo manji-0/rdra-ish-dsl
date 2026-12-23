@@ -13,7 +13,7 @@ pub(super) fn run_line(
     module: &str,
     checks: &[String],
     verdict: &str,
-    states: Option<u64>,
+    states: Option<u128>,
     notes: &[String],
 ) -> String {
     let inside: Vec<String> = states

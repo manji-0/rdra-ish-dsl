@@ -7,8 +7,7 @@
 - `verify` decides an `eventually` or a `leads_to` on the symbolic engine's set where explicit
   BFS cannot finish its cone, which it left `not decided` before. Two `leads_to` on a cone of
   9,663,774,721 states take 0.1 s. A property that fails prints a lasso that replays, which
-  need not be the shortest. Cones explicit BFS can finish print what they did, and a property
-  that holds there needs no explicit run: `verify --no-prove` of patent-ops at 3 instances takes
+  need not be the shortest. A cone explicit BFS can finish needs no explicit run either: `verify --no-prove` of patent-ops at 3 instances takes
   22 s and 1.2 GiB in place of 160 s and 10.3 GiB. The run with `WF_vars(Next)` on a reduced
   cone is decided on the set too, so a reduced cone explicit BFS cannot finish no longer needs
   the unreduced one when the property holds there
@@ -51,6 +50,12 @@
 - A cone of more than 18,446,744,073,709,551,615 states (2^64 - 1) that the symbolic engine
   counted ended as one past the state cap, with no `--max-states` given. It is decided now, and
   its whole count is printed.
+- `verify` no longer panics on an `eventually` or a `leads_to` whose cone or whole-model run holds
+  more than 2^64 - 1 states, and prints the whole count of a safety cone past them, which
+  it printed modulo 2^64.
+- The symbolic engine's order of a cone's cells takes under a second on a cone of thousands of
+  cells, where it took minutes before anything else ran: a model of 34 columns at 255
+  instances is decided in 1.6 s and had not ended after 10 minutes.
 - BFS no longer slows to a near stop on some cones of more than about 60 million states. Its
   table of states placed them by a hash bit that every state of such a cone could share, so
   half the table stayed empty and each look-up scanned the full half. A panel of 27 flags
@@ -70,6 +75,16 @@
   differed only in the budget on TLA+ table cells, when no reduction on the way passes that budget,
   or in the ids their actions had before the cone was cut out. `verify --no-prove` of
   `samples/microblog-oidc` takes 11.6 s in place of 15.4 s on 4 cores, with the same output.
+- `verify` decides a cone from the symbolic engine's set wherever the engine computed it within
+  its cost guard. A cone a later pass reads, one with a violated property and one with a finding
+  no trace shows ran explicitly again where BFS could finish them. `verify --no-prove` of
+  patent-ops takes 0.4 s in place of 3.9 s, and of clinic-ops 2.8 s in place of 6.5 s (4 cores).
+  Verdicts and counts are the same. A counterexample on such a cone may be another one, and
+  that of a rule or an `after` may be longer than the shortest
+  ([owner decision 11](docs/design/symbolic-engine.md#owner-decisions)).
+- The engine's searches for a counterexample's path and for a fair cycle step by one merged
+  relation a level: a path took about a sixth of the time, with traces of the same length
+  ([traces](docs/design/symbolic-engine.md#stage-4-traces)).
 - The symbolic engine closes a large set in one pass that learns the moves as it goes, in place
   of rounds that each built every relation and saturated the whole set again; it tries up to
   four orders of the cells in turns, within one work budget; and it reads deadlocks and checks

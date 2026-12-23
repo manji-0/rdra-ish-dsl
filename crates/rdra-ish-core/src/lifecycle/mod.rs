@@ -86,8 +86,8 @@ pub use states::{
     CheckVerdict, Checked, FindingTally, StatesReport,
 };
 pub use targets::{
-    guard_capped, Alone, Capped, ConeRun, LeftToBfs, Recheck, Subject, Tally, TargetExploration,
-    Undecided, UndecidedWhy,
+    guard_capped, Alone, Capped, ConeRun, Recheck, Subject, Tally, TargetExploration, Undecided,
+    UndecidedWhy,
 };
 pub use trace::{Change, Inst, Replay, ReplayError, Trace, TraceStep};
 pub use types::{

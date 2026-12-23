@@ -3,12 +3,12 @@
 <!-- constrained-by ../engine-agreement.md -->
 <!-- constrained-by ./cone-soundness.md -->
 
-Status (2026-12-08): stages 1.1 (#734), 1.2 (#737), 1.3 (#736, #743, the recanon split
+Status (2026-12-23): stages 1.1 (#734), 1.2 (#737), 1.3 (#736, #743, the recanon split
 #779) and 1.4 (#741) are built (`crates/rdra-ish-core/src/lifecycle/symbolic/`), and the
-engine is on by default in `verify`: it decides plain and reduced cones, under a cost guard,
-and every cone explicit BFS cannot finish within the states it checks in minutes and the
-memory `--memory` leaves it, where a cone a later pass reads (`shared`) is decided as well,
-as is a safety cone the safety pass runs alone. It keeps every decision it certifies, at any
+engine is on by default in `verify`: it decides every cone, plain or reduced, whose set it
+computes within its cost guard, one a later pass reads included, and past the guard every
+cone explicit BFS cannot finish within the states it checks in minutes and the
+memory `--memory` leaves it. It keeps every decision it certifies, at any
 memory limit.
 `RDRA_ISH_SYMBOLIC=0` turns it off and leaves every cone to explicit BFS. Stage 3 reads
 the reduction's classes of an S past 50,000 states off the engine's set, where its cost
@@ -99,6 +99,14 @@ Decided 2026-12-06 (#256):
     most. The rule replaces the BFS cap (`BFS_CAP`) and the cap of an S the guard stopped
     (`S_GUARDED_STATES`), whose role the cost cap takes; `S_SYMBOLIC_STATES` stays. See
     [where explicit BFS can finish](#where-explicit-bfs-can-finish).
+
+11. **The set decides whatever it holds** (2026-12-23). A cone whose set the engine finished is
+    decided from it, whether or not explicit BFS could finish the cone. This takes the cones
+    with a known count out of decision 10, which left one a later pass reads, or one with a
+    finding no trace shows, to explicit BFS where that could finish it. The rule still routes
+    a run whose count is not known, and an S. A counterexample on such a cone may change, as
+    decision 4 allows. Explicit BFS still gets a cone with an action that never runs, and a run
+    that stops once every check fails with every check broken.
 
 ## The engine
 
@@ -369,7 +377,8 @@ Measured on food-permit-ops `verify --entity PermitApplication --instance-count 
 On the large cone the unsplit learner asks 1,334,384 projections (1,323,312 of the recanon
 groups) and decides it in 18.2 s once the budget is lifted; split, it asks 21,098 (6,424 of
 them of the class moves, five actions split by binding), under the budget of 50 k. The
-877,301-state cone is read again by a later pass (`shared`), so it runs explicitly either way.
+877,301-state cone is read again by a later pass (`shared`), so it ran explicitly either way
+until decision 11.
 
 - **The samples.** On every sample at its `// expect` flags (104 runs) the output is
   byte-identical split and whole, and so is every cone's verdict but one, which the split
@@ -510,7 +519,9 @@ after each round are the same, and only the diagram's nodes differ.
     other group (`binding_supports`). This pulls the cells of one row together.
   - `Order::Ways`: the `Actions` order, then sifted (`order::sift`): each cell in turn moves to
     the place where the reads of the actions' ways (`way_reads`, each distinct set once) span
-    the fewest levels in all, until none moves. FORCE stops at a layout where every cell sits at
+    the fewest levels in all, until none moves. The sum at every place of a cell is read off the
+    ends of the reads, so a pass takes time in the square of the cells at most, and the
+    `symbolic_sift` twin holds it to swapping the cell through the order. FORCE stops at a layout where every cell sits at
     its mean; sifting goes on from there. On oidc-auth's `Interaction` cone at two instances it
     took the set from 91 k nodes made to 28 k, and at three it is the one order measured that
     closes the set of 4.92 × 10^16 states within 10^8 units.
@@ -608,22 +619,21 @@ case it hands the cone to explicit BFS, which then runs as today.
 |---|---|
 | The engine's work passes its budget (`--work`, by default 5 × 10^8 units; `fallback=gave_up_budget`, or `gave_up_nodes` when the nodes it made take it past; see [the work budget](#the-work-budget)) | Explicit BFS. Where the engine had counted more states than explicit BFS can finish, or its capped run after the cost guard had stopped, that run stops at the cost cap ([where explicit BFS can finish](#where-explicit-bfs-can-finish)). When it stops, the cone is `not decided` and names the budget beside where BFS stopped (`WorkStop`). A run the default budget stops had spent 57 to 375 s where measured. No cone of the samples at their `// expect` flags comes within 1% of it. |
 | The engine's work passes the cost guard (`fallback=gave_up_cost`) | Explicit BFS where it can finish the cone; where it cannot, the engine again, without the guard. See [where explicit BFS can finish](#where-explicit-bfs-can-finish). |
-| A reader finds a violated rule, a violated assert or a deadlock | The engine prints it, with a trace it found on the set and, for a deadlock, the exits read over the states the stuck one reaches ([Stage 4: traces](#stage-4-traces)). A run a later pass reads gets here only where explicit BFS cannot finish it, and the later pass reads the traced violations as a complete explicit run's. Explicit BFS (`fallback=found_<reader>`) when the run stops once every check fails and every check it evaluates is broken: explicit BFS stops such a run at its first violation of the last check and prints the states it reached by then, which the set does not tell. |
-| A reader finds a state no state holds, an arm never taken or a vacuous check | Where explicit BFS can finish the cone, explicit BFS (`fallback=found_<reader>`), which prints it; when that run stops at the memory limit all the same, the engine decides the cone as one explicit BFS cannot finish (see [where explicit BFS can finish](#where-explicit-bfs-can-finish)). Where it cannot, the engine prints it as a complete explicit run would: the readers read each whole on the set (`ValueWitness::Missing`, `Taken::Never`, `VacuousRule`), and none needs a trace. A cone of 9,663,774,721 states with a vacuous rule, which explicit BFS had not ended after 2 h 44 min, is decided in under 1 s. |
+| A reader finds a violated rule, a violated assert or a deadlock | The engine prints it, with a trace it found on the set and, for a deadlock, the exits read over the states the stuck one reaches ([Stage 4: traces](#stage-4-traces)). Explicit BFS (`fallback=found_<reader>`) when the run stops once every check fails and every check it evaluates is broken: explicit BFS stops such a run at its first violation of the last check and prints the states it reached by then, which the set does not tell. |
+| A reader finds a state no state holds, an arm never taken or a vacuous check | The engine prints it as a complete explicit run would: the readers read each whole on the set (`ValueWitness::Missing`, `Taken::Never`, `VacuousRule`), and none needs a trace. A cone of 9,663,774,721 states with a vacuous rule, which explicit BFS had not ended after 2 h 44 min, is decided in under 1 s. |
 | A reader finds an action that never runs | Explicit BFS (`fallback=found_runs`). `NeverRuns` tells why from every reachable state (`never_runs`), which the set does not list. |
 | The engine finds no path to a finding's state (`fallback=no_trace`) | Explicit BFS. A bug of the engine; the `shadow` twin `symbolic_traces` holds every trace it finds. |
 | The count exceeds `--max-states` (`fallback=state_cap`) | Explicit BFS, which stops and prints `not decided`. The count is compared before it narrows, so a count past `usize` is past every cap. |
 | The count exceeds `MOST_STATES`, within `--max-states` | The engine decides it when its own structures fit the memory limit. Explicit BFS would stop at `MOST_STATES` or at the memory limit. |
 | The engine's structures would pass what the cone's memory pool holds (`fallback=gave_up_memory`) | Explicit BFS. See [the engine's own memory](#the-engines-own-memory). |
 | A reader of a reduced cone would read an S action, whose moves are class moves (`fallback=s_action`) | Explicit BFS. No sample or corpus case has one. |
-| A reader finds a violated `can_reach` | Where explicit BFS can finish the cone, explicit BFS (`fallback=found_reach`): several states may end a trace of the shortest length, and it prints the first it finds. Where it cannot, the engine prints it, with a shortest trace and what the goal reads in the states the instance is confined to from there ([Stage 5: `can_reach`](#stage-5-can_reach)). |
-| A property's reader finds a violated `always`, `stable`, `unchanged` or `precedes` | As a violated `can_reach` (`fallback=found_property`; [Stage 6: safety properties](#stage-6-safety-properties)). |
-| An `eventually` or a `leads_to` on its own cone | The engine; a violation goes to explicit BFS where it can finish the cone. See [liveness on sets](#liveness-on-sets). |
+| A reader finds a violated `can_reach` | The engine prints it, with a shortest trace and what the goal reads in the states the instance is confined to from there ([Stage 5: `can_reach`](#stage-5-can_reach)). Several states may end a trace of that length, so it may not be explicit BFS's. |
+| A property's reader finds a violated `always`, `stable`, `unchanged` or `precedes` | As a violated `can_reach` ([Stage 6: safety properties](#stage-6-safety-properties)). |
+| An `eventually` or a `leads_to` | The engine, with a lasso for a violation. See [liveness on sets](#liveness-on-sets). |
 | The run gathers entity views (`check`, `states`, the language server) | Explicit BFS. |
 | The run has a deadline (`Caps::until`) | Explicit BFS, which may stop at it. |
-| A later pass reads the run's graph: `verify`'s entity cone whose system is a safety or property cone's (`every_check`, `Shared::decide_on`, which reads the closure check, the peak and the liveness verdicts), where explicit BFS can finish it (`fallback=shared`) | Explicit BFS, after the engine counted the cone. When that run stops at the memory limit all the same, the engine decides the cone as the next row says (see [where explicit BFS can finish](#where-explicit-bfs-can-finish)). |
-| The same, where explicit BFS cannot finish it | The engine decides it, and reads the vacuity of every check the system holds, not only its targets'. `Shared::decide_on` decides the safety cone on the run decided from the set: each broken check carries the engine's trace and each vacuous one the `VacuousRule` the engine read, its closure check is the set's certificate (`ClosureSkip::Set`), and its line prints the count. It decides no property, whose plain run reads the graph, and no safety cone that may run up to symmetry or has a havoc split: those run as when the entity cone's explicit run stops. A cone the proof decides prints the count in place of the explicit run's stop. |
-| A safety cone no entity cone shares, which `verify`'s safety pass runs alone (`bfs_cones`) | The engine counts it as it counts a shared cone (`TransitionSystem::decide_past_bfs`): where explicit BFS can finish it, it runs explicitly as before (`fallback=shared`), unless the cost guard stopped the engine and the explicit run passes where explicit BFS can finish it, or the explicit run alone stops at the memory limit (see [where explicit BFS can finish](#where-explicit-bfs-can-finish)); where it cannot, the engine decides it, with the vacuity of every check its system holds, so of the cones it covers too. Its line prints the count, and its closure check is the set's certificate (`ClosureSkip::Set`). A cone that may run up to symmetry or has a havoc split runs as without the engine, and the properties on its system run on their own, as when its explicit run stops. A cone the proof decides prints the count in place of the explicit run's stop. Under `--with-tlc`, TLC does not run such a cone, on which it would not end (a cone of 9,663,774,721 states had not ended after 240 s): a cone run that starts after the count came is not started, and one that started before is stopped once it comes (`run_cfg`). Its `tlc:` line is `not decided (not run: ...)`, which fails nothing. |
+| A later pass reads the run: `verify`'s entity cone whose system is a safety or property cone's (`every_check`) | The engine decides it, and reads the vacuity of every check the system holds, not only its targets'. `Shared::decide_on` decides the safety cone on the run decided from the set, one that may run up to symmetry or has a havoc split included: each broken check carries the engine's trace and each vacuous one the `VacuousRule` the engine read, its closure check is the set's certificate (`ClosureSkip::Set`), and its line prints the count. It decides no property, whose plain run reads the graph: a property on the system runs on its own, on a set of its own. |
+| A safety cone no entity cone shares, which `verify`'s safety pass runs alone (`bfs_cones`) | The engine decides it as it decides a shared cone (`TransitionSystem::decide_alone`), with the vacuity of every check its system holds, so of the cones it covers too. Its line prints the count, and its closure check is the set's certificate (`ClosureSkip::Set`). One the cost guard stops, or one with every check broken, runs explicitly under the guard's caps, and past them the engine decides it (see [where explicit BFS can finish](#where-explicit-bfs-can-finish)). A cone that may run up to symmetry or has a havoc split runs as without the engine, and the properties on its system run on their own. Under `--with-tlc`, TLC does not run such a cone, on which it would not end (a cone of 9,663,774,721 states had not ended after 240 s): a cone run that starts after the count came is not started, and one that started before is stopped once it comes (`run_cfg`). Its `tlc:` line is `not decided (not run: ...)`, which fails nothing. |
 | A reader's projection passes what the memory pool holds (`fallback=gave_up_memory`), or 2^20 rows (`ROW_CAP`) in a run with no pool (`fallback=wide`), which only the tests run: every command charges a pool | Explicit BFS. |
 | A later cone with an equal plan (`run_cones`' twins) | It does not share a run decided from the set, which read the first cone's targets only: the engine decides it again for its own. |
 | The partition's S runs, orbit runs, mining | Explicit, as today. These runs do not go through the cone runs the engine decides. |
@@ -641,9 +651,8 @@ prints, whether or not explicit BFS would have finished within the limit.
 - A cone explicit BFS stops on at the memory limit prints `not decided` with the engine off
   (`RDRA_ISH_SYMBOLIC=0`). With it on, the engine decides it whenever it certifies the set
   within its own budget and memory, and the cone prints its verdict. That holds also for a
-  cone the engine leaves to explicit BFS, as one it can finish or after its cost guard
-  stopped it: an explicit run of it that stops at the memory limit is dropped, and the
-  engine decides the cone as one explicit BFS cannot finish (see
+  cone its cost guard stopped: an explicit run of it that stops at the memory limit is
+  dropped, and the engine decides the cone without the guard (see
   [where explicit BFS can finish](#where-explicit-bfs-can-finish)). A cone whose store would
   not fit goes to the engine at once: a toggle panel of 9,440,257 states at `--memory 1GiB`
   is decided in 8 ms, where it used to run explicitly for 7 s first.
@@ -834,7 +843,8 @@ ran beside. Where the engine gives up therefore depends on the cone and the room
 where explicit BFS stops does. The engine gets no share of its own: it holds the pool while it
 runs, and gives it back before anything else of its cone runs. A run with a small room gets
 no more for the engine: `--prove`'s recheck at a larger bound runs within twenty times the
-peak of the smaller bound's explicit run (`escalate.rs`), which on a small cone is less
+peak of the smaller bound's explicit run, or of the one explicit BFS would make where the
+set decided that bound (`fit::Room::explicit_store`, `escalate.rs`), which on a small cone is less
 than the engine's first tables, so there the engine gives up for memory and the recheck
 runs explicitly.
 
@@ -961,7 +971,8 @@ the set so far:
 
 <!-- constrained-by #owner-decisions -->
 
-One rule decides where explicit BFS gets a cone or an S, and where the engine takes it
+A cone whose set the engine finished is decided from the set (decision 11). One rule decides
+where explicit BFS gets any other cone, or an S, and where the engine takes it
 (decision 10, `symbolic/fit.rs`): explicit BFS gets a run only where it can finish it, that
 is when
 
@@ -1005,15 +1016,14 @@ they are explicit BFS's to the move
 the count alone fits (`Room::most_states`, the most states whose store fits with no move), so
 a set past that spends nothing on them.
 
-**Where the count is known.** The engine finished the set and leaves the cone to explicit BFS
-only for a reason the set alone cannot settle: a run a later pass reads (`fallback=shared`),
-or a finding no trace shows (`fallback=found_<reader>`: a state no state holds, an arm never
-taken, a vacuous check). Where explicit BFS can finish the cone, it does, as before; where it
-cannot, the engine decides those cones too, as a complete explicit run would print them: the
-readers read the findings no trace shows whole on the set (`ValueWitness::Missing`,
-`Taken::Never`, `VacuousRule`), and a later pass reads the run decided from the set. A
-toggle panel of 9,440,257 states at `--memory 1GiB` is decided at once, where it used to run
-explicitly for 8 s first and stop at the memory limit. The refinement of an S is held to its
+**Where the count is known.** The engine finished the set, and decides the cone from it
+(decision 11): the readers read the findings no trace shows whole on the set, and a later pass
+reads the run decided from the set. Two shapes still run explicitly: a cone with an action that
+never runs (`fallback=found_runs`), and a run that stops once every check fails, when every
+check is broken (`fallback=found_invariant`, `found_after`). Until 2026-12-23 explicit BFS also
+ran a cone it could finish when a later pass read it or a finding had no trace. The engine had
+already computed the set of such a cone, so the explicit run was the whole cost: `verify
+--no-prove` of patent-ops took 3.9 s with it and 0.4 s without. The refinement of an S is held to its
 cost guard only where explicit BFS can finish S, read the same way
 (`symbolic::s_partition_within`).
 
@@ -1093,22 +1103,20 @@ each.
   guard stopped now runs to 8,000,000 states where it ran to 4,000,000. See the measurements
   below.
 
-**When the estimate is wrong.** A run the rule left to explicit BFS that stops at the memory
-limit all the same, which no sample does, would print `not decided` where the engine certifies
-a decision, which decision 2 rules out. So the run is dropped, and the engine decides the cone
-as one explicit BFS cannot finish, without the guard (`symbolic::decide_at_memory_limit`,
-`TransitionSystem::decide_at_memory_limit`); when it cannot (its budget, its own memory, a
+**When the estimate is wrong.** A capped run that stops at the memory limit all the same, which
+no sample does, would print `not decided` where the engine certifies a decision, which decision
+2 rules out. So the run is dropped, and the engine decides the cone without the guard
+(`symbolic::decide_at_memory_limit`); when it cannot (its budget, its own memory, a
 reader too wide), the cone runs explicitly again and stops as before. Under
 `RDRA_ISH_SYMBOLIC_STATS` the engine's second line carries `guard=off at=memory_limit`. Where
 the explicit run stops must not depend on the runs beside it: the entity pass runs a crowded
 cone again with its own room (`run_cones`), and the safety pass sends a cone to the engine only
 after its run alone (`Caps::alone`) stops at the limit. A `shadow` build has no twin there, as
 explicit BFS stopped (`symbolic_readers` counts it as stopped).
-`RDRA_ISH_SYMBOLIC_BFS_BYTES` sets the store the rule lets explicit BFS take, so that a test
-sends a cone whose store passes `--memory` down this path
-(`verify_cli.rs::the_symbolic_engine_decides_a_cone_explicit_bfs_cannot_fit_in_memory_without_running_it`).
+`RDRA_ISH_SYMBOLIC_BFS_BYTES` sets the store the rule lets explicit BFS take, to send a
+guard-stopped cone whose store passes `--memory` down this path.
 
-**What changes where explicit BFS cannot finish.** The cone's count, verdicts and warnings are
+**What changes where the set decides.** The cone's count, verdicts and warnings are
 the same, a counterexample may have another trace (decision 4), and a property on a shared
 cone's system runs on its own, since the set stores no graph to read its plain answer from.
 A `shadow` build holds the readers to explicit BFS up to `BFS_STATES` states, whatever the
@@ -1284,8 +1292,11 @@ set, with a counterexample found on it (`symbolic/witness.rs`), instead of runni
   slot's stuck set, and the trace's end state names the least slot stuck there; otherwise
   each slot is read on its own and the first stuck one is reported without a trace.
 - **The path.** `Search::path` grows rings backward from the target set, each the states of R
-  with a move into the ring before (`pre` on the learned relations, as the deadlock reader
-  uses it) and in no ring yet, until a ring meets the initial states. It then walks forward
+  with a move into the ring before and in no ring yet, until a ring meets the initial states.
+  The relations whose top level is the same are merged into one (`Moves`, as the deadlock
+  reader merges them), and the pre-image makes no node outside R (`Ops::pre_in`): on two
+  searches of patent-ops at three and four instances that took 33 ms in place of 195, and 287
+  ms in place of 2,139. It then walks forward
   from the least initial state in that ring, each step the first move of the move generator
   (`TransitionSystem::moves`) into the next ring. The relations are exact on R, so such a move
   exists; one that does not is `fallback=no_trace`, a bug of the engine, and a `shadow`
@@ -1310,12 +1321,9 @@ set, with a counterexample found on it (`symbolic/witness.rs`), instead of runni
   memory pool lets its rows hold gives up for memory (`fallback=gave_up_memory`); with no pool,
   one past `ROW_CAP` rows is `fallback=wide`.
 - **When not.** A run that stops once every check fails, when every check it evaluates is
-  broken, runs explicitly, since explicit BFS prints its count at its stop (decision 1). A run
-  a later pass reads is traced like any other: the engine reads it only where explicit BFS
-  cannot finish it (`fallback=shared` above).
+  broken, runs explicitly, since explicit BFS prints its count at its stop (decision 1).
   The readers decide that before any trace is searched, so such a run spends nothing on one.
-  A finding no trace shows (a missing witness, `NeverRuns`, an arm never taken, a vacuous
-  check) runs explicitly as before.
+  A cone with an action that never runs (`NeverRuns`) runs explicitly too.
 - **Twin.** Not a speed-up of a function with a reference, so no `reference.rs`: the `shadow`
   twin `symbolic_traces` holds each traced violation to explicit BFS's run (the same check
   reported, a trace no shorter than explicit BFS's, no fault), the broken names both ways
@@ -1385,7 +1393,7 @@ where a diagram of independent rows grows by a few nodes:
 The nodes the reader's closures make count toward [the work budget](#the-work-budget), after
 what the set took: a reader past it stops as the set does (`fallback=gave_up_nodes`). The twin
 `symbolic_reach` holds each violation to explicit BFS's, and
-`symbolic/tests.rs::the_reach_reader_decides_what_explicit_bfs_does` each verdict, for every
+`symbolic/tests.rs::the_reach_reader_decides_what_explicit_bfs_does_on_the_whole_corpus` each verdict, for every
 pair of values of each state model of the small samples and the corpus.
 
 ### Stage 6: safety properties
@@ -1394,8 +1402,8 @@ pair of values of each state model of the small samples and the corpus.
 
 `verify` runs the cone of each `always`, `stable`, `unchanged` and `precedes` through
 `TransitionSystem::run_property`, which routes it as an entity cone is routed: the engine
-under its cost guard, explicit BFS where it can finish the cone, and the engine again where it
-cannot ([where explicit BFS can finish](#where-explicit-bfs-can-finish)).
+under its cost guard, past the guard explicit BFS where it can finish the cone, and the engine
+again where it cannot ([where explicit BFS can finish](#where-explicit-bfs-can-finish)).
 `symbolic/property.rs` reads the property off the set, per binding:
 
 | Form | Violated iff this set is not empty |
@@ -1410,7 +1418,7 @@ property that holds may leave unmet is read by the invariant reader's code. The 
 shortest one: to a state of the set, then for a step form the first breaking move of the
 move generator. A reduced cone's trace is lifted, as an explicit run's is. The twin
 `symbolic_property` holds the verdict, the trace's length and the premise to explicit BFS's, and
-`symbolic/tests.rs::the_property_reader_decides_what_explicit_bfs_does` does so for every pair of
+`symbolic/tests.rs::the_property_reader_decides_what_explicit_bfs_does_on_the_whole_corpus` does so for every pair of
 values of each state model of the small samples and the corpus.
 
 | `order_stability.rdra`, instances | Before | With the engine |
@@ -1419,8 +1427,8 @@ values of each state model of the small samples and the corpus.
 | 6 | 47 s | 16 s |
 | 7 | 2 of 6 properties after 60 s | 18 s |
 
-Three of its six properties fail. At 6 instances BFS can finish their cones, so it runs them
-for their traces, which is most of the 16 s.
+Three of its six properties fail. At 6 instances explicit BFS ran their cones for the traces,
+which was most of the 16 s. Since decision 11 the engine prints them.
 
 ### The partition, symbolically
 
@@ -1848,9 +1856,7 @@ and passes the fairness check, as an explicit run's does
 
 **When the set decides.** `TransitionSystem::run_live` computes the set of every liveness cone
 under the cost guard, and the searches run on it once it passes its certificate. A property
-that holds is decided there. For one that fails, what explicit BFS can finish
-([the rule](#where-explicit-bfs-can-finish)) decides who prints: explicit BFS runs such a cone,
-so its lasso is the one that printed before, and the set's lasso prints elsewhere. A cone the
+is decided there, and one that fails prints the set's lasso (decision 11). A cone the
 cost guard stops runs explicitly first, as in the safety pass.
 
 The two searches may make as many nodes as half the work left in
@@ -1858,8 +1864,13 @@ The two searches may make as many nodes as half the work left in
 node a state and 2,500 more (`cheaper_than_bfs`), about what explicit BFS and its search cost.
 A search that passes its limit, or the memory pool, leaves the cone to explicit BFS.
 
-A property whose cone is an entity's cone is read off that cone's explicit run, which the
-entity pass makes anyway (`fallback=shared`).
+A property whose cone is an entity's cone is read off that cone's run when the entity pass ran it
+explicitly, and otherwise gets a set of its own.
+
+**Merged relations.** Both searches step by relations merged into one a level (`Moves::merged`):
+all the moves, those that may lie on a cycle, and the two of each fair instance. On patent-ops
+without the `.fair` of `GrantEnds` at four instances the whole `verify` took 0.9 s in place of
+2.4 s.
 
 **A reduced cone.** A counterexample under the plain fairness asks for the run with
 `WF_vars(Next)`, on the reduced cone first
@@ -1868,15 +1879,14 @@ explicit BFS does: a state where no fair instance is enabled is also a stop when
 loop (`Stops::Looping`, off `Reduction::can_loop`). When the property holds there, neither the
 reduced cone's explicit run nor the unreduced cone is needed (`LiveRun::decide`). A
 counterexample is lifted to the unreduced cone and checked there
-(`TransitionSystem::lifted_verdict`), or left to explicit BFS where it can finish the reduced
-cone; a spurious one goes to the unreduced cone, which is routed the same way.
+(`TransitionSystem::lifted_verdict`). Where explicit BFS can finish the reduced cone, one that is
+spurious or does not lift is asked of it; a spurious one then goes to the unreduced cone, which is
+routed the same way.
 
 **The whole-model run.** The properties no cone decides are read on one set of the whole model
 under `WF_vars(Next)`, an `always` by the reader of [the safety
-forms](#stage-6-safety-properties) (`TransitionSystem::decide_on_set`). The routes are a
-cone's: a property that holds is decided there, a violation prints explicit BFS's lasso where
-explicit BFS can finish the run, and the set's elsewhere. When that explicit run stops before it
-finds the violation, the set's lasso prints. The engine gets the work budget, or
+forms](#stage-6-safety-properties) (`TransitionSystem::decide_on_set`), whatever the set's count,
+past 2^64 too. The engine gets the work budget, or
 1,000,000 units for each second of `--temporal-budget` when they are fewer: a count stops the
 engine at the same point on every machine, where a clock would not. When it makes no set, explicit
 BFS runs with the whole `--temporal-budget`, as it did before, so the engine's time is on top. A
@@ -1890,7 +1900,8 @@ always` changes nothing here. The twin is `symbolic_whole`.
 **The `shadow` twin.** `symbolic_liveness` decides each liveness property of a complete explicit
 run on the engine's set too. The verdicts must be equal, and the set's lasso must certify itself.
 Where the set decides a cone explicit BFS can finish, a `shadow` build runs the cone explicitly
-as well.
+as well. `symbolic_merged` holds each step and closure by merged relations to the one by each
+relation on its own.
 
 **Measurements.** Release build, 4 cores and 15 GB, one run each. "Set" is the time to compute
 `R`, and "search" is one of the two searches.
@@ -1956,8 +1967,8 @@ Variable order matters: under the layout order, insurance-claim-ops' largest con
 | oidc-auth, `--entity ...` | 0.96 s | 0.94 s | 0 | 0 |
 | microblog-oidc | 1.74 s | 1.78 s | 0 | 1 |
 
-Patent-ops' two largest reduced cones (0.2 M and 1.3 M states) are read again by a later
-pass (`shared`) and still run explicitly. The engine counts them first, and every shared cone of
+Before decision 11, patent-ops' two largest reduced cones (0.2 M and 1.3 M states), read again by a
+later pass (`shared`), still ran explicitly. The engine counts them first, and every shared cone of
 the samples, before it falls back: 85 ms of engine time over all sample runs on the cones that
 fall back as `shared`, 23.6 ms at most on one cone (a shared cone the engine gives up on prints
 `gave_up_*` and is not in that sum), within the noise of `verify`'s wall time.

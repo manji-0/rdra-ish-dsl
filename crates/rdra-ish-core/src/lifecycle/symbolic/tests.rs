@@ -5,6 +5,7 @@ use super::learn::{reach, reach_with, Budget, GaveUp, Order, Refine, SPLIT_AT};
 use super::mdd::{Mdd, EMPTY, ONE};
 use super::read::View;
 use super::saturate::{Rels, Sat};
+use crate::lifecycle::tests::{assert_keys_partition, in_shard, shards};
 use crate::lifecycle::{Bounds, Caps, Scope, TransitionSystem};
 
 /// A pseudo-random number below `n`, from `seed`, which it moves on.
@@ -1820,6 +1821,7 @@ fn the_rule_reads_explicit_bfs_moves_off_the_set() {
     use crate::memory::{MemoryPool, MemorySize};
     let mut large = 0;
     for (rel, instances) in [
+        ("samples/formal-verification/order.rdra", 1),
         ("samples/formal-verification/order.rdra", 2),
         ("samples/formal-verification/order.rdra", 4),
         ("samples/formal-verification/quantifier_guard.rdra", 2),
@@ -1852,6 +1854,24 @@ fn the_rule_reads_explicit_bfs_moves_off_the_set() {
                 "{rel}: {moves} against {want}"
             );
         }
+        for graph in [true, false] {
+            let explicit = match graph {
+                true => run.peak,
+                false => {
+                    let caps = Caps::new(usize::MAX, usize::MAX).until_all_violated();
+                    let run = ts.clone().run(caps);
+                    assert!(run.complete, "{rel}");
+                    run.peak
+                }
+            };
+            let store = super::Room::of(Caps::VERIFY)
+                .explicit_store(&ts, &reached, graph)
+                .expect("explicit BFS can finish it");
+            assert!(
+                store >= explicit && store <= 2 * explicit,
+                "{rel}: {store} against {explicit}"
+            );
+        }
         let limit = MemorySize::from_bytes(64 << 20).expect("a size");
         let room =
             super::Room::of(Caps::VERIFY.charged_to(MemoryPool::for_command(limit, "--memory")));
@@ -1869,19 +1889,10 @@ fn the_rule_reads_explicit_bfs_moves_off_the_set() {
     assert!(large > 0, "a set past 1,024 states");
 }
 
-/// The cone of each entity with a state model of every small sample and corpus case, at 2
-/// instances, where it has at most 200 states: its name, the cone, the entity in it, and the
-/// values of the state model.
-#[allow(clippy::type_complexity)]
-fn small_cones() -> Vec<(
-    String,
-    TransitionSystem,
-    crate::lifecycle::types::EntId,
-    Vec<(crate::lifecycle::VarId, crate::lifecycle::types::Value)>,
-)> {
-    use crate::lifecycle::cone::Target;
+/// The small samples and the corpus cases, by path from the repository root.
+fn small_models() -> Vec<String> {
     let root = crate::lifecycle::tests::repo_root();
-    let corpus = root.join("crates/rdra-ish-cli/tests/engine_corpus");
+    let corpus = "crates/rdra-ish-cli/tests/engine_corpus";
     let lines = |p: std::path::PathBuf| -> Vec<String> {
         (std::fs::read_to_string(p).expect("a list").lines())
             .map(str::trim)
@@ -1891,17 +1902,30 @@ fn small_cones() -> Vec<(
     };
     // A domain sample takes long to build in debug, for the same shapes.
     let samples = lines(root.join("samples.txt")).into_iter();
-    let files = samples
+    let cases = lines(root.join(corpus).join("CASES")).into_iter();
+    samples
         .filter(|l| l.starts_with("samples/formal-verification/"))
-        .map(|l| root.join(l))
-        .chain(
-            lines(corpus.join("CASES"))
-                .into_iter()
-                .map(|c| corpus.join(format!("{c}.rdra"))),
-        );
+        .chain(cases.map(|c| format!("{corpus}/{c}.rdra")))
+        .collect()
+}
+
+/// The cone of each entity with a state model of every model of `small_models` whose name
+/// `keep` admits, the others left unread, at 2 instances, where it has at most 200 states: its
+/// name, the cone, the entity in it, and the values of the state model.
+#[allow(clippy::type_complexity)]
+fn small_cones(
+    keep: impl Fn(&str) -> bool,
+) -> Vec<(
+    String,
+    TransitionSystem,
+    crate::lifecycle::types::EntId,
+    Vec<(crate::lifecycle::VarId, crate::lifecycle::types::Value)>,
+)> {
+    use crate::lifecycle::cone::Target;
+    let root = crate::lifecycle::tests::repo_root();
     let mut out = Vec::new();
-    for file in files {
-        let Ok(p) = crate::load_project(std::slice::from_ref(&file), None) else {
+    for file in small_models().into_iter().filter(|f| keep(f)) {
+        let Ok(p) = crate::load_project(&[root.join(&file)], None) else {
             continue;
         };
         let bounds = Bounds::uniform(std::num::NonZeroU8::new(2).unwrap(), 2);
@@ -1913,7 +1937,7 @@ fn small_cones() -> Vec<(
             let values = sys.state_model_values(local);
             let small = reach(&sys, Budget::work(100_000), None).is_ok_and(|r| r.count <= 200);
             if !values.is_empty() && small {
-                let name = format!("{} {}", file.display(), ts.entity(e).id);
+                let name = format!("{file} {}", ts.entity(e).id);
                 out.push((name, sys, local, values));
             }
         }
@@ -1934,15 +1958,14 @@ fn is(
 /// every pair of values of the state model, `can_reach(value).along(the other)`, so that a
 /// trigger narrower than the rows' presence is read too. With no node to make it stops
 /// rather than decide.
-#[test]
-fn the_reach_reader_decides_what_explicit_bfs_does() {
+fn check_reach_reader(keep: impl Fn(&str) -> bool) -> (usize, usize, usize) {
     use super::reach::{differs, unreached};
     use super::read::{Reader, Stop};
     use crate::lifecycle::types::{ModelRef, Reach, Site};
 
     let budget = Budget::work(100_000);
     let (mut holds, mut violated, mut stopped) = (0, 0, 0);
-    for (name, mut sys, e, values) in small_cones() {
+    for (name, mut sys, e, values) in small_cones(keep) {
         sys.reach = (values.iter())
             .flat_map(|&from| values.iter().map(move |&to| (from, to)))
             .map(|(from, to)| Reach {
@@ -1955,10 +1978,10 @@ fn the_reach_reader_decides_what_explicit_bfs_does() {
             .collect();
         let run = sys.clone().run(Caps::new(usize::MAX, usize::MAX));
         assert!(run.complete);
+        let mut r = reach(&sys, budget, None).expect("within the budget");
         for i in 0..sys.reach.len() {
             let what = format!("{name} {}", sys.reach[i].name);
             let want = sys.reach_failure(i, &run.graph());
-            let mut r = reach(&sys, budget, None).expect("within the budget");
             let got = unreached(&sys, &mut r, i, true);
             match (&got, &want) {
                 (Ok(None), None) => holds += 1,
@@ -1986,6 +2009,42 @@ fn the_reach_reader_decides_what_explicit_bfs_does() {
             }
         }
     }
+    (holds, violated, stopped)
+}
+
+/// The shard count of the readers' tests below, for `every_small_model_is_in_one_shard`.
+const READER_SHARDS: usize = 5;
+
+/// The shards of the readers' tests partition the models: each is in exactly one shard.
+#[test]
+fn every_small_model_is_in_one_shard() {
+    assert_keys_partition(small_models().iter().map(String::as_str), READER_SHARDS);
+}
+
+// [`check_reach_reader`] on the models in shards by path, so that each test stays in a pull
+// request's 10 s a test; the floors over all of them on main (`the_reach_reader_decides_what_explicit_bfs_does_on_the_whole_corpus`).
+shards!(the_reach_reader_agrees, of 5:
+    the_reach_reader_decides_what_explicit_bfs_does_shard_0 = 0,
+    the_reach_reader_decides_what_explicit_bfs_does_shard_1 = 1,
+    the_reach_reader_decides_what_explicit_bfs_does_shard_2 = 2,
+    the_reach_reader_decides_what_explicit_bfs_does_shard_3 = 3,
+    the_reach_reader_decides_what_explicit_bfs_does_shard_4 = 4,
+);
+
+fn the_reach_reader_agrees(shard: usize, of: usize) {
+    assert_eq!(of, READER_SHARDS);
+    let (holds, violated, _) = check_reach_reader(|name| in_shard(name, shard, of));
+    assert!(
+        holds + violated > 0,
+        "shard {shard} of {of} checked nothing"
+    );
+}
+
+/// Every small cone, on main only (.config/nextest.toml): the floors over the whole corpus,
+/// which no shard can hold without breaking when a case is added.
+#[test]
+fn the_reach_reader_decides_what_explicit_bfs_does_on_the_whole_corpus() {
+    let (holds, violated, stopped) = check_reach_reader(|_| true);
     assert!(
         holds >= 100 && violated >= 100 && stopped >= 20,
         "{holds} hold, {violated} violated, {stopped} stopped"
@@ -1997,8 +2056,9 @@ fn the_reach_reader_decides_what_explicit_bfs_does() {
 /// `small_cones`, for every pair of values `a` and `b` of the state model, `always` not `b`
 /// where `a`, `stable(a)` where `b`'s column holds it or not, `unchanged` of `b`'s column where
 /// `a`, and `precedes(a, b)`. With no node to make it stops rather than decide.
-#[test]
-fn the_property_reader_decides_what_explicit_bfs_does() {
+fn check_property_reader(
+    keep: impl Fn(&str) -> bool,
+) -> (std::collections::BTreeMap<(String, bool), usize>, usize) {
     use super::property::{breaks, differs, read_for_test};
     use super::read::{Reader, Stop};
     use crate::lifecycle::types::{At, Ltl, ModelRef, Pred, Property, Site, Term};
@@ -2007,7 +2067,7 @@ fn the_property_reader_decides_what_explicit_bfs_does() {
     let budget = Budget::work(100_000);
     let mut seen = std::collections::BTreeMap::new();
     let mut stopped = 0;
-    for (name, mut sys, e, values) in small_cones() {
+    for (name, mut sys, e, values) in small_cones(keep) {
         let forms = |a: (_, _), b: (_, _)| {
             let column = Term::Slot {
                 var: b.0,
@@ -2066,6 +2126,30 @@ fn the_property_reader_decides_what_explicit_bfs_does() {
             }
         }
     }
+    (seen, stopped)
+}
+
+// [`check_property_reader`] on the models in shards by path, so that each test stays in a pull
+// request's 10 s a test; the floors over all of them on main (`the_property_reader_decides_what_explicit_bfs_does_on_the_whole_corpus`).
+shards!(the_property_reader_agrees, of 5:
+    the_property_reader_decides_what_explicit_bfs_does_shard_0 = 0,
+    the_property_reader_decides_what_explicit_bfs_does_shard_1 = 1,
+    the_property_reader_decides_what_explicit_bfs_does_shard_2 = 2,
+    the_property_reader_decides_what_explicit_bfs_does_shard_3 = 3,
+    the_property_reader_decides_what_explicit_bfs_does_shard_4 = 4,
+);
+
+fn the_property_reader_agrees(shard: usize, of: usize) {
+    assert_eq!(of, READER_SHARDS);
+    let (seen, _) = check_property_reader(|name| in_shard(name, shard, of));
+    assert!(!seen.is_empty(), "shard {shard} of {of} checked nothing");
+}
+
+/// Every small cone, on main only (.config/nextest.toml): the floors over the whole corpus,
+/// which no shard can hold without breaking when a case is added.
+#[test]
+fn the_property_reader_decides_what_explicit_bfs_does_on_the_whole_corpus() {
+    let (seen, stopped) = check_property_reader(|_| true);
     assert!(
         seen.len() == 8 && seen.values().all(|&n| n >= 40) && stopped >= 20,
         "{seen:?}, {stopped} stopped"
