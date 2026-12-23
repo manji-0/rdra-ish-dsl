@@ -106,6 +106,17 @@ pub(super) fn system_from(src: &str, bounds: Bounds) -> TransitionSystem {
     built_from(src, bounds).ts
 }
 
+/// The system of the engine corpus case `case` at the bounds of `verify`.
+pub(super) fn corpus_case(case: &str) -> TransitionSystem {
+    let path = repo_root().join(format!(
+        "crates/rdra-ish-cli/tests/engine_corpus/{case}.rdra"
+    ));
+    let model = crate::load_project(&[path], None)
+        .unwrap_or_else(|e| panic!("{case}: {e}"))
+        .model;
+    TransitionSystem::build(&model, Bounds::VERIFY, &Scope::ALL).ts
+}
+
 /// The entity of `ts` declared as `id`.
 pub(super) fn ent(ts: &TransitionSystem, id: &str) -> EntId {
     ts.entity_ids()

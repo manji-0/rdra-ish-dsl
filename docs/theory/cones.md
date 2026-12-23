@@ -2867,8 +2867,35 @@ a run that ends is the retry's run, and one those caps or the memory limit stop 
 engine could not count it. A retry that does not decide leaves the cone's verdict and line
 as they were. The TLA+ module of the cone stays the cone's own. Evidence beyond the proof: the
 `shadow` twin `value_classes` holds, on each cone whose plain run ended before a cap, stored its states (was not decided from the symbolic set), was not run to the end for a property on its system (`cli/src/verify/bfs.rs::bfs_cones`'s `partnered` run, which calls no twin) and that the rewrite changes, the rewritten run to the same violated checks, the same end and, when the cone's run is
-complete and both runs have the same form, at most the cone's states; and the five `classes_*` corpus cases. No test sends a retry past those
+complete and both runs have the same form, at most the cone's states; and the six `classes_*` corpus cases. No test sends a retry past those
 caps: `FromSet::Capped` and `from_set_past_room` are read from the code.
+
+*Use on an entity cone.* An entity cone prints no count of its own, so `verify` also runs it on
+its value classes (`classes.rs::TransitionSystem::entity_classes`): where the
+symbolic engine's cost guard stopped and left the cone to explicit BFS, `C'` runs explicitly
+under the caps `C` would run under, and a run that ends is the cone's run
+(`targets.rs::ConePlan::route`). A run that stops is dropped, and `C` runs as without the rewrite.
+By (1), related states hold the same value in every column that is not cut, and an action's step
+from one is matched by a step of the same action and binding from the other, a self-loop by a
+step that may change a cut cell only. The state-model findings of an entity `e` read no more than
+that, so they are the same on `C` and `C'` when no column of `e`'s state models is cut:
+
+- `NoWitness` asks whether a reachable state has a present slot at a value of such a column.
+- `NeverRuns` and the `.when` arms ask whether an action takes a step, a self-loop included, with
+  a given change of such a column (a `Choose` with a `.when` is not lumpable, by (W)).
+- `Deadlock` asks whether a path from a state moves a slot off its value or deletes it, which
+  bisimilar states answer alike. What blocks an exit is read off guard atoms, which related
+  states satisfy alike.
+
+∎ on paper, from (1). The trace of a deadlock is a run of `C` by (2), and may differ from the one
+`C` prints in the value a cut column takes. `verify` runs the cone itself where more than the
+findings is read of its run: when it writes TLA+ modules (`-o`, `--with-tlc`), whose system and
+count are the cone's; when a later pass takes the run
+(`targets.rs::TransitionSystem::run_cones`); and when a state-model column of a target is cut. The
+targets are those of every cone that takes the run, as two cones that reduce to one system share it. The
+`shadow` twin `entity_classes` holds the findings of `C'` to those of `C`, by name, on every
+entity cone the rewrite changes and whose run ended (one the engine decided, up to 200,000
+states), whichever of the two it ran on.
 
 ---
 
@@ -2916,7 +2943,7 @@ caps: `FromSet::Capped` and `from_set_past_room` are read from the code.
   them. `scripts/reduction-diff.py`, `core/tests/cone.rs`, `core/tests/reduce.rs`
   (`assert_reduction_exact_in` and the tests that call it),
   `cli/tests/engine_corpus.rs::a_reduced_wf_next_run_decides_what_the_unreduced_one_decides`,
-  the havoc tests of A29 and the value-classes twin of A31
+  the havoc tests of A29 and the two value-classes twins of A31
   compare a reduced or restricted system with a less reduced one. Of these, only
   `scripts/reduction-diff.py` on main, where both of its runs pass `--with-tlc`, also has TLC
   check the unreduced cones, whose modules do not depend on the reduction; and

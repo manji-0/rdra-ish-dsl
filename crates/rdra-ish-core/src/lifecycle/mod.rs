@@ -136,6 +136,8 @@ pub struct TransitionSystem {
     reduction: Option<std::sync::Arc<Reduction>>,
     /// What the move generator reads of each action's guards (`explore::Plans`).
     plans: explore::Plans,
+    /// The input bits of `reduction` by the cells they read (`reduce/bits.rs`).
+    bit_tables: reduce::BitTables,
     /// The semantic reference the build read of the model, when the model is in its subset
     /// (`refcheck.rs`); a cone keeps it. No run reads it but the checks against it.
     reference: Option<refcheck::Reference>,
@@ -164,6 +166,7 @@ impl TransitionSystem {
             api_ids: std::collections::BTreeMap::new(),
             reduction: None,
             plans: explore::Plans::default(),
+            bit_tables: Default::default(),
             reference: None,
             s_over_work: work::SOverWork::default(),
         }
@@ -172,6 +175,7 @@ impl TransitionSystem {
     /// Assigns each var its slots in the flat state.
     fn layout(&mut self) {
         self.plans = explore::Plans::default();
+        self.bit_tables = Default::default();
         self.offsets.clear();
         let mut at = 0;
         for var in &self.vars {

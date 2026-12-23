@@ -7,10 +7,15 @@
 //! write of a representative's S part, as they were before, one span of `Reduction::spans`
 //! at a time. A `shadow` build holds every `key_into`, `input_bytes_into` and `write` to
 //! them, counted as `reduction_runs`.
+//!
+//! And the twin of the input bits read from tables (`bits.rs`): `push_bits` as it was, every
+//! fold evaluated on the state, counted as `bit_table`.
 
 use crate::lifecycle::explore::Moves;
 use crate::lifecycle::expr::{State, StateSlice};
 use crate::lifecycle::TransitionSystem;
+
+use crate::lifecycle::narrow::id8;
 
 use super::{Reduction, Step};
 
@@ -67,7 +72,7 @@ fn key(r: &Reduction, ts: &TransitionSystem, s: &StateSlice) -> Vec<u8> {
         out.extend_from_slice(&s.0[at..at + w]);
     }
     out.extend_from_slice(&r.tail);
-    r.push_bits(ts, s, &mut out);
+    push_bits(r, ts, s, &mut out);
     out
 }
 
@@ -79,7 +84,7 @@ fn input_bytes(r: &Reduction, ts: &TransitionSystem, s: &StateSlice) -> Vec<u8> 
             out.extend_from_slice(&s.0[at..at + w]);
         }
     }
-    r.push_bits(ts, s, &mut out);
+    push_bits(r, ts, s, &mut out);
     out
 }
 
@@ -92,6 +97,28 @@ fn write(r: &Reduction, s: &mut State, bytes: &[u8]) {
         }
         i += w;
     }
+}
+
+/// Appends the input bits of a state to `out`: per bit group and slot of its key, whether
+/// some fold of the group holds there.
+fn push_bits(r: &Reduction, ts: &TransitionSystem, s: &StateSlice, out: &mut Vec<u8>) {
+    for group in &r.bits {
+        for c in 0..id8(ts.slots(group[0].key_entity(ts))) {
+            out.push(u8::from(group.iter().any(|f| f.holds(ts, s, c))));
+        }
+    }
+}
+
+/// Holds `got`, the bits `Reduction::push_bits` appended for `s`, to `push_bits`.
+pub(super) fn check_bits(r: &Reduction, ts: &TransitionSystem, s: &StateSlice, got: &[u8]) {
+    let mut want = Vec::new();
+    push_bits(r, ts, s, &mut want);
+    assert!(
+        got == want,
+        "shadow: Reduction::push_bits({:?}): from tables {got:?}, by folds {want:?}",
+        &s.0
+    );
+    crate::shadow::compared(crate::shadow::Twin::BitTable);
 }
 
 /// Holds `got`, what `key_into` built for `s`, to `key`.
