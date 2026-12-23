@@ -56,7 +56,7 @@ pub use diag::{
 #[cfg(feature = "perf")]
 pub use explore::perf_evals_line;
 pub use explore::{
-    store_bytes, Adjacency, AnEdge, Caps, Checks, Closure, ClosureClause, ClosureFault,
+    store_bytes, Adjacency, AnEdge, Caps, Checks, ClassCut, Closure, ClosureClause, ClosureFault,
     ClosureSkip, ComponentRun, Edge, EdgeIter, Edges, Ends, EquiFault, EquiPart, Estimate,
     ExploredVerdict, Graph, Held, LabelledEdge, LabelledEdges, LassoFault, Layers, LeftOut, Listed,
     OrbitRun, PropertyVerdict, ReducedVerdict, RunEnd, SearchClause, SearchFault, Shape, Spurious,

@@ -28,6 +28,15 @@ pub(super) fn run_line(
     format!("{module} [{}]: {verdict}{inside}", checks.join(", "))
 }
 
+/// The note of a cone whose choices were cut to value classes (`Caps::class_cut`): the count
+/// beside it is the cut cone's.
+pub(super) fn class_note(lumped: bool) -> Vec<String> {
+    match lumped {
+        true => vec!["after value classes".to_string()],
+        false => Vec::new(),
+    }
+}
+
 pub(super) fn print_plan(
     line: &BoundsLine,
     (model, ts): (&SemanticModel, &TransitionSystem),

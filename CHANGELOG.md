@@ -82,15 +82,18 @@
   oidc-auth takes 9.7 s in place of 17.6 s (2.8 s in place of 7.8 s at one instance), of insurance-claim-ops 9.9 s
   in place of 14.5 s, and of clinic-ops 6.1 s in place of 9.2 s, with the same output
   ([what a pass leaves out](docs/theory/z3.md#what-a-pass-leaves-out)).
-- `verify` runs an entity cone the symbolic engine leaves to BFS on its value classes: a column a
-  use case fills by choice keeps one value of each group that no guard tells apart, so the
-  largest cone of insurance-claim-ops holds 1.15 million states in place of 4.58 million. It also reads the
-  inputs of a reduced sub-lifecycle from tables in place of working them out again on every
-  state. `verify --no-prove` of `samples/insurance-claim-ops` takes 9.6 s in place of 19.8 s and
-  0.37 GB in place of 0.62 GB (4 cores), with the same output. A deadlock's trace may show
-  another value of the same group. A model that gains little pays for reducing such a cone
-  again: clinic-ops retires 6% more instructions, microblog-oidc 1%. `-o` and `--with-tlc` run every cone whole
+- **The state counts `verify` prints can be smaller.** `verify` explores each cone with one value
+  for each class of values no guard and no check tells apart, in a column use cases fill by choice
+  (`chooses`, or a creation that leaves a variation column open). The line of such a cone reads
+  `ok (13 states, after value classes)`, where it read `ok (133 states)`, and `states` in
+  `--format json` is the same count. Verdicts and findings do not change; a trace may show another
+  value of the same class. `verify --no-prove` of `samples/insurance-claim-ops` takes 16 s of
+  CPU time in place of 24 s, and models without such columns take the same. The cone of an `eventually` or `leads_to` keeps every value of a
+  column a use case changes on a row it neither creates nor deletes, since weak fairness tells
+  such a step from none. `-o` and `--with-tlc` run every cone whole, with the counts as before
   ([value classes](docs/cli-reference.md#value-classes)).
+- `verify` reads the inputs of a reduced sub-lifecycle from tables in place of working them out
+  again on every state.
 - `verify` reduces an equal sub-lifecycle once where it reduced it again because the two calls
   differed only in the budget on TLA+ table cells, when no reduction on the way passes that budget,
   or in the ids their actions had before the cone was cut out. `verify --no-prove` of

@@ -682,10 +682,9 @@ jobs:
             RDRA_ISH_FORCE_LIVE=1 RDRA_ISH_FORCE_SPLIT=1 RDRA_ISH_SHADOW_STATS=1 target/release/rdra-ish verify --no-prove "$model" 2>&1 >/dev/null \
               | grep '^shadow: compared/skipped/stopped ' >> shadow-stats.txt || true
           done
-          # classes_choice_lumped's cone has columns to lump, so its complete run is held to the
-          # run of its value classes (`value_classes`, docs/cli-reference.md#value-classes). With
-          # the engine on, the cone is decided from its set and has no such run. Request's entity
-          # cone is held to the run of its value classes too (`entity_classes`).
+          # classes_choice_lumped's cones have columns to lump, so each is explored on its value
+          # classes, and its complete run is held to that one (`value_classes`,
+          # docs/cli-reference.md#value-classes).
           RDRA_ISH_SYMBOLIC=0 RDRA_ISH_SHADOW_STATS=1 target/release/rdra-ish verify --no-prove crates/rdra-ish-cli/tests/engine_corpus/classes_choice_lumped.rdra 2>&1 >/dev/null \
             | grep '^shadow: compared/skipped/stopped ' >> shadow-stats.txt || true
           # guarded16's cone of 9,663,774,721 states is decided past MOST_STATES, where its rule
@@ -734,8 +733,12 @@ jobs:
           none = [twin for twin, n in compared.items() if n == 0]
           assert compared and not none, f"twins that compared no call: {none}"
           # The calls each run lets through: a sample past a twin's cap of 200,000 states.
+          # clinic-ops has two cones whose run with every value is past it (`value_classes`);
+          # classes_choice_lumped's cones are the ones that twin compares here.
           expected_skips = {
               0: {"reduced_orbit_run", "orbit_state_models"},
+              2: {"value_classes"},
+              8: {"value_classes"},
               13: {"symbolic_readers"},
           }
           unexpected = [(i + 1, twin, s, t) for i, run in enumerate(runs)
@@ -770,7 +773,8 @@ jobs:
                   if run[twin][0] == 0]
           assert not idle, f"twins this run is here for compared no call: {idle}"
           let_through = {twin for twin, (_, s, t) in run.items() if s + t}
-          unexpected = let_through - {"orbit_run", "s_up_to_h", "orbit_state_models"}
+          unexpected = let_through - {"orbit_run", "s_up_to_h", "orbit_state_models",
+                                      "value_classes"}
           assert not unexpected, f"calls a twin let through: {unexpected}"
           probed = [t for t in ("hit", "recent") if run[t][0]]
           assert not probed, f"probe twins that compared calls without probing: {probed}"

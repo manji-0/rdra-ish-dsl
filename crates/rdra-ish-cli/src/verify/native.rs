@@ -1,6 +1,6 @@
 use super::bfs::{about, crowded, stopped_by, BfsCone};
 use super::jobs::{Job, JobKind, PropertyJob, RunOn};
-use super::report::run_line;
+use super::report::{class_note, run_line};
 use super::shared::Shared;
 use super::tlc::{undecided_hint, Decision, Stop};
 use super::WholeRun;
@@ -286,7 +286,7 @@ fn native_property_after(
     let mut out = Native {
         decision: Decision::Decided(Outcome::Ok),
         states: Some(plain.states),
-        notes: Vec::new(),
+        notes: class_note(p.cone.lumped),
         runs: Vec::new(),
         found: None,
         fault: None,
@@ -390,7 +390,7 @@ fn always_up_to_symmetry(
     let mut out = Native {
         decision: Decision::Decided(Outcome::Ok),
         states: None,
-        notes: Vec::new(),
+        notes: class_note(p.cone.lumped),
         runs: Vec::new(),
         found: None,
         fault: None,
@@ -447,7 +447,7 @@ fn liveness_up_to_symmetry(
     let mut out = Native {
         decision: Decision::Decided(Outcome::Ok),
         states: None,
-        notes: Vec::new(),
+        notes: class_note(p.cone.lumped),
         runs: Vec::new(),
         found: None,
         fault: None,

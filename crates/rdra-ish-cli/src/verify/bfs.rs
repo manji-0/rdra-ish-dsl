@@ -1,7 +1,7 @@
 use super::jobs::{ConeSystem, Job, JobKind};
 use super::json::{Check, CheckKind, StateModels as StateModelsJson, VerifyJsonReport};
 use super::native::Plain;
-use super::report::run_line;
+use super::report::{class_note, run_line};
 use super::shared::Shared;
 use super::WholeRun;
 use crate::state_findings::{render_violation, Finding, TraceSource};
@@ -840,18 +840,14 @@ impl BfsCone {
         vouched.chain(rechecked)
     }
 
-    /// The run line, in the form of `Ran::line`.
-    pub(super) fn line(&self, module: &str, checks: &[String], jobs: &[Job]) -> String {
-        self.line_noted(module, checks, jobs, None)
-    }
-
-    /// `line`, with `classes`, what value classes did, as the first note after the count.
-    fn line_noted(
+    /// The run line, in the form of `Ran::line`, with `classes`, what value classes did, as the
+    /// first notes after the count.
+    pub(super) fn line(
         &self,
         module: &str,
         checks: &[String],
         jobs: &[Job],
-        classes: Option<String>,
+        classes: Vec<String>,
     ) -> String {
         let verdict = self.verdict().map_or("not decided", Outcome::as_str);
         match self {
@@ -866,7 +862,7 @@ impl BfsCone {
                 work,
                 ..
             } => {
-                let mut notes: Vec<String> = classes.into_iter().collect();
+                let mut notes = classes;
                 if let Some(why) = havoc {
                     notes.push(format!("the havoc split did not decide it: {why}"));
                 }
@@ -939,20 +935,20 @@ impl BfsCone {
             BfsCone::Proved {
                 states,
                 cannot_finish,
-            } => run_line(
-                module,
-                checks,
-                verdict,
-                Some(*states),
-                &[
+            } => {
+                let mut notes = classes;
+                notes.push(
                     match cannot_finish {
                         true => "BFS stopped, as it cannot finish the cone",
                         false => "BFS stopped at the memory limit",
                     }
                     .to_string(),
+                );
+                notes.push(
                     "decided by proof: z3 proved every check for any number of rows".to_string(),
-                ],
-            ),
+                );
+                run_line(module, checks, verdict, Some(*states), &notes)
+            }
             BfsCone::Classes {
                 run,
                 states,
@@ -963,7 +959,7 @@ impl BfsCone {
                     None => "after value classes".to_string(),
                 };
                 match run {
-                    Some(run) => run.line_noted(module, checks, jobs, Some(note)),
+                    Some(run) => run.line(module, checks, jobs, vec![note]),
                     None => {
                         let set = Closure::Skipped(ClosureSkip::Set);
                         let notes: Vec<String> = std::iter::once(note)
@@ -1349,21 +1345,8 @@ pub(super) fn bfs_cones(
             Vec::new(),
         )
     };
-    // The cone at `at` decided on `run`, its plain run under `caps` stopped once every check
-    // has failed.
-    let plain = |at: usize, caps: Caps, run: ComponentRun| -> Decided {
-        #[cfg(feature = "shadow")]
-        {
-            let me = cone(at).expect("a safety cone");
-            ts.value_classes_twin(
-                &me.cone,
-                me.targets.iter().map(|t| ts.target_seed(*t)),
-                Some(caps.until_all_violated()),
-                &run,
-            );
-        }
-        #[cfg(not(feature = "shadow"))]
-        let _ = caps;
+    // The cone at `at` decided on `run`, its plain run stopped once every check has failed.
+    let plain = |at: usize, run: ComponentRun| -> Decided {
         let (verdict, vacuous) = safety_on(ts, jobs, covers, at, &run);
         (verdict, vacuous, crowded(&run), Vec::new())
     };
@@ -1419,14 +1402,11 @@ pub(super) fn bfs_cones(
                 true => caps,
                 false => caps.until_all_violated(),
             };
-            let Capped {
-                run,
-                caps: capped,
-                past,
-            } = (me.system).run_capped(own, |caps| me.system.clone().run(caps));
+            let Capped { run, past, .. } =
+                (me.system).run_capped(own, |caps| me.system.clone().run(caps));
             let memory = !past && alone && crowded(&run);
             match (past || memory, to_end) {
-                (false, false) => return Ok(plain(at, capped, run)),
+                (false, false) => return Ok(plain(at, run)),
                 (false, true) if run.complete => return Ok(partnered(at, run)),
                 (false, true) => return Err(EngineStop::default()),
                 (true, _) => drop(run),
@@ -1454,7 +1434,7 @@ pub(super) fn bfs_cones(
                 let me = cone(at).expect("a safety cone");
                 let own = caps.until_all_violated();
                 let run = (me.system.clone()).run_after_engine(own, Checks::All, engine);
-                plain(at, caps, run)
+                plain(at, run)
             }
         };
         if let BfsCone::Ran { havoc: note, .. } = &mut verdict {
@@ -1576,10 +1556,11 @@ pub(super) fn report_bfs_cones(
         let Some(cone) = cone else {
             continue;
         };
+        let lumped = matches!(&job.kind, JobKind::Cone(me) if me.lumped);
         textln!(
             json.is_none(),
             "{}",
-            cone.line(&job.module, &job.checks, jobs)
+            cone.line(&job.module, &job.checks, jobs, class_note(lumped))
         );
         let cone = cone.underlying();
         if let BfsCone::Ran { faults, .. } = cone {
@@ -1736,7 +1717,7 @@ mod tests {
         }));
         assert_eq!(capped.verdict(), Some(Outcome::Ok));
         assert!(capped
-            .line("Cone_X", &["X".into()], &[])
+            .line("Cone_X", &["X".into()], &[], Vec::new())
             .contains("closure not checked: over"));
     }
 
@@ -1791,6 +1772,7 @@ mod tests {
             targets: vec![Target::Invariant(0)],
             names: tla::print(&ts, PrintMode::Safety, "Cone_Test").names,
             system: ts.clone(),
+            lumped: false,
             steps: BTreeMap::new(),
             havoc: None,
         };
@@ -1816,7 +1798,7 @@ mod tests {
         let why = "no explored state was read for 1 of the 3 formulas of the proof's kept set (x)";
         let unchecked = capped().decided_by_proof(&ts, &cone, &proved, Some(why));
         assert_eq!(unchecked.verdict(), None);
-        let line = unchecked.line("Cone_Test", &[], &[]);
+        let line = unchecked.line("Cone_Test", &[], &[], Vec::new());
         assert!(line.contains(": not decided ("), "{line}");
         assert!(
             line.contains(&format!("not decided by proof: {why}")),
@@ -1824,6 +1806,8 @@ mod tests {
         );
         // A rule left unproved leaves the cone as it was, with no note.
         let unproved = capped().decided_by_proof(&ts, &cone, &BTreeSet::new(), Some(why));
-        assert!(!unproved.line("Cone_Test", &[], &[]).contains("by proof"));
+        assert!(!unproved
+            .line("Cone_Test", &[], &[], Vec::new())
+            .contains("by proof"));
     }
 }

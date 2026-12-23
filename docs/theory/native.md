@@ -810,7 +810,7 @@ explicit run passes those caps or, run alone, stops at the memory limit, as its 
 reads the vacuity of its checks and of the cones it covers; within `MOST_STATES` and past
 1,048,576 states its line prints the closure note an explicit run's line prints. A safety cone that may run up to symmetry
 or has a havoc split runs as without the engine. The engine also decides the rewritten cone of
-the value-classes retry ([cones.md](./cones.md#value-classes-of-an-undecided-safety-cone)).
+the value-classes retry ([cones.md](./cones.md#value-classes)).
 
 *The memory limit.* A cone decided from the set holds no store, and the engine keeps every
 decision it certifies, at any memory limit: the cone prints what a complete explicit run of it

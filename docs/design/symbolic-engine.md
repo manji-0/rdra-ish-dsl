@@ -1056,9 +1056,7 @@ each.
   Under `RDRA_ISH_SYMBOLIC_STATS` the capped run prints a `capped states=… room_mib=… ran=…
   past=…` line, and the engine's second line carries `guard=off`.
 - **Where it applies.**
-  - The cones `run_cones` runs (`targets.rs::ConePlan::run`). An entity cone first runs on its
-    value classes under the same caps, where it has any
-    ([cones.md](../theory/cones.md#value-classes-of-an-undecided-safety-cone)).
+  - The cones `run_cones` runs (`targets.rs::ConePlan::run`).
   - A safety cone the safety pass runs alone (`bfs_cones`, `Alone::Capped`). The capped run
     is the run the pass would make: stopped once every check fails, or to the end when a
     property on the same system waits on it. A run the caps stop goes to the engine

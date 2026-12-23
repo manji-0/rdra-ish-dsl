@@ -2804,14 +2804,12 @@ deadlock check finds the same deadlocks, traces and states by its sweeps as by t
 in a `shadow` build `Twin::LeaveSweeping`, which runs the sweeps beside the lists on every
 deadlock check of a run's own moves that builds them.
 
-## Value classes of an undecided safety cone
+## Value classes
 
 <!-- derived-from ../cli-reference.md#value-classes -->
 <!-- constrained-by #safety-cones -->
 
-**Proposition A31.** Let `C` be a safety cone that every other route leaves undecided before
-a violation: BFS stopped at a cap or the memory limit, and the havoc split, the run up to
-symmetry, the recheck of an unvouched counterexample and the proof did not decide it. A
+**Proposition A31.** Let `C` be a safety, entity or property cone. A
 column `c` of `C` is *lumpable* when it is a column of an enumeration, a Bool or a nullable
 marker (`Domain::Enum`, `NullableEnum`, `Bool`, `NullableBool`, `Nullable`: no Int column, key or
 existence variable; `classes.rs::TransitionSystem::freely_written`), (W) it starts at base and every write of it is a `Choose`
@@ -2822,15 +2820,20 @@ a step reads it, and (S) no final step of a use case with an `after` assertion w
 Two values of `c` are equivalent when every atom on `c` gives them the same
 truth value. Let `C'` be `C` with each `Choose` of a lumpable column cut to one value per class
 it offers, base when it offers base (`classes.rs::TransitionSystem::value_classes`). `verify` runs `C'`
-reduced by its independent sub-lifecycle (`::value_classes_cone`), whose verdicts are those of
-`C'` by Theorem A8. Then:
+reduced by its independent sub-lifecycle (`reduce/mod.rs::TransitionSystem::reduced_cone_in`), whose
+verdicts are those of `C'` by Theorem A8. Then:
 
 1. the relation of states that agree outside the lumpable cells and hold equivalent values in
    them is a strong bisimulation between `C` and `C'` that keeps each step's action and binding
    and relates each initial state to itself;
 2. every step of `C'` is a step of `C`, so `Reach(C') ⊆ Reach(C)`;
 3. every rule and `after` assertion has the same verdict on `C` and `C'`, and a counterexample
-   of `C'` is a run of `C`.
+   of `C'` is a run of `C`;
+4. the state-model findings of an entity are the same on `C` and `C'` when no column of its state
+   models is cut, and so is the verdict of an `always` property;
+5. an `eventually` or `leads_to` has the same verdict on `C` and `C'`, under its own `.fair` use
+   cases with or without `WF_vars(Next)`, when (L) each action that writes a cut column creates or
+   deletes the row it writes, in `C`.
 
 *Proof sketch.* Mechanized in `proofs/lean/RdraIsh/Lump.lean`: a literal atom on a lumpable cell gives
 related states the same value (`Lump.atom_congr`, `Lump.eval_congr`, under `Classes.Reads`,
@@ -2853,9 +2856,49 @@ hypotheses state them, and `class_reads` excludes the writes of each such step f
 in **all** actions (S). Even a literal assignment can become a self-loop if a choice in an
 earlier action loses the old value.
 
-*Use.* `verify` runs the retry last, only on a cone left undecided before a violation
-(`cli/src/verify/classes.rs::value_classes`), because `C'` prints its own count, not `C`'s, and
-the cone's line says so. `C'` goes to the symbolic engine first
+For (4), related states hold the same value in every column that is not cut, and an action's step
+from one is matched by a step of the same action and binding from the other, a self-loop by a
+step that may change a cut cell only. The findings of an entity `e` read no more than that:
+
+- `NoWitness` asks whether a reachable state has a present slot at a value of a state-model column.
+- `NeverRuns` and the `.when` arms ask whether an action takes a step, a self-loop included, with
+  a given change of such a column (a `Choose` with a `.when` is not lumpable, by (W)).
+- `Deadlock` asks whether a path from a state moves a slot off its value or deletes it, which
+  bisimilar states answer alike. What blocks an exit is read off guard atoms, which related
+  states satisfy alike.
+
+An `always` reads one state at a time, and no column it reads is lumpable, so (1) gives it. ∎ on
+paper, from (1). The trace of a deadlock is a run of `C` by (2), and may differ from the one `C`
+prints in the value a cut column takes.
+
+For (5), (1) maps each infinite behavior of one system to one of the other through related states,
+with the same action and binding at each step. `WF_vars(A)` counts a step of `A` only when it
+changes the state, and asks for one only where such a step is enabled. Without (L) the two sides
+differ: a step that moves a cut column within one class and changes nothing else is a step in `C`
+and a stutter in `C'`. By (L) a step that writes a cut column flips the existence of its row on both
+sides, since a `New` parameter takes an absent slot and a deleted row does not come back in the
+step. A step that writes no cut column changes the same cells on both sides. So matched steps
+change the state on both sides or on neither, and enabledness agrees as each offered class keeps a
+value. A behavior is fair in one iff its match is fair in the other, and the property reads no cut
+column. ∎ on paper. That (L) is needed: `cli/tests/engine_corpus/classes_fair_edit.rdra`, whose
+`leads_to` fails on `C` and would hold on `C'`
+(`classes.rs::tests::a_class_cut_that_keeps_the_steps_keeps_a_fair_leads_to`).
+
+*Use.* A `verify` that writes no TLA+ module (`Caps::class_cut`) runs `C'` in place of `C` on every
+safety and entity cone and on the cone of an `always` (`ClassCut::Every`), and on the cone of an
+`eventually` or `leads_to` with the columns (L) admits (`ClassCut::KeepingSteps`,
+`cli/src/property_cone.rs::PropertyCone::under`). The count on the line is `C'`'s, and the line says
+`after value classes`. The recheck of an unvouched counterexample and the bound escalation cut their
+cones likewise. The cones of `stable`, `unchanged`, `precedes` and `can_reach`, the havoc
+systems, the whole-model runs and the miner's runs keep every value. Under `-o` and `--with-tlc` `C`
+runs whole, so that the native run and TLC's have one system; the system a plain `verify` runs is then
+held to TLC only through this proposition and its twin.
+
+*The retry.* Under `-o` and `--with-tlc`, `verify` runs `C'` last, on a safety cone every other
+route leaves undecided before a violation: BFS stopped at a cap or the memory limit, and the havoc
+split, the run up to symmetry, the recheck of an unvouched counterexample and the proof did not
+decide it (`cli/src/verify/classes.rs::value_classes`, `classes.rs::TransitionSystem::value_classes_cone`).
+`C'` goes to the symbolic engine first
 (`classes.rs::TransitionSystem::from_set`), which decides it from its set when every check
 holds and none is vacuous. Otherwise `C'` runs explicitly, stopped once every check fails, but only when it may
 fit where the cone's run stopped: the engine counted it at no more states than that run
@@ -2865,37 +2908,14 @@ runs explicitly under the caps of `targets.rs::guard_capped` first (up to the co
 a run that ends is the retry's run, and one those caps or the memory limit stop is dropped, after which the engine decides `C'` without the guard
 (`classes.rs::TransitionSystem::from_set_past_room`), or `C'` runs explicitly as when the
 engine could not count it. A retry that does not decide leaves the cone's verdict and line
-as they were. The TLA+ module of the cone stays the cone's own. Evidence beyond the proof: the
-`shadow` twin `value_classes` holds, on each cone whose plain run ended before a cap, stored its states (was not decided from the symbolic set), was not run to the end for a property on its system (`cli/src/verify/bfs.rs::bfs_cones`'s `partnered` run, which calls no twin) and that the rewrite changes, the rewritten run to the same violated checks, the same end and, when the cone's run is
-complete and both runs have the same form, at most the cone's states; and the six `classes_*` corpus cases. No test sends a retry past those
-caps: `FromSet::Capped` and `from_set_past_room` are read from the code.
+as they were. The TLA+ module of the cone stays the cone's own.
 
-*Use on an entity cone.* An entity cone prints no count of its own, so `verify` also runs it on
-its value classes (`classes.rs::TransitionSystem::entity_classes`): where the
-symbolic engine's cost guard stopped and left the cone to explicit BFS, `C'` runs explicitly
-under the caps `C` would run under, and a run that ends is the cone's run
-(`targets.rs::ConePlan::route`). A run that stops is dropped, and `C` runs as without the rewrite.
-By (1), related states hold the same value in every column that is not cut, and an action's step
-from one is matched by a step of the same action and binding from the other, a self-loop by a
-step that may change a cut cell only. The state-model findings of an entity `e` read no more than
-that, so they are the same on `C` and `C'` when no column of `e`'s state models is cut:
-
-- `NoWitness` asks whether a reachable state has a present slot at a value of such a column.
-- `NeverRuns` and the `.when` arms ask whether an action takes a step, a self-loop included, with
-  a given change of such a column (a `Choose` with a `.when` is not lumpable, by (W)).
-- `Deadlock` asks whether a path from a state moves a slot off its value or deletes it, which
-  bisimilar states answer alike. What blocks an exit is read off guard atoms, which related
-  states satisfy alike.
-
-∎ on paper, from (1). The trace of a deadlock is a run of `C` by (2), and may differ from the one
-`C` prints in the value a cut column takes. `verify` runs the cone itself where more than the
-findings is read of its run: when it writes TLA+ modules (`-o`, `--with-tlc`), whose system and
-count are the cone's; when a later pass takes the run
-(`targets.rs::TransitionSystem::run_cones`); and when a state-model column of a target is cut. The
-targets are those of every cone that takes the run, as two cones that reduce to one system share it. The
-`shadow` twin `entity_classes` holds the findings of `C'` to those of `C`, by name, on every
-entity cone the rewrite changes and whose run ended (one the engine decided, up to 200,000
-states), whichever of the two it ran on.
+*Evidence beyond the proof.* The `shadow` twin `value_classes` runs, for every system the rewrite
+changes and that holds at most 200,000 states, `C` and `C'` explicitly to the end, unreduced: the
+same violated checks, the same findings by name on every entity, the same verdict on every property
+(an `eventually` or `leads_to` under `KeepingSteps` only, with and without `WF_vars(Next)`), and at
+most the states of `C`. Beside it, the seven `classes_*` corpus cases. No test sends a retry past the caps
+of `guard_capped`: `FromSet::Capped` and `from_set_past_room` are read from the code.
 
 ---
 

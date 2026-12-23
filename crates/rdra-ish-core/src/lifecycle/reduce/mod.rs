@@ -1259,6 +1259,8 @@ impl TransitionSystem {
     }
 
     /// `reduced_cone`, sharing quotients through `cache` with the other cones reduced in it.
+    /// The cone's choices are cut to value classes first where `caps` ask for it
+    /// (`Caps::class_cut`), so that the reduction runs the cut sub-lifecycle.
     pub fn reduced_cone_in(
         &self,
         cone: &Cone,
@@ -1267,6 +1269,7 @@ impl TransitionSystem {
         cache: &QuotientCache,
     ) -> TransitionSystem {
         let (sys, local) = self.cone_system(cone, seeds);
+        let sys = sys.cut_to_classes(caps.class_cut).0;
         if std::env::var_os("RDRA_ISH_NO_REDUCE").is_some() {
             return sys;
         }
