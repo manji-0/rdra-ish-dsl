@@ -133,6 +133,8 @@ pub(crate) enum Twin {
     MinedSeen,
     /// The checks of the Houdini rounds left out (`prove/consecution.rs`).
     Consecution,
+    /// The walk of S under a lifted trace (`reduce/walk.rs`).
+    LiftWalk,
     SymbolicSet,
     SymbolicReaders,
     SymbolicCertificate,
@@ -173,7 +175,7 @@ pub(crate) enum Twin {
     DraftMoves,
 }
 
-const TWINS: [(Twin, &str); 74] = [
+const TWINS: [(Twin, &str); 75] = [
     (Twin::EachEnabled, "each_enabled"),
     (Twin::EnableMask, "enable_mask"),
     (Twin::Seen, "seen"),
@@ -217,6 +219,7 @@ const TWINS: [(Twin, &str); 74] = [
     (Twin::StepCache, "step_cache"),
     (Twin::MinedSeen, "mined_seen"),
     (Twin::Consecution, "consecution"),
+    (Twin::LiftWalk, "lift_walk"),
     (Twin::SymbolicSet, "symbolic_set"),
     (Twin::SymbolicReaders, "symbolic_readers"),
     (Twin::SymbolicCertificate, "symbolic_certificate"),
