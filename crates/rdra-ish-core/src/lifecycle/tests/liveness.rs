@@ -327,3 +327,37 @@ fn present_adds_nothing_to_the_property_cone() {
     assert_eq!(cone("Released"), cone("ReleasedPresent"));
     assert_eq!(cone("Unheld"), cone("UnheldPresent"));
 }
+
+/// On a graph a cap stopped, the search under a deadline decides what the search without one
+/// does while time is left, at every cap, and nothing once it has run out. A run that holds no
+/// state has nothing to search, so no deadline stops it.
+#[test]
+fn a_search_past_its_deadline_decides_nothing() {
+    use std::time::{Duration, Instant};
+
+    let (mut found, mut open) = (0, 0);
+    for cap in 0..12 {
+        let run = system_from(UNPAY, Bounds::VERIFY).run(Caps::VERIFY.with_states(cap));
+        assert!(!run.complete, "cap {cap}");
+        for i in 0..run.system.properties().len() {
+            for fairness in [Fairness::Plain, Fairness::WfNext] {
+                let whole = run.decide_liveness(i, fairness);
+                match &whole {
+                    Ok(PropertyVerdict::Violated(_)) => found += 1,
+                    Ok(PropertyVerdict::Undecided) => open += 1,
+                    other => panic!("cap {cap}: {other:?}"),
+                }
+                let hour = Instant::now() + Duration::from_secs(3600);
+                let timed = run.decide_liveness_until(i, fairness, hour);
+                assert_eq!(format!("{timed:?}"), format!("{:?}", Some(whole)), "{cap}");
+                let late = run.decide_liveness_until(i, fairness, Instant::now());
+                assert_eq!(
+                    late.is_none(),
+                    !run.states.is_empty(),
+                    "cap {cap}: {late:?}"
+                );
+            }
+        }
+    }
+    assert!(found > 0 && open > 0, "{found} found, {open} open");
+}

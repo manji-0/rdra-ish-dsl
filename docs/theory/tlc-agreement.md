@@ -556,7 +556,8 @@ each cone, property or whole-model job reports, whatever the native verdict (a s
 
 **Caps are asymmetric [read].** Native cone runs stop at `--max-states` or the memory limit,
 never at the time budget: the cone `Caps` that `cli/src/verify/mod.rs` builds carry no deadline, and
-the only `.until(…)` in `cli/src/verify/` is `WholeRun::caps`, which only whole-model runs use
+the only `.until(…)` in `cli/src/verify/` is `WholeRun::caps`, which only whole-model runs use, as they alone search a stopped graph under a
+deadline (`cli/src/verify/native.rs::WholeGraph`)
 (`cli/src/verify/native.rs::Native::capped` says "stopped at the state cap (--max-states) or the memory limit"). TLC
 cone runs have no cap of their own: `cli/src/verify/tlc.rs::run_cfg` runs TLC to the end, and only
 whole-model runs (`run_whole`) are killed at the budget or the state cap. So a native cone

@@ -1032,7 +1032,9 @@ read from it ([proofs/lean/README.md](../../proofs/lean/README.md#the-liveness-s
 
 *Certificate.* Every build holds the witness of each binding whose search finds no start to
 the criterion above on the recorded graph, until some binding finds one
-(`explore/liveness/certify.rs::ComponentRun::search_faults`). The witness is what `avoid`
+(`explore/liveness/certify.rs::ComponentRun::search_faults`). A stopped
+graph searched under a deadline (`decide_liveness_until`) is the exception: it gives no `ok`,
+so no certificate of one is made. The witness is what `avoid`
 leaves: `comp` per state, the fair flag per component, the stops and `toward`. The checker
 re-derives `N_b` from `goal_b` and reads neither `avoid`'s adjacency nor its bit sets. In
 one pass over the states and one over the edges it checks six clauses:
@@ -1077,7 +1079,8 @@ stop, and a component that holds one is never fair (`avoid`'s `open` and the `s 
 test). Then every end found has its out-edges fully recorded, so `En`, `Moves` and `Tk` are
 exact there, and the (⇐) direction of N9 goes through unchanged on the recorded edges: a
 counterexample found is one of `T`. The (⇒) direction does not, so no counterexample gives
-`Undecided`. The cut at `expanded(G)` is conservative: a stop can land at the first move of
+`Undecided`, and so does a search a deadline stopped before it found one
+(`decide_liveness_until`): every start it does find has passed the same tests. The cut at `expanded(G)` is conservative: a stop can land at the first move of
 a state, after states with no moves, and those are treated as unexpanded too.
 
 *Proof.* Let the search on a stopped `G` accept: some `s` reaches an end `e` by edges of `E_N`
