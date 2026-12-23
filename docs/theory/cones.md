@@ -1444,7 +1444,8 @@ from it to `X` stays argued. An unobserved `S` has no rise table to check.
   at. It does not fix the block a rise enters, which the code reads on the inner run.
   `Classes::of` runs the check before it explores `X`, and uses a nested reduction only when
   it passes. Where the nested reduction fails it and the run has the cell budget off
-  (`Caps::cell_budget`, A13), the nested reduction under the budget is tried in its place.
+  (`Caps::cell_budget`, A13), the nested reduction under the budget is tried in its place,
+  unless no reduction on the way passed the budget: that one is then the same.
   Where the nested reduction under the budget fails it, `X` runs unreduced, which asks
   nothing of an inner split, and the cone still reduces: at one instance, under the budget,
   the nested reduction of microblog-oidc's Like cone puts `MemberAccount._exists`, an input

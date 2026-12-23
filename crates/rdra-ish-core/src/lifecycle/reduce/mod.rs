@@ -877,14 +877,27 @@ impl TransitionSystem {
         caps: Caps,
         cache: &QuotientCache,
     ) -> (TransitionSystem, bool) {
+        self.reduced_noting(seeds, caps, cache, &mut false)
+    }
+
+    /// `reduced_in`, which sets `over_cells` when a reduction it built, nested ones included,
+    /// has more cells than `TLA_CELL_BUDGET`. While none has, it gives the same under
+    /// `Caps::cell_budget` as without it.
+    fn reduced_noting(
+        &self,
+        seeds: &[Seed],
+        caps: Caps,
+        cache: &QuotientCache,
+        over_cells: &mut bool,
+    ) -> (TransitionSystem, bool) {
         if split_stats() {
             self.report_mutual_split(seeds);
         }
         let mut clean = true;
-        let out = match self.reduced_with(seeds, caps, true, cache, &mut clean) {
+        let out = match self.reduced_with(seeds, caps, true, cache, &mut clean, over_cells) {
             Ok(out) => out,
             Err(Unreduced::OverBudgetWithInputs) => self
-                .reduced_with(seeds, caps, false, cache, &mut clean)
+                .reduced_with(seeds, caps, false, cache, &mut clean, over_cells)
                 .unwrap_or_else(|why| self.unreduced(&why, caps)),
             Err(why) => self.unreduced(&why, caps),
         };
@@ -935,7 +948,8 @@ impl TransitionSystem {
     }
 
     /// One attempt at `reduced`, with or without the inputs of S. `clean` turns false when a
-    /// cap or a limit stopped a run of the quotient.
+    /// cap or a limit stopped a run of the quotient, and `over_cells` true as in
+    /// `reduced_noting`.
     fn reduced_with(
         &self,
         seeds: &[Seed],
@@ -943,6 +957,7 @@ impl TransitionSystem {
         inputs: bool,
         cache: &QuotientCache,
         clean: &mut bool,
+        over_cells: &mut bool,
     ) -> Result<TransitionSystem, Unreduced> {
         let split = self.split_with(seeds, inputs);
         // Lemma 5: the split is checked against the actions' reads and writes before anything
@@ -1014,7 +1029,7 @@ impl TransitionSystem {
             true => Unreduced::Nothing,
             false => Unreduced::OverBudgetWithInputs,
         };
-        let (quotient, quotient_clean) = Quotient::of(&ext, self, caps, cache);
+        let (quotient, quotient_clean) = Quotient::of(&ext, self, caps, cache, over_cells);
         *clean &= quotient_clean;
         let Quotient { classes, moves } = match quotient {
             Ok(quotient) => quotient,
@@ -1110,8 +1125,11 @@ impl TransitionSystem {
             up_to_h: classes.up_to_h,
             digest,
         };
-        if caps.cell_budget && reduction.tla_cells() > TLA_CELL_BUDGET {
-            return Err(over_budget());
+        if reduction.tla_cells() > TLA_CELL_BUDGET {
+            *over_cells = true;
+            if caps.cell_budget {
+                return Err(over_budget());
+            }
         }
         if std::env::var_os("RDRA_ISH_REDUCTION_SHAPE_STATS").is_some() {
             let chain = std::iter::successors(Some(&reduction), |r| r.inner.as_deref());

@@ -71,6 +71,10 @@
 
 ### Changed
 
+- `verify` reduces an equal sub-lifecycle once where it reduced it again because the two calls
+  differed only in the budget on TLA+ table cells, when no reduction on the way passes that budget,
+  or in the ids their actions had before the cone was cut out. `verify --no-prove` of
+  `samples/microblog-oidc` takes 11.6 s in place of 15.4 s on 4 cores, with the same output.
 - `verify` decides a cone from the symbolic engine's set wherever the engine computed it within
   its cost guard. A cone a later pass reads, one with a violated property and one with a finding
   no trace shows ran explicitly again where BFS could finish them. `verify --no-prove` of

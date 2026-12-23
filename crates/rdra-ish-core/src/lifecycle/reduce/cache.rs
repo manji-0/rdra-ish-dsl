@@ -4,10 +4,16 @@
 //! own ids (`Quotient::of`).
 //!
 //! The key is everything `Classes::of` reads: the extended sub-lifecycle (`TransitionSystem`
-//! compared field by field, its bounds and each entity's slots included), its `obs`, inputs
+//! compared field by field, its bounds and each entity's slots included, but for the `source`
+//! of its actions, which says where a cone took them from; `same_runs`), its `obs`, inputs
 //! and rises, and the caps that can stop its runs (states, stopping once every check failed,
 //! and whether a pool is charged). The pattern cap is not in it: the run of S gathers no
 //! view, so that cap cannot stop it (#251, #296).
+//! `Caps::cell_budget` is not in it either: `Classes::of` reads that flag only at a nested
+//! reduction of more cells than the budget. An entry with no such reduction on its way is what
+//! computing gives under the flag and without it, and answers both; one with such a reduction
+//! answers its own flag alone (`Entry::cells`). `Classes::of` itself asks for both when it
+//! tries a nested reduction again under the budget (microblog-oidc).
 //! Two keys are equal only when `==` says so; nothing is matched by a hash alone.
 //!
 //! The memory limit is the one input not in the key, and a deadline is not either, so caps
@@ -34,10 +40,9 @@
 //! can explore the same sub-lifecycle, once the nested reduction is done (`Classes::of`'s
 //! `sub`). A complete run is held by the sub-lifecycle and the caps that can stop it, and
 //! the next key over them partitions it instead of exploring it again (`run_of_s`). Two
-//! sub-lifecycles share a run when they are equal but for the `source` of their actions,
-//! which names where an action came from and which no run reads (`same_runs`). Only a
-//! complete run is held, so a run another key stopped at a cap or the memory limit is never
-//! shared: what #289 stores of a declined computation stays with its own key. A held run
+//! sub-lifecycles share a run when they are equal but for the `source` of their actions, as
+//! keys are. Only a complete run is held, so a run another key stopped at a cap or the memory
+//! limit is never shared: what #289 stores of a declined computation stays with its own key. A held run
 //! asked for `need` bytes on the way, its peak, and a later key takes it only when its pool
 //! covers `need` now, as for a clean entry; else the held run is dropped and the key runs S
 //! itself. A held run is charged to the command's pool, in the bytes it keeps, as an entry
@@ -159,8 +164,9 @@ fn slot_of<S>(
 }
 
 /// Whether a run of `a` is a run of `b`: the systems are equal field by field but for the
-/// `source` of each action, the action it was restricted from, which no run reads. Keys over
-/// one extended sub-lifecycle restricted from two cones can differ there alone.
+/// `source` of each action, the action it was restricted from, which no run reads and no step of
+/// a reduction. Keys over one extended sub-lifecycle restricted from two cones can differ there
+/// alone, and the classes name actions by their ids in the sub-lifecycle.
 fn same_runs(a: &TransitionSystem, b: &TransitionSystem) -> bool {
     let TransitionSystem {
         bounds,
@@ -225,8 +231,11 @@ struct HeldRun {
 /// key another cone is computing waits for it.
 struct Slot {
     key: Key,
-    entry: Mutex<Option<Entry>>,
+    entries: Mutex<Entries>,
 }
+
+/// The entry computed under each `Caps::cell_budget`, off and on.
+type Entries = [Option<Entry>; 2];
 
 /// Everything `Classes::of` reads but the memory room.
 struct Key {
@@ -241,7 +250,6 @@ struct Key {
     /// call that may run S up to `H`, or the reverse.
     s_up_to_h: bool,
     force_s_up_to_h: bool,
-    cell_budget: bool,
     /// The engine's work budget decides which S it leaves to an explicit run.
     work: Option<WorkBudget>,
 }
@@ -257,7 +265,6 @@ impl Key {
             stops: Stops::of(caps),
             s_up_to_h: caps.s_up_to_h,
             force_s_up_to_h: caps.force_s_up_to_h,
-            cell_budget: caps.cell_budget,
             work: caps.work,
         }
     }
@@ -272,19 +279,17 @@ impl Key {
             stops,
             s_up_to_h,
             force_s_up_to_h,
-            cell_budget,
             work,
         } = self;
         *stops == Stops::of(caps)
             && *s_up_to_h == caps.s_up_to_h
             && *force_s_up_to_h == caps.force_s_up_to_h
-            && *cell_budget == caps.cell_budget
             && *work == caps.work
             && *rise == ext.rise
             && *obs == ext.obs_local
             && *inputs == ext.inputs_local
             && *input_graphs == ext.input_graphs
-            && *system == ext.system
+            && same_runs(system, &ext.system)
     }
 }
 
@@ -294,6 +299,9 @@ struct Entry {
     /// The most bytes a run of the computation asked its pool to cover.
     need: u64,
     stored: Stored,
+    /// The `Caps::cell_budget` it was computed under, when a nested reduction on its way had
+    /// more cells than the budget: it answers that flag alone.
+    cells: Option<bool>,
     /// `classes`, charged to the command's pool while the cache holds it.
     _charge: Option<Charge>,
 }
@@ -406,7 +414,9 @@ impl QuotientCache {
     /// The classes of `ext` under `caps`, and how their runs ended: the entry when one is
     /// stored and answers the caller's pool (`Entry::answers`), else `compute()`, stored when
     /// clean or declined. Caps with a deadline bypass the cache: whether a run beats the clock
-    /// is not in the key. `compute` is given the cache its nested reductions go through.
+    /// is not in the key. `compute` is given the cache its nested reductions go through, and
+    /// a flag to set when one of them has more cells than `TLA_CELL_BUDGET`, which sets
+    /// `over_cells`, as a hit on its entry does.
     ///
     /// A `shadow` build holds each hit to its reference twin: the classes computed afresh,
     /// through a cache that holds nothing.
@@ -414,30 +424,35 @@ impl QuotientCache {
         &self,
         ext: &Extended,
         caps: Caps,
-        compute: impl FnOnce(&QuotientCache) -> (Classified, Ended),
+        over_cells: &mut bool,
+        compute: impl FnOnce(&QuotientCache, &mut bool) -> (Classified, Ended),
     ) -> (Classified, Ended) {
         if self.off || caps.deadline.is_some() {
-            return compute(self);
+            return compute(self, over_cells);
         }
         let slot = slot_of(
             &self.slots,
             |s| s.key.is(ext, caps),
             || Slot {
                 key: Key::of(ext, caps),
-                entry: Mutex::new(None),
+                entries: Mutex::default(),
             },
         );
         // Held while computing, so a cone that asks meanwhile waits for the entry. A nested
         // key is a smaller system, so the locks are taken in one order.
-        let mut entry = slot.entry.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(e) = entry.as_ref().filter(|e| e.answers(caps)) {
+        let mut entries = slot.entries.lock().unwrap_or_else(PoisonError::into_inner);
+        let flag = caps.cell_budget;
+        // The entry of the caller's own flag, or the other flag's.
+        let held = [flag, !flag].map(|f| entries[usize::from(f)].as_ref());
+        if let Some(e) = held.into_iter().flatten().find(|e| e.answers(caps)) {
             self.note(|s| s.hits += 1);
+            *over_cells |= e.cells.is_some();
             let hit = (e.classes.clone(), e.ended());
             // The cache's own tests ask for a hit with a `compute` that must not run.
             #[cfg(all(feature = "shadow", not(test)))]
             {
                 let ((fresh, ended), seen) =
-                    crate::memory::watch(|| compute(&QuotientCache::off()));
+                    crate::memory::watch(|| compute(&QuotientCache::off(), &mut false));
                 // A recomputation that a limit stopped says nothing of a clean entry, and one
                 // that met a pool others crowded says nothing of a declined one.
                 let telling = match e.stored {
@@ -465,8 +480,11 @@ impl QuotientCache {
             }
             return hit;
         }
-        let ((classes, ended), seen) = crate::memory::watch(|| compute(self));
+        let mut over = false;
+        let ((classes, ended), seen) = crate::memory::watch(|| compute(self, &mut over));
+        *over_cells |= over;
         self.note(|s| s.computed += 1);
+        let entry = &mut entries[usize::from(flag)];
         // A clean result replaces a declined one, which a larger room computed past.
         let store = match ended {
             Ended::Clean => entry.as_ref().is_none_or(|e| e.stored != Stored::Clean),
@@ -496,6 +514,7 @@ impl QuotientCache {
                         (Ended::Declined, Some(pool)) => Stored::Declined { room: pool.room() },
                         _ => Stored::Clean,
                     },
+                    cells: over.then_some(flag),
                     _charge: charge.flatten(),
                 });
             }
@@ -550,13 +569,15 @@ impl Drop for QuotientCache {
 impl Entry {
     /// Whether the entry is what computing would give under `caps`: a declined one only in a
     /// pool of no more room than it was declined in, and either only when its runs fit the
-    /// pool now (`fits`, asked last, as it is what a computation's runs would ask).
+    /// pool now (`fits`, asked last, as it is what a computation's runs would ask). One a
+    /// nested reduction past the cell budget decided answers its own flag alone.
     fn answers(&self, caps: Caps) -> bool {
         let room = match self.stored {
             Stored::Clean => true,
             Stored::Declined { room } => caps.memory.is_some_and(|pool| pool.room() <= room),
         };
-        room && fits(self.need, caps)
+        let cells = self.cells.is_none_or(|flag| flag == caps.cell_budget);
+        cells && room && fits(self.need, caps)
     }
 
     /// How the computation the entry stands for ended.
@@ -672,7 +693,7 @@ mod tests {
     use super::*;
     use crate::lifecycle::reduce::partition::tests::model;
     use crate::lifecycle::tests::model_from;
-    use crate::lifecycle::types::Value;
+    use crate::lifecycle::types::{ActId, Value};
     use crate::lifecycle::{Bounds, Scope};
     use crate::memory::{MemoryPool, MemorySize, Watched};
 
@@ -711,9 +732,9 @@ mod tests {
     /// Asks `cache` for `ext` under `caps`; true when it computed.
     fn computes(cache: &QuotientCache, ext: &Extended, caps: Caps) -> bool {
         let ran = Cell::new(false);
-        cache.classes(ext, caps, |_| {
+        cache.classes(ext, caps, &mut false, |_, _| {
             ran.set(true);
-            Classes::of(ext, caps, cache)
+            Classes::of(ext, caps, cache, &mut false)
         });
         ran.get()
     }
@@ -726,8 +747,8 @@ mod tests {
         let (a, b) = (job_ext(true), job_ext(true));
         assert!(computes(&cache, &a, Caps::VERIFY));
         assert!(!computes(&cache, &b, Caps::VERIFY), "an equal key is a hit");
-        let (hit, clean) = cache.classes(&b, Caps::VERIFY, |_| unreachable!());
-        let (fresh, _) = Classes::of(&b, Caps::VERIFY, &QuotientCache::new());
+        let (hit, clean) = cache.classes(&b, Caps::VERIFY, &mut false, |_, _| unreachable!());
+        let (fresh, _) = Classes::of(&b, Caps::VERIFY, &QuotientCache::new(), &mut false);
         let (hit, fresh) = (quotient(hit), quotient(fresh));
         assert!(clean.is_clean());
         assert_eq!(hit.reps, fresh.reps);
@@ -796,7 +817,7 @@ mod tests {
         near.push(("the work budget", job_ext(true), work));
         for (what, e, caps) in &near {
             let ran = Cell::new(false);
-            cache.classes(e, *caps, |_| {
+            cache.classes(e, *caps, &mut false, |_, _| {
                 ran.set(true);
                 (Classified::Nothing, Ended::Stopped)
             });
@@ -817,6 +838,69 @@ mod tests {
         );
     }
 
+    /// `Caps::cell_budget` alone keeps no key apart: an entry whose nested reductions all fit
+    /// the budget answers a caller with the flag and one without, and is what each computes.
+    /// One a nested reduction past it decided answers its own flag, says so to the caller, and
+    /// stays beside the other flag's.
+    #[test]
+    fn a_quotient_the_cell_budget_did_not_decide_answers_both_flags() {
+        let ext = job_ext(true);
+        let on = Caps::VERIFY;
+        let off = on.with_cell_budget(false);
+        for (first, second) in [(on, off), (off, on)] {
+            let cache = cache();
+            assert!(computes(&cache, &ext, first));
+            let mut over = false;
+            let (hit, _) = cache.classes(&ext, second, &mut over, |_, _| unreachable!());
+            assert!(!over);
+            let fresh = Classes::of(&ext, second, &QuotientCache::new(), &mut false);
+            assert!(hit == fresh.0);
+        }
+
+        let cache = cache();
+        let ask = |caps: Caps, gives: Classified| {
+            let (mut over, mut ran) = (false, false);
+            let (got, _) = cache.classes(&ext, caps, &mut over, |_, over| {
+                (ran, *over) = (true, true);
+                (gives, Ended::Clean)
+            });
+            assert!(over, "computing and a hit both say so");
+            (got, ran)
+        };
+        assert!(matches!(
+            ask(off, Classified::Nothing),
+            (Classified::Nothing, true)
+        ));
+        assert!(matches!(
+            ask(on, Classified::TooLarge),
+            (Classified::TooLarge, true)
+        ));
+        assert!(matches!(
+            ask(off, Classified::TooLarge),
+            (Classified::Nothing, false)
+        ));
+        assert!(matches!(
+            ask(on, Classified::Nothing),
+            (Classified::TooLarge, false)
+        ));
+    }
+
+    /// A sub-lifecycle that differs only in where its actions came from (`Action::source`), as
+    /// one S restricted from two cones can, takes the stored quotient, which is its own.
+    #[test]
+    fn a_quotient_is_shared_across_action_sources() {
+        let (a, mut b) = (job_ext(true), job_ext(true));
+        for act in &mut b.system.actions {
+            act.source = ActId::at(act.source.index() + 7);
+        }
+        assert!(a.system != b.system);
+        let cache = cache();
+        assert!(computes(&cache, &a, Caps::VERIFY));
+        let (hit, _) = cache.classes(&b, Caps::VERIFY, &mut false, |_, _| unreachable!());
+        let fresh = Classes::of(&b, Caps::VERIFY, &QuotientCache::new(), &mut false);
+        assert!(hit == fresh.0);
+    }
+
     /// The run of S gathers no view (#251, #296), so a pattern cap of one stops nothing: the
     /// classes are the uncapped ones, where a run that gathered views would stop at once.
     #[test]
@@ -826,8 +910,8 @@ mod tests {
             patterns: 1,
             ..Caps::VERIFY
         };
-        let capped = quotient(Classes::of(&ext, one, &QuotientCache::new()).0);
-        let whole = quotient(Classes::of(&ext, Caps::VERIFY, &QuotientCache::new()).0);
+        let capped = quotient(Classes::of(&ext, one, &QuotientCache::new(), &mut false).0);
+        let whole = quotient(Classes::of(&ext, Caps::VERIFY, &QuotientCache::new(), &mut false).0);
         assert!(capped == whole);
         assert!(
             !ext.system.clone().run(one).complete,
@@ -847,11 +931,16 @@ mod tests {
         assert!(computes(&cache, &ext, caps));
         let need = {
             let slots = cache.slots.lock().unwrap();
-            let entry = slots[slots.len() - 1].entry.lock().unwrap();
-            entry.as_ref().expect("a clean quotient is stored").need
+            let entry = slots[slots.len() - 1].entries.lock().unwrap();
+            entry
+                .iter()
+                .flatten()
+                .next()
+                .expect("a clean quotient is stored")
+                .need
         };
         assert!(need > 0, "its runs charged the pool");
-        let stored = Classes::of(&ext, Caps::VERIFY, &QuotientCache::new()).0;
+        let stored = Classes::of(&ext, Caps::VERIFY, &QuotientCache::new(), &mut false).0;
         let stored = quotient(stored).bytes();
         let run = cache.stats.lock().unwrap().run_bytes;
         assert!(run > 0, "the run of S is held");
@@ -862,15 +951,15 @@ mod tests {
         );
         let short = Caps::VERIFY.charged_to(pool.with_room(need - 1));
         let ran = Cell::new(false);
-        let (_, clean) = cache.classes(&ext, short, |_| {
+        let (_, clean) = cache.classes(&ext, short, &mut false, |_, _| {
             ran.set(true);
-            Classes::of(&ext, short, &QuotientCache::new())
+            Classes::of(&ext, short, &QuotientCache::new(), &mut false)
         });
         assert!(ran.get(), "a room short of `need` computes");
         assert!(!clean.is_clean(), "and a run stops at the limit");
         let exact = Caps::VERIFY.charged_to(pool.with_room(need));
         let ((_, clean), seen) =
-            crate::memory::watch(|| cache.classes(&ext, exact, |_| unreachable!()));
+            crate::memory::watch(|| cache.classes(&ext, exact, &mut false, |_, _| unreachable!()));
         assert!(clean.is_clean(), "a room of `need` takes the entry");
         assert_eq!(seen.peak, need, "a hit shows the peak computing shows");
         assert!(!seen.crowded);
@@ -902,12 +991,18 @@ mod tests {
         let (computed, seen) = ask(&cache, &b, caps);
         assert!(computed.is_some(), "another key computes its own classes");
         assert_eq!(cache.stats.lock().unwrap().run_hits, 1, "on the held run");
-        let (_, alone) = crate::memory::watch(|| Classes::of(&b, caps, &QuotientCache::new()));
+        let (_, alone) =
+            crate::memory::watch(|| Classes::of(&b, caps, &QuotientCache::new(), &mut false));
         assert_eq!(seen, alone, "with the peak running shows");
         let need = |k: usize| {
             let slots = cache.slots.lock().unwrap();
-            let entry = slots[k].entry.lock().unwrap();
-            entry.as_ref().expect("a clean quotient is stored").need
+            let entry = slots[k].entries.lock().unwrap();
+            entry
+                .iter()
+                .flatten()
+                .next()
+                .expect("a clean quotient is stored")
+                .need
         };
         assert_eq!(
             need(1),
@@ -985,12 +1080,12 @@ mod tests {
     fn ask(cache: &QuotientCache, ext: &Extended, caps: Caps) -> (Option<Classified>, Watched) {
         let ran = Cell::new(false);
         let ((classes, ended), seen) = crate::memory::watch(|| {
-            cache.classes(ext, caps, |cache| {
+            cache.classes(ext, caps, &mut false, |cache, _| {
                 ran.set(true);
-                Classes::of(ext, caps, cache)
+                Classes::of(ext, caps, cache, &mut false)
             })
         });
-        let fresh = Classes::of(ext, caps, &QuotientCache::new());
+        let fresh = Classes::of(ext, caps, &QuotientCache::new(), &mut false);
         assert!(
             classes == fresh.0 && ended.is_clean() == fresh.1.is_clean(),
             "the cache answers what computing does"
@@ -1009,11 +1104,11 @@ mod tests {
         let pool = MemoryPool::for_command(MemorySize::VERIFY, "--memory");
         let whole = Caps::VERIFY.charged_to(pool);
         let ((_, ended), alone) =
-            crate::memory::watch(|| Classes::of(&ext, whole, &QuotientCache::new()));
+            crate::memory::watch(|| Classes::of(&ext, whole, &QuotientCache::new(), &mut false));
         assert!(ended.is_clean());
         let room = alone.peak / 2;
         let half = Caps::VERIFY.charged_to(pool.with_room(room));
-        let (_, ended) = Classes::of(&ext, half, &QuotientCache::new());
+        let (_, ended) = Classes::of(&ext, half, &QuotientCache::new(), &mut false);
         assert_eq!(
             ended,
             Ended::Declined,
@@ -1025,8 +1120,12 @@ mod tests {
         assert!(matches!(computed, Some(Classified::Nothing)));
         let need = {
             let slots = cache.slots.lock().unwrap();
-            let entry = slots[0].entry.lock().unwrap();
-            let entry = entry.as_ref().expect("a declined computation is stored");
+            let entry = slots[0].entries.lock().unwrap();
+            let entry = entry
+                .iter()
+                .flatten()
+                .next()
+                .expect("a declined computation is stored");
             assert_eq!(entry.stored, Stored::Declined { room });
             entry.need
         };
