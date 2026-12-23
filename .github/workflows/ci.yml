@@ -251,12 +251,6 @@ jobs:
         # into docs/theory from elsewhere. Text only, so it runs on prose and code alike: a
         # renamed test breaks it as surely as an edit to the docs.
         run: python3 -I scripts/check-theory-refs.py
-      - name: nix package
-        # The package `nix profile install github:manji-0/rdra-ish-dsl` installs. A release
-        # build from scratch (about 4.5 minutes), so only when `nix` says a change can break it
-        # while cargo builds, and on every run on main.
-        if: needs.changes.outputs.nix != 'false'
-        run: nix build -L && ./result/bin/rdra-ish --help >/dev/null && test -x ./result/bin/rdra-ish-lsp
       - name: no test a pull request runs takes over 10 s
         # On main, from the test step's times: a test past 10 s fails the run until it joins
         # the `pr` profile's list in .config/nextest.toml or gets faster. A warning would scroll
@@ -278,6 +272,22 @@ jobs:
           name: junit
           path: target/nextest/*/junit.xml
           if-no-files-found: ignore
+
+  nix-package:
+    # The package `nix profile install github:manji-0/rdra-ish-dsl` installs. A release build
+    # from scratch (5 to 7 minutes), so only when `nix` says a change can break it while cargo
+    # builds, and on every run on main. As `check` does, it runs if `changes` failed.
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.run != 'false' && needs.changes.outputs.nix != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+      - uses: cachix/install-nix-action@v31
+      - run: nix build -L && ./result/bin/rdra-ish --help >/dev/null && test -x ./result/bin/rdra-ish-lsp
 
   slow-tests:
     # On main (scheduled or by hand), the tests no pull request runs, under Cargo's `citest`
@@ -583,13 +593,13 @@ jobs:
     # step-cache twin (#709, every hit recomputed uncached) adds about 5% to a shadow verify.
     # The forced split of the symbolic engine's groups (#752) adds about 6 to the sample step.
     # As one job it took 38 to 54 minutes on a pull request (2026-12-19), the longest of the
-    # run, so it runs in two parts on two runners, each building the shadow CLI (about 4
-    # minutes): `twins`, the twin counts (14 to 20) and the corpus (6 to 7); and `samples`,
-    # the samples (15 to 21) and the random models with params on a stub (1).
+    # run, so it runs in parts, each building the shadow CLI (about 4 minutes): `twins`, the
+    # twin counts and the corpus; `insurance`, the sample that took 11 of the samples' 18
+    # minutes; and `samples`, the others and the random models with params on a stub.
     strategy:
       fail-fast: false
       matrix:
-        part: [twins, samples]
+        part: [twins, samples, insurance]
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
@@ -744,14 +754,20 @@ jobs:
           assert runs[9]["hit"][0] and runs[9]["recent"][0], "the probing run probed nothing"
           EOF
       - name: Every sample against its expect header, each fast path held to its twin
-        if: matrix.part == 'samples'
+        if: matrix.part != 'twins'
         # With the symbolic engine on, as by default: each cone it finishes, plain or reduced, is held to the
         # explicit run (`symbolic_set`), each cone it decides has its readers held to the
         # explicit run's (`symbolic_readers`), and nothing printed changes. Every action is
         # learned one binding at a time (`RDRA_ISH_FORCE_SPLIT`), so the readers and the
         # certificate read the groups per binding, which the default splits only on large sets.
         # It took 20:11 on the runner (14:42 on main without the forced split).
-        run: RDRA_ISH_FORCE_SPLIT=1 scripts/verify-samples.sh target/release/rdra-ish
+        env:
+          RDRA_ISH_FORCE_SPLIT: "1"
+          PART: ${{ matrix.part }}
+        run: |
+          which=--except
+          if [ "$PART" = insurance ]; then which=--only; fi
+          scripts/verify-samples.sh "$which" samples/insurance-claim-ops target/release/rdra-ish
         timeout-minutes: 30
       - name: Random models with params on a stub, S up to H, each fast path held to its twin
         if: matrix.part == 'samples'
