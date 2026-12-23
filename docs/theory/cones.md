@@ -1642,7 +1642,7 @@ the tests count one cone's cells and keep a cone below the budget, and none make
   listed with the reason each holds in the
   [claims inventory](./claims.md#panics-left-on-a-lifts-way).
 - **A17** (the cache): the cached quotient is keyed by the extended system, the caps, and the group;
-  `Twin::CacheHit` recomputes every hit in a `shadow` build. M. D:
+  `Twin::CacheHit` recomputes a hit in a `shadow` build, once per entry for each input that differs in any field. M. D:
   `core/reduce/cache.rs::an_equal_sub_lifecycle_takes_the_stored_quotient` and
   `core/tests/reduce.rs::reduced_cones_through_a_shared_cache_are_fresh_ones`. U:
   `core/reduce/cache.rs::a_sub_lifecycle_that_differs_in_one_input_computes_its_own`.

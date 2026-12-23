@@ -18,6 +18,7 @@ use crate::lifecycle::TransitionSystem;
 /// into the S actions of the cone, whose steps are silent, and the rises: T actions that
 /// write a raw input, kept with the guards they have on S and the inputs only, and the flips
 /// of the input bits.
+#[cfg_attr(feature = "shadow", derive(Clone, PartialEq))]
 pub(super) struct Extended {
     pub(super) system: TransitionSystem,
     /// Per action of `system`, the cone's action it comes from; `None` for a bit's flip.
@@ -55,6 +56,7 @@ pub(super) struct Extended {
 /// restriction keeps every fold's key. A fault makes `reduced_with` decide the cone
 /// unreduced.
 #[derive(Debug, Default)]
+#[cfg_attr(feature = "shadow", derive(Clone, PartialEq))]
 pub(super) struct StubCheck {
     /// The params on a stub that `bind_stub_params` bound to any slot.
     #[cfg_attr(not(test), allow(dead_code))]
@@ -69,6 +71,7 @@ pub(super) struct StubCheck {
 /// other T params and a rise's params, the last two per role (`Existing`, `Parent`,
 /// `Triggered`). `RDRA_ISH_REDUCTION_SHAPE_STATS` prints them, so the differential test of the
 /// reduction (`scripts/reduction-diff.py`) shows its models reach these shapes.
+#[cfg_attr(feature = "shadow", derive(PartialEq))]
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct StubParams {
     key: usize,
@@ -106,6 +109,7 @@ impl std::fmt::Display for StubParams {
 
 /// A param that breaks the check: the param `param` of action `action`, numbered in the
 /// extended sub-lifecycle, or in the cone for a `KeyDropped` fault.
+#[cfg_attr(feature = "shadow", derive(Clone, PartialEq))]
 #[derive(Debug)]
 pub(super) struct StubParam {
     pub(super) action: String,
@@ -114,6 +118,7 @@ pub(super) struct StubParam {
 }
 
 /// How a param breaks the check.
+#[cfg_attr(feature = "shadow", derive(Clone))]
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Fault {
     /// It is on a stub and needs a present row of it, which never binds.
