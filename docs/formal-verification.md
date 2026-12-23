@@ -770,9 +770,11 @@ it cannot decide, not on the budget: the test prints what they spend and does no
 since that depends on what the solver checked before. On 2 solvers it is at most 786,000 units
 for a lemma and 8,100 for a rule. A pass skips a check whose answer it already has: a
 candidate that a wider one still in the set implies, and one whose last proof used only
-candidates still in the set ([What a pass leaves out](./theory/z3.md)). The rounds that find the inductive set run z3 without model-based quantifier
-instantiation (MBQI), which settles the checks that keep a rule several times faster; the
-counterexamples to induction are then found with it on. A rule z3 gives up on is `unproved` with
+candidates still in the set
+([What a pass leaves out](./theory/z3.md#what-a-pass-leaves-out)). The rounds that find the
+inductive set run z3 without model-based quantifier instantiation (MBQI), which settles the
+checks that keep a rule several times faster; the counterexamples to induction are then found
+with it on. A rule z3 gives up on is `unproved` with
 `z3 gave up on <action>`. The checks are shared out over several z3 processes (`RDRA_JOBS`); the result does
 not depend on how many. The set a proof keeps is stored under the user's cache directory as a certificate. When
 the next run encodes the same rounds (the same z3 and rdra-ish versions, rules, lemmas, and steps), it offers
@@ -782,9 +784,9 @@ any other costs that round, and the proof runs from the start. A cached verdict 
 output is the same either way. The proof starts once BFS has decided the safety cones and runs beside the property
 and whole-model passes; its lines print where they would after them. Each z3 process takes
 memory that `--memory` does not count, 29 to 63 MB on the samples at `RDRA_JOBS=1`
-([Memory, state caps, and threads](#memory-state-caps-and-threads)). On the 43 runs of
-`scripts/verify-samples.sh` the proof takes the total from about 40 s to 85 s with an empty
-certificate cache, and 59 s with a warm one (`RDRA_JOBS=1`); `--no-prove` saves that.
+([Memory, state caps, and threads](#memory-state-caps-and-threads)). On the 104 runs of
+`scripts/verify-samples.sh` the proof takes the total from about 45 s to 95 s with an empty
+certificate cache, and 74 s with a warm one (`RDRA_JOBS=1`); `--no-prove` saves that.
 
 **What a proof changes.** The proof reads the state rules only, not `after` assertions or
 temporal properties. An invariant cone that BFS stopped at the memory limit before a violation
