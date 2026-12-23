@@ -92,6 +92,11 @@
   column a use case changes on a row it neither creates nor deletes, since weak fairness tells
   such a step from none. `-o` and `--with-tlc` run every cone whole, with the counts as before
   ([value classes](docs/cli-reference.md#value-classes)).
+- `verify` counts a cone with the symbolic engine only once explicit BFS holds 300,000 states of
+  it, where it counted each cone its cost guard stopped before BFS began. Most of those cones
+  end sooner, so models of ordinary size take 6% less CPU time on average, and up to a quarter less.
+- `verify` no longer explores a sub-lifecycle the symbolic engine has already counted past what
+  fits in `--memory`. Such a run could not end.
 - `verify` reads the inputs of a reduced sub-lifecycle from tables in place of working them out
   again on every state.
 - `verify` reduces an equal sub-lifecycle once where it reduced it again because the two calls

@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use super::cone::load;
 use super::*;
+use crate::lifecycle::symbolic::COUNT_AFTER;
 use crate::lifecycle::{derive_states_checked, CheckOutcome, UndecidedWhy};
 
 const UNMET: &str = "samples/formal-verification/can_reach_unmet.rdra";
@@ -98,7 +99,7 @@ fn switches(k: usize) -> TransitionSystem {
 }
 
 /// A system the engine's cost guard stopped runs up to the states explicit BFS can finish, and
-/// to a few of them alone where the engine counts more.
+/// stops soon after `COUNT_AFTER` of them where the engine counts more.
 #[test]
 fn a_capped_run_stops_early_where_it_cannot_end() {
     let ran = |k| {
@@ -108,9 +109,9 @@ fn a_capped_run_stops_early_where_it_cannot_end() {
         assert_eq!(got.run.complete, !got.past, "{k}");
         (got.run.states.len(), got.caps.states, got.past)
     };
-    let (states, cap, past) = ran(6);
+    let (states, _, past) = ran(6);
     assert_eq!((states, past), (1 + (1 << 6) + (1 << 12), false));
-    let (states, few, past) = ran(16);
-    assert_eq!((states, past), (few, true));
-    assert!(few < cap, "{few} {cap}");
+    let (states, cap, past) = ran(16);
+    assert!(past);
+    assert!((COUNT_AFTER..cap).contains(&states), "{states} {cap}");
 }

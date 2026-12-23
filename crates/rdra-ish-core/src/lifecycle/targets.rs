@@ -277,9 +277,6 @@ pub fn guard_capped(ts: &TransitionSystem, caps: Caps) -> Caps {
     super::symbolic::Room::of(caps).capped(ts, caps, graph)
 }
 
-/// The states of the run `TransitionSystem::run_capped` makes of a system too large to end.
-const FIRST_STATES: usize = 10_000;
-
 /// The explicit run of a system the engine's cost guard stopped (`TransitionSystem::run_capped`).
 pub struct Capped<R> {
     pub run: R,
@@ -291,18 +288,16 @@ pub struct Capped<R> {
 
 impl TransitionSystem {
     /// The explicit run of this system, whose own caps are `caps`, once the engine's cost
-    /// guard stopped it: `run` under `guard_capped`. The engine counts states for a moment
-    /// first. When they are already more than `guard_capped` lets a run hold, no run under
-    /// those caps would end, and the one made stops at `FIRST_STATES` states.
+    /// guard stopped it: `run` under `guard_capped`. Once it holds `symbolic::COUNT_AFTER`
+    /// states, the engine counts the system for a moment, and the run stops there when it has
+    /// more states than `guard_capped` lets a run hold (`Caps::counted`).
     pub fn run_capped<R: Borrow<ComponentRun>>(
         &self,
         caps: Caps,
         run: impl FnOnce(Caps) -> R,
     ) -> Capped<R> {
         let mut capped = guard_capped(self, caps);
-        if capped.states < caps.states && super::symbolic::holds_over(self, caps, capped.states) {
-            capped.states = capped.states.min(FIRST_STATES);
-        }
+        capped.counted = capped.states < caps.states;
         let run = run(capped);
         let past = run.borrow().past_room(capped, caps);
         Capped {
@@ -326,7 +321,8 @@ impl ComponentRun {
     }
 
     /// Whether this run, under `capped` (`guard_capped`) where its own caps are `caps`,
-    /// stopped where explicit BFS cannot finish it: at a state cap below `caps`', or at the
+    /// stopped where explicit BFS cannot finish it: at a state cap below `caps`' (or before it,
+    /// where the engine counted more: `Caps::counted`), or at the
     /// memory limit of a room below `caps`' pool's, and not because the runs beside it held
     /// the rest. Its cone then goes back to the symbolic engine without the cost guard. A run
     /// that ends, or stops for any other reason, is its cone's run. Under
@@ -334,7 +330,7 @@ impl ComponentRun {
     pub fn past_room(&self, capped: Caps, caps: Caps) -> bool {
         let room = |c: Caps| c.memory.map(|p| p.room());
         let past = match stopped_at(self) {
-            Some(UndecidedWhy::StateCap(at)) => capped.states < caps.states && at == capped.states,
+            Some(UndecidedWhy::StateCap(at)) => capped.states < caps.states && at <= capped.states,
             Some(UndecidedWhy::MemoryCap(..)) => {
                 room(capped) < room(caps)
                     && (self.diags.iter()).any(|d| match &d.diag {

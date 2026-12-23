@@ -258,6 +258,12 @@ fn set_twin(run: &ComponentRun, reached: &learn::Reached) {
 /// The sets it is to tell passed explicit BFS's cap within a tenth of one.
 const COUNTING: u128 = 300_000;
 
+/// The states an explicit run holds before `holds_over` is asked whether it can end: about as
+/// many as BFS explores in the time `COUNTING` units take. A run that ends before them never
+/// pays for the count, and one that cannot end spends about as long on them as on the count.
+#[allow(clippy::cast_possible_truncation)]
+pub(crate) const COUNT_AFTER: usize = COUNTING as usize;
+
 /// Whether the engine, without its cost guard, counts more than `states` states of `ts` within
 /// `COUNTING` units of work.
 pub(crate) fn holds_over(
@@ -265,7 +271,7 @@ pub(crate) fn holds_over(
     caps: Caps,
     states: usize,
 ) -> bool {
-    let budget = learn::Budget::run(COUNTING, u128::MAX, 0).unguarded();
+    let budget = learn::Budget::run(COUNTING, states as u128, 0).unguarded();
     let mut seen = 0;
     let got = learn::reach_among(ts, budget, &[learn::Order::of(ts)], caps.memory, &mut seen);
     got.map_or(seen, |r| r.count) > states as u128
@@ -277,8 +283,9 @@ pub(crate) enum NoPartition {
     /// number, within `MOST_STATES` states.
     Limit,
     /// The engine or the refinement stopped at the work budget, on a set of at least this many states. Past
-    /// `MOST_STATES` it routes as `PastBfs`, within them as `Limit`; an S that ends without
-    /// classes says the budget is why (`Classified::OverWork`).
+    /// `Room::most_states` no explicit run of S fits, so S has no classes at once; within them
+    /// S runs explicitly. An S that ends without classes says the budget is why
+    /// (`Classified::OverWork`).
     Work(u128),
     /// The set holds at most the states asked for, this many: explicit BFS reads S.
     Small(u128),

@@ -106,7 +106,8 @@ impl Classes {
                     NoPartition::PastBfs(_) if !caps.s_up_to_h => Ok((Classified::Nothing, true)),
                     NoPartition::PastBfs(_) => explicit(false),
                     NoPartition::Work(n)
-                        if n > crate::lifecycle::MOST_STATES as u128 && !caps.s_up_to_h =>
+                        if n > symbolic::Room::of(caps).most_states(sub, true) as u128
+                            && !caps.s_up_to_h =>
                     {
                         Ok((Classified::OverWork, true))
                     }

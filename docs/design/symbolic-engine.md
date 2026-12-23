@@ -1037,13 +1037,17 @@ with half the command's room. The cost cap is the time term of such a run: the r
 tell whether explicit BFS ends it, and past 8,000,000 states the engine without the guard
 was the cheaper route on every model measured (below).
 
-**Counted first.** Before that run the engine counts states without its guard for at most
-300,000 units of work, half a second at most (`symbolic::holds_over`). A saturated node holds
-states that are all reachable, so a pass that has not ended gives a lower bound. When that
-already passes the caps, no run under them would end, so explicit BFS runs to 10,000 states only
-and the engine takes over (`TransitionSystem::run_capped`). The sets of 10^12 states and more
-measured pass 8,000,000 within 0.15 s. Running BFS to 8,000,000 states first took 13 to 20 s on
-each.
+**Counted on the way.** Once that run holds 300,000 states (`symbolic::COUNT_AFTER`), the engine
+counts the system without its guard for at most 300,000 units of work, half a second at most
+(`symbolic::holds_over`). A saturated node holds states that are all reachable, so a pass that has
+not ended gives a lower bound. When that already passes the caps, no run under them would end, so
+explicit BFS stops there and the engine takes over (`Caps::counted`,
+`TransitionSystem::run_capped`). The sets of 10^12 states and more measured pass 8,000,000 within
+0.15 s, where BFS to 8,000,000 states took 13 to 20 s on each.
+
+The count waits because most runs the guard sends here end. Counting before the run made
+ordinary models 5% slower on average and up to 1.4 times. A run that ends within 300,000 states
+never pays for it, and one that cannot end spends about as long on those states as on the count.
 
 - **It ends.** The run is the cone's run, as is a run that stops once every check fails or at
   a cap of its own (`--max-states`). The cone prints what it printed before.
@@ -1501,7 +1505,9 @@ refinement finishes. Otherwise S runs again explicitly without the cap:
 
 - the engine gives up (budget, nodes, `Inexact`, `Class`) within `MOST_STATES` states. When it
   is the work budget (`NoPartition::Work`) and the explicit run of S stops too, the cone runs
-  unreduced and, left undecided, names the budget (`Classified::OverWork`);
+  unreduced and, left undecided, names the budget (`Classified::OverWork`). An S the engine
+  had counted past `Room::most_states` when it stopped does not run explicitly: no such run
+  fits in memory, so the cone runs unreduced at once;
 - the pool refuses the engine or the refinement (`why=memory`), on a set of any count, as it
   refuses a cone's engine: a refusal in a crowded pool runs again alone. Under a pool no node
   cap bounds the refinement's stores but the most nodes their numbers name (`store::id_room`);
