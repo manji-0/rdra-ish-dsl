@@ -19,6 +19,11 @@ z3's, the one line its batch printed:
 - One answers `sat` and the other `unsat`: a disagreement, named by file, line and query
   number. The run fails.
 
+A `check-sat-assuming` is asked of cvc5 as a `check-sat` with the assumed literals asserted for
+that query alone: those of z3's unsat core when z3 answered `unsat` and printed one, since the
+prover takes the core for `unsat` by itself (`prove/consecution.rs::Unbroken`), and all of them
+otherwise. A core that leaves out a literal it needs is so a disagreement.
+
 It also fails when the pairing check fails, when cvc5 prints an error or no answer for a
 query, when the dump holds an option it does not know how to translate, when it finds no
 query, and when fewer than --min-agreed queries agree (so an empty or unreadable dump cannot
@@ -26,7 +31,7 @@ pass).
 
 Translation: z3's `:smt.mbqi` and `:rlimit` options are left out (cvc5's own limit is
 --rlimit-per, counted in its resource units, so its `unknown`s do not depend on load), as
-are `get-value` (models are not compared), and `(set-logic ALL)` opens the session and
+are `:produce-unsat-cores`, `get-unsat-core` and `get-value` (models are not compared), and `(set-logic ALL)` opens the session and
 follows every `(reset)`: the queries quantify over uninterpreted sorts with Int-valued
 functions (UFLIA with quantifiers). cvc5 runs with --finite-model-find, which answers the
 `sat` queries default cvc5 leaves `unknown`. Any other `set-option` is an error. A batch z3
@@ -52,7 +57,11 @@ import subprocess
 import sys
 import tempfile
 
-DROPPED_OPTION = re.compile(r"^\(set-option :(smt\.mbqi (true|false)|rlimit \d+)\)$")
+DROPPED_OPTION = re.compile(
+    r"^\(set-option :(smt\.mbqi (true|false)|produce-unsat-cores (true|false)|rlimit \d+)\)$"
+)
+CHECK = re.compile(r"^\(check-sat(-assuming \((?P<under>[^()]*)\))?\)$")
+CORE = "(get-unsat-core)"
 DECIDED = ("sat", "unsat")
 # cvc5's resource units per query.
 RLIMIT_PER = 200000
@@ -100,12 +109,23 @@ def answers_one_check(outputs):
     return len(outputs) == 1 and outputs[0].strip() in DECIDED + ("unknown", "timeout")
 
 
+def assumed(under, answer, after):
+    """The literals a `check-sat-assuming` is asked under: its own, or z3's unsat core when z3
+    answered `unsat` and the batch after it printed one. None for a core that is not one list
+    of assumed literals, which the prover refuses."""
+    if answer != "unsat" or after is None or [c for _, c in after[1]] != [CORE]:
+        return under
+    text = " ".join(after[2]).strip()
+    core = text[1:-1].split() if text.startswith("(") and text.endswith(")") else None
+    return core if core is not None and set(core) <= set(under) else None
+
+
 def mispair(bs):
     """`bs` with the answer of its first check taken for the batch after it, up to the check's
     own marker, as a reader one batch behind takes it; None when no check has a batch after
     it. The planted mispairing of --self-check."""
     for k, (start, commands, outputs, read) in enumerate(bs[:-1]):
-        if any(c == "(check-sat)" for _, c in commands) and answers_one_check(outputs):
+        if any(CHECK.match(c) for _, c in commands) and answers_one_check(outputs):
             s2, c2, _, _ = bs[k + 1]
             planted = list(bs)
             planted[k + 1] = (s2, c2, outputs, read)
@@ -128,8 +148,8 @@ class Session:
         if self.error:
             return
         self.planted = mispair(bs)
-        for start, commands, outputs, read in bs:
-            checks = [n for n, c in commands if c == "(check-sat)"]
+        for k, (start, commands, outputs, read) in enumerate(bs):
+            checks = [n for n, c in commands if CHECK.match(c)]
             # An error the session recorded (`z3: (error ..)`, `z3 i/o: ..`, `z3 exited ..`),
             # or a check-sat batch whose output the prover refuses (no line, two, or no
             # answer): the proof failed here.
@@ -142,17 +162,30 @@ class Session:
             for n, c in commands:
                 if not c.strip():
                     continue
-                if DROPPED_OPTION.match(c) or c.startswith("(get-value "):
+                if DROPPED_OPTION.match(c) or c.startswith("(get-value ") or c == CORE:
                     continue
                 if c.startswith("(set-option") or c.startswith("(set-logic"):
                     self.error = f"{path}:{n}: no translation for {c}"
                     return
-                self.script.append(c)
-                if c == "(reset)":
-                    self.script.append("(set-logic ALL)")
-                if c == "(check-sat)":
-                    self.script.append(f'(echo "q{len(self.queries)}")')
-                    self.queries.append((n, outputs[0].strip()))
+                check = CHECK.match(c)
+                if not check:
+                    self.script.append(c)
+                    if c == "(reset)":
+                        self.script.append("(set-logic ALL)")
+                    continue
+                answer = outputs[0].strip()
+                under = (check.group("under") or "").split()
+                if under:
+                    after = bs[k + 1] if k + 1 < len(bs) else None
+                    under = assumed(under, answer, after)
+                    if under is None:
+                        self.error = f"{path}:{n}: an unsat core that names no assumed literal"
+                        return
+                    self.script += ["(push)"] + [f"(assert {lit})" for lit in under]
+                self.script += ["(check-sat)", f'(echo "q{len(self.queries)}")']
+                if check.group("under"):
+                    self.script.append("(pop)")
+                self.queries.append((n, answer))
 
 
 def chunks(session, size):

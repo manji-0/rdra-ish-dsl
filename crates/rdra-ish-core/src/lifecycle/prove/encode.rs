@@ -371,24 +371,41 @@ impl Enc<'_> {
     /// Commands that declare one row per binder (`b0`, ..) and assert that they violate the
     /// formula in `frame`.
     pub(super) fn violation(&self, f: &Formula, frame: Frame) -> R<Script> {
-        let scope = Scope {
-            frame,
-            params: &[],
-            bound: f.binders.clone(),
-        };
-        let body = self.pred(&f.body, &scope)?;
-        let mut out = Script::default();
-        let mut parts = Vec::new();
-        for (i, e) in f.binders.iter().enumerate() {
-            let b = bound(i, *e);
-            out.push(Command::DeclareConst(b.clone()));
-            parts.push(not(eq(b.clone(), nil(*e))));
-            if !f.all_rows {
-                parts.push(self.present(*e, frame, &b));
+        self.violates_any(&[f], frame)
+    }
+
+    /// Commands that declare one row per binder (`b0`, ..) and assert that they violate one of
+    /// `fs` in `frame`, formulas over the same binders. Rows that violate some formula exist
+    /// just when rows that violate one of them do, so no formula needs rows of its own.
+    pub(super) fn violates_any(&self, fs: &[&Formula], frame: Frame) -> R<Script> {
+        let binders = &fs[0].binders;
+        let rows: Vec<Expr> = (binders.iter().enumerate())
+            .map(|(i, e)| bound(i, *e))
+            .collect();
+        let mut any = Vec::new();
+        for f in fs {
+            assert_eq!(&f.binders, binders, "formulas over other rows");
+            let scope = Scope {
+                frame,
+                params: &[],
+                bound: f.binders.clone(),
+            };
+            let body = self.pred(&f.body, &scope)?;
+            let mut parts = Vec::new();
+            for (b, e) in rows.iter().zip(binders) {
+                parts.push(not(eq(b.clone(), nil(*e))));
+                if !f.all_rows {
+                    parts.push(self.present(*e, frame, b));
+                }
             }
+            parts.push(not(body));
+            any.push(and(parts));
         }
-        parts.push(not(body));
-        out.push(Command::Assert(and(parts)));
+        let mut out: Script = rows.into_iter().map(Command::DeclareConst).collect();
+        out.push(Command::Assert(match any.len() {
+            1 => any.remove(0),
+            _ => or(any),
+        }));
         Ok(out)
     }
 

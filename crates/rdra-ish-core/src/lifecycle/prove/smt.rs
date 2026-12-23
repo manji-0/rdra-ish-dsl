@@ -351,6 +351,8 @@ impl Fun {
 pub(super) enum Opt {
     /// z3's model-based quantifier instantiation.
     Mbqi(bool),
+    /// Whether an `unsat` keeps its core for `Command::GetUnsatCore`.
+    UnsatCores(bool),
     /// z3's resource limit, in units; 0 is none.
     Rlimit(u32),
 }
@@ -370,6 +372,10 @@ pub(super) enum Command {
     Push,
     Pop,
     CheckSat,
+    /// `check-sat` with these literals, by name, taken as true for the one check.
+    CheckSatAssuming(Vec<String>),
+    /// The assumed literals the last check, `unsat`, used.
+    GetUnsatCore,
     GetValue(Vec<Expr>),
 }
 
@@ -495,6 +501,9 @@ impl Display for Command {
             Command::Reset => f.write_str("(reset)"),
             Command::SetOption(Opt::Mbqi(on)) => write!(f, "(set-option :smt.mbqi {on})"),
             Command::SetOption(Opt::Rlimit(n)) => write!(f, "(set-option :rlimit {n})"),
+            Command::SetOption(Opt::UnsatCores(on)) => {
+                write!(f, "(set-option :produce-unsat-cores {on})")
+            }
             Command::DeclareSort(e) => write!(f, "(declare-sort {} 0)", Sort::Ent(*e)),
             Command::DeclareConst(c) => write!(f, "(declare-const {c} {})", c.sort),
             Command::DeclareFun(fun) => {
@@ -511,6 +520,10 @@ impl Display for Command {
             Command::Push => f.write_str("(push)"),
             Command::Pop => f.write_str("(pop)"),
             Command::CheckSat => f.write_str("(check-sat)"),
+            Command::CheckSatAssuming(lits) => {
+                write!(f, "(check-sat-assuming ({}))", lits.join(" "))
+            }
+            Command::GetUnsatCore => f.write_str("(get-unsat-core)"),
             Command::GetValue(ts) => {
                 f.write_str("(get-value ")?;
                 list(f, ts, |f, t| write!(f, "{t}"))?;
