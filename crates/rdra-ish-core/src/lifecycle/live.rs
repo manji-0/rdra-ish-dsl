@@ -240,7 +240,7 @@ impl LiveRun {
         let Some(lasso) = lasso else {
             #[cfg(feature = "shadow")]
             if fits {
-                held_to_explicit(&ts, caps, i, fairness, None);
+                held_to_explicit(&ts, caps, i, fairness, None, None);
             }
             let run = LiveRun::set(ts, set, caps, alone);
             return (run, Ok(PropertyVerdict::Holds), None);
@@ -260,7 +260,7 @@ impl LiveRun {
         }
         #[cfg(feature = "shadow")]
         if fits {
-            held_to_explicit(&ts, caps, i, fairness, Some((cone, &reduced)));
+            held_to_explicit(&ts, caps, i, fairness, cone, Some(&reduced));
         }
         let (states, actions) = lasso.path();
         let verdict = ts.certified_lasso(i, (states, &actions, lasso.tail), fairness);
@@ -297,18 +297,19 @@ fn held_to_explicit(
     caps: Caps,
     i: usize,
     fairness: Fairness,
-    broken: Option<(Option<(&TransitionSystem, usize)>, &Option<ReducedVerdict>)>,
+    cone: Option<(&TransitionSystem, usize)>,
+    broken: Option<&Option<ReducedVerdict>>,
 ) {
     let caps = Caps {
         memory: None,
         ..caps
     };
     let run = LiveRun::graph(ts.clone().run_checking(caps, Checks::none()), caps);
-    let (_, verdict, reduced) = run.decide(i, fairness, broken.and_then(|(cone, _)| cone));
+    let (_, verdict, reduced) = run.decide(i, fairness, cone);
     let holds = |r: &Option<ReducedVerdict>| matches!(r, Some(ReducedVerdict::Holds));
     let same = match broken {
         None => matches!(verdict, Ok(PropertyVerdict::Holds)),
-        Some((_, got)) => {
+        Some(got) => {
             matches!(verdict, Ok(PropertyVerdict::Violated(_))) && holds(&reduced) == holds(got)
         }
     };
