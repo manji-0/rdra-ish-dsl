@@ -139,8 +139,8 @@ warning[Runs_Refund]: use case Refund can never run: each of its guards holds in
 
 A broken rule prints as `error[<rule name>]` (`Forbidden_Order_0`, `Inv_Order_0`,
 `MultiForbidden_Order_0`, `Quantifier_Cert_0`, `Unique_*`, `MinCard_*`, `DanglingKey_*`,
-`Check_*`, `AfterAssert_<UC>_<n>`) with the rule's site and the shortest counterexample:
-one line per use case step with the rows it binds, and the values it changed.
+`Check_*`, `AfterAssert_<UC>_<n>`) with the rule's site and a counterexample: one
+line per use case step with the rows it binds, and the values it changed.
 
 | Finding | Meaning | Action |
 |---|---|---|

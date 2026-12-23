@@ -97,10 +97,9 @@ Also `rdra-ish list src/ --kind rule --format markdown` (the rule table a PRD ta
 acceptance criteria from) and `rdra-ish verify src/` for rules that need two instances and
 for properties.
 
-A broken rule prints once, under its name, with the shortest counterexample: each use case
-step with the rows it binds, and the values it changed. In this sample of skill
-`rdra-ish-verify`, DeliverOrder never sets `delivered_at`, and the warning above the error
-says so:
+A broken rule prints once, under its name, with a counterexample: each use case step with the
+rows it binds, and the values it changed. In this sample of skill `rdra-ish-verify`,
+DeliverOrder never sets `delivered_at`, and the warning above the error says so:
 
 ```text
 $ rdra-ish check ../rdra-ish-verify/samples/fail/order.rdra

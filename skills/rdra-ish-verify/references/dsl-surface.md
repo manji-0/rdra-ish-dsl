@@ -68,10 +68,10 @@ property ShippedOnceCaptured
 | `always(p)` | `[]p` | native checker; TLC under `--with-tlc` |
 | `eventually(p)` | `<>p` | native checker; TLC under `--with-tlc` |
 | `leads_to(p, q)` | `p ~> q` | native checker; TLC under `--with-tlc` |
-| `stable(p)` | once `p` holds, every step keeps it | BFS on its cone; TLC under `--with-tlc` |
-| `unchanged(E.col, ..).when(p)` | no step changes the columns while `p` holds | BFS on its cone; TLC under `--with-tlc` |
-| `precedes(p, q)` | `q` holds only in a state where `p` holds or held before | BFS on its cone; TLC under `--with-tlc` |
-| `can_reach(p)` | from every reachable state, the instance can still reach `p` (CTL `AG EF`) | BFS on its cone only |
+| `stable(p)` | once `p` holds, every step keeps it | native checker; TLC under `--with-tlc` |
+| `unchanged(E.col, ..).when(p)` | no step changes the columns while `p` holds | native checker; TLC under `--with-tlc` |
+| `precedes(p, q)` | `q` holds only in a state where `p` holds or held before | native checker; TLC under `--with-tlc` |
+| `can_reach(p)` | from every reachable state, the instance can still reach `p` (CTL `AG EF`) | native checker only |
 
 Order and stability, per present instance:
 
@@ -121,7 +121,7 @@ property OrderCanFinish "every order can still be delivered or cancelled"
   can_reach(Order.status in (delivered, cancelled))
 ```
 
-A violation prints a shortest trace, then `confined:` with the values `p` reads in the
+A violation prints a trace, then `confined:` with the values `p` reads in the
 states the instance is left with. Deleting the instance does not reach `p`.
 
 ## Postconditions

@@ -1,15 +1,18 @@
 ---
 name: rdra-ish-write
-description: Write RDRA DSL files from requirements using correct syntax and file structure, including staged abstract-to-concrete refinement, business flows, requirements/NFRs, screen fields, API contracts, data modeling annotations, ADR links, lint/format checks, and exports
+description: >-
+  Write or extend .rdra model files from requirements, one refinement stage at a time:
+  scope, BUC skeleton, screens, data touchpoints, API and access, entity structure,
+  lifecycle, rules. Use when the user asks to model a system, screen, entity, state
+  machine, event, condition, or rule in RDRA or the RDRA-ish DSL, to start a model or
+  take it to its next stage (rdra-ish next), or asks for the syntax of a declaration or
+  predicate. To add one new BUC, use rdra-ish-buc-create; to change a BUC a file already
+  holds, use rdra-ish-buc-update.
 license: MIT
 ---
 
-## When to use
-
-Write or extend `.rdra` files from requirements. Model one refinement stage at a time. A
-guessed column, endpoint, or state machine reads as a decision to reviewers. To start or
-change one BUC, skills `rdra-ish-buc-create` and `rdra-ish-buc-update` add their steps to
-these.
+Model one refinement stage at a time: a guessed column, endpoint, or state machine reads as a
+decision to reviewers. `src/` stands for the model's root directory in every command below.
 
 ## Steps
 
@@ -24,9 +27,10 @@ these.
    them, scoped with `applies_to`, `qualifies`, `constrains`, `achieves`, or `decides`.
 5. Run the step file's validation. Before handoff, also run `rdra-ish lint src/` and
    `rdra-ish fmt --check src/`.
-6. Stop when the step's conditions hold, or list what is open. Paste the `bounds:` line
-   and the last line of `check` exactly as printed, in a code block; never paraphrase them
-   as "OK".
+6. When the step's conditions hold, go on to the next step file only if the source already
+   gives that stage's facts. Otherwise stop, and list what is open as questions.
+7. In the handoff, paste the `bounds:` line and the last line of `check` exactly as printed,
+   in a code block; never paraphrase them as "OK".
 
 <!-- stage-spec: skill-table -->
 | Stage | Concern | Main question | Add |
