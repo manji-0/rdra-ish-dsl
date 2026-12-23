@@ -116,6 +116,10 @@ invariant(Order).when(status == placed).none(Shipment).label("a placed order has
 
 - `check` checks a lemma as a rule, so a wrong one fails there with a trace. The proof uses
   a lemma only once it proves it (`proved: lemma <name>`).
+- `verify` gives a lemma no cone of its own. One the proof did not prove, or did not try
+  (no z3, `--no-prove`), prints `lemma <name>: not decided (...)` unless another rule's cone
+  reads all it reads, and the run ends `result: not decided`. Add the lemma its proof needs,
+  or drop `.lemma()` so that it is checked as a rule.
 - When a CTI turns on a mark, a lemma can read it; an ordinary rule cannot. Write it among a
   `forbidden`'s conditions or in an `invariant`'s `.when(...)` and `.then(...)`:
   - `Door.in_run(Open)`: a step of the split use case Open is in progress on the row (its

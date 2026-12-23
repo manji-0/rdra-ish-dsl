@@ -60,6 +60,8 @@ nothing is `UnbindableCondition`.
   value never chosen warns `ValueNeverChosen`.
 - A body that reads a related entity follows the `relate`; name one of two keys with
   `.role(r)` after the body. "No related row" is `.none(Related)`.
+  A quantifier counts the rows linked to the rows its own body compares, or its `.along` path
+  names, not to every row the use case binds: compare a column of the row you mean.
 - An entity two hops away needs the path:
   `holds(SettlementSigned, Settlement.status == agreed).along(Claim, ClaimCase, Settlement)`.
   Without it the guard reads any row, and `check` warns `UnjoinedGuardRead`.
@@ -91,7 +93,8 @@ nothing is `UnbindableCondition`.
 - Add to a counter: `sets(Visit, Counter.n == Counter.n + 1)`, or `- 1`. The base is the
   same column of the same row, an `Int`, `Money` or `Decimal` without `@null`, on a row the
   use case updates. The step runs only while the result stays in the Int range; z3 has no
-  top, so a rule only the top keeps true stays unproved.
+  top, so a rule only the top keeps true stays unproved. Generated code keeps the same top
+  until `[code.ceilings]` raises it (skill `rdra-ish-implement`).
 - Give an existing row a parent with `links(Assign, Case, Handler)` (the key must be
   `.optional()`), move it with `relinks`, drop it with `unlinks`. A use case states one of
   the three per key (`ConflictingLinks`).

@@ -83,7 +83,8 @@ FAIL: code: 1 error(s) at --code=build
 | `CodePbtService` | the property test: a generated case fails and the model agrees with every step of it | Fix the service: the `code:` line is the first difference; replay the printed case |
 | `CodePbtCore`, `CodePbtOutside` | the property test: the model disagrees with the case's answers, or cannot hold the case: a bug of rdra-ish, not of the service | Report it with the printed case; check by the traces alone meanwhile (`--no-pbt`) |
 | `CodePbtLibraryMissing`, `CodePbtUnavailable` | fast-check (or, in Rust, proptest; in Go, `pgregory.net/rapid`) is not installed; or, with `--pbt`, the table names no `pbt` | `npm install --save-dev fast-check@4`, `cargo add --dev proptest@1 proptest-state-machine@0.9`, or `go get pgregory.net/rapid@v1.3.0`; set `pbt` in `[code.ts]`, `[code.rust]` or `[code.go]`, then `codegen --code` |
-| `CodeCoverageIncomplete` | `run`: the BFS behind the traces stopped at `conformance_states`; a warning, an error with `--deny-incomplete` | Raise `conformance_states`, then `codegen --code` |
+| `CodePbtError` | the property test failed with no case to replay, or passed without its closing `ok` line | Read its output on stderr |
+| `CodeCoverageIncomplete` | `run`: the BFS behind the traces stopped at `conformance_states`, or the traces leave a refusal untried or a use case never run; a warning, an error with `--deny-incomplete` | For the cap, raise `conformance_states`, then `codegen --code`; else report what the statement lists under `untried refusals:` and `never run:` |
 | `CodeUnimplemented` | `run`: calls reached the unimplemented port, so their traces stopped; a warning, an error with `--deny-incomplete` | Implement the use cases it names in place of the stand-in |
 
 ## The obligation ledger

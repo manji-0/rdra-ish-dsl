@@ -322,6 +322,7 @@ mod proofs {
     #[kani::proof]
     fn store_bytes_never_overflows() {
         store_bytes(kani::any(), kani::any(), kani::any(), any_shape());
+        kani::cover!(true, "harness end");
     }
 
     /// Each term of `store_bytes` only grows: more rows never take less room, a longer list or
@@ -351,6 +352,7 @@ mod proofs {
         assert!(a <= d && b <= e && c <= f);
         let ((o, k), (p, j)) = (packed(x, s), packed(y, t));
         assert!(o <= p && k <= j);
+        kani::cover!(true, "harness end");
     }
 
     /// Without the lists of segments, the model of #296 never counts more than the one before
@@ -378,6 +380,7 @@ mod proofs {
         assert!(coefficients(any_shape(), false).0 + 4 <= 8 + 4);
         assert!(room::<14>(n) <= p2(n));
         assert!(buckets(n) <= p2((n * 8).div_ceil(7)));
+        kani::cover!(true, "harness end");
     }
 
     /// The edges' part of `state_bytes_are_at_most_the_model_before`: `edge_bytes` never counts
@@ -400,6 +403,7 @@ mod proofs {
         kani::assume(e <= u64::from(u32::MAX));
         let e = u128::from(e);
         assert!(edge_bytes::<14>(false, e, shape, false) <= 12 * e.max(4).next_power_of_two());
+        kani::cover!(true, "harness end");
     }
 
     /// A heap block holds what was asked, in whole 16-byte units, and wastes under 16 bytes.
@@ -409,5 +413,6 @@ mod proofs {
         kani::assume(n <= usize::MAX - 16);
         let b = block(n);
         assert!(b % 16 == 0 && b >= n as u64 && b - (n as u64) < 16);
+        kani::cover!(true, "harness end");
     }
 }

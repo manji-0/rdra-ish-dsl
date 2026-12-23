@@ -518,6 +518,7 @@ mod proofs {
             _ => matches!(op, CmpOp::Ne),
         };
         assert_eq!(compare_numbers(a, op, b), want);
+        kani::cover!(true, "harness end");
     }
 
     /// For any two operands, of any kinds and domains: `compare` does not panic, `!=` is the
@@ -533,5 +534,6 @@ mod proofs {
             !compare(&lhs, CmpOp::Eq, &rhs)
         );
         assert_eq!(compare(&lhs, op, &rhs), compare(&rhs, mirrored(op), &lhs));
+        kani::cover!(true, "harness end");
     }
 }

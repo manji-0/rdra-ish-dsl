@@ -1119,6 +1119,7 @@ mod proofs {
                 any_op: false,
             };
             check(false, vary);
+            kani::cover!(true, "harness end");
         }
 
         /// The key is the linked T param, fixed at `c`, and the other T param ranges: up to 3
@@ -1132,6 +1133,7 @@ mod proofs {
                 any_op: true,
             };
             check(true, vary);
+            kani::cover!(true, "harness end");
         }
 
         /// The key is the acting S row, as in the first harness, at every operator of the third
@@ -1145,6 +1147,7 @@ mod proofs {
                 any_op: true,
             };
             check(false, vary);
+            kani::cover!(true, "harness end");
         }
 
         /// A node fold (`FoldKey::Linked`): the bit at slot `c` of `T1` is the node with its
@@ -1179,6 +1182,7 @@ mod proofs {
             kani::cover!(!held && rows.exists1[usize::from(c)] == Value::PRESENT.0);
             std::mem::forget(fold);
             std::mem::forget(ts);
+            kani::cover!(true, "harness end");
         }
     }
 

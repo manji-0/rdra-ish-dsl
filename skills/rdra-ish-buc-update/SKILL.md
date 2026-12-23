@@ -1,15 +1,16 @@
 ---
 name: rdra-ish-buc-update
-description: Update an existing BUC by adding or modifying use cases, business flows, requirements, screens, fields, API contracts, NFRs, events, entities, ADR links, and predicates while preserving staged refinement
+description: >-
+  Change a BUC (business use case) an RDRA-ish model already holds: add, modify, or
+  remove its use cases, performers, screens, API calls, events, state transitions, or
+  rules without breaking the rest. Use when a request changes behavior that is already
+  in a buc/*.rdra file. For a BUC no file holds yet, use rdra-ish-buc-create.
 license: MIT
 ---
 
-## When to use
-
-A BUC file exists and a request adds, changes, or removes part of it. Keep the BUC at its
-stage. When it is a skeleton, ask for the next stage's facts instead of adding columns,
-APIs, or rules. Skill `rdra-ish-write` holds the stage table, the step files, and the
-syntax.
+Keep the BUC at its stage. When it is a skeleton, ask for the next stage's facts instead of
+adding columns, APIs, or rules. Skill `rdra-ish-write` holds the stage table, the step files,
+and the syntax.
 
 ## Steps
 
@@ -24,10 +25,10 @@ syntax.
 4. Place each new declaration with `../rdra-ish-write/references/layout.md`, and write it
    as the step file of its stage shows (`../rdra-ish-write/references/`). Do not remove or
    rename a predicate unless the request deletes that behavior.
-5. Run `rdra-ish check src/` and `rdra-ish lint src/ --format table`. A new
-   `error[...]` or `warning[...]` comes from the change, so fix it. Paste the `bounds:` line and the
-   last line of each `check` or `verify` run exactly as printed, in a code block (for
-   `verify`, also `result:`).
+5. Run `rdra-ish check src/`, `rdra-ish lint src/ --format table`, and
+   `rdra-ish fmt --check src/`. A new `error[...]` or `warning[...]` comes from the change,
+   so fix it. Paste the `bounds:` line and the last line of each `check` or `verify` run
+   exactly as printed, in a code block (for `verify`, also `result:`).
 
 ## Adding a use case
 

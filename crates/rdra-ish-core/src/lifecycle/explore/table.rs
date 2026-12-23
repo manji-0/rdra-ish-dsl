@@ -420,6 +420,7 @@ mod proofs {
             let byte = (word >> (8 * k)) as u8;
             assert_eq!((got >> (8 * k)) as u8, if byte == t { 0x80 } else { 0 });
         }
+        kani::cover!(true, "harness end");
     }
 
     /// The growth rule is hashbrown's as `Seen::bytes_with` reads it: from any capacity the
@@ -435,6 +436,7 @@ mod proofs {
         assert!(next > len);
         assert!(next == cap || buckets_for(next) == (1usize << k) * 2);
         assert!(next < buckets_for(next));
+        kani::cover!(true, "harness end");
     }
 
     const FILED: usize = 4;
@@ -464,6 +466,7 @@ mod proofs {
         assert_eq!(w.find(hashes[j], |_| false), None);
         let then = then.expect("generation g");
         assert_eq!(then.find(hashes[j], |k| k == j as u32), Some(j as u32));
+        kani::cover!(true, "harness end");
     }
 
     const SPILL: usize = 9;
@@ -485,5 +488,6 @@ mod proofs {
             t.insert(hashes[i], i as u32);
         }
         assert_eq!(t.find(hashes[j], |k| k == j as u32), Some(j as u32));
+        kani::cover!(true, "harness end");
     }
 }

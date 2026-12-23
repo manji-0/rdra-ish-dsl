@@ -37,7 +37,7 @@ The first line is `bounds:`. `OK: no errors within ...` holds only inside those 
 |---|---|---|
 | `ok` | Every check decided and held | 0 |
 | `counterexample` | A check, a property, or a state model failed | 1 |
-| `not decided` | A cone stopped at the memory limit, `--max-states`, or `--temporal-budget`; the open findings are under `not checked:` | 0 (1 with `--deny-undecided`) |
+| `not decided` | A cone stopped at the work budget, the memory limit, `--max-states`, or `--temporal-budget`, or nothing decided a `.lemma()` (`prove.md`). The open state findings are under `not checked:`, and an open check says so on its `Cone_` line, each with the reason. The last line can still read `OK:` | 0 (1 with `--deny-undecided`) |
 | `tool_error` | A bug in rdra-ish, or TLC out of heap | 1 |
 
 Cone lines:
@@ -51,10 +51,10 @@ Cone lines:
 - `warning[Vacuous_<name>]`: the check passed because what it ranges over never happens.
   Its `ok` says nothing about the model.
 
-An invariant or `after` assertion fails with a shortest counterexample in model terms: one
-step per use case run with the rows it binds and its site, and under each step the values
-it changed. Here `Pay` writes through two APIs, so it is two steps, and `Cancel` runs
-between them:
+An invariant or `after` assertion fails with a counterexample in model terms: one step per
+use case run with the rows it binds and its site, and under each step the values it changed.
+A trace BFS found is the shortest; one the symbolic engine found may be longer. Here `Pay`
+writes through two APIs, so it is two steps, and `Cancel` runs between them:
 
 ```text
 $ rdra-ish verify samples/cross_order_payment_split.rdra
@@ -169,19 +169,24 @@ not checked: 1 entity view (Audit), 1 invariant (Forbidden_Audit_1), 0 after-ass
 OK: no errors in the selected scope, within 1 instance per entity, Int 0..5
 ```
 
-## Memory, symmetry, and threads
+## Work budget, memory, symmetry, and threads
+
+<!-- derived-from ../../../docs/cli-reference.md#work-budget -->
+<!-- derived-from ../../../docs/cli-reference.md#memory-limit -->
 
 - `verify` runs within `--memory`, else `memory` under `[verify]` in `rdra.toml`, else
   `20GiB`. `check` and `states` use `[check]`, else `6GiB`. There is no state cap unless
   `--max-states <N>` sets one.
-- A cone that reaches the limit leaves its findings `not decided: the <E> cone stopped at
-  the memory limit`. Narrow the run (`--entity`, `--buc`) or raise `--memory`. The limit
-  counts the stored states, not the whole process, which can take up to about twice it:
-  give about half the memory you can spare. `check` reports the same stop as the error
-  `MemoryCapReached_<E>`, which estimates what finishing needs when it can.
-- A `not decided` line that names the symbolic engine's work budget is raised with
-  `verify --work <units>` (or `work = <units>` under `[verify]`), ten times the figure it
-  names at a time, before `--memory`. The default is `100000000`.
+- `verify` first counts a cone with a symbolic engine, within a work budget, and leaves the
+  cones the engine does not decide to BFS, which stores every state. A cone neither decides
+  leaves its findings `not decided`, and the line names the setting that stopped each.
+- Narrow the run first (`--entity`, `--buc`). Else raise the setting the line names, and
+  `--work <units>` (or `work` under `[verify]`) before `--memory` when it names both: more
+  memory helps BFS only when the cone is a little past the limit. The default budget already
+  takes about 1 to 10 minutes a cone, and time and memory grow with it, so raise it in steps.
+- The memory limit counts the stored states, not the whole process, which can take up to
+  about twice it: give about half the memory you can spare. `check` reports the same stop as
+  the error `MemoryCapReached_<E>`, which estimates what finishing needs when it can.
 - `verify --symmetry always` (or `symmetry = "always"` under `[verify]`) stores one state
   per permutation of interchangeable rows, so a cone that outgrows the limit can finish. Its
   cone lines read `(about <m> states)`. The default is `never`.

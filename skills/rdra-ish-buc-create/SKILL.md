@@ -1,15 +1,16 @@
 ---
 name: rdra-ish-buc-create
-description: Create a new BUC file from a requirements description, using staged refinement from BUC skeleton and business flow to data, UI/API contracts, lifecycle, rules, NFRs, and traceability
+description: >-
+  Add one new BUC (business use case) to an RDRA-ish model: a new file under buc/ and
+  the shared declarations it uses. Use when a requirement, user story, or feature
+  description needs a BUC no .rdra file holds yet, such as "add a BUC for refunds". To
+  change a BUC that exists, use rdra-ish-buc-update.
 license: MIT
 ---
 
-## When to use
-
-A requirement or feature description needs a new BUC file, and the shared declarations it
-uses. Build only the stage the requirement supports. Invented columns, endpoints, or state
-machines read as decisions. Skill `rdra-ish-write` holds the stage table, the step file of
-each stage, and the syntax.
+Build only the stage the requirement supports: an invented column, endpoint, or state machine
+reads as a decision. Skill `rdra-ish-write` holds the stage table, the step file of each
+stage, and the syntax.
 
 ## Steps
 
@@ -24,8 +25,8 @@ each stage, and the syntax.
    `performs`, then one block per use case (CRUD, `displays`, `raises`). Add the later
    stages' predicates from their step files (`../rdra-ish-write/references/`).
 5. Run `rdra-ish check src/` and fix every error, then run the validation of the stage's
-   step file and `rdra-ish lint src/ --format table`. Paste the `bounds:` line and the
-   last line of `check` exactly as printed, in a code block.
+   step file, `rdra-ish lint src/ --format table`, and `rdra-ish fmt --check src/`. Paste
+   the `bounds:` line and the last line of `check` exactly as printed, in a code block.
 6. Hand off with the next stage's questions.
 
 ## Example

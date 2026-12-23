@@ -1095,6 +1095,7 @@ mod proofs {
         reads_only_its_read_set(|s| any_cmp(s));
         reads_only_its_read_set(|s| any_in(s, false));
         reads_only_its_read_set(|s| any_in(s, true));
+        kani::cover!(true, "harness end");
     }
 
     /// The connectives over a comparison: `Not`, and `And` and `Or` of none or one. A list of
@@ -1107,6 +1108,7 @@ mod proofs {
         reads_only_its_read_set(|s| Pred::Or(vec![any_cmp(s)]));
         reads_only_its_read_set(|_| Pred::And(Vec::new()));
         reads_only_its_read_set(|_| Pred::Or(Vec::new()));
+        kani::cover!(true, "harness end");
     }
 
     /// The quantifiers over a comparison that may read its binder and the outer one: `Forall`
@@ -1131,6 +1133,7 @@ mod proofs {
                 n: kani::any::<u8>() % 3,
             }
         });
+        kani::cover!(true, "harness end");
     }
 
     /// A set of the state's cells, one flag per byte, which `pred_cells_at` writes into.
@@ -1199,6 +1202,7 @@ mod proofs {
         reads_only_its_cells(|s| any_cmp(s));
         reads_only_its_cells(|s| any_in(s, false));
         reads_only_its_cells(|s| any_in(s, true));
+        kani::cover!(true, "harness end");
     }
 
     /// `a_connective_reads_only_its_read_set`, a cell at a time.
@@ -1210,6 +1214,7 @@ mod proofs {
         reads_only_its_cells(|s| Pred::Or(vec![any_cmp(s)]));
         reads_only_its_cells(|_| Pred::And(Vec::new()));
         reads_only_its_cells(|_| Pred::Or(Vec::new()));
+        kani::cover!(true, "harness end");
     }
 
     /// `a_quantifier_reads_only_its_read_set`, a cell at a time.
@@ -1233,5 +1238,6 @@ mod proofs {
                 n: kani::any::<u8>() % 3,
             }
         });
+        kani::cover!(true, "harness end");
     }
 }

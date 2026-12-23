@@ -1,21 +1,22 @@
 ---
 name: rdra-ish-review
-description: Review RDRA DSL files for syntax errors, semantic inconsistencies, missing relationships, staged refinement gaps, business flow coverage, requirement/NFR traceability, screen field mappings, API contracts, exports, ADR links, and lint readiness
+description: >-
+  Review an RDRA-ish model, or a change to .rdra files, and give a verdict: findings
+  with severity, source, and fix over every area (traceability, access, APIs, data,
+  lifecycle, rules). Use when the user asks to review or audit a model, or a pull
+  request that touches .rdra files. For one narrow question, such as a BUC's stage or
+  who may call an API, use rdra-ish-buc-analyze.
 license: MIT
 ---
 
-## When to use
-
-Give a verdict on a model or a change to it: a list of findings with severity, each with
-its source, and what to fix. To answer one narrow question (stage readiness, access, API
-boundaries, states), use skill `rdra-ish-buc-analyze`.
-
 ## Steps
 
-1. Run `rdra-ish check <src-dir>/`. Fix load and type errors (`error: path:line:col: ...`)
-   before the semantic review. A lifecycle finding prints its name:
-   `error[<Name>]` or `warning[<Name>]`. Paste the `bounds:` line and the last line
-   exactly as printed.
+1. Run `rdra-ish check <src-dir>/`. A load or type error (`error: path:line:col: ...`)
+   means nothing was explored: report it and stop there, since the later steps need a model
+   that loads. Edit the model only when the user asked for fixes. A lifecycle finding
+   prints its name: `error[<Name>]` or `warning[<Name>]`. Paste the `bounds:` line and the
+   last line exactly as printed. For a change, run `check` and `lint` on the base revision
+   too, and report what the change adds apart from what was already there.
 2. Run `rdra-ish lint <src-dir>/ --format table` for review readiness.
 3. Find the stage with `rdra-ish next <src-dir>/`. Report a gap the next stage fills as a
    question, not a defect; early stages protect business intent, later ones check

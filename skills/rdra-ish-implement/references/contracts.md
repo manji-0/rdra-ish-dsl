@@ -26,7 +26,7 @@ new = "svc.New()"
 
 | Key | Meaning |
 |---|---|
-| `domain` | The generated domain code. Required. |
+| `domain` | The generated domain code. Required, unless the table names `adapter`. |
 | `traces` | The conformance traces; with it, `domain` also holds the conformance port and harness. |
 | `probe` | The file stating that `service` implements each use case's contract: Rust, a file under the crate's `tests/`; TypeScript, a `.ts` file; Go, a `_test.go` in the service's package. |
 | `service` | Rust: the type's path (`svc::service::Service`). TypeScript: its file and export (`path#Type`). Go: `<import path>.<Type>`. |
@@ -39,12 +39,34 @@ new = "svc.New()"
 | `root` | Where the build runs. Default: the nearest directory above `domain` with `Cargo.toml`, `go.mod`, `package.json`, or `tsconfig.json`. |
 | `build`, `run` | A command list replacing the language's default. |
 | `conformance_states` | The states the BFS behind the traces explores at most. Default `65536`. |
+| `pbt` | Experimental: the property test `codegen --code` writes and `check --code=run` runs (`code-check.md`). TypeScript, a `.ts` file; Rust, a `.rs` file under the crate's `tests/`; Go, a `_test.go` beside `probe`. Needs `domain`, `traces`, and `service`, so not with `adapter`; in Rust also `module` and `new`; in Go also `probe`. |
+| `pbt_cases`, `pbt_seed` | The number of generated cases (default 200) and their seed (default 0). Need `pbt`. |
+| `adapter` | In place of `domain`, with `traces`: for a project that renamed or rewrote the domain code it took, a file of plain data with the `ModelAdapter` interface the service implements over its own code. `fresh` then leaves the domain code alone. |
 
 `[code.typescript]` is another spelling of `[code.ts]`. An unknown key fails every loading
 command with the line. TypeScript `run` needs Node 22.18 or later, the service's imports
 name the `.ts` files, and the `package.json` sets `"type": "module"` (npm 11's `npm init -y`
 writes `"commonjs"`: `build` then fails with `CodeCommonJs`, or `run` with a
 `CodeConformance` that says so).
+
+### Ceilings
+
+<!-- derived-from ../../../docs/cli-reference.md#ceilings -->
+
+A column a use case adds to (`sets(Again, Visit.count == Visit.count + 1)`) gets a ceiling
+constant in the generated code, and an addition past it is `Rejected`
+(`Ceiling_Visit_count`). Without a key the ceiling is the top of the Int range `check` ran
+at, 5 by default: a bound of the check, not of the business. The conformance run expects that
+refusal, so it passes with the wrong limit. Ask the user for the real one and set it:
+
+```toml
+[code.ceilings]
+default = 1000000
+"Visit.count" = 99
+```
+
+`default` covers every column a use case adds to that no other key names. A value below the
+checked range is an error.
 
 ## What `codegen` prints
 

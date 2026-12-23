@@ -59,7 +59,7 @@ exact set of error names. The repository's `scripts/verify-samples.sh` checks ev
 | `samples/untriggered_sets.rdra` | fail `Forbidden_Order_0` | fail, on the same names | `sets` from a use case that drives no transition, next to `transitions` |
 | `samples/after_assert_unmet.rdra` | fail `AfterAssert_DeliverOrder_0` | fail, on the same names | `after(UC).assert` whose postcondition the use case does not set |
 | `samples/temporal_fair.rdra` | ok | fail `GrantEndsUnfair` | The same `leads_to` with and without `.fair(Register, Dismiss)`: another application amending forever breaks the unfair one only |
-| `samples/order_stability.rdra` | ok | fail `CancelledStaysCancelled`, `AmountKeptOnceDecided` and `ShippedAfterInvoiced` | `stable`, `unchanged(..).when(..)` and `precedes`, each decided by BFS on its cone |
+| `samples/order_stability.rdra` | ok | fail `CancelledStaysCancelled`, `AmountKeptOnceDecided` and `ShippedAfterInvoiced` | `stable`, `unchanged(..).when(..)` and `precedes`, each decided on its cone |
 | `samples/temporal_along.rdra` | ok | fail `CapturedPaidAnyOrder` | The same `always` over a Payment and an Order with and without `.along(Payment, Order)`: only the unscoped one fails |
 | `samples/temporal_unmet.rdra` | ok | fail `NeverShipped` and `PendingLeadsToDelivered` | An `always` and a `leads_to` that both fail; the `leads_to` lasso loops back |
 | `samples/unwitnessed_state.rdra` | fail `Witness_Order_status_refunded Deadlock_Order_status_shipped` | fail, on the same names | A `transitions` endpoint no use case reaches, and a shipped Order whose only way out is Refund; Refund warns `Runs_Refund` |
