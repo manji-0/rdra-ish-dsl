@@ -250,11 +250,13 @@ impl Quotient {
     /// moves: nothing on T reads it, so no path through it is told from staying put, whatever
     /// its inputs do. The flag says whether no cap and no limit stopped a run on the way, so
     /// that the result is what the same call computes under any memory room it fits in.
+    /// `over_cells` is set as `Classes::of` sets it.
     pub(super) fn of(
         ext: &Extended,
         cone: &TransitionSystem,
         caps: Caps,
         cache: &QuotientCache,
+        over_cells: &mut bool,
     ) -> (Result<Self, NoQuotient>, bool) {
         if ext.obs_local.is_empty() {
             #[cfg(test)]
@@ -265,7 +267,9 @@ impl Quotient {
             let moves = vec![Vec::new()];
             return (Ok(Quotient { classes, moves }), true);
         }
-        let (classified, clean) = cache.classes(ext, caps, |cache| Classes::of(ext, caps, cache));
+        let (classified, clean) = cache.classes(ext, caps, over_cells, |cache, over_cells| {
+            Classes::of(ext, caps, cache, over_cells)
+        });
         let clean = clean.is_clean();
         let classes = match classified {
             Classified::Nothing => return (Err(NoQuotient::Nothing), clean),
@@ -325,7 +329,15 @@ impl Classes {
     }
 
     /// The classes of an observed S (`Quotient::of`), and how the runs on the way ended.
-    pub(super) fn of(ext: &Extended, caps: Caps, cache: &QuotientCache) -> (Classified, Ended) {
+    /// `over_cells` is set when a nested reduction has more cells than `TLA_CELL_BUDGET`: the
+    /// classes may then be others under another `Caps::cell_budget`, and else are not
+    /// (`QuotientCache`).
+    pub(super) fn of(
+        ext: &Extended,
+        caps: Caps,
+        cache: &QuotientCache,
+        over_cells: &mut bool,
+    ) -> (Classified, Ended) {
         let raw = &ext.system;
         // The rises are kept and `obs` anchors; the inputs are meant to stay on the nested T
         // side. A test may plant a fault: a seed that reads and keeps nothing (`dropped`).
@@ -334,16 +346,18 @@ impl Classes {
             true => (VarSet::new(), BTreeSet::new()),
             false => (ext.obs_local.clone(), ext.rise_actions()),
         };
-        let (mut sub, mut clean) = raw.reduced_in(std::slice::from_ref(&seed), caps, cache);
+        let (mut sub, mut clean) =
+            raw.reduced_noting(std::slice::from_ref(&seed), caps, cache, over_cells);
         let faulty = |sub: &TransitionSystem| {
             (sub.reduction()).is_some_and(|inner| !hypotheses::inner_faults(ext, inner).is_empty())
         };
         // A nested reduction kept past `TLA_CELL_BUDGET` (`Caps::cell_budget` off) keeps the
         // inputs of its own S, and may hold one of `ext`'s in its S outside its `obs`
         // (microblog-oidc). Under the budget it is the reduction without those inputs: try
-        // that one first.
-        if !caps.cell_budget && faulty(&sub) {
-            (sub, clean) = raw.reduced_in(&[seed], caps.with_cell_budget(true), cache);
+        // that one first. With no reduction past the budget the two are the same.
+        if !caps.cell_budget && *over_cells && faulty(&sub) {
+            (sub, clean) =
+                raw.reduced_noting(&[seed], caps.with_cell_budget(true), cache, over_cells);
         }
         // Under the budget too an input of `ext` can land in the inner S outside its `obs`
         // (microblog-oidc's Like cone at one instance: `MemberAccount._exists`). Then S runs
@@ -1870,7 +1884,7 @@ property JobStarts eventually(Job.status == running).fair(Start)
             let ext = Extended::of(&sys, &split);
             assert!(ext.obs_local.is_empty());
             let cache = QuotientCache::new();
-            let Ok(q) = Quotient::of(&ext, &sys, Caps::VERIFY, &cache).0 else {
+            let Ok(q) = Quotient::of(&ext, &sys, Caps::VERIFY, &cache, &mut false).0 else {
                 panic!("one class");
             };
             assert_eq!(
