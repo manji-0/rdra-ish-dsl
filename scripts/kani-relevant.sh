@@ -55,7 +55,7 @@ while IFS= read -r path; do
     crates/rdra-ish-core/src/lifecycle/build/vars.rs) relevant=true ;;
     # The build: dependencies, features, the `cfg(kani)` lint, and the Kani pin.
     Cargo.toml | Cargo.lock | crates/rdra-ish-core/Cargo.toml) relevant=true ;;
-    .github/workflows/ci.yml | scripts/kani-relevant.sh) relevant=true ;;
+    .github/workflows/ci.yml | scripts/kani-relevant.sh | scripts/kani-shard.py) relevant=true ;;
   esac
 done
 

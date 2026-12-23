@@ -9,6 +9,7 @@
 #                    tests it lists, as CI's test step does on a pull request
 #   --filter EXPR    the tests the nextest filterset EXPR matches in place of the profile's
 #                    default filter, which EXPR can name as `default()`
+#   --cargo-profile NAME   the Cargo profile the nextest run builds with; `dev` by default
 #   --nextest-only   only the cargo-nextest run: not the diagram_contract binary nor the
 #                    doctests, which the run without this flag has run (CI's `slow tests`)
 #
@@ -63,6 +64,10 @@ while (($#)); do
       # nextest otherwise intersects every filterset with the default filter.
       nextest+=(--ignore-default-filter)
       filter="$filter and ($2)"
+      shift
+      ;;
+    --cargo-profile)
+      nextest+=(--cargo-profile "$2")
       shift
       ;;
     --nextest-only) nextest_only=true ;;

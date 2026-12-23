@@ -570,7 +570,10 @@ scheduled run (every three hours) whose commit is not the one the last finished 
 `main` checked; a scheduled run on an unchanged `main` skips every job. On a pull request it runs when a
 changed file is on the list in `scripts/kani-relevant.sh`: the files that hold a harness, the
 files whose code the harnesses run, the manifests and the lockfile, and the workflow that pins
-Kani. A harness in a new file adds that file to the list.
+Kani. A harness in a new file adds that file to the list. The job proves the harnesses on six
+runners: `scripts/kani-shard.py K/6` takes one share of the list `cargo kani list` prints, and
+fails unless Kani verified every harness in it. A new harness needs no edit there; a time in
+its `SECONDS` table keeps the shares even.
 
 ### Adding a harness
 

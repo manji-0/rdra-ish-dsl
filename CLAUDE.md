@@ -27,7 +27,8 @@ list. Run it only when an item says it is needed, and say which item that was.
    skips the slow list in `.config/nextest.toml`; rdra-ish-cli's `diagram_contract` binary
    runs whole with `cargo test` instead. A pull request that touches codegen (the `codegen`
    output of the `changes` job) also runs the slow `codegen_*` tests. On main (scheduled or by
-   hand) the job also runs the slow list and fails on any test outside it that took over
+   hand) the `slow-tests` job runs the slow list, optimized with debug assertions (Cargo's
+   `citest` profile), and `check` fails on any test outside the list that took over
    10 s (`scripts/check-test-times.py`); on a pull request the same check only warns. The PR's checks,
    green on a head that contains the latest main, are the merge gate. Do not run these
    locally to gate a merge. Locally run only what Actions cannot: behaviour that differs on
