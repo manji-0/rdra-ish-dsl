@@ -998,7 +998,7 @@ is about that TLC; the notes also name 1.7.4, which nixpkgs ships.
 
 **No job gates a merge** ([README, Known limitations](./README.md#known-limitations)). Main
 runs on a 3-hour schedule, so a merge reaches the main-only steps (among them random models with TLC,
-`tlc-batch-both`, the `check` job's slow tests of `.config/nextest.toml`, which hold the tests marked main only in this document, and `kani` when no changed file selected it on the pull request) hours later or, if GitHub drops a scheduled run, later
+`tlc-batch-both`, the `slow-tests` job's tests, the slow list of `.config/nextest.toml`, which hold the tests marked main only in this document, and `kani` when no changed file selected it on the pull request) hours later or, if GitHub drops a scheduled run, later
 still.
 
 **The release gate's TLC items.** The release gate of

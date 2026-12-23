@@ -18,7 +18,7 @@
 //!
 //! The cases are deduplicated by function and arguments. The domain samples are a test of
 //! their own, which `scripts/diff-test.sh` skips and CI's check job runs when a change
-//! touches codegen, and on main. `RDRA_CODEGEN_SAMPLE=<part>` keeps the samples whose path contains `<part>`. A
+//! touches codegen, and its slow-tests job on main. `RDRA_CODEGEN_SAMPLE=<part>` keeps the samples whose path contains `<part>`. A
 //! missing `go` skips Go, except under `RDRA_REQUIRE_CODEGEN_TOOLS=1`. The driver preludes
 //! are `tests/fixtures/codegen/differential/prelude.{rs,go}`.
 
@@ -1556,7 +1556,7 @@ fn printed_code_agrees_on_the_small_samples() {
 }
 
 /// The domain samples: about 100 s in a debug build. `scripts/diff-test.sh` skips it; CI's
-/// check job runs it when a change touches codegen, and on main.
+/// check job runs it when a change touches codegen, and its slow-tests job on main.
 #[test]
 fn printed_code_agrees_on_the_domain_samples() {
     agree(|s| DOMAIN.contains(&s));

@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""Prove one shard of rdra-ish-core's Kani harnesses.
+
+    kani-shard.py K/N          prove shard K of N (1 <= K <= N)
+    kani-shard.py --plan N     print what each of the N shards holds, and prove nothing
+
+The harnesses are the ones `cargo kani list` names, so a new harness joins a shard without an
+edit here. Every shard computes the same split of that list: longest first, each to the shard
+with the least time so far. SECONDS only balances it: a harness it does not name counts as
+DEFAULT_SECONDS. The run fails unless Kani says it verified exactly the shard's harnesses.
+"""
+
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+PACKAGE = "rdra-ish-core"
+DEFAULT_SECONDS = 60
+
+# Seconds on the runner (run 51252312499, 2026-12-23), of the harnesses over 10 s.
+SECONDS = {
+    "a_quantifier_reads_only_its_cells": 399,
+    "a_quantifier_reads_only_its_read_set": 338,
+    "an_atom_reads_only_its_cells": 214,
+    "a_fold_keyed_by_a_linked_t_row_holds_where_some_t_binding_does": 191,
+    "a_cell_across_a_word_reads_back": 184,
+    "a_fold_keyed_by_its_s_row_holds_at_every_operator": 182,
+    "a_connective_reads_only_its_cells": 166,
+    "a_fold_keyed_by_its_s_row_holds_where_some_t_binding_does": 161,
+    "an_atom_reads_only_its_read_set": 138,
+    "pack_then_unpack_is_the_state": 137,
+    "a_connective_reads_only_its_read_set": 126,
+    "one_of_admits_what_the_step_forks_on": 125,
+    "a_push_takes_the_bytes_bytes_with_said_and_reads_back": 58,
+    "a_cell_mask_meets_the_changed_bits_exactly_when_the_cell_changed": 51,
+    "a_patch_is_the_pack": 51,
+    "every_filed_index_is_found_through_growth": 38,
+    "rows_take_what_bytes_with_said_and_never_move": 27,
+    "a_node_fold_holds_where_its_row_is_present_and_its_body_holds": 21,
+    "a_probe_finds_an_index_past_a_full_group": 17,
+    "store_bytes_only_grows": 12,
+    "apply_of_a_composition_is_the_composition_of_applies": 12,
+    "compare_negates_and_mirrors": 5,
+    "store_bytes_never_overflows": 3,
+    "edge_bytes_are_at_most_the_model_before": 2,
+    "state_bytes_are_at_most_the_model_before": 1,
+    "a_variant_reads_back_and_never_wraps": 1,
+    "a_number_reads_back_and_never_wraps": 1,
+    "growth_keeps_room_for_one_more": 1,
+    "segments_hold_every_row_and_no_more_than_a_doubling_vec": 1,
+    "locate_numbers_rows_in_order": 1,
+    "lanes_are_exactly_the_equal_bytes": 1,
+    "numbers_compare_as_i64_and_null_is_never_ordered": 1,
+    "an_owner_value_names_its_slot": 1,
+    "a_block_rounds_up_to_16": 1,
+}
+
+
+def seconds(harness: str) -> int:
+    return SECONDS.get(harness.rsplit("::", 1)[-1], DEFAULT_SECONDS)
+
+
+def harnesses() -> list[str]:
+    """Every harness of the package, as `cargo kani list` names it."""
+    crate = Path(__file__).resolve().parent.parent / "crates" / PACKAGE
+    # `cargo kani list` takes no output path: it writes into the directory it runs in.
+    out = crate / "kani-list.json"
+    try:
+        subprocess.run(
+            ["cargo", "kani", "list", "--format", "json"], cwd=crate, check=True, stdout=sys.stderr
+        )
+        listed = json.loads(out.read_text())
+    finally:
+        out.unlink(missing_ok=True)
+    found = [
+        name
+        for kind in ("standard-harnesses", "contract-harnesses")
+        for names in listed[kind].values()
+        for name in names
+    ]
+    total = sum(listed["totals"][kind] for kind in ("standard-harnesses", "contract-harnesses"))
+    if not found or len(set(found)) != len(found) or len(found) != total:
+        sys.exit(f"kani-shard: read {len(found)} harnesses, but Kani lists {total}")
+    return found
+
+
+def split(found: list[str], shards: int) -> list[list[str]]:
+    plan: list[list[str]] = [[] for _ in range(shards)]
+    for harness in sorted(found, key=lambda h: (-seconds(h), h)):
+        min(plan, key=lambda shard: sum(map(seconds, shard))).append(harness)
+    return plan
+
+
+def main() -> int:
+    args = sys.argv[1:]
+    if len(args) == 2 and args[0] == "--plan" and args[1].isdigit() and int(args[1]):
+        for k, shard in enumerate(split(harnesses(), int(args[1])), 1):
+            print(f"shard {k}: {sum(map(seconds, shard))} s")
+            for harness in shard:
+                print(f"  {seconds(harness):4} {harness}")
+        return 0
+    part = re.fullmatch(r"(\d+)/(\d+)", args[0]) if len(args) == 1 else None
+    if not part or not 1 <= int(part[1]) <= int(part[2]):
+        print(__doc__.strip(), file=sys.stderr)
+        return 2
+    shard = split(harnesses(), int(part[2]))[int(part[1]) - 1]
+    if not shard:
+        print("kani-shard: no harness in this shard")
+        return 0
+    cmd = ["cargo", "kani", "-p", PACKAGE, "--exact"]
+    for harness in shard:
+        cmd += ["--harness", harness]
+    run = subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True, errors="replace")
+    done = None
+    for line in run.stdout:
+        print(line, end="", flush=True)
+        done = re.match(r"Complete - (\d+) successfully verified harnesses, 0 failures", line) or done
+    if run.wait():
+        return run.returncode
+    if not done or int(done[1]) != len(shard):
+        print(
+            f"kani-shard: {len(shard)} harnesses in the shard, but Kani verified "
+            f"{done[1] if done else 'none'}",
+            file=sys.stderr,
+        )
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -74,7 +74,8 @@ stands in for one. Each row also says what is open about it today, if anything. 
   pull request whose files are not all prose, and on main. The marks, which the theme
   documents use too:
   - **(main only)**: on the slow list of the `pr` profile, and run by no release job, so
-    only the `slow tests` step on main runs it (a slow-listed `codegen_*` test also runs in the
+    only the `slow-tests` job on main runs it, optimized, with debug assertions (Cargo's
+    `citest` profile) (a slow-listed `codegen_*` test also runs in the
     test step of a pull request that touches codegen).
   - **(release jobs)**: left out of the debug step, on every event by
     `scripts/diff-test.sh`'s `release_only` list or on a pull request by the slow list, or
@@ -88,12 +89,12 @@ stands in for one. Each row also says what is open about it today, if anything. 
     core tests whose names contain `symmetry::witnesses` or `symmetry::snapshot` and the
     reduced-domain tests (the fold tests, `reduced_domain_cones_decide_what_the_cones_decide`,
     `reduced_cones_step_as_their_cones_step`); so a slow-listed test of those is marked so, not main only.
-    A test whose name `release_only` matches runs only there wherever it is cited (the core ones also on main, in debug, in the `check` job's `wide-edges` step, which does not read that list), marked
+    A test whose name `release_only` matches runs only there wherever it is cited (the core ones also on main, in the `slow-tests` job's `wide-edges` part, which does not read that list), marked
     or not: the `bfs_and_tlc_*`, `tlc_alone_*` and `tlc_refinement_*` tests (d) and A8 cite
     carry no mark.
   - **(with TLC)**, **(with z3)**: the test returns early without the tool on `PATH`, unless
     `RDRA_REQUIRE_TLC=1` or `RDRA_REQUIRE_Z3=1` makes that a failure, as every CI job that
-    runs it sets (the `wide-edges` step of the `check` job on main, which repeats the core tests, sets neither). The corpus test drops a missing engine's verdicts instead. Every test of
+    runs it sets (the `wide-edges` part of the `slow-tests` job on main, which repeats the core tests, sets neither). The corpus test drops a missing engine's verdicts instead. Every test of
     (b) that starts a solver needs z3, and every TLC comparison of (d) and A8's `tlc_refinement_*` tests need TLC; the mark is left out there.
   - **(shadow builds only)**: `#[cfg(feature = "shadow")]`; CI's `shadow` job runs it.
   - **(unix only)**: `#[cfg(unix)]`; CI runs on Linux. **(ignored)**: `#[ignore]`, run by hand.

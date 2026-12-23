@@ -219,7 +219,7 @@ The bounds are pinned by tests, not by Kani:
   builder's tables.
 - Edge numbers. `explore/edges.rs::tests::edge_numbers_past_u32_widen_and_read_back` (main only),
   `offsets.rs::tests::starts_past_u32_widen`, and the core tests under the `wide-edges`
-  feature, which the `check` job's `wide-edges` step runs on main only, holding every edge
+  feature, which the `slow-tests` job's `wide-edges` part runs on main only, holding every edge
   number and start as a `u64` from the first.
 
 ## Memory accounting and the stop rule

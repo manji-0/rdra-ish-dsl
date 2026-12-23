@@ -7,7 +7,7 @@ slow-timeout = "10s"
 [profile.pr]
 # CI's check job. On a pull request it runs this profile alone: every test but the ones
 # below. On main (scheduled or by hand) it runs this profile, fails when a test of it took
-# over 10 s (scripts/check-test-times.py), and then runs the tests below.
+# over 10 s (scripts/check-test-times.py); the slow-tests job runs the tests below.
 #
 # Listed: a test that took over 8 s on the runner in a run of this profile, 2 s short of the
 # 10 s the check fails at, so that a test near the line does not turn main red at random.

@@ -56,6 +56,12 @@ tempfile     = "3"
 [profile.release]
 overflow-checks = true
 
+# The heavy tests CI runs on main (the `slow-tests` job): optimized, with the debug assertions a
+# release build leaves out, so they check what a debug build does. In debug some took an hour.
+[profile.citest]
+inherits = "release"
+debug-assertions = true
+
 # cargo mutants (.cargo/mutants.toml): release, with incremental builds, since each mutant
 # rebuilds only the crate it changed and what depends on it.
 [profile.mutants]
