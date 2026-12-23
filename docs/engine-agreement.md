@@ -572,10 +572,16 @@ changed file is on the list in `scripts/kani-relevant.sh`: the files that hold a
 files whose code the harnesses run, the manifests and the lockfile, and the workflow that pins
 Kani. A harness in a new file adds that file to the list. The job proves the harnesses on six
 runners: `scripts/kani-shard.py K/6` takes one share of the list `cargo kani list` prints, and
-fails unless Kani verified every harness in it. A new harness needs no edit there; a time in
-its `SECONDS` table keeps the shares even.
+fails unless Kani verified every harness in it and each one reached its last statement. A new
+harness needs no edit there; a time in its `SECONDS` table keeps the shares even.
 
 ### Adding a harness
+
+End the harness with `kani::cover!(true, "harness end");`. A harness whose assumptions contradict
+each other proves nothing, since every assertion after them is unreachable, and Kani still calls
+it verified. `scripts/kani-shard.py` fails when Kani does not satisfy that cover. The cover does
+not show that an assertion inside a branch or a loop is reached: add a `kani::cover!` there and
+read its status in the log.
 
 Before a harness lands, plant a bug in the code it proves, check that Kani fails on it, and
 revert the bug. A harness that still passes says nothing about that bug.

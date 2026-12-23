@@ -349,6 +349,7 @@ mod proofs {
             0 => assert_eq!((k0 + 1, at0 + 1), (k, segment_rows(k0))),
             _ => assert_eq!((k0, at0 + 1), (k, at)),
         }
+        kani::cover!(true, "harness end");
     }
 
     /// For rows of one byte and every run of up to 9 pushes, over the two doubling segments
@@ -376,6 +377,7 @@ mod proofs {
         }
         assert_eq!(rows.row(probe), &[probed.0]);
         assert_eq!(rows.row(probe).as_ptr(), probed.1);
+        kani::cover!(true, "harness end");
     }
 
     /// The segments that hold `n` rows hold room for all of them, and never for more than a
@@ -394,5 +396,6 @@ mod proofs {
         if n <= DOUBLED {
             assert_eq!(room, doubling);
         }
+        kani::cover!(true, "harness end");
     }
 }

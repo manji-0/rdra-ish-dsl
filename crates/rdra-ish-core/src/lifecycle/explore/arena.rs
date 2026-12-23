@@ -777,6 +777,7 @@ mod proofs {
         assert_eq!(states.at(probe).0, [probed.0]);
         assert_eq!(states.packed_row(probe).as_ptr(), probed.1);
         assert!(states.get(pushes).is_none());
+        kani::cover!(true, "harness end");
     }
 }
 

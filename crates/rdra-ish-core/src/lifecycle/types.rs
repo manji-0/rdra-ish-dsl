@@ -1352,6 +1352,7 @@ mod proofs {
         if let (Some(a), Some(b)) = (d.of_number(n, &bounds), d.of_number(m, &bounds)) {
             assert!(a != b || n == m);
         }
+        kani::cover!(true, "harness end");
     }
 
     /// In an Enum or Bool domain, with or without null, that the gate admits, the declared
@@ -1397,6 +1398,7 @@ mod proofs {
         let k = usize::from(kani::any::<u16>());
         kani::assume(k + usize::from(d.has_null()) > usize::from(u8::MAX));
         assert_eq!(d.variant_value(k), None);
+        kani::cover!(true, "harness end");
     }
 
     /// An owner value names the slot it was made from, and an optional owner's null names
@@ -1415,5 +1417,6 @@ mod proofs {
         if optional {
             assert_eq!(d.slot(Value::NULL), None);
         }
+        kani::cover!(true, "harness end");
     }
 }

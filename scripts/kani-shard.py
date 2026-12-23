@@ -8,6 +8,10 @@ The harnesses are the ones `cargo kani list` names, so a new harness joins a sha
 edit here. Every shard computes the same split of that list: longest first, each to the shard
 with the least time so far. SECONDS only balances it: a harness it does not name counts as
 DEFAULT_SECONDS. The run fails unless Kani says it verified exactly the shard's harnesses.
+
+It also fails unless each harness reaches its last statement, `kani::cover!(true, "harness end")`.
+A harness whose assumptions contradict each other proves nothing, yet Kani calls it verified: every
+assertion after them is unreachable, and an unsatisfied cover is no failure to Kani.
 """
 
 import json
@@ -18,6 +22,8 @@ from pathlib import Path
 
 PACKAGE = "rdra-ish-core"
 DEFAULT_SECONDS = 60
+# The description of the cover that ends every harness.
+END = "harness end"
 
 # Seconds on the runner (run 51252312499, 2026-12-23), of the harnesses over 10 s.
 SECONDS = {
@@ -93,6 +99,23 @@ def split(found: list[str], shards: int) -> list[list[str]]:
     return plan
 
 
+class Ends:
+    """The harnesses whose closing cover Kani satisfied, read from its output a line at a time."""
+
+    def __init__(self) -> None:
+        self.reached: set[str] = set()
+        self.harness = ""
+        self.status = ""
+
+    def read(self, line: str) -> None:
+        if m := re.match(r"Checking harness (\S+?)\.\.\.", line):
+            self.harness, self.status = m[1], ""
+        elif m := re.match(r"\s*- Status: (\w+)", line):
+            self.status = m[1]
+        elif re.match(rf'\s*- Description: "{END}"\s*$', line) and self.status == "SATISFIED":
+            self.reached.add(self.harness)
+
+
 def main() -> int:
     args = sys.argv[1:]
     if len(args) == 2 and args[0] == "--plan" and args[1].isdigit() and int(args[1]):
@@ -114,9 +137,11 @@ def main() -> int:
         cmd += ["--harness", harness]
     run = subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True, errors="replace")
     done = None
+    ends = Ends()
     for line in run.stdout:
         print(line, end="", flush=True)
         done = re.match(r"Complete - (\d+) successfully verified harnesses, 0 failures", line) or done
+        ends.read(line)
     if run.wait():
         return run.returncode
     if not done or int(done[1]) != len(shard):
@@ -125,6 +150,14 @@ def main() -> int:
             f"{done[1] if done else 'none'}",
             file=sys.stderr,
         )
+        return 1
+    if unreached := [h for h in shard if h not in ends.reached]:
+        for harness in unreached:
+            print(
+                f'kani-shard: {harness} does not reach `kani::cover!(true, "{END}")`: its '
+                "assumptions contradict each other, or the cover is not its last statement",
+                file=sys.stderr,
+            )
         return 1
     return 0
 
