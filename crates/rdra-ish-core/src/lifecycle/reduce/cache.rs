@@ -221,44 +221,8 @@ fn same_runs(a: &TransitionSystem, b: &TransitionSystem) -> bool {
         && *plans == b.plans
 }
 
-/// The inputs whose hits on one held result a twin has recomputed. A held result does not
-/// change and a computation is a function of its input, so a second hit from an equal input
-/// repeats the comparison of the first. An input that differs anywhere, in a field the key leaves out too, is recomputed:
-/// that is what the twin is for. The memory room is no part of the input here: it can only
-/// stop a computation, and a stopped one compares nothing.
-#[cfg(feature = "shadow")]
-struct Recomputed<T>(Vec<(T, Caps)>);
-
-#[cfg(feature = "shadow")]
-impl<T> Default for Recomputed<T> {
-    fn default() -> Self {
-        Recomputed(Vec::new())
-    }
-}
-
-#[cfg(feature = "shadow")]
-impl<T: Clone + PartialEq> Recomputed<T> {
-    fn holds(&self, input: &T, caps: Caps) -> bool {
-        let caps = Caps {
-            memory: None,
-            ..caps
-        };
-        self.0.iter().any(|(i, c)| *c == caps && i == input)
-    }
-
-    fn add(&mut self, input: &T, caps: Caps) {
-        let caps = Caps {
-            memory: None,
-            ..caps
-        };
-        self.0.push((input.clone(), caps));
-    }
-}
-
 /// A complete run of S, charged to the command's pool while the cache holds it.
 struct HeldRun {
-    #[cfg(feature = "shadow")]
-    recomputed: Recomputed<TransitionSystem>,
     run: Arc<ComponentRun>,
     /// The most bytes the run asked its pool to cover.
     need: u64,
@@ -332,8 +296,6 @@ impl Key {
 
 /// A clean or declined computation's result.
 struct Entry {
-    #[cfg(all(feature = "shadow", not(test)))]
-    recomputed: Recomputed<Extended>,
     classes: Classified,
     /// The most bytes a run of the computation asked its pool to cover.
     need: u64,
@@ -376,8 +338,7 @@ impl QuotientCache {
     /// hit asks the pool for `need` as the run would, so `watch` sees what running shows.
     /// Caps with a deadline bypass the holding, as they bypass the entries.
     ///
-    /// A `shadow` build holds a hit to its reference twin, a fresh run of `sub`, once for each
-    /// input that differs (`Recomputed`).
+    /// A `shadow` build holds each hit to its reference twin: a fresh run of `sub`.
     pub(super) fn run_of_s(
         &self,
         sub: &TransitionSystem,
@@ -399,12 +360,12 @@ impl QuotientCache {
         // Held while running, so a key that asks meanwhile waits for the run. A run of S
         // runs no reduction, so no other lock of the cache is taken under it.
         let mut held = slot.run.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(h) = held.as_mut() {
+        if let Some(h) = held.as_ref() {
             let (fits, seen) = watch(|| fits(h.need, caps));
             if fits {
                 self.note(|s| s.run_hits += 1);
                 #[cfg(feature = "shadow")]
-                if !h.recomputed.holds(sub, caps) {
+                {
                     let fresh = run();
                     if !fresh.complete {
                         crate::shadow::skipped(
@@ -420,7 +381,6 @@ impl QuotientCache {
                             fresh.states.len(),
                         );
                         crate::shadow::compared(crate::shadow::Twin::SharedRun);
-                        h.recomputed.add(sub, caps);
                     }
                 }
                 return (Arc::clone(&h.run), seen);
@@ -443,8 +403,6 @@ impl QuotientCache {
                     s.run_bytes += fresh.kept;
                 });
                 *held = Some(HeldRun {
-                    #[cfg(feature = "shadow")]
-                    recomputed: Recomputed::default(),
                     run: Arc::clone(&fresh),
                     need: seen.peak,
                 });
@@ -461,8 +419,8 @@ impl QuotientCache {
     /// a flag to set when one of them has more cells than `TLA_CELL_BUDGET`, which sets
     /// `over_cells`, as a hit on its entry does.
     ///
-    /// A `shadow` build holds a hit to its reference twin, the classes computed afresh through
-    /// a cache that holds nothing, once for each input that differs (`Recomputed`).
+    /// A `shadow` build holds each hit to its reference twin: the classes computed afresh,
+    /// through a cache that holds nothing.
     pub(super) fn classes(
         &self,
         ext: &Extended,
@@ -486,17 +444,14 @@ impl QuotientCache {
         let mut entries = slot.entries.lock().unwrap_or_else(PoisonError::into_inner);
         let flag = caps.cell_budget;
         // The entry of the caller's own flag, or the other flag's.
-        let held = [flag, !flag]
-            .map(usize::from)
-            .into_iter()
-            .find(|&f| entries[f].as_ref().is_some_and(|e| e.answers(caps)));
-        if let Some(e) = held.and_then(|f| entries[f].as_mut()) {
+        let held = [flag, !flag].map(|f| entries[usize::from(f)].as_ref());
+        if let Some(e) = held.into_iter().flatten().find(|e| e.answers(caps)) {
             self.note(|s| s.hits += 1);
             *over_cells |= e.cells.is_some();
             let hit = (e.classes.clone(), e.ended());
             // The cache's own tests ask for a hit with a `compute` that must not run.
             #[cfg(all(feature = "shadow", not(test)))]
-            if e.stored != Stored::Clean || !e.recomputed.holds(ext, caps) {
+            {
                 let ((fresh, ended), seen) =
                     crate::memory::watch(|| compute(&QuotientCache::off(), &mut false));
                 // A recomputation that a limit stopped says nothing of a clean entry, and one
@@ -522,7 +477,6 @@ impl QuotientCache {
                         hit.1,
                     );
                     crate::shadow::compared(crate::shadow::Twin::CacheHit);
-                    e.recomputed.add(ext, caps);
                 }
             }
             return hit;
@@ -554,8 +508,6 @@ impl QuotientCache {
                     s.bytes += bytes;
                 });
                 *entry = Some(Entry {
-                    #[cfg(all(feature = "shadow", not(test)))]
-                    recomputed: Recomputed::default(),
                     classes: classes.clone(),
                     need: seen.peak,
                     // A decline is a pool's refusal: with no pool it is stored as clean.
