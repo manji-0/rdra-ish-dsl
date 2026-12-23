@@ -731,19 +731,19 @@ impl WholeGraph {
         let kind = self.run.system.properties()[i].formula.kind();
         let states = self.run.states.len() as u64;
         let stop = self.stop.as_ref();
-        if stop.is_none() || !kind.is_liveness() {
+        if self.run.complete || !kind.is_liveness() {
             return whole_native(Answer::of(&self.run, i, Fairness::WfNext), states, stop);
         }
         let until = Instant::now() + self.budget;
         match (self.run).decide_liveness_until(i, Fairness::WfNext, until) {
             Some(verdict) => whole_native(Answer::from(verdict), states, stop),
             None => {
-                let mut native = whole_native(Answer::Stopped, states, stop);
-                native.notes.push(format!(
-                    "the search of those states for a counterexample stopped after {} s",
+                let (_, why) = stop.expect("a run that stopped says why");
+                let why = format!(
+                    "ran out of the {} s its search for a counterexample gets, once it had {why}",
                     self.budget.as_secs()
-                ));
-                native
+                );
+                whole_native(Answer::Stopped, states, Some(&(Stop::Budget, why)))
             }
         }
     }

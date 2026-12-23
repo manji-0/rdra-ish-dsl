@@ -28,8 +28,10 @@ use super::symmetry::dropped;
 use super::{ComponentRun, Edge, PropertyVerdict};
 
 mod certify;
+mod deadline;
 pub(crate) use certify::Faults;
 pub use certify::{EquiFault, EquiPart, SearchClause, SearchFault};
+use deadline::Clock;
 
 /// Why a lasso the search built did not certify itself: a bug in the tool, never a finding
 /// about the model.
@@ -64,21 +66,6 @@ enum Searched {
     Done(Option<(FairSteps, Avoid, u32)>),
     /// The deadline came first.
     Stopped,
-}
-
-/// The deadline of a search, if it has one.
-#[derive(Clone, Copy)]
-struct Clock(Option<Instant>);
-
-impl Clock {
-    fn past(self) -> bool {
-        self.0.is_some_and(|until| Instant::now() >= until)
-    }
-
-    /// `past`, read at every 4,096th state of a scan.
-    fn past_at(self, state: usize) -> bool {
-        self.0.is_some() && state.is_multiple_of(4096) && self.past()
-    }
 }
 
 /// The fair instances of one property on one graph.

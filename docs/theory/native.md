@@ -1079,7 +1079,8 @@ stop, and a component that holds one is never fair (`avoid`'s `open` and the `s 
 test). Then every end found has its out-edges fully recorded, so `En`, `Moves` and `Tk` are
 exact there, and the (⇐) direction of N9 goes through unchanged on the recorded edges: a
 counterexample found is one of `T`. The (⇒) direction does not, so no counterexample gives
-`Undecided`. The cut at `expanded(G)` is conservative: a stop can land at the first move of
+`Undecided`, and so does a search a deadline stopped before it found one
+(`decide_liveness_until`): every start it does find has passed the same tests. The cut at `expanded(G)` is conservative: a stop can land at the first move of
 a state, after states with no moves, and those are treated as unexpanded too.
 
 *Proof.* Let the search on a stopped `G` accept: some `s` reaches an end `e` by edges of `E_N`
