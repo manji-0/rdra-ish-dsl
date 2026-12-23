@@ -17,23 +17,26 @@
 //!
 //! The groups are split into their bindings and ways from the start (`parts_of`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::mem::size_of;
 use std::sync::Arc;
 
 use crate::fasthash::FastMap;
 use crate::lifecycle::expr::State;
+use crate::lifecycle::narrow::id8;
 use crate::lifecycle::TransitionSystem;
 
+use super::super::certify::by_level;
 use super::super::mdd::{Mdd, EMPTY, ONE};
 use super::super::meter::{table, Memo, Part, Slot};
-use super::super::saturate::{sources, Rels, IDENTITY};
+use super::super::saturate::{Kernel, Rels, Saturate};
 use super::blocked::blocked;
 use super::covers::{Asked, Asks, Covers, Projector, NONE};
+use super::search::Random;
 use super::split::{Split, Tuple};
 use super::{
-    asked_bytes, relation_of, work, Before, FastSet, GaveUp, Group, Kind, Layout, Learned, Learner,
-    Order, Reached, Round, CHECK_EVERY,
+    asked_bytes, projection, relation_of, rows_bytes, work, Before, Event, FastSet, GaveUp, Group,
+    Kind, Layout, Learned, Learner, Order, Reached, Round, CHECK_EVERY,
 };
 
 #[cfg(test)]
@@ -66,6 +69,16 @@ struct ClassPart {
 /// The entries past which `Live::forget` empties a memo.
 const MOST_KEPT: usize = 1 << 24;
 
+/// How many states in a row `Live::drop_unreached` draws that hold nothing it looks for before
+/// it stops drawing.
+const DRY: usize = 50;
+
+/// The most nodes of a level `Live::seen` counts.
+const MOST_COUNTED: usize = 64;
+
+/// The most projections a group is asked ahead (`Live::ask_every`).
+const MOST_AHEAD: u128 = 2000;
+
 /// One pass of saturation over a set, which learns the moves of the groups as it goes. The pass
 /// stops where its work passes what `go` allows, and goes on from there: the memos keep every
 /// node closed so far.
@@ -73,7 +86,8 @@ pub(super) struct Live<'a> {
     ts: &'a TransitionSystem,
     layout: Layout,
     order: Order,
-    m: Mdd,
+    /// The set's diagram, and per level the relation of every event whose top it is.
+    k: Kernel,
     /// The set the pass started from, and the closed one once it ends.
     set: u32,
     learner: Learner<'a>,
@@ -83,7 +97,6 @@ pub(super) struct Live<'a> {
     spent: Before,
     /// The work the pass may do, `spent` and the nodes `m` made included.
     most: u128,
-    rels: Rels,
     /// The memos of `Rels::unite`, `conjoin` and `merge`, and what they hold of the meter.
     unite: FastMap<(u32, u32), u32>,
     join: FastMap<(u32, u32), Option<u32>>,
@@ -105,16 +118,16 @@ pub(super) struct Live<'a> {
     parts: BTreeMap<Vec<usize>, ClassPart>,
     /// Per level, the groups asked there.
     ask_at: Vec<Vec<usize>>,
-    /// Per level, the relation of every event whose top it is.
-    fire_at: Vec<Option<u32>>,
     /// Per event.
     fired: Vec<Fired>,
     /// Per level, how many values it has.
     dom: Vec<usize>,
     /// The steps of the memo entries `forget` dropped, times four (`steps`).
     gone: u128,
-    saturated: Memo<u32, u32>,
-    images: Memo<(u32, u32), u32>,
+    /// The first group not yet asked its open projections ahead (`ask_every`).
+    eager: usize,
+    /// The groups that asked theirs.
+    ahead: Vec<usize>,
     /// What the projections asked, the moves learned and the rows on the way hold.
     asked_slot: Slot,
     learned_slot: Slot,
@@ -138,6 +151,7 @@ impl<'a> Live<'a> {
         spent: Before,
     ) -> Live<'a> {
         let meter = Arc::clone(m.meter().expect("the set's diagram is metered"));
+        let rels = Rels::metered(Some(&meter));
         let mut pj = Projector::new(&m);
         let levels_of =
             |cells: &[usize]| -> Vec<usize> { cells.iter().map(|&c| layout.level_of[c]).collect() };
@@ -167,7 +181,6 @@ impl<'a> Live<'a> {
             split,
             spent,
             most: 0,
-            rels: Rels::metered(Some(&meter)),
             unite: FastMap::default(),
             join: FastMap::default(),
             merge: FastMap::default(),
@@ -181,18 +194,17 @@ impl<'a> Live<'a> {
             keys: Vec::new(),
             parts: BTreeMap::new(),
             ask_at,
-            fire_at: vec![None; m.levels()],
             fired: Vec::new(),
             dom: layout.levels(),
             gone: 0,
-            saturated: Memo::new(Some(&meter), Part::Memos),
-            images: Memo::new(Some(&meter), Part::Memos),
+            eager: 0,
+            ahead: Vec::new(),
             asked_slot: meter.slot(Part::Asked),
             learned_slot: meter.slot(Part::Learned),
             scratch: meter.slot(Part::Scratch),
             stop: None,
             layout,
-            m,
+            k: Kernel::new(m, rels),
         }
     }
 
@@ -207,6 +219,10 @@ impl<'a> Live<'a> {
             if self.goes() && self.groups[gi].reads.is_empty() && self.groups[gi].asked.is_empty() {
                 self.ask(gi, vec![Vec::new()]);
             }
+        }
+        while self.goes() && self.eager < self.groups.len() {
+            self.ask_every(self.eager);
+            self.eager += 1;
         }
         let set = self.saturate(self.set);
         self.check();
@@ -223,6 +239,13 @@ impl<'a> Live<'a> {
     pub(super) fn finish(mut self) -> Result<Reached, GaveUp> {
         #[cfg(any(test, feature = "shadow"))]
         super::reference::check_blocked(&mut self);
+        // The set is closed: what it takes to read it is no part of a turn.
+        self.most = u128::MAX;
+        #[cfg(any(test, feature = "shadow"))]
+        let before = self.learner.keys();
+        self.drop_unreached();
+        #[cfg(any(test, feature = "shadow"))]
+        super::reference::check_unreached(&self, &before);
         let steps = self.steps();
         let asked = self.asks();
         self.check();
@@ -233,7 +256,7 @@ impl<'a> Live<'a> {
             ts,
             layout,
             order,
-            mut m,
+            k,
             set,
             learner,
             groups,
@@ -244,6 +267,7 @@ impl<'a> Live<'a> {
             mut scratch,
             ..
         } = self;
+        let mut m = k.m;
         let refused = |fits: bool| if fits { Ok(()) } else { Err(GaveUp::Memory) };
         refused(asked_slot.set(asked_bytes(&groups)))?;
         refused(learned_slot.set(learner.bytes()))?;
@@ -288,7 +312,7 @@ impl<'a> Live<'a> {
                 None => (NONE, if g.asked.is_empty() { EMPTY } else { ONE }),
             })
             .collect();
-        let pj = std::mem::replace(&mut self.pj, Projector::new(&self.m));
+        let pj = std::mem::replace(&mut self.pj, Projector::new(&self.k.m));
         Asks::Sets(Box::new(pj), rows)
     }
 
@@ -297,7 +321,7 @@ impl<'a> Live<'a> {
     pub(super) fn skipped(&mut self, most: u128) -> Vec<(usize, Vec<Vec<u8>>)> {
         let mut out = Vec::new();
         for (gi, &(tail, blocked)) in self.blocked.iter().enumerate() {
-            let all = self.pj.missing(&self.m, self.set, tail, EMPTY);
+            let all = self.pj.missing(&self.k.m, self.set, tail, EMPTY);
             let p = &mut self.pj.p;
             let rest = p.minus(all, blocked, &mut FastMap::default());
             let rows = p.minus(all, rest, &mut FastMap::default());
@@ -332,6 +356,17 @@ impl<'a> Live<'a> {
             .collect()
     }
 
+    /// The set's projections onto the cells group `gi` reads, `None` when they outgrow their
+    /// diagram, and those the pass has moves from.
+    #[cfg(any(test, feature = "shadow"))]
+    pub(super) fn projected(&self, gi: usize) -> (Option<(Mdd, u32)>, FastSet<super::Bytes>) {
+        let (reads, level_of) = (&self.groups[gi].reads, &self.layout.level_of);
+        let (p, root) = projection(&self.k.m, self.set, reads, level_of);
+        let kept = self.learner.keys().into_iter();
+        let kept = kept.filter(|(g, _)| *g == gi).map(|(_, key)| key);
+        ((!p.full).then_some((p, root)), kept.collect())
+    }
+
     /// How many moves the move generator finds for group `gi` from projection `row`.
     #[cfg(any(test, feature = "shadow"))]
     pub(super) fn moves_from(&self, gi: usize, row: &[u8]) -> usize {
@@ -353,15 +388,46 @@ impl<'a> Live<'a> {
     /// The work done so far, the rounds' included.
     pub(super) fn work(&self) -> u128 {
         let (calls, relwork) = (self.spent.calls as u128, self.spent.relwork);
-        work(calls, relwork, self.m.made(), self.steps())
+        work(calls, relwork, self.k.m.made(), self.steps())
+    }
+
+    /// How many distinct rows on `cells` the set a call of `go` closed holds; `None` when a
+    /// table is refused.
+    pub(super) fn rows_on(&self, cells: &[usize]) -> Option<u128> {
+        let mut cells = cells.to_vec();
+        self.layout.top_down(&mut cells);
+        let (p, root) = projection(&self.k.m, self.set, &cells, &self.layout.level_of);
+        p.count(root).filter(|_| !p.full)
+    }
+
+    /// The events learned so far, each with the cells its group reads.
+    pub(super) fn events(self) -> Vec<(Event, Vec<usize>)> {
+        let groups = self.groups;
+        (self.learner.events.into_iter())
+            .map(|e| {
+                let reads = groups[e.group].reads.clone();
+                (e, reads)
+            })
+            .collect()
     }
 
     /// A lower bound of the set's count while the pass is not done: a saturated node holds
     /// states that agree on the levels above it, each reachable.
     pub(super) fn seen(&self) -> u128 {
+        let m = &self.k.m;
+        // The nodes at the highest levels hold the most, and there the last ones made.
+        let mut saturated = vec![VecDeque::new(); m.levels()];
+        for n in m.each_node().filter(|&n| m.mark(n) == n) {
+            let of = &mut saturated[m.level(n)];
+            if of.len() == MOST_COUNTED {
+                of.pop_front();
+            }
+            of.push_back(n);
+        }
         let mut memo = FastMap::default();
-        (self.saturated.values())
-            .map(|&n| self.m.count_in(n, &mut memo).unwrap_or(u128::MAX))
+        let highest = saturated.into_iter().rev().filter(|of| !of.is_empty());
+        (highest.take(4).flatten())
+            .map(|n| m.count_in(n, &mut memo).unwrap_or(u128::MAX))
             .max()
             .unwrap_or(0)
     }
@@ -370,7 +436,7 @@ impl<'a> Live<'a> {
     /// 0.75 us and a step of a walk 0.3 (2026-12-22, oidc-auth's `Interaction` cone at three
     /// instances); a relation node made is weighed as an image.
     fn steps(&self) -> u128 {
-        let images = self.images.len() + self.rels.lvl.len();
+        let images = self.k.imaged + self.k.rels.lvl.len();
         let walks = self.covers.memo.len() + self.pj.of.len() + self.evals;
         (self.gone + (3 * images + walks) as u128) / 4
     }
@@ -379,7 +445,6 @@ impl<'a> Live<'a> {
     /// again: what the walks read, and the unions. The pass comes back to few of them.
     fn forget(&mut self) {
         self.gone += (self.covers.memo.trim(MOST_KEPT) + self.pj.of.trim(MOST_KEPT)) as u128;
-        self.m.trim_memo(MOST_KEPT);
     }
 
     /// Stops the pass once a diagram or a table is past what it may hold, or the work past
@@ -391,7 +456,7 @@ impl<'a> Live<'a> {
         self.forget();
         self.stop = if self.scratch.meter().over() {
             Some(GaveUp::Memory)
-        } else if self.m.full || self.pj.p.full {
+        } else if self.k.m.full || self.pj.p.full {
             Some(GaveUp::Ids)
         } else if work(self.spent.calls as u128, self.spent.relwork, 0, 0) > self.most {
             Some(GaveUp::Budget)
@@ -405,11 +470,6 @@ impl<'a> Live<'a> {
     /// The bytes the pass holds.
     pub(super) fn held(&self) -> u64 {
         self.scratch.meter().held()
-    }
-
-    /// Whether the pass goes on.
-    fn goes(&self) -> bool {
-        self.stop.is_none()
     }
 
     /// Asks group `gi` its projections `rows` and takes up the moves they have.
@@ -433,6 +493,11 @@ impl<'a> Live<'a> {
                 self.learned_slot.set(self.learner.bytes());
             }
         }
+        self.absorb_grown();
+    }
+
+    /// Takes the moves learned since the last call into the relations.
+    fn absorb_grown(&mut self) {
         let mut grown = std::mem::take(&mut self.learner.grown);
         grown.sort_unstable();
         grown.dedup();
@@ -444,13 +509,172 @@ impl<'a> Live<'a> {
         self.check();
     }
 
+    /// Asks group `gi` every projection it did not ask that its guards do not rule out, if they
+    /// are at most `MOST_AHEAD`: their moves are then known before the first node is saturated,
+    /// so no node is saturated under part of them, and no walk looks for them.
+    ///
+    /// The set may never hold some of them. The move generator is asked of a state that may not
+    /// be reachable there, and where it finds none of the moves it can answer for, the
+    /// projection is left for the set to bring up; `drop_unreached` drops the moves of the rest.
+    fn ask_every(&mut self, gi: usize) {
+        let g = &self.groups[gi];
+        let split = |act| (self.split.as_ref()).is_some_and(|sp| sp.applies(act));
+        let raw = matches!(g.kind, Kind::Step(_) | Kind::Bound(..) | Kind::Lifted(..));
+        let (tail, ruled_out) = self.blocked[gi];
+        if tail == NONE || !raw || g.kind.act().is_some_and(split) {
+            return;
+        }
+        let pj = &mut self.pj;
+        let every = pj.tails[tail as usize].2;
+        let open = pj.p.minus(every, ruled_out, &mut FastMap::default());
+        let Some(n) = pj.p.count(open).filter(|&n| n <= MOST_AHEAD) else {
+            return;
+        };
+        let mut rows = pj.p.rows_of(open, n);
+        if !self.scratch.set(rows_bytes(n, self.groups[gi].reads.len())) {
+            return self.check();
+        }
+        let learned = |(i, row): (usize, &Vec<u8>)| {
+            self.spent.calls += 1;
+            let got = self.learner.learn(gi, &self.groups[gi], row);
+            got.is_err().then_some(i)
+        };
+        let failed: Vec<usize> = rows.iter().enumerate().filter_map(learned).collect();
+        for i in failed.into_iter().rev() {
+            rows.remove(i);
+        }
+        let rows: Vec<&[u8]> = rows.iter().map(Vec::as_slice).collect();
+        let pj = &mut self.pj;
+        let known = pj.of_rows(&rows, tail);
+        let known = pj.p.union(known, ruled_out);
+        let asked = self.asked[gi].as_mut().expect("a group that reads a cell");
+        *asked = asked.but(pj, known);
+        self.ahead.push(gi);
+        self.scratch.set(0);
+        self.absorb_grown();
+    }
+
+    /// Drops the moves of the projections asked ahead that the closed set does not hold: the
+    /// readers take every move learned as one some state of the set has. The set's nodes are
+    /// walked as `learn` walks them, with every projection but those that have a move taken as
+    /// asked, so one walk tells that a node holds none still looked for.
+    fn drop_unreached(&mut self) {
+        let mut rows: Vec<Vec<&[u8]>> = vec![Vec::new(); self.groups.len()];
+        for e in &self.learner.events {
+            rows[e.group].extend(e.tuples.iter().map(|(key, _)| &key[..]));
+        }
+        for (gi, _, key) in &self.learner.loops {
+            rows[*gi].push(key);
+        }
+        // Every projection of a group not asked ahead was one of the set's nodes.
+        let mut found = Vec::with_capacity(self.groups.len());
+        let mut ahead = self.ahead.iter().peekable();
+        for (gi, (asked, &(tail, _))) in self.asked.iter().zip(&self.blocked).enumerate() {
+            let Some(asked) = asked else {
+                found.push(None);
+                continue;
+            };
+            let pj = &mut self.pj;
+            let every = pj.tails[tail as usize].2;
+            let mut done = every;
+            if ahead.next_if(|&&a| a == gi).is_some() {
+                let rows = &mut rows[gi];
+                rows.sort_unstable();
+                rows.dedup();
+                let moving = pj.of_rows(rows, tail);
+                done = pj.p.minus(every, moving, &mut FastMap::default());
+            }
+            found.push(Some(asked.but(pj, done)));
+        }
+        let (asked, key) = (std::mem::replace(&mut self.asked, found), self.key.take());
+        // Most are held by many states, so states drawn from the set find them.
+        let mut row = vec![0; self.dom.len()];
+        let mut random = Random::new();
+        let mut left = self.ahead.clone();
+        let mut dry = 0;
+        while dry < DRY && !left.is_empty() {
+            self.draw(self.set, &mut row, &mut random);
+            dry = if self.find(&left, &row) { 0 } else { dry + 1 };
+            left.retain(|&gi| {
+                let every = self.pj.tails[self.blocked[gi].0 as usize].2;
+                let found = self.asked[gi].as_ref().expect("a group that reads a cell");
+                found.done != self.pj.p.kids(every)
+            });
+        }
+        // Then the set's nodes are walked, each left once it holds no row still looked for.
+        let mut at = vec![Vec::new(); self.dom.len()];
+        for gi in left {
+            at[self.asked[gi]
+                .as_ref()
+                .expect("a group that reads a cell")
+                .top]
+                .push(gi);
+        }
+        let nodes = by_level(&self.k.m, self.set);
+        for (l, nodes) in nodes.iter().enumerate().filter(|&(l, _)| !at[l].is_empty()) {
+            let d = self.dom[l];
+            for (&n, v) in nodes.iter().flat_map(|n| (0..d).map(move |v| (n, v))) {
+                let n = self.k.m.kid(n, v);
+                while n != EMPTY && !self.pj.p.full && !self.covers.over {
+                    let set = self.asked_set(l, v);
+                    let Some(set) = set else {
+                        self.draw(n, &mut row, &mut random);
+                        row[l] = id8(v);
+                        self.find(&at[l], &row);
+                        continue;
+                    };
+                    let held = (self.covers).uncovered(&self.k.m, &self.pj, n, set, &mut row);
+                    let Some(rest) = held else { break };
+                    row[l] = id8(v);
+                    self.draw(rest, &mut row, &mut random);
+                    let found = self.find(&at[l], &row);
+                    debug_assert!(found, "a row still looked for");
+                }
+            }
+        }
+        let found = std::mem::replace(&mut self.asked, asked);
+        self.key = key;
+        self.learner
+            .retain(|gi, row| (found[gi].as_ref()).is_none_or(|found| found.holds(&self.pj, row)));
+    }
+
+    /// Draws a row of the set `n` into `row`, its values by level.
+    fn draw(&self, mut n: u32, row: &mut [u8], random: &mut Random) {
+        while n > ONE {
+            let kids = self.k.m.kids(n);
+            let held = kids.iter().filter(|&&k| k != EMPTY).count();
+            let mut some = (kids.iter().enumerate()).filter(|(_, &k)| k != EMPTY);
+            let (v, &k) = some.nth(random.below(held)).expect("a node has a child");
+            row[self.k.m.level(n)] = id8(v);
+            n = k;
+        }
+    }
+
+    /// Takes what the groups `of` read of `row`, its values by level, as found; whether that
+    /// was new for some.
+    fn find(&mut self, of: &[usize], row: &[u8]) -> bool {
+        let mut new = false;
+        let mut key = Vec::new();
+        for &gi in of {
+            let reads = self.groups[gi].reads.iter();
+            key.clear();
+            key.extend(reads.map(|&c| row[self.layout.level_of[c]]));
+            let found = self.asked[gi].as_mut().expect("a group that reads a cell");
+            if !found.holds(&self.pj, &key) {
+                found.add(&mut self.pj, self.blocked[gi].0, &key);
+                new = true;
+            }
+        }
+        new
+    }
+
     /// Sets what the relations and the memos of their operations hold.
     fn hold_relations(&mut self) {
-        self.rels.report();
+        self.k.rels.report();
         let bytes = table::<((u32, u32), u32)>(self.unite.capacity())
             + table::<((u32, u32), Option<u32>)>(self.join.capacity())
             + table::<((u32, u32), u32)>(self.merge.capacity())
-            + (self.keys.len() * (size_of::<Vec<u8>>() + self.m.levels())) as u64;
+            + (self.keys.len() * (size_of::<Vec<u8>>() + self.k.m.levels())) as u64;
         self.rel_slot.set(bytes);
     }
 
@@ -463,10 +687,10 @@ impl<'a> Live<'a> {
         let from = self.fired[ei].built;
         let g = &self.groups[e.group];
         self.spent.relwork += ((e.tuples.len() - from) * (g.reads.len() + e.written.len())) as u128;
-        let new = relation_of(&mut self.rels, e, from, &g.reads, &self.layout.level_of);
+        let new = relation_of(&mut self.k.rels, e, from, &g.reads, &self.layout.level_of);
         let raw = match self.fired[ei].raw {
             None => new,
-            Some(old) => self.rels.unite(old, new, &mut self.unite),
+            Some(old) => self.k.rels.unite(old, new, &mut self.unite),
         };
         self.fired[ei].built = e.tuples.len();
         self.fired[ei].raw = Some(raw);
@@ -522,11 +746,11 @@ impl<'a> Live<'a> {
             return;
         }
         tuples.sort_unstable();
-        let new = self.rels.build(&tuples, &levels);
+        let new = self.k.rels.build(&tuples, &levels);
         let part = self.parts.get_mut(moving).expect("the events' part");
         part.root = Some(match part.root {
             None => new,
-            Some(old) => self.rels.unite(old, new, &mut self.unite),
+            Some(old) => self.k.rels.unite(old, new, &mut self.unite),
         });
         for ei in part.events.clone() {
             self.fire(ei);
@@ -541,18 +765,14 @@ impl<'a> Live<'a> {
         let root = match &self.fired[ei].moving {
             None => Some(raw),
             Some(moving) => (self.parts[moving].root)
-                .and_then(|class| self.rels.conjoin(raw, class, &mut self.join)),
+                .and_then(|class| self.k.rels.conjoin(raw, class, &mut self.join)),
         };
         // An event's relation only grows, so the level's holds what it held of it before.
         let Some(r) = root.filter(|_| root != self.fired[ei].root) else {
             return;
         };
         self.fired[ei].root = Some(r);
-        let at = &mut self.fire_at[self.rels.level(r)];
-        *at = Some(match *at {
-            None => r,
-            Some(old) => self.rels.merge(old, r, &self.dom, &mut self.merge),
-        });
+        self.k.fire(r, &self.dom, &mut self.merge);
     }
 
     /// Asks the projections of the node of children `ch` at level `l` that the groups read
@@ -565,7 +785,7 @@ impl<'a> Live<'a> {
             for i in 0..self.ask_at[l].len() {
                 let gi = self.ask_at[l][i];
                 let asked = self.asked[gi].as_mut().expect("a group that reads a cell");
-                match asked.fresh(&self.m, &mut self.pj, (v, n), &mut self.scratch) {
+                match asked.fresh(&self.k.m, &mut self.pj, (v, n), &mut self.scratch) {
                     Some(rows) if rows.is_empty() => {}
                     Some(rows) => self.ask(gi, rows),
                     None => self.check(),
@@ -575,7 +795,7 @@ impl<'a> Live<'a> {
                 }
             }
             if let Some(key) = self.key.as_mut().filter(|k| k.top == l) {
-                let fresh = key.fresh(&self.m, &mut self.pj, (v, n), &mut self.scratch);
+                let fresh = key.fresh(&self.k.m, &mut self.pj, (v, n), &mut self.scratch);
                 let rows = fresh.unwrap_or_default();
                 let parts: Vec<(Vec<usize>, Vec<Vec<u8>>)> = (self.parts.iter())
                     .map(|(k, p)| (k.clone(), p.values.clone()))
@@ -597,6 +817,20 @@ impl<'a> Live<'a> {
     /// Whether every projection of child `n` under value `v` of level `l` onto the reads of a
     /// group asked there, or onto the class key, was asked.
     fn asked_all(&mut self, l: usize, v: usize, n: u32) -> bool {
+        let Some(set) = self.asked_set(l, v) else {
+            return false;
+        };
+        let all = self.covers.covered(&self.k.m, &self.pj, n, set);
+        if self.covers.over {
+            self.check();
+        }
+        all
+    }
+
+    /// The set of `Covers` that covers the children under value `v` of level `l` whose every
+    /// projection onto the reads of a group asked there, or onto the class key, was asked;
+    /// `None` where some group asked nothing under the value.
+    fn asked_set(&mut self, l: usize, v: usize) -> Option<u32> {
         let key = self.key.as_ref().filter(|k| k.top == l);
         let mut members = Vec::new();
         for a in (self.ask_at[l].iter())
@@ -604,122 +838,34 @@ impl<'a> Live<'a> {
             .chain(key)
         {
             match a.done[v] {
-                EMPTY => return false,
+                EMPTY => return None,
                 asked if a.below != NONE && asked != self.pj.tails[a.below as usize].2 => {
                     members.push((a.below, asked));
                 }
                 _ => {}
             }
         }
-        let set = self.covers.intern(&self.pj.tails, members);
-        let all = self.covers.covered(&self.m, &self.pj, n, set);
-        if self.covers.over {
-            self.check();
-        }
-        all
+        Some(self.covers.intern(&self.pj.tails, members))
+    }
+}
+
+impl Saturate for Live<'_> {
+    fn kernel(&mut self) -> &mut Kernel {
+        &mut self.k
     }
 
-    /// The least set that holds `p` and is closed under the moves of every event whose top is
-    /// at or below its level, its projections onto the groups asked there all asked. Wrong once
-    /// the pass stopped.
-    fn saturate(&mut self, p: u32) -> u32 {
-        if p <= ONE || !self.goes() {
-            return p;
-        }
-        if let Some(&r) = self.saturated.get(&p) {
-            return r;
-        }
-        let l = self.m.level(p);
-        let mut ch: Vec<u32> = self.m.kids(p).to_vec();
-        for c in &mut ch {
-            *c = self.saturate(*c);
-        }
-        // The node is asked once no move learned adds a row to it, so few nodes on the way are.
-        loop {
-            let fired = self.fire_at[l];
-            let grew = fired.is_some_and(|r| self.fire_once(&mut ch, r));
-            if !self.goes() {
-                return p;
-            }
-            // An image may have learned a move of this level.
-            if grew || self.fire_at[l] != fired {
-                continue;
-            }
-            self.learn(l, &ch);
-            if !self.goes() {
-                return p;
-            }
-            if self.fire_at[l] == fired {
-                break;
-            }
-        }
-        let r = self.m.mk(l, &ch);
-        let kept = self.saturated.put(p, r) && self.saturated.put(r, r);
-        if !kept || self.m.full {
-            self.check();
-        }
-        r
+    fn goes(&self) -> bool {
+        self.stop.is_none()
     }
 
-    /// Fires relation `r` of the level of children `ch` once from each value; whether a child
-    /// grew.
-    fn fire_once(&mut self, ch: &mut [u32], r: u32) -> bool {
-        let mut grew = false;
-        for k in 0..self.rels.ents[r as usize].len() {
-            let (x, y, below) = self.rels.ents[r as usize][k];
-            for from in sources(x, ch.len()) {
-                if ch[from] == EMPTY {
-                    continue;
-                }
-                let image = self.image(ch[from], below);
-                let to = usize::from(y);
-                let u = self.m.union(ch[to], image);
-                grew |= u != ch[to];
-                ch[to] = u;
-            }
-        }
-        grew
-    }
-
-    /// The image of `s`, a saturated set, under relation node `r`, saturated. Wrong once the
-    /// pass stopped.
-    fn image(&mut self, s: u32, r: u32) -> u32 {
-        if s == EMPTY || !self.goes() {
-            return EMPTY;
-        }
-        if r == IDENTITY {
-            return s;
-        }
-        if let Some(&t) = self.images.get(&(s, r)) {
-            return t;
-        }
-        let l = self.m.level(s);
-        let d = self.m.dom(l);
-        let mut ch = vec![EMPTY; d];
-        if l > self.rels.level(r) {
-            for (v, c) in ch.iter_mut().enumerate() {
-                *c = self.image(self.m.kid(s, v), r);
-            }
-        } else {
-            for k in 0..self.rels.ents[r as usize].len() {
-                let (x, y, below) = self.rels.ents[r as usize][k];
-                for from in sources(x, d) {
-                    let f = self.image(self.m.kid(s, from), below);
-                    let to = usize::from(y);
-                    ch[to] = self.m.union(ch[to], f);
-                }
-            }
-        }
-        let t = self.m.mk(l, &ch);
-        let t = self.saturate(t);
-        if !self.goes() {
-            // Part of the image may be missing.
-            return EMPTY;
-        }
-        let kept = self.images.put((s, r), t);
-        if !kept || self.m.full || self.images.len().is_multiple_of(CHECK_EVERY) {
+    fn check_soon(&mut self) {
+        if self.k.m.full || self.k.imaged.is_multiple_of(CHECK_EVERY) {
             self.check();
         }
-        t
+    }
+
+    /// The node is asked once no move learned adds a row to it, so few nodes on the way are.
+    fn settled(&mut self, l: usize, ch: &[u32]) {
+        self.learn(l, ch);
     }
 }

@@ -42,7 +42,14 @@ fn the_pass_reaches_what_explicit_bfs_reaches() {
         assert!(run.complete, "{rel}");
         for order in [Order::Actions, Order::Bindings, Order::Rows, Order::Ways] {
             for turn in [WORK, 500] {
-                let begun = rounds(&ts, budget(WORK, true), refinement(), order, None, &mut 0);
+                let begun = rounds(
+                    &ts,
+                    budget(WORK, true),
+                    refinement(),
+                    order.into(),
+                    None,
+                    &mut 0,
+                );
                 let Ok(Begun::Live(mut live)) = begun else {
                     panic!("{rel} {order:?}: no guard keeps the rounds");
                 };
@@ -123,7 +130,7 @@ fn the_guards_rule_out_only_rows_with_no_move() {
             &ts,
             budget(WORK, true),
             refinement(),
-            Order::Rows,
+            Order::Rows.into(),
             None,
             &mut 0,
         );

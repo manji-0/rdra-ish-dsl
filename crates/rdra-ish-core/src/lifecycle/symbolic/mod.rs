@@ -214,6 +214,7 @@ fn twin(run: &ComponentRun, reached: &Result<learn::Reached, learn::GaveUp>) {
             | GaveUp::Nodes
             | GaveUp::Ids
             | GaveUp::Count
+            | GaveUp::Rows
             | GaveUp::Memory,
         ) => return,
         Err(why @ (GaveUp::Inexact | GaveUp::OutOfDomain | GaveUp::Class)) => panic!(
@@ -251,6 +252,23 @@ fn set_twin(run: &ComponentRun, reached: &learn::Reached) {
         );
     }
     crate::shadow::compared(crate::shadow::Twin::SymbolicSet);
+}
+
+/// The work `holds_over` may do, in the units of the work budget: at most about half a second's.
+/// The sets it is to tell passed explicit BFS's cap within a tenth of one.
+const COUNTING: u128 = 300_000;
+
+/// Whether the engine, without its cost guard, counts more than `states` states of `ts` within
+/// `COUNTING` units of work.
+pub(crate) fn holds_over(
+    ts: &crate::lifecycle::TransitionSystem,
+    caps: Caps,
+    states: usize,
+) -> bool {
+    let budget = learn::Budget::run(COUNTING, u128::MAX, 0).unguarded();
+    let mut seen = 0;
+    let got = learn::reach_among(ts, budget, &[learn::Order::of(ts)], caps.memory, &mut seen);
+    got.map_or(seen, |r| r.count) > states as u128
 }
 
 /// Why `s_partition` has no partition.
@@ -371,16 +389,23 @@ pub(crate) fn s_partition_within(
         split: false,
         live: true,
     };
+    // Under a state cap the set's count comes first (`NoPartition::OverCap`).
+    let rows = (most_states >= usize::MAX as u128).then_some(learn::Rows {
+        cells,
+        most: most_blocks,
+    });
     let mut orders = Order::all(ts);
     // Why the refinement of the set closed in the last order stopped, and the set's count.
     let mut stopped: Option<(partition::Stop, u128)> = None;
     loop {
-        let r = match learn::reach_among(ts, budget, &orders, memory, &mut seen) {
+        let r = match learn::reach_within(ts, budget, &orders, memory, &mut seen, rows) {
             Ok(r) => r,
             Err(why) => {
                 return Err(match (why, stopped) {
                     (why, Some((_, count))) if why.at_work() => NoPartition::Work(count),
                     (_, Some((stop, count))) => NoPartition::of(stop, count),
+                    // Each row on the key is a block of its own.
+                    (GaveUp::Rows, _) => NoPartition::TooLarge,
                     (GaveUp::Memory, _) => NoPartition::Memory(seen),
                     (GaveUp::Count, _) => NoPartition::PastBfs(u128::MAX),
                     (GaveUp::Budget | GaveUp::Nodes, _) => NoPartition::Work(seen),
@@ -392,7 +417,7 @@ pub(crate) fn s_partition_within(
                     (why @ (GaveUp::Inexact | GaveUp::OutOfDomain | GaveUp::Class), _) => {
                         NoPartition::Bug(format!("{why:?}"))
                     }
-                })
+                });
             }
         };
         let (count, order) = (r.count, r.order);

@@ -4137,8 +4137,6 @@ fn an_s_past_the_states_bfs_numbers_leaves_its_cone_unreduced() {
             .env("RDRA_ISH_SYMBOLIC_PARTITION_ABOVE", "0")
             .args(["verify", "--no-prove", "--entity", "Interaction"])
             .args(["--instance-count", "3", "--max-states", "100"])
-            // Within the default budget the engine closes each S.
-            .args(["--work", "2000000"])
             .arg(&sample);
         let out = cmd.output().expect("rdra-ish runs");
         (

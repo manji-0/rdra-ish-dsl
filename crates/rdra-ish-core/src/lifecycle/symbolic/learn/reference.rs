@@ -70,13 +70,42 @@ pub(super) fn check_blocked(pass: &mut super::live::Live) {
     }
 }
 
+/// Holds what `Live::drop_unreached` left of `before`, the group and projection of every move
+/// the pass knew, to the projections of the closed set: the moves of those it holds, no other.
+#[cfg(any(test, feature = "shadow"))]
+pub(super) fn check_unreached(pass: &super::live::Live, before: &[(usize, super::Bytes)]) {
+    let mut groups: Vec<usize> = before.iter().map(|(g, _)| *g).collect();
+    groups.sort_unstable();
+    groups.dedup();
+    for gi in groups {
+        let (Some((p, root)), kept) = pass.projected(gi) else {
+            #[cfg(feature = "shadow")]
+            crate::shadow::skipped(
+                crate::shadow::Twin::SymbolicUnreached,
+                crate::shadow::Skip::Stopped,
+            );
+            continue;
+        };
+        for (_, key) in before.iter().filter(|(g, _)| *g == gi) {
+            let (kept, want) = (kept.contains(key), p.contains(root, key));
+            assert!(
+                kept == want,
+                "shadow: symbolic::drop_unreached: group {gi} kept {key:?}: {kept}, the \
+                 reference: {want}"
+            );
+        }
+        #[cfg(feature = "shadow")]
+        crate::shadow::compared(crate::shadow::Twin::SymbolicUnreached);
+    }
+}
+
 /// Holds `got`, what `reach` made of `ts` in `order`, to each of its `shadow` twins.
 #[cfg(feature = "shadow")]
 pub(super) fn twins(
     ts: &TransitionSystem,
     budget: super::Budget,
     refine: super::Refine,
-    order: super::Order,
+    lay: super::Lay,
     got: &Result<super::Reached, super::GaveUp>,
 ) {
     // The twins learn in rounds, whether or not `got` was closed in one pass.
@@ -85,10 +114,10 @@ pub(super) fn twins(
         ..budget
     };
     if budget.live {
-        live_twin(ts, rounds, refine, order, got);
+        live_twin(ts, rounds, refine, lay, got);
     }
-    twin(ts, rounds, order, got);
-    split_twin(ts, rounds, refine, order, got);
+    twin(ts, rounds, lay, got);
+    split_twin(ts, rounds, refine, lay, got);
 }
 
 /// The `shadow` twin of the pass that learns as it saturates (`live.rs`): `reach` of `ts` in
@@ -101,7 +130,7 @@ fn live_twin(
     ts: &TransitionSystem,
     budget: super::Budget,
     refine: super::Refine,
-    order: super::Order,
+    lay: super::Lay,
     got: &Result<super::Reached, super::GaveUp>,
 ) {
     use super::GaveUp;
@@ -123,7 +152,7 @@ fn live_twin(
             .map(|e| e.id.as_str())
             .collect::<Vec<_>>()
     };
-    match (got, super::reach_refined(ts, budget, refine, order, None, &mut 0)) {
+    match (got, super::reach_laid(ts, budget, refine, lay, None, &mut 0)) {
         (Ok(r), Ok(w)) => {
             assert!(
                 r.count == w.count,
@@ -152,7 +181,7 @@ fn live_twin(
 /// The `shadow` twin of the groups per binding: `reach` of `ts` on `Group::of`'s groups alone
 /// (`Refine::Never`), held to `got`, the set `reach` learned, when it split a group or gave up
 /// other than at a limit. Both are the least set closed under one relation, so when both
-/// finish they are one set with one count; the reference lays its cells out in `order`, the
+/// finish they are one set with one count; the reference lays its cells out as `lay` says, the
 /// order `got` was learned in, so their diagrams are one diagram. A split set that gave up for a reason other than a limit where the reference
 /// finished means a binding's group read a cell outside its reads. A set where no group split
 /// is the reference's own, and limits leave nothing to compare, so neither runs the reference.
@@ -161,7 +190,7 @@ fn live_twin(
 fn twin(
     ts: &TransitionSystem,
     budget: super::Budget,
-    order: super::Order,
+    lay: super::Lay,
     got: &Result<super::Reached, super::GaveUp>,
 ) {
     use super::GaveUp;
@@ -174,14 +203,15 @@ fn twin(
             | GaveUp::Nodes
             | GaveUp::Ids
             | GaveUp::Count
-            | GaveUp::Memory,
+            | GaveUp::Memory
+            | GaveUp::Rows,
         ) => return,
         _ => {}
     }
     held(
         ts,
         got,
-        &super::reach_with(ts, budget, super::Refine::Never, order),
+        &super::reach_laid(ts, budget, super::Refine::Never, lay, None, &mut 0),
     );
 }
 
@@ -264,7 +294,7 @@ fn split_twin(
     ts: &TransitionSystem,
     budget: super::Budget,
     refine: super::Refine,
-    order: super::Order,
+    lay: super::Lay,
     got: &Result<super::Reached, super::GaveUp>,
 ) {
     use super::GaveUp;
@@ -285,7 +315,7 @@ fn split_twin(
         split: false,
         live: false,
     };
-    let want = super::reach_refined(ts, whole, refine, order, None, &mut 0);
+    let want = super::reach_laid(ts, whole, refine, lay, None, &mut 0);
     let names = || {
         (ts.entities.iter())
             .map(|e| e.id.as_str())

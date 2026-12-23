@@ -442,9 +442,13 @@ impl Classes {
                     }
                     Err(symbolic::Fallback::Cost) => break 'route,
                 }
-                let capped = crate::lifecycle::guard_capped(&sub, caps);
-                let (run, seen) = run_of(capped);
-                if !run.past_room(capped, caps) {
+                let mut seen = Watched::default();
+                let crate::lifecycle::Capped { run, past, .. } = sub.run_capped(caps, |caps| {
+                    let (run, of_run) = run_of(caps);
+                    seen = of_run;
+                    run
+                });
+                if !past {
                     ran = Some((run, seen));
                     break 'route;
                 }

@@ -57,6 +57,8 @@
 //! | the reachable set and count of a cone, plain or reduced, computed by MDD saturation, its relations learned from the move generator on `Plan::reads`, and for a reduced cone from the reduced move function on the class key too (`lifecycle/symbolic/`, unless `RDRA_ISH_SYMBOLIC=0`, docs/design/symbolic-engine.md stages 1.1 and 1.3) | the cone's explicit BFS run itself: the count equals its states and the set holds each, counted as `symbolic_set`; a give-up other than at a limit (budget, nodes, count) on a cone the run completed fails too. Not a second run: the engine runs beside the explicit run, which decides the cone |
 //! | the engine's set learned with an action split into one group per binding, each reading its binding's `step_cells`, and each binding into one group per way its guards hold, each reading its way's cells (`symbolic/learn.rs`, `symbolic/lift.rs`, `Refine::Asked`, docs/design/symbolic-engine.md#groups-per-binding and #witnesses-and-disjuncts) | `symbolic/learn/reference.rs`: the set learned on one group per action (`Refine::Never`), the count equal and the diagram the same, held to the set the engine learned when it split a group, counted as `symbolic_groups`; a give-up of the split side other than at a limit, where the reference finished, fails too. `RDRA_ISH_FORCE_SPLIT` splits every action from the start (`Refine::Always`), so the readers and the certificate of every cone read groups per binding and per way beside their twins. Each way's moves are also held to be among its binding's (`each_lifted_move`, in a debug or `shadow` build) |
 //! | the engine's diagram collected between rounds of saturation: the nodes no kept set reaches dropped, the rest numbered anew (`Mdd::collect`, `lifecycle/symbolic/mdd.rs`) | the diagram before the call: each kept set's nodes match the old ones child for child, and the unique table finds every node, counted as `symbolic_collect` |
+//! | a node of the engine's diagram found in an open table beside the nodes' own cells, and `union`'s results in a cache that forgets (`Mdd::mk`, `Mdd::union`, `lifecycle/symbolic/mdd.rs`) | `symbolic/mdd/reference.rs`: a map of every node and one of every union since the last `collect`, counted as `symbolic_nodes` |
+//! | the moves of the projections a pass asked ahead that its closed set does not hold, told by states drawn from the set and one walk of its nodes for every group (`Live::drop_unreached`, `symbolic/learn/live.rs`) | `symbolic/learn/reference.rs`: the set projected onto each group's reads, counted as `symbolic_unreached` |
 //! | the symbolic partition's class moves, each silent event's pairs of blocks read by one walk down the partition along the event's trie, the source and the successor side by side, without a map of its own (`SymPartition::moves`, `symbolic/partition/mod.rs`) | `symbolic/partition/reference.rs`: the preimage of the whole partition under the event's trie paired with the partition, on a copy of the store per thread, counted as `symbolic_class_moves`; a test build holds every call too |
 //! | an `eventually` or `leads_to` decided on the engine's set (`LiveSet::lasso`, `symbolic/liveness.rs`, docs/design/symbolic-engine.md#liveness-on-sets) | `ComponentRun::decide_liveness` on the explicit graph, whenever that graph is complete: the property fails on both or on neither, and the set's lasso replays and is fair, counted as `symbolic_liveness`; not on a reduced cone under `WF_vars(Next)`, which the set does not decide. A give-up of the engine at a limit compares nothing |
 //! | a safety cone with value classes: each choice of a column only literal atoms read cut to one value per class (`lifecycle/classes.rs`, rule Q1), decided only where nothing else decides the cone | the cone itself: on each cone whose plain run ended before a cap and that the rewrite changes, the rewritten cone's run violates the same checks, ends the same way, and holds at most the cone's states, counted as `value_classes` |
@@ -136,6 +138,10 @@ pub(crate) enum Twin {
     SymbolicPartition,
     SymbolicGroups,
     SymbolicCollect,
+    /// One number a node of the engine's diagram, and one result a pair of `union`.
+    SymbolicNodes,
+    /// The moves of projections asked ahead that the closed set does not hold, dropped.
+    SymbolicUnreached,
     SymbolicClassMoves,
     SymbolicInvariants,
     SymbolicVacuity,
@@ -156,7 +162,7 @@ pub(crate) enum Twin {
     DraftMoves,
 }
 
-const TWINS: [(Twin, &str); 67] = [
+const TWINS: [(Twin, &str); 69] = [
     (Twin::EachEnabled, "each_enabled"),
     (Twin::EnableMask, "enable_mask"),
     (Twin::Seen, "seen"),
@@ -208,6 +214,8 @@ const TWINS: [(Twin, &str); 67] = [
     (Twin::SymbolicPartition, "symbolic_partition"),
     (Twin::SymbolicGroups, "symbolic_groups"),
     (Twin::SymbolicCollect, "symbolic_collect"),
+    (Twin::SymbolicNodes, "symbolic_nodes"),
+    (Twin::SymbolicUnreached, "symbolic_unreached"),
     (Twin::SymbolicClassMoves, "symbolic_class_moves"),
     (Twin::SymbolicInvariants, "symbolic_invariants"),
     (Twin::SymbolicVacuity, "symbolic_vacuity"),

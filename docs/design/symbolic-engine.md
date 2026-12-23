@@ -251,10 +251,21 @@ nodes, and its closed set needs far fewer.
 - **What was asked is held once,** as a diagram per group over the shared one, which the
   certificate reads (`Asks::Sets`). The table of rows the rounds keep held 5.6 GB of that
   cone's 5.8 at five instances.
-- **What can be worked out again is dropped.** The memos of the walks and of `union` are
-  emptied past 2^24 entries (`Live::forget`). The memos of saturated nodes and images stay.
-  Dropping those too, with every node that no set in the making holds, kept the cone at four
-  instances to 0.3 GB, but the pass made over 12 times the nodes and had not ended.
+- **Small sets of projections are asked ahead.** A group with at most 2,000 projections that
+  its guards do not rule out is asked all of them before the first node is saturated
+  (`Live::ask_every`). The moves are then there from the start, so no node is saturated under a
+  part of them, and no walk looks for the group's projections. The closed set may not hold some
+  of what was asked, and the readers take every move learned as one the set has, so the moves of
+  those projections are dropped at the end (`Live::drop_unreached`): states drawn from the set
+  find most of the projections it holds, and one walk of its nodes finds the rest.
+- **The diagram is one array.** A node is its level, a mark and its children side by side
+  (`mdd.rs`), filed in an open table of 8 bytes an entry. The mark holds what a node saturates
+  to, so no memo does.
+- **What can be worked out again may be forgotten.** The memos of the images, of `union` and of
+  the certificate are tables where an entry takes the place of an earlier one, up to 2^24, 2^22
+  and 2^23 places. The memos of the walks are emptied past 2^24 entries (`Live::forget`).
+  Dropping the nodes that no set in the making holds was tried: the pass made over 12 times the
+  nodes and had not ended.
 - **What it leaves.** The groups are split into their bindings and ways from the start. Once
   the set is closed the relations the readers read are built once, from every move learned
   (`Live::finish`): relations built before would lack the moves the pass learned, and a reader
@@ -271,8 +282,25 @@ nodes, and its closed set needs far fewer.
   | the same, five instances | 502,924,816,660,981,736,526,807 | not run | not decided at 5 × 10^8 units | 359 M units, 942 s, 9.5 GB, at `--memory 8GiB --work 1000000000`, beside builds and tests |
   | oidc-auth `Interaction`, three instances | 49,199,418,898,676,045 | engine out of memory after 188 s, then no result from BFS when stopped at 1,200 s | 61 M units, 127 s, 3.17 GB | 37 M units, 81 s, 1.98 GB |
 
-  At five instances the pass held 5.8 GiB of its pool, so the cone does not fit in 5 GiB, and the
-  process holds more than the pool counts ([the engine's own memory](#the-engines-own-memory)). The set took 441 s, its certificate 93 s, and the deadlock
+  With the order searched for ([Variable order](#variable-order)), the projections asked ahead,
+  the diagram in one array and explicit BFS stopped early
+  ([Where the count is not known](#where-explicit-bfs-can-finish)), against main before those,
+  the same options and machine, one command at a time, one run each (2026-12-23):
+
+  | Run | Before | After | Time | Memory |
+  |---|---|---|---:|---:|
+  | insurance-claim-ops `Investigation`, three instances | 19.7 s, 0.26 GB | 1.5 s, 0.07 GB | 13 times | 3.7 times |
+  | the same, four instances | 61.2 s, 1.49 GB | 5.5 s, 0.18 GB | 11 times | 8.3 times |
+  | the same, five instances | 942 s, 9.5 GB, at `--memory 8GiB --work 1000000000` (the table above) | 178 M units, 95 s, 1.20 GB | 9.9 times | 7.9 times |
+  | oidc-auth `Interaction`, three instances | 80.1 s, 1.97 GB | 7.9 s, 0.13 GB | 10 times | 15 times |
+
+  So a pool of 5 GiB, which held at most the 1.24 × 10^18 states of four instances, now holds the
+  5.03 × 10^23 of five with room to spare. insurance-claim-ops at the default bounds, whose
+  guard-stopped cones explicit BFS ends, takes up to a tenth longer (18.1 s to 19.8 s at four
+  threads): the count that tells whether it can end finds nothing there.
+
+  At five instances the pass then held 5.8 GiB of its pool, so the cone did not fit in 5 GiB, and the
+  process held more than the pool counts ([the engine's own memory](#the-engines-own-memory)). The set took 441 s, its certificate 93 s, and the deadlock
   reader most of the rest of the cone's 735 s. Its count is past 2^64, where the run took a
   count for one past the state cap; with no `--max-states` a count has no cap now
   (`Caps::most_counted`).
@@ -282,6 +310,8 @@ nodes, and its closed set needs far fewer.
   is counted by no twin, but by explicit BFS where it runs beside. The rounds ask what the
   guards rule out, and `symbolic_blocked` asks the move generator each projection of the
   closed set that they do, up to 10,000 a group, which must have no move.
+  `symbolic_unreached` holds the moves kept to one projection of the closed set per group, and
+  `symbolic_nodes` the diagram's nodes and unions to maps that forget nothing.
   `RDRA_ISH_FORCE_LIVE`, in a `shadow` build alone, starts the pass at the initial states of
   every cone, so that small cones run it.
 
@@ -470,7 +500,7 @@ them whether a cone ends within the work budget and the memory pool. It changes 
 count: each round asks the same projections in any order, so `calls`, `rounds` and the count
 after each round are the same, and only the diagram's nodes differ.
 
-- **Four orders.** FORCE (`order.rs`) moves each cell to the mean of the centres of the
+- **Four orders by rule.** FORCE (`order.rs`) moves each cell to the mean of the centres of the
   supports that hold it. It is a local search, and which local minimum it finds depends on
   the supports it moves the cells by:
   - `Order::Actions`: each action's whole support, every slot of each variable its params and
@@ -496,10 +526,32 @@ after each round are the same, and only the diagram's nodes differ.
   the actions' whole supports span the fewest levels in all, the sum over the supports of the
   levels between their top and bottom cell: the cost FORCE lowers. A tie puts `Actions` first.
   It is a function of the system alone.
-- **The orders take turns.** No score told which order wins. On insurance-claim-ops'
+- **One order by search.** What no rule foretells can be tried on a small system
+  (`learn/search.rs`). The moves whose bindings name the first two slots of each entity alone
+  close a set in milliseconds, and an order's weight is the work that takes
+  (`Order::Searched`).
+  - **An order** is a sequence of blocks of variables. A block lays its variables out a slot at a
+    time, so a block of one keeps the variable's slots together and a block of an entity's
+    variables keeps its rows together. The search starts at `Rows`, one block an entity.
+  - **A try** moves a variable beside one it is read or written with, drawn by the nodes made at
+    it, or moves, cuts or joins blocks. Eight tries are weighed side by side, each up to the best
+    weight so far, and the draws come from a fixed seed, so the order found depends neither on
+    the machine nor on its threads.
+  - **Search and pass take turns.** The first order runs for 200,000 units, which closes a small
+    set. Then comes a search of up to 8 M units and a pass of 8 M in the order it found, then a
+    search of 16 M and a pass of 32 M, and so on. The second search weighs on three slots: at
+    five instances of insurance-claim-ops the order that was best on two made more work on three
+    and four than `Rows` did. A pass goes on where it stopped unless the search has found an order
+    a tenth lighter. Compared on two slots, a pass in the order of the first search was kept
+    after the second search had found a better one, and the cone took over 400 s in place of 95.
+  - **Where it does not apply.** An entity needs more than two slots, and a cone learned split
+    ([the recanon split](#the-recanon-split)) is not searched on. The search and its passes leave
+    a quarter of the budget to the orders by rule.
+- **The orders by rule take turns** where the search gave none that closed the set. No score told
+  which order wins. On insurance-claim-ops'
   `Investigation` at three instances the order of `Order::of` makes 289 k nodes and `Ways` 828 k;
   on oidc-auth it is the other way round, by more; and the sets of the first rounds do not foretell
-  it. So past the cost guard the orders take turns (`learn::reach_among`): each pass goes on for a
+  it. So past the cost guard the orders take turns (`learn::in_turns`): each pass goes on for a
   share of work, 8 M units at first and four times as much each time round, then waits with its
   memos, and the first to close the set ends the race. They share one work budget, and the work of
   all counts. The second time round they go by the states each reached in the first, most first,
@@ -974,6 +1026,14 @@ cap of the cost cap or `Room::most_states`, whichever is less, and a pool carved
 with half the command's room. The cost cap is the time term of such a run: the rule cannot
 tell whether explicit BFS ends it, and past 8,000,000 states the engine without the guard
 was the cheaper route on every model measured (below).
+
+**Counted first.** Before that run the engine counts states without its guard for at most
+300,000 units of work, half a second at most (`symbolic::holds_over`). A saturated node holds
+states that are all reachable, so a pass that has not ended gives a lower bound. When that
+already passes the caps, no run under them would end, so explicit BFS runs to 10,000 states only
+and the engine takes over (`TransitionSystem::run_capped`). The sets of 10^12 states and more
+measured pass 8,000,000 within 0.15 s. Running BFS to 8,000,000 states first took 13 to 20 s on
+each.
 
 - **It ends.** The run is the cone's run, as is a run that stops once every check fails or at
   a cap of its own (`--max-states`). The cone prints what it printed before.

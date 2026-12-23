@@ -7,7 +7,7 @@ use super::WholeRun;
 use crate::state_findings::{render_violation, Finding, TraceSource};
 use crate::tlc_output::Outcome;
 use rdra_ish_core::lifecycle::{
-    guard_capped, Alone, Caps, Checks, Closure, ClosureSkip, ComponentRun, Diag, EngineStop, EntId,
+    Alone, Capped, Caps, Checks, Closure, ClosureSkip, ComponentRun, Diag, EngineStop, EntId,
     ExploredVerdict, HavocCut, LeftToBfs, NotChecked, OrbitRun, PropertyVerdict, QuotientCache,
     Recheck, RunEnd, Scope, Selection, Severity, StateDiag, StoredRun, Subject, Target,
     TargetExploration, TransitionSystem, Undecided, UndecidedWhy, WorkStop, CLOSURE_MOVES,
@@ -1413,9 +1413,11 @@ pub(super) fn bfs_cones(
                 true => caps,
                 false => caps.until_all_violated(),
             };
-            let capped = guard_capped(&me.system, own);
-            let run = me.system.clone().run(capped);
-            let past = run.past_room(capped, own);
+            let Capped {
+                run,
+                caps: capped,
+                past,
+            } = (me.system).run_capped(own, |caps| me.system.clone().run(caps));
             let memory = !past && alone && crowded(&run);
             match (past || memory, to_end) {
                 (false, false) => return Ok(plain(at, capped, run)),

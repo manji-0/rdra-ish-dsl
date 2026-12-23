@@ -1,6 +1,7 @@
 //! Exploration per target: each entity view and each constraint verdict is computed on the
 //! cone it reads, and identical cones are explored once.
 
+use std::borrow::Borrow;
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::sync::Arc;
@@ -92,17 +93,13 @@ impl ConePlan {
         // A run under `guard_capped` stopped there.
         let mut tried = false;
         if matches!(got, Err(left) if left.why.cost()) {
-            let caps = guard_capped(&self.system, self.caps);
-            let capped = (self.system.clone()).run_checking(caps, self.checks.clone());
-            let past = capped.past_room(caps, self.caps);
-            let memory = !past && met_memory_limit(&capped);
+            let run = |caps| (self.system.clone()).run_checking(caps, self.checks.clone());
+            let Capped { run, past, .. } = self.system.run_capped(self.caps, run);
+            let memory = !past && met_memory_limit(&run);
             if !past && !memory {
-                return Explored {
-                    run: capped,
-                    set: None,
-                };
+                return Explored { run, set: None };
             }
-            drop(capped);
+            drop(run);
             tried = past;
             got = match memory {
                 true => decide(&self, Engine::MemoryLimit),
@@ -293,6 +290,42 @@ pub(super) fn met_memory_limit(run: &ComponentRun) -> bool {
 pub fn guard_capped(ts: &TransitionSystem, caps: Caps) -> Caps {
     let graph = !caps.stop_when_all_violated;
     super::symbolic::Room::of(caps).capped(ts, caps, graph)
+}
+
+/// The states of the run `TransitionSystem::run_capped` makes of a system too large to end.
+const FIRST_STATES: usize = 10_000;
+
+/// The explicit run of a system the engine's cost guard stopped (`TransitionSystem::run_capped`).
+pub struct Capped<R> {
+    pub run: R,
+    /// The caps it ran under.
+    pub caps: Caps,
+    /// It stopped where explicit BFS cannot finish the system (`ComponentRun::past_room`).
+    pub past: bool,
+}
+
+impl TransitionSystem {
+    /// The explicit run of this system, whose own caps are `caps`, once the engine's cost
+    /// guard stopped it: `run` under `guard_capped`. The engine counts states for a moment
+    /// first. When they are already more than `guard_capped` lets a run hold, no run under
+    /// those caps would end, and the one made stops at `FIRST_STATES` states.
+    pub fn run_capped<R: Borrow<ComponentRun>>(
+        &self,
+        caps: Caps,
+        run: impl FnOnce(Caps) -> R,
+    ) -> Capped<R> {
+        let mut capped = guard_capped(self, caps);
+        if capped.states < caps.states && super::symbolic::holds_over(self, caps, capped.states) {
+            capped.states = capped.states.min(FIRST_STATES);
+        }
+        let run = run(capped);
+        let past = run.borrow().past_room(capped, caps);
+        Capped {
+            run,
+            caps: capped,
+            past,
+        }
+    }
 }
 
 impl ComponentRun {

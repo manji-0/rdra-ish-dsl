@@ -79,3 +79,38 @@ invariant(Order).when(status == draft).then(paid_at == none).label("下書きに
         [CheckOutcome::Undecided, CheckOutcome::Undecided]
     );
 }
+
+/// Two rows of `k` Bool columns, each set and cleared alone: `1 + 2^k + 2^2k` states.
+fn switches(k: usize) -> TransitionSystem {
+    let mut src = String::from("entity Panel \"パネル\" {\n  id: Int @pk\n");
+    for i in 0..k {
+        src += &format!("  b{i}: Bool @default(false)\n");
+    }
+    src += "}\nusecase Place \"設置\"\ncreates(Place, Panel)\n";
+    for i in 0..k {
+        src += &format!(
+            "usecase On{i} \"入{i}\"\nusecase Off{i} \"切{i}\"\n\
+             updates(On{i}, Panel)\nupdates(Off{i}, Panel)\n\
+             sets(On{i}, Panel.b{i} == true)\nsets(Off{i}, Panel.b{i} == false)\n"
+        );
+    }
+    system_from(&src, Bounds::VERIFY)
+}
+
+/// A system the engine's cost guard stopped runs up to the states explicit BFS can finish, and
+/// to a few of them alone where the engine counts more.
+#[test]
+fn a_capped_run_stops_early_where_it_cannot_end() {
+    let ran = |k| {
+        let ts = switches(k);
+        let run = |c| ts.clone().run(c);
+        let got = ts.run_capped(Caps::new(usize::MAX, usize::MAX), run);
+        assert_eq!(got.run.complete, !got.past, "{k}");
+        (got.run.states.len(), got.caps.states, got.past)
+    };
+    let (states, cap, past) = ran(6);
+    assert_eq!((states, past), (1 + (1 << 6) + (1 << 12), false));
+    let (states, few, past) = ran(16);
+    assert_eq!((states, past), (few, true));
+    assert!(few < cap, "{few} {cap}");
+}

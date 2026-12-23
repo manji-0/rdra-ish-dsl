@@ -48,10 +48,12 @@ mod blocked;
 mod covers;
 mod live;
 mod reference;
+mod search;
 mod split;
 
 pub(super) use covers::{every_asked, Asks};
 use live::Live;
+use search::Search;
 pub(super) use split::{compose, Split};
 
 /// Why the engine gave up on a system.
@@ -78,6 +80,8 @@ pub(crate) enum GaveUp {
     Class,
     /// The engine's work passed what explicit BFS would spend on the set (`over_cost`).
     Cost,
+    /// The set has more rows on the cells its caller reads than the caller takes (`Rows`).
+    Rows,
     /// The run's memory pool refused what the engine's structures would hold (`meter.rs`).
     Memory,
 }
@@ -491,6 +495,22 @@ pub(crate) enum Order {
     /// Each row's cells side by side, the rows of an entity side by side: the entities and the
     /// cells of a row as they come in the actions' order.
     Rows,
+    /// The order found by trying orders on a small part of the system (`search.rs`), which no
+    /// other tells: whoever lays cells out so has them (`Lay`).
+    Searched,
+}
+
+/// An order, and the cells top first where it was searched for.
+#[derive(Clone, Copy, Debug)]
+struct Lay<'c> {
+    order: Order,
+    cells: Option<&'c [usize]>,
+}
+
+impl From<Order> for Lay<'_> {
+    fn from(order: Order) -> Self {
+        Lay { order, cells: None }
+    }
 }
 
 impl Order {
@@ -514,9 +534,29 @@ impl Order {
     pub(crate) fn all(ts: &TransitionSystem) -> Vec<Order> {
         match Order::of(ts) {
             _ if actions_only() => vec![Order::Actions],
-            Order::Bindings => vec![Order::Bindings, Order::Rows, Order::Ways, Order::Actions],
-            first => vec![first, Order::Rows, Order::Ways],
+            Order::Bindings => vec![
+                Order::Bindings,
+                Order::Rows,
+                Order::Ways,
+                Order::Actions,
+                Order::Searched,
+            ],
+            first => vec![first, Order::Rows, Order::Ways, Order::Searched],
         }
+    }
+}
+
+impl Order {
+    /// The cells of `ts` top first in each order that is not searched for, and in `Rows`.
+    fn laid(ts: &TransitionSystem) -> (Vec<Vec<usize>>, Vec<usize>) {
+        let (groups, supports): (Vec<Group>, Vec<Vec<usize>>) = Group::of(ts).into_iter().unzip();
+        let flat = Layout::of(ts, &supports);
+        let rows = by_rows(ts, &flat);
+        let bindings = Layout::of(ts, &binding_supports(ts, &groups, &supports)).top_first;
+        let ways = way_reads(ts, &groups, &supports, &flat);
+        let actions = flat.top_first.clone();
+        let ways = super::order::sift(flat.top_first, &ways);
+        (vec![rows.clone(), ways, bindings, actions], rows)
     }
 }
 
@@ -799,23 +839,206 @@ pub(super) fn reach_among(
     memory: Option<&'static MemoryPool>,
     seen: &mut u128,
 ) -> Result<Reached, GaveUp> {
-    let got = turns(ts, budget, orders, memory, seen);
-    #[cfg(feature = "shadow")]
-    reference::twins(
-        ts,
-        budget,
-        refinement(),
-        got.as_ref().map_or(orders[0], |r| r.order),
-        &got,
-    );
-    got
+    reach_within(ts, budget, orders, memory, seen, None)
 }
 
 /// An order in the running: its pass once begun.
 type Run<'a> = (Order, Option<Box<Live<'a>>>);
 
-/// `reach_among`, not held to its twins.
+/// What the caller takes of a set: at most `most` distinct rows of it on `cells`.
+#[derive(Clone, Copy)]
+pub(super) struct Rows<'c> {
+    pub(super) cells: &'c [usize],
+    pub(super) most: usize,
+}
+
+/// `reach_among`, or `GaveUp::Rows` where the search for an order (`by_search`) already met more
+/// rows than the caller takes. A set it let through may hold more too.
+pub(super) fn reach_within(
+    ts: &TransitionSystem,
+    budget: Budget,
+    orders: &[Order],
+    memory: Option<&'static MemoryPool>,
+    seen: &mut u128,
+    rows: Option<Rows>,
+) -> Result<Reached, GaveUp> {
+    let got = turns(ts, budget, orders, memory, seen, rows);
+    #[cfg(feature = "shadow")]
+    {
+        let first = orders.iter().find(|&&o| o != Order::Searched);
+        let lay = match &got {
+            Ok(r) => Some(Lay {
+                order: r.order,
+                cells: Some(&r.top_first),
+            }),
+            Err(_) => first.map(|&o| o.into()),
+        };
+        if let Some(lay) = lay {
+            reference::twins(ts, budget, refinement(), lay, &got);
+        }
+    }
+    got
+}
+
+/// `reach_within`, not held to its twins: `by_search` first where `orders` allow it, then the
+/// other orders in turns.
 fn turns(
+    ts: &TransitionSystem,
+    budget: Budget,
+    orders: &[Order],
+    memory: Option<&'static MemoryPool>,
+    seen: &mut u128,
+    rows: Option<Rows>,
+) -> Result<Reached, GaveUp> {
+    let given: Vec<Order> = (orders.iter().copied())
+        .filter(|&o| o != Order::Searched)
+        .collect();
+    let (mut spent, mut why) = (0, GaveUp::Nodes);
+    if given.len() < orders.len() {
+        match by_search(ts, budget, given.first(), memory, (seen, &mut spent), rows) {
+            Err(e @ (GaveUp::Budget | GaveUp::Nodes | GaveUp::Ids | GaveUp::Memory)) => why = e,
+            got => return got,
+        }
+    }
+    if given.is_empty() {
+        return Err(why);
+    }
+    let left = Budget {
+        work: budget.work.saturating_sub(spent),
+        ..budget
+    };
+    in_turns(ts, left, &given, memory, seen).map(|mut r| {
+        r.work += spent;
+        r
+    })
+}
+
+/// The work the first order may do before the search: a set that closes within it takes well
+/// under a second in any order.
+const BEFORE_SEARCH: u128 = 200_000;
+
+/// The work of the first search, about a second on one core; each later one may do twice as much
+/// as the one before.
+const SEARCHING: u128 = 8_000_000;
+
+/// The most the first search does, in orders of the best one's weight, as more found little;
+/// each later one may weigh four times as many.
+const TRIES: u128 = 100;
+
+/// How many times the engine searches before the pass has the rest.
+const SEARCHES: u32 = 3;
+
+/// The set closed in an order searched for on a small part of the system (`search.rs`), or in
+/// `first` where that takes little; `spent` is raised by the work done. The search and the pass
+/// take turns, each longer than the last, so a set pays for a search in proportion to what it
+/// takes to close. A pass goes on where it stopped unless the search found an order a tenth
+/// lighter: what the turns before did is a fraction of the next one.
+///
+/// It leaves a quarter of the budget to the other orders, and gives up at `GaveUp::Nodes` where
+/// the system is not one to search on.
+fn by_search(
+    ts: &TransitionSystem,
+    budget: Budget,
+    first: Option<&Order>,
+    memory: Option<&'static MemoryPool>,
+    (seen, spent): (&mut u128, &mut u128),
+    takes: Option<Rows>,
+) -> Result<Reached, GaveUp> {
+    let most = budget.work - budget.work / 4;
+    let (mut unguarded, mut counted) = (budget, 0);
+    if let Some(&first) = first {
+        let begun = rounds(ts, budget, refinement(), first.into(), memory, &mut counted);
+        *seen = counted.max(*seen);
+        match begun? {
+            Begun::Closed(r) => return Ok(*r),
+            Begun::Live(mut live) => {
+                let got = live.go(BEFORE_SEARCH.min(most));
+                *spent += live.work();
+                match got {
+                    Ok(()) => return live.finish(),
+                    Err(why) if !why.at_work() => return Err(why),
+                    Err(_) => *seen = live.seen().max(*seen),
+                }
+            }
+        }
+        // The rounds ask the same projections in any order, so the guard, which let this order
+        // through, lets the others through.
+        unguarded.cost = false;
+    }
+    if Split::applies_to(ts) {
+        return Err(GaveUp::Nodes);
+    }
+    let (given, rows) = Order::laid(ts);
+    let Some((mut search, took)) = Search::new(ts, given, rows, memory, takes) else {
+        return Err(GaveUp::Nodes);
+    };
+    *spent += took;
+    if search.over {
+        return Err(GaveUp::Rows);
+    }
+    let mut pass: Option<(Box<Live>, Vec<usize>)> = None;
+    for i in 0..=SEARCHES {
+        let left = |spent: u128, pass: &Option<(Box<Live>, Vec<usize>)>| {
+            most.saturating_sub(spent + pass.as_ref().map_or(0, |(live, _)| live.work()))
+        };
+        let searching = (SEARCHING << i).min((TRIES << (2 * i)) * search.lightest());
+        if i == 1 {
+            *spent += search.deepen(memory);
+        }
+        if i < SEARCHES {
+            *spent += search.go(searching.min(left(*spent, &pass)));
+        }
+        let cells = search.best();
+        if pass.as_ref().is_some_and(|(_, was)| search.beats(was)) {
+            *spent += search.lightest();
+            *spent += pass.take().map_or(0, |(live, _)| live.work());
+        }
+        let (live, _) = match &mut pass {
+            Some(pass) => pass,
+            none => {
+                let own = Budget {
+                    work: most.saturating_sub(*spent),
+                    ..unguarded
+                };
+                let lay = Lay {
+                    order: Order::Searched,
+                    cells: Some(&cells),
+                };
+                match rounds(ts, own, refinement(), lay, memory, &mut counted)? {
+                    Begun::Closed(mut r) => {
+                        r.work += *spent;
+                        return Ok(*r);
+                    }
+                    Begun::Live(live) => none.insert((live, cells)),
+                }
+            }
+        };
+        let turn = match i < SEARCHES {
+            true => live.work() + (TURN << (2 * i)),
+            false => u128::MAX,
+        };
+        let got = live.go(turn.min(most.saturating_sub(*spent)));
+        match got {
+            Ok(()) => {
+                let (live, _) = pass.expect("a pass begun");
+                let mut r = live.finish()?;
+                r.work += *spent;
+                return Ok(r);
+            }
+            Err(why) if why.at_work() && left(*spent, &pass) > 0 => {}
+            Err(why) => {
+                let (live, _) = pass.expect("a pass begun");
+                *seen = live.seen().max(*seen);
+                *spent += live.work();
+                return Err(why);
+            }
+        }
+    }
+    unreachable!("the last pass has the rest of the budget")
+}
+
+/// The set closed in the first of `orders` that closes it, the orders taking turns.
+fn in_turns(
     ts: &TransitionSystem,
     mut budget: Budget,
     orders: &[Order],
@@ -864,7 +1087,7 @@ fn turns(
                     ..budget
                 };
                 let mut counted = 0;
-                let begun = rounds(ts, own, refinement(), order, memory, &mut counted);
+                let begun = rounds(ts, own, refinement(), order.into(), memory, &mut counted);
                 *seen = counted.max(*seen);
                 match begun {
                     Ok(Begun::Closed(mut r)) => {
@@ -958,7 +1181,7 @@ fn forced_live() -> bool {
 
 /// `reach`, with `Group::of`'s groups split into groups per binding as `refine` says, the
 /// cells in `order`, and no pool. The cells' order does not depend on `refine`.
-#[cfg(any(test, feature = "shadow"))]
+#[cfg(test)]
 pub(super) fn reach_with(
     ts: &TransitionSystem,
     budget: Budget,
@@ -969,7 +1192,7 @@ pub(super) fn reach_with(
 }
 
 /// `reach_with`, charged to `memory`, with `seen` as `reach_seen` sets it.
-#[cfg(any(test, feature = "shadow"))]
+#[cfg(test)]
 pub(super) fn reach_refined(
     ts: &TransitionSystem,
     budget: Budget,
@@ -978,7 +1201,20 @@ pub(super) fn reach_refined(
     memory: Option<&'static MemoryPool>,
     seen: &mut u128,
 ) -> Result<Reached, GaveUp> {
-    match rounds(ts, budget, refine, order, memory, seen)? {
+    reach_laid(ts, budget, refine, order.into(), memory, seen)
+}
+
+/// `reach_refined`, with the cells laid out as `lay` says.
+#[cfg(any(test, feature = "shadow"))]
+fn reach_laid(
+    ts: &TransitionSystem,
+    budget: Budget,
+    refine: Refine,
+    lay: Lay,
+    memory: Option<&'static MemoryPool>,
+    seen: &mut u128,
+) -> Result<Reached, GaveUp> {
+    match rounds(ts, budget, refine, lay, memory, seen)? {
         Begun::Closed(r) => Ok(*r),
         Begun::Live(mut live) => {
             live.go(budget.work)?;
@@ -1003,7 +1239,7 @@ fn rounds<'a>(
     ts: &'a TransitionSystem,
     budget: Budget,
     refine: Refine,
-    order: Order,
+    lay: Lay,
     memory: Option<&'static MemoryPool>,
     seen: &mut u128,
 ) -> Result<Begun<'a>, GaveUp> {
@@ -1021,7 +1257,12 @@ fn rounds<'a>(
     let mut scratch = meter.slot(Part::Scratch);
     let w = ts.width;
     let (mut groups, supports): (Vec<Group>, Vec<Vec<usize>>) = Group::of(ts).into_iter().unzip();
+    let order = lay.order;
     let layout = match order {
+        Order::Searched => {
+            let cells = lay.cells.expect("the cells a search laid out");
+            Layout::ordered(ts, cells.to_vec())
+        }
         Order::Actions => Layout::of(ts, &supports),
         Order::Rows => {
             let flat = Layout::of(ts, &supports);
@@ -1076,11 +1317,7 @@ fn rounds<'a>(
     if !inits.iter().all(|s| in_domain(&s.0)) {
         return Err(GaveUp::OutOfDomain);
     }
-    let mut rows: Vec<Vec<u8>> = (inits.iter())
-        .map(|s| layout.top_first.iter().map(|&c| s.0[c]).collect())
-        .collect();
-    rows.sort_unstable();
-    let mut cur = m.of_rows(&rows.iter().map(Vec::as_slice).collect::<Vec<_>>());
+    let mut cur = initial_set(ts, &layout, &mut m);
     let mut learner = Learner::new(ts, &layout.dom, inits.first());
     let (mut rels, mut roots) = (Rels::new(), Vec::new());
     // The moves a split event's class part misses, of the last relations built (`split.rs`).
@@ -1286,8 +1523,17 @@ fn rounds<'a>(
     learned.reached(spent).map(|r| Begun::Closed(Box::new(r)))
 }
 
+/// The initial states of `ts` in `m`, a diagram laid out as `layout`.
+fn initial_set(ts: &TransitionSystem, layout: &Layout, m: &mut Mdd) -> u32 {
+    let mut rows: Vec<Vec<u8>> = (ts.initial_states().iter())
+        .map(|s| layout.top_first.iter().map(|&c| s.0[c]).collect())
+        .collect();
+    rows.sort_unstable();
+    m.of_rows(&rows.iter().map(Vec::as_slice).collect::<Vec<_>>())
+}
+
 /// What the engine asked and built so far on the way to a set.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct Before {
     calls: usize,
     recanon_calls: usize,
@@ -1571,8 +1817,25 @@ impl<'a> Learner<'a> {
 
     /// Drops what was learned of group `gi`, whose group per binding takes its place.
     fn forget(&mut self, gi: usize) {
-        self.events.retain(|e| e.group != gi);
-        self.loops.retain(|(g, ..)| *g != gi);
+        self.retain(|g, _| g != gi);
+    }
+
+    /// The group and the projection of every move.
+    #[cfg(any(test, feature = "shadow"))]
+    fn keys(&self) -> Vec<(usize, Bytes)> {
+        let moves = (self.events.iter())
+            .flat_map(|e| e.tuples.iter().map(|(key, _)| (e.group, key.clone())));
+        let loops = self.loops.iter().map(|(g, _, key)| (*g, key.clone()));
+        moves.chain(loops).collect()
+    }
+
+    /// Drops every move but those `keep` holds for, by the group and the projection it is of.
+    fn retain(&mut self, keep: impl Fn(usize, &[u8]) -> bool) {
+        for e in &mut self.events {
+            e.tuples.retain(|(key, _)| keep(e.group, key));
+        }
+        self.events.retain(|e| !e.tuples.is_empty());
+        self.loops.retain(|(g, _, key)| keep(*g, key));
         self.event_of = (self.events.iter().enumerate())
             .map(|(i, e)| ((e.group, e.params.clone(), e.written.clone()), i))
             .collect();

@@ -54,7 +54,7 @@ impl Projector {
     }
 
     /// The projections `rows` onto the levels of `tail`, sorted.
-    fn of_rows(&mut self, rows: &[&[u8]], tail: u32) -> u32 {
+    pub(super) fn of_rows(&mut self, rows: &[&[u8]], tail: u32) -> u32 {
         if tail == NONE {
             return ONE;
         }
@@ -119,15 +119,32 @@ impl Asked {
     /// A group that reads `levels`, descending, and asked the rows `asked` of the tail that
     /// reads them.
     pub(super) fn of(m: &Mdd, pj: &mut Projector, levels: &[usize], asked: u32) -> Asked {
-        let top = m.dom(levels[0]);
+        Asked::new(m, pj, levels).but(pj, asked)
+    }
+
+    /// The same group, having asked the rows `asked` instead.
+    pub(super) fn but(&self, pj: &Projector, asked: u32) -> Asked {
         let done = match asked {
-            EMPTY => vec![EMPTY; top],
-            n => (0..top).map(|v| pj.p.kid(n, v)).collect(),
+            EMPTY => vec![EMPTY; self.done.len()],
+            n => pj.p.kids(n).to_vec(),
         };
-        Asked {
-            done,
-            ..Asked::new(m, pj, levels)
-        }
+        Asked { done, ..*self }
+    }
+
+    /// Takes `row`, over `whole`, the tail that reads every level of the group, as asked.
+    pub(super) fn add(&mut self, pj: &mut Projector, whole: u32, row: &[u8]) {
+        let one = pj.of_rows(&[row], whole);
+        let v = usize::from(row[0]);
+        self.done[v] = pj.p.union(self.done[v], pj.p.kid(one, v));
+    }
+
+    /// Whether the group asked `row`.
+    pub(super) fn holds(&self, pj: &Projector, row: &[u8]) -> bool {
+        let first = self.done[usize::from(row[0])];
+        ONE == (row[1..].iter()).fold(first, |n, &v| match n {
+            EMPTY => EMPTY,
+            n => pj.p.kid(n, usize::from(v)),
+        })
     }
 
     /// The rows asked, over `whole`, the tail that reads every level of the group.
@@ -144,8 +161,17 @@ impl Asked {
         }
     }
 
-    /// The projections of child `n` under value `v` of the top cell that were not asked, taken
-    /// as asked; `None` when the pool refused them (`scratch`) or a diagram is `full`.
+    /// The projections of child `n` under value `v` of the top cell that were not asked, below
+    /// it, taken as asked. Wrong once `pj.p` is `full`.
+    pub(super) fn take(&mut self, m: &Mdd, pj: &mut Projector, (v, n): (usize, u32)) -> u32 {
+        let done = self.done[v];
+        let new = pj.missing(m, n, self.below, done);
+        self.done[v] = pj.p.union(done, new);
+        new
+    }
+
+    /// The projections `take` takes, each a row; `None` when the pool refused them (`scratch`)
+    /// or a diagram is `full`.
     pub(super) fn fresh(
         &mut self,
         m: &Mdd,
@@ -153,9 +179,7 @@ impl Asked {
         (v, n): (usize, u32),
         scratch: &mut Slot,
     ) -> Option<Vec<Vec<u8>>> {
-        let done = self.done[v];
-        let new = pj.missing(m, n, self.below, done);
-        self.done[v] = pj.p.union(done, new);
+        let new = self.take(m, pj, (v, n));
         if pj.p.full {
             return None;
         }
@@ -290,6 +314,44 @@ impl Covers {
         });
         self.over |= !self.memo.put((n, set), c);
         c
+    }
+}
+
+impl Covers {
+    /// The way down from `n` to a row that `set` does not cover, its values by level in `row`:
+    /// the node from which any way on will do. `None` when `set` covers `n`, or once `over`.
+    pub(super) fn uncovered(
+        &mut self,
+        m: &Mdd,
+        pj: &Projector,
+        mut n: u32,
+        mut set: u32,
+        row: &mut [u8],
+    ) -> Option<u32> {
+        if self.covered(m, pj, n, set) {
+            return None;
+        }
+        loop {
+            let l = m.level(n);
+            let reads = self.sets[set as usize].1 == l;
+            let (v, below) = (0..m.dom(l))
+                .filter(|&v| m.kid(n, v) != EMPTY)
+                .find_map(|v| {
+                    let below = if reads {
+                        self.below(pj, set, v)
+                    } else {
+                        Some(set)
+                    };
+                    let covered = below.is_some_and(|d| self.covered(m, pj, m.kid(n, v), d));
+                    (!covered).then_some((v, below))
+                })?;
+            row[l] = id8(v);
+            n = m.kid(n, v);
+            match below {
+                Some(d) => set = d,
+                None => return Some(n),
+            }
+        }
     }
 }
 
