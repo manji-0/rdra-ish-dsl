@@ -29,7 +29,9 @@ list. Run it only when an item says it is needed, and say which item that was.
    output of the `changes` job) also runs the slow `codegen_*` tests. On main (scheduled or by
    hand) the `slow-tests` job runs the slow list, optimized with debug assertions (Cargo's
    `citest` profile), and `check` fails on any test outside the list that took over
-   10 s (`scripts/check-test-times.py`); on a pull request the same check only warns. The PR's checks,
+   10 s (`scripts/check-test-times.py`); on a pull request the same check only warns. CI reuses TLC's finished runs
+   (`scripts/tlc-memo/`) and skips Kani on files already proved; one run a day, or
+   `gh workflow run ci.yml -f fresh=true`, reuses nothing. The PR's checks,
    green on a head that contains the latest main, are the merge gate. Do not run these
    locally to gate a merge. Locally run only what Actions cannot: behaviour that differs on
    macOS (Actions runs on ubuntu).

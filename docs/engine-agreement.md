@@ -575,6 +575,11 @@ runners: `scripts/kani-shard.py K/6` takes one share of the list `cargo kani lis
 fails unless Kani verified every harness in it. A new harness needs no edit there; a time in
 its `SECONDS` table keeps the shares even.
 
+Once every shard has passed, the run keeps a mark under `scripts/kani-relevant.sh --digest`, a
+hash of the files on that list as the commit has them, and a later run with the same digest
+skips the job. A pull request sees the marks of `main` and its own. The skip rests on the list
+being whole, so once a day a run on `main` proves every harness whatever the digest.
+
 ### Adding a harness
 
 Before a harness lands, plant a bug in the code it proves, check that Kani fails on it, and

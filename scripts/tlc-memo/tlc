@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+"""TLC, with the answers of finished runs kept on disk.
+
+CI puts this directory first on PATH for the steps that run `rdra-ish ... --with-tlc`, with
+RDRA_TLC_MEMO naming the store. It runs the next `tlc` on PATH. A run TLC finished is kept
+under its key: that `tlc`'s store path (which names the jar and the JVM), the arguments but
+for -metadir, the .cfg, and the module with every module beside it that it names. The entry
+holds the whole key and a hit compares it. A run that did not finish, or that asks TLC for
+anything but a check (`-help`, `-dump`), is never kept. Without RDRA_TLC_MEMO this is `tlc`.
+tests/tlc_memo/mod.rs keeps the runs of the engine_equivalence test the same way.
+"""
+
+import ctypes
+import hashlib
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+DIR = b"<run-dir>"
+
+
+def real_tlc() -> str:
+    here = Path(__file__).resolve().parent
+    rest = [d for d in os.environ["PATH"].split(os.pathsep) if d and Path(d).resolve() != here]
+    found = shutil.which("tlc", path=os.pathsep.join(rest))
+    if not found:
+        sys.exit("tlc-memo: no other `tlc` on PATH")
+    return found
+
+
+def modules(root: Path) -> list[Path]:
+    """The module and, transitively, every module beside it that one of them names."""
+    found, queue = [], [root]
+    while queue:
+        path = queue.pop()
+        if path in found or not path.is_file():
+            continue
+        found.append(path)
+        words = set(re.findall(r"\w+", path.read_text()))
+        queue += sorted(p for p in path.parent.glob("*.tla") if p.stem in words)
+    return sorted(found)
+
+
+def key_of(tlc: str, args: list[str]) -> bytes | None:
+    if "-dump" in args or "-config" not in args or not args[-1].endswith(".tla"):
+        return None
+    kept = list(args)
+    if "-metadir" in kept:
+        at = kept.index("-metadir")
+        del kept[at : at + 2]
+    cfg, module = Path(args[args.index("-config") + 1]), Path(args[-1])
+    if not cfg.is_file() or not module.is_file():
+        return None
+    parts = [os.path.realpath(tlc).encode(), "\0".join(kept).encode(), cfg.read_bytes()]
+    for path in modules(module):
+        parts += [path.name.encode(), path.read_bytes()]
+    cwd = os.getcwd().encode()
+    return b"".join(b"%d\n%s\n" % (len(p), p) for p in (p.replace(cwd, DIR) for p in parts))
+
+
+def die_with_parent() -> None:
+    """Linux: `verify` stops a run with SIGKILL, which must stop the JVM too."""
+    if sys.platform == "linux":
+        ctypes.CDLL(None).prctl(1, signal.SIGKILL)
+
+
+def main() -> int:
+    tlc, args = real_tlc(), sys.argv[1:]
+    store = os.environ.get("RDRA_TLC_MEMO")
+    key = key_of(tlc, args) if store else None
+    if key is None:
+        os.execv(tlc, [tlc, *args])
+    root, cwd = Path(store), os.getcwd().encode()
+    entry = root / hashlib.sha256(key).hexdigest()[:32]
+    used = root / "used" / entry.name
+    used.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        if (entry / "key").read_bytes() == key:
+            out, err = ((entry / f).read_bytes().replace(DIR, cwd) for f in ("out", "err"))
+            code = int((entry / "code").read_text())
+            used.touch()
+            sys.stdout.buffer.write(out)
+            sys.stderr.buffer.write(err)
+            return code
+    except FileNotFoundError:
+        pass
+    run = subprocess.Popen(
+        [tlc, *args],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        preexec_fn=die_with_parent,
+    )
+    out, err = run.communicate()
+    sys.stdout.buffer.write(out)
+    sys.stderr.buffer.write(err)
+    if run.returncode >= 0 and re.search(rb"^Finished in ", out, re.M):
+        fresh = Path(tempfile.mkdtemp(prefix="tmp-", dir=root))
+        (fresh / "key").write_bytes(key)
+        (fresh / "out").write_bytes(out.replace(cwd, DIR))
+        (fresh / "err").write_bytes(err.replace(cwd, DIR))
+        (fresh / "code").write_text(str(run.returncode))
+        try:
+            fresh.rename(entry)
+        except OSError:
+            shutil.rmtree(fresh, ignore_errors=True)
+        used.write_text("new")
+    return run.returncode if run.returncode >= 0 else 128 - run.returncode
+
+
+if __name__ == "__main__":
+    sys.exit(main())

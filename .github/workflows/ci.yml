@@ -6,7 +6,14 @@ on:
   # `gh workflow run ci.yml --ref main`.
   schedule:
     - cron: '23 */3 * * *'
+    # Once a day (02:53 in Japan) a run that reuses nothing: see `fresh` under `changes`.
+    - cron: '53 17 * * *'
   workflow_dispatch:
+    inputs:
+      fresh:
+        description: Run every TLC job and every Kani proof again, reusing no kept answer
+        type: boolean
+        default: false
   pull_request:
     # labeled/unlabeled: adding or removing `no-verify` decides the verification jobs again.
     types: [opened, synchronize, reopened, labeled, unlabeled]
@@ -42,14 +49,24 @@ jobs:
     # test reads (the five domain samples' .rdra files and samples.txt): `check` then runs
     # the slow tests of the codegen_* binaries too. `lean` says whether the change touches the
     # Lean proofs, their check script or this workflow: the `lean` job then checks them.
+    #
+    # Two answers are kept from run to run, each under what it depends on. TLC's answer on a
+    # module is kept under the module, the cfg, the arguments and the TLC
+    # (crates/rdra-ish-cli/tests/tlc_memo/mod.rs, scripts/tlc-memo/tlc); the native checker
+    # it is compared with always runs. Kani's proofs are kept under the files they read
+    # (`scripts/kani-relevant.sh --digest`). Both rest on that list of inputs being whole, and
+    # TLC draws its fingerprint function anew on each run, so once a day (`fresh`) a run on
+    # main starts from no kept answer, whether or not main moved. Only main's runs keep TLC's.
     runs-on: ubuntu-latest
     permissions:
       actions: read
       contents: read
     outputs:
       run: ${{ steps.decide.outputs.run }}
+      fresh: ${{ steps.decide.outputs.fresh }}
       verify: ${{ steps.decide.outputs.verify }}
-      kani: ${{ steps.decide.outputs.kani }}
+      kani: ${{ steps.decide.outputs.kani == 'true' && steps.proved.outputs.cache-hit != 'true' }}
+      kani-digest: ${{ steps.decide.outputs.kani-digest }}
       code: ${{ steps.decide.outputs.code }}
       codegen: ${{ steps.decide.outputs.codegen }}
       nix: ${{ steps.decide.outputs.nix }}
@@ -64,13 +81,14 @@ jobs:
       - id: decide
         env:
           EVENT: ${{ github.event_name }}
+          FRESH: ${{ github.event.schedule == '53 17 * * *' || inputs.fresh == true }}
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           NO_VERIFY: ${{ contains(github.event.pull_request.labels.*.name, 'no-verify') }}
         # On a pull request HEAD is its merge into the base, so HEAD^1 is the base.
         run: |
           run=true
-          if [ "$EVENT" = schedule ]; then
+          if [ "$EVENT" = schedule ] && [ "$FRESH" != true ]; then
             # Skip when the last run on main that finished, scheduled or started by hand,
             # checked this same commit. A cancelled run does not count, so its commit is
             # checked again.
@@ -125,12 +143,22 @@ jobs:
             fi
           fi
           echo "run=$run" | tee -a "$GITHUB_OUTPUT"
+          echo "fresh=$FRESH" | tee -a "$GITHUB_OUTPUT"
+          echo "kani-digest=$(scripts/kani-relevant.sh --digest)" | tee -a "$GITHUB_OUTPUT"
           echo "verify=$verify" | tee -a "$GITHUB_OUTPUT"
           echo "kani=$kani" | tee -a "$GITHUB_OUTPUT"
           echo "code=$code" | tee -a "$GITHUB_OUTPUT"
           echo "codegen=$codegen" | tee -a "$GITHUB_OUTPUT"
           echo "nix=$nix" | tee -a "$GITHUB_OUTPUT"
           echo "lean=$lean" | tee -a "$GITHUB_OUTPUT"
+      - id: proved
+        # Whether a run already proved every harness on these files (`kani-proved` below).
+        if: steps.decide.outputs.kani == 'true' && steps.decide.outputs.fresh != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: kani-proved.txt
+          key: kani-proved-${{ steps.decide.outputs.kani-digest }}
+          lookup-only: true
 
   check:
     needs: changes
@@ -304,16 +332,15 @@ jobs:
     needs: changes
     if: needs.changes.outputs.verify == 'true'
     runs-on: ubuntu-latest
-    # Two parts on two runners, each building the CLI (about 4 minutes): `samples`, the
-    # samples with TLC and the cvc5 replay of their queries, which needs their dump; and
-    # `models`, the domain-sample reductions, the random models and the Lean certificates.
-    # As one job it took 31 to 36 minutes on a pull request (2026-12-19) and over 40 on
-    # main: the TLC seeds (about 9), the samples with TLC (8), the cvc5 replay (4) and the
-    # domain-sample reductions (7) among its steps.
+    # Four parts, each on a runner that builds what it runs (3 to 5 minutes): `samples`, the
+    # samples with TLC and the cvc5 replay of their queries, which needs their dump;
+    # `domain`, the domain-sample reductions, the group rules and the engine's budgets;
+    # `random`, the random models; and `certificates`, what Lean and Lemma 6 check of each
+    # reduction. As one part the last three took 35 minutes on main (run 51346766212).
     strategy:
       fail-fast: false
       matrix:
-        part: [samples, models]
+        part: [samples, domain, random, certificates]
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
@@ -324,7 +351,15 @@ jobs:
           # save leaves out what the other part builds.
           key: ${{ matrix.part }}
       - name: Build CLI
+        if: matrix.part == 'samples' || matrix.part == 'random'
         run: cargo build --release -p rdra-ish-cli
+      - name: TLC's kept answers
+        if: needs.changes.outputs.fresh != 'true' && (matrix.part == 'samples' || matrix.part == 'random' && github.event_name != 'pull_request')
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/tlc-memo
+          key: tlc-memo-${{ matrix.part }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: tlc-memo-${{ matrix.part }}-
       - name: The same, with TLC beside the native checker (--with-tlc)
         if: matrix.part == 'samples'
         # Every header line runs, each must match its header. TLC runs beside the native
@@ -340,7 +375,7 @@ jobs:
         env:
           RDRA_ISH_CHECK_LEMMAS: "1"
           RDRA_ISH_SMT_DUMP: ${{ runner.temp }}/smt-samples
-        run: scripts/verify-samples.sh --with-tlc --tlc-roots scripts/tlc-roots.txt target/release/rdra-ish
+        run: PATH="$PWD/scripts/tlc-memo:$PATH" RDRA_TLC_MEMO="$RUNNER_TEMP/tlc-memo" scripts/verify-samples.sh --with-tlc --tlc-roots scripts/tlc-roots.txt target/release/rdra-ish
         timeout-minutes: 20
       - name: cvc5 answers every query of the samples' proofs that z3 and it both decide as z3 does
         if: matrix.part == 'samples'
@@ -354,7 +389,7 @@ jobs:
             python3 -I scripts/smt-replay.py --self-check --min-agreed 20000 "$RUNNER_TEMP/smt-samples"
         timeout-minutes: 10
       - name: A reduced cone decides what its cone decides on the domain samples
-        if: matrix.part == 'models'
+        if: matrix.part == 'domain'
         run: |
           cargo test --release -p rdra-ish-core --lib reduced_domain_cones_decide_what_the_cones_decide
           cargo test --release -p rdra-ish-core --lib reduced_domain_cones_hold_each_fold_bit_where_its_action_runs
@@ -362,14 +397,14 @@ jobs:
           cargo test --release -p rdra-ish-core --lib case_fold_bits_hold_exactly_where_their_actions_run_past_slot_0
           cargo test --release -p rdra-ish-core --lib reduced_cones_step_as_their_cones_step
       - name: Each group rule has a witness, and the cost caps keep the verdict
-        if: matrix.part == 'models'
+        if: matrix.part == 'domain'
         # The witnesses run in the debug test step too, but for the one that enumerates up
         # to BRANCH_CAP arrangements a state, which takes minutes there. The snapshot of the
         # group rules is the witness of the rules kept without one of their own; it runs
         # here alone: about 3 s in release, a minute in debug.
         run: cargo test --release -p rdra-ish-core --lib -- symmetry::witnesses symmetry::snapshot
       - name: The symbolic engine's budgets, in release
-        if: matrix.part == 'models'
+        if: matrix.part == 'domain'
         # Seconds in release, 12 to 300 s each in debug (main runs 50785025109 and
         # 50906389438), so the debug test step skips them (scripts/diff-test.sh, release_only).
         run: >-
@@ -380,10 +415,10 @@ jobs:
           a_cone_past_its_cost_cap_runs_no_further_after_the_work_budget
           the_symbolic_engine_decides_a_cone_explicit_bfs_cannot_fit_in_memory_without_running_it
       - name: The reduced-unreduced comparison gets each saved output pair right
-        if: matrix.part == 'models'
+        if: matrix.part == 'random'
         run: python3 -I scripts/reduction-diff.py selfcheck
       - name: Reduced and unreduced verify agree on random models, and TLC agrees with both
-        if: matrix.part == 'models'
+        if: matrix.part == 'random'
         # On a pull request, the 522 seeds scripts/reduction-diff-pr-seeds.txt lists, without
         # TLC: the native reduced and unreduced runs alone take about a minute, so a PR
         # compares many more models than the 45 TLC seeds (#305). On main (scheduled
@@ -403,13 +438,14 @@ jobs:
             python3 -I scripts/reduction-diff.py run target/release/rdra-ish --fail-on-timeout \
               --min-compared 500 --min-reduced 200 --seeds @scripts/reduction-diff-pr-seeds.txt
           else
-            python3 -I scripts/reduction-diff.py run target/release/rdra-ish --fail-on-timeout --with-tlc \
+            PATH="$PWD/scripts/tlc-memo:$PATH" RDRA_TLC_MEMO="$RUNNER_TEMP/tlc-memo" \
+              python3 -I scripts/reduction-diff.py run target/release/rdra-ish --fail-on-timeout --with-tlc \
               --min-compared 40 --min-reduced 20 \
               --seeds 0,2,4,7,8,13,15,18,22,23,27,31,32,38,39,41,45,46,47,49,52,53,55,57,59,188,244,417,419,459,496,78,79,86,88,89,92,95,99,100,109,113,114,125,127
           fi
         timeout-minutes: 20
       - name: Every reduced cone of the random models steps as its cone steps (Lemma 6)
-        if: matrix.part == 'models'
+        if: matrix.part == 'certificates'
         # The 522 PR seeds, on both events: each seed's reduced cones whose unreduced cone
         # completes, checked step by step against it (core/reduce/lemma6.rs) by the ignored
         # core test the script drives; about 2 minutes locally. It counts the seeds with a reduced
@@ -420,16 +456,16 @@ jobs:
             --seeds @scripts/reduction-diff-pr-seeds.txt
         timeout-minutes: 15
       - id: elan
-        if: matrix.part == 'models'
+        if: matrix.part == 'certificates'
         uses: actions/cache@v4
         with:
           path: ~/.elan
           key: elan-4.3.0-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('proofs/lean/lean-toolchain') }}
       - name: Install elan
-        if: matrix.part == 'models' && steps.elan.outputs.cache-hit != 'true'
+        if: matrix.part == 'certificates' && steps.elan.outputs.cache-hit != 'true'
         run: curl -sSfL https://raw.githubusercontent.com/leanprover/elan/v4.3.0/elan-init.sh | sh -s -- -y --default-toolchain none
       - name: Every top-level split passes the Lean-checked Lemma 5, every flat run of X its partition check, every built system the slot syntax and the deep semantics, every refines verdict the Lean checker's
-        if: matrix.part == 'models'
+        if: matrix.part == 'certificates'
         # scripts/check-lean-certificates.sh dumps each split `split_with` returns (the ignored
         # core test `dump_lemma5_certificates`, built with release as the Lemma 6 step built
         # it), builds the checker whose soundness proofs/lean/RdraIsh/Lemma5Check.lean proves,
@@ -452,7 +488,7 @@ jobs:
         run: PATH="$HOME/.elan/bin:$PATH" scripts/check-lean-certificates.sh --profile release
         timeout-minutes: 35
       - name: Reduced and unreduced verify agree on random models with params on a stub
-        if: matrix.part == 'models'
+        if: matrix.part == 'random'
         # `--stubs` draws models whose reduction binds a param on a stub to any slot
         # (`bind_stub_params`, claims A8 and T9): a folded S action's `Triggered` param, and a
         # rise's `Parent`, `Existing` or `Triggered` param. Of the seeds above, one PR seed
@@ -468,22 +504,46 @@ jobs:
             --stubs --fail-on-timeout --seeds 0:25,26:31,32:45,46:68,69:74,75:100 \
             --min-compared 90 --min-reduced 85 --min-stub-fold 50 --min-stub-rise 40
         timeout-minutes: 10
+      - id: memo
+        name: Drop the answers no run asked for
+        if: (matrix.part == 'samples' || matrix.part == 'random') && github.event_name != 'pull_request'
+        run: scripts/tlc-memo/prune.sh "$RUNNER_TEMP/tlc-memo"
+      - name: Keep TLC's answers
+        if: steps.memo.outputs.changed == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/tlc-memo
+          key: tlc-memo-${{ matrix.part }}-${{ github.run_id }}-${{ github.run_attempt }}
 
   engine-equivalence:
-    # The longest check; a job of its own so it runs beside formal-verify.
+    # A job of its own so it runs beside formal-verify. With no kept answer of TLC's it is the
+    # longest check, about 25 minutes on a pull request and 35 on main.
     needs: changes
     if: needs.changes.outputs.verify == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v6
       - uses: cachix/install-nix-action@v31
       - uses: Swatinem/rust-cache@v2
+      - name: TLC's kept answers
+        if: needs.changes.outputs.fresh != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/tlc-memo
+          key: tlc-memo-engine-equivalence-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: tlc-memo-engine-equivalence-
       - name: Lifecycle BFS and TLC agree on every sample
         # RDRA_REQUIRE_TLC_BATCH: the TLC runs of up to 5,000 states go through the batch
         # JVMs (#310, the flake's `tlc-batch`), and the test fails when one of them falls
         # back to a process of its own, which would otherwise only show as a slower job.
-        run: RDRA_REQUIRE_TLC=1 RDRA_REQUIRE_TLC_BATCH=1 cargo test --release -p rdra-ish-cli --test engine_equivalence
+        # RDRA_TLC_BATCH=both, on main only: every such job runs in a batch JVM and again as a
+        # process with the same fingerprint and seed, failing on any difference
+        # (docs/engine-agreement.md, "Batch JVMs"). An answer main kept says that the two
+        # agreed on it, and one that does not say so is run again.
+        env:
+          RDRA_TLC_BATCH: ${{ github.event_name == 'pull_request' && '1' || 'both' }}
+        run: RDRA_TLC_MEMO="$RUNNER_TEMP/tlc-memo" RDRA_REQUIRE_TLC=1 RDRA_REQUIRE_TLC_BATCH=1 cargo test --release -p rdra-ish-cli --test engine_equivalence
       - name: No rule z3 proves has a BFS counterexample at 1 to 3 instances
         run: RDRA_REQUIRE_Z3=1 cargo test --release -p rdra-ish-cli --test proof_equivalence
       - name: The adversarial corpus gives its stated verdicts, and native, TLC and z3 agree on it
@@ -492,30 +552,23 @@ jobs:
         # formal-verify, for the next step.
         env:
           RDRA_ISH_SMT_DUMP: ${{ runner.temp }}/smt-corpus
-        run: RDRA_REQUIRE_TLC=1 RDRA_REQUIRE_Z3=1 cargo test --release -p rdra-ish-cli --test engine_corpus
+        run: PATH="$PWD/scripts/tlc-memo:$PATH" RDRA_TLC_MEMO="$RUNNER_TEMP/tlc-memo" RDRA_REQUIRE_TLC=1 RDRA_REQUIRE_Z3=1 cargo test --release -p rdra-ish-cli --test engine_corpus
+      - id: memo
+        name: Drop the answers no run asked for
+        if: github.event_name != 'pull_request'
+        run: scripts/tlc-memo/prune.sh "$RUNNER_TEMP/tlc-memo"
+      - name: Keep TLC's answers
+        if: github.event_name != 'pull_request' && steps.memo.outputs.changed == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/tlc-memo
+          key: tlc-memo-engine-equivalence-${{ github.run_id }}-${{ github.run_attempt }}
       - name: cvc5 answers every query of the corpus's proofs that z3 and it both decide as z3 does
         # As the samples' step in formal-verify (docs/theory/z3.md, "A second solver in CI").
         run: |
           nix shell --inputs-from . nixpkgs#cvc5 --command \
             python3 -I scripts/smt-replay.py --self-check --min-agreed 11000 "$RUNNER_TEMP/smt-corpus"
         timeout-minutes: 10
-
-  tlc-batch-both:
-    # On main only (scheduled or by hand): engine_equivalence once more with every TLC job
-    # run in a batch JVM and again as a process with the same fingerprint and seed, failing on
-    # any difference (docs/engine-agreement.md, "Batch JVMs"). It doubles the TLC work of the
-    # sample comparison, so it is a job of its own beside engine-equivalence, not a step of it.
-    needs: changes
-    if: ${{ needs.changes.outputs.verify == 'true' && github.event_name != 'pull_request' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 75
-    steps:
-      - uses: actions/checkout@v6
-      - uses: cachix/install-nix-action@v31
-      - uses: Swatinem/rust-cache@v2
-      - name: A batch JVM gives what a TLC process of its own gives (RDRA_TLC_BATCH=both)
-        run: RDRA_REQUIRE_TLC=1 RDRA_REQUIRE_TLC_BATCH=1 RDRA_TLC_BATCH=both cargo test --release -p rdra-ish-cli --test engine_equivalence
-        timeout-minutes: 65
 
   shadow:
     # Every fast function that has a reference twin checked against the twin on every call
@@ -711,10 +764,27 @@ jobs:
             --stubs --fail-on-timeout --seeds 0:25,26:31 \
             --min-compared 30 --min-reduced 28 --min-stub-fold 12 --min-stub-rise 10 --min-up-to-h 28
         timeout-minutes: 10
+      - name: TLC's kept answers
+        if: matrix.part == 'twins' && needs.changes.outputs.fresh != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/tlc-memo
+          key: tlc-memo-shadow-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: tlc-memo-shadow-
       - name: The adversarial corpus, each fast path held to its twin
         if: matrix.part == 'twins'
-        run: RDRA_REQUIRE_TLC=1 RDRA_REQUIRE_Z3=1 cargo test --release -p rdra-ish-cli --features shadow --test engine_corpus
+        run: PATH="$PWD/scripts/tlc-memo:$PATH" RDRA_TLC_MEMO="$RUNNER_TEMP/tlc-memo" RDRA_REQUIRE_TLC=1 RDRA_REQUIRE_Z3=1 cargo test --release -p rdra-ish-cli --features shadow --test engine_corpus
         timeout-minutes: 20
+      - id: memo
+        name: Drop the answers no run asked for
+        if: matrix.part == 'twins' && github.event_name != 'pull_request'
+        run: scripts/tlc-memo/prune.sh "$RUNNER_TEMP/tlc-memo"
+      - name: Keep TLC's answers
+        if: matrix.part == 'twins' && github.event_name != 'pull_request' && steps.memo.outputs.changed == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/tlc-memo
+          key: tlc-memo-shadow-${{ github.run_id }}-${{ github.run_attempt }}
 
   kani:
     # The Kani harnesses beside the code they prove (docs/engine-agreement.md#kani-harnesses),
@@ -755,6 +825,21 @@ jobs:
           cargo kani setup
       - name: Prove the harnesses
         run: python3 -I scripts/kani-shard.py ${{ matrix.shard }}/${{ strategy.job-total }}
+
+  kani-proved:
+    # Every shard proved its harnesses on these files: the next run on the same ones skips them
+    # (`proved` under `changes`). What a pull request saves only its own next runs see.
+    needs: [changes, kani]
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: echo "$GITHUB_SHA $GITHUB_RUN_ID" > kani-proved.txt
+      - uses: actions/cache/save@v4
+        with:
+          path: kani-proved.txt
+          key: kani-proved-${{ needs.changes.outputs.kani-digest }}
 
   lean:
     # The Lean proofs under proofs/lean (proofs/lean/README.md), when a change touches them,

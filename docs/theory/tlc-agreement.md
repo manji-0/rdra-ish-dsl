@@ -856,10 +856,10 @@ bears on the test harness only: `verify --with-tlc` does not use batch JVMs.
   `RDRA_TLC_BATCH=twice` compares two process runs the same way, and `RDRA_TLC_BATCH=0` runs
   every job as a process. The `#[ignore]`d `recorded_tlc_runs_are_the_same_in_a_batch_jvm`
   replays recorded `verify` runs the same way, by hand.
-- **In CI.** The main-only `tlc-batch-both` job of `.github/workflows/ci.yml` runs `engine_equivalence` under
+- **In CI.** On main the `engine-equivalence` job of `.github/workflows/ci.yml` runs `engine_equivalence` under
   `RDRA_TLC_BATCH=both` (scheduled or by hand, never on a pull request).
   `RDRA_REQUIRE_TLC_BATCH=1` (`cli/tests/engine_equivalence.rs::assert_batch_ran`) fails the test unless
-  some job was answered in a batch JVM and the pool stayed sound (`cli/src/tlc_batch.rs::Pool::sound`):
+  some job was answered in a batch JVM, or by an answer kept from one, and the pool stayed sound (`cli/src/tlc_batch.rs::Pool::sound`):
   every lost job was one past the time limit, and the pool switched to processes for no other
   reason.
 
@@ -976,7 +976,7 @@ them on samples and corpus cases larger than the TLC comparison covers, below ea
 | `engine-equivalence`: `engine_equivalence` and `engine_corpus` with `RDRA_REQUIRE_TLC=1`, and `proof_equivalence` (z3 against BFS, no TLC) | when `changes` says `verify` | yes | yes |
 | `formal-verify`: `scripts/verify-samples.sh --with-tlc --tlc-roots`, reduced against unreduced on random models | when `changes` says `verify`; random models without TLC | yes; random models with TLC on 45 seeds | yes |
 | `shadow` | when `changes` says `verify` | yes | yes: the corpus on a `shadow` build with `RDRA_REQUIRE_TLC=1` |
-| `tlc-batch-both`: `engine_equivalence` with `RDRA_TLC_BATCH=both` | never | yes | yes: batch JVM against a TLC process |
+| `engine-equivalence` on main: `engine_equivalence` with `RDRA_TLC_BATCH=both` | never | yes | yes: batch JVM against a TLC process |
 | `kani` | when `changes` says `kani` (`scripts/kani-relevant.sh` matches a changed file) | yes | no |
 | `.github/workflows/mutants.yml` | never | never; by hand | with `-f config=tlc` |
 
@@ -996,9 +996,17 @@ requires it in the TLC one, `.github/workflows/portability.yml` runs with no nix
 jar (build of 2026-11-19, rev `bc1b506`, by the flake's comment) on JDK 25. The CI evidence
 is about that TLC; the notes also name 1.7.4, which nixpkgs ships.
 
+**CI reuses TLC's finished runs.** A run whose module, cfg, arguments and TLC are those of a run
+kept from `main` is answered from it (`cli/tests/tlc_memo/mod.rs` for the engine-equivalence
+test, `scripts/tlc-memo/tlc` for `verify --with-tlc`). An entry holds those inputs whole and is used only
+when they are equal byte for byte, and only a run TLC finished is kept. The native checker always runs, so
+a comparison is of its answer now with TLC's answer on the same module. What a reused run does not
+give is a second draw of TLC's fingerprint function and search order. Once a day a run on
+`main` starts with nothing kept.
+
 **No job gates a merge** ([README, Known limitations](./README.md#known-limitations)). Main
 runs on a 3-hour schedule, so a merge reaches the main-only steps (among them random models with TLC,
-`tlc-batch-both`, the `slow-tests` job's tests, the slow list of `.config/nextest.toml`, which hold the tests marked main only in this document, and `kani` when no changed file selected it on the pull request) hours later or, if GitHub drops a scheduled run, later
+the comparison of batch JVMs with processes, the `slow-tests` job's tests, the slow list of `.config/nextest.toml`, which hold the tests marked main only in this document, and `kani` when no changed file selected it on the pull request) hours later or, if GitHub drops a scheduled run, later
 still.
 
 **The release gate's TLC items.** The release gate of
