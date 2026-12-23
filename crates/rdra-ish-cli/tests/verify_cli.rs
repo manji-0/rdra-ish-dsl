@@ -4118,10 +4118,10 @@ fn tlc_leaves_a_cone_past_the_states_bfs_numbers_to_the_native_checker() {
 
 /// A reduction's S whose set passes the 4,294,967,295 states explicit BFS numbers, whether the
 /// engine counts it to its end (`over_cap`) or stops on it (`past_bfs`), is not run explicitly:
-/// the cone runs unreduced, as it does once that explicit run stops. Oidc-auth's Interaction cone at three instances has two such S, of more than 10^14
-/// states each, and so does its value-classes rewrite, which the cone, undecided at the state
-/// cap, is retried on (rule Q1): four in all. The symbolic route is forced on them, and the
-/// state cap keeps the unreduced cones short. Its output is the engine-off run's.
+/// the cone runs unreduced, as it does once that explicit run stops. Oidc-auth's Interaction
+/// cone at three instances, cut to its value classes (rule Q1) before the reduction, has two
+/// such S, of more than 10^16 states each. The symbolic route is forced on them, and the state
+/// cap keeps the unreduced cone short. Its output is the engine-off run's.
 #[test]
 fn an_s_past_the_states_bfs_numbers_leaves_its_cone_unreduced() {
     let dir = scratch("symbolic_s_past_u32");
@@ -4152,7 +4152,7 @@ fn an_s_past_the_states_bfs_numbers_leaves_its_cone_unreduced() {
         .filter(|(why, _)| ["over_cap", "past_bfs"].contains(why))
         .filter_map(|(_, rest)| rest.split(' ').next()?.parse::<u128>().ok())
         .filter(|&states| states > u128::from(u32::MAX));
-    assert_eq!(past.count(), 4, "{stderr}");
+    assert_eq!(past.count(), 2, "{stderr}");
     assert!(on.contains("not decided (100 states"), "{on}");
     let (off, _) = run(true);
     assert_eq!(on, off);
