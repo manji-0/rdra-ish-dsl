@@ -155,7 +155,9 @@ impl<'m> Builder<'m> {
     /// entity before it that the action binds or the body compares ([`Self::path_roles`]).
     /// Each entity of the path is one row, so the entities before a brace are one row for
     /// every braced sibling, and each sibling links to that row. Without a path, each witness
-    /// links to each bound entity or other witness that one key joins it to.
+    /// links to each bound entity or other witness that one key joins it to. A quantifier's
+    /// row links to the rows of the entities the body compares or its path names, not to every
+    /// row the action binds.
     pub(in crate::lifecycle::build) fn body_pred(
         &mut self,
         uc: UseCaseKey,
@@ -267,6 +269,13 @@ impl<'m> Builder<'m> {
                 .map(|c| self.cross_atom(c, &binding, site)),
         );
         let depth = id8(witnesses.len());
+        // The rows this body reads. A row the action binds for its writes or for another
+        // condition is not among them, and links no counted row.
+        let own: Binding = binding
+            .iter()
+            .filter(|(ek, _)| read.contains(ek) || path.contains(ek))
+            .copied()
+            .collect();
         for q in &body.quantifiers {
             let counted = path
                 .iter()
@@ -290,7 +299,7 @@ impl<'m> Builder<'m> {
                     };
                     self.quantified_along(q, &binding, depth, chain, site)
                 }
-                None => self.quantified(q, &binding, depth, site),
+                None => self.quantified(q, &own, depth, site),
             };
             parts.push(pred);
         }

@@ -1243,9 +1243,10 @@ applies_to(CanRefresh, StartRefresh)
 **Quantified bodies.** A body may end in `.has(Related.col == v)` or `.none(Related.col == v)`:
 some, or no, related row matches. A bare entity, `.has(Related)` / `.none(Related)`, reads only
 the link. The rows are the present rows of the related entity that a relate links to each
-row the condition binds or compares (every row when no relate joins them), read before the use
-case runs: a row it creates is
-not among them, and a row it updates is read as it was. The counted row is its own instance,
+row the body compares or its `.along` path names (every row when no relate joins them). Any
+other row the use case writes or reads, such as one a second condition compares, links none.
+The rows are read before the use case runs: a row it creates is not among them, and a row it
+updates is read as it was. The counted row is its own instance,
 even when the body also reads its entity. `.none(Related.status in (<every value>))` is
 `.none(Related)`; write the latter. When two keys join, `.role(role)` names one.
 
@@ -1413,7 +1414,7 @@ With several keys and no `.role` naming any, it is `AmbiguousOwnerLink`; the err
 | `.role(role)` written after | Picks the key of |
 |---|---|
 | `.along(A, B, ...)` | each hop several keys join |
-| `.has(...)` or `.none(...)` | the link from the counted row to the bound rows |
+| `.has(...)` or `.none(...)` | the link from the counted row to the rows the condition compares |
 | `holds(Cond, ...)` itself, before any `.has` / `.none` | the link between a compared entity and the guard's other entities |
 | `sets(UC, E.col == F.col)` | the key from the target row to the source row |
 | `links`, `relinks`, `unlinks(UC, Child, Parent)` | the key from the child to the parent |
