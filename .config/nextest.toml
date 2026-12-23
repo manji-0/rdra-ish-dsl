@@ -83,6 +83,8 @@ not (
   | (binary_id(rdra-ish-core) & test(=lifecycle::tests::havoc::the_havoc_split_keeps_every_verdict_of_microblog_oidc))
   | (binary_id(rdra-ish-core) & test(=lifecycle::tests::reference::per::per_builds_the_system_of_its_explicit_encoding_on_random_models))
   | (binary_id(rdra-ish-core) & test(=lifecycle::symbolic::tests::the_engine_moves_the_s_part_a_rise_changes))
+  | (binary_id(rdra-ish-core) & test(=lifecycle::symbolic::tests::the_reach_reader_decides_what_explicit_bfs_does_on_the_whole_corpus))
+  | (binary_id(rdra-ish-core) & test(=lifecycle::symbolic::tests::the_property_reader_decides_what_explicit_bfs_does_on_the_whole_corpus))
   | (binary_id(rdra-ish-core) & test(=lifecycle::tests::reduce::a_triggered_param_on_a_stub_binds_in_the_extended_sub_lifecycle))
   | (binary_id(rdra-ish-cli::guards_cli) & test(=oidc_auth_readme_rules_table_is_what_the_report_finds))
   | (binary_id(rdra-ish-cli::check_cli) & test(=check_defaults_to_a_pattern_cap_that_follows_the_instance_count_and_no_state_cap))

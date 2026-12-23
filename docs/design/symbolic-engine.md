@@ -1393,7 +1393,7 @@ where a diagram of independent rows grows by a few nodes:
 The nodes the reader's closures make count toward [the work budget](#the-work-budget), after
 what the set took: a reader past it stops as the set does (`fallback=gave_up_nodes`). The twin
 `symbolic_reach` holds each violation to explicit BFS's, and
-`symbolic/tests.rs::the_reach_reader_decides_what_explicit_bfs_does` each verdict, for every
+`symbolic/tests.rs::the_reach_reader_decides_what_explicit_bfs_does_on_the_whole_corpus` each verdict, for every
 pair of values of each state model of the small samples and the corpus.
 
 ### Stage 6: safety properties
@@ -1418,7 +1418,7 @@ property that holds may leave unmet is read by the invariant reader's code. The 
 shortest one: to a state of the set, then for a step form the first breaking move of the
 move generator. A reduced cone's trace is lifted, as an explicit run's is. The twin
 `symbolic_property` holds the verdict, the trace's length and the premise to explicit BFS's, and
-`symbolic/tests.rs::the_property_reader_decides_what_explicit_bfs_does` does so for every pair of
+`symbolic/tests.rs::the_property_reader_decides_what_explicit_bfs_does_on_the_whole_corpus` does so for every pair of
 values of each state model of the small samples and the corpus.
 
 | `order_stability.rdra`, instances | Before | With the engine |

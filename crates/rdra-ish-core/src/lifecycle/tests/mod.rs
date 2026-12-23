@@ -197,13 +197,16 @@ pub(super) fn fnv1a(key: &str) -> u64 {
 /// path from the repository root, a file name): an input keeps its shard whatever inputs are
 /// added or removed beside it. A fixed generated list (seeds, cases of one generator) takes
 /// [`shard`] instead.
-pub(super) fn in_shard(key: &str, shard: usize, of: usize) -> bool {
+pub(in crate::lifecycle) fn in_shard(key: &str, shard: usize, of: usize) -> bool {
     assert!(shard < of, "shard {shard} of {of}");
     fnv1a(key) % of as u64 == shard as u64
 }
 
 /// Asserts that each of `keys` is in exactly one of the `of` shards of [`in_shard`].
-pub(super) fn assert_keys_partition<'a>(keys: impl IntoIterator<Item = &'a str>, of: usize) {
+pub(in crate::lifecycle) fn assert_keys_partition<'a>(
+    keys: impl IntoIterator<Item = &'a str>,
+    of: usize,
+) {
     for key in keys {
         let holders: Vec<usize> = (0..of).filter(|&s| in_shard(key, s, of)).collect();
         assert_eq!(holders.len(), 1, "{key} is in shards {holders:?} of {of}");
