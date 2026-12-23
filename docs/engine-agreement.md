@@ -208,7 +208,7 @@ reads no nextest filter, so they run it on every pull request that can change a 
 
 ## Cases by trap
 
-The corpus has 101 cases with 238 `expect` lines. Each row gives the case, its trap, its `flags`, and every `expect` line of its header. A verdict
+The corpus has 102 cases with 239 `expect` lines. Each row gives the case, its trap, its `flags`, and every `expect` line of its header. A verdict
 stands for both the native checker and TLC unless it names TLC apart. `cex` is
 `counterexample` and `nd` is `not_decided`; `BFS a/b/c[/d]` is the `bfs=` list. `cap_memory_limit`
 skips TLC, since `verify` refuses `--with-tlc` under `64MiB`.
@@ -220,6 +220,7 @@ skips TLC, since `verify` refuses `--with-tlc` under `64MiB`.
 | `classes_choice_lumped` | Value classes decide a safety cone the state cap stopped, with the cone's verdict | `--max-states 50` | `Forbidden_Request_0` ok, z3 proved, BFS ok/ok/ok |
 | `classes_copied_column` | Value classes on a column a copy reads, which a rule on literals alone would lump | `--max-states 6 --instance-count 1` | `Forbidden_Reply_0` nd, TLC cex, z3 unproved |
 | `classes_entity_cone` | Value classes on an entity cone, whose state-model findings must stay the whole cone's |  | `Deadlock_Request_status_open`, `Witness_Request_status_held`, `Witness_Request_status_lost` cex |
+| `classes_fair_edit` | Value classes under weak fairness: a step within one class is a step in the cone and a stutter in the cut one |  | `OpenEnds` cex |
 | `classes_guarded_choice` | Value classes on a column with a guarded choice, whose dropped value is the only one admitted | `--max-states 2 --instance-count 1` | `Forbidden_Request_0` nd, TLC cex, z3 unproved |
 | `classes_reduced_cone` | Value classes on a cone the reduction folds, rewritten and reduced again under the caps of a run that stops once every check fails | `--instances Gate=1` | `Forbidden_Job_0` ok, z3 proved, BFS ok/ok/ok |
 | `classes_two_columns_differ` | Value classes on a column a rule compares with another column | `--max-states 10 --instance-count 1` | `Forbidden_Request_0` nd, TLC cex, z3 unproved |

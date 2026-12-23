@@ -1,0 +1,41 @@
+// trap: value classes under weak fairness.
+// A request starts on web. Edit, which is fair, sets the channel of a request not on fax to web,
+// mail or fax, and Finish, fair too, needs fax. Only `channel == fax` and `channel != fax` read
+// the channel, so web and mail are one class. Edit may move a request between web and mail for ever: each move
+// changes the state, so weak fairness on Edit is met, and the request is never done. A rewrite
+// that kept web and fax alone would make Edit's choice of web a stutter on a request on web,
+// which weak fairness does not count: Edit would have to pick fax in the end, and the
+// property would print ok. So the cone of an `eventually` or `leads_to` keeps every value of a
+// column that an action writes without creating or deleting the row.
+// expect OpenEnds: native=counterexample tlc=counterexample
+variation Channel "経路" {
+  web
+  mail
+  fax
+}
+
+entity Request "依頼" {
+  id: Int @pk
+  channel: Channel
+  status: Enum(open, done) @default(open) @end(done)
+}
+
+usecase Submit "受付"
+usecase Edit "変更"
+usecase Finish "完了"
+
+creates(Submit, Request)
+sets(Submit, Request.channel == web)
+chooses(Edit, Request.channel, web)
+chooses(Edit, Request.channel, mail)
+chooses(Edit, Request.channel, fax)
+transitions(Finish, Request.status, open -> done)
+
+condition ByFax "ファクス"
+holds(ByFax, Request.channel == fax)
+applies_to(ByFax, Finish)
+condition NotFax "ファクス以外"
+holds(NotFax, Request.channel != fax)
+applies_to(NotFax, Edit)
+
+property OpenEnds leads_to(Request.status == open, Request.status == done).fair(Edit, Finish)

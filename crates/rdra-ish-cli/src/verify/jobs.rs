@@ -190,6 +190,9 @@ pub(super) struct ConeSystem {
     /// The invariants and after-asserts whose cone this is.
     pub(super) targets: Vec<Target>,
     pub(super) system: TransitionSystem,
+    /// The choices of `system` were cut to value classes (`Caps::class_cut`), so its states
+    /// are fewer than the cone's own.
+    pub(super) lumped: bool,
     pub(super) names: TlaNames,
     /// Per action of the cone before any reduction, by its id in the whole system: how many
     /// guards and params the cone leaves it. A cone drops a guard that reads outside it and
@@ -271,6 +274,7 @@ pub(super) fn cone_jobs(
                     .map(|a| (a.source, (a.guards.len(), a.params.len())))
                     .collect(),
                 targets: shared,
+                lumped: ts.cone_on_classes(&cone, caps.class_cut).1,
                 cone,
                 system: sub,
                 names: bundle.names,

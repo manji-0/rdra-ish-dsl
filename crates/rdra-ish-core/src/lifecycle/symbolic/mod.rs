@@ -44,8 +44,6 @@ use super::work::WorkBudget;
 use certify::{certify, Failed};
 use learn::{reach, Reached};
 
-#[cfg(test)]
-pub(crate) use decide::Fallback;
 pub(crate) use decide::{decide, decide_at_memory_limit, Decided, How, Left};
 pub(crate) use fit::{bfs_states, Room};
 pub(crate) use learn::GaveUp;

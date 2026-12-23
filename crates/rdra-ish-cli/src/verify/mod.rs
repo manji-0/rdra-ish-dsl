@@ -72,7 +72,9 @@ use crate::state_findings::{render_violation, Finding, TraceSource};
 use crate::tlc_output::Outcome;
 use anyhow::Result;
 use rdra_ish_core::lifecycle::prove::{unverified_z3_note, Z3};
-use rdra_ish_core::lifecycle::{Built, Caps, QuotientCache, Scope, Symmetry, Target, WorkBudget};
+use rdra_ish_core::lifecycle::{
+    Built, Caps, ClassCut, QuotientCache, Scope, Symmetry, Target, WorkBudget,
+};
 use rdra_ish_core::memory::MemoryPool;
 use rdra_ish_core::stack::spawn_scoped;
 use rdra_ish_core::{ResolvedProgram, SemanticModel};
@@ -272,6 +274,11 @@ fn run_checks(
     // A run that writes modules, for `-o` or TLC, reduces under the TLA+ cell budget, so TLC
     // checks the cones BFS explores; one that writes none is not bounded by it (2026-12-06).
     .with_cell_budget(keep || with_tlc.is_some())
+    // Without modules to match, each cone runs with one value per class (claim A31).
+    .with_class_cut(match keep || with_tlc.is_some() {
+        true => ClassCut::Off,
+        false => ClassCut::Every,
+    })
     .with_work(work)
     .with_capped_over_work()
     .charged_to(MemoryPool::share_of(

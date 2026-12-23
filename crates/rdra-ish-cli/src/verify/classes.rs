@@ -5,11 +5,13 @@
 //! reaches the same verdict on every check, and each of its counterexamples is a run of the
 //! cone, but it reaches fewer states, so the count it prints is not the cone's.
 //!
-//! Decision A1 (2026-12-07): the printed count of a cone that decides today does not change.
-//! So the retry runs last, after BFS, the havoc split, the run up to symmetry, the recheck of
-//! an unvouched counterexample, and the proof (`decide_by_proof`) have each had the cone, and
-//! only on a cone they all left undecided before a violation. A retry that does not decide
-//! leaves the cone's verdict and line as they were.
+//! A `verify` that writes no TLA+ module cuts every cone to its value classes before any run
+//! (`Caps::class_cut`), so the retry has nothing left to cut there. It is for a run under `-o`
+//! or `--with-tlc`, whose cones run whole, as TLC checks them. It runs last, after BFS, the
+//! havoc split, the run up to symmetry, the recheck of an unvouched counterexample, and the
+//! proof (`decide_by_proof`) have each had the cone, and only on a cone they all left undecided
+//! before a violation. A retry that does not decide leaves the cone's verdict and line as they
+//! were.
 //!
 //! The rewritten cone goes first to the symbolic engine, which decides it from its set when
 //! every check holds. Otherwise it runs explicitly, stopped once every check fails, with the
@@ -48,6 +50,9 @@ pub(super) fn value_classes(
         let JobKind::Cone(me) = &job.kind else {
             continue;
         };
+        if me.lumped {
+            continue;
+        }
         let (stopped_at, cannot_finish) = match &cones[at] {
             Some(
                 cone @ BfsCone::Ran {
@@ -245,7 +250,7 @@ forbidden(Doc, status == other, kind in (a,b,c,d))
         );
         assert_eq!(cone.check_verdict("Forbidden_Doc_2"), Some(Outcome::Ok));
         assert_eq!(cone.violations().count(), 1);
-        let line = cone.line("Cone_Doc", &[], &[]);
+        let line = cone.line("Cone_Doc", &[], &[], Vec::new());
         assert!(line.contains("before value classes"), "{line}");
         assert!(line.contains("note: Forbidden_Doc_0:"), "{line}");
         assert!(line.contains("event's raisers: not decided"), "{line}");

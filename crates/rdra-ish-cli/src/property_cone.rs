@@ -30,7 +30,7 @@
 //! does not decide, it runs on the unreduced cone, where `WF_vars(Next)` keeps its meaning
 //! (docs/formal-verification.md, "WF_vars(Next) on a reduced cone").
 
-use rdra_ish_core::lifecycle::{Caps, Cone, LtlKind, QuotientCache, TransitionSystem};
+use rdra_ish_core::lifecycle::{Caps, ClassCut, Cone, LtlKind, QuotientCache, TransitionSystem};
 use rdra_ish_emit::tla::{self, PrintMode, TlaBundle};
 
 use crate::tlc_output::Outcome;
@@ -39,6 +39,9 @@ pub struct PropertyCone {
     /// The cone as a system; `index` is the property's index in it.
     pub system: TransitionSystem,
     pub index: usize,
+    /// Its choices were cut to value classes (`Caps::class_cut`), so its states and those of
+    /// `reduced` are fewer than the cone's own.
+    pub lumped: bool,
     /// The cone reduced for the `Plain` run, and the property's index in it; `system` and
     /// `index` again when nothing reduces.
     pub reduced: TransitionSystem,
@@ -110,10 +113,16 @@ impl PropertyCone {
     }
 
     /// `new`, with the run that reduces the cone under `caps` and the quotient shared
-    /// through `quotients`.
+    /// through `quotients`. An `eventually` or `leads_to` takes only the class cut that keeps
+    /// every step, since its runs assume weak fairness.
     pub fn under(ts: &TransitionSystem, i: usize, caps: Caps, quotients: &QuotientCache) -> Self {
         let cone = ts.property_cone(i);
-        let system = ts.restrict_to(&cone.vars, &cone.keep);
+        let kind = ts.properties()[i].formula.kind();
+        let caps = match caps.class_cut {
+            ClassCut::Every if kind.is_liveness() => caps.with_class_cut(ClassCut::KeepingSteps),
+            _ => caps,
+        };
+        let (system, lumped) = ts.cone_on_classes(&cone, caps.class_cut);
         let name = &ts.properties()[i].name;
         let index = system
             .properties()
@@ -135,9 +144,10 @@ impl PropertyCone {
         PropertyCone {
             inexact,
             whole,
-            kind: ts.properties()[i].formula.kind(),
+            kind,
             system,
             index,
+            lumped,
             reduced,
             reduced_index,
         }

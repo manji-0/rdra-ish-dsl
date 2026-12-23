@@ -18,21 +18,30 @@
 //! after-assert, its counterexamples are runs of the original, and it reaches at most the
 //! states the original reaches.
 //!
-//! The rewrite changes the count a cone prints, so `verify` runs it only on a safety cone
-//! that no other route decides (decision A1), and the cone's line says so
-//! (docs/cli-reference.md, "Value classes"). An entity cone prints no count, so `verify` runs
-//! it on its value classes wherever the symbolic engine's cost guard leaves it to explicit BFS
-//! (`TransitionSystem::entity_classes`; decision of 2026-12-23). A column read by anything that is not such an
-//! atom, slot against slot (`@unique`, a copy, `sets(UC, E.c == F.src)`), an order, or a
-//! property, is left alone.
+//! For weak fairness the bisimulation is not enough: `WF_vars(A)` counts a step of `A` only
+//! when it changes the state. A step that moves a lumpable column within one class, and
+//! nothing else, changes the state in the original and stutters in the rewrite. So for an
+//! `eventually` or `leads_to` the rewrite keeps every value of a column unless
+//!
+//! - (L) each action that writes it creates or deletes the row it writes.
+//!
+//! Such a step changes the row's existence on both sides (`ClassCut::KeepingSteps`).
+//!
+//! `verify` cuts each safety, entity and property cone before its reduction
+//! (`cut_to_classes`, asked by `Caps::class_cut`), and the cone's line says so, since the count
+//! it prints is the cut one's (decision of 2026-12-23, which replaced decision A1). A `verify`
+//! that writes TLA+ modules runs the cones whole and tries the rewrite last, on a safety cone
+//! no other route decides (`value_classes_cone`; docs/cli-reference.md, "Value classes"). A
+//! column read by anything that is not such an atom, slot against slot (`@unique`, a copy,
+//! `sets(UC, E.c == F.src)`), an order, or a property, is left alone.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::cone::{Cone, Seed};
-use super::explore::Caps;
+use super::explore::{Caps, ClassCut};
 use super::types::{CmpOp, Domain, Effect, EntId, Pred, Rhs, Start, Term, VarId, VarKind};
 use super::{EngineStop, OverWork};
-use super::{QuotientCache, Target, TransitionSystem};
+use super::{QuotientCache, TransitionSystem};
 
 /// One column whose choices the rewrite cut.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -219,22 +228,53 @@ impl TransitionSystem {
         })
     }
 
-    /// The lumpable columns, each with the atoms that read it.
-    fn lumpable(&self) -> BTreeMap<VarId, BTreeSet<Truth>> {
+    /// Whether (L) holds of `c`: each action that writes it creates or deletes the row it
+    /// writes, and this system holds that row's existence.
+    fn written_with_its_row(&self, c: VarId) -> bool {
+        self.actions.iter().all(|a| {
+            a.effects.iter().all(|e| match e {
+                Effect::Choose { var, param, .. }
+                | Effect::Assign { var, param, .. }
+                | Effect::Transition { var, param, .. }
+                    if *var == c =>
+                {
+                    a.effects.iter().any(|x| {
+                        matches!(x, Effect::Create { param: p } | Effect::Delete { param: p } if p == param)
+                    })
+                }
+                _ => true,
+            })
+        })
+    }
+
+    /// The lumpable columns `cut` takes, each with the atoms that read it.
+    fn lumpable(&self, cut: ClassCut) -> BTreeMap<VarId, BTreeSet<Truth>> {
+        if cut == ClassCut::Off {
+            return BTreeMap::new();
+        }
         let mut reads = self.class_reads();
+        // `chooses` takes variation columns only today (`ChoosesNotVariation`), and no state
+        // model is on one. The findings read the values of a state model's column.
+        let modelled: BTreeSet<VarId> = (0..self.entities.len())
+            .flat_map(|e| self.state_model_values(EntId::at(e)))
+            .map(|(var, _)| var)
+            .collect();
         self.var_ids()
             .filter(|c| !reads.opaque.contains(c) && self.freely_written(*c))
+            .filter(|c| !modelled.contains(c))
+            .filter(|c| cut == ClassCut::Every || self.written_with_its_row(*c))
             .map(|c| (c, reads.atoms.remove(&c).unwrap_or_default()))
             .collect()
     }
 
-    /// This system with each lumpable column's choices cut to one value per class of values no
-    /// atom tells apart, base standing for its class where a choice offers it. `None` when the
-    /// cut drops no choice value, so that the rewritten system would be this one.
-    pub fn value_classes(&self) -> Option<ValueClasses> {
+    /// This system with the choices of each lumpable column `cut` takes cut to one value per
+    /// class of values no atom tells apart, base standing for its class where a choice offers
+    /// it. `None` when the cut drops no choice value, so that the rewritten system would be
+    /// this one.
+    pub fn value_classes(&self, cut: ClassCut) -> Option<ValueClasses> {
         let mut out = self.clone();
         let mut lumped = Vec::new();
-        for (c, atoms) in self.lumpable() {
+        for (c, atoms) in self.lumpable(cut) {
             let n = self.var_domain_size(c);
             let sig = |v: usize| -> Vec<bool> { atoms.iter().map(|t| t[v]).collect() };
             let classes = (0..n).map(sig).collect::<BTreeSet<_>>().len();
@@ -277,10 +317,26 @@ impl TransitionSystem {
         // original's: a replay checks each step of a counterexample against it, so a trace of
         // the rewritten system is held to be a run of the original (`Lump.sub`).
         out.layout();
+        #[cfg(feature = "shadow")]
+        self.value_classes_twin(&out, &lumped, cut);
         Some(ValueClasses {
             system: out,
             lumped,
         })
+    }
+
+    /// `value_classes`' system, or this one when it drops nothing, and whether it was cut.
+    pub(super) fn cut_to_classes(self, cut: ClassCut) -> (TransitionSystem, bool) {
+        match self.value_classes(cut) {
+            Some(classes) => (classes.system, true),
+            None => (self, false),
+        }
+    }
+
+    /// The system of `cone` as `reduced_cone_in` takes it before the reduction, with its
+    /// choices cut as `cut` says, and whether the cut dropped a value.
+    pub fn cone_on_classes(&self, cone: &Cone, cut: ClassCut) -> (TransitionSystem, bool) {
+        self.restrict_to(&cone.vars, &cone.keep).cut_to_classes(cut)
     }
 
     /// `reduced_cone`'s system with value classes: the cone as a system, rewritten
@@ -293,7 +349,7 @@ impl TransitionSystem {
         caps: Caps,
     ) -> Option<ValueClasses> {
         let (sys, local) = self.cone_system(cone, seeds);
-        let mut classes = sys.value_classes()?;
+        let mut classes = sys.value_classes(ClassCut::Every)?;
         if std::env::var_os("RDRA_ISH_NO_REDUCE").is_none() {
             // The reduction runs each sub-lifecycle without checks, so it takes the caller's
             // caps but not a stop once every check fails, which only a run of every check may
@@ -307,50 +363,6 @@ impl TransitionSystem {
                 .0;
         }
         Some(classes)
-    }
-
-    /// `cone` with value classes, for `shared`, the entity targets its run answers, reduced
-    /// under `caps` as `reduced_cone_in` reduces it. The state-model findings of its complete run are the
-    /// cone's: each reads which values a slot holds, which actions and arms a step takes, a
-    /// self-loop included, or whether a path leaves a value, and a strong bisimulation that
-    /// keeps each step's action and binding keeps all three on a column that is not cut.
-    ///
-    /// `None` when the rewrite drops no choice value, and when more than the findings is read of
-    /// the run: view patterns (`Caps::views`), or the system and its count, printed for TLC
-    /// (`Caps::cell_budget`). `None` too when it cuts a column of a state model of a target,
-    /// which the language does not write today: `chooses` takes a variation column only
-    /// (`ChoosesNotVariation`), and no state model is on one.
-    pub(super) fn entity_classes(
-        &self,
-        cone: &Cone,
-        shared: &[Target],
-        caps: Caps,
-        cache: &QuotientCache,
-    ) -> Option<TransitionSystem> {
-        if caps.views || caps.cell_budget {
-            return None;
-        }
-        let entities = shared
-            .iter()
-            .map(|t| match t {
-                Target::Entity(e) => Some(*e),
-                _ => None,
-            })
-            .collect::<Option<Vec<EntId>>>()?;
-        let (sys, seeds) = self.cone_system(cone, shared.iter().map(|t| self.target_seed(*t)));
-        let classes = sys.value_classes()?;
-        let cut = |e: &EntId| {
-            (sys.state_model_values(sys.local_entity(self.entity(*e).key))
-                .iter())
-            .any(|(var, _)| classes.lumped.iter().any(|l| l.var == *var))
-        };
-        if entities.iter().any(cut) {
-            return None;
-        }
-        if std::env::var_os("RDRA_ISH_NO_REDUCE").is_some() {
-            return Some(classes.system);
-        }
-        Some(classes.system.reduced_in(&seeds, caps, cache).0)
     }
 
     /// What the symbolic engine says of `sys`, a safety cone of this system for `targets`,
@@ -444,152 +456,98 @@ pub enum FromSet {
     Capped,
 }
 
-/// The `shadow` twin of the rewrite (`TransitionSystem::value_classes_cone`): `run`, a plain
-/// run of the cone's own system that ended before any cap, against a run of the cone with
-/// value classes under the same caps. Both violate the same checks, both end the same way,
-/// and a complete run of the rewritten cone holds at most as many states as the cone's
-/// (`Lump.bisim`, `Lump.sub`). The twin is the cone itself, which the rewrite is held to on
-/// every cone it changes and whose run ended; it is counted as `value_classes`.
+/// The `shadow` twin of the rewrite (`TransitionSystem::value_classes`): the system itself. Both
+/// run explicitly to the end with every check. They violate the same checks, have the same
+/// state-model findings on every entity and the same verdict on every property the cut keeps,
+/// and the cut system reaches at most the states of the other (`Lump.bisim`, `Lump.sub`). A
+/// system past `SHADOW_CAP` states is counted as skipped.
 #[cfg(feature = "shadow")]
 impl TransitionSystem {
-    pub fn value_classes_twin(
-        &self,
-        cone: &Cone,
-        seeds: impl IntoIterator<Item = Seed>,
-        caps: Option<Caps>,
-        run: &super::ComponentRun,
-    ) {
-        use super::diag::StateDiag;
-        use super::explore::RunEnd;
+    fn value_classes_twin(&self, cut: &TransitionSystem, lumped: &[Lumped], how: ClassCut) {
+        use super::lasso::Fairness;
+        use super::ComponentRun;
         use crate::shadow::{compared, skipped, Skip, Twin};
 
-        // A run decided from the symbolic set stores no states to hold the twin's to.
-        if run.end() == RunEnd::Capped || run.decided_from_set() {
+        let caps = Caps::new(usize::MAX, SHADOW_CAP).without_views();
+        let own = self.clone().run(caps);
+        if !own.complete {
+            skipped(Twin::ValueClasses, Skip::OverCap);
             return;
         }
-        // A run the entity pass shares runs to the end with every check, under no caps the
-        // caller keeps: the rewritten cone is reduced and run likewise.
-        let caps = caps.unwrap_or(Caps {
-            views: false,
-            ..Caps::new(usize::MAX, super::MOST_STATES)
-        });
-        let Some(classes) = self.value_classes_cone(cone, seeds, caps) else {
-            return;
-        };
-        let lumped: Vec<String> = (classes.lumped.iter())
-            .map(|l| classes.system.var_name(l.var))
-            .collect();
-        // No memory limit and no state cap: the rewritten cone reaches at most what the cone
-        // reached, so a run of it that stops says the rewrite added states.
-        let ran = (classes.system).run(Caps {
-            memory: None,
-            deadline: None,
-            states: usize::MAX,
-            ..caps
-        });
-        if ran.end() == RunEnd::Capped {
-            skipped(Twin::ValueClasses, Skip::Stopped);
-            return;
-        }
-        let violated = |r: &super::ComponentRun| -> BTreeSet<String> {
-            (r.diags.iter())
-                .filter(|d| {
-                    matches!(
-                        d.diag,
-                        StateDiag::ConstraintViolated { .. }
-                            | StateDiag::AfterAssertViolated { .. }
-                    )
+        let ran = cut.clone().run(caps);
+        let says = |run: &ComponentRun| {
+            let findings: Vec<Vec<String>> = (0..self.entities.len())
+                .map(|e| named_findings(run, EntId::at(e)))
+                .collect();
+            let properties: Vec<String> = (0..self.properties.len())
+                .flat_map(|i| {
+                    if let Some(verdict) = run.decide_property(i) {
+                        return vec![verdict_name(&verdict)];
+                    }
+                    if how != ClassCut::KeepingSteps {
+                        return Vec::new();
+                    }
+                    [Fairness::Plain, Fairness::WfNext]
+                        .map(|f| match run.decide_liveness(i, f) {
+                            Ok(verdict) => verdict_name(&verdict),
+                            Err(fault) => format!("{fault:?}"),
+                        })
+                        .to_vec()
                 })
-                .map(|d| d.diag.name(&[]))
-                .collect()
+                .collect();
+            (run.end(), violated(run), findings, properties)
         };
-        let names = || {
-            (run.system.entities.iter())
-                .map(|e| e.id.as_str())
-                .collect::<Vec<_>>()
-        };
-        let (mine, theirs) = (violated(&ran), violated(run));
-        assert!(
-            mine == theirs && ran.end() == run.end(),
-            "shadow: value_classes: the cone over {:?} with value classes of {lumped:?} violates {mine:?} and ends {:?}; the cone violates {theirs:?} and ends {:?}",
-            names(),
-            ran.end(),
-            run.end(),
-        );
-        // Counts compare in one form: both reduced, or both plain. The reduction of the
-        // rewritten cone may fall back where the cone's did not, or the other way.
-        let same_form = ran.system.reduction().is_some() == run.system.reduction().is_some();
-        assert!(
-            run.end() != RunEnd::Complete || !same_form || ran.states.len() <= run.states.len(),
-            "shadow: value_classes: the cone over {:?} with value classes of {lumped:?} holds {} states, the cone {}",
-            names(),
-            ran.states.len(),
-            run.states.len(),
-        );
-        compared(Twin::ValueClasses);
-    }
-
-    /// The `shadow` twin of `entity_classes`: the state-model findings of `shared` on `cone` with
-    /// its value classes against those of its own system, `own`, both runs to the end.
-    /// `run` is the cone's run under `caps`, on either system or decided from the engine's
-    /// set, and stands for the side it ran. A cone that ran on its value classes is always
-    /// compared. Of the others, which do not rest on the rewrite, a stopped one and one the
-    /// engine decided past `SHADOW_CAP` states are not. Counted as `entity_classes`.
-    pub(super) fn entity_classes_twin(
-        &self,
-        cone: &Cone,
-        shared: &[Target],
-        own: &TransitionSystem,
-        caps: Caps,
-        run: &super::ComponentRun,
-    ) {
-        use super::explore::Checks;
-        use crate::shadow::{compared, Twin};
-
-        let caps = Caps {
-            memory: None,
-            deadline: None,
-            states: usize::MAX,
-            cell_budget: false,
-            ..caps
-        };
-        let on_classes = run.system != *own;
-        let small = !run.decided_from_set() || run.state_count() <= SHADOW_CAP;
-        if !on_classes && !(run.complete && small) {
-            return;
-        }
-        let Some(system) = self.entity_classes(cone, shared, caps, &QuotientCache::new()) else {
-            assert!(!on_classes, "shadow: entity_classes: a run on no classes");
-            return;
-        };
-        let findings = |run: &super::ComponentRun| -> Vec<Vec<String>> {
-            (shared.iter())
-                .map(|t| {
-                    let Target::Entity(e) = t else {
-                        unreachable!("an entity cone")
-                    };
-                    named_findings(run, run.system.local_entity(self.entity(*e).key))
-                })
-                .collect()
-        };
-        let fresh = |system: TransitionSystem| findings(&system.run_checking(caps, Checks::none()));
-        let (mine, theirs) = match (on_classes, run.decided_from_set()) {
-            (true, _) => (findings(run), fresh(own.clone())),
-            (false, true) => (fresh(system), fresh(own.clone())),
-            (false, false) => (fresh(system), findings(run)),
+        let (mine, theirs) = (says(&ran), says(&own));
+        let of = || {
+            let cols: Vec<String> = lumped.iter().map(|l| self.var_name(l.var)).collect();
+            let entities: Vec<&str> = self.entities.iter().map(|e| e.id.as_str()).collect();
+            format!("the system over {entities:?} with value classes of {cols:?}")
         };
         assert!(
             mine == theirs,
-            "shadow: entity_classes: the cone over {:?} with value classes finds {mine:?}, the cone {theirs:?}",
-            (own.entities.iter()).map(|e| e.id.as_str()).collect::<Vec<_>>(),
+            "shadow: value_classes: {} says {mine:?}, the system {theirs:?}",
+            of(),
         );
-        compared(Twin::EntityClasses);
+        assert!(
+            ran.states.len() <= own.states.len(),
+            "shadow: value_classes: {} holds {} states, the system {}",
+            of(),
+            ran.states.len(),
+            own.states.len(),
+        );
+        compared(Twin::ValueClasses);
     }
 }
 
-/// The most states of a cone the engine decided that `entity_classes_twin` runs explicitly.
 #[cfg(feature = "shadow")]
-const SHADOW_CAP: u128 = 200_000;
+fn verdict_name(verdict: &super::PropertyVerdict) -> String {
+    use super::PropertyVerdict;
+    match verdict {
+        PropertyVerdict::Holds => "holds".to_string(),
+        PropertyVerdict::Violated(_) => "violated".to_string(),
+        PropertyVerdict::Undecided => "undecided".to_string(),
+        PropertyVerdict::Fault(fault) => format!("{fault:?}"),
+    }
+}
+
+/// The checks `run` violates, by name.
+#[cfg(any(test, feature = "shadow"))]
+fn violated(run: &super::ComponentRun) -> BTreeSet<String> {
+    use super::diag::StateDiag;
+    (run.diags.iter())
+        .filter(|d| {
+            matches!(
+                d.diag,
+                StateDiag::ConstraintViolated { .. } | StateDiag::AfterAssertViolated { .. }
+            )
+        })
+        .map(|d| d.diag.name(&[]))
+        .collect()
+}
+
+/// The most states of a system `value_classes_twin` runs.
+#[cfg(feature = "shadow")]
+const SHADOW_CAP: usize = 200_000;
 
 /// The state-model findings of `e` on `run`, a complete run of its cone, by name: per state its
 /// witness, per action whether it runs, per open state whether an instance gets stuck and how
@@ -634,37 +592,34 @@ fn named_findings(run: &super::ComponentRun, e: EntId) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
-
+    use super::violated;
     use crate::lifecycle::diag::StateDiag;
     use crate::lifecycle::tests::{corpus_case as corpus, ent};
-    use crate::lifecycle::{Bounds, Caps, ComponentRun, QuotientCache, Target};
+    use crate::lifecycle::{
+        Bounds, Caps, ClassCut, Fairness, PropertyVerdict, Target, TransitionSystem,
+    };
 
     /// `Request`'s entity cone in the corpus case `case` with value classes, and its findings
     /// there and on the cone itself.
-    fn entity_cone(case: &str) -> Option<[(usize, Vec<String>); 2]> {
+    fn entity_cone(case: &str) -> [(usize, Vec<String>); 2] {
         let ts = corpus(case);
         let request = ent(&ts, "Request");
         let target = Target::Entity(request);
-        let caps = Caps::new(usize::MAX, usize::MAX)
-            .without_views()
-            .with_cell_budget(false);
+        let caps = Caps::new(usize::MAX, usize::MAX).without_views();
         let cone = ts.target_cone(target);
-        let classes = ts.entity_classes(&cone, &[target], caps, &QuotientCache::new())?;
-        let own = ts.reduced_cone(&cone, [ts.target_seed(target)], caps);
-        Some([classes, own].map(|system| {
-            let run = system.run(caps);
+        [ClassCut::Every, ClassCut::Off].map(|cut| {
+            let caps = caps.with_class_cut(cut);
+            let run = (ts.reduced_cone(&cone, [ts.target_seed(target)], caps)).run(caps);
             let e = run.system.local_entity(ts.entity(request).key);
             (run.states.len(), super::named_findings(&run, e))
-        }))
+        })
     }
 
     /// `classes_entity_cone` has each kind of finding: a value no state holds, an instance
     /// stuck, a use case that never runs, and an arm never taken.
     #[test]
     fn an_entity_cone_with_value_classes_finds_what_the_cone_finds() {
-        let [(few, mine), (many, theirs)] =
-            entity_cone("classes_entity_cone").expect("the channel lumps");
+        let [(few, mine), (many, theirs)] = entity_cone("classes_entity_cone");
         assert_eq!(mine, theirs);
         assert!(few < many, "{few} states, the cone {many}");
         for found in ["held=false", "stuck=Some", "runs=false", " never"] {
@@ -672,17 +627,12 @@ mod tests {
         }
     }
 
-    fn violated(run: &ComponentRun) -> BTreeSet<String> {
-        (run.diags.iter())
-            .filter(|d| matches!(d.diag, StateDiag::ConstraintViolated { .. }))
-            .map(|d| d.diag.name(&[]))
-            .collect()
-    }
-
     #[test]
     fn a_column_only_literal_atoms_read_keeps_one_value_per_class() {
         let ts = corpus("classes_choice_lumped");
-        let classes = ts.value_classes().expect("the channel lumps");
+        let classes = ts
+            .value_classes(ClassCut::Every)
+            .expect("the channel lumps");
         let lumped: Vec<_> = (classes.lumped.iter())
             .map(|l| (ts.var_name(l.var), l.values, l.classes))
             .collect();
@@ -701,10 +651,29 @@ mod tests {
             "classes_guarded_choice",
         ] {
             assert!(
-                corpus(case).value_classes().is_none(),
+                corpus(case).value_classes(ClassCut::Every).is_none(),
                 "{case} lumps a column"
             );
         }
+    }
+
+    /// Edit moves a request between web and mail, one class, for ever: a step that weak
+    /// fairness on Edit counts in the cone, so fax, which Finish needs, need never come. With
+    /// the class cut that step stutters, Edit must pick fax, and the property would hold. A
+    /// cut that keeps the steps takes the channel only where a creation alone writes it.
+    #[test]
+    fn a_class_cut_that_keeps_the_steps_keeps_a_fair_leads_to() {
+        let ts = corpus("classes_fair_edit");
+        let holds = |ts: &TransitionSystem| {
+            let run = ts.clone().run(Caps::new(usize::MAX, usize::MAX));
+            let verdict = run.decide_liveness(0, Fairness::Plain).expect("a lasso");
+            matches!(verdict, PropertyVerdict::Holds)
+        };
+        let every = ts.value_classes(ClassCut::Every).expect("web and mail");
+        assert!(!holds(&ts) && holds(&every.system));
+        assert!(ts.value_classes(ClassCut::KeepingSteps).is_none());
+        let created = corpus("classes_choice_lumped");
+        assert!(created.value_classes(ClassCut::KeepingSteps).is_some());
     }
 
     #[test]
@@ -725,7 +694,9 @@ after(Pick).assert(Item.label == green)
 "#,
             Bounds::STATES,
         );
-        let classes = ts.value_classes().expect("red and blue labels lump");
+        let classes = ts
+            .value_classes(ClassCut::Every)
+            .expect("red and blue labels lump");
         assert_eq!(classes.lumped.len(), 1);
         assert_eq!(ts.var_name(classes.lumped[0].var), "label");
         assert_eq!(classes.lumped[0].classes, 2);

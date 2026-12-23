@@ -98,6 +98,22 @@ impl Checks {
     }
 }
 
+/// Which choices of a cone are cut to one value per class before its reduction
+/// (`TransitionSystem::value_classes`, claim A31).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClassCut {
+    /// None: the cone runs with every value.
+    Off,
+    /// Those of each lumpable column that only actions creating or deleting its row write.
+    /// Cutting them turns no step into a stutter and no stutter into a step, so the cut keeps
+    /// an `eventually` or `leads_to` under any weak fairness.
+    KeepingSteps,
+    /// Those of every lumpable column. The cut keeps each safety verdict and state-model
+    /// finding, but an action that changes such a column alone, within one class, takes a
+    /// step in the cone and stutters in the cut one, which weak fairness tells apart.
+    Every,
+}
+
 /// Where exploration stops.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Caps {
@@ -143,6 +159,9 @@ pub struct Caps {
     /// (`export`, `verify -o` and `--with-tlc`), off for a `verify` that writes no module,
     /// which TLC never checks.
     pub cell_budget: bool,
+    /// The choices `reduced_cone_in` cuts to value classes: on in a `verify` that writes no
+    /// module, since the system and the count TLC checks are the cone's own.
+    pub class_cut: ClassCut,
     /// The symbolic engine's work budget on a cone or an S (`verify --work`); `None` is its
     /// default (`symbolic::default_work`).
     pub work: Option<WorkBudget>,
@@ -200,6 +219,7 @@ impl Caps {
             force_s_up_to_h: false,
             entity_orbits: false,
             cell_budget: true,
+            class_cut: ClassCut::Off,
             work: None,
             capped_over_work: false,
             states_past_memory: None,
@@ -249,6 +269,11 @@ impl Caps {
             cell_budget: on,
             ..self
         }
+    }
+
+    /// These caps, with a cone's choices cut to value classes (`class_cut`).
+    pub const fn with_class_cut(self, class_cut: ClassCut) -> Self {
+        Caps { class_cut, ..self }
     }
 
     /// Test-only: these caps, with a sub-lifecycle run up to `H` at once (`force_s_up_to_h`).
