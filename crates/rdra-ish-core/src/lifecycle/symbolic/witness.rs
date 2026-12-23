@@ -5,6 +5,7 @@
 //! holds (`path_with`); the deadlock reader, the set of R's states where a slot is stuck.
 //! `Search::path` finds a path from an initial state into such a set: it grows rings backward
 //! from the set, each the states of R with a move into the ring before and in no ring yet,
+//! by the relations merged into one a level (`Moves`),
 //! until a ring holds an initial state; then it walks forward from that initial state, at each
 //! step taking the first move of the move generator (`moves`) into the next ring. The
 //! relations are exact on R (`deadlock.rs`), so each ring's states have such a move, and the
@@ -22,7 +23,7 @@ use crate::lifecycle::narrow::id8;
 use crate::lifecycle::reduce::Step;
 use crate::lifecycle::TransitionSystem;
 
-use super::deadlock::Ops;
+use super::deadlock::{Moves, Ops};
 use super::learn::Reached;
 use super::mdd::{Mdd, EMPTY, ONE};
 use super::read::Stop;
@@ -76,7 +77,7 @@ pub(super) fn path_with(
     cells: &[usize],
     values: &[u8],
 ) -> Result<(State, Vec<Step>), Stop> {
-    let search = Search::new(ts, r);
+    let search = Search::new(ts, r)?;
     let level_of = r.level_of.clone();
     on_set(r, |ops, whole| {
         let mut n = whole;
@@ -91,25 +92,23 @@ pub(super) fn path_with(
 /// the learned relations, and the cells by level.
 pub(super) struct Search {
     inits: Vec<Vec<u8>>,
-    roots: Vec<u32>,
+    moves: Moves,
     top_first: Vec<usize>,
     /// An initial state: the cells a row does not name, as `View::states` fills them.
     fill: Vec<u8>,
 }
 
 impl Search {
-    pub(super) fn new(ts: &TransitionSystem, r: &Reached) -> Search {
+    pub(super) fn new(ts: &TransitionSystem, r: &mut Reached) -> Result<Search, Stop> {
         let mut inits: Vec<Vec<u8>> = (ts.initial_states().iter()).map(|s| row_of(r, s)).collect();
         inits.sort_unstable();
         inits.dedup();
-        Search {
+        Ok(Search {
             inits,
-            roots: (r.roots.iter().copied())
-                .filter(|&x| x != IDENTITY)
-                .collect(),
+            moves: Moves::of(r)?,
             top_first: r.top_first.clone(),
             fill: r.fill.clone(),
-        }
+        })
     }
 
     /// The row of `s` in R's diagram, top level first.
@@ -189,11 +188,12 @@ impl Search {
                 break met;
             }
             let mut before = EMPTY;
-            for &root in &self.roots {
-                let p = ops.pre(ring, root);
+            for root in self.moves.iter() {
+                let p = ops.pre_in(whole, ring, root);
                 before = ops.m.union(before, p);
             }
-            let before = ops.and(before, whole);
+            #[cfg(any(test, feature = "shadow"))]
+            super::deadlock::reference::check_ring(ops, (whole, ring), &self.moves.roots, before);
             ring = ops.minus(before, seen);
             if ops.m.full {
                 return Err(Stop::Wide);

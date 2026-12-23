@@ -33,7 +33,9 @@ use crate::lifecycle::types::{ActId, Ltl, Pred, Property};
 use crate::lifecycle::work::{EngineStop, OverWork};
 use crate::lifecycle::TransitionSystem;
 
-use super::deadlock::Ops;
+#[cfg(any(test, feature = "shadow"))]
+use super::deadlock::reference::same;
+use super::deadlock::{Moves, Ops};
 use super::fit::Room;
 use super::learn::{reach_seen, relation, Budget, Event, GaveUp, Reached};
 use super::mdd::{Mdd, EMPTY, ONE};
@@ -76,13 +78,14 @@ pub(crate) enum Stops {
     Looping,
 }
 
-/// A fair instance some event steps (`Property::fair_instance`).
-struct Instance {
+/// A fair instance some event steps (`Property::fair_instance`), its relations merged, or one an
+/// event while they are gathered.
+struct Instance<M = Moves> {
     act: ActId,
     slots: Box<[u8]>,
-    /// The relations of its moves, and of those that may lie on a cycle.
-    moves: Vec<u32>,
-    cyclic: Vec<u32>,
+    /// Its moves, and those that may lie on a cycle.
+    moves: M,
+    cyclic: M,
 }
 
 /// Why a liveness cone has no set to decide it on.
@@ -357,10 +360,7 @@ fn lasso(
     if r.meter().over() {
         return Err(Stop::Wide);
     }
-    let every: Vec<u32> = (r.roots.iter().copied())
-        .filter(|&x| x != IDENTITY)
-        .collect();
-    let mut fair: Vec<Instance> = Vec::new();
+    let mut fair: Vec<Instance<Vec<u32>>> = Vec::new();
     for ((e, &root), kept) in r.events.iter().zip(&r.roots).zip(&kept) {
         let Some(act) = r.groups[e.group].0.filter(|_| root != IDENTITY) else {
             continue;
@@ -383,6 +383,16 @@ fn lasso(
         fair[at].moves.push(root);
         fair[at].cyclic.extend(*kept);
     }
+    let fair = (fair.into_iter())
+        .map(|a| {
+            Ok(Instance {
+                act: a.act,
+                slots: a.slots,
+                moves: Moves::merged(r, a.moves)?,
+                cyclic: Moves::merged(r, a.cyclic)?,
+            })
+        })
+        .collect::<Result<Vec<_>, Stop>>()?;
     let looping = match (rule, ts.reduction()) {
         (Stops::Looping, Some(red)) => Some(rows_where(r, &red.class_cells(ts), |s| {
             red.class(ts, s).is_some_and(|c| red.can_loop(c))
@@ -392,14 +402,14 @@ fn lasso(
     let search = Search {
         ts,
         p,
-        every,
-        loops: kept.into_iter().flatten().collect(),
+        every: Moves::of(r)?,
+        loops: Moves::merged(r, kept.into_iter().flatten().collect())?,
         fair,
         rule,
         looping,
         level_of: r.level_of.clone(),
         levels: r.level_of.len(),
-        paths: witness::Search::new(ts, r),
+        paths: witness::Search::new(ts, r)?,
     };
     let bindings: Vec<Vec<u8>> = ts.binder_slots(&p.binders).collect();
     for b in &bindings {
@@ -426,8 +436,8 @@ struct Search<'a> {
     ts: &'a TransitionSystem,
     p: &'a Property,
     /// Every move, and those that may lie on a cycle.
-    every: Vec<u32>,
-    loops: Vec<u32>,
+    every: Moves,
+    loops: Moves,
     fair: Vec<Instance>,
     rule: Stops,
     /// The classes that can loop, under `Stops::Looping`.
@@ -512,8 +522,20 @@ impl Search<'_> {
 
     /// The least set that holds `s`, a subset of `c`, closed inside `c` under `moves`, taken
     /// backward when `back`.
-    fn close(&self, ops: &mut Ops, moves: &[u32], back: bool, s: u32, c: u32) -> u32 {
-        Closure::new(ops, moves, self.levels, back).close(ops, s, c)
+    fn close(&self, ops: &mut Ops, moves: &Moves, back: bool, s: u32, c: u32) -> u32 {
+        let merged: Vec<u32> = moves.iter().collect();
+        let got = Closure::new(ops, &merged, self.levels, back).close(ops, s, c);
+        #[cfg(any(test, feature = "shadow"))]
+        {
+            let want = Closure::new(ops, &moves.roots, self.levels, back).close(ops, s, c);
+            same(
+                ops,
+                got,
+                want,
+                "symbolic::liveness: the states of a closure",
+            );
+        }
+        got
     }
 
     /// The last layer of `F`: empty when no path of `F` makes as many fair rounds as there are
@@ -862,21 +884,38 @@ impl<'a> Steps<'a> {
     }
 
     /// The states of `of` with a move of one of `rels` into `s`.
-    fn pre_any(&mut self, ops: &mut Ops, s: u32, rels: &[u32], of: u32) -> u32 {
-        let mut out = EMPTY;
-        for &r in rels {
-            let p = self.step(ops, s, r, true);
-            let p = ops.and(p, of);
-            out = ops.m.union(out, p);
-        }
-        out
+    fn pre_any(&mut self, ops: &mut Ops, s: u32, rels: &Moves, of: u32) -> u32 {
+        self.any(ops, s, rels, of, true)
     }
 
     /// The states of `of` a move of one of `rels` leads to from `s`.
-    fn post_any(&mut self, ops: &mut Ops, s: u32, rels: &[u32], of: u32) -> u32 {
+    fn post_any(&mut self, ops: &mut Ops, s: u32, rels: &Moves, of: u32) -> u32 {
+        self.any(ops, s, rels, of, false)
+    }
+
+    /// `pre_any` (when `back`) or `post_any`.
+    fn any(&mut self, ops: &mut Ops, s: u32, rels: &Moves, of: u32, back: bool) -> u32 {
+        let got = self.each(ops, s, rels.iter(), of, back);
+        #[cfg(any(test, feature = "shadow"))]
+        {
+            let want = self.each(ops, s, rels.roots.iter().copied(), of, back);
+            same(ops, got, want, "symbolic::liveness: the states a step away");
+        }
+        got
+    }
+
+    /// The states of `of` a step of one of `rels` away from `s`, joined one relation at a time.
+    fn each(
+        &mut self,
+        ops: &mut Ops,
+        s: u32,
+        rels: impl Iterator<Item = u32>,
+        of: u32,
+        back: bool,
+    ) -> u32 {
         let mut out = EMPTY;
-        for &r in rels {
-            let p = self.step(ops, s, r, false);
+        for r in rels {
+            let p = self.step(ops, s, r, back);
             let p = ops.and(p, of);
             out = ops.m.union(out, p);
         }

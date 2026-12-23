@@ -575,8 +575,9 @@ jobs:
               | grep '^shadow: compared/skipped/stopped ' >> shadow-stats.txt || true
           done
           # classes_choice_lumped's cone has columns to lump, so its complete run is held to the
-          # run of its value classes (`value_classes`, docs/cli-reference.md#value-classes).
-          RDRA_ISH_SHADOW_STATS=1 target/release/rdra-ish verify --no-prove crates/rdra-ish-cli/tests/engine_corpus/classes_choice_lumped.rdra 2>&1 >/dev/null \
+          # run of its value classes (`value_classes`, docs/cli-reference.md#value-classes). With
+          # the engine on, the cone is decided from its set and has no such run.
+          RDRA_ISH_SYMBOLIC=0 RDRA_ISH_SHADOW_STATS=1 target/release/rdra-ish verify --no-prove crates/rdra-ish-cli/tests/engine_corpus/classes_choice_lumped.rdra 2>&1 >/dev/null \
             | grep '^shadow: compared/skipped/stopped ' >> shadow-stats.txt || true
           # guarded16's cone of 9,663,774,721 states is decided past MOST_STATES, where its rule
           # is read by the invariant and vacuity readers per binding and held to the rule's
@@ -605,8 +606,12 @@ jobs:
           # and held to explicit BFS's verdicts there (`symbolic_whole`).
           RDRA_ISH_SHADOW_STATS=1 target/release/rdra-ish verify --no-prove samples/formal-verification/order.rdra 2>&1 >/dev/null \
             | grep '^shadow: compared/skipped/stopped ' >> shadow-stats.txt || true
+          # The engine's first order runs out of memory on two_creates' cone of 34 columns, so it
+          # lays the cells out by the next, whose sifting is held to its twin (`symbolic_sift`).
+          RDRA_ISH_SHADOW_STATS=1 target/release/rdra-ish verify --no-prove --instance-count 4 --int-range-max 255 --memory 512KiB crates/rdra-ish-cli/tests/fixtures/wide_state/two_creates.rdra 2>&1 >/dev/null \
+            | grep '^shadow: compared/skipped/stopped ' >> shadow-stats.txt || true
           cat shadow-stats.txt
-          test "$(wc -l < shadow-stats.txt)" -eq 20
+          test "$(wc -l < shadow-stats.txt)" -eq 21
           python3 - <<'EOF'
           import collections, re
           runs = []

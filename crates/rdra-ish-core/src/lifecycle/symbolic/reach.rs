@@ -39,7 +39,7 @@ pub(super) fn unreached(
 ) -> Result<Option<Unreached>, Stop> {
     let p = &ts.reach_properties()[i];
     let moves = Moves::of(r)?;
-    let search = Search::new(ts, r);
+    let search = Search::new(ts, r)?;
     let (level_of, fill) = (r.level_of.clone(), r.fill.clone());
     let present_levels = |b: &[u8]| -> Vec<usize> {
         (p.binders.iter().zip(b))

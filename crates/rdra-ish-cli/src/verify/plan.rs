@@ -19,11 +19,16 @@ use serde_json::{json, Value};
 use std::path::Path;
 
 /// What BFS decided of one job: its verdict (`None`: not decided), the states its run
-/// stored, and the states of a complete plain run, which size the TLC run.
+/// stored, and the states of a complete plain run, which size the TLC run. A count past
+/// `u64::MAX`, the largest number a `Value` holds, is given as `u64::MAX`.
 struct Bfs {
     verdict: Option<Outcome>,
     states: Option<u64>,
     counted: Option<u64>,
+}
+
+fn count(states: u128) -> u64 {
+    u64::try_from(states).unwrap_or(u64::MAX)
 }
 
 fn bfs_of(job: &Job, k: usize, natives: &Natives, explored: &Explored) -> Bfs {
@@ -34,21 +39,21 @@ fn bfs_of(job: &Job, k: usize, natives: &Natives, explored: &Explored) -> Bfs {
                 verdict: cone.and_then(BfsCone::verdict),
                 states: cone.and_then(|c| match c {
                     BfsCone::Ran { states, .. } | BfsCone::Proved { states, .. } => {
-                        Some(*states as u64)
+                        Some(count(*states))
                     }
                     // The havoc system's states, and the rewritten cone's, are not the
                     // module's.
                     BfsCone::Covered(_) | BfsCone::Havoc { .. } | BfsCone::Classes { .. } => None,
                 }),
-                counted: cone.and_then(BfsCone::counted),
+                counted: cone.and_then(BfsCone::counted).map(count),
             }
         }
         JobKind::PropertyCone(_) => {
             let native = natives.properties[k].as_ref();
             Bfs {
                 verdict: native.and_then(|n| n.decision.verdict()),
-                states: native.and_then(|n| n.states),
-                counted: native.and_then(|n| n.counted),
+                states: native.and_then(|n| n.states).map(count),
+                counted: native.and_then(|n| n.counted).map(count),
             }
         }
         JobKind::Explored(e) => Bfs {

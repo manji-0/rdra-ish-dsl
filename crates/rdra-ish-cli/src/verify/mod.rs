@@ -872,7 +872,7 @@ fn run_checks(
 }
 
 /// The states BFS counted of each safety and property cone job (`BfsCone::counted`,
-/// `Plain::counted`, `Native::counted`), for the TLC scheduler (#384).
+/// `Plain::counted`, `Native::counted`), for the TLC scheduler (#384), which tells no two counts past `u64` apart.
 fn counted(
     safety: &[Option<&BfsCone>],
     shared: &self::shared::Shared,
@@ -883,7 +883,9 @@ fn counted(
         (shared.plain.iter().enumerate()).filter_map(|(k, p)| Some((k, p.as_ref()?.counted()?)));
     let native =
         (properties.iter().enumerate()).filter_map(|(k, n)| Some((k, n.as_ref()?.counted?)));
-    safety.chain(plain).chain(native).collect()
+    (safety.chain(plain).chain(native))
+        .map(|(k, n)| (k, u64::try_from(n).unwrap_or(u64::MAX)))
+        .collect()
 }
 
 /// The worst of `outcomes`: a counterexample over a tool error over `ok`.

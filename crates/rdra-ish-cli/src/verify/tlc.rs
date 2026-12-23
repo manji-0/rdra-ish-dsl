@@ -41,7 +41,7 @@ fn cone_states_limit() -> u64 {
 
 /// What the line of a cone past the limit says in place of TLC's run: `by`, the cone it is
 /// checked in when that one is past the limit (`covering`).
-fn over_states_note(states: u64, by: Option<&str>) -> String {
+fn over_states_note(states: u128, by: Option<&str>) -> String {
     let limit = cone_states_limit();
     match by {
         None => format!(
@@ -189,7 +189,13 @@ impl Ran {
         let notes: Vec<String> = (self.notes.iter().cloned())
             .chain(self.cost.notes())
             .collect();
-        run_line(module, checks, self.decision.as_str(), states, &notes)
+        run_line(
+            module,
+            checks,
+            self.decision.as_str(),
+            states.map(u128::from),
+            &notes,
+        )
     }
 
     /// A job with a module the print-time checks fault (`Job::faulted`): a tool error with
@@ -209,7 +215,7 @@ impl Ran {
     /// A safety cone the native checker counted past `TLC_CONE_STATES`, or one checked in such
     /// a cone (`by`): not decided by TLC, and not run, or stopped once the count came. No TLC
     /// run of such a cone ends.
-    fn over_states(states: u64, by: Option<&str>) -> Ran {
+    fn over_states(states: u128, by: Option<&str>) -> Ran {
         let why = over_states_note(states, by);
         Ran {
             decision: Decision::Undecided {
@@ -232,10 +238,10 @@ impl Ran {
     pub(super) fn past_cone_limit(
         self,
         job: &Job,
-        counted: Option<u64>,
-        by: Option<(&str, Option<u64>)>,
+        counted: Option<u128>,
+        by: Option<(&str, Option<u128>)>,
     ) -> Ran {
-        let limit = cone_states_limit();
+        let limit = u128::from(cone_states_limit());
         let keep = !matches!(job.kind, JobKind::Cone(_))
             || self.decision.verdict() == Some(Outcome::Counterexample);
         match (counted, by) {
@@ -489,7 +495,7 @@ fn run_cfg(
     over: Over,
 ) -> Result<Ran> {
     if let Some(states) = over() {
-        return Ok(Ran::over_states(states, None));
+        return Ok(Ran::over_states(states.into(), None));
     }
     let tla = format!("{module}.tla");
     let mut command = tlc_command(tlc, dir, module, (heap, Jit::Tiered), workers)?;
@@ -543,11 +549,11 @@ fn run_cfg(
     let run = TlcRun::parse(&log);
     if let Some(states) = killed {
         if run.violations.is_empty() {
-            return Ok(Ran::over_states(states, None));
+            return Ok(Ran::over_states(states.into(), None));
         }
         // A violation printed before the kill stands: in a cone the engine passes it is an
         // engine disagreement, which the comparison reports.
-        let mut ran = Ran::over_states(states, None);
+        let mut ran = Ran::over_states(states.into(), None);
         ran.notes = vec![format!(
             "stopped once the native checker counted {states} states, over TLC's limit of {} for a cone",
             cone_states_limit()
@@ -753,7 +759,10 @@ pub(super) fn run_cones(
         match covers[i] {
             Some(by) if !passed(&ran, by) => match past(by) {
                 Some(states) => {
-                    ran[i] = Some(Ran::over_states(states, Some(jobs[by].module.as_str())));
+                    ran[i] = Some(Ran::over_states(
+                        states.into(),
+                        Some(jobs[by].module.as_str()),
+                    ));
                 }
                 None => again.push(i),
             },

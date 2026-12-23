@@ -6,10 +6,11 @@
 //! run (`HEADROOM`). Both are counts, so the rule routes a run the same way on every
 //! machine and at any `RDRA_JOBS`.
 //!
-//! The rule reads the count, and the moves a run of that count reads. Where the engine
-//! finished the set, both are known: the count exactly, the moves from states spread evenly
-//! over the set (`moves`). Where the cost guard stopped the engine, neither is: explicit BFS
-//! then runs under `capped`, which stops it at the cost cap (`cost_cap`, the time term of a
+//! A cone whose set the engine finished is decided from it, whatever the rule says (owner
+//! decision 11). The rule reads the count, and the moves a run of that count reads. Where the
+//! engine finished the set of an S, both are known: the count exactly, the moves from states
+//! spread evenly over the set (`moves`). Where the cost guard stopped the engine, neither is:
+//! explicit BFS then runs under `capped`, which stops it at the cost cap (`cost_cap`, the time term of a
 //! run whose count is not known) or where the rule says it cannot finish, and past that the
 //! engine runs again without the guard.
 
@@ -67,8 +68,8 @@ pub(crate) fn cost_cap() -> usize {
 }
 
 /// The bytes `RDRA_ISH_SYMBOLIC_BFS_BYTES` names, in place of the share `HEADROOM` gives of a
-/// pool's room: a test sends a cone whose store passes `--memory` to explicit BFS, which then
-/// stops at the limit (`decide_at_memory_limit`).
+/// pool's room: it sends a cone the cost guard stopped, whose store passes `--memory`, to
+/// explicit BFS, which then stops at the limit (`decide_at_memory_limit`).
 fn bfs_bytes() -> Option<u64> {
     static AT: OnceLock<Option<u64>> = OnceLock::new();
     *AT.get_or_init(|| {

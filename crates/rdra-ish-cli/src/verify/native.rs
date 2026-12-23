@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 pub(super) struct Native {
     pub(super) decision: Decision,
     /// The states of the run the line reports: the plain cone's, or the whole model's.
-    pub(super) states: Option<u64>,
+    pub(super) states: Option<u128>,
     pub(super) notes: Vec<String>,
     /// Each cone run, by the system it decides, and what it said, for `--with-tlc` to
     /// compare: `None` for a run that stopped at a cap or the budget before it decided, which
@@ -39,7 +39,7 @@ pub(super) struct Native {
     pub(super) crowded: bool,
     /// The states of the reduced cone, when its plain run explored all of them: the size of
     /// the TLC job's plain module, for the TLC scheduler (#384).
-    pub(super) counted: Option<u64>,
+    pub(super) counted: Option<u128>,
 }
 
 impl Native {
@@ -142,7 +142,7 @@ fn crowded_live(run: &LiveRun) -> bool {
 /// `p.cone.reduced`, the property's own or another pass's run of the same system (#209).
 pub(super) struct Plain {
     vacuous: Option<Diag>,
-    states: u64,
+    states: u128,
     answer: Answer,
     /// The run with `WF_vars(Next)` on the reduced graph, when the plain one asks for it.
     reduced_wf: Option<ReducedVerdict>,
@@ -201,7 +201,7 @@ impl Plain {
         }
         Plain {
             vacuous: ts.property_vacuity(p.index, run),
-            states: run.state_count() as u64,
+            states: run.state_count(),
             answer,
             reduced_wf,
             crowded: crowded(run),
@@ -236,7 +236,7 @@ impl Plain {
     }
 
     /// The states of the reduced cone, when the run explored all of them.
-    pub(super) fn counted(&self) -> Option<u64> {
+    pub(super) fn counted(&self) -> Option<u128> {
         self.complete.then_some(self.states)
     }
 }
@@ -662,7 +662,7 @@ pub(super) fn native_wholes(
         .decide_on_set(open, budget.states(caps), secs)
         .unwrap_or_else(|| (0, open.iter().map(|_| OnSet::Left).collect()));
     let run = (on_set.iter())
-        .any(|v| !matches!(v, OnSet::Decided(_)))
+        .any(|v| matches!(v, OnSet::Left))
         .then(|| WholeGraph::of(ts.clone().run(budget.caps(caps)), budget));
     (open.iter().zip(on_set))
         .map(|(&i, on_set)| match on_set {
@@ -670,17 +670,6 @@ pub(super) fn native_wholes(
             OnSet::Left => {
                 let run = run.as_ref().expect("a property the engine left has a run");
                 run.decide(i)
-            }
-            OnSet::Fits(verdict) => {
-                let run = run
-                    .as_ref()
-                    .expect("a violation explicit BFS prints has a run");
-                match run.decide(i) {
-                    native if matches!(native.decision, Decision::Undecided { .. }) => {
-                        whole_native(Answer::from(verdict), counted, None)
-                    }
-                    native => native,
-                }
             }
         })
         .collect()
@@ -729,7 +718,7 @@ impl WholeGraph {
     /// gets the seconds the run got. A complete run always gives a verdict, so its search ends.
     fn decide(&self, i: usize) -> Native {
         let kind = self.run.system.properties()[i].formula.kind();
-        let states = self.run.states.len() as u64;
+        let states = self.run.states.len() as u128;
         let stop = self.stop.as_ref();
         if self.run.complete || !kind.is_liveness() {
             return whole_native(Answer::of(&self.run, i, Fairness::WfNext), states, stop);
@@ -750,7 +739,7 @@ impl WholeGraph {
 }
 
 /// The whole model's `answer` on a property, over `states` states; `stop` is why its run stopped.
-fn whole_native(answer: Answer, states: u64, stop: Option<&(Stop, String)>) -> Native {
+fn whole_native(answer: Answer, states: u128, stop: Option<&(Stop, String)>) -> Native {
     let mut native = Native {
         decision: Decision::Decided(Outcome::Ok),
         states: (states > 0).then_some(states),

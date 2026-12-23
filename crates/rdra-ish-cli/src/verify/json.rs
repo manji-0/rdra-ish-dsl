@@ -99,7 +99,7 @@ pub(super) struct Check {
     kind: CheckKind,
     verdict: Verdict,
     cone: Option<String>,
-    states: Option<u64>,
+    states: Option<u128>,
     proof: Option<ProofStatus>,
     transferred_from: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -132,7 +132,7 @@ impl Check {
         kind: CheckKind,
         outcome: Option<Outcome>,
         cone: Option<&str>,
-        states: Option<u64>,
+        states: Option<u128>,
     ) -> Self {
         Self {
             name: name.to_string(),

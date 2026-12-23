@@ -12,8 +12,7 @@
 //!   states where the trigger and `x` never hold together.
 //!
 //! `SetClosure.lean::LTS.stable_iff` and `LTS.precedes_iff` prove the two that read a step or a
-//! path. The trace is as short as explicit BFS's, to one of the states that share its length,
-//! so where explicit BFS can finish the cone it prints the violation (`Fallback::Found`).
+//! path. The trace is as short as explicit BFS's, to one of the states that share its length.
 
 use crate::lifecycle::diag::UnmetPremise;
 use crate::lifecycle::explore::{Caps, PropertyVerdict};
@@ -69,15 +68,11 @@ fn decide_in(
     if kind.is_liveness() {
         return Err(Fallback::Liveness);
     }
-    let (mut reached, within) = counted(sys, caps, (how, orders), true, closed, seen)?;
+    let mut reached = counted(sys, caps, (how, orders), true, closed, seen)?;
     let certified = certify_set(sys, &reached)?;
-    let traced = !within || cfg!(feature = "shadow");
-    let read = read_property(sys, &mut reached, i, caps, traced)?;
+    let read = read_property(sys, &mut reached, i, caps, true)?;
     #[cfg(feature = "shadow")]
     twin(sys, i, caps, how, &reached, &read);
-    if within && matches!(read.verdict, PropertyVerdict::Violated(_)) {
-        return Err(Fallback::Found(Reader::Property));
-    }
     let count = reached.count;
     let mut out = Decided::counted(count, certified, reached.work);
     out.property = Some(read);
@@ -137,7 +132,7 @@ pub(super) fn breaks(
     traced: bool,
 ) -> Result<Option<Path>, Stop> {
     let roots: Vec<u32> = r.roots.iter().copied().filter(|&x| x != IDENTITY).collect();
-    let search = Search::new(ts, r);
+    let search = Search::new(ts, r)?;
     let (level_of, fill) = (r.level_of.clone(), r.fill.clone());
     let bindings: Vec<Vec<u8>> = ts.binder_slots(&p.binders).collect();
     let path = on_set(r, |ops, whole| {
