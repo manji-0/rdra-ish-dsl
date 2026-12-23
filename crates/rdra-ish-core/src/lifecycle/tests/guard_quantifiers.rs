@@ -195,8 +195,8 @@ holds(DeskFree, Desk.busy == false)
 
 const FIRST: &str = "creates(First, Order)\nupdates(First, Desk)\nsets(First, Desk.busy == true)\n";
 
-/// The counted rows are those of the shop the condition compares, whatever other row of the
-/// use case a second condition reads.
+/// The counted rows are those of the shop the condition compares: neither the desk the use
+/// case binds as the new order's parent nor a second condition that reads it narrows them.
 #[test]
 fn an_unrelated_condition_does_not_narrow_a_none_guard() {
     for quantifier in [
