@@ -173,7 +173,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
-      - uses: cachix/install-nix-action@v31
+      - uses: ./.github/actions/devshell
       - uses: Swatinem/rust-cache@v2
       - name: fmt
         run: cargo fmt --all -- --check
@@ -298,7 +298,7 @@ jobs:
         part: [native, codegen, wide-edges]
     steps:
       - uses: actions/checkout@v6
-      - uses: cachix/install-nix-action@v31
+      - uses: ./.github/actions/devshell
       - uses: Swatinem/rust-cache@v2
         with:
           # The parts build the same dependencies: one cache, which one part saves.
@@ -344,7 +344,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
-      - uses: cachix/install-nix-action@v31
+      - uses: ./.github/actions/devshell
       - uses: Swatinem/rust-cache@v2
         with:
           # The parts build different test binaries: one cache each, so neither part's
@@ -524,7 +524,7 @@ jobs:
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@v6
-      - uses: cachix/install-nix-action@v31
+      - uses: ./.github/actions/devshell
       - uses: Swatinem/rust-cache@v2
       - name: TLC's kept answers
         if: needs.changes.outputs.fresh != 'true'
@@ -593,7 +593,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
-      - uses: cachix/install-nix-action@v31
+      - uses: ./.github/actions/devshell
       - uses: Swatinem/rust-cache@v2
       - name: Build the shadow CLI
         # Through the corpus test's build, so the last step finds it built: a separate
