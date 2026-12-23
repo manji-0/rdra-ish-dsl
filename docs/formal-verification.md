@@ -355,6 +355,8 @@ native checker decides each on the graph BFS explores:
 3. `RdraSpec_<P>`: the whole model, for a property its cone leaves undecided. The symbolic
    engine tries first, and can decide a model BFS cannot finish. BFS stops at
    `--temporal-budget` seconds (default 300), at the memory limit, or at `--max-states`.
+   A run that stopped is searched for a counterexample in the states it reached, for at most
+   the same seconds again for each property.
    Stopped before a counterexample, the property is `not decided`: it is listed under `not
    checked:`, the run prints `result: not decided` and a `warning:`, and exits 0 unless
    `--deny-undecided` is given.

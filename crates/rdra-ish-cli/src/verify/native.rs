@@ -12,6 +12,7 @@ use rdra_ish_core::lifecycle::{
     ReducedVerdict, RunEnd, StateDiag, TransitionSystem, WorkStop, MOST_STATES,
 };
 use rdra_ish_emit::tla::TlaNames;
+use std::time::{Duration, Instant};
 
 /// What the native checker decides of one `always`, `eventually`, or `leads_to`, on its cone
 /// or on the whole model.
@@ -646,7 +647,7 @@ pub(super) fn native_properties(
 /// `WF_vars(Next)`: on the symbolic engine's set, and those it leaves on one explicit
 /// exploration under the budget and the whole-model state cap. A run that stopped decides a
 /// property only by a counterexample, which is real on the states it reached, as TLC's verdict
-/// printed before a kill is.
+/// printed before a kill is, and the search for one stops at the same budget (`WholeGraph`).
 pub(super) fn native_wholes(
     ts: &TransitionSystem,
     open: &[usize],
@@ -689,6 +690,7 @@ pub(super) fn native_wholes(
 struct WholeGraph {
     run: ComponentRun,
     stop: Option<(Stop, String)>,
+    budget: Duration,
 }
 
 impl WholeGraph {
@@ -715,12 +717,35 @@ impl WholeGraph {
             )),
             _ => None,
         });
-        WholeGraph { run, stop }
+        WholeGraph {
+            run,
+            stop,
+            budget: budget.budget,
+        }
     }
 
+    /// The verdict on `properties()[i]`. A run that stopped can hold hundreds of millions of
+    /// states, and the search for a lasso reads them on one thread once a binding, so there it
+    /// gets the seconds the run got. A complete run always gives a verdict, so its search ends.
     fn decide(&self, i: usize) -> Native {
-        let answer = Answer::of(&self.run, i, Fairness::WfNext);
-        whole_native(answer, self.run.states.len() as u64, self.stop.as_ref())
+        let kind = self.run.system.properties()[i].formula.kind();
+        let states = self.run.states.len() as u64;
+        let stop = self.stop.as_ref();
+        if stop.is_none() || !kind.is_liveness() {
+            return whole_native(Answer::of(&self.run, i, Fairness::WfNext), states, stop);
+        }
+        let until = Instant::now() + self.budget;
+        match (self.run).decide_liveness_until(i, Fairness::WfNext, until) {
+            Some(verdict) => whole_native(Answer::from(verdict), states, stop),
+            None => {
+                let mut native = whole_native(Answer::Stopped, states, stop);
+                native.notes.push(format!(
+                    "the search of those states for a counterexample stopped after {} s",
+                    self.budget.as_secs()
+                ));
+                native
+            }
+        }
     }
 }
 

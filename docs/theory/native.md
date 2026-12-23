@@ -1032,7 +1032,9 @@ read from it ([proofs/lean/README.md](../../proofs/lean/README.md#the-liveness-s
 
 *Certificate.* Every build holds the witness of each binding whose search finds no start to
 the criterion above on the recorded graph, until some binding finds one
-(`explore/liveness/certify.rs::ComponentRun::search_faults`). The witness is what `avoid`
+(`explore/liveness/certify.rs::ComponentRun::search_faults`). A stopped
+graph searched under a deadline (`decide_liveness_until`) is the exception: it gives no `ok`,
+so no certificate of one is made. The witness is what `avoid`
 leaves: `comp` per state, the fair flag per component, the stops and `toward`. The checker
 re-derives `N_b` from `goal_b` and reads neither `avoid`'s adjacency nor its bit sets. In
 one pass over the states and one over the edges it checks six clauses:

@@ -13,6 +13,7 @@
 use crate::lifecycle::narrow::id32;
 use std::collections::hash_map::Entry;
 use std::collections::VecDeque;
+use std::time::Instant;
 
 use crate::fasthash::FastMap;
 use crate::lifecycle::expr::State;
@@ -56,6 +57,29 @@ pub enum LassoFault {
 }
 
 const NONE: u32 = u32::MAX;
+
+/// What a search of one property's bindings came to.
+enum Searched {
+    /// Every binding was searched, or the deadline came after one had a counterexample.
+    Done(Option<(FairSteps, Avoid, u32)>),
+    /// The deadline came first.
+    Stopped,
+}
+
+/// The deadline of a search, if it has one.
+#[derive(Clone, Copy)]
+struct Clock(Option<Instant>);
+
+impl Clock {
+    fn past(self) -> bool {
+        self.0.is_some_and(|until| Instant::now() >= until)
+    }
+
+    /// `past`, read at every 4,096th state of a scan.
+    fn past_at(self, state: usize) -> bool {
+        self.0.is_some() && state.is_multiple_of(4096) && self.past()
+    }
+}
 
 /// The fair instances of one property on one graph.
 struct FairSteps {
@@ -207,8 +231,11 @@ impl ComponentRun {
         i: usize,
         fairness: Fairness,
     ) -> Result<PropertyVerdict, LassoFault> {
-        let found = self.liveness_search(i, StopRule::Fair(fairness));
+        let found = self.liveness_search(i, StopRule::Fair(fairness), None);
         let found = found.map_err(LassoFault::Search)?;
+        let Searched::Done(found) = found else {
+            unreachable!("a search without a deadline ends");
+        };
         #[cfg(feature = "shadow")]
         crate::lifecycle::symbolic::liveness_twin(
             self,
@@ -216,12 +243,40 @@ impl ComponentRun {
             crate::lifecycle::symbolic::Stops::Fair(fairness),
             found.is_some(),
         );
-        let Some((fair, avoid, start)) = found else {
+        let Some(found) = found else {
             return Ok(match self.complete {
                 true => PropertyVerdict::Holds,
                 false => PropertyVerdict::Undecided,
             });
         };
+        self.certified(i, found, fairness)
+    }
+
+    /// `decide_liveness` on a graph a cap stopped, with the search stopped at `until`: `None`
+    /// when it was, before it found a counterexample. A complete graph always gives a verdict,
+    /// so it takes no deadline.
+    pub fn decide_liveness_until(
+        &self,
+        i: usize,
+        fairness: Fairness,
+        until: Instant,
+    ) -> Option<Result<PropertyVerdict, LassoFault>> {
+        assert!(!self.complete, "a complete graph is searched to the end");
+        let found = self.liveness_search(i, StopRule::Fair(fairness), Some(until));
+        match found.expect("only a search without a deadline is certified") {
+            Searched::Stopped => None,
+            Searched::Done(None) => Some(Ok(PropertyVerdict::Undecided)),
+            Searched::Done(Some(found)) => Some(self.certified(i, found, fairness)),
+        }
+    }
+
+    /// The lasso of a counterexample the search found, once it passes its own checks.
+    fn certified(
+        &self,
+        i: usize,
+        (fair, avoid, start): (FairSteps, Avoid, u32),
+        fairness: Fairness,
+    ) -> Result<PropertyVerdict, LassoFault> {
         let lasso = self.lasso(&fair, &avoid, start);
         let found = (lasso.states, &lasso.actions[..], lasso.tail);
         self.system.certified_lasso(i, found, fairness)
@@ -247,8 +302,9 @@ impl ComponentRun {
             .iter()
             .map(|s| r.class(ts, &s).is_some_and(|c| r.can_loop(c)))
             .collect();
-        let found = match self.liveness_search(i, StopRule::Looping(&looping)) {
-            Ok(found) => found,
+        let found = match self.liveness_search(i, StopRule::Looping(&looping), None) {
+            Ok(Searched::Done(found)) => found,
+            Ok(Searched::Stopped) => unreachable!("a search without a deadline ends"),
             Err(fault) => return ReducedVerdict::Fault(LassoFault::Search(fault)),
         };
         #[cfg(feature = "shadow")]
@@ -283,12 +339,16 @@ impl ComponentRun {
     /// finds a start, each binding's witness is held to its certificate (`search_faults`), in
     /// every build: a fault is `Err`, and a debug or `shadow` build stops at it unless a test
     /// planted it (`dropped("fair_components")`).
-    #[allow(clippy::type_complexity)]
+    ///
+    /// Past `until`, read at the start of each pass and every 4,096 states, the search is over:
+    /// it gives the best start so far, or `Stopped`. Only a graph a cap stopped is searched with
+    /// a deadline. Such a graph gives no `ok`, so the certificate of one is not made.
     fn liveness_search(
         &self,
         i: usize,
         rule: StopRule,
-    ) -> Result<Option<(FairSteps, Avoid, u32)>, SearchFault> {
+        until: Option<Instant>,
+    ) -> Result<Searched, SearchFault> {
         let ts = &self.system;
         let p = &ts.properties()[i];
         let (cause, goal) = match &p.formula {
@@ -296,17 +356,30 @@ impl ComponentRun {
             Ltl::LeadsTo(x, g) => (Some(x), g),
             other => panic!("decide_liveness on {:?}, not a liveness form", other.kind()),
         };
+        // A run that holds no state has nothing to search.
+        let clock = Clock(until.filter(|_| !self.states.is_empty()));
         let fair = self.fair_steps(i);
         let mut best: Option<(u32, Avoid)> = None;
+        let mut stopped = false;
         for b in ts.binder_slots(&p.binders) {
-            let avoid = self.avoid(&fair, goal, &b, rule);
+            let Some(avoid) = self.avoid(&fair, goal, &b, rule, clock) else {
+                stopped = true;
+                break;
+            };
             let found = (0..id32(self.states.len())).find(|&s| {
+                stopped |= clock.past_at(s as usize);
+                if stopped {
+                    return true;
+                }
                 let st = &self.states.at(s as usize);
                 avoid.toward[s as usize] != NONE
                     && ts.triggers(p, &b, st)
                     && cause.is_none_or(|x| ts.holds_bound(x, st, &b))
             });
-            if found.is_none() && best.is_none() {
+            if stopped {
+                break;
+            }
+            if found.is_none() && best.is_none() && until.is_none() {
                 let faults = self.search_faults(p, cause, goal, &b, &fair, rule, &avoid);
                 if let Some(fault) = faults.into_iter().next() {
                     crate::shadow_assert!(
@@ -321,7 +394,10 @@ impl ComponentRun {
                 best = Some((s, avoid));
             }
         }
-        Ok(best.map(|(start, avoid)| (fair, avoid, start)))
+        Ok(match best {
+            None if stopped => Searched::Stopped,
+            best => Searched::Done(best.map(|(start, avoid)| (fair, avoid, start))),
+        })
     }
 
     /// The fair instances of `properties()[i]` and where each is enabled.
@@ -376,20 +452,35 @@ impl ComponentRun {
     }
 
     /// The search for one binding: `N`, its components, the fair ends, and the backward walk.
-    fn avoid(&self, fair: &FairSteps, goal: &Pred, b: &[u8], rule: StopRule) -> Avoid {
+    /// `None` past the clock's deadline.
+    fn avoid(
+        &self,
+        fair: &FairSteps,
+        goal: &Pred,
+        b: &[u8],
+        rule: StopRule,
+        clock: Clock,
+    ) -> Option<Avoid> {
         let ts = &self.system;
         let n = self.states.len();
         let expanded = self.expanded();
         let in_n: Vec<bool> = self
             .states
             .iter()
-            .map(|s| !ts.holds_bound(goal, &s, b))
-            .collect();
+            .enumerate()
+            .map(|(k, s)| (!clock.past_at(k)).then(|| !ts.holds_bound(goal, &s, b)))
+            .collect::<Option<_>>()?;
         let inside = |e: &Edge| in_n[e.from as usize] && in_n[e.to as usize];
         let adjacency = Adjacency::new(n, || {
             self.edges().iter().filter(inside).map(|e| (e.from, e.to))
         });
+        if clock.past() {
+            return None;
+        }
         let (comp, count) = adjacency.components();
+        if clock.past() {
+            return None;
+        }
         let w = fair.words;
         let mut size = vec![0u32; count];
         let mut open = vec![false; count];
@@ -440,6 +531,9 @@ impl ComponentRun {
                     }
             })
             .collect();
+        if clock.past() {
+            return None;
+        }
         let mut toward = vec![NONE; n];
         let mut queue = VecDeque::new();
         for s in 0..n {
@@ -456,12 +550,12 @@ impl ComponentRun {
                 }
             }
         }
-        Avoid {
+        Some(Avoid {
             comp,
             fair_cycle,
             toward,
             stops,
-        }
+        })
     }
 
     /// The lasso from `start`: the BFS path to it, a shortest walk inside `N` to the nearest
@@ -640,7 +734,10 @@ impl ComponentRun {
         let fair = self.fair_steps(i);
         ts.binder_slots(&p.binders)
             .map(|b| {
-                let avoid = self.avoid(&fair, goal, &b, StopRule::Fair(fairness));
+                let rule = StopRule::Fair(fairness);
+                let avoid = self
+                    .avoid(&fair, goal, &b, rule, Clock(None))
+                    .expect("no deadline");
                 let in_n = self
                     .states
                     .iter()

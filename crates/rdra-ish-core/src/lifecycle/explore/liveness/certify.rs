@@ -321,7 +321,9 @@ property Unpaid leads_to(Order.status == pending, Order.status == shipped).fair(
         let b = ts.binder_slots(&p.binders).next().unwrap_or_default();
         let fair = run.fair_steps(i);
         let rule = StopRule::Fair(fairness);
-        let mut avoid = run.avoid(&fair, goal, &b, rule);
+        let mut avoid = run
+            .avoid(&fair, goal, &b, rule, super::super::Clock(None))
+            .unwrap();
         let in_n: Vec<bool> = (run.states.iter())
             .map(|s| !ts.holds_bound(goal, &s, &b))
             .collect();

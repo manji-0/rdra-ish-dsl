@@ -38,6 +38,10 @@
 
 ### Fixed
 
+- `verify --temporal-budget` bounds the search for a counterexample in a whole-model run that
+  stopped, which had no limit: each `eventually` and `leads_to` gets the same seconds again, and
+  the line of one the search ran out on says so. At 3 instances of patent-ops the search ran for
+  longer than the run.
 - A cone of more than 18,446,744,073,709,551,615 states (2^64 - 1) that the symbolic engine
   counted ended as one past the state cap, with no `--max-states` given. It is decided now, and
   its whole count is printed.
