@@ -183,6 +183,7 @@ fn same_runs(a: &TransitionSystem, b: &TransitionSystem) -> bool {
         api_ids,
         reduction,
         plans,
+        bit_tables: _,
         reference: _,
         s_over_work: _,
     } = a;

@@ -109,6 +109,7 @@ pub(crate) enum Twin {
     OrbitStateModels,
     SameAs,
     DenseBinding,
+    BitTable,
     Hit,
     SeenGrowth,
     Recent,
@@ -166,7 +167,7 @@ pub(crate) enum Twin {
     DraftMoves,
 }
 
-const TWINS: [(Twin, &str); 71] = [
+const TWINS: [(Twin, &str); 72] = [
     (Twin::EachEnabled, "each_enabled"),
     (Twin::EnableMask, "enable_mask"),
     (Twin::Seen, "seen"),
@@ -190,6 +191,7 @@ const TWINS: [(Twin, &str); 71] = [
     (Twin::OrbitStateModels, "orbit_state_models"),
     (Twin::SameAs, "same_as"),
     (Twin::DenseBinding, "dense_binding"),
+    (Twin::BitTable, "bit_table"),
     (Twin::Hit, "hit"),
     (Twin::SeenGrowth, "seen_growth"),
     (Twin::Recent, "recent"),

@@ -68,14 +68,23 @@ impl ConePlan {
     /// the engine left at its work budget or the memory limit, which explicit BFS runs as
     /// `run_after_engine` says. A crowded run is one `run_cones` runs again with its own room,
     /// so where it stops does not depend on the runs beside it.
-    fn run(self, whole: &TransitionSystem, targets: &[Target]) -> Explored {
-        self.route(|plan, engine| plan.decide(whole, targets, engine))
+    ///
+    /// A cone the cost guard stopped runs on `classes` in its place when it gives a system and
+    /// that run ends (`TransitionSystem::entity_classes`).
+    fn run(
+        self,
+        whole: &TransitionSystem,
+        targets: &[Target],
+        classes: impl FnOnce(&ConePlan) -> Option<TransitionSystem>,
+    ) -> Explored {
+        self.route(|plan, engine| plan.decide(whole, targets, engine), classes)
     }
 
     /// `run`, where `decide` is the engine's run of the cone.
     fn route(
         self,
         decide: impl Fn(&ConePlan, Engine) -> Result<super::symbolic::Decided, super::symbolic::Left>,
+        classes: impl FnOnce(&ConePlan) -> Option<TransitionSystem>,
     ) -> Explored {
         if !super::symbolic::enabled() {
             return Explored {
@@ -87,6 +96,13 @@ impl ConePlan {
         // A run under `guard_capped` stopped there.
         let mut tried = false;
         if matches!(got, Err(left) if left.why.cost()) {
+            if let Some(system) = classes(&self) {
+                let run = |caps| (system.clone()).run_checking(caps, self.checks.clone());
+                let Capped { run, past, .. } = system.run_capped(self.caps, run);
+                if !past && run.complete {
+                    return Explored { run, set: None };
+                }
+            }
             let run = |caps| (self.system.clone()).run_checking(caps, self.checks.clone());
             let Capped { run, past, .. } = self.system.run_capped(self.caps, run);
             let memory = !past && met_memory_limit(&run);
@@ -175,14 +191,17 @@ impl TransitionSystem {
             caps,
             checks: Checks::none(),
         };
-        plan.route(|plan, engine| {
-            let how = match engine {
-                Engine::Guarded => How::Guarded,
-                Engine::Unguarded => How::Unguarded,
-                Engine::MemoryLimit => How::MemoryLimit,
-            };
-            decide_property(&plan.system, i, plan.caps, how)
-        })
+        plan.route(
+            |plan, engine| {
+                let how = match engine {
+                    Engine::Guarded => How::Guarded,
+                    Engine::Unguarded => How::Unguarded,
+                    Engine::MemoryLimit => How::MemoryLimit,
+                };
+                decide_property(&plan.system, i, plan.caps, how)
+            },
+            |_| None,
+        )
         .run
     }
 }
@@ -818,6 +837,37 @@ impl TransitionSystem {
         }
     }
 
+    /// The cone of `shared`, all entity targets, on its value classes (`classes.rs`), reduced:
+    /// a bisimilar system that keeps each step's action and binding, so its state-model
+    /// findings are the cone's. `None` when the rewrite drops no choice value or a state model
+    /// of a target reads a rewritten column, and when the caller reads view patterns, which
+    /// list the column's values.
+    fn entity_classes(
+        &self,
+        cone: &Cone,
+        shared: &[Target],
+        caps: Caps,
+        cache: &QuotientCache,
+    ) -> Option<TransitionSystem> {
+        if caps.views {
+            return None;
+        }
+        let entities: Vec<EntId> = (shared.iter())
+            .map(|t| match t {
+                Target::Entity(e) => Some(*e),
+                _ => None,
+            })
+            .collect::<Option<_>>()?;
+        let seeds = shared.iter().map(|t| self.target_seed(*t));
+        let (sys, seeds) = self.cone_system(cone, seeds);
+        let classes = sys.value_classes()?;
+        let read = |e: &EntId| {
+            let values = sys.state_model_values(sys.local_entity(self.entity(*e).key));
+            (values.iter()).any(|(v, _)| classes.lumped.iter().any(|l| l.var == *v))
+        };
+        (!entities.iter().any(read)).then(|| classes.system.reduced_in(&seeds, caps, cache).0)
+    }
+
     /// Each cone's run, in cone order, and by cone the findings of a cone released under
     /// `release`, read before its release. A cone whose plan equals an earlier cone's
     /// (`ConePlan`) takes that cone's run when it is one its own run would be.
@@ -831,6 +881,11 @@ impl TransitionSystem {
     ) -> (Vec<ConeRun>, Reads) {
         let plan = |cone: &Cone, shared: &[Target], caps: Caps| {
             self.plan_cone(cone, shared, caps, reduce, every_check)
+        };
+        // A run a later pass takes for a check cone (`every_check`) is of the cone itself.
+        let classes = |cone: &Cone, shared: &[Target], plan: &ConePlan| {
+            let cache = reduce.filter(|_| !every_check.contains(&&plan.system))?;
+            self.entity_classes(cone, shared, plan.caps, cache)
         };
         // Each cone is planned on its own system, so the cones are planned side by side.
         let planned = in_parallel(groups, jobs(), |(cone, shared)| {
@@ -850,7 +905,8 @@ impl TransitionSystem {
                 let ran = match twin {
                     Some(first) => Ran::Twin(first, Box::new(plan)),
                     None => {
-                        let (explored, seen) = watch(|| plan.run(self, &shared));
+                        let (explored, seen) =
+                            watch(|| plan.run(self, &shared, |plan| classes(&cone, &shared, plan)));
                         Ran::Own(Arc::new(explored.run), explored.set, seen)
                     }
                 };
@@ -897,7 +953,8 @@ impl TransitionSystem {
                 }
             };
             let explore = |caps: Caps| {
-                let explored = plan(&cone, &shared, caps).run(self, &shared);
+                let explored = plan(&cone, &shared, caps)
+                    .run(self, &shared, |plan| classes(&cone, &shared, plan));
                 (Arc::new(explored.run), explored.set)
             };
             // Whether the cone took the run side by side.

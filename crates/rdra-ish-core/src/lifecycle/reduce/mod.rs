@@ -24,7 +24,6 @@
 //! the same reduction applied to it, so a reduction nests.
 
 use crate::fasthash::FastMap;
-use crate::lifecycle::narrow::id8;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
@@ -32,9 +31,12 @@ use super::cone::{Cone, Seed, VarSet};
 use super::explore::symmetry::dropped;
 use super::explore::Caps;
 use super::expr::{State, StateSlice};
+#[cfg(test)]
+use super::narrow::id8;
 use super::types::{ActId, EntId, Pred, Value, VarId, VarKind};
 use super::TransitionSystem;
 
+mod bits;
 mod cache;
 pub(in crate::lifecycle) mod exact;
 mod extended;
@@ -51,6 +53,7 @@ mod reference;
 mod split;
 mod table;
 
+pub(crate) use bits::BitTables;
 pub use cache::QuotientCache;
 use extended::Extended;
 pub use fold::{Fold, FoldKey};
@@ -477,16 +480,6 @@ impl Reduction {
         self.push_bits(ts, s, out);
         #[cfg(feature = "shadow")]
         reference::check_input_bytes(self, ts, s, out);
-    }
-
-    /// Appends the input bits of a state to `out`: per bit group and slot of its key, whether
-    /// some fold of the group holds there.
-    fn push_bits(&self, ts: &TransitionSystem, s: &StateSlice, out: &mut Vec<u8>) {
-        for group in &self.bits {
-            for c in 0..id8(ts.slots(group[0].key_entity(ts))) {
-                out.push(u8::from(group.iter().any(|f| f.holds(ts, s, c))));
-            }
-        }
     }
 
     /// Writes the S part of `bytes`, an extended sub-lifecycle state, into `s`.
