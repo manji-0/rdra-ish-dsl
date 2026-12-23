@@ -38,7 +38,7 @@ use super::saturate::{sources, Rels, IDENTITY};
 use super::witness::{on_set, reached_from, Search};
 
 #[cfg(any(test, feature = "shadow"))]
-mod reference;
+pub(super) mod reference;
 
 /// The set operations of the reader, with their memos, on one diagram. The traces of
 /// `witness.rs` use them too.
@@ -53,6 +53,7 @@ pub(super) struct Ops<'a> {
     /// `closed`'s and `closed_pre`'s.
     closed: FastMap<(u32, u32), u32>,
     closed_pre: FastMap<(u32, u32, u32), u32>,
+    pre_in: FastMap<(u32, u32, u32), u32>,
     /// What the memos hold of the engine's meter, as `Part::Memos`.
     slot: Option<Slot>,
 }
@@ -70,6 +71,7 @@ impl<'a> Ops<'a> {
             select: HashMap::default(),
             closed: HashMap::default(),
             closed_pre: HashMap::default(),
+            pre_in: HashMap::default(),
             slot,
         }
     }
@@ -80,6 +82,7 @@ impl<'a> Ops<'a> {
     fn fits(&mut self) -> bool {
         let (a, m, p, s) = (&self.and, &self.minus, &self.pre, &self.select);
         let (q, c, b) = (&self.post, &self.closed, &self.closed_pre);
+        let i = &self.pre_in;
         let room = |len: usize, cap: usize| len < cap;
         if room(a.len(), a.capacity())
             && room(m.len(), m.capacity())
@@ -88,6 +91,7 @@ impl<'a> Ops<'a> {
             && room(s.len(), s.capacity())
             && room(c.len(), c.capacity())
             && room(b.len(), b.capacity())
+            && room(i.len(), i.capacity())
         {
             return !self.m.full;
         }
@@ -97,7 +101,8 @@ impl<'a> Ops<'a> {
             + table_with::<((u32, u32), u32)>(q.len(), q.capacity(), 1)
             + table_with::<((u32, usize, u8), u32)>(s.len(), s.capacity(), 1)
             + table_with::<((u32, u32), u32)>(c.len(), c.capacity(), 1)
-            + table_with::<((u32, u32, u32), u32)>(b.len(), b.capacity(), 1);
+            + table_with::<((u32, u32, u32), u32)>(b.len(), b.capacity(), 1)
+            + table_with::<((u32, u32, u32), u32)>(i.len(), i.capacity(), 1);
         let fits = self.slot.as_mut().is_none_or(|s| s.set(bytes));
         self.m.full |= !fits;
         fits
@@ -218,6 +223,25 @@ impl<'a> Ops<'a> {
         let t = self.m.mk(l, &ch);
         if self.fits() {
             self.pre.insert((s, r), t);
+        }
+        t
+    }
+
+    /// The rows of `a` with a step under relation node `r` into a row of `s`. No node outside
+    /// `a` is made.
+    pub(super) fn pre_in(&mut self, a: u32, s: u32, r: u32) -> u32 {
+        if a == EMPTY || s == EMPTY || self.m.full {
+            return EMPTY;
+        }
+        if r == IDENTITY {
+            return self.and(a, s);
+        }
+        if let Some(x) = self.pre_in.get(&(a, s, r)) {
+            return *x;
+        }
+        let t = self.step_back(a, s, r, Self::pre_in);
+        if self.fits() {
+            self.pre_in.insert((a, s, r), t);
         }
         t
     }
@@ -385,7 +409,7 @@ pub(super) fn deadlocks_at(
     let moves = Moves::of(r)?;
     let exists = ts.offset(ts.entity(e).exists);
     let level_of = r.level_of.clone();
-    let search = Search::new(ts, r);
+    let search = Search::new(ts, r)?;
     let slots = ts.slots(e);
     let mut out = Vec::with_capacity(open.len());
     for (var, value, exits) in open {
@@ -558,23 +582,30 @@ fn stuck_diag(
     Ok(diag)
 }
 
-/// The relations of R's moves.
+/// Relations of R's moves, merged so that a set is taken through one a level.
 pub(super) struct Moves {
-    /// Per level, the union of the events' relations whose top support level it is.
-    by_top: Vec<Option<u32>>,
-    /// The events' relations, which `by_top` is held to.
+    /// Per level, the union of the relations whose top support level it is.
+    pub(super) by_top: Vec<Option<u32>>,
+    /// The relations, which `by_top` is held to.
     #[cfg(any(test, feature = "shadow"))]
-    roots: Vec<u32>,
+    pub(super) roots: Vec<u32>,
 }
 
 impl Moves {
     /// The moves of `r`, their unions made in its relations.
     pub(super) fn of(r: &mut Reached) -> Result<Moves, Stop> {
+        let roots: Vec<u32> = (r.roots.iter().copied())
+            .filter(|&x| x != IDENTITY)
+            .collect();
+        Moves::merged(r, roots)
+    }
+
+    /// The moves of `roots`, relations of `r` that are not `IDENTITY`.
+    pub(super) fn merged(r: &mut Reached, roots: Vec<u32>) -> Result<Moves, Stop> {
         let dom: Vec<usize> = (0..r.top_first.len()).map(|l| r.mdd.dom(l)).collect();
         let mut memo = FastMap::default();
         let mut by_top: Vec<Option<u32>> = vec![None; dom.len()];
-        let roots = r.roots.iter().copied().filter(|&x| x != IDENTITY);
-        for root in roots.clone() {
+        for &root in &roots {
             let at = &mut by_top[r.rels.level(root)];
             *at = Some(match *at {
                 None => root,
@@ -585,10 +616,19 @@ impl Moves {
             true => Ok(Moves {
                 by_top,
                 #[cfg(any(test, feature = "shadow"))]
-                roots: roots.collect(),
+                roots,
             }),
             false => Err(Stop::Wide),
         }
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.by_top.iter().all(Option::is_none)
+    }
+
+    /// The merged relations, the one of the lowest level first.
+    pub(super) fn iter(&self) -> impl Iterator<Item = u32> + '_ {
+        self.by_top.iter().copied().flatten()
     }
 }
 

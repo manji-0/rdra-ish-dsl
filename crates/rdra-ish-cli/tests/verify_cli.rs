@@ -887,7 +887,7 @@ fn the_symbolic_engine_decides_a_can_reach_bfs_cannot_finish() {
         );
     }
     let model = of("samples/formal-verification/can_reach_unmet.rdra");
-    let args = ["--work", "1000"];
+    let args = ["--work", "800"];
     let (stdout, stderr) = verify_engine_bfs_cap(&dir, &model, &args, false, Some("1"));
     assert!(
         stderr.contains("symbolic: decided count=273 ")
@@ -897,7 +897,7 @@ fn the_symbolic_engine_decides_a_can_reach_bfs_cannot_finish() {
     assert!(
         stdout.contains(
             "can_reach OrderCanFinish is not decided: on the OrderCanFinish cone the symbolic \
-             engine stopped at its work budget (1000 units; raise it with --work"
+             engine stopped at its work budget (800 units; raise it with --work"
         ),
         "{stdout}"
     );
@@ -2675,28 +2675,26 @@ fn verify_symbolic(dir: &Path, model: &Path, on: bool) -> Output {
 /// `verify` prints: with the engine on, as by default, a model that passes and models with
 /// findings print what they print with it off (`RDRA_ISH_SYMBOLIC=0`), to the byte, and exit
 /// alike; off, the engine prints no line, so the opt-out leaves every cone to explicit BFS. The
-/// engine decides min_card_unmet's two entity cones from its set, with no BFS; a later pass reads
-/// counting_rules' cones and deadlock's cone have findings no trace shows (or a later pass
-/// reads the run), so those run explicitly; a finding the engine traces may print another
-/// trace (docs/design/symbolic-engine.md, stage 4), which these models do not reach. The last two
-/// models have two plain cones and two reduced cones, whose class a T step and the class moves
-/// move: the engine decides the plain cones and one reduced cone; a later pass reads the other,
-/// which runs explicitly with the engine beside it.
+/// engine decides every cone but deadlock's from its set, with no BFS, one a later pass reads
+/// included; every check of deadlock's cone fails, so it runs explicitly, which stops there. A
+/// finding the engine traces may print another trace (docs/design/symbolic-engine.md, stage 4),
+/// which these models do not reach. The last two models have two plain cones and two reduced
+/// cones, whose class a T step and the class moves move.
 #[test]
 fn the_symbolic_engine_changes_nothing_verify_prints() {
     let dir = scratch("symbolic_engine_changes_nothing");
     std::fs::create_dir_all(dir.join("no-tools")).unwrap();
     for (name, decided) in [
-        ("samples/formal-verification/counting_rules.rdra", 0),
+        ("samples/formal-verification/counting_rules.rdra", 2),
         ("samples/formal-verification/deadlock.rdra", 0),
         ("samples/formal-verification/min_card_unmet.rdra", 2),
         (
             "crates/rdra-ish-cli/tests/engine_corpus/cone_rise_param_on_a_stub.rdra",
-            3,
+            4,
         ),
         (
             "crates/rdra-ish-cli/tests/engine_corpus/cone_fold_key_dropped.rdra",
-            3,
+            4,
         ),
     ] {
         let model = repo().join(name);
@@ -2777,8 +2775,7 @@ fn verify_engine(dir: &Path, model: &Path, args: &[&str], off: bool) -> (String,
     verify_engine_bfs_cap(dir, model, args, off, None)
 }
 
-/// `verify_engine`, with the states up to which the engine leaves a cone it could decide to
-/// explicit BFS at `bfs_cap` when given (`RDRA_ISH_SYMBOLIC_BFS_CAP`).
+/// `verify_engine`, with the most states explicit BFS gets a run of at `bfs_cap` when given (`RDRA_ISH_SYMBOLIC_BFS_CAP`).
 fn verify_engine_bfs_cap(
     dir: &Path,
     model: &Path,
@@ -3697,16 +3694,15 @@ fn guarded_panel(k: usize, vacuous: bool) -> String {
 }
 
 /// `guarded_panel(k, _)`'s cone at two instances: no row, the first, or both.
-fn guarded_panel_states(k: u32) -> u64 {
-    let row = 3u64 << (k - 1);
+fn guarded_panel_states(k: u32) -> u128 {
+    let row = 3u128 << (k - 1);
     1 + row + row * row
 }
 
 /// A cone the entity pass runs for a later pass (`Shared`) and the symbolic engine counts past
 /// the 4,294,967,295 states explicit BFS numbers is decided from the set, and so is the safety
-/// cone the later pass reads off it: none of its checks is vacuous. Up to `symbolic::bfs_cap`
-/// states the cone runs explicitly, as the later pass reads its graph, with the verdict the engine-off run
-/// prints. A vacuous rule in such a cone is decided too: the engine reads every check's vacuity
+/// cone the later pass reads off it: none of its checks is vacuous. A cone explicit BFS could
+/// finish is decided the same way, with the verdict the engine-off run prints. A vacuous rule in such a cone is decided too: the engine reads every check's vacuity
 /// and prints the warning a complete explicit run would, where explicit BFS stops at the memory
 /// limit.
 #[test]
@@ -3722,7 +3718,7 @@ fn the_symbolic_engine_decides_a_shared_cone_past_the_states_bfs_numbers() {
         let (stdout, stderr) = verify_engine(&dir, &small, &[], off);
         assert!(stdout.contains(&line), "off {off}: {stdout}");
         assert!(
-            off || stderr.contains("symbolic: fallback=shared "),
+            off || stderr.contains("symbolic: decided count=157 "),
             "{stderr}"
         );
     }
@@ -3765,12 +3761,11 @@ fn the_symbolic_engine_decides_a_shared_cone_past_the_states_bfs_numbers() {
     assert!(stdout.contains("result: ok"), "{stdout}");
 }
 
-/// The engine leaves a shared cone to explicit BFS only up to the states that BFS runs within
-/// minutes (`symbolic::bfs_cap`, `RDRA_ISH_SYMBOLIC_BFS_CAP`): past them it decides the cone
-/// from its set, a vacuous rule included, where a larger cap leaves the cone to BFS. The
-/// verdict and the count are the engine-off run's either way.
+/// The engine decides a shared cone from its set, a vacuous rule included, whether or not
+/// explicit BFS could finish the cone (`RDRA_ISH_SYMBOLIC_BFS_CAP`; owner decision 11), with
+/// the engine-off run's verdict and count.
 #[test]
-fn the_symbolic_engine_decides_a_shared_cone_past_its_bfs_cap() {
+fn the_symbolic_engine_decides_a_shared_cone_at_any_bfs_cap() {
     let dir = scratch("symbolic_engine_shared_past_bfs_cap");
     std::fs::create_dir_all(dir.join("no-tools")).unwrap();
     let model = dir.join("vacuous3.rdra");
@@ -3780,11 +3775,8 @@ fn the_symbolic_engine_decides_a_shared_cone_past_its_bfs_cap() {
     let line =
         format!("Cone_Forbidden_Panel_0 [Forbidden_Panel_0, Forbidden_Panel_1]: ok ({n} states)\n");
     let warning = "warning[Vacuous_Forbidden_Panel_1]: Forbidden_Panel_1 holds vacuously";
-    for (cap, engine) in [
-        (None, "symbolic: fallback=shared "),
-        (Some("157"), "symbolic: fallback=shared "),
-        (Some("156"), "symbolic: decided count=157 traced=0 "),
-    ] {
+    let engine = "symbolic: decided count=157 traced=0 ";
+    for cap in [None, Some("157"), Some("156")] {
         let (stdout, stderr) = verify_engine_bfs_cap(&dir, &model, &[], false, cap);
         assert!(stderr.contains(engine), "{cap:?}: {stderr}");
         assert!(stdout.contains(&line), "{cap:?}: {stdout}");
@@ -3813,13 +3805,12 @@ fn with_live_properties(panel: String) -> String {
 /// A `leads_to` whose cone explicit BFS cannot finish is decided on the symbolic engine's set,
 /// past the 4,294,967,295 states explicit BFS numbers, with a lasso for the one that fails. On
 /// a cone explicit BFS finishes, the set gives the verdict and the count the engine-off run
-/// gives; without a cap the shared explicit run answers both, and only the run after the
-/// violation asks for a set.
+/// gives, at any cap.
 #[test]
 fn a_liveness_property_is_decided_on_the_symbolic_engines_set() {
     let dir = scratch("symbolic_engine_liveness");
     std::fs::create_dir_all(dir.join("no-tools")).unwrap();
-    let holds = |stdout: &str, n: u64| {
+    let holds = |stdout: &str, n: u128| {
         for line in [
             format!("Cone_Closes [Closes]: counterexample ({n} states, Cone_Closes_WF: counterexample)\n"),
             format!("Cone_Reopens [Reopens]: ok ({n} states)\n"),
@@ -3830,7 +3821,7 @@ fn a_liveness_property_is_decided_on_the_symbolic_engines_set() {
     let small = dir.join("live3.rdra");
     std::fs::write(&small, live_panel(3)).unwrap();
     let n = guarded_panel_states(3);
-    for (off, cap, sets) in [(true, None, 0), (false, None, 1), (false, Some("156"), 3)] {
+    for (off, cap, sets) in [(true, None, 0), (false, None, 3), (false, Some("156"), 3)] {
         let (stdout, stderr) = verify_engine_bfs_cap(&dir, &small, &[], off, cap);
         holds(&stdout, n);
         let on_set = format!("symbolic: liveness count={n} ");
@@ -3841,16 +3832,24 @@ fn a_liveness_property_is_decided_on_the_symbolic_engines_set() {
         );
     }
 
-    let large = dir.join("live16.rdra");
-    std::fs::write(&large, live_panel(16)).unwrap();
-    let (stdout, stderr) = verify_engine(&dir, &large, &["--memory", "256MiB"], false);
-    holds(&stdout, guarded_panel_states(16));
-    assert!(stderr.contains("then loops back to step 2"), "{stderr}");
+    // Past `u32`, and past `u64`.
+    for k in [16, 33] {
+        let large = dir.join(format!("live{k}.rdra"));
+        std::fs::write(&large, live_panel(k)).unwrap();
+        let (stdout, stderr) = verify_engine(&dir, &large, &["--memory", "256MiB"], false);
+        let n = guarded_panel_states(u32::try_from(k).unwrap());
+        assert_eq!(n > u128::from(u64::MAX), k == 33);
+        holds(&stdout, n);
+        assert!(
+            stdout.contains(&format!("[Forbidden_Panel_0]: ok ({n} states)\n")),
+            "{stdout}"
+        );
+        assert!(stderr.contains("then loops back to step 2"), "{stderr}");
+    }
 }
 
 /// A `leads_to` on a cone of its own is decided on the symbolic engine's set where explicit BFS
-/// can finish the cone too: one that holds needs no explicit run, and one that fails gets
-/// explicit BFS's lasso. The output is the engine-off run's.
+/// can finish the cone too, with no explicit run. The output is the engine-off run's.
 #[test]
 fn a_liveness_property_explicit_bfs_can_finish_is_decided_on_the_set_first() {
     let dir = scratch("symbolic_engine_liveness_first");
@@ -3967,34 +3966,36 @@ fn the_whole_model_run_is_decided_on_the_symbolic_engines_set() {
         let on_set = format!("symbolic: liveness {what}");
         assert!(on.1.contains(&on_set), "{case}: {}", on.1);
     }
-    // 13 flags, each set once in any order, and a column no property reads.
-    let mut model = std::fs::read_to_string(corpus.join("cone_reduced_no_loop_capped.rdra"))
-        .unwrap()
-        .replacen(
+    // Flags, each set once in any order, and a column no property reads: past the states
+    // explicit BFS numbers, and past `u64`.
+    let small = std::fs::read_to_string(corpus.join("cone_reduced_no_loop_capped.rdra")).unwrap();
+    for (flags, n) in [(13, 38_657_458_292u128), (30, 664_082_787_014_321_111_156)] {
+        let columns: String = (0..flags)
+            .map(|i| format!("  b{i}: Bool @default(false)"))
+            .collect();
+        let mut model = small.replacen(
             "@default(waiting) }",
-            &format!(
-                "@default(waiting)  mark: Enum(m0, m1) @default(m0){} }}",
-                (0..13)
-                    .map(|i| format!("  b{i}: Bool @default(false)"))
-                    .collect::<String>()
-            ),
+            &format!("@default(waiting)  mark: Enum(m0, m1) @default(m0){columns} }}"),
             1,
         );
-    model += "usecase Mark \"印\"\ntransitions(Mark, Job.mark, m0 -> m1)\n";
-    for i in 0..13 {
-        model += &format!(
-            "usecase On{i} \"入{i}\"\nsets(On{i}, Job.b{i} == true)\n\
-             condition Off{i} \"未{i}\"\nholds(Off{i}, Job.b{i} == false)\napplies_to(Off{i}, On{i})\n\
-             condition Set{i} \"済{i}\"\nholds(Set{i}, Job.b{i} == true)\napplies_to(Set{i}, Start)\n"
+        model += "usecase Mark \"印\"\ntransitions(Mark, Job.mark, m0 -> m1)\n";
+        for i in 0..flags {
+            model += &format!(
+                "usecase On{i} \"入{i}\"\nsets(On{i}, Job.b{i} == true)\n\
+                 condition Off{i} \"未{i}\"\nholds(Off{i}, Job.b{i} == false)\napplies_to(Off{i}, On{i})\n\
+                 condition Set{i} \"済{i}\"\nholds(Set{i}, Job.b{i} == true)\napplies_to(Set{i}, Start)\n"
+            );
+        }
+        let path = dir.join(format!("wide{flags}.rdra"));
+        std::fs::write(&path, model).unwrap();
+        let (stdout, stderr) = verify_engine(&dir, &path, &[], false);
+        assert!(
+            stdout.contains(&format!(
+                "\nRdraSpec_JobStarts [JobStarts]: ok ({n} states)\n"
+            )),
+            "{stdout}{stderr}"
         );
     }
-    let path = dir.join("wide13.rdra");
-    std::fs::write(&path, model).unwrap();
-    let (stdout, stderr) = verify_engine(&dir, &path, &[], false);
-    assert!(
-        stdout.contains("\nRdraSpec_JobStarts [JobStarts]: ok (38657458292 states)\n"),
-        "{stdout}{stderr}"
-    );
 
     let order = repo().join("samples/formal-verification/order.rdra");
     let (stdout, stderr) = verify_engine(&dir, &order, &["--temporal-budget", "0"], false);
@@ -4179,8 +4180,8 @@ fn cone_line(stdout: &str) -> &str {
 
 /// A safety cone no entity cone shares, which the symbolic engine counts past the
 /// 4,294,967,295 states explicit BFS numbers, is decided from the set in the safety pass: every
-/// check holds, none is vacuous, and its line prints the count. Up to `symbolic::bfs_cap`
-/// states it runs explicitly, with the line the engine-off run prints. A vacuous rule is
+/// check holds, none is vacuous, and its line prints the count. One explicit BFS could finish
+/// is decided the same way, with the line the engine-off run prints. A vacuous rule is
 /// decided too, with the warning a complete explicit run would print, where explicit BFS stops
 /// at the memory limit.
 /// A cone that may run up to symmetry, or with a havoc split, runs as with the engine off.
@@ -4201,7 +4202,7 @@ fn the_symbolic_engine_decides_a_standalone_safety_cone_past_the_states_bfs_numb
             "{stderr}"
         );
         assert!(
-            off || stderr.contains("symbolic: fallback=shared "),
+            off || stderr.contains("symbolic: decided count=157 "),
             "{stderr}"
         );
     }
@@ -4299,25 +4300,18 @@ fn verify_engine_jobs(
     )
 }
 
-/// The engine leaves a cone it could decide to explicit BFS only where explicit BFS can finish
-/// it: within the states it checks in minutes, and with a store within half of what
-/// `--memory` leaves it (`symbolic::Room`). A cone that fits runs explicitly; the same cone
-/// under a memory limit its store would not fit goes to the engine at once, with no explicit run
-/// first and no stop at the memory limit (owner decision 10), and prints, to the byte, what it
-/// prints when explicit BFS gets a state less than it holds (`RDRA_ISH_SYMBOLIC_BFS_CAP`), at one
-/// job and at four. With the engine off the cone stops at the limit and is not decided. When the
-/// rule takes the room to be 1 TiB (`RDRA_ISH_SYMBOLIC_BFS_BYTES`), as a wrong estimate of the
-/// store would, the cone runs explicitly, stops at the limit, and the engine decides it then
-/// (`guard=off at=memory_limit`), with the same output.
+/// A cone whose store explicit BFS could not hold under `--memory` is decided from the engine's
+/// set, with no explicit run and no stop at the memory limit, and prints, to the byte, what it
+/// prints when explicit BFS gets a state less than it holds (`RDRA_ISH_SYMBOLIC_BFS_CAP`), at
+/// one job and at four. With the engine off the cone stops at the limit and is not decided.
 ///
 /// - `guarded_panel(6, false)`'s Panel cone of 9,313 states, which the entity pass runs for the
-///   safety pass (`fallback=shared`), at `512KiB`.
+///   safety pass, at `512KiB`.
 /// - `standalone_panel(6, true)`'s rule cone of 9,313 states with a vacuous rule, which the
-///   safety pass runs alone (`fallback=shared` in `decide_past_bfs`), at `192KiB`, with the
-///   vacuous rule's warning. The entity cone, which holds `note`, stops at the limit either
-///   way: the engine's own structures pass it.
-/// - `toggle_panel(5)` with a status `void` that nothing enters, a state no state holds
-///   (`fallback=found_witness`), at `256KiB`.
+///   safety pass runs alone, at `192KiB`, with the vacuous rule's warning. The entity cone,
+///   which holds `note`, stops at the limit either way: the engine's own structures pass it.
+/// - `toggle_panel(5)` with a status `void` that nothing enters, a state no state holds, at
+///   `256KiB`.
 #[test]
 fn the_symbolic_engine_decides_a_cone_explicit_bfs_cannot_fit_in_memory_without_running_it() {
     let dir = scratch("symbolic_engine_room");
@@ -4325,31 +4319,13 @@ fn the_symbolic_engine_decides_a_cone_explicit_bfs_cannot_fit_in_memory_without_
     let void = toggle_panel(5).replacen("Enum(open, done)", "Enum(open, done, void)", 1)
         + "transitions(Reopen, Panel.status, void -> open)\n";
     let cases = [
-        (
-            "guarded6",
-            guarded_panel(6, false),
-            "512KiB",
-            9_313,
-            "shared",
-        ),
-        (
-            "standalone6",
-            standalone_panel(6, true),
-            "192KiB",
-            9_313,
-            "shared",
-        ),
-        ("void5", void, "256KiB", 4_161, "found_witness"),
+        ("guarded6", guarded_panel(6, false), "512KiB", 9_313),
+        ("standalone6", standalone_panel(6, true), "192KiB", 9_313),
+        ("void5", void, "256KiB", 4_161),
     ];
-    for (name, text, memory, n, fallback) in cases {
+    for (name, text, memory, n) in cases {
         let model = dir.join(format!("{name}.rdra"));
         std::fs::write(&model, text).unwrap();
-        // With the default memory the cone fits, and runs explicitly.
-        let (_, stderr) = verify_engine(&dir, &model, &[], false);
-        assert!(
-            stderr.contains(&format!("symbolic: fallback={fallback} ")),
-            "{name}: {stderr}"
-        );
         let args = ["--memory", memory];
         let (stdout, stderr) = verify_engine_jobs(&dir, &model, &args, "1", &[]);
         let at = format!("symbolic: decided count={n} ");
@@ -4358,10 +4334,6 @@ fn the_symbolic_engine_decides_a_cone_explicit_bfs_cannot_fit_in_memory_without_
             "{name}: {stderr}"
         );
         assert!(!stderr.contains("at=memory_limit"), "{name}: {stderr}");
-        assert!(
-            !stderr.contains(&format!("symbolic: fallback={fallback} ")),
-            "{name}: {stderr}"
-        );
         // One state short of this cone: the entity cone `standalone6` leaves to explicit BFS at the
         // memory limit, which the same count bounds, still stops at the limit.
         let short = (n - 1).to_string();
@@ -4370,15 +4342,6 @@ fn the_symbolic_engine_decides_a_cone_explicit_bfs_cannot_fit_in_memory_without_
         assert_eq!(on, without_engine_lines(past), "{name}");
         let four = verify_engine_jobs(&dir, &model, &args, "4", &[]);
         assert_eq!(on, without_engine_lines(four), "{name}: four jobs");
-        let wrong = [("RDRA_ISH_SYMBOLIC_BFS_BYTES", "1099511627776")];
-        let wrong = verify_engine_jobs(&dir, &model, &args, "1", &wrong);
-        assert!(
-            (wrong.1.lines())
-                .any(|l| l.starts_with(&at) && l.contains(" guard=off at=memory_limit ")),
-            "{name}: {}",
-            wrong.1
-        );
-        assert_eq!(on, without_engine_lines(wrong), "{name}: past the limit");
         let (off, stderr) = verify_engine(&dir, &model, &args, true);
         assert!(
             stderr.lines().any(|l| l == "result: not decided"),

@@ -60,6 +60,8 @@
 //! | a node of the engine's diagram found in an open table beside the nodes' own cells, and `union`'s results in a cache that forgets (`Mdd::mk`, `Mdd::union`, `lifecycle/symbolic/mdd.rs`) | `symbolic/mdd/reference.rs`: a map of every node and one of every union since the last `collect`, counted as `symbolic_nodes` |
 //! | the moves of the projections a pass asked ahead that its closed set does not hold, told by states drawn from the set and one walk of its nodes for every group (`Live::drop_unreached`, `symbolic/learn/live.rs`) | `symbolic/learn/reference.rs`: the set projected onto each group's reads, counted as `symbolic_unreached` |
 //! | the symbolic partition's class moves, each silent event's pairs of blocks read by one walk down the partition along the event's trie, the source and the successor side by side, without a map of its own (`SymPartition::moves`, `symbolic/partition/mod.rs`) | `symbolic/partition/reference.rs`: the preimage of the whole partition under the event's trie paired with the partition, on a copy of the store per thread, counted as `symbolic_class_moves`; a test build holds every call too |
+//! | each cell of a diagram's order moved to where the supports span the fewest levels, the sum at every place read off the supports' ends (`sift`, `symbolic/order.rs`) | `symbolic/order/reference.rs`: the cell swapped through the whole order, up to 1,024 cells, counted as `symbolic_sift` |
+//! | the relations of a set's moves merged into one per top level, for the rings of a path to a violation and for the steps and closures of the fair-cycle search (`Moves::merged`, `symbolic/deadlock.rs`) | `symbolic/deadlock/reference.rs`: the same set made through each relation on its own, counted as `symbolic_merged` |
 //! | an `eventually` or `leads_to` decided on the engine's set (`LiveSet::lasso`, `symbolic/liveness.rs`, docs/design/symbolic-engine.md#liveness-on-sets) | `ComponentRun::decide_liveness` on the explicit graph, whenever that graph is complete: the property fails on both or on neither, and the set's lasso replays and is fair, counted as `symbolic_liveness`; not on a reduced cone under `WF_vars(Next)`, which the set does not decide. A give-up of the engine at a limit compares nothing |
 //! | a safety cone with value classes: each choice of a column only literal atoms read cut to one value per class (`lifecycle/classes.rs`, rule Q1), decided only where nothing else decides the cone | the cone itself: on each cone whose plain run ended before a cap and that the rewrite changes, the rewritten cone's run violates the same checks, ends the same way, and holds at most the cone's states, counted as `value_classes` |
 //! | every step of an action changes only the vars `action_writes` names, which the cones read as `Wr(a)` (claims A1 and B6 of docs/theory/claims.md) | the bytes the step changed, against `Plan::writes`; not a fast path but the over-approximation Lemma 2 of docs/theory/cones.md rests on, also checked by a debug build |
@@ -151,6 +153,8 @@ pub(crate) enum Twin {
     SymbolicRecanonSplit,
     SymbolicLive,
     SymbolicStuck,
+    SymbolicMerged,
+    SymbolicSift,
     SymbolicAsked,
     /// The first learned relation whose image leaves the engine's set, walked from the level the
     /// relation starts at.
@@ -162,7 +166,7 @@ pub(crate) enum Twin {
     DraftMoves,
 }
 
-const TWINS: [(Twin, &str); 69] = [
+const TWINS: [(Twin, &str); 71] = [
     (Twin::EachEnabled, "each_enabled"),
     (Twin::EnableMask, "enable_mask"),
     (Twin::Seen, "seen"),
@@ -225,6 +229,8 @@ const TWINS: [(Twin, &str); 69] = [
     (Twin::SymbolicRecanonSplit, "symbolic_recanon_split"),
     (Twin::SymbolicLive, "symbolic_live"),
     (Twin::SymbolicStuck, "symbolic_stuck"),
+    (Twin::SymbolicMerged, "symbolic_merged"),
+    (Twin::SymbolicSift, "symbolic_sift"),
     (Twin::SymbolicAsked, "symbolic_asked"),
     (Twin::SymbolicImages, "symbolic_images"),
     (Twin::SymbolicBlocked, "symbolic_blocked"),

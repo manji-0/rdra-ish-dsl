@@ -49,6 +49,7 @@ pub(crate) use plan::Plans;
 pub use properties::{ExploredVerdict, PropertyVerdict};
 pub use reach::{Estimate, Layers};
 pub(crate) use step_cache::StepCache;
+pub(crate) use store::binding_bytes;
 pub use store::{store_bytes, Held, Shape};
 pub use symmetry::{LeftOut, Rule as SymmetryRule, Symmetry};
 
@@ -338,7 +339,8 @@ pub struct ComponentRun {
     /// `bytes_with_one_more`, with `seen` in it.
     pub peak_admitted: u64,
     /// The store once every edge is counted, with `seen`: `peak_admitted` leaves the edges of
-    /// the last expanded states out.
+    /// the last expanded states out. On a run decided from the engine's set, the store explicit
+    /// BFS would keep, or 0 where it cannot finish the run.
     pub peak: u64,
     /// The states first reached at each depth.
     pub layers: Layers,
@@ -493,7 +495,8 @@ impl ComponentRun {
     }
 
     /// A complete run of `system` evaluating `checks` that the symbolic engine decided from
-    /// its set of `count` states (`symbolic::decide`), with `diags`, the violations it found,
+    /// its set of `count` states (`symbolic::decide`), where explicit BFS would keep a store of
+    /// `store` bytes (`symbolic::decide::Decided::store`), its `peak`, with `diags`, the violations it found,
     /// each with a trace the engine found on the set, and `vacuous`, each vacuous rule or
     /// assert target with its `VacuousRule`. It keeps no state, no edge and nothing
     /// charged to `Caps::memory`: a reader of its graph panics, as on a released run, and
@@ -502,6 +505,7 @@ impl ComponentRun {
         system: TransitionSystem,
         checks: Checks,
         count: u128,
+        store: u64,
         diags: Vec<Diag>,
         vacuous: Vec<(Target, Diag)>,
     ) -> ComponentRun {
@@ -519,7 +523,7 @@ impl ComponentRun {
             bindings: Vec::new(),
             kept: 0,
             peak_admitted: 0,
-            peak: 0,
+            peak: store,
             layers: Layers::default(),
             _charge: None,
             released: true,

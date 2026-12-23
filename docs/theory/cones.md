@@ -2698,7 +2698,7 @@ compares every verdict.
 **What the code does (A25).** `cli/src/verify/escalate.rs::escalate` takes each state rule `i` that the prover
 left unproved and that BFS passed at `β` (`passed_at`: a complete run of its cone with no violation of
 it other than ones its recheck found to hold, or a cone covered by one that passed, and not a run up to
-symmetry, nor a cone its havoc systems, its value classes or its symbolic set decided, whose run stored nothing to grow from). For `k = 1, 2` it builds `T_{β+k}(M)` with `grown` (every count plus `k`, `None` past 255) and
+symmetry, nor a cone its havoc systems or its value classes decided, nor one its symbolic set decided where explicit BFS could not finish it, whose run gives no store to grow from). For `k = 1, 2` it builds `T_{β+k}(M)` with `grown` (every count plus `k`, `None` past 255) and
 keeps it only when `same_system` holds (no build error, the same entities, variable count, and rules by
 name and site), and explores the rule's cone reduced (`explore_targets_reduced`), unless an earlier rule's run at that
 bound planned the same system in the same room, without a deadline, and found no violation of any
@@ -2727,7 +2727,7 @@ entities
 (`cli/tests/prove_cli.rs::escalation_names_each_entitys_instances_under_per_entity_bounds`).
 
 **Memory.** Each escalated run is charged to `pool.with_room(min(pool.left(), GROWTH × peak))`
-(`core-root/memory.rs::MemoryPool::with_room`), with `GROWTH = 20` and `peak` the store the rule's cone, or the cone that covers it, held at `β`;
+(`core-root/memory.rs::MemoryPool::with_room`), with `GROWTH = 20` and `peak` the store the rule's cone, or the cone that covers it, held at `β`, or, when its symbolic set decided it, the store explicit BFS would hold there as `symbolic/fit.rs::Room::explicit_store` models it;
 `verify` always gives BFS a pool (`cli/src/verify/mod.rs` charges its caps to `MemoryPool::share_of`), so the
 arm without a pool (`_ => caps`) does not occur under `verify`. The bound is on the run's BFS state stores, a child pool of
 BFS's share: the reduction's run of `S` draws on the same child pool

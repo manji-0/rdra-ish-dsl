@@ -745,7 +745,9 @@ onto the group's reads. Whether an action runs is whether some move of it was le
 writes, so the cells outside that projection change nothing the reader reads. The deadlock reader is a
 backward closure on the learned relations, constrained to `R` (`symbolic/deadlock.rs`), computed
 by saturation and held to the plain iteration by the `symbolic_stuck` twin. A
-finding no trace shows sends the cone to explicit BFS (`symbolic/decide.rs::Fallback`). A
+state no state holds, an arm never taken and a vacuous check are read whole on the set and
+printed; an action that never runs sends the cone to explicit BFS
+(`symbolic/decide.rs::Fallback`). A
 violated rule or assert and a deadlock the engine prints with a trace it found on `R`
 (`symbolic/witness.rs`): a path from an initial state built of moves of the move generator,
 which replays through the step relation and lifts before it prints, as an explicit run's does
@@ -798,13 +800,12 @@ when they stop it (`ComponentRun::past_room`) the engine decides it again withou
 a run that ends, or stops once every check fails, is the cone's run, as it is with the engine
 off; so a cone the guard stops prints what explicit BFS prints, unless its run passes those
 caps or stops at the memory limit, where the engine decides it without the guard
-(`symbolic/decide.rs::decide_at_memory_limit`). A cone whose graph a later pass reads
-(`every_check`) runs explicitly where explicit BFS can finish it, its moves read off the set
-(`fit::moves`); where it cannot, the engine decides it, and `Shared::decide_on` decides the
-safety cone on that system from the set, with every check holding and none vacuous and the
+(`symbolic/decide.rs::decide_at_memory_limit`). A cone a later pass reads
+(`every_check`) is decided the same way, and `Shared::decide_on` decides the
+safety cone on that system from the set, with the engine's traces and vacuous rules and the
 set's certificate in place of the closure check (`ClosureSkip::Set`). A safety cone that no
-entity cone shares is decided the same way where explicit BFS cannot finish it
-(`TransitionSystem::decide_past_bfs`), and, when the engine's cost guard stopped it, once its
+entity cone shares is decided from its set too
+(`TransitionSystem::decide_alone`), and, when the engine's cost guard stopped it, once its
 explicit run passes those caps or, run alone, stops at the memory limit, as its own run, which
 reads the vacuity of its checks and of the cones it covers; within `MOST_STATES` and past
 1,048,576 states its line prints the closure note an explicit run's line prints. A safety cone that may run up to symmetry
@@ -816,11 +817,10 @@ decision it certifies, at any memory limit: the cone prints what a complete expl
 would print, by N21 and N22, whether or not explicit BFS would have finished within the limit.
 A cone explicit BFS stops on at the limit prints `not decided` with the engine off
 (`RDRA_ISH_SYMBOLIC=0`) and may print its verdict with it on. That includes a cone the
-engine first leaves to explicit BFS, one a later pass reads or with a finding no trace shows:
-when its explicit run stops at the limit (alone, in the safety pass), the run is dropped and
-the engine decides the cone as one explicit BFS cannot finish
+engine's cost guard stopped: when its explicit run stops at the limit (alone, in the safety
+pass), the run is dropped and the engine decides the cone without the guard
 (`symbolic/decide.rs::decide_at_memory_limit`, `targets.rs::ConePlan::run`,
-`TransitionSystem::decide_at_memory_limit`), so it prints what it prints there. The cones after a decided cone
+`TransitionSystem::decide_past_room`). The cones after a decided cone
 have more room than with the engine off, by the store it would have held, so a later cone that
 stops at the limit with the engine off may finish with it on. A cone past `MOST_STATES` states
 that the engine decides from its set is `not decided` with the engine off at any limit. A

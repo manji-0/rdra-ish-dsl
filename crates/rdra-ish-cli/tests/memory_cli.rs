@@ -232,7 +232,7 @@ fn cones_side_by_side_stop_where_they_stop_one_at_a_time() {
 /// was decided on a run that stopped once its check failed (`counterexample (15150 states)`
 /// against `(65793 states)`). 7MiB, 8MiB and 10MiB all sat in that band and printed the same
 /// complete count, on one, three and eight threads. One memory in the band, and eight threads
-/// against one, is the check.
+/// against one, is the check. The symbolic engine is off: it decides the cone with no such run.
 #[test]
 fn safety_and_property_passes_stop_where_they_stop_one_at_a_time() {
     let dir = scratch("memory_cli_partners");
@@ -244,6 +244,7 @@ fn safety_and_property_passes_stop_where_they_stop_one_at_a_time() {
         let out = Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
             .current_dir(&dir)
             .env("RDRA_JOBS", jobs)
+            .env("RDRA_ISH_SYMBOLIC", "0")
             .args([
                 "verify",
                 "--no-prove",
@@ -270,7 +271,8 @@ fn safety_and_property_passes_stop_where_they_stop_one_at_a_time() {
 /// `verify` releases an entity cone that stops at the memory limit once its findings are
 /// read, and the cones after it run in the room it held (#284). The run is the same on one
 /// thread as on eight, and every pass after the entity pass reads past the released cones: a
-/// reader of a released cone's graph panics.
+/// reader of a released cone's graph panics. The symbolic engine, off here, leaves no cone to
+/// stop.
 #[test]
 fn a_stopped_entity_cone_leaves_its_room_on_any_number_of_threads() {
     let dir = scratch("memory_cli_released_entity_cones");
@@ -280,6 +282,7 @@ fn a_stopped_entity_cone_leaves_its_room_on_any_number_of_threads() {
         let out = Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
             .current_dir(repo())
             .env("RDRA_JOBS", jobs)
+            .env("RDRA_ISH_SYMBOLIC", "0")
             .args([
                 "verify",
                 "--no-prove",
@@ -308,7 +311,8 @@ fn a_stopped_entity_cone_leaves_its_room_on_any_number_of_threads() {
 /// eight: a cone takes a shared quotient only where computing its own would have fit, and the
 /// shared quotients come and are charged in cone order. 2MiB, 3MiB and 8MiB each left every
 /// cone where it stops with the sharing off, and each shared a quotient. The tightest of them
-/// is the check, and its cones stop sooner.
+/// is the check, and its cones stop sooner. The symbolic engine, off here, leaves no cone to
+/// stop.
 #[test]
 fn shared_quotients_stop_no_cone_elsewhere_on_any_number_of_threads() {
     let dir = scratch("memory_cli_shared_quotients");
@@ -319,6 +323,7 @@ fn shared_quotients_stop_no_cone_elsewhere_on_any_number_of_threads() {
         command
             .current_dir(repo())
             .env("RDRA_JOBS", jobs)
+            .env("RDRA_ISH_SYMBOLIC", "0")
             .env("RDRA_ISH_TEST_QUOTIENT_HITS", "1")
             .args([
                 "verify",

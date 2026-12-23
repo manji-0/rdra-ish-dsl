@@ -476,7 +476,7 @@ impl Bindings {
             return *id;
         }
         let id = u32::try_from(self.list.len()).expect("bindings fit in u32");
-        self.bytes += binding_bytes(params);
+        self.bytes += binding_bytes(params.len());
         self.list.push((act, params.into()));
         self.index[act.index()].insert(params.into(), id);
         id

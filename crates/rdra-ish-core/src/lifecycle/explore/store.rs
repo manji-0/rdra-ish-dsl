@@ -15,9 +15,9 @@ fn block(n: usize) -> u64 {
     n.div_ceil(16) as u64 * 16
 }
 
-/// One binding: its entry in `Bindings::list` and its key in `Bindings::index`.
-pub(super) fn binding_bytes(params: &[u8]) -> u64 {
-    2 * block(params.len())
+/// One binding of `params` params: its entry in `Bindings::list` and its key in `Bindings::index`.
+pub(crate) fn binding_bytes(params: usize) -> u64 {
+    2 * block(params)
         + size_of::<(ActId, Box<[u8]>)>() as u64
         + size_of::<(Box<[u8]>, u32)>() as u64
 }

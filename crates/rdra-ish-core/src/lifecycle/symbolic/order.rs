@@ -10,6 +10,9 @@
 //! it moves the cells by. `least` runs it twice, on the actions' supports and on their
 //! bindings' supports, and keeps the order whose actions' supports span the fewest levels.
 
+#[cfg(any(test, feature = "shadow"))]
+mod reference;
+
 /// How many times the cells move.
 const ROUNDS: usize = 50;
 
@@ -50,8 +53,20 @@ pub(super) fn force(width: usize, supports: &[Vec<usize>]) -> Vec<usize> {
 /// `order`, top first, with one cell at a time moved to where the levels between each support's
 /// top and bottom cell, summed over `supports`, are fewest, until no move lowers the sum
 /// (Rudell's sifting, ICCAD 1993, on the spans in place of the nodes). A tie keeps a cell where
-/// it is, or moves it to the topmost of the best places.
-pub(super) fn sift(mut order: Vec<usize>, supports: &[Vec<usize>]) -> Vec<usize> {
+/// it is, or moves it to the topmost of the best places. No support names a cell twice.
+///
+/// A pass over the cells takes time in `width * (width + supports)`: the sum at every place of
+/// a cell is read off the ends of each support, not by swapping the cell through the order.
+pub(super) fn sift(order: Vec<usize>, supports: &[Vec<usize>]) -> Vec<usize> {
+    #[cfg(any(test, feature = "shadow"))]
+    let from = order.clone();
+    let out = sifted(order, supports);
+    #[cfg(any(test, feature = "shadow"))]
+    reference::check(from, supports, &out);
+    out
+}
+
+fn sifted(mut order: Vec<usize>, supports: &[Vec<usize>]) -> Vec<usize> {
     let width = order.len();
     // Per cell, the supports that hold it.
     let mut of = vec![Vec::new(); width];
@@ -64,51 +79,77 @@ pub(super) fn sift(mut order: Vec<usize>, supports: &[Vec<usize>]) -> Vec<usize>
     for (i, &c) in order.iter().enumerate() {
         at[c] = i;
     }
-    let ends = |at: &[usize], s: &[usize]| -> usize {
-        let lo = s.iter().map(|&c| at[c]).min();
-        let hi = s.iter().map(|&c| at[c]).max();
-        hi.zip(lo).map_or(0, |(hi, lo)| hi - lo)
+    // The places of the top and the bottom cell of `s` but `out`.
+    let ends = |at: &[usize], s: &[usize], out: Option<usize>| -> Option<(usize, usize)> {
+        let places = || s.iter().filter(|&&c| Some(c) != out).map(|&c| at[c]);
+        places().min().zip(places().max())
     };
-    // The spans of the supports that hold just one of two neighbours: all their swap changes.
-    let near = |at: &[usize], a: usize, b: usize| -> usize {
-        let only = |x: usize, y: usize| {
-            (of[x].iter())
-                .map(|&i| &supports[i])
-                .filter(move |s| !s.contains(&y))
-        };
-        only(a, b).chain(only(b, a)).map(|s| ends(at, s)).sum()
-    };
+    let mut spans: Vec<Option<(usize, usize)>> =
+        supports.iter().map(|s| ends(&at, s, None)).collect();
+    // Per place `p` of the cell being moved, what the sum changes by from `p - 1` to `p`: `jump`
+    // there alone, `slope` from there on.
+    let (mut jump, mut slope) = (vec![0isize; width + 2], vec![0isize; width + 2]);
     let mut moved = true;
     while moved {
         moved = false;
         for c in 0..width {
             let from = at[c];
-            // The cell goes down to the bottom, up to the top, and back to the best place; the
-            // sum is kept as the change since it started.
-            let swap = |order: &mut [usize], at: &mut [usize], i: usize| -> isize {
-                let (a, b) = (order[i], order[i + 1]);
-                let before = near(at, a, b);
-                order.swap(i, i + 1);
-                (at[a], at[b]) = (i + 1, i);
-                near(at, a, b).cast_signed() - before.cast_signed()
-            };
-            let (mut sum, mut best) = (0isize, (0isize, from));
-            for i in from..width - 1 {
-                sum += swap(&mut order, &mut at, i);
+            // The ends of the supports that hold `c` are those of their other cells.
+            for &i in &of[c] {
+                if spans[i].is_some_and(|(lo, hi)| lo == from || hi == from) {
+                    spans[i] = ends(&at, &supports[i], Some(c));
+                }
+            }
+            // The order without `c`: every cell below it a place higher.
+            for (lo, hi) in spans.iter_mut().flatten() {
+                *lo -= usize::from(*lo > from);
+                *hi -= usize::from(*hi > from);
+            }
+            jump.fill(0);
+            slope.fill(0);
+            // `c` between the ends of a support makes its span one longer.
+            for &(lo, hi) in spans.iter().flatten() {
+                jump[lo + 1] += 1;
+                jump[hi + 1] -= 1;
+            }
+            // A support that holds `c` has that place anyway, and grows as `c` leaves its ends.
+            for &(lo, hi) in of[c].iter().filter_map(|&i| spans[i].as_ref()) {
+                jump[lo + 1] -= 1;
+                jump[hi + 1] += 1;
+                slope[1] -= 1;
+                slope[lo + 1] += 1;
+                slope[hi + 2] += 1;
+            }
+            let (mut sum, mut step, mut kept) = (0, 0, 0);
+            let mut best = (0, 0);
+            for p in 1..width {
+                step += slope[p];
+                sum += jump[p] + step;
                 if sum < best.0 {
-                    best = (sum, i + 1);
+                    best = (sum, p);
+                }
+                if p == from {
+                    kept = sum;
                 }
             }
-            for i in (0..width - 1).rev() {
-                sum += swap(&mut order, &mut at, i);
-                if sum < best.0 || (sum == best.0 && best.1 != from && i < best.1) {
-                    best = (sum, i);
-                }
+            let to = if best.0 < kept { best.1 } else { from };
+            // `c` is back in the order, at `to`.
+            for (lo, hi) in spans.iter_mut().flatten() {
+                *lo += usize::from(*lo >= to);
+                *hi += usize::from(*hi >= to);
             }
-            for i in 0..best.1 {
-                swap(&mut order, &mut at, i);
+            for &i in &of[c] {
+                let (lo, hi) = spans[i].unwrap_or((to, to));
+                spans[i] = Some((lo.min(to), hi.max(to)));
             }
-            moved |= best.1 != from;
+            match to < from {
+                true => order[to..=from].rotate_right(1),
+                false => order[from..=to].rotate_left(1),
+            }
+            for p in from.min(to)..=from.max(to) {
+                at[order[p]] = p;
+            }
+            moved |= to != from;
         }
     }
     order
@@ -186,5 +227,25 @@ mod tests {
         sorted.sort_unstable();
         assert_eq!(sorted, (0..4).collect::<Vec<_>>());
         assert_eq!(sift(to.clone(), &supports), to, "a best order stays");
+    }
+
+    /// On random supports, the empty one and those of one cell included, `sift` moves the cells
+    /// as the reference does (`reference::check`, which every call in a test build runs).
+    #[test]
+    fn sifting_moves_the_cells_as_swaps_do() {
+        let mut seed = 7u64;
+        let mut below = |n: usize| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            usize::try_from(seed >> 33).unwrap() % n
+        };
+        for _ in 0..300 {
+            let width = 1 + below(12);
+            let supports: Vec<Vec<usize>> = (0..below(9))
+                .map(|_| (0..width).filter(|_| below(3) == 0).collect())
+                .collect();
+            let from = force(width, &supports);
+            let to = sift(from.clone(), &supports);
+            assert!(span(&to, &supports) <= span(&from, &supports));
+        }
     }
 }

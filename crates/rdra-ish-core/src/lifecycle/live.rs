@@ -1,6 +1,5 @@
 //! The run a liveness property's cone is decided on: the symbolic engine's set, or explicit
-//! BFS's graph for a violation where explicit BFS can finish the cone, and where the engine
-//! costs more (docs/design/symbolic-engine.md, "Liveness on sets").
+//! BFS's graph where the engine costs more (docs/design/symbolic-engine.md, "Liveness on sets").
 
 use std::convert::Infallible;
 
@@ -29,11 +28,7 @@ enum On {
 /// What the symbolic engine's set of the whole model says of one property
 /// (`TransitionSystem::decide_on_set`).
 pub enum OnSet {
-    /// The verdict, which stands.
     Decided(Result<PropertyVerdict, LassoFault>),
-    /// A violation where explicit BFS can finish the run, whose lasso is the one to print. The
-    /// set's stands when that run stops before it finds one.
-    Fits(Result<PropertyVerdict, LassoFault>),
     /// The engine stopped first.
     Left,
 }
@@ -49,7 +44,7 @@ impl TransitionSystem {
         open: &[usize],
         caps: Caps,
         secs: u64,
-    ) -> Option<(u64, Vec<OnSet>)> {
+    ) -> Option<(u128, Vec<OnSet>)> {
         if !symbolic::enabled() {
             return None;
         }
@@ -63,8 +58,7 @@ impl TransitionSystem {
             eprintln!("symbolic: whole {made} budget={units} set_ms={ms}");
         }
         let mut set = set.ok()?;
-        let fits = set.fits();
-        let states = u64::try_from(set.count()).ok()?;
+        let states = set.count();
         let fairness = Fairness::WfNext;
         let mut verdict = |i: usize| {
             if !self.properties()[i].formula.kind().is_liveness() {
@@ -83,13 +77,11 @@ impl TransitionSystem {
             stopped |= got.is_none();
             verdicts.push(match got {
                 None => OnSet::Left,
-                Some(Ok(PropertyVerdict::Holds)) => OnSet::Decided(Ok(PropertyVerdict::Holds)),
-                Some(broken) if fits => OnSet::Fits(broken),
-                Some(broken) => OnSet::Decided(broken),
+                Some(verdict) => OnSet::Decided(verdict),
             });
         }
         #[cfg(feature = "shadow")]
-        if fits {
+        if set.fits() {
             held_whole(self, caps, open, &verdicts);
         }
         Some((states, verdicts))
@@ -181,10 +173,10 @@ impl LiveRun {
     }
 
     /// The states of the cone the run reached.
-    pub fn state_count(&self) -> u64 {
+    pub fn state_count(&self) -> u128 {
         match &self.on {
-            On::Graph(run) => run.states.len() as u64,
-            On::Set(on) => u64::try_from(on.1.count()).expect("a count within the state cap"),
+            On::Graph(run) => run.states.len() as u128,
+            On::Set(on) => on.1.count(),
         }
     }
 
@@ -204,10 +196,9 @@ impl LiveRun {
     /// and the property's index there, a violation is decided under `WF_vars(Next)` on this
     /// cone too (`ComponentRun::decide_liveness_reduced`); `None` when nothing decided that.
     ///
-    /// On a set, a violation where explicit BFS can finish the cone goes to its explicit run,
-    /// whose lasso is what prints there, unless the property holds under `WF_vars(Next)`,
-    /// where no lasso prints. A set the search leaves undecided is dropped for the explicit
-    /// run too. The run returned is the one that decided.
+    /// A set the search leaves undecided is dropped for the explicit run, and so is one whose
+    /// lasso under `WF_vars(Next)` does not lift to `cone` where explicit BFS can finish this
+    /// cone: its own lasso may. The run returned is the one that decided.
     pub fn decide(
         self,
         i: usize,
@@ -249,21 +240,12 @@ impl LiveRun {
         let Some(lasso) = lasso else {
             #[cfg(feature = "shadow")]
             if fits {
-                held_to_explicit(&ts, caps, i, fairness, None);
+                held_to_explicit(&ts, caps, i, fairness, None, None);
             }
             let run = LiveRun::set(ts, set, caps, alone);
             return (run, Ok(PropertyVerdict::Holds), None);
         };
         let looping = cone.map(|_| set.lasso(&ts, i, Stops::Looping));
-        if fits && !matches!(looping, Some(Ok(None))) {
-            drop(set);
-            let run = ts.run_live_explicit(caps, alone);
-            return run.decide(i, fairness, cone);
-        }
-        #[cfg(feature = "shadow")]
-        if fits {
-            held_to_explicit(&ts, caps, i, fairness, cone);
-        }
         let reduced = match (looping, cone) {
             (Some(Ok(None)), _) => Some(ReducedVerdict::Holds),
             (Some(Ok(Some(l))), Some((cone, at))) => {
@@ -271,6 +253,15 @@ impl LiveRun {
             }
             _ => None,
         };
+        if fits && cone.is_some() && matches!(reduced, None | Some(ReducedVerdict::Spurious(_))) {
+            drop(set);
+            let run = ts.run_live_explicit(caps, alone);
+            return run.decide(i, fairness, cone);
+        }
+        #[cfg(feature = "shadow")]
+        if fits {
+            held_to_explicit(&ts, caps, i, fairness, cone, Some(&reduced));
+        }
         let (states, actions) = lasso.path();
         let verdict = ts.certified_lasso(i, (states, &actions, lasso.tail), fairness);
         (LiveRun::set(ts, set, caps, alone), verdict, reduced)
@@ -297,8 +288,9 @@ impl LiveRun {
 }
 
 /// Holds what the set decided where explicit BFS can finish the cone to an explicit run: that
-/// `properties()[i]` holds, or with `cone` that it fails and holds under `WF_vars(Next)`. The
-/// graph's searches hold each verdict to the set's (`symbolic::liveness_twin`).
+/// `properties()[i]` holds, or with `broken` that it fails, and whether it holds under
+/// `WF_vars(Next)` when the set says so of a reduced cone. The graph's searches hold each
+/// verdict to the set's (`symbolic::liveness_twin`).
 #[cfg(feature = "shadow")]
 fn held_to_explicit(
     ts: &TransitionSystem,
@@ -306,6 +298,7 @@ fn held_to_explicit(
     i: usize,
     fairness: Fairness,
     cone: Option<(&TransitionSystem, usize)>,
+    broken: Option<&Option<ReducedVerdict>>,
 ) {
     let caps = Caps {
         memory: None,
@@ -313,15 +306,12 @@ fn held_to_explicit(
     };
     let run = LiveRun::graph(ts.clone().run_checking(caps, Checks::none()), caps);
     let (_, verdict, reduced) = run.decide(i, fairness, cone);
-    let same = match cone {
+    let holds = |r: &Option<ReducedVerdict>| matches!(r, Some(ReducedVerdict::Holds));
+    let same = match broken {
         None => matches!(verdict, Ok(PropertyVerdict::Holds)),
-        Some(_) => matches!(
-            (&verdict, &reduced),
-            (
-                Ok(PropertyVerdict::Violated(_)),
-                Some(ReducedVerdict::Holds)
-            )
-        ),
+        Some(got) => {
+            matches!(verdict, Ok(PropertyVerdict::Violated(_))) && holds(&reduced) == holds(got)
+        }
     };
     assert!(
         same,
@@ -339,11 +329,10 @@ fn held_whole(ts: &TransitionSystem, caps: Caps, open: &[usize], verdicts: &[OnS
     };
     let run = ts.clone().run_checking(caps, Checks::none());
     for (&i, got) in open.iter().zip(verdicts) {
-        let holds = match got {
-            OnSet::Decided(_) => true,
-            OnSet::Fits(_) => false,
-            OnSet::Left => continue,
+        let OnSet::Decided(got) = got else {
+            continue;
         };
+        let holds = matches!(got, Ok(PropertyVerdict::Holds));
         let on_graph = match ts.properties()[i].formula.kind().is_liveness() {
             true => run.decide_liveness(i, Fairness::WfNext),
             false => Ok(run.decide_property(i).expect("an always")),
