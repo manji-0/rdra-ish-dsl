@@ -71,6 +71,13 @@
 
 ### Changed
 
+- The proof `verify` runs by default asks z3 far less. A check z3 answered stands until a lemma
+  its answer used falls, where every fall made it ask all of them again, and a mined lemma
+  that follows from a wider one is neither asserted nor asked. A run whose proof is reused from
+  the cache asks about up to sixteen lemmas at once. On 4 cores with no cached proof, `verify` of
+  oidc-auth takes 9.7 s in place of 17.6 s (2.8 s in place of 7.8 s at one instance), of insurance-claim-ops 9.9 s
+  in place of 14.5 s, and of clinic-ops 6.1 s in place of 9.2 s, with the same output
+  ([what a pass leaves out](docs/theory/z3.md#what-a-pass-leaves-out)).
 - **The state counts `verify` prints can be smaller.** `verify` explores each cone with one value
   for each class of values no guard and no check tells apart, in a column use cases fill by choice
   (`chooses`, or a creation that leaves a variation column open). The line of such a cone reads
