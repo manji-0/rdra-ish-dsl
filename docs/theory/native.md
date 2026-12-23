@@ -789,7 +789,7 @@ name is decided once more on the set closed in another order before the cone is 
 are counts, so the route is the same on every machine at the same `--memory`. A cone the cost
 guard stops runs explicitly under the caps that rule sets and the cost cap
 (`symbolic/fit.rs::cost_cap()`, 8,000,000 states), the time term of a run whose count is
-not known (`targets.rs::guard_capped`), and to 10,000 states only where the engine first counts more states than those caps let a run hold (`targets.rs::TransitionSystem::run_capped`), as does one the engine left at its work budget having
+not known (`targets.rs::guard_capped`), and stops soon after 300,000 states where the engine then counts more than those caps let a run hold (`targets.rs::TransitionSystem::run_capped`), as does one the engine left at its work budget having
 counted more states than explicit BFS can finish, or after such a run had stopped
 (`targets.rs::TransitionSystem::run_after_engine`, in `verify` alone), which is `not decided` when those caps stop it, and one the engine left at the memory pool
 runs to at most `symbolic::bfs_states()` states, where it stops as at the memory limit

@@ -792,8 +792,23 @@ impl<'t> Bfs<'t, '_> {
                 }
                 from = end;
                 next += 1;
+                self.count_once();
             }
             workers.recycle(expanded, &mut scratch);
+        }
+    }
+
+    /// Lowers the state cap to the states stored when the symbolic engine counts more than
+    /// the cap lets the run hold (`Caps::counted`). It asks once, after the state whose moves
+    /// bring the run past `COUNT_AFTER`, so where it asks does not depend on the threads.
+    fn count_once(&mut self) {
+        let held = self.states.len();
+        if !self.caps.counted || held < crate::lifecycle::symbolic::COUNT_AFTER {
+            return;
+        }
+        self.caps.counted = false;
+        if crate::lifecycle::symbolic::holds_over(self.ts, self.caps, self.caps.states) {
+            self.caps.states = held;
         }
     }
 

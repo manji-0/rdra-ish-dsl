@@ -176,6 +176,10 @@ pub struct Caps {
     /// there on the cone before, so only more memory decides one that holds more states than
     /// explicit BFS finishes (`TransitionSystem::run_after_engine`).
     pub(super) states_past_memory: Option<usize>,
+    /// Once the run holds `symbolic::COUNT_AFTER` states, the symbolic engine counts the
+    /// system for a moment, and the run stops there, as at its state cap, when that is
+    /// already more than `states` (`TransitionSystem::run_capped`).
+    pub(super) counted: bool,
 }
 
 impl Caps {
@@ -223,6 +227,7 @@ impl Caps {
             work: None,
             capped_over_work: false,
             states_past_memory: None,
+            counted: false,
         }
     }
 
