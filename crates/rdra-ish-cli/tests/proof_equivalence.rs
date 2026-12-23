@@ -215,9 +215,9 @@ impl Solver for Meter {
         self.z3.exec(commands)
     }
 
-    fn check_sat(&mut self, rlimit: u32) -> Result<Sat, SolverError> {
+    fn check_sat_under(&mut self, under: &[String], rlimit: u32) -> Result<Sat, SolverError> {
         let before = self.units()?;
-        let sat = self.z3.check_sat(rlimit)?;
+        let sat = self.z3.check_sat_under(under, rlimit)?;
         let units = self.units()? - before;
         let ran_out = sat == Sat::Unknown && self.ran_out()?;
         self.log.lock().unwrap().push((rlimit, sat, units, ran_out));
@@ -316,13 +316,13 @@ fn only_a_check_that_ran_out_fails_the_headroom_check() {
 }
 
 /// The headroom check fails on a limit too low for the samples: with the lemma limit at
-/// 50,000, a fortieth of the default, lemma checks run out (z3 says `canceled`) and the check
+/// 20,000, a hundredth of the default, lemma checks run out (z3 says `canceled`) and the check
 /// names them. The checks z3 gave up on by itself under the default limits do not count.
 #[test]
 fn the_headroom_check_fails_when_a_check_runs_out() {
     let Some(z3) = find_z3() else { return };
     let low = ProveOptions {
-        lemma_rlimit: 50_000,
+        lemma_rlimit: 20_000,
         ..ProveOptions::default()
     };
     let sample = "samples/insurance-claim-ops".to_string();
@@ -351,7 +351,7 @@ fn the_headroom_check_fails_when_a_check_runs_out() {
         if fails {
             let why = result.unwrap_err();
             assert!(
-                why.contains("lemma check(s) ran out of their limit 50000"),
+                why.contains("lemma check(s) ran out of their limit 20000"),
                 "{why}"
             );
         }
@@ -727,8 +727,8 @@ impl Solver for GivesUpOnce {
         self.z3.exec(commands)
     }
 
-    fn check_sat(&mut self, rlimit: u32) -> Result<Sat, SolverError> {
-        let sat = self.z3.check_sat(rlimit)?;
+    fn check_sat_under(&mut self, under: &[String], rlimit: u32) -> Result<Sat, SolverError> {
+        let sat = self.z3.check_sat_under(under, rlimit)?;
         self.checks += 1;
         if self.checks < 2 {
             return Ok(sat);

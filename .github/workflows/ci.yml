@@ -396,7 +396,7 @@ jobs:
         # unless that query is named.
         run: |
           nix shell --inputs-from . nixpkgs#cvc5 --command \
-            python3 -I scripts/smt-replay.py --self-check --min-agreed 20000 "$RUNNER_TEMP/smt-samples"
+            python3 -I scripts/smt-replay.py --self-check --min-agreed 8000 "$RUNNER_TEMP/smt-samples"
         timeout-minutes: 10
       - name: A reduced cone decides what its cone decides on the domain samples
         if: matrix.part == 'domain'
@@ -577,7 +577,7 @@ jobs:
         # As the samples' step in formal-verify (docs/theory/z3.md, "A second solver in CI").
         run: |
           nix shell --inputs-from . nixpkgs#cvc5 --command \
-            python3 -I scripts/smt-replay.py --self-check --min-agreed 11000 "$RUNNER_TEMP/smt-corpus"
+            python3 -I scripts/smt-replay.py --self-check --min-agreed 7000 "$RUNNER_TEMP/smt-corpus"
         timeout-minutes: 10
 
   shadow:

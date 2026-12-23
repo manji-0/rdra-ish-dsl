@@ -75,7 +75,7 @@ impl Solver for Meter {
         self.z3.exec(commands)
     }
 
-    fn check_sat(&mut self, rlimit: u32) -> Result<Sat, SolverError> {
+    fn check_sat_under(&mut self, under: &[String], rlimit: u32) -> Result<Sat, SolverError> {
         let kind = if rlimit == self.limits.0 {
             Kind::Rule
         } else {
@@ -84,7 +84,7 @@ impl Solver for Meter {
         };
         let before = self.units()?;
         let start = Instant::now();
-        let sat = self.z3.check_sat(rlimit)?;
+        let sat = self.z3.check_sat_under(under, rlimit)?;
         let ms = start.elapsed().as_millis();
         let units = self.units()? - before;
         self.log.lock().unwrap().push(Check {

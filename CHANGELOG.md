@@ -71,6 +71,13 @@
 
 ### Changed
 
+- The proof `verify` runs by default asks z3 far less. A check z3 answered stands until a lemma
+  its answer used falls, where every fall made it ask all of them again, and a mined lemma
+  that follows from a wider one is neither asserted nor asked. A run whose proof is reused from
+  the cache asks about up to sixteen lemmas at once. On 4 cores with no cached proof, `verify` of
+  oidc-auth takes 9.7 s in place of 17.6 s (2.8 s in place of 7.8 s at one instance), of insurance-claim-ops 9.9 s
+  in place of 14.5 s, and of clinic-ops 6.1 s in place of 9.2 s, with the same output
+  ([what a pass leaves out](docs/theory/z3.md#what-a-pass-leaves-out)).
 - `verify` runs an entity cone the symbolic engine leaves to BFS on its value classes: a column a
   use case fills by choice keeps one value of each group that no guard tells apart, so the
   largest cone of insurance-claim-ops holds 1.15 million states in place of 4.58 million. It also reads the
