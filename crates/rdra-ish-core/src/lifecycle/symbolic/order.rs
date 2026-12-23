@@ -10,8 +10,13 @@
 //! it moves the cells by. `least` runs it twice, on the actions' supports and on their
 //! bindings' supports, and keeps the order whose actions' supports span the fewest levels.
 
+use std::cell::Cell;
+
 /// How many times the cells move.
 const ROUNDS: usize = 50;
+
+/// How many cells of supports `sift` reads before it stops moving cells.
+const SIFT_WORK: usize = 500_000_000;
 
 /// The `width` cells, top first, ordered by FORCE over `supports`: per action, the cells it
 /// reads or writes.
@@ -50,8 +55,15 @@ pub(super) fn force(width: usize, supports: &[Vec<usize>]) -> Vec<usize> {
 /// `order`, top first, with one cell at a time moved to where the levels between each support's
 /// top and bottom cell, summed over `supports`, are fewest, until no move lowers the sum
 /// (Rudell's sifting, ICCAD 1993, on the spans in place of the nodes). A tie keeps a cell where
-/// it is, or moves it to the topmost of the best places.
-pub(super) fn sift(mut order: Vec<usize>, supports: &[Vec<usize>]) -> Vec<usize> {
+/// it is, or moves it to the topmost of the best places. Past [`SIFT_WORK`] cells read, the order
+/// stays as the last moved cell left it: a cell's move costs its width times its supports, and
+/// a state of 8,670 cells took hours.
+pub(super) fn sift(order: Vec<usize>, supports: &[Vec<usize>]) -> Vec<usize> {
+    sift_within(order, supports, SIFT_WORK)
+}
+
+/// [`sift`], stopped past `most` cells read.
+fn sift_within(mut order: Vec<usize>, supports: &[Vec<usize>], most: usize) -> Vec<usize> {
     let width = order.len();
     // Per cell, the supports that hold it.
     let mut of = vec![Vec::new(); width];
@@ -64,6 +76,7 @@ pub(super) fn sift(mut order: Vec<usize>, supports: &[Vec<usize>]) -> Vec<usize>
     for (i, &c) in order.iter().enumerate() {
         at[c] = i;
     }
+    let read = Cell::new(0usize);
     let ends = |at: &[usize], s: &[usize]| -> usize {
         let lo = s.iter().map(|&c| at[c]).min();
         let hi = s.iter().map(|&c| at[c]).max();
@@ -74,6 +87,7 @@ pub(super) fn sift(mut order: Vec<usize>, supports: &[Vec<usize>]) -> Vec<usize>
         let only = |x: usize, y: usize| {
             (of[x].iter())
                 .map(|&i| &supports[i])
+                .inspect(|s| read.set(read.get() + s.len()))
                 .filter(move |s| !s.contains(&y))
         };
         only(a, b).chain(only(b, a)).map(|s| ends(at, s)).sum()
@@ -82,6 +96,9 @@ pub(super) fn sift(mut order: Vec<usize>, supports: &[Vec<usize>]) -> Vec<usize>
     while moved {
         moved = false;
         for c in 0..width {
+            if read.get() >= most {
+                return order;
+            }
             let from = at[c];
             // The cell goes down to the bottom, up to the top, and back to the best place; the
             // sum is kept as the change since it started.
@@ -138,7 +155,7 @@ fn span(order: &[usize], supports: &[Vec<usize>]) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::{force, least, sift, span};
+    use super::{force, least, sift, sift_within, span};
 
     /// Cells that act together end side by side, whatever the layout put between them; the
     /// order is the same on every call.
@@ -186,5 +203,20 @@ mod tests {
         sorted.sort_unstable();
         assert_eq!(sorted, (0..4).collect::<Vec<_>>());
         assert_eq!(sift(to.clone(), &supports), to, "a best order stays");
+    }
+
+    /// A pass over a wide state costs its width squared times its supports: the count stops it,
+    /// and what it returns is still an order of every cell, spanning no more than before.
+    #[test]
+    fn sifting_a_wide_state_stops_at_its_work() {
+        let supports: Vec<Vec<usize>> = (0..40).map(|i| vec![i, 79 - i]).collect();
+        let from: Vec<usize> = (0..80).collect();
+        let full = sift_within(from.clone(), &supports, usize::MAX);
+        let cut = sift_within(from.clone(), &supports, 10_000);
+        let mut sorted = cut.clone();
+        sorted.sort_unstable();
+        assert_eq!(sorted, from);
+        let spans = [&from, &cut, &full].map(|o| span(o, &supports));
+        assert!(spans[0] > spans[1] && spans[1] > spans[2], "{spans:?}");
     }
 }

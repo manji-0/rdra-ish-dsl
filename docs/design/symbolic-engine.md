@@ -511,7 +511,10 @@ after each round are the same, and only the diagram's nodes differ.
   - `Order::Ways`: the `Actions` order, then sifted (`order::sift`): each cell in turn moves to
     the place where the reads of the actions' ways (`way_reads`, each distinct set once) span
     the fewest levels in all, until none moves. FORCE stops at a layout where every cell sits at
-    its mean; sifting goes on from there. On oidc-auth's `Interaction` cone at two instances it
+    its mean; sifting goes on from there. It stops after reading 5 × 10^8 cells of supports
+    (`SIFT_WORK`) with the order it has, since one round costs the state's width squared times
+    a cell's supports: 194 million on oidc-auth's `Interaction` at three instances, and hours on a
+    state of 8,670 cells. On oidc-auth's `Interaction` cone at two instances it
     took the set from 91 k nodes made to 28 k, and at three it is the one order measured that
     closes the set of 4.92 × 10^16 states within 10^8 units.
   - `Order::Rows`: each row's cells side by side, and the rows of an entity side by side. The
