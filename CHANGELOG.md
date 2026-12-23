@@ -71,6 +71,10 @@
 
 ### Changed
 
+- Lifting a counterexample of a reduced cone no longer explores and partitions the
+  sub-lifecycle again for each trace: the lift reads the classes the reduction found. A model
+  whose rules fail on a sub-lifecycle of 2.8 million states takes 5 s in place of 20 s. The
+  traces are the same.
 - The proof `verify` runs by default asks z3 far less. A check z3 answered stands until a lemma
   its answer used falls, where every fall made it ask all of them again, and a mined lemma
   that follows from a wider one is neither asserted nor asked. A run whose proof is reused from

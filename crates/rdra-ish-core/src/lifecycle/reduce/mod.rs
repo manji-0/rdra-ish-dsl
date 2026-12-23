@@ -36,6 +36,7 @@ use super::narrow::id8;
 use super::types::{ActId, EntId, Pred, Value, VarId, VarKind};
 use super::TransitionSystem;
 
+mod basis;
 mod bits;
 mod cache;
 pub(in crate::lifecycle) mod exact;
@@ -52,6 +53,7 @@ mod partition;
 mod reference;
 mod split;
 mod table;
+mod walk;
 
 pub(crate) use bits::BitTables;
 pub use cache::QuotientCache;
@@ -229,6 +231,8 @@ pub struct Reduction {
     /// The digest of the extended sub-lifecycle the classes were read off
     /// (`Extended::digest`), which a rebuild for a lift or a class table must reproduce.
     digest: u64,
+    /// What the classes were read off, for a lift, while the cache holds it.
+    basis: basis::Kept,
 }
 
 impl Reduction {
@@ -1117,6 +1121,7 @@ impl TransitionSystem {
             divergence,
             up_to_h: classes.up_to_h,
             digest,
+            basis: basis::Kept::of(classes.basis.as_ref()),
         };
         if reduction.tla_cells() > TLA_CELL_BUDGET {
             *over_cells = true;

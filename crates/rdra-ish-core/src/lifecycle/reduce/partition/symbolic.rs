@@ -276,6 +276,7 @@ impl Classes {
             loops,
             divergence,
             up_to_h: false,
+            basis: Some(Arc::new(Basis::set())),
         })))
     }
 
@@ -425,7 +426,10 @@ impl Classes {
 }
 
 /// The cells of `sub` that hold `obs` and the inputs, which label S's states.
-pub(super) fn key_cells(ext: &Extended, sub: &TransitionSystem) -> Vec<usize> {
+pub(in crate::lifecycle::reduce) fn key_cells(
+    ext: &Extended,
+    sub: &TransitionSystem,
+) -> Vec<usize> {
     let key_vars: VarSet = ext.obs_local.union(&ext.inputs_local).copied().collect();
     (key_vars.iter())
         .flat_map(|v| {
