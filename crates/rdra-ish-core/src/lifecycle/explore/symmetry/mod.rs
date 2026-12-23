@@ -773,5 +773,6 @@ mod proofs {
         g.apply(&b, &s, &mut mid);
         g.apply(&a, &mid, &mut twice);
         assert_eq!(once, twice);
+        kani::cover!(true, "harness end");
     }
 }

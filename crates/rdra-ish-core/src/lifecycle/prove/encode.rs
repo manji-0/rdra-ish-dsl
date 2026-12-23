@@ -1110,5 +1110,6 @@ mod proofs {
         kani::cover!(numbers.is_none() && !holds);
         kani::cover!(c >= size && holds);
         kani::cover!(c < size && !holds);
+        kani::cover!(true, "harness end");
     }
 }

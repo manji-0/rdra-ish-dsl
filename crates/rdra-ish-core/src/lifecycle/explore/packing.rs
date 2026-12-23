@@ -537,6 +537,7 @@ mod proofs {
     #[kani::unwind(15)]
     fn pack_then_unpack_is_the_state() {
         round_trip::<4>(kani::any(), kani::any());
+        kani::cover!(true, "harness end");
     }
 
     /// For two states of seven 8-bit cells and four of any widths from 0 to 8 bits, both
@@ -564,6 +565,7 @@ mod proofs {
         p.pack(&to, &mut b[..bytes]);
         p.patch(&from, &a[..bytes], &to, &mut got[..bytes]);
         assert_eq!(got, b);
+        kani::cover!(true, "harness end");
     }
 
     /// For two states of seven 8-bit cells and four of any widths from 0 to 8 bits, both
@@ -600,6 +602,7 @@ mod proofs {
         p.mark_cell(c, &mut mask[..words]);
         let meets = mask.iter().zip(&changed).any(|(m, d)| m & d != 0);
         assert_eq!(meets, from[c] != to[c]);
+        kani::cover!(true, "harness end");
     }
 
     /// Past the first 64-bit word: seven 8-bit cells and four of any widths from 0 to 8 bits,
@@ -613,5 +616,6 @@ mod proofs {
             *b = kani::any();
         }
         round_trip::<11>(bits, kani::any());
+        kani::cover!(true, "harness end");
     }
 }
