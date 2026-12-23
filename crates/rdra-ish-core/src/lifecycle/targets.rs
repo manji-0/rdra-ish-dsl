@@ -68,14 +68,24 @@ impl ConePlan {
     /// the engine left at its work budget or the memory limit, which explicit BFS runs as
     /// `run_after_engine` says. A crowded run is one `run_cones` runs again with its own room,
     /// so where it stops does not depend on the runs beside it.
-    fn run(self, whole: &TransitionSystem, targets: &[Target]) -> Explored {
-        self.route(|plan, engine| plan.decide(whole, targets, engine))
+    ///
+    /// Before that explicit run, a cone the cost guard stopped runs on `classes` when it gives
+    /// a system, under the same caps. A run that ends is the cone's run
+    /// (`TransitionSystem::entity_classes`); one that stops is dropped.
+    fn run(
+        self,
+        whole: &TransitionSystem,
+        targets: &[Target],
+        classes: impl FnOnce(&ConePlan) -> Option<TransitionSystem>,
+    ) -> Explored {
+        self.route(|plan, engine| plan.decide(whole, targets, engine), classes)
     }
 
     /// `run`, where `decide` is the engine's run of the cone.
     fn route(
         self,
         decide: impl Fn(&ConePlan, Engine) -> Result<super::symbolic::Decided, super::symbolic::Left>,
+        classes: impl FnOnce(&ConePlan) -> Option<TransitionSystem>,
     ) -> Explored {
         if !super::symbolic::enabled() {
             return Explored {
@@ -87,6 +97,13 @@ impl ConePlan {
         // A run under `guard_capped` stopped there.
         let mut tried = false;
         if matches!(got, Err(left) if left.why.cost()) {
+            if let Some(system) = classes(&self) {
+                let run = |caps| (system.clone()).run_checking(caps, self.checks.clone());
+                let Capped { run, past, .. } = system.run_capped(self.caps, run);
+                if !past && run.complete {
+                    return Explored { run, set: None };
+                }
+            }
             let run = |caps| (self.system.clone()).run_checking(caps, self.checks.clone());
             let Capped { run, past, .. } = self.system.run_capped(self.caps, run);
             let memory = !past && met_memory_limit(&run);
@@ -175,14 +192,17 @@ impl TransitionSystem {
             caps,
             checks: Checks::none(),
         };
-        plan.route(|plan, engine| {
-            let how = match engine {
-                Engine::Guarded => How::Guarded,
-                Engine::Unguarded => How::Unguarded,
-                Engine::MemoryLimit => How::MemoryLimit,
-            };
-            decide_property(&plan.system, i, plan.caps, how)
-        })
+        plan.route(
+            |plan, engine| {
+                let how = match engine {
+                    Engine::Guarded => How::Guarded,
+                    Engine::Unguarded => How::Unguarded,
+                    Engine::MemoryLimit => How::MemoryLimit,
+                };
+                decide_property(&plan.system, i, plan.caps, how)
+            },
+            |_| None,
+        )
         .run
     }
 }
@@ -841,16 +861,41 @@ impl TransitionSystem {
         let twins: Vec<Option<usize>> = (0..planned.len())
             .map(|i| (0..i).find(|&j| planned[j].2 == planned[i].2))
             .collect();
+        // By cone, the targets its run answers: its own, and those of each cone that may take
+        // the run as its twin. The value classes of a cone hold the findings of each.
+        let readers: Vec<Vec<Target>> = (0..planned.len())
+            .map(|at| {
+                let taken = (0..planned.len()).filter(|&i| i == at || twins[i] == Some(at));
+                taken.flat_map(|i| planned[i].1.iter().copied()).collect()
+            })
+            .collect();
+        // A run a later pass takes for a check cone (`every_check`) is of the cone itself.
+        let classes = |at: usize, cone: &Cone, plan: &ConePlan| {
+            let cache = reduce.filter(|_| !every_check.contains(&&plan.system))?;
+            self.entity_classes(cone, &readers[at], plan.caps, cache)
+        };
+        let run_plan = |at: usize, cone: &Cone, shared: &[Target], plan: ConePlan| {
+            #[cfg(feature = "shadow")]
+            let own = plan.clone();
+            let explored = plan.run(self, shared, |plan| classes(at, cone, plan));
+            #[cfg(feature = "shadow")]
+            self.entity_classes_twin(cone, &readers[at], &own.system, own.caps, &explored.run);
+            explored
+        };
         // The cones with a plan of their own run side by side; the runs come back in cone
         // order, and each is what it is alone.
         let ran = in_parallel(
-            planned.into_iter().zip(twins).collect(),
+            planned
+                .into_iter()
+                .zip(twins.iter().copied())
+                .enumerate()
+                .collect(),
             jobs(),
-            |((cone, shared, plan, planning), twin)| {
+            |(at, ((cone, shared, plan, planning), twin))| {
                 let ran = match twin {
                     Some(first) => Ran::Twin(first, Box::new(plan)),
                     None => {
-                        let (explored, seen) = watch(|| plan.run(self, &shared));
+                        let (explored, seen) = watch(|| run_plan(at, &cone, &shared, plan));
                         Ran::Own(Arc::new(explored.run), explored.set, seen)
                     }
                 };
@@ -887,7 +932,8 @@ impl TransitionSystem {
                         .filter(|_| !cones[first].run.decided_from_set())
                         .map(|peak| (Arc::clone(&cones[first].run), peak));
                     #[cfg(feature = "shadow")]
-                    if let Some((run, _)) = &run {
+                    if let Some((run, _)) = run.as_ref().filter(|r| r.0.system == _plan.system) {
+                        // A run on value classes was held to this cone's targets when it ran.
                         shadow_shared_cone(&_plan, run);
                     }
                     let peak = run
@@ -897,7 +943,7 @@ impl TransitionSystem {
                 }
             };
             let explore = |caps: Caps| {
-                let explored = plan(&cone, &shared, caps).run(self, &shared);
+                let explored = run_plan(cones.len(), &cone, &shared, plan(&cone, &shared, caps));
                 (Arc::new(explored.run), explored.set)
             };
             // Whether the cone took the run side by side.
@@ -2094,5 +2140,59 @@ impl TargetExploration {
             .collect();
         out.sort_by(|a, b| a.entity_id.cmp(&b.entity_id));
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::symbolic::{Fallback, GaveUp, Left};
+    use super::*;
+
+    /// The run of the one entity cone of `classes_entity_cone` when the engine's cost guard
+    /// stops it, on its value classes where `caps` allow them.
+    fn stopped_by_the_guard(caps: Caps) -> (ConePlan, ComponentRun) {
+        let ts = crate::lifecycle::tests::corpus_case("classes_entity_cone");
+        let targets = [Target::Entity(crate::lifecycle::tests::ent(&ts, "Request"))];
+        let cone = ts.target_cone(targets[0]);
+        let cache = QuotientCache::new();
+        let plan = ts.plan_cone(&cone, &targets, caps, Some(&cache), &[]);
+        let guard = |_: &ConePlan, _| {
+            Err(Left {
+                why: Fallback::GaveUp(GaveUp::Cost),
+                at_work: None,
+            })
+        };
+        let explored = plan.clone().route(guard, |plan| {
+            ts.entity_classes(&cone, &targets, plan.caps, &cache)
+        });
+        (plan, explored.run)
+    }
+
+    #[test]
+    fn a_guarded_entity_cone_runs_on_its_value_classes() {
+        let caps = Caps::VERIFY.without_views().with_cell_budget(false);
+        let (plan, run) = stopped_by_the_guard(caps);
+        let own = plan.explicit(EngineStop::default());
+        assert!(run.complete && own.complete);
+        assert!(run.states.len() < own.states.len());
+    }
+
+    /// A classes run that stops is no decision: the cone's own run stands, stopped where it
+    /// stops without them.
+    #[test]
+    fn a_classes_run_that_stops_leaves_the_cone_its_own_run() {
+        let caps = Caps::VERIFY.without_views().with_cell_budget(false);
+        let (plan, run) = stopped_by_the_guard(caps.with_states(4));
+        assert!(!run.complete);
+        assert!(run.system == plan.system);
+    }
+
+    /// A run that writes modules prints the cone's system and count, so it runs the cone.
+    #[test]
+    fn a_cone_printed_as_a_module_runs_whole() {
+        let caps = Caps::VERIFY.without_views().with_cell_budget(true);
+        let (plan, run) = stopped_by_the_guard(caps);
+        assert!(run.complete);
+        assert!(run.system == plan.system);
     }
 }

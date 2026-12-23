@@ -2093,7 +2093,10 @@ The symbolic engine decides the rewritten cone first. Otherwise it runs explicit
 the first violation of every check, unless the engine counted it above the states the cone's
 run stored before it stopped. A retry that does not decide leaves the cone's line as it was. A
 cone that decides without the retry prints the count it printed before. The retry runs on
-safety cones only. The TLA+ module of the cone, under `-o` and `--with-tlc`, is the cone's own,
+safety cones only. An entity cone, whose state-model findings print no count, may run on its value
+classes in the first place, when the symbolic engine leaves it to BFS and none of its own state
+models reads a lumped column. The findings are the same, and a deadlock's trace may show another
+value of the same class. Under `-o` and `--with-tlc` an entity cone always runs whole. The TLA+ module of the cone, under `-o` and `--with-tlc`, is the cone's own,
 so TLC checks the cone itself. `RDRA_ISH_CLASSES_STATS` prints a `classes:` stderr line per
 cone the retry looked at.
 

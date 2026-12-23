@@ -1,0 +1,40 @@
+// trap: value classes change a state-model finding of an entity cone.
+// A request is created with any of six channels, and only `channel != phone` and `channel ==
+// phone` read it, so web, mail, fax, desk and post are one class and the entity cone may run
+// with web and phone alone. Its findings must be those of the whole cone: Close takes a request
+// by any channel but the phone, so a phone request is stuck at `open`; the arm to `held` asks
+// for a phone request, which Close never binds, so it is never taken and nothing is `held`; and
+// Reopen leaves `lost`, which nothing enters. A rewrite that dropped phone would lose the
+// deadlock, and one that dropped every other channel would leave `done` without a witness.
+// expect Deadlock_Request_status_open: native=counterexample tlc=counterexample
+// expect Witness_Request_status_held: native=counterexample tlc=counterexample
+// expect Witness_Request_status_lost: native=counterexample tlc=counterexample
+variation Channel "経路" {
+  web
+  mail
+  phone
+  fax
+  desk
+  post
+}
+
+entity Request "依頼" {
+  id: Int @pk
+  channel: Channel
+  status: Enum(open, done, held, lost) @default(open)
+}
+
+usecase Submit "受付"
+usecase Close "完了"
+usecase Reopen "再開"
+
+condition NotPhone "電話以外"
+holds(NotPhone, Request.channel != phone)
+applies_to(NotPhone, Close)
+condition ByPhone "電話"
+holds(ByPhone, Request.channel == phone)
+
+creates(Submit, Request)
+transitions(Close, Request.status, open -> done)
+transitions(Close, Request.status, open -> held).when(ByPhone)
+transitions(Reopen, Request.status, lost -> open)

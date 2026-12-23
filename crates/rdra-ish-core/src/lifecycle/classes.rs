@@ -20,7 +20,9 @@
 //!
 //! The rewrite changes the count a cone prints, so `verify` runs it only on a safety cone
 //! that no other route decides (decision A1), and the cone's line says so
-//! (docs/cli-reference.md, "Value classes"). A column read by anything that is not such an
+//! (docs/cli-reference.md, "Value classes"). An entity cone prints no count, so `verify` runs
+//! it on its value classes wherever the symbolic engine's cost guard leaves it to explicit BFS
+//! (`TransitionSystem::entity_classes`; decision of 2026-12-23). A column read by anything that is not such an
 //! atom, slot against slot (`@unique`, a copy, `sets(UC, E.c == F.src)`), an order, or a
 //! property, is left alone.
 
@@ -28,9 +30,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::cone::{Cone, Seed};
 use super::explore::Caps;
-use super::types::{CmpOp, Domain, Effect, Pred, Rhs, Start, Term, VarId, VarKind};
+use super::types::{CmpOp, Domain, Effect, EntId, Pred, Rhs, Start, Term, VarId, VarKind};
 use super::{EngineStop, OverWork};
-use super::{QuotientCache, TransitionSystem};
+use super::{QuotientCache, Target, TransitionSystem};
 
 /// One column whose choices the rewrite cut.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -307,6 +309,50 @@ impl TransitionSystem {
         Some(classes)
     }
 
+    /// `cone` with value classes, for `shared`, the entity targets its run answers, reduced
+    /// under `caps` as `reduced_cone_in` reduces it. The state-model findings of its complete run are the
+    /// cone's: each reads which values a slot holds, which actions and arms a step takes, a
+    /// self-loop included, or whether a path leaves a value, and a strong bisimulation that
+    /// keeps each step's action and binding keeps all three on a column that is not cut.
+    ///
+    /// `None` when the rewrite drops no choice value, and when more than the findings is read of
+    /// the run: view patterns (`Caps::views`), or the system and its count, printed for TLC
+    /// (`Caps::cell_budget`). `None` too when it cuts a column of a state model of a target,
+    /// which the language does not write today: `chooses` takes a variation column only
+    /// (`ChoosesNotVariation`), and no state model is on one.
+    pub(super) fn entity_classes(
+        &self,
+        cone: &Cone,
+        shared: &[Target],
+        caps: Caps,
+        cache: &QuotientCache,
+    ) -> Option<TransitionSystem> {
+        if caps.views || caps.cell_budget {
+            return None;
+        }
+        let entities = shared
+            .iter()
+            .map(|t| match t {
+                Target::Entity(e) => Some(*e),
+                _ => None,
+            })
+            .collect::<Option<Vec<EntId>>>()?;
+        let (sys, seeds) = self.cone_system(cone, shared.iter().map(|t| self.target_seed(*t)));
+        let classes = sys.value_classes()?;
+        let cut = |e: &EntId| {
+            (sys.state_model_values(sys.local_entity(self.entity(*e).key))
+                .iter())
+            .any(|(var, _)| classes.lumped.iter().any(|l| l.var == *var))
+        };
+        if entities.iter().any(cut) {
+            return None;
+        }
+        if std::env::var_os("RDRA_ISH_NO_REDUCE").is_some() {
+            return Some(classes.system);
+        }
+        Some(classes.system.reduced_in(&seeds, caps, cache).0)
+    }
+
     /// What the symbolic engine says of `sys`, a safety cone of this system for `targets`,
     /// plain or reduced, with every check of it (`symbolic::decide`, as `verify` decides an
     /// entity cone): decided when it finished within its budget, the set passed its
@@ -482,6 +528,108 @@ impl TransitionSystem {
         );
         compared(Twin::ValueClasses);
     }
+
+    /// The `shadow` twin of `entity_classes`: the state-model findings of `shared` on `cone` with
+    /// its value classes against those of its own system, `own`, both runs to the end.
+    /// `run` is the cone's run under `caps`, on either system or decided from the engine's
+    /// set, and stands for the side it ran. A cone that ran on its value classes is always
+    /// compared. Of the others, which do not rest on the rewrite, a stopped one and one the
+    /// engine decided past `SHADOW_CAP` states are not. Counted as `entity_classes`.
+    pub(super) fn entity_classes_twin(
+        &self,
+        cone: &Cone,
+        shared: &[Target],
+        own: &TransitionSystem,
+        caps: Caps,
+        run: &super::ComponentRun,
+    ) {
+        use super::explore::Checks;
+        use crate::shadow::{compared, Twin};
+
+        let caps = Caps {
+            memory: None,
+            deadline: None,
+            states: usize::MAX,
+            cell_budget: false,
+            ..caps
+        };
+        let on_classes = run.system != *own;
+        let small = !run.decided_from_set() || run.state_count() <= SHADOW_CAP;
+        if !on_classes && !(run.complete && small) {
+            return;
+        }
+        let Some(system) = self.entity_classes(cone, shared, caps, &QuotientCache::new()) else {
+            assert!(!on_classes, "shadow: entity_classes: a run on no classes");
+            return;
+        };
+        let findings = |run: &super::ComponentRun| -> Vec<Vec<String>> {
+            (shared.iter())
+                .map(|t| {
+                    let Target::Entity(e) = t else {
+                        unreachable!("an entity cone")
+                    };
+                    named_findings(run, run.system.local_entity(self.entity(*e).key))
+                })
+                .collect()
+        };
+        let fresh = |system: TransitionSystem| findings(&system.run_checking(caps, Checks::none()));
+        let (mine, theirs) = match (on_classes, run.decided_from_set()) {
+            (true, _) => (findings(run), fresh(own.clone())),
+            (false, true) => (fresh(system), fresh(own.clone())),
+            (false, false) => (fresh(system), findings(run)),
+        };
+        assert!(
+            mine == theirs,
+            "shadow: entity_classes: the cone over {:?} with value classes finds {mine:?}, the cone {theirs:?}",
+            (own.entities.iter()).map(|e| e.id.as_str()).collect::<Vec<_>>(),
+        );
+        compared(Twin::EntityClasses);
+    }
+}
+
+/// The most states of a cone the engine decided that `entity_classes_twin` runs explicitly.
+#[cfg(feature = "shadow")]
+const SHADOW_CAP: u128 = 200_000;
+
+/// The state-model findings of `e` on `run`, a complete run of its cone, by name: per state its
+/// witness, per action whether it runs, per open state whether an instance gets stuck and how
+/// severe that is, and per arm whether it is taken. Not the state a finding is at, which two
+/// bisimilar runs number each its own way.
+#[cfg(any(test, feature = "shadow"))]
+fn named_findings(run: &super::ComponentRun, e: EntId) -> Vec<String> {
+    use super::findings::{Progress, Runs, Taken, Witness};
+    assert!(run.complete, "only a complete run decides the findings");
+    let ts = &run.system;
+    let found = ts.state_model_findings(e, &run.graph());
+    let mut out = Vec::new();
+    for w in found.witnesses {
+        let held = matches!(w.witness, Witness::At(_));
+        let value = ts.value_text(w.var, w.value);
+        out.push(format!("{}={value} held={held}", ts.var_name(w.var)));
+    }
+    for a in found.runs {
+        let fired = matches!(a.runs, Runs::Fired);
+        out.push(format!("{} runs={fired}", ts.actions[a.act.index()].name));
+    }
+    for d in found.deadlocks {
+        let stuck = match d.progress {
+            Progress::Stuck { diag, .. } => Some((diag.name(&[]), diag.severity())),
+            _ => None,
+        };
+        let value = ts.value_text(d.var, d.value);
+        out.push(format!("{}={value} stuck={stuck:?}", ts.var_name(d.var)));
+    }
+    for a in found.arms {
+        let taken = match a.taken {
+            Taken::Yes => "yes",
+            Taken::Never(_) => "never",
+            Taken::Moot => "moot",
+            Taken::NotDecided => "open",
+        };
+        let act = &ts.actions[a.act.index()].name;
+        out.push(format!("{act} {} {:?}->{} {taken}", a.column, a.from, a.to));
+    }
+    out
 }
 
 #[cfg(test)]
@@ -489,17 +637,39 @@ mod tests {
     use std::collections::BTreeSet;
 
     use crate::lifecycle::diag::StateDiag;
-    use crate::lifecycle::{Bounds, Caps, ComponentRun, Scope, TransitionSystem};
+    use crate::lifecycle::tests::{corpus_case as corpus, ent};
+    use crate::lifecycle::{Bounds, Caps, ComponentRun, QuotientCache, Target};
 
-    fn corpus(case: &str) -> TransitionSystem {
-        let root = crate::lifecycle::tests::repo_root();
-        let path = root.join(format!(
-            "crates/rdra-ish-cli/tests/engine_corpus/{case}.rdra"
-        ));
-        let model = crate::load_project(&[path], None)
-            .unwrap_or_else(|e| panic!("{case}: {e}"))
-            .model;
-        TransitionSystem::build(&model, Bounds::VERIFY, &Scope::ALL).ts
+    /// `Request`'s entity cone in the corpus case `case` with value classes, and its findings
+    /// there and on the cone itself.
+    fn entity_cone(case: &str) -> Option<[(usize, Vec<String>); 2]> {
+        let ts = corpus(case);
+        let request = ent(&ts, "Request");
+        let target = Target::Entity(request);
+        let caps = Caps::new(usize::MAX, usize::MAX)
+            .without_views()
+            .with_cell_budget(false);
+        let cone = ts.target_cone(target);
+        let classes = ts.entity_classes(&cone, &[target], caps, &QuotientCache::new())?;
+        let own = ts.reduced_cone(&cone, [ts.target_seed(target)], caps);
+        Some([classes, own].map(|system| {
+            let run = system.run(caps);
+            let e = run.system.local_entity(ts.entity(request).key);
+            (run.states.len(), super::named_findings(&run, e))
+        }))
+    }
+
+    /// `classes_entity_cone` has each kind of finding: a value no state holds, an instance
+    /// stuck, a use case that never runs, and an arm never taken.
+    #[test]
+    fn an_entity_cone_with_value_classes_finds_what_the_cone_finds() {
+        let [(few, mine), (many, theirs)] =
+            entity_cone("classes_entity_cone").expect("the channel lumps");
+        assert_eq!(mine, theirs);
+        assert!(few < many, "{few} states, the cone {many}");
+        for found in ["held=false", "stuck=Some", "runs=false", " never"] {
+            assert!(mine.iter().any(|f| f.contains(found)), "{found}: {mine:?}");
+        }
     }
 
     fn violated(run: &ComponentRun) -> BTreeSet<String> {

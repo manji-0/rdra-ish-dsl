@@ -860,6 +860,7 @@ mod proofs {
             plans: crate::lifecycle::explore::Plans::default(),
             reference: None,
             s_over_work: Default::default(),
+            bit_tables: Default::default(),
         }
     }
 
