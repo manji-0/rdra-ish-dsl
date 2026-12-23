@@ -438,7 +438,9 @@ pub(super) enum BfsCone {
         /// The run was up to instance symmetry (`--symmetry`).
         orbits: Option<Box<Orbits>>,
         /// The largest store a plain run asked `Caps::memory` to cover
-        /// (`ComponentRun::peak`); 0 for a run up to symmetry.
+        /// (`ComponentRun::peak`), or on a cone decided from the symbolic engine's set, the one
+        /// explicit BFS would ask for; 0 for a run up to symmetry and where explicit BFS cannot
+        /// finish the cone.
         peak: u64,
         /// The closure check of a complete plain run (`ComponentRun::closure`): a fault makes
         /// the verdict a tool error, and a run past its cap says so on the cone's line.

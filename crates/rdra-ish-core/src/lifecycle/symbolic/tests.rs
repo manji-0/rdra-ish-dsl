@@ -1820,6 +1820,7 @@ fn the_rule_reads_explicit_bfs_moves_off_the_set() {
     use crate::memory::{MemoryPool, MemorySize};
     let mut large = 0;
     for (rel, instances) in [
+        ("samples/formal-verification/order.rdra", 1),
         ("samples/formal-verification/order.rdra", 2),
         ("samples/formal-verification/order.rdra", 4),
         ("samples/formal-verification/quantifier_guard.rdra", 2),
@@ -1850,6 +1851,24 @@ fn the_rule_reads_explicit_bfs_moves_off_the_set() {
             assert!(
                 moves * 10 >= want * 9 && moves * 10 <= want * 11,
                 "{rel}: {moves} against {want}"
+            );
+        }
+        for graph in [true, false] {
+            let explicit = match graph {
+                true => run.peak,
+                false => {
+                    let caps = Caps::new(usize::MAX, usize::MAX).until_all_violated();
+                    let run = ts.clone().run(caps);
+                    assert!(run.complete, "{rel}");
+                    run.peak
+                }
+            };
+            let store = super::Room::of(Caps::VERIFY)
+                .explicit_store(&ts, &reached, graph)
+                .expect("explicit BFS can finish it");
+            assert!(
+                store >= explicit && store <= 2 * explicit,
+                "{rel}: {store} against {explicit}"
             );
         }
         let limit = MemorySize::from_bytes(64 << 20).expect("a size");

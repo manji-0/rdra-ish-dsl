@@ -160,6 +160,10 @@ pub(crate) struct Decided {
     pub(crate) certified: Duration,
     /// The work the engine's set took, in the work budget's units (`learn::work`).
     pub(crate) work: u128,
+    /// The store explicit BFS would keep for the run (`fit::Room::explicit_store`), which the
+    /// bound escalation of `verify --prove` grows its room from; 0 where explicit BFS cannot
+    /// finish the run, and on a property's.
+    pub(crate) store: u64,
 }
 
 impl Decided {
@@ -174,6 +178,7 @@ impl Decided {
             property: None,
             certified,
             work,
+            store: 0,
         }
     }
 
@@ -532,6 +537,7 @@ fn decide_in(
     if let Some(r) = verdicts.untraced() {
         return Err(Fallback::Found(r));
     }
+    let store = super::Room::of(caps).explicit_store(sys, &reached, graph);
     let diags = verdicts.diags;
     let entities = (verdicts.entities.into_iter())
         .map(|(e, _, r)| {
@@ -555,6 +561,7 @@ fn decide_in(
             .collect(),
         certified,
         work,
+        store: store.unwrap_or(0),
     })
 }
 

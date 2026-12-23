@@ -40,7 +40,8 @@ const STEPS: u8 = 2;
 /// mostly keep none). 20 lets the runs finish that 10 let finish before #719: those of
 /// `z3_int_listing_guard` and its kin at 4 instances (15.1) and `safety_exactly_along` at 3
 /// (17.9), while `z3_needs_run_mark` (27.0) and `z3_guarded_null_beside_present` (248) still
-/// stop at 4. Before #719, 10 let all but one run finish (`safety_count_guard_order` at 4
+/// stop at 4. (With the symbolic engine on, it decides `z3_guarded_null_beside_present` at 4
+/// within the room; these are explicit BFS's stores.) Before #719, 10 let all but one run finish (`safety_count_guard_order` at 4
 /// instances, 10.1, which z3 now proves, #428).
 /// Before #719, insurance-claim-ops with its lemma dropped held 34 MB at 2 instances, and at 3
 /// its run stopped at 340 MB after about 40 s, where the memory limit alone let it run past
@@ -257,8 +258,9 @@ fn cone_instances(ts: &TransitionSystem, cone: &Cone) -> Instances {
 
 /// The instances of rule `i`'s safety cone of `ts` (`cone_instances`) and the store its run held
 /// (`BfsCone::Ran::peak`), when BFS passed it: a run to the end that did not violate it, or a
-/// cone covered by one that passed. `None` when no cone decided it, or when the run that did
-/// was up to symmetry, which measures no store to grow from.
+/// cone covered by one that passed. A cone decided from the symbolic engine's set gives the store
+/// explicit BFS would hold. `None` when no cone decided it, or when the run that did gives no
+/// store to grow from: it was up to symmetry, or explicit BFS cannot finish the cone.
 fn passed_at(
     ts: &TransitionSystem,
     jobs: &[Job],

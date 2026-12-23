@@ -148,6 +148,7 @@ impl ConePlan {
                 self.system,
                 self.checks,
                 decided.count,
+                decided.store,
                 decided.diags,
                 decided.vacuous,
             )
@@ -389,6 +390,7 @@ impl TransitionSystem {
                 self.clone(),
                 Checks::All,
                 decided.count,
+                decided.store,
                 decided.diags,
                 decided.vacuous,
             ))),
@@ -430,6 +432,7 @@ impl TransitionSystem {
             self.clone(),
             Checks::All,
             decided.count,
+            decided.store,
             decided.diags,
             decided.vacuous,
         ))

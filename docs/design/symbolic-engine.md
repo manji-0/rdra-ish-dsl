@@ -843,7 +843,8 @@ ran beside. Where the engine gives up therefore depends on the cone and the room
 where explicit BFS stops does. The engine gets no share of its own: it holds the pool while it
 runs, and gives it back before anything else of its cone runs. A run with a small room gets
 no more for the engine: `--prove`'s recheck at a larger bound runs within twenty times the
-peak of the smaller bound's explicit run (`escalate.rs`), which on a small cone is less
+peak of the smaller bound's explicit run, or of the one explicit BFS would make where the
+set decided that bound (`fit::Room::explicit_store`, `escalate.rs`), which on a small cone is less
 than the engine's first tables, so there the engine gives up for memory and the recheck
 runs explicitly.
 

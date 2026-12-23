@@ -17,8 +17,11 @@
 use std::sync::OnceLock;
 
 use crate::fasthash::FastMap;
-use crate::lifecycle::explore::{packed_bits, store_bytes, Caps, Shape, MOST_STATES};
+use crate::lifecycle::explore::{
+    binding_bytes, packed_bits, store_bytes, Caps, Shape, MOST_STATES,
+};
 use crate::lifecycle::expr::StateSlice;
+use crate::lifecycle::types::Action;
 use crate::lifecycle::TransitionSystem;
 use crate::memory::MemoryPool;
 
@@ -88,6 +91,16 @@ const HEADROOM: (u64, u64) = (1, 2);
 /// The states the engine reads the moves of to estimate a set's (`moves`).
 const SAMPLES: u128 = 1024;
 
+/// The bytes a run's counts of the states at its first four depths take (`Layers`).
+const FIRST_LAYERS: u64 = 32;
+
+/// The bindings of `action`: one slot for each of its params.
+fn count_bindings(ts: &TransitionSystem, action: &Action) -> u128 {
+    (action.params.iter())
+        .map(|p| ts.slots(p.entity) as u128)
+        .product()
+}
+
 /// What explicit BFS may hold of a run under some caps: `states` states, and a store of
 /// `bytes` bytes.
 #[derive(Clone, Copy, Debug)]
@@ -128,6 +141,34 @@ impl Room {
         graph: bool,
     ) -> bool {
         count <= self.states as u128 && self.store(ts, count, moves, graph) <= self.bytes
+    }
+
+    /// The store explicit BFS would keep for its run of `ts`, whose set is `reached`, with its
+    /// edge list when `graph`. `None` when explicit BFS cannot finish that run, or the pool
+    /// refused the count's table.
+    pub(super) fn explicit_store(
+        &self,
+        ts: &TransitionSystem,
+        reached: &Reached,
+        graph: bool,
+    ) -> Option<u64> {
+        let count = reached.count;
+        // Checked before the moves are sampled, which multiplies the count.
+        if count > self.most_states(ts, graph) as u128 {
+            return None;
+        }
+        let moves = if graph { moves(ts, reached)? } else { 0 };
+        // What `store_bytes` leaves out: the state a run makes room for past its last one, its
+        // table of bindings and its first layers, most of the store of a run of few states.
+        let bindings: u128 = (ts.actions.iter())
+            .map(|a| count_bindings(ts, a) * u128::from(binding_bytes(a.params.len())))
+            .sum();
+        let bindings = u64::try_from(bindings).unwrap_or(u64::MAX);
+        (self.fits(ts, count, moves, graph)).then(|| {
+            self.store(ts, count + 1, moves, graph)
+                .saturating_add(bindings)
+                .saturating_add(FIRST_LAYERS)
+        })
     }
 
     /// The most states a run of `ts` may reach for explicit BFS to finish it, whatever its
@@ -176,13 +217,7 @@ impl Room {
         let states = u64::try_from(count).unwrap_or(u64::MAX);
         let moves = u64::try_from(moves).unwrap_or(u64::MAX);
         let width = usize::try_from(packed_bits(ts).div_ceil(8)).unwrap_or(usize::MAX);
-        let bindings: u128 = (ts.actions.iter())
-            .map(|a| {
-                (a.params.iter())
-                    .map(|p| ts.slots(p.entity) as u128)
-                    .product::<u128>()
-            })
-            .sum();
+        let bindings: u128 = ts.actions.iter().map(|a| count_bindings(ts, a)).sum();
         let binding = match bindings {
             0..=256 => 1,
             257..=65_536 => 2,
