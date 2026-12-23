@@ -24,16 +24,16 @@
 //! moves (`eq_reach_of_least`), makes R the reachable set.
 //!
 //! No state is enumerated: 1 walks one path per initial state, 2 walks R against itself
-//! through each relation, from the level it starts at, without building the image, and 3 walks R once, beside the
-//! projections every group asked (`learn::every_asked`). A failed certificate is a bug of the engine: the cone runs
-//! explicitly, and a `shadow` build panics.
+//! through the relations, those of one starting level merged, from that level and without
+//! building the image, and 3 walks R once, beside the projections every group asked (`learn::every_asked`).
+//! A failed certificate is a bug of the engine: the cone runs explicitly, and a `shadow` build panics.
 
 use crate::fasthash::{FastMap, FastSet};
 use crate::lifecycle::narrow::id8;
 use crate::lifecycle::TransitionSystem;
 
 use super::learn::{compose, every_asked, relation, Reached, Split};
-use super::mdd::{Mdd, EMPTY, ONE};
+use super::mdd::{place3, Cache, Mdd, EMPTY, ONE};
 use super::meter::Part;
 use super::saturate::{sources, Rels, IDENTITY};
 
@@ -105,7 +105,7 @@ pub(super) fn certify(ts: &TransitionSystem, reached: &Reached) -> Result<(), Fa
     if (fails.iter()).any(|&f| !image_empty(&reached.mdd, &rels, reached.root, f)) {
         return Err(Failed::Class);
     }
-    let left = leaves(&reached.mdd, reached.root, &rels, &roots);
+    let left = leaves(&reached.mdd, reached.root, &mut rels, &roots);
     #[cfg(any(test, feature = "shadow"))]
     reference::check_images(&reached.mdd, reached.root, &rels, &roots, left);
     if let Some(i) = left {
@@ -129,10 +129,29 @@ pub(super) fn image_empty(m: &Mdd, rels: &Rels, s: u32, r: u32) -> bool {
     Within::new(m, rels).image_within(s, r, EMPTY)
 }
 
-/// The first of `roots` whose image of the set `root` of `m` leaves the set. Above the level a
-/// relation starts at a step changes nothing, so the set and its image are walked in step, node
-/// for node: what is left to check is each node of the set at that level against itself.
-fn leaves(m: &Mdd, root: u32, rels: &Rels, roots: &[u32]) -> Option<usize> {
+/// The first of `roots` whose image of the set `root` of `m` leaves the set. The relations of
+/// one top level are read merged (`Rels::merge`), and one by one only when one leaves the set.
+fn leaves(m: &Mdd, root: u32, rels: &mut Rels, roots: &[u32]) -> Option<usize> {
+    let dom: Vec<usize> = (0..m.levels()).map(|l| m.dom(l)).collect();
+    let mut memo = FastMap::default();
+    let mut by_top: Vec<Option<u32>> = vec![None; dom.len()];
+    for &r in roots.iter().filter(|&&r| r != IDENTITY) {
+        let at = &mut by_top[rels.level(r)];
+        *at = Some(match *at {
+            None => r,
+            Some(old) => rels.merge(old, r, &dom, &mut memo),
+        });
+    }
+    rels.report();
+    let merged: Vec<u32> = by_top.into_iter().flatten().collect();
+    first_leaving(m, root, rels, &merged)?;
+    first_leaving(m, root, rels, roots)
+}
+
+/// The first of `roots` whose image leaves the set. Above the level a relation starts at a step
+/// changes nothing, so the set and its image are walked in step, node for node: what is left to
+/// check is each node of the set at that level against itself.
+fn first_leaving(m: &Mdd, root: u32, rels: &Rels, roots: &[u32]) -> Option<usize> {
     let nodes = by_level(m, root);
     let mut within = Within::new(m, rels);
     roots.iter().position(|&r| {
@@ -142,7 +161,7 @@ fn leaves(m: &Mdd, root: u32, rels: &Rels, roots: &[u32]) -> Option<usize> {
 }
 
 /// The nodes of the set `root` of `m`, per level.
-fn by_level(m: &Mdd, root: u32) -> Vec<Vec<u32>> {
+pub(super) fn by_level(m: &Mdd, root: u32) -> Vec<Vec<u32>> {
     let mut out = vec![Vec::new(); m.levels()];
     let mut seen = FastSet::default();
     let mut left = vec![root];
@@ -155,19 +174,22 @@ fn by_level(m: &Mdd, root: u32) -> Vec<Vec<u32>> {
     out
 }
 
-/// The entries a memo of `Within` may hold: past them it is emptied, and what is met again is
-/// worked out again.
+/// The places a memo of `Within` may have. One place holds one entry, and a later one takes the
+/// place of an earlier, which is worked out again when met again.
 const MOST_KEPT: usize = 1 << 23;
 
 /// Whether the image of a set under a relation lies in another set, read on the diagram
-/// without building the image, so the check makes no node and cannot fill the diagram.
+/// without building the image, so the check makes no node and cannot fill the diagram. The memos
+/// hold what lies in its bound alone: the first image that does not ends the check.
 struct Within<'a> {
     m: &'a Mdd,
     rels: &'a Rels,
-    /// Per (set, relation node, bound), whether the image lies in the bound.
-    memo: FastMap<(u32, u32, u32), bool>,
-    /// Per (set, bound), whether the set lies in the bound.
-    subset: FastMap<(u32, u32), bool>,
+    /// The (set, relation node, bound) whose image lies in the bound, each at its place
+    /// (`place3`), and how many were put since the memo last doubled.
+    memo: Vec<[u32; 3]>,
+    puts: usize,
+    /// The (set, bound) whose set lies in the bound.
+    subset: Cache,
 }
 
 impl<'a> Within<'a> {
@@ -175,8 +197,9 @@ impl<'a> Within<'a> {
         Within {
             m,
             rels,
-            memo: FastMap::default(),
-            subset: FastMap::default(),
+            memo: vec![[0; 3]; 1 << 12],
+            puts: 0,
+            subset: Cache::new(MOST_KEPT),
         }
     }
 
@@ -197,8 +220,9 @@ impl<'a> Within<'a> {
         if r == IDENTITY {
             return self.subset_of(s, t);
         }
-        if let Some(&b) = self.memo.get(&(s, r, t)) {
-            return b;
+        let key = [s, r, t];
+        if self.memo[place3(key, self.memo.len())] == key {
+            return true;
         }
         // A relation node below the last level would be one past `IDENTITY`.
         debug_assert!(s > ONE, "a relation node at the terminal");
@@ -213,10 +237,18 @@ impl<'a> Within<'a> {
                 })
             })
         };
-        if self.memo.len() >= MOST_KEPT {
-            self.memo = FastMap::default();
+        if ok {
+            if self.puts >= self.memo.len() && self.memo.len() < MOST_KEPT {
+                let len = 2 * self.memo.len();
+                for e in std::mem::replace(&mut self.memo, vec![[0; 3]; len]) {
+                    self.memo[place3(e, len)] = e;
+                }
+                self.puts = 0;
+            }
+            self.puts += 1;
+            let len = self.memo.len();
+            self.memo[place3(key, len)] = key;
         }
-        self.memo.insert((s, r, t), ok);
         ok
     }
 
@@ -228,15 +260,14 @@ impl<'a> Within<'a> {
         if t == EMPTY || s == ONE || t == ONE {
             return false;
         }
-        if let Some(&b) = self.subset.get(&(s, t)) {
-            return b;
+        if self.subset.get((s, t)).is_some() {
+            return true;
         }
         let l = self.m.level(s);
         let ok = (0..self.m.dom(l)).all(|v| self.subset_of(self.m.kid(s, v), self.m.kid(t, v)));
-        if self.subset.len() >= MOST_KEPT {
-            self.subset = FastMap::default();
+        if ok {
+            self.subset.put((s, t), ONE);
         }
-        self.subset.insert((s, t), ok);
         ok
     }
 }

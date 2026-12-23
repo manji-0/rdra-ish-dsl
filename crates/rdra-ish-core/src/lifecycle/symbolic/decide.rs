@@ -419,7 +419,8 @@ pub(super) fn in_orders(
     let mut over = at_work(&got);
     while let Some(order) = closed.take().filter(|_| stopped(&got)) {
         orders.retain(|&o| o != order);
-        if orders.is_empty() {
+        // A search needs an order to start from.
+        if orders.iter().all(|&o| o == Order::Searched) {
             break;
         }
         got = decide(&orders, &mut closed, &mut seen);

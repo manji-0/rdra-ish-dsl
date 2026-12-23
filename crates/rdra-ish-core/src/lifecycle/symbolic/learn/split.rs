@@ -53,16 +53,18 @@ pub(in crate::lifecycle::symbolic) struct Split {
 }
 
 impl Split {
+    /// Whether `ts` has a split.
+    pub(super) fn applies_to(ts: &TransitionSystem) -> bool {
+        ts.reduction().is_some_and(|r| r.rises())
+    }
+
     /// The split of `ts`, its cells at `level_of`; `None` for a plain system or one whose T
     /// steps never move the class.
     pub(in crate::lifecycle::symbolic) fn of(
         ts: &TransitionSystem,
         level_of: &[usize],
     ) -> Option<Split> {
-        let r = ts.reduction()?;
-        if !r.rises() {
-            return None;
-        }
+        let r = ts.reduction().filter(|r| r.rises())?;
         let mut key = r.key_cells(ts);
         key.sort_by_key(|&c| std::cmp::Reverse(level_of[c]));
         let mut s = vec![false; ts.width];

@@ -311,10 +311,6 @@ impl<K: Hash + Eq, V> Memo<K, V> {
         self.map.len()
     }
 
-    pub(super) fn values(&self) -> impl Iterator<Item = &V> {
-        self.map.values()
-    }
-
     /// Empties the memo if it holds over `most` entries; how many it dropped.
     pub(super) fn trim(&mut self, most: usize) -> usize {
         let n = self.map.len();

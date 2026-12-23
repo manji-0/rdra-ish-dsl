@@ -31,8 +31,8 @@ use crate::lifecycle::types::{EntId, Value, VarId};
 use crate::lifecycle::TransitionSystem;
 
 use super::learn::Reached;
-use super::mdd::{Mdd, EMPTY, ONE};
-use super::meter::{table_with, Part, Slot};
+use super::mdd::{Mdd, Row, EMPTY, ONE};
+use super::meter::{table_with, Memo, Part, Slot};
 use super::read::{project_rows, Reader, Stop, PRESENT};
 use super::saturate::{sources, Rels, IDENTITY};
 use super::witness::{on_set, reached_from, Search};
@@ -50,8 +50,7 @@ pub(super) struct Ops<'a> {
     pre: FastMap<(u32, u32), u32>,
     post: FastMap<(u32, u32), u32>,
     select: FastMap<(u32, usize, u8), u32>,
-    /// `within`'s, and `closed`'s and `closed_pre`'s.
-    within: FastMap<(u32, u32, u32), u32>,
+    /// `closed`'s and `closed_pre`'s.
     closed: FastMap<(u32, u32), u32>,
     closed_pre: FastMap<(u32, u32, u32), u32>,
     /// What the memos hold of the engine's meter, as `Part::Memos`.
@@ -69,7 +68,6 @@ impl<'a> Ops<'a> {
             pre: HashMap::default(),
             post: HashMap::default(),
             select: HashMap::default(),
-            within: HashMap::default(),
             closed: HashMap::default(),
             closed_pre: HashMap::default(),
             slot,
@@ -81,14 +79,13 @@ impl<'a> Ops<'a> {
     /// result is wrong, so the operations stop there, as saturation does.
     fn fits(&mut self) -> bool {
         let (a, m, p, s) = (&self.and, &self.minus, &self.pre, &self.select);
-        let (q, w, c, b) = (&self.post, &self.within, &self.closed, &self.closed_pre);
+        let (q, c, b) = (&self.post, &self.closed, &self.closed_pre);
         let room = |len: usize, cap: usize| len < cap;
         if room(a.len(), a.capacity())
             && room(m.len(), m.capacity())
             && room(p.len(), p.capacity())
             && room(q.len(), q.capacity())
             && room(s.len(), s.capacity())
-            && room(w.len(), w.capacity())
             && room(c.len(), c.capacity())
             && room(b.len(), b.capacity())
         {
@@ -99,7 +96,6 @@ impl<'a> Ops<'a> {
             + table_with::<((u32, u32), u32)>(p.len(), p.capacity(), 1)
             + table_with::<((u32, u32), u32)>(q.len(), q.capacity(), 1)
             + table_with::<((u32, usize, u8), u32)>(s.len(), s.capacity(), 1)
-            + table_with::<((u32, u32, u32), u32)>(w.len(), w.capacity(), 1)
             + table_with::<((u32, u32), u32)>(c.len(), c.capacity(), 1)
             + table_with::<((u32, u32, u32), u32)>(b.len(), b.capacity(), 1);
         let fits = self.slot.as_mut().is_none_or(|s| s.set(bytes));
@@ -226,24 +222,6 @@ impl<'a> Ops<'a> {
         t
     }
 
-    /// The rows of `a` with a step under relation node `r` into a row of `s`.
-    fn within(&mut self, a: u32, s: u32, r: u32) -> u32 {
-        if a == EMPTY || s == EMPTY || self.m.full {
-            return EMPTY;
-        }
-        if r == IDENTITY {
-            return self.and(a, s);
-        }
-        if let Some(x) = self.within.get(&(a, s, r)) {
-            return *x;
-        }
-        let t = self.step_back(a, s, r, Ops::within);
-        if self.fits() {
-            self.within.insert((a, s, r), t);
-        }
-        t
-    }
-
     /// One level of the pre-image of `s` under `r` within `a`, `below` giving the level under
     /// it.
     fn step_back(
@@ -314,7 +292,7 @@ impl<'a> Ops<'a> {
         t
     }
 
-    /// `within`, then `closed`.
+    /// The rows of `a` with a step under relation node `r` into a row of `s`, then `closed`.
     fn closed_pre(&mut self, a: u32, s: u32, r: u32, by_top: &[Option<u32>]) -> u32 {
         if a == EMPTY || s == EMPTY || self.m.full {
             return EMPTY;
@@ -614,6 +592,89 @@ impl Moves {
     }
 }
 
+/// The rows with a step that moves a slot off a value: to one where the slot is absent, or its
+/// column holds another. Every step from a row of R stays in R, so where a step ends need not be
+/// looked up in the set, and the walk makes nodes of the source rows alone.
+struct Left {
+    /// The levels of the slot's existence and of its column, and the value left.
+    levels: [usize; 2],
+    value: u8,
+    /// Per relation node, whether some step of it writes the slot so.
+    can: FastMap<u32, bool>,
+    /// Per set and relation node, and whether the slot moved above, the rows.
+    memo: Memo<(u32, u32, bool), u32>,
+}
+
+impl Left {
+    fn new(ops: &Ops, levels: [usize; 2], value: u8) -> Left {
+        Left {
+            levels,
+            value,
+            can: FastMap::default(),
+            memo: Memo::new(ops.m.meter(), Part::Memos),
+        }
+    }
+
+    /// Whether a step to `y` at level `l` moves the slot off.
+    fn off(&self, l: usize, y: u8) -> bool {
+        (l == self.levels[0] && y != PRESENT) || (l == self.levels[1] && y != self.value)
+    }
+
+    fn can(&mut self, rels: &Rels, r: u32) -> bool {
+        if r == IDENTITY {
+            return false;
+        }
+        if let Some(&c) = self.can.get(&r) {
+            return c;
+        }
+        let l = rels.level(r);
+        let c = (rels.ents[r as usize].iter())
+            .any(|&(_, y, below)| self.off(l, y) || self.can(rels, below));
+        self.can.insert(r, c);
+        c
+    }
+
+    /// The rows of `a`, which all hold the value, with a step under `r` that moves the slot
+    /// off, or with any step once `moved`.
+    fn of(&mut self, ops: &mut Ops, a: u32, r: u32, moved: bool) -> u32 {
+        if a == EMPTY || ops.m.full {
+            return EMPTY;
+        }
+        if r == IDENTITY {
+            return if moved { a } else { EMPTY };
+        }
+        if !moved && !self.can(ops.rels, r) {
+            return EMPTY;
+        }
+        if let Some(&x) = self.memo.get(&(a, r, moved)) {
+            return x;
+        }
+        let l = ops.m.level(a);
+        let mut ch = Row::new(ops.m.dom(l));
+        if l > ops.rels.level(r) {
+            for (i, c) in ch.iter_mut().enumerate() {
+                *c = self.of(ops, ops.m.kid(a, i), r, moved);
+            }
+        } else {
+            let rels = ops.rels;
+            for &(x, y, below) in &rels.ents[r as usize] {
+                let moved = moved || self.off(l, y);
+                for from in sources(x, ch.len()) {
+                    let k = ops.m.kid(a, from);
+                    // Nothing is left to find once every row there has a step.
+                    if ch[from] != k {
+                        let f = self.of(ops, k, below, moved);
+                        ch[from] = ops.m.union(ch[from], f);
+                    }
+                }
+            }
+        }
+        let t = ops.m.mk(l, &ch);
+        ops.m.full |= !self.memo.put((a, r, moved), t);
+        t
+    }
+}
+
 /// The states of R that hold a present slot at `levels[0]` whose column at `levels[1]` holds
 /// `value` and no path moves off it: the states of `A` outside the least `X` above.
 fn stuck_set(
@@ -625,14 +686,21 @@ fn stuck_set(
 ) -> Result<u32, Stop> {
     let present = ops.select(whole, levels[0], PRESENT);
     let a = ops.select(present, levels[1], value);
-    let rest = ops.minus(whole, a);
-    let mut leave = EMPTY;
+    // Each relation is read on the rows no relation before it moves.
+    let (mut stay, mut left) = (a, Left::new(ops, levels, value));
     for &root in moves.by_top.iter().flatten() {
-        let p = ops.within(a, rest, root);
-        leave = ops.m.union(leave, p);
+        if stay == EMPTY {
+            break;
+        }
+        let moving = left.of(ops, stay, root, false);
+        stay = ops.minus(stay, moving);
     }
+    let leave = ops.minus(a, stay);
     #[cfg(any(test, feature = "shadow"))]
-    reference::check_leave(ops, (a, rest), &moves.roots, leave);
+    {
+        let rest = ops.minus(whole, a);
+        reference::check_leave(ops, (a, rest), &moves.roots, leave);
+    }
     without_path_to(ops, a, moves, leave)
 }
 

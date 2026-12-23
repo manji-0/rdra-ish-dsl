@@ -10,14 +10,18 @@
 //! sets kept, not every set made on the way.
 
 use std::collections::HashMap;
+use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 
-use hashbrown::HashTable;
-
-use crate::fasthash::{fx_finish, fx_step, FastMap};
+use crate::fasthash::{fx_step, FastMap};
 use crate::lifecycle::narrow::{id32, id8};
 
-use super::meter::{table, table_with, vec, vec_with, Meter, Part, Slot};
+use super::meter::{table, vec, vec_with, Meter, Part, Slot};
+
+#[cfg(feature = "shadow")]
+mod reference;
+#[cfg(test)]
+mod tests;
 
 /// The empty set.
 pub(super) const EMPTY: u32 = 0;
@@ -30,7 +34,7 @@ pub(super) const ONE: u32 = 1;
 /// work budget what the set's diagram makes (`Mdd::make_at_most`), long before it.
 pub(super) fn id_room(dom: &[usize]) -> usize {
     let widest = dom.iter().copied().max().unwrap_or(1).max(1);
-    u32::MAX as usize / widest
+    (u32::MAX as usize - 2) / (widest + HEAD)
 }
 
 /// The most nodes a diagram whose meter charges no pool holds, as `read::ROW_CAP` bounds the
@@ -42,14 +46,15 @@ pub(super) const NO_POOL_NODES: usize = 4_000_000;
 pub(super) struct Mdd {
     /// Per level, how many values it has.
     dom: Vec<usize>,
-    /// Per node, its level; the terminals' is `u32::MAX`.
-    lvl: Vec<u32>,
-    /// Per node, where its children start in `kids`.
-    off: Vec<u32>,
-    kids: Vec<u32>,
-    /// Every node but the terminals, filed under `hash` of its level and children.
-    unique: HashTable<u32>,
-    union_memo: FastMap<(u32, u32), u32>,
+    /// The terminals, one cell each, then each node: its level, its mark, its children. A
+    /// node's number is where it starts.
+    cells: Vec<u32>,
+    /// The nodes held, the terminals included.
+    nodes: usize,
+    /// Every node but the terminals, filed under `hash` of its level and children: its number
+    /// in the low half, the hash in the high one, 0 for a free place.
+    unique: Vec<u64>,
+    unions: Cache,
     /// The cap of nodes held: `id_room`, `NO_POOL_NODES` when the meter charges no pool, or a
     /// test's.
     cap: usize,
@@ -68,6 +73,9 @@ pub(super) struct Mdd {
     pub(super) past_made: bool,
     /// What the diagram holds of the engine's meter (`metered`), set before it grows.
     slot: Option<Slot>,
+    /// The twin of `unique` and `unions`.
+    #[cfg(feature = "shadow")]
+    nodes_twin: reference::Nodes,
 }
 
 impl Mdd {
@@ -81,17 +89,18 @@ impl Mdd {
         Mdd {
             cap: cap.min(id_room(&dom)),
             dom,
-            lvl: vec![u32::MAX, u32::MAX],
-            off: vec![0, 0],
-            kids: Vec::new(),
-            unique: HashTable::new(),
-            union_memo: HashMap::default(),
+            cells: vec![u32::MAX, u32::MAX],
+            nodes: 2,
+            unique: Vec::new(),
+            unions: Cache::new(MOST_UNIONS),
             most_made: usize::MAX,
             dropped: 0,
             peak: 0,
             full: false,
             past_made: false,
             slot: None,
+            #[cfg(feature = "shadow")]
+            nodes_twin: reference::Nodes::default(),
         }
     }
 
@@ -102,7 +111,7 @@ impl Mdd {
             self.cap = self.cap.min(NO_POOL_NODES);
         }
         self.slot = meter.map(|m| m.slot(part));
-        let bytes = self.bytes_with(0, 0, 0);
+        let bytes = self.bytes_with(0);
         self.fits(bytes);
         self
     }
@@ -112,18 +121,12 @@ impl Mdd {
         self.slot.as_ref().map(Slot::meter)
     }
 
-    /// The bytes the diagram holds once it holds `nodes` more nodes of `kids` children in
-    /// all and `memo` more entries in the memo of `union`.
-    fn bytes_with(&self, nodes: usize, kids: usize, memo: usize) -> u64 {
-        vec_with::<u32>(self.lvl.len(), self.lvl.capacity(), nodes)
-            + vec_with::<u32>(self.off.len(), self.off.capacity(), nodes)
-            + vec_with::<u32>(self.kids.len(), self.kids.capacity(), kids)
-            + table_with::<u32>(self.unique.len(), self.unique.capacity(), nodes)
-            + table_with::<((u32, u32), u32)>(
-                self.union_memo.len(),
-                self.union_memo.capacity(),
-                memo,
-            )
+    /// The bytes the diagram holds once it holds a node of `cells` cells more, if any.
+    fn bytes_with(&self, cells: usize) -> u64 {
+        let more = usize::from(cells > 0);
+        vec_with::<u32>(self.cells.len(), self.cells.capacity(), cells)
+            + vec::<u64>(places(self.nodes + more).max(self.unique.len()))
+            + self.unions.bytes()
             + vec::<usize>(self.dom.capacity())
     }
 
@@ -138,7 +141,7 @@ impl Mdd {
     /// The bytes a walk of every node held takes for a memo of entries `T`: what `count`,
     /// `project` and the readers' walks hold beside the diagram.
     pub(super) fn walk_bytes<T>(&self) -> u64 {
-        table::<T>(self.lvl.len())
+        table::<T>(self.nodes)
     }
 
     /// Adds a level of `d` values and gives its number. A node names the level of each child, so
@@ -162,12 +165,44 @@ impl Mdd {
     /// The level of node `n`, which is not a terminal.
     pub(super) fn level(&self, n: u32) -> usize {
         debug_assert!(n > ONE, "a terminal has no level");
-        self.lvl[n as usize] as usize
+        self.cells[n as usize] as usize
+    }
+
+    /// The mark of node `n`, a number its user keeps on it: 0 until `set_mark` sets one, and
+    /// after `collect`.
+    pub(super) fn mark(&self, n: u32) -> u32 {
+        self.cells[n as usize + 1]
+    }
+
+    pub(super) fn set_mark(&mut self, n: u32, mark: u32) {
+        self.cells[n as usize + 1] = mark;
+    }
+
+    /// Runs `step` on every node held but the terminals, each after its children. `step` may
+    /// overwrite the cells of the nodes it was given, not those of a later one.
+    fn walk(&mut self, mut step: impl FnMut(&mut Mdd, u32)) {
+        let mut n = 2;
+        while n < self.cells.len() {
+            let next = n + HEAD + self.dom[self.cells[n] as usize];
+            step(self, id32(n));
+            n = next;
+        }
+    }
+
+    /// Every node held but the terminals, each after its children.
+    pub(super) fn each_node(&self) -> impl Iterator<Item = u32> + '_ {
+        let mut at = 2;
+        std::iter::from_fn(move || {
+            let n = at;
+            let l = *self.cells.get(n)?;
+            at += HEAD + self.dom[l as usize];
+            Some(id32(n))
+        })
     }
 
     /// How many nodes the diagram made, the terminals and those `collect` dropped included.
     pub(super) fn made(&self) -> usize {
-        self.dropped + self.lvl.len()
+        self.dropped + self.nodes
     }
 
     /// Lets the diagram make nodes while `made` stays below `most`; past it `mk` makes the
@@ -191,21 +226,21 @@ impl Mdd {
     /// How many nodes the diagram holds, the terminals included.
     #[cfg(test)]
     pub(super) fn held(&self) -> usize {
-        self.lvl.len()
+        self.nodes
     }
 
     /// The most nodes the diagram held at once, the terminals included.
     pub(super) fn peak(&self) -> usize {
-        self.peak.max(self.lvl.len())
+        self.peak.max(self.nodes)
     }
 
     pub(super) fn kids(&self, n: u32) -> &[u32] {
-        let at = self.off[n as usize] as usize;
-        &self.kids[at..at + self.dom[self.level(n)]]
+        let at = n as usize + HEAD;
+        &self.cells[at..at + self.dom[self.cells[n as usize] as usize]]
     }
 
     pub(super) fn kid(&self, n: u32, value: usize) -> u32 {
-        self.kids[self.off[n as usize] as usize + value]
+        self.cells[n as usize + HEAD + value]
     }
 
     /// The node at `level` with children `ch`: `EMPTY` when every child is.
@@ -214,11 +249,18 @@ impl Mdd {
         if ch.iter().all(|c| *c == EMPTY) {
             return EMPTY;
         }
-        let h = hash(id32(level), ch);
-        if let Some(&n) = self.unique.find(h, |&n| self.holds(n, level, ch)) {
-            return n;
+        if places(self.nodes + 1) > self.unique.len() && !self.rehash() {
+            return EMPTY;
         }
-        if self.lvl.len() >= self.cap {
+        let (h, i) = match self.find(level, ch) {
+            Ok(n) => {
+                #[cfg(feature = "shadow")]
+                self.nodes_twin.check_mk(level, ch, n, false);
+                return n;
+            }
+            Err(free) => free,
+        };
+        if self.nodes >= self.cap {
             self.full = true;
             return EMPTY;
         }
@@ -227,35 +269,66 @@ impl Mdd {
             self.full = true;
             return EMPTY;
         }
-        let grows = self.lvl.len() == self.lvl.capacity()
-            || self.off.len() == self.off.capacity()
-            || self.kids.len() + ch.len() > self.kids.capacity()
-            || self.unique.len() == self.unique.capacity();
-        if grows && !self.fits(self.bytes_with(1, ch.len(), 0)) {
+        let at = self.cells.len();
+        let len = HEAD + ch.len();
+        if at + len > self.cells.capacity() && !self.fits(self.bytes_with(len)) {
             return EMPTY;
         }
-        let id = id32(self.lvl.len());
-        self.lvl.push(id32(level));
-        self.off.push(id32(self.kids.len()));
-        self.kids.extend_from_slice(ch);
-        let (dom, lvl, off, kids) = (&self.dom, &self.lvl, &self.off, &self.kids);
-        self.unique
-            .insert_unique(h, id, |&n| node_hash(dom, lvl, off, kids, n));
-        id
+        self.cells.push(id32(level));
+        self.cells.push(0);
+        self.cells.extend_from_slice(ch);
+        self.nodes += 1;
+        self.unique[i] = u64::from(h) << 32 | at as u64;
+        #[cfg(feature = "shadow")]
+        self.nodes_twin.check_mk(level, ch, id32(at), true);
+        id32(at)
+    }
+
+    /// The node at `level` with children `ch`, or its hash and the free place it would take.
+    fn find(&self, level: usize, ch: &[u32]) -> Result<u32, (u32, usize)> {
+        let h = hash(id32(level), ch);
+        let mask = self.unique.len() - 1;
+        let mut i = place(h, self.unique.len());
+        loop {
+            let e = self.unique[i];
+            if e == 0 {
+                return Err((h, i));
+            }
+            let (of, n) = halves(e);
+            if of == h && self.holds(n, level, ch) {
+                return Ok(n);
+            }
+            i = (i + 1) & mask;
+        }
+    }
+
+    /// Doubles the unique table; false when the meter refused it.
+    fn rehash(&mut self) -> bool {
+        if !self.fits(self.bytes_with(HEAD)) {
+            return false;
+        }
+        let old = std::mem::take(&mut self.unique);
+        self.unique = vec![0; places(self.nodes + 1).max(old.len())];
+        for e in old.into_iter().filter(|&e| e != 0) {
+            self.file(e);
+        }
+        true
+    }
+
+    /// Files the entry `e`, which the unique table does not hold, in its first free place.
+    fn file(&mut self, e: u64) {
+        let mask = self.unique.len() - 1;
+        let mut i = place(halves(e).0, self.unique.len());
+        while self.unique[i] != 0 {
+            i = (i + 1) & mask;
+        }
+        self.unique[i] = e;
     }
 
     /// Whether node `n` is at `level` with children `ch`.
     fn holds(&self, n: u32, level: usize, ch: &[u32]) -> bool {
-        self.lvl[n as usize] as usize == level && self.kids(n) == ch
-    }
-
-    /// Empties the memo of `union` if it holds over `most` entries.
-    pub(super) fn trim_memo(&mut self, most: usize) {
-        if self.union_memo.len() > most {
-            self.union_memo = HashMap::default();
-            let bytes = self.bytes_with(0, 0, 0);
-            self.fits(bytes);
-        }
+        let at = n as usize;
+        self.cells[at] as usize == level && self.cells[at + HEAD..at + HEAD + ch.len()] == *ch
     }
 
     /// Drops every node that no node of `roots` reaches and numbers the rest anew, in the
@@ -263,77 +336,70 @@ impl Mdd {
     /// is void after it, and the memo of `union` is emptied.
     pub(super) fn collect(&mut self, roots: &mut [u32]) {
         #[cfg(feature = "shadow")]
-        let before = (
-            self.lvl.clone(),
-            self.off.clone(),
-            self.kids.clone(),
-            roots.to_vec(),
-        );
-        let n = self.lvl.len();
-        self.peak = self.peak.max(n);
-        // The marks and the new numbers, beside the diagram while it is renumbered.
-        let mut scratch = self.meter().map(|m| m.slot(Part::Scratch));
-        if let Some(s) = scratch.as_mut() {
-            self.full |= !s.set(5 * n as u64);
+        let before = (self.cells.clone(), roots.to_vec());
+        self.peak = self.peak.max(self.nodes);
+        self.unique = Vec::new();
+        self.unions = Cache::new(MOST_UNIONS);
+        // A mark of 1 tells a node some root reaches.
+        self.walk(|m, n| m.set_mark(n, 0));
+        let mut left: Vec<u32> = roots.to_vec();
+        while let Some(n) = left.pop() {
+            if n > ONE && self.mark(n) == 0 {
+                self.set_mark(n, 1);
+                left.extend_from_slice(self.kids(n));
+            }
         }
-        // A node's children are numbered below it, so one sweep down marks every node a root
-        // reaches, and one sweep up numbers them anew and moves each down to its place.
-        let mut keep = vec![false; n];
-        keep[EMPTY as usize] = true;
-        keep[ONE as usize] = true;
-        for &r in roots.iter() {
-            keep[r as usize] = true;
+        // Then a mark holds the node's new number, 0 for a node dropped. A node's children are
+        // numbered below it, so their new numbers are there when its own are rewritten, and
+        // every number is read before a node moves over it.
+        let (mut held, mut at) = (2usize, 2usize);
+        self.walk(|m, n| {
+            if m.mark(n) != 0 {
+                m.set_mark(n, id32(at));
+                held += 1;
+                at += HEAD + m.dom[m.level(n)];
+            }
+        });
+        let new = |m: &Mdd, n: u32| match n {
+            EMPTY | ONE => n,
+            n => m.mark(n),
+        };
+        for r in roots.iter_mut() {
+            *r = new(self, *r);
         }
-        for id in (2..n).rev() {
-            if keep[id] {
-                for &k in self.kids(id32(id)) {
-                    keep[k as usize] = true;
+        self.walk(|m, n| {
+            if m.mark(n) != 0 {
+                for v in 0..m.dom[m.level(n)] {
+                    let k = new(m, m.kid(n, v));
+                    m.cells[n as usize + HEAD + v] = k;
                 }
             }
-        }
-        let mut new = vec![EMPTY; n];
-        new[ONE as usize] = ONE;
-        let (mut held, mut at) = (2usize, 0usize);
-        for id in 2..n {
-            if !keep[id] {
-                continue;
+        });
+        self.walk(|m, n| {
+            let to = m.mark(n) as usize;
+            if to != 0 {
+                let from = n as usize;
+                let len = HEAD + m.dom[m.level(n)];
+                m.cells.copy_within(from..from + len, to);
+                m.cells[to + 1] = 0;
             }
-            let l = self.lvl[id];
-            let d = self.dom[l as usize];
-            let from = self.off[id] as usize;
-            // `at <= from`, so each child is read before a write reaches its place.
-            for j in 0..d {
-                self.kids[at + j] = new[self.kids[from + j] as usize];
-            }
-            self.lvl[held] = l;
-            self.off[held] = id32(at);
-            new[id] = id32(held);
-            held += 1;
-            at += d;
-        }
-        self.dropped += n - held;
-        self.lvl.truncate(held);
-        self.off.truncate(held);
-        self.kids.truncate(at);
-        self.lvl.shrink_to(2 * held);
-        self.off.shrink_to(2 * held);
-        self.kids.shrink_to(2 * at);
-        self.unique = HashTable::with_capacity(held - 2);
-        let (dom, lvl, off, kids) = (&self.dom, &self.lvl, &self.off, &self.kids);
-        for id in 2..id32(held) {
-            let h = node_hash(dom, lvl, off, kids, id);
-            self.unique
-                .insert_unique(h, id, |&n| node_hash(dom, lvl, off, kids, n));
-        }
-        self.union_memo = HashMap::default();
-        for r in roots.iter_mut() {
-            *r = new[*r as usize];
-        }
-        drop(scratch);
-        let bytes = self.bytes_with(0, 0, 0);
+        });
+        self.cells.truncate(at);
+        self.cells.shrink_to(2 * at);
+        self.dropped += self.nodes - held;
+        self.nodes = held;
+        self.unique = vec![0; places(held)];
+        self.walk(|m, n| {
+            let h = hash(m.cells[n as usize], m.kids(n));
+            m.file(u64::from(h) << 32 | u64::from(n));
+        });
+        let bytes = self.bytes_with(0);
         self.fits(bytes);
         #[cfg(feature = "shadow")]
-        self.collect_twin(&before, roots);
+        {
+            self.collect_twin(&before, roots);
+            self.nodes_twin = reference::Nodes::renumbered(self);
+        }
     }
 
     /// The `shadow` twin of `collect`: each root holds the set it held, and the unique table
@@ -341,43 +407,32 @@ impl Mdd {
     /// before the call, `roots` the roots after it. Two quasi-reduced diagrams over one order
     /// hold one set exactly when their nodes match child for child.
     #[cfg(feature = "shadow")]
-    fn collect_twin(&self, before: &(Vec<u32>, Vec<u32>, Vec<u32>, Vec<u32>), roots: &[u32]) {
-        struct Old<'a> {
-            lvl: &'a [u32],
-            off: &'a [u32],
-            kids: &'a [u32],
-        }
-        fn same(m: &Mdd, old: &Old, (o, n): (u32, u32), memo: &mut FastMap<u32, u32>) -> bool {
+    fn collect_twin(&self, before: &(Vec<u32>, Vec<u32>), roots: &[u32]) {
+        fn same(m: &Mdd, old: &[u32], (o, n): (u32, u32), memo: &mut FastMap<u32, u32>) -> bool {
             if o <= ONE || n <= ONE {
                 return o == n;
             }
             if let Some(&seen) = memo.get(&o) {
                 return seen == n;
             }
-            let l = old.lvl[o as usize];
-            let at = old.off[o as usize] as usize;
-            let old_kids = &old.kids[at..at + m.dom[l as usize]];
-            let ok = l == m.lvl[n as usize]
-                && (old_kids.iter().zip(m.kids(n))).all(|(&a, &b)| same(m, old, (a, b), memo));
+            let (at, l) = (o as usize + HEAD, old[o as usize]);
+            let ok = l == m.cells[n as usize]
+                && (old[at..at + m.dom[l as usize]].iter().zip(m.kids(n)))
+                    .all(|(&a, &b)| same(m, old, (a, b), memo));
             memo.insert(o, n);
             ok
         }
-        let (lvl, off, kids, old_roots) = before;
-        let old = Old { lvl, off, kids };
+        let (old, old_roots) = before;
         let mut memo = FastMap::default();
         for (&o, &n) in old_roots.iter().zip(roots) {
             assert!(
-                same(self, &old, (o, n), &mut memo),
+                same(self, old, (o, n), &mut memo),
                 "shadow: symbolic::Mdd::collect: root {o}, now {n}, no longer holds its set"
             );
         }
-        for id in 2..id32(self.lvl.len()) {
-            let level = self.lvl[id as usize] as usize;
-            let h = hash(id32(level), self.kids(id));
+        for id in self.each_node() {
             assert!(
-                self.unique
-                    .find(h, |&n| self.holds(n, level, self.kids(id)))
-                    == Some(&id),
+                self.find(self.level(id), self.kids(id)) == Ok(id),
                 "shadow: symbolic::Mdd::collect: the unique table does not find node {id}"
             );
         }
@@ -392,22 +447,24 @@ impl Mdd {
             return b;
         }
         let key = (a.min(b), a.max(b));
-        if let Some(r) = self.union_memo.get(&key) {
-            return *r;
-        }
-        let l = self.level(a);
-        let ch: Vec<u32> = (0..self.dom[l])
-            .map(|i| {
-                let (x, y) = (self.kid(a, i), self.kid(b, i));
-                self.union(x, y)
-            })
-            .collect();
-        let r = self.mk(l, &ch);
-        let len = self.union_memo.len();
-        if len == self.union_memo.capacity() && !self.fits(self.bytes_with(0, 0, 1)) {
+        if let Some(r) = self.unions.get(key) {
             return r;
         }
-        self.union_memo.insert(key, r);
+        let l = self.level(a);
+        let mut ch = Row::new(self.dom[l]);
+        for i in 0..self.dom[l] {
+            let (x, y) = (self.kid(a, i), self.kid(b, i));
+            ch[i] = self.union(x, y);
+        }
+        let r = self.mk(l, &ch);
+        #[cfg(feature = "shadow")]
+        if !self.full {
+            self.nodes_twin.check_union(key, r);
+        }
+        if self.unions.crowded() && !self.fits(self.bytes_with(0) + self.unions.bytes()) {
+            return r;
+        }
+        self.unions.put(key, r);
         r
     }
 
@@ -424,12 +481,11 @@ impl Mdd {
             return r;
         }
         let l = self.level(a);
-        let ch: Vec<u32> = (0..self.dom[l])
-            .map(|v| {
-                let (x, y) = (self.kid(a, v), self.kid(b, v));
-                self.minus(x, y, memo)
-            })
-            .collect();
+        let mut ch = Row::new(self.dom[l]);
+        for v in 0..self.dom[l] {
+            let (x, y) = (self.kid(a, v), self.kid(b, v));
+            ch[v] = self.minus(x, y, memo);
+        }
         let r = self.mk(l, &ch);
         memo.insert((a, b), r);
         r
@@ -558,14 +614,138 @@ impl Mdd {
     }
 }
 
-/// The hash a node of `level` with children `ch` is filed under in the unique table.
-fn hash(level: u32, ch: &[u32]) -> u64 {
-    fx_finish((ch.iter()).fold(u64::from(level), |h, &c| fx_step(h, u64::from(c))))
+/// The cells of a node beside its children: its level and its mark.
+const HEAD: usize = 2;
+
+/// The most entries the cache of `union` holds.
+const MOST_UNIONS: usize = 1 << 22;
+
+/// The places of the unique table for `nodes` nodes, at most three quarters of them taken.
+fn places(nodes: usize) -> usize {
+    (nodes + nodes / 3 + 1).next_power_of_two().max(16)
 }
 
-/// `hash` of node `n` of the diagram whose domains, levels, offsets and children these are.
-fn node_hash(dom: &[usize], lvl: &[u32], off: &[u32], kids: &[u32], n: u32) -> u64 {
-    let l = lvl[n as usize];
-    let at = off[n as usize] as usize;
-    hash(l, &kids[at..at + dom[l as usize]])
+/// The place of the `len` of a table, a power of two, where hash `h` goes.
+fn place(h: u32, len: usize) -> usize {
+    ((u64::from(h) * len as u64) >> 32) as usize
+}
+
+/// The place of `key` in a table of `len` places, a power of two.
+pub(super) fn place3(key: [u32; 3], len: usize) -> usize {
+    let h = key.iter().fold(0, |h, &k| fx_step(h, u64::from(k)));
+    place(halves(h).0, len)
+}
+
+/// The high half of `e` and the low one.
+#[allow(clippy::cast_possible_truncation)]
+fn halves(e: u64) -> (u32, u32) {
+    ((e >> 32) as u32, e as u32)
+}
+
+/// The hash a node of `level` with children `ch` is filed under in the unique table.
+fn hash(level: u32, ch: &[u32]) -> u32 {
+    halves((ch.iter()).fold(u64::from(level) + 1, |h, &c| fx_step(h, u64::from(c)))).0
+}
+
+/// The children of a node being made: on the stack for up to `FEW` of them.
+pub(super) struct Row {
+    few: [u32; FEW],
+    many: Vec<u32>,
+    len: usize,
+}
+
+const FEW: usize = 10;
+
+impl Row {
+    /// `len` empty children.
+    pub(super) fn new(len: usize) -> Row {
+        Row {
+            few: [EMPTY; FEW],
+            many: if len > FEW {
+                vec![EMPTY; len]
+            } else {
+                Vec::new()
+            },
+            len,
+        }
+    }
+}
+
+impl Deref for Row {
+    type Target = [u32];
+    fn deref(&self) -> &[u32] {
+        if self.len > FEW {
+            &self.many
+        } else {
+            &self.few[..self.len]
+        }
+    }
+}
+
+impl DerefMut for Row {
+    fn deref_mut(&mut self) -> &mut [u32] {
+        if self.len > FEW {
+            &mut self.many
+        } else {
+            &mut self.few[..self.len]
+        }
+    }
+}
+
+/// What an operation gave for two numbers, the first not 0, in one place a pair: a later pair
+/// takes the place of an earlier one, whose result is then worked out again.
+pub(super) struct Cache {
+    /// The pair and its result, all 0 where none is.
+    at: Vec<[u32; 3]>,
+    /// The entries put since the cache last grew, and the most places it may have.
+    puts: usize,
+    most: usize,
+}
+
+impl Cache {
+    pub(super) fn new(most: usize) -> Cache {
+        Cache {
+            at: Vec::new(),
+            puts: 0,
+            most,
+        }
+    }
+
+    pub(super) fn bytes(&self) -> u64 {
+        vec::<[u32; 3]>(self.at.len())
+    }
+
+    fn place(&self, (a, b): (u32, u32)) -> usize {
+        let h = fx_step(fx_step(0, u64::from(a)), u64::from(b));
+        place(halves(h).0, self.at.len())
+    }
+
+    pub(super) fn get(&self, key: (u32, u32)) -> Option<u32> {
+        if self.at.is_empty() {
+            return None;
+        }
+        let e = self.at[self.place(key)];
+        (e[0] == key.0 && e[1] == key.1).then_some(e[2])
+    }
+
+    /// Whether the next `put` doubles the cache.
+    pub(super) fn crowded(&self) -> bool {
+        self.puts >= self.at.len() && self.at.len() < self.most
+    }
+
+    pub(super) fn put(&mut self, key: (u32, u32), r: u32) {
+        if self.crowded() {
+            let len = (2 * self.at.len()).max(256);
+            for e in std::mem::replace(&mut self.at, vec![[0; 3]; len]) {
+                if e[0] != 0 {
+                    let i = self.place((e[0], e[1]));
+                    self.at[i] = e;
+                }
+            }
+            self.puts = 0;
+        }
+        self.puts += 1;
+        let i = self.place(key);
+        self.at[i] = [key.0, key.1, r];
+    }
 }

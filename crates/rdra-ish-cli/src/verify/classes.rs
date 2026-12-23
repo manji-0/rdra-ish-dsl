@@ -30,7 +30,7 @@ use std::time::Instant;
 use super::bfs::{crowded, recheck_cones, BfsCone};
 use super::jobs::{Job, JobKind};
 use rdra_ish_core::lifecycle::{
-    guard_capped, Caps, Checks, ComponentRun, Diag, EngineStop, FromSet, Recheck, RunEnd, Target,
+    Capped, Caps, Checks, ComponentRun, Diag, EngineStop, FromSet, Recheck, RunEnd, Target,
     TransitionSystem,
 };
 
@@ -107,10 +107,9 @@ pub(super) fn value_classes(
             FromSet::Counted(_) => explicit(after(EngineStop::default())),
             FromSet::Unknown(engine) => explicit(after(engine)),
             FromSet::Capped => {
-                let capped = guard_capped(&classes.system, alone);
-                let run = (classes.system.clone()).run(capped);
+                let sys = &classes.system;
+                let Capped { run, past, .. } = sys.run_capped(alone, |caps| sys.clone().run(caps));
                 // A run that stops at the memory limit of the pass's pool goes to the engine too.
-                let past = run.past_room(capped, alone);
                 match past || crowded(&run) {
                     false => explicit(run),
                     true => {

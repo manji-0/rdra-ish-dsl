@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, HashMap};
 use crate::fasthash::FastMap;
 use crate::lifecycle::narrow::{id32, id8};
 
-use super::mdd::{Mdd, EMPTY, ONE};
+use super::mdd::{Cache, Mdd, Row, EMPTY, ONE};
 use super::meter::{table, table_with, vec, Meter, Part, Slot};
 
 /// The relation node below a relation's last support level: every level below as it is.
@@ -268,6 +268,189 @@ pub(super) fn sources(x: Option<u8>, d: usize) -> std::ops::Range<usize> {
     match x {
         None => 0..d,
         Some(x) => usize::from(x)..usize::from(x) + 1,
+    }
+}
+
+/// The most entries the cache of images holds.
+const MOST_IMAGES: usize = 1 << 24;
+
+/// What a pass saturates: a diagram, and one relation a level.
+///
+/// A node's mark is the node it saturates to, so what is closed stays known for as long as the
+/// diagram holds the node. The images are kept in a lossy cache: one that was dropped is worked
+/// out again.
+pub(super) struct Kernel {
+    pub(super) m: Mdd,
+    pub(super) rels: Rels,
+    /// Per level, the relation whose top it is.
+    pub(super) fire_at: Vec<Option<u32>>,
+    images: Cache,
+    /// The images worked out so far.
+    pub(super) imaged: usize,
+    /// What `images` holds of the engine's meter.
+    slot: Option<Slot>,
+}
+
+impl Kernel {
+    /// Of the diagram `m`, whose nodes have no mark, with no relation yet.
+    pub(super) fn new(m: Mdd, rels: Rels) -> Kernel {
+        Kernel {
+            fire_at: vec![None; m.levels()],
+            images: Cache::new(MOST_IMAGES),
+            imaged: 0,
+            slot: m.meter().map(|m| m.slot(Part::Memos)),
+            rels,
+            m,
+        }
+    }
+
+    /// Merges `r`, not `IDENTITY`, into the relation of its top level. `dom` gives each level's
+    /// values and `memo` holds the pairs already merged (`Rels::merge`).
+    pub(super) fn fire(&mut self, r: u32, dom: &[usize], memo: &mut FastMap<(u32, u32), u32>) {
+        let at = &mut self.fire_at[self.rels.level(r)];
+        *at = Some(match *at {
+            None => r,
+            Some(old) => self.rels.merge(old, r, dom, memo),
+        });
+    }
+
+    /// Keeps `t`, the image of the pair `key`.
+    fn keep(&mut self, key: (u32, u32), t: u32) {
+        if let Some(slot) = self.slot.as_mut().filter(|_| self.images.crowded()) {
+            slot.set(2 * self.images.bytes());
+        }
+        self.images.put(key, t);
+        self.imaged += 1;
+    }
+}
+
+/// A pass of saturation over the diagram of its `Kernel`, which may add relations on the way
+/// (`settled`) and may stop.
+pub(super) trait Saturate {
+    fn kernel(&mut self) -> &mut Kernel;
+
+    /// Whether the pass goes on. Once it does not, every result is wrong.
+    fn goes(&self) -> bool;
+
+    /// Called after each image worked out, and when the diagram is `full`: the pass may stop.
+    fn check_soon(&mut self);
+
+    /// Called with the children of a node at level `l` once the relations add nothing to them.
+    /// It may add relations, none of which moves a row of a node already saturated.
+    fn settled(&mut self, _l: usize, _ch: &[u32]) {}
+
+    /// The least set that holds `p` and is closed under the relations whose top is at or below
+    /// its level, `settled` on every node of it. Wrong once the pass stopped.
+    fn saturate(&mut self, p: u32) -> u32 {
+        if p <= ONE || !self.goes() {
+            return p;
+        }
+        let k = self.kernel();
+        let done = k.m.mark(p);
+        if done != EMPTY {
+            return done;
+        }
+        let l = k.m.level(p);
+        let mut ch = Row::new(k.m.dom(l));
+        ch.copy_from_slice(k.m.kids(p));
+        for c in ch.iter_mut() {
+            *c = self.saturate(*c);
+        }
+        // An entry is fired again only from a child that grew since its last firing. Firings are
+        // numbered from 2: per value, the one its child last grew in.
+        let mut grew = [1u32; 256];
+        let mut now = 1u32;
+        // The relation fired last, and the number before its first entry's.
+        let mut last: Option<(u32, u32)> = None;
+        loop {
+            let fired = self.kernel().fire_at[l];
+            let mut grows = false;
+            if let Some(r) = fired {
+                let before = last.filter(|&(of, _)| of == r).map(|(_, at)| at);
+                last = Some((r, now));
+                for i in 0..self.kernel().rels.ents[r as usize].len() {
+                    now += 1;
+                    let (x, y, below) = self.kernel().rels.ents[r as usize][i];
+                    let since = before.map_or(0, |at| at + id32(i) + 1);
+                    for from in sources(x, ch.len()) {
+                        if ch[from] == EMPTY || grew[from] < since {
+                            continue;
+                        }
+                        let image = self.image(ch[from], below);
+                        let to = usize::from(y);
+                        let u = self.kernel().m.union(ch[to], image);
+                        if u != ch[to] {
+                            (ch[to], grew[to], grows) = (u, now, true);
+                        }
+                    }
+                }
+            }
+            if !self.goes() {
+                return p;
+            }
+            // An image may have added a relation at this level.
+            if grows || self.kernel().fire_at[l] != fired {
+                continue;
+            }
+            self.settled(l, &ch);
+            if !self.goes() {
+                return p;
+            }
+            if self.kernel().fire_at[l] == fired {
+                break;
+            }
+        }
+        let k = self.kernel();
+        let r = k.m.mk(l, &ch);
+        if k.m.full {
+            self.check_soon();
+        } else {
+            k.m.set_mark(p, r);
+            k.m.set_mark(r, r);
+        }
+        r
+    }
+
+    /// The image of `s`, a saturated set, under relation node `r`, saturated. `EMPTY` once the
+    /// pass stopped.
+    fn image(&mut self, s: u32, r: u32) -> u32 {
+        if s == EMPTY || !self.goes() {
+            return EMPTY;
+        }
+        if r == IDENTITY {
+            return s;
+        }
+        let k = self.kernel();
+        if let Some(t) = k.images.get((s, r)) {
+            return t;
+        }
+        let l = k.m.level(s);
+        let mut ch = Row::new(k.m.dom(l));
+        if l > k.rels.level(r) {
+            for (v, c) in ch.iter_mut().enumerate() {
+                let kid = self.kernel().m.kid(s, v);
+                *c = self.image(kid, r);
+            }
+        } else {
+            for i in 0..k.rels.ents[r as usize].len() {
+                let (x, y, below) = self.kernel().rels.ents[r as usize][i];
+                for from in sources(x, ch.len()) {
+                    let kid = self.kernel().m.kid(s, from);
+                    let f = self.image(kid, below);
+                    let to = usize::from(y);
+                    ch[to] = self.kernel().m.union(ch[to], f);
+                }
+            }
+        }
+        let t = self.kernel().m.mk(l, &ch);
+        let t = self.saturate(t);
+        if !self.goes() {
+            // Part of the image may be missing.
+            return EMPTY;
+        }
+        self.kernel().keep((s, r), t);
+        self.check_soon();
+        t
     }
 }
 

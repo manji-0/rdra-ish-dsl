@@ -65,10 +65,17 @@
   four orders of the cells in turns, within one work budget; and it reads deadlocks and checks
   its certificate in one walk each. insurance-claim-ops' `Investigation` at three instances
   (6.04 × 10^12 states) takes 18 s in place of 106 s, and at four (1.24 × 10^18 states) it is
-  decided in 51 s, where it ended `not decided` after 690 s (`--memory 5GiB`, 4 cores). At five
-  (5.03 × 10^23 states) it is decided in 942 s at `--memory 8GiB`. A cone
+  decided in 51 s, where it ended `not decided` after 690 s (`--memory 5GiB`, 4 cores). A cone
   within the cost guard runs as before
   ([one pass past the guard](docs/design/symbolic-engine.md#one-pass-past-the-guard)).
+- The symbolic engine decides large cones about ten times faster than that again, in about an
+  eighth of the memory. It searches for the order of the cells on a small part of the model, asks
+  small groups of moves ahead, and stops explicit BFS early where it counts too many states for it.
+  insurance-claim-ops' `Investigation` takes 1.5 s in place of 20 s at three instances, 5.5 s in
+  place of 61 s at four, and at five (5.03 × 10^23 states) 95 s and 1.2 GB; oidc-auth's
+  `Interaction` at three instances 7.9 s in place of 80 s. A model with cones the cost guard
+  stops and BFS finishes can take up to a tenth longer
+  ([variable order](docs/design/symbolic-engine.md#variable-order)).
 - The work budget of the sub-lifecycle a reduction reads now bounds the merging of its states
   into classes too, 2 units a map node; before, only `--memory` did. A stop there leaves the
   cone unreduced ([work budget](docs/cli-reference.md#work-budget)).
