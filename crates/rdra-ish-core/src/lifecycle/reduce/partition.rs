@@ -4,6 +4,7 @@ use crate::lifecycle::offsets::Offsets;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
 
+use super::basis::Basis;
 use super::cache::QuotientCache;
 use super::extended::Extended;
 use super::*;
@@ -19,6 +20,7 @@ mod certificate;
 pub(crate) mod dump;
 pub(super) mod reference;
 mod symbolic;
+pub(super) use symbolic::key_cells;
 #[cfg(any(test, feature = "shadow"))]
 mod up_to_h;
 
@@ -98,7 +100,6 @@ pub(super) struct Quotient {
 /// class move with the extended sub-lifecycle's action and params. It is a function of the
 /// extended sub-lifecycle, its `obs`, inputs and rises, and the caps, so cones whose
 /// extended sub-lifecycles are equal share it (`QuotientCache`).
-#[derive(PartialEq)]
 pub(super) struct Classes {
     pub(super) reps: Vec<Box<[u8]>>,
     pub(super) class_of: FastMap<Box<[u8]>, u32>,
@@ -115,6 +116,37 @@ pub(super) struct Classes {
     /// The run of S was up to `H` (#212 phase 2): the representatives are stored forms, and
     /// a lift runs S up to `H` again to find its path.
     pub(super) up_to_h: bool,
+    /// What a lift reads the class of a state from, when that is cheaper than a new run.
+    pub(super) basis: Option<Arc<Basis>>,
+}
+
+impl PartialEq for Classes {
+    /// `basis` is left out: it is the same classes in another form.
+    fn eq(&self, other: &Self) -> bool {
+        let Classes {
+            reps,
+            class_of,
+            init,
+            moves,
+            rises,
+            inner,
+            states,
+            loops,
+            divergence,
+            up_to_h,
+            basis: _,
+        } = self;
+        *reps == other.reps
+            && *class_of == other.class_of
+            && *init == other.init
+            && *moves == other.moves
+            && *rises == other.rises
+            && *inner == other.inner
+            && *states == other.states
+            && *loops == other.loops
+            && *divergence == other.divergence
+            && *up_to_h == other.up_to_h
+    }
 }
 
 /// What the divergence marks of one reduction say, for measurement: how many classes can
@@ -325,6 +357,7 @@ impl Classes {
                 ..Divergence::default()
             },
             up_to_h: false,
+            basis: None,
         }
     }
 
@@ -500,10 +533,17 @@ impl Classes {
             true => Ended::Clean,
             false => Ended::Stopped,
         };
-        let (classified, ended, _class) = Self::of_graph(ext, &sub, &run, ended, None);
+        let (mut classified, ended, class) = Self::of_graph(ext, &sub, &run, ended, None);
         #[cfg(all(feature = "shadow", not(test)))]
         if let Classified::Classes(c) = &classified {
-            Self::symbolic_twin(ext, &sub, &run, c, &_class);
+            Self::symbolic_twin(ext, &sub, &run, c, &class);
+        }
+        if let Classified::Classes(c) = &mut classified {
+            let c = Arc::get_mut(c).expect("new classes");
+            c.basis = Some(Arc::new(Basis::Run {
+                run: Arc::downgrade(&run),
+                class: Arc::new(class),
+            }));
         }
         (classified, ended)
     }
@@ -749,6 +789,7 @@ impl Classes {
             loops,
             divergence,
             up_to_h: orbits.is_some(),
+            basis: None,
         };
         (Classified::Classes(Arc::new(classes)), ended, class)
     }

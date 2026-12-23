@@ -656,7 +656,7 @@ impl Classes {
             &self.rises,
             &self.loops,
             self.inner.as_deref(),
-        )
+        ) + self.basis.as_ref().map_or(0, |b| b.bytes())
     }
 }
 

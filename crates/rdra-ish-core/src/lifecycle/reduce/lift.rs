@@ -3,16 +3,81 @@ use crate::lifecycle::narrow::id32;
 use std::collections::{HashMap, VecDeque};
 
 use super::extended::Extended;
-use super::partition::{partition, Succ};
+#[cfg(any(test, feature = "shadow"))]
+use super::walk::Stored;
+use super::walk::Walk;
 use super::*;
-use crate::lifecycle::explore::{Adjacency, Caps, Spurious};
+use crate::lifecycle::explore::{Adjacency, Spurious};
 use crate::lifecycle::expr::State;
 use crate::lifecycle::lasso::Loop;
 use crate::lifecycle::trace::ReplayError;
 use crate::lifecycle::types::ActId;
 use crate::lifecycle::TransitionSystem;
 
+/// A step of a reduced path, lifted.
+#[derive(PartialEq)]
+enum Lifted {
+    /// A T step, and the rises of the extended sub-lifecycle it makes.
+    T(ActId, Box<[u8]>, State, usize),
+    /// A class move, and the S steps that make it.
+    S(usize),
+}
+
+/// The path of the extended sub-lifecycle under a reduced path.
+#[derive(PartialEq)]
+struct SPath {
+    s0: State,
+    steps: Vec<Step>,
+    /// Per step of the reduced path, the steps of `steps` it stands for.
+    level: Vec<Lifted>,
+}
+
 impl TransitionSystem {
+    /// The path `walk` finds in the extended sub-lifecycle of `r` under `steps`, a path of this
+    /// reduced system from `start`.
+    fn s_path(
+        &self,
+        r: &Reduction,
+        walk: &mut Walk<'_>,
+        start: &State,
+        steps: &[Step],
+    ) -> Result<SPath, ReplayError> {
+        // A start with no class, or whose class holds no initial S state, is no initial state
+        // of the cone: the path's fault, never a panic (claim A16).
+        let s0 = (r.class(self, start))
+            .and_then(|c| walk.start(c))
+            .ok_or(ReplayError::NotInitial)?;
+        let mut level: Vec<Lifted> = Vec::new();
+        let mut s_steps: Vec<Step> = Vec::new();
+        for (k, (act, params, post)) in steps.iter().enumerate() {
+            // A step the lift cannot follow is state `k + 2` of the reduced path.
+            let fails = ReplayError::NoMove {
+                state: k + 2,
+                action: *act,
+            };
+            if !r.skips(*act) {
+                let after = walk.inputs_of(&State(r.key(self, post).into()));
+                let stages = r.stages(&walk.inputs().0, &after.0);
+                for stage in &stages {
+                    s_steps.push(walk.rise(stage).ok_or(fails.clone())?);
+                }
+                level.push(Lifted::T(*act, params.clone(), post.clone(), stages.len()));
+                continue;
+            }
+            // A class move with no S path behind it fails like one whose target has no class.
+            let path = (r.class(self, post))
+                .and_then(|c| walk.enter(c))
+                .ok_or(fails)?;
+            level.push(Lifted::S(path.len()));
+            s_steps.extend(path);
+        }
+        Ok(SPath {
+            steps: walk.concrete(&s0, s_steps)?,
+            s0,
+            level,
+        })
+    }
+
     /// A reduced path, each step `(action, params, successor)` from `start`, lifted to a path
     /// of the unreduced cone: a class move becomes the S-action path that realizes it from the
     /// concrete S state the lifted path holds. Returns the start with its S part concrete and
@@ -34,110 +99,26 @@ impl TransitionSystem {
         let ext = Extended::rebuild_checked(self, r).ok_or(ReplayError::Rebuilt)?;
         let mut sub = ext.system.clone();
         sub.reduction = r.inner.clone();
-        // S up to `H` when the quotient was (#212 phase 2): a plain run of it stopped at the
-        // memory limit. Its stored graph stands for S's as `Classes::of` read it, and the S
-        // path found on it is lifted to concrete S states before it is spliced in.
-        let orbits = r.up_to_h.then(|| {
-            sub.clone().run_orbits_fixing(
-                Caps::new(usize::MAX, usize::MAX),
-                crate::lifecycle::explore::Checks::none(),
-                &ext.fixed(),
-            )
-        });
-        let plain;
-        let run = match &orbits {
-            Some(orbits) => orbits.quotient_graph(),
-            None => {
-                plain = sub.clone().run(Caps::new(usize::MAX, usize::MAX));
-                &plain
-            }
-        };
-        let n = run.states.len();
-        let blocks = partition(&ext, &run.system, run).blocks;
-        let block_of_class: HashMap<u32, u32> = r.rep_blocks(run, &blocks).collect();
-        let succ = Succ::new(run, &ext.rise);
-        // The concrete start: an initial S state in the start's class. The run reaches its
-        // initial states first.
-        // A start with no class, or whose class holds no initial S state, is no initial state
-        // of the cone: the path's fault, never a panic (claim A16).
-        let start_block = *(r.class(self, start))
-            .and_then(|c| block_of_class.get(&c))
-            .ok_or(ReplayError::NotInitial)?;
-        // A run keeps each state once, so a state's index is where it sits.
-        let s0_at = (0..sub.initial_states().len().min(n))
-            .find(|&i| blocks[i] == start_block)
-            .ok_or(ReplayError::NotInitial)?;
-        let s0 = run.states.at(s0_at).into_state();
-        enum Lifted {
-            /// A T step, and the rises of the extended sub-lifecycle it makes.
-            T(ActId, Box<[u8]>, State, usize),
-            S(usize),
+        let basis = r.basis.get();
+        let mut walk = Walk::of(r, &ext, &sub, basis.as_deref());
+        let found = self.s_path(r, &mut walk, start, steps);
+        #[cfg(any(test, feature = "shadow"))]
+        {
+            let mut fresh = Walk::Stored(Stored::fresh(r, &ext, &sub));
+            assert!(
+                found == self.s_path(r, &mut fresh, start, steps),
+                "shadow: TransitionSystem::lift: the S path of {} steps is not the one a new run of S gives ({} states)",
+                steps.len(),
+                r.states
+            );
+            #[cfg(feature = "shadow")]
+            crate::shadow::compared(crate::shadow::Twin::LiftWalk);
         }
-        let mut level: Vec<Lifted> = Vec::new();
-        let mut s_steps: Vec<Step> = Vec::new();
-        let mut s_at = id32(s0_at);
-        // The stored edges the S path takes, for its lift up to `H`.
-        let s_first = s_at;
-        let mut s_edges = Vec::new();
-        for (k, (act, params, post)) in steps.iter().enumerate() {
-            // A step the lift cannot follow is state `k + 2` of the reduced path.
-            let fails = ReplayError::NoMove {
-                state: k + 2,
-                action: *act,
-            };
-            if !r.skips(*act) {
-                let after = run
-                    .system
-                    .project(&State(r.key(self, post).into()), &ext.inputs_local);
-                let before = run
-                    .system
-                    .project(&run.states.at(s_at as usize), &ext.inputs_local);
-                let stages = r.stages(&before.0, &after.0);
-                for stage in &stages {
-                    let e = succ
-                        .rises_from(s_at)
-                        .find(|e| {
-                            run.system
-                                .project(&run.states.at(e.to as usize), &ext.inputs_local)
-                                .0
-                                .as_ref()
-                                == stage.as_slice()
-                        })
-                        .ok_or(fails.clone())?;
-                    let (a, p) = run.step(&e);
-                    s_steps.push((a, p.into(), run.states.at(e.to as usize).into_state()));
-                    s_at = e.to;
-                    s_edges.push(e);
-                }
-                level.push(Lifted::T(*act, params.clone(), post.clone(), stages.len()));
-                continue;
-            }
-            let target = *(r.class(self, post))
-                .and_then(|c| block_of_class.get(&c))
-                .ok_or(fails.clone())?;
-            // A class move with no S path behind it fails like one whose target has no block.
-            let path = succ
-                .shortest_path(s_at, |i| blocks[i as usize] == target)
-                .ok_or(fails)?;
-            let mut count = 0;
-            for e in path {
-                let (a, p) = run.step(&e);
-                s_steps.push((a, p.into(), run.states.at(e.to as usize).into_state()));
-                s_at = e.to;
-                s_edges.push(e);
-                count += 1;
-            }
-            level.push(Lifted::S(count));
-        }
-        // Up to `H` the S path runs through stored forms: lift it to concrete S states first.
-        // `H` keeps the inputs, so a rise's concrete step sets the inputs its stored edge does.
-        if let Some(orbits) = &orbits {
-            let (first, concrete) = orbits.lift_path(s_first, &s_edges)?;
-            if first != s0 {
-                return Err(ReplayError::NotInitial);
-            }
-            s_steps = concrete;
-        }
+        let SPath {
+            s0,
+            steps: s_steps,
+            level,
+        } = found?;
         // The S path is a path of the extended sub-lifecycle under its own reduction: lift it
         // there and splice the concrete S parts back under the T steps.
         let (s_start, lifted) = sub.lift(&s0, &s_steps)?;
