@@ -38,6 +38,12 @@
 
 ### Fixed
 
+- A `.has`, `.none` or counted quantifier on a `holds` body counts the rows linked to the rows
+  that body compares or its `.along` path names, as the language reference says. It also asked
+  for a link to every other row the use case binds, such as a second parent of a row it creates
+  or a row another condition compares, so a `.none` guard let through what it should stop, and
+  a `.has` guard stopped what it should let through. A model whose use case binds such a row can
+  change verdict (#911).
 - `verify --temporal-budget` bounds the search for a counterexample in a whole-model run that
   stopped, which had no limit: each `eventually` and `leads_to` gets the same seconds again, and
   the line of a property whose search ran out says so. At 3 instances of patent-ops the search ran for

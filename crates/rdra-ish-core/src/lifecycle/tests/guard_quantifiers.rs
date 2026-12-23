@@ -159,3 +159,90 @@ fn a_guard_over_an_unrelated_entity_quantifies_every_row() {
     assert!(reaches_paid(&derive_src(&guarded("has", true))));
     assert!(!reaches_paid(&derive_src(&guarded("has", false))));
 }
+
+/// An order keyed to a shop and a desk (#911). `First` leaves its desk busy, and `Take` runs
+/// under `guard`, which compares only the shop. `desk_free` applies a second
+/// condition, on the desk, to `Take`.
+fn orders(guard: &str, desk_free: bool) -> String {
+    let desk = if desk_free {
+        "applies_to(DeskFree, Take)"
+    } else {
+        ""
+    };
+    format!(
+        r#"
+entity Shop "Shop" {{ id: Int @pk  open: Bool @default(true) }}
+entity Desk "Desk" {{ id: Int @pk  busy: Bool @default(false) }}
+entity Order "Order" {{ id: Int @pk  active: Bool @default(true) }}
+relate(Order, Shop, N:1)
+relate(Order, Desk, N:1)
+usecase NewShop "Open a shop"
+usecase NewDesk "Add a desk"
+usecase First "The first order of a desk"
+usecase Take "A desk takes an order"
+creates(NewShop, Shop)
+creates(NewDesk, Desk)
+{guard}
+applies_to(OfShop, Take)
+creates(Take, Order)
+updates(Take, Shop)
+condition DeskFree "The desk is free"
+holds(DeskFree, Desk.busy == false)
+{desk}
+"#
+    )
+}
+
+const FIRST: &str = "creates(First, Order)\nupdates(First, Desk)\nsets(First, Desk.busy == true)\n";
+
+/// The counted rows are those of the shop the condition compares: neither the desk the use
+/// case binds as the new order's parent nor a second condition that reads it narrows them.
+#[test]
+fn an_unrelated_condition_does_not_narrow_a_none_guard() {
+    for quantifier in [
+        ".none(Order.active == true)",
+        ".none(Order.active == true).role(Shop)",
+        ".none(Order.active == true).along(Shop, Order)",
+    ] {
+        for desk_free in [false, true] {
+            let src = orders(
+                &format!(
+                    "condition OfShop \"No active order\"\nholds(OfShop, Shop.open == true){quantifier}\n\
+                     invariant(Shop).at_most(1, Order.active == true)"
+                ),
+                desk_free,
+            );
+            let d = derive_scoped(&model_from(&src), Bounds::VERIFY, &Scope::ALL);
+            let violated = d
+                .diags
+                .iter()
+                .any(|x| matches!(x.diag, StateDiag::ConstraintViolated { .. }));
+            assert!(!violated, "{quantifier} {desk_free}: {:?}", d.diags);
+        }
+    }
+}
+
+/// The one order of the shop is of a busy desk, so a guard that also asked for the free desk
+/// of the new order would never let `Take` run.
+#[test]
+fn an_unrelated_condition_does_not_narrow_a_has_or_counted_guard() {
+    for quantifier in [
+        ".has(Order.active == true)",
+        ".exactly(1, Order.active == true)",
+    ] {
+        for desk_free in [false, true] {
+            let src = orders(
+                &format!(
+                    "{FIRST}condition OfShop \"An active order\"\n\
+                     holds(OfShop, Shop.open == true){quantifier}"
+                ),
+                desk_free,
+            );
+            let d = derive_scoped(&model_from(&src), Bounds::VERIFY, &Scope::ALL);
+            let never = d.diags.iter().any(
+                |x| matches!(&x.diag, StateDiag::NeverRuns { action, .. } if action == "Take"),
+            );
+            assert!(!never, "{quantifier} {desk_free}: {:?}", d.diags);
+        }
+    }
+}
