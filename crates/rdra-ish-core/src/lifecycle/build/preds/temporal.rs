@@ -354,8 +354,8 @@ impl Builder<'_> {
     /// The goal of `eventually` / `leads_to`; with `.present()`, conjoined with the presence of
     /// every bound row, the `present` the trigger reads. `binding` is the whole binding, read
     /// after every operand is lowered. The presence vars are in the property's cone already,
-    /// as the trigger reads them, so the cone, its reduction, and the symmetry scan see the
-    /// same vars as without `.present()`.
+    /// as the trigger reads them, so the cone and its reduction see the same vars as without
+    /// `.present()`.
     fn goal(&self, goal: Pred, present: bool, binding: &Binding) -> Pred {
         if !present {
             return goal;

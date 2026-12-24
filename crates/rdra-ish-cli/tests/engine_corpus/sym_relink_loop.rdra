@@ -1,14 +1,12 @@
-// trap: a move into the class of its own source, a loop the stored graph keeps as a loop.
-// One ticket, two desks alike: Reassign moves the ticket to the other desk, and the state it
-// reaches is the one it left with the desks swapped, so a run up to instance symmetry stores
-// the move as a loop (an orbit self-edge). Close ends the ticket at the desk that holds it,
-// but nothing makes it run: under WF_vars(Next) the ticket may be reassigned forever, so
-// TicketCloses fails, by a lasso that reassigns the ticket there and back. A checker that
-// read the loop as a stutter would find no cycle, let Close end every behavior, and answer
-// ok. `.fair(Close)` is fair per (ticket, desk), since Close binds the desk it writes: each
-// reassignment disables the instance of the desk the ticket left, so the same loop is fair
-// and TicketClosesFair fails too. A checker that kept the instance's desk where it was
-// around the loop would find it enabled throughout and never taken, and answer ok.
+// trap: a loop of moves between states that differ only in which of two like rows a key
+// names.
+// One ticket, two desks alike: Reassign moves the ticket to the other desk. Close ends the
+// ticket at the desk that holds it, but nothing makes it run: under WF_vars(Next) the
+// ticket may be reassigned forever, so TicketCloses fails, by a lasso that reassigns the
+// ticket there and back. `.fair(Close)` is fair per (ticket, desk), since Close binds the
+// desk it writes: each reassignment disables the instance of the desk the ticket left, so
+// the same loop is fair and TicketClosesFair fails too. A checker that took Close for one
+// instance over both desks would find it enabled throughout and never taken, and answer ok.
 // flags: --instances Ticket=1
 // expect TicketCloses: native=counterexample tlc=counterexample
 // expect TicketClosesFair: native=counterexample tlc=counterexample

@@ -16,7 +16,7 @@ self-loops (`acyclic`). This file proves what the reduction uses of that mark.
    state or moves it along an edge, the cell changes finitely often along every behaviour
    (`finite_changes_of_behaviour`); if every cell of a state is so, with finitely many cells
    and values, every behaviour is constant from some point on (`settles`).
-3. **Case 4 of Definition 5** (`no_silentCycle`, `a15_monotone`). When every cell of `S`
+3. **Definition 5's case of `obs = ∅`** (`no_silentCycle`, `a15_monotone`). When every cell of `S`
    (the non-input variables of `X`, slot by slot) is monotone along the silent edges, no
    block of any partition has a silent cycle between different states, so `hloop` holds with
    no class marked: that is `partition.rs::s_cycles` false, and `a15` holds with
@@ -189,7 +189,7 @@ theorem settles {K : Type x} {M : LTS σ α} (cell : K → σ → W) (E : K → 
 
 end Behaviour
 
-/-! ## Case 4 of Definition 5 -/
+/-! ## Definition 5's case of `obs = ∅` -/
 
 section Case4
 

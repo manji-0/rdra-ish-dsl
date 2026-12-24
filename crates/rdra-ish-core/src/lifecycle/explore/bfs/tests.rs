@@ -10,16 +10,15 @@ use crate::lifecycle::{Bounds, Caps, Scope, TransitionSystem};
 
 use super::super::arena::{hash, Seen};
 use super::super::probe::{Numbering, Probe, Shared};
-use super::super::symmetry::Group;
 use super::super::tests::DESKS;
 use super::{expand, Expander, Scratch, CHUNK};
 
-/// Every move of every chunk of a run, plain and up to symmetry: a move is a `Loop` exactly
-/// when its successor is its source, an `OrbitSelf` exactly when the canonical form is; any
-/// other move carries its key packed as the store packs it and that packing's hash, and is a
-/// `SameAs(k)` exactly when `k` is the first earlier move of the chunk with the same key, else
-/// a `Miss`. Probed against a table of every state of the run, each such move is a `Hit` of
-/// its key's number instead. Distinct bindings get distinct numbers. Each kind occurs.
+/// Every move of every chunk of a run: a move is a `Loop` exactly
+/// when its successor is its source; any other move carries its key packed as the store packs it
+/// and that packing's hash, and is a `SameAs(k)` exactly when `k` is the first earlier move of the
+/// chunk with the same key, else a `Miss`. Probed against a table of every state of the run, each
+/// such move is a `Hit` of its key's number instead. Distinct bindings get distinct numbers. Each
+/// kind occurs.
 #[test]
 fn a_chunks_probes_are_what_a_scan_of_its_moves_finds() {
     let bounds = Bounds::uniform(NonZeroU8::new(3).expect("3 instances"), 5);
@@ -28,7 +27,6 @@ fn a_chunks_probes_are_what_a_scan_of_its_moves_finds() {
     let states = &run.states;
     let numbering = Numbering::of(&ts);
     assert!(numbering.len() > 0);
-    let group = Group::of(&ts);
     let mut seen = Seen::new(true);
     let mut number = HashMap::new();
     for i in 0..states.len() {
@@ -41,11 +39,9 @@ fn a_chunks_probes_are_what_a_scan_of_its_moves_finds() {
         table: seen.current().expect("a shared table"),
         rows: states.publish(&mut None),
     };
-    let cases = [(None, false), (Some(&group), false), (None, true)];
-    for (group, probed) in cases {
+    for probed in [false, true] {
         let expander = Expander {
             ts: &ts,
-            group,
             numbering: &numbering,
         };
         let mut scratch = Scratch::default();
@@ -74,16 +70,8 @@ fn a_chunks_probes_are_what_a_scan_of_its_moves_finds() {
                         assert_eq!(probe, Probe::Loop, "move {i}");
                         continue;
                     }
-                    let key = match group {
-                        Some(_) => moves.canonical(i).0,
-                        None => next,
-                    };
-                    if group.is_some() && key == &source.0[..] {
-                        assert_eq!(probe, Probe::OrbitSelf, "move {i}");
-                        continue;
-                    }
                     let mut want = Vec::new();
-                    states.pack(StateSlice::new(key), &mut want);
+                    states.pack(StateSlice::new(next), &mut want);
                     let (packed, h) = probes.packed(i);
                     assert_eq!(packed, &want[..], "move {i}");
                     assert_eq!(h, hash(packed), "move {i}");
@@ -100,8 +88,8 @@ fn a_chunks_probes_are_what_a_scan_of_its_moves_finds() {
                 from = end;
             }
         }
-        // Loops and misses or hits, and same-as moves; orbit self-edges under symmetry.
-        let want_kinds = [3, 4, 2][usize::from(group.is_some()) + 2 * usize::from(probed)];
+        // Loops and misses or hits, and same-as moves.
+        let want_kinds = [3, 2][usize::from(probed)];
         assert_eq!(kinds.len(), want_kinds, "{kinds:?}");
     }
 }

@@ -321,12 +321,12 @@ impl TransitionSystem {
 
     /// The cells of the vars of `step_reads(action)`, every slot of each, as runs of adjacent
     /// cells. A test or a `shadow` build that drops the rule `step_reads`
-    /// (`symmetry::dropped`) leaves out the last var of each action's set that is not an
+    /// (`planted::dropped`) leaves out the last var of each action's set that is not an
     /// entity's existence: the planted bug that shows the step cache's twin catches a key
     /// that misses a cell its step reads.
     fn read_cells(&self, action: &Action) -> Box<[(usize, usize)]> {
         let mut vars = self.step_reads(action);
-        if super::symmetry::dropped("step_reads") {
+        if crate::lifecycle::planted::dropped("step_reads") {
             let column = |v: &VarId| !matches!(self.var(*v).kind, VarKind::Exists(_));
             if let Some(&v) = vars.iter().rev().find(|v| column(v)) {
                 vars.remove(&v);
@@ -351,7 +351,7 @@ impl TransitionSystem {
     /// action's set out.
     fn written_cells(&self, action: &Action) -> Box<[bool]> {
         let mut cells = vec![false; self.width];
-        let planted = usize::from(super::symmetry::dropped("action_writes"));
+        let planted = usize::from(crate::lifecycle::planted::dropped("action_writes"));
         for var in self.action_writes(action).iter().skip(planted) {
             let at = self.offset(*var);
             let n = self.slots_of(&self.var(*var).kind);

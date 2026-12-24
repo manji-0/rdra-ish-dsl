@@ -7,19 +7,16 @@ import RdraIsh.SyntaxCert
 A certificate (`SyntaxCert.lean`) is a system of `SymActions.lean` with every class,
 entity, column, owner and action a number. `Fits` says when a system `S` over any types is
 the certificate's, read through numberings `fK`, `fE`, `fC`, `fO` and `fA`: the first four
-are injective, and every field the hypotheses read (`n`, `moves`, `cls`, `pre`, `cent`,
-`cbase`, `child`, `par`, `opt`, `obase`, `ostart`, and each action's parameters, guards and
-effects) is the certificate's once renamed. The other fields (`creset`, `cany`, `cdom`)
-are free.
+are injective, and every field a certificate holds (`n`, `cls`, `pre`, `cent`, `cbase`,
+`child`, `par`, `opt`, `obase`, `ostart`, and each action's parameters, guards and effects)
+is the certificate's once renamed. The other fields (`creset`, `cany`, `cdom`) are free.
 
-- `check_sound`: a system that fits a certificate `check` accepts meets `WF`, `Built` and
-  `Hyp`, the hypotheses of `SymActModel.lean`'s `local_`, `shape` and `new_writes`
-  (Theorem A8's syntax) and of `SymActions.lean`'s `symOn` (Theorem A18);
+- `check_sound`: a system that fits a certificate `check` accepts meets `WF` and
+  `Built`, the hypothesis of `SymActModel.lean`'s `local_` and `new_writes` (Theorem A8's
+  syntax);
 - `local_of_check`: so `local_` holds of its action model;
 - `fits_sysOf`: the system `sysOf` read off a certificate fits it, with every numbering the
   identity, so `Fits` is not vacuous.
-
-`SymFix.lean::hyp_fix` carries `Hyp` to a group that leaves out more classes (A20).
 -/
 
 namespace RdraIsh.SymAct
@@ -96,7 +93,6 @@ structure Fits (d : Data) (S : Sys K E C O A) (fK : K → Nat) (fE : E → Nat) 
   inj_c : ∀ x y, fC x = fC y → x = y
   inj_o : ∀ x y, fO x = fO y → x = y
   n : ∀ κ, S.n κ = d.nOf (fK κ)
-  moves : ∀ κ, S.moves κ = d.movesOf (fK κ)
   cls : ∀ e, fK (S.cls e) = d.clsOf (fE e)
   pre : ∀ e, S.pre e = d.preOf (fE e)
   cent : ∀ c, fE (S.cent c) = d.centOf (fC c)
@@ -118,28 +114,12 @@ theorem map_some_inj {α β : Type} {f : α → β} (hf : ∀ x y, f x = f y →
   | none => simp at h
   | some y => simp only [Option.map_some, Option.some.injEq] at h; rw [hf _ _ h]
 
-theorem map_eq_iff {α β : Type} {f : α → β} (hf : ∀ x y, f x = f y → x = y)
-    {a b : Option α} : a.map f = b.map f ↔ a = b := by
-  constructor
-  · intro h
-    cases a <;> cases b <;> simp only [Option.map_some, Option.map_none, reduceCtorEq,
-      Option.some.injEq] at h ⊢
-    exact hf _ _ h
-  · rintro rfl; rfl
-
 theorem lt_of_mem_getD {α : Type} {l : List (List α)} {i : Nat} {x : α} (h : x ∈ l.getD i []) :
     i < l.length := by
   rcases Nat.lt_or_ge i l.length with hi | hi
   · exact hi
   · rw [List.getD_eq_getElem?_getD, List.getElem?_eq_none_iff.2 hi] at h
     simp at h
-
-theorem getD_mem {α : Type} {l : List (List α)} {i : Nat} {x : α} (h : x ∈ l.getD i []) :
-    ∃ r ∈ l, x ∈ r := by
-  rw [List.getD_eq_getElem?_getD] at h
-  cases hg : l[i]? with
-  | none => simp [hg] at h
-  | some r => simp [hg] at h; exact ⟨r, List.mem_of_getElem? hg, h⟩
 
 theorem pent_raw (fE : E → Nat) (ps : List (Param E)) (p : Nat) :
     Data.pent (ps.map (paramRaw fE)) p = (pent ps p).map fE := by
@@ -153,19 +133,6 @@ theorem refEnt_raw (fE : E → Nat) (ps : List (Param E)) (ctx : List E) (r : Re
     Data.refEnt (ps.map (paramRaw fE)) (ctx.map fE) r.raw = (refEnt ps ctx r).map fE := by
   cases r <;> simp only [Ref.raw, Data.refEnt, refEnt, pent_raw, List.getElem?_map]
 
-theorem roleRaw_new {r : Role} : roleRaw r = .new ↔ r = .new := by
-  cases r <;> simp [roleRaw]
-
-theorem raw_eq_null {fE : E → Nat} {fC : C → Nat} {fO : O → Nat} {x : Term E C O} :
-    x.raw fE fC fO = .null ↔ x = .null := by
-  cases x <;> simp [Term.raw]
-
-theorem eqNe_raw {op : Op} : op.raw.eqNe = true ↔ op = .eq ∨ op = .ne := by
-  cases op <;> simp [Op.raw, ROp.eqNe]
-
-theorem start_raw {s : Start} {t : Start} : s.raw = t.raw ↔ s = t := by
-  cases s <;> cases t <;> simp [Start.raw]
-
 theorem mem_raw_eff {fC : C → Nat} {fO : O → Nat} {xs : List (Eff C O)} {y : REff}
     (h : y ∈ xs.map (Eff.raw fC fO)) : ∃ x ∈ xs, x.raw fC fO = y := List.mem_map.1 h
 
@@ -173,30 +140,6 @@ namespace Fits
 
 variable {d : Data} {S : Sys K E C O A} {fK : K → Nat} {fE : E → Nat} {fC : C → Nat}
   {fO : O → Nat} {fA : A → Nat}
-
-theorem clsOf_eq (F : Fits d S fK fE fC fO fA) (e : E) : d.clsOf (fE e) = fK (S.cls e) :=
-  (F.cls e).symm
-
-theorem pcls_eq (F : Fits d S fK fE fC fO fA) (o : O) :
-    d.pcls (fO o) = fK (S.cls (S.par o)) := by
-  rw [Data.pcls, ← F.par, F.clsOf_eq]
-
-theorem movesOf_eq (F : Fits d S fK fE fC fO fA) (κ : K) : d.movesOf (fK κ) = S.moves κ :=
-  (F.moves κ).symm
-
-theorem tcls_raw (F : Fits d S fK fE fC fO fA) (x : Term E C O) :
-    d.tcls (x.raw fE fC fO) = (S.tcls x).map fK := by
-  cases x <;> simp [Term.raw, Data.tcls, Sys.tcls, ← F.par, F.clsOf_eq]
-
-theorem ecl_raw (F : Fits d S fK fE fC fO fA) (x : Term E C O) :
-    d.ecl (x.raw fE fC fO) = (S.ecl x).map fK := by
-  unfold Data.ecl Sys.ecl
-  rw [F.tcls_raw]
-  cases S.tcls x with
-  | none => rfl
-  | some κ =>
-    simp only [Option.map_some, F.movesOf_eq]
-    cases S.moves κ <;> rfl
 
 /-! ## `WF` -/
 
@@ -329,199 +272,13 @@ theorem built_of (F : Fits d S fK fE fC fO fA) (hn : d.checkNewCreate = true)
     refine ⟨m, k, hφ, F.inj_e _ _ (by rw [F.cent, h1]), ?_⟩
     rw [F.cbase]; exact h2
 
-/-! ## `Hyp` -/
-
-theorem g1_of (F : Fits d S fK fE fC fO fA) :
-    ∀ φ : Pred E C O, d.g1 (φ.raw fE fC fO) = true → S.G1 φ
-  | .cmp x op y, h => by
-    simp only [Pred.raw, Data.g1, Data.g1cmp, F.ecl_raw, beq_iff_eq, map_eq_iff F.inj_k,
-      Option.isNone_map, Bool.or_eq_true, Bool.and_eq_true, eqNe_raw, raw_eq_null,
-      Option.isNone_iff_eq_none] at h
-    exact h
-  | .inn x ys, h => by
-    simp only [Pred.raw, Data.g1, Bool.and_eq_true, F.ecl_raw, Option.isNone_map,
-      Option.isNone_iff_eq_none] at h
-    refine ⟨h.1, fun y hy => ?_⟩
-    have := List.all_eq_true.1 h.2 _ (List.mem_map.2 ⟨y, hy, rfl⟩)
-    simpa [F.ecl_raw] using this
-  | .not p, h => by simp only [Pred.raw, Data.g1] at h; exact F.g1_of p h
-  | .and p q, h => by
-    simp only [Pred.raw, Data.g1, Bool.and_eq_true] at h
-    exact ⟨F.g1_of p h.1, F.g1_of q h.2⟩
-  | .or p q, h => by
-    simp only [Pred.raw, Data.g1, Bool.and_eq_true] at h
-    exact ⟨F.g1_of p h.1, F.g1_of q h.2⟩
-  | .all _ p, h => by simp only [Pred.raw, Data.g1] at h; exact F.g1_of p h
-  | .any _ p, h => by simp only [Pred.raw, Data.g1] at h; exact F.g1_of p h
-  | .count _ p _ _, h => by simp only [Pred.raw, Data.g1] at h; exact F.g1_of p h
-  | .tt, _ => trivial
-  | .ff, _ => trivial
-
-theorem g6t_of (ps : List (Param E)) (t : Term E C O)
-    (h : Data.g6t (ps.map (paramRaw fE)) (t.raw fE fC fO) = true) : Sys.g6t ps t := by
-  cases t with
-  | own o r =>
-    cases r with
-    | param p =>
-      intro q hq hn
-      simp only [Term.raw, Ref.raw, Data.g6t, getElem_raw, hq, Option.map_some,
-        Option.all_some, bne_iff_ne, ne_eq, paramRaw, hn, roleRaw, not_true_eq_false] at h
-    | next => trivial
-    | bound => trivial
-  | _ => trivial
-
-theorem g6_of (ps : List (Param E)) :
-    ∀ φ : Pred E C O, Data.g6 (ps.map (paramRaw fE)) (φ.raw fE fC fO) = true → Sys.G6 ps φ
-  | .cmp x _ y, h => by
-    simp only [Pred.raw, Data.g6, Bool.and_eq_true] at h
-    exact ⟨g6t_of ps x h.1, g6t_of ps y h.2⟩
-  | .inn x ys, h => by
-    simp only [Pred.raw, Data.g6, Bool.and_eq_true] at h
-    exact ⟨g6t_of ps x h.1, fun y hy =>
-      g6t_of ps y (List.all_eq_true.1 h.2 _ (List.mem_map.2 ⟨y, hy, rfl⟩))⟩
-  | .not p, h => by simp only [Pred.raw, Data.g6] at h; exact g6_of ps p h
-  | .and p q, h => by
-    simp only [Pred.raw, Data.g6, Bool.and_eq_true] at h
-    exact ⟨g6_of ps p h.1, g6_of ps q h.2⟩
-  | .or p q, h => by
-    simp only [Pred.raw, Data.g6, Bool.and_eq_true] at h
-    exact ⟨g6_of ps p h.1, g6_of ps q h.2⟩
-  | .all _ p, h => by simp only [Pred.raw, Data.g6] at h; exact g6_of ps p h
-  | .any _ p, h => by simp only [Pred.raw, Data.g6] at h; exact g6_of ps p h
-  | .count _ p _ _, h => by simp only [Pred.raw, Data.g6] at h; exact g6_of ps p h
-  | .tt, _ => trivial
-  | .ff, _ => trivial
-
-theorem g2_of (F : Fits d S fK fE fC fO fA) (ps : List (Param E)) (x : Eff C O)
-    (h : d.g2 (ps.map (paramRaw fE)) (x.raw fC fO) = true) : S.G2 ps x := by
-  cases x with
-  | setOwn o p q =>
-    simp only [Eff.raw, Data.g2, getElem_raw] at h
-    cases hq : ps[q]? with
-    | none => rw [hq] at h; cases h
-    | some q' =>
-      rw [hq] at h
-      simp only [Option.map_some, paramRaw, F.clsOf_eq, F.pcls_eq, F.movesOf_eq, beq_iff_eq,
-        Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_true'] at h
-      refine ⟨q', hq, ?_⟩
-      rcases h with h | h
-      · exact Or.inl (F.inj_k _ _ h)
-      · exact Or.inr h
-  | setOwnLit o p v =>
-    simp only [Eff.raw, Data.g2, F.pcls_eq, F.movesOf_eq, Bool.or_eq_true, Bool.not_eq_true',
-      Option.isNone_iff_eq_none] at h
-    exact h
-  | copyCol c p q =>
-    simp only [Eff.raw, Data.g2, getElem_raw] at h
-    cases hq : ps[q]? with
-    | none => rw [hq] at h; cases h
-    | some q' =>
-      rw [hq] at h
-      simp only [Option.map_some, paramRaw, F.clsOf_eq, F.movesOf_eq, Bool.not_eq_true'] at h
-      exact ⟨q', hq, h⟩
-  | chooseOwn o p vs =>
-    simp only [Eff.raw, Data.g2, F.pcls_eq, F.movesOf_eq, ← F.n, Bool.or_eq_true,
-      Bool.not_eq_true', List.all_eq_true, List.mem_range, List.contains_iff_mem] at h
-    exact h
-  | _ => trivial
-
-theorem g3_of (F : Fits d S fK fE fC fO fA) (h : d.checkG3 = true) : S.G3 := by
-  intro o
-  rcases Nat.lt_or_ge (fO o) d.ostart.length with hl | hl
-  · have := List.all_eq_true.1 h (fO o) (List.mem_range.2 hl)
-    simp only [Data.g3, ← F.ostart, ← F.child, F.clsOf_eq, F.pcls_eq, F.movesOf_eq, ← F.pre,
-      ← F.opt, ← F.obase, Bool.and_eq_true, Bool.or_eq_true, bne_iff_ne, ne_eq, beq_iff_eq,
-      Bool.not_eq_true'] at this
-    obtain ⟨h1, h2⟩ := this
-    refine ⟨fun hi => ?_, fun hb hp => ?_⟩
-    · rw [hi] at h1
-      rcases h1 with (h1 | h1) | h1
-      · exact absurd rfl h1
-      · exact Or.inl (F.inj_k _ _ h1)
-      · exact Or.inr h1
-    · rw [hb] at h2
-      rcases h2 with ((h2 | h2) | h2) | h2
-      · exact absurd rfl h2
-      · rw [hp] at h2; cases h2
-      · exact Or.inl h2
-      · exact Or.inr h2
-  · have hs : (S.ostart o).raw = Start.any.raw := by
-      rw [F.ostart, Data.ostartOf, List.getD_eq_getElem?_getD, List.getElem?_eq_none_iff.2 hl]
-      rfl
-    rw [start_raw] at hs
-    refine ⟨fun hi => ?_, fun hb _ => ?_⟩
-    · rw [hs] at hi; cases hi
-    · rw [hs] at hb; cases hb
-
-theorem g4_of (F : Fits d S fK fE fC fO fA)
-    (hp : d.params.all (fun ps => ps.all fun q => q.1 < d.cls.length) = true)
-    (h : d.checkG4 = true) (a : A) : S.G4 a := by
-  intro p hc o ho
-  have hm : (Eff.create p).raw fC fO ∈ d.effsOf (fA a) :=
-    F.effs a ▸ List.mem_map.2 ⟨_, hc, rfl⟩
-  have h4 := List.all_eq_true.1 (List.all_eq_true.1 h (fA a)
-    (List.mem_range.2 (lt_of_mem_getD hm))) _ hm
-  simp only [Eff.raw] at h4
-  have hpe : Data.pent (d.paramsOf (fA a)) p = some (d.childOf (fO o)) := by
-    rw [← F.params a, pent_raw, ho, Option.map_some, F.child]
-  rcases Nat.lt_or_ge (fO o) d.child.length with hl | hl
-  · have := List.all_eq_true.1 h4 (fO o) (List.mem_range.2 hl)
-    simp only [hpe, bne_self_eq_false, Bool.false_or, ← F.opt, ← F.obase, F.pcls_eq,
-      F.movesOf_eq, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true',
-      List.any_eq_true, ← F.effs a, List.mem_map] at this
-    rcases this with (h1 | h1) | ⟨_, ⟨y, hy, rfl⟩, hw⟩
-    · exact Or.inl h1
-    · exact Or.inr (Or.inl h1)
-    · cases y <;> simp only [Eff.raw, Data.writesOwn, Bool.and_eq_true, beq_iff_eq,
-        Bool.false_eq_true] at hw
-      · obtain ⟨ho', rfl⟩ := hw
-        rw [F.inj_o _ _ ho'] at hy
-        exact Or.inr (Or.inr (Or.inl ⟨_, hy⟩))
-      · obtain ⟨ho', rfl⟩ := hw
-        rw [F.inj_o _ _ ho'] at hy
-        exact Or.inr (Or.inr (Or.inr ⟨_, hy⟩))
-  · exfalso
-    have hc : d.childOf (fO o) = d.cls.length := by
-      rw [Data.childOf, List.getD_eq_getElem?_getD, List.getElem?_eq_none_iff.2 hl]
-      rfl
-    rw [hc, Data.pent, Option.map_eq_some_iff] at hpe
-    obtain ⟨q, hq, hq1⟩ := hpe
-    obtain ⟨r, hr, hqr⟩ := getD_mem (List.mem_of_getElem? hq)
-    have := List.all_eq_true.1 (List.all_eq_true.1 hp r hr) q hqr
-    rw [hq1] at this
-    simp at this
-
-theorem hyp_of (F : Fits d S fK fE fC fO fA)
-    (hp : d.params.all (fun ps => ps.all fun q => q.1 < d.cls.length) = true)
-    (h1 : d.checkG1 = true) (h2 : d.checkG2 = true) (h3 : d.checkG3 = true)
-    (h4 : d.checkG4 = true) (h6 : d.checkG6 = true) : S.Hyp where
-  g1 a φ hφ := by
-    have hm : φ.raw fE fC fO ∈ d.guardsOf (fA a) := F.guards a ▸ List.mem_map.2 ⟨φ, hφ, rfl⟩
-    exact F.g1_of φ (List.all_eq_true.1 (List.all_eq_true.1 h1 (fA a)
-      (List.mem_range.2 (lt_of_mem_getD hm))) _ hm)
-  g2 a x hx := by
-    have hm : x.raw fC fO ∈ d.effsOf (fA a) := F.effs a ▸ List.mem_map.2 ⟨x, hx, rfl⟩
-    have := List.all_eq_true.1 (List.all_eq_true.1 h2 (fA a)
-      (List.mem_range.2 (lt_of_mem_getD hm))) _ hm
-    rw [← F.params a] at this
-    exact F.g2_of _ x this
-  g3 := F.g3_of h3
-  g4 := F.g4_of hp h4
-  g6 a φ hφ := by
-    have hm : φ.raw fE fC fO ∈ d.guardsOf (fA a) := F.guards a ▸ List.mem_map.2 ⟨φ, hφ, rfl⟩
-    have := List.all_eq_true.1 (List.all_eq_true.1 h6 (fA a)
-      (List.mem_range.2 (lt_of_mem_getD hm))) _ hm
-    rw [← F.params a] at this
-    exact g6_of _ φ this
-
-/-- **The check is sound**: a system that fits a certificate `check` accepts meets `WF`,
-`Built` and `Hyp`. -/
+/-- **The check is sound**: a system that fits a certificate `check` accepts meets `WF`
+and `Built`. -/
 theorem check_sound (F : Fits d S fK fE fC fO fA) (h : d.check = true) :
-    S.WF ∧ S.Built ∧ S.Hyp := by
+    S.WF ∧ S.Built := by
   simp only [Data.check, Bool.and_eq_true] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hw, -⟩, hg⟩, he⟩, hn⟩, hm⟩, h1⟩, h2⟩, h3⟩, h4⟩, h6⟩ := h
-  simp only [Data.wellFormed, Bool.and_eq_true] at hw
-  exact ⟨F.wf_of hg he, F.built_of hn hm, F.hyp_of hw.2 h1 h2 h3 h4 h6⟩
+  obtain ⟨⟨⟨⟨⟨-, -⟩, hg⟩, he⟩, hn⟩, hm⟩ := h
+  exact ⟨F.wf_of hg he, F.built_of hn hm⟩
 
 /-- So `local_` holds of the system's action model: the read and write sets computed from
 the syntax bound what its guards and effects look at (Theorem A8's `Local`). -/
@@ -529,7 +286,7 @@ theorem local_of_check [DecidableEq E] [DecidableEq C] [DecidableEq O] {LE : Lis
     {LC : List C} {LO : List O} {LA : List A} {hE : ∀ e, e ∈ LE} {hC : ∀ c, c ∈ LC}
     {hO : ∀ o, o ∈ LO} {hA : ∀ a, a ∈ LA} (F : Fits d S fK fE fC fO fA) (h : d.check = true) :
     Act.Local (S.model LE LC LO LA hE hC hO hA) :=
-  Sys.local_ (F.check_sound h).2.1
+  Sys.local_ (F.check_sound h).2
 
 end Fits
 
@@ -590,11 +347,10 @@ def cookStart : RStart → Start
   | .any => .any
   | .identity => .identity
 
-/-- The system a certificate names, over numbers. `creset`, `cany` and `cdom`, which no
-hypothesis reads, are set to every column reset, base start, no values. -/
+/-- The system a certificate names, over numbers. `creset`, `cany` and `cdom`, which a
+certificate does not hold, are set to every column reset, base start, no values. -/
 def sysOf (d : Data) : Sys Nat Nat Nat Nat Nat where
   n := d.nOf
-  moves := d.movesOf
   cls := d.clsOf
   pre := d.preOf
   cent := d.centOf
@@ -649,7 +405,6 @@ theorem fits_sysOf (d : Data) : Fits d (sysOf d) id id id id id where
   inj_c _ _ h := h
   inj_o _ _ h := h
   n _ := rfl
-  moves _ := rfl
   cls _ := rfl
   pre _ := rfl
   cent _ := rfl

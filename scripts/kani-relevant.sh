@@ -26,7 +26,6 @@ listed() {
     crates/rdra-ish-core/src/lifecycle/explore/segments.rs) return 0 ;;
     crates/rdra-ish-core/src/lifecycle/explore/store.rs) return 0 ;;
     crates/rdra-ish-core/src/lifecycle/explore/table.rs) return 0 ;;
-    crates/rdra-ish-core/src/lifecycle/explore/symmetry/mod.rs) return 0 ;;
     # The read-locality harnesses (`cone.rs`: `pred_reads` and `pred_cells_at` against
     # `eval`), and the system
     # they build (`mod.rs`: `TransitionSystem::empty` and its fields). `eval` is `expr.rs`,
@@ -44,9 +43,6 @@ listed() {
     # changes no proof.
     crates/rdra-ish-core/src/lifecycle/reduce/fold.rs) return 0 ;;
     crates/rdra-ish-core/src/lifecycle/narrow.rs) return 0 ;;
-    # The canonical form: `symmetry/mod.rs` builds it into the harness's module, though the
-    # harness proves `Group::apply` and `Group::compose` and calls no function of it.
-    crates/rdra-ish-core/src/lifecycle/explore/symmetry/canon.rs) return 0 ;;
     # The domain harnesses, and what the others run: `CmpOp`, `Domain`, `Value` and `EntId`
     # (types.rs), `Edge` (explore/mod.rs).
     crates/rdra-ish-core/src/lifecycle/types.rs) return 0 ;;

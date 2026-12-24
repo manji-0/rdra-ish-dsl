@@ -12,10 +12,6 @@ fn item_arms(src: &str) -> Vec<ArmTaken> {
     assert!(run.complete);
     let explicit = ts.state_model_findings(item, &run.graph()).arms;
 
-    let orbits = ts.clone().run_annotated_orbits(Caps::VERIFY);
-    assert!(orbits.complete());
-    assert_eq!(orbits.state_model_findings(item).arms, explicit);
-
     let labels = LabelledEdges::new(&ts, run.graph().edges());
     let graph = labels.graph(&run.states, true);
     assert_eq!(ts.state_model_findings(item, &graph).arms, explicit);

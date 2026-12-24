@@ -52,10 +52,10 @@ verifies:
   end's are F1 to F6 of [frontend.md](./frontend.md).
 - **Paper arguments** that are sketches, not proofs: the nested case of the reduction (A8),
   the per-construct argument for the TLA+ printer (T1), and every row whose Classes cell lists `P-sketch`
-  in the [claims inventory](./claims.md) (27 rows, counted in its
+  in the [claims inventory](./claims.md) (25 rows, counted in its
   [summary by evidence class](./claims.md#summary-by-evidence-class)).
 - **Lean** (4.36.0, its kernel and the three standard axioms) for the Lean proofs that the
-  evidence of A8, A9, A10, A11, A12, A15, A18, A20, A21, A23, A29, A31, N9, N19, N20, N21 and F5 cites, and for the deep embedding that I1's comparison reads ([proofs/lean](../../proofs/lean/README.md)).
+  evidence of A8, A9, A10, A11, A12, A15, A29, A31, N9, N19, N20, N21 and F5 cites, and for the deep embedding that I1's comparison reads ([proofs/lean](../../proofs/lean/README.md)).
 - **Kani** and the Rust compiler. Every build, release included, compiles with overflow
   checks (the `release` profile of the workspace `Cargo.toml`), so a fixed-width integer that
   wraps panics instead.
@@ -138,29 +138,22 @@ documents arrive at them from their own side.
    most 2^16 initial states), finishes under its cap, and finds no move that escapes the encoding and no candidate it leaves open (`Inductive::closed`). Past one instance it does not show K inductive: a `proved` that is wrong only at more
    rows than one instance, or at one instance where the enumeration did not run or finish, met an escape or left a candidate open, still rests on z3's
    `unsat` answers and the encoding (H1, B1, B2). A safety `ok`
-   read from a complete run of a safety cone or of its value-classes rewrite, plain or reduced and not up to symmetry, of at most 2^20 states and
+   read from a complete run of a safety cone or of its value-classes rewrite, plain or reduced, of at most 2^20 states and
    2^24 moves, is: every such run of `verify` holds its stored states to a closure check that reads neither
    the run's state table nor its workers' moves (every initial state and every recomputed
    successor stored, no state stored twice, every rule and `after` assertion the run passed
    evaluated again; `core/explore/closure.rs`, N1, N5). That check shares the built system, `eval`
    and, on a reduced cone, the reduced step with the run, so a fault in those still passes
-   it, and it says nothing of the reduction's soundness, of a run up to symmetry or past its
+   it, and it says nothing of the reduction's soundness, of a run past its
    cap (whose cone line says `closure not checked`), of a covered cone, of a cone decided
    by its havoc systems or by proof, of a check decided `ok` again on its refined or exact cone
    (`recheck_on`) or by the bound escalation, of whether the value-classes rewrite keeps the cone's
    verdicts (A31), or of an `always`, `stable`, `unchanged` or `precedes` property ([positive-verdicts.md](../design/positive-verdicts.md)). A safety `ok` of a cone
    the symbolic engine decides is held to the set's certificate instead, which shares the move
    generator and the groups' read cells with the engine and does not check that a step reads
-   only those cells (N21). A liveness `ok` of a plain
-   run is: every run holds the search's witness to N9's criterion on the recorded graph. That
+   only those cells (N21). A liveness `ok` is: every run holds the search's witness to N9's criterion on the recorded graph. That
    check shares the run's states and edges, the goal, trigger and cause predicates, and the
-   fair instances with the search, so a fault in those still passes it. Up to instance
-   symmetry the run holds the search on (stored state, binding) pairs to the criterion of
-   Theorem A23 for the search the same way. That check also shares the permutation stored per
-   edge, whose image of the edge's successor a build without the `shadow` feature checks only on a
-   counterexample (a `shadow` build checks every edge when the plain run completes within
-   200,000 states, `Twin::OrbitLiveness`), and
-   (LiveEqui), which the run checks only on the initial states and a lasso's states. The
+   fair instances with the search, so a fault in those still passes it. The
    causes of a wrong one that
    are known are refused or checked in every run (see
    [What every run checks](#what-every-run-checks)). A fault of another kind that gives a
@@ -190,7 +183,7 @@ not a claim. The list is what has been found, not a bound on what exists.
 - **I2.** [claims.md, (0)](./claims.md#0-the-build)
 - **I3.** [claims.md, (0)](./claims.md#0-the-build)
 
-**Cones, the reduction, and symmetry**
+**Cones and the reduction**
 
 - **A1.** [claims.md, (a)](./claims.md#a-cones-of-influence-and-reductions)
 - **A2.** [claims.md, (a)](./claims.md#a-cones-of-influence-and-reductions)
@@ -203,10 +196,6 @@ not a claim. The list is what has been found, not a bound on what exists.
 - **A14.** [claims.md, (a)](./claims.md#a-cones-of-influence-and-reductions)
 - **A15.** [claims.md, (a)](./claims.md#a-cones-of-influence-and-reductions)
 - **A16.** [claims.md, (a)](./claims.md#a-cones-of-influence-and-reductions)
-- **A18.** [claims.md, (a)](./claims.md#a-cones-of-influence-and-reductions)
-- **A20.** [claims.md, (a)](./claims.md#a-cones-of-influence-and-reductions)
-- **A21.** [claims.md, (a)](./claims.md#a-cones-of-influence-and-reductions)
-- **A23.** [claims.md, (a)](./claims.md#a-cones-of-influence-and-reductions)
 - **A24.** [claims.md, (a)](./claims.md#a-cones-of-influence-and-reductions)
 - **A26.** [claims.md, (a)](./claims.md#a-cones-of-influence-and-reductions)
 - **A28.** [claims.md, (a)](./claims.md#a-cones-of-influence-and-reductions)
@@ -237,7 +226,6 @@ not a claim. The list is what has been found, not a bound on what exists.
 - **N9.** [claims.md, (c)](./claims.md#c-the-native-verifier)
 - **N10.** [claims.md, (c)](./claims.md#c-the-native-verifier)
 - **N11.** [claims.md, (c)](./claims.md#c-the-native-verifier)
-- **N13.** [claims.md, (c)](./claims.md#c-the-native-verifier)
 - **N14.** [claims.md, (c)](./claims.md#c-the-native-verifier)
 - **N16.** [claims.md, (c)](./claims.md#c-the-native-verifier)
 - **N17.** [claims.md, (c)](./claims.md#c-the-native-verifier)
@@ -291,9 +279,9 @@ not a claim. The list is what has been found, not a bound on what exists.
 |---|---|
 | [Semantics and notation](./semantics.md) | The transition system `T_β(M)` a model denotes, defined from the model's text, the meaning of every rule and property on it, fairness, scopes, and the verdict vocabulary. Definitions D1 to D25. |
 | [Claims inventory](./claims.md) | One row per guarantee the tools make or the docs claim, with its evidence classes, code, tests, and open gap: I1 to I3 (the build), A1 to A31, B1 to B18, N1 to N24, T1 to T16, S1 to S6, F1 to F6, and the summary by evidence class. |
-| [(a) Cones of influence and reductions](./cones.md) | The cone of a check and its closure; when a cone's reachable set is the projection of the model's and when it is a superset; the reduction by an independent sub-lifecycle and its quotient; `_WF` runs on reduced cones; instance symmetry (the group, orbits, entity cones, the keys of a deleted row); the havoc split of a safety cone; bound escalation to N+1 and N+2 instances; memory caps and the meaning of `not decided`; the partition read off the symbolic engine's set; the value-classes retry of an undecided safety cone. Claims A1 to A31. |
+| [(a) Cones of influence and reductions](./cones.md) | The cone of a check and its closure; when a cone's reachable set is the projection of the model's and when it is a superset; the reduction by an independent sub-lifecycle and its quotient; `_WF` runs on reduced cones; the havoc split of a safety cone; bound escalation to N+1 and N+2 instances; memory caps and the meaning of `not decided`; the partition read off the symbolic engine's set; the value-classes retry of an undecided safety cone. Claims A1 to A31. |
 | [(b) Theorem proving with z3](./z3.md) | The SMT encoding (`core/prove/smt.rs`, `core/prove/encode.rs`), what is folded and how Int terms are bounded; induction with Houdini; the lemma candidate shapes; what `proved` covers for any number of rows and what `.lemma()` adds to the trust base; rlimit determinism; the certificate cache; how proof and BFS refutation interact. Claims B1 to B18. |
-| [(c) The native verifier](./native.md) | BFS and the packed state store; parallel exploration and why it computes the one-thread result; safety, liveness under fairness, the temporal operators, `can_reach`; lifting a counterexample from a reduced or symmetric run to the model; cones decided from the symbolic engine's set, its certificate, readers and memory. Claims N1 to N18 and N21 to N23 (N19 and N20 are in [refinement.md](./refinement.md)). |
+| [(c) The native verifier](./native.md) | BFS and the packed state store; parallel exploration and why it computes the one-thread result; safety, liveness under fairness, the temporal operators, `can_reach`; lifting a counterexample from a reduced run to the model; cones decided from the symbolic engine's set, its certificate, readers and memory. Claims N1 to N18 and N21 to N23 (N19 and N20 are in [refinement.md](./refinement.md)). |
 | [(d) Agreement with TLC](./tlc-agreement.md) | The TLA+ translation, the agreement rules, the engine corpus, the sample and random-model comparisons, shadow twins, Kani harnesses, the mutation run, and known disagreements. Claims T1 to T16. |
 | [(e) The syntax](./syntax.md) | The tokens, the grammar as a parsing expression grammar, the side conditions the parser checks, and what the lexer, the parser and the printer guarantee: tiling, termination, fail-closed errors, the printer as a right inverse of the parser, the written grammar, legacy forms. Claims S1 to S6. |
 | [(f) The front end](./frontend.md) | The resolver and `build_model`: the built system does not depend on layout or spelling, the front end returns on every input, an unknown reference is reported, a column a rule reads has a variable, `@per` builds its explicit expansion, and a bare name resolves by the kind of its slot. Claims F1 to F6. |
@@ -310,7 +298,7 @@ stands for one, and states the assumptions.
 1. [semantics.md](./semantics.md), whole. Everything else is stated in its notation.
 2. [claims.md](./claims.md), to see what is claimed and how well each claim is supported.
 3. (c), then (a). The native verifier decides a check on one explored graph; the cone
-   document says why a graph of a cone, a reduced cone, or a quotient by symmetry decides
+   document says why a graph of a cone or a reduced cone decides
    what the model's graph would.
 4. (b), which is independent of (a) and (c) except for the interaction with BFS
    refutation and bound escalation.
@@ -334,7 +322,6 @@ corrected in its own pull request.
 | [engine-agreement.md](../engine-agreement.md) | Contributors: the agreement rules and the tests that hold the engines to them. | (d) |
 | [state-derivation.md](../state-derivation.md) | Modelers and contributors: the transition system, bounds, cones, and findings. | semantics, (a) |
 | [design/cone-soundness.md](../design/cone-soundness.md) | The soundness arguments for cones, the sub-lifecycle reduction, and `_WF` on a reduced cone. | (a) |
-| [design/instance-symmetry.md](../design/instance-symmetry.md) | Design and measurements of the quotient by slot permutations. | (a), (c) |
 | [design/native-temporal-verification.md](../design/native-temporal-verification.md) | Design of the native temporal checker and its migration from TLC. | (c), (d) |
 | [design/native-bfs-parallel.md](../design/native-bfs-parallel.md) | Design and measurements of parallel BFS and its shared table. | (c) |
 | [design/counted-events.md](../design/counted-events.md) | Counted triggers: semantics, cones, TLA+, z3. | semantics, (a), (b) |

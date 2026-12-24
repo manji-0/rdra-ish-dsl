@@ -163,16 +163,6 @@ pub struct StateModelFindings {
     pub arms: Vec<ArmTaken>,
 }
 
-impl StateModelFindings {
-    /// Whether a cap left nothing here open: every finding of a stopped run is one it found.
-    pub(crate) fn decided(&self) -> bool {
-        (self.witnesses.iter()).all(|w| w.witness != Witness::NotDecided)
-            && (self.deadlocks.iter()).all(|d| d.progress != Progress::NotDecided)
-            && (self.runs.iter()).all(|a| a.runs != Runs::NotDecided)
-            && (self.arms.iter()).all(|a| a.taken != Taken::NotDecided)
-    }
-}
-
 impl TransitionSystem {
     /// The states of `e`'s state models: on each lifecycle column (variation columns are the
     /// actor's choice), the `transitions` endpoints and the values a fresh slot starts at. The
@@ -265,8 +255,7 @@ impl TransitionSystem {
     }
 
     /// Per value of `targets`, the first state of `states` where a present slot of `e` holds
-    /// it, or why there is none. A state predicate over every slot: a run up to instance
-    /// symmetry reads it on its stored states as is.
+    /// it, or why there is none. A state predicate over every slot.
     pub(crate) fn witnesses(
         &self,
         e: EntId,
@@ -427,9 +416,8 @@ impl TransitionSystem {
                 None => Progress::Leaves,
                 Some((at, k)) => {
                     let held = g.reach_from(id32(at));
-                    let held: Vec<(Unpacked, u8)> = (held.iter())
-                        .map(|&i| (g.states.at(i as usize), id8(k)))
-                        .collect();
+                    let held: Vec<Unpacked> =
+                        (held.iter()).map(|&i| g.states.at(i as usize)).collect();
                     Progress::Stuck {
                         at: id32(at),
                         diag: Box::new(self.deadlock(e, var, value, k, &exits, &held)),
@@ -539,8 +527,7 @@ impl TransitionSystem {
     }
 
     /// The `Deadlock` of slot `k` at `value`, each exit with what blocks it over `held`, the
-    /// states the stuck instance stays in, each with the slot it holds there: `k` on a plain
-    /// run, the slot the stored state keeps it on in a run up to instance symmetry.
+    /// states the stuck instance stays in.
     pub(crate) fn deadlock(
         &self,
         e: EntId,
@@ -548,40 +535,38 @@ impl TransitionSystem {
         value: Value,
         k: usize,
         exits: &[ExitArm],
-        held: &[(impl std::borrow::Borrow<StateSlice>, u8)],
+        held: &[impl std::borrow::Borrow<StateSlice>],
     ) -> StateDiag {
-        let exits = (exits.iter()).map(|x| self.exit_of(var, x, held)).collect();
+        let exits = (exits.iter())
+            .map(|x| self.exit_of(var, x, k, held))
+            .collect();
         self.deadlock_of(e, var, value, k, exits)
     }
 
-    /// The way out `x` of a state of `var`, with what blocks it over `held`, as `deadlock`
-    /// reads it.
+    /// The way out `x` of a state of `var` for slot `k`, with what blocks it over `held`, as
+    /// `deadlock` reads it.
     pub(crate) fn exit_of(
         &self,
         var: VarId,
         x: &ExitArm,
-        held: &[(impl std::borrow::Borrow<StateSlice>, u8)],
+        k: usize,
+        held: &[impl std::borrow::Borrow<StateSlice>],
     ) -> Exit {
         let action = &self.actions[x.act.index()];
+        let pin = (x.param, id8(k));
         let scan = if let Some(room) = self.with_free_slots(x.act) {
-            let missing = held.iter().find_map(|(s, j)| {
-                self.slot_exit(&room, x.act, s.borrow(), (x.param, *j), (var, x.to))
-            });
+            let missing = (held.iter())
+                .find_map(|s| self.slot_exit(&room, x.act, s.borrow(), pin, (var, x.to)));
             match missing {
                 Some(params) => Scan::Crowded(params),
-                None => room.scan_guards_pinned(
+                None => room.scan_guards(
                     x.act,
-                    held.iter().map(|(s, j)| {
-                        (
-                            self.with_absent_rows(&room, s.borrow()),
-                            Some((x.param, *j)),
-                        )
-                    }),
+                    (held.iter()).map(|s| self.with_absent_rows(&room, s.borrow())),
+                    Some(pin),
                 ),
             }
         } else {
-            let pinned = held.iter().map(|(s, j)| (s.borrow(), Some((x.param, *j))));
-            self.scan_guards_pinned(x.act, pinned)
+            self.scan_guards(x.act, held.iter().map(|s| s.borrow()), Some(pin))
         };
         Exit {
             action: action.name.clone(),
@@ -650,28 +635,15 @@ impl TransitionSystem {
     /// that never runs, or from a state no instance holds, is left to `NeverRuns` and the
     /// witnesses.
     fn guarded_arms(&self, e: EntId, g: &Graph) -> Vec<ArmTaken> {
-        self.guarded_arms_by(e, g, |_, to| g.states.at(to as usize))
-    }
-
-    /// `guarded_arms`, with `successor(k, to)` the concrete successor of edge `k` into
-    /// `states[to]`: the stored target itself on a plain run, and the target taken back
-    /// through the edge's permutation on a run up to instance symmetry (#212 phase 4), since
-    /// an arm compares a slot across the edge.
-    pub(crate) fn guarded_arms_by<T: std::ops::Deref<Target = StateSlice>>(
-        &self,
-        e: EntId,
-        g: &Graph,
-        successor: impl Fn(usize, u32) -> T,
-    ) -> Vec<ArmTaken> {
         let taken_by = |act: ActId, takes: TakesArm<'_>| {
             let mut fired = false;
-            for (k, (a, b, by, params)) in g.bound_edges().enumerate() {
+            for (a, b, by, params) in g.bound_edges() {
                 if by != act {
                     continue;
                 }
                 fired = true;
                 let s = g.states.at(a as usize);
-                let t = successor(k, b);
+                let t = g.states.at(b as usize);
                 let taken = if params.is_empty() {
                     // `LabelledEdges` omits bindings. Only bindings that replay this edge count.
                     self.moves(&s)

@@ -311,7 +311,6 @@ fn check_open(src: &str, bounds: Bounds, severity: Severity, last: &str) {
     let order = ent(&ts, "Order");
     let caps = Caps::VERIFY.without_views();
     let plain = ts.clone().run(caps);
-    let orbits = ts.clone().run_annotated_orbits(caps);
     let set = symbolic::decide(
         &ts,
         &ts,
@@ -337,7 +336,6 @@ fn check_open(src: &str, bounds: Bounds, severity: Severity, last: &str) {
         assert_eq!(trace.steps.last().unwrap().action, last, "{trace:?}");
     };
     check(&ts.state_model_findings(order, &plain.graph()), true);
-    check(&orbits.state_model_findings(order), false);
     check(&set.entities[0].1, false);
 }
 

@@ -10,8 +10,7 @@
 //!   `explore/moves/reference.rs`, `explore/step_cache/reference.rs` and
 //!   `reduce/fold/reference.rs`.
 //! - `any(test, feature = "shadow")`: a test build checks or calls the twin as well.
-//!   `reduce/partition/reference.rs`, `reduce/partition/up_to_h.rs`,
-//!   `symbolic/partition/reference.rs` and `explore/symmetry/reference.rs`.
+//!   `reduce/partition/reference.rs` and `symbolic/partition/reference.rs`.
 //!
 //! | Fast path | Twin |
 //! |---|---|
@@ -31,15 +30,9 @@
 //! | a cone's run taken from an earlier cone with an equal plan (`run_cones` in `targets.rs`, #296) | a fresh run of the cone's own plan, without a pool, counted as `shared_cone` |
 //! | the reduced step's class moves (`moves_of_into`, #252) | `reduce/reference.rs`: `moves_from` |
 //! | a reduced state's key, input bytes and S part copied a run of adjacent vars at a time (`Runs`, `reduce/mod.rs`, #296) | `reduce/reference.rs`: the copies one var's span at a time, counted as `reduction_runs` |
-//! | `Canon::canonical`, the canonical form under instance symmetry (`explore/symmetry/canon.rs`, #212) | `explore/symmetry/reference.rs`: the least layout over every element of `G_s`, when it has at most 6^4 |
-//! | `OrbitRun`, a run up to instance symmetry (`explore/orbit.rs`, #212) | `explore/orbit/reference.rs`: the plain run of the same cone, up to `SHADOW_CAP` states |
-//! | `OrbitRun` on a #74-reduced cone, up to `G_T` (#212 phase 3) | the same twin, counted as `reduced_orbit_run` |
-//! | `OrbitRun::decide_liveness`, liveness on pairs of a stored state and a binding (#212 phase 4) | `explore/orbit/reference.rs`: the plain run's `avoid` per binding, up to `SHADOW_CAP` states, counted as `orbit_liveness` |
-//! | `OrbitRun::state_model_findings`, an entity cone's findings up to symmetry (#370) | `explore/orbit/reference.rs`: `state_model_findings` on the plain run, up to `SHADOW_CAP` states, counted as `orbit_state_models` |
 //! | a fold's input bit without allocations (`Fold::holds`, `reduce/fold.rs`, #296) | `reduce/fold/reference.rs`: the bit with its `Vec`s |
 //! | edges without their source, binding ids in 1 to 4 bytes, parents (`explore/edges.rs`, #296 2.1) | `explore/edges/reference.rs`: the 12-byte `Edge` list and the parent edges, as a run kept them before |
 //! | an after-assert step's ends recorded on a run without an edge list (`StepEnds`, #296 2.1) | `ComponentRun::step_ends`'s scan of that 12-byte list |
-//! | `Classes::of` on a run of S up to `H` (`reduce/partition.rs`, #212 phase 2) | `reduce/partition/up_to_h.rs`: the classes of the plain run of S, up to `SHADOW_CAP` states |
 //! | states packed into their cells' bits (`States`, `explore/arena.rs`, #296 2.3) | the states unpacked, beside the packed rows, compared on every read; `Seen`'s twin keys the unpacked bytes |
 //! | a move the expanding thread found to repeat an earlier move of its chunk (`Probe::SameAs`, `explore/probe.rs`, #296 3.1) | `Seen`'s twin: the state it names is the one the earlier move reached |
 //! | a binding's id looked up by its number (`Bindings::id_numbered`, `explore/bfs.rs`, #296 3.1) | the map from params to ids `Bindings::id` keeps |
@@ -102,17 +95,11 @@ pub(crate) enum Twin {
     RepIndex,
     CacheHit,
     ClassMoves,
-    Canonical,
-    OrbitRun,
-    ReducedOrbitRun,
     FoldHolds,
     SharedRun,
-    SUpToH,
     Edges,
     StepEnds,
-    OrbitLiveness,
     Packed,
-    OrbitStateModels,
     SameAs,
     DenseBinding,
     BitTable,
@@ -126,7 +113,6 @@ pub(crate) enum Twin {
     ClosureMoves,
     BackwardAdjacency,
     Writes,
-    GroupSpec,
     SharedCone,
     ReductionRuns,
     Recycled,
@@ -183,7 +169,7 @@ pub(crate) enum Twin {
     DraftMoves,
 }
 
-const TWINS: [(Twin, &str); 78] = [
+const TWINS: [(Twin, &str); 71] = [
     (Twin::EachEnabled, "each_enabled"),
     (Twin::EnableMask, "enable_mask"),
     (Twin::Seen, "seen"),
@@ -194,17 +180,11 @@ const TWINS: [(Twin, &str); 78] = [
     (Twin::RepIndex, "rep_index"),
     (Twin::CacheHit, "cache_hit"),
     (Twin::ClassMoves, "class_moves"),
-    (Twin::Canonical, "canonical"),
-    (Twin::OrbitRun, "orbit_run"),
-    (Twin::ReducedOrbitRun, "reduced_orbit_run"),
     (Twin::FoldHolds, "fold_holds"),
     (Twin::SharedRun, "shared_run"),
-    (Twin::SUpToH, "s_up_to_h"),
     (Twin::Edges, "edges"),
     (Twin::StepEnds, "step_ends"),
-    (Twin::OrbitLiveness, "orbit_liveness"),
     (Twin::Packed, "packed"),
-    (Twin::OrbitStateModels, "orbit_state_models"),
     (Twin::SameAs, "same_as"),
     (Twin::DenseBinding, "dense_binding"),
     (Twin::BitTable, "bit_table"),
@@ -218,7 +198,6 @@ const TWINS: [(Twin, &str); 78] = [
     (Twin::ClosureMoves, "closure_moves"),
     (Twin::BackwardAdjacency, "backward_adjacency"),
     (Twin::Writes, "writes"),
-    (Twin::GroupSpec, "group_spec"),
     (Twin::SharedCone, "shared_cone"),
     (Twin::ReductionRuns, "reduction_runs"),
     (Twin::Recycled, "recycled"),

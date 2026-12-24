@@ -1,10 +1,7 @@
-// trap: a rule that holds only because a child's key moves with its parent's row.
+// trap: a rule that holds only because a child's key names its own parent's row.
 // An order can be rushed only while its shop is gold, and a shop never goes back to basic,
-// so no rushed order belongs to a basic shop: the rule holds at every count. Up to instance
-// symmetry the shops are sorted, basic first; a canonical form that moved the shops but
-// left each order's key where it was would point a rushed order at a basic shop, and report
-// a counterexample the model does not have. Dropped orders leave deleted rows under shops
-// that move, whose key holds the base value and must stay there.
+// so no rushed order belongs to a basic shop: the rule holds at every count. Dropped orders
+// leave deleted rows under shops, whose key keeps its value.
 // expect MultiForbidden_Order_0: native=ok tlc=ok z3=proved bfs=ok,ok,ok
 entity Shop "店" {
   id: Int @pk

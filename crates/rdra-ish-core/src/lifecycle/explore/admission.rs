@@ -11,9 +11,8 @@
 //! no later state. So the skip changes no verdict and no first violation.
 //!
 //! The comparison is on the packed rows the store keeps: the parent's row and the successor's
-//! packing (under symmetry both are canonical forms, and the argument holds of any two states).
-//! A cell's value is a function of its bits alone (`packing.rs`), so equal bits under a rule's
-//! mask are equal read cells.
+//! packing. A cell's value is a function of its bits alone (`packing.rs`), so equal bits under a
+//! rule's mask are equal read cells.
 //!
 //! Only the admission check skips. The closure check (claim N5 of docs/theory/claims.md)
 //! evaluates every rule on every stored state, independently of the BFS. Under the `shadow`
@@ -82,7 +81,7 @@ pub(super) fn changed(a: &[u8], b: &[u8], out: &mut [u64]) {
 }
 
 /// The vars invariant `i` of `ts` reads: its binders' existence and what its body reads.
-/// A test or a `shadow` build that drops the rule `rule_reads` (`symmetry::dropped`) leaves
+/// A test or a `shadow` build that drops the rule `rule_reads` (`planted::dropped`) leaves
 /// out the last var of each rule that is not an entity's existence: the planted bug that
 /// shows the `shadow` twin of the skip, and the closure check, catch a read set that misses a
 /// cell.
@@ -91,7 +90,7 @@ fn reads(ts: &TransitionSystem, i: usize) -> VarSet {
     let mut out = VarSet::new();
     ts.pred_reads(&inv.body, &mut out);
     out.extend(inv.binders.iter().map(|e| ts.entity(*e).exists));
-    if super::symmetry::dropped("rule_reads") {
+    if crate::lifecycle::planted::dropped("rule_reads") {
         let column = |v: &VarId| !matches!(ts.var(*v).kind, VarKind::Exists(_));
         if let Some(&v) = out.iter().rev().find(|v| column(v)) {
             out.remove(&v);

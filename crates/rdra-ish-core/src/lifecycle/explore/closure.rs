@@ -27,8 +27,8 @@
 //! that the reduction keeps the cone's verdicts (Lemma 6, which other run-time checks hold
 //! the reduction to). Either way the check shares the built system with the run (its initial
 //! states, its effects through `each_successor`, and `eval`), so a fault of the builder or of
-//! the evaluator still passes it (residual risk 1 of docs/theory/README.md). It reads no run
-//! up to symmetry (`OrbitRun`), and `verify` skips a run past `CLOSURE_STATES` states or
+//! the evaluator still passes it (residual risk 1 of docs/theory/README.md). `verify`
+//! skips a run past `CLOSURE_STATES` states or
 //! `CLOSURE_MOVES` moves.
 
 use std::collections::HashSet;

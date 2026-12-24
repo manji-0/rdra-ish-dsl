@@ -1,8 +1,7 @@
 //! The run-time certificate that a built system is in the slot syntax the Lean proofs take
-//! (claims A8 and A18 of docs/theory/claims.md): `proofs/lean/RdraIsh/SymActions.lean`'s
-//! `WF` and `Built`, which `SymActModel.lean::local_`, `::shape` and `::new_writes` and
-//! `SymActions.lean::step_comm` assume, read field by field off each action. Every build
-//! checks it at its end (`Builder::finish`), and a fault stops the build as a tool error: no
+//! (claim A8 of docs/theory/claims.md): `proofs/lean/RdraIsh/SymActions.lean`'s `WF` and
+//! `Built`, which `SymActModel.lean::local_`, `::shape` and `::new_writes` assume, read
+//! field by field off each action. Every build checks it at its end (`Builder::finish`), and a fault stops the build as a tool error: no
 //! engine runs on a system the proofs do not cover.
 //!
 //! - `WF.guards` (`pwf`): every term of a guard reads a column or an owner on a row of its
@@ -341,7 +340,7 @@ fn effect_param(e: &Effect) -> Option<u8> {
 #[cfg(test)]
 impl super::Builder<'_> {
     pub(super) fn plant_syntax_fault(&mut self) {
-        use crate::lifecycle::explore::symmetry::dropped;
+        use crate::lifecycle::planted::dropped;
         use crate::lifecycle::types::{ModelRef, Site};
         if dropped("slot_syntax") {
             for a in &mut self.ts.actions {

@@ -529,7 +529,7 @@ fn check_lemmas() -> bool {
     cfg!(test) || std::env::var(CHECK_LEMMAS_ENV).is_ok_and(|v| v == "1")
 }
 
-/// The faults a test may plant in the proof (`symmetry::dropped`): a wrong comparison, a false
+/// The faults a test may plant in the proof (`planted::dropped`): a wrong comparison, a false
 /// lemma kept, a refuted rule kept as if proved, the kept lemmas left out of K, and the
 /// encoding narrowed below the native step (`encode::step_faults`).
 #[cfg(not(kani))]
@@ -573,7 +573,7 @@ fn certify(
     reached: &[mine::Reached],
     proof: &mut Proof,
 ) {
-    use crate::lifecycle::explore::symmetry::dropped;
+    use crate::lifecycle::planted::dropped;
     if proof.proved() == 0 && proof.lemmas.is_empty() {
         return;
     }
@@ -1881,7 +1881,7 @@ mod tests {
         use std::collections::BTreeSet;
 
         use super::super::*;
-        use crate::lifecycle::explore::symmetry::witnesses::dropping;
+        use crate::lifecycle::planted::dropping;
         use crate::lifecycle::tests::model_from;
         use crate::lifecycle::types::Bounds;
         use crate::lifecycle::Scope;

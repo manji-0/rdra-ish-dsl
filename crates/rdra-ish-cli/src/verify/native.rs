@@ -1,4 +1,4 @@
-use super::bfs::{about, crowded, stopped_by, BfsCone};
+use super::bfs::{crowded, stopped_by, BfsCone};
 use super::jobs::{Job, JobKind, PropertyJob, RunOn};
 use super::report::{class_note, run_line};
 use super::shared::Shared;
@@ -8,7 +8,7 @@ use crate::property_cone::{AfterPlain, ConeRun, PropertyCone, Verdict};
 use crate::tlc_output::Outcome;
 use rdra_ish_core::in_parallel;
 use rdra_ish_core::lifecycle::{
-    Caps, ComponentRun, Diag, Fairness, LassoFault, LiveRun, OnSet, OrbitRun, PropertyVerdict,
+    Caps, ComponentRun, Diag, Fairness, LassoFault, LiveRun, OnSet, PropertyVerdict,
     ReducedVerdict, RunEnd, StateDiag, TransitionSystem, WorkStop, MOST_STATES,
 };
 use rdra_ish_emit::tla::TlaNames;
@@ -96,12 +96,6 @@ impl Answer {
             Ok(PropertyVerdict::Undecided) => Answer::Stopped,
             Ok(PropertyVerdict::Fault(fault)) | Err(fault) => Answer::Fault(fault),
         }
-    }
-
-    /// `properties()[i]`, an `eventually` or `leads_to`, of `run`'s system on its stored
-    /// graph under `fairness` (`OrbitRun::decide_liveness`).
-    fn of_orbits(run: &OrbitRun, i: usize, fairness: Fairness) -> Answer {
-        Answer::from(run.decide_liveness(i, fairness))
     }
 
     pub(super) fn as_str(&self) -> &'static str {
@@ -248,23 +242,13 @@ impl Plain {
 /// reduced graph with the classes that can loop marked. When that does not decide, `Full` on
 /// the unreduced cone after the counterexample, and `WfNext` on the same unreduced graph.
 /// Also returns the vacuity the plain run shows.
-///
-/// With `orbits`, an `always` on a cone the sub-lifecycle reduction leaves whole runs up to
-/// instance symmetry instead (`always_up_to_symmetry`).
 fn native_property(
     ts: &TransitionSystem,
     p: &PropertyJob,
     caps: Caps,
-    orbits: bool,
     alone: bool,
 ) -> (Native, Option<Diag>) {
     let live = p.cone.kind.is_liveness();
-    if orbits {
-        return match live {
-            true => liveness_up_to_symmetry(ts, p, caps, alone),
-            false => always_up_to_symmetry(ts, p, caps),
-        };
-    }
     let plain = match live {
         true => Plain::of_live(ts, p, caps, alone),
         false => {
@@ -379,137 +363,6 @@ fn native_property_after(
     (out.decided(verdict), vacuous)
 }
 
-/// `p`, an `always`, on its cone explored up to instance symmetry: the first stored class
-/// that breaks it, its counterexample lifted to concrete states.
-fn always_up_to_symmetry(
-    ts: &TransitionSystem,
-    p: &PropertyJob,
-    caps: Caps,
-) -> (Native, Option<Diag>) {
-    let cone = &p.cone;
-    let mut out = Native {
-        decision: Decision::Decided(Outcome::Ok),
-        states: None,
-        notes: class_note(p.cone.lumped),
-        runs: Vec::new(),
-        found: None,
-        fault: None,
-        cone_capped: false,
-        work: None,
-        crowded: false,
-        counted: None,
-    };
-    let run = cone.reduced.clone().run_orbits(caps);
-    out.crowded = run
-        .diags()
-        .iter()
-        .any(|d| matches!(d.diag, StateDiag::MemoryCapReached { .. }));
-    let vacuous = ts.property_vacuity(p.index, &run);
-    super::bfs::symmetry_stats(&ts.properties()[p.index].name, &run);
-    out.notes
-        .push(format!("about {} states", about(run.estimate())));
-    let answer = match run.decide_always(cone.reduced_index) {
-        Some(Ok(PropertyVerdict::Holds)) => Answer::Verdict(Outcome::Ok, None),
-        Some(Ok(PropertyVerdict::Violated(d))) => Answer::Verdict(Outcome::Counterexample, Some(d)),
-        Some(Ok(PropertyVerdict::Undecided)) => Answer::Stopped,
-        Some(Ok(PropertyVerdict::Fault(fault)) | Err(fault)) => Answer::Fault(fault),
-        None => unreachable!("an always"),
-    };
-    out.runs.push((p.run_on(ConeRun::Plain), answer.outcome()));
-    match answer {
-        Answer::Verdict(outcome, found) => {
-            out.found = found;
-            match cone.after_plain(outcome) {
-                AfterPlain::Decided(verdict) => (out.decided(verdict), vacuous),
-                AfterPlain::NeedsWfNext => unreachable!("an always needs no WF_vars(Next)"),
-            }
-        }
-        Answer::Stopped => (out.capped(run.work_stop()), vacuous),
-        Answer::Fault(fault) => (out.faulty(&fault), vacuous),
-    }
-}
-
-/// `p`, an `eventually` or `leads_to`, on its cone explored up to instance symmetry with
-/// each edge's permutation kept (#212 phase 4), decided per binding on (stored state, binding)
-/// pairs: the `Plain` run, and on a cone the sub-lifecycle reduction leaves whole the `WfNext`
-/// run on the same graph when the `Plain` one finds a counterexample, as `native_property`
-/// runs them. On a reduced cone, a `Plain` counterexample asks for the `WF_vars(Next)` run on
-/// the reduced graph or for the unreduced cone (`native_property_after`), which this phase
-/// does not run up to symmetry: the property is decided plainly instead, and that run must
-/// find a counterexample too.
-fn liveness_up_to_symmetry(
-    ts: &TransitionSystem,
-    p: &PropertyJob,
-    caps: Caps,
-    alone: bool,
-) -> (Native, Option<Diag>) {
-    let cone = &p.cone;
-    let mut out = Native {
-        decision: Decision::Decided(Outcome::Ok),
-        states: None,
-        notes: class_note(p.cone.lumped),
-        runs: Vec::new(),
-        found: None,
-        fault: None,
-        cone_capped: false,
-        work: None,
-        crowded: false,
-        counted: None,
-    };
-    let run = cone.reduced.clone().run_annotated_orbits(caps);
-    out.crowded = run
-        .diags()
-        .iter()
-        .any(|d| matches!(d.diag, StateDiag::MemoryCapReached { .. }));
-    let vacuous = ts.property_vacuity(p.index, &run);
-    super::bfs::symmetry_stats(&ts.properties()[p.index].name, &run);
-    out.notes
-        .push(format!("about {} states", about(run.estimate())));
-    let first = Answer::of_orbits(&run, cone.reduced_index, Fairness::Plain);
-    out.runs.push((p.run_on(ConeRun::Plain), first.outcome()));
-    let found = match first {
-        Answer::Verdict(Outcome::Counterexample, found) => found,
-        Answer::Verdict(outcome, _) => {
-            return match cone.after_plain(outcome) {
-                AfterPlain::Decided(verdict) => (out.decided(verdict), vacuous),
-                AfterPlain::NeedsWfNext => unreachable!("only a counterexample asks for WfNext"),
-            };
-        }
-        Answer::Stopped => return (out.capped(run.work_stop()), vacuous),
-        Answer::Fault(fault) => return (out.faulty(&fault), vacuous),
-    };
-    if cone.is_reduced() {
-        drop(run);
-        let (plain, vacuous) = native_property(ts, p, caps, false, alone);
-        if plain.runs.first().and_then(|(_, o)| *o) == Some(Outcome::Ok) {
-            let mut plain = plain;
-            plain.fault = Some(
-                "the run up to symmetry finds a counterexample the plain run does not".to_string(),
-            );
-            plain.decision = Decision::Decided(Outcome::ToolError);
-            plain.found = None;
-            return (plain, vacuous);
-        }
-        return (plain, vacuous);
-    }
-    let wf =
-        p.wf.as_ref()
-            .expect("an eventually or leads_to has a WF module");
-    let second = Answer::of_orbits(&run, cone.reduced_index, Fairness::WfNext);
-    out.runs.push((p.run_on(ConeRun::WfNext), second.outcome()));
-    out.notes
-        .push(format!("{}: {}", wf.module, second.as_str()));
-    match second {
-        Answer::Verdict(outcome, again) => {
-            out.found = again.or(found);
-            let verdict = cone.after_wf(Outcome::Counterexample, outcome);
-            (out.decided(verdict), vacuous)
-        }
-        Answer::Stopped => (out.capped(run.work_stop()), vacuous),
-        Answer::Fault(fault) => (out.faulty(&fault), vacuous),
-    }
-}
-
 /// Under `RDRA_ISH_WF_REDUCED_STATS`, one line on stderr per run with `WF_vars(Next)` on a
 /// reduced cone: what it decided, and the divergence marks of the reduction, for measuring
 /// the trial of docs/formal-verification.md, "WF_vars(Next) on a reduced cone".
@@ -575,16 +428,12 @@ impl Native {
         self
     }
 
-    /// A counterexample that failed its own check, a search whose witness of no
-    /// counterexample failed its certificate, or a property that read otherwise on a state
-    /// and its image under the run's permutation.
+    /// A counterexample that failed its own check, or a search whose witness of no
+    /// counterexample failed its certificate.
     fn faulty(mut self, fault: &LassoFault) -> Native {
         self.fault = Some(match fault {
             LassoFault::Search(why) => {
                 format!("the search's witness of no counterexample fails its certificate ({why})")
-            }
-            LassoFault::Equivariance(why) => {
-                format!("the property reads otherwise on a state and its image ({why})")
             }
             _ => format!("the counterexample fails its own check ({fault:?})"),
         });
@@ -597,18 +446,13 @@ impl Native {
 /// `native_property` for every property job, side by side, `None` for a safety cone. A
 /// property whose plain answer `shared` holds, read off an earlier pass's run of its reduced
 /// cone (#209), goes on from there. A property whose runs met the memory limit beside others
-/// is decided again alone. Also returns the vacuous properties. Under `--symmetry always` an
-/// `always` on a cone the reduction leaves whole runs up to instance symmetry when `shared`
-/// holds no plain answer for it (`Shared::up_to_symmetry`).
+/// is decided again alone. Also returns the vacuous properties.
 pub(super) fn native_properties(
     ts: &TransitionSystem,
     jobs: &[Job],
     caps: Caps,
     shared: &mut Shared,
 ) -> (Vec<Option<Native>>, Vec<Diag>) {
-    let orbits: Vec<bool> = (0..jobs.len())
-        .map(|k| shared.up_to_symmetry(jobs, k))
-        .collect();
     let at: Vec<(usize, Option<Plain>)> = (0..jobs.len())
         .filter(|&k| matches!(jobs[k].kind, JobKind::PropertyCone(_)))
         .map(|k| (k, shared.plain[k].take()))
@@ -621,7 +465,7 @@ pub(super) fn native_properties(
     };
     let decide = |(k, plain): (usize, Option<Plain>), caps: Caps, alone: bool| match plain {
         Some(plain) => native_property_after(job(k), caps, plain, alone),
-        None => native_property(ts, job(k), caps, orbits[k], alone),
+        None => native_property(ts, job(k), caps, alone),
     };
     let ks: Vec<usize> = at.iter().map(|(k, _)| *k).collect();
     let ran = in_parallel(at, rdra_ish_core::jobs(), |job| decide(job, caps, false));

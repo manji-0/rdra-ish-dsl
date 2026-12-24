@@ -8,7 +8,7 @@
 //! A `verify` that writes no TLA+ module cuts every cone to its value classes before any run
 //! (`Caps::class_cut`), so the retry has nothing left to cut there. It is for a run under `-o`
 //! or `--with-tlc`, whose cones run whole, as TLC checks them. It runs last, after BFS, the
-//! havoc split, the run up to symmetry, the recheck of an unvouched counterexample, and the
+//! havoc split, the recheck of an unvouched counterexample, and the
 //! proof (`decide_by_proof`) have each had the cone, and only on a cone they all left undecided
 //! before a violation. A retry that does not decide leaves the cone's verdict and line as they
 //! were.

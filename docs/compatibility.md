@@ -316,9 +316,6 @@ minor release.
   lists may change or go away in any release.
 - **`verify --havoc-split`.** Experimental: the flag, which cones it splits, and what
   `RDRA_ISH_HAVOC_STATS` prints may change or go away in any release.
-- **`verify --symmetry`.** Experimental. Which cones run up to symmetry, and the
-  `(about <m> states)` they print, may change. The verdicts follow [Bounds](#bounds) as any
-  other run's do.
 
 ## Bounds
 

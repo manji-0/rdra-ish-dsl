@@ -161,8 +161,8 @@ impl Builder<'_> {
     /// (`plant_quantifier`): `semref_count` counts one more, and `semref_quant_link` drops the
     /// key a quantifier's rows are linked by.
     fn plant_reference_fault(&mut self) {
-        use super::explore::symmetry::dropped;
         use super::types::{GuardWhy, Rhs};
+        use crate::lifecycle::planted::dropped;
         if dropped("semref_owner_start") {
             for decl in &mut self.ts.vars {
                 if matches!(decl.kind, VarKind::Owner { .. }) && decl.start == Start::Any {

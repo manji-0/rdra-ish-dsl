@@ -11,7 +11,6 @@ mod edges;
 mod graph;
 mod liveness;
 mod moves;
-mod orbit;
 mod packing;
 pub(crate) use packing::{packed_bits, MOST_PACKED_BITS};
 #[cfg(feature = "perf")]
@@ -28,7 +27,6 @@ mod segments;
 mod step_cache;
 mod store;
 mod successor;
-pub(crate) mod symmetry;
 mod table;
 mod views;
 mod violations;
@@ -39,20 +37,15 @@ pub use bfs::MOST_STATES;
 pub use closure::{
     Closure, ClosureClause, ClosureFault, ClosureSkip, CLOSURE_MOVES, CLOSURE_STATES,
 };
-pub(crate) use edges::EdgeNums;
 pub use edges::{AnEdge, EdgeIter, Edges, Ends, Listed};
 pub use graph::{Adjacency, LabelledEdges};
-pub use liveness::{
-    EquiFault, EquiPart, LassoFault, ReducedVerdict, SearchClause, SearchFault, Spurious,
-};
-pub use orbit::{LabelledEdge, OrbitRun};
+pub use liveness::{LassoFault, ReducedVerdict, SearchClause, SearchFault, Spurious};
 pub(crate) use plan::Plans;
 pub use properties::{ExploredVerdict, PropertyVerdict};
 pub use reach::{Estimate, Layers};
 pub(crate) use step_cache::StepCache;
 pub(crate) use store::binding_bytes;
 pub use store::{store_bytes, Held, Shape};
-pub use symmetry::{LeftOut, Rule as SymmetryRule, Symmetry};
 
 use std::collections::BTreeSet;
 
@@ -141,20 +134,6 @@ pub struct Caps {
     /// `entity_view` reads: `check`, `states` and the emitters, on an entity's cone. A run
     /// that gathers none has no pattern to count, so `patterns` does not stop it (#251).
     pub views: bool,
-    /// The sub-lifecycle of a reduced cone whose plain run stops at the memory limit runs
-    /// again up to `H`, the instance symmetry that keeps what the quotient reads (#212 phase
-    /// 2; `verify --symmetry always`), where `Classes::of` reduces nothing
-    /// otherwise.
-    pub s_up_to_h: bool,
-    /// Test-only: such a sub-lifecycle runs up to `H` at once, with no plain run first, so
-    /// that the samples at small bounds reach the path and its twin. Only a test build or a
-    /// `shadow` build can set it (`forcing_s_up_to_h`, `RDRA_ISH_FORCE_S_UP_TO_H`).
-    pub(crate) force_s_up_to_h: bool,
-    /// An entity cone of `verify`'s entity pass whose plain run stops at the memory limit
-    /// runs again up to instance symmetry, its edges' permutations kept, and its state-model
-    /// findings are read on that run when it completes (#212 phase 4; `verify --symmetry
-    /// always`).
-    pub entity_orbits: bool,
     /// A reduction keeps its TLA+ tables (`Reduction::tla_cells`) under `TLA_CELL_BUDGET`,
     /// past which it is built without inputs or not at all: on for every system TLC gets
     /// (`export`, `verify -o` and `--with-tlc`), off for a `verify` that writes no module,
@@ -220,9 +199,6 @@ impl Caps {
             deadline: None,
             stop_when_all_violated: false,
             views: true,
-            s_up_to_h: false,
-            force_s_up_to_h: false,
-            entity_orbits: false,
             cell_budget: true,
             class_cut: ClassCut::Off,
             work: None,
@@ -235,24 +211,6 @@ impl Caps {
     /// These caps, with `states` as the state cap.
     pub const fn with_states(self, states: usize) -> Self {
         Caps { states, ..self }
-    }
-
-    /// These caps, with a run of a sub-lifecycle that stops at the memory limit run again up
-    /// to `H` (`s_up_to_h`).
-    pub const fn with_s_up_to_h(self, on: bool) -> Self {
-        Caps {
-            s_up_to_h: on,
-            ..self
-        }
-    }
-
-    /// These caps, with an entity cone that stops at the memory limit run again up to
-    /// instance symmetry (`entity_orbits`).
-    pub const fn with_entity_orbits(self, on: bool) -> Self {
-        Caps {
-            entity_orbits: on,
-            ..self
-        }
     }
 
     /// These caps, with the symbolic engine's work budget (`work`).
@@ -280,18 +238,6 @@ impl Caps {
     /// These caps, with a cone's choices cut to value classes (`class_cut`).
     pub const fn with_class_cut(self, class_cut: ClassCut) -> Self {
         Caps { class_cut, ..self }
-    }
-
-    /// Test-only: these caps, with a sub-lifecycle run up to `H` at once (`force_s_up_to_h`).
-    /// A `shadow` build also reads `RDRA_ISH_FORCE_S_UP_TO_H` for it; a release build has
-    /// neither.
-    #[cfg(any(test, feature = "shadow"))]
-    pub const fn forcing_s_up_to_h(self) -> Self {
-        Caps {
-            s_up_to_h: true,
-            force_s_up_to_h: true,
-            ..self
-        }
     }
 
     /// These caps, for a run whose caller reads no entity view: it gathers no pattern, so the
@@ -398,16 +344,13 @@ struct SetReads {
     property: Option<PropertyRead>,
 }
 
-/// What a reader of state predicates and action labels reads of a run, plain or up to
-/// symmetry (`OrbitRun`): the stored states, whether the run reached all of them, its
-/// diagnostics, and what the edges an action labels reach. Each such reader is sound on
-/// a run up to symmetry, since a state predicate that reads every row has one value on a
-/// whole class, and an action labels an edge of the stored graph exactly when it labels one
-/// of the plain graph.
+/// What a reader of state predicates and action labels reads of a run, explicit or on the
+/// symbolic engine's set: the stored states, whether the run reached all of them, its
+/// diagnostics, and what the edges an action labels reach.
 pub trait StoredRun {
     fn system(&self) -> &TransitionSystem;
     fn stored(&self) -> &States;
-    /// The run reached every state, or every class.
+    /// The run reached every state.
     fn whole(&self) -> bool;
     fn diagnostics(&self) -> &[Diag];
     fn evaluated(&self) -> &Checks;
@@ -469,27 +412,6 @@ impl StoredRun for ComponentRun {
         (set.vacuous.iter())
             .find(|(t, _)| *t == target)
             .map(|(_, d)| d.clone())
-    }
-}
-
-impl StoredRun for OrbitRun {
-    fn system(&self) -> &TransitionSystem {
-        OrbitRun::system(self)
-    }
-    fn stored(&self) -> &States {
-        self.states()
-    }
-    fn whole(&self) -> bool {
-        self.complete()
-    }
-    fn diagnostics(&self) -> &[Diag] {
-        self.diags()
-    }
-    fn evaluated(&self) -> &Checks {
-        self.checks()
-    }
-    fn step_ends(&self, act: ActId, binders: &[EntId]) -> Ends {
-        OrbitRun::step_ends(self, act, binders)
     }
 }
 
@@ -734,14 +656,6 @@ pub(crate) struct Moves {
     /// The successor of every move, `width` bytes each.
     next: Vec<u8>,
     width: usize,
-    /// Under symmetry: each successor's canonical form, `width` bytes each, and what
-    /// canonicalizing it found (`canonicalize`).
-    canon: Vec<u8>,
-    found: Vec<symmetry::Canonical>,
-    /// Under symmetry: per successor, the permutation that takes it to its canonical form,
-    /// `Group::slots` bytes each, for a run that keeps its edges' permutations (#212 phase 4).
-    perm: Vec<u8>,
-    perm_width: usize,
     /// What the reduced step reuses from one state to the next.
     pub(crate) reduced: super::reduce::StepBuffers,
 }
@@ -759,10 +673,6 @@ impl Moves {
             param_ends,
             next,
             width,
-            canon,
-            found,
-            perm,
-            perm_width,
             reduced: _,
         } = self;
         acts.clear();
@@ -770,10 +680,6 @@ impl Moves {
         param_ends.clear();
         next.clear();
         *width = 0;
-        canon.clear();
-        found.clear();
-        perm.clear();
-        *perm_width = 0;
     }
 
     pub fn push(&mut self, act: ActId, params: &[u8], next: &StateSlice) {
@@ -800,45 +706,6 @@ impl Moves {
             self.acts[i],
             &self.params[from..self.param_ends[i]],
             &self.next[i * self.width..(i + 1) * self.width],
-        )
-    }
-
-    /// Canonicalizes the successors of the moves from `from` on, in a worker.
-    /// A `shadow` build holds each form to `symmetry/reference.rs`.
-    pub(crate) fn canonicalize(
-        &mut self,
-        ts: &TransitionSystem,
-        group: &symmetry::Group,
-        canon: &mut symmetry::Canon,
-        from: usize,
-    ) {
-        let w = self.width;
-        self.canon.resize(self.len() * w, 0);
-        self.perm_width = group.slots;
-        for i in from..self.len() {
-            let (next, out) = (
-                &self.next[i * w..(i + 1) * w],
-                &mut self.canon[i * w..(i + 1) * w],
-            );
-            let found = canon.canonical(group, next, out);
-            symmetry::check(ts, group, next, out, found);
-            self.found.push(found);
-            self.perm.extend_from_slice(canon.perm());
-        }
-    }
-
-    /// The permutation that takes move `i`'s successor to its canonical form, after
-    /// `canonicalize`.
-    pub(crate) fn perm(&self, i: usize) -> &[u8] {
-        &self.perm[i * self.perm_width..(i + 1) * self.perm_width]
-    }
-
-    /// Move `i`'s canonical successor and what canonicalizing it found, after
-    /// `canonicalize`.
-    pub(crate) fn canonical(&self, i: usize) -> (&[u8], symmetry::Canonical) {
-        (
-            &self.canon[i * self.width..(i + 1) * self.width],
-            self.found[i],
         )
     }
 
@@ -993,25 +860,6 @@ struct Bfs<'t, 'p> {
     charge: Option<Charge>,
     peak_admitted: u64,
     layers: Layers,
-    /// The group a run up to symmetry stores canonical forms under (`run_orbits`); `None`
-    /// for a plain run.
-    group: Option<&'t symmetry::Group>,
-    /// The reader thread's canonicalizer: for the initial states and the chunks it expands.
-    canon: symmetry::Canon,
-    /// Under symmetry: the index in `edges` of each orbit self-edge, a move into the class
-    /// of its own source, which is stored as a loop but is a real step.
-    orbit_self: EdgeNums,
-    orbits: symmetry::Orbits,
-    /// Under symmetry, for a run whose readers follow a binding along its edges (#212 phase
-    /// 4): each edge's permutation, from its concrete successor to the stored target.
-    perms: Option<orbit::EdgePerms>,
-}
-
-/// What a run up to symmetry found beside its plain run's result.
-pub(crate) struct OrbitParts {
-    pub(crate) orbit_self: EdgeNums,
-    pub(crate) orbits: symmetry::Orbits,
-    pub(crate) perms: Option<orbit::EdgePerms>,
 }
 
 impl TransitionSystem {
@@ -1036,48 +884,35 @@ impl TransitionSystem {
             stop_when_all_violated: false,
             ..caps.without_views()
         };
-        self.bfs_on(
-            caps,
-            Checks::none(),
-            Threads::Shared,
-            None,
-            false,
-            Some(cap),
-        )
-        .0
+        self.bfs_on(caps, Checks::none(), Threads::Shared, Some(cap))
+            .0
     }
 
     /// `run_checking` with `threads` workers. The run does not depend on the number: the
     /// states, the edges, and the findings come out in the order one thread finds them.
     fn run_on(self, caps: Caps, checks: Checks, threads: Threads) -> ComponentRun {
-        let (mut run, violations, _) = self.bfs_on(caps, checks, threads, None, false, None);
+        let (mut run, violations) = self.bfs_on(caps, checks, threads, None);
         run.trace_violations(&violations);
         run
     }
 
-    /// The BFS of `run_on`, up to the symmetry of `group` when there is one, with where each
-    /// violation was seen; the violations' traces are not filled in.
+    /// The BFS of `run_on`, with where each violation was seen; the violations' traces are not
+    /// filled in.
     fn bfs_on<'p>(
         self,
         caps: Caps,
         checks: Checks,
         threads: Threads,
-        group: Option<&symmetry::Group>,
-        annotate: bool,
         projection_cap: Option<&'p mut ProjectionCap<'p>>,
-    ) -> (ComponentRun, Vec<(usize, Reach)>, OrbitParts) {
+    ) -> (ComponentRun, Vec<(usize, Reach)>) {
         crate::shadow_assert!(
             !caps.stop_when_all_violated || checks == Checks::All,
             "a run that stops once every check fails evaluates every check"
         );
         #[cfg(feature = "perf")]
         let clock = perf::Clock::start();
-        let mut bfs = Bfs::new(&self, caps, &checks, group);
+        let mut bfs = Bfs::new(&self, caps, &checks);
         bfs.projection_cap = projection_cap;
-        if annotate {
-            let g = group.expect("only a run up to symmetry keeps edge permutations");
-            bfs.perms = Some(orbit::EdgePerms::new(g));
-        }
         bfs.go(threads);
         bfs.seen.check_rows(&bfs.states);
         let kept = bfs.kept();
@@ -1085,10 +920,6 @@ impl TransitionSystem {
         let peak = bfs.bytes_with_one_more().max(peak_admitted);
         if let Some(charge) = &mut bfs.charge {
             charge.shrink_to(kept);
-        }
-        if let Some(perms) = &mut bfs.perms {
-            perms
-                .truncate(usize::try_from(bfs.steps.moves()).expect("the moves of a run it holds"));
         }
         let Bfs {
             states,
@@ -1102,9 +933,6 @@ impl TransitionSystem {
             violations,
             charge,
             layers,
-            orbit_self,
-            orbits,
-            perms,
             ..
         } = bfs;
         let run = ComponentRun {
@@ -1130,15 +958,7 @@ impl TransitionSystem {
         };
         #[cfg(feature = "perf")]
         perf::line(&run, clock, caps.stop_when_all_violated);
-        (
-            run,
-            violations,
-            OrbitParts {
-                orbit_self,
-                orbits,
-                perms,
-            },
-        )
+        (run, violations)
     }
 }
 

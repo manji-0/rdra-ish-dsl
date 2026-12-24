@@ -213,16 +213,6 @@ impl EdgeNums {
         }
     }
 
-    /// Whether `n` is one of the numbers.
-    pub(crate) fn contains(&self, n: u64) -> bool {
-        let at = self.partition_point(|m| m < n);
-        at < self.len() && self.get(at) == n
-    }
-
-    pub(crate) fn iter(&self) -> impl Iterator<Item = u64> + '_ {
-        (0..self.len()).map(|i| self.get(i))
-    }
-
     /// The bytes the numbers take once `more` are pushed; at eight bytes a number when the
     /// next push, of `next`, widens them, so the memory limit sees the widening before it
     /// happens.
@@ -734,7 +724,7 @@ pub(crate) struct StepEnds {
 pub struct Ends {
     /// A move of the step's action was read.
     pub ran: bool,
-    /// One of those moves changes the state (`s' ≠ s`, an orbit self-edge included). A
+    /// One of those moves changes the state (`s' ≠ s`). A
     /// stuttering step is not checked against the assert (D17), so a step that only ever
     /// stutters leaves the assert saying nothing.
     pub moved: bool,
@@ -853,7 +843,8 @@ mod tests {
                 nums.is_wide(),
                 cfg!(feature = "wide-edges") || x > u64::from(u32::MAX)
             );
-            assert_eq!(nums.iter().collect::<Vec<_>>(), want[..=i], "after {x}");
+            let read: Vec<u64> = (0..nums.len()).map(|k| nums.get(k)).collect();
+            assert_eq!(read, want[..=i], "after {x}");
         }
         for probe in [
             0,
@@ -865,7 +856,6 @@ mod tests {
             1 << 40,
             u64::MAX,
         ] {
-            assert_eq!(nums.contains(probe), want.contains(&probe), "{probe}");
             assert_eq!(
                 nums.partition_point(|x| x < probe),
                 want.partition_point(|&x| x < probe)

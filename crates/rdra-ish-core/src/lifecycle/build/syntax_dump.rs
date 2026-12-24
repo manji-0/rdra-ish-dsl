@@ -1,13 +1,13 @@
 //! A built system in the slot syntax of `proofs/lean/RdraIsh/SymActions.lean`, as one
 //! certificate for the Lean checker of proofs/lean (`lake exe syntax-check`,
 //! `RdraIsh/SyntaxCert.lean`, sound by `RdraIsh/SyntaxCheck.lean::check_sound`): what
-//! `slot_syntax_faults` reads (each action's params, guards and effects) and what `Hyp` reads
-//! (the classes `Group::of` forms and lets move, each entity's class and birth, each owner's
-//! parent, base and start). The test `dump_syntax_certificates` writes one per built system.
+//! `slot_syntax_faults` reads (each action's params, guards and effects) and the declarations they
+//! name (each entity's slots and birth, each owner's parent, base and start). The test
+//! `dump_syntax_certificates` writes one per built system.
 //!
 //! The dump renames and does not judge: it calls none of `slot_syntax_faults`' helpers, and
 //! the Lean checker computes each reference's entity itself. Ids are positions: an entity
-//! by `EntId::index`, a class by its index in `Group::classes`, an action by its index, a
+//! by `EntId::index`, which is its class of slots too, an action by its index, a
 //! column by its position among the vars of a row that are not its existence (`Column`,
 //! `Prop`, `Run`, `Raised`, in var order), an owner by its position among the `Owner` vars.
 //! What it renames:
@@ -32,7 +32,6 @@
 
 use serde_json::{json, Value as Json};
 
-use crate::lifecycle::explore::symmetry::Group;
 use crate::lifecycle::types::{
     At, Birth, CmpOp, Domain, Effect, EntId, Param, ParamRole, Pred, Rhs, Start, Term, VarId,
     VarKind,
@@ -53,13 +52,6 @@ struct Dump<'a> {
     ts: &'a TransitionSystem,
     slot: Vec<Slot>,
     outside: Vec<String>,
-    /// For a check: the first binder's param, and how many binders there are. A guard has
-    /// none.
-    base: usize,
-    top: usize,
-    /// The checks the syntax has no form for (a slot term of an existence, as a presence
-    /// goal reads): they are left out of `checks`, and their reads stay read.
-    unchecked: Vec<String>,
 }
 
 fn op(op: CmpOp) -> &'static str {
@@ -87,7 +79,6 @@ impl Dump<'_> {
         match at {
             At::Param(p) => json!(["p", p]),
             At::Next(p) => json!(["n", p]),
-            At::Bound(b) if usize::from(b) < self.top => json!(["p", self.base + usize::from(b)]),
             At::Bound(b) => {
                 let b = usize::from(b);
                 json!(["b", if b < depth { depth - 1 - b } else { b }])
@@ -266,62 +257,6 @@ impl Dump<'_> {
     }
 }
 
-impl Dump<'_> {
-    /// A predicate outside guards, read on one state with the rows `params` and then
-    /// `binders` bound: a binder becomes the param after the last of `params`.
-    fn check(
-        &mut self,
-        what: &str,
-        pred: &Pred,
-        params: &[Param],
-        binders: &[EntId],
-    ) -> Option<Json> {
-        (self.base, self.top) = (params.len(), binders.len());
-        let met = self.outside.len();
-        let p = self.pred(pred, params, &mut binders.to_vec());
-        (self.base, self.top) = (0, 0);
-        if self.outside.len() > met {
-            let why = self.outside.split_off(met).join(", ");
-            self.unchecked.push(format!("{what}: {why}"));
-            return None;
-        }
-        let rows: Vec<usize> = (params.iter().map(|q| q.entity.index()))
-            .chain(binders.iter().map(|e| e.index()))
-            .collect();
-        Some(json!([rows, p]))
-    }
-
-    /// Every predicate outside guards that a verdict reads: invariants and their premises,
-    /// `after` assertions, and the predicates of properties and `can_reach`.
-    fn checks(&mut self) -> Vec<Json> {
-        let ts = self.ts;
-        let mut out = Vec::new();
-        for inv in ts.invariants() {
-            out.extend(self.check(&inv.name, &inv.body, &[], &inv.binders));
-            for premise in &inv.premises {
-                out.extend(self.check(&inv.name, &premise.pred, &[], &inv.binders));
-            }
-        }
-        for a in ts.after_asserts() {
-            for step in &a.steps {
-                let params = &ts.actions()[step.act.index()].params;
-                out.extend(self.check(&a.name, &step.post, params, &step.binders));
-            }
-        }
-        for p in ts.properties() {
-            for pred in p.preds() {
-                out.extend(self.check(&p.name, pred, &[], &p.binders));
-            }
-        }
-        for r in ts.reach_properties() {
-            for pred in r.preds() {
-                out.extend(self.check(&r.name, pred, &[], &r.binders));
-            }
-        }
-        out
-    }
-}
-
 fn role(r: ParamRole) -> Json {
     match r {
         ParamRole::New => json!("new"),
@@ -333,75 +268,6 @@ fn role(r: ParamRole) -> Json {
 }
 
 impl TransitionSystem {
-    /// The state's layout (where each entity's existence, each column of `cols` and each
-    /// owner of `owners` starts, the bytes of no entity, the state's length), and
-    /// `Group::apply` on four states of each row's domain, each under a permutation of every
-    /// class's slots drawn at random and under the rotation of every class by one slot.
-    #[allow(clippy::type_complexity)]
-    fn apply_samples(
-        &self,
-        group: &Group,
-        cols: &[VarId],
-        owners: &[VarId],
-    ) -> (
-        (Vec<usize>, Vec<usize>, Vec<usize>, Vec<usize>, usize),
-        Vec<Json>,
-    ) {
-        let exoff: Vec<usize> = self
-            .entities()
-            .iter()
-            .map(|e| self.offset(e.exists))
-            .collect();
-        let coff: Vec<usize> = cols.iter().map(|v| self.offset(*v)).collect();
-        let ooff: Vec<usize> = owners.iter().map(|v| self.offset(*v)).collect();
-        let free: Vec<usize> = (self.var_ids())
-            .filter(|v| self.var(*v).kind.entity().is_none())
-            .map(|v| self.offset(v))
-            .collect();
-        let len: usize = self
-            .var_ids()
-            .map(|v| self.slots_of(&self.var(v).kind))
-            .sum();
-        // A fixed linear congruential sequence, so the dump is the same on every run.
-        let mut seed: u64 = 0x2545_f491_4f6c_dd1d ^ len as u64;
-        let mut next = |m: usize| {
-            seed = seed
-                .wrapping_mul(6_364_136_223_846_793_005)
-                .wrapping_add(1_442_695_040_888_963_407);
-            (seed >> 33) as usize % m.max(1)
-        };
-        let mut samples = Vec::new();
-        for _ in 0..4 {
-            let mut s = vec![0u8; len];
-            for v in self.var_ids() {
-                let size = self.var(v).domain.size(self);
-                for k in 0..self.slots_of(&self.var(v).kind) {
-                    s[self.offset(v) + k] = u8::try_from(next(size)).expect("a byte");
-                }
-            }
-            let mut drawn = Vec::new();
-            let mut rotated = Vec::new();
-            for class in &group.classes {
-                let mut p: Vec<u8> = (0..class.slots)
-                    .map(|k| u8::try_from(k).expect("a slot"))
-                    .collect();
-                for i in (1..p.len()).rev() {
-                    p.swap(i, next(i + 1));
-                }
-                drawn.extend(p);
-                rotated.extend(
-                    (0..class.slots).map(|k| u8::try_from((k + 1) % class.slots).expect("a slot")),
-                );
-            }
-            for perm in [drawn, rotated] {
-                let mut out = vec![0u8; len];
-                group.apply(&perm, &s, &mut out);
-                samples.push(json!([perm, s, out]));
-            }
-        }
-        ((exoff, coff, ooff, free, len), samples)
-    }
-
     /// The system's certificate for `lake exe syntax-check` (see the module's doc).
     pub(crate) fn syntax_certificate(&self) -> Json {
         let (mut cols, mut owners) = (Vec::new(), Vec::new());
@@ -423,7 +289,6 @@ impl TransitionSystem {
                 VarKind::Exists(_) | VarKind::Now => Slot::None,
             })
             .collect();
-        let group = Group::of(self);
         let entity_of = |v: &VarId| match self.var(*v).kind {
             VarKind::Column { entity, .. }
             | VarKind::Prop { entity, .. }
@@ -441,9 +306,6 @@ impl TransitionSystem {
             ts: self,
             slot,
             outside: Vec::new(),
-            base: 0,
-            top: 0,
-            unchecked: Vec::new(),
         };
         let (mut params, mut guards, mut effs) = (Vec::new(), Vec::new(), Vec::new());
         for a in &self.actions {
@@ -458,20 +320,10 @@ impl TransitionSystem {
             let es: Vec<Json> = a.effects.iter().map(|e| dump.effect(e)).collect();
             effs.push(es);
         }
-        let checks = dump.checks();
-        let (layout, samples) = self.apply_samples(&group, &cols, &owners);
+        let entities = (0..self.entities().len()).map(EntId::at);
         json!({
-            "exoff": layout.0,
-            "coff": layout.1,
-            "ooff": layout.2,
-            "free": layout.3,
-            "len": layout.4,
-            "samples": samples,
-            "checks": checks,
-            "unchecked": dump.unchecked,
-            "n": group.classes.iter().map(|c| c.slots).collect::<Vec<_>>(),
-            "moves": group.classes.iter().map(|c| c.moves).collect::<Vec<_>>(),
-            "cls": group.class_of,
+            "n": entities.clone().map(|e| self.slots(e)).collect::<Vec<_>>(),
+            "cls": entities.map(EntId::index).collect::<Vec<_>>(),
             "pre": self.entities().iter().map(|e| e.birth == Birth::PreExisting).collect::<Vec<_>>(),
             "cent": cols.iter().map(entity_of).collect::<Vec<_>>(),
             "cbase": cols.iter().map(|v| self.var(*v).base.0).collect::<Vec<_>>(),

@@ -1,11 +1,8 @@
-// trap: a deleted row keeps its key, and a later step reads it, so the key must move with
-// its parent's row.
+// trap: a deleted row keeps its key, and a later step reads it.
 // Cancel deletes an item in its first step and flags, in its second, the shop the deleted
-// item's key names, which is the shop the item belonged to. Two items in two shops cancelled
-// flag two shops, and the mall allows one: the rule fails. Up to instance symmetry the shops
-// are sorted; a group that moved the shops but left a deleted item's key where it was would
-// flag whichever shop took that slot, store forms no run reaches, and lift a trace whose
-// second step does not flag the shop it names.
+// item's key names, which is the shop the item belonged to. Two items in two shops
+// cancelled flag two shops, and the mall allows one: the rule fails. A checker that reset a
+// deleted item's key would flag no shop, or the wrong one.
 // flags: --instances Mall=1
 // expect Quantifier_Mall_0: native=counterexample tlc=counterexample z3=refuted
 // expect DanglingKey_Item_Shop: native=ok tlc=ok z3=proved bfs=ok,ok,ok

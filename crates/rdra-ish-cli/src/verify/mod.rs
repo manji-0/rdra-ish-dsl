@@ -72,9 +72,7 @@ use crate::state_findings::{render_violation, Finding, TraceSource};
 use crate::tlc_output::Outcome;
 use anyhow::Result;
 use rdra_ish_core::lifecycle::prove::{unverified_z3_note, Z3};
-use rdra_ish_core::lifecycle::{
-    Built, Caps, ClassCut, QuotientCache, Scope, Symmetry, Target, WorkBudget,
-};
+use rdra_ish_core::lifecycle::{Built, Caps, ClassCut, QuotientCache, Scope, Target, WorkBudget};
 use rdra_ish_core::memory::MemoryPool;
 use rdra_ish_core::stack::spawn_scoped;
 use rdra_ish_core::{ResolvedProgram, SemanticModel};
@@ -138,8 +136,6 @@ pub struct Budget {
     pub prove: Option<Prove>,
     /// `--memory`, split between BFS and the TLC runs under `--with-tlc`.
     pub memory: VerifySplit,
-    /// `--symmetry`: which safety cones run up to instance symmetry.
-    pub symmetry: Symmetry,
     /// `--work`, else `work` under `[verify]`: the symbolic engine's work budget.
     pub work: Option<WorkBudget>,
     /// `--certify`: compare the system and its exact cones with the semantic reference
@@ -214,7 +210,6 @@ fn run_checks(
         deny_undecided,
         prove,
         memory,
-        symmetry,
         work,
         certify,
         havoc_split,
@@ -268,12 +263,6 @@ fn run_checks(
         max_states.unwrap_or(usize::MAX),
     )
     .without_views()
-    // Under `always`, a sub-lifecycle whose run stops at the memory limit runs
-    // again up to `H` (#212 phase 2): only a cone that stopped there changes.
-    .with_s_up_to_h(symmetry != Symmetry::Never)
-    // Under `always`, an entity cone that stops at the memory limit runs again up to
-    // symmetry (#212 phase 4): only a cone that stopped there changes.
-    .with_entity_orbits(symmetry != Symmetry::Never)
     // A run that writes modules, for `-o` or TLC, reduces under the TLA+ cell budget, so TLC
     // checks the cones BFS explores; one that writes none is not bounded by it (2026-12-06).
     .with_cell_budget(keep || with_tlc.is_some())
@@ -424,8 +413,8 @@ fn run_checks(
         // A cone the entity, safety and property passes share runs once (#209): the pass that
         // runs it first decides the later passes' jobs on its run.
         let covers = covering(&jobs);
-        let mut shared = Shared::new(&jobs, symmetry);
-        let wanted = shared.wanted(&jobs);
+        let mut shared = Shared::new(&jobs);
+        let wanted = Shared::wanted(&jobs);
         rdra_ish_core::perf::pass("entity_pass");
         let bfs = state_models(
             program,

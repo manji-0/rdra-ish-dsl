@@ -22,13 +22,13 @@ use std::collections::BTreeSet;
 
 use super::cone::{Cone, Target};
 use super::diag::{Diag, StateDiag};
-use super::explore::symmetry::dropped;
 use super::explore::LassoFault;
 use super::expr::{State, StateSlice};
 use super::trace::{ReplayError, Trace};
 use super::types::{Birth, Start, Value, VarKind};
 use super::TransitionSystem;
 use crate::lifecycle::narrow::id8;
+use crate::lifecycle::planted::dropped;
 
 impl TransitionSystem {
     /// The `(use case, event)` of each step whose action has a guard reading a raised mark

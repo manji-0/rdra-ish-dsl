@@ -259,7 +259,7 @@ impl Writer {
             let next = Table::new(buckets_for(cap));
             // A test that plants a growth that loses a row (`dropped("table_growth")`) leaves
             // the first index out.
-            let lost = u32::from(super::symmetry::dropped("table_growth"));
+            let lost = u32::from(crate::lifecycle::planted::dropped("table_growth"));
             for i in lost..id32(self.len) {
                 next.insert(hash_of(i), i);
             }

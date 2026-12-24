@@ -84,8 +84,7 @@ A job is **known** when BFS has finished a complete, plain run of the system the
 module prints, and **unknown** until then. Only a complete plain run counts:
 
 - not one stopped once every check failed (`Caps::until_all_violated`);
-- not one stopped at the memory limit or `--max-states`;
-- not one run up to symmetry, which counts orbits.
+- not one stopped at the memory limit or `--max-states`.
 
 A safety cone's count is the count of its `Cone_` module. A property cone's count is that of
 its plain (reduced) module. Its `_Full` and `_WF` follow-ups are larger, so the count is a

@@ -291,8 +291,8 @@ mod tests {
 
     use super::Clause;
     use crate::lifecycle::cone::{Cone, Seed, VarSet};
-    use crate::lifecycle::explore::symmetry::witnesses::dropping;
     use crate::lifecycle::explore::Caps;
+    use crate::lifecycle::planted::dropping;
     use crate::lifecycle::reduce::hypotheses::tests::plant_cones;
     use crate::lifecycle::reduce::partition::tests::model;
     use crate::lifecycle::reduce::split::Split;

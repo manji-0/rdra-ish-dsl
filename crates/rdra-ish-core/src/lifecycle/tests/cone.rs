@@ -585,7 +585,7 @@ fn a_step_that_changes_a_var_its_action_does_not_write_is_caught() {
 #[test]
 #[should_panic(expected = "which action_writes leaves out")]
 fn a_run_stops_at_a_write_action_writes_misses() {
-    crate::lifecycle::explore::symmetry::witnesses::dropping("action_writes", || {
+    crate::lifecycle::planted::dropping("action_writes", || {
         let ts = TransitionSystem::build(
             &load("samples/formal-verification/order.rdra"),
             Bounds::STATES,

@@ -1,10 +1,7 @@
-// trap: a pre-existing 1:1 child starts at its own parent's slot, so the two permute together.
+// trap: a pre-existing 1:1 child starts at its own parent's slot.
 // Accounts and their balances are master data: each balance starts linked to the account in
-// its own slot, at any tier and any amount. Freezing an account whose balance is high breaks
-// the rule after one step. Up to instance symmetry the account and its balance are one row
-// of one class; a group that sorted the accounts and the balances apart would store an
-// initial state whose balances name other slots, which is no initial state, and the lifted
-// counterexample would not start where the model starts.
+// its own slot, at any tier and any amount. Freezing an account whose balance is high
+// breaks the rule after one step.
 // expect MultiForbidden_Account_0: native=counterexample tlc=counterexample z3=refuted
 // expect Unique_Balance_Account: native=ok tlc=ok z3=proved bfs=ok,ok,ok
 variation Tier "等級" {

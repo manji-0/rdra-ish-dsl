@@ -460,7 +460,7 @@ const UNIVERSE_TV: usize = 200_000;
 
 /// A bounded check that skips its closure (`Leaves`), for the consistency check's plant only.
 fn planted_open() -> bool {
-    super::explore::symmetry::dropped("refines_inv_open")
+    crate::lifecycle::planted::dropped("refines_inv_open")
 }
 
 impl Transfer {

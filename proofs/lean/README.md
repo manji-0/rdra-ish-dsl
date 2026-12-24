@@ -1,35 +1,31 @@
-# Lean proofs of the reduction and symmetry theorems
+# Lean proofs of the reduction theorems
 
 <!-- derived-from ../../docs/theory/cones.md#the-reduction-by-an-independent-sub-lifecycle -->
-<!-- derived-from ../../docs/theory/cones.md#instance-symmetry -->
 <!-- derived-from ../../docs/theory/cones.md#wf_varsnext-on-a-reduced-cone -->
 <!-- derived-from ../../docs/theory/semantics.md#temporal-properties -->
 <!-- derived-from ../../docs/theory/semantics.md#verdicts -->
 <!-- derived-from ../../docs/theory/native.md#the-check -->
 
-This directory holds a Lean 4 project. It proves parts of Theorems A8, A15, A18, A20, A21 and A23 of
-[cones.md](../../docs/theory/cones.md) from their hypotheses, Lemma 5 from Definition 3,
-Lemma 6 from Definition 4, and Theorem A18's commutation from (G1)–(G6). The theorems of A8 and the
-others are stated over abstract transition systems; Lemmas 5 and 6 are stated over a model of
-the cone by its actions
+This directory holds a Lean 4 project. It proves parts of Theorems A8 and A15 of
+[cones.md](../../docs/theory/cones.md) from their hypotheses, Lemma 5 from Definition 3, and
+Lemma 6 from Definition 4. The theorems of A8 and the others are stated over abstract
+transition systems; Lemmas 5 and 6 are stated over a model of the cone by its actions
 ([Definition 3 and Lemma 5 over actions](#definition-3-and-lemma-5-over-actions),
-[Definition 4 and Lemma 6 over actions](#definition-4-and-lemma-6-over-actions)), and A18's
-commutation over a model of the cone by its slots
-([Theorem A18 over slots](#theorem-a18-over-slots)). The action model of Lemmas 5 and 6 is
-read off that slot model, and `Local`, a hypothesis of both lemmas, is derived from its syntax
+[Definition 4 and Lemma 6 over actions](#definition-4-and-lemma-6-over-actions)). That action
+model is read off a model of the cone by its slots ([The slot model](#the-slot-model)), and
+`Local`, a hypothesis of both lemmas, is derived from its syntax
 ([One model of the actions](#one-model-of-the-actions)), and so are Lemma 6's other
 hypotheses but Lemma 5 (a)(b), the split's inputs and step (a)
 ([Lemma 6's hypotheses from the syntax](#lemma-6s-hypotheses-from-the-syntax)). N9 of
 [native.md](../../docs/theory/native.md#the-check), the liveness search by fair components,
-and the same search on the pairs of a run up to symmetry are stated over abstract
-transition systems too ([The liveness searches](#the-liveness-searches)). None of them reads
-the Rust code. Three executables check what the code computes
+is stated over abstract transition systems too
+([The liveness searches](#the-liveness-searches)). None of them reads the Rust code. Three
+executables check what the code computes
 ([Checking the code's sets with Lean](#checking-the-codes-sets-with-lean)): `lemma5-check`
 checks the sets of each split against Lemma 5, `partition-check` checks each partition
 of a flat run of `X` against (B1)–(B3) and the run against the shape of `X`, and
 `syntax-check` checks each built system and cone against the slot syntax the proofs of A8
-and A18 assume (`WF`, `Built`, `Hyp`, and (G1) of its predicates outside guards), and
-`Group::apply` on sampled states against the model's `act`.
+assume (`WF`, `Built`).
 
 ## The deep embedding
 
@@ -187,20 +183,17 @@ elan installs it on the first build. `nix develop` provides elan; `nix shell nix
 does too.
 
 **No Mathlib.** The project imports only Lean's core, and the executables `lemma5-check` and
-`syntax-check` also import `Lean.Data.Json`, which ships with Lean. The proofs need five things:
+`syntax-check` also import `Lean.Data.Json`, which ships with Lean. The proofs need four things:
 
 - reachability as an inductive predicate;
 - paths through a set of states;
 - existentials;
-- a group action given by its laws;
-- finiteness, for A15's and A23's pigeonhole steps, given as a `List` that holds every
-  reachable state (and, for A23, every element of each `G_s`), with core's list membership
-  lemmas (`List.mem_cons`, `List.mem_flatMap`, `List.mem_map`).
+- finiteness, for A15's pigeonhole step, given as a `List` that holds every reachable state,
+  with core's list membership lemmas (`List.mem_cons`, `List.mem_flatMap`, `List.mem_map`).
 
-All five are a few lines each. Mathlib would add its compiled cache, a download of
+All four are a few lines each. Mathlib would add its compiled cache, a download of
 thousands of files, to every CI run that misses the cache. Pinning it would also tie the
-toolchain to Mathlib's releases. The group laws are fields of `Sym`, so
-`Equiv.Perm`, `Subgroup` and `MulAction` are not needed.
+toolchain to Mathlib's releases.
 
 ## What each theorem proves
 
@@ -212,10 +205,6 @@ toolchain to Mathlib's releases. The group laws are fields of `Sym`, so
 | `a8_dbsb` | `Reduction.lean` | A8 (Theorem B) | From Lemma 5 (a)(b), Lemma 6 (both halves), the shape of `X` (a silent edge keeps the input bytes, a rise keeps `S`) and (B1)–(B3) with a representative per block: `(t, s) ~ (t, B(x(t, s)))` is a divergence-blind stuttering bisimulation between `C` and the reduced cone `R` built by `reduced`, and it preserves `(t, obs s)`. |
 | `a8_holds_iff` | `Reduction.lean` | A8, consequence 1 | An invariant over `T_v ∪ obs` holds on `C` iff it holds on `R`. |
 | `holds_of_reduced` | `Reduction.lean` | A8, point 1, the inclusion | An invariant that holds on `R` holds on `C`. The proof uses only the `C ⇒ X` half of Lemma 6 (`Lemma6Fwd`), which is the half that the stub-param bug (P67) broke. |
-| `a18_dbsb` | `Symmetry.lean` | A18 | `s ≈ g(s)` for `g ∈ G_s` is a bisimulation of a system with itself. The hypotheses are the conclusions of A18's first sentence. |
-| `Sym.sub` | `Symmetry.lean` | A20 | A family of subgroups of `G_s` is again a symmetry when it is closed under the group operations, preserved by its own elements, and kept along steps. |
-| `quotient_covers`, `quotient_sound` | `Symmetry.lean` | A18, its last sentence | The run that stores `can(t) = π(t)(t)` for every successor `t`, with `π(t) ∈ G_t`, reaches an image of every reachable state, and only images of reachable states. |
-| `quotient_holds_iff` | `Symmetry.lean` | A21, for invariants | An invariant whose value is the same on `s` and `g(s)` for every `g ∈ G_s` gets the plain run's verdict on that quotient. Any member of the orbit serves, as A21 needs. |
 | `LTS.wfNext_iff` | `Behaviour.lean` | D20 | `WF_vars(Next)` holds on a behaviour iff it stays forever only at states that no step leaves. |
 | `recurrent_segment` | `Behaviour.lean` | A15, the pigeonhole | A sequence over the states of a list has, after any index, a segment `[n₀, m)` with `ρ m = ρ n₀` in which every later step of the sequence occurs. |
 | `LTS.lasso_of_behaviour` | `Behaviour.lean` | A15, native.md's lassos | On a system whose reachable states lie in a list, a behaviour that satisfies `Fair_P`, stays forever only where `stop` holds and violates `□(trig ⇒ ◇goal)` folds into a lasso (a prefix and a cycle) with the same four properties. |
@@ -223,7 +212,7 @@ toolchain to Mathlib's releases. The group laws are fields of `Sym`, so
 | `silentCycle_of_divergence` | `Fairness.lean` | A15, case (i) | A behaviour of `C` that keeps its image at `(t, c)` and still changes state infinitely often gives a cycle of silent edges of `X` between different states of `c`. |
 | `a15_image`, `a15_behaviour`, `a15` | `Fairness.lean` | A15 | Under A8's hypotheses (Lemma 6 both ways), finitely many reachable states of `X` and `R`, and `hloop` (every block with such a silent cycle can loop): if no lasso of `R` that satisfies `Fair_P` and stays forever only where no move leaves or the class can loop violates the property, `C` satisfies it under `Fair_P ∧ WF_vars(Next)`. `a15_image` is the map of a counterexample of `C` to one of `R`. |
 | `ExampleFair.silent_cycle`, `ExampleFair.eventually_flag` | `FairnessExample.lean` | none | A cone whose one block holds a silent cycle (a toggle) and whose fair `T_a` action sets a flag: every hypothesis of `a15` is discharged and the run's verdict proved, so `eventually flag` holds under `WfNext` although `C` can toggle forever. |
-| `Example.flag_after_s`, `ExampleSym.sorted_quotient` | `Example.lean` | none | Concrete systems that discharge every hypothesis of `a8_holds_iff` and of `quotient_holds_iff`, so the hypotheses are jointly satisfiable. The A8 instance is small: its partition is the identity, it has no rises and its input bytes are constant. `ExampleRise` is the A8 instance that exercises (B2), (B3) and the rises. |
+| `Example.flag_after_s` | `Example.lean` | none | A concrete system that discharges every hypothesis of `a8_holds_iff`, so the hypotheses are jointly satisfiable. The instance is small: its partition is the identity, it has no rises and its input bytes are constant. `ExampleRise` is the A8 instance that exercises (B2), (B3) and the rises. |
 | `BranchSim.stutterSim`, `BranchBisim.dbsb` | `Branching.lean` | A8, the labels | A divergence-blind branching bisimulation (a visible step is matched by silent steps through states related to the source, then one step with the same label; only a silent step may stutter) is a divergence-blind stuttering bisimulation once the labels are forgotten. |
 | `edges_of_branchSim`, `edges_iff_of_branchBisim` | `Branching.lean` | A8, consequence 2 | Under such a bisimulation that keeps the observation and relates the initial states both ways, the two sides have the same reachable edges by source observation, visible label and target observation (`Edges`). |
 | `path_of_stutterSim`, `canLeave_of_stutterSim`, `stuck_iff_of_dbsb`, `canLeave_all_iff_of_dbsb` | `Branching.lean` | A8, consequence 3 | For an irreflexive change relation `ch`, a reachable state from which no path takes an edge that changes the observation by `ch` (`Stuck`, D25's *stuck*) exists on one side iff on the other, and "no reachable state is stuck" has the same verdict on both. |
@@ -246,28 +235,12 @@ toolchain to Mathlib's releases. The group laws are fields of `Sym`, so
 | `ExampleRise.merged_block`, `rise_changes_input`, `exit_through_block` | `ExampleRise.lean` | none | The instance's partition merges two reachable states `a`, `b` of `X` joined by a silent edge; a reachable `T_a` step changes the input byte and is matched by a rise; the silent exit from `a` crosses its own block through `b`, since `a` has no silent edge into the block of `c`. |
 | `ExampleRise.bisim`, `c_after_flag`, `edges`, `stuck`, `flag_leads_to_c`, `bisim_staged`, `nested_flat` | `ExampleRise.lean` | none | Every hypothesis of `a8_branching`, `a8_holds_iff`, `a8_edges_iff`, `a8_stuck_iff`, `a8_plain_iff`, `a8_staged` (with a rise table and stages) and `a8_nested` (depth zero) is discharged on that instance, with an `S_a` action that reads the input. |
 | `ExampleRise.inner_map` | `ExampleRise.lean` | none | `a8_innerMap` applies to the same cone, its `T_a` step taken as a rise, and the inner map it gives sends two different reachable states to one: `InnerMap` holds of a map that merges states. No instance of a tower of depth one or more is built. |
-| `takes_act`, `enabled_act` | `SymmetryLiveness.lean` | A23, fairness transfer | For `g ∈ G_s`, the step `g(s) → g(s')` takes `g(f)` iff `s → s'` takes `f` (D20 with τ), and `g(f)` is enabled at `g(s)` iff `f` is enabled at `s`. |
-| `ARun.lift`, `project`, `Framed.fair_iff`, `Framed.stops_iff`, `Framed.violates_iff` | `SymmetryLiveness.lean` | A23, N12 | An annotated run of the quotient (stored states `r n`, concrete successors `t n`, permutations `p n ∈ G_{t n}`, `r (n+1) = p n (t n)`) lifts through the accumulated frame `Θ (n+1) = p n · Θ n` to a behaviour of `M`, and a behaviour projects to the canonical run. Through a frame, thread fairness, the stops and the violation for the moved binding are `Fair_P`, `StopsOnly` and `Violates` of the behaviour. |
-| `a23_lift`, `a23_project`, `a23_iff` | `SymmetryLiveness.lean` | A23, on runs | A property holds for every binding under `Fair_P` and a stop rule the group preserves iff no annotated run of the canonical quotient that is thread-fair and stops only where the rule allows violates it for any binding. |
-| `project_lasso`, `a23` | `SymmetryLiveness.lean` | A23 | With the reachable states in a list and every `G_s` finite, the same with annotated lassos on the quotient's side: the projection of a concrete lasso is an annotated lasso. |
-| `ARun.mem_const`, `order_exists`, `lasso_closure` | `SymmetryLiveness.lean` | A23, N12, lasso closure | On a quotient cycle every stored state has the same group, which holds every permutation of the cycle; an element of a finite `G_s` has a power `d > 0` that acts as the identity on states, instances and bindings at once; `d` copies of the cycle, for such a power of its composite, close the lift. |
-| `threadFair_iff_pieces` | `SymmetryLiveness.lean` | A23, thread pieces | On an annotated lasso a thread is periodic, and it is fair iff within one period it takes its instance or meets a stored state where the instance is not enabled. |
-| `restrict_liveHolds_iff`, `a23_on` | `SymmetryLiveness.lean` | A18, A23, reachable states | With commutation only on a set `W` that holds the initial states and is closed under steps and every `G_s` (`SymOn`), `M` restricted to `W` has a `Sym` with `M`'s verdicts, and `a23` holds for it. |
-| `ExampleSymLive.plain_ok`, `ExampleSymLive.quotient_ok`, `ExampleSymLive.one_copy_open`, `ExampleSymLive.two_copies_close` | `SymmetryLivenessExample.lean` | none | Two interchangeable instances, each with a bit its fair action toggles, and the swap: every hypothesis of `a23` is discharged, the plain verdict of `eventually` is proved and `a23` gives the quotient's. The quotient cycle `(F,F) → (F,T) → (F,F)` has the swap as its composite; its lift does not close after one copy and does after two. |
-| `ExampleReachOnly.reach_only_counterexample` | `SymmetryLivenessExample.lean` | none | A system whose steps commute with `G_s` on its reachable states, with a canonical form in the orbit and an invariant the group preserves, where the invariant holds on the plain run and fails on the canonical quotient, which stores an unreachable image. So commutation on reachable states is not enough. |
 | `LTS.accepts_iff`, `LTS.accepts_iff_lasso`, `LTS.liveHolds_iff_not_accepts` | `Search.lean` | N9 | On a system whose reachable states lie in a list, N9's search (`Accepts`: a reachable trigger state in `N` reaches, by edges of `E_N`, a stop or a state of a fair component) accepts iff some behaviour, and iff some lasso, satisfies `Fair_P`, stays forever only where the stop rule holds, and violates `□(trig ⇒ ◇goal)`. So the property holds (D21) iff the search does not accept. |
 | `LTS.lasso_of_accepts`, `LTS.FairComp.cycle`, `LTS.lasso_of_cycle` | `Search.lean` | N9, (⇐) | A fair component holds a closed walk of `E_N` that takes every edge between two of its states; the prefix, the path to the end and that walk, or a stutter at a stop, fold into a lasso with the four properties. |
 | `LTS.accepts_of_behaviour` | `Search.lean` | N9, (⇒) | A fair violating behaviour reaches a segment it repeats: a stop if the segment is one state, else a fair component, since an instance enabled on the whole component is enabled forever and so taken by a step inside it. |
 | `LTS.liveHolds_plain_iff`, `LTS.liveHolds_wfNext_iff`, `LTS.isStop_true_iff`, `LTS.isStop_moves_iff` | `Search.lean` | N9, the stop rules | Under `Plain` the stop rule is `True`; under `WfNext` it is `¬ Moves`, and a state with no move has no enabled instance, so the code's test of `¬ Moves` alone is the stop. |
 | `a15_search` | `Search.lean` | A15 | `a15` with the run's verdict read as "N9's search on `R` under `LoopingStop` does not accept"; `ReducedRunOk` follows from it by N9 on `R`. |
-| `TEdge.reverse`, `Conn.star` | `SearchSym.lean` | A23, thread pieces | Inside a strongly connected component of the pairs, a thread edge can be walked back: the edge and a path of pairs back close a walk whose composite permutation lies in one finite `G_s` and has a power that acts as the identity. So a piece of the thread graph (connected with the direction forgotten) is strongly connected. |
-| `threadsCovered_iff`, `fairPComp_iff_code` | `SearchSym.lean` | A23, the code's pieces | The code's criterion, union-find over the nodes of enabled instances with a node marked when an edge of the component takes its instance or joins it to a node whose instance is not enabled, holds iff every piece of the full thread graph holds a covered node. |
-| `FairPComp.cover_one`, `FairPComp.cover`, `run_of_parts`, `behaviour_of_oAccepts` | `SearchSym.lean` | A23, the search (⇐) | In an accepted component every thread has a walk to a covered node; one such walk per instance enabled at the end pair, each from where the previous ones left it, is a loop whose every round covers every thread. The stored path, the path of pairs and that loop round and round (or a stutter at a stop pair) are an annotated run that `a23_lift` carries to a fair violating behaviour of `M`. |
-| `oAccepts_of_lasso`, `oAccepts_of_behaviour` | `SearchSym.lean` | A23, the search (⇒) | A fair violating lasso of `M`, seen through frames kept on stutters, is a sequence of pairs that repeats; it ends at a stop pair or in a component with a cycle, and a piece with no covered node would hold a thread of the lasso that is always enabled and never taken. |
-| `oAccepts_iff`, `liveHolds_iff_not_oAccepts`, `oAccepts_iff_accepts`, `not_oAccepts_iff_lassos` | `SearchSym.lean` | A23, N9 | With `a23`'s hypotheses and a list of the fair instances enabled at each state, the orbit search accepts iff some binding has a fair violating behaviour of `M`, iff N9's search on `M` accepts for some binding; it does not accept iff no thread-fair violating annotated lasso of the canonical quotient exists, the quotient side of `a23`. |
-| `quotient_restrict_W`, `restrict_rEdge_iff`, `restrict_lists` | `SearchSym.lean` | A23, N9, the closed set `W` | With commutation on a closed set `W` (`SymOn`), the stored states of the canonical quotient of `M` restricted to `W` lie in `W`, where the restriction has `M`'s real edges; the lists of reachable states and enabled instances given on `M` serve the restriction. |
-| `liveHolds_iff_not_oAccepts_on`, `oAccepts_on_iff`, `oAccepts_on_iff_accepts`, `not_oAccepts_on_iff_lassos`, `LiveEqui.withStop`, `liveHolds_wfNext_iff_not_oAccepts_on` | `SearchSym.lean` | A23, N9 | The theorems above with `SymOn` in place of `Sym`: the orbit search on `M` restricted to `W` does not accept iff the property holds on `M` for every binding, iff N9's search on `M` accepts for no binding, iff no thread-fair violating annotated lasso of the restricted quotient exists. Under `WF_vars(Next)` the search's stop is `¬ Moves` of the restriction. |
-| `ExampleFair.search_ok`, `ExampleFair.eventually_flag_search`, `ExampleSymLive.orbit_ok`, `ExampleSymLive.plain_search_ok` | `SearchExample.lean` | none | On the A15 and A23 examples the searches do not accept, and `a15_search` gives `C`'s verdict from the search on `R`. |
+| `ExampleFair.search_ok`, `ExampleFair.eventually_flag_search` | `SearchExample.lean` | none | On the A15 example the search on `R` does not accept, and `a15_search` gives `C`'s verdict from that. |
 
 ## What the hypotheses are
 
@@ -296,8 +269,8 @@ The proofs assume the following hypotheses and do not derive them:
   representative is entered under its block and the input bytes it ends at. Every build
   certifies it on each run of `X` (`rise_faults`). The table holds exactly the rises of each
   block's first state, the code's representative, under the input bytes they end at and with
-  the block they enter. This is `RiseTable` literally when `X` has no inner reduction and is
-  not run up to `H`. Otherwise the check reads the inner run or the orbit graph.
+  the block they enter. This is `RiseTable` literally when `X` has no inner reduction.
+  Otherwise the check reads the inner run.
 - **The nested case** (`InnerMap`, `Tower`, for `a8_nested`). Each level's inner run is
   related to the level above by an inner map, which `a8_innerMap` derives from that level's
   own A8 hypotheses. The seeds `reduced_in` gets in `Classes::of` are `obs` and the rises.
@@ -311,26 +284,6 @@ The proofs assume the following hypotheses and do not derive them:
   `rep(B x) ∈ Reach(X) ∩ B x`. `Sweep.stable_of_cert` derives it from the run-time
   certificate, `partition/certificate.rs::stable`, on a complete run of a flat `X`
   ([below](#the-partition-certificate-and-monotone-variables)).
-- **A18's commutation** (`Sym`). This covers:
-  - every `g ∈ G_s` maps a step `s → t` to the step `g(s) → g(t)`, and `g ∈ G_t`;
-  - `G_{g(s)} = G_s`;
-  - (G3).
-
-  `Sym` assumes it on every state. `SymOn` assumes it on a set `W` that holds the initial
-  states and is closed under steps and every `G_s`, which the quotient's stored states need;
-  reachable states alone do not suffice (`ExampleReachOnly.reach_only_counterexample`).
-  `SymActions.lean` derives a `SymOn` from (G1)–(G6), with `W` the states whose absent rows
-  hold base values ([below](#theorem-a18-over-slots)).
-- **A23's extra hypotheses** (`SymLive`, `LiveEqui`, `a23`).
-  - `G` acts on fair instances and on bindings, with the composition and inverse laws, and
-    moves a label of an instance to a label of the moved instance.
-  - The trigger and the stop rule read the same on `s` and `g(s)` for `g ∈ G_s`, with the
-    binding moved by `g`. For `WF_vars(Next)`'s stop rule, `¬ Moves`, `stop_moves_equi`
-    proves it. The goal reads the same on the states `after b`, a set that holds where the
-    trigger of `b` holds and that every step keeps: the states after a trigger, where (G6)
-    gives it.
-  - The canonical form is `can s = π(s)(s)` with `π(s) ∈ G_s`, any member of the orbit.
-  - For `a23`, the reachable states lie in a list and each `G_s` in a list (`FiniteGroups`).
 - **A15's extra hypotheses** (`a15`).
   - The reachable states of `X` and of `R` lie in lists (`LX`, `LR`). The model's
     bounds make both finite. A complete `R` graph is what the theorem's "`R`'s graph is
@@ -341,24 +294,15 @@ The proofs assume the following hypotheses and do not derive them:
     it on each explored run of `X` (`reduce/hypotheses.rs::loop_faults`), whether
     `partition.rs::divergence` set the marks or `s_cycles` left every class unmarked. The
     check peels the silent edges inside the unmarked classes. It is `hloop` literally on a
-    flat `X` not run up to `H`, and the same check on the stored graph otherwise. When `obs = ∅` a release build
+    flat `X`, and the same check on the stored graph otherwise. When `obs = ∅` a release build
     does not explore `X`, so there `s_cycles` is checked only in tests, on a plain run of `X`
     under the test's own caps; a run past them is skipped (`partition.rs::unobserved_loops`).
     When `s_cycles` is false, `Mono.no_silentCycle` derives `hloop` with no class marked
     from the monotone cells of `S` ([below](#the-partition-certificate-and-monotone-variables)).
-- **The searches** (`Accepts`, `OAccepts`; [below](#the-liveness-searches)).
+- **The search** (`Accepts`; [below](#the-liveness-searches)).
   - The searched graph is the system's step relation on its reachable states: a complete
-    run (N1), so `En`, `Moves` and `Tk` are those of `M`.
-  - The reachable states lie in a list (`L`, `LM`). The orbit search also needs every `G_s`
-    finite and, at each state, the fair instances enabled there in a list (`hΦ`); the code
-    keys a finite set of instances (`Product::keys`).
-  - The canonical form is a `Canon`: `can s = π(s)(s)` with `π(s) ∈ G_s`. Every call of
-    `Canon::canonical` checks that the `π(s)` it reports is in `G_s`
-    (`canon.rs::perm_fault`); that `π(s)` is a function of `s` is read from the code
-    (claims.md A21).
-  - The orbit search's theorems take the commutation on every state (`Sym`); their `_on`
-    forms (`oAccepts_on_iff`, `not_oAccepts_on_iff_lassos`) take it on a closed set `W` only
-    (`SymOn`), as `a23_on` does for `a23`.
+    run (N1), so `Enabled` and `Moves` are those of `M`.
+  - The reachable states lie in a list (`L`).
 - **The fairness model** (`Behaviour.lean`). A fair instance is a set of `T_a` labels (fair
   actions are `T_a` actions, Lemma 5 (e), assumed by giving instances on `Ta` only). A step
   takes an instance only when it changes the state (assumption τ of native.md). Behaviours
@@ -366,8 +310,8 @@ The proofs assume the following hypotheses and do not derive them:
 
 ## What is not covered
 
-- **The code.** No theorem here reads `Extended::build`, `restrict_to`, the folds,
-  `quotient_blocks`, `Group::apply` or `Canon::canonical`.
+- **The code.** No theorem here reads `Extended::build`, `restrict_to`, the folds
+  or `quotient_blocks`.
   - Lemma 6 is proved over the action model, whose `X` is built as `Extended::build` builds
     it. The fields of `Lemma6Hyp` are read from the code, and the model leaves out what
     [below](#what-the-lemma-6-model-leaves-out) lists. Over the slot model, `fold_of` and
@@ -375,13 +319,12 @@ The proofs assume the following hypotheses and do not derive them:
     Lemma 5 (a)(b) and step (a) is derived ([below](#lemma-6s-hypotheses-from-the-syntax));
     that those models are the code's is read from it. Reading the builder itself would need
     a deep embedding of it.
-  - (G1)–(G6) are stated over a slot-level model of the code's syntax
-    ([below](#theorem-a18-over-slots)). That the model's `act`, hypotheses and effects are
-    `Group::apply`, `breaks::scan` and `each_successor`, and that its read and write sets
-    are those of `action_reads` and `effect_writes`, is read from the code, not derived.
+  - The slot model is a model of the code's syntax ([below](#the-slot-model)). That its
+    effects are those of `each_successor`, and that its read and write sets are those of
+    `action_reads` and `effect_writes`, is read from the code, not derived.
     That each system the samples and the corpus build, numbered, is in that syntax and
-    meets `WF`, `Built` and `Hyp` with the classes `Group::of` lets move is checked by
-    `syntax-check` ([below](#the-slot-syntax-of-each-built-system)).
+    meets `WF` and `Built` is checked by `syntax-check`
+    ([below](#the-slot-syntax-of-each-built-system)).
   - (B1)–(B3) are certified at run time on each partition (claim A8, R).
     `Sweep.stable_of_cert` proves that a partition that passes the certificate is `Stable`,
     over a model of the check ([below](#the-partition-certificate-and-monotone-variables)).
@@ -440,10 +383,9 @@ The proofs assume the following hypotheses and do not derive them:
     and what that section leaves out of the code is left out here. The lift and replay of a
     candidate are run-time evidence, and the converse (a counterexample of the run is one of
     `C`) is not claimed.
-  - The nested case. Definition 5's cases 2 (an inner class that can loop) and 3 (an orbit
-    self-edge of `S` up to `H`), and the proof's (ii), need the inner reduction, which
-    Reduction.lean does not model.
-  - Case 4 (`obs = ∅`, `s_cycles` over `monotone_vars`). The proof's (iii) is proved:
+  - The nested case. Definition 5's case 2 (an inner class that can loop) and the proof's (ii)
+    need the inner reduction, which Reduction.lean does not model.
+  - Definition 5's case of `obs = ∅` (`s_cycles` over `monotone_vars`). The proof's (iii) is proved:
     `Mono.finite_changes_of_behaviour` (a cell whose steps follow an acyclic write graph
     changes finitely often), and `Mono.no_silentCycle` and `Mono.a15_monotone` (when every
     cell of `S` is monotone along the silent edges, `hloop` holds with no class marked).
@@ -456,13 +398,6 @@ The proofs assume the following hypotheses and do not derive them:
     unobserved `S` is one class for all input bytes, which is not (B1); `a15_monotone` holds
     for any partition, and the reading of the code's `R` as the reduced cone of the
     partition by input bytes, whose classes are a function of `T`, is not proved.
-- **A23, the rest of the theorem.**
-  - The run's search is the abstract one of
-    [The liveness searches](#the-liveness-searches): `not_oAccepts_iff_lassos` and
-    `not_oAccepts_on_iff_lassos` make its verdict `a23`'s quotient side, and what that
-    section leaves out of the code is left out here.
-  - The entity-cone findings up to symmetry (`state_model_findings`) and deadlocks are not
-    stated.
 
 The sources hold no `sorry`, no `admit` and no `axiom`, and no statement is left unproved.
 
@@ -471,17 +406,7 @@ The sources hold no `sorry`, no `admit` and no `axiom`, and no statement is left
 <!-- derived-from ../../docs/theory/native.md#the-check -->
 
 `Search.lean` states the check of N9 and proves that it decides `□(trig ⇒ ◇goal)` at one
-binding. `SearchSym.lean` does the same for the search a run up to symmetry makes on pairs of
-a stored state and a binding, and relates it to N9's search on `M` and to `a23`. Each
-definition is the predicate the code computes; the table names where.
-
-The definitions take the system from the symmetry. With the commutation only on a closed set
-`W` (`SymOn`), the search is stated on `M` restricted to `W`, with `SymOn.toSym`. That is the
-graph the code stores for `M`: every stored state lies in `W` (`quotient_restrict_W`), and
-from a state of `W` the restriction has `M`'s real edges, enabled instances and taken
-instances (`restrict_rEdge_iff`, `restrict_enabled_iff`, `restrict_takes_iff`). The theorems
-whose names end in `_on` compare its verdict with `M`'s, and `SymActSearch.lean` composes
-them with A18 from (G1)–(G6).
+binding. Each definition is the predicate the code computes; the table names where.
 
 | Lean (`RdraIsh.`) | File | Code (`crates/rdra-ish-core/src/lifecycle/explore/`) |
 |---|---|---|
@@ -490,41 +415,20 @@ them with A18 from (G1)–(G6).
 | `LTS.FairComp` | `Search.lean` | `liveness.rs::ComponentRun::avoid`: a component of two or more states in which every instance enabled at all of its states is taken by an edge inside it |
 | `LTS.IsStop` | `Search.lean` | `liveness.rs::ComponentRun::avoid`, `liveness.rs::StopRule`: the stops under `Plain`, `WfNext` and `Looping` |
 | `LTS.Accepts` | `Search.lean` | `liveness.rs::ComponentRun::avoid` (the backward walk from the stops and fair components) and `liveness.rs::ComponentRun::liveness_search` (the start) |
-| `REdge`, `pn`, `tn` | `SearchSym.lean` | `orbit/liveness.rs::OrbitRun::is_real`, `orbit/liveness.rs::Product::target`, `orbit/liveness.rs::Product::moved` |
-| `PN`, `PEdge`, `SameP` | `SearchSym.lean` | `orbit/liveness.rs::Product::search`: the goal-free pairs, the real edges between two of them, and the components of that graph |
-| `Candidate` | `SearchSym.lean` | `orbit/liveness.rs::Product::search`: a component of two or more pairs, or one pair with a real edge to itself |
-| `En`, `TEdgeE`, `CoveredE`, `ThreadsCovered` | `SearchSym.lean` | `orbit/liveness.rs::Product::enabled`, `orbit/liveness.rs::Product::threads_covered` |
-| `PStop`, `OAccepts` | `SearchSym.lean` | `orbit/liveness.rs::Product::search`: the stop pairs, the backward walk and the start |
-
-In `orbit/liveness.rs::Product::threads_covered`, the mark of a node into which an edge comes
-from a pair where no enabled instance moves to it is the third case of `CoveredE`; the move of
-an instance is a bijection, so this is the pair where the instance's preimage is not enabled.
 
 Not modelled:
 
 - Tarjan's algorithm (`graph.rs::Adjacency::components`): a component is mutual
-  reachability. Each run checks the plain search's components, fair flags, stops and
-  backward walk against the criterion instead (`liveness/certify.rs::ComponentRun::search_faults`,
-  N9's certificate), and the orbit search's the same way on pairs, with each component whose
-  flag is off checked to be strongly connected (`orbit/liveness/certify.rs::Product::search_faults`,
-  A23's certificate), an argument on paper only.
+  reachability. Each run checks the search's components, fair flags, stops and backward walk
+  against the criterion instead (`liveness/certify.rs::ComponentRun::search_faults`, N9's
+  certificate). That its clauses give the criterion is an argument on paper only.
 - N10, the cut at `expanded` of a capped graph (`open`, `s < expanded`): the graph is complete.
   The certificate recomputes the cut from `expanded`.
 - The choice of binding (the first triggered state in BFS order) and of start: the
   verdicts quantify over all.
 - The bit sets and sorted lists that hold `always`, `taken` and the enabled instances.
-- The permutation of an edge. `pn` and `tn` move a pair and an instance by `π(t)` of the
-  edge's concrete successor; the code reads the permutation it stored for the edge
-  (`perms.id(k)`), which the annotated run sets to `π(t)` (`RunOf`).
-- A real edge. `REdge` asks `t ≠ r`; `is_real` asks that the stored target differ from `r` or
-  that the edge be an orbit self-edge. No theorem here shows that the two agree; cones.md
-  lists their agreement among the facts read from the code.
-- The counterexample the code builds (`walk`, `fair_loop`, the lasso lift and its
-  `MOST_COPIES`): the proofs build their own lasso, and the code's certifies itself at run
-  time (N11).
-- `imap`'s case for an action the reduction skips, which keeps the instance: the orbit
-  search on a reduced cone is outside the model, and its counterexample is decided again on
-  the plain runs (`cli/src/verify/native.rs::liveness_up_to_symmetry`).
+- The counterexample the code builds (`walk`, `fair_loop`): the proofs build their own lasso,
+  and the code's certifies itself at run time (N11).
 
 ## Definition 3 and Lemma 5 over actions
 
@@ -532,7 +436,7 @@ Not modelled:
 above. They model the cone system by its actions and prove Lemma 5 from Definition 3. With
 them, the hypothesis `Split` of `a8_dbsb` (Lemma 5 (a)(b)) is a theorem, `split_computed`,
 whose one hypothesis is `Local` (below). Lemma 5 (c)–(e) need `FoldData` as well. For the
-model read off the slot syntax of A18, `Local` is a theorem too
+model read off the slot syntax, `Local` is a theorem too
 ([One model of the actions](#one-model-of-the-actions)).
 
 The model (`Act.Model`):
@@ -686,7 +590,7 @@ scripts/check-lean-partitions.sh
 ```
 
 The script checks every partition `Classes::of_graph` computes on a flat run of `X` (no
-inner reduction, not up to `H`) while the cones of the samples, the domain samples and the
+inner reduction) while the cones of the samples, the domain samples and the
 engine corpus cases that build a model are reduced, at `Bounds::STATES` and
 `Bounds::VERIFY`. That is the walk of `every_quotient_passes_the_checks_of_its_hypotheses`,
 with each run of `X` capped at `RDRA_LEAN_RUNS_CAP` states (200,000 by default).
@@ -702,10 +606,9 @@ with each run of `X` capped at `RDRA_LEAN_RUNS_CAP` states (200,000 by default).
    - the initial states, the silent edges and the rises (`split_edges`).
 
    It counts the runs it leaves out, by reason: a run of an `X` under its own inner
-   reduction, whose states are inner classes; a run up to `H`, whose states are orbits; a
-   partition that is the identity, which `of_graph` turns down before it numbers classes; a
-   run the cap stopped, which is never partitioned; and an unobserved `S`, which is never
-   explored.
+   reduction, whose states are inner classes; a partition that is the identity, which `of_graph`
+   turns down before it numbers classes; a run the cap stopped, which is never partitioned;
+   and an unobserved `S`, which is never explored.
 2. `lake build` checks the soundness proof below and builds the executable
    `partition-check` (`PartitionCheckMain.lean`). It runs `PCert.Data.check`
    (`RdraIsh/PartitionCert.lean`) on each record, over arrays, and fails unless it accepts
@@ -734,7 +637,7 @@ with each run of `X` capped at `RDRA_LEAN_RUNS_CAP` states (200,000 by default).
 
 The walk partitions 182 flat runs, 60 of them distinct, 344,409 states in all, the largest
 85,154. It leaves out 78 nested runs, 24 identity partitions, 36 runs stopped at the cap and
-6 unobserved sub-lifecycles; no run is up to `H`. The dump is about 27 MB, most of it
+6 unobserved sub-lifecycles. The dump is about 27 MB, most of it
 silent edges. `partition-check` takes 1.0 s of CPU on it. In a release build the dump
 takes about 7 s, and the walk peaks at about 2.9 GB of memory; a debug build is much slower
 (about 170 s), so `RDRA_LEAN_RUNS_CAP=50000` suits a quick local run.
@@ -761,7 +664,7 @@ An accepted dump does not establish these:
 - **`PCert.Faithful`.** That equal numbers in a record mean equal `obs` values, `S` values
   and input bytes is read from the dump code, which numbers each projection as it first
   shows.
-- **The runs left out.** Nested runs, runs up to `H`, runs past a cap, and every run outside
+- **The runs left out.** Nested runs, runs past a cap, and every run outside
   this walk, user runs among them, are not checked. The shape is checked on the reachable
   part of `X` only: a step from a state no run reaches is not seen.
 - **The tools.** The Lean compiler, the Rust dump and the line parser of
@@ -772,27 +675,24 @@ An accepted dump does not establish these:
 
 ### The slot syntax of each built system
 
-<!-- constrained-by #theorem-a18-over-slots -->
+<!-- constrained-by #the-slot-model -->
 
 ```sh
 scripts/check-lean-syntax.sh
 ```
 
-`WF`, `Built` and `Hyp` ([Theorem A18 over slots](#theorem-a18-over-slots)) are predicates on
+`WF` and `Built` ([The slot model](#the-slot-model)) are predicates on
 the syntax of a system's actions, so the systems the code builds can be checked against them.
-Every build checks `WF` and `Built` in Rust (`build/syntax.rs::slot_syntax_faults`), and every
-group, once as `Group::leaving_out` forms it, against (G1)–(G4) and (G6) as cones.md states
-them (`explore/symmetry/spec.rs::faults`; a debug or `shadow` build panics with `shadow:`, a
-release build lets no class move). The script decides all three with a checker proved sound
+Every build checks both in Rust (`build/syntax.rs::slot_syntax_faults`). The script decides
+them with a checker proved sound
 in Lean, on every system the samples, the domain samples and the engine corpus cases build,
 at `Bounds::STATES` and `Bounds::VERIFY` (the walk of
 `every_cone_and_build_passes_its_certificate_on_the_whole_corpus`), and on every cone of each that a run reads,
-restricted as `restrict_to` restricts it, with the group the cone's own scan forms. It also
-decides the predicates outside guards and ties `Group::apply` to the model's `act`:
+restricted as `restrict_to` restricts it:
 
 1. The ignored Rust test `dump_syntax_certificates` writes one certificate per built system,
    one JSON object per line, equal certificates once (`build/syntax_dump.rs`). A certificate
-   holds the classes `Group::of` forms, with their slot counts and whether they move; each
+   holds one class per entity with its slot count; each
    entity's class and birth; each column's entity and base (a column is every var of a row
    but its existence: `Column`, `Prop`, `Run`, `Raised`); each owner's child, parent,
    optionality, base and start; and each action's params, guards and effects in the syntax
@@ -814,60 +714,31 @@ decides the predicates outside guards and ties `Group::apply` to the model's `ac
    What the syntax has no form for goes to the certificate's `outside` list, which the
    checker rejects: a slot term or a write of an existence or the clock, an owner
    `Transition`, and a negative `Int` literal.
-
-   The certificate also holds:
-   - `checks`: every predicate outside guards (an invariant's body and premises, an `after`
-     assertion, a property's link and formula predicates, a `can_reach`'s link and goal),
-     each with its rows as params, a binder becoming the param after the action's last. A
-     check the syntax has no form for (a slot term of an existence, as a presence goal
-     reads) goes to `unchecked`, which the checker ignores, and its reads stay read;
-   - the layout: where each entity's existence, each column and each owner starts in the
-     state (`TransitionSystem::offset`), the bytes of no entity, and the state's length;
-   - `samples`: `Group::apply` on four states, each byte drawn from its var's domain by a
-     fixed sequence, each under a permutation of every class's slots drawn from the same
-     sequence and under the rotation of every class by one slot: the permutation, the state
-     and the image the code computed.
 2. `lake build` checks the soundness proofs below and builds the executable `syntax-check`
-   (`SyntaxCheckMain.lean`). It reads the file with `Lean.Json` and runs `SCert.Data.check`
-   and `SCert.Data.checkGroup`, Boolean functions over numbers (`RdraIsh/SyntaxCert.lean`),
-   on each certificate. `checkGroup` decides that the layout reads each byte once
-   (`layout`), that each sample's image is `act` of its state, byte by byte (`act`), and that
-   each check is well typed and meets (G1) (`checks.wf`, `checks.g1`). It fails unless it
-   accepts all of them.
-3. Sixteen faults are planted in copies of the dump: four for `checkGroup` (an owner byte
-   of an image changed, two existences read at one offset, a check's column moved to another
-   entity's, a check comparing an owner of a moving class by `<`, rejected as `act`,
-   `layout`, `checks.wf` and `checks.g1`) and these twelve: a guard's column moved to another
+   (`SyntaxCheckMain.lean`). It reads the file with `Lean.Json` and runs `SCert.Data.check`,
+   a Boolean function over numbers (`RdraIsh/SyntaxCert.lean`), on each certificate. It fails
+   unless it accepts all of them.
+3. Seven faults are planted in copies of the dump: a guard's column moved to another
    entity's, an outer quantifier's slot read at the innermost one (the reading of `At::Bound`
    in the wrong order), an effect's column moved to another entity's, a `New` param's create
-   dropped, a run mark compared with its base, an owner of a moving class compared by `<`,
-   one written from a literal row, an identity start across two classes, a create's owner
-   writes dropped, a guard reading a `New` row's owner, a param's entity out of range, and an
+   dropped, a run mark compared with its base, a param's entity out of range, and an
    `outside` entry. Each must be rejected, and the rejection must name its clause
-   (`WF.guards`, `WF.effs`, `Built.new_create`, `Built.earlier_mark`, `Hyp.g1` to `Hyp.g4`, `Hyp.g6`,
-   `well-formed`, `syntax`).
+   (`WF.guards`, `WF.effs`, `Built.new_create`, `Built.earlier_mark`, `well-formed`,
+   `syntax`).
 
 The walk builds 2,338 systems and cones of 121 models: 30 samples and domain samples, and the
-91 engine corpus cases that build one, each at two bounds with its cones. The dump has 792
-distinct certificates, 556 of them cones', with 8,374 actions, 11,288 guards, 13,890
-effects, 5,443 checks (6 left out as `unchecked`) and 6,336 samples, about 2.4 MB. 396
-certificates have a class that moves, so the dump does not meet `Hyp` only by every class
-standing still; none has a class of more than one slot that its group leaves out. 82 guards
-read the slot of a quantifier other than the innermost, where the two counting orders
-differ, and the plant that flips one is rejected. Once the Rust test binary and the Lean
-project are built, the script takes about 7 seconds; `SymCheck.lean` and `SymDepth.lean`
-each take under a second of a cold Lean build.
+91 engine corpus cases that build one, each at two bounds with its cones. Some guards read the
+slot of a quantifier other than the innermost, where the two counting orders differ, and the
+plant that flips one is rejected.
 `scripts/check-lean-certificates.sh` runs it last, so CI's `formal-verify` job runs it with
 the release test binary it has already built.
 
 | Lean (`RdraIsh.`) | File | Claim | Statement |
 |---|---|---|---|
-| `SymAct.Fits.check_sound` | `SyntaxCheck.lean` | A8, A18 | A system over any types that fits a certificate `check` accepts meets `WF`, `Built` and `Hyp`. `Fits`: the numberings of its classes, entities, columns and owners are injective, and under them every field the three predicates read (`n`, `moves`, `cls`, `pre`, `cent`, `cbase`, `child`, `par`, `opt`, `obase`, `ostart`, each action's params, guards and effects) is the certificate's. |
-| `SymAct.Fits.local_of_check` | `SyntaxCheck.lean` | A8, `Local` | So its action model, over any lists of its entities, columns, owners and actions, meets `Local` (`Sys.local_`). `shape` and `new_writes` follow from the same `Built`, and `symOn` from `WF`, `Built` and `Hyp`. |
+| `SymAct.Fits.check_sound` | `SyntaxCheck.lean` | A8 | A system over any types that fits a certificate `check` accepts meets `WF` and `Built`. `Fits`: the numberings of its classes, entities, columns and owners are injective, and under them every field a certificate holds (`n`, `cls`, `pre`, `cent`, `cbase`, `child`, `par`, `opt`, `obase`, `ostart`, each action's params, guards and effects) is the certificate's. |
+| `SymAct.Fits.local_of_check` | `SyntaxCheck.lean` | A8, `Local` | So its action model, over any lists of its entities, columns, owners and actions, meets `Local` (`Sys.local_`). `new_writes` follows from the same `Built`. |
 | `SymAct.fits_sysOf` | `SyntaxCheck.lean` | none | The system `sysOf` read off a certificate fits it under the identity numberings, so `check_sound` is not vacuous. |
-| `SymAct.Fits.wf_of`, `SymAct.Fits.built_of`, `SymAct.Fits.hyp_of` | `SyntaxCheck.lean` | A8, A18 | The three parts of `check_sound`. `hyp_of` reads one clause of the well-formed part: every param's entity is in range, so an owner past the last names no row a create makes. |
-| `SymAct.Fits.check_inv` | `SymCheck.lean` | A18, (G6) outside guards | For a system that fits a certificate `checkChecksWf` and `checkChecksG1` accept, each of its checks has the same value at `(g(s), g(t))` and `g` of its rows as at `(s, t)`, for every `g ∈ G_s`, when every row it reads is not absent in `s` and `t` (`eval_mv` with every row an `Existing` param). |
-| `SymAct.act_tie` | `SymCheck.lean` | A18, Definition 6 | When `actOk` accepts a sample, the image decoded through the layout is `act g` of the decoded state on `sysOf d`, for every model permutation `g` that agrees with the sample's on the classes' slots. |
+| `SymAct.Fits.wf_of`, `SymAct.Fits.built_of` | `SyntaxCheck.lean` | A8 | The two parts of `check_sound`. |
 
 `check` is ordinary compiled code that the kernel never evaluates on the dump.
 `SyntaxCheckMain.lean` imports `SyntaxCert.lean`, and `SyntaxCheck.lean` proves the theorems
@@ -876,26 +747,15 @@ of the `check` defined there.
 An accepted dump does not establish these:
 
 - **`Fits` of the code.** That a certificate is the built system, renamed as listed above, is
-  read from the dump code. It shares the AST and `Group::of` with the run. `fits_sysOf`
+  read from the dump code. It shares the AST with the run. `fits_sysOf`
   shows a system over numbers fits; that the code's system, over its finite types of
   entities, columns, owners and actions, fits (what `local_of_check` needs) is part of that
   reading.
 - **The semantics.** That `each_successor` executes the syntax as `SymActions.lean`'s `lts`
   does and that `candidate_slots` filters by role before any guard are read from the code.
-  That `Group::apply` is `act` is checked on the samples only, eight per certificate, and
-  that `decode` reads the code's state as the model's is the dump's layout, read.
-  [Theorem A18 over slots](#theorem-a18-over-slots) lists where the model differs from the
-  code.
-- **A permutation for each sample.** `act_tie` holds for every model permutation that agrees
-  with a sample's; that one exists is what `permOk` decides (each class's block is a
-  bijection of its slots), and no theorem ties `permOk` to it.
-- **The presence gates.** `check_inv` holds where every row a check reads is not absent; that
-  the evaluators read a check only there (`expr.rs::find_violation`, `lasso.rs::triggers`,
-  `reach.rs`) is read from the code and tested by `explore/symmetry/g6.rs`.
-- **`X` and the groups `G_T` and `H`.** `X`, whose `Earlier { step: 0 }` parameters carry no
-  run mark, and the reduced cones and sub-lifecycles whose groups are `G_T` and `H` are not
-  dumped; the run-time check of every group covers them on each run. `hyp_fix` covers a
-  group that leaves out more classes than one that meets `Hyp`.
+  [The slot model](#the-slot-model) lists where the model differs from the code.
+- **`X`.** The extended sub-lifecycle, whose `Earlier { step: 0 }` parameters carry no run
+  mark, is not dumped, nor is a reduced cone.
 - **The runs left out.** User runs, and every model outside this walk, are not checked.
 - **The tools.** The Lean compiler, `Lean.Json`, the parser of `SyntaxCheckMain.lean` and the
   Rust dump are trusted.
@@ -984,7 +844,7 @@ the code:
   unfolded action, `Local` and Lemma 5 (c) give it.
 - `bind`: `bind_stub_params` runs.
 
-Over the slot model of [Theorem A18 over slots](#theorem-a18-over-slots), every field but
+Over [the slot model](#the-slot-model), every field but
 `lemma5` and `exact` is derived from the syntax, and `exact` from a bit the syntax defines
 ([Lemma 6's hypotheses from the syntax](#lemma-6s-hypotheses-from-the-syntax)).
 
@@ -1063,20 +923,14 @@ restriction drops (`restrict_to_mapped` drops a parameter on an entity outside `
 conjuncts that name it, which only frees the step), and the initial valuations, taken as the
 projections of the cone's.
 
-## Theorem A18 over slots
+## The slot model
 
-<!-- derived-from ../../docs/theory/cones.md#instance-symmetry -->
+`SymActions.lean` models the cone system by its slots: its actions are syntax, and its
+transition system is a function of that syntax (`Sys.lts`). The model (`SymAct.Sys`):
 
-`SymActions.lean` models the cone system by its slots and derives Theorem A18's commutation
-from (G1)–(G6). The model (`SymAct.Sys`):
-
-- entities in classes, each class with its slot count and whether the scan lets it move;
+- entities in classes, each class with its slot count;
 - a state gives each slot an existence (absent, present, deleted), each data column and each
   owner a value per slot, and the clock. An owner holds a parent slot or `null`;
-- a permutation per class that fixes the slots past the class's count. `G_s` is the
-  permutations that fix every absent slot and every slot of a class that does not move.
-  `act` is `Group::apply`: a slot's variables move with it, and an owner on a row that is
-  not absent is relabelled by its parent's permutation;
 - terms, predicates and effects after `lifecycle/types.rs`. A term reads at a parameter, at
   a parameter's slot in the successor, or at a quantifier's slot. Quantifiers range over the
   present slots of the pre-state. Effects are read pointwise: a location takes the last
@@ -1084,73 +938,27 @@ from (G1)–(G6). The model (`SymAct.Sys`):
 - a step binds each parameter by its role (`Existing`, `Parent`, `Triggered` a present slot,
   `New` the lowest absent slot, `Earlier` any slot), and each choice effect picks a value.
 
-`BaseAbsent`, the `W` of Theorem A18, is the set of states whose absent rows hold base values.
-
-| Lean (`RdraIsh.`) | File | Claim | Statement |
-|---|---|---|---|
-| `SymAct.Sys.act_mul`, `SymAct.Sys.mem_act` | `SymActions.lean` | Definition 6 | `act` composes, and `G_{g(s)} = G_s` for `g ∈ G_s`. |
-| `SymAct.Sys.eval_mv` | `SymActions.lean` | A18, predicates | Under (G1), (G6) and well-typedness, a predicate has the same value at `(s, t, p)` and `(g(s), g(t), g(p))` when the rows it may read an owner of are not absent. |
-| `SymAct.Sys.post_comm` | `SymActions.lean` | A18, effects | On `W`, the successor of `g(s)` under `g(p)` is `g` of the successor of `s` under `p`, by (G2) and (G4). |
-| `SymAct.Sys.step_comm`, `SymAct.Sys.mem_step` | `SymActions.lean` | A18 | A step from a state of `W` commutes with every `g ∈ G_s`, and a step keeps `g ∈ G_t` on every state. |
-| `SymAct.Sys.W_step`, `SymAct.Sys.W_act`, `SymAct.Sys.init_act` | `SymActions.lean` | A18, (G3) | `W` holds the initial states and is closed under steps and every `G_s`; (G3) closes the initial set under every `G_s`. |
-| `SymAct.Sys.symOn` | `SymActions.lean` | A18, A23 | These give the `SymOn` of `a23_on`, with `W` the base-absent states. |
-| `SymOn.quotient_reach_iff`, `SymAct.Sys.a18_holds_iff` | `SymActions.lean` | A18, A21 | The canonical quotient of a system reaches what the quotient of its restriction to `W` reaches; so an invariant that `G_s` preserves gets the plain run's verdict on the canonical quotient of the cone system. |
-| `SymAct.Sys.orbit_verdict`, `SymAct.Sys.orbit_accepts_iff`, `SymAct.Sys.orbit_verdict_wfNext` | `SymActSearch.lean` | A18, A23, N9 | Under `WF`, `Built` and `Hyp`, with the `SymOn` of `symOn`: the property holds on the cone system for every binding under `Fair_P` and a stop rule iff the orbit search does not accept, iff N9's search on the cone system accepts for no binding; under `WF_vars(Next)` too. No commutation outside `W` is assumed. |
-| `SymAct.Sys.fix`, `SymAct.Sys.hyp_fix` | `SymFix.lean` | A20 | `S.fix m` is `S` with the classes that move replaced by `m`. If `S` meets `Hyp` and `m` lets move only classes `S` lets move, `S.fix m` meets `Hyp`: each clause of (G1)–(G4) that a class breaks holds once the class does not move, and (G6) does not read `moves`. |
-| `Sym.quotient_depth`, `quotient_covers_in`, `quotient_sound_in` | `SymDepth.lean` | A18, least depth | Given a `Sym`, the class of a state holds a state the canonical quotient reaches in at most `d` steps (`LTS.ReachIn`) iff it holds a state `M` reaches in at most `d` steps; so a search that stores the quotient by depth stores each class first at its least depth. |
-| `SymOn.quotient_depth`, `SymAct.Sys.a18_depth` | `SymDepth.lean` | A18, least depth | The same for a `SymOn`, through the restriction to `W` (`restrict_reachIn_iff`, `SymOn.quotient_reachIn_iff`), and so for the cone system under `WF`, `Built` and `Hyp`. That `bfs.rs` stores the quotient by depth is read. |
-| `ExampleOffW.off_W_counterexample` | `SymActionsExample.lean` | none | Shops and orders, a creation that does not write the order's optional owner: every hypothesis of `step_comm` holds, and a step from a state outside `W`, with the absent order's owner on shop 0, has no image under the swap of the shops. |
-
 ### What these hypotheses are
 
 - **`WF`**: a term reads, and an effect writes, a column or an owner on a row of its own
   entity, and every parameter it names exists.
-- **`Built`**, what the builder gives and the scan does not check. A `New` parameter is
+- **`Built`**, what the builder gives. A `New` parameter is
   created by its action, and an `Earlier` parameter carries a run-mark conjunct `mark = k`
   whose base is not `k`. The `Earlier { step: 0 }` parameters of the extended sub-lifecycle
-  carry no such conjunct; they bind entities `H` leaves out.
-- **`Hyp`**, (G1)–(G4) and (G6) as `breaks::scan` states them. (G1): a term naming rows of a
-  class that moves is compared only by `=` or `≠` with a term naming rows of the same class
-  or with `null`, and appears in no `In`. (G2): an owner is written from a parameter of its
-  parent's class or from `null`, and an owner choice ranges over every row. A data column is
-  not written from the slot of a class that moves. (G3): an identity start couples its child
-  and parent classes, and a pre-existing row's owner starting at its base names no row. (G4):
-  a creation writes every owner of the created row whose base names a row. (G6): no guard
-  reads an owner on a `New` parameter in the pre-state. (G1)–(G4) also hold when the class
-  they name does not move, which is how the scan's leaving a class out enters them. (G6) does
-  not mention the group: the scan forbids the read only when the parent's class moves, so a
-  model whose parent class the scan leaves out is outside `Hyp`, and cones.md argues that case
-  on paper (Theorem A18, step 4).
-- **(G5)** is the semantics: a delete resets the row's columns (not its run marks) and keeps
-  its owners.
-- **Leaving a class out keeps `Hyp`** (`SymFix.lean::hyp_fix`): a system that meets `Hyp`
-  meets it with `moves` replaced by any `m` that lets move only classes it lets move. So the
-  classes `Group::leaving_out` leaves out on top of the scan's (`Rule::Reduced`,
-  `Rule::Observed`) keep `Hyp`, and with `WF` and `Built` the commutation of `step_comm`
-  holds for the smaller group (A20).
-- **Guards only.** Invariants, `after` assertions and properties are not steps of the model.
-  `SymCheck.lean::check_inv` gives each such predicate of a certificate its invariance where
-  its rows are not absent, and `a18_holds_iff` takes the invariance of its invariant under
-  `G_s` as a hypothesis. For the same reason `orbit_verdict` takes `LiveEqui`'s trigger
-  and goal parts, the fair instances and bindings with their actions (`SymLive`), the
-  canonical form (`Canon`), and lists of the reachable states, of each `G_s` and of the
-  enabled instances as hypotheses.
+  carry no such conjunct.
 
-Outside `W` the commutation can fail. Take an absent row whose optional owner names a row,
-created by a step that does not write that owner: the step from `g(s)` keeps the value and
-`g(t)` relabels it (`ExampleOffW.off_W_counterexample`).
+A delete resets the row's columns (not its run marks) and keeps its owners.
 
 The model differs from the code in these ways:
 
 - Effects are read in list order. `each_successor` applies the deletes after the other
   effects and the choices last, and it drops a choice on a deleted row.
 - A `Transition` is a choice among its arms from the pre-state value. Owner `Transition`s
-  are not in the syntax; the scan leaves their class out (`OwnerChoice`).
+  are not in the syntax.
 - The domain sizes of data columns are not checked, and `null` data values are not
   modelled.
 - The roles carry no data but `Earlier`'s step, which `roleOk` ignores. `Parent` and
   `Triggered` bind a present slot, and what else they ask is in the guard.
-- The reduced cone (`G_T`) and the run of `S` up to `H` (A22) are not modelled.
 
 ### One model of the actions
 
@@ -1185,10 +993,10 @@ owners and actions:
 | `SymAct.Sys.local_` | `SymActModel.lean` | Lemmas 5 and 6, `Local` | Under `Built`, the model meets `Local`. `Built` gives the one case the syntax alone does not: a `New` parameter's role conjunct reads its existence, which its create writes. |
 | `SymAct.Sys.guard_enc`, `SymAct.Sys.step_enc`, `SymAct.Sys.reach_enc` | `SymActModel.lean` | none | The model's guard on `enc s` is the step condition of `S.lts`, its steps from `enc s` are those of `S.lts` from `s`, and its reachable valuations are the reachable states read as valuations. |
 | `SymAct.Sys.split_computed`, `SymAct.Sys.shape`, `SymAct.Sys.new_writes` | `SymActModel.lean` | Lemma 5 (a)(b), Lemma 6 | The computed split of any anchor meets `Split` under `Built` alone; `Lemma6Hyp.shape` and `Lemma6Hyp.new_writes` hold of the model. |
-| `ExampleOffW.model_local` | `SymActionsExample.lean` | none | The system of `off_W_counterexample`, which meets every hypothesis of `step_comm`, meets `Local` as an action model. |
+| `ExampleOffW.model_local` | `SymActionsExample.lean` | none | Shops and orders, a creation that does not write the order's optional owner: the system is `Built`, so it meets `Local` as an action model. |
 
-So one model carries the hypotheses of A18 ((G1)–(G6), `WF`, `Built`) and the locality that
-Lemmas 5 and 6 assume. What stays outside:
+So one model carries the syntax (`WF`, `Built`) and the locality that Lemmas 5 and 6 assume.
+What stays outside:
 
 - A `Triggered` parameter's existence counts as read. The code counts it only when the
   parameter's mark guard is found (`triggered_params`). A larger `rd` keeps `Local` and can
@@ -1198,7 +1006,7 @@ Lemmas 5 and 6 assume. What stays outside:
   ([Lemma 6's hypotheses from the syntax](#lemma-6s-hypotheses-from-the-syntax)).
   `FoldData` and `mono` for Lemma 5 (c)–(e) stay hypotheses.
 - `Local` is proved for the slot model as it stands, with the differences from
-  `each_successor` that [Theorem A18 over slots](#theorem-a18-over-slots) lists.
+  `each_successor` that [The slot model](#the-slot-model) lists.
 
 ## Lemma 6's hypotheses from the syntax
 
@@ -1286,7 +1094,7 @@ What the model of the folds leaves out:
 partition before the reduction uses it, `partition/certificate.rs::stable` (its twin
 `partition/reference.rs::stable` gives the same verdict), and prove that it gives `Stable`. `Monotone.lean` and `MonotoneExample.lean` model the write graph of
 `reduce/split.rs::TransitionSystem::monotone_vars` and prove what the reduction uses of it:
-the proof's (iii) in Theorem A15, and case 4 of Definition 5 with no class marked.
+the proof's (iii) in Theorem A15, and Definition 5's case of `obs = ∅` with no class marked.
 
 The run (`Sweep.ExplRun`) is what the check reads: `n` states by number, the silent edges
 and the rises as pairs of numbers (`reduce/partition.rs::split_edges`), and each state's
@@ -1308,7 +1116,7 @@ in its own block of a marked state, self-loops dropped) are every state of a blo
 | `ExampleSweep.accepts`, `accepted_cert`, `rejects`, `not_cert` | `SweepExample.lean` | none | On three states with one silent edge, `check` accepts the identity partition and rejects a block that one state leaves and the other does not, which fails the certificate too. |
 | `Mono.chain_of_change`, `Mono.finite_changes` | `Monotone.lean` | A15, (iii) | A sequence whose steps keep a value or follow an edge of a graph goes, across a change, from one value to another by a chain of edges. If the graph is acyclic and the values lie in a list, it changes value finitely often. |
 | `Mono.finite_changes_of_behaviour`, `Mono.settles` | `Monotone.lean` | A15, (iii) | A cell of a state whose steps from reachable states follow an acyclic graph changes finitely often along every behaviour; if finitely many such cells fix the state, every behaviour is constant from some index on. |
-| `Mono.no_silentCycle`, `Mono.a15_monotone` | `Monotone.lean` | A15, Definition 5 case 4 | If the cells of `S` fix it and each follows an acyclic graph along the silent edges, no block of any partition holds a silent cycle, so `a15` holds with `canLoop := fun _ => False`: `s_cycles` false. |
+| `Mono.no_silentCycle`, `Mono.a15_monotone` | `Monotone.lean` | A15, Definition 5, `obs = ∅` | If the cells of `S` fix it and each follows an acyclic graph along the silent edges, no block of any partition holds a silent cycle, so `a15` holds with `canLoop := fun _ => False`: `s_cycles` false. |
 | `Mono.Sys.succ_covers`, `Mono.Sys.monotone_finite_changes` | `Monotone.lean` | A10, A15 | A successor of `each_successor` from a pre-state that meets `Pre` keeps each cell of a variable that is not cyclic or moves it along an edge of the graph `monotone_vars` builds. So a variable it marks monotone changes finitely often, slot by slot, along every behaviour of the system. |
 | `Mono.Sys.existence_monotone` | `Monotone.lean` | Lemma 5 (d) | An existence that only creates and deletes write, and that is not cyclic, is monotone. |
 | `ExampleMono.no_cycle`, `ExampleMono.eventually_flag` | `MonotoneExample.lean` | none | A cone whose `S` variable only rises: every hypothesis of `a15_monotone` is discharged and `eventually flag` holds under `Fair_P ∧ WF_vars(Next)` from a run with no class marked. |
@@ -1318,8 +1126,7 @@ in its own block of a marked state, self-loops dropped) are every state of a blo
 
 - **`Sweep.Complete`**: the run is `X`'s reachable graph, numbered, with its silent edges
   and rises exactly, and a label fixes `obs` and the input bytes. That is the flat case, a
-  run of `X` with no inner reduction and not up to `H`; otherwise the check reads the stored
-  graph.
+  run of `X` with no inner reduction; otherwise the check reads the stored graph.
 - **The marking.** `Sweep.Marked` is the least set closed under the sweep's two rules. That
   the marking of `partition/certificate.rs::stable` computes it is read from the code; a test
   or `shadow` build holds each of its verdicts to `partition/reference.rs::stable`'s, whose
@@ -1340,8 +1147,7 @@ in its own block of a marked state, self-loops dropped) are every state of a blo
 - **`Mono.Sys.Pre`**, of the pre-state of every reachable step, from the guards and roles:
   a created row is absent and every cell an assignment or a choice of the creating action
   writes on it is at base (their `froms` are the base value only; the create's `New`
-  parameter binds only an absent slot, `ParamRole::binds_exists`, and `SymActions.lean`'s
-  `W`, the states whose absent rows hold base values, is the same invariant), a deleted row is
+  parameter binds only an absent slot, `ParamRole::binds_exists`), a deleted row is
   present (the delete's `Existing` parameter binds only a present slot), each cell an
   assignment or a choice writes holds a value of its domain (`froms` elsewhere are the whole
   domain), a slot an assignment names lies among its entity's slots, and the clock ticks

@@ -1,7 +1,7 @@
 # Engine agreement
 
 This page is for contributors who change an engine: the native checker, the cone ladder,
-the reduction, instance symmetry, the TLA+ printer and decoder, or the z3 encoding. It
+the reduction, the TLA+ printer and decoder, or the z3 encoding. It
 states when the native checker, TLC (`verify --with-tlc`), and z3 (`verify --prove`) must
 agree, and the tests that hold them to it: the adversarial corpus, the sample comparison,
 the reduction sweep, the mutation run, and the Kani harnesses. What each engine decides is
@@ -72,13 +72,13 @@ case, whatever the case's header says.
    invariant cone the memory limit stopped prints `ok` when z3 proves every rule in it; that
    `ok` is z3's, held to rule 4.
 
-**The native checker up to instance symmetry**, on `verify --symmetry always`:
+**The native checker without the reduction**, on `verify` under `RDRA_ISH_NO_REDUCE=1`:
 
-8. With the test-only `RDRA_ISH_FORCE_ORBITS=1`, which runs up to symmetry every cone a plain
-   run would otherwise decide, once with reduction off (`RDRA_ISH_NO_REDUCE=1`) and once with
-   it on, each check the plain run decides gets the plain run's verdict, not `not decided`, at
-   2 instances and at every bound the case runs BFS at. A lifted counterexample that does not replay, or whose steps do
-   not bind the rows they name, panics.
+8. With every cone kept unreduced (`RDRA_ISH_NO_REDUCE`, a test hook), the native checker gives
+   the verdict of the reduced run on every check that run decides, not `not decided`, at 2
+   instances and at every bound the case runs BFS at. The unreduced run drops the case's
+   `--max-states`, which may fit only the reduced cone. It prints no fault and no
+   panic.
 
 **The native checker past the run's bounds**, on `verify --prove`:
 
@@ -286,15 +286,15 @@ skips TLC, since `verify` refuses `--with-tlc` under `64MiB`.
 | `safety_state_model_no_deadlock_check` | a state model with no `Deadlock_` check, which TLC counts by its witnesses run alone |  | `Witness_Doc_status_lost` cex |
 | `safety_unique_sets` | A unique column set over column vars and owner vars, nulls apart |  | `Unique_Badge_color`, `Unique_Enrollment_course_id_student_id` cex, z3 refuted, BFS ok/cex/cex; `Unique_Booking_room_id_slot`, `Unique_Pass_seat`, `Forbidden_Pass_0` ok, z3 proved, BFS ok/ok/ok |
 | `safety_vacuity` | A property whose trigger never holds passes on every engine |  | `DoneOpenCloses` ok; `AlwaysDone` cex |
-| `sym_arm_reorders` | A guarded arm whose every move swaps the stored rows | `--instances Board=1` | `Forbidden_Job_0` ok |
-| `sym_deleted_row_owner` | A deleted row keeps its key, and a later step reads it, so the key must move with its parent's row | `--instances Mall=1` | `Quantifier_Mall_0` cex, z3 refuted; `DanglingKey_Item_Shop` ok, z3 proved, BFS ok/ok/ok |
-| `sym_first_absent` | A created row takes the first absent slot, and the group fixes absent slots |  | `Forbidden_Ticket_0` ok, z3 proved, BFS ok/ok/ok |
-| `sym_identity_pair` | A pre-existing 1:1 child starts at its parent's slot, so the two permute together |  | `MultiForbidden_Account_0` cex, z3 refuted; `Unique_Balance_Account` ok, z3 proved, BFS ok/ok/ok |
-| `sym_lift_compose` | A counterexample whose rows the canonical form reorders at several steps | `--instances Queue=1` | `Quantifier_Queue_0` cex, z3 refuted, BFS ok/cex/cex |
+| `sym_arm_reorders` | A guarded arm that only a state with another job held can take | `--instances Board=1` | `Forbidden_Job_0` ok |
+| `sym_deleted_row_owner` | A deleted row keeps its key, and a later step reads it | `--instances Mall=1` | `Quantifier_Mall_0` cex, z3 refuted; `DanglingKey_Item_Shop` ok, z3 proved, BFS ok/ok/ok |
+| `sym_first_absent` | A created row takes the first absent slot, which a deletion can leave as a hole |  | `Forbidden_Ticket_0` ok, z3 proved, BFS ok/ok/ok |
+| `sym_identity_pair` | A pre-existing 1:1 child starts at its own parent's slot |  | `MultiForbidden_Account_0` cex, z3 refuted; `Unique_Balance_Account` ok, z3 proved, BFS ok/ok/ok |
+| `sym_lift_compose` | A counterexample that interleaves the steps of two rows | `--instances Queue=1` | `Quantifier_Queue_0` cex, z3 refuted, BFS ok/cex/cex |
 | `sym_master_ties` | Identical pre-existing rows, some named by children and some not |  | `MultiForbidden_Visit_0` cex, z3 refuted; `Deadlock_Visit_status_booked` cex |
-| `sym_owner_coupled` | A rule that holds only because a child's key moves with its parent's row |  | `MultiForbidden_Order_0` ok, z3 proved, BFS ok/ok/ok |
+| `sym_owner_coupled` | A rule that holds only because a child's key names its own parent's row |  | `MultiForbidden_Order_0` ok, z3 proved, BFS ok/ok/ok |
 | `sym_per_entity_bounds` | Per-entity bounds give two classes different slot counts | `--instances Room=3 --instances Booking=2` | `MultiForbidden_Booking_0` ok, z3 proved, BFS ok/ok/ok |
-| `sym_relink_loop` | A move into the class of its own source, a loop the stored graph keeps as a loop | `--instances Ticket=1` | `TicketCloses`, `TicketClosesFair` cex |
+| `sym_relink_loop` | A loop of moves between states that differ only in which of two like rows a key names | `--instances Ticket=1` | `TicketCloses`, `TicketClosesFair` cex |
 | `sym_self_owned` | An entity whose key names its own rows |  | `Forbidden_Task_0` ok, z3 proved, BFS ok/ok/ok; `Deadlock_Task_status_open` cex |
 | `width_nullable_enum_256` | A nullable Enum of 256 values is one value past a byte with its null; the build rejects it |  | `DomainTooLarge_Row_s` cex, TLC none; `Forbidden_Row_0` none |
 | `width_nullable_int_top` | The top value of a nullable Int at `--int-range-max 255` is one value past a byte; the build rejects it | `--int-range-max 255 --instance-count 1` | `DomainTooLarge_Item_n` cex, TLC none; `Forbidden_Item_0` none |
@@ -340,34 +340,6 @@ they ran on.
 
 The third and fourth rows are why every case states its verdicts: the shared ladder moved
 verdicts in both engines at once, rules 1 to 3 saw nothing, and only the stated verdicts failed.
-
-### Instance symmetry
-
-<!-- constrained-by ./design/instance-symmetry.md#verifying-the-reduction -->
-
-These bugs were planted in [instance symmetry](./design/instance-symmetry.md) one at a
-time, and each run ran the symmetry unit tests (the exhaustive test over every state of four small
-systems), the `sym_` cases under rule 8 in a release build, and the `sym_` cases at 1, 2,
-and 3 instances on a `shadow` build.
-
-| Planted bug | Where | Caught by |
-|---|---|---|
-| A deleted row's key is not relabelled | `Group::apply` | three exhaustive tests; rule 8 on `sym_deleted_row_owner`; the `canonical` twin |
-| An identity pair is not coupled into one class | `Group::of` | the exhaustive test `an_identity_pair` |
-| Absent slots are permuted | `Canon::canonical` | five exhaustive tests; the `canonical` twin on every `sym_` case |
-| Ties that a child names are taken in slot order | `Canon::split` | the exhaustive test `a_parent_and_an_owner_child` |
-| The lift undoes only the last permutation | `lift` in `explore/orbit.rs` | rule 8 on `sym_lift_compose`, release and `shadow` |
-| The scan's ordered-id rule is gone | `breaks.rs` | the unit test `a_guard_that_orders_row_ids_leaves_the_class_out` |
-| `compose` ignores its second permutation | `Group::compose` | the Kani harness `apply_of_a_composition_is_the_composition_of_applies` |
-| `compose` applies its arguments in the wrong order | `Group::compose` | the unit test `apply_compose_and_inverse_agree_on_three_slots` |
-
-Rule 8 misses the uncoupled identity pair and the permuted absent slots, since the wrong
-canonical form still gives the plain verdicts; only the exhaustive test and the `canonical` twin
-see them. For a reduced safety cone up to `G_T`, dropping the input, key, and S-action rules
-of `Reduction::fixed_why` together was planted as well; the `reduced_orbit_run` twin on a
-`shadow` build and `reduced_domain_cones_decide_what_the_cones_decide` catch it. For entity
-cones up to symmetry, five bugs were planted in `orbit/findings.rs`; the `orbit_state_models`
-twin and the case `sym_arm_reorders` catch them.
 
 ## The sample comparison
 
@@ -421,13 +393,12 @@ differ by design.
 - `--stubs` draws each seed's model from a second generator, `gen_stubs`, whose cones reduce
   with a param on a stub: a folded S action's `Triggered` param, and a rise's `Parent`,
   `Existing` or `Triggered` param (`bind_stub_params`). The first generator draws these
-  shapes rarely. The summary counts the seeds that reach each shape, a nested reduction, and
-  S up to `H`, from the reduced run's `reduction-shape:` lines.
+  shapes rarely. The summary counts the seeds that reach each shape and a nested reduction,
+  from the reduced run's `reduction-shape:` lines.
 
 CI runs `selfcheck`, then the quick seeds of `scripts/reduction-diff-pr-seeds.txt` without TLC on
 a pull request, and quick seeds with `--with-tlc` on main, all with `--fail-on-timeout`. It also
-runs 95 quick `--stubs` seeds without TLC on both, and 30 of them in the `shadow` job under
-`--symmetry always` and `RDRA_ISH_FORCE_S_UP_TO_H`. Larger sweeps run locally:
+runs 95 quick `--stubs` seeds without TLC on both, and 30 of them in the `shadow` job. Larger sweeps run locally:
 
 ```sh
 cargo build --release -p rdra-ish-cli
@@ -502,7 +473,6 @@ share its fixture, in a `proofs` module that tests also compile.
 | `a_cell_across_a_word_reads_back` | `explore/packing.rs` | the same, with a cell starting, ending, or straddling bit 64 | seven 8-bit cells and four of every width up to 8 bits |
 | `a_patch_is_the_pack` | `explore/packing.rs` | patching a packed state with the cells where another differs gives the other's bytes | the same 11 cells, every pair of states that fit |
 | `a_cell_mask_meets_the_changed_bits_exactly_when_the_cell_changed` | `explore/packing.rs` | a cell's mask (`mark_cell`) meets the bits in which two packings differ (`admission::changed`) exactly when the two states differ in that cell, so the admission check skips a rule only where every cell it reads is unchanged (#710) | the same 11 cells, every pair of states that fit, every cell |
-| `apply_of_a_composition_is_the_composition_of_applies` | `explore/symmetry/mod.rs` | `apply(g ∘ h) = apply(g) ∘ apply(h)`, keys relabelled on present rows only | a 2-slot parent and a 2-slot child with a key to it |
 | `lanes_are_exactly_the_equal_bytes` | `explore/table.rs` | the 8-lane tag match of the shared table sets the top bit of exactly the bytes equal to the tag | every 64-bit word, every tag |
 | `a_number_reads_back_and_never_wraps` | `types.rs` | `Domain::of_number` maps each number of `0..=int_max` to one value of an Int or nullable Int domain, below the domain's size, that `Domain::number` reads back as that number, whenever `Domain::admits` admits the domain's `Domain::column_values`; no other number has a value, and no two numbers share one | every `int_max`, every `i64`, with and without null |
 | `a_variant_reads_back_and_never_wraps` | `types.rs` | in an Enum or Bool domain, with or without null, that `Domain::admits` admits, each declared value has a value below the domain's size that `Domain::variant` reads back, never null, and no two share one; past a byte a declared value has no value | every declared count up to 65,535, every index |
@@ -519,9 +489,7 @@ share its fixture, in a `proofs` module that tests also compile.
 | `a_fold_keyed_by_its_s_row_holds_at_every_operator` | `reduce/fold.rs` | the first fold harness's statement at every operator of the third guard | the same action on entities of 2 slots each, with `t1.c op t2.c` at every operator |
 | `a_node_fold_holds_where_its_row_is_present_and_its_body_holds` | `reduce/fold.rs` | the node fold (`FoldKey::Linked`) of `∃ t ∈ T1: s.owner = t ∧ t.c op 1` on the action `A(s)`: `Fold::holds` at slot `c` holds exactly when row `c` is present and its column stands in `op` to 1. The harness takes the body without the `True` that `node_fold_of` leaves for the link: CBMC does not resolve which kind of `Pred` a conjunct of an `And` is and unwinds `eval` through every kind, which does not finish in 15 minutes | entities of 1 to 3 slots, every operator, every state whose column holds values, every slot |
 
-A result holds up to its bound, and for one thread. The symmetry harness stays at 2 slots per
-class, where its group commutes, so the exhaustive unit test and the `canonical` twin check the
-canonical form. Under Kani a state packs one cell at a time (`Packing::by_words`), and the
+A result holds up to its bound, and for one thread. Under Kani a state packs one cell at a time (`Packing::by_words`), and the
 `packing` harnesses prove the two paths alike. The domain harnesses prove the encoding and the
 count `admits` gates, not that the build calls them; `build/vars.rs::column_var` does, and
 the `DomainTooLarge` tests cited under claim N2 check that it refuses the columns past a byte.
@@ -557,8 +525,7 @@ cargo kani -p rdra-ish-core                                        # every harne
 cargo kani -p rdra-ish-core --harness compare_negates_and_mirrors  # one harness
 ```
 
-`apply_of_a_composition_is_the_composition_of_applies` and `a_quantifier_reads_only_its_read_set`
-(4 to 5 minutes) take several minutes each; `an_atom_reads_only_its_read_set` and
+`a_quantifier_reads_only_its_read_set` takes 4 to 5 minutes; `an_atom_reads_only_its_read_set` and
 `a_connective_reads_only_its_read_set` about a minute each; the two fold harnesses under two
 minutes each and up to 9 GB; the others under a minute (the two insert and look-up harnesses
 of `table.rs` 19 s at 1.8 GB and 15 s at 1.2 GB; under Kani the growth check `check_grown` is

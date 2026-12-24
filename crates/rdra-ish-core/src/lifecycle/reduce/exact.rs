@@ -261,10 +261,10 @@ mod tests {
 
     use super::{Clause, Fold, FoldKey, Seen};
     use crate::lifecycle::cone::Seed;
-    use crate::lifecycle::explore::symmetry::witnesses::dropping;
     use crate::lifecycle::explore::Caps;
     use crate::lifecycle::expr::{Env, StateSlice};
     use crate::lifecycle::narrow::id8;
+    use crate::lifecycle::planted::dropping;
     use crate::lifecycle::reduce::extended::Extended;
     use crate::lifecycle::reduce::lemma6hyp::tests::cone_systems;
     use crate::lifecycle::types::Pred;

@@ -446,15 +446,13 @@ fn scan_run(
 /// `error[EngineDisagreement]` line: a `Witness_` one engine finds a state for and the other
 /// not, a `Deadlock_` TLC reports and BFS does not, or a count of distinct states TLC gives
 /// that is not BFS's (`[states]`, C34 of docs/design/certificate-plan.md). The module prints
-/// the system BFS explored, with no latch and no symmetry, and BFS ran on it plainly (a cone
-/// runs up to symmetry only once its plain run stopped, and a stopped cone has no module
-/// here), so where the module denotes that system the two graphs have one size. On a reduced
-/// cone too: BFS keeps each reached state's S part at its class's representative
-/// (`Reduction::canonical_initial`, and `moves_of_into` after a rise and a class move), and
-/// no two classes share one, so its states and the module's (T state, class) pairs are in
-/// one-to-one correspondence. TLC's count is its deadlocks run's, else its witnesses run's
-/// when that ran with `-continue` (`StateModelRan::counted`); a module with neither is not
-/// compared.
+/// the system BFS explored, with no latch (a stopped cone has no module here), so where the module
+/// denotes that system the two graphs have one size. On a reduced cone too: BFS keeps each reached
+/// state's S part at its class's representative (`Reduction::canonical_initial`, and
+/// `moves_of_into` after a rise and a class move), and no two classes share one, so its states and
+/// the module's (T state, class) pairs are in one-to-one correspondence. TLC's count is its
+/// deadlocks run's, else its witnesses run's when that ran with `-continue`
+/// (`StateModelRan::counted`); a module with neither is not compared.
 pub(super) fn state_model_disagreements(
     models: &StateModels,
     jobs: &[StateModelJob],

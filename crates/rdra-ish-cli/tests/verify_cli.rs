@@ -50,22 +50,6 @@ fn verify(cwd: &Path, tmpdir: &Path, args: &[&str]) -> Output {
     verify_on_path(cwd, tmpdir, &empty, args)
 }
 
-/// Runs `verify` with no TLC or Z3 on PATH and `env` set.
-fn verify_env(cwd: &Path, tmpdir: &Path, env: &[(&str, &str)], args: &[&str]) -> Output {
-    let empty = tmpdir.join("no-tools");
-    std::fs::create_dir_all(&empty).unwrap();
-    Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
-        .current_dir(cwd)
-        .env("TMPDIR", tmpdir)
-        .env("PATH", &empty)
-        .env_remove("RDRA_TLC_JAR")
-        .envs(env.iter().copied())
-        .args(["verify", "--no-prove"])
-        .args(args)
-        .output()
-        .expect("rdra-ish runs")
-}
-
 /// Runs `verify` with `path` as PATH and no jar.
 fn verify_on_path(cwd: &Path, tmpdir: &Path, path: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
@@ -2238,21 +2222,6 @@ fn a_safety_cone_shared_with_an_entity_cone_counts_the_whole_cone() {
         "{stderr}"
     );
     assert!(stderr.contains("  counterexample (2 steps):"), "{stderr}");
-    // `--symmetry always` keeps the entity pass's plain result (#212): the line is
-    // `never`'s. Forced up to symmetry (`RDRA_ISH_FORCE_ORBITS`), the cone shares nothing,
-    // runs on its own and stops once its check has failed.
-    let args = [model.to_str().unwrap(), "--symmetry", "always"];
-    let always = verify(&repo(), &tmp, &args);
-    assert_eq!(always.stdout, output.stdout);
-    let output = verify_env(&repo(), &tmp, &[("RDRA_ISH_FORCE_ORBITS", "1")], &args);
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert_eq!(output.status.code(), Some(1), "{stdout}");
-    assert!(
-        stdout.contains(
-            "\nCone_Forbidden_Task_0 [Forbidden_Task_0]: counterexample (about 3 states)\n"
-        ),
-        "{stdout}"
-    );
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
@@ -2291,184 +2260,6 @@ fn a_safety_cone_stops_once_every_check_on_it_has_failed() {
         assert!(!stderr.contains("EngineDisagreement"), "{stderr}");
     }
     let _ = std::fs::remove_dir_all(&tmp);
-}
-
-/// Under `--memory`, `never` leaves the cone undecided, and `always` runs it up to instance
-/// symmetry, which decides it (#212). The pool is tight enough that runs side by side meet
-/// the limit, and the output is the same at every `RDRA_JOBS`: whether the cone runs up to
-/// symmetry follows from what its plain runs give alone, not from which finishes first.
-#[test]
-fn symmetry_always_decides_a_cone_the_memory_limit_stopped_at_any_jobs() {
-    let tmp = scratch("verify_cli_symmetry_memory");
-    let case = repo().join("crates/rdra-ish-cli/tests/engine_corpus/sym_owner_coupled.rdra");
-    let run = |mode: &str, jobs: &str| {
-        let out = verify_env(
-            &repo(),
-            &tmp,
-            &[("RDRA_JOBS", jobs)],
-            &[
-                case.to_str().unwrap(),
-                "--instance-count",
-                "3",
-                "--memory",
-                "96KiB",
-                "--symmetry",
-                mode,
-            ],
-        );
-        String::from_utf8_lossy(&out.stdout).into_owned()
-    };
-    let line = "Cone_MultiForbidden_Order_0 [MultiForbidden_Order_0]: ";
-    let never = run("never", "1");
-    assert!(
-        never.contains(&format!("{line}not decided (4096 states, stopped")),
-        "{never}"
-    );
-    let always = run("always", "1");
-    assert!(
-        always.contains(&format!("{line}ok (about 4.7K states)\n")),
-        "{always}"
-    );
-    for jobs in ["4", "8"] {
-        assert_eq!(run("always", jobs), always, "RDRA_JOBS={jobs}");
-    }
-}
-
-/// Under `--memory`, an entity cone whose plain run stops runs again up to instance symmetry
-/// under `always`, and its state models are decided on that run (#212 phase 4): fewer
-/// findings stay open than under `never`, and every error `never` reports is reported.
-/// Thread equality of a symmetry decision under the memory limit is
-/// `symmetry_always_decides_a_cone_the_memory_limit_stopped_at_any_jobs`, and of the BFS
-/// itself `a_run_up_to_symmetry_is_the_same_on_any_number_of_threads_shard_0` to `_shard_5`.
-/// The symbolic engine is off (`RDRA_ISH_SYMBOLIC=0`): it keeps its verdicts at any
-/// `--memory` (#767), and with it on no clinic-ops cone is left open at `4MiB`.
-#[test]
-fn symmetry_always_decides_entity_cones_the_memory_limit_stopped_at_any_jobs() {
-    let tmp = scratch("verify_cli_symmetry_entity_memory");
-    let run = |mode: &str, jobs: &str| {
-        let out = verify_env(
-            &repo(),
-            &tmp,
-            &[("RDRA_JOBS", jobs), ("RDRA_ISH_SYMBOLIC", "0")],
-            &["samples/clinic-ops", "--memory", "4MiB", "--symmetry", mode],
-        );
-        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-        assert!(!stderr.contains("panicked"), "{stderr}");
-        String::from_utf8_lossy(&out.stdout).into_owned() + &stderr
-    };
-    let open = |out: &str| -> usize {
-        out.lines()
-            .find_map(|l| l.strip_prefix("not checked: "))
-            .and_then(|l| l.split(' ').next())
-            .map_or(0, |n| n.parse().unwrap())
-    };
-    let errors = |out: &str| -> Vec<String> {
-        let mut names: Vec<String> = (out.lines())
-            .filter_map(|l| l.strip_prefix("error["))
-            .filter_map(|l| l.split(']').next())
-            .map(str::to_string)
-            .collect();
-        names.sort();
-        names
-    };
-    let never = run("never", "1");
-    let always = run("always", "1");
-    assert!(
-        open(&always) < open(&never),
-        "always leaves {} open, never {}\n{always}",
-        open(&always),
-        open(&never)
-    );
-    assert_eq!(errors(&always), errors(&never), "the same errors");
-    let _ = std::fs::remove_dir_all(&tmp);
-}
-
-/// A counterexample found up to instance symmetry may name other rows than a plain run's,
-/// but the same ones in every run and at every `RDRA_JOBS` (docs/design/instance-symmetry.md,
-/// "Always by default", 8): on an unreduced cone (`sym_lift_compose`) and on a reduced one
-/// whose `G_T` moves rows (`gate_reduced`), both forced up to symmetry, and a liveness lasso
-/// whose loop is an orbit self-edge, repeated until it closes (`sym_relink_loop`, #212 phase
-/// 4). Each trace replays through the step relation before the #74 lift, or the run panics,
-/// which the exit code would show; that every lifted path of the gate's cone is a path of the unreduced cone is
-/// `a_reduced_cone_up_to_g_t_stores_fewer_states_and_lifts_its_trace`'s.
-#[test]
-fn symmetry_counterexamples_are_the_same_in_every_run() {
-    let tmp = scratch("verify_cli_symmetry_same");
-    let lift = repo().join("crates/rdra-ish-cli/tests/engine_corpus/sym_lift_compose.rdra");
-    let gate = repo().join("crates/rdra-ish-cli/tests/fixtures/symmetry/gate_reduced.rdra");
-    let relink = repo().join("crates/rdra-ish-cli/tests/engine_corpus/sym_relink_loop.rdra");
-    for args in [
-        vec![lift.to_str().unwrap(), "--instances", "Queue=1"],
-        vec![gate.to_str().unwrap()],
-        vec![relink.to_str().unwrap(), "--instances", "Ticket=1"],
-    ] {
-        let args: Vec<&str> = args.into_iter().chain(["--symmetry", "always"]).collect();
-        let run = |jobs: &str| {
-            let out = verify_env(
-                &repo(),
-                &tmp,
-                &[("RDRA_JOBS", jobs), ("RDRA_ISH_FORCE_ORBITS", "1")],
-                &args,
-            );
-            assert_eq!(out.status.code(), Some(1), "{args:?}");
-            format!(
-                "{}{}",
-                String::from_utf8_lossy(&out.stdout),
-                String::from_utf8_lossy(&out.stderr)
-            )
-        };
-        let first = run("1");
-        assert!(first.contains("counterexample ("), "{first}");
-        assert!(first.contains("about "), "{first}");
-        for jobs in ["1", "4", "8", "8"] {
-            assert_eq!(run(jobs), first, "{args:?} at RDRA_JOBS={jobs}");
-        }
-    }
-}
-
-/// A counterexample found up to instance symmetry names concrete rows: the stored path,
-/// whose forms the canonicalizer sorted at several steps, is lifted back and replayed.
-#[test]
-fn symmetry_lifts_a_counterexample_to_the_rows_it_names() {
-    let tmp = scratch("verify_cli_symmetry_lift");
-    let case = repo().join("crates/rdra-ish-cli/tests/engine_corpus/sym_lift_compose.rdra");
-    let out = verify_env(
-        &repo(),
-        &tmp,
-        &[("RDRA_ISH_FORCE_ORBITS", "1")],
-        &[
-            case.to_str().unwrap(),
-            "--instances",
-            "Queue=1",
-            "--symmetry",
-            "always",
-        ],
-    );
-    let text = format!(
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let line = "Cone_Quantifier_Queue_0 [Quantifier_Queue_0]: counterexample (about 13 states)";
-    assert!(text.contains(line), "{text}");
-    let steps: Vec<&str> = text
-        .lines()
-        .filter_map(|l| l.trim_start().split_once(". "))
-        .filter(|(n, _)| n.parse::<u32>().is_ok())
-        .map(|(_, rest)| rest.split("  ").next().unwrap_or(rest))
-        .collect();
-    assert_eq!(
-        steps,
-        [
-            "Add [Job#1, Queue#1]",
-            "Start [Job#1]",
-            "Finish [Job#1]",
-            "Add [Job#2, Queue#1]",
-            "Start [Job#2]",
-            "Finish [Job#2]",
-        ],
-        "{text}"
-    );
 }
 
 /// `--with-tlc --plan` writes the TLC launches as JSON and starts no TLC, so it needs none on
@@ -4184,7 +3975,7 @@ fn cone_line(stdout: &str) -> &str {
 /// is decided the same way, with the line the engine-off run prints. A vacuous rule is
 /// decided too, with the warning a complete explicit run would print, where explicit BFS stops
 /// at the memory limit.
-/// A cone that may run up to symmetry, or with a havoc split, runs as with the engine off.
+/// A cone with a havoc split runs as with the engine off.
 #[test]
 fn the_symbolic_engine_decides_a_standalone_safety_cone_past_the_states_bfs_numbers() {
     let dir = scratch("symbolic_engine_standalone_past_u32");
@@ -4225,10 +4016,6 @@ fn the_symbolic_engine_decides_a_standalone_safety_cone_past_the_states_bfs_numb
     // The lines the engine-off runs print, written out to keep the test short in debug. The
     // engine runs on the entity cone alone: the safety pass does not ask it.
     let cases = [
-        (
-            &["--symmetry", "always", "--max-states", "1000"][..],
-            "not decided (about 1.6K states, stopped at the state cap (--max-states) or the memory limit)",
-        ),
         (
             &["--havoc-split", "--memory", "1MiB"][..],
             "ok (13 states, decided on its havoc split: 1 system of the cone's 18 vars: 3 vars (writer cut))",

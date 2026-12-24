@@ -75,7 +75,7 @@ impl Helpers {
         use std::sync::atomic::Ordering;
         // A test plants a fault on its own thread, which a helper would not see.
         #[cfg(test)]
-        if crate::lifecycle::any_dropped() {
+        if crate::lifecycle::planted::any_dropped() {
             return Helpers(0);
         }
         let budget = bfs_threads().saturating_sub(1);

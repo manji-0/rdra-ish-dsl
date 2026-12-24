@@ -2,7 +2,6 @@ import RdraIsh.LTS
 import RdraIsh.Stutter
 import RdraIsh.Reduction
 import RdraIsh.Example
-import RdraIsh.Symmetry
 import RdraIsh.Behaviour
 import RdraIsh.Fairness
 import RdraIsh.FairnessExample
@@ -15,8 +14,6 @@ import RdraIsh.ExampleRise
 import RdraIsh.Actions
 import RdraIsh.Split
 import RdraIsh.SplitExample
-import RdraIsh.SymmetryLiveness
-import RdraIsh.SymmetryLivenessExample
 import RdraIsh.Restrict
 import RdraIsh.Lemma6
 import RdraIsh.Lemma6Example
@@ -25,9 +22,7 @@ import RdraIsh.HavocExample
 import RdraIsh.SymActions
 import RdraIsh.SymActionsExample
 import RdraIsh.Search
-import RdraIsh.SearchSym
 import RdraIsh.SearchExample
-import RdraIsh.SymActSearch
 import RdraIsh.SymActModel
 import RdraIsh.Lemma5Cert
 import RdraIsh.Lemma5Check
@@ -41,9 +36,6 @@ import RdraIsh.Lemma6Syntax
 import RdraIsh.Lemma6SyntaxExample
 import RdraIsh.SyntaxCert
 import RdraIsh.SyntaxCheck
-import RdraIsh.SymFix
-import RdraIsh.SymDepth
-import RdraIsh.SymCheck
 import RdraIsh.Deep.Syntax
 import RdraIsh.Deep.Semantics
 import RdraIsh.Deep.Props

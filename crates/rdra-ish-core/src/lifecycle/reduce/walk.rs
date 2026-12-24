@@ -14,25 +14,9 @@ use super::extended::Extended;
 use super::partition::{partition, Succ};
 use super::*;
 use crate::fasthash::FastSet;
-use crate::lifecycle::explore::{Caps, Checks, ComponentRun, Edge, OrbitRun};
+use crate::lifecycle::explore::{Caps, ComponentRun, Edge};
 use crate::lifecycle::narrow::id32;
 use crate::lifecycle::symbolic::partition::SymPartition;
-use crate::lifecycle::trace::ReplayError;
-
-/// A complete run of S: the one the cache holds or a new one, plain or up to `H`.
-enum Graph {
-    Plain(Arc<ComponentRun>),
-    UpToH(Box<OrbitRun>),
-}
-
-impl Graph {
-    fn run(&self) -> &ComponentRun {
-        match self {
-            Graph::Plain(run) => run,
-            Graph::UpToH(orbits) => orbits.quotient_graph(),
-        }
-    }
-}
 
 /// The class of each state of a run.
 enum Labels {
@@ -63,56 +47,44 @@ impl Labels {
 
 /// A walk over the graph of a run of S.
 pub(super) struct Stored<'a> {
-    graph: Graph,
+    run: Arc<ComponentRun>,
     labels: Labels,
     ext: &'a Extended,
     initial: usize,
-    first: u32,
     at: u32,
-    /// The stored edges taken, for the lift up to `H`.
-    edges: Vec<Edge>,
 }
 
 impl<'a> Stored<'a> {
     /// Over a new run of `sub`, `r`'s extended sub-lifecycle `ext` under its own reduction.
     pub(super) fn fresh(r: &Reduction, ext: &'a Extended, sub: &TransitionSystem) -> Self {
-        // S up to `H` when the quotient was (#212 phase 2): a plain run of it stopped at the
-        // memory limit. Its stored graph stands for S's as `Classes::of` read it, and the S
-        // path found on it is lifted to concrete S states before it is spliced in.
-        let caps = Caps::new(usize::MAX, usize::MAX);
-        let graph = match r.up_to_h {
-            true => Graph::UpToH(Box::new(sub.clone().run_orbits_fixing(
-                caps,
-                Checks::none(),
-                &ext.fixed(),
-            ))),
-            false => Graph::Plain(Arc::new(sub.clone().run(caps))),
-        };
-        let run = graph.run();
-        let blocks = partition(ext, &run.system, run).blocks;
-        let block_of_class = r.rep_blocks(run, &blocks).collect();
+        let run = Arc::new(sub.clone().run(Caps::new(usize::MAX, usize::MAX)));
+        let blocks = partition(ext, &run.system, &run).blocks;
+        let block_of_class = r.rep_blocks(&run, &blocks).collect();
         let labels = Labels::Fresh {
             blocks,
             block_of_class,
         };
-        Self::over(graph, labels, ext, sub)
+        Self::over(run, labels, ext, sub)
     }
 
-    fn over(graph: Graph, labels: Labels, ext: &'a Extended, sub: &TransitionSystem) -> Self {
-        let initial = sub.initial_states().len().min(graph.run().states.len());
+    fn over(
+        run: Arc<ComponentRun>,
+        labels: Labels,
+        ext: &'a Extended,
+        sub: &TransitionSystem,
+    ) -> Self {
+        let initial = sub.initial_states().len().min(run.states.len());
         Stored {
-            graph,
+            run,
             labels,
             ext,
             initial,
-            first: 0,
             at: 0,
-            edges: Vec::new(),
         }
     }
 
     fn take(&mut self, e: Edge) -> Step {
-        let run = self.graph.run();
+        let run = &self.run;
         let (act, params) = run.step(&e);
         let step = (
             act,
@@ -120,7 +92,6 @@ impl<'a> Stored<'a> {
             run.states.at(e.to as usize).into_state(),
         );
         self.at = e.to;
-        self.edges.push(e);
         step
     }
 }
@@ -176,9 +147,6 @@ impl<'a> Walk<'a> {
                 at: sub.base_state(),
             })
         };
-        if r.up_to_h {
-            return Walk::Stored(Stored::fresh(r, ext, sub));
-        }
         if r.obs.is_empty() {
             return lazy(Oracle::One);
         }
@@ -188,8 +156,7 @@ impl<'a> Walk<'a> {
                 match of {
                     OfRun::Graph(run, class) => {
                         if let Some(run) = run.upgrade() {
-                            let (graph, labels) = (Graph::Plain(run), Labels::Held(class));
-                            return Walk::Stored(Stored::over(graph, labels, ext, sub));
+                            return Walk::Stored(Stored::over(run, Labels::Held(class), ext, sub));
                         }
                     }
                     OfRun::States(class) => return lazy(Oracle::States(class)),
@@ -214,8 +181,8 @@ impl<'a> Walk<'a> {
             Walk::Stored(w) => {
                 let label = w.labels.label(class)?;
                 let at = (0..w.initial).find(|&i| w.labels.at(i) == label)?;
-                (w.first, w.at) = (id32(at), id32(at));
-                Some(w.graph.run().states.at(at).into_state())
+                w.at = id32(at);
+                Some(w.run.states.at(at).into_state())
             }
             Walk::Lazy(w) => {
                 let block = w.oracle.block(StateSlice::new(w.r.rep(class)))?;
@@ -229,7 +196,7 @@ impl<'a> Walk<'a> {
     /// The bytes of the inputs in `s`, a state of S.
     pub(super) fn inputs_of(&self, s: &State) -> State {
         match self {
-            Walk::Stored(w) => w.graph.run().system.project(s, &w.ext.inputs_local),
+            Walk::Stored(w) => w.run.system.project(s, &w.ext.inputs_local),
             Walk::Lazy(w) => w.sub.project(s, &w.ext.inputs_local),
         }
     }
@@ -237,7 +204,7 @@ impl<'a> Walk<'a> {
     /// The bytes of the inputs where the walk stands.
     pub(super) fn inputs(&self) -> State {
         match self {
-            Walk::Stored(w) => self.inputs_of(&w.graph.run().states.at(w.at as usize).into_state()),
+            Walk::Stored(w) => self.inputs_of(&w.run.states.at(w.at as usize).into_state()),
             Walk::Lazy(w) => self.inputs_of(&w.at),
         }
     }
@@ -246,7 +213,7 @@ impl<'a> Walk<'a> {
     pub(super) fn rise(&mut self, inputs: &[u8]) -> Option<Step> {
         match self {
             Walk::Stored(w) => {
-                let run = w.graph.run();
+                let run = &w.run;
                 let of = |to: u32| {
                     (run.system).project(&run.states.at(to as usize), &w.ext.inputs_local)
                 };
@@ -271,31 +238,11 @@ impl<'a> Walk<'a> {
         match self {
             Walk::Stored(w) => {
                 let label = w.labels.label(class)?;
-                let path = Succ::new(w.graph.run(), &w.ext.rise)
+                let path = Succ::new(&w.run, &w.ext.rise)
                     .shortest_path(w.at, |i| w.labels.at(i as usize) == label)?;
                 Some(path.into_iter().map(|e| w.take(e)).collect())
             }
             Walk::Lazy(w) => w.enter(class),
-        }
-    }
-
-    /// The walk's start and steps in concrete S states: up to `H` they run through stored
-    /// forms, and are lifted (`OrbitRun::lift_path`). `H` keeps the inputs, so a rise's
-    /// concrete step sets the inputs its stored edge does.
-    pub(super) fn concrete(&self, s0: &State, steps: Vec<Step>) -> Result<Vec<Step>, ReplayError> {
-        let Walk::Stored(Stored {
-            graph: Graph::UpToH(orbits),
-            first,
-            edges,
-            ..
-        }) = self
-        else {
-            return Ok(steps);
-        };
-        let (start, concrete) = orbits.lift_path(*first, edges)?;
-        match start == *s0 {
-            true => Ok(concrete),
-            false => Err(ReplayError::NotInitial),
         }
     }
 }

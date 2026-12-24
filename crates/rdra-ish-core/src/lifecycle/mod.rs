@@ -23,6 +23,7 @@ mod lasso;
 mod live;
 mod narrow;
 mod offsets;
+pub(crate) mod planted;
 pub mod prove;
 mod reach;
 mod reduce;
@@ -55,14 +56,12 @@ pub use diag::{
 };
 #[cfg(feature = "perf")]
 pub use explore::perf_evals_line;
-#[cfg(test)]
-pub(crate) use explore::symmetry::any_dropped;
 pub use explore::{
     store_bytes, Adjacency, AnEdge, Caps, Checks, ClassCut, Closure, ClosureClause, ClosureFault,
-    ClosureSkip, ComponentRun, Edge, EdgeIter, Edges, Ends, EquiFault, EquiPart, Estimate,
-    ExploredVerdict, Graph, Held, LabelledEdge, LabelledEdges, LassoFault, Layers, LeftOut, Listed,
-    OrbitRun, PropertyVerdict, ReducedVerdict, RunEnd, SearchClause, SearchFault, Shape, Spurious,
-    States, StoredRun, Symmetry, SymmetryRule, CLOSURE_MOVES, CLOSURE_STATES, MOST_STATES,
+    ClosureSkip, ComponentRun, Edge, EdgeIter, Edges, Ends, Estimate, ExploredVerdict, Graph, Held,
+    LabelledEdges, LassoFault, Layers, Listed, PropertyVerdict, ReducedVerdict, RunEnd,
+    SearchClause, SearchFault, Shape, Spurious, States, StoredRun, CLOSURE_MOVES, CLOSURE_STATES,
+    MOST_STATES,
 };
 pub use expr::{State, StateSlice};
 pub use findings::{
