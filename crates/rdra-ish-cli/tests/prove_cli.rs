@@ -1629,13 +1629,19 @@ forbidden(Lamp, Order, Lamp.state == on, Order.status == d).global()
 /// A rule whose cone splits off a sub-lifecycle is escalated on the reduced cone, as BFS
 /// explores it at the run's bounds: the sub-lifecycle keeps its whole graph, which the
 /// quotient reads, even though the rule's own run stops once the rule fails. The run used
-/// to panic there.
+/// to panic there. The state cap lets the run at 3 instances finish (1,680 states) and stops
+/// the slow one at 4, which this test does not read.
 #[test]
 fn an_unproved_rule_whose_cone_reduces_is_escalated() {
     if !tool("z3", "RDRA_REQUIRE_Z3") {
         return;
     }
-    let out = verify(&["--prove", &corpus("z3_needs_run_mark")]);
+    let out = verify(&[
+        "--max-states",
+        "3000",
+        "--prove",
+        &corpus("z3_needs_run_mark"),
+    ]);
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(!stderr.contains("panicked"), "{stderr}");
@@ -1709,30 +1715,31 @@ fn an_escalation_counterexample_alone_fails_the_run() {
 }
 
 /// A run at more instances may hold some MB however small its cone's store was at the run's
-/// bounds: `z3_needs_run_mark` grows its rule's store 27 times from 2 instances to 4, past the
-/// 20 times a large cone gets, and is decided there. Under a state cap below it, the run
-/// stops and decides nothing.
+/// bounds: from 1 instance, `z3_needs_run_mark` outgrows at 3 the 20 times a large cone gets,
+/// and is decided there. Under a state cap below its 1,680 states, the run stops and decides
+/// nothing.
 #[test]
 fn a_small_cones_escalation_is_not_held_to_its_growth() {
     if !tool("z3", "RDRA_REQUIRE_Z3") {
         return;
     }
-    let out = verify(&["--prove", &corpus("z3_needs_run_mark")]);
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert_eq!(
-        escalated_line(&stdout, "MultiForbidden_Light_0"),
-        "escalated: MultiForbidden_Light_0: ok at 3 instances, ok at 4 instances (BFS on its cone; ok at 2)"
-    );
-    let out = verify(&[
-        "--max-states",
-        "5000",
+    let args = [
+        "--instance-count",
+        "1",
         "--prove",
         &corpus("z3_needs_run_mark"),
-    ]);
+    ];
+    let out = verify(&args);
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert_eq!(
         escalated_line(&stdout, "MultiForbidden_Light_0"),
-        "escalated: MultiForbidden_Light_0: ok at 3 instances, not decided at 4 instances (BFS on its cone; ok at 2)"
+        "escalated: MultiForbidden_Light_0: ok at 2 instances, ok at 3 instances (BFS on its cone; ok at 1)"
+    );
+    let out = verify(&[&["--max-states", "1000"][..], &args].concat());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(
+        escalated_line(&stdout, "MultiForbidden_Light_0"),
+        "escalated: MultiForbidden_Light_0: ok at 2 instances, not decided at 3 instances (BFS on its cone; ok at 1)"
     );
 }
 
