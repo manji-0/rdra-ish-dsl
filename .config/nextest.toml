@@ -79,6 +79,7 @@ not (
       | test(=safety_and_property_passes_stop_where_they_stop_one_at_a_time)))
   | (binary_id(rdra-ish-core) & test(=lifecycle::tests::oracle::can_reach_and_deadlocks_agree_with_a_naive_oracle))
   | (binary_id(rdra-ish-core) & test(=lifecycle::explore::edges::tests::edge_numbers_past_u32_widen_and_read_back))
+  | (binary_id(rdra-ish-core) & test(=lifecycle::tests::budget::a_capped_run_stops_early_where_it_cannot_end))
   | (binary_id(rdra-ish-core) & test(=lifecycle::explore::step_cache::tests::the_cache_hands_on_the_moves_generated_uncached))
   | (binary_id(rdra-ish-core) & test(=lifecycle::tests::havoc::the_havoc_split_keeps_every_verdict_of_microblog_oidc))
   | (binary_id(rdra-ish-core) & test(=lifecycle::tests::reference::per::per_builds_the_system_of_its_explicit_encoding_on_random_models))

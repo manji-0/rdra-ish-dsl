@@ -607,29 +607,23 @@ fn run_whole(
         .stdin(Stdio::null())
         .spawn()
         .with_context(|| format!("failed to execute {}", tlc.display()))?;
+    // stdout comes line by line, for the progress. stderr is read apart and joins the log at
+    // the end, as in `run_cfg`: a line of it between two of a trace would cut the trace short.
     let (tx, rx) = mpsc::channel::<String>();
-    let readers: Vec<_> = [
-        child
-            .stdout
-            .take()
-            .map(|s| Box::new(s) as Box<dyn std::io::Read + Send>),
-        child
-            .stderr
-            .take()
-            .map(|s| Box::new(s) as Box<dyn std::io::Read + Send>),
-    ]
-    .into_iter()
-    .flatten()
-    .map(|stream| {
-        let tx = tx.clone();
+    let out = child.stdout.take().map(|stream| {
         std::thread::spawn(move || {
             for line in BufReader::new(stream).lines().map_while(Result::ok) {
                 let _ = tx.send(line);
             }
         })
-    })
-    .collect();
-    drop(tx);
+    });
+    let err = child.stderr.take().map(|mut stream| {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = std::io::Read::read_to_end(&mut stream, &mut bytes);
+            bytes
+        })
+    });
     let start = Instant::now();
     let (budget, cap) = (
         whole.budget,
@@ -674,13 +668,15 @@ fn run_whole(
         }
     }
     let cost = Cost::launch(start.elapsed().as_secs_f64(), heap, workers);
-    for reader in readers {
+    if let Some(reader) = out {
         let _ = reader.join();
     }
     for line in rx.try_iter() {
         log.push_str(&line);
         log.push('\n');
     }
+    let err = err.and_then(|reader| reader.join().ok());
+    log.push_str(&String::from_utf8_lossy(&err.unwrap_or_default()));
     clean_up(dir, &job.module);
     tlc.read_banner(&Banner::read(&log));
     let run = TlcRun::parse(&log);
@@ -1191,6 +1187,65 @@ mod fault_tests {
                 cone_states_limit(),
                 ran.cost.secs
             )
+        );
+    }
+
+    /// A line on stderr while TLC prints a trace on stdout does not cut the trace short: the
+    /// log is stdout, then stderr. The stand-in TLC writes one between the violation and its
+    /// trace, and waits so that it is read before the next line of stdout.
+    #[cfg(unix)]
+    #[test]
+    fn a_line_on_stderr_inside_a_trace_does_not_cut_it() {
+        use crate::tlc_output::Lasso;
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("rdra-ish-stderr-line-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("a temp dir");
+        let fake = dir.join("tlc");
+        fs::write(
+            &fake,
+            "#!/bin/sh\n\
+             echo 'Error: Temporal property P was violated.'\n\
+             echo 'Error: The following behavior constitutes a counter-example:'\n\
+             sleep 0.3\n\
+             echo 'Picked up JAVA_TOOL_OPTIONS: -Xmx1g' >&2\n\
+             sleep 0.3\n\
+             echo 'State 1: <Initial predicate>'\n\
+             echo '/\\ x = 1'\n\
+             echo ''\n\
+             echo 'State 2: Stuttering'\n\
+             exit 13\n",
+        )
+        .expect("a stand-in tlc");
+        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).expect("executable");
+        let job = Job {
+            module: "RdraSpec_P".to_string(),
+            tla: String::new(),
+            cfg: String::new(),
+            checks: vec!["P".to_string()],
+            kind: JobKind::Whole(0),
+            faults: Vec::new(),
+        };
+        let whole = WholeRun {
+            budget: Duration::from_secs(60),
+            states: None,
+        };
+        let ran = run_whole(
+            &Tlc::launcher(fake),
+            &dir,
+            &job,
+            ("1", 1 << 30),
+            whole,
+            false,
+        )
+        .expect("the stand-in starts");
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(ran.decision.verdict(), Some(Outcome::Counterexample));
+        assert_eq!(ran.run.violations[0].trace.len(), 1);
+        assert_eq!(ran.run.violations[0].lasso, Some(Lasso::Stutter));
+        assert!(
+            ran.log.ends_with("Picked up JAVA_TOOL_OPTIONS: -Xmx1g\n"),
+            "{}",
+            ran.log
         );
     }
 
