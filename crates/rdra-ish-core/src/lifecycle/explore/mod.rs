@@ -7,6 +7,7 @@ mod admission;
 mod arena;
 mod bfs;
 mod closure;
+mod compiled;
 mod edges;
 mod graph;
 mod liveness;
@@ -830,6 +831,8 @@ struct Bfs<'t, 'p> {
     /// Per entry of `invariants`: the bits of a packed state it reads, so that a successor
     /// whose step changed none of them skips it at admission (#710).
     rule_reads: admission::RuleReads,
+    /// `invariants` and `after`, compiled.
+    rules: compiled::Rules,
     /// Scratch for the bits in which a successor's packing differs from its parent's.
     changed: Vec<u64>,
     /// The after-asserts the run evaluates, by index, in order.

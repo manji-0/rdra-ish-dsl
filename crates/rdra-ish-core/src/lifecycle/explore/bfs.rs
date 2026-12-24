@@ -22,6 +22,7 @@ use hashbrown::HashTable;
 
 use super::admission::RuleReads;
 use super::arena::{Seen, Segment};
+use super::compiled::Rules;
 use super::edges::{StepEnds, Steps};
 use super::probe::{Dedup, Numbering, Probe, Probes, Shared};
 use super::step_cache::StepCache;
@@ -588,15 +589,17 @@ impl<'t> Bfs<'t, '_> {
             .collect();
         let packing = super::packing::Packing::of(ts);
         let rule_reads = RuleReads::of(ts, &packing, &invariants);
-        let after = (0..ts.after.len())
+        let after: Vec<usize> = (0..ts.after.len())
             .filter(|&i| checks.reads(&ts.after[i].name))
             .collect();
+        let rules = Rules::of(ts, &invariants, &after);
         Bfs {
             ts,
             caps,
             projection_cap: None,
             invariants,
             rule_reads,
+            rules,
             changed: Vec::new(),
             after,
             states: States::packed(std::sync::Arc::new(packing)),
@@ -1265,7 +1268,8 @@ impl<'t> Bfs<'t, '_> {
                 }
                 continue;
             }
-            if let Some(d) = ts.invariant_violation(i, s) {
+            if !self.rules.holds(ts, (k, i), s) {
+                let d = (ts.invariant_violation(i, s)).expect("a rule's tree fails where it does");
                 #[cfg(feature = "shadow")]
                 found.push(i);
                 self.violation(i, d, Reach::State { at, inv: i });
@@ -1289,7 +1293,10 @@ impl<'t> Bfs<'t, '_> {
     fn check_after(&mut self, from: u32, act: ActId, params: &[u8], s2: &StateSlice) {
         let ts = self.ts;
         let first = ts.invariants.len();
-        for k in 0..self.after.len() {
+        let broken = self.rules.broken(ts, act, params, s2);
+        #[cfg(feature = "shadow")]
+        reference::check_broken(ts, &self.after, &broken, act, params, s2);
+        for k in broken {
             let i = self.after[k];
             if self.violated.has(first + i) {
                 continue;

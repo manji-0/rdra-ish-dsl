@@ -416,7 +416,7 @@ fn compare_numbers(lhs: Option<i64>, op: CmpOp, rhs: Option<i64>) -> bool {
     }
 }
 
-fn ordered(ord: std::cmp::Ordering, op: CmpOp) -> bool {
+pub(crate) fn ordered(ord: std::cmp::Ordering, op: CmpOp) -> bool {
     use std::cmp::Ordering::*;
     match op {
         CmpOp::Eq => ord == Equal,

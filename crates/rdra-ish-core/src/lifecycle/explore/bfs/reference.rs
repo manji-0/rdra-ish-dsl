@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use crate::lifecycle::expr::StateSlice;
-use crate::lifecycle::types::{EntId, Value};
+use crate::lifecycle::types::{ActId, EntId, Value};
 use crate::lifecycle::TransitionSystem;
 
 use super::EntityView;
@@ -83,6 +83,28 @@ pub(super) fn violated_rules(
         }
     }
     out
+}
+
+/// Holds `broken`, the places in `after` of the after-asserts the compiled posts found the step
+/// of `act` with `params` into `s2` to break, to `after_violation` on each assert.
+pub(super) fn check_broken(
+    ts: &TransitionSystem,
+    after: &[usize],
+    broken: &[usize],
+    act: ActId,
+    params: &[u8],
+    s2: &StateSlice,
+) {
+    let want: Vec<usize> = (0..after.len())
+        .filter(|&k| ts.after_violation(after[k], act, params, s2).is_some())
+        .collect();
+    assert!(
+        broken == want,
+        "shadow: Rules::broken({} {params:?}) into {:?}: {broken:?}, reference {want:?}",
+        ts.actions[act.index()].name,
+        &s2.0
+    );
+    crate::shadow::compared(crate::shadow::Twin::CompiledPred);
 }
 
 /// Per variable of `ts`, in `var_ids` order, how many distinct values its slots hold across
