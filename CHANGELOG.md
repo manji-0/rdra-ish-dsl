@@ -79,6 +79,13 @@
   8 of them models no speedup was tuned on: a hotel model at two instances takes 0.7 s in
   place of 1.4 s, and insurance-claim-ops 5.5 s in place of 7.1 s. A small model takes about
   55 MB in place of 20 MB, which mimalloc reserves.
+- The proof asks for the counterexample to induction (CTI) of each unproved rule in a z3 session
+  that starts over, and side by side for several rules. z3 no longer gives up on a rule because of
+  the rules it was asked about before, so a rule reported `z3 gave up` can now show its CTI, and
+  a CTI printed before can show other values. On 4 cores with no cached proof, two random
+  models on which z3 spent its whole budget take under 1 s in place of 32 s and 1.2 s in place of
+  14 s, and two of the hand-written ones 0.95 s in place of 1.8 s and 0.7 s in place of 1.0 s. A
+  model whose rules are all proved takes as long as before.
 - `verify` with neither `-o` nor `--with-tlc` no longer prints the text of TLA+ modules nothing
   reads. It still checks the modules' names, and reads the class tables of a reduced cone back
   only on a run that prints them, as `export --kind tla` does.

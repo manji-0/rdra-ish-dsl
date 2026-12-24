@@ -1110,21 +1110,35 @@ fn prove_round<S: Solver + Send>(
     }
 
     // Each rule that fell: its step again from the kept set plus the rule, for the CTI. The
-    // model z3 gives depends on what the solver has checked before, which depends on how many
-    // solvers shared the checks, so the CTIs come from a solver that starts over, with MBQI
-    // on. A rule z3 gave up on in the initial states is asked about them again.
-    let solver = &mut solvers[0];
-    solver.run(restart(true).text())?;
-    let mut found: Vec<(String, Formula)> = Vec::new();
+    // model z3 gives depends on what the solver has checked before, so the solver starts over
+    // for each rule, with MBQI on, and the CTIs are the same however many solvers share the
+    // rules. A rule z3 gave up on in the initial states is asked about them again.
     let with_writes: Vec<(Script, VarSet)> = steps
         .iter()
         .zip(&writes)
         .map(|(s, w)| (s.commands.clone(), w.clone()))
         .collect();
-    for (k, c) in cands.iter().enumerate() {
-        let Origin::Rule(i) = c.origin else { continue };
+    let mut fresh = restart(true);
+    // `deal` closes a scope after a solver's last rule.
+    fresh.push(Command::Push);
+    let fallen: Vec<(usize, usize)> = (cands.iter().enumerate())
+        .filter_map(|(k, c)| match c.origin {
+            Origin::Rule(i) if set.fell[k].is_some() => Some((k, i)),
+            Origin::Rule(i) => {
+                verdicts.insert(i, Verdict::Proved);
+                None
+            }
+            Origin::Lemma(_) => None,
+        })
+        .collect();
+    let explain = |solver: &mut S, &(k, i): &(usize, usize)| {
+        let c = &cands[k];
+        let mut found: Vec<(String, Formula)> = Vec::new();
+        if matches!(set.fell[k], Some(Fall::Step(_) | Fall::GaveUp(_))) {
+            solver.run(fresh.text())?;
+        }
         let verdict = match &set.fell[k] {
-            None => Verdict::Proved,
+            None => unreachable!("only the rules that fell are asked about"),
             Some(Fall::Initial) => Verdict::Unproved(Unproved::Initial),
             Some(Fall::Unknown(action)) => Verdict::Unproved(Unproved::Unknown {
                 action: action.clone(),
@@ -1198,7 +1212,13 @@ fn prove_round<S: Solver + Send>(
                 }
             }
         };
-        verdicts.insert(i, verdict);
+        Ok((verdict, found))
+    };
+    let mut found: Vec<(String, Formula)> = Vec::new();
+    let explained = deal(solvers, &fallen, &Script::default(), explain)?;
+    for ((_, i), (verdict, seen)) in fallen.iter().zip(explained) {
+        verdicts.insert(*i, verdict);
+        found.extend(seen);
     }
 
     let kept: Vec<usize> = (0..cands.len()).filter(|k| set.contains(*k)).collect();
