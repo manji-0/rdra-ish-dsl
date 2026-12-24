@@ -42,7 +42,9 @@ jobs:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             archive: tar.gz
-          - os: macos-latest
+          # The image macos-latest named on 2026-12-24, when jobs under that label got no
+          # machine for hours and jobs under this one started at once.
+          - os: macos-26
             target: aarch64-apple-darwin
             archive: tar.gz
           - os: windows-latest
