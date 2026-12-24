@@ -107,6 +107,15 @@ impl TransitionSystem {
         LiveRun::after_run(run, past, caps, alone)
     }
 
+    /// Whether the engine's set decides `properties()[i]`, an `eventually` or a `leads_to`, on
+    /// this cone under `caps` and the cost guard, so that `run_live` and `LiveRun::decide`
+    /// need no explicit run.
+    pub(super) fn live_on_set(&self, i: usize, caps: Caps) -> bool {
+        !caps.views
+            && LiveSet::of(self, caps, false)
+                .is_ok_and(|mut set| set.lasso(self, i, Stops::Fair(Fairness::Plain)).is_ok())
+    }
+
     /// The explicit run of `run_live` under the cone's own caps.
     fn run_live_explicit(self, caps: Caps, alone: bool) -> LiveRun {
         LiveRun::after_run(self.run(caps), false, caps, alone)

@@ -58,7 +58,9 @@ build the engine.
 Decided 2026-12-06 (#256):
 
 1. **Counts (A1).** `verify` prints the same counts as today, including the reduced counts
-   of reduced cones.
+   of reduced cones. Narrowed 2026-12-24 (#938): a cone whose reduction costs too much is
+   decided unreduced and prints that count. See
+   [a cone decided unreduced](#a-cone-decided-unreduced).
 2. **A cone explicit BFS would stop on.** The engine keeps every decision it certifies. A
    cone whose set passes `MOST_STATES` (4294967295, `u32::MAX`), the most states one explicit
    BFS run numbers, is decided from the set, and its count prints past `u32` (answered
@@ -1637,6 +1639,38 @@ route. An S that takes the route is not checked by the explicit route's per-edge
 ([Fault checks and the certificate](#fault-checks-and-the-certificate)).
 `RDRA_ISH_SYMBOLIC_PARTITION_ABOVE=<states>` moves the threshold; `0` sends every S the
 engine finishes to the route, guarded, which is how A1 is checked on the samples.
+
+### A cone decided unreduced
+
+The reduction exists for explicit BFS, whose cost follows the states. The engine's cost
+follows the diagram, and an S with too many states to partition can sit in a cone whose
+diagram is small. At three instances insurance-claim-ops spends about 50 s on the partition of
+one S of 52,494,080 states, where the engine decides each of its cones, of 10^11 to 10^12
+states, in about 1 s.
+
+So `verify` takes a cone's system from `TransitionSystem::cone_for`:
+
+1. It reduces the cone, but gives up on an S past `COSTLY` (1,000,000): the units the engine
+   may spend on the set and the partition of S, or, once the cost guard stopped that, the
+   states explicit BFS may explore of S. Each is about a second (`Classified::Costly`).
+2. On such a stop the engine decides the unreduced cone whole, under its cost guard and
+   `WHOLE` (20,000,000 units). It answers everything the cone's run will be asked: the
+   findings of the targets, the property, or the lasso search of a liveness property. If it
+   can, the cone runs unreduced and prints its own count.
+3. Otherwise the cone is reduced as before, without the limit.
+
+A cone whose S stays within `COSTLY` prints what it printed. That holds for every sample at
+the default bounds. Both limits count work, and `--work` lowers them, so the choice does not
+depend on the machine. The one exception is a memory stop, which is not cached.
+
+The attempt keeps its answer and drops its set, so the cone's own run decides it a second
+time. A failed attempt costs at most `WHOLE` on top of the reduction.
+
+Three runs never take this route: one that writes modules (`Caps::cell_budget`), since TLC
+checks the cone BFS explores, one with a deadline or entity views, which the engine does not
+take, and one with the engine off. The change skips work, so no `shadow` twin holds it. Rule 8
+of [the engine agreement](../engine-agreement.md) compares unreduced with reduced verdicts on
+the corpus, and the samples' output at their `// expect` flags was compared before and after.
 
 ### Fault checks and the certificate
 

@@ -160,6 +160,10 @@ pub struct Caps {
     /// system for a moment, and the run stops there, as at its state cap, when that is
     /// already more than `states` (`TransitionSystem::run_capped`).
     pub(super) counted: bool,
+    /// What an S may cost before its reduction gives up on it (`Classified::Costly`), so that
+    /// the cone may be decided unreduced in its place (`TransitionSystem::cone_for`); `None`
+    /// never gives up.
+    pub(super) s_costly: Option<WorkBudget>,
 }
 
 impl Caps {
@@ -205,6 +209,7 @@ impl Caps {
             capped_over_work: false,
             states_past_memory: None,
             counted: false,
+            s_costly: None,
         }
     }
 

@@ -251,6 +251,7 @@ struct Key {
     stops: Stops,
     /// The engine's work budget decides which S it leaves to an explicit run.
     work: Option<WorkBudget>,
+    s_costly: Option<WorkBudget>,
 }
 
 impl Key {
@@ -263,6 +264,7 @@ impl Key {
             input_graphs: ext.input_graphs.clone(),
             stops: Stops::of(caps),
             work: caps.work,
+            s_costly: caps.s_costly,
         }
     }
 
@@ -275,9 +277,11 @@ impl Key {
             input_graphs,
             stops,
             work,
+            s_costly,
         } = self;
         *stops == Stops::of(caps)
             && *work == caps.work
+            && *s_costly == caps.s_costly
             && *rise == ext.rise
             && *obs == ext.obs_local
             && *inputs == ext.inputs_local
@@ -497,6 +501,7 @@ impl QuotientCache {
                 Classified::Classes(c) => c.bytes(),
                 Classified::Nothing
                 | Classified::OverWork
+                | Classified::Costly
                 | Classified::TooLarge
                 | Classified::Untrusted => 0,
             };
@@ -763,6 +768,7 @@ mod tests {
             Classified::Classes(c) => c,
             Classified::Nothing
             | Classified::OverWork
+            | Classified::Costly
             | Classified::TooLarge
             | Classified::Untrusted => {
                 panic!("a quotient")

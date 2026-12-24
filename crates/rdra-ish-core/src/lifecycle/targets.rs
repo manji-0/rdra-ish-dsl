@@ -10,6 +10,7 @@ use super::cone::{Cone, Target, VarSet};
 use super::diag::{Diag, StateDiag, UnmetPremise};
 use super::explore::{Caps, Checks, ComponentRun, Ends, StoredRun, MOST_STATES};
 use super::findings::{Progress, Runs, StateModelFindings, Taken, Witness};
+use super::reduce::Asks;
 use super::trace::Trace;
 use super::types::{
     ActId, ActionOrigin, AfterAssert, AfterStep, EntId, GuardWhy, Invariant, Ltl, Pred, Premise,
@@ -780,10 +781,7 @@ impl TransitionSystem {
         // A reduction keeps what LTL reads, not `AG EF`: a `can_reach` cone stays whole.
         let reach = shared.iter().any(|t| matches!(t, Target::Reach(_)));
         let system = match reduce.filter(|_| !reach) {
-            Some(cache) => {
-                let seeds = shared.iter().map(|t| self.target_seed(*t));
-                self.reduced_cone_in(cone, seeds, caps, cache)
-            }
+            Some(cache) => self.cone_for(cone, Asks::Targets(shared), caps, cache),
             None => self.restrict_to(&cone.vars, &cone.keep),
         };
         // A cone of checks alone is decided once each has failed, which reads every check

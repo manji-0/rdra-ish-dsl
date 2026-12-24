@@ -33,6 +33,12 @@ impl WorkBudget {
         NonZeroU64::new(units.min(secs.saturating_mul(UNITS_A_SECOND))).map(WorkBudget)
     }
 
+    /// This budget's units, `units` at the most.
+    pub(super) fn of_at_most(own: u128, units: u64) -> WorkBudget {
+        let units = u64::try_from(own).map_or(units, |own| own.min(units));
+        WorkBudget(NonZeroU64::new(units.max(1)).expect("above 0"))
+    }
+
     fn refused(text: impl fmt::Display) -> String {
         format!(
             "`{text}` is not a work budget: a whole number of units above 0, such as 1000000000"
