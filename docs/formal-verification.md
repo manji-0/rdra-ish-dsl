@@ -788,8 +788,8 @@ use cases already discharge.
 **Escalation past the bound.** A rule the proof leaves unproved and BFS passes at the run's
 instances is checked again on its own cone at one and then two instances more per entity (each
 `--instances` count grows too), after every other BFS run, one rule at a time. Each such run
-may hold twenty times the store the rule's cone held at the run's bounds, or 16 MiB where that
-is more, and never more than the memory BFS has left; the escalation is bounded by memory, with no state count. Each such rule prints one line after the proof's:
+may hold twenty times the store the rule's cone held at the run's bounds. One that decides nothing
+there runs again within 16 MiB where that is more. Neither holds more than the memory BFS has left; the escalation is bounded by memory, with no state count. Each such rule prints one line after the proof's:
 
 ```
 escalated: Forbidden_Order_0: counterexample at 3 instances (BFS on its cone; ok at 2)

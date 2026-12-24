@@ -5,9 +5,10 @@
 //! vouch for (a use case run without its event, or more instances than the cone counts) is
 //! decided again on the rule's exact cone (`TransitionSystem::recheck`).
 //!
-//! Each run may hold `GROWTH` times the store the rule's cone held at the run's bounds, or
-//! `FLOOR` where that is more, and never more than BFS's pool has left (owner decision:
-//! managed by memory, with no state count). A run stopped there, by the memory limit, or by the state cap decides nothing.
+//! Each run may hold `GROWTH` times the store the rule's cone held at the run's bounds. One that
+//! decides nothing there runs again within `FLOOR` where that is more. Neither holds more than
+//! BFS's pool has left (owner decision: managed by memory, with no state count). A run stopped
+//! there, by the memory limit, or by the state cap decides nothing.
 //!
 //! The runs go one at a time, after every other BFS run and the TLC cone runs, so what stops
 //! one does not depend on the schedule. Their verdicts stay out of the safety cones', which
@@ -48,7 +49,8 @@ const STEPS: u8 = 2;
 /// 8 GB.
 const GROWTH: u64 = 20;
 
-/// The store any escalated run may hold, however little its cone held at the run's bounds.
+/// The store an escalated run may hold once `GROWTH` alone decided nothing, however little its
+/// cone held at the run's bounds.
 /// `GROWTH` alone gives a cone of a few hundred states a few KB to a few hundred KB, which
 /// stops its runs after some milliseconds, before the symbolic engine has its first tables.
 /// It also made a verdict depend on how far the cone is cut and reduced: the cut to value
@@ -56,12 +58,19 @@ const GROWTH: u64 = 20;
 /// longer fit. On 41 models no bound was tuned on, 16 MiB left 9 rules undecided of the 31 that
 /// `GROWTH` alone left, and found 10 more counterexamples, for up to 7 s more per model; 64 MiB
 /// left 4 for up to 32 s more.
+///
+/// It is a second try and not the first run's room, because room changes the route as well as
+/// where it stops: with more of it the reduction finishes partitions that cost more than the
+/// cone they shrink. Six of those models decided every rule in the first room, and took 1.3 to
+/// 6 times the instructions for the same output when the first run had 16 MiB.
 const FLOOR: u64 = 16 << 20;
 
-/// The store a run at more instances may hold, where the cone held `peak` at the run's bounds
-/// and BFS's pool has `left`.
-fn room(left: u64, peak: u64) -> u64 {
-    left.min(GROWTH.saturating_mul(peak).max(FLOOR))
+/// The rooms a run at more instances tries in turn, where the cone held `peak` at the run's
+/// bounds and BFS's pool has `left`: its growth, then the floor where that is more.
+fn rooms(left: u64, peak: u64) -> impl Iterator<Item = u64> {
+    let first = left.min(GROWTH.saturating_mul(peak));
+    let second = left.min(FLOOR);
+    std::iter::once(first).chain((second > first).then_some(second))
 }
 
 /// Escalates each rule of `unproved` that its safety cone of `jobs` passed (`cones`), prints
@@ -94,12 +103,23 @@ pub(super) fn escalate(
         let target = Target::Invariant(i);
         let mut said = Vec::new();
         for (system, clean) in systems.iter().map_while(Option::as_ref).zip(&mut clean) {
-            let room = caps.memory.map(|pool| room(pool.left(), peak));
-            let caps = match (caps.memory, room) {
-                (Some(pool), Some(room)) => caps.charged_to(pool.with_room(room)),
-                _ => caps,
+            let (decided, n) = match caps.memory {
+                None => decide(clean, system, (inv, target), None, caps),
+                Some(pool) => {
+                    let mut run = |room| {
+                        let caps = caps.charged_to(pool.with_room(room));
+                        decide(clean, system, (inv, target), Some(room), caps)
+                    };
+                    let mut rooms = rooms(pool.left(), peak);
+                    let mut got = run(rooms.next().expect("a first room"));
+                    for room in rooms {
+                        if matches!(got.0, Recheck::Undecided(..)) {
+                            got = run(room);
+                        }
+                    }
+                    got
+                }
             };
-            let (decided, n) = decide(clean, system, (inv, target), room, caps);
             match decided {
                 Recheck::Violated(d) => {
                     said.push(format!("counterexample at {n} instances"));
@@ -350,7 +370,7 @@ fn same_system(
 
 #[cfg(test)]
 mod tests {
-    use super::{decide, grown, room, verdict, Clean, FLOOR, GROWTH};
+    use super::{decide, grown, rooms, verdict, Clean, FLOOR, GROWTH};
     use rdra_ish_core::build_model;
     use rdra_ish_core::lifecycle::{
         Bounds, Caps, Diag, LassoFault, Recheck, Scope, StateDiag, Target, TransitionSystem,
@@ -375,13 +395,15 @@ mod tests {
         assert!(grown(&bounds, 2).is_none());
     }
 
-    /// A small cone gets the floor, a large one its growth, and neither more than is left.
+    /// A small cone tries its growth and then the floor, a large one its growth alone, and
+    /// neither gets more than is left.
     #[test]
-    fn a_run_gets_the_floor_or_its_growth_within_what_is_left() {
-        assert_eq!(room(u64::MAX, 1), FLOOR);
-        assert_eq!(room(u64::MAX, FLOOR), GROWTH * FLOOR);
-        assert_eq!(room(1000, 1), 1000);
-        assert_eq!(room(1000, u64::MAX), 1000);
+    fn a_run_tries_its_growth_then_the_floor_within_what_is_left() {
+        let tries = |left, peak| rooms(left, peak).collect::<Vec<_>>();
+        assert_eq!(tries(u64::MAX, 1), [GROWTH, FLOOR]);
+        assert_eq!(tries(u64::MAX, FLOOR), [GROWTH * FLOOR]);
+        assert_eq!(tries(1000, 1), [GROWTH, 1000]);
+        assert_eq!(tries(1000, u64::MAX), [1000]);
     }
 
     /// Orders that climb a to d, two rules on their status that hold, and one on a lamp.
