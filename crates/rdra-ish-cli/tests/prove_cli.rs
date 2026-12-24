@@ -628,7 +628,7 @@ fn an_unverified_z3_version_is_a_note() {
         (out.status.code(), stdout, stderr)
     };
     let real = format!("exec '{}' \"$@\"", z3.display());
-    let (verified_code, verified_out, verified_err) = run("5.1.0", &real);
+    let (verified_code, verified_out, verified_err) = run("5.4.1", &real);
     let (code, out, err) = run("5.9.1", &real);
     assert!(
         out.contains("proof (Z3 version <version> - 64 bit): "),
@@ -636,7 +636,7 @@ fn an_unverified_z3_version_is_a_note() {
     );
     assert_eq!((code, &out), (verified_code, &verified_out));
     assert!(!verified_err.contains("note: z3"), "{verified_err}");
-    let note = "note: z3 5.9.1 is not a version the proof's resource limits were measured on (5.1.0); a check may give up, or settle, where it would not on those\n";
+    let note = "note: z3 5.9.1 is not a version the proof's resource limits were measured on (5.4.1, 5.1.0); a check may give up, or settle, where it would not on those\n";
     assert_eq!(err.matches(note).count(), 1, "{err}");
     assert_eq!(err.replacen(note, "", 1), verified_err);
     // A z3 that cannot solve: the note still prints, beside the error.
