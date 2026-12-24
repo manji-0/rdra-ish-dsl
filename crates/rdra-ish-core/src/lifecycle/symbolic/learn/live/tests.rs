@@ -1,6 +1,8 @@
 use super::super::super::certify::certify;
 use super::super::super::deadlock::deadlocks;
-use super::super::{reach_among, refinement, rounds, Begun, Budget, GaveUp, Order};
+use super::super::{
+    reach_among, refinement, rounds, rounds_among, Begun, Budget, GaveUp, Order, Reached,
+};
 use crate::lifecycle::{Bounds, Caps, Scope, TransitionSystem};
 use crate::memory::{MemoryPool, MemorySize};
 
@@ -16,11 +18,15 @@ const SAMPLES: [&str; 6] = [
 ];
 
 fn system(rel: &str) -> TransitionSystem {
+    system_at(rel, Bounds::VERIFY)
+}
+
+fn system_at(rel: &str, bounds: Bounds) -> TransitionSystem {
     let root = crate::lifecycle::tests::repo_root();
     let model = crate::load_project(&[root.join(rel)], None)
         .unwrap_or_else(|e| panic!("{rel}: {e}"))
         .model;
-    TransitionSystem::build(&model, Bounds::VERIFY, &Scope::ALL).ts
+    TransitionSystem::build(&model, bounds, &Scope::ALL).ts
 }
 
 fn budget(work: u128, live: bool) -> Budget {
@@ -147,4 +153,37 @@ fn the_guards_rule_out_only_rows_with_no_move() {
         }
     }
     assert!(out > 10 * still, "{out} ruled out, {still} left");
+}
+
+/// Rows alike in every action give the actions' order no span to choose by, and it holds every
+/// combination of their values. The run in rounds then goes on in the rows' order, and closes
+/// the same set for a fraction of the work; an order that makes as many nodes does not replace
+/// it, and costs a small part of it.
+#[test]
+fn a_run_in_rounds_changes_to_a_far_lighter_order() {
+    let six = std::num::NonZeroU8::new(6).expect("not zero");
+    let bounds = Bounds::uniform(six, Bounds::VERIFY.int_max);
+    let ts = system_at("samples/formal-verification/order.rdra", bounds);
+    let guarded = Budget::run(WORK, u128::MAX, usize::MAX);
+    let run = |order, rivals: &[Order]| -> Box<Reached> {
+        match rounds_among(&ts, guarded, refinement(), order, rivals, None, &mut 0) {
+            Ok(Begun::Closed(r)) => r,
+            Ok(Begun::Live(_)) => panic!("the guard keeps the rounds"),
+            Err(why) => panic!("{why:?}"),
+        }
+    };
+    let alone = run(Order::Actions, &[]);
+    let raced = run(Order::Actions, &[Order::Rows, Order::Ways]);
+    assert_eq!((alone.order, raced.order), (Order::Actions, Order::Rows));
+    assert_eq!((alone.count, raced.count), (19_531, 19_531));
+    assert!(2 * raced.work < alone.work, "{} {}", raced.work, alone.work);
+    assert_eq!(certify(&ts, &raced), Ok(()));
+
+    let kept = run(Order::Actions, &[Order::Actions]);
+    assert_eq!((kept.order, kept.count), (Order::Actions, 19_531));
+    let lost = kept.work - alone.work;
+    assert!(0 < lost && 16 * lost <= alone.work, "{lost} {}", alone.work);
+
+    let among = reach_among(&ts, guarded, &Order::all(&ts), None, &mut 0).expect("closed");
+    assert_eq!((among.order, among.work), (Order::Rows, raced.work));
 }
