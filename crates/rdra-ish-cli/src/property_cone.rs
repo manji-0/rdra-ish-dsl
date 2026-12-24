@@ -30,7 +30,9 @@
 //! does not decide, it runs on the unreduced cone, where `WF_vars(Next)` keeps its meaning
 //! (docs/formal-verification.md, "WF_vars(Next) on a reduced cone").
 
-use rdra_ish_core::lifecycle::{Caps, ClassCut, Cone, LtlKind, QuotientCache, TransitionSystem};
+use rdra_ish_core::lifecycle::{
+    Asks, Caps, ClassCut, Cone, LtlKind, QuotientCache, TransitionSystem,
+};
 use rdra_ish_emit::tla::{PrintMode, TlaBundle};
 
 use crate::export::Modules;
@@ -136,7 +138,7 @@ impl PropertyCone {
         // holds every write counts every slot and reads every mark, and the `WfNext` run's
         // `ok` needs no caveat.
         debug_assert!(!whole || inexact.is_none());
-        let reduced = ts.reduced_cone_in(&cone, [ts.property_seed(i)], caps, quotients);
+        let reduced = ts.cone_for(&cone, Asks::Property(i), caps, quotients);
         let reduced_index = reduced
             .properties()
             .iter()

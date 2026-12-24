@@ -81,6 +81,24 @@ pub(crate) fn s_work_of(caps: Caps) -> u128 {
     set_work(caps).unwrap_or(S_WORK)
 }
 
+/// The work past which reducing a cone costs too much to go on before the engine was tried on the
+/// cone unreduced: the units the engine may spend on an S, and the states explicit BFS may
+/// explore of it, each about a second's (`TransitionSystem::cone_for`).
+const COSTLY: u64 = 1_000_000;
+
+/// The work the engine may spend on a cone unreduced whose reduction passed `COSTLY`.
+const WHOLE: u64 = 20_000_000;
+
+/// `COSTLY`, or the work budget of an S under `caps` when it is less.
+pub(crate) fn costly(caps: Caps) -> WorkBudget {
+    WorkBudget::of_at_most(s_work_of(caps), COSTLY)
+}
+
+/// `WHOLE`, or the work budget of a cone under `caps` when it is less.
+pub(crate) fn whole(caps: Caps) -> WorkBudget {
+    WorkBudget::of_at_most(work_of(caps), WHOLE)
+}
+
 /// The work budget `caps` set, or the units `RDRA_ISH_SYMBOLIC_WORK` names: a test stops a
 /// run at a small budget.
 fn set_work(caps: Caps) -> Option<u128> {

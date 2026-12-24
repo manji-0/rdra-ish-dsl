@@ -55,6 +55,7 @@ mod rises;
 mod split;
 mod table;
 mod walk;
+mod whole;
 
 pub(crate) use bits::BitTables;
 pub use cache::QuotientCache;
@@ -68,6 +69,7 @@ pub use partition::Divergence;
 use partition::{NoQuotient, Quotient};
 use split::Split;
 pub use table::{ClassTable, NoClassTable, CLASS_TABLE_CAP};
+pub use whole::Asks;
 
 /// The most cells (`Reduction::tla_cells`) a reduced cone may print for TLC. A run that writes
 /// modules (`Caps::cell_budget`: `export`, `verify -o`, `--with-tlc`) reduces under it, so the
@@ -98,6 +100,8 @@ enum Unreduced {
     Nothing,
     /// S has no classes because the symbolic engine stopped at its work budget on it.
     OverWork,
+    /// S costs too much (`Classified::Costly`).
+    Costly,
     /// The split failed the check every build makes on it (`split_faults`, Lemma 5), the
     /// extended sub-lifecycle failed its own (`StubCheck`, and `lemma6_faults` for Lemma 6's
     /// syntactic hypotheses), the sweeps' partition that replaces an uncertified one failed
@@ -105,6 +109,13 @@ enum Unreduced {
     /// checks of `hypotheses.rs` (the rise table and the stages, the loop marks, the inner
     /// split), so no quotient of it is trusted: a tool bug, and the cone is decided unreduced.
     Untrusted,
+}
+
+/// A reduction under `Caps::s_costly` that gave up on an S (`Classified::Costly`);
+/// `clean` says whether neither the memory limit nor another cap decided that.
+#[derive(Clone, Copy, Debug)]
+struct Costly {
+    clean: bool,
 }
 
 /// The raw inputs' bytes at the head of a reduction's input bytes: the widths of the vars of
@@ -793,31 +804,37 @@ impl TransitionSystem {
         caps: Caps,
         cache: &QuotientCache,
     ) -> (TransitionSystem, bool) {
-        self.reduced_noting(seeds, caps, cache, &mut false)
+        let caps = Caps {
+            s_costly: None,
+            ..caps
+        };
+        (self.reduced_noting(seeds, caps, cache, &mut false))
+            .expect("only a run that stops at a costly S gives up on one")
     }
 
     /// `reduced_in`, which sets `over_cells` when a reduction it built, nested ones included,
     /// has more cells than `TLA_CELL_BUDGET`. While none has, it gives the same under
-    /// `Caps::cell_budget` as without it.
+    /// `Caps::cell_budget` as without it. `Costly` under `Caps::s_costly` alone.
     fn reduced_noting(
         &self,
         seeds: &[Seed],
         caps: Caps,
         cache: &QuotientCache,
         over_cells: &mut bool,
-    ) -> (TransitionSystem, bool) {
+    ) -> Result<(TransitionSystem, bool), Costly> {
         if split_stats() {
             self.report_mutual_split(seeds);
         }
         let mut clean = true;
-        let out = match self.reduced_with(seeds, caps, true, cache, &mut clean, over_cells) {
-            Ok(out) => out,
-            Err(Unreduced::OverBudgetWithInputs) => self
-                .reduced_with(seeds, caps, false, cache, &mut clean, over_cells)
-                .unwrap_or_else(|why| self.unreduced(&why, caps)),
-            Err(why) => self.unreduced(&why, caps),
-        };
-        (out, clean)
+        let mut out = self.reduced_with(seeds, caps, true, cache, &mut clean, over_cells);
+        if matches!(out, Err(Unreduced::OverBudgetWithInputs)) {
+            out = self.reduced_with(seeds, caps, false, cache, &mut clean, over_cells);
+        }
+        match out {
+            Ok(out) => Ok((out, clean)),
+            Err(Unreduced::Costly) => Err(Costly { clean }),
+            Err(why) => Ok((self.unreduced(&why, caps), clean)),
+        }
     }
 
     /// The work budget the symbolic engine stopped at on this cone's S, when the cone is left
@@ -951,6 +968,7 @@ impl TransitionSystem {
             Ok(quotient) => quotient,
             Err(NoQuotient::Nothing) => return Err(Unreduced::Nothing),
             Err(NoQuotient::OverWork) => return Err(Unreduced::OverWork),
+            Err(NoQuotient::Costly) => return Err(Unreduced::Costly),
             Err(NoQuotient::TooLarge) => return Err(over_budget()),
             Err(NoQuotient::Untrusted) => return Err(Unreduced::Untrusted),
         };
@@ -1186,7 +1204,7 @@ impl TransitionSystem {
     ) -> TransitionSystem {
         let (sys, local) = self.cone_system(cone, seeds);
         let sys = sys.cut_to_classes(caps.class_cut).0;
-        if std::env::var_os("RDRA_ISH_NO_REDUCE").is_some() {
+        if no_reduce() {
             return sys;
         }
         sys.reduced_in(&local, caps, cache).0
@@ -1296,6 +1314,11 @@ impl TransitionSystem {
         }
         out.reduced = buffers;
     }
+}
+
+/// Whether `RDRA_ISH_NO_REDUCE` leaves every cone unreduced (`reduced_cone`).
+fn no_reduce() -> bool {
+    std::env::var_os("RDRA_ISH_NO_REDUCE").is_some()
 }
 
 /// Whether `RDRA_ISH_SPLIT_STATS` is set (`report_mutual_split`).

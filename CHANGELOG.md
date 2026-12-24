@@ -9,6 +9,12 @@
   the way when that is far lighter. `order.rdra` at 8 rows takes 0.35 s in place of 4.8 s, and at
   9 rows 2.0 s in place of 28 s (#938). Counts and verdicts do not change; a counterexample may
   be another valid one.
+- `verify` decides more models at larger bounds. Where reducing a check's cone costs more than
+  about a second, the symbolic engine first tries the cone unreduced, and the reduction runs only
+  when that fails (#938). At 3 instances food-permit-ops, insurance-claim-ops and clinic-ops end
+  in 7, 28 and 62 s; none ended in 100 s before. Such a check prints the state count of its
+  unreduced cone, which is larger, and may show another valid counterexample. Verdicts do not
+  change. A run that writes modules (`-o`, `--with-tlc`) is as before.
 - The Nix package and the dev shell provide z3 5.4.1 in place of 5.1.0, and the proof's budgets
   are measured on both, so neither prints the `note:` about an unmeasured z3. Every sample and
   corpus case proves the same rules with the same lemmas. A rule left `unproved` can show another

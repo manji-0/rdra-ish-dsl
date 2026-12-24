@@ -3,6 +3,7 @@
 //! set, and the `shadow` twin that holds them to the explicit classes.
 
 use super::*;
+use crate::lifecycle::WorkBudget;
 
 /// Why `Classes::symbolic` gave no classes, and so how S runs instead.
 pub(super) enum Fallback {
@@ -15,7 +16,53 @@ pub(super) enum Fallback {
     Explicit { crowded: bool, work: bool },
 }
 
+/// What `Classes::within_costly` made of an S.
+pub(super) enum Cheap {
+    /// Its classes, or why it has none, and whether a cap stopped it, as `Classes::symbolic`
+    /// gives them.
+    Classified(Classified, bool),
+    /// Its complete explicit run, whose graph gives the classes.
+    Ran(Arc<ComponentRun>, Watched),
+}
+
 impl Classes {
+    /// The first stages of the route of an S of more than `above` states (`Classes::of`), the
+    /// engine under its cost guard and then explicit BFS, each held to `most`:
+    /// `Classified::Costly` where neither ends within it. A stop at the memory limit is one
+    /// too, and is not cached, since it may depend on what runs beside.
+    pub(super) fn within_costly(
+        ext: &Extended,
+        sub: &TransitionSystem,
+        above: u128,
+        caps: Caps,
+        most: WorkBudget,
+        run_of: &impl Fn(Caps) -> (Arc<ComponentRun>, Watched),
+    ) -> Cheap {
+        let held = Caps {
+            work: Some(most),
+            ..caps
+        };
+        match Self::symbolic(ext, sub, above, held, true) {
+            Ok((Classified::OverWork, _)) => return Cheap::Classified(Classified::Costly, false),
+            Ok((classified, capped)) => return Cheap::Classified(classified, capped),
+            Err(Fallback::Cost) => {}
+            Err(Fallback::Explicit { crowded, work }) => {
+                return Cheap::Classified(Classified::Costly, crowded || !work)
+            }
+        }
+        let most = usize::try_from(most.units()).unwrap_or(usize::MAX);
+        let (run, seen) = run_of(Caps {
+            states: caps.states.min(most),
+            ..caps
+        });
+        if run.complete {
+            return Cheap::Ran(run, seen);
+        }
+        let at_cap =
+            (run.diags.iter()).any(|d| matches!(d.diag, StateDiag::StateCapReached { .. }));
+        Cheap::Classified(Classified::Costly, !at_cap)
+    }
+
     /// The classes of S read off the engine's set (`of_symbolic`), when the engine finishes S,
     /// counts more than `above` states, and the refinement finishes; `Err` otherwise, and S
     /// runs explicitly. With the flag, whether a cap stopped it: past `caps.states` states S
@@ -126,7 +173,7 @@ impl Classes {
         if stats {
             let classes = match &classified {
                 Classified::Classes(c) => c.reps.len().to_string(),
-                Classified::Nothing | Classified::OverWork => "nothing".into(),
+                Classified::Nothing | Classified::OverWork | Classified::Costly => "nothing".into(),
                 Classified::TooLarge => "too_large".into(),
                 Classified::Untrusted => "untrusted".into(),
             };

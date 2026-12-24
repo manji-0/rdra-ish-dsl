@@ -31,6 +31,9 @@ pub(super) enum Classified {
     /// As `Nothing`, for want of work: the symbolic engine stopped at its work budget on S, and
     /// no explicit run of S ended.
     OverWork,
+    /// S costs more than `Caps::s_costly`: no classes
+    /// were worked out, and the caller decides what to do in their place.
+    Costly,
     /// More classes than the tables of any cone it would reduce may print for TLC
     /// (`TLA_CELL_BUDGET`): a cone prints at least one cell per class and observed var.
     TooLarge,
@@ -81,6 +84,8 @@ pub(super) enum NoQuotient {
     Nothing,
     /// `Classified::OverWork`.
     OverWork,
+    /// `Classified::Costly`.
+    Costly,
     /// `Classified::TooLarge`.
     TooLarge,
     /// `Classified::Untrusted`.
@@ -299,6 +304,7 @@ impl Quotient {
         let classes = match classified {
             Classified::Nothing => return (Err(NoQuotient::Nothing), clean),
             Classified::OverWork => return (Err(NoQuotient::OverWork), clean),
+            Classified::Costly => return (Err(NoQuotient::Costly), clean),
             Classified::TooLarge => return (Err(NoQuotient::TooLarge), clean),
             Classified::Untrusted => return (Err(NoQuotient::Untrusted), clean),
             Classified::Classes(classes) => classes,
@@ -371,8 +377,19 @@ impl Classes {
             true => (VarSet::new(), BTreeSet::new()),
             false => (ext.obs_local.clone(), ext.rise_actions()),
         };
-        let (mut sub, mut clean) =
-            raw.reduced_noting(std::slice::from_ref(&seed), caps, cache, over_cells);
+        // A nested S that costs too much makes this one cost too much.
+        let costly = |Costly { clean }: Costly| {
+            let ended = match clean {
+                true => Ended::Clean,
+                false => Ended::Stopped,
+            };
+            (Classified::Costly, ended)
+        };
+        let nested = raw.reduced_noting(std::slice::from_ref(&seed), caps, cache, over_cells);
+        let (mut sub, mut clean) = match nested {
+            Ok(nested) => nested,
+            Err(stop) => return costly(stop),
+        };
         let faulty = |sub: &TransitionSystem| {
             (sub.reduction()).is_some_and(|inner| !hypotheses::inner_faults(ext, inner).is_empty())
         };
@@ -381,8 +398,11 @@ impl Classes {
         // (microblog-oidc). Under the budget it is the reduction without those inputs: try
         // that one first. With no reduction past the budget the two are the same.
         if !caps.cell_budget && *over_cells && faulty(&sub) {
-            (sub, clean) =
-                raw.reduced_noting(&[seed], caps.with_cell_budget(true), cache, over_cells);
+            let caps = caps.with_cell_budget(true);
+            (sub, clean) = match raw.reduced_noting(&[seed], caps, cache, over_cells) {
+                Ok(nested) => nested,
+                Err(stop) => return costly(stop),
+            };
         }
         // Under the budget too an input of `ext` can land in the inner S outside its `obs`
         // (microblog-oidc's Like cone at one instance: `MemberAccount._exists`). Then S runs
@@ -448,6 +468,21 @@ impl Classes {
                 break 'route;
             }
             drop(run);
+            if let Some(most) = caps.s_costly {
+                match Self::within_costly(ext, &sub, above, caps, most, &run_of) {
+                    symbolic::Cheap::Classified(classified, capped) => {
+                        let ended = match clean && !capped {
+                            true => Ended::Clean,
+                            false => Ended::Stopped,
+                        };
+                        return (classified, ended);
+                    }
+                    symbolic::Cheap::Ran(run, seen) => {
+                        ran = Some((run, seen));
+                        break 'route;
+                    }
+                }
+            }
             let mut above = above;
             for guard in [true, false] {
                 match Self::symbolic(ext, &sub, above, caps, guard) {

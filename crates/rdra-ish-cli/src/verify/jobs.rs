@@ -1,7 +1,7 @@
 use crate::export::Modules;
 use crate::property_cone::{inexact, ConeRun, PropertyCone, Why};
 use rdra_ish_core::lifecycle::{
-    ActId, Caps, Cone, Fairness, HavocSplit, QuotientCache, Target, TransitionSystem, VarSet,
+    ActId, Asks, Caps, Cone, Fairness, HavocSplit, QuotientCache, Target, TransitionSystem, VarSet,
 };
 use rdra_ish_core::model::{EntityKey, SystemKey};
 use rdra_ish_core::{in_parallel, jobs};
@@ -218,8 +218,7 @@ pub(super) fn cone_jobs(
         .into_iter()
         .map(|(cone, first, shared)| {
             let module = modules.claim(&format!("Cone_{first}"));
-            let seeds = shared.iter().map(|t| ts.target_seed(*t));
-            let sub = ts.reduced_cone_in(&cone, seeds, caps, quotients);
+            let sub = ts.cone_for(&cone, Asks::Targets(&shared), caps, quotients);
             (cone, module, shared, sub)
         })
         .collect();
