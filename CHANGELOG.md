@@ -74,7 +74,7 @@
 - **`verify` can now fail on a counterexample it missed at more instances than the `bounds:` line
   prints.** The proof's escalation of an unproved rule to one and two instances more gave each run
   twenty times the memory the rule's cone took at the run's bounds, a few KB on a small cone, so
-  many ended `not decided`. Such a run now gets at least 16 MiB. On 41 models with an unproved
+  many ended `not decided`. Such a run is now tried again within 16 MiB. On 41 models with an unproved
   rule, 9 rules end undecided in place of 31, and 10 more get a counterexample, for up to 7 s more
   per model. `--no-prove` gives the verdict of the printed bounds alone, as before
   ([proofs](docs/formal-verification.md#proofs-for-any-number-of-rows)).
