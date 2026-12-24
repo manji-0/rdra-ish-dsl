@@ -173,6 +173,15 @@ struct Case {
 }
 
 impl Case {
+    /// The case's flags without `--max-states` and its value.
+    fn without_state_cap(&self) -> Vec<String> {
+        let mut flags = self.flags.clone();
+        if let Some(i) = flags.iter().position(|f| f == "--max-states") {
+            flags.drain(i..i + 2);
+        }
+        flags
+    }
+
     fn bounds(&self) -> Bounds {
         let flag = |name: &str| {
             self.flags.iter().position(|f| f == name).map(|i| {
@@ -676,6 +685,10 @@ fn verify(case: &Case, extra: &[&str]) -> Observed {
 }
 
 fn verify_with(case: &Case, extra: &[&str], env: &[(&str, &str)]) -> Observed {
+    verify_flags(case, &case.flags, extra, env)
+}
+
+fn verify_flags(case: &Case, flags: &[String], extra: &[&str], env: &[(&str, &str)]) -> Observed {
     // Every proof runs its Houdini rounds: no certificate from an earlier run, or build. A run
     // the harness gives no `--prove` runs no proof.
     let no_prove: &[&str] = match extra.contains(&"--prove") {
@@ -689,7 +702,7 @@ fn verify_with(case: &Case, extra: &[&str], env: &[(&str, &str)]) -> Observed {
         .arg(&case.path)
         .args(extra)
         .args(no_prove)
-        .args(&case.flags)
+        .args(flags)
         .output()
         .expect("rdra-ish runs");
     Observed::parse(
@@ -971,7 +984,9 @@ fn check_case(case: &Case, tools: &Tools) -> Report {
     // Rule 8: with every cone kept unreduced (`RDRA_ISH_NO_REDUCE`), the native checker gives
     // the verdict it gives on the reduced cones, for every check the reduced run decides, at
     // every bound the case runs, and prints no fault and no panic. Each run takes the flags of
-    // the run it is compared with, less `--with-tlc`.
+    // the run it is compared with, less `--with-tlc` and the case's `--max-states`: a cap that
+    // only the reduced cone fits (cone_reduced_no_loop_capped) would stop the unreduced run.
+    let uncapped = case.without_state_cap();
     let counts: Vec<u8> = std::iter::once(2).chain(bounded.keys().copied()).collect();
     for n in counts {
         let count = n.to_string();
@@ -985,7 +1000,7 @@ fn check_case(case: &Case, tools: &Tools) -> Report {
             2 => &main,
             n => &bounded[&n],
         };
-        let whole = verify_with(case, &args, &[("RDRA_ISH_NO_REDUCE", "1")]);
+        let whole = verify_flags(case, &uncapped, &args, &[("RDRA_ISH_NO_REDUCE", "1")]);
         let at = format!("rule 8, unreduced at {n} instances");
         skips(&mut report, &at, &whole);
         for line in whole.panics.iter().chain(&whole.faults) {

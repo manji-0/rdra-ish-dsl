@@ -76,7 +76,8 @@ case, whatever the case's header says.
 
 8. With every cone kept unreduced (`RDRA_ISH_NO_REDUCE`, a test hook), the native checker gives
    the verdict of the reduced run on every check that run decides, not `not decided`, at 2
-   instances and at every bound the case runs BFS at. The unreduced run prints no fault and no
+   instances and at every bound the case runs BFS at. The unreduced run drops the case's
+   `--max-states`, which may fit only the reduced cone. It prints no fault and no
    panic.
 
 **The native checker past the run's bounds**, on `verify --prove`:
