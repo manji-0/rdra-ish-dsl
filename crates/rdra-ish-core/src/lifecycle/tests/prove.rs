@@ -90,6 +90,57 @@ fn a_contradictory_premise_proves_no_rule() {
     }
 }
 
+/// Three rules that hold at no bound, each broken by a step of its own.
+const DOORS: &str = r#"
+entity Door "扉" { id: Int @pk  state: Enum(closed, open) @default(closed) }
+entity Gate "門" { id: Int @pk  state: Enum(shut, ajar) @default(shut) }
+entity Hatch "ハッチ" { id: Int @pk  state: Enum(down, up) @default(down) }
+usecase Open "開ける"
+usecase Push "押す"
+usecase Lift "上げる"
+transitions(Open, Door.state, closed -> open)
+transitions(Push, Gate.state, shut -> ajar)
+transitions(Lift, Hatch.state, down -> up)
+forbidden(Door, state == open)
+forbidden(Gate, state == ajar)
+forbidden(Hatch, state == up)
+"#;
+
+/// The rules that fell are dealt out to the solvers, each of which starts over for each rule:
+/// the CTIs and the lemmas made from them are the same on one solver and on three, and on a
+/// proof of one rule alone.
+#[test]
+fn a_counterexample_to_induction_does_not_depend_on_the_solvers_that_share_the_rules() {
+    let Some(z3) = z3() else { return };
+    let ts = system_from(DOORS, Bounds::VERIFY);
+    let all: Vec<usize> = (0..ts.invariants().len()).collect();
+    assert_eq!(all.len(), 3);
+    let ctis = |rules: &[usize], solvers: usize| -> Vec<String> {
+        let mut solvers: Vec<Z3> = (0..solvers)
+            .map(|_| Z3::start(&z3).expect("z3 starts"))
+            .collect();
+        let proof = prove::prove(
+            &ts,
+            None,
+            rules,
+            &BTreeSet::new(),
+            &mut solvers,
+            ProveOptions::default(),
+        )
+        .expect("z3 answers");
+        (proof.rules.iter())
+            .map(|r| match &r.verdict {
+                Verdict::Unproved(Unproved::NotInductive(cti)) => format!("{cti:?}"),
+                other => panic!("{}: {other:?}", ts.invariants()[r.inv].name),
+            })
+            .collect()
+    };
+    let one = ctis(&all, 1);
+    assert_eq!(one, ctis(&all, 3));
+    let alone: Vec<String> = all.iter().flat_map(|r| ctis(&[*r], 1)).collect();
+    assert_eq!(one, alone);
+}
+
 /// Each answer is read for the check that asked it (H4 of docs/theory/z3.md): with nothing
 /// planted, FILL's rule is proved; with a batch's output left unread (every later batch would
 /// read the one before's) or a stray `unsat` printed after a batch's marker (which a reader
