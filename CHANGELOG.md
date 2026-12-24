@@ -1,6 +1,24 @@
 # Changelog
 
-## Unreleased
+## v5.3.0 - 2026-12-24
+
+A minor release. `verify` is faster on most models, in the search and in the proof, and the
+symbolic engine now also decides `always`, `can_reach`, `eventually` and `leads_to` checks whose
+cones explicit BFS cannot finish. No model that loaded fails to load. Check these before you upgrade:
+
+- A run that ended `ok` can now end `counterexample`: `verify` finds counterexamples of unproved
+  rules at more instances than the `bounds:` line prints that it missed before. `--no-prove`
+  gives the verdict of the printed bounds alone.
+- A `.has`, `.none` or counted quantifier on a `holds` body counted the wrong rows where a use
+  case binds a row its condition does not compare. The fix can change the verdict of such a
+  model, either way (#911).
+- A cone past the symbolic engine's work budget can end `not decided` where explicit BFS ran it
+  to its end before, which exits 1 under `--deny-undecided`. Raise `--work` for it.
+- The state counts in the text and in `--format json` can be smaller, marked
+  `after value classes`, and a counterexample can show another trace or other values.
+- `verify --symmetry` and `symmetry` in `rdra.toml`, which were experimental, are removed and
+  are errors now.
+- On Linux and Windows a small model takes about 55 MB of memory in place of 20 MB.
 
 ### Added
 
