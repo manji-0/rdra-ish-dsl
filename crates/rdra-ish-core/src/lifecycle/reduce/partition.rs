@@ -2118,7 +2118,7 @@ property JobStarts eventually(Job.status == running).fair(Start)
     /// unreduced.
     #[test]
     fn a_fallback_partition_that_fails_its_certificate_leaves_the_cone_unreduced() {
-        use crate::lifecycle::explore::symmetry::witnesses::dropping;
+        use crate::lifecycle::planted::dropping;
         let caps = Caps::new(usize::MAX, 200_000);
         let mut fell_back = 0;
         for key_cycles in [false, true] {

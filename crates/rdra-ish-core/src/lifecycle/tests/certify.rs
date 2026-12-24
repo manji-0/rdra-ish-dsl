@@ -9,7 +9,7 @@ use super::reduce::{walked_models, walked_models_in};
 use super::*;
 use crate::lifecycle::cone::{Cone, VarSet};
 use crate::lifecycle::cone_check::{ConeClause, Exactness};
-use crate::lifecycle::explore::symmetry::witnesses::dropping;
+use crate::lifecycle::planted::dropping;
 use crate::lifecycle::types::{Effect, Pred};
 use crate::lifecycle::Target;
 

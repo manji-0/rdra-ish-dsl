@@ -28,13 +28,13 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use super::cone::{Cone, Seed, VarSet};
-use super::explore::symmetry::dropped;
 use super::explore::Caps;
 use super::expr::{State, StateSlice};
 #[cfg(test)]
 use super::narrow::id8;
 use super::types::{ActId, EntId, Pred, Value, VarId, VarKind};
 use super::TransitionSystem;
+use crate::lifecycle::planted::dropped;
 
 mod basis;
 mod bits;

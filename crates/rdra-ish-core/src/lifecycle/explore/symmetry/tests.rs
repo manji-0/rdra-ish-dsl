@@ -344,7 +344,7 @@ creates(Place, Order)",
 #[test]
 fn a_planted_canonical_form_fails_the_membership_clause_it_breaks() {
     use super::canon::{member_fault, MemberClause};
-    use super::witnesses::dropping;
+    use crate::lifecycle::planted::dropping;
     let ts = system(
         "entity Item \"品\" { id: Int @pk  st: Enum(a, b) @default(a) }
 usecase Make \"作\"

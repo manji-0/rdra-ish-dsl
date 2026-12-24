@@ -85,7 +85,7 @@ fn compared(kind: InvKind) -> bool {
 /// consistency check (`refines_same_by_name`), which a column mapped to another column of `H`
 /// must catch.
 fn planted_by_name() -> bool {
-    super::explore::symmetry::dropped("refines_same_by_name")
+    crate::lifecycle::planted::dropped("refines_same_by_name")
 }
 
 /// `H`'s names replaced by `L`'s, as the mapping reads them.

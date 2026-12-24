@@ -522,7 +522,7 @@ fn grown_in_store_order(len: usize, hash_of: impl Fn(u32) -> u64) -> HashTable<u
     let mut table = HashTable::with_capacity(len + 1);
     // A test that plants a growth that loses a row (`dropped("table_growth")`) leaves the
     // first state out.
-    let lost = u32::from(super::symmetry::dropped("table_growth"));
+    let lost = u32::from(crate::lifecycle::planted::dropped("table_growth"));
     for i in lost..u32::try_from(len).expect("states fit in u32") {
         table.insert_unique(hash_of(i), i, |&k| hash_of(k));
     }

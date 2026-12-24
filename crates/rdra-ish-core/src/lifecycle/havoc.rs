@@ -26,12 +26,12 @@ use std::fmt;
 use std::hash::Hash;
 
 use super::cone::{Cone, Seed, Target, VarSet};
-use super::explore::symmetry::dropped;
 use super::explore::Caps;
 use super::restrict::Remap;
 use super::trace::Trace;
 use super::types::{ActId, Action};
 use super::TransitionSystem;
+use crate::lifecycle::planted::dropped;
 use crate::model::EntityKey;
 
 /// Checks by name, each with its seed.

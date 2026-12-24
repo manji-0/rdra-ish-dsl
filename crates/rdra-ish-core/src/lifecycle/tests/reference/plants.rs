@@ -8,7 +8,7 @@ use std::num::NonZeroU8;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use super::{try_model, Bounds, Scope, TransitionSystem};
-use crate::lifecycle::explore::symmetry::witnesses::dropping;
+use crate::lifecycle::planted::dropping;
 use crate::lifecycle::{
     Caps, Certified, Fairness, LassoFault, PropertyVerdict, ReplayError, StateDiag, CERTIFY_STATES,
 };

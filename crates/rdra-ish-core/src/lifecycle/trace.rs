@@ -327,7 +327,7 @@ impl TransitionSystem {
     fn free_triggers(&self, cone: &Cone, trace: &Trace) -> Vec<(String, String)> {
         let mut out: Vec<(String, String)> = Vec::new();
         // A test plants a list that misses every free trigger (`certify_free_triggers`).
-        if super::explore::symmetry::dropped("free_triggers") {
+        if crate::lifecycle::planted::dropped("free_triggers") {
             return out;
         }
         for step in &trace.steps {

@@ -2388,7 +2388,7 @@ fn a_rise_with_a_param_on_a_stub(shard: usize, of: usize) {
 /// its key, and the cone is decided unreduced, with the cone's verdicts.
 #[test]
 fn a_fold_whose_key_the_restriction_drops_leaves_its_action_unfolded() {
-    use crate::lifecycle::explore::symmetry::witnesses::dropping;
+    use crate::lifecycle::planted::dropping;
     let model = model_from(include_str!(
         "../../../../rdra-ish-cli/tests/engine_corpus/cone_fold_key_dropped.rdra"
     ));
@@ -2560,7 +2560,7 @@ fn cones_with_seeds(ts: &TransitionSystem) -> Vec<(Cone, Seed)> {
 /// cones reduce and the check passes.
 #[test]
 fn a_param_left_on_a_stub_makes_the_cone_decide_unreduced() {
-    use crate::lifecycle::explore::symmetry::witnesses::dropping;
+    use crate::lifecycle::planted::dropping;
     let caps = Caps::new(usize::MAX, 200_000);
     for (name, action, src) in STUB_CASES {
         let model = model_from(src);

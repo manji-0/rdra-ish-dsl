@@ -35,11 +35,11 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use super::cone::{Cone, VarSet};
-use super::explore::symmetry::dropped;
 use super::restrict::Remap;
 use super::types::{ActId, Action, Effect, GuardWhy, ParamRole};
 use super::TransitionSystem;
 use crate::lifecycle::narrow::id8;
+use crate::lifecycle::planted::dropped;
 
 /// The condition a cone or its restriction fails.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

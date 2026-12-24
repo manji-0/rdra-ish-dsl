@@ -82,7 +82,7 @@ pub(super) fn changed(a: &[u8], b: &[u8], out: &mut [u64]) {
 }
 
 /// The vars invariant `i` of `ts` reads: its binders' existence and what its body reads.
-/// A test or a `shadow` build that drops the rule `rule_reads` (`symmetry::dropped`) leaves
+/// A test or a `shadow` build that drops the rule `rule_reads` (`planted::dropped`) leaves
 /// out the last var of each rule that is not an entity's existence: the planted bug that
 /// shows the `shadow` twin of the skip, and the closure check, catch a read set that misses a
 /// cell.
@@ -91,7 +91,7 @@ fn reads(ts: &TransitionSystem, i: usize) -> VarSet {
     let mut out = VarSet::new();
     ts.pred_reads(&inv.body, &mut out);
     out.extend(inv.binders.iter().map(|e| ts.entity(*e).exists));
-    if super::symmetry::dropped("rule_reads") {
+    if crate::lifecycle::planted::dropped("rule_reads") {
         let column = |v: &VarId| !matches!(ts.var(*v).kind, VarKind::Exists(_));
         if let Some(&v) = out.iter().rev().find(|v| column(v)) {
             out.remove(&v);

@@ -25,8 +25,8 @@ use crate::lifecycle::types::EntId;
 use crate::lifecycle::{Bounds, Cone, QuotientCache, Scope, Seed, Target, TransitionSystem};
 use crate::load_project;
 
-use super::witnesses::dropping;
 use super::{Group, Rule};
+use crate::lifecycle::planted::dropping;
 
 /// The state cap of each run of S, which `--max-states` replaces. `verify` has none and stops
 /// a run at the memory limit, past which `--symmetry always` runs S up to `H`; here a cone

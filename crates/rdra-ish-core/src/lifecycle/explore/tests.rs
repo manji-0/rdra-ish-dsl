@@ -829,7 +829,7 @@ fn panic_of(f: impl FnOnce()) -> String {
 #[test]
 fn a_lost_or_missed_row_of_the_state_table_stops_the_run() {
     use super::arena::planted::missing_once;
-    use crate::lifecycle::explore::symmetry::witnesses::dropping;
+    use crate::lifecycle::planted::dropping;
     let ts = TransitionSystem::build(&model_from(SHOP), Bounds::VERIFY, &Scope::ALL).ts;
     for probes in [false, true] {
         let threads = Threads::Fixed(if probes { 4 } else { 0 });

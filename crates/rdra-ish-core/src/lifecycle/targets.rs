@@ -1870,7 +1870,7 @@ impl TransitionSystem {
         let target_seed = self.target_seed(target);
         let (mut seed, mut keep) = target_seed.clone();
         // A test plants an exact cone that is not, reached at once (`unvouched_fault`).
-        let mut exact = super::explore::symmetry::dropped("exact_target_cone_unchecked");
+        let mut exact = crate::lifecycle::planted::dropped("exact_target_cone_unchecked");
         // The reduction's run of the sub-lifecycle keeps its whole graph, so its caps stay
         // plain; the cone's run evaluates every check it holds and stops once each failed.
         let caps = caps.without_views();

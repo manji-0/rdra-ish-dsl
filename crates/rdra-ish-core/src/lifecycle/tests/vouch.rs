@@ -4,7 +4,7 @@
 
 use super::reduce::{walked_models, GATE};
 use super::*;
-use crate::lifecycle::explore::symmetry::witnesses::dropping;
+use crate::lifecycle::planted::dropping;
 use crate::lifecycle::{Cone, LassoFault, Recheck, ReplayError, Target, Trace};
 use crate::model::SemanticModel;
 

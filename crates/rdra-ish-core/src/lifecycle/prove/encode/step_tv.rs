@@ -596,7 +596,7 @@ mod tests {
     use std::num::NonZeroU8;
 
     use super::*;
-    use crate::lifecycle::explore::symmetry::witnesses::dropping;
+    use crate::lifecycle::planted::dropping;
     use crate::lifecycle::tests::{model_from, system_from};
     use crate::lifecycle::types::{Bounds, Effect, ModelRef, Rhs, Site, Value};
     use crate::lifecycle::Scope;

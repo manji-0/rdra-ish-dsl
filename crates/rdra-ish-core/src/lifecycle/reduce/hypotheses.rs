@@ -424,8 +424,8 @@ pub(super) mod tests {
     use std::collections::{BTreeMap, BTreeSet};
 
     use super::{layout_faults, loop_faults, raw_width, rise_faults, stages, Hypothesis};
-    use crate::lifecycle::explore::symmetry::witnesses::dropping;
     use crate::lifecycle::explore::Caps;
+    use crate::lifecycle::planted::dropping;
     use crate::lifecycle::reduce::extended::Extended;
     use crate::lifecycle::tests::model_from;
     use crate::lifecycle::{Bounds, Scope, Seed, Target, TransitionSystem};

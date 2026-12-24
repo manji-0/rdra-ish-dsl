@@ -528,9 +528,9 @@ pub(super) mod tests {
 
     use super::Field;
     use crate::lifecycle::cone::{Cone, Seed, VarSet};
-    use crate::lifecycle::explore::symmetry::witnesses::dropping;
     use crate::lifecycle::explore::Caps;
     use crate::lifecycle::narrow::id8;
+    use crate::lifecycle::planted::dropping;
     use crate::lifecycle::reduce::extended::Extended;
     use crate::lifecycle::reduce::fold::FoldKey;
     use crate::lifecycle::reduce::partition::tests::model;

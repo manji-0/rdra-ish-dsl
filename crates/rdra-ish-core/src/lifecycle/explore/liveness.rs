@@ -27,8 +27,8 @@ use crate::lifecycle::TransitionSystem;
 use crate::parallel::{in_parallel, Helpers};
 
 use super::graph::{Adjacency, Hold};
-use super::symmetry::dropped;
 use super::{ComponentRun, Edge, PropertyVerdict};
+use crate::lifecycle::planted::dropped;
 
 mod certify;
 mod deadline;

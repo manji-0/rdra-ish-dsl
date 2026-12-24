@@ -35,9 +35,9 @@ use crate::lifecycle::types::{ActId, Ltl, Pred};
 use crate::lifecycle::ReplayError;
 
 use super::super::graph::Adjacency;
-use super::super::symmetry::dropped;
 use super::super::{LassoFault, PropertyVerdict};
 use super::{concrete, EdgePerms, OrbitRun};
+use crate::lifecycle::planted::dropped;
 
 mod certify;
 

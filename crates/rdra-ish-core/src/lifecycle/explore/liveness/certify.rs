@@ -271,8 +271,8 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
-    use crate::lifecycle::explore::symmetry::witnesses::dropping;
     use crate::lifecycle::explore::{Caps, PropertyVerdict};
+    use crate::lifecycle::planted::dropping;
     use crate::lifecycle::tests::system_from;
     use crate::lifecycle::types::Ltl;
     use crate::lifecycle::{Bounds, LassoFault};

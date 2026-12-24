@@ -4,13 +4,13 @@
 //! twin's check 2. No model the builder emits today needs a scan rule (breaks.rs), so each
 //! system here is a built model with one hand-made change that the rule is there for.
 
-use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::num::NonZeroU8;
 
 use crate::lifecycle::diag::StateDiag;
 use crate::lifecycle::explore::Caps;
 use crate::lifecycle::expr::StateSlice;
+use crate::lifecycle::planted::dropping;
 use crate::lifecycle::tests::model_from;
 use crate::lifecycle::types::{
     At, Choice, CmpOp, Effect, Guard, GuardWhy, ModelRef, ParamRole, Pred, Rhs, Site, Start, Term,
@@ -20,24 +20,6 @@ use crate::lifecycle::{Bounds, ReplayError, Scope, TransitionSystem};
 
 use super::spec::{self, Clause};
 use super::{Canon, Group, Rule};
-
-thread_local! {
-    /// The rule a test on this thread drops (`dropped`).
-    pub(super) static DROPPED: RefCell<Option<String>> = const { RefCell::new(None) };
-}
-
-/// `f` with the rule `name` dropped on this thread, restored when `f` returns or panics.
-pub(crate) fn dropping<T>(name: &str, f: impl FnOnce() -> T) -> T {
-    struct Restore;
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            DROPPED.with(|d| *d.borrow_mut() = None);
-        }
-    }
-    DROPPED.with(|d| *d.borrow_mut() = Some(name.to_string()));
-    let _restore = Restore;
-    f()
-}
 
 fn system(src: &str, n: u8) -> TransitionSystem {
     let bounds = Bounds::uniform(NonZeroU8::new(n).unwrap(), 2);

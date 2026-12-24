@@ -42,7 +42,7 @@ pub(super) use inductive_tv::{inductive_faults, INDUCTIVE_NODES};
 /// release build plants nothing.
 #[cfg(not(kani))]
 fn planted(name: &str) -> bool {
-    crate::lifecycle::explore::symmetry::dropped(name)
+    crate::lifecycle::planted::dropped(name)
 }
 
 #[cfg(kani)]
@@ -832,7 +832,7 @@ impl Enc<'_> {
         }
         // A planted fault for the tests of `compare_tv`: `<` written as `<=`.
         #[cfg(not(kani))]
-        if op == CmpOp::Lt && crate::lifecycle::explore::symmetry::dropped("prove_compare") {
+        if op == CmpOp::Lt && crate::lifecycle::planted::dropped("prove_compare") {
             return self.compare(lhs, CmpOp::Le, rhs);
         }
         if let (Op::Row(row, e), Op::Var(v, d)) | (Op::Var(v, d), Op::Row(row, e)) = (lhs, rhs) {

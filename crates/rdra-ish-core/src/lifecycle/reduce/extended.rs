@@ -6,7 +6,7 @@ use super::fold::{Fold, FoldKey};
 use super::split::Split;
 use super::*;
 use crate::lifecycle::cone::VarSet;
-use crate::lifecycle::explore::symmetry::dropped;
+use crate::lifecycle::planted::dropped;
 use crate::lifecycle::restrict::{renumber_by, renumber_pred, Remap};
 use crate::lifecycle::types::{
     ActId, Action, ActionOrigin, At, CmpOp, Domain, Effect, EntId, Guard, GuardWhy, ModelRef,

@@ -341,7 +341,7 @@ fn effect_param(e: &Effect) -> Option<u8> {
 #[cfg(test)]
 impl super::Builder<'_> {
     pub(super) fn plant_syntax_fault(&mut self) {
-        use crate::lifecycle::explore::symmetry::dropped;
+        use crate::lifecycle::planted::dropped;
         use crate::lifecycle::types::{ModelRef, Site};
         if dropped("slot_syntax") {
             for a in &mut self.ts.actions {

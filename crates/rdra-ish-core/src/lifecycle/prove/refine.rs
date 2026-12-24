@@ -257,7 +257,7 @@ fn matches(spec: &Spec, a: ActId, b: ActId) -> Result<Vec<Expr>, Unsupported> {
             )));
         }
     }
-    let planted_guards = crate::lifecycle::explore::symmetry::dropped("refines_lift_guards");
+    let planted_guards = crate::lifecycle::planted::dropped("refines_lift_guards");
     let mut out = Vec::new();
     for binding in bindings {
         let mut quantified = Vec::new();

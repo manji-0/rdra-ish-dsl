@@ -23,6 +23,7 @@ mod lasso;
 mod live;
 mod narrow;
 mod offsets;
+pub(crate) mod planted;
 pub mod prove;
 mod reach;
 mod reduce;
@@ -55,8 +56,6 @@ pub use diag::{
 };
 #[cfg(feature = "perf")]
 pub use explore::perf_evals_line;
-#[cfg(test)]
-pub(crate) use explore::symmetry::any_dropped;
 pub use explore::{
     store_bytes, Adjacency, AnEdge, Caps, Checks, ClassCut, Closure, ClosureClause, ClosureFault,
     ClosureSkip, ComponentRun, Edge, EdgeIter, Edges, Ends, EquiFault, EquiPart, Estimate,

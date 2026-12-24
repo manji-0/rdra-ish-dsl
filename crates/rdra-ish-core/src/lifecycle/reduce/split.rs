@@ -4,7 +4,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use super::fold::Fold;
 use crate::lifecycle::cone::{Seed, VarSet};
-use crate::lifecycle::explore::symmetry::dropped;
+use crate::lifecycle::planted::dropped;
 use crate::lifecycle::types::{ActId, Effect, Rhs, Value, VarId};
 use crate::lifecycle::TransitionSystem;
 
@@ -385,7 +385,7 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::{acyclic, respects};
-    use crate::lifecycle::explore::symmetry::witnesses::dropping;
+    use crate::lifecycle::planted::dropping;
 
     /// `acyclic`'s order is a witness `respects` accepts on a chain with a self-loop, and
     /// there is none for a cycle. Planted orders fail: one that puts an edge backwards, one
