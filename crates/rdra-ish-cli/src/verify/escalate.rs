@@ -5,9 +5,9 @@
 //! vouch for (a use case run without its event, or more instances than the cone counts) is
 //! decided again on the rule's exact cone (`TransitionSystem::recheck`).
 //!
-//! Each run may hold `GROWTH` times the store the rule's cone held at the run's bounds, and
-//! never more than BFS's pool has left (owner decision: managed by memory, with no state
-//! count). A run stopped there, by the memory limit, or by the state cap decides nothing.
+//! Each run may hold `GROWTH` times the store the rule's cone held at the run's bounds, or
+//! `FLOOR` where that is more, and never more than BFS's pool has left (owner decision:
+//! managed by memory, with no state count). A run stopped there, by the memory limit, or by the state cap decides nothing.
 //!
 //! The runs go one at a time, after every other BFS run and the TLC cone runs, so what stops
 //! one does not depend on the schedule. Their verdicts stay out of the safety cones', which
@@ -39,14 +39,30 @@ const STEPS: u8 = 2;
 /// at the run's bounds, which keeps its edges, more than the runs at more instances, which
 /// mostly keep none). 20 lets the runs finish that 10 let finish before #719: those of
 /// `z3_int_listing_guard` and its kin at 4 instances (15.1) and `safety_exactly_along` at 3
-/// (17.9), while `z3_needs_run_mark` (27.0) and `z3_guarded_null_beside_present` (248) still
-/// stop at 4. (With the symbolic engine on, it decides `z3_guarded_null_beside_present` at 4
+/// (17.9), while `z3_needs_run_mark` (27.0) and `z3_guarded_null_beside_present` (248)
+/// stopped at 4 before `FLOOR`. (With the symbolic engine on, it decides `z3_guarded_null_beside_present` at 4
 /// within the room; these are explicit BFS's stores.) Before #719, 10 let all but one run finish (`safety_count_guard_order` at 4
 /// instances, 10.1, which z3 now proves, #428).
 /// Before #719, insurance-claim-ops with its lemma dropped held 34 MB at 2 instances, and at 3
 /// its run stopped at 340 MB after about 40 s, where the memory limit alone let it run past
 /// 8 GB.
 const GROWTH: u64 = 20;
+
+/// The store any escalated run may hold, however little its cone held at the run's bounds.
+/// `GROWTH` alone gives a cone of a few hundred states a few KB to a few hundred KB, which
+/// stops its runs after some milliseconds, before the symbolic engine has its first tables.
+/// It also made a verdict depend on how far the cone is cut and reduced: the cut to value
+/// classes shrank one cone's store from 595 states to 271, and its run at one instance more no
+/// longer fit. On 41 models no bound was tuned on, 16 MiB left 9 rules undecided of the 31 that
+/// `GROWTH` alone left, and found 10 more counterexamples, for up to 7 s more per model; 64 MiB
+/// left 4 for up to 32 s more.
+const FLOOR: u64 = 16 << 20;
+
+/// The store a run at more instances may hold, where the cone held `peak` at the run's bounds
+/// and BFS's pool has `left`.
+fn room(left: u64, peak: u64) -> u64 {
+    left.min(GROWTH.saturating_mul(peak).max(FLOOR))
+}
 
 /// Escalates each rule of `unproved` that its safety cone of `jobs` passed (`cones`), prints
 /// one `escalated:` line per rule, and an error per counterexample. Returns how many rules a
@@ -78,7 +94,7 @@ pub(super) fn escalate(
         let target = Target::Invariant(i);
         let mut said = Vec::new();
         for (system, clean) in systems.iter().map_while(Option::as_ref).zip(&mut clean) {
-            let room = caps.memory.map(|pool| pool.left().min(GROWTH * peak));
+            let room = caps.memory.map(|pool| room(pool.left(), peak));
             let caps = match (caps.memory, room) {
                 (Some(pool), Some(room)) => caps.charged_to(pool.with_room(room)),
                 _ => caps,
@@ -334,7 +350,7 @@ fn same_system(
 
 #[cfg(test)]
 mod tests {
-    use super::{decide, grown, verdict, Clean};
+    use super::{decide, grown, room, verdict, Clean, FLOOR, GROWTH};
     use rdra_ish_core::build_model;
     use rdra_ish_core::lifecycle::{
         Bounds, Caps, Diag, LassoFault, Recheck, Scope, StateDiag, Target, TransitionSystem,
@@ -357,6 +373,15 @@ mod tests {
         bounds.per_entity.insert("Room".to_string(), n(254));
         assert!(grown(&bounds, 1).is_some());
         assert!(grown(&bounds, 2).is_none());
+    }
+
+    /// A small cone gets the floor, a large one its growth, and neither more than is left.
+    #[test]
+    fn a_run_gets_the_floor_or_its_growth_within_what_is_left() {
+        assert_eq!(room(u64::MAX, 1), FLOOR);
+        assert_eq!(room(u64::MAX, FLOOR), GROWTH * FLOOR);
+        assert_eq!(room(1000, 1), 1000);
+        assert_eq!(room(1000, u64::MAX), 1000);
     }
 
     /// Orders that climb a to d, two rules on their status that hold, and one on a lamp.

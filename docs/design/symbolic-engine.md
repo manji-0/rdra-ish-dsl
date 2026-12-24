@@ -844,9 +844,8 @@ where explicit BFS stops does. The engine gets no share of its own: it holds the
 runs, and gives it back before anything else of its cone runs. A run with a small room gets
 no more for the engine: `--prove`'s recheck at a larger bound runs within twenty times the
 peak of the smaller bound's explicit run, or of the one explicit BFS would make where the
-set decided that bound (`fit::Room::explicit_store`, `escalate.rs`), which on a small cone is less
-than the engine's first tables, so there the engine gives up for memory and the recheck
-runs explicitly.
+set decided that bound (`fit::Room::explicit_store`, `escalate.rs`), or within 16 MiB where that
+is more, which leaves the engine its first tables on a small cone.
 
 **Not counted.** The memo of a projection (`Mdd::project`, an entry per node of the set),
 the certificate's memos (`certify::Within`), the numbering of a round's new blocks in the
