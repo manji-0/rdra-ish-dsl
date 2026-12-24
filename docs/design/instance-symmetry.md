@@ -1,5 +1,20 @@
 # Instance symmetry: exploring cones up to a permutation of rows
 
+> **Removed (2026-12-24).** `verify --symmetry` is no longer in the tree. The symbolic engine
+> ([symbolic-engine.md](./symbolic-engine.md)) counts a cone's set without listing its states,
+> and decides larger cones faster. Among the samples, the corpus and models built to favour
+> symmetry, no model was found that only `--symmetry always` decided under the same memory
+> limit. Measured, one run each on a loaded machine:
+>
+> | Model | Without | `--symmetry always` |
+> |---|---|---|
+> | patent-ops at 3 instances | 1.8 s | over 100 s |
+> | oidc-auth at 2 instances | 7.2 s | over 100 s |
+> | clinic-ops at 3 instances | 273 s | over 540 s |
+>
+> The text below describes code that is no longer in the tree, and cites claims (A18 to A23,
+> N12, N13) that the claims inventory no longer has.
+
 <!-- derived-from ./event-order.md#tlc-on-the-view-cones-and-instance-symmetry -->
 <!-- constrained-by ../engine-agreement.md#agreement-rules -->
 <!-- constrained-by ../formal-verification.md#reduction-by-an-independent-sub-lifecycle -->

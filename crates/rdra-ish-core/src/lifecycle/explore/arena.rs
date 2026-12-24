@@ -236,12 +236,6 @@ impl States {
         self.packing.pack(&s.0, out);
     }
 
-    /// `pack` into `out`, which is `packed_width()` long.
-    #[inline]
-    pub(crate) fn pack_into(&self, s: &StateSlice, out: &mut [u8]) {
-        self.packing.pack(&s.0, out);
-    }
-
     /// `to` packed as the store keeps it, into `out`, which is `packed_width()` long, given
     /// `from`, which is state `i`: only the cells where the two differ are packed. Under the
     /// `shadow` feature the whole pack is compared with it.

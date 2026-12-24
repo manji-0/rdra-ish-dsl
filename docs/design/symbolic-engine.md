@@ -632,11 +632,11 @@ case it hands the cone to explicit BFS, which then runs as today.
 | An `eventually` or a `leads_to` | The engine, with a lasso for a violation. See [liveness on sets](#liveness-on-sets). |
 | The run gathers entity views (`check`, `states`, the language server) | Explicit BFS. |
 | The run has a deadline (`Caps::until`) | Explicit BFS, which may stop at it. |
-| A later pass reads the run: `verify`'s entity cone whose system is a safety or property cone's (`every_check`) | The engine decides it, and reads the vacuity of every check the system holds, not only its targets'. `Shared::decide_on` decides the safety cone on the run decided from the set, one that may run up to symmetry or has a havoc split included: each broken check carries the engine's trace and each vacuous one the `VacuousRule` the engine read, its closure check is the set's certificate (`ClosureSkip::Set`), and its line prints the count. It decides no property, whose plain run reads the graph: a property on the system runs on its own, on a set of its own. |
-| A safety cone no entity cone shares, which `verify`'s safety pass runs alone (`bfs_cones`) | The engine decides it as it decides a shared cone (`TransitionSystem::decide_alone`), with the vacuity of every check its system holds, so of the cones it covers too. Its line prints the count, and its closure check is the set's certificate (`ClosureSkip::Set`). One the cost guard stops, or one with every check broken, runs explicitly under the guard's caps, and past them the engine decides it (see [where explicit BFS can finish](#where-explicit-bfs-can-finish)). A cone that may run up to symmetry or has a havoc split runs as without the engine, and the properties on its system run on their own. Under `--with-tlc`, TLC does not run such a cone, on which it would not end (a cone of 9,663,774,721 states had not ended after 240 s): a cone run that starts after the count came is not started, and one that started before is stopped once it comes (`run_cfg`). Its `tlc:` line is `not decided (not run: ...)`, which fails nothing. |
+| A later pass reads the run: `verify`'s entity cone whose system is a safety or property cone's (`every_check`) | The engine decides it, and reads the vacuity of every check the system holds, not only its targets'. `Shared::decide_on` decides the safety cone on the run decided from the set, one that has a havoc split included: each broken check carries the engine's trace and each vacuous one the `VacuousRule` the engine read, its closure check is the set's certificate (`ClosureSkip::Set`), and its line prints the count. It decides no property, whose plain run reads the graph: a property on the system runs on its own, on a set of its own. |
+| A safety cone no entity cone shares, which `verify`'s safety pass runs alone (`bfs_cones`) | The engine decides it as it decides a shared cone (`TransitionSystem::decide_alone`), with the vacuity of every check its system holds, so of the cones it covers too. Its line prints the count, and its closure check is the set's certificate (`ClosureSkip::Set`). One the cost guard stops, or one with every check broken, runs explicitly under the guard's caps, and past them the engine decides it (see [where explicit BFS can finish](#where-explicit-bfs-can-finish)). A cone that has a havoc split runs as without the engine, and the properties on its system run on their own. Under `--with-tlc`, TLC does not run such a cone, on which it would not end (a cone of 9,663,774,721 states had not ended after 240 s): a cone run that starts after the count came is not started, and one that started before is stopped once it comes (`run_cfg`). Its `tlc:` line is `not decided (not run: ...)`, which fails nothing. |
 | A reader's projection passes what the memory pool holds (`fallback=gave_up_memory`), or 2^20 rows (`ROW_CAP`) in a run with no pool (`fallback=wide`), which only the tests run: every command charges a pool | Explicit BFS. |
 | A later cone with an equal plan (`run_cones`' twins) | It does not share a run decided from the set, which read the first cone's targets only: the engine decides it again for its own. |
-| The partition's S runs, orbit runs, mining | Explicit, as today. These runs do not go through the cone runs the engine decides. |
+| The partition's S runs, mining | Explicit, as today. These runs do not go through the cone runs the engine decides. |
 
 The proof's check of its kept set on explored states (`prove/explored.rs`) reads the states
 of the miner's own runs, not the cone runs of the entity pass, so the engine needs to supply
@@ -1085,7 +1085,7 @@ never pays for it, and one that cannot end spends about as long on those states 
   there (`OverWork::tried`). The run is not skipped, as it reports each violation it meets
   before it stops, with its trace. Nothing takes the cone after it: a run those caps stop is
   the cone's run, `not decided` for want of work. It then goes where a run stopped at the
-  memory limit goes: to the proof, to the run up to symmetry under `--symmetry always`, and to
+  memory limit goes: to the proof, and to
   the value classes, which it leaves alone only past what explicit BFS can finish. Where the
   engine counted no more than `Room::most_states`, and the guard had not stopped it, the cone
   runs under its own caps. It applies to the cones `run_cones` runs, the safety cones and the
@@ -1464,9 +1464,9 @@ diagrams: an MDD on the engine's levels whose terminals are values instead of `0
 The blocks are the explicit ones, but explicit BFS's numbering is not available without its
 run. The symbolic route numbers the classes in the order of each block's least row in the
 engine's level order, and that row is the representative. Class moves are listed per learned
-event, in the order the engine learned the events. This is what the up-to-`H` route already
-does after a memory stop (`Classes::up_to_h`): the same classes, other numbers and
-representatives.
+event, in the order the engine learned the events. The up-to-`H` route, removed on
+2026-12-24 ([instance-symmetry.md](./instance-symmetry.md)), did the same after a memory stop:
+the same classes, other numbers and representatives.
 
 So the counts stay, but these parts of the output may differ from a run that took the explicit
 route:
@@ -1538,8 +1538,7 @@ Three outcomes need no explicit run, and give what the explicit route would give
   has an S whose engine the pool now stops after counting 5.3 × 10^16 states, where the 4 M-node
   cap stopped it at 2.8 × 10^15, and it keeps this route. Every
   state of a set the engine saturated is reachable, so that count is a lower bound
-  (`learn::reach_seen`). Under `--symmetry always` S runs explicitly as before, since its run
-  up to `H` may end.
+  (`learn::reach_seen`).
 
 - The count passes the run's state cap (`Caps::states`): S reduces nothing, as its explicit
   run would stop at the cap.
@@ -1898,10 +1897,7 @@ engine at the same point on every machine, where a clock would not. When it make
 BFS runs with the whole `--temporal-budget`, as it did before, so the engine's time is on top. A
 unit took 0.15 to 0.26 µs in whole-model runs of insurance-claim-ops without its `.fair`, on the
 Mac of the table below, and about 2.6 µs in a run of 359 M units on a loaded 4-core
-Linux machine, so that time can pass the budget. The run never went up to symmetry, so `--symmetry
-always` changes nothing here. The twin is `symbolic_whole`.
-
-**What stays explicit.** The cones under `--symmetry always`.
+Linux machine, so that time can pass the budget. The twin is `symbolic_whole`.
 
 **The `shadow` twin.** `symbolic_liveness` decides each liveness property of a complete explicit
 run on the engine's set too. The verdicts must be equal, and the set's lasso must certify itself.

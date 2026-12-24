@@ -249,8 +249,6 @@ impl Bfs<'_, '_> {
     fn kept_with(&self, more: usize) -> u64 {
         self.states.bytes_with(more)
             + self.steps.bytes_with(more)
-            + self.orbit_self.bytes(0, true, self.steps.moves())
-            + self.perms.as_ref().map_or(0, |p| p.bytes())
             + self.bindings.bytes
             + self.layers.bytes()
     }
@@ -263,8 +261,6 @@ impl Bfs<'_, '_> {
         let states = (self.states.len() + 1).max(4).next_power_of_two() * self.states.width();
         states as u64
             + self.steps.bytes_before_with(1)
-            + self.orbit_self.bytes(0, true, self.steps.moves())
-            + self.perms.as_ref().map_or(0, |p| p.bytes())
             + self.bindings.bytes
             + self.layers.bytes()
             + self.seen.bytes_with(1)

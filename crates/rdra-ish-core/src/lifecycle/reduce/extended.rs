@@ -1,6 +1,6 @@
 //! The extended sub-lifecycle of a cone: S with its inputs, and the rises.
 use crate::lifecycle::narrow::id8;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap};
 
 use super::fold::{Fold, FoldKey};
 use super::split::Split;
@@ -38,12 +38,6 @@ pub(super) struct Extended {
     pub(super) variants: HashMap<ActId, Vec<ActId>>,
     /// Per cone action, its param index to `system`'s, when the restriction dropped one.
     pub(super) params: Vec<Option<Vec<Option<u8>>>>,
-    /// The entities of `system` that `H` leaves where they are (#212 phase 2), each with
-    /// every reason found for it: one that holds an `obs` var ("obs"), an input or a bit
-    /// ("input"), or whose rows such a key names ("named by obs", "named by an input"); a
-    /// stub of a T parent ("stub"); and one whose rows a key of the cone's T can name ("named
-    /// by T"). `fixed` gives the set `Group::fixing` leaves out.
-    pub(super) fixed_why: BTreeMap<EntId, Vec<&'static str>>,
     /// The check of claim A8 every build makes on `system` (`StubCheck`).
     pub(super) stubs: StubCheck,
 }
@@ -238,7 +232,7 @@ impl Extended {
         }
         let mut variants: Vec<_> = self.variants.iter().collect();
         variants.sort();
-        (variants, &self.params, &self.fixed_why).hash(&mut h);
+        (variants, &self.params).hash(&mut h);
         h.finish()
     }
 
@@ -340,45 +334,6 @@ impl Extended {
                     .collect()
             }
         };
-        // Each reason is one a `shadow` build or a test can drop (`dropped`,
-        // `Observed:<reason>`): a dropped reason is not added.
-        let mut fixed_why: BTreeMap<EntId, Vec<&'static str>> = BTreeMap::new();
-        let mut add = |e: EntId, why: &'static str| {
-            if dropped(&format!("Observed:{why}")) {
-                return;
-            }
-            let reasons = fixed_why.entry(e).or_default();
-            if !reasons.contains(&why) {
-                reasons.push(why);
-            }
-        };
-        for (vars, held, named) in [
-            (&obs_local, "obs", "named by obs"),
-            (&inputs_local, "input", "named by an input"),
-        ] {
-            for v in vars {
-                let d = &system.vars[v.index()];
-                if let Some(e) = d.kind.entity() {
-                    add(e, held);
-                }
-                if let Domain::Instance { parent, .. } = d.domain {
-                    add(parent, named);
-                }
-            }
-        }
-        // The stubs come after the entities whose existence is in S or the inputs.
-        for e in (0..system.entities.len()).map(EntId::at) {
-            if system.entities[e.index()].exists.index() >= all.len() {
-                add(e, "stub");
-            }
-        }
-        for v in &t {
-            if let Domain::Instance { parent, .. } = cone.vars[v.index()].domain {
-                if let Some(e) = map.ent_of(parent) {
-                    add(e, "named by T");
-                }
-            }
-        }
         Extended {
             system,
             acts,
@@ -390,14 +345,8 @@ impl Extended {
             bits: groups.bits,
             variants: groups.variants,
             params: map.params,
-            fixed_why,
             stubs,
         }
-    }
-
-    /// The entities of `system` that `H` leaves where they are: those of `fixed_why`.
-    pub(super) fn fixed(&self) -> Vec<EntId> {
-        self.fixed_why.keys().copied().collect()
     }
 
     /// A step's params in the cone's numbering: each param of cone action `act` takes the

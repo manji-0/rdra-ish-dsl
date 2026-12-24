@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use super::cone::{Cone, Target, VarSet};
 use super::diag::{Diag, StateDiag, UnmetPremise};
-use super::explore::{Caps, Checks, ComponentRun, Ends, OrbitRun, StoredRun, MOST_STATES};
+use super::explore::{Caps, Checks, ComponentRun, Ends, StoredRun, MOST_STATES};
 use super::findings::{Progress, Runs, StateModelFindings, Taken, Witness};
 use super::trace::Trace;
 use super::types::{
@@ -18,7 +18,7 @@ use super::types::{
 use super::view::{entity_view, AbstractValue, EntityStateResult};
 use super::work::{After, EngineStop, OverWork, WorkStop};
 use super::{QuotientCache, TransitionSystem};
-use crate::memory::{watch, MemoryPool, MemorySize, Watched};
+use crate::memory::{watch, MemorySize, Watched};
 use crate::model::{EntityKey, SemanticModel};
 use crate::parallel::{in_parallel, jobs};
 
@@ -636,15 +636,6 @@ pub(super) fn undecided_at(run: &ComponentRun) -> Option<UndecidedWhy> {
     (run.work_stop().map(UndecidedWhy::WorkBudget)).or_else(|| stopped_at(run))
 }
 
-/// Whether a `shadow` build runs every entity cone up to symmetry as well, so that the
-/// samples at small bounds reach the readers of the annotated quotient and their twin:
-/// `RDRA_ISH_FORCE_ORBITS` under `--symmetry always`. A release build never does.
-fn forced_entity_orbits(caps: Caps) -> bool {
-    cfg!(feature = "shadow")
-        && caps.entity_orbits
-        && std::env::var_os("RDRA_ISH_FORCE_ORBITS").is_some()
-}
-
 /// What `entity_findings` reads of an entity cone's graph (`read_entity`).
 #[derive(Clone)]
 struct EntityRead {
@@ -935,20 +926,9 @@ impl TransitionSystem {
             // A run a cone shares with an earlier one counts in `held` again, as the run of
             // its own would: the room each cone after it runs in is the one it had before.
             match (entities, caps.memory) {
-                (Some(entities), Some(pool)) if release && !cone.run.complete => {
-                    let read = self.read_and_release(&mut cone, &entities, caps, pool, held);
+                (Some(entities), Some(_)) if release && !cone.run.complete => {
+                    let read = self.read_and_release(&mut cone, &entities);
                     reads.insert(cones.len(), read);
-                }
-                (Some(entities), _) if forced_entity_orbits(caps) && cone.run.complete => {
-                    // A `shadow` build's twin of the run above, on a cone its plain run
-                    // decides: the findings on the pairs are held to that run's.
-                    if cone.run.system.has_instance_symmetry() {
-                        let orbits = cone.run.system.clone().run_annotated_orbits(caps);
-                        for &e in &entities {
-                            self.read_orbits(e, &cone.cone, &orbits);
-                        }
-                    }
-                    held += cone.run.kept;
                 }
                 _ => held += cone.run.kept,
             }
@@ -957,60 +937,15 @@ impl TransitionSystem {
         (cones, reads)
     }
 
-    /// The findings of each of `entities` on `cone`, a stopped cone of entity targets alone
-    /// charged to `pool`, read before its run is released. `held` is what the results before
-    /// it hold of the pool.
-    fn read_and_release(
-        &self,
-        cone: &mut ConeRun,
-        entities: &[EntId],
-        caps: Caps,
-        pool: &'static MemoryPool,
-        held: u64,
-    ) -> Vec<(EntId, EntityRead)> {
-        // Or where it would have gone on to the limit but for the engine's count.
-        let memory = met_memory_limit(&cone.run)
-            || (cone.run.work_stop()).is_some_and(|stop| stop.cannot_finish());
-        let mut read: Vec<(EntId, EntityRead)> = (entities.iter())
+    /// The findings of each of `entities` on `cone`, a stopped cone of entity targets alone,
+    /// read before its run is released.
+    fn read_and_release(&self, cone: &mut ConeRun, entities: &[EntId]) -> Vec<(EntId, EntityRead)> {
+        let read = (entities.iter())
             .map(|&e| (e, self.read_entity(e, cone)))
             .collect();
-        let plain = cone.run.states.len();
         Arc::get_mut(&mut cone.run)
             .expect("a stopped cone's run is its own")
             .release();
-        // Under `--symmetry always` the cone runs again up to symmetry in the
-        // room its plain run held, and a run that completes decides its findings.
-        // A cone whose plain run left nothing open keeps that run's findings.
-        let open = read.iter().any(|(_, r)| !r.findings.decided());
-        let mut up = None;
-        if caps.entity_orbits && memory && open && cone.run.system.has_instance_symmetry() {
-            let room = pool.room().saturating_sub(held);
-            let orbits = (cone.run.system.clone())
-                .run_annotated_orbits(caps.charged_to(pool.with_room(room)));
-            up = Some((orbits.orbits(), orbits.estimate(), orbits.complete()));
-            if orbits.complete() {
-                read = (entities.iter())
-                    .map(|&e| (e, self.read_orbits(e, &cone.cone, &orbits)))
-                    .collect();
-            }
-        }
-        if caps.entity_orbits && std::env::var_os("RDRA_ISH_SYMMETRY_STATS").is_some() {
-            let names: Vec<&str> = entities
-                .iter()
-                .map(|&e| self.entity(e).id.as_str())
-                .collect();
-            eprintln!(
-                "symmetry: entity {}: the plain run stopped at {plain} states; {}",
-                names.join(", "),
-                match up {
-                    Some((n, about, done)) => format!(
-                        "up to symmetry, {n} orbits, about {about} states, {}",
-                        if done { "complete" } else { "stopped" }
-                    ),
-                    None => "not run again up to symmetry".to_string(),
-                }
-            );
-        }
         read
     }
 
@@ -1328,28 +1263,6 @@ impl TransitionSystem {
         EntityRead {
             findings,
             why: undecided_at(run),
-        }
-    }
-
-    /// `read_entity` on `orbits`, a complete run of the cone's system up to instance symmetry
-    /// that keeps its edges' permutations (`OrbitRun::state_model_findings`).
-    fn read_orbits(&self, e: EntId, cone: &Cone, orbits: &OrbitRun) -> EntityRead {
-        debug_assert!(
-            orbits.complete(),
-            "only a complete run decides a cone's findings"
-        );
-        let local = orbits.system().local_entity(self.entity(e).key);
-        let mut findings = orbits.state_model_findings(local);
-        for d in &mut findings.deadlocks {
-            if let Progress::Stuck { diag, .. } = &mut d.progress {
-                if let Some(trace) = diag.trace_mut() {
-                    self.annotate(cone, trace);
-                }
-            }
-        }
-        EntityRead {
-            findings,
-            why: None,
         }
     }
 

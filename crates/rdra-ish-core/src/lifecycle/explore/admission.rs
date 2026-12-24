@@ -11,9 +11,8 @@
 //! no later state. So the skip changes no verdict and no first violation.
 //!
 //! The comparison is on the packed rows the store keeps: the parent's row and the successor's
-//! packing (under symmetry both are canonical forms, and the argument holds of any two states).
-//! A cell's value is a function of its bits alone (`packing.rs`), so equal bits under a rule's
-//! mask are equal read cells.
+//! packing. A cell's value is a function of its bits alone (`packing.rs`), so equal bits under a
+//! rule's mask are equal read cells.
 //!
 //! Only the admission check skips. The closure check (claim N5 of docs/theory/claims.md)
 //! evaluates every rule on every stored state, independently of the BFS. Under the `shadow`

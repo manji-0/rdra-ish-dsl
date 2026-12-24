@@ -7,10 +7,9 @@ reading the states of complete safety runs, and stage 5 on it (`core/prove/explo
 a plan; their costs are estimates.
 
 A counterexample is checked before it prints: it replays through the step relation, fails
-its check, and (C20) holds to the semantic reference (N16, T8). A liveness `ok` of a plain
-run is checked too: the search's witness is held to N9's criterion
-(`core/explore/liveness/certify.rs::ComponentRun::search_faults`), and up to symmetry to
-A23's (`core/explore/orbit/liveness/certify.rs::Product::search_faults`). Before stage 1, a
+its check, and (C20) holds to the semantic reference (N16, T8). A liveness `ok`
+is checked too: the search's witness is held to N9's criterion
+(`core/explore/liveness/certify.rs::ComponentRun::search_faults`). Before stage 1, a
 safety `ok` and a `proved` had no such check: [residual risk 2](../theory/README.md#residual-risks),
 claims T8 and B16, and C24 of [certificate-plan.md](./certificate-plan.md). This note lists
 what those verdicts rest on, and the stages that close the gap.
@@ -49,11 +48,9 @@ It rests on these facts. Before stage 1, none had a run-time check of the verdic
    `reduce/hypotheses.rs::rise_faults`, `partition/reference.rs::stable`), and these
    checks fall back to the unreduced cone on a fault. That the reduced run's stored graph is
    closed under the reduced step is fact 1 again.
-5. **Runs up to symmetry** (`verify --symmetry always`; off by default).
-   `core/explore/orbit.rs::OrbitRun` stores one state per class. The checks that exist are
-   A21's member check (`symmetry/canon.rs::perm_fault`) and the group's hypotheses
-   (`symmetry/spec.rs::faults`), both once per group or per form. Whether the stored
-   classes are closed under the step is fact 1 on canonical forms.
+5. **Runs up to symmetry.** Removed on 2026-12-24 with `verify --symmetry`
+   ([instance-symmetry.md](./instance-symmetry.md)). The number stays, since the stages below
+   cite the facts by number.
 6. **Covered cones.** A cone that `cli/verify/tlc.rs::covering` says another covers is
    `BfsCone::Covered` and `ok` when that one passes (`Covered::covers`). The inclusion it
    reads is not checked again at run time.
@@ -89,7 +86,7 @@ Each stage says what it establishes, what it does not, and its cost.
 
 `core/explore/closure.rs::ComponentRun::closure`, called from `cli/verify/bfs.rs::BfsCone::of`
 (through `closure_of`) on every complete run of a safety cone whose violations all lifted.
-The cone is plain or reduced, but not a run up to symmetry. This covers the cones a cone
+The cone is plain or reduced. This covers the cones a cone
 covers, and the cones `Shared::decide_on` decides.
 
 - **Establishes.** Five clauses hold. `Initial`: every initial state is stored. `Successor`:
@@ -112,7 +109,7 @@ covers, and the cones `Shared::decide_on` decides.
   evaluator (`eval`, `find_violation`). A builder or evaluator fault passes it. On a reduced
   system the moves are the reduced step BFS takes (`TransitionSystem::moves`), so the check
   shows that the reduced graph is complete. It does not show that the reduction keeps the
-  cone's verdicts (fact 4). The check does not cover runs up to symmetry (fact 5), covered
+  cone's verdicts (fact 4). The check does not cover covered
   inclusion (fact 6), anything about a proof (facts 7 to 9), a run a cap stopped, or a run
   past its own cap.
 - **Cost and cap.** One more expansion of every stored state, run on the helpers the
@@ -134,6 +131,9 @@ covers, and the cones `Shared::decide_on` decides.
   how long it took.
 
 ### Stage 2: runs up to symmetry, and a larger cap
+
+[Runs up to symmetry were removed on 2026-12-24 (fact 5). Of this stage only the charge to
+`Caps::memory` and the larger cap are left to do; the rest is kept as it was planned.]
 
 - **What.** On an `OrbitRun`, check that every initial state's canonical form is stored and
   that the canonical form of every successor of every stored state is stored, with the

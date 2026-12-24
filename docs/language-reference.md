@@ -2251,8 +2251,8 @@ the default.
 - Where some use case deletes a row the property binds and the goal holds on that row's base
   values, the build prints the hint `GoalMetByDelete` (`info`, not a warning): the delete meets
   the goal. Add `.present()` if it should not; a `.present()` goal never gets the hint.
-- The goal reads the presence the trigger reads, so the property's cone, its reduction, and
-  instance symmetry are the same as without `.present()`. TLC checks the printed formula, so
+- The goal reads the presence the trigger reads, so the property's cone and its reduction
+  are the same as without `.present()`. TLC checks the printed formula, so
   `verify --with-tlc` decides it on both engines.
 
 #### Fairness: `.fair(UseCase, ...)`

@@ -540,9 +540,8 @@ that of the first witnesses run when that run had `-continue` (at most 1,000 sta
 `CONTINUE_STATES`), which keeps TLC going past each violated `Witness_` to the end of the
 reachable set (`StateModelRan::counted`). A larger module with no `Deadlock_` check is not
 compared: its witnesses run stops at the first state it reaches that has a witness. The
-module has no latch (`print_state_models` latches nothing) and no `SYMMETRY`, and BFS
-explored the very system it prints with a plain run (a cone runs up to symmetry only after
-its plain run stopped, and a stopped cone has no state-model module). On a reduced cone
+module has no latch (`print_state_models` latches nothing), and BFS
+explored the very system it prints (a stopped cone has no state-model module). On a reduced cone
 BFS's state holds the T state and, in S, the representative of its class: the initial state
 gets it (`Reduction::canonical_initial`), a rise and a class move write it
 (`moves_of_into`), and a T action writes no S var. No two classes share a representative
@@ -575,7 +574,7 @@ as above; when the
 count stops that rerun before it prints a violation, the several-worker run stands, its violation
 with it, and its line notes that the rerun stopped. A safety cone the native checker gives no
 count before TLC's cone runs end (one decided on its value classes, by its havoc systems, by a proof or by a covering cone, one stopped at
-`--memory`, at `--max-states` or once every check failed, one run up to symmetry) has no bound,
+`--memory`, at `--max-states` or once every check failed) has no bound,
 and neither has a property cone or a `stable`, `unchanged` or `precedes` run, whatever the
 native checker counted of it: `run_cones` holds only safety cones to the limit.
 `cli/tests/verify_cli.rs::tlc_leaves_a_cone_past_its_limit_to_the_native_checker` (main only) runs a
@@ -592,16 +591,15 @@ disagreement. The code keeps it for final verdicts, where `Decision` maps `Undec
 `None`, and per run: `cli/src/verify/native.rs::Answer::outcome` maps `Answer::Stopped` to `None`, so a
 native run stopped at a cap is recorded in `Native::runs` as not decided and compared with
 nothing. This holds for every push into `Native::runs` (the `Plain` and `Full` runs of
-`native_property_after` and its unreduced `WfNext` run, the `Plain` run of
-`always_up_to_symmetry`, and the `Plain` and `WfNext` runs of `liveness_up_to_symmetry`); the
+`native_property_after` and its unreduced `WfNext` run); the
 reduced `WfNext` run records no entry when undecided.
 
 **The corpus harness's own reading [read].** In `cli/tests/engine_corpus.rs::check_case`,
 rule 2 (`rule_2`) fails a native `Cone_` line without TLC's line for the same module when the
-header gives its checks a TLC verdict, and rule 8 (`rule_8`, T10) fails a check the plain run
-decides and the symmetric run does not decide the same way, `not decided` included;
+header gives its checks a TLC verdict, and rule 8 (`rule_8`, T10) fails a check the reduced run
+decides and the run on unreduced cones does not decide the same way, `not decided` included;
 `rule_2_fails_a_tlc_line_the_header_expects_and_the_run_lacks` and
-`rule_8_fails_a_check_symmetry_leaves_undecided` test both on canned output. Rule 1 in the
+`rule_8_fails_a_check_the_unreduced_run_leaves_undecided` test both on canned output. Rule 1 in the
 harness reads the printed verdicts, so it inherits the run-time comparison above.
 
 **Known disagreements [read].** The corpus has none: no case carries a `known` line (0 of 102 corpus cases).
@@ -639,7 +637,7 @@ compares; what the test shows when it passes is [test].
   `--int-range-max` in five cases (5, 6 or 7 in four `z3_` cases, 255 in
   `width_nullable_int_top`). The `bfs=` runs at 1, 3 and 4 instances run TLC beside BFS too.
 - **Compares.** Each engine against the hand-written header, rules 1 to 3 against TLC, rules 4,
-  5 and 9 z3 against BFS, and rule 8 against the symmetric native run.
+  5 and 9 z3 against BFS, and rule 8 against the native run on unreduced cones.
 - **Detects.** The header is the only check of common-mode code outside the reference
   interpreter's subset: the planted-bug table of
   [What the corpus catches](../engine-agreement.md#what-the-corpus-catches) records two
@@ -751,7 +749,7 @@ fold's `Triggered` param on a stub and none a rise's (a count recorded in the co
 generator, `scripts/reduction-diff.py --stubs`, draws cones that reduce with a folded S action's
 `Triggered` param on a stub and a rise's `Parent`, `Existing` or `Triggered` param on one,
 nested reductions among them. A pull request and main both run 95 of its seeds without TLC, and the
-`shadow` job runs 30 of them with S up to `H`. The runs fail when fewer seeds than a floor
+`shadow` job runs 30 of them. The runs fail when fewer seeds than a floor
 reach each shape. No TLC run sees these models.
 
 ### The reduction, step by step
@@ -797,9 +795,8 @@ not only by verdict. [read] for the description; what a pass shows is [test].
   each state with its inner S part replaced by the inner class's representative. Its table
   lists, for each such state, every state whose inner S part is in that inner class, from the
   inner reduction's own table, so the key a cone state has is listed. The test fails
-  unless a nested cone is among those it checked. A sub-lifecycle explored up to `H` is refused
-  (`NoClassTable::UpToH`): its run stores one form per orbit, which is not a key of `C`.
-  A table past 200,000 states (`CLASS_TABLE_CAP`) is refused too, and so is one whose extended
+  unless a nested cone is among those it checked.
+  A table past 200,000 states (`CLASS_TABLE_CAP`) is refused, and so is one whose extended
   sub-lifecycle does not rebuild (`NoClassTable::Rebuilt`). The test pins 23 cones
   checked and none refused (`CHECKED`, `REFUSED`).
 - **Planted faults.**
@@ -896,7 +893,7 @@ the caught and timed-out mutants over the viable ones (all but `unviable`).
   (`cargo mutants --list` counts them), killed by the whole `engine_corpus` test with `tlc` and `z3` off
   `PATH` (the workflow checks that they are gone). A mutant is caught only when a test of that binary fails, among them a stated
   verdict, a native check the corpus test makes without TLC (rule 3, a counterexample that fails
-  its own check; rule 8, the plain run against the run up to symmetry), the capped-graph test, or
+  its own check; rule 8, the reduced run against the run on unreduced cones), the capped-graph test, or
   the comparison of the reduced `_WF` decision with the unreduced one. The stated verdicts are the
   check that sees a wrong `ok` the native checker and TLC share through the cone ladder. The run
   measures how well the corpus catches faults in the cone ladder and the liveness search without
@@ -947,22 +944,21 @@ included, so they are lower bounds on that fraction.
 
 <!-- derived-from ../engine-agreement.md#kani-harnesses -->
 
-**Kani (T13) [read].** There are 34 `#[kani::proof]` harnesses, all in `core`: two in
+**Kani (T13) [read].** There are 33 `#[kani::proof]` harnesses, all in `core`: two in
 `core/expr.rs` (the comparison of D5), three in `core/types.rs` (the value encoding of the domains), five in `core/explore/store.rs`, three in `core/explore/segments.rs`,
-four in `core/explore/packing.rs`, one in `core/explore/arena.rs`, four in `core/explore/table.rs`, one in
-`core/explore/symmetry/mod.rs`, one in `core/prove/encode.rs` (the z3 encoding of a choice), six in
+four in `core/explore/packing.rs`, one in `core/explore/arena.rs`, four in `core/explore/table.rs`, one in `core/prove/encode.rs` (the z3 encoding of a choice), six in
 `core/cone.rs` (the read set of a predicate and the cells it reads), four in `core/reduce/fold.rs` (the fold bit of Lemma 6, a node fold's among them). Bounded model checking (CBMC, as Kani uses it) proves each
 statement for every input up to its bound. For agreement, the two `core/expr.rs` harnesses
 matter: they fix the native reading of null and ordering that `emit/tla/pred.rs::numeric` must
 mirror. Nothing ties `emit/tla/pred.rs` to them except tests. No harness concerns the printer, the
 decoder, the TLC readers, or the comparison of the engines' verdicts.
 
-**Shadow twins (T14) [read].** A `shadow` build runs 60 twins (`crates/rdra-ish-core/src/shadow.rs::TWINS`). Among them are twins of the
+**Shadow twins (T14) [read].** A `shadow` build runs 71 twins (`crates/rdra-ish-core/src/shadow.rs::TWINS`). Among them are twins of the
 step relation whose graph TLC's is compared with edge by edge: of the moves from a state (`EnableMask`, `EachEnabled`, `StepCache`, `Fork`, and
 `Recycled`, a chunk's moves expanded into reused buffers), of the edge store (`Edges`, `StepEnds`, and `DenseBinding`, the id of an edge's
 binding), and of the reduced step (`ClassMoves`, its class moves; `ReductionRuns`, its copies of the key, the inputs and the S part;
 `FoldHolds`, a fold's input bit). Other twins hold other parts of what a native verdict rests on, such as the state store, the
-partition a reduction's tables are read off (`Stable` and `DraftMoves` among them), the runs up to symmetry and the symbolic engine.
+partition a reduction's tables are read off (`Stable` and `DraftMoves` among them) and the symbolic engine.
 A twin compares two native computations, in those named above a fast path with a slower one; none says
 anything about TLC or the printer. Their value for agreement is reach: the `shadow` job runs
 them on samples and corpus cases larger than the TLC comparison covers, below each twin's cap.
@@ -1044,7 +1040,7 @@ the sections it cites, and carries the tag of the statements it rests on.
    For the builder, the reference interpreter (`crates/rdra-ish-core/src/semref/`) is a second check
    [test, runtime]. It reads a subset of the language from the `SemanticModel` without
    `TransitionSystem::build`, explores it by brute force on plain values (`i64` integers,
-   Enum values by name, no packing, cone, reduction or symmetry), and compares the initial
+   Enum values by name, no packing, cone or reduction), and compares the initial
    states, reachable states, edges, rule names and violated rules with the native run of the
    whole model and of each target's exact cone; every build at the whole scope on the subset that reports no error carries it: one with at most 1,024 initial states is probed against it (the steps from the initial states and from up to 64 of their successors, while the moves compared stay under 4,096), and every trace an unreduced run of it prints is held to it ([I1](./claims.md#0-the-build)). Its subset of the language is the one claim
    [I1](./claims.md#0-the-build) lists. It runs on the corpus cases and formal-verification samples in the subset at
@@ -1085,16 +1081,14 @@ the sections it cites, and carries the tag of the statements it rests on.
    comparison reads a native state by its vars' names and `Domain`'s encoding. This item and the next are the main residual risks
    of all the theory documents.
 2. **A wrong verdict on any input no test ran [read; runtime].** (T8) Every trace the native
-   checker prints, safety or liveness, plain, reduced or symmetric, replays through the step
+   checker prints, safety or liveness, plain or reduced, replays through the step
    relation of the system it is about before it prints, and one that does not is a fault
    (`LiftFault`, `LassoFault`, `TraceFault`) that ends the run `tool_error` (D23). The reduced
    lift checks every lifted step against the cone's steps in every build
-   (`core/reduce/lift.rs::lift` returns `ReplayError`), and a symmetric path goes through
-   `orbit::replays`. The lifts' own look-ups fault too: `core/explore/orbit.rs::lift_path` returns `NoMove`, and
-   `core/reduce/lift.rs::lift` `NoMove`, `NotInitial`, `Length` or `Rebuilt`, and `core/reduce/lift.rs::lift`
-   returns `NoMove` for a class move with no S path behind it
-   (`core/reduce/partition.rs::Succ::shortest_path` returns `None`). The lasso lift of a run up to
-   symmetry (`core/explore/orbit/liveness.rs::Product::lift`) returns `NoMove` as well.
+   (`core/reduce/lift.rs::lift` returns `ReplayError`). The lift's own look-ups fault too:
+   `lift` returns `NoMove`, `NotInitial`, `Length` or `Rebuilt`, and
+   `NoMove` for a class move with no S path behind it
+   (`core/reduce/partition.rs::Succ::shortest_path` returns `None`).
    A lasso of a reduced cone is the exception: one whose lift fails (`core/reduce/lift.rs::lift_cycle`, `::lift_stop`), or whose lifted lasso does not replay through the cone's step relation, does not fail the property, or fails the fairness check (`core/explore/liveness.rs::ComponentRun::decide_liveness_reduced`), is spurious and is not printed, and the property is decided on the
    unreduced cone with no tool error in a release build (A16).
    `core/explore/properties.rs::ComponentRun::decide_property` checks in every build that its path
@@ -1103,7 +1097,7 @@ the sections it cites, and carries the tag of the statements it rests on.
 
    What remains is narrower. The `expect`s and `panic!`s left on a lift's way (listed with
    [claims.md](./claims.md#c-the-native-verifier), row N16, with the reason each holds or the
-   assumption it rests on: `core/reduce/lift.rs::lift_stop`, `core/explore/orbit/liveness.rs::Product::new`, the searches before a
+   assumption it rests on: `core/reduce/lift.rs::lift_stop`, the searches before a
    lasso lift, callers' preconditions, the rebuilt extended sub-lifecycle that `lift` explores
    again, which holds if `core/reduce/extended.rs::Extended::rebuild` reproduces the reduction's build (a rebuild whose
    `Extended::digest` differs is `ReplayError::Rebuilt`, and nothing is lifted from it), and two reads of

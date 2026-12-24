@@ -1,11 +1,8 @@
-// trap: a guarded arm whose every move swaps the stored rows.
+// trap: a guarded arm that only a state with another job held can take.
 // Two jobs on one board. Finish closes an open job only while another job of its board is
 // held (`Ready`), so it runs from a state with one job open and the other held, never from
-// one job alone. The finished job's status then sorts past the held job's where the open
-// one sorted before it, so a run up to instance symmetry stores every Finish move's target
-// with the two jobs swapped. The arm compares the job's slot across the move: a reader of
-// the stored target finds no slot that went from open to closed, and reports the arm never
-// taken (`ArmNeverTaken`) where Finish takes it; the twin of a shadow run reports that. A
+// one job alone. The arm compares the job's slot across the move, so a reader that loses
+// which job moved reports the arm never taken (`ArmNeverTaken`) where Finish takes it. A
 // held job stays held, so an open job beside a held one can always finish or be held: no
 // job gets stuck.
 // flags: --instances Board=1

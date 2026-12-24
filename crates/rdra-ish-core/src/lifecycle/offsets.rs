@@ -40,36 +40,6 @@ impl Offsets {
         }
     }
 
-    /// The starts of a list built a row at a time, with room for `rows` rows: `[0]`, then
-    /// `push` the length after each.
-    pub(crate) fn with_rows(rows: usize) -> Self {
-        match cfg!(feature = "wide-edges") {
-            false => {
-                let mut v = Vec::with_capacity(rows + 1);
-                v.push(0);
-                Offsets::Four(v)
-            }
-            true => {
-                let mut v = Vec::with_capacity(rows + 1);
-                v.push(0);
-                Offsets::Eight(v)
-            }
-        }
-    }
-
-    pub(crate) fn push(&mut self, end: usize) {
-        let end = end as u64;
-        if let Offsets::Four(v) = self {
-            match u32::try_from(end) {
-                Ok(end) => return v.push(end),
-                Err(_) => *self = Offsets::Eight(v.iter().map(|&x| u64::from(x)).collect()),
-            }
-        }
-        if let Offsets::Eight(v) = self {
-            v.push(end);
-        }
-    }
-
     /// The rows: one fewer than the starts.
     pub(crate) fn rows(&self) -> usize {
         match self {
@@ -121,8 +91,7 @@ impl Offsets {
 mod tests {
     use super::Offsets;
 
-    /// Starts past `u32::MAX` read back as summed, and a list built a row at a time widens
-    /// at the row that passes it, the starts before it unchanged (#699).
+    /// Starts past `u32::MAX` read back as summed (#699).
     #[test]
     fn starts_past_u32_widen() {
         let big = u32::MAX - 1;
@@ -140,14 +109,6 @@ mod tests {
             matches!(small, Offsets::Eight(_)),
             cfg!(feature = "wide-edges")
         );
-
-        let mut built = Offsets::with_rows(4);
-        for end in [4, 9, u32::MAX as usize + 7, u32::MAX as usize + 9] {
-            built.push(end);
-        }
-        assert_eq!(built.row(1), 4..9);
-        assert_eq!(built.row(2), 9..u32::MAX as usize + 7);
-        assert_eq!(built.get(4), u32::MAX as usize + 9);
 
         let mut fill = small.clone();
         assert_eq!((fill.bump(2), fill.bump(2), fill.get(2)), (3, 4, 5));

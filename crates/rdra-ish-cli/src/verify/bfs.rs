@@ -8,8 +8,8 @@ use crate::state_findings::{render_violation, Finding, TraceSource};
 use crate::tlc_output::Outcome;
 use rdra_ish_core::lifecycle::{
     Alone, Capped, Caps, Checks, Closure, ClosureSkip, ComponentRun, Diag, EngineStop, EntId,
-    ExploredVerdict, HavocCut, NotChecked, OrbitRun, PropertyVerdict, QuotientCache, Recheck,
-    RunEnd, Scope, Selection, Severity, StateDiag, StoredRun, Subject, Target, TargetExploration,
+    ExploredVerdict, HavocCut, NotChecked, PropertyVerdict, QuotientCache, Recheck, RunEnd, Scope,
+    Selection, Severity, StateDiag, StoredRun, Subject, Target, TargetExploration,
     TransitionSystem, Undecided, UndecidedWhy, WorkStop, CLOSURE_MOVES, CLOSURE_STATES,
     MOST_STATES,
 };
@@ -416,7 +416,7 @@ pub(super) fn explored_properties(
 /// TLC would check, at verify's bounds and caps.
 pub(super) enum BfsCone {
     Ran {
-        /// The states stored: under symmetry, one per class.
+        /// The states stored.
         states: u128,
         /// The violated invariants and after-asserts of the cone's module, each with BFS's
         /// shortest trace: what TLC's run of the module is compared with.
@@ -435,12 +435,9 @@ pub(super) enum BfsCone {
         /// The symbolic engine stopped at its work budget on the cone before the run stopped,
         /// or on its value classes (`classes.rs`).
         work: Option<WorkStop>,
-        /// The run was up to instance symmetry (`--symmetry`).
-        orbits: Option<Box<Orbits>>,
         /// The largest store a plain run asked `Caps::memory` to cover
         /// (`ComponentRun::peak`), or on a cone decided from the symbolic engine's set, the one
-        /// explicit BFS would ask for; 0 for a run up to symmetry and where explicit BFS cannot
-        /// finish the cone.
+        /// explicit BFS would ask for; 0 where explicit BFS cannot finish the cone.
         peak: u64,
         /// The closure check of a complete plain run (`ComponentRun::closure`): a fault makes
         /// the verdict a tool error, and a run past its cap says so on the cone's line.
@@ -483,51 +480,14 @@ pub(super) enum BfsCone {
     },
 }
 
-/// What a run up to instance symmetry adds to its cone's line.
-pub(super) struct Orbits {
-    /// The states of the plain run the classes stand for: an estimate.
-    pub(super) estimate: u128,
-    /// Classes stored without their canonical form (`BRANCH_CAP`).
-    pub(super) cut: u64,
-}
-
-/// `n` to two significant figures, as `62M`.
-pub(super) fn about(n: u128) -> String {
-    const UNITS: [&str; 7] = ["", "K", "M", "G", "T", "P", "E"];
-    if n < 1000 {
-        return n.to_string();
-    }
-    let digits = n.to_string().len();
-    // Round to two significant figures.
-    let scale = 10u128.pow(digits as u32 - 2);
-    let rounded = (n + scale / 2) / scale * scale;
-    let digits = rounded.to_string().len();
-    let unit = ((digits - 1) / 3).min(UNITS.len() - 1);
-    let base = 10u128.pow(3 * unit as u32);
-    let whole = rounded / base;
-    match whole < 10 {
-        true => {
-            format!("{}.{}{}", whole, (rounded % base) * 10 / base, UNITS[unit]).replace(".0", "")
-        }
-        false => format!("{whole}{}", UNITS[unit]),
-    }
-}
-
 impl BfsCone {
     pub(super) fn states(&self) -> Option<u128> {
         match self {
-            Self::Ran {
-                states,
-                orbits: None,
-                ..
-            }
+            Self::Ran { states, .. }
             | Self::Classes { states, .. }
             | Self::Havoc { states, .. }
             | Self::Proved { states, .. } => Some(*states),
-            Self::Covered(_)
-            | Self::Ran {
-                orbits: Some(_), ..
-            } => None,
+            Self::Covered(_) => None,
         }
     }
 
@@ -568,36 +528,15 @@ impl BfsCone {
         }
     }
 
-    /// The verdict of `run`, a run of `cone`'s system up to instance symmetry.
-    pub(super) fn of_orbits(ts: &TransitionSystem, cone: &ConeSystem, run: &OrbitRun) -> BfsCone {
-        let mut out = Self::of_parts(ts, cone, run.checks(), run.diags(), run.end());
-        if let BfsCone::Ran {
-            states,
-            orbits,
-            work,
-            ..
-        } = &mut out
-        {
-            *work = run.work_stop();
-            *states = run.orbits() as u128;
-            *orbits = Some(Box::new(Orbits {
-                estimate: run.estimate(),
-                cut: run.cut(),
-            }));
-        }
-        out
-    }
-
     /// The states of the cone's module, when a plain run explored all of them: not a run
-    /// stopped once every check failed, at a cap or the memory limit, nor one up to symmetry,
-    /// which counts orbits. The TLC scheduler sizes the cone's run by it (#384).
+    /// stopped once every check failed, at a cap or the memory limit. The TLC scheduler sizes the
+    /// cone's run by it (#384).
     pub(super) fn counted(&self) -> Option<u128> {
         match self {
             BfsCone::Ran {
                 states,
                 end: RunEnd::Complete,
                 memory: false,
-                orbits: None,
                 ..
             } => Some(*states),
             _ => None,
@@ -669,7 +608,6 @@ impl BfsCone {
             end,
             memory: met_memory_limit(diags),
             work: None,
-            orbits: None,
             peak: 0,
             closure: Closure::Skipped(ClosureSkip::Incomplete),
             unchecked_proof: None,
@@ -854,7 +792,6 @@ impl BfsCone {
             BfsCone::Ran {
                 states,
                 end,
-                orbits,
                 rechecks,
                 closure,
                 unchecked_proof,
@@ -866,11 +803,6 @@ impl BfsCone {
                 if let Some(why) = havoc {
                     notes.push(format!("the havoc split did not decide it: {why}"));
                 }
-                let mut count = Some(*states);
-                if let Some(o) = orbits {
-                    count = None;
-                    notes.push(format!("about {} states", about(o.estimate)));
-                }
                 if *end == RunEnd::Capped {
                     notes.push(stopped_by(*work));
                 }
@@ -878,7 +810,7 @@ impl BfsCone {
                 if let Some(why) = unchecked_proof {
                     notes.push(format!("not decided by proof: {why}"));
                 }
-                let mut line = run_line(module, checks, verdict, count, &notes);
+                let mut line = run_line(module, checks, verdict, Some(*states), &notes);
                 for (name, recheck) in rechecks {
                     let on_exact = match recheck {
                         Recheck::Violated(_) => "counterexample".to_string(),
@@ -891,14 +823,6 @@ impl BfsCone {
                     };
                     line.push_str(&format!(
                         "\n  note: {name}: the cone's counterexample is a candidate only, since it runs a use case without its event having been raised; on the cone refined with the event's raisers: {on_exact}"
-                    ));
-                }
-                // The note under the line: what the canonicalizer cut. What the group left
-                // out goes to `RDRA_ISH_SYMMETRY_STATS` (`symmetry_stats`).
-                if let Some(o) = orbits.as_ref().filter(|o| o.cut > 0) {
-                    line.push_str(&format!(
-                        "\n  note: {} states stored without their canonical form (branch cap); the count is an upper bound",
-                        o.cut
                     ));
                 }
                 line
@@ -1113,7 +1037,7 @@ pub(super) fn safety_on(
 }
 
 /// The vacuous checks of the safety cone of `jobs[at]` and of the cones `covers` says it
-/// covers, read off `run`, a run of its system with or without symmetry.
+/// covers, read off `run`, a run of its system.
 fn vacuous_on(
     ts: &TransitionSystem,
     jobs: &[Job],
@@ -1136,29 +1060,6 @@ fn vacuous_targets<'j>(
         .chain((0..jobs.len()).filter(move |a| covers[*a] == Some(at)))
         .filter_map(|a| safety_cone(jobs, a))
         .flat_map(|c| c.targets.iter().copied())
-}
-
-/// Under `RDRA_ISH_SYMMETRY_STATS`, one line on stderr per run up to instance symmetry: the
-/// orbits it stored, the states they stand for, and the classes its group left out, which
-/// the cone line does not print (docs/design/instance-symmetry.md, "Always by default", 3 and
-/// 4).
-pub(super) fn symmetry_stats(module: &str, run: &OrbitRun) {
-    if std::env::var_os("RDRA_ISH_SYMMETRY_STATS").is_none() {
-        return;
-    }
-    let left: Vec<String> = (run.left_out().iter())
-        .map(|l| format!("{} ({})", l.entity, l.rule.text()))
-        .collect();
-    eprintln!(
-        "symmetry: {module}: {} orbits, about {} states, {} cut; leaves out: {}",
-        run.orbits(),
-        run.estimate(),
-        run.cut(),
-        match left.is_empty() {
-            true => "nothing".to_string(),
-            false => left.join(", "),
-        }
-    );
 }
 
 /// What `bfs_cones` decides of a cone: its verdict, its vacuous checks, whether its run met
@@ -1293,10 +1194,6 @@ fn safety_cone(jobs: &[Job], at: usize) -> Option<&ConeSystem> {
 /// property's plain answer, which goes into `shared`; when that run stops at a cap the cone
 /// runs again as it would alone.
 ///
-/// Under `--symmetry always` a cone that no plain run decides runs up to instance symmetry,
-/// a reduced one up to `G_T` (#212 phase 3), alone (`Shared::up_to_symmetry`), and its run
-/// gives no property its plain answer.
-///
 /// Before any explicit run, the symbolic engine decides a cone from its set
 /// (`TransitionSystem::decide_alone`), as it decides a shared cone (`Shared::decide_on`); that
 /// run gives no property its plain answer. A cone its cost guard stops, or whose every check it
@@ -1311,39 +1208,19 @@ pub(super) fn bfs_cones(
     shared: &mut Shared,
 ) -> (Vec<Option<BfsCone>>, Vec<Diag>) {
     let cone = |at: usize| safety_cone(jobs, at);
-    let up_to_symmetry: Vec<bool> = (0..jobs.len())
-        .map(|at| shared.up_to_symmetry(jobs, at))
-        .collect();
-    let up_to_symmetry = |at: usize| up_to_symmetry[at];
-    let symmetric: Vec<bool> = (0..jobs.len()).map(|at| shared.symmetric(at)).collect();
-    // Per safety cone, the properties not yet decided whose reduced cone is its system. A
-    // cone that runs up to symmetry has none, and a property that does is no partner.
+    // Per safety cone, the properties not yet decided whose reduced cone is its system.
     let partners: Vec<Vec<usize>> = (0..jobs.len())
         .map(|at| match cone(at) {
-            Some(me) if !up_to_symmetry(at) => (0..jobs.len())
-                .filter(|k| shared.plain[*k].is_none() && !up_to_symmetry(*k))
+            Some(me) => (0..jobs.len())
+                .filter(|k| shared.plain[*k].is_none())
                 .filter(|k| matches!(&jobs[*k].kind, JobKind::PropertyCone(p) if p.cone.reduced == me.system))
                 .collect(),
-            Some(_) | None => Vec::new(),
+            None => Vec::new(),
         })
         .collect();
     let property = |k: usize| match &jobs[k].kind {
         JobKind::PropertyCone(p) => p.as_ref(),
         _ => unreachable!("a property's job"),
-    };
-    // The cone at `at` up to instance symmetry, stopped once every check has failed.
-    let orbits = |at: usize, caps: Caps| {
-        let me = cone(at).expect("a safety cone");
-        let run = me.system.clone().run_orbits(caps.until_all_violated());
-        symmetry_stats(&jobs[at].module, &run);
-        let vacuous = vacuous_on(ts, jobs, covers, at, &run);
-        let memory = met_memory_limit(run.diags());
-        (
-            BfsCone::of_orbits(ts, me, &run),
-            vacuous,
-            memory,
-            Vec::new(),
-        )
     };
     // The cone at `at` decided on `run`, its plain run stopped once every check has failed.
     let plain = |at: usize, run: ComponentRun| -> Decided {
@@ -1361,7 +1238,7 @@ pub(super) fn bfs_cones(
     };
     // The cone decided from the symbolic engine's set
     // (`TransitionSystem::decide_alone`), with the vacuity of every check it holds, so of
-    // the cones it covers too. A cone that may run up to symmetry or has a havoc split runs as
+    // the cones it covers too. A cone that has a havoc split runs as
     // without the engine, as `Shared::decide_on` leaves it.
     // A cone the engine's cost guard stopped or whose every check it found broken
     // (`Alone::Capped`) runs explicitly under the
@@ -1384,7 +1261,7 @@ pub(super) fn bfs_cones(
     let from_set =
         |at: usize, caps: Caps, to_end: bool, alone: bool| -> Result<Decided, EngineStop> {
             let me = cone(at).expect("a safety cone");
-            if symmetric[at] || me.havoc.is_some() {
+            if me.havoc.is_some() {
                 return Err(EngineStop::default());
             }
             let targets: Vec<Target> = vacuous_targets(jobs, covers, at).collect();
@@ -1428,15 +1305,10 @@ pub(super) fn bfs_cones(
             Ok(decided) => return decided,
             Err(why) => why,
         };
-        let (mut verdict, vacuous, crowded, plains) = match up_to_symmetry(at) {
-            true => orbits(at, caps),
-            false => {
-                let me = cone(at).expect("a safety cone");
-                let own = caps.until_all_violated();
-                let run = (me.system.clone()).run_after_engine(own, Checks::All, engine);
-                plain(at, run)
-            }
-        };
+        let me = cone(at).expect("a safety cone");
+        let own = caps.until_all_violated();
+        let run = (me.system.clone()).run_after_engine(own, Checks::All, engine);
+        let (mut verdict, vacuous, crowded, plains) = plain(at, run);
         if let BfsCone::Ran { havoc: note, .. } = &mut verdict {
             *note = havoc;
         }
@@ -1655,7 +1527,6 @@ mod tests {
             end: RunEnd::Complete,
             memory: false,
             work: None,
-            orbits: None,
             peak: 0,
             havoc: None,
         };
@@ -1702,7 +1573,6 @@ mod tests {
             end: RunEnd::Complete,
             memory: false,
             work: None,
-            orbits: None,
             peak: 0,
             unchecked_proof: None,
             havoc: None,
@@ -1787,7 +1657,6 @@ mod tests {
             end: RunEnd::Capped,
             memory: true,
             work: None,
-            orbits: None,
             peak: 0,
         };
         assert!(cone.system.after_asserts().is_empty());

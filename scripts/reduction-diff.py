@@ -20,9 +20,9 @@ seed whose reduced run prints that an extended sub-lifecycle failed its stub che
 A8), with or without TLC: the run decides that cone unreduced, so the verdicts agree.
 
   python3 -I scripts/reduction-diff.py run BIN --seeds 0:40 [--jobs N] [--fail-on-timeout] [--with-tlc] [--counted]
-      [--stubs] [--min-compared N] [--min-reduced N] [--min-stub-fold N] [--min-stub-rise N] [--min-up-to-h N]
+      [--stubs] [--min-compared N] [--min-reduced N] [--min-stub-fold N] [--min-stub-rise N]
   (--seeds @FILE reads the seeds and ranges from FILE, as scripts/reduction-diff-pr-seeds.txt)
-  (--timeout S, --work DIR and --symmetry MODE go before the subcommand)
+  (--timeout S and --work DIR go before the subcommand)
   python3 -I scripts/reduction-diff.py gen SEED [--counted] [--stubs]
 
 `--counted` puts `.counted(k)`, k of 1 or 2, on every `triggers` line the seed draws (#220),
@@ -31,9 +31,8 @@ so the reduced and unreduced runs also compare a model whose handler runs once p
 param on a stub to any slot (claims A8, T9), which `gen`'s models draw rarely. The reduced
 run prints a `reduction-shape:` line per reduction it builds (`RDRA_ISH_REDUCTION_SHAPE_STATS`),
 and the summary counts the seeds whose reduction bound a fold's T param on a stub other than
-its key (`stub_fold`), bound a rise's (`stub_rise`), nested a reduction (`nested`), or ran S
-up to `H` (`up_to_h`, under `--symmetry always` with `RDRA_ISH_FORCE_S_UP_TO_H` in a `shadow`
-build). `--min-stub-fold`, `--min-stub-rise` and `--min-up-to-h` fail a run with fewer.
+its key (`stub_fold`), bound a rise's (`stub_rise`), or nested a reduction (`nested`).
+`--min-stub-fold` and `--min-stub-rise` fail a run with fewer.
   python3 -I scripts/reduction-diff.py compare BIN MODEL.rdra [--instance-count N] [--with-tlc]
   python3 -I scripts/reduction-diff.py minimize BIN MODEL.rdra OUT.rdra [--instance-count N] [--with-tlc]
   python3 -I scripts/reduction-diff.py selfcheck
@@ -576,10 +575,6 @@ def has_reduced_cone(d):
     return d.is_dir() and any("S_class" in f.read_text() for f in d.glob("*.tla"))
 
 
-# `verify --symmetry` for both runs, when `--symmetry` is given.
-SYMMETRY = None
-
-
 def verify_both(bin_, model, instances, timeout, work, with_tlc=False):
     """Each side's observation, or "timeout"; and whether the users' run reduced a cone."""
     sides = {}
@@ -593,8 +588,6 @@ def verify_both(bin_, model, instances, timeout, work, with_tlc=False):
         # No proof: the two sides compare what BFS decides with and without the reduction,
         # and the proof's escalation and decided-by-proof cones would mix z3 into it.
         cmd = [bin_, "verify", "--no-prove", "--deny-undecided", "--instance-count", str(instances), "-o", str(d), str(model)]
-        if SYMMETRY:
-            cmd += ["--symmetry", SYMMETRY]
         if with_tlc:
             cmd.append("--with-tlc")
         rc, out = sh(cmd, timeout, env=env, cwd=work)
@@ -613,26 +606,24 @@ SHAPE = re.compile(r"^reduction-shape: (.*)$", re.M)
 
 def shapes(out):
     """What the reduced run's `reduction-shape:` lines say, one per reduction built (nested
-    ones included): the deepest nesting, whether S ran up to `H`, and the params on a stub
-    bound to any slot, summed per kind. A line a panic's message cut short counts the
+    ones included): the deepest nesting, and the params on a stub bound to any slot, summed
+    per kind. A line a panic's message cut short counts the
     fields it kept."""
-    got = dict(depth=0, up_to_h=False)
+    got = dict(depth=0)
     for line in SHAPE.findall(out):
         fields = dict(re.findall(r"(\w+)=(\d+|true|false)\b", line))
         got["depth"] = max(got["depth"], int(fields.pop("depth", 0)))
-        got["up_to_h"] |= fields.pop("up_to_h", "") == "true"
         for name, n in fields.items():
             got[name] = got.get(name, 0) + int(n)
     return got
 
 
 # The shapes the summary counts seeds by: a fold's T param on a stub other than its key, a
-# rise's param on a stub, a nested reduction, and S run up to `H`.
+# rise's param on a stub, and a nested reduction.
 SHAPES = dict(
     stub_fold=lambda g: any(g.get(f"fold_{r}", 0) for r in ("existing", "parent", "triggered")),
     stub_rise=lambda g: any(g.get(f"rise_{r}", 0) for r in ("existing", "parent", "triggered")),
     nested=lambda g: g["depth"] >= 2,
-    up_to_h=lambda g: g["up_to_h"],
 )
 
 
@@ -738,7 +729,6 @@ def cmd_run(args):
             ("reduced", args.min_reduced),
             ("stub_fold", args.min_stub_fold),
             ("stub_rise", args.min_stub_rise),
-            ("up_to_h", args.min_up_to_h),
         )
         if summary[what] < floor
     ]
@@ -850,7 +840,6 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--work", default="target/reduction-diff")
     ap.add_argument("--timeout", type=int, default=120, help="seconds per verify run")
-    ap.add_argument("--symmetry", choices=["never", "always"], help="pass `verify --symmetry` to both runs")
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("run")
     p.add_argument("bin")
@@ -860,7 +849,6 @@ def main():
     p.add_argument("--min-reduced", type=int, default=0, help="exit 1 when fewer compared seeds reduced a cone")
     p.add_argument("--min-stub-fold", type=int, default=0, help="exit 1 when fewer compared seeds bound a fold's T param on a stub")
     p.add_argument("--min-stub-rise", type=int, default=0, help="exit 1 when fewer compared seeds bound a rise's param on a stub")
-    p.add_argument("--min-up-to-h", type=int, default=0, help="exit 1 when fewer compared seeds ran S up to H")
     p.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2))
     p.add_argument("--with-tlc", action="store_true", help="run TLC beside the native checker and record where they differ")
     p.add_argument("--counted", action="store_true", help="count the raises of every triggers line (#220)")
@@ -885,8 +873,6 @@ def main():
         p.add_argument("--with-tlc", action="store_true", help="run TLC beside the native checker")
     args = ap.parse_args()
     args.work = str(Path(args.work).resolve())
-    global SYMMETRY
-    SYMMETRY = args.symmetry
     cmds = dict(run=cmd_run, gen=cmd_gen, lemma6=cmd_lemma6, compare=cmd_compare, minimize=cmd_minimize, selfcheck=cmd_selfcheck)
     return cmds[args.cmd](args)
 

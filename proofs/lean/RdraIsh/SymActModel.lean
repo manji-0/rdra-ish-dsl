@@ -2,14 +2,13 @@ import RdraIsh.SymActions
 import RdraIsh.Lemma6
 
 /-!
-# The slot model as an action model (cones.md, Definitions 3 and 4, Theorem A18)
+# The slot model as an action model (cones.md, Definitions 3 and 4)
 
 `SymAct.Sys` gives the actions of a cone system a syntax; `Act.Model` keeps guards and effects
 opaque behind a read set `rd` and a write set `wr`, and Lemmas 5 and 6 assume that the two
 sets bound what the guards and effects look at (`Act.Local`). This file reads an `Act.Model`
 off a `SymAct.Sys` (`Sys.model`), with `rd` and `wr` computed from the syntax as the code
-computes them, and proves `Local` of it. So one concrete model carries both the hypotheses of
-A18 ((G1)–(G6), on `S`) and those of Lemmas 5 and 6 that concern locality.
+computes them, and proves `Local` of it.
 
 - **Variables** (`Var`): an existence per entity, a data column, an owner, the clock. A
   variable is one of the code's `VarId`s, and its value (`Val`) holds every slot of it.

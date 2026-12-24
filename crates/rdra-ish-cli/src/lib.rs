@@ -502,7 +502,8 @@ where
             tlc_workers,
             plan,
             memory,
-            symmetry,
+            // The removed `--symmetry` parses to no value, as `--backend`.
+            symmetry: _,
             work,
             scope,
         } => {
@@ -536,15 +537,6 @@ where
             let tlc_workers = tlc_count(tlc_workers, "RDRA_TLC_WORKERS")?;
             let (program, model, manifest) = load_clean(&inputs)?;
             let memory = memory_limit(memory, manifest.as_ref(), Budgeted::Verify);
-            if manifest
-                .as_ref()
-                .is_some_and(|m| m.check.symmetry.is_some())
-            {
-                eprintln!("warning: `symmetry` under [check] in rdra.toml is not read: check and states explore every state; verify reads it under [verify]");
-            }
-            let symmetry = symmetry
-                .or(manifest.as_ref().and_then(|m| m.verify.symmetry))
-                .unwrap_or_default();
             if manifest.as_ref().is_some_and(|m| m.check.work.is_some()) {
                 eprintln!("warning: `work` under [check] in rdra.toml is not read: check and states keep the default work budget; verify reads it under [verify]");
             }
@@ -572,7 +564,6 @@ where
                         required: prove || deny_unproved,
                     }),
                     memory,
-                    symmetry,
                     work,
                     certify,
                     havoc_split,

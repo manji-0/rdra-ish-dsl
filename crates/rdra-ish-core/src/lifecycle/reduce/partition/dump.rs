@@ -3,8 +3,8 @@
 //! The ignored test `dump_partition_certificates` turns it on; every other build and test
 //! records nothing.
 //!
-//! A record is one run of the extended sub-lifecycle `X` with no inner reduction and not up
-//! to `H`, numbered as the run discovered its states, in lines of numbers:
+//! A record is one run of the extended sub-lifecycle `X` with no inner reduction,
+//! numbered as the run discovered its states, in lines of numbers:
 //!
 //! - `c NAME`: what the test was reducing;
 //! - `n N K`: the states and the classes;
@@ -32,11 +32,10 @@ pub(crate) struct Dump {
     pub(crate) name: String,
     pub(crate) records: Vec<String>,
     /// The runs left out, by reason: `nested` (a run of `X` under its own inner reduction,
-    /// whose states are inner classes), `up to H` (a run whose states are orbits),
-    /// `identity` (a partition `of_graph` turns down before it numbers classes, #101),
-    /// `stopped` (a run of `X` a cap or a limit stopped, which `Classes::of` never
-    /// partitions) and `unobserved` (an `X` with no `obs`, one class that is never
-    /// explored).
+    /// whose states are inner classes), `identity` (a partition `of_graph` turns down before it
+    /// numbers classes, #101), `stopped` (a run of `X` a cap or a limit stopped, which
+    /// `Classes::of` never partitions) and `unobserved` (an `X` with no `obs`, one class that is
+    /// never explored).
     pub(crate) left_out: std::collections::BTreeMap<&'static str, usize>,
 }
 
@@ -78,7 +77,6 @@ pub(super) fn record(
     ext: &Extended,
     sub: &TransitionSystem,
     run: &ComponentRun,
-    up_to_h: bool,
     silent: &[(u32, u32)],
     rises: &[(u32, u32)],
     class: &[u32],
@@ -90,7 +88,6 @@ pub(super) fn record(
         let n = run.states.len();
         let why = match () {
             _ if sub.reduction().is_some() => "nested",
-            _ if up_to_h => "up to H",
             _ => "",
         };
         if !why.is_empty() {

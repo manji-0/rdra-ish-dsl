@@ -532,6 +532,9 @@ add one assumption each (below).
 
 ### Symmetry, opt-in
 
+[Not possible as written since 2026-12-24: the run up to instance symmetry it needs was
+removed ([instance-symmetry.md](./instance-symmetry.md)).]
+
 `--conformance-symmetry` would run the BFS up to instance symmetry
 ([instance-symmetry.md](./instance-symmetry.md)) and send one walk per orbit.
 

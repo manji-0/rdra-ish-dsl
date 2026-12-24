@@ -1,6 +1,6 @@
 //! The certificates every build makes of its cones (`cone_check.rs`, residual risk 1 of
-//! docs/theory/README.md) and of its actions' slot syntax (`build/syntax.rs`, claims A8,
-//! A18 and T1 of docs/theory/claims.md): they pass on the samples, the domain samples and
+//! docs/theory/README.md) and of its actions' slot syntax (`build/syntax.rs`, claims A8
+//! and T1 of docs/theory/claims.md): they pass on the samples, the domain samples and
 //! the corpus, and each clause fails on a fault planted to break it.
 
 use std::collections::BTreeSet;
@@ -545,9 +545,7 @@ fn dump_syntax_certificates() {
     let path = std::env::var("RDRA_LEAN_SYNTAX").expect("RDRA_LEAN_SYNTAX names the output");
     let mut out = std::io::BufWriter::new(std::fs::File::create(&path).expect("create"));
     let mut seen = std::collections::HashSet::new();
-    let (mut built, mut written, mut actions, mut outer, mut moving) = (0, 0, 0, 0, 0);
-    let (mut of_cones, mut checks, mut unchecked, mut samples) = (0, 0, 0, 0);
-    let len = |cert: &serde_json::Value, k: &str| cert[k].as_array().map_or(0, Vec::len);
+    let (mut built, mut written, mut of_cones, mut actions, mut outer) = (0, 0, 0, 0, 0);
     let mut models = BTreeSet::new();
     for (name, ts) in systems() {
         // `systems` builds each model at `Bounds::STATES`, then at `Bounds::VERIFY`.
@@ -556,8 +554,7 @@ fn dump_syntax_certificates() {
         } else {
             "verify"
         };
-        // The whole system, then each cone a run reads, restricted as `restrict_to` does: a
-        // run up to symmetry forms its group from the cone's own scan.
+        // The whole system, then each cone a run reads, restricted as `restrict_to` does.
         let restricted = (cones(&ts).into_iter().enumerate()).map(|(i, (_, cone, _))| {
             (format!(" cone {i}"), ts.restrict_to(&cone.vars, &cone.keep))
         });
@@ -572,30 +569,18 @@ fn dump_syntax_certificates() {
             written += 1;
             of_cones += usize::from(!what.is_empty());
             actions += sys.actions.len();
-            checks += len(&cert, "checks");
-            unchecked += len(&cert, "unchecked");
-            samples += len(&cert, "samples");
             outer += (sys.actions.iter())
                 .flat_map(|a| &a.guards)
                 .filter(|g| outer_bound_reads(&g.pred, 0))
                 .count();
-            moving += usize::from(
-                cert["moves"]
-                    .as_array()
-                    .is_some_and(|m| m.iter().any(|b| b == true)),
-            );
         }
     }
     out.flush().expect("flush");
     eprintln!(
         "{} models, {built} systems and cones, {written} distinct certificates ({of_cones} of \
-         cones, {actions} actions, {outer} guards reading an outer quantifier's slot, {moving} \
-         with a class that moves, {checks} checks outside guards and {unchecked} left out, \
-         {samples} samples of Group::apply) written to {path}",
+         cones, {actions} actions, {outer} guards reading an outer quantifier's slot) \
+         written to {path}",
         models.len()
     );
-    assert!(
-        written > 0 && moving > 0,
-        "{written} certificates, {moving} with a moving class"
-    );
+    assert!(written > 0, "no certificate written");
 }

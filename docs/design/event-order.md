@@ -8,7 +8,8 @@ Status (2026-11-26): shipped in 2.0.0; #112 and #30 are closed.
 
 - **Built on it since.** An opt-in counter per edge, `.counted(k)`
   ([counted events](./counted-events.md), #249 for #220), which answers open question 1 for
-  one form. Instance symmetry ([instance symmetry](./instance-symmetry.md), #212).
+  one form. Instance symmetry ([instance symmetry](./instance-symmetry.md), #212), removed on
+  2026-12-24.
 - **Open.** #206: confirm a counterexample whose handler ran without its event, planned as
   phase 4 of [native temporal verification](./native-temporal-verification.md#phases).
 - **Superseded.** The [implementation plan](#implementation-plan), by the
@@ -806,8 +807,8 @@ every one is a deadlock or an arm.
 
 The explorer keys a state by its bytes (`seen: HashMap<State, u32>` in `explore/bfs.rs`, `admit`) and nothing under `lifecycle/explore/` canonicalizes two interchangeable instances of an entity; the only canonical form in the engine is `reduce/mod.rs`'s `canonical_initial`, which picks a class representative, not a slot order. The swap symmetry is partly broken already: a create takes the lowest absent slot (`FirstAbsent`) and a deleted slot is never reused, so for 2 instances the states with slot 2 present and slot 1 absent do not exist, and owner keys couple the swaps of a child and its parent. The ceiling is 2^k for k entities in the cone (32 for the `Claim` view, 16 for `BusinessPermit`), the floor well under it. `symmetry_count` measures the factor on the first 1,000,000 BFS states of the `Claim`, `ClaimCase`, and `BusinessPermit` cones under the latch and of the `Claim` cone at 1.2.0; it runs after the timed `verify` in the same chain and writes `d112-sym.txt`. The TLC runs on the exported view cones (`View_Claim`, `View_BusinessPermit`, `View_ClaimCase`, printed by `view_cone_tla` as `verify` prints an invariant cone, `-workers auto`, 12 GB heap, 30 minutes each, one at a time) are queued behind them (`m3.sh`, logs `d112-tlc-*.log`). Both numbers were still pending when this section was committed; the chain keeps running and the files name the result.
 
-[Since #311, `explore/symmetry/` canonicalizes interchangeable rows under `--symmetry always`;
-see [instance symmetry](./instance-symmetry.md).]
+[#311 added a run up to instance symmetry under `--symmetry always`, removed on 2026-12-24; see
+[instance symmetry](./instance-symmetry.md).]
 
 ### What follows
 

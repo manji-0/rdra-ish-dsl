@@ -225,6 +225,14 @@
   `// expect` flags routes as before, and the work budget keeps its units
   ([the cost guard](docs/design/symbolic-engine.md#the-cost-guard)).
 
+### Removed
+
+- `verify --symmetry` and `symmetry` in `rdra.toml`, which were experimental. Passing the flag,
+  or keeping the key, is an error that says to drop it; runs without them do not change. The
+  symbolic engine decides the large cones the mode was for: of the samples, the test corpus and
+  models written to favour the mode, none was found that only `--symmetry always` decided
+  within the same memory limit, and the larger ones took longer with it.
+
 ## v5.2.0 - 2026-12-21
 
 A minor release. The symbolic engine decides more cones itself: it leaves a cone to explicit
@@ -1969,7 +1977,7 @@ No sample changes verdict.
   `always`, `eventually` and `leads_to` properties, and the state models of an entity cone
   that stops at the memory limit. A counterexample is lifted to concrete states and replayed
   before it prints. The default is `never`. See
-  [Instance symmetry](docs/cli-reference.md#instance-symmetry).
+  [Instance symmetry](docs/design/instance-symmetry.md).
 
 **`check --code` and codegen** (experimental, #363)
 

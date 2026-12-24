@@ -356,8 +356,8 @@ namespace Refine
 
 variable (S : Sys K E C O A) [DecidableEq E] [DecidableEq C] [DecidableEq O]
 
-/-- A group of the engine: an action whole (`none`), as `Group::of` makes it, or one binding of
-its parameters' slots (`some sl`), as `learn::per_binding` makes them. -/
+/-- A group of the engine: an action whole (`none`), as `learn/reference.rs::Group::of` makes
+it, or one binding of its parameters' slots (`some sl`), as `learn::per_binding` makes them. -/
 abbrev Group (A : Type) := A × Option (Nat → Nat)
 
 /-- The steps a group learns: every step of its action, or those at its slots. -/

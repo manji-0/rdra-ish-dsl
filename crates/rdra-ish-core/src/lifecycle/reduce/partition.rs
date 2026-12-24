@@ -10,8 +10,8 @@ use super::extended::Extended;
 use super::*;
 use crate::fasthash::{FastMap, FastSet};
 use crate::lifecycle::cone::VarSet;
-use crate::lifecycle::explore::{Adjacency, Caps, Checks, ComponentRun, OrbitRun};
-use crate::lifecycle::types::{ActId, Domain, EntId, VarId};
+use crate::lifecycle::explore::{Adjacency, Caps, Checks, ComponentRun};
+use crate::lifecycle::types::{ActId, VarId};
 use crate::lifecycle::{StateDiag, TransitionSystem};
 use crate::memory::Watched;
 
@@ -21,8 +21,6 @@ pub(crate) mod dump;
 pub(super) mod reference;
 mod symbolic;
 pub(super) use symbolic::key_cells;
-#[cfg(any(test, feature = "shadow"))]
-mod up_to_h;
 
 /// What the quotient of an observed S comes to (`Classes::of`).
 #[derive(Clone, PartialEq)]
@@ -113,9 +111,6 @@ pub(super) struct Classes {
     /// Per class, whether it can loop inside itself (`can_loop`).
     pub(super) loops: Vec<bool>,
     pub(super) divergence: Divergence,
-    /// The run of S was up to `H` (#212 phase 2): the representatives are stored forms, and
-    /// a lift runs S up to `H` again to find its path.
-    pub(super) up_to_h: bool,
     /// What a lift reads the class of a state from, when that is cheaper than a new run.
     pub(super) basis: Option<Arc<Basis>>,
 }
@@ -133,7 +128,6 @@ impl PartialEq for Classes {
             states,
             loops,
             divergence,
-            up_to_h,
             basis: _,
         } = self;
         *reps == other.reps
@@ -145,7 +139,6 @@ impl PartialEq for Classes {
             && *states == other.states
             && *loops == other.loops
             && *divergence == other.divergence
-            && *up_to_h == other.up_to_h
     }
 }
 
@@ -356,7 +349,6 @@ impl Classes {
                 looping: usize::from(s_cycles(ext)),
                 ..Divergence::default()
             },
-            up_to_h: false,
             basis: None,
         }
     }
@@ -419,17 +411,6 @@ impl Classes {
                 };
                 return (Classified::Untrusted, ended);
             }
-        }
-        // A test or `shadow` build may force S up to `H` at once (`Caps::force_s_up_to_h`). A
-        // run up to `H` never goes through `QuotientCache::run_of_s`, which holds plain runs
-        // alone: neither this path nor the retry below reads a held run as one up to `H`, and
-        // a run up to `H` is never held for a plain request.
-        if forced(caps) && sub.reduction().is_none() {
-            let ended = match clean {
-                true => Ended::Clean,
-                false => Ended::Stopped,
-            };
-            return Self::up_to_h(ext, caps, &sub, None, ended);
         }
         // The quotient reads the graph alone, so the run evaluates no check. Another key over
         // the same sub-lifecycle may have run it already (`QuotientCache::run_of_s`).
@@ -512,28 +493,17 @@ impl Classes {
             #[cfg(test)]
             dump::left_out("stopped");
             let ended = Ended::stopped(clean, seen, &run);
-            let memory = run
-                .diags
-                .iter()
-                .any(|d| matches!(d.diag, StateDiag::MemoryCapReached { .. }));
-            // A run the pool refused because others held it is no reason: alone it may fit.
-            let alone = memory && !seen.crowded;
-            if !(caps.s_up_to_h && alone && sub.reduction().is_none()) {
-                let nothing = match over_work {
-                    true => Classified::OverWork,
-                    false => Classified::Nothing,
-                };
-                return (nothing, ended);
-            }
-            let stopped_at = Some(run.states.len());
-            drop(run);
-            return Self::up_to_h(ext, caps, &sub, stopped_at, Ended::Stopped);
+            let nothing = match over_work {
+                true => Classified::OverWork,
+                false => Classified::Nothing,
+            };
+            return (nothing, ended);
         }
         let ended = match clean {
             true => Ended::Clean,
             false => Ended::Stopped,
         };
-        let (mut classified, ended, class) = Self::of_graph(ext, &sub, &run, ended, None);
+        let (mut classified, ended, class) = Self::of_graph(ext, &sub, &run, ended);
         #[cfg(all(feature = "shadow", not(test)))]
         if let Classified::Classes(c) = &classified {
             Self::symbolic_twin(ext, &sub, &run, c, &class);
@@ -545,93 +515,13 @@ impl Classes {
         (classified, ended)
     }
 
-    /// The classes of S up to `H` (#212 phase 2, docs/design/instance-symmetry.md,
-    /// "Composition with #74"), after its plain run stopped at the memory limit after
-    /// `stopped_at` states under `--symmetry always`, or at once when a test forces
-    /// it. `H` leaves
-    /// `ext.fixed()` where they are, so every element keeps `obs` and the inputs: the run's
-    /// orbits are a label-preserving bisimulation, finer than the stuttering partition, which
-    /// therefore comes out of the stored graph class for class. The classes are the same sets
-    /// of S states as a plain run's; their numbering and representatives are others. After a
-    /// retry the result depends on the memory room, so `ended` is then `Stopped` and it is
-    /// never cached.
-    fn up_to_h(
-        ext: &Extended,
-        caps: Caps,
-        sub: &TransitionSystem,
-        stopped_at: Option<usize>,
-        ended: Ended,
-    ) -> (Classified, Ended) {
-        let orbits = {
-            let _label = crate::perf::label("S up to H");
-            sub.clone()
-                .run_orbits_fixing(caps, Checks::none(), &ext.fixed())
-        };
-        // `H` keeps every var the quotient reads where it is: the entity that holds it, and
-        // for a key the entity it names, stay put.
-        for v in ext.obs_local.iter().chain(&ext.inputs_local) {
-            let d = sub.var(*v);
-            let named = match d.domain {
-                Domain::Instance { parent, .. } => Some(parent),
-                _ => None,
-            };
-            for e in d.kind.entity().into_iter().chain(named) {
-                assert!(
-                    !orbits.moves(e),
-                    "symmetry: H moves the rows of {}, which the quotient reads",
-                    sub.entity(e).id
-                );
-            }
-        }
-        let stats = crate::perf::stats("RDRA_ISH_S_UP_TO_H_STATS");
-        if stats {
-            let plain = stopped_at.map_or(String::from("no plain run"), |n| {
-                format!("plain stopped at {n} states")
-            });
-            let left: Vec<String> = (orbits.left_out().iter())
-                .map(|l| format!("{} ({:?})", l.entity, l.rule))
-                .collect();
-            let moving: Vec<&str> = (0..sub.entities().len())
-                .map(EntId::at)
-                .filter(|e| orbits.moves(*e))
-                .map(|e| sub.entity(e).id.as_str())
-                .collect();
-            eprintln!(
-                "s-up-to-h: {plain}; {} orbits (about {} states){}; left out: {}; moving: {}",
-                orbits.orbits(),
-                orbits.estimate(),
-                if orbits.complete() { "" } else { ", stopped" },
-                left.join(", "),
-                moving.join(", ")
-            );
-        }
-        if !orbits.complete() {
-            return (Classified::Nothing, Ended::Stopped);
-        }
-        let (classified, ended, _class) =
-            Self::of_graph(ext, sub, orbits.quotient_graph(), ended, Some(&orbits));
-        #[cfg(any(test, feature = "shadow"))]
-        if let Classified::Classes(c) = &classified {
-            up_to_h::check(ext, sub, caps, &orbits, c, &_class);
-        }
-        let out = (classified, ended);
-        if stats {
-            if let (Classified::Classes(c), _) = &out {
-                eprintln!("s-up-to-h: {} classes", c.reps.len());
-            }
-        }
-        out
-    }
-
     /// The classes read off `run`, a complete run of `sub`, the extended sub-lifecycle under
-    /// its own reduction, with each of its states' class when there are classes; `orbits` is
-    /// the run up to `H` whose graph `run` is, when it is one.
+    /// its own reduction, with each of its states' class when there are classes.
     fn of_graph(
         ext: &Extended,
         sub: &TransitionSystem,
         run: &ComponentRun,
         ended: Ended,
-        orbits: Option<&OrbitRun>,
     ) -> (Classified, Ended, Vec<u32>) {
         let n = run.states.len();
         let Partition {
@@ -655,18 +545,8 @@ impl Classes {
             false => blocks,
         };
         let blocks = one(blocks);
-        let draft_of = |blocks: &[u32]| {
-            draft(
-                ext,
-                sub,
-                run,
-                &silent,
-                &rise_edges,
-                &initial,
-                blocks,
-                orbits,
-            )
-        };
+        let draft_of =
+            |blocks: &[u32]| draft(ext, sub, run, &silent, &rise_edges, &initial, blocks);
         // The certificate reads the partition alone, and the draft only reads it: the two run
         // side by side when a helper is free (#720), and a draft of a partition that fails
         // the certificate is dropped unused. The draft runs on this thread, which holds a
@@ -717,16 +597,7 @@ impl Classes {
             return (Classified::Nothing, ended, Vec::new());
         };
         #[cfg(test)]
-        dump::record(
-            ext,
-            sub,
-            run,
-            orbits.is_some(),
-            &silent,
-            &rise_edges,
-            &class,
-            &_rep_at,
-        );
+        dump::record(ext, sub, run, &silent, &rise_edges, &class, &_rep_at);
         let Rest::Built {
             init,
             moves,
@@ -785,7 +656,6 @@ impl Classes {
             states: n,
             loops,
             divergence,
-            up_to_h: orbits.is_some(),
             basis: None,
         };
         (Classified::Classes(Arc::new(classes)), ended, class)
@@ -841,14 +711,11 @@ fn draft(
     rise_edges: &[(u32, u32)],
     initial: &[u32],
     blocks: &[u32],
-    orbits: Option<&OrbitRun>,
 ) -> Drafted {
     let raw = &ext.system;
     let n = run.states.len();
-    // The identity on an S no inner reduction shrank reduces nothing (#101). Up to `H` a
-    // class is a union of orbits: it is the identity only when every orbit is one state.
-    let trivial = orbits.is_none_or(|o| o.estimate() == n as u128);
-    if trivial && !sub.reduction().is_some_and(|r| r.shrinks()) {
+    // The identity on an S no inner reduction shrank reduces nothing (#101).
+    if !sub.reduction().is_some_and(|r| r.shrinks()) {
         let blocks_n = distinct(blocks);
         #[cfg(feature = "shadow")]
         reference::check_distinct(blocks, blocks_n);
@@ -897,12 +764,11 @@ fn draft(
     // did.
     let mut init: HashMap<Box<[u8]>, u32> = HashMap::new();
     for st in raw.initial_states() {
-        let canonical = match (sub.reduction(), orbits) {
-            (Some(inner), _) => inner
+        let canonical = match sub.reduction() {
+            Some(inner) => inner
                 .canonical_initial(sub, &st)
                 .expect("an initial S state canonicalizes"),
-            (None, Some(orbits)) => orbits.canonical(&st),
-            (None, None) => st.clone(),
+            None => st.clone(),
         };
         let at = run
             .states
@@ -983,7 +849,6 @@ fn draft(
             initial,
             &class,
             reps.len(),
-            orbits,
         )
     };
     let ((moves, rises, rise_function, rise_faults), marked) =
@@ -1017,20 +882,10 @@ fn loops(
     initial: &[u32],
     class: &[u32],
     classes: usize,
-    orbits: Option<&OrbitRun>,
 ) -> (Vec<bool>, Divergence, Vec<hypotheses::Fault>) {
     let n = run.states.len();
-    // A silent orbit self-edge stands for a concrete cycle inside its class: a move into
-    // another state of its own orbit, repeated, comes back.
-    let orbit_loops: Vec<u32> = match orbits {
-        Some(orbits) => (orbits.labelled_edges())
-            .filter(|e| e.orbit_self && !ext.rise[e.act.index()])
-            .map(|e| e.from)
-            .collect(),
-        None => Vec::new(),
-    };
     let (loops, divergence) = match s_cycles(ext) {
-        true => divergence(run, sub, silent, rise_edges, initial, class, &orbit_loops),
+        true => divergence(run, sub, silent, rise_edges, initial, class),
         false => {
             // Nothing loops, so a partition that tells divergence apart is this one.
             let d = Divergence {
@@ -1045,18 +900,6 @@ fn loops(
     // marked, whether `divergence` marked it or `s_cycles` said nothing can loop.
     let faults = hypotheses::loop_faults(n, silent, class, &loops);
     (loops, divergence, faults)
-}
-
-/// Whether S runs up to `H` at once: a test-only switch (`Caps::force_s_up_to_h`, or
-/// `RDRA_ISH_FORCE_S_UP_TO_H` in a `shadow` build) that lets the samples at small bounds,
-/// whose S never stops at the memory limit, reach the path and its twin. A release build
-/// never forces it.
-fn forced(caps: Caps) -> bool {
-    #[cfg(feature = "shadow")]
-    if caps.s_up_to_h && std::env::var_os("RDRA_ISH_FORCE_S_UP_TO_H").is_some() {
-        return true;
-    }
-    caps.force_s_up_to_h
 }
 
 /// Whether a test planted a fault in `monotone_vars` (`writes_from_base`, `acyclic_cycles`),
@@ -1121,7 +964,6 @@ fn divergence(
     rises: &[(u32, u32)],
     initial: &[u32],
     class: &[u32],
-    orbit_loops: &[u32],
 ) -> (Vec<bool>, Divergence) {
     let n = run.states.len();
     let classes = class.iter().max().map_or(0, |c| *c as usize + 1);
@@ -1140,9 +982,6 @@ fn divergence(
         if !loops[class[i] as usize] && inner_loops(i) {
             loops[class[i] as usize] = true;
         }
-    }
-    for &x in orbit_loops {
-        loops[class[x as usize] as usize] = true;
     }
     let succ = Adj::new(n, silent);
     let inside = |x: u32, y: u32| x != y && class[x as usize] == class[y as usize];

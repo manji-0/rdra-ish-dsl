@@ -1,12 +1,8 @@
-// trap: an entity whose key names its own rows, so its rows and the values they hold are one
-// block that the canonical form enumerates jointly.
+// trap: an entity whose key names its own rows.
 // A created task's key names the task itself, and closing or keeping a task reads that key.
 // A task is closed or kept, never both: Close needs it not kept, Keep needs it open, and
-// neither undoes. The rule holds at every count. Up to instance symmetry the tasks are
-// sorted; a canonical form that moved the tasks but not the values of the key would leave a
-// moved task naming another row, its Close guard would fail, and the run would store fewer
-// forms than the tasks reach, which the orbit twin of a shadow run reports. A split use case
-// adds run marks on the same rows.
+// neither undoes. The rule holds at every count. A split use case adds run marks on the
+// same rows.
 // expect Forbidden_Task_0: native=ok tlc=ok z3=proved bfs=ok,ok,ok
 // expect Deadlock_Task_status_open: native=counterexample tlc=counterexample
 entity Task "作業" {

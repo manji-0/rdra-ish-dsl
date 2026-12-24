@@ -34,8 +34,7 @@ mod certify;
 mod deadline;
 #[cfg(feature = "shadow")]
 mod reference;
-pub(crate) use certify::Faults;
-pub use certify::{EquiFault, EquiPart, SearchClause, SearchFault};
+pub use certify::{SearchClause, SearchFault};
 use deadline::Clock;
 
 /// Why a lasso the search built did not certify itself: a bug in the tool, never a finding
@@ -48,19 +47,12 @@ pub enum LassoFault {
     Satisfies,
     /// The lasso's loop is not fair (`TransitionSystem::unfair_loop`).
     Unfair(Unfair),
-    /// A loop of a run up to instance symmetry, repeated, did not come back to its first
-    /// concrete state within the copies tried (`OrbitRun::decide_liveness`).
-    Unclosed,
     /// A check's exact cone found a counterexample it does not vouch for
     /// (`Trace::vouched`): its free triggers, and its entities past the bound.
     Unvouched(String),
     /// A binding's search found no counterexample, and its witness fails the certificate of
     /// that (`liveness/certify.rs`), so the `ok` it would give is not printed.
     Search(SearchFault),
-    /// On a run up to symmetry, a property reads otherwise on a state and its image under the
-    /// permutation the run holds for it (`orbit/liveness/certify.rs`): the search's reading of
-    /// the property on stored states is not shown, so no verdict is printed.
-    Equivariance(EquiFault),
 }
 
 const NONE: u32 = u32::MAX;
@@ -864,47 +856,6 @@ impl ComponentRun {
         self.edges_from(from)
             .find(|e| e.to == to)
             .expect("the adjacency holds only recorded moves")
-    }
-}
-
-#[cfg(feature = "shadow")]
-impl ComponentRun {
-    /// Per binding of `properties()[i]`, in `binder_slots` order: per state, whether the goal
-    /// fails there, and whether it can avoid the goal forever under `fairness`. What the twin
-    /// of `OrbitRun::decide_liveness` holds the pairs to.
-    pub(crate) fn liveness_reference(
-        &self,
-        i: usize,
-        fairness: Fairness,
-    ) -> Vec<(Vec<bool>, Vec<bool>)> {
-        let ts = &self.system;
-        let p = &ts.properties()[i];
-        let goal = match &p.formula {
-            Ltl::Eventually(g) | Ltl::LeadsTo(_, g) => g,
-            other => panic!("liveness_reference on {:?}", other.kind()),
-        };
-        let fair = self.fair_steps(i);
-        ts.binder_slots(&p.binders)
-            .map(|b| {
-                let rule = StopRule::Fair(fairness);
-                let avoid = self
-                    .avoid(
-                        &self.graph().adjacency(),
-                        &fair,
-                        goal,
-                        &b,
-                        rule,
-                        Clock(None),
-                    )
-                    .expect("no deadline");
-                let in_n = self
-                    .states
-                    .iter()
-                    .map(|s| !ts.holds_bound(goal, &s, &b))
-                    .collect();
-                (in_n, avoid.toward.iter().map(|&t| t != NONE).collect())
-            })
-            .collect()
     }
 }
 

@@ -277,26 +277,6 @@ fn a_lasso_whose_back_edge_the_reference_does_not_take_is_a_fault() {
     });
 }
 
-/// C20 up to instance symmetry (`run_orbits`): the lifted trace of the violation the planted
-/// step reaches is a fault, and the unplanted run's is not.
-#[test]
-fn a_trace_up_to_symmetry_is_held_to_the_reference() {
-    let two = Bounds::uniform(NonZeroU8::new(2).unwrap(), 2);
-    let ts = build_at(DEEP, two.clone());
-    let run = ts.clone().run_orbits(Caps::new(usize::MAX, CERTIFY_STATES));
-    assert_eq!(reference_faults(run.diags()), Vec::<String>::new());
-    dropping("semref_guard", || {
-        let ts = build_at(DEEP, two);
-        let run = ts.clone().run_orbits(Caps::new(usize::MAX, CERTIFY_STATES));
-        let faults = reference_faults(run.diags());
-        assert_eq!(faults.len(), 1, "{faults:?}");
-        assert!(
-            faults[0].contains("the reference takes no step Close"),
-            "{faults:?}"
-        );
-    });
-}
-
 /// Two generated rule names that coincide (`Check_Cart_Line_qty_0` of `Cart.Line_qty` and of
 /// `Cart_Line.qty`) are renamed apart by the build, which the reference does not restate: it
 /// refuses the model, so no check of it reads a rule by a name the system does not have.

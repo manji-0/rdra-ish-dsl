@@ -169,7 +169,7 @@ not checked: 1 entity view (Audit), 1 invariant (Forbidden_Audit_1), 0 after-ass
 OK: no errors in the selected scope, within 1 instance per entity, Int 0..5
 ```
 
-## Work budget, memory, symmetry, and threads
+## Work budget, memory, and threads
 
 <!-- derived-from ../../../docs/cli-reference.md#work-budget -->
 <!-- derived-from ../../../docs/cli-reference.md#memory-limit -->
@@ -187,9 +187,6 @@ OK: no errors in the selected scope, within 1 instance per entity, Int 0..5
 - The memory limit counts the stored states, not the whole process, which can take up to
   about twice it: give about half the memory you can spare. `check` reports the same stop as
   the error `MemoryCapReached_<E>`, which estimates what finishing needs when it can.
-- `verify --symmetry always` (or `symmetry = "always"` under `[verify]`) stores one state
-  per permutation of interchangeable rows, so a cone that outgrows the limit can finish. Its
-  cone lines read `(about <m> states)`. The default is `never`.
 - `RDRA_JOBS=<n>` sets how many cones `check`, `states`, and `verify` explore at once, the
   threads of one large cone, and the z3 processes of the proof. By default cones run on the
   cores (at most 8) and a large cone takes a third of the cores (4 to 12). The result does

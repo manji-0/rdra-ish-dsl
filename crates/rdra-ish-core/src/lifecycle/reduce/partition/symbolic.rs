@@ -101,13 +101,10 @@ impl Classes {
                 return match why {
                     NoPartition::OverCap(_) => Ok((Classified::Nothing, true)),
                     // The explicit run of S stops at `MOST_STATES`, and the cone runs unreduced
-                    // (`Classes::of`), but up to `H` under `--symmetry always`, whose run of S
-                    // may end.
-                    NoPartition::PastBfs(_) if !caps.s_up_to_h => Ok((Classified::Nothing, true)),
-                    NoPartition::PastBfs(_) => explicit(false),
+                    // (`Classes::of`).
+                    NoPartition::PastBfs(_) => Ok((Classified::Nothing, true)),
                     NoPartition::Work(n)
-                        if n > symbolic::Room::of(caps).most_states(sub, true) as u128
-                            && !caps.s_up_to_h =>
+                        if n > symbolic::Room::of(caps).most_states(sub, true) as u128 =>
                     {
                         Ok((Classified::OverWork, true))
                     }
@@ -276,7 +273,6 @@ impl Classes {
             states: n,
             loops,
             divergence,
-            up_to_h: false,
             basis: Some(Arc::new(Basis::set())),
         })))
     }

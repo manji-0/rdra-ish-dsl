@@ -260,7 +260,7 @@ fn cone_instances(ts: &TransitionSystem, cone: &Cone) -> Instances {
 /// (`BfsCone::Ran::peak`), when BFS passed it: a run to the end that did not violate it, or a
 /// cone covered by one that passed. A cone decided from the symbolic engine's set gives the store
 /// explicit BFS would hold. `None` when no cone decided it, or when the run that did gives no
-/// store to grow from: it was up to symmetry, or explicit BFS cannot finish the cone.
+/// store to grow from: explicit BFS cannot finish the cone.
 fn passed_at(
     ts: &TransitionSystem,
     jobs: &[Job],
