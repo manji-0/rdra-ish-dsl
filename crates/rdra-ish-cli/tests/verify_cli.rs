@@ -2817,7 +2817,7 @@ fn capped_runs(stderr: &str) -> Vec<(usize, bool)> {
 /// and is left undecided for the budget. The run that stops there still reports the violation it
 /// met of a rule, beside one it did not decide. A cone the engine counted no further than BFS
 /// can finish runs to its end as before, and `--max-states` keeps its own reason.
-fn runs_capped_after_the_work_budget(name: &str, model_of: String) {
+fn runs_capped_after_the_work_budget(name: &str, k: usize, model_of: String) {
     let dir = scratch(&format!("work_budget_capped_{name}"));
     let env = [
         ("RDRA_ISH_SYMBOLIC_STATS", "1"),
@@ -2825,8 +2825,8 @@ fn runs_capped_after_the_work_budget(name: &str, model_of: String) {
         ("RDRA_ISH_SYMBOLIC_COST_CAP", "300"),
     ];
     let why = over_work_capped(1000, 300);
-    let states = 3073;
-    let second = "forbidden(Panel, status == open, b10 == false)\n";
+    let states = 1 + (3 << (k - 1));
+    let second = format!("forbidden(Panel, status == open, b{} == false)\n", k - 1);
     let model = dir.join(format!("{name}.rdra"));
     std::fs::write(&model, &model_of).unwrap();
     let (code, stdout, stderr) = verify_work(&dir, &model, &["--work", "1000"], &env);
@@ -2862,7 +2862,7 @@ fn runs_capped_after_the_work_budget(name: &str, model_of: String) {
     assert!(!stderr.contains("work budget"), "{name}: {stderr}");
 
     // The first rule holds and keeps the run going; the initial state breaks the second.
-    std::fs::write(&model, model_of + second).unwrap();
+    std::fs::write(&model, model_of + &second).unwrap();
     let (code, stdout, stderr) = verify_work(&dir, &model, &["--work", "1000"], &env);
     assert_eq!(code, Some(1), "{name}: {stderr}");
     assert_eq!(
@@ -2885,12 +2885,12 @@ fn runs_capped_after_the_work_budget(name: &str, model_of: String) {
 
 #[test]
 fn a_shared_cone_past_what_bfs_finishes_runs_capped_after_the_work_budget() {
-    runs_capped_after_the_work_budget("shared", guarded_panel(11, false));
+    runs_capped_after_the_work_budget("shared", 11, guarded_panel(11, false));
 }
 
 #[test]
 fn a_cone_of_its_own_past_what_bfs_finishes_runs_capped_after_the_work_budget() {
-    runs_capped_after_the_work_budget("alone", standalone_panel(11, false));
+    runs_capped_after_the_work_budget("alone", 10, standalone_panel(10, false));
 }
 
 /// A cone the engine left at the memory limit runs explicitly up to the states explicit BFS
