@@ -9,6 +9,11 @@
   the way when that is far lighter. `order.rdra` at 8 rows takes 0.35 s in place of 4.8 s, and at
   9 rows 2.0 s in place of 28 s (#938). Counts and verdicts do not change; a counterexample may
   be another valid one.
+- The Nix package and the dev shell provide z3 5.4.1 in place of 5.1.0, and the proof's budgets
+  are measured on both, so neither prints the `note:` about an unmeasured z3. Every sample and
+  corpus case proves the same rules with the same lemmas. A rule left `unproved` can show another
+  CTI, or `z3 gave up` in place of one; on 2 of 110 generated models the search for one takes
+  about 10 s longer.
 
 ## v5.3.0 - 2026-12-24
 

@@ -390,7 +390,7 @@ jobs:
       - name: cvc5 answers every query of the samples' proofs that z3 and it both decide as z3 does
         if: matrix.part == 'samples'
         # docs/theory/z3.md, "A second solver in CI" (H1). cvc5 is the flake.lock nixpkgs'
-        # (1.4.0, from cache.nixos.org). The step fails on a sat/unsat disagreement, a query
+        # (1.4.2, from cache.nixos.org). The step fails on a sat/unsat disagreement, a query
         # cvc5 cannot read, or fewer agreed answers than the floor, and prints the counts.
         # --self-check compares once more with one agreed answer of z3 flipped and fails
         # unless that query is named.

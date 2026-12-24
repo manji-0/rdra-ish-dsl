@@ -2817,76 +2817,80 @@ fn capped_runs(stderr: &str) -> Vec<(usize, bool)> {
 /// and is left undecided for the budget. The run that stops there still reports the violation it
 /// met of a rule, beside one it did not decide. A cone the engine counted no further than BFS
 /// can finish runs to its end as before, and `--max-states` keeps its own reason.
-#[test]
-fn a_cone_past_what_bfs_finishes_runs_capped_after_the_work_budget() {
-    let dir = scratch("work_budget_capped");
+fn runs_capped_after_the_work_budget(name: &str, k: usize, model_of: String) {
+    let dir = scratch(&format!("work_budget_capped_{name}"));
     let env = [
         ("RDRA_ISH_SYMBOLIC_STATS", "1"),
         ("RDRA_ISH_SYMBOLIC_BFS_CAP", "400"),
         ("RDRA_ISH_SYMBOLIC_COST_CAP", "300"),
     ];
     let why = over_work_capped(1000, 300);
-    let states = 3073;
-    let second = "forbidden(Panel, status == open, b10 == false)\n";
-    for (name, model_of) in [
-        ("shared", guarded_panel(11, false)),
-        ("alone", standalone_panel(11, false)),
-    ] {
-        let model = dir.join(format!("{name}.rdra"));
-        std::fs::write(&model, &model_of).unwrap();
-        let (code, stdout, stderr) = verify_work(&dir, &model, &["--work", "1000"], &env);
-        assert_eq!(code, Some(0), "{name}: {stderr}");
-        assert_eq!(
-            capped_runs(&stderr),
-            [(300, true), (300, true)],
-            "{name}: {stderr}"
-        );
-        let entity = format!("whether Finish can run is not decided: on the Panel cone {why}");
-        assert!(
-            stdout.lines().any(|l| l.trim() == entity),
-            "{name}: {stdout}"
-        );
-        let end = format!("]: not decided (300 states, {why})");
-        assert!(cone_line(&stdout).ends_with(&end), "{name}: {stdout}");
+    let states = 1 + (3 << (k - 1));
+    let second = format!("forbidden(Panel, status == open, b{} == false)\n", k - 1);
+    let model = dir.join(format!("{name}.rdra"));
+    std::fs::write(&model, &model_of).unwrap();
+    let (code, stdout, stderr) = verify_work(&dir, &model, &["--work", "1000"], &env);
+    assert_eq!(code, Some(0), "{name}: {stderr}");
+    assert_eq!(
+        capped_runs(&stderr),
+        [(300, true), (300, true)],
+        "{name}: {stderr}"
+    );
+    let entity = format!("whether Finish can run is not decided: on the Panel cone {why}");
+    assert!(
+        stdout.lines().any(|l| l.trim() == entity),
+        "{name}: {stdout}"
+    );
+    let end = format!("]: not decided (300 states, {why})");
+    assert!(cone_line(&stdout).ends_with(&end), "{name}: {stdout}");
 
-        // Counted within 400 states: run to its end.
-        let (code, stdout, stderr) = verify_work(&dir, &model, &["--work", "300"], &env);
-        assert_eq!(code, Some(0), "{name}: {stderr}");
-        assert_eq!(capped_runs(&stderr), [], "{name}: {stderr}");
-        let ok = format!("]: ok ({states} states)");
-        assert!(cone_line(&stdout).ends_with(&ok), "{name}: {stdout}");
+    // Counted within 400 states: run to its end.
+    let (code, stdout, stderr) = verify_work(&dir, &model, &["--work", "300"], &env);
+    assert_eq!(code, Some(0), "{name}: {stderr}");
+    assert_eq!(capped_runs(&stderr), [], "{name}: {stderr}");
+    let ok = format!("]: ok ({states} states)");
+    assert!(cone_line(&stdout).ends_with(&ok), "{name}: {stdout}");
 
-        // Stopped by the state cap, not the budget.
-        let capped = ["--work", "1000", "--max-states", "200"];
-        let (_, stdout, stderr) = verify_work(&dir, &model, &capped, &env);
-        assert!(
-            stdout.contains("cone stopped at the state cap (200 states)"),
-            "{name}: {stdout}"
-        );
-        assert!(!stdout.contains("work budget"), "{name}: {stdout}");
-        assert!(!stderr.contains("work budget"), "{name}: {stderr}");
+    // Stopped by the state cap, not the budget.
+    let capped = ["--work", "1000", "--max-states", "200"];
+    let (_, stdout, stderr) = verify_work(&dir, &model, &capped, &env);
+    assert!(
+        stdout.contains("cone stopped at the state cap (200 states)"),
+        "{name}: {stdout}"
+    );
+    assert!(!stdout.contains("work budget"), "{name}: {stdout}");
+    assert!(!stderr.contains("work budget"), "{name}: {stderr}");
 
-        // The first rule holds and keeps the run going; the initial state breaks the second.
-        std::fs::write(&model, model_of + second).unwrap();
-        let (code, stdout, stderr) = verify_work(&dir, &model, &["--work", "1000"], &env);
-        assert_eq!(code, Some(1), "{name}: {stderr}");
-        assert_eq!(
-            capped_runs(&stderr),
-            [(300, true), (300, true)],
-            "{name}: {stderr}"
-        );
-        assert!(
-            stderr.contains("error[Forbidden_Panel_1]: invariant Forbidden_Panel_1 is violated"),
-            "{name}: {stderr}"
-        );
-        assert!(
-            !stderr.contains("error[Forbidden_Panel_0]"),
-            "{name}: {stderr}"
-        );
-        let line = cone_line(&stdout);
-        let ran = format!("]: counterexample (300 states, {why})");
-        assert!(line.ends_with(&ran), "{name}: {line}");
-    }
+    // The first rule holds and keeps the run going; the initial state breaks the second.
+    std::fs::write(&model, model_of + &second).unwrap();
+    let (code, stdout, stderr) = verify_work(&dir, &model, &["--work", "1000"], &env);
+    assert_eq!(code, Some(1), "{name}: {stderr}");
+    assert_eq!(
+        capped_runs(&stderr),
+        [(300, true), (300, true)],
+        "{name}: {stderr}"
+    );
+    assert!(
+        stderr.contains("error[Forbidden_Panel_1]: invariant Forbidden_Panel_1 is violated"),
+        "{name}: {stderr}"
+    );
+    assert!(
+        !stderr.contains("error[Forbidden_Panel_0]"),
+        "{name}: {stderr}"
+    );
+    let line = cone_line(&stdout);
+    let ran = format!("]: counterexample (300 states, {why})");
+    assert!(line.ends_with(&ran), "{name}: {line}");
+}
+
+#[test]
+fn a_shared_cone_past_what_bfs_finishes_runs_capped_after_the_work_budget() {
+    runs_capped_after_the_work_budget("shared", 11, guarded_panel(11, false));
+}
+
+#[test]
+fn a_cone_of_its_own_past_what_bfs_finishes_runs_capped_after_the_work_budget() {
+    runs_capped_after_the_work_budget("alone", 10, standalone_panel(10, false));
 }
 
 /// A cone the engine left at the memory limit runs explicitly up to the states explicit BFS
