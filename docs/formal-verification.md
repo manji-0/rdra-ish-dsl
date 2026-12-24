@@ -250,7 +250,7 @@ bounds: 2 instances per entity, Int 0..5 (TLA+ InstanceCount=2, IntRange=0..5); 
 cones: 1 for 2 invariant(s) and 1 after-assert(s)
 temporal properties: 2, each checked on its cone, and on the whole model only when the cone does not decide it (budget 300 s)
 state models (BFS on 1 entity cone): 1 state model, 5 states witnessed, 0 deadlocks, 0 use cases that never run
-proof (Z3 version 5.1.0 - 64 bit): 2 state rules, for any number of rows, in the whole model
+proof (Z3 version 5.4.1 - 64 bit): 2 state rules, for any number of rows, in the whole model
 proved: Forbidden_Order_0 (for any number of rows, in the whole model)
 proved: Inv_Order_0 (for any number of rows, in the whole model)
 lemma: an absent Order row holds base values (for any number of rows, in the whole model)
@@ -381,7 +381,7 @@ $ rdra-ish verify samples/formal-verification/temporal_fair.rdra
 temporal properties: 2, each checked on its cone, and on the whole model only when the cone does not decide it (budget 300 s)
   GrantEnds assumes weak fairness per instance on Register, Dismiss
 state models (BFS on 1 entity cone): 1 state model, 5 states witnessed, 0 deadlocks, 0 use cases that never run
-proof (Z3 version 5.1.0 - 64 bit): 0 state rules, for any number of rows, in the whole model
+proof (Z3 version 5.4.1 - 64 bit): 0 state rules, for any number of rows, in the whole model
 ...
 proof: 0 proved, 0 unproved, 0 out of scope
 Cone_GrantEnds [GrantEnds]: ok (43 states)
@@ -427,7 +427,7 @@ error[OrderCanFinish]: property OrderCanFinish is violated: from the counterexam
     status = on_hold
 state models (BFS on 1 entity cone): 1 state model, 4 states witnessed, 0 deadlocks, 0 use cases that never run
 can_reach (BFS on 1 cone): 1 checked, 1 violated
-proof (Z3 version 5.1.0 - 64 bit): 0 state rules, for any number of rows, in the whole model
+proof (Z3 version 5.4.1 - 64 bit): 0 state rules, for any number of rows, in the whole model
 lemma: an absent Order row holds base values (for any number of rows, in the whole model)
 lemma: no Order row is ever deleted (for any number of rows, in the whole model)
 lemma: every present Order row is one of 16 reached patterns of (status, in_stock, window_open) (for any number of rows, in the whole model)
@@ -538,7 +538,7 @@ not checked: 1 entity view (Audit), 1 invariant (Forbidden_Audit_1), 0 after-ass
   deferred error[DerivedColumnRead_Audit_score]: Audit: Audit.score is derived by arithmetic, which the lifecycle cannot evaluate; compare the columns it reads instead
   whether Record can run is not decided: no cone of a selected entity keeps it
 state models (BFS on 1 entity cone): 1 state model, 2 states witnessed, 0 deadlocks, 0 use cases that never run
-proof (Z3 version 5.1.0 - 64 bit): 1 state rules, for any number of rows and every --int-range-max from 2 to 255, in the selected scope: --entity Order
+proof (Z3 version 5.4.1 - 64 bit): 1 state rules, for any number of rows and every --int-range-max from 2 to 255, in the selected scope: --entity Order
 proved: Forbidden_Order_0 (for any number of rows and every --int-range-max from 2 to 255, in the selected scope: --entity Order)
 lemma: an absent Audit row holds base values (for any number of rows and every --int-range-max from 2 to 255, in the selected scope: --entity Order)
 lemma: an absent Order row holds base values (for any number of rows and every --int-range-max from 2 to 255, in the selected scope: --entity Order)
@@ -640,7 +640,7 @@ one that only the one-instance run offered ends in `(mined at 1 instance per ent
 ```
 $ rdra-ish verify samples/formal-verification/order.rdra
 ...
-proof (Z3 version 5.1.0 - 64 bit): 2 state rules, for any number of rows, in the whole model
+proof (Z3 version 5.4.1 - 64 bit): 2 state rules, for any number of rows, in the whole model
 proved: Forbidden_Order_0 (for any number of rows, in the whole model)
 proved: Inv_Order_0 (for any number of rows, in the whole model)
 lemma: an absent Order row holds base values (for any number of rows, in the whole model)
@@ -729,9 +729,9 @@ forbidden(Claim, ClaimCase, Claim.completed_on == present, ClaimCase.status in (
 not of time: 20,000,000 for a rule, a `.lemma()` rule included, and 2,000,000 for a lemma the
 prover adds (helper, mined, or from a CTI). So the proof is the same on a
 busy machine and an idle one. A unit is z3's own count, so the limits hold for the z3 versions
-they were measured on: 5.1.0 today, the one `flake.nix` and `flake.lock` pin. Under any other
+they were measured on: 5.4.1, the one `flake.nix` and `flake.lock` pin, and 5.1.0. Under any other
 version, or one whose `z3 --version` line it cannot read, `verify` prints `note: z3
-<version> is not a version the proof's resource limits were measured on (5.1.0); ...` on
+<version> is not a version the proof's resource limits were measured on (5.4.1, 5.1.0); ...` on
 stderr. The version must match exactly, since a patch release can change what a check
 spends, and the note changes nothing else. The release test `proof_equivalence` meters every
 check: it fails when a check that keeps a rule or lemma spends more than a tenth of its limit,

@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- The Nix package and the dev shell provide z3 5.4.1 in place of 5.1.0, and the proof's budgets
+  are measured on both, so neither prints the `note:` about an unmeasured z3. Every sample and
+  corpus case proves the same rules with the same lemmas. A rule left `unproved` can show another
+  CTI, or `z3 gave up` in place of one; on 2 of 110 generated models the search for one takes
+  about 10 s longer.
+
 ## v5.3.0 - 2026-12-24
 
 A minor release. `verify` is faster on most models, in the search and in the proof, and the

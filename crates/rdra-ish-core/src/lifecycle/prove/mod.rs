@@ -259,7 +259,9 @@ pub struct ProveOptions {
 /// below the limits. With the set asserted through activation literals, on every sample
 /// on 4 solvers, at most 158,000 and 144,000: about 120 and 14 times below. With the checks
 /// and lemmas `consecution` leaves out, on the samples on 1, 2 and 3 solvers, at most 120,000
-/// and 62,000: about 160 and 32 times below. Only such a check
+/// and 62,000: about 160 and 32 times below. Under z3 5.4.1, on the samples on 1 and 4 solvers
+/// and the engine corpus on 2, at most 120,000 and 84,000 (5.1.0 on the same runs: 120,000 and
+/// 110,000), with the same rules proved and the same lemmas kept. Only such a check
 /// must fit: a lemma check past its limit drops the
 /// lemma, as a step that breaks it does.
 impl Default for ProveOptions {
@@ -279,10 +281,10 @@ impl Default for ProveOptions {
 /// more than a tenth of either limit and that every domain-sample rule is still proved (the
 /// `proof_equivalence` tests assert the first on 1, 2, and 3 solvers, the second on 2), and
 /// update the figures above.
-pub const VERIFIED_Z3: &[&str] = &["5.1.0"];
+pub const VERIFIED_Z3: &[&str] = &["5.4.1", "5.1.0"];
 
 /// The note `verify --prove` prints when `version`, the line `z3 --version` printed (as
-/// `Z3 version 5.1.0 - 64 bit`), names no version in `VERIFIED_Z3`; `None` when it names one.
+/// `Z3 version 5.4.1 - 64 bit`), names no version in `VERIFIED_Z3`; `None` when it names one.
 /// The version must match exactly: see `VERIFIED_Z3`.
 pub fn unverified_z3_note(version: &str) -> Option<String> {
     let mut words = version.split_whitespace();
@@ -1873,7 +1875,7 @@ fn var_label(ts: &TransitionSystem, v: VarId) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::unverified_z3_note;
+    use super::{unverified_z3_note, VERIFIED_Z3};
 
     /// The checks of a proof's kept set on explored states (`certify`), without z3: a proof
     /// is built by hand, as Houdini would leave it, and handed to `certify`.
@@ -2134,7 +2136,10 @@ forbidden(Order, status == approved).label("NeverApproved")
 
     #[test]
     fn a_verified_z3_prints_no_note() {
-        assert_eq!(unverified_z3_note("Z3 version 5.1.0 - 64 bit"), None);
+        for version in VERIFIED_Z3 {
+            let line = format!("Z3 version {version} - 64 bit");
+            assert_eq!(unverified_z3_note(&line), None, "{line}");
+        }
     }
 
     #[test]
@@ -2147,7 +2152,7 @@ forbidden(Order, status == approved).label("NeverApproved")
         ] {
             assert_eq!(
                 unverified_z3_note(line).as_deref(),
-                Some(format!("note: z3 {number} is not a version the proof's resource limits were measured on (5.1.0); a check may give up, or settle, where it would not on those").as_str()),
+                Some(format!("note: z3 {number} is not a version the proof's resource limits were measured on (5.4.1, 5.1.0); a check may give up, or settle, where it would not on those").as_str()),
                 "{line}"
             );
         }
