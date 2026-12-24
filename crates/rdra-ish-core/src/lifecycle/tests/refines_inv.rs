@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 
 use super::*;
-use crate::lifecycle::explore::symmetry::witnesses::dropping;
+use crate::lifecycle::planted::dropping;
 use crate::lifecycle::prove::{ProveOptions, Refinement, Z3};
 use crate::lifecycle::refines::{LocalKind, Pair};
 

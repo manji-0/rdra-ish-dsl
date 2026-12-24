@@ -16,7 +16,7 @@ gives each state a label, its projection onto `obs` and the inputs (`initial`), 
 says the run is the reachable part of `X`: every reachable state has a number, every number
 is a reachable state, the silent edges and rises are exactly `X`'s between reachable states,
 and two states with the same label agree on `obs` and the input bytes. That is the flat
-case: a run of `X` with no inner reduction and not up to `H`.
+case: a run of `X` with no inner reduction.
 
 **The check** (`Cert`), the three parts of `stable`:
 

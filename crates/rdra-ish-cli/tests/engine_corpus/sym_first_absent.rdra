@@ -1,11 +1,8 @@
-// trap: a created row takes the first absent slot, and the group fixes absent slots.
+// trap: a created row takes the first absent slot.
 // Tickets are opened into the first free slot and closed by deletion, so the present rows
 // are not always a prefix: closing the first of two leaves a hole that the next ticket
 // fills. A ticket escalates only from open, and an escalated ticket cannot be closed, so an
-// escalated ticket is never closed: the rule holds. Up to instance symmetry the present
-// tickets are sorted among their own slots and the absent ones stay where they are, so the
-// next creation lands in the slot it lands in concretely; a group that moved absent slots
-// would send a creation to a slot that is taken.
+// escalated ticket is never closed: the rule holds.
 // expect Forbidden_Ticket_0: native=ok tlc=ok z3=proved bfs=ok,ok,ok
 entity Ticket "問合せ" {
   id: Int @pk

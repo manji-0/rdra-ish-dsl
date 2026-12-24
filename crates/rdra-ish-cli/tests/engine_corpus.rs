@@ -173,6 +173,15 @@ struct Case {
 }
 
 impl Case {
+    /// The case's flags without `--max-states` and its value.
+    fn without_state_cap(&self) -> Vec<String> {
+        let mut flags = self.flags.clone();
+        if let Some(i) = flags.iter().position(|f| f == "--max-states") {
+            flags.drain(i..i + 2);
+        }
+        flags
+    }
+
     fn bounds(&self) -> Bounds {
         let flag = |name: &str| {
             self.flags.iter().position(|f| f == name).map(|i| {
@@ -676,6 +685,10 @@ fn verify(case: &Case, extra: &[&str]) -> Observed {
 }
 
 fn verify_with(case: &Case, extra: &[&str], env: &[(&str, &str)]) -> Observed {
+    verify_flags(case, &case.flags, extra, env)
+}
+
+fn verify_flags(case: &Case, flags: &[String], extra: &[&str], env: &[(&str, &str)]) -> Observed {
     // Every proof runs its Houdini rounds: no certificate from an earlier run, or build. A run
     // the harness gives no `--prove` runs no proof.
     let no_prove: &[&str] = match extra.contains(&"--prove") {
@@ -689,7 +702,7 @@ fn verify_with(case: &Case, extra: &[&str], env: &[(&str, &str)]) -> Observed {
         .arg(&case.path)
         .args(extra)
         .args(no_prove)
-        .args(&case.flags)
+        .args(flags)
         .output()
         .expect("rdra-ish runs");
     Observed::parse(
@@ -704,19 +717,6 @@ struct Report {
     failures: Vec<String>,
     known: Vec<String>,
 }
-
-/// The runs of a corpus case whose input is past a twin's cap, and those twins: the harness
-/// lets them skip calls there and fails a case on any other skip (claim T14). Each entry says
-/// how far past the cap the run is.
-const PAST_A_TWIN_CAP: &[(&str, &str, &[&str])] = &[
-    // The unreduced cone at 3 instances holds 670,896 states, past the 200,000 at which the
-    // orbit twins' plain run stops; the run up to symmetry completes.
-    (
-        "cone_reduced_class_loops",
-        "rule 8, --symmetry always at 3 instances, unreduced",
-        &["orbit_run", "orbit_liveness", "orbit_state_models"],
-    ),
-];
 
 fn check_case(case: &Case, tools: &Tools) -> Report {
     let mut report = Report::default();
@@ -750,17 +750,10 @@ fn check_case(case: &Case, tools: &Tools) -> Report {
         false => BTreeMap::new(),
     };
     let fail = |report: &mut Report, msg: String| report.failures.push(msg);
-    // Every corpus case is small enough for every twin to hold every call, but for the runs
-    // `PAST_A_TWIN_CAP` names: a skip elsewhere is a twin that stopped checking.
+    // Every corpus case is small enough for every twin to hold every call: a skip is a twin
+    // that stopped checking (claim T14).
     let skips = |report: &mut Report, run: &str, observed: &Observed| {
-        let allowed: &[&str] = PAST_A_TWIN_CAP
-            .iter()
-            .find(|(name, at, _)| *name == case.name && *at == run)
-            .map_or(&[], |(_, _, twins)| twins);
-        let unchecked: Vec<&str> = (observed.shadow_skips.iter())
-            .filter(|count| !allowed.iter().any(|t| count.starts_with(&format!("{t}="))))
-            .map(String::as_str)
-            .collect();
+        let unchecked = &observed.shadow_skips;
         if !unchecked.is_empty() {
             fail(
                 report,
@@ -988,52 +981,33 @@ fn check_case(case: &Case, tools: &Tools) -> Report {
             false => fail(&mut report, line.clone()),
         }
     }
-    // Rule 8: up to instance symmetry, the native checker gives the verdict it gives without,
-    // for every check the plain run decides, at every bound the case runs, and prints no fault and
-    // no panic: a lifted counterexample that does not replay panics. Each run takes the
-    // flags of the plain run it is compared with, less `--with-tlc`, once unreduced, so that
-    // every cone goes through the orbit run of phase 1, and once reduced as `verify` reduces,
-    // so that a reduced safety cone goes through the run up to `G_T` (phase 3). Both force
-    // the run up to symmetry (`RDRA_ISH_FORCE_ORBITS`), which a plain run of the entity pass
-    // would otherwise decide.
+    // Rule 8: with every cone kept unreduced (`RDRA_ISH_NO_REDUCE`), the native checker gives
+    // the verdict it gives on the reduced cones, for every check the reduced run decides, at
+    // every bound the case runs, and prints no fault and no panic. Each run takes the flags of
+    // the run it is compared with, less `--with-tlc` and the case's `--max-states`: a cap that
+    // only the reduced cone fits (cone_reduced_no_loop_capped) would stop the unreduced run.
+    let uncapped = case.without_state_cap();
     let counts: Vec<u8> = std::iter::once(2).chain(bounded.keys().copied()).collect();
     for n in counts {
         let count = n.to_string();
-        let mut args = vec!["--symmetry", "always"];
+        let mut args = vec![];
         match n {
             2 if tools.z3 => args.push("--prove"),
             2 => {}
             _ => args.extend(["--instance-count", count.as_str()]),
         }
-        let plain = match n {
+        let reduced = match n {
             2 => &main,
             n => &bounded[&n],
         };
-        for (how, env) in [
-            (
-                "unreduced",
-                &[("RDRA_ISH_NO_REDUCE", "1"), ("RDRA_ISH_FORCE_ORBITS", "1")][..],
-            ),
-            ("reduced", &[("RDRA_ISH_FORCE_ORBITS", "1")][..]),
-        ] {
-            let sym = verify_with(case, &args, env);
-            skips(
-                &mut report,
-                &format!("rule 8, --symmetry always at {n} instances, {how}"),
-                &sym,
-            );
-            for line in sym.panics.iter().chain(&sym.faults) {
-                fail(
-                    &mut report,
-                    format!("rule 8, --symmetry always at {n} instances, {how}: {line}"),
-                );
-            }
-            report.failures.extend(rule_8(
-                case,
-                (plain, &sym),
-                &format!("at {n} instances, {how}"),
-            ));
+        let whole = verify_flags(case, &uncapped, &args, &[("RDRA_ISH_NO_REDUCE", "1")]);
+        let at = format!("rule 8, unreduced at {n} instances");
+        skips(&mut report, &at, &whole);
+        for line in whole.panics.iter().chain(&whole.faults) {
+            fail(&mut report, format!("{at}: {line}"));
         }
+        let at = format!("at {n} instances");
+        report.failures.extend(rule_8(case, (reduced, &whole), &at));
     }
     report
 }
@@ -1078,19 +1052,17 @@ fn rule_2(case: &Case, main: &Observed) -> Vec<String> {
     out
 }
 
-/// Rule 8 for one run up to instance symmetry, `sym`, against the plain run it repeats: each
-/// check the plain run decides gets the same verdict, and is not left `not decided` (or
-/// unnamed) by the run up to symmetry, which explores no more states than the plain run.
-fn rule_8(case: &Case, (plain, sym): (&Observed, &Observed), at: &str) -> Vec<String> {
+/// Rule 8 for one run on unreduced cones, `whole`, against the run on reduced ones it repeats:
+/// each check the reduced run decides gets the same verdict, and is not left `not decided` (or
+/// unnamed).
+fn rule_8(case: &Case, (reduced, whole): (&Observed, &Observed), at: &str) -> Vec<String> {
     let can_reach = |check: &str| case.can_reach.contains(check);
     let mut out = Vec::new();
     for check in case.expects.keys() {
-        let a = plain.verdict(false, check, can_reach(check));
-        let b = sym.verdict(false, check, can_reach(check));
+        let a = reduced.verdict(false, check, can_reach(check));
+        let b = whole.verdict(false, check, can_reach(check));
         if a.decided() && a != b {
-            out.push(format!(
-                "rule 8: {check} {at}: {a}, and {b} up to instance symmetry"
-            ));
+            out.push(format!("rule 8: {check} {at}: {a}, and {b} unreduced"));
         }
     }
     out
@@ -1682,35 +1654,6 @@ fn tlc_refinement_with_stub_params_left_unbound() {
     );
 }
 
-/// The witnesses of the reasons `H` keeps an entity in place for that a corpus case shows
-/// (docs/design/instance-symmetry.md, "Always by default", the per-rule gate): with the
-/// sub-lifecycle run up to `H` at once and one reason dropped (`RDRA_ISH_DROP_RULE`), the
-/// run stops loudly at the assertion that `H` moves nothing the quotient reads. Only a
-/// `shadow` build reads the switches.
-#[cfg(feature = "shadow")]
-#[test]
-fn each_h_reason_a_case_shows_has_a_witness() {
-    for (case, reason) in [
-        ("presence_first_absent_asymmetry", "Observed:obs"),
-        ("presence_first_absent_asymmetry", "Observed:input"),
-    ] {
-        let out = Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
-            .args(["verify", "--no-prove", "--symmetry", "always"])
-            .arg(corpus_dir().join(format!("{case}.rdra")))
-            .env("RDRA_ISH_FORCE_ORBITS", "1")
-            .env("RDRA_ISH_FORCE_S_UP_TO_H", "1")
-            .env("RDRA_ISH_DROP_RULE", reason)
-            .env_remove("RDRA_TLC_JAR")
-            .output()
-            .expect("rdra-ish runs");
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(
-            stderr.contains("symmetry: H moves the rows of"),
-            "{case} with {reason} dropped: {stderr}"
-        );
-    }
-}
-
 /// A case whose header is `header`, parsed as the corpus parses one.
 fn case_with(name: &str, header: &str) -> Case {
     let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}.rdra"));
@@ -1743,47 +1686,43 @@ fn rule_2_fails_a_tlc_line_the_header_expects_and_the_run_lacks() {
     );
 }
 
-/// Rule 8 fails a check the plain run decides and the run up to instance symmetry leaves
-/// `not decided`, as well as one it decides differently (claim T10).
+/// Rule 8 fails a check the reduced run decides and the unreduced one leaves `not decided`, as
+/// well as one it decides differently (claim T10).
 #[test]
-fn rule_8_fails_a_check_symmetry_leaves_undecided() {
+fn rule_8_fails_a_check_the_unreduced_run_leaves_undecided() {
     let case = case_with(
         "rule_8_canned",
         "// trap: canned\n// expect P: native=ok tlc=ok\n",
     );
-    let plain = Observed::parse("Cone_P [P]: ok (5 states)\n", "");
-    let at = |sym: &str| rule_8(&case, (&plain, &Observed::parse(sym, "")), "at 2 instances");
-    assert!(at("Cone_P [P]: ok (about 3 states)\n").is_empty());
+    let reduced = Observed::parse("Cone_P [P]: ok (5 states)\n", "");
+    let at = |whole: &str| {
+        let whole = Observed::parse(whole, "");
+        rule_8(&case, (&reduced, &whole), "at 2 instances")
+    };
+    assert!(at("Cone_P [P]: ok (9 states)\n").is_empty());
     assert_eq!(
-        at("Cone_P [P]: not decided (about 3 states, stopped at the state cap (--max-states) or the memory limit)\n").len(),
+        at("Cone_P [P]: not decided (9 states, stopped at the state cap (--max-states) or the memory limit)\n").len(),
         1
     );
-    assert_eq!(at("Cone_P [P]: counterexample (about 3 states)\n").len(), 1);
+    assert_eq!(at("Cone_P [P]: counterexample (9 states)\n").len(), 1);
     let undecided = Observed::parse("Cone_P [P]: not decided (5 states)\n", "");
-    assert!(rule_8(&case, (&undecided, &plain), "at 2 instances").is_empty());
+    assert!(rule_8(&case, (&undecided, &reduced), "at 2 instances").is_empty());
 }
 
-/// A twin that lets a call pass unchecked says so without `RDRA_ISH_SHADOW_STATS`: at 7
-/// instances a state's group can have 7! elements, past the 6^4 the canonical form's twin
-/// enumerates, so the twin skips those calls, and the process names the twin and the count
-/// (claim T14). The corpus harness fails a case on such a
+/// A twin that lets a call pass unchecked says so without `RDRA_ISH_SHADOW_STATS`: the
+/// symbolic engine decides guarded16's cone of 9,663,774,721 states, which the explicit BFS
+/// its readers' twin compares with cannot end on, so the twin skips it, and the process names
+/// the twin and the count (claim T14). The corpus harness fails a case on such a
 /// line. Only a `shadow` build has twins.
 #[cfg(feature = "shadow")]
 #[test]
 fn a_twin_that_skips_a_call_says_so() {
-    let model = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../samples/formal-verification/check_met.rdra");
+    let model =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/symbolic/guarded16.rdra");
     let out = Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
-        .args([
-            "verify",
-            "--no-prove",
-            "--instance-count",
-            "7",
-            "--symmetry",
-            "always",
-        ])
+        .args(["verify", "--no-prove", "--memory", "256MiB"])
         .arg(&model)
-        .env("RDRA_ISH_FORCE_ORBITS", "1")
+        .env_remove("RDRA_ISH_SYMBOLIC")
         .env_remove("RDRA_ISH_SHADOW_STATS")
         .env_remove("RDRA_TLC_JAR")
         .output()
@@ -1794,8 +1733,8 @@ fn a_twin_that_skips_a_call_says_so() {
         observed
             .shadow_skips
             .iter()
-            .any(|count| count.starts_with("canonical=")),
-        "no skip of the canonical form's twin named: {stderr}"
+            .any(|count| count.starts_with("symbolic_readers=")),
+        "no skip of the readers' twin named: {stderr}"
     );
 }
 

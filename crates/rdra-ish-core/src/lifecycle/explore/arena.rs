@@ -236,12 +236,6 @@ impl States {
         self.packing.pack(&s.0, out);
     }
 
-    /// `pack` into `out`, which is `packed_width()` long.
-    #[inline]
-    pub(crate) fn pack_into(&self, s: &StateSlice, out: &mut [u8]) {
-        self.packing.pack(&s.0, out);
-    }
-
     /// `to` packed as the store keeps it, into `out`, which is `packed_width()` long, given
     /// `from`, which is state `i`: only the cells where the two differ are packed. Under the
     /// `shadow` feature the whole pack is compared with it.
@@ -522,7 +516,7 @@ fn grown_in_store_order(len: usize, hash_of: impl Fn(u32) -> u64) -> HashTable<u
     let mut table = HashTable::with_capacity(len + 1);
     // A test that plants a growth that loses a row (`dropped("table_growth")`) leaves the
     // first state out.
-    let lost = u32::from(super::symmetry::dropped("table_growth"));
+    let lost = u32::from(crate::lifecycle::planted::dropped("table_growth"));
     for i in lost..u32::try_from(len).expect("states fit in u32") {
         table.insert_unique(hash_of(i), i, |&k| hash_of(k));
     }

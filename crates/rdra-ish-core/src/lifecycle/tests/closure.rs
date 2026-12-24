@@ -155,7 +155,7 @@ fn a_run_that_passed_a_broken_rule_fails_its_closure() {
 /// and the closure check finds the broken rule. A `shadow` build panics at the skip first.
 #[test]
 fn a_rule_read_set_that_misses_a_cell_fails_the_closure() {
-    use crate::lifecycle::explore::symmetry::witnesses::dropping;
+    use crate::lifecycle::planted::dropping;
     let reported = |run: &ComponentRun| {
         (run.diags.iter()).any(|d| matches!(&d.diag, StateDiag::ConstraintViolated { name, .. } if name == "Forbidden_Order_1"))
     };

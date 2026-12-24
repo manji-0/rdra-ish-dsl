@@ -580,15 +580,10 @@ pub(crate) enum Commands {
         /// rest. Default: `memory` under [verify] in rdra.toml, else 20GiB
         #[arg(long, value_name = "SIZE")]
         memory: Option<MemorySize>,
-        /// Explore an invariant or after-assert cone, an `always` property's cone that the
-        /// sub-lifecycle reduction leaves whole, an `eventually` or `leads_to` property's
-        /// cone, and an entity cone that stops at the memory limit, up to instance symmetry,
-        /// storing one
-        /// state per permutation of rows (on a reduced cone, of the rows its reduced
-        /// sub-lifecycle does not key on) when no plain run of the entity pass decides it:
-        /// `never` or `always`. Default: `symmetry` under [verify] in rdra.toml, else never
-        #[arg(long, value_name = "MODE")]
-        symmetry: Option<rdra_ish_core::lifecycle::Symmetry>,
+        /// Removed: runs up to instance symmetry. Kept, hidden, so that passing it is a usage
+        /// error that says so
+        #[arg(long, value_name = "MODE", hide = true, value_parser = removed_symmetry)]
+        symmetry: Option<std::convert::Infallible>,
         /// What the symbolic engine may spend on one cone before it leaves the cone to
         /// explicit BFS, in units of its own work, not of time. Raise it when a finding is not
         /// decided and its line names the work budget. Default: `work` under [verify] in
@@ -778,6 +773,11 @@ fn removed_backend(value: &str) -> Result<std::convert::Infallible, String> {
     } else {
         "`--backend` is no longer supported; verify runs the native checker, and `--with-tlc` runs TLC beside it".to_string()
     })
+}
+
+/// The removed `verify --symmetry`: every value is a usage error.
+fn removed_symmetry(_: &str) -> Result<std::convert::Infallible, String> {
+    Err("`--symmetry` is no longer supported; drop it: verify runs as `--symmetry never` did, and the symbolic engine decides large cones".to_string())
 }
 
 #[derive(ValueEnum, Clone)]
@@ -1408,6 +1408,17 @@ mod tests {
                 && message.contains("`--with-tlc`"),
             "{message}"
         );
+    }
+
+    #[test]
+    fn removed_symmetry_is_an_error_at_any_value() {
+        for mode in ["never", "always", "auto"] {
+            let message = parse_error(&["rdra-ish", "verify", "m.rdra", "--symmetry", mode]);
+            assert!(
+                message.contains("`--symmetry` is no longer supported; drop it"),
+                "{message}"
+            );
+        }
     }
 
     #[test]

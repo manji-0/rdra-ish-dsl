@@ -807,8 +807,7 @@ and the behavior fails the property if it satisfies `F`. The TLA+ forms are
 `build/preds/temporal.rs::Builder::goal`, which conjoins `pres_b` into the goal predicate,
 so the native search, the lasso check, and the TLA+ printer all read one predicate. `pres_b`
 reads only the binders' `Exists` variables, which every property's cone already holds
-(`cone.rs::check_reads`). So `.present()` changes neither the cone nor the reduction, and
-the symmetry scan reads no row id in it.
+(`cone.rs::check_reads`). So `.present()` changes neither the cone nor the reduction.
 
 The verdict a property is meant to have is the one under `WfNext`. The exported `Spec`
 conjoins `WF_vars(Next)` whenever the model has an `eventually` or `leads_to`, and `P` is
@@ -906,7 +905,7 @@ cycle whose steps change the column's cone, and `cli/tests/engine_equivalence.rs
 
 ## Remarks on the definitions
 
-- **Lowest-slot creation is a symmetry choice.** D7 creates in index order. The TLA+ module
+- **Lowest-slot creation is a canonical choice.** D7 creates in index order. The TLA+ module
   does the same (`FirstAbsent`). The z3 encoding lets a creation take any absent row
   (`formal-verification.md`, "Proofs for any number of rows"), which only adds steps.
 - **A latch, not a queue.** D11's latch lets a handler run any number of times after one

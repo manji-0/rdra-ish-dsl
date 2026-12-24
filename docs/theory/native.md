@@ -28,8 +28,8 @@ on the graph it stores, and the symbolic engine of `symbolic/` with the readers 
 checks on its set ([Cones decided from a symbolic set](#cones-decided-from-a-symbolic-set)).
 It decides every check `verify`, `check` and `states` print except `proved`, a cone line
 `decided by proof` (claim B16, a z3 proof read once BFS stopped), the TLC side of `--with-tlc`, and a check `verify` leaves to a refinement (`transferred:`, N19), which
-neither engine runs. Except in that section, a run is a BFS run. Which system it explores (a cone, a reduced
-cone, a quotient by slot permutations) is theme (a); this document takes the explored
+neither engine runs. Except in that section, a run is a BFS run. Which system it explores (a cone or a reduced
+cone) is theme (a); this document takes the explored
 system `T` as given and asks what the readers decide about `T`.
 
 Terms used below:
@@ -98,7 +98,7 @@ recomputes each stored state's successors from the stored states alone, never fr
 on an unreduced system, from D13's definition (the bindings `bindings` lists, walked on
 each parameter's `candidate_slots`, `pre_guards_hold`, `successors`)
 rather than the guard plans; an initial state or a successor the run does not hold, or a state
-stored twice, is `error[ClosureFault]`, a tool error. It reads no run up to symmetry, no
+stored twice, is `error[ClosureFault]`, a tool error. It reads no
 cone decided from a symbolic set, and no other run: not the runs of a cone's havoc systems
 under `--havoc-split`, the rounds of `targets.rs::recheck_on`,
 a run made for a property, or the bound escalation's runs. Two further premises are not part of
@@ -143,15 +143,14 @@ does not show that those systems stay within the whole system's width. Every cla
 reads a stored state ("by N1", "by N2") holds under both preconditions.
 
 The offsets matter because `pack_into` and `unpack_into` count offsets as they go, while
-`Packing::patch` and `Packing::cell` read the stored offsets. On a plain run every successor
-takes the patch path (`explore/probe.rs::Probes::read`); on a run up to symmetry the successor is the
-canonical form packed whole (`States::pack_into`), and `Packing::cell` serves the deadlock
-readers (`States::column`, which `findings.rs::first_stuck` reads, and `explore/orbit/findings.rs`). An offset that did not hold its cell
+`Packing::patch` and `Packing::cell` read the stored offsets. Every successor
+takes the patch path (`explore/probe.rs::Probes::read`), and `Packing::cell` serves the deadlock
+reader (`States::column`, which `findings.rs::first_stuck` reads). An offset that did not hold its cell
 would merge distinct successors and unpack stored rows to states `T` does not have, which
 would reach every verdict and warning that reads the store.
 
 An edge number is not narrowed at all. The edge numbers a run keeps (`EdgeList::first`, the
-parent edges, the orbit self-edges) are `explore/edges.rs::EdgeNums`: each a `u32` until one
+parent edges) are `explore/edges.rs::EdgeNums`: each a `u32` until one
 passes `u32::MAX`, then every one a `u64`, so a run below 2^32 edges keeps four bytes per
 number and one past it goes on. The readers that build an adjacency list over the edges, or
 over the pairs of a state and a binding they move between, hold its starts in
@@ -232,7 +231,7 @@ would hold with one more state (`Bfs::bytes_with_one_more`) from the lengths and
 of the run's own collections, and asks the run's `core-root/memory.rs::Charge` to cover
 them; a refusal stops the run before the state is stored. The count is
 `kept_with(1) + Seen::bytes_with(1)` (`explore/store.rs`): the states, the steps (parents
-and edges), the orbit self-edges and permutations, the bindings' bytes, and the layers,
+and edges), the bindings' bytes, and the layers,
 each from its length and capacity, plus the table. It is a function of the
 sequence of admissions and edges alone (`explore/store.rs` models it as `store_bytes`), so
 for a fixed sequence it is the same on every machine and thread count. Kani proves
@@ -264,7 +263,7 @@ contents depend on which chunks a thread expanded, so charging it would make the
 function of the thread count and the schedule, not of the admissions alone.
 
 **N15 (Stops give `not decided`).** On a stopped graph no reader prints `ok`: the run's
-result is `not decided` unless a violation was found in the part explored (a proof, B16, at the memory limit or at the caps of `targets.rs::TransitionSystem::run_after_engine`, the run up to symmetry under `--symmetry always`, A18, or the value classes, A31, may still decide the cone, and its line then says
+result is `not decided` unless a violation was found in the part explored (a proof, B16, at the memory limit or at the caps of `targets.rs::TransitionSystem::run_after_engine`, or the value classes, A31, may still decide the cone, and its line then says
 which; a cone whose explicit run the caps of `targets.rs::guard_capped` stopped, after the symbolic engine's cost guard, is decided from the engine's set without the guard, N22, and its line reads as a complete run's), and a counterexample found there is one of `T`.
 
 *Proof sketch.* Every reader below returns `Undecided` (or `NotDecided`, or leaves the
@@ -287,7 +286,7 @@ every 256 admissions) is the one stop whose position depends on the machine.
 <!-- derived-from ../design/native-bfs-parallel.md#holding-it-correct -->
 
 `Bfs::explore` hands chunks of 128 consecutive unread states (`CHUNK`) to worker threads,
-which expand them (`explore/bfs.rs::expand`): compute moves, canonical forms under symmetry, packed
+which expand them (`explore/bfs.rs::expand`): compute moves, packed
 successors and their hashes, a `Probe` per move, and a dense binding number. The caller,
 the **reader**, takes the expanded chunks back in hand-out order (`Workers::next`) and does
 everything that changes the run: numbering, admission, edges, bindings, violations,
@@ -318,10 +317,10 @@ within the state). Let `Σ_j` be the reader's state after `m_j`. Claim: `Σ_j` i
    interior mutability of `reduce/` (the quotient cache of `reduce/cache.rs`, the partition
    dump and the statistics switches) is not on this path, and `Successor::fork`'s thread-local
    buffer (`explore/successor.rs`) and the binder stack of `expr.rs` (`BOUND`) are written before they are read. The one lazily filled field on the path, the system's `plans`
-   (`explore/plan.rs::Plans`), is a `OnceLock` of a function of the system's actions and vars, which no run changes. Canonicalization (`Canon`) and packing
-   carry no state between calls. A worker and the reader call the same functions,
-   so the move list read at `m_j` is the same, and so is each move's `Probe::Loop` or
-   `Probe::OrbitSelf` flag, packed successor, hash and binding number. Chunk boundaries
+   (`explore/plan.rs::Plans`), is a `OnceLock` of a function of the system's actions and vars, which no run changes. Packing
+   carries no state between calls. A worker and the reader call the same functions,
+   so the move list read at `m_j` is the same, and so is each move's `Probe::Loop`
+   flag, packed successor, hash and binding number. Chunk boundaries
    differ between `R_k` and `R_0` (the reader expands what no worker holds), and nothing
    below depends on them.
 2. *The table only grows and never renumbers.* `Bfs` never removes a state; `Seen` inserts
@@ -617,19 +616,19 @@ violation of it, and only when no stored state meets one of its premises
 *Proof sketch.* On a
 complete plain run "no stored state" is "no reachable state" by N1 and N2, so only under
 N2's preconditions, which the build enforces: a store that merged two states would print a
-false vacuity warning for the premise only the merged-away state met. On a reduced run or a
-run up to symmetry the stored states are representatives; that a premise met by some
+false vacuity warning for the premise only the merged-away state met. On a reduced run
+the stored states are representatives; that a premise met by some
 member of a class is met by its representative is theme (a). The `after` premise is read
 from the step's ends (`ComponentRun::step_ends`): on a run that keeps its edges, from the edge
-list, where an edge moves when its ends differ or it is an orbit self-edge
-(`explore/graph.rs::ComponentRun::step_ends_with`); on a run that keeps none (one under
+list, where an edge moves when its ends differ
+(`explore/graph.rs::ComponentRun::step_ends`); on a run that keeps none (one under
 `Caps::stop_when_all_violated`), from what `Bfs::push` recorded on every move
 (`explore/edges.rs::StepEnds::read`).
-`Ends::moved` records whether a move of the step changes the state (an orbit self-edge does),
+`Ends::moved` records whether a move of the step changes the state,
 and only such moves count, so the premise agrees with the check, which is never evaluated on a
 self-loop (`Probe::Loop`). A step that only stutters is its own vacuity reason
 (`UnmetPremise::OnlyStutters`). ∎ The step not derived here is the one to representatives on a
-reduced or symmetric run, which is theme (a).
+reduced run, which is theme (a).
 
 Properties have a check of the same kind, `targets.rs::TransitionSystem::property_vacuity`,
 on a complete run of the property's cone: it warns when no stored state, under some binding
@@ -808,8 +807,8 @@ entity cone shares is decided from its set too
 (`TransitionSystem::decide_alone`), and, when the engine's cost guard stopped it, once its
 explicit run passes those caps or, run alone, stops at the memory limit, as its own run, which
 reads the vacuity of its checks and of the cones it covers; within `MOST_STATES` and past
-1,048,576 states its line prints the closure note an explicit run's line prints. A safety cone that may run up to symmetry
-or has a havoc split runs as without the engine. The engine also decides the rewritten cone of
+1,048,576 states its line prints the closure note an explicit run's line prints. A safety cone that
+has a havoc split runs as without the engine. The engine also decides the rewritten cone of
 the value-classes retry ([cones.md](./cones.md#value-classes)).
 
 *The memory limit.* A cone decided from the set holds no store, and the engine keeps every
@@ -832,8 +831,8 @@ also takes another route with the engine off, so a cone it reduces can print ano
 an identity partition past the cell budget ends the attempt on the explicit route but stops as
 `TooLarge` on the symbolic one, after which the split without inputs is tried when the split
 had inputs or folds
-(`reduce/mod.rs::TransitionSystem::reduced_with`), and an `S` whose explicit run stops at the memory limit reduces nothing with the engine off
-(unless `--symmetry always` runs it again up to `H`), where the engine may partition it. `RDRA_ISH_SYMBOLIC=0` leaves every decision to explicit BFS; the value-classes
+(`reduce/mod.rs::TransitionSystem::reduced_with`), and an `S` whose explicit run stops at the memory limit reduces nothing with the engine off,
+where the engine may partition it. `RDRA_ISH_SYMBOLIC=0` leaves every decision to explicit BFS; the value-classes
 retry (A31) still counts with the engine its rewritten cone (`classes.rs::TransitionSystem::from_set`), which decides whether the retry runs, and the cone before the rewrite, whose count its line prints (`N before value classes`).
 
 **N23 (the engine's memory).** The engine's structures are charged to the cone's memory pool,
@@ -1029,8 +1028,7 @@ and Emerson–Lei, which is why the design note keeps it out of scope.
 lie in a list, with a component as mutual reachability by `E_N` and the stop rule as a predicate
 (`True`, `¬ Moves`, or, for `StopRule::Looping`, `LoopingStop` of `Fairness.lean`: `¬ Moves` or a looping class), and proves both directions
 (`accepts_iff`): the check accepts iff a behavior that satisfies `F` violates the property.
-`SearchSym.lean` proves the same for the search on (state, binding) pairs of a run up to symmetry
-(`oAccepts_iff`), also with the commutation only on Theorem A18's set `W` (`oAccepts_on_iff`). Neither reads the code: Tarjan's components, the bit sets and N10's cut are
+It does not read the code: Tarjan's components, the bit sets and N10's cut are
 read from it ([proofs/lean/README.md](../../proofs/lean/README.md#the-liveness-searches)).
 
 *Certificate.* Every build holds the witness of each binding whose search finds no start to
@@ -1072,10 +1070,7 @@ The checker shares with the search the run's states and edges, `holds_bound`, `t
 `LassoFault::Search`: the CLI reports a tool error for the property, prints no verdict, and
 a debug or `shadow` build panics with a message that starts `shadow:`. The search on a
 reduced cone with looping classes (`decide_liveness_reduced`) is checked the same way. A
-counterexample is checked by N11, not by this certificate. The run up to symmetry
-(`OrbitRun::decide_liveness`) holds its search on (stored state, binding) pairs to a
-certificate of the same shape with two more clauses, `Moved` and `Strong`
-([cones.md](./cones.md#instance-symmetry), Theorem A23 for the search, "Certificate").
+counterexample is checked by N11, not by this certificate.
 
 **N10 (Stopped graph).** On a stopped `G`, a state at or after `expanded(G)` is never a
 stop, and a component that holds one is never fair (`avoid`'s `open` and the `s < expanded`
@@ -1150,15 +1145,13 @@ deleted row.
 **N16** claims that every printed counterexample replays. The table records, per check and
 per kind of run, what the code does to a trace before it prints. *Replayed* means matched step by step
 against `moves` from an initial state: action, parameters and successor
-(`explore/orbit.rs::replays`), or action and successor, the first such move
+(`explore/graph.rs::replays`), or action and successor, the first such move
 (`trace.rs::TransitionSystem::replay`, and `lasso.rs::TransitionSystem::replay_lasso` for a lasso). *Re-evaluated* means the check is
-evaluated again on the trace's last state or step. *Plain* is an unreduced run without
-symmetry; *reduced* a run of a cone reduced by its independent sub-lifecycle, whose
+evaluated again on the trace's last state or step. *Plain* is an unreduced run;
+*reduced* a run of a cone reduced by its independent sub-lifecycle, whose
 trace is lifted by `reduce/lift.rs::TransitionSystem::lift`, which checks every lifted step
 against the unreduced cone's moves in every build and returns a `ReplayError` on the first
-that is not one; *symmetric* a run up to slot permutations, lifted by
-`explore/orbit.rs::lift_path` (safety, `always`, deadlocks) or the lasso lift of
-`explore/orbit/liveness.rs`. The shared path for stored traces is
+that is not one. The shared path for stored traces is
 `explore/graph.rs::ComponentRun::lifted_path` (behind `trace_to`, `trace_of` and
 `trace_along_to`): it replays the stored path on the system the run explored, then lifts it. A
 failure is a fault, a tool error that the run counts as such and prints without a trace:
@@ -1168,14 +1161,14 @@ spurious, not a fault, when its lift or its replay through the step relation fai
 semantic reference does not run is a fault (`ReducedVerdict::Fault`; the table's reduced
 `eventually` row).
 
-| Check | Plain | Reduced | Symmetric |
-|---|---|---|---|
-| State rule, `after` | replayed (`explore/mod.rs::ComponentRun::trace_violations`, `trace_of`; `LiftFault` carrying `LassoFault::Replay` on failure); not re-evaluated by the explorer: the violation was evaluated at admission on the same states; on a system that carries the semantic reference the reference's own rule is read on the last state (`reference_violation`, `ReplayError::Reference` otherwise) | replayed on the reduced system, then lifted step by step (`LiftFault` on failure); re-evaluated on the lifted last state, and a lifted state that no longer violates is `LiftFault` carrying `LassoFault::Satisfies` | lifted (`lift_path`), replayed on the system the run explored, lifted through the reduction when that system is reduced (`explore/orbit.rs`, `LiftFault` on either failure); re-evaluated on the lifted last state (`LassoFault::Satisfies` as in the reduced column) |
-| `always` | re-evaluated on the stored path, failing at its last state, in every build (`explore/properties.rs::ComponentRun::decide_property`, `property_failure`; `PropertyVerdict::Fault` with `LassoFault::Satisfies` otherwise), then replayed (`trace_along_to`; `LassoFault::Replay` on failure) | re-evaluated on the reduced path as in the plain column, replayed on the reduced system and lifted step by step (`trace_along_to`), then re-evaluated on the lifted last state (`LassoFault::Satisfies` if it no longer fails); under `verify` that trace is not printed: a counterexample on a reduced cone reruns the unreduced cone, whose trace prints as in the plain column (`cli/src/verify/native.rs::native_property_after`; `not decided` if the rerun stops, a tool error if it is `ok`) | only on a cone the reduction leaves whole (`cli/src/verify/jobs.rs::PropertyJob::symmetric`), so no lift through a reduction is needed: lifted, replayed (`LassoFault::Replay`) and re-evaluated on the lifted path (`OrbitRun::decide_always`, `LassoFault::Satisfies`) |
-| `stable`, `unchanged`, `precedes` | as `always`, plain | never reduced (`decide_property` restricts without reduction) | not run up to symmetry |
-| `eventually`, `leads_to` | replayed, formula re-evaluated, fairness re-checked (N11; `LassoFault` on failure) | the reduced lasso is never printed; what prints is either the `WfNext` lasso lifted to the unreduced cone and replayed, re-evaluated and fairness-checked there (`decide_liveness_reduced`; `Spurious` otherwise, `Spurious::Fails` for a lift that fails its step checks, and a tool error, `ReducedVerdict::Fault`, for a lifted lasso the semantic reference does not run), or a lasso of the reruns on the unreduced cone (`Cone_P_Full`, then `Cone_P_WF`, which every liveness counterexample of `Cone_P_Full` asks for (`cli/src/property_cone.rs::after_plain`)); if a rerun stops, the property is `not decided` | run up to symmetry on any cone, but on a reduced cone a counterexample of that run is decided again by the plain runs and never printed (`cli/src/verify/native.rs::liveness_up_to_symmetry`); on a cone the reduction leaves whole, replayed, re-evaluated and fairness-checked after lifting (`explore/orbit/liveness.rs`, `LassoFault` on failure, `LassoFault::Unclosed` past 10,000 copies), and each lifted state from the start reads the property as the stored pair it stands for (`LassoFault::Equivariance` otherwise) |
-| `can_reach` | replayed (`targets.rs::TransitionSystem::verdict`, `trace_to`; `TraceFault` on failure); the finding is not decided again on the trace | never reduced (`targets.rs::TransitionSystem::plan_cone` keeps a `can_reach` cone whole) | not run up to symmetry |
-| Deadlock | replayed (`targets.rs::read_entity`, `trace_to`; `TraceFault` in the deadlock's place on failure); not decided again on the trace | `verify` reduces entity cones (`explore_targets_reduced_in`), `check` does not: replayed on the reduced system and lifted step by step (`TraceFault`); the finding is decided on the reduced graph (cones.md, Theorem A8, consequence 3) | lifted (`lift_path`), replayed, and lifted through the reduction when the cone is reduced (`explore/orbit/findings.rs::trace_to_slot`, `TraceFault` on failure) |
+| Check | Plain | Reduced |
+|---|---|---|
+| State rule, `after` | replayed (`explore/mod.rs::ComponentRun::trace_violations`, `trace_of`; `LiftFault` carrying `LassoFault::Replay` on failure); not re-evaluated by the explorer: the violation was evaluated at admission on the same states; on a system that carries the semantic reference the reference's own rule is read on the last state (`reference_violation`, `ReplayError::Reference` otherwise) | replayed on the reduced system, then lifted step by step (`LiftFault` on failure); re-evaluated on the lifted last state, and a lifted state that no longer violates is `LiftFault` carrying `LassoFault::Satisfies` |
+| `always` | re-evaluated on the stored path, failing at its last state, in every build (`explore/properties.rs::ComponentRun::decide_property`, `property_failure`; `PropertyVerdict::Fault` with `LassoFault::Satisfies` otherwise), then replayed (`trace_along_to`; `LassoFault::Replay` on failure) | re-evaluated on the reduced path as in the plain column, replayed on the reduced system and lifted step by step (`trace_along_to`), then re-evaluated on the lifted last state (`LassoFault::Satisfies` if it no longer fails); under `verify` that trace is not printed: a counterexample on a reduced cone reruns the unreduced cone, whose trace prints as in the plain column (`cli/src/verify/native.rs::native_property_after`; `not decided` if the rerun stops, a tool error if it is `ok`) |
+| `stable`, `unchanged`, `precedes` | as `always`, plain | never reduced (`decide_property` restricts without reduction) |
+| `eventually`, `leads_to` | replayed, formula re-evaluated, fairness re-checked (N11; `LassoFault` on failure) | the reduced lasso is never printed; what prints is either the `WfNext` lasso lifted to the unreduced cone and replayed, re-evaluated and fairness-checked there (`decide_liveness_reduced`; `Spurious` otherwise, `Spurious::Fails` for a lift that fails its step checks, and a tool error, `ReducedVerdict::Fault`, for a lifted lasso the semantic reference does not run), or a lasso of the reruns on the unreduced cone (`Cone_P_Full`, then `Cone_P_WF`, which every liveness counterexample of `Cone_P_Full` asks for (`cli/src/property_cone.rs::after_plain`)); if a rerun stops, the property is `not decided` |
+| `can_reach` | replayed (`targets.rs::TransitionSystem::verdict`, `trace_to`; `TraceFault` on failure); the finding is not decided again on the trace | never reduced (`targets.rs::TransitionSystem::plan_cone` keeps a `can_reach` cone whole) |
+| Deadlock | replayed (`targets.rs::read_entity`, `trace_to`; `TraceFault` in the deadlock's place on failure); not decided again on the trace | `verify` reduces entity cones (`explore_targets_reduced_in`), `check` does not: replayed on the reduced system and lifted step by step (`TraceFault`); the finding is decided on the reduced graph (cones.md, Theorem A8, consequence 3) |
 
 Three consequences.
 
@@ -1198,11 +1191,7 @@ Three consequences.
   holds invariants of its own by release panics; the
   [claims inventory](./claims.md#panics-left-on-a-lifts-way) lists them, with the reason each
   holds or the assumption it rests on. A failure there stops the command; none can print a
-  trace that does not replay. The lasso
-  lift of `explore/orbit/liveness.rs` checks that an edge is the move at its place and that
-  its permutation takes the move to the stored target: `Product::lift` returns
-  `ReplayError::NoMove` otherwise, which `lasso` reports as `LassoFault::Replay` (test
-  `explore/orbit/liveness.rs::tests::an_edge_its_permutation_does_not_explain_is_a_replay_error`).
+  trace that does not replay.
 
 ### The lift's mechanics
 
@@ -1213,8 +1202,7 @@ only what the lift computes.
   its class; each T step is kept, and the S rises it causes are followed on the S side and carried by
   that T step rather than inserted; each class move
   becomes a shortest S path (`Succ::shortest_path`) from the current concrete S state into
-  the target class, or, when there is none, the `NoMove` of that step. The S path is lifted again under an inner reduction, and, when S was
-  explored up to its group `H`, first lifted to concrete S states (`OrbitRun::lift_path`).
+  the target class, or, when there is none, the `NoMove` of that step. The S path is lifted again under an inner reduction.
 - **Reduced, loop** (`lift_cycle`). The prefix and `c` copies of the loop are lifted for
   `c = 4, 8, …, 4,096` (`MAX_COPIES`), until the concrete state at the end of one copy
   repeats at the end of an earlier one; the lasso closes there. The lift of a copy is a
@@ -1224,24 +1212,6 @@ only what the lift computes.
 - **Reduced, stop** (`lift_stop`). From the lifted last state, a breadth-first walk of at
   most 2^18 states (`MAX_WALK`) through S steps that keep T and `obs` finds a state with no
   move or a cycle; none gives `Spurious::NoLoop`.
-- **Symmetric** (`explore/orbit.rs::lift_path`). Each stored edge is recomputed from its source as
-  the first move of its action and parameters whose successor `t` canonicalizes to the
-  stored target; with `σ` the permutation that takes `t` there, the concrete step is the
-  move read through the accumulated `θ`, and `θ := θ ∘ σ⁻¹`. The lasso lift of
-  `explore/orbit/liveness.rs` takes instead the move at the edge's place among its source's moves and
-  the permutation the annotated run stored for the edge, and returns `ReplayError::NoMove`
-  when they do not match the edge. A liveness loop on
-  (state, binding) pairs (**N12**) closes after at most the order of the loop's composed
-  permutation, capped at 10,000 copies (`explore/orbit/liveness.rs::MOST_COPIES`). **N13**:
-  `lift_path` reports a stored edge that is no move of its source as `ReplayError::NoMove`,
-  and so does the lasso lift of `explore/orbit/liveness.rs`; that such a failure is a tool
-  error and never a printed counterexample is N16 (the table above), and what still panics on
-  the way is in the [claims inventory](./claims.md#panics-left-on-a-lifts-way).
-
-The `Twin::OrbitLiveness` twin compares the orbit search with the plain run's `avoid`
-(`ComponentRun::liveness_reference`), so it tests the quotient against N9's implementation,
-not N9 itself; it skips runs past 200,000 states (`explore/orbit/reference.rs::SHADOW_CAP`), as do
-`Twin::OrbitRun` and `Twin::OrbitStateModels`. A `shadow` build reports each skipped call.
 
 ## Features that add no case to the verifier
 
@@ -1309,5 +1279,4 @@ each of its variants a fair action whose enabledness reads its mark (event-order
   stop costs time, not soundness. Determinism under `core-root/fasthash.rs` rests on the rule
   quoted in N2 (no table is iterated into the output) being kept by every user of `FastMap`.
   `cli/src/verify/native.rs::native_property_after` is argued only for the order of its runs
-  and what it records for the comparison, and `cli/src/verify/shared.rs::Shared::up_to_symmetry`
-  only for its use of `PropertyJob::symmetric`, which the N16 table cites.
+  and what it records for the comparison.

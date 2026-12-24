@@ -20,9 +20,6 @@ pub type ClassTable = Vec<(Box<[u8]>, u32)>;
 pub enum NoClassTable {
     /// The cone is not reduced.
     NotReduced,
-    /// The extended sub-lifecycle, or a nested one, was explored up to `H` (#212 phase 2):
-    /// its run stores one form per orbit, so its states are not the cone's keys.
-    UpToH,
     /// The extended sub-lifecycle has more states than `CLASS_TABLE_CAP`, nested ones
     /// expanded.
     TooLarge(usize),
@@ -35,9 +32,6 @@ impl std::fmt::Display for NoClassTable {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             NoClassTable::NotReduced => f.write_str("the cone is not reduced"),
-            NoClassTable::UpToH => f.write_str(
-                "the sub-lifecycle was explored up to symmetry, so its states are stored forms",
-            ),
             NoClassTable::TooLarge(n) => write!(
                 f,
                 "the sub-lifecycle has more than {CLASS_TABLE_CAP} states ({n} at least)"
@@ -78,13 +72,9 @@ impl TransitionSystem {
     /// expanded: the run of the extended sub-lifecycle holds each state with its inner S
     /// part replaced by the inner class's representative, so each such state stands for
     /// every state whose inner S part is in that inner class, which the inner reduction's
-    /// own table lists. A run up to `H` is refused: its stored forms are not states of the
-    /// cone.
+    /// own table lists.
     pub fn class_table(&self) -> Result<ClassTable, NoClassTable> {
         let r = self.reduction().ok_or(NoClassTable::NotReduced)?;
-        if r.up_to_h {
-            return Err(NoClassTable::UpToH);
-        }
         let ext = Extended::rebuild_checked(self, r).ok_or(NoClassTable::Rebuilt)?;
         let mut sub = ext.system.clone();
         sub.reduction = r.inner.clone();

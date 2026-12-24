@@ -24,17 +24,17 @@
 //! the same reduction applied to it, so a reduction nests.
 
 use crate::fasthash::FastMap;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use super::cone::{Cone, Seed, VarSet};
-use super::explore::symmetry::dropped;
 use super::explore::Caps;
 use super::expr::{State, StateSlice};
 #[cfg(test)]
 use super::narrow::id8;
 use super::types::{ActId, EntId, Pred, Value, VarId, VarKind};
 use super::TransitionSystem;
+use crate::lifecycle::planted::dropped;
 
 mod basis;
 mod bits;
@@ -226,9 +226,6 @@ pub struct Reduction {
     loops: Vec<bool>,
     /// The divergence marks, counted.
     pub divergence: Divergence,
-    /// S was explored up to `H` (#212 phase 2), after its plain run stopped at the memory
-    /// limit: the lift explores it so again.
-    up_to_h: bool,
     /// The digest of the extended sub-lifecycle the classes were read off
     /// (`Extended::digest`), which a rebuild for a lift or a class table must reproduce.
     digest: u64,
@@ -347,100 +344,6 @@ impl Reduction {
     /// The entity's existence is in S: its view is not this cone's to report.
     pub(crate) fn is_s_entity(&self, e: EntId) -> bool {
         self.s_entity[e.index()]
-    }
-
-    /// The entities of `ts`, this reduced cone, that a run up to instance symmetry leaves
-    /// where they are (#212 phase 3, `G_T`), each with every reason found for it: the state
-    /// holds a class representative for S, which a permutation of S rows does not map to a
-    /// representative, and the class tables key on the inputs and the bits slot by slot. So
-    /// every S entity stays; so does every entity that holds an S var or an input, and every
-    /// parent such a key names; every entity a bit is kept per row of; and every entity a
-    /// param of an S action binds, since a class move's params are stored with its class and
-    /// do not follow the T rows. The reasons go to the stats line of `RDRA_ISH_G_T_STATS`, and
-    /// the snapshot `explore/symmetry/snapshot.rs` pins them per cone.
-    pub(crate) fn fixed_why(&self, ts: &TransitionSystem) -> BTreeMap<EntId, Vec<&'static str>> {
-        let mut fixed: BTreeMap<EntId, Vec<&'static str>> = BTreeMap::new();
-        let mut add = |e: EntId, why: &'static str| {
-            let reasons = fixed.entry(e).or_default();
-            if !reasons.contains(&why) {
-                reasons.push(why);
-            }
-        };
-        for e in (0..ts.entities.len()).map(EntId::at) {
-            if self.is_s_entity(e) {
-                add(e, "S");
-            }
-        }
-        for v in &self.all {
-            let d = ts.var(*v);
-            let input = !self.is_s_var(*v);
-            if let Some(e) = d.kind.entity() {
-                add(e, if input { "input" } else { "S var" });
-            }
-            if let super::types::Domain::Instance { parent, .. } = d.domain {
-                add(
-                    parent,
-                    if input {
-                        "named by an input"
-                    } else {
-                        "named by S"
-                    },
-                );
-            }
-        }
-        for f in self.bits.iter().flatten() {
-            add(f.key_entity(ts), "bit key");
-        }
-        for a in (0..ts.actions.len())
-            .map(ActId::at)
-            .filter(|a| self.skips(*a))
-        {
-            for p in &ts.actions[a.index()].params {
-                add(p.entity, "S action param");
-            }
-        }
-        // "S" is implied by "S var": an S entity's existence mark is an S var. So no S
-        // entity moves when one of the two reasons is dropped alone, and this keeps the
-        // implication true (docs/design/instance-symmetry.md, "Always by default", the
-        // per-rule gate, (c)).
-        for (e, why) in &fixed {
-            assert!(
-                !why.contains(&"S") || why.contains(&"S var"),
-                "symmetry: the S entity {} holds no S var",
-                ts.entity(*e).id
-            );
-        }
-        // A reason a test or a `shadow` build drops (`dropped`) is left out, and an entity
-        // with no reason left moves.
-        for why in fixed.values_mut() {
-            why.retain(|w| !dropped(&format!("Reduced:{w}")));
-        }
-        fixed.retain(|_, why| !why.is_empty());
-        fixed
-    }
-
-    /// The sub-lifecycle that a run of S up to `H` runs for `ts`, this reduced cone (#212
-    /// phase 2), with no run of it: the extended sub-lifecycle of this reduction, or of the
-    /// innermost nested one, which `Classes::of` explores unreduced and so may run up to `H`.
-    /// Returns its depth (1 for this reduction's own), the system, and the entities `H`
-    /// leaves where they are with their reasons (`Extended::fixed_why`), for the snapshot
-    /// that pins them (`explore/symmetry/snapshot.rs`).
-    #[cfg(test)]
-    pub(crate) fn sub_lifecycle_up_to_h(
-        &self,
-        ts: &TransitionSystem,
-    ) -> (usize, TransitionSystem, BTreeMap<EntId, Vec<&'static str>>) {
-        let mut ext = Extended::rebuild(ts, self);
-        let mut r = self;
-        let mut depth = 1;
-        while let Some(inner) = r.inner.as_deref() {
-            let mut sub = ext.system.clone();
-            sub.reduction = r.inner.clone();
-            ext = Extended::rebuild(&sub, inner);
-            r = inner;
-            depth += 1;
-        }
-        (depth, ext.system, ext.fixed_why)
     }
 
     /// The S and input bytes of a state, as the extended sub-lifecycle's state: its vars in
@@ -1135,7 +1038,6 @@ impl TransitionSystem {
             states: n,
             loops,
             divergence,
-            up_to_h: classes.up_to_h,
             digest,
             basis: basis::Kept::of(classes.basis.as_ref()),
         };
@@ -1147,10 +1049,8 @@ impl TransitionSystem {
         }
         if std::env::var_os("RDRA_ISH_REDUCTION_SHAPE_STATS").is_some() {
             let chain = std::iter::successors(Some(&reduction), |r| r.inner.as_deref());
-            let (depth, up_to_h) = chain.fold((0, false), |(d, h), r| (d + 1, h || r.up_to_h));
-            eprintln!(
-                "reduction-shape: depth={depth} up_to_h={up_to_h} {stub_params} {exact_seen}"
-            );
+            let depth = chain.count();
+            eprintln!("reduction-shape: depth={depth} {stub_params} {exact_seen}");
         }
         let mut out = self.clone();
         out.reduction = Some(Arc::new(reduction));

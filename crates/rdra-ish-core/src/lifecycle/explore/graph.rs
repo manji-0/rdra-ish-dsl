@@ -8,7 +8,7 @@ use crate::lifecycle::trace::{ReplayError, Trace};
 use crate::lifecycle::types::ActId;
 use crate::lifecycle::TransitionSystem;
 
-use super::{AnEdge, ComponentRun, Edge, EdgeNums, Edges, Ends, Graph, GraphEdges, Reach, States};
+use super::{AnEdge, ComponentRun, Edge, Edges, Ends, Graph, GraphEdges, Reach, States};
 use crate::lifecycle::types::{EntId, Pred};
 use crate::memory::Charge;
 
@@ -512,26 +512,14 @@ impl ComponentRun {
     /// stuttering step, which D17 does not check. A run with an edge list scans it; a run without one recorded it
     /// as it went, for every after-assert step of its system.
     pub fn step_ends(&self, act: ActId, binders: &[EntId]) -> Ends {
-        self.step_ends_with(act, binders, None)
-    }
-
-    /// `step_ends` on a run that stores `orbit_self`, the indices of its orbit self-edges
-    /// (ascending): a loop among them is a real step, any other loop a stuttering one.
-    pub(crate) fn step_ends_with(
-        &self,
-        act: ActId,
-        binders: &[EntId],
-        orbit_self: Option<&EdgeNums>,
-    ) -> Ends {
         let scan = |edges: &mut dyn Iterator<Item = Edge>| {
             let mut ends = Ends::default();
-            for (k, e) in edges.enumerate() {
+            for e in edges {
                 if self.step(&e).0 != act {
                     continue;
                 }
                 ends.ran = true;
-                let moved = e.from != e.to || orbit_self.is_some_and(|o| o.contains(k as u64));
-                if !moved {
+                if e.from == e.to {
                     continue;
                 }
                 ends.moved = true;
@@ -639,13 +627,43 @@ impl TransitionSystem {
         first: &State,
         steps: &[Step],
     ) -> Result<(Trace, State), ReplayError> {
-        super::orbit::replays(self, first, steps)?;
+        replays(self, first, steps)?;
         let (start, steps) = self.lifted(first, steps)?;
         Ok((
             self.trace_from(&start, &steps),
             steps.last().map_or(start, |s| s.2.clone()),
         ))
     }
+}
+
+/// A lifted trace replays through the step relation (agreement rule 3): one that does not
+/// is a tool bug, never a finding about the model, and is reported as a fault (claim N16). A step
+/// that replays but binds other rows than it names fails at that step.
+pub(super) fn replays(
+    ts: &TransitionSystem,
+    start: &State,
+    steps: &[Step],
+) -> Result<(), ReplayError> {
+    let states: Vec<State> = std::iter::once(start.clone())
+        .chain(steps.iter().map(|s| s.2.clone()))
+        .collect();
+    let actions: Vec<ActId> = steps.iter().map(|s| s.0).collect();
+    ts.replay(states, &actions)?;
+    // `replay` reads the actions only; the printed trace also names each step's rows.
+    let mut at = start;
+    for (i, (act, params, next)) in steps.iter().enumerate() {
+        let found = ts
+            .moves(at)
+            .any(|m| m.act == *act && *m.params == **params && m.next.0 == next.0);
+        if !found {
+            return Err(ReplayError::NoMove {
+                state: i + 2,
+                action: *act,
+            });
+        }
+        at = next;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

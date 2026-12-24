@@ -173,12 +173,20 @@ pub struct CommandSection {
     /// `instances = { Loan = 4 }`: the slot count of each entity it names (`--instances`).
     #[serde(default)]
     pub instances: BTreeMap<String, std::num::NonZeroU8>,
-    /// `symmetry = "always"`: when `verify` explores a safety cone up to instance symmetry
-    /// (`--symmetry`). Only `[verify]` reads it.
-    pub symmetry: Option<crate::lifecycle::Symmetry>,
+    /// The removed `symmetry`: any value is an error that says so (`removed_symmetry`).
+    #[serde(default, deserialize_with = "removed_symmetry")]
+    pub symmetry: Option<std::convert::Infallible>,
     /// `work = 1000000000`: the symbolic engine's work budget (`--work`). Only `[verify]` reads
     /// it.
     pub work: Option<crate::lifecycle::WorkBudget>,
+}
+
+fn removed_symmetry<'de, D: serde::Deserializer<'de>>(
+    _: D,
+) -> Result<Option<std::convert::Infallible>, D::Error> {
+    Err(serde::de::Error::custom(
+        "`symmetry` is no longer supported; remove the key",
+    ))
 }
 
 #[derive(Debug)]
@@ -443,6 +451,26 @@ mod tests {
         assert_eq!(manifest.model.name, "shop");
         assert!(manifest.dependencies.contains_key("auth"));
         assert_eq!(manifest.path, dir.path().join("rdra.toml"));
+    }
+
+    #[test]
+    fn a_symmetry_key_is_refused_with_its_line() {
+        for (section, mode) in [
+            ("check", "always"),
+            ("verify", "always"),
+            ("verify", "never"),
+        ] {
+            let dir = repo();
+            let text = format!("[model]\nname = \"shop\"\n\n[{section}]\nsymmetry = \"{mode}\"\n");
+            write(&dir.path().join("rdra.toml"), &text);
+            let src = layout(dir.path());
+
+            let error = load_project(&[src], None).unwrap_err().to_string();
+            assert!(
+                error.ends_with("rdra.toml:5: `symmetry` is no longer supported; remove the key"),
+                "[{section}] {mode}: {error}"
+            );
+        }
     }
 
     #[test]

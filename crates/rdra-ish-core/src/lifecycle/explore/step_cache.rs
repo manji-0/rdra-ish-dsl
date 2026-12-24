@@ -364,7 +364,7 @@ mod tests {
     #[cfg(any(debug_assertions, feature = "shadow"))]
     #[test]
     fn a_key_that_misses_a_read_cell_is_caught_by_the_twin() {
-        use super::super::symmetry::witnesses::dropping;
+        use crate::lifecycle::planted::dropping;
         let ts = system("samples/ec-site");
         let fault = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             dropping("step_reads", || {

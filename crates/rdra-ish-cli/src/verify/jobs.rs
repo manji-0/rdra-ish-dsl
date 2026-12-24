@@ -1,8 +1,7 @@
 use crate::export::Modules;
 use crate::property_cone::{inexact, ConeRun, PropertyCone, Why};
 use rdra_ish_core::lifecycle::{
-    ActId, Caps, Cone, Fairness, HavocSplit, LtlKind, QuotientCache, Target, TransitionSystem,
-    VarSet,
+    ActId, Caps, Cone, Fairness, HavocSplit, QuotientCache, Target, TransitionSystem, VarSet,
 };
 use rdra_ish_core::model::{EntityKey, SystemKey};
 use rdra_ish_core::{in_parallel, jobs};
@@ -153,33 +152,6 @@ impl Job {
             JobKind::Cone(_) | JobKind::Explored(_) | JobKind::Whole(_) => None,
         };
         self.tla.len().max(extra.unwrap_or(0)) as u64
-    }
-
-    /// Whether the job may run up to instance symmetry (#212): a safety cone, whole (phase 1)
-    /// or reduced, up to `G_T` (phase 3), or an `always` (`PropertyJob::symmetric`) on a cone
-    /// the sub-lifecycle reduction leaves whole, when its group moves some rows. A cone whose
-    /// group moves nothing runs plainly, so it costs and prints what it does without
-    /// `--symmetry` (docs/design/instance-symmetry.md, "Always by default", 2(a)).
-    pub(super) fn symmetric(&self) -> bool {
-        match &self.kind {
-            JobKind::Cone(cone) => cone.system.has_instance_symmetry(),
-            JobKind::PropertyCone(p) => p.symmetric(),
-            JobKind::Explored(_) | JobKind::Whole(_) => false,
-        }
-    }
-}
-
-impl PropertyJob {
-    /// Whether the property may run up to instance symmetry: an `always`, whose verdict reads
-    /// one state at a time, on a cone the sub-lifecycle reduction leaves whole (phase 1), or
-    /// an `eventually` or `leads_to` on any cone, read per binding on the annotated quotient
-    /// (phase 4), when the cone's group moves some rows.
-    pub(super) fn symmetric(&self) -> bool {
-        let form = match self.cone.kind {
-            LtlKind::Always => self.cone.reduced.reduction().is_none(),
-            kind => kind.is_liveness(),
-        };
-        form && self.cone.reduced.has_instance_symmetry()
     }
 }
 

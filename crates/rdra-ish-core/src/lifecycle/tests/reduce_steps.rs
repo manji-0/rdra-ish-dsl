@@ -251,9 +251,7 @@ fn stub_cases_step(shard: usize, of: usize) {
         sys: &TransitionSystem,
         caps: Caps,
     ) -> Result<StepCheck, String> {
-        crate::lifecycle::explore::symmetry::witnesses::dropping("bind_stub_params", || {
-            check(c, run, sys, caps)
-        })
+        crate::lifecycle::planted::dropping("bind_stub_params", || check(c, run, sys, caps))
     }
     let mine: Vec<_> = super::shard(stub_checks(), shard, of).collect();
     assert!(!mine.is_empty(), "shard {shard} of {of} holds no check");

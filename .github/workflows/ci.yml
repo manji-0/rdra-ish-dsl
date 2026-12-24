@@ -406,13 +406,6 @@ jobs:
           cargo test --release -p rdra-ish-core --lib reduced_domain_cones_step_by_a_true_fold_bit_only_where_the_cone_steps
           cargo test --release -p rdra-ish-core --lib case_fold_bits_hold_exactly_where_their_actions_run_past_slot_0
           cargo test --release -p rdra-ish-core --lib reduced_cones_step_as_their_cones_step
-      - name: Each group rule has a witness, and the cost caps keep the verdict
-        if: matrix.part == 'domain'
-        # The witnesses run in the debug test step too, but for the one that enumerates up
-        # to BRANCH_CAP arrangements a state, which takes minutes there. The snapshot of the
-        # group rules is the witness of the rules kept without one of their own; it runs
-        # here alone: about 3 s in release, a minute in debug.
-        run: cargo test --release -p rdra-ish-core --lib -- symmetry::witnesses symmetry::snapshot
       - name: The symbolic engine's budgets, in release
         if: matrix.part == 'domain'
         # Seconds in release, 12 to 300 s each in debug (main runs 50785025109 and
@@ -577,7 +570,7 @@ jobs:
         # As the samples' step in formal-verify (docs/theory/z3.md, "A second solver in CI").
         run: |
           nix shell --inputs-from . nixpkgs#cvc5 --command \
-            python3 -I scripts/smt-replay.py --self-check --min-agreed 7000 "$RUNNER_TEMP/smt-corpus"
+            python3 -I scripts/smt-replay.py --self-check --min-agreed 4600 "$RUNNER_TEMP/smt-corpus"
         timeout-minutes: 10
 
   shadow:
@@ -594,13 +587,12 @@ jobs:
     # The forced split of the symbolic engine's groups (#752) adds about 6 to the sample step.
     # As one job it took 38 to 54 minutes on a pull request (2026-12-19), the longest of the
     # run, so it runs in parts, each building the shadow CLI (about 4 minutes): `twins`, the
-    # twin counts and the corpus; `orbits`, the one run that took 10 of the twin counts' 13
-    # minutes; `insurance`, the sample that took 11 of the samples' 18
+    # twin counts and the corpus; `insurance`, the sample that took 11 of the samples' 18
     # minutes; and `samples`, the others and the random models with params on a stub.
     strategy:
       fail-fast: false
       matrix:
-        part: [twins, orbits, samples, insurance]
+        part: [twins, samples, insurance]
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
@@ -612,47 +604,33 @@ jobs:
         run: cargo test --release -p rdra-ish-cli --features shadow --test engine_corpus --no-run
       - name: Every twin compares calls
         if: matrix.part == 'twins'
-        # How many calls each twin compared and skipped on the runs below; the `orbits` part
-        # makes one more, clinic-ops under `--symmetry always`, and every twin it compares is
-        # compared here too. `verify` of patent-ops
+        # How many calls each twin compared and skipped on the runs below. `verify` of patent-ops
         # reaches every twin but `Fold::holds`, which quantifier_guard reaches, a shared run
         # of S, which `verify` of clinic-ops reaches, the two that read entity views, which no
         # run of `verify` gathers (#251): `check` does, and the ends of an after-assert step on
-        # a run without an edge list, which safety_edge_free_cone reaches (#296). The other
-        # `verify` runs take `--symmetry always`, which the instance-symmetry twins (#212)
-        # need, the test-only `RDRA_ISH_FORCE_ORBITS`, which runs up to symmetry each cone a
-        # plain run of the entity pass would decide, and the test-only
-        # `RDRA_ISH_FORCE_S_UP_TO_H`, which runs each sub-lifecycle up to `H` at once: no
-        # sample's stops at the memory limit at these bounds. clinic-ops is where `H` moves
-        # rows of a sub-lifecycle the `s_up_to_h` twin can hold. The last three runs hold the
-        # per-binding liveness reader (`orbit_liveness`, #212 phase 4) to its twin on fair
-        # properties that fail: an orbit self-edge loop, the `FirstAbsent` asymmetry, and a
-        # key that moves. The variables change nothing without `--symmetry`. The step fails
+        # a run without an edge list, which safety_edge_free_cone reaches (#296). The step fails
         # when a line is missing (a build without the feature) or a twin compared none in all
-        # of them. The ninth runs clinic-ops with the BFS workers probing (#296 item 3.1 part 2).
+        # of them. The sixth runs clinic-ops with the BFS workers probing (#296 item 3.1 part 2).
         # Each line counts `compared/skipped/stopped` per twin: a call skipped over the twin's
         # cap, or stopped at a limit of the run, passed unchecked (claim T14 of
         # docs/theory/claims.md), so the step fails on such a call in a run and twin
         # `expected_skips` does not name. The third run is the explicit BFS path a release
         # build takes (workers that do not probe): the twins of that path must compare calls
-        # there, and the probe twins (`hit`, `recent`) none but in the ninth (claim N4). The first nine
-        # `verify` runs pass `--no-prove`, so their counts are those of BFS's runs alone; the
-        # tenth proves quantifier_guard, for the miner's merge (`mined_seen`), which only a
+        # there, and the probe twins (`hit`, `recent`) none but in the sixth (claim N4). The first six
+        # runs but `check` pass `--no-prove`, so their counts are those of BFS's runs alone; the
+        # seventh proves quantifier_guard, for the miner's merge (`mined_seen`), which only a
         # proof reaches. The sample step below runs the proof, as a default `verify` does.
-        # These ten runs turn the symbolic engine off (`RDRA_ISH_SYMBOLIC=0`): they hold
+        # These seven runs turn the symbolic engine off (`RDRA_ISH_SYMBOLIC=0`): they hold
         # explicit BFS, the path the opt-out takes and every cone the engine does not decide,
         # to its twins on every cone, with the counts and skips this step expects. The engine
         # is held to explicit BFS by the two runs after them and by the sample step.
         run: |
-          for run in "verify --no-prove samples/patent-ops --symmetry always" \
-                     "verify --no-prove samples/formal-verification/quantifier_guard.rdra --symmetry always" \
+          for run in "verify --no-prove samples/patent-ops" \
+                     "verify --no-prove samples/formal-verification/quantifier_guard.rdra" \
                      "verify --no-prove samples/clinic-ops" \
                      "check samples/patent-ops" \
-                     "verify --no-prove crates/rdra-ish-cli/tests/engine_corpus/safety_edge_free_cone.rdra" \
-                     "verify --no-prove crates/rdra-ish-cli/tests/engine_corpus/sym_relink_loop.rdra --instances Ticket=1 --symmetry always" \
-                     "verify --no-prove crates/rdra-ish-cli/tests/engine_corpus/presence_first_absent_asymmetry.rdra --symmetry always" \
-                     "verify --no-prove crates/rdra-ish-cli/tests/engine_corpus/presence_along_key_moves.rdra --symmetry always"; do
-            RDRA_ISH_SYMBOLIC=0 RDRA_ISH_SHADOW_STATS=1 RDRA_ISH_FORCE_ORBITS=1 RDRA_ISH_FORCE_S_UP_TO_H=1 \
+                     "verify --no-prove crates/rdra-ish-cli/tests/engine_corpus/safety_edge_free_cone.rdra"; do
+            RDRA_ISH_SYMBOLIC=0 RDRA_ISH_SHADOW_STATS=1 \
               target/release/rdra-ish $run 2>&1 >/dev/null \
               | grep '^shadow: compared/skipped/stopped ' >> shadow-stats.txt || true
           done
@@ -719,7 +697,7 @@ jobs:
           RDRA_ISH_SHADOW_STATS=1 target/release/rdra-ish verify --no-prove --instance-count 4 --int-range-max 255 --memory 512KiB crates/rdra-ish-cli/tests/fixtures/wide_state/two_creates.rdra 2>&1 >/dev/null \
             | grep '^shadow: compared/skipped/stopped ' >> shadow-stats.txt || true
           cat shadow-stats.txt
-          test "$(wc -l < shadow-stats.txt)" -eq 20
+          test "$(wc -l < shadow-stats.txt)" -eq 17
           python3 - <<'EOF'
           import collections, re
           runs = []
@@ -736,10 +714,9 @@ jobs:
           # clinic-ops has two cones whose run with every value is past it (`value_classes`);
           # classes_choice_lumped's cones are the ones that twin compares here.
           expected_skips = {
-              0: {"reduced_orbit_run", "orbit_state_models"},
               2: {"value_classes"},
-              8: {"value_classes"},
-              13: {"symbolic_readers"},
+              5: {"value_classes"},
+              10: {"symbolic_readers"},
           }
           unexpected = [(i + 1, twin, s, t) for i, run in enumerate(runs)
                         for twin, (_, s, t) in run.items()
@@ -752,32 +729,10 @@ jobs:
                               "quotient_blocks", "initial_labels", "rep_index", "stable", "draft_moves")
                 if release[t][0] == 0]
           assert not idle, f"twins of a release build's path that compared nothing there: {idle}"
-          probed = [(i + 1, t) for i, run in enumerate(runs[:8]) for t in ("hit", "recent")
+          probed = [(i + 1, t) for i, run in enumerate(runs[:5]) for t in ("hit", "recent")
                     if run[t][0]]
           assert not probed, f"probe twins that compared calls without probing: {probed}"
-          assert runs[8]["hit"][0] and runs[8]["recent"][0], "the probing run probed nothing"
-          EOF
-      - name: The orbit twins compare calls on clinic-ops
-        if: matrix.part == 'orbits'
-        # The longest run of the twin counts, with the variables of that step's first loop.
-        run: |
-          RDRA_ISH_SYMBOLIC=0 RDRA_ISH_SHADOW_STATS=1 RDRA_ISH_FORCE_ORBITS=1 RDRA_ISH_FORCE_S_UP_TO_H=1 \
-            target/release/rdra-ish verify --no-prove samples/clinic-ops --symmetry always 2>&1 >/dev/null \
-            | grep '^shadow: compared/skipped/stopped ' | tee shadow-stats.txt
-          test "$(wc -l < shadow-stats.txt)" -eq 1
-          python3 - <<'EOF'
-          import re
-          run = {twin: tuple(map(int, n)) for twin, *n in
-                 re.findall(r"(\w+)=(\d+)/(\d+)/(\d+)", open("shadow-stats.txt").read())}
-          idle = [twin for twin in ("orbit_run", "reduced_orbit_run", "orbit_state_models", "s_up_to_h")
-                  if run[twin][0] == 0]
-          assert not idle, f"twins this run is here for compared no call: {idle}"
-          let_through = {twin for twin, (_, s, t) in run.items() if s + t}
-          unexpected = let_through - {"orbit_run", "s_up_to_h", "orbit_state_models",
-                                      "value_classes"}
-          assert not unexpected, f"calls a twin let through: {unexpected}"
-          probed = [t for t in ("hit", "recent") if run[t][0]]
-          assert not probed, f"probe twins that compared calls without probing: {probed}"
+          assert runs[5]["hit"][0] and runs[5]["recent"][0], "the probing run probed nothing"
           EOF
       - name: Every sample against its expect header, each fast path held to its twin
         if: matrix.part == 'samples' || matrix.part == 'insurance'
@@ -795,17 +750,16 @@ jobs:
           if [ "$PART" = insurance ]; then which=--only; fi
           scripts/verify-samples.sh "$which" samples/insurance-claim-ops target/release/rdra-ish
         timeout-minutes: 30
-      - name: Random models with params on a stub, S up to H, each fast path held to its twin
+      - name: Random models with params on a stub, each fast path held to its twin
         if: matrix.part == 'samples'
-        # The first 30 quick `--stubs` seeds of formal-verify, reduced against unreduced under
-        # `--symmetry always` and the test-only `RDRA_ISH_FORCE_S_UP_TO_H`, so every reduction
-        # runs its S up to `H` beside the `s_up_to_h` twin (claims A8, A22, T9). About 10 s;
-        # on 2026-11-28 all 30 ran S up to `H`, 18 bound a fold's param on a stub and 16 a rise's.
+        # The first 30 quick `--stubs` seeds of formal-verify, reduced against unreduced
+        # (claims A8, T9). About 10 s; on 2026-11-28 18 bound a fold's param on a stub and 16
+        # a rise's.
         run: |
-          RDRA_ISH_FORCE_S_UP_TO_H=1 python3 -I scripts/reduction-diff.py --symmetry always \
-            --work target/reduction-diff-stubs-h run target/release/rdra-ish \
+          python3 -I scripts/reduction-diff.py \
+            --work target/reduction-diff-stubs-shadow run target/release/rdra-ish \
             --stubs --fail-on-timeout --seeds 0:25,26:31 \
-            --min-compared 30 --min-reduced 28 --min-stub-fold 12 --min-stub-rise 10 --min-up-to-h 28
+            --min-compared 30 --min-reduced 28 --min-stub-fold 12 --min-stub-rise 10
         timeout-minutes: 10
       - name: TLC's kept answers
         if: matrix.part == 'twins' && needs.changes.outputs.fresh != 'true'

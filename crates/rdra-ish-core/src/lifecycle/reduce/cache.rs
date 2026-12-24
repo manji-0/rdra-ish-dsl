@@ -249,10 +249,6 @@ struct Key {
     /// The raw inputs' write graphs, which the check of the rises reads.
     input_graphs: Vec<BTreeSet<(u8, u8)>>,
     stops: Stops,
-    /// The group is part of the key: a quotient from a plain run of S is never served to a
-    /// call that may run S up to `H`, or the reverse.
-    s_up_to_h: bool,
-    force_s_up_to_h: bool,
     /// The engine's work budget decides which S it leaves to an explicit run.
     work: Option<WorkBudget>,
 }
@@ -266,8 +262,6 @@ impl Key {
             rise: ext.rise.clone(),
             input_graphs: ext.input_graphs.clone(),
             stops: Stops::of(caps),
-            s_up_to_h: caps.s_up_to_h,
-            force_s_up_to_h: caps.force_s_up_to_h,
             work: caps.work,
         }
     }
@@ -280,13 +274,9 @@ impl Key {
             rise,
             input_graphs,
             stops,
-            s_up_to_h,
-            force_s_up_to_h,
             work,
         } = self;
         *stops == Stops::of(caps)
-            && *s_up_to_h == caps.s_up_to_h
-            && *force_s_up_to_h == caps.force_s_up_to_h
             && *work == caps.work
             && *rise == ext.rise
             && *obs == ext.obs_local
@@ -927,7 +917,6 @@ mod tests {
         near.push(("stopping at failed checks", job_ext(true), failed));
         let pool = MemoryPool::for_command(MemorySize::VERIFY, "--memory");
         near.push(("a charged pool", job_ext(true), caps.charged_to(pool)));
-        near.push(("S up to H", job_ext(true), caps.with_s_up_to_h(true)));
         let work = caps.with_work("7".parse().ok());
         near.push(("the work budget", job_ext(true), work));
         for (what, e, caps) in &near {

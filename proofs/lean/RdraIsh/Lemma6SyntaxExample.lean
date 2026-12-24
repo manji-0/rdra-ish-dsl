@@ -36,7 +36,6 @@ inductive Act' | note | mark | open_ | setf
 
 def S : Sys Ent Ent Col Unit Act' where
   n _ := 1
-  moves _ := false
   cls e := e
   pre
     | .desk => false

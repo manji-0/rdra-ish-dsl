@@ -300,15 +300,15 @@ Every native counterexample replays through the step relation and fails its prop
 it prints. One that does not is a tool bug, `error[LassoFault]`. Every other printed trace
 replays too: a state rule's, an `after` assertion's, an `always`, `stable`, `unchanged`, or
 `precedes` property's, a `can_reach` failure's, a deadlock's, and a `states` view's witness.
-Each replays from an initial state through the run's own steps, on a plain, a reduced, or a
-symmetric run, and on a reduced run each lifted step is checked against the cone's steps in
+Each replays from an initial state through the run's own steps, on a plain or a reduced
+run, and on a reduced run each lifted step is checked against the cone's steps in
 every build. A trace that fails is a tool error with no trace: `error[LiftFault_<check>]` for
 a rule or an assertion, `error[LassoFault]` for a property, and `error[TraceFault_<finding>]`
 for a deadlock, a `can_reach` failure, or a witness. A reduced lasso whose lift fails counts
 as spurious, and the property is decided on the unreduced cone.
 
 A safety `ok` is checked too, where the run allows it. A safety cone's complete run of at
-most 2^20 states and 2^24 moves, plain or reduced and not up to `--symmetry`, is held to a
+most 2^20 states and 2^24 moves, plain or reduced, is held to a
 closure check on its stored states alone. Every initial state must be stored. Every
 successor of every stored state, computed again, must be stored. No state may be stored
 twice. No stored state, and no move from one, may break a rule or `after` assertion the run
@@ -495,30 +495,6 @@ system: `WF_vars(Next)` on the reduced module would not let a behavior stop wher
 loop. So `--with-tlc` compares that run only through the final verdict, against
 `Cone_P_WF` on the full cone.
 
-### Instance symmetry
-
-<!-- constrained-by ./design/instance-symmetry.md -->
-The slots of an entity are interchangeable unless the model tells them apart.
-`verify --symmetry always` (experimental; default `never`, or `symmetry` under `[verify]` in
-`rdra.toml`) stores one state per class of states that differ only in which slot holds which
-row. It runs only a cone that no plain run decides: a safety cone, the cone of an `eventually`
-or `leads_to`, an unreduced `always` cone, and an entity cone whose plain run stopped at the
-memory limit (#370). Such a run prints `about` before its count, the sum of its orbit sizes:
-
-```
-Cone_PaidLeadsToShipped [PaidLeadsToShipped]: not decided (about 31 states, Cone_PaidLeadsToShipped_WF: ok, needs the whole model's WF_vars(Next))
-```
-
-An entity cone runs again up to symmetry only when its plain run stopped with a finding left
-open, in the room the plain run gave back. If that run completes, it decides the cone's
-witnesses, use cases that never run, `.when` arms taken, and deadlocks; if it stops too, the
-plain run's findings stand.
-
-The verdicts are the plain run's. A counterexample, or a deadlock's trace, is lifted back to
-concrete slots and replayed before it prints, so it can name another instance than `never`
-names. Which cones run, what breaks the symmetry, and `RDRA_ISH_SYMMETRY_STATS` are in
-[Instance symmetry](./cli-reference.md#instance-symmetry).
-
 ### Memory, state caps, and threads
 
 <!-- constrained-by ./cli-reference.md#memory-limit -->
@@ -536,7 +512,7 @@ names. Which cones run, what breaks the symmetry, and `RDRA_ISH_SYMMETRY_STATS` 
   memory you can spare ([Memory limit](./cli-reference.md#memory-limit)).
 - **A stopped entity cone gives back its room.** `verify` reads the findings of an entity
   cone that stopped at the limit at once, then frees what it held, so the cones after it can
-  run (#361). Under `--symmetry always` that cone runs again up to symmetry in the same room.
+  run (#361).
 - **State caps.** `verify` has no state cap unless `--max-states <N>` gives one, which caps
   every BFS run. `--max-patterns` stops no `verify` run.
 - **Threads.** `RDRA_JOBS` sets how many cones run at once (default: the cores, at most 8) and
@@ -915,8 +891,8 @@ says how to see it in a run and what to do. The
   reads `not decided` when it found none. See it: `not checked:` on stdout and the
   `warning:` on stderr; `--deny-undecided` fails the run instead. In `check` the stop is the
   error `MemoryCapReached_<E>` or `StateCapReached_<E>`, whose message names the variables the
-  states vary in. What to do: raise `--memory`, narrow the cone by moving a guard that reads
-  another entity, or try `--symmetry always`. The limit does not bound the whole process
+  states vary in. What to do: raise `--memory`, or narrow the cone by moving a guard that
+  reads another entity. The limit does not bound the whole process
   ([Memory, state caps, and threads](#memory-state-caps-and-threads)).
 - **A property its cone cannot decide runs on the whole model under a budget.** See
   [Temporal properties on a cone](#temporal-properties-on-a-cone). See it: `not decided` on the property's line and under `not checked:`, which names the cause

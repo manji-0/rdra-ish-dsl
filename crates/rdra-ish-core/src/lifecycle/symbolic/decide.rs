@@ -1069,7 +1069,7 @@ fn traced_twin(
     explicit: &[StateModelFindings],
 ) {
     use crate::lifecycle::diag::StateDiag;
-    use crate::lifecycle::narrow::{id32, id8};
+    use crate::lifecycle::narrow::id32;
 
     let names = || {
         (sys.entities.iter())
@@ -1160,11 +1160,11 @@ fn traced_twin(
                 .find(|&j| run.states.at(j) == *last)
                 .expect("the trace's last state is one explicit BFS reached");
             let held: Vec<_> = (run.graph().reach_from(id32(idx)).iter())
-                .map(|&j| (run.states.at(j as usize), id8(*k)))
+                .map(|&j| run.states.at(j as usize))
                 .collect();
             let (exists, cell) = (sys.entity(*local).exists, *var);
             assert!(
-                (held.iter()).all(|(s, _)| s.get(sys, exists, *k) == crate::lifecycle::types::Value::PRESENT
+                (held.iter()).all(|s| s.get(sys, exists, *k) == crate::lifecycle::types::Value::PRESENT
                     && s.get(sys, cell, *k) == *value),
                 "shadow: symbolic::witness: on the cone over {:?} a path from the trace's last state moves the stuck slot {k} of {local:?}",
                 names(),

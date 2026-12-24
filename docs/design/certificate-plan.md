@@ -9,7 +9,10 @@ C36) is implemented and measured (**Done**), and so are phase 9 (C26, C27, C30),
 [positive-verdicts.md](./positive-verdicts.md), the closure check of a complete safety run, is
 implemented and measured; it narrows C30 and residual risk 2 for a safety `ok`. So is part of its
 stage 4 and stage 5, the check of a proof's kept set on explored states and the gate on
-`decided_by_proof`, which turn C24 on in users' runs (below). Nothing else here is implemented or measured. Every other cost below is an estimate. Each phase has a measurement as its exit criterion (see
+`decided_by_proof`, which turn C24 on in users' runs (below). Runs up to symmetry were removed on
+2026-12-24 ([instance-symmetry.md](./instance-symmetry.md)), and claims A18 to A23 with them: what
+this note says of them (C16 to C18, C21, the orbit half of C19, the runs up to `H` of C14 and the
+path S) is a record. Nothing else here is implemented or measured. Every other cost below is an estimate. Each phase has a measurement as its exit criterion (see
 [Measurement](#measurement)).
 
 ## 0. Method and vocabulary

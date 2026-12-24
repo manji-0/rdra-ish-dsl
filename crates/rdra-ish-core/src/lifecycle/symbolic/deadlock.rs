@@ -544,7 +544,6 @@ fn stuck_diag(
     (first, steps): (State, Vec<Step>),
 ) -> Result<StateDiag, Stop> {
     let level_of = r.level_of.clone();
-    let slot = id8(k);
     let at = steps.last().map_or(&first, |s| &s.2);
     // The slot is present at `value` at the trace's end and in every state it reaches there.
     let cells = [ts.offset(ts.entity(e).exists) + k, ts.offset(var) + k];
@@ -561,16 +560,16 @@ fn stuck_diag(
         for x in exits {
             let p = project_rows(m, held, &level_of, &exit_cells(ts, x))?;
             let (cells, rows) = &*p;
-            let states: Vec<(State, u8)> = (rows.iter())
+            let states: Vec<State> = (rows.iter())
                 .map(|row| {
                     let mut s = at.clone();
                     for (&c, &v) in cells.iter().zip(row) {
                         s.0[c] = v;
                     }
-                    (s, slot)
+                    s
                 })
                 .collect();
-            out.push(ts.exit_of(var, x, &states));
+            out.push(ts.exit_of(var, x, k, &states));
         }
         Ok(out)
     })?;

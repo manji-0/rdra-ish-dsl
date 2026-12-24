@@ -336,7 +336,7 @@ pub(crate) const PLANTS: [&str; 11] = [
 /// `why`, after a debug or `shadow` build has panicked on it with `shadow:` unless one of
 /// `PLANTS` is planted.
 fn shown(check: &str, why: String) -> String {
-    let planted = PLANTS.iter().any(|p| super::explore::symmetry::dropped(p));
+    let planted = PLANTS.iter().any(|p| crate::lifecycle::planted::dropped(p));
     if cfg!(any(debug_assertions, feature = "shadow")) && !planted {
         panic!("shadow: refcheck::{check}: {why}");
     }

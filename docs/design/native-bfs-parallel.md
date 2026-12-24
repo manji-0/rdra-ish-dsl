@@ -21,6 +21,10 @@ Status (2026-11-26): 3.1 is done; 3.2 and 3.3 are open.
   carried as a target of its own; 3.3's exit (a quarter) stands.
 - **Open on #296.** 3.2's shared helper pool and its sweep (`Helpers::take` still gives one
   run every free helper). 3.3.
+- **Removed since.** The run up to instance symmetry, on 2026-12-24
+  ([instance-symmetry.md](./instance-symmetry.md)): what this note says of canonical forms,
+  orbits, `OrbitSelf`, `run_orbits` and `--symmetry always`, [Symmetry](#symmetry) included,
+  is a record.
 - **Superseded.** The helper default `available_parallelism() - 1` of
   [Helpers by need and the jobs cap](#helpers-by-need-and-the-jobs-cap), by the owner's
   `max(4, cores / 3)` of 2026-11-26

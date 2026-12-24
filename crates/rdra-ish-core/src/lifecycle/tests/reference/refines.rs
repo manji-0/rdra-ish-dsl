@@ -596,9 +596,7 @@ fn a_comparison_by_column_name_is_caught() {
     let (_, wrong, _) = differential(0);
     assert!(wrong.is_empty(), "{wrong:#?}");
     let (_, wrong, _) =
-        crate::lifecycle::explore::symmetry::witnesses::dropping("refines_same_by_name", || {
-            differential(0)
-        });
+        crate::lifecycle::planted::dropping("refines_same_by_name", || differential(0));
     assert!(
         wrong
             .iter()
@@ -620,7 +618,7 @@ fn dump_refinement_pairs() {
     // Pairs with an invariant, those z3 ran on, and those it establishes for any number of rows.
     let (mut invariants, mut proved, mut by_z3) = (0, 0, 0);
     // A planted fault of the Rust code for the comparison to find (`RDRA_LEAN_REFINES_PLANT`,
-    // as `symmetry::dropped` names it), applied to every pair.
+    // as `planted::dropped` names it), applied to every pair.
     let plant = std::env::var("RDRA_LEAN_REFINES_PLANT").ok();
     let mut take = |name: &str,
                     low: &SemanticModel,
@@ -629,9 +627,7 @@ fn dump_refinement_pairs() {
                     planted: bool,
                     prove: bool| {
         let got = match &plant {
-            Some(p) => crate::lifecycle::explore::symmetry::witnesses::dropping(p, || {
-                line(name, low, high, b, prove)
-            }),
+            Some(p) => crate::lifecycle::planted::dropping(p, || line(name, low, high, b, prove)),
             None => line(name, low, high, b, prove),
         };
         match got {

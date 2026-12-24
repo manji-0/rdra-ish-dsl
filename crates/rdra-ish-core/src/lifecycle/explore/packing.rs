@@ -2,8 +2,8 @@
 //! byte per cell, each cell holding a value under its domain's size; the store keeps each cell
 //! in the fewest bits its domain needs, `ceil(log2(size))`, end to end, so a state of 30 to 60
 //! bytes is kept in 6 to 12. Everything outside the store reads the bytes, as before: `Bfs`
-//! packs a state as it admits it, after #212's canonical form is computed on the bytes, and a
-//! reader unpacks the states it reads, or reads one cell (`Packing::cell`).
+//! packs a state as it admits it, and a reader unpacks the states it reads, or reads one cell
+//! (`Packing::cell`).
 //!
 //! A state of up to `FAST_CELLS` cells packs and unpacks through 64-bit words, each cell at a
 //! bit offset worked out once, with no branch that depends on the widths (`pack_words`,

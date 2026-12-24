@@ -72,7 +72,7 @@ impl TransitionSystem {
             s_steps.extend(path);
         }
         Ok(SPath {
-            steps: walk.concrete(&s0, s_steps)?,
+            steps: s_steps,
             s0,
             level,
         })

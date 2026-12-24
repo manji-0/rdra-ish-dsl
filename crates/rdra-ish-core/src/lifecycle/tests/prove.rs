@@ -213,7 +213,7 @@ forbidden(Item, n == 2)
 /// proves nothing and says why.
 #[test]
 fn a_planted_fault_in_the_proof_proves_nothing() {
-    use crate::lifecycle::explore::symmetry::witnesses::dropping;
+    use crate::lifecycle::planted::dropping;
     let Some(z3) = z3() else { return };
     let ts = system_from(FILL, Bounds::VERIFY);
     let rules: Vec<usize> = (0..ts.invariants().len()).collect();
@@ -263,7 +263,7 @@ fn a_planted_fault_in_the_proof_proves_nothing() {
 /// encoding loses a step the explorer makes) is caught, and the proof then proves nothing.
 #[test]
 fn a_narrowed_step_proves_nothing() {
-    use crate::lifecycle::explore::symmetry::witnesses::dropping;
+    use crate::lifecycle::planted::dropping;
     let Some(z3) = z3() else { return };
     let model = model_from(FILL);
     let ts = TransitionSystem::build(&model, Bounds::VERIFY, &Scope::ALL).ts;

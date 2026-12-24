@@ -26,10 +26,8 @@ use super::edges::{StepEnds, Steps};
 use super::probe::{Dedup, Numbering, Probe, Probes, Shared};
 use super::step_cache::StepCache;
 use super::store::binding_bytes;
-use super::symmetry::{Canon, Canonical, Group};
 use super::{
-    Bfs, Bindings, Caps, Checks, EdgeNums, EntityView, Moves, Reach, States, Threads, Unpacked,
-    Violated,
+    Bfs, Bindings, Caps, Checks, EntityView, Moves, Reach, States, Threads, Unpacked, Violated,
 };
 
 #[cfg(feature = "shadow")]
@@ -98,7 +96,6 @@ struct Expanded {
 /// What a thread that expands chunks reuses from one chunk to the next.
 #[derive(Default)]
 struct Scratch {
-    canon: Canon,
     dedup: Dedup,
     /// A chunk read and done with, whose buffers the next chunk this thread expands is
     /// written into: a chunk's moves take a few hundred kilobytes, which a fresh `Expanded`
@@ -113,14 +110,11 @@ struct Scratch {
 #[derive(Clone, Copy)]
 struct Expander<'a> {
     ts: &'a TransitionSystem,
-    /// The group a run up to symmetry canonicalizes successors under.
-    group: Option<&'a Group>,
     numbering: &'a Numbering,
 }
 
-/// The moves from a run of states, under symmetry each successor's canonical form beside it,
-/// and each move's `Probe` and binding number: the expanding thread canonicalizes, packs,
-/// hashes and numbers, so the reader only looks these up.
+/// The moves from a run of states, and each move's `Probe` and binding number: the expanding
+/// thread packs, hashes and numbers, so the reader only looks these up.
 fn expand(
     expander: Expander,
     states: &States,
@@ -154,11 +148,7 @@ fn expand(
 
 /// `expand` into `out`, whose buffers are emptied first and keep their allocations.
 fn expand_into(
-    Expander {
-        ts,
-        group,
-        numbering,
-    }: Expander,
+    Expander { ts, numbering }: Expander,
     states: &States,
     range: Range<usize>,
     scratch: &mut Scratch,
@@ -172,7 +162,7 @@ fn expand_into(
     } = out;
     moves.clear();
     ends.clear();
-    probes.reuse(states.packed_width(), group.is_some());
+    probes.reuse(states.packed_width());
     let Some(mut next) = states.get(range.start).map(Unpacked::into_state) else {
         return;
     };
@@ -184,9 +174,6 @@ fn expand_into(
         let from = moves.len();
         states.read_into(i, &mut at.0);
         ts.moves_cached_into(&at, &mut next, &mut scratch.steps, moves);
-        if let Some(group) = group {
-            moves.canonicalize(ts, group, &mut scratch.canon, from);
-        }
         probes.read(states, i, &at, moves, from, &mut scratch.dedup);
         probes.number_bindings(numbering, moves, from);
         ends.push(moves.len());
@@ -594,12 +581,7 @@ impl Recent {
 }
 
 impl<'t> Bfs<'t, '_> {
-    pub(super) fn new(
-        ts: &'t TransitionSystem,
-        caps: Caps,
-        checks: &Checks,
-        group: Option<&'t Group>,
-    ) -> Self {
+    pub(super) fn new(ts: &'t TransitionSystem, caps: Caps, checks: &Checks) -> Self {
         let probing = Probing::of_build();
         let invariants: Vec<usize> = (0..ts.invariants.len())
             .filter(|&i| checks.reads(&ts.invariants[i].name))
@@ -637,11 +619,6 @@ impl<'t> Bfs<'t, '_> {
             charge: caps.memory.map(Charge::new),
             peak_admitted: 0,
             layers: Default::default(),
-            group,
-            canon: Canon::default(),
-            orbit_self: EdgeNums::default(),
-            orbits: Default::default(),
-            perms: None,
         }
     }
 
@@ -690,20 +667,6 @@ impl<'t> Bfs<'t, '_> {
         }
     }
 
-    /// `s` as the run stores it: its canonical form under symmetry, else itself.
-    fn stored(&mut self, s: &StateSlice) -> (State, Canonical) {
-        let mut out = s.to_owned();
-        let found = match self.group {
-            Some(g) => {
-                let found = self.canon.canonical(g, &s.0, &mut out.0);
-                super::symmetry::check(self.ts, g, &s.0, &out.0, found);
-                found
-            }
-            None => Canonical::PLAIN,
-        };
-        (out, found)
-    }
-
     /// Explores with `threads` workers; the run is the same with any number.
     pub(super) fn go(&mut self, threads: Threads) {
         let ts = self.ts;
@@ -721,15 +684,13 @@ impl<'t> Bfs<'t, '_> {
                     }
                 }
             }
-            let (s, found) = self.stored(&s);
-            if !self.admit(&s, None, found) || self.stop_if_all_failed() {
+            if !self.admit(&s, None) || self.stop_if_all_failed() {
                 return;
             }
         }
         let numbering = Numbering::of(ts);
         let expander = Expander {
             ts,
-            group: self.group,
             numbering: &numbering,
         };
         let probing = self.probing;
@@ -846,45 +807,15 @@ impl<'t> Bfs<'t, '_> {
                 .id_numbered(&mut reading.ids, number, act, params);
             let probe = probes.probe(i);
             if probe == Probe::Loop {
-                // A concrete self-loop: its permutation is the identity.
-                if let Some(perms) = &mut self.perms {
-                    perms.push_identity();
-                }
                 self.push(from, from, act, binding, s2, false);
                 continue;
             }
             self.check_after(from, act, params, s2);
-            // Under symmetry the run stores the successor's canonical form; a move into the
-            // class of its own source is an orbit self-edge, a real step stored as a loop.
-            // An annotated run keeps the permutation beside the edge pushed below; a plain run
-            // reads nothing more per move (`Bfs::perms`). A run a cap stops here keeps one more
-            // permutation than edges, which `bfs_on` drops.
-            let (key, found) = match self.group {
-                Some(_) => {
-                    if let Some(perms) = &mut self.perms {
-                        perms.push(moves.perm(i));
-                    }
-                    moves.canonical(i)
-                }
-                None => (next, Canonical::PLAIN),
-            };
-            let key = StateSlice::new(key);
-            if probe == Probe::OrbitSelf {
-                self.orbit_self.push(self.steps.moves());
-                // The key is the source: the stored target of the loop. The step's
-                // after-asserts were read on its concrete successor above.
-                if !self.step(from, from, act, binding, key) {
-                    return false;
-                }
-                continue;
-            }
-            let Some(to) = self.resolve(chunk, i, at, key, found, binding, reading, recent) else {
+            let Some(to) = self.resolve(chunk, i, at, s2, binding, reading, recent) else {
                 return false;
             };
             reading.resolved[i] = to;
-            // The stored target: under symmetry the canonical form, which an after-assert
-            // step's rows read as they read the concrete one.
-            if !self.step(from, to, act, binding, key) {
+            if !self.step(from, to, act, binding, s2) {
                 return false;
             }
         }
@@ -901,13 +832,12 @@ impl<'t> Bfs<'t, '_> {
         i: usize,
         at: usize,
         key: &StateSlice,
-        found: Canonical,
         binding: u32,
         reading: &mut Reading,
         recent: bool,
     ) -> Option<u32> {
-        // The successor packed as the store keeps it, by the thread that expanded it: a
-        // plain run's patched from the source's packed row, a canonical form packed whole.
+        // The successor packed as the store keeps it, by the thread that expanded it,
+        // patched from the source's packed row.
         let (packed, hash) = chunk.probes.packed(i);
         match chunk.probes.probe(i) {
             Probe::Hit(to) => {
@@ -932,7 +862,7 @@ impl<'t> Bfs<'t, '_> {
                 None => {
                     let to = id32(self.states.len());
                     let parent = Some((id32(at), binding));
-                    if !self.admit_packed(key, packed, hash, parent, found) {
+                    if !self.admit_packed(key, packed, hash, parent) {
                         return None;
                     }
                     match reading.record {
@@ -999,12 +929,12 @@ impl<'t> Bfs<'t, '_> {
 
     /// Adds a new state; false when the state cap or the memory limit stops the run.
     /// `parent` is the source and the binding of the move that reaches it, pushed next.
-    fn admit(&mut self, s: &StateSlice, parent: Option<(u32, u32)>, found: Canonical) -> bool {
+    fn admit(&mut self, s: &StateSlice, parent: Option<(u32, u32)>) -> bool {
         let mut packed = std::mem::take(&mut self.packed);
         self.states.pack(s, &mut packed);
         let hash = super::arena::hash(&packed);
         let admitted = (self.seen.find_hashed(&self.states, &packed, hash, s)).is_some()
-            || self.admit_packed(s, &packed, hash, parent, found);
+            || self.admit_packed(s, &packed, hash, parent);
         self.packed = packed;
         admitted
     }
@@ -1017,7 +947,6 @@ impl<'t> Bfs<'t, '_> {
         packed: &[u8],
         hash: u64,
         parent: Option<(u32, u32)>,
-        found: Canonical,
     ) -> bool {
         // A state's number is a `u32` below `u32::MAX`, which marks a move not yet resolved
         // (`Reading::resolved`) and a component not yet numbered: past that the run stops as
@@ -1091,7 +1020,6 @@ impl<'t> Bfs<'t, '_> {
             return false;
         }
         self.check_invariants(s, packed, parent.map(|(p, _)| p), id32(self.states.len()));
-        self.orbits.admit(found);
         self.states.push_packed(packed, s);
         self.seen
             .insert_hashed(&self.states, id32(self.states.len()) - 1, hash);

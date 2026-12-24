@@ -25,8 +25,6 @@ use super::Moves;
 pub(super) enum Probe {
     /// The successor is the source: a self-loop, which the reader stores without a lookup.
     Loop,
-    /// Under symmetry: the successor's canonical form is the source, an orbit self-edge.
-    OrbitSelf,
     /// The successor is state `i`, admitted before the chunk was handed out: found in the
     /// run's table (`Shared`), its row compared.
     Hit(u32),
@@ -38,8 +36,8 @@ pub(super) enum Probe {
 }
 
 /// Per move of a chunk, in move order: its `Probe`, and for a `SameAs` or a `Miss` the
-/// successor packed as the store keeps it (its canonical form under symmetry) and that
-/// packing's hash. A loop's packed bytes and hash are zero.
+/// successor packed as the store keeps it and that packing's hash. A loop's packed bytes and hash
+/// are zero.
 #[derive(Default)]
 pub(super) struct Probes {
     probe: Vec<Probe>,
@@ -48,8 +46,6 @@ pub(super) struct Probes {
     /// Per move: its binding's number, `Numbering::NONE` for none.
     number: Vec<u32>,
     width: usize,
-    /// The run is up to symmetry: a move's key is its successor's canonical form.
-    canonical: bool,
     /// The states the moves were probed against: those below this number (`Shared`), none
     /// when it is 0. A `Miss` is none of them.
     published: usize,
@@ -76,23 +72,21 @@ pub(super) struct Shared {
 
 impl Probes {
     /// Empties `self` for a new chunk, its buffers keeping their allocations: no moves yet,
-    /// of successors packed into `width` bytes; under symmetry (`canonical`) each move is
-    /// keyed by its successor's canonical form.
-    pub(super) fn reuse(&mut self, width: usize, canonical: bool) {
+    /// of successors packed into `width` bytes.
+    pub(super) fn reuse(&mut self, width: usize) {
         let Probes {
             probe,
             hash,
             packed,
             number,
             width: w,
-            canonical: c,
             published,
         } = self;
         probe.clear();
         hash.clear();
         packed.clear();
         number.clear();
-        (*w, *c, *published) = (width, canonical, 0);
+        (*w, *published) = (width, 0);
     }
 
     /// Whether `self` and `other` read the same of every move, field by field.
@@ -102,8 +96,7 @@ impl Probes {
             && self.hash == other.hash
             && self.packed == other.packed
             && self.number == other.number
-            && (self.width, self.canonical, self.published)
-                == (other.width, other.canonical, other.published)
+            && (self.width, self.published) == (other.width, other.published)
     }
 
     /// The states the moves were probed against: those below this.
@@ -137,7 +130,7 @@ impl Probes {
     }
 
     /// Reads the moves of `moves` from `from` on, which all leave `states[at]`, unpacked in
-    /// `source`; under symmetry their canonical forms are computed. `dedup` holds the earlier
+    /// `source`. `dedup` holds the earlier
     /// moves of the chunk.
     pub(super) fn read(
         &mut self,
@@ -161,19 +154,8 @@ impl Probes {
                 continue;
             }
             let out = &mut self.packed[start..];
-            if self.canonical {
-                let (key, _) = moves.canonical(i);
-                if key == &source.0[..] {
-                    self.probe.push(Probe::OrbitSelf);
-                    self.hash.push(0);
-                    continue;
-                }
-                states.pack_into(StateSlice::new(key), out);
-            } else {
-                // A plain run's key is the successor itself: patch the source's packed row with
-                // the cells the move changed.
-                states.patch(at, source, StateSlice::new(next), out);
-            }
+            // The source's packed row, patched with the cells the move changed.
+            states.patch(at, source, StateSlice::new(next), out);
             let h = hash(out);
             self.hash.push(h);
             let packed = &self.packed;

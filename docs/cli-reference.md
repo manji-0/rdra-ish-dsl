@@ -890,7 +890,6 @@ instances = { Loan = 4 }
 [verify]                            # verify and export --kind tla
 memory = "20GiB"
 instances = { Loan = 4 }
-symmetry = "always"
 work = 1000000000
 ```
 
@@ -900,7 +899,6 @@ work = 1000000000
 | `[dependencies]` | any | Parsed and not used yet. |
 | `[check]`, `[verify]` | `memory` | The command's [memory limit](#memory-limit), a size such as `4GiB`. |
 | `[check]`, `[verify]` | `instances` | Per-entity slot counts, `1..=255`; see [Per-entity instance counts](#per-entity-instance-counts). |
-| `[verify]` | `symmetry` | `never` or `always`; see [Instance symmetry](#instance-symmetry). Under `[check]` it is accepted but not read, and `verify` warns about it. |
 | `[verify]` | `work` | The symbolic engine's [work budget](#work-budget), a whole number of units above 0. Under `[check]` it is accepted but not read, and `verify` warns about it. |
 | `[code]` | `obligations`, `rust`, `go`, `ts` | See [The code tables](#the-code-tables). |
 | `[code]` | `ceilings` | The ceiling constants of the generated code; see [Ceilings](#ceilings). |
@@ -908,7 +906,8 @@ work = 1000000000
 A flag overrides its key. Every loading command exits 1, naming `rdra.toml` and the line, on a
 malformed file, a missing `[model] name`, an unknown table or key (a misspelled `[verfiy]`;
 only `[dependencies]` is free-form), a `memory` that is not a [size](#memory-limit), a `work`
-that is not a whole number above 0, or an `instances` count outside `1..=255`:
+that is not a whole number above 0, an `instances` count outside `1..=255`, or the removed
+`symmetry`:
 
 ```
 Error: /work/shop/rdra.toml:3: unknown field `verfiy`, expected one of `model`, `dependencies`, `check`, `verify`, `code`
@@ -1082,50 +1081,6 @@ rdra-ish verify model/ --instance-count 1 --instances Loan=3 --instances Room=3
   --instances Loan=4 gives it 4)`. `.at_least(3, Loan)` and `.exactly(3, Loan)` with fewer
   slots draw the `CountAboveBound` warning with the same flag (see
   [Counted quantifiers](./language-reference.md#counted-quantifiers)).
-
-### Instance symmetry
-<!-- constrained-by ./design/instance-symmetry.md -->
-
-The slots of an entity are interchangeable unless the model tells them apart: two states
-that differ only in which slot holds which row reach the same verdicts. `verify --symmetry
-always` (experimental) stores one state per class of such states, an orbit, so a cone that
-outgrows the memory limit slot by slot can finish. [The design](./design/instance-symmetry.md)
-has the group, the canonical form, and the soundness of each check.
-
-```sh
-rdra-ish verify samples/clinic-ops --instance-count 3 --memory 8GiB --symmetry always
-```
-
-```text
-Cone_Inv_Encounter_2 [Inv_Encounter_2]: ok (about 820M states)
-```
-
-- **Which cones.** The safety cones (on a reduced cone, up to the group of its T rows, and
-  its sub-lifecycle up to the group that keeps what the quotient reads), the cones of
-  `always` properties left unreduced, the cones of `eventually` and `leads_to` (`.fair`
-  included), and entity cones whose plain run stops at the memory limit. A cone that a
-  complete plain run decides keeps that result and prints what `never` prints. Runs are
-  judged alone, so `RDRA_JOBS` does not change the output. A cone whose group moves no row
-  runs as under `never`.
-- **The line.** `(about <m> states)`: the sum of the orbit sizes, to two figures. It counts
-  every image of a stored state, reachable or not, so it can exceed what a plain run stores.
-- **Counterexamples and deadlock traces** name concrete slots: the path is lifted back
-  through every permutation the run applied and replayed through the step relation before it
-  prints. A trace that does not replay is a tool bug and stops the run. A deadlock's trace
-  may name another instance than `never` names.
-- **Branch cap.** Past 4096 branches of the canonical form, a state is stored without it.
-  The verdict stands, an orbit may be stored twice, and the line adds `note: <n> states stored
-  without their canonical form (branch cap); the count is an upper bound`.
-- **What breaks the symmetry** of an entity, which then keeps its slots fixed while the
-  others permute: a comparison that orders row ids, a row id compared with a literal or
-  another value, a key set to a literal row or chosen among some rows, a start that pins a
-  slot, a creation that leaves a key at its first row, too many arrangements of rows that name
-  each other. `RDRA_ISH_SYMMETRY_STATS=1` prints, per run up to symmetry, the orbits, the
-  estimate, the states the branch cap cut, and each entity left out with the reason
-  (`Item (a comparison orders its row ids)`); per stopped entity cone, the plain run's stop
-  and the orbits of its symmetric run.
-- **Shared runs.** A cone run up to symmetry stops once every check has failed, and decides
-  nothing for the other passes.
 
 ### Memory limit
 <!-- constrained-by #project-manifest -->
@@ -1880,7 +1835,7 @@ rdra-ish verify <INPUTS...> [--format text|json]
                 [--with-tlc [--tlc-jar <PATH>] [--tlc-jobs <N>] [--tlc-workers <N>]
                 [--plan <FILE>]] [-o <DIR>]
                 [--instance-count <N>] [--instances <ENTITY=N>]... [--int-range-max <N>]
-                [--max-states <N>] [--max-patterns <N>] [--memory <SIZE>] [--symmetry never|always]
+                [--max-states <N>] [--max-patterns <N>] [--memory <SIZE>]
                 [--work <UNITS>]
                 [--temporal-budget <SECS>] [--deny-undecided] [--certify] [--havoc-split]
                 [--no-refines-skip] [--no-prove | [--prove] [--deny-unproved] [--z3 <PATH>]]
@@ -1899,7 +1854,6 @@ rdra-ish verify <INPUTS...> [--format text|json]
 | `--max-states <N>` | none | State cap of every BFS run (entity, safety, and property cones, `_Full` and `_WF` included, and the whole-model run). A run past it is `not decided`. One BFS run numbers at most 4294967295 states (`u32::MAX`), whatever the cap; [the symbolic engine](./design/symbolic-engine.md) decides an entity cone past that, up to the cap, and leaves a cone past the cap to BFS. Under `--with-tlc` TLC's whole-model run keeps 2,097,152 states without it; its cone runs have no cap. |
 | `--max-patterns <N>` | `256` | Accepted for scripts; no `verify` run builds an entity view, so it stops nothing. |
 | `--memory <SIZE>` | `memory` under `[verify]`, else `20GiB` | BFS and the symbolic engine take all of it; under `--with-tlc`, half, and the TLC runs the rest (at least `64MiB`). See [Memory limit](#memory-limit). |
-| `--symmetry` | `symmetry` under `[verify]`, else `never` | Experimental. `always` explores cones up to instance symmetry; see [Instance symmetry](#instance-symmetry). |
 | `--work <UNITS>` | `work` under `[verify]`, else `500000000` on a cone and `100000000` on the sub-lifecycle that reduces one | What the symbolic engine may spend on one cone before it leaves the cone to BFS. Raise it when a `not decided` line names the work budget. See [Work budget](#work-budget). |
 | `--temporal-budget <SECS>` | `300` | Seconds a property's whole-model run gets when its cone does not decide it. [The symbolic engine](./design/symbolic-engine.md#liveness-on-sets) tries first, on at most 1,000,000 units of [work](#work-budget) for each of these seconds, and BFS then gets all the seconds where it does not decide. When BFS stops, the search of its states for a counterexample of an `eventually` or a `leads_to` gets the same seconds again, for each property. Past them (or `--max-states`, or `--memory`) the property is `not decided` unless a counterexample was found. Under `--with-tlc`, TLC's whole-model run gets the same. |
 | `--deny-undecided` | off | Exit 1 when a finding is left undecided: a property past the budget, or a check, state, deadlock, or use case a cone left at a cap. What `--buc` or `--entity` leaves open does not count. |
@@ -2104,7 +2058,7 @@ cones of `stable`, `unchanged`, `precedes` and `can_reach`, and a whole-model ru
 Under `-o` and `--with-tlc` every cone runs whole, since TLC checks the cone itself, so the counts
 there can be larger than those of a plain `verify`. There a safety cone that every other route
 leaves undecided gets one more try on its value classes: BFS stopped at `--max-states` or
-`--memory`, and the havoc split, the run up to symmetry and the proof did not decide it either.
+`--memory`, and the havoc split and the proof did not decide it either.
 The line of a cone the retry decides prints both counts when the engine can count the cone:
 
 ```text
@@ -2985,19 +2939,17 @@ For developers. These change only diagnostics or turn an optimisation off; the v
 
 | Variable | Effect |
 |---|---|
-| `RDRA_ISH_SYMMETRY_STATS` | Per run up to symmetry, a stderr line of orbits, estimate, branch-cap cuts, and entities left out; see [Instance symmetry](#instance-symmetry). |
 | `RDRA_ISH_CLOSURE_STATS` | Per safety cone's complete run, a `closure:` stderr line of its states, the moves it read, what the closure check found, and how long the check took; see [What verify checks](./formal-verification.md#what-verify-checks). |
 | `RDRA_ISH_CLASSES_STATS` | A `classes:` stderr line per safety cone the [value-classes](#value-classes) retry looked at: `none` (no column to lump), `past_stop` (the engine counted the rewritten cone past where the cone's run stopped), `undecided`, or `decided by=set\|bfs states=<n> lumped=<column>:<values>-><classes>,...`, with its time. |
 | `RDRA_ISH_WF_REDUCED_STATS` | A stderr line per `WF_vars(Next)` run on a reduced cone. |
 | `RDRA_ISH_HAVOC_STATS` | Under `verify --havoc-split`, a `havoc-stats:` stderr line per safety cone: per group of checks its cut (party or writer), the size of the kept side `K` and of `W`, or the check that needs every var of the cone, which leaves it whole; and one per candidate counterexample of a havoc system: the check, the vars, and the use cases its trace runs. |
 | `RDRA_ISH_SPLIT_STATS` | A `split-stats:` stderr line per cone the reduction tries whose sub-lifecycle reads back a var of the target side that is not monotone: the size of T in the reduction's split, the size it would have if those reads were checked against a havoc of T, and the vars read back (#682). |
-| `RDRA_ISH_REDUCTION_SHAPE_STATS` | Test only: a `reduction-shape:` stderr line per reduction built, with its nesting depth, whether S ran up to `H`, the params on a stub bound to any slot (`scripts/reduction-diff.py` reads it), and the folds whose bits the check of Lemma 6's step (a) enumerated, found too large, or left as node folds (`exact_enumerated`, `exact_too_large`, `exact_linked`). |
+| `RDRA_ISH_REDUCTION_SHAPE_STATS` | Test only: a `reduction-shape:` stderr line per reduction built, with its nesting depth, the params on a stub bound to any slot (`scripts/reduction-diff.py` reads it), and the folds whose bits the check of Lemma 6's step (a) enumerated, found too large, or left as node folds (`exact_enumerated`, `exact_too_large`, `exact_linked`). |
 | `RDRA_ISH_TEST_QUOTIENT_HITS` | Test only: a `quotient-hits:` stderr line of how many cones took a shared quotient. |
 | `RDRA_ISH_NO_QUOTIENT_CACHE` | Do not share quotients between cones. |
 | `RDRA_ISH_NO_REDUCE` | Do not reduce cones to their quotient. |
 | `RDRA_ISH_NO_WF_REDUCED` | Do not run `WF_vars(Next)` on a reduced cone first. |
-| `RDRA_ISH_FORCE_ORBITS` | Test only: under `--symmetry always`, run every eligible job up to symmetry, sharing nothing. |
-| `RDRA_ISH_SYMBOLIC` | `0` turns off [the symbolic engine](./design/symbolic-engine.md), which is on by default, and leaves every cone to explicit BFS, for comparing the two and for debugging. The engine computes each cone's reachable set, plain or reduced, by MDD saturation and decides from it, without BFS, a cone with no finding whose checks it reads. A cone it gives up on, past its call budget or its cost guard, or with a finding, runs BFS. A cone the cost guard stops runs BFS up to 8,000,000 states (`RDRA_ISH_SYMBOLIC_COST_CAP`), or less where its store would not fit within half the room `--memory` leaves BFS; a run those caps stop goes back to the engine, which decides it without the guard. The output is the same either way, except in two cases. At the memory limit: the engine keeps every decision it certifies, so a cone that stops at `--memory` with the engine off may get its verdict with it on, and a cone the engine decides holds no store, so the cones after it have more room and may finish. Past 4294967295 states (`u32::MAX`), the most one BFS run numbers: the engine decides such a cone, up to `--max-states`, where explicit BFS stops at that limit or at `--memory`. Where BFS cannot finish a cone (past 100,000,000 states, which BFS takes about ten minutes or more on, or a store past half the room `--memory` leaves it, read off the engine's set), the engine also decides a safety cone `verify` runs in the entity pass for both, and one the safety pass runs alone, unless it may run up to instance symmetry (`--symmetry always`) or has a havoc split (`--havoc-split`), and prints a vacuous rule, a state no state holds and an arm never taken itself; where BFS can finish them those run BFS, and when BFS stops at `--memory` all the same the engine decides them as one BFS cannot finish. The route depends on `--memory`, never on the machine or the time. Its call budget grows with the count, from 50,000 calls to one per 5,000 states, up to 10,000,000. A reduction's sub-lifecycle the engine counts past that limit without classifying it leaves its cone unreduced, without an explicit run of it. A reduction's sub-lifecycle S whose explicit run passes 50,000 states (`RDRA_ISH_SYMBOLIC_PARTITION_ABOVE`) is handed to the engine, which reads the reduction's classes off S's set instead, under a cost guard on the nodes it makes; an S the guard stops runs explicitly under the caps of a cone the guard stopped, up to 8,000,000 states, and past them the engine reads its classes without the guard. Classes read off the engine's set have the same counts but other class numbers and representatives, so TLA+ tables and lifted traces may differ from a run with the engine off. Several samples have an S past 50,000 states at their `// expect` flags ([Which route an S takes](./design/symbolic-engine.md#which-route-an-s-takes)). With the engine off, the [value-classes](#value-classes) retry of a run under `-o` or `--with-tlc` still counts the cone and its value classes with it, so its line is the same; it decides the rewritten cone by explicit BFS. |
+| `RDRA_ISH_SYMBOLIC` | `0` turns off [the symbolic engine](./design/symbolic-engine.md), which is on by default, and leaves every cone to explicit BFS, for comparing the two and for debugging. The engine computes each cone's reachable set, plain or reduced, by MDD saturation and decides from it, without BFS, a cone with no finding whose checks it reads. A cone it gives up on, past its call budget or its cost guard, or with a finding, runs BFS. A cone the cost guard stops runs BFS up to 8,000,000 states (`RDRA_ISH_SYMBOLIC_COST_CAP`), or less where its store would not fit within half the room `--memory` leaves BFS; a run those caps stop goes back to the engine, which decides it without the guard. The output is the same either way, except in two cases. At the memory limit: the engine keeps every decision it certifies, so a cone that stops at `--memory` with the engine off may get its verdict with it on, and a cone the engine decides holds no store, so the cones after it have more room and may finish. Past 4294967295 states (`u32::MAX`), the most one BFS run numbers: the engine decides such a cone, up to `--max-states`, where explicit BFS stops at that limit or at `--memory`. Where BFS cannot finish a cone (past 100,000,000 states, which BFS takes about ten minutes or more on, or a store past half the room `--memory` leaves it, read off the engine's set), the engine also decides a safety cone `verify` runs in the entity pass for both, and one the safety pass runs alone, unless it has a havoc split (`--havoc-split`), and prints a vacuous rule, a state no state holds and an arm never taken itself; where BFS can finish them those run BFS, and when BFS stops at `--memory` all the same the engine decides them as one BFS cannot finish. The route depends on `--memory`, never on the machine or the time. Its call budget grows with the count, from 50,000 calls to one per 5,000 states, up to 10,000,000. A reduction's sub-lifecycle the engine counts past that limit without classifying it leaves its cone unreduced, without an explicit run of it. A reduction's sub-lifecycle S whose explicit run passes 50,000 states (`RDRA_ISH_SYMBOLIC_PARTITION_ABOVE`) is handed to the engine, which reads the reduction's classes off S's set instead, under a cost guard on the nodes it makes; an S the guard stops runs explicitly under the caps of a cone the guard stopped, up to 8,000,000 states, and past them the engine reads its classes without the guard. Classes read off the engine's set have the same counts but other class numbers and representatives, so TLA+ tables and lifted traces may differ from a run with the engine off. Several samples have an S past 50,000 states at their `// expect` flags ([Which route an S takes](./design/symbolic-engine.md#which-route-an-s-takes)). With the engine off, the [value-classes](#value-classes) retry of a run under `-o` or `--with-tlc` still counts the cone and its value classes with it, so its line is the same; it decides the rewritten cone by explicit BFS. |
 | `RDRA_ISH_SYMBOLIC_ORDER` | `actions` lays every system out in the order FORCE computes from its actions' read and write sets alone, for comparing orders and for debugging. By default the engine starts in that order or in the one FORCE computes from the cells each binding of an action reads and writes, whichever makes the actions' read and write sets span fewer levels, and past its cost guard it gives the other orders two turns each, within one work budget, and then the most promising one the rest, until one closes the set ([Variable order](./design/symbolic-engine.md#variable-order)). The order changes no count: a cone the engine decides in one order has the same count and verdict in another, and the order decides only how long it takes, how much memory it holds, and so whether it ends within the work budget and the pool. |
 | `RDRA_ISH_SYMBOLIC_PARTITION_ABOVE` | The fewest states of S past which the engine reads the reduction's classes off S's set (default 50,000), where its cost guard lets it; an S the guard stops runs explicitly up to 8,000,000 states (`RDRA_ISH_SYMBOLIC_COST_CAP`), or this count if it is larger, and past them takes the engine's route without the guard. `0` sends every S that way, to check that the counts do not change. |
 | `RDRA_ISH_SYMBOLIC_BFS_CAP` | The most states BFS gets a cone or an S at, where the engine could take it (default 100,000,000, at most 4294967295): one a later pass reads, one with a finding no trace shows, and, within the cost cap, one the cost guard stopped. Past it, or past half the room `--memory` leaves BFS, the engine takes the run. For tests that send a small run past it. A BFS run that stops at `--memory` within it sends the cone back to the engine too. |
@@ -3007,8 +2959,7 @@ For developers. These change only diagnostics or turn an optimisation off; the v
 | `RDRA_ISH_SYMBOLIC_SPLIT` | `0` learns each T action of a reduced cone whose steps can move the class (a non-steady one) whole: on its reads plus the class key, through the move generator with `recanon`. By default the engine learns such an action on its own reads, with no `recanon`, and reads the class part of its moves off the reduction's rise table, joining the two relations ([The recanon split](./design/symbolic-engine.md#the-recanon-split)). The set, its count and every verdict are the same either way; whole, the engine asks the move generator far more projections, so its call budget stops it on cones it decides by default, such as food-permit-ops' reduced cone of 166,571,283 states at `--entity PermitApplication --instance-count 3`. For comparing and debugging. |
 | `RDRA_ISH_SYMBOLIC_STATS` | Unless `RDRA_ISH_SYMBOLIC=0`, a `symbolic:` stderr line per cone run: whether the engine decided the cone (its count and its work, `work=`) or why it ran BFS (`fallback=`, `gave_up_cost` for the cost guard), with the engine's time. After `gave_up_cost` a `capped states=… room_mib=… ran=… past=…` line gives the caps BFS ran the cone or the S under (the most states and the room in MiB), the states it reached, and whether the caps stopped it (`past`); then the engine's second line carries `guard=off`, and after a BFS run that stopped at `--memory` it carries `guard=off at=memory_limit`. A cone the engine ran beside BFS prints whether it finished (its count, projections asked, those of them that moved the class, rounds, nodes, relation cells built, work) or gave up and why, or skipped a stopped cone, whether the cone is reduced, with its time and the explicit run's. An S whose classes the engine read, or whose read stopped at a limit, prints a `symbolic-partition:` line. |
 
-A `shadow` build also reads `RDRA_ISH_SHADOW_STATS`, `RDRA_ISH_DROP_RULE`,
-`RDRA_ISH_FORCE_S_UP_TO_H`, and `RDRA_ISH_FORCE_PROBES`, and prints a
+A `shadow` build also reads `RDRA_ISH_SHADOW_STATS`, `RDRA_ISH_DROP_RULE`, and `RDRA_ISH_FORCE_PROBES`, and prints a
 `shadow: compared/skipped/stopped` line at exit whenever a reference twin let a call through
 unchecked, with or without `RDRA_ISH_SHADOW_STATS`; a `perf` build `RDRA_PERF` (`1` the pass and run lines, `2` the
 costly columns too), `RDRA_PERF_EVAL_TWICE`, and the measurement switches the `perf` module
