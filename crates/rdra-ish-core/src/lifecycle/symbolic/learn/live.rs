@@ -390,7 +390,7 @@ impl<'a> Live<'a> {
     /// The work done so far, the rounds' included.
     pub(super) fn work(&self) -> u128 {
         let (calls, relwork) = (self.spent.calls as u128, self.spent.relwork);
-        work(calls, relwork, self.k.m.made(), self.steps())
+        work(calls, relwork, self.k.m.made(), self.steps()) + self.spent.lost
     }
 
     /// How many distinct rows on `cells` the set a call of `go` closed holds; `None` when a
@@ -460,7 +460,9 @@ impl<'a> Live<'a> {
             Some(GaveUp::Memory)
         } else if self.k.m.full || self.pj.p.full {
             Some(GaveUp::Ids)
-        } else if work(self.spent.calls as u128, self.spent.relwork, 0, 0) > self.most {
+        } else if work(self.spent.calls as u128, self.spent.relwork, 0, 0) + self.spent.lost
+            > self.most
+        {
             Some(GaveUp::Budget)
         } else if self.work() > self.most {
             Some(GaveUp::Nodes)

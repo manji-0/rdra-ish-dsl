@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- `verify` is faster on a cone whose rows are alike in every action, where the symbolic engine's
+  cell order held every combination of their values. The engine now changes to another order on
+  the way when that is far lighter. `order.rdra` at 8 rows takes 0.35 s in place of 4.8 s, and at
+  9 rows 2.0 s in place of 28 s (#938). Counts and verdicts do not change; a counterexample may
+  be another valid one.
+
 ## v5.3.0 - 2026-12-24
 
 A minor release. `verify` is faster on most models, in the search and in the proof, and the

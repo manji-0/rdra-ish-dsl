@@ -547,6 +547,14 @@ impl Order {
 }
 
 impl Order {
+    /// Those of `given` that a run in rounds in `first` tries once its nodes pass `TRY_AT`:
+    /// not `Actions` and `Bindings`, which `Order::of` weighed against each other.
+    fn rivals(given: &[Order], first: Order) -> Vec<Order> {
+        (given.iter().copied())
+            .filter(|&o| o != first && matches!(o, Order::Rows | Order::Ways))
+            .collect()
+    }
+
     /// The cells of `ts` top first in each order that is not searched for, and in `Rows`.
     fn laid(ts: &TransitionSystem) -> (Vec<Vec<usize>>, Vec<usize>) {
         let (groups, supports): (Vec<Group>, Vec<Vec<usize>>) = Group::of(ts).into_iter().unzip();
@@ -774,6 +782,30 @@ impl Budget {
     }
 }
 
+/// The nodes a run in rounds makes before it tries its other orders (`rounds_among`), about
+/// a tenth of a second's; it tries them again each time it has made `TRY_AGAIN` times as many.
+const TRY_AT: usize = 50_000;
+const TRY_AGAIN: usize = 4;
+
+/// The part of the run's work so far that one try of an order may take. The nodes of two
+/// orders are either within a few times of each other or some 30 times apart
+/// (docs/design/symbolic-engine.md, "Variable order"), so a small part tells them apart, and
+/// the tries together cost at most a sixth of the run.
+const TRY_SHARE: u128 = 16;
+
+/// The run in rounds that a try of an order is held against.
+struct Race<'r> {
+    /// The round the run is at. Every order holds the same set there.
+    round: usize,
+    count: u128,
+    /// The work the try may take to get to that round.
+    share: u128,
+    /// The work done in other orders before the try.
+    lost: u128,
+    /// Set once the try got there: it then has the whole budget, and the run ends.
+    won: &'r mut bool,
+}
+
 /// How many projections the engine asks between two checks of what its learning holds.
 const CHECK_EVERY: usize = 1024;
 
@@ -895,7 +927,7 @@ fn turns(
         .collect();
     let (mut spent, mut why) = (0, GaveUp::Nodes);
     if given.len() < orders.len() {
-        match by_search(ts, budget, given.first(), memory, (seen, &mut spent), rows) {
+        match by_search(ts, budget, &given, memory, (seen, &mut spent), rows) {
             Err(e @ (GaveUp::Budget | GaveUp::Nodes | GaveUp::Ids | GaveUp::Memory)) => why = e,
             got => return got,
         }
@@ -929,25 +961,34 @@ const TRIES: u128 = 100;
 const SEARCHES: u32 = 3;
 
 /// The set closed in an order searched for on a small part of the system (`search.rs`), or in
-/// `first` where that takes little; `spent` is raised by the work done. The search and the pass
-/// take turns, each longer than the last, so a set pays for a search in proportion to what it
-/// takes to close. A pass goes on where it stopped unless the search found an order a tenth
-/// lighter: what the turns before did is a fraction of the next one.
+/// the first of `given` where that takes little; `spent` is raised by the work done. The search
+/// and the pass take turns, each longer than the last, so a set pays for a search in proportion
+/// to what it takes to close. A pass goes on where it stopped unless the search found an order a
+/// tenth lighter: what the turns before did is a fraction of the next one.
 ///
 /// It leaves a quarter of the budget to the other orders, and gives up at `GaveUp::Nodes` where
 /// the system is not one to search on.
 fn by_search(
     ts: &TransitionSystem,
     budget: Budget,
-    first: Option<&Order>,
+    given: &[Order],
     memory: Option<&'static MemoryPool>,
     (seen, spent): (&mut u128, &mut u128),
     takes: Option<Rows>,
 ) -> Result<Reached, GaveUp> {
     let most = budget.work - budget.work / 4;
     let (mut unguarded, mut counted) = (budget, 0);
-    if let Some(&first) = first {
-        let begun = rounds(ts, budget, refinement(), first.into(), memory, &mut counted);
+    if let Some(&first) = given.first() {
+        let rivals = Order::rivals(given, first);
+        let begun = rounds_among(
+            ts,
+            budget,
+            refinement(),
+            first,
+            &rivals,
+            memory,
+            &mut counted,
+        );
         *seen = counted.max(*seen);
         match begun? {
             Begun::Closed(r) => return Ok(*r),
@@ -968,8 +1009,8 @@ fn by_search(
     if Split::applies_to(ts) {
         return Err(GaveUp::Nodes);
     }
-    let (given, rows) = Order::laid(ts);
-    let Some((mut search, took)) = Search::new(ts, given, rows, memory, takes) else {
+    let (laid, rows) = Order::laid(ts);
+    let Some((mut search, took)) = Search::new(ts, laid, rows, memory, takes) else {
         return Err(GaveUp::Nodes);
     };
     *spent += took;
@@ -1087,7 +1128,9 @@ fn in_turns(
                     ..budget
                 };
                 let mut counted = 0;
-                let begun = rounds(ts, own, refinement(), order.into(), memory, &mut counted);
+                let rivals = Order::rivals(orders, order);
+                let begun =
+                    rounds_among(ts, own, refinement(), order, &rivals, memory, &mut counted);
                 *seen = counted.max(*seen);
                 match begun {
                     Ok(Begun::Closed(mut r)) => {
@@ -1243,6 +1286,45 @@ fn rounds<'a>(
     memory: Option<&'static MemoryPool>,
     seen: &mut u128,
 ) -> Result<Begun<'a>, GaveUp> {
+    rounds_racing(ts, budget, refine, lay, &[], None, memory, seen)
+}
+
+/// `rounds` in `order`, or in one of `rivals`: once the run's nodes pass `TRY_AT` it runs each
+/// of them from the initial states, and the first that gets to the run's round within
+/// 1/`TRY_SHARE` of its work goes on in its place. The rounds hold the same sets in any order,
+/// so what the guard and the caller read of them does not change, and the choice is made on
+/// counts alone, so it does not depend on the machine.
+fn rounds_among<'a>(
+    ts: &'a TransitionSystem,
+    budget: Budget,
+    refine: Refine,
+    order: Order,
+    rivals: &[Order],
+    memory: Option<&'static MemoryPool>,
+    seen: &mut u128,
+) -> Result<Begun<'a>, GaveUp> {
+    rounds_racing(ts, budget, refine, order.into(), rivals, None, memory, seen)
+}
+
+/// `rounds_among`, itself a try of an order where there is a `race`.
+#[allow(clippy::too_many_arguments)]
+fn rounds_racing<'a>(
+    ts: &'a TransitionSystem,
+    mut budget: Budget,
+    refine: Refine,
+    lay: Lay,
+    rivals: &[Order],
+    mut race: Option<Race>,
+    memory: Option<&'static MemoryPool>,
+    seen: &mut u128,
+) -> Result<Begun<'a>, GaveUp> {
+    // The work done in other orders, and the budget once a try has won its race.
+    let mut lost = race.as_ref().map_or(0, |r| r.lost);
+    let whole = budget.work;
+    if let Some(race) = &race {
+        budget.work = race.share.min(whole);
+    }
+    let mut try_at = TRY_AT;
     let meter = Meter::new(memory);
     let refused = |fits: bool| if fits { Ok(()) } else { Err(GaveUp::Memory) };
     // Why a diagram is `full`: the pool refused it, or the set's diagram made the nodes the
@@ -1336,6 +1418,14 @@ fn rounds<'a>(
         refused(scratch.set(m.walk_bytes::<(u32, Option<u128>)>()))?;
         let count = m.count(cur).ok_or(GaveUp::Count)?;
         *seen = count;
+        if let Some(race) = race.take_if(|r| r.round == rounds) {
+            debug_assert_eq!(
+                race.count, count,
+                "a round's set does not depend on the order"
+            );
+            *race.won = true;
+            budget.work = whole;
+        }
         if budget.live && (forced_live() || !budget.guards(count)) {
             drop((asked_slot, learned_slot, scratch));
             // The pass learns anew, one binding or way at a time: what the rounds asked is at
@@ -1359,10 +1449,43 @@ fn rounds<'a>(
                 relwork,
                 refined: refined + split,
                 lifted: lifted + ways,
+                lost,
             };
             return Ok(Begun::Live(Box::new(Live::new(
                 ts, layout, order, m, cur, learner, groups, splits, before,
             ))));
+        }
+        if m.made() >= try_at && !rivals.is_empty() {
+            try_at = m.made().saturating_mul(TRY_AGAIN);
+            let so_far = work(calls as u128, relwork, m.made(), 0);
+            let share = so_far / TRY_SHARE;
+            // A try asks every projection again, and holds less than the run does.
+            let worth = share > work(calls as u128, relwork, 0, 0)
+                && memory.is_none_or(|pool| pool.left() > meter.held());
+            for &rival in rivals.iter().filter(|_| worth) {
+                let mut won = false;
+                let race = Race {
+                    round: rounds,
+                    count,
+                    share,
+                    lost: lost + so_far,
+                    won: &mut won,
+                };
+                let own = Budget {
+                    work: budget.work.saturating_sub(so_far),
+                    ..budget
+                };
+                let mut counted = 0;
+                let lay = rival.into();
+                let got =
+                    rounds_racing(ts, own, refine, lay, &[], Some(race), memory, &mut counted);
+                if won {
+                    *seen = counted.max(*seen);
+                    return got;
+                }
+                lost += share;
+                budget.work = budget.work.saturating_sub(share);
+            }
         }
         let mut fresh = 0usize;
         let mut gi = 0;
@@ -1519,6 +1642,7 @@ fn rounds<'a>(
         relwork,
         refined,
         lifted,
+        lost,
     };
     learned.reached(spent).map(|r| Begun::Closed(Box::new(r)))
 }
@@ -1542,6 +1666,8 @@ struct Before {
     relwork: u128,
     refined: usize,
     lifted: usize,
+    /// The work done in other orders (`rounds_among`).
+    lost: u128,
 }
 
 /// A closed set, every projection of it asked, with the relations of what was learned.
@@ -1597,7 +1723,7 @@ impl Learned<'_> {
         let [fill, _] = learner.fills;
         Ok(Reached {
             count,
-            work: work(spent.calls as u128, spent.relwork, m.made(), steps),
+            work: work(spent.calls as u128, spent.relwork, m.made(), steps) + spent.lost,
             nodes: m.made(),
             peak: m.peak(),
             mdd: m,

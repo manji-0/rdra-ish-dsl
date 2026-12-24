@@ -537,6 +537,36 @@ after each round are the same, and only the diagram's nodes differ.
   the actions' whole supports span the fewest levels in all, the sum over the supports of the
   levels between their top and bottom cell: the cost FORCE lowers. A tie puts `Actions` first.
   It is a function of the system alone.
+- **Another order while the cost guard applies.** Rows that are alike in every action leave the
+  span nothing to choose by, since an action that reads every row spans every order alike, and
+  the tie goes to `Actions`, which holds every combination of the rows' values. The guard counts
+  no nodes, so it does not stop such a run. So once a run in rounds has made 50,000 nodes it
+  tries `Rows` and then `Ways` (`learn::rounds_among`), and tries them again each time its nodes
+  have grown four times.
+  - **A try** starts at the initial states and has a sixteenth of the work the run has done. A
+    try that gets to the run's round within it goes on in the run's place, with the budget the
+    run has left. The round is a fair mark, since every order holds the same set there. The
+    failed tries of a run cost at most a sixth of it.
+  - **Why a sixteenth.** At the round where a run passes 50,000 nodes, `Rows` had done 0.02 of the
+    work of `Actions` on `order.rdra` at seven rows, and `Ways` 0.04. On the cones of that
+    size of clinic-ops, food-permit-ops and four models no speed-up was tuned on, both had done
+    between 0.48 and 5.8 times its work, and the ratio at the end of the run was near the one at
+    that round. No order in between was met. `Ways` ends at 0.22 on one of them, which a larger
+    share would find, at the price of longer failed tries on the others.
+  - **What it gives.** `verify --entity Order --no-prove` of
+    `samples/formal-verification/order.rdra`, `RDRA_JOBS=1`, Linux, 4 cores (2026-12-24):
+
+    | Rows | States | Time, before | Now | Instructions, before | Now |
+    |---:|---:|---:|---:|---:|---:|
+    | 6 | 19,531 | 0.10 s | 0.06 s | 0.68 × 10^9 | 0.38 × 10^9 |
+    | 8 | 488,281 | 4.8 s | 0.35 s | 17.8 × 10^9 | 3.8 × 10^9 |
+    | 9 | 2,441,406 | 28 s | 2.0 s | | |
+
+    (Medians of 3, one run at nine rows; instructions by cachegrind.)
+
+    What is left at nine rows is the reader of the `after` steps, which goes through the rows of
+    a projection. Elsewhere the tries found no order to change to, and cost up to 12 % of the
+    engine's work on the runs that pass 50,000 nodes.
 - **One order by search.** What no rule foretells can be tried on a small system
   (`learn/search.rs`). The moves whose bindings name the first two slots of each entity alone
   close a set in milliseconds, and an order's weight is the work that takes
@@ -581,7 +611,7 @@ after each round are the same, and only the diagram's nodes differ.
   bindings' supports before the engine's meter exists; a set learned in that order charges its
   copy of them to the pool's scratch part. `RDRA_ISH_SYMBOLIC_ORDER=actions` lays every system
   out in the `Actions` order alone.
-- **No twin.** The order is a choice between two layouts of the same set, not a faster path
+- **No twin.** The order is a choice between layouts of the same set, not a faster path
   to the same result, so it has no `reference.rs` twin. Each order is held to explicit BFS by
   the engine's tests (`the_engine_reaches_what_explicit_bfs_reaches` and
   `the_pass_reaches_what_explicit_bfs_reaches`), and the
