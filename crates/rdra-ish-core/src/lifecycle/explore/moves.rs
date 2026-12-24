@@ -283,7 +283,7 @@ impl TransitionSystem {
             });
             #[cfg(not(feature = "perf"))]
             let holds = compiled.holds(self, state, params, None);
-            #[cfg(any(debug_assertions, feature = "shadow"))]
+            #[cfg(feature = "shadow")]
             {
                 let pred = &plan.pre[i];
                 let want = self.eval(pred, state, &mut Env::new(params));
@@ -576,7 +576,7 @@ impl TransitionSystem {
                     let holds = super::perf::evaluated(super::perf::Kind::Post, read);
                     #[cfg(not(feature = "perf"))]
                     let holds = read();
-                    #[cfg(any(debug_assertions, feature = "shadow"))]
+                    #[cfg(feature = "shadow")]
                     {
                         let pred = &action.guards[g].pred;
                         let mut env = Env {

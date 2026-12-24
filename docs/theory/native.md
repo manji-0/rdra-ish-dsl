@@ -472,7 +472,7 @@ the tree's value in every state, by induction on the tree:
 - No part has an effect, so the order of an `∧` or an `∨` changes no value.
 
 It reads no cell the tree does not name, so the skip's argument above holds of it. The twin
-`compiled_pred` compares each answer with the tree's in debug and `shadow` builds. The closure
+`compiled_pred` compares each answer with the tree's in `shadow` builds. The closure
 check reads the trees in every build, so on the runs it reads no verdict rests on the compiled
 rules.
 

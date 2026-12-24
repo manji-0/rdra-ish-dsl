@@ -25,7 +25,7 @@ pub(crate) struct Plan {
     pub tests: Option<Box<[usize]>>,
     /// What is left of the pre-state guards once the row tests hold, in guard order: whole
     /// guards, or the conjuncts of a guard that the row tests do not decide.
-    #[cfg(any(debug_assertions, feature = "shadow"))]
+    #[cfg(feature = "shadow")]
     pub pre: Box<[Pred]>,
     /// Those guards, compiled.
     pub pre_compiled: Box<[Compiled]>,
@@ -320,7 +320,7 @@ impl TransitionSystem {
             #[cfg(feature = "perf")]
             pre_kinds: pre.iter().map(super::perf::Kind::of).collect(),
             pre_compiled: pre.iter().map(|p| Compiled::of(self, p)).collect(),
-            #[cfg(any(debug_assertions, feature = "shadow"))]
+            #[cfg(feature = "shadow")]
             pre: pre.into(),
             post_compiled: (post.iter())
                 .map(|&g| Compiled::of(self, &action.guards[g].pred))

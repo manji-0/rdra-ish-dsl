@@ -8,7 +8,7 @@
 //! - `feature = "shadow"` alone, for most twins.
 //! - `any(debug_assertions, feature = "shadow")`: a debug build checks every call too.
 //!   `explore/moves/reference.rs`, `explore/step_cache/reference.rs` and
-//!   `reduce/fold/reference.rs`; and the check of each compiled predicate, whose twin is `eval`.
+//!   `reduce/fold/reference.rs`.
 //! - `any(test, feature = "shadow")`: a test build checks or calls the twin as well.
 //!   `reduce/partition/reference.rs` and `symbolic/partition/reference.rs`.
 //!

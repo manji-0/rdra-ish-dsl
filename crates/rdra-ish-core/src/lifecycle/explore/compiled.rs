@@ -17,8 +17,8 @@
 //! The parts of an `And` or an `Or` are read cheapest first. No part has an effect, so the
 //! order changes no answer.
 //!
-//! `eval` stays the definition: a build with debug assertions or the `shadow` feature holds
-//! every answer to it. The closure check (claim N5 of docs/theory/claims.md) reads the rules by
+//! `eval` stays the definition: a build with the `shadow` feature holds every answer to it, and
+//! `tests.rs` random predicates. The closure check (claim N5 of docs/theory/claims.md) reads the rules by
 //! `eval` alone, in every build.
 
 use crate::lifecycle::expr::{compare, ordered, Env, Operand, StateSlice};
@@ -462,14 +462,13 @@ impl Compiled {
 }
 
 /// `got`, what a compiled predicate said, held to `want`, what the tree says.
-#[cfg(any(debug_assertions, feature = "shadow"))]
+#[cfg(feature = "shadow")]
 pub(crate) fn check(got: bool, want: bool, pred: &Pred, state: &StateSlice, params: &[u8]) {
     assert!(
         got == want,
         "shadow: Compiled::holds({pred:?}, params {params:?}) in state {:?}: {got}, eval {want}",
         &state.0
     );
-    #[cfg(feature = "shadow")]
     crate::shadow::compared(crate::shadow::Twin::CompiledPred);
 }
 
@@ -508,7 +507,7 @@ impl Rules {
         s: &StateSlice,
     ) -> bool {
         let holds = self.invariants[k].holds(ts, s, &[], None);
-        #[cfg(any(debug_assertions, feature = "shadow"))]
+        #[cfg(feature = "shadow")]
         {
             let inv = &ts.invariants[i];
             let want = ts.find_violation(&inv.binders, &inv.body, s, &[]).is_none();
