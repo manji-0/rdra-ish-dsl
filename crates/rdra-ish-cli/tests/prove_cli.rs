@@ -1708,16 +1708,27 @@ fn an_escalation_counterexample_alone_fails_the_run() {
     );
 }
 
-/// A run at more instances may hold ten times the store its cone held at the run's bounds:
-/// `z3_needs_run_mark` grows its rule's store past that from 2 instances to 4, so that run
-/// stops there and decides nothing, under no state cap and the default memory.
-/// (`safety_count_guard_order` showed this until its count lemmas proved it, #428.)
+/// A run at more instances may hold some MB however small its cone's store was at the run's
+/// bounds: `z3_needs_run_mark` grows its rule's store 27 times from 2 instances to 4, past the
+/// 20 times a large cone gets, and is decided there. Under a state cap below it, the run
+/// stops and decides nothing.
 #[test]
-fn an_escalation_past_ten_times_the_store_decides_nothing() {
+fn a_small_cones_escalation_is_not_held_to_its_growth() {
     if !tool("z3", "RDRA_REQUIRE_Z3") {
         return;
     }
     let out = verify(&["--prove", &corpus("z3_needs_run_mark")]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(
+        escalated_line(&stdout, "MultiForbidden_Light_0"),
+        "escalated: MultiForbidden_Light_0: ok at 3 instances, ok at 4 instances (BFS on its cone; ok at 2)"
+    );
+    let out = verify(&[
+        "--max-states",
+        "5000",
+        "--prove",
+        &corpus("z3_needs_run_mark"),
+    ]);
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert_eq!(
         escalated_line(&stdout, "MultiForbidden_Light_0"),
