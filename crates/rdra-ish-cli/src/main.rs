@@ -1,6 +1,7 @@
 /// The checker takes and gives back many small blocks on many threads, which mimalloc does in
-/// less time than the allocators of the C libraries. It reserves about 35 MB at the start.
-#[cfg(not(feature = "perf"))]
+/// less time than glibc's allocator. It reserves about 35 MB at the start. macOS keeps the
+/// system's allocator (Cargo.toml says why).
+#[cfg(not(any(feature = "perf", target_os = "macos")))]
 #[global_allocator]
 static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 

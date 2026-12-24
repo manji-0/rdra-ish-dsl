@@ -74,8 +74,8 @@
 - `verify` is faster on most models, with the same output. It searches the bindings of an
   `eventually` or a `leads_to` side by side. It lifts a counterexample over the states the
   reduction left, where it explored the sub-lifecycle again. It looks up in a flat table the
-  class an input change moves a sub-lifecycle to. It allocates with mimalloc. On 4 cores,
-  `verify --no-prove` takes 9 to 50% less time on 13 models that ran for half a second or more,
+  class an input change moves a sub-lifecycle to. It allocates with
+  mimalloc, but on macOS. On 4 cores of a Linux machine, `verify --no-prove` takes 9 to 50% less time on 13 models that ran for half a second or more,
   8 of them models no speedup was tuned on: a hotel model at two instances takes 0.7 s in
   place of 1.4 s, and insurance-claim-ops 5.5 s in place of 7.1 s. A small model takes about
   55 MB in place of 20 MB, which mimalloc reserves.

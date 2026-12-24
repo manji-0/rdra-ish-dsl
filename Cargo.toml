@@ -46,7 +46,7 @@ url          = "2"
 walkdir      = "2"
 toml         = "0.8"
 dunce        = "1"
-# The CLI's global allocator. It builds C, as `stacker` does.
+# The CLI's global allocator, but on macOS. It builds C, as `stacker` does.
 mimalloc     = "0.1.52"
 # test
 insta        = { version = "1", features = ["toml"] }

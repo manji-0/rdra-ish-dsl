@@ -30,6 +30,10 @@ miette      = { workspace = true, features = ["fancy"] }
 serde       = { workspace = true }
 serde_json  = { workspace = true }
 dunce       = { workspace = true }
+
+# Not on macOS: there GCC, which a Nix profile can put on PATH as `cc`, compiles mimalloc's
+# thread-locals to calls into libgcc, and Apple's linker finds no such symbol.
+[target.'cfg(not(target_os = "macos"))'.dependencies]
 mimalloc    = { workspace = true }
 
 [dev-dependencies]
