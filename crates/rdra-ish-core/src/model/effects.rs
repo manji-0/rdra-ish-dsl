@@ -50,8 +50,8 @@ impl EffectValue {
     }
 }
 
-/// `chooses(UseCase, Entity.column)`: the actor picks the variation column's value when the
-/// use case runs, as on a creation; any value of the variation may follow. With
+/// `chooses(UseCase, Entity.column)`: the caller gives the column's value when the use case
+/// runs, as on a creation; any value of its type may follow. On a variation column, with
 /// `chooses(UseCase, Entity.column, value)` lines, only the values they list may follow.
 #[derive(Debug, Clone)]
 pub struct ColumnChoice {

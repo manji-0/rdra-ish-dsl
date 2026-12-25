@@ -62,7 +62,7 @@ sequenceDiagram
   alt Appointment.status == 予約済
     Note over api__RescheduleAppointmentApi: transaction (API atomic boundary)
     api__RescheduleAppointmentApi ->> entity__ProviderSchedule: update
-    api__RescheduleAppointmentApi ->> entity__Appointment: update status 予約済 -> 予約済
+    api__RescheduleAppointmentApi ->> entity__Appointment: update status 予約済 -> 予約済, scheduled_at = input
     api__RescheduleAppointmentApi -) api__AppointmentNoticeApi: 予約変更
     api__RescheduleAppointmentApi -) extsystem__MessagingGateway: 予約変更
     api__RescheduleAppointmentApi -->> screen__AppointmentScreen: done

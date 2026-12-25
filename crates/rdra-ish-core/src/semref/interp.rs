@@ -2401,23 +2401,40 @@ impl Reader<'_> {
             if !guarded {
                 *self.named.borrow_mut() = named;
             }
-            let Ty::Variation(vs) = &ents[e].cols[col].ty else {
-                return out("chooses on a column that is not a variation");
+            let c = &ents[e].cols[col];
+            // The caller gives any value of the column's domain, null among them where it may be.
+            let null = c.nullable.then_some(Val::Null);
+            let domain: Vec<Val> = match &c.ty {
+                Ty::Variation(vs) => vs.iter().map(|v| Val::Enum(v.clone())).collect(),
+                Ty::Bool => (null.into_iter())
+                    .chain([Val::Bool(false), Val::Bool(true)])
+                    .collect(),
+                Ty::Int => (null.into_iter())
+                    .chain((0..=self.int_max).map(Val::Int))
+                    .collect(),
+                Ty::Opaque => vec![Val::Null, Val::Present],
+                // The state holds no such column, so the write shows nowhere.
+                Ty::Unread => continue,
+                Ty::Enum(_) => return out("chooses on an inline Enum"),
             };
             if writes.contains_key(&(i, col)) {
                 return out("chooses beside another write of the column");
             }
             let mut options = Vec::new();
             if ch.values.is_empty() {
-                options.extend(vs.iter().map(|v| Choice {
-                    val: Val::Enum(v.clone()),
+                options.extend(domain.into_iter().map(|val| Choice {
+                    val,
                     guard: None,
                     from: None,
                     copy: None,
                 }));
             }
             for cv in &ch.values {
-                let Some(v) = enum_value(vs, &cv.value) else {
+                let listed = match &c.ty {
+                    Ty::Variation(vs) => enum_value(vs, &cv.value),
+                    _ => return out("a listed chooses value on a column that is not a variation"),
+                };
+                let Some(v) = listed else {
                     return out("a chooses value outside the variation");
                 };
                 let g = match cv.guard {

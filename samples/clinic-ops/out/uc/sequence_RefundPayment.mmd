@@ -11,7 +11,7 @@ sequenceDiagram
   screen__PaymentWindowScreen ->> usecase__RefundPayment: 還付・追加徴収
   alt PaymentTransaction.status == 収納済
     Note over usecase__RefundPayment: transaction (inferred from FK)
-    usecase__RefundPayment ->> entity__AccountBalance: update
+    usecase__RefundPayment ->> entity__AccountBalance: update balance = input
     usecase__RefundPayment ->> entity__PaymentTransaction: update status 収納済 -> 還付済
     usecase__RefundPayment -->> screen__PaymentWindowScreen: done
   else guard fails

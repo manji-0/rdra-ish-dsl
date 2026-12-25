@@ -446,39 +446,44 @@ impl Cx<'_> {
         let usecase = string_literal(&m.usecase);
         let ids = self.call_params(a);
         let given = self.value_params(a);
+        out.push_str(&doc(
+            &context,
+            &[format!(
+                "is what {} of {} may depend on: the rows it loaded, each in a state it runs from.",
+                if open {
+                    "the values"
+                } else {
+                    "the caller's check"
+                },
+                m.action
+            )],
+            "",
+        ));
+        let mut fields: Vec<Line> = Vec::new();
+        let mut field = |name: String, ty: String| {
+            fields.push(Line::Cells(vec![name, ty]));
+        };
+        if let Some(c) = &a.contract.caller {
+            field("By".to_string(), c.name.clone());
+        }
+        for (r, row) in m.rows.iter().enumerate() {
+            field(type_ident(&row.name), self.row_type(a, r).to_string());
+        }
+        for (arg, p) in m.args().zip(params(m)) {
+            if let PortArg::Event(e) = arg {
+                field(type_ident(&e.name), type_of(&p).to_string());
+            }
+        }
+        for id in m.args().zip(params(m)).skip(m.rows.len()) {
+            if let (PortArg::Id(of), p) = id {
+                field(type_ident(&of.name), type_of(&p).to_string());
+            }
+        }
+        for l in &a.lists {
+            field(type_ident(&l.name), format!("[]{}", l.ty));
+        }
+        out.push_str(&struct_decl(&context, &fields));
         if open {
-            out.push_str(&doc(
-                &context,
-                &[format!(
-                    "is what the values of {} may depend on: the rows it loaded, each in a state it runs from.",
-                    m.action
-                )],
-                "",
-            ));
-            let mut fields: Vec<Line> = Vec::new();
-            let mut field = |name: String, ty: String| {
-                fields.push(Line::Cells(vec![name, ty]));
-            };
-            if let Some(c) = &a.contract.caller {
-                field("By".to_string(), c.name.clone());
-            }
-            for (r, row) in m.rows.iter().enumerate() {
-                field(type_ident(&row.name), self.row_type(a, r).to_string());
-            }
-            for (arg, p) in m.args().zip(params(m)) {
-                if let PortArg::Event(e) = arg {
-                    field(type_ident(&e.name), type_of(&p).to_string());
-                }
-            }
-            for id in m.args().zip(params(m)).skip(m.rows.len()) {
-                if let (PortArg::Id(of), p) = id {
-                    field(type_ident(&of.name), type_of(&p).to_string());
-                }
-            }
-            for l in &a.lists {
-                field(type_ident(&l.name), format!("[]{}", l.ty));
-            }
-            out.push_str(&struct_decl(&context, &fields));
             out.push_str(&doc(
                 &values_ty,
                 &[
@@ -513,11 +518,15 @@ impl Cx<'_> {
         }
 
         let taken: Vec<String> = ids.iter().map(|p| name_of(p).to_string()).collect();
-        let values = free("values", &taken);
-        let hook = format!("{values} func(ctx context.Context, cx {context}, stores {stores}) ({values_ty}, error)");
+        let values = free(if open { "values" } else { "allow" }, &taken);
+        let hook = if open {
+            format!("{values} func(ctx context.Context, cx {context}, stores {stores}) ({values_ty}, error)")
+        } else {
+            format!("{values} ...func(ctx context.Context, cx {context}, stores {stores}) error")
+        };
         let mut shared: Vec<String> = first_params(a.contract).split_off(1);
         shared.extend(ids.iter().cloned());
-        shared.extend(open.then_some(hook));
+        shared.push(hook);
         let shared: String = shared.iter().map(|p| format!(", {p}")).collect();
         let stores_arg = free("stores", &taken);
         out.push_str(&format!(
@@ -534,7 +543,7 @@ impl Cx<'_> {
             if open {
                 format!("asks {values} for what the model leaves open, ")
             } else {
-                String::new()
+                format!("asks each {values}, ")
             }
         )];
         lines.push(format!(
@@ -543,16 +552,17 @@ impl Cx<'_> {
             if open {
                 format!(", or what {values} returns, which runs inside the transaction")
             } else {
-                ". The model leaves no value open".to_string()
+                format!(", or what an {values} returns, which runs inside the transaction: the place for a rule of who may run it on which row. The model leaves no value open")
             }
         ));
         out.push_str(&doc(&execute, &lines, ""));
         let db = free("db", &taken);
         let pass: String = (a.contract.caller.iter().map(|_| "by"))
             .chain(ids.iter().map(|p| name_of(p)))
-            .chain(open.then_some(values.as_str()))
+            .chain([values.as_str()])
             .map(|n| format!(", {n}"))
-            .collect();
+            .collect::<String>()
+            + if open { "" } else { "..." };
         out.push_str(&format!(
             "func {execute}(ctx context.Context, {db} {}{shared}) ({}, error) {{\n\treturn svcRun(ctx, {db}, {usecase}, {fail}, func(ctx context.Context, {stores_arg} {stores}) ({1}, error) {{\n\t\tout, err := svcPrepare{}(ctx, {stores_arg}{pass})\n\t\tif err != nil {{\n\t\t\treturn out, err\n\t\t}}\n\t\treturn out, {fail}({}(ctx, svcCommit{{{stores_arg}}}, out))\n\t}})\n}}\n\n",
             self.db,
@@ -616,31 +626,32 @@ impl Cx<'_> {
         self.print_lists(a, stores, &at, &list, taken, &store_failed, &mut b);
 
         let given = free("given", taken);
-        if a.open() {
-            let mut fields: Vec<String> = Vec::new();
-            fields.extend(a.contract.caller.iter().map(|_| "By: by".to_string()));
-            for (r, decl) in m.rows.iter().enumerate() {
-                fields.push(format!("{}: {}", type_ident(&decl.name), at[r]));
-            }
-            for (i, arg) in m.args().enumerate() {
-                match arg {
-                    PortArg::Id(of) if i >= m.rows.len() => {
-                        fields.push(format!("{}: {}", type_ident(&of.name), local(&of.name)));
-                    }
-                    PortArg::Event(e) => {
-                        fields.push(format!("{}: {}", type_ident(&e.name), local(&e.name)));
-                    }
-                    _ => {}
-                }
-            }
-            for (i, l) in a.lists.iter().enumerate() {
-                fields.push(format!("{}: {}", type_ident(&l.name), list(i)));
-            }
-            b.push_str(&format!(
-                "\t{given}, err := {values}(ctx, {context}{{{}}}, {stores})\n\tif err != nil {{\n\t\treturn none, err\n\t}}\n",
-                fields.join(", ")
-            ));
+        let mut fields: Vec<String> = Vec::new();
+        fields.extend(a.contract.caller.iter().map(|_| "By: by".to_string()));
+        for (r, decl) in m.rows.iter().enumerate() {
+            fields.push(format!("{}: {}", type_ident(&decl.name), at[r]));
         }
+        for (i, arg) in m.args().enumerate() {
+            match arg {
+                PortArg::Id(of) if i >= m.rows.len() => {
+                    fields.push(format!("{}: {}", type_ident(&of.name), local(&of.name)));
+                }
+                PortArg::Event(e) => {
+                    fields.push(format!("{}: {}", type_ident(&e.name), local(&e.name)));
+                }
+                _ => {}
+            }
+        }
+        for (i, l) in a.lists.iter().enumerate() {
+            fields.push(format!("{}: {}", type_ident(&l.name), list(i)));
+        }
+        let context = format!("{context}{{{}}}", fields.join(", "));
+        b.push_str(&if a.open() {
+                format!("\t{given}, err := {values}(ctx, {context}, {stores})\n\tif err != nil {{\n\t\treturn none, err\n\t}}\n")
+            } else {
+                let check = free("check", taken);
+                format!("\tfor _, {check} := range {values} {{\n\t\tif err := {check}(ctx, {context}, {stores}); err != nil {{\n\t\t\treturn none, err\n\t\t}}\n\t}}\n")
+            });
         let args: Vec<String> = core
             .args
             .iter()

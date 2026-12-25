@@ -14,6 +14,7 @@
 //!
 //! `variant_model` draws as `model` does, with variation columns among the columns and
 //! `chooses` lines among the writes.
+//! `given_model` adds to it `chooses` lines on Bool, Int and nullable String columns;
 //! `split_model` adds to it a use case that writes two unjoined entities, split into two
 //! steps (D10); `keyed_split_model` does the same over a parent, its child and an entity
 //! no key joins, `guarded_split_model` the same with guards that read other rows, and
@@ -83,6 +84,8 @@ struct Gen {
     conds: usize,
     /// Draw variation columns and `chooses` (`variant_model`); off, the draws are `model`'s.
     variants: bool,
+    /// Draw a `chooses` of columns of the other types too (`given_model`).
+    given: bool,
     /// The `variation` declarations, written ahead of the entities.
     vars: String,
 }
@@ -170,6 +173,16 @@ impl Gen {
     /// `sets` write) is not: the value-less form, or one or two values, each with a `.when`
     /// at times.
     fn chooses(&mut self, uc: &str, ent: &str, cols: &[Col], taken: Option<&str>) {
+        if self.given {
+            for c in cols {
+                if matches!(c.ty, Ty::Bool | Ty::Int | Ty::Str)
+                    && Some(c.name.as_str()) != taken
+                    && self.rng.chance(30)
+                {
+                    let _ = writeln!(self.src, "chooses({uc}, {ent}.{})", c.name);
+                }
+            }
+        }
         let vars: Vec<Col> = (cols.iter())
             .filter(|c| matches!(c.ty, Ty::Var(_)) && Some(c.name.as_str()) != taken)
             .cloned()
@@ -356,6 +369,12 @@ pub(super) fn variant_model(seed: u64) -> (String, Bounds) {
     model_with(Rng::new(seed ^ 0x5641_5249), true, 0)
 }
 
+/// A random model as `variant_model` draws it, whose use cases `chooses` Bool, Int and nullable
+/// String columns too: the caller gives any value of the column's domain.
+pub(super) fn given_model(seed: u64) -> (String, Bounds) {
+    drawn_model(Rng::new(seed ^ 0x4749_5645), true, true, 0)
+}
+
 /// A random model as `variant_model` draws it, with two entities and a use case `Both` that
 /// writes both: no key joins them, so it is split into two transaction groups (D10), each a
 /// step with its own `sets`, the second binding the row the first left by its run mark.
@@ -370,7 +389,11 @@ pub(super) fn split3_model(seed: u64) -> (String, Bounds) {
 }
 
 /// `split` is the number of entities a split use case writes, or 0 for none.
-fn model_with(mut rng: Rng, variants: bool, split: usize) -> (String, Bounds) {
+fn model_with(rng: Rng, variants: bool, split: usize) -> (String, Bounds) {
+    drawn_model(rng, variants, false, split)
+}
+
+fn drawn_model(mut rng: Rng, variants: bool, given: bool, split: usize) -> (String, Bounds) {
     let int_max = 1 + rng.below(3);
     let ents = if split > 0 { split } else { 1 + rng.below(2) };
     let mut g = Gen {
@@ -379,6 +402,7 @@ fn model_with(mut rng: Rng, variants: bool, split: usize) -> (String, Bounds) {
         src: String::new(),
         conds: 0,
         variants,
+        given,
         vars: String::new(),
     };
     let mut per_entity = Vec::new();
@@ -505,6 +529,7 @@ fn keyed_with(mut rng: Rng, copies: bool) -> (String, Bounds) {
         src: String::new(),
         conds: 0,
         variants: copies,
+        given: false,
         vars: String::new(),
     };
     let three = g.rng.chance(40);
@@ -709,6 +734,7 @@ fn keyed_split_with(mut rng: Rng, guarded: bool) -> (String, Bounds) {
         src: String::new(),
         conds: 0,
         variants: false,
+        given: false,
         vars: String::new(),
     };
     let names = ["A", "B", "C"];
@@ -848,6 +874,7 @@ pub(super) fn after_model(seed: u64) -> (String, Bounds) {
         src: String::new(),
         conds: 0,
         variants: false,
+        given: false,
         vars: String::new(),
     };
     let names = ["A", "B", "C"];
@@ -942,6 +969,7 @@ pub(super) fn path_model(seed: u64) -> (String, Bounds) {
         src: String::new(),
         conds: 0,
         variants: false,
+        given: false,
         vars: String::new(),
     };
     // Two instances at times, then without `D`, to keep the state graph small.
@@ -1246,6 +1274,7 @@ pub(super) fn per_pair(seed: u64) -> (String, String, Bounds) {
         src: String::new(),
         conds: 0,
         variants: false,
+        given: false,
         vars: String::new(),
     };
     let a_cols = g.entity("A");

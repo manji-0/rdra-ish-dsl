@@ -253,8 +253,8 @@ impl TransitionSystem {
             return BTreeMap::new();
         }
         let mut reads = self.class_reads();
-        // `chooses` takes variation columns only today (`ChoosesNotVariation`), and no state
-        // model is on one. The findings read the values of a state model's column.
+        // `chooses` takes no inline Enum (`ChoosesNotVariation`), so no choice writes a state
+        // model's column, but a `sets` may. The findings read the values of a state model's column.
         let modelled: BTreeSet<VarId> = (0..self.entities.len())
             .flat_map(|e| self.state_model_values(EntId::at(e)))
             .map(|(var, _)| var)

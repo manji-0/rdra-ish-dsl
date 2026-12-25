@@ -251,6 +251,8 @@ pub(super) fn derived_names(domain: &DomainModel) -> Vec<super::DerivedName> {
             // Go's constructor of the values.
             format!("New{}Values", m.name),
             format!("Execute{}", m.name),
+            // Rust's entry that asks a function first, for an action that leaves no value open.
+            format!("Execute{}If", m.name),
         ] {
             names.push(of(name, format!("the service layer of {}", m.action)));
         }

@@ -529,8 +529,16 @@ pub enum RdraError {
         rewrite: String,
     },
 
-    #[error("chooses({usecase}, {entity}.{col}): '{col}' is not typed by a variation, so the actor has no values to pick from\n  hint: {hint}")]
+    #[error("chooses({usecase}, {entity}.{col}): '{col}' has no values an actor picks from\n  hint: {hint}")]
     ChoosesNotVariation {
+        usecase: String,
+        entity: String,
+        col: String,
+        hint: String,
+    },
+
+    #[error("chooses({usecase}, {entity}.{col}): '{col}' is a key column\n  hint: {hint}")]
+    ChoosesKey {
         usecase: String,
         entity: String,
         col: String,

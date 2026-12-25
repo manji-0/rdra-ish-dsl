@@ -184,6 +184,7 @@ fn the_generators_own_traces_replay_to_the_service() {
         ),
         ("deadlines", fixtures().join("deadlines.rdra")),
         ("nullable_inputs", fixtures().join("nullable_inputs.rdra")),
+        ("caller_values", fixtures().join("caller_values.rdra")),
         (
             "none_any_child",
             repo.join("samples/formal-verification/none_any_child.rdra"),

@@ -762,7 +762,7 @@ flowchart TD
 | condition | 許可が終わっていない（有効か停止中） | BusinessPermit | BusinessPermit.status in (有効, 営業停止中) | FileChangeNotice\|FileSuccessionNotice | samples/food-permit-ops/buc/buc_permit_changes.rdra:82 |
 | condition | 継続（更新）の申請である | PermitApplication | PermitApplication.kind == 継続（更新） | RenewPermit | samples/food-permit-ops/buc/buc_renewal.rdra:85 |
 | condition | 失効後の更新はできない | BusinessPermit | (BusinessPermit.status == 有効).role(renews) | ApplyRenewal\|RenewPermit | samples/food-permit-ops/buc/buc_renewal.rdra:92 |
-| after | 失効した許可は更新できない | BusinessPermit | BusinessPermit.status == 有効 | ExtendPermitTerm | samples/food-permit-ops/buc/buc_renewal.rdra:177 |
+| after | 失効した許可は更新できない | BusinessPermit | BusinessPermit.status == 有効 | ExtendPermitTerm | samples/food-permit-ops/buc/buc_renewal.rdra:178 |
 
 ## 7. 非機能要件
 

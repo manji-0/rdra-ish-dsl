@@ -100,13 +100,18 @@ fn write_label(
                 }
             }),
     );
-    // A `chooses`: the actor picks one of the variation's values, or of the listed ones.
+    // A `chooses`: the actor picks one of the variation's values, or of the listed ones, or
+    // gives a value of the column's type.
     parts.extend(
         model
             .column_choices
             .iter()
             .filter(|c| c.origin == usecase && c.entity == entity)
-            .map(|c| format!("{} in ({})", c.column, chosen_values(model, c).join(", "))),
+            .map(|c| match chosen_values(model, c) {
+                // The caller gives a value of a type with no values to list.
+                none if none.is_empty() => format!("{} = input", c.column),
+                values => format!("{} in ({})", c.column, values.join(", ")),
+            }),
     );
     if parts.is_empty() {
         operation.to_string()

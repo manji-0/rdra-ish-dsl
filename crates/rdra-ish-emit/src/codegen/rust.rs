@@ -534,19 +534,16 @@ fn print_sum(sum: &super::ir::SumDecl, serde: bool, out: &mut String) {
             out.push_str(&allow_accessor_names(&variant.fields));
             out.push_str(&format!("impl {} {{\n", variant.name));
             for field in &variant.fields {
-                let ty = wrapped_type(field_type(&field.ty), field.wrapped);
-                let (ret, body) = if field.nullable {
-                    (
-                        format!("{OPTION}<&{ty}>"),
-                        format!("self.{}.as_ref()", ident(&field.name)),
-                    )
+                let body = if field.nullable {
+                    format!("self.{}.as_ref()", ident(&field.name))
                 } else {
-                    (format!("&{ty}"), format!("&self.{}", ident(&field.name)))
+                    format!("&self.{}", ident(&field.name))
                 };
                 out.push_str(&format!(
-                    "    /// The column `{}`.\n    pub fn {}(&self) -> {ret} {{\n        {body}\n    }}\n",
+                    "    /// The column `{}`.\n    pub fn {}(&self) -> {} {{\n        {body}\n    }}\n",
                     field.wire,
-                    ident(&field.name)
+                    ident(&field.name),
+                    borrowed(field)
                 ));
             }
             out.push_str("}\n\n");
@@ -630,6 +627,33 @@ fn print_sum(sum: &super::ir::SumDecl, serde: bool, out: &mut String) {
         out.push_str(&format!("            Self::{v}(_) => {}::{v},\n", sum.kind));
     }
     out.push_str("        }\n    }\n}\n\n");
+    // The sum's own methods keep their names.
+    const OWN: [&str; 4] = ["kind", "rule_violations", "from_row", "into_row"];
+    let shared: Vec<Field> = (sum.shared_fields().into_iter())
+        .filter(|f| !OWN.contains(&f.name.as_str()))
+        .cloned()
+        .collect();
+    if !shared.is_empty() {
+        out.push_str(&allow_names(&shared));
+        out.push_str(&allow_accessor_names(&shared));
+        out.push_str(&format!("impl {} {{\n", sum.name));
+        for field in &shared {
+            let name = ident(&field.name);
+            out.push_str(&format!(
+                "    /// The column `{}`, which every state holds.\n    pub fn {name}(&self) -> {} {{\n        match self {{\n",
+                field.wire,
+                borrowed(field)
+            ));
+            for variant in &sum.variants {
+                out.push_str(&format!(
+                    "            Self::{}(state) => state.{name}(),\n",
+                    variant_ident(&variant.value.ident)
+                ));
+            }
+            out.push_str("        }\n    }\n");
+        }
+        out.push_str("}\n\n");
+    }
     for variant in &sum.variants {
         out.push_str(&format!(
             "impl ::core::convert::From<{0}> for {1} {{\n    fn from(state: {0}) -> Self {{\n        Self::{2}(state)\n    }}\n}}\n\n",
@@ -637,6 +661,16 @@ fn print_sum(sum: &super::ir::SumDecl, serde: bool, out: &mut String) {
             sum.name,
             variant_ident(&variant.value.ident)
         ));
+    }
+}
+
+/// What an accessor of `field` returns.
+fn borrowed(field: &Field) -> String {
+    let ty = wrapped_type(field_type(&field.ty), field.wrapped);
+    if field.nullable {
+        format!("{OPTION}<&{ty}>")
+    } else {
+        format!("&{ty}")
     }
 }
 
@@ -1932,7 +1966,27 @@ fn expr(
             k,
             ceiling,
         } => ceiling.holds(&read(r, field), *k, super::Lang::Rust),
-        Expr::InputCeiling { input: i, ceiling } => format!(
+        Expr::InputCeiling {
+            input: i,
+            nullable: true,
+            ceiling,
+        } => {
+            let (name, wrapped) = input(*i);
+            let top = ceiling.name(super::Lang::Rust);
+            if wrapped {
+                format!(
+                    "!{}.is_some_and(|n| !(0..={top}).contains(n))",
+                    option_ref(&name, true)
+                )
+            } else {
+                format!("!{name}.is_some_and(|n| !(0..={top}).contains(&n))")
+            }
+        }
+        Expr::InputCeiling {
+            input: i,
+            nullable: false,
+            ceiling,
+        } => format!(
             "(0..={}).contains({})",
             ceiling.name(super::Lang::Rust),
             by_ref(&given(i))

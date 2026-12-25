@@ -8,5 +8,5 @@ sequenceDiagram
   participant entity__PatientProfile as 患者基本情報
   actor__ReceptionClerk ->> screen__PatientProfileScreen: 患者属性の変更
   screen__PatientProfileScreen ->> api__UpdateDemographicsApi: 患者属性変更 API
-  api__UpdateDemographicsApi ->> entity__PatientProfile: update
+  api__UpdateDemographicsApi ->> entity__PatientProfile: update legal_name = input, preferred_name = input, birth_date = input, phone = input, email = input, emergency_contact = input
   api__UpdateDemographicsApi -->> screen__PatientProfileScreen: done

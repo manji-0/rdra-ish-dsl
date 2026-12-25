@@ -1750,12 +1750,19 @@ fn expr(
             k,
             ceiling,
         } => ceiling.holds(&read(*r, field), *k, super::Lang::TypeScript),
-        Expr::InputCeiling { input: i, ceiling } => {
+        Expr::InputCeiling {
+            input: i,
+            nullable,
+            ceiling,
+        } => {
+            // Only the test for null narrows the input, so no `?.` reads it after one.
             let x = given(*i, false);
-            format!(
-                "0 <= {x} && {x} <= {}",
-                ceiling.name(super::Lang::TypeScript)
-            )
+            let top = ceiling.name(super::Lang::TypeScript);
+            if *nullable {
+                format!("{} === null || (0 <= {x} && {x} <= {top})", input(*i).0)
+            } else {
+                format!("0 <= {x} && {x} <= {top}")
+            }
         }
         Expr::TimeCmp { left, op, now } => {
             let now = given(*now, false);

@@ -135,7 +135,8 @@ The transition system follows these rules:
    in the RDRA state sheet. A condition that tests a column of the created instance
    constrains the creation: the instance must satisfy it after the use case runs. A
    `creates` of a child whose `relate` is `.optional()` can leave the child unlinked.
-5. A column typed by a variation takes a value the actor chooses. The checker explores
+5. A column typed by a variation takes a value the actor chooses, and `chooses` gives any
+   column but a state or a key a value of the caller's. The checker explores
    every value, so a variant needs no dedicated use case to be reachable. `@default` on such
    a column sets the DBML default only.
 6. The transaction groups that `tx.rs` infers bound atomicity. A use case whose effects

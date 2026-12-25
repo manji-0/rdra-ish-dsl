@@ -514,6 +514,23 @@ fn variant_models(shard: usize, of: usize) {
     sweep_with(gen::variant_model, seeds, &what, 7);
 }
 
+// The builder's system equals the reference's on random models whose use cases `chooses` columns
+// of every type (`gen::given_model`), in shards as the keyed models above.
+shards!(given_models, of 6:
+    the_builder_agrees_with_the_reference_on_random_given_models_shard_0 = 0,
+    the_builder_agrees_with_the_reference_on_random_given_models_shard_1 = 1,
+    the_builder_agrees_with_the_reference_on_random_given_models_shard_2 = 2,
+    the_builder_agrees_with_the_reference_on_random_given_models_shard_3 = 3,
+    the_builder_agrees_with_the_reference_on_random_given_models_shard_4 = 4,
+    the_builder_agrees_with_the_reference_on_random_given_models_shard_5 = 5,
+);
+
+fn given_models(shard: usize, of: usize) {
+    let seeds = super::shard(0..150, shard, of).map(|(_, seed)| seed);
+    let what = format!("given 0..150 shard {shard} of {of}");
+    sweep_with(gen::given_model, seeds, &what, 7);
+}
+
 // The builder's system equals the reference's on random keyed models with variations,
 // `chooses` and copies (`gen::copy_model`), in shards as the keyed models above. Seed 7 alone
 // takes about 1.5 s in a debug build here, so its shard takes the longest whatever their count.

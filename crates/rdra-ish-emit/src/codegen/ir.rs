@@ -297,6 +297,21 @@ pub struct UseCaseErrorDecl {
     pub invalid_argument: bool,
 }
 
+impl SumDecl {
+    /// The columns every state holds alike, readable without telling the states apart.
+    pub fn shared_fields(&self) -> Vec<&Field> {
+        let Some((first, rest)) = self.variants.split_first() else {
+            return Vec::new();
+        };
+        let same = |a: &Field, b: &Field| {
+            (&a.wire, &a.ty, a.nullable, a.wrapped) == (&b.wire, &b.ty, b.nullable, b.wrapped)
+        };
+        (first.fields.iter())
+            .filter(|f| rest.iter().all(|v| v.fields.iter().any(|g| same(f, g))))
+            .collect()
+    }
+}
+
 /// One state of a [`SumDecl`].
 #[derive(Clone, Debug)]
 pub struct VariantDecl {
@@ -653,9 +668,10 @@ pub enum Expr {
         value: bool,
     },
     /// An Int input is from 0 to the ceiling of the column it is written to: what the model
-    /// was checked with.
+    /// was checked with. A null input passes: the column takes it.
     InputCeiling {
         input: usize,
+        nullable: bool,
         ceiling: Ceiling,
     },
     /// A Date or DateTime against the current time, the input `now`: `left op now`. A null
@@ -1119,7 +1135,43 @@ pub enum UseCaseKind {
     ReadOnly,
 }
 
+impl RowOut {
+    /// Whether `f` writes this row back as it read it: the same state, every column copied.
+    fn unchanged(&self, f: &FnDecl) -> bool {
+        let OutKind::Row { ty, fields, .. } = &self.kind else {
+            return false;
+        };
+        let Some(source) = f.rows.iter().position(|r| r.param == Some(self.param)) else {
+            return false;
+        };
+        f.rows[source].ty == *ty
+            && fields.iter().all(|(to, from)| match from {
+                Assigned::From { row, field, .. } => *row == source && field.wire == to.wire,
+                // Read from the row's other columns.
+                Assigned::Derived { .. } => true,
+                _ => false,
+            })
+    }
+}
+
 impl DomainModel {
+    /// The use cases and entities whose updates leave every column of the row as it was,
+    /// whatever the state: the model names no value for the update to write.
+    pub fn unchanged_updates(&self) -> Vec<(String, String)> {
+        let mut changed: std::collections::BTreeMap<(&str, &str), bool> = Default::default();
+        for f in &self.fns {
+            for out in &f.outputs {
+                let row = f.rows.iter().find(|r| r.param == Some(out.param));
+                let Some(row) = row else { continue };
+                *changed.entry((&f.usecase, &row.entity)).or_default() |= !out.unchanged(f);
+            }
+        }
+        (changed.into_iter())
+            .filter(|(_, changed)| !changed)
+            .map(|((usecase, entity), _)| (usecase.to_string(), entity.to_string()))
+            .collect()
+    }
+
     /// Whether some column has a mark, so the output declares [`SENSITIVE`].
     pub fn has_marks(&self) -> bool {
         let rows = self.sums.iter().flat_map(|s| &s.row_fields);
