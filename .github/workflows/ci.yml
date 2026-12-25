@@ -47,7 +47,7 @@ jobs:
     # says whether the change can break the nix package while cargo still builds: the flake
     # takes the whole repository as its source, so only its own files, the manifests, the
     # lock file and this workflow can. `codegen` says whether the change touches the codegen
-    # printers, the subcommand, their tests, or the models the domain-sample differential
+    # printers, the subcommand, `check --code` (which prints the skeletons), their tests, or the models the domain-sample differential
     # test reads (the five domain samples' .rdra files and samples.txt): `check` then runs
     # the slow tests of the codegen_* binaries too. `lean` says whether the change touches the
     # Lean proofs, their check script or this workflow: the `lean` job then checks them.
@@ -128,7 +128,7 @@ jobs:
             # The models of the five domain samples and samples.txt too: the slow
             # printed_code_agrees_on_the_domain_samples reads them, and a change there would
             # otherwise first fail on main. nix/proptest too: its lock is what codegen_pbt_rust builds.
-            if grep -qE '^crates/rdra-ish-emit/src/codegen/|^crates/rdra-ish-cli/src/codegen_cmd\.rs$|^crates/rdra-ish-cli/tests/(codegen_|fixtures/codegen/)|^samples/(clinic-ops|patent-ops|food-permit-ops|insurance-claim-ops|oidc-auth)/.*\.rdra$|^samples\.txt$|^nix/proptest/' changed.txt; then
+            if grep -qE '^crates/rdra-ish-emit/src/codegen/|^crates/rdra-ish-cli/src/(codegen_cmd\.rs$|code_check/)|^crates/rdra-ish-cli/tests/(codegen_|fixtures/codegen/)|^samples/(clinic-ops|patent-ops|food-permit-ops|insurance-claim-ops|oidc-auth)/.*\.rdra$|^samples\.txt$|^nix/proptest/' changed.txt; then
               codegen=true
             else
               codegen=false
@@ -190,7 +190,7 @@ jobs:
         # diagram_contract binary runs here, on every event, through `cargo test` in one
         # process (about 35 s), not under nextest (diff-test.sh).
         # The one exception by path: a pull request that touches the codegen printers, the
-        # codegen subcommand, the codegen tests or the domain samples' models (`codegen`
+        # codegen subcommand, `check --code`, the codegen tests or the domain samples' models (`codegen`
         # above) also runs the slow tests of the codegen_* binaries, where a printer bug shows.
         # RDRA_REQUIRE_CODEGEN_TOOLS: the devShell has tsc and go, so the codegen build tests
         # may not skip a language here; portability.yml runs without them and skips. For the
