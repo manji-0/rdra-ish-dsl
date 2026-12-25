@@ -1259,6 +1259,9 @@ off, so the owner kept the cost cap as its time term (decision 10).
   explicitly (`fallback=uncertified_*`), and a `shadow` build panics with
   `shadow: symbolic::certificate:`. `RDRA_ISH_SHADOW_STATS` counts the checks
   (`symbolic_certificate`).
+  The set of an S passes the same certificate before its partition is read off it
+  (`symbolic::s_partition_within`): one that fails leaves S to an explicit run
+  (`symbolic-partition: no route why=uncertified`).
 - **What the certificate rests on.** Condition 3 makes the learned moves the move
   generator's on R only if a step's moves depend on no cell outside its group's reads. That is
   the assumption the step cache already makes of `Plan::reads`. The two-fill check catches a

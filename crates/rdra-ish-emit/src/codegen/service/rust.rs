@@ -296,7 +296,7 @@ impl Cx<'_> {
         let mut out = Vec::new();
         if !self.domain.marks.is_empty() {
             out.push(Member::new(
-                "Writes the run mark of a use case on a row where it is still what the step needs: none for a put at step 1, the step before for a later put, its own step for a delete. `false`, and nothing written, otherwise.",
+                "Writes the run mark of a use case on a row where the row's mark is still at `from`, or still absent where that is `None`. `false`, and nothing written, otherwise.",
                 "write_run_mark",
                 &[("write", format!("&{mark_write}"))],
                 "bool",
@@ -1004,7 +1004,7 @@ impl Cx<'_> {
         }
         for r in &self.service.port.runs {
             out.push_str(&format!(
-                "        for run in rows.{} {{\n            for step in 1..=run.step {{\n                let mark = {mark}::{} {{ id: run.id{}, step }};\n                assert!(conf_stored(tx.write_run_mark(&{mark_write}::Put(mark))AWAIT, \"write_run_mark\"), \"write_run_mark refused a mark of an empty store\");\n            }}\n        }}\n",
+                "        for run in rows.{} {{\n            let mark = {mark}::{} {{ id: run.id{}, step: run.step }};\n            let put = {mark_write}::Put {{ mark, from: ::core::option::Option::None }};\n            assert!(conf_stored(tx.write_run_mark(&put)AWAIT, \"write_run_mark\"), \"write_run_mark refused a mark of an empty store\");\n        }}\n",
                 ident(&r.field),
                 mark_case(self.domain, &r.usecase, &r.entity),
                 clone_of(self.domain, &FieldType::Id(r.id_ty.clone()))

@@ -267,6 +267,26 @@ pub(super) fn binding(name: String) -> String {
     }
 }
 
+/// What a parser holds the column `wire` by: `$` and the name, with a trailing `_` where a
+/// helper of the module has the name.
+fn column_var(wire: &str) -> String {
+    const HELPERS: [&str; 8] = [
+        "compareDateTimes",
+        "invalidValue",
+        "isObject",
+        "int",
+        "string",
+        "boolean",
+        "nullable",
+        "column",
+    ];
+    if HELPERS.contains(&wire) {
+        format!("${wire}_")
+    } else {
+        format!("${wire}")
+    }
+}
+
 fn comment(line: &str) -> String {
     if line.is_empty() {
         "//\n".to_string()
@@ -653,7 +673,7 @@ fn row_parser(cx: &Cx<'_>, ty: &str, entity: &str, fields: &[Field]) -> String {
     ));
     out.push_str("  }\n");
     for f in fields {
-        let var = format!("${}", f.wire);
+        let var = column_var(&f.wire);
         out.push_str(&format!(
             "  const {var} = {}(value[{}]);\n  if (!{var}.ok) {{\n    return $column({}, {}, {var}.error);\n  }}\n",
             reader(&f.ty, f.nullable),
@@ -665,9 +685,9 @@ fn row_parser(cx: &Cx<'_>, ty: &str, entity: &str, fields: &[Field]) -> String {
     out.push_str("  return {\n    ok: true,\n    value: {\n");
     for f in fields {
         out.push_str(&format!(
-            "      {}: ${}.value,\n",
+            "      {}: {}.value,\n",
             property(&f.wire),
-            f.wire
+            column_var(&f.wire)
         ));
     }
     out.push_str("    },\n  };\n}\n\n");

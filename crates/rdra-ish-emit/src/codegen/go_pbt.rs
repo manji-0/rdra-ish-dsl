@@ -730,15 +730,10 @@ func (pbtM *ModelPort) commit(w Writes) error {
 	return nil
 }
 
-// marksHold reports whether the run marks hold what each write needs: none for a put at step 1,
-// the step before for a later put, its own step for a delete.
+// marksHold reports whether each row's mark is where the write needs it.
 func (pbtM *ModelPort) marksHold(ms []MarkWrite) bool {
 	for _, mk := range ms {
-		want := mk.Mark.Step - 1
-		if mk.Delete {
-			want = mk.Mark.Step
-		}
-		if pbtM.runs[pbtMarkKey{mk.Mark.UseCase, mk.Mark.Entity, mk.Mark.Id}] != want {
+		if pbtM.runs[pbtMarkKey{mk.Mark.UseCase, mk.Mark.Entity, mk.Mark.Id}] != mk.From {
 			return false
 		}
 	}

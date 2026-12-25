@@ -84,13 +84,11 @@ function store(t: Tables, keepMarks: boolean): d.CommitStore<string> {
     },
     writeMark: async (w) => {
       const key = markKey(w.mark.usecase, w.mark.entity, w.mark.id);
-      const now = t.marks.get(key);
+      if ((t.marks.get(key) ?? null) !== w.from) return ok(false);
       if (w.kind === "delete") {
-        if (now !== w.mark.step) return ok(false);
         if (!keepMarks) t.marks.delete(key);
         return ok(true);
       }
-      if (now !== (w.mark.step === 1 ? undefined : w.mark.step - 1)) return ok(false);
       t.marks.set(key, w.mark.step);
       return ok(true);
     },

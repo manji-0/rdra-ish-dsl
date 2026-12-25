@@ -61,6 +61,12 @@
   parameter to each method and passes it to its store's client. The transition functions and
   dispatchers are as they were. A local name the generator derives as `ctx` or `by` is now
   `ctx_` or `by_`.
+- **Breaking for a service with a `CommitStore` and a split use case.** `MarkWrite` names in `from`
+  (Go: `From`) the step the row's run mark must be at; empty (`None`, `null`, 0) means no mark. A
+  store used to work the step out from the mark's own, as its comment said, and so refused a step
+  after the first that writes a row for the first time, such as one that creates it. `write_mark`
+  now compares the row's mark with `from`, for a put and a delete alike. In Rust the cases are
+  `Put { mark, from }` and `Delete { mark, from }`.
 - **Breaking for a model with a foreign key over several columns.** A column of such a key now
   has the type the parent's column has: where `Grade(student, course)` names `Enrollment`, whose
   own key names `Student` and `Course`, they are a `StudentId` and a `CourseId`, not a number
@@ -81,6 +87,9 @@
   guard each use case that writes the key, such as with `.none(Booking.slot == am)` on the parent
   it binds, or relate the row `1:1` when its key is its parent's. A key with a number or a
   `String` is still left to the database.
+- `verify` checks the certificate of the symbolic engine's set of a sub-lifecycle too, before it
+  reduces a cone by it, as it did of a cone's set. A set that fails, a bug of the engine, leaves
+  the sub-lifecycle to explicit exploration (#873).
 
 - `verify` decides a large lifecycle once where it used to decide it twice in a row: when the
   engine takes a cone unreduced, the entity checks and an `eventually` or `leads_to` that holds
@@ -88,6 +97,16 @@
 
 ### Fixed
 
+- `codegen` output compiles for a model whose names the output uses itself. In Go, a parameter
+  named after an entity `Error`, `Context` or `Db` hid what the function names, and so did a column
+  `row`. In TypeScript, columns `int` and `string` hid the parsers' helpers. A TypeScript type
+  named `Map`, `Set`, `Object`, `Boolean`, `Record`, `Readonly`, `Promise` or `E`, or a Rust one
+  named `E`, is now refused by name, as `Result` is. A label with `*/` or `+build` no longer
+  ends a comment or starts a build constraint.
+- `codegen`: from the third transaction of a split use case on, the run mark a step takes names the
+  step before it (`CheckoutCartMark2`), where it named the step that wrote the row, so the step
+  deleted a mark the row no longer had.
+- `codegen --lang rust` passes clippy's `large_enum_variant` on a model with a wide entity.
 - `codegen` printed the number itself where `sets` writes a mark of the clock to a `Date` or
   `DateTime` column (`sets(Issue, Coupon.expires_at == 3)`), and the output did not compile. The
   function now takes the date as an input.

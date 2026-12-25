@@ -190,8 +190,8 @@ conditional write of step 2.
 
 The output also lists what each result commits, so `commit` need not name a result's fields.
 Implement `CommitStore` once, over every entity, run mark, and event: `write_row` writes a
-`RowWrite` (a put or a delete, with its `expected`), `write_mark` stores, advances, or deletes a
-run mark, and `record_event` keeps a raised event. Then each `commit_*` is one call, made
+`RowWrite` (a put or a delete, with its `expected`), `write_mark` stores or deletes a run mark where the
+row's mark is at the step `from` names, or absent where `from` is empty, and `record_event` keeps a raised event. Then each `commit_*` is one call, made
 inside the call's transaction, which rolls back on an error:
 
 | Rust | TypeScript | Go |
