@@ -1,4 +1,4 @@
-use super::bfs::{crowded, stopped_by, BfsCone};
+use super::bfs::{stopped_by, BfsCone};
 use super::jobs::{Job, JobKind, PropertyJob, RunOn};
 use super::report::{class_note, run_line};
 use super::shared::Shared;
@@ -30,13 +30,11 @@ pub(super) struct Native {
     /// A counterexample that failed its own check, or a reduced cone that disagrees with its
     /// cone: a tool bug, never a finding about the model.
     pub(super) fault: Option<String>,
-    /// A cone run stopped at the state cap or the memory limit: a finding the cone leaves
+    /// A cone run stopped at the state cap or where explicit BFS cannot finish it: a finding the cone leaves
     /// undecided, which no whole-model run takes up.
     pub(super) cone_capped: bool,
     /// The symbolic engine's work budget, when it is a reason the cone run stopped.
     pub(super) work: Option<WorkStop>,
-    /// A run met the memory limit, maybe only because the runs beside it held the rest.
-    pub(super) crowded: bool,
     /// The states of the reduced cone, when its plain run explored all of them: the size of
     /// the TLC job's plain module, for the TLC scheduler (#384).
     pub(super) counted: Option<u128>,
@@ -118,18 +116,13 @@ impl Answer {
 
 /// Runs the unreduced cone of `cone` under `caps`, a liveness property's as `run_live` does. A
 /// run that stops says when the engine's work budget left the cone unreduced.
-fn explore(cone: &PropertyCone, caps: Caps, alone: bool) -> LiveRun {
+fn explore(cone: &PropertyCone, caps: Caps) -> LiveRun {
     let system = cone.system.clone();
     let run = match cone.kind.is_liveness() {
-        true => system.run_live(caps, alone),
+        true => system.run_live(caps),
         false => LiveRun::graph(system.run_property(cone.index, caps), caps),
     };
     run.after_s(cone.reduced.s_over_work())
-}
-
-/// `crowded`, of a run the symbolic engine's set may stand in for, which no limit stopped.
-fn crowded_live(run: &LiveRun) -> bool {
-    run.explicit().is_some_and(crowded)
 }
 
 /// What the `Plain` run of a property's reduced cone says: read off a run of
@@ -140,7 +133,6 @@ pub(super) struct Plain {
     answer: Answer,
     /// The run with `WF_vars(Next)` on the reduced graph, when the plain one asks for it.
     reduced_wf: Option<ReducedVerdict>,
-    crowded: bool,
     /// The run explored every state of the reduced cone.
     complete: bool,
     /// The symbolic engine's work budget, when it is a reason the run stopped.
@@ -198,7 +190,6 @@ impl Plain {
             states: run.state_count(),
             answer,
             reduced_wf,
-            crowded: crowded(run),
             complete: run.end() == RunEnd::Complete,
             work: run.work_stop(),
         }
@@ -206,7 +197,7 @@ impl Plain {
 
     /// What the run of `p.cone.reduced`, a liveness property's, says of `p`
     /// (`TransitionSystem::run_live`, `LiveRun::decide`).
-    fn of_live(ts: &TransitionSystem, p: &PropertyJob, caps: Caps, alone: bool) -> Plain {
+    fn of_live(ts: &TransitionSystem, p: &PropertyJob, caps: Caps) -> Plain {
         let cone = &p.cone;
         if let Some(holds) = &cone.holds {
             return Plain {
@@ -214,12 +205,11 @@ impl Plain {
                 states: holds.states,
                 answer: Answer::Verdict(Outcome::Ok, None),
                 reduced_wf: None,
-                crowded: false,
                 complete: true,
                 work: None,
             };
         }
-        let run = cone.reduced.clone().run_live(caps, alone);
+        let run = cone.reduced.clone().run_live(caps);
         let (run, verdict, reduced_wf) =
             run.decide(cone.reduced_index, Fairness::Plain, Plain::unreduced(p));
         let answer = Answer::from(verdict);
@@ -234,7 +224,6 @@ impl Plain {
             states: run.state_count(),
             answer,
             reduced_wf,
-            crowded: false,
             complete: true,
             work: None,
         }
@@ -247,36 +236,25 @@ impl Plain {
 }
 
 /// `p` on its cone by the runs `property_cone` defines, an `eventually` or `leads_to` on the
-/// symbolic engine's set where explicit BFS cannot finish the cone, `alone` when no run goes
-/// beside it: `Plain`
+/// symbolic engine's set where explicit BFS cannot finish the cone: `Plain`
 /// on the reduced cone, then, when `after_plain` asks for `WfNext`, `WfNext` on the same
 /// reduced graph with the classes that can loop marked. When that does not decide, `Full` on
 /// the unreduced cone after the counterexample, and `WfNext` on the same unreduced graph.
 /// Also returns the vacuity the plain run shows.
-fn native_property(
-    ts: &TransitionSystem,
-    p: &PropertyJob,
-    caps: Caps,
-    alone: bool,
-) -> (Native, Option<Diag>) {
+fn native_property(ts: &TransitionSystem, p: &PropertyJob, caps: Caps) -> (Native, Option<Diag>) {
     let live = p.cone.kind.is_liveness();
     let plain = match live {
-        true => Plain::of_live(ts, p, caps, alone),
+        true => Plain::of_live(ts, p, caps),
         false => {
             let reduced = p.cone.reduced.clone();
             Plain::of(ts, p, &reduced.run_property(p.cone.reduced_index, caps))
         }
     };
-    native_property_after(p, caps, plain, alone)
+    native_property_after(p, caps, plain)
 }
 
 /// `native_property` from what its `Plain` run said, once that run is dropped.
-fn native_property_after(
-    p: &PropertyJob,
-    caps: Caps,
-    plain: Plain,
-    alone: bool,
-) -> (Native, Option<Diag>) {
+fn native_property_after(p: &PropertyJob, caps: Caps, plain: Plain) -> (Native, Option<Diag>) {
     let cone = &p.cone;
     let mut out = Native {
         decision: Decision::Decided(Outcome::Ok),
@@ -287,10 +265,8 @@ fn native_property_after(
         fault: None,
         cone_capped: false,
         work: None,
-        crowded: false,
         counted: plain.counted(),
     };
-    let mut crowded_run = plain.crowded;
     let vacuous = plain.vacuous;
     let mut last = plain.answer;
     let mut work = plain.work;
@@ -303,7 +279,6 @@ fn native_property_after(
         Some(ReducedVerdict::Fault(fault)) => return (out.faulty(&fault), vacuous),
     };
     if let Some((second, found)) = reduced_wf {
-        out.crowded = crowded_run;
         out.runs.push((p.reduced_wf(), Some(second)));
         out.notes.push(format!(
             "WF_vars(Next) on the reduced cone (native only): {}",
@@ -319,9 +294,8 @@ fn native_property_after(
     // A counterexample on the reduced cone is real, but its lasso is read on the unreduced
     // cone, whose run gives the verdict from here on.
     if let (Answer::Verdict(Outcome::Counterexample, _), Some(full)) = (&last, &p.full) {
-        let run = explore(cone, caps, alone);
+        let run = explore(cone, caps);
         let (run, again) = Answer::of_live(run, cone.index, Fairness::Plain);
-        crowded_run |= crowded_live(&run);
         work = run.explicit().and_then(ComponentRun::work_stop);
         unreduced = Some(run);
         out.runs.push((p.run_on(ConeRun::Full), again.outcome()));
@@ -336,7 +310,6 @@ fn native_property_after(
             other => other,
         };
     }
-    out.crowded = crowded_run;
     let (plain, found) = match last {
         Answer::Verdict(outcome, found) => (outcome, found),
         Answer::Stopped => return (out.capped(work), vacuous),
@@ -351,10 +324,9 @@ fn native_property_after(
                     .expect("an eventually or leads_to has a WF module");
             let run = match unreduced {
                 Some(run) => run,
-                None => explore(cone, caps, alone),
+                None => explore(cone, caps),
             };
             let (run, second) = Answer::of_live(run, cone.index, Fairness::WfNext);
-            out.crowded = crowded_run || crowded_live(&run);
             out.runs.push((p.run_on(ConeRun::WfNext), second.outcome()));
             out.notes
                 .push(format!("{}: {}", wf.module, second.as_str()));
@@ -428,7 +400,7 @@ impl Native {
         self
     }
 
-    /// A cone run stopped at the state cap or the memory limit before it decided.
+    /// A cone run stopped at the state cap, or as explicit BFS cannot finish the cone, before it decided.
     pub(super) fn capped(mut self, work: Option<WorkStop>) -> Native {
         let why = stopped_by(work);
         self.work = work;
@@ -456,8 +428,7 @@ impl Native {
 
 /// `native_property` for every property job, side by side, `None` for a safety cone. A
 /// property whose plain answer `shared` holds, read off an earlier pass's run of its reduced
-/// cone (#209), goes on from there. A property whose runs met the memory limit beside others
-/// is decided again alone. Also returns the vacuous properties.
+/// cone (#209), goes on from there. Also returns the vacuous properties.
 pub(super) fn native_properties(
     ts: &TransitionSystem,
     jobs: &[Job],
@@ -474,24 +445,15 @@ pub(super) fn native_properties(
             unreachable!("a property's job")
         }
     };
-    let decide = |(k, plain): (usize, Option<Plain>), caps: Caps, alone: bool| match plain {
-        Some(plain) => native_property_after(job(k), caps, plain, alone),
-        None => native_property(ts, job(k), caps, alone),
+    let decide = |(k, plain): (usize, Option<Plain>)| match plain {
+        Some(plain) => native_property_after(job(k), caps, plain),
+        None => native_property(ts, job(k), caps),
     };
     let ks: Vec<usize> = at.iter().map(|(k, _)| *k).collect();
-    let ran = in_parallel(at, rdra_ish_core::jobs(), |job| decide(job, caps, false));
+    let ran = in_parallel(at, rdra_ish_core::jobs(), decide);
     let mut out: Vec<Option<Native>> = jobs.iter().map(|_| None).collect();
     let mut vacuous = Vec::new();
     for (k, (native, vacuity)) in ks.into_iter().zip(ran) {
-        let (native, vacuity) = match native.crowded {
-            // Alone, with the whole room of the pool (`Caps::alone`): where its runs stop
-            // then depends on them alone, as at one job (claims N4, N17 of docs/theory/claims.md).
-            true => {
-                drop((native, vacuity));
-                decide((k, None), caps.alone(), true)
-            }
-            false => (native, vacuity),
-        };
         vacuous.extend(vacuity);
         out[k] = Some(native);
     }
@@ -548,10 +510,6 @@ impl WholeGraph {
                 Stop::StateCap,
                 format!("stopped at the state cap of {cap} states"),
             )),
-            StateDiag::MemoryCapReached { limit, .. } => Some((
-                Stop::Memory,
-                format!("stopped at the memory limit of {limit}"),
-            )),
             StateDiag::TimeBudgetReached { .. } => Some((
                 Stop::Budget,
                 format!(
@@ -604,7 +562,6 @@ fn whole_native(answer: Answer, states: u128, stop: Option<&(Stop, String)>) -> 
         fault: None,
         cone_capped: false,
         work: None,
-        crowded: false,
         counted: None,
     };
     match answer {

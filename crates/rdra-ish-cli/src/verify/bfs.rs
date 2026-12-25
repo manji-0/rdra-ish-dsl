@@ -27,7 +27,7 @@ pub(super) struct Bfs {
     /// tool, counted with the other tool errors (claim N16 of docs/theory/claims.md).
     pub(super) trace_faults: usize,
     /// Findings an entity cone, and `can_reach` properties their cone, left undecided at the
-    /// state cap or the memory limit.
+    /// state cap, or as explicit BFS cannot finish it.
     pub(super) capped: usize,
     /// The symbolic engine's work budget is a reason for one of `capped`.
     pub(super) over_work: bool,
@@ -64,7 +64,7 @@ pub(super) const STATE_MODEL_TLC_STATES: u128 = 100_000;
 /// BFS on each selected entity cone at the verify bounds: the `NoWitness` errors, the
 /// `Deadlock`s (errors, or warnings at the bound), and the `NeverRuns` warnings, rendered;
 /// then BFS on each `can_reach` cone, unreduced; then the `not checked:` block and one
-/// summary line each. Every run is held to `caps`, the state cap and the memory limit.
+/// summary line each. Every run is held to `caps`.
 /// An entity cone whose system is one of `every_check` evaluates every check, and
 /// `on_cone` sees each entity cone's run while the pass holds it (#209).
 #[allow(clippy::too_many_arguments)]
@@ -231,7 +231,7 @@ pub(super) fn state_models(
 
 /// The entity cones of `run` with a state model that BFS explored to the end, the ones up to
 /// `STATE_MODEL_TLC_STATES` states for TLC and the rest named as skipped, and the deadlocks
-/// and missing witnesses BFS found. A cone the state cap or the memory limit stopped decides
+/// and missing witnesses BFS found. A cone a cap stopped decides
 /// nothing to compare.
 fn state_model_cones(ts: &TransitionSystem, run: &TargetExploration) -> StateModels {
     let mut out = StateModels::default();
@@ -297,7 +297,7 @@ pub(super) struct Explored {
     /// Properties decided this way.
     pub(super) checked: usize,
     pub(super) violated: usize,
-    /// Properties whose cone BFS stopped at the state cap or the memory limit before a violation.
+    /// Properties whose cone BFS stopped at a cap before a violation.
     pub(super) capped: usize,
     /// The symbolic engine's work budget is a reason one of them is undecided.
     pub(super) over_work: bool,
@@ -356,7 +356,7 @@ pub(super) fn explored_properties(
                 over_work.as_deref().expect("checked")
             }
             PropertyVerdict::Undecided => {
-                "not decided: BFS stopped at the state cap (--max-states), the memory limit, or the time budget (--temporal-budget)"
+                "not decided: BFS stopped at the state cap (--max-states) or the time budget (--temporal-budget)"
             }
             PropertyVerdict::Fault(_) => "tool_error",
         };
@@ -429,20 +429,17 @@ pub(super) enum BfsCone {
         rechecks: Vec<(String, Recheck)>,
         /// How the run ended: a run stops once every check has failed.
         end: RunEnd,
-        /// The run stopped at the memory limit, or where it would have gone on to it but for the
-        /// symbolic engine's count (`WorkStop::cannot_finish`).
-        memory: bool,
         /// The symbolic engine stopped at its work budget on the cone before the run stopped,
         /// or on its value classes (`classes.rs`).
         work: Option<WorkStop>,
-        /// The largest store a plain run asked `Caps::memory` to cover
+        /// The largest store a plain run grew to
         /// (`ComponentRun::peak`), or on a cone decided from the symbolic engine's set, the one
         /// explicit BFS would ask for; 0 where explicit BFS cannot finish the cone.
         peak: u64,
         /// The closure check of a complete plain run (`ComponentRun::closure`): a fault makes
         /// the verdict a tool error, and a run past its cap says so on the cone's line.
         closure: Closure,
-        /// Why the proof, which proved every check of this cone stopped at the memory limit,
+        /// Why the proof, which proved every check of this cone BFS could not finish,
         /// does not decide it: no explored state was read for part of the proof's kept set
         /// (`prove::Held`). `None` when the proof was not asked to decide the cone.
         unchecked_proof: Option<String>,
@@ -463,9 +460,10 @@ pub(super) enum BfsCone {
         /// The refinements its havoc systems took (`HavocSplit::refine`).
         refined: usize,
     },
-    /// BFS stopped at the memory limit, or as it could not finish the cone (`cannot_finish`),
-    /// after `states` states and before a violation, and the proof proved every check of the cone for any number of rows (`decide_by_proof`).
-    Proved { states: u128, cannot_finish: bool },
+    /// BFS stopped as it could not finish the cone (`WorkStop::cannot_finish`), after `states`
+    /// states and before a violation, and the proof proved every check of the cone for any
+    /// number of rows (`decide_by_proof`).
+    Proved { states: u128 },
     /// No other route decided the cone, and its value classes did (`classes.rs`): the cone
     /// rewritten by `TransitionSystem::value_classes_cone` reaches the same verdict on every
     /// check, and its counterexamples are runs of the cone.
@@ -529,14 +527,13 @@ impl BfsCone {
     }
 
     /// The states of the cone's module, when a plain run explored all of them: not a run
-    /// stopped once every check failed, at a cap or the memory limit. The TLC scheduler sizes the
+    /// stopped once every check failed, at a cap. The TLC scheduler sizes the
     /// cone's run by it (#384).
     pub(super) fn counted(&self) -> Option<u128> {
         match self {
             BfsCone::Ran {
                 states,
                 end: RunEnd::Complete,
-                memory: false,
                 ..
             } => Some(*states),
             _ => None,
@@ -552,12 +549,10 @@ impl BfsCone {
             closure,
             faults,
             work,
-            memory,
             ..
         } = &mut out
         {
             *work = run.work_stop();
-            *memory |= work.is_some_and(|w| w.cannot_finish());
             *states = run.state_count();
             *peak = run.peak;
             // A run whose violation did not lift is a tool error already.
@@ -606,7 +601,6 @@ impl BfsCone {
             faults,
             rechecks: Vec::new(),
             end,
-            memory: met_memory_limit(diags),
             work: None,
             peak: 0,
             closure: Closure::Skipped(ClosureSkip::Incomplete),
@@ -615,7 +609,7 @@ impl BfsCone {
         }
     }
 
-    /// The cone, decided by the proof when BFS stopped at the memory limit before a violation
+    /// The cone, decided by the proof when BFS could not finish it and met no violation,
     /// and every check of it is an invariant in `proved` (indices into `ts.invariants()`).
     /// The proof's encoding allows every step the explorer takes, at any number of rows and
     /// any Int value, so a rule it proves holds at verify's bounds too. An after-assert,
@@ -636,13 +630,15 @@ impl BfsCone {
             found,
             faults,
             end: RunEnd::Capped,
-            memory: true,
-            work,
+            work: Some(work),
             ..
         } = &self
         else {
             return self;
         };
+        if !work.cannot_finish() {
+            return self;
+        }
         // A violation that did not lift (claim N16) stays a tool error, whatever the proof says.
         if !faults.is_empty() {
             return self;
@@ -662,10 +658,7 @@ impl BfsCone {
                 .iter()
                 .all(|inv| is_proved(&inv.name));
         match (found.is_empty() && all_proved, unchecked) {
-            (true, None) => BfsCone::Proved {
-                states: *states,
-                cannot_finish: work.is_some_and(|w| w.cannot_finish()),
-            },
+            (true, None) => BfsCone::Proved { states: *states },
             (true, Some(why)) => {
                 let mut out = self;
                 if let BfsCone::Ran {
@@ -817,7 +810,7 @@ impl BfsCone {
                         Recheck::Holds => "ok".to_string(),
                         Recheck::Undecided(_, Some(work)) => format!("not decided ({work})"),
                         Recheck::Undecided(_, None) => {
-                            "not decided (stopped at the state cap or the memory limit)".to_string()
+                            "not decided (stopped at the state cap)".to_string()
                         }
                         Recheck::Fault(_) => "tool error".to_string(),
                     };
@@ -856,18 +849,9 @@ impl BfsCone {
                 }
                 run_line(module, checks, verdict, Some(*states), &[note])
             }
-            BfsCone::Proved {
-                states,
-                cannot_finish,
-            } => {
+            BfsCone::Proved { states } => {
                 let mut notes = classes;
-                notes.push(
-                    match cannot_finish {
-                        true => "BFS stopped, as it cannot finish the cone",
-                        false => "BFS stopped at the memory limit",
-                    }
-                    .to_string(),
-                );
+                notes.push("BFS stopped, as it cannot finish the cone".to_string());
                 notes.push(
                     "decided by proof: z3 proved every check for any number of rows".to_string(),
                 );
@@ -897,7 +881,7 @@ impl BfsCone {
     }
 }
 
-/// Each safety cone of `cones` that BFS left undecided at the memory limit, decided by the
+/// Each safety cone of `cones` that BFS left undecided as it could not finish it, decided by the
 /// rules the proof proved (`BfsCone::decided_by_proof`), unless `unchecked` says why the
 /// proof's kept set was not held to explored states.
 pub(super) fn decide_by_proof(
@@ -1003,21 +987,8 @@ fn closure_note(closure: &Closure, states: u128) -> Option<String> {
 pub(super) fn stopped_by(work: Option<WorkStop>) -> String {
     match work {
         Some(work) => work.to_string(),
-        None => "stopped at the state cap (--max-states) or the memory limit".to_string(),
+        None => "stopped at the state cap (--max-states)".to_string(),
     }
-}
-
-/// The run met the memory limit, maybe only because the runs beside it held the rest: not one
-/// that met the smaller room of a cone explicit BFS cannot finish, which it has alone too.
-pub(super) fn crowded(run: &ComponentRun) -> bool {
-    met_memory_limit(&run.diags) && !run.work_stop().is_some_and(|w| w.cannot_finish())
-}
-
-/// Some diagnostic says the run met the memory limit.
-fn met_memory_limit(diags: &[Diag]) -> bool {
-    diags
-        .iter()
-        .any(|d| matches!(d.diag, StateDiag::MemoryCapReached { .. }))
 }
 
 /// The safety cone of `jobs[at]`, decided on `run`, a run of its system: its verdict, and the
@@ -1062,9 +1033,9 @@ fn vacuous_targets<'j>(
         .flat_map(|c| c.targets.iter().copied())
 }
 
-/// What `bfs_cones` decides of a cone: its verdict, its vacuous checks, whether its run met
-/// the memory limit, and the plain answers of the properties on its system.
-type Decided = (BfsCone, Vec<Diag>, bool, Vec<(usize, Plain)>);
+/// What `bfs_cones` decides of a cone: its verdict, its vacuous checks, and the plain answers
+/// of the properties on its system.
+type Decided = (BfsCone, Vec<Diag>, Vec<(usize, Plain)>);
 
 /// The safety cone of `jobs[at]` decided on its havoc split (`--havoc-split`), when each of
 /// its havoc systems passes its checks to the end: by Theorem A29 the cone passes them. Each
@@ -1143,8 +1114,6 @@ fn havoc_first(
                 "a trace of a reduced havoc system did not lift (a tool bug)".to_string(),
             ));
         }
-        // A run that met the memory limit is incomplete too: the cone's own run, which the
-        // caller runs again alone when it is crowded, decides.
         if !run.complete {
             return Err(Some(match run.work_stop() {
                 Some(work) => work.to_string(),
@@ -1169,7 +1138,7 @@ fn havoc_first(
         systems,
         refined,
     };
-    Ok((decided, vacuous, false, Vec::new()))
+    Ok((decided, vacuous, Vec::new()))
 }
 
 /// The most refinements one cone's havoc split runs, over all its groups, before the cone's
@@ -1186,8 +1155,7 @@ fn safety_cone(jobs: &[Job], at: usize) -> Option<&ConeSystem> {
 /// Each safety cone of `jobs` decided by BFS, `None` for a property's job, and the vacuous
 /// checks their runs show. As `run_cones` does for TLC, a cone another cone covers waits for
 /// it: it is `ok` when that one passes and runs itself when it does not. Its vacuous checks
-/// are read off the cone that covers it. A run that met the memory limit beside others runs
-/// again alone, so that a crowded pool does not leave it undecided.
+/// are read off the cone that covers it.
 ///
 /// A cone `shared` holds was decided on the entity pass's run of the same system (#209). A
 /// cone whose system is a property's cone runs to the end, so that its run also gives the
@@ -1225,7 +1193,7 @@ pub(super) fn bfs_cones(
     // The cone at `at` decided on `run`, its plain run stopped once every check has failed.
     let plain = |at: usize, run: ComponentRun| -> Decided {
         let (verdict, vacuous) = safety_on(ts, jobs, covers, at, &run);
-        (verdict, vacuous, crowded(&run), Vec::new())
+        (verdict, vacuous, Vec::new())
     };
     // The cone at `at` decided on `run`, its complete run, with the plain answers of the
     // properties on its system.
@@ -1234,7 +1202,7 @@ pub(super) fn bfs_cones(
             .map(|&k| (k, Plain::of(ts, property(k), &run)))
             .collect();
         let (verdict, vacuous) = safety_on(ts, jobs, covers, at, &run);
-        (verdict, vacuous, false, plains)
+        (verdict, vacuous, plains)
     };
     // The cone decided from the symbolic engine's set
     // (`TransitionSystem::decide_alone`), with the vacuity of every check it holds, so of
@@ -1242,68 +1210,56 @@ pub(super) fn bfs_cones(
     // without the engine, as `Shared::decide_on` leaves it.
     // A cone the engine's cost guard stopped or whose every check it found broken
     // (`Alone::Capped`) runs explicitly under the
-    // capped caps, carved from `caps`: to the end when `to_end` (a run properties wait on, as
-    // `decide` runs it), else stopped once every check has failed. A run that ends is the
-    // cone's run, unless it stopped at the memory limit of `caps`' pool: run `alone`, the cone
-    // then goes to the engine as one explicit BFS cannot finish; beside others, a run to the
-    // end leaves the cone to run as without the engine, and a stopped run runs again alone.
+    // capped caps: to the end when `to_end` (a run properties wait on, as `decide` runs it),
+    // else stopped once every check has failed. A run that ends is the cone's run; one to the
+    // end that a state cap stopped leaves the cone to run as without the engine.
     // A run the capped caps stop (`ComponentRun::past_room`) goes to the engine without the
     // guard (`TransitionSystem::decide_past_room`), with the vacuity of the checks of the cone
     // and of the cones it covers, and the violations of the checks it finds broken, each with
-    // the engine's trace, as a complete explicit run reports them. The engine runs under the
-    // pass's caps, also when the cone runs again alone.
+    // the engine's trace, as a complete explicit run reports them.
     // `Err` says where the engine stopped, when it left the cone to explicit BFS.
-    let engine_caps = caps;
     let on_set = |at: usize, run: ComponentRun| -> Decided {
         let (verdict, vacuous) = safety_on(ts, jobs, covers, at, &run);
-        (verdict, vacuous, false, Vec::new())
+        (verdict, vacuous, Vec::new())
     };
-    let from_set =
-        |at: usize, caps: Caps, to_end: bool, alone: bool| -> Result<Decided, EngineStop> {
-            let me = cone(at).expect("a safety cone");
-            if me.havoc.is_some() {
-                return Err(EngineStop::default());
-            }
-            let targets: Vec<Target> = vacuous_targets(jobs, covers, at).collect();
-            // A run properties wait on goes to the end, and prints every state.
-            let asked = match to_end {
-                true => engine_caps,
-                false => engine_caps.until_all_violated(),
-            };
-            match me
-                .system
-                .decide_alone(ts, asked, &targets, me.decided.as_ref())
-            {
-                Alone::Decided(run) => return Ok(on_set(at, *run)),
-                Alone::Capped(_) => {}
-                Alone::Explicit(left) => return Err(left),
-            }
-            let own = match to_end {
-                true => caps,
-                false => caps.until_all_violated(),
-            };
-            let Capped { run, past, .. } =
-                (me.system).run_capped(own, |caps| me.system.clone().run(caps));
-            let memory = !past && alone && crowded(&run);
-            match (past || memory, to_end) {
-                (false, false) => return Ok(plain(at, run)),
-                (false, true) if run.complete => return Ok(partnered(at, run)),
-                (false, true) => return Err(EngineStop::default()),
-                (true, _) => drop(run),
-            }
-            let run = me
-                .system
-                .decide_past_room(ts, engine_caps, &targets, memory);
-            match run {
-                Ok(run) => Ok(on_set(at, run)),
-                Err(stop) => Err(stop.after_capped(past)),
-            }
+    let from_set = |at: usize, to_end: bool| -> Result<Decided, EngineStop> {
+        let me = cone(at).expect("a safety cone");
+        if me.havoc.is_some() {
+            return Err(EngineStop::default());
+        }
+        let targets: Vec<Target> = vacuous_targets(jobs, covers, at).collect();
+        // A run properties wait on goes to the end, and prints every state.
+        let own = match to_end {
+            true => caps,
+            false => caps.until_all_violated(),
         };
+        match me
+            .system
+            .decide_alone(ts, own, &targets, me.decided.as_ref())
+        {
+            Alone::Decided(run) => return Ok(on_set(at, *run)),
+            Alone::Capped(_) => {}
+            Alone::Explicit(left) => return Err(left),
+        }
+        let Capped { run, past, .. } =
+            (me.system).run_capped(own, |caps| me.system.clone().run(caps));
+        match (past, to_end) {
+            (false, false) => return Ok(plain(at, run)),
+            (false, true) if run.complete => return Ok(partnered(at, run)),
+            (false, true) => return Err(EngineStop::default()),
+            (true, _) => drop(run),
+        }
+        let run = me.system.decide_past_room(ts, caps, &targets);
+        match run {
+            Ok(run) => Ok(on_set(at, run)),
+            Err(stop) => Err(stop.after_capped(past)),
+        }
+    };
     // A safety cone decides its checks alone, so it stops once every one has failed: a check
     // it holds is then violated, so neither vacuous nor covering another. Under
     // `--havoc-split` its havoc split runs first, and decides the cone when it passes.
     // `engine` is where the engine stopped on it (`run_after_engine`).
-    let explicit = |at: usize, caps: Caps, engine: EngineStop| {
+    let explicit = |at: usize, engine: EngineStop| {
         let havoc = match havoc_first(ts, jobs, covers, at, caps) {
             Ok(decided) => return decided,
             Err(why) => why,
@@ -1311,40 +1267,30 @@ pub(super) fn bfs_cones(
         let me = cone(at).expect("a safety cone");
         let own = caps.until_all_violated();
         let run = (me.system.clone()).run_after_engine(own, Checks::All, engine);
-        let (mut verdict, vacuous, crowded, plains) = plain(at, run);
+        let (mut verdict, vacuous, plains) = plain(at, run);
         if let BfsCone::Ran { havoc: note, .. } = &mut verdict {
             *note = havoc;
         }
-        (verdict, vacuous, crowded, plains)
-    };
-    let alone = |at: usize, caps: Caps| match from_set(at, caps, false, true) {
-        Ok(decided) => decided,
-        Err(stop) => explicit(at, caps, stop),
+        (verdict, vacuous, plains)
     };
     // The verdict of the cone at `at`, the vacuous checks of it and of the cones it covers,
     // and the plain answers of the properties on its system, read off its run; the run is
     // dropped here.
-    // A run that met the memory limit says `crowded`, the first run of a cone with partners
-    // too: beside other runs it may stop where it completes alone, and the run after it
-    // would then decide the cone where one job decides it on the complete run (claims N4, N17).
-    let decide = |at: usize, caps: Caps, alone: bool| -> Decided {
-        let stop = match from_set(at, caps, !partners[at].is_empty(), alone) {
+    let decide = |at: usize, with_partners: bool| -> Decided {
+        let stop = match from_set(at, with_partners) {
             Ok(decided) => return decided,
             Err(stop) => stop,
         };
-        let again = || explicit(at, caps, stop);
         // A run to the end for the properties would not end where the engine counted more than
         // explicit BFS can finish.
         let me = cone(at).expect("a safety cone");
-        if partners[at].is_empty() || (stop.work).is_some_and(|w| w.past_bfs(&me.system, caps)) {
-            return again();
+        if !with_partners || (stop.work).is_some_and(|w| w.past_bfs(&me.system, caps)) {
+            return explicit(at, stop);
         }
         let run = (me.system.clone()).run_after_engine(caps, Checks::All, stop);
         if !run.complete {
-            let memory = crowded(&run);
             drop(run);
-            let (verdict, vacuous, crowded, plains) = again();
-            return (verdict, vacuous, crowded || memory, plains);
+            return explicit(at, stop);
         }
         partnered(at, run)
     };
@@ -1363,19 +1309,9 @@ pub(super) fn bfs_cones(
         .filter(|at| !ran.iter().any(|(a, _, _)| a == at))
         .collect();
     let decided = in_parallel(open.clone(), rdra_ish_core::jobs(), |at| {
-        decide(at, caps, false)
+        decide(at, !partners[at].is_empty())
     });
-    // A run that met the memory limit runs again alone, with the whole room of the pool
-    // (`Caps::alone`): where it stops then depends on the run alone, as at one job
-    // (claims N4, N17).
-    for (&at, (verdict, vacuous, crowded, plains)) in open.iter().zip(decided) {
-        let (verdict, vacuous, _, plains) = match crowded {
-            true => {
-                drop((verdict, vacuous, plains));
-                decide(at, caps.alone(), true)
-            }
-            false => (verdict, vacuous, crowded, plains),
-        };
+    for (&at, (verdict, vacuous, plains)) in open.iter().zip(decided) {
         for (k, plain) in plains {
             shared.plain[k] = Some(plain);
         }
@@ -1393,7 +1329,7 @@ pub(super) fn bfs_cones(
                 true => BfsCone::Covered(by),
                 false => match shared.safety[at].take() {
                     Some((verdict, _)) => verdict,
-                    None => alone(at, caps.alone()).0,
+                    None => decide(at, false).0,
                 },
             });
         }
@@ -1406,7 +1342,7 @@ pub(super) fn bfs_cones(
 pub(super) struct Safety {
     /// Distinct invariants and after-asserts violated.
     pub(super) violated: usize,
-    /// Cones the state cap or the memory limit stopped before a violation.
+    /// Cones a cap stopped before a violation.
     pub(super) capped: usize,
     /// The engine's work budget is a reason for one of `capped`.
     pub(super) over_work: bool,
@@ -1528,7 +1464,6 @@ mod tests {
             faults,
             rechecks: Vec::new(),
             end: RunEnd::Complete,
-            memory: false,
             work: None,
             peak: 0,
             havoc: None,
@@ -1574,7 +1509,6 @@ mod tests {
             faults: Vec::new(),
             rechecks: Vec::new(),
             end: RunEnd::Complete,
-            memory: false,
             work: None,
             peak: 0,
             unchecked_proof: None,
@@ -1619,7 +1553,7 @@ mod tests {
         );
     }
 
-    /// A cone stopped at the memory limit, every check of it proved: the proof decides it
+    /// A cone explicit BFS cannot finish, every check of it proved: the proof decides it
     /// `ok` only when its kept set was held to explored states (`prove::Held::complete`).
     /// Otherwise the cone stays undecided, and its line says why.
     #[test]
@@ -1627,7 +1561,7 @@ mod tests {
         use super::super::jobs::ConeSystem;
         use super::BfsCone;
         use crate::tlc_output::Outcome;
-        use rdra_ish_core::lifecycle::{Closure, ClosureSkip, RunEnd};
+        use rdra_ish_core::lifecycle::{BfsStop, Closure, ClosureSkip, RunEnd, WorkStop};
         use rdra_ish_emit::tla::{self, PrintMode};
         use std::collections::{BTreeMap, BTreeSet};
 
@@ -1659,8 +1593,10 @@ mod tests {
             faults: Vec::new(),
             rechecks: Vec::new(),
             end: RunEnd::Capped,
-            memory: true,
-            work: None,
+            work: Some(WorkStop {
+                units: 200,
+                bfs: BfsStop::CannotFinish(5),
+            }),
             peak: 0,
         };
         assert!(cone.system.after_asserts().is_empty());

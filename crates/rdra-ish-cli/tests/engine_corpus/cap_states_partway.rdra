@@ -1,12 +1,11 @@
-// trap: the memory limit stops a run partway, which must leave a check not decided, never ok.
-// At 2KiB the whole-model run of PaidShipsUnfair stops after a few states: no
-// counterexample yet, so the property is not decided. TLC cannot run under 64MiB, so this
-// case is native only, and every state-model finding of the capped Ticket cone is left
-// undecided as well (not an error). The `always` cone is small enough to finish.
-// flags: --memory 2KiB
-// tlc: skip, verify refuses --with-tlc under 64MiB
-// expect PaidShipsUnfair: native=not_decided tlc=none
-// expect NoShip: native=counterexample tlc=none
+// trap: the state cap stops a run partway, which must leave a check not decided, never ok.
+// At 5 states the run of PaidShipsUnfair's cone stops with no counterexample yet, so the
+// property is not decided, and so is each deadlock of the capped cones (no error). TLC has no
+// such cap, and its whole-model run finds the loop of the Ticket. The `always` cone breaks
+// within the cap.
+// flags: --max-states 5
+// expect PaidShipsUnfair: native=not_decided tlc=counterexample
+// expect NoShip: native=counterexample tlc=counterexample
 entity Order "注文" { id: Int @pk  status: Enum(pending, paid, shipped) @default(pending) }
 entity Ticket "問い合わせ" { id: Int @pk  status: Enum(open, closed) @default(open) }
 usecase Place "注文"

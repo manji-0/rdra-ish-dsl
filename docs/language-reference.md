@@ -2590,8 +2590,8 @@ as plain `.rdra`, which gives the same verdict as the layer when run beside the 
 moves holds of nothing: a commit step that no step of the search takes is `RefinesNeverRuns`, and
 a reached state that no step leaves, whose image the app model can still move, is `RefinesStuck`
 (the deadlock condition of the [liveness transfer](./theory/refinement.md#the-implementation)).
-Both are read on a complete search only: a search that stops at a cap (`--max-states`,
-`--memory`) may not have reached a commit step, and a state it did not expand has no step
+Both are read on a complete search only: a search that stops at `--max-states`
+may not have reached a commit step, and a state it did not expand has no step
 leaving it, so neither is reported then, and the run says the search stopped. `check` and
 `verify` load the lower model as any model, and `verify` leaves to the refinement the checks it
 transfers.

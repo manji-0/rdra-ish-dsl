@@ -2,7 +2,7 @@ use clap::builder::{PossibleValue, TypedValueParser};
 use clap::error::ErrorKind;
 use clap::{Arg, Args, Command, Parser, Subcommand, ValueEnum};
 use rdra_ish_core::lifecycle::Caps;
-use rdra_ish_core::memory::MemorySize;
+use rdra_ish_core::memory::{MemoryPool, MemorySize};
 use std::ffi::OsStr;
 use std::marker::PhantomData;
 use std::path::PathBuf;
@@ -422,11 +422,11 @@ pub(crate) enum Commands {
         #[arg(required = true)]
         inputs: Vec<PathBuf>,
         /// Cap on the states of the search of this model; a search past it decides nothing.
-        /// Default: none; --memory stops a search that outgrows it
+        /// Default: none
         #[arg(long)]
         max_states: Option<usize>,
-        /// What the search may hold in memory, such as 4GiB or 512MiB. Default: `memory`
-        /// under [check] in rdra.toml, else 6GiB
+        /// End the run as failed once its process holds more memory than this, such as 4GiB
+        /// or 512MiB. Default: `memory` under [check] in rdra.toml, else no limit
         #[arg(long, value_name = "SIZE")]
         memory: Option<MemorySize>,
         /// Both models are built at these bounds; each entity of the refined model gets the
@@ -506,8 +506,8 @@ pub(crate) enum Commands {
         #[arg(long)]
         max_patterns: Option<usize>,
         /// Cap on the joint states of every BFS run: each entity, safety, and property cone,
-        /// and the whole-model run. A run past it is not decided. Default: none; --memory
-        /// stops a run (and --temporal-budget the whole-model one). Under --with-tlc the
+        /// and the whole-model run. A run past it is not decided. Default: none
+        /// (--temporal-budget stops the whole-model run). Under --with-tlc the
         /// whole-model TLC run keeps a cap of 2097152 (2^21) without it
         #[arg(long)]
         max_states: Option<usize>,
@@ -517,7 +517,7 @@ pub(crate) enum Commands {
         #[arg(long, default_value_t = 300)]
         temporal_budget: u64,
         /// Treat a finding verify leaves undecided (a BFS cone stopped at the state cap or the
-        /// memory limit, a temporal property past `--temporal-budget`) as an error (exit 1)
+        /// work budget, a temporal property past `--temporal-budget`) as an error (exit 1)
         #[arg(long)]
         deny_undecided: bool,
         /// Compare the built system, and each exact cone, with the semantic reference: an
@@ -578,9 +578,10 @@ pub(crate) enum Commands {
         /// FILE as JSON and start no TLC: the native checker runs and prints as usual
         #[arg(long, value_name = "FILE")]
         plan: Option<PathBuf>,
-        /// What the run may hold in memory, such as 16GiB (G and GB also mean GiB); under
-        /// --with-tlc BFS takes half, and the TLC runs at once take no more `-Xmx` than the
-        /// rest. Default: `memory` under [verify] in rdra.toml, else 20GiB
+        /// End the run as failed once its process holds more memory than this, such as 16GiB
+        /// (G and GB also mean GiB). Under --with-tlc the process may hold half, and the TLC
+        /// runs at once take no more `-Xmx` than the rest. Default: `memory` under [verify] in
+        /// rdra.toml, else no limit, and 20GiB shared by TLC's runs
         #[arg(long, value_name = "SIZE")]
         memory: Option<MemorySize>,
         /// Removed: runs up to instance symmetry. Kept, hidden, so that passing it is a usage
@@ -693,12 +694,12 @@ pub(crate) struct CapArgs {
     #[arg(long)]
     pub(crate) max_patterns: Option<usize>,
     /// Cap on the joint states of each target cone; a cone past it is a
-    /// `StateCapReached` error. Default: none; --memory stops a run that outgrows it
+    /// `StateCapReached` error. Default: none
     #[arg(long)]
     pub(crate) max_states: Option<usize>,
-    /// What the run may hold in memory, such as 4GiB or 512MiB (G and GB also mean GiB);
-    /// a cone whose states pass it stops, and the message estimates what finishing it
-    /// needs. Default: `memory` under [check] in rdra.toml, else 6GiB
+    /// End the run as failed once its process holds more memory than this, such as 4GiB or
+    /// 512MiB (G and GB also mean GiB). Default: `memory` under [check] in rdra.toml, else
+    /// no limit
     #[arg(long, value_name = "SIZE")]
     pub(crate) memory: Option<MemorySize>,
 }
@@ -712,6 +713,7 @@ impl CapArgs {
             self.max_patterns.unwrap_or(default.patterns),
             self.max_states.unwrap_or(default.states),
         )
+        .charged_to(MemoryPool::unlimited())
     }
 }
 

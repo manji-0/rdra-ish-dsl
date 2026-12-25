@@ -492,13 +492,13 @@ The commands `check --code=build` and `--code=run` start per language are in
 ### What it rests on
 
 The state types and functions rest on the rules `check` verified. That `check` explores at
-one instance per entity, `Int 0..5`, with no state cap and the memory limit of `[check]`
-(`memory`, default `6GiB`; `codegen` takes no `--memory`). The candidate rules in the header
+one instance per entity, `Int 0..5`, with no state cap. `memory` under
+`[check]` is its hard memory limit (none by default; `codegen` takes no `--memory`). The candidate rules in the header
 come from a second exploration at the same limits. The header prints these bounds. A rule `check` cannot see at those bounds
 can still fail at larger ones: run [`verify`](./formal-verification.md) for those.
 
 The traces come from a second BFS. That one stops at `--conformance-states` states
-(`conformance_states` in the table, default 65,536) and is not charged to the memory limit.
+(`conformance_states` in the table, default 65,536).
 The `# bounds:` line of a traces file is `check`'s line; the cap shows in the summary
 `codegen` prints and in the `BFS:` line of a run. An entity with a key to itself
 (`relate(Task, Task, N:1).optional()`) has two rows in the traces, so that a row's parent can be

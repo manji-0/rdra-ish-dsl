@@ -910,7 +910,7 @@ mod tests {
     #[test]
     fn an_engine_that_gave_up_is_asked_again_where_the_pool_is_short() {
         let gate = job_ext(false).system;
-        let pool = MemoryPool::for_command(MemorySize::VERIFY, "--memory");
+        let pool = MemoryPool::for_command(MemorySize::gib(20), "--memory");
         let caps = Caps::VERIFY.charged_to(pool);
         let cache = cache();
         let asks = || {
@@ -1068,7 +1068,7 @@ mod tests {
         near.push(("the state cap", job_ext(true), states));
         let failed = caps.until_all_violated();
         near.push(("stopping at failed checks", job_ext(true), failed));
-        let pool = MemoryPool::for_command(MemorySize::VERIFY, "--memory");
+        let pool = MemoryPool::for_command(MemorySize::gib(20), "--memory");
         near.push(("a charged pool", job_ext(true), caps.charged_to(pool)));
         let work = caps.with_work("7".parse().ok());
         near.push(("the work budget", job_ext(true), work));
@@ -1183,7 +1183,7 @@ mod tests {
     fn a_stored_quotient_answers_only_a_room_its_runs_fit() {
         let cache = cache();
         let ext = job_ext(true);
-        let pool = MemoryPool::for_command(MemorySize::VERIFY, "--memory");
+        let pool = MemoryPool::for_command(MemorySize::gib(20), "--memory");
         let caps = Caps::VERIFY.charged_to(pool);
         assert!(computes(&cache, &ext, caps));
         let need = {
@@ -1239,7 +1239,7 @@ mod tests {
     #[test]
     fn keys_over_one_sub_lifecycle_share_the_run_of_s() {
         let (a, b) = (job_ext(true), other_key());
-        let pool = MemoryPool::for_command(MemorySize::VERIFY, "--memory");
+        let pool = MemoryPool::for_command(MemorySize::gib(20), "--memory");
         let caps = Caps::VERIFY.charged_to(pool);
         let cache = cache();
         let (computed, _) = ask(&cache, &a, caps);
@@ -1274,7 +1274,7 @@ mod tests {
     #[test]
     fn a_held_run_answers_only_a_room_it_fits_and_a_stopped_run_is_not_held() {
         let (a, b) = (job_ext(true), other_key());
-        let pool = MemoryPool::for_command(MemorySize::VERIFY, "--memory");
+        let pool = MemoryPool::for_command(MemorySize::gib(20), "--memory");
         let cache = cache();
         assert!(ask(&cache, &a, Caps::VERIFY.charged_to(pool)).0.is_some());
         let held = cache.stats.lock().unwrap().run_bytes;
@@ -1358,7 +1358,7 @@ mod tests {
     #[test]
     fn a_declined_sub_lifecycle_answers_a_pool_no_larger_that_fits_its_runs() {
         let ext = job_ext(true);
-        let pool = MemoryPool::for_command(MemorySize::VERIFY, "--memory");
+        let pool = MemoryPool::for_command(MemorySize::gib(20), "--memory");
         let whole = Caps::VERIFY.charged_to(pool);
         let ((_, ended), alone) =
             crate::memory::watch(|| Classes::of(&ext, whole, &QuotientCache::new(), &mut false));

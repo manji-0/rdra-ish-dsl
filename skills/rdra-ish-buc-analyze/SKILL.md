@@ -5,7 +5,7 @@ description: >-
   missing, who may do what, which system owns an API, which states are reachable, or
   what a screen offers in each state. Use when the user asks such a question, or what a
   finding of rdra-ish check, states, or next means (Witness_*, Deadlock_*, Runs_*,
-  Vacuous_*, MemoryCapReached). For a verdict on a whole model or a change, use
+  Vacuous_*, StateCapReached). For a verdict on a whole model or a change, use
   rdra-ish-review; for temporal properties and rules that need two rows,
   rdra-ish-verify.
 license: MIT

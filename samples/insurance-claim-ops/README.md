@@ -294,7 +294,7 @@ What the model could say but `verify` could not check, and what it could not say
   run above prints `the whole-model run stopped at the state cap of 2097152 states after 2272892
   states; raise --temporal-budget or shrink the model`, 143 s into a 300 s budget. Raising the
   budget did not lift the cap, and no flag did. The native whole-model run now has no state
-  cap unless `--max-states` gives one: the memory limit or `--temporal-budget` stops it, and
+  cap unless `--max-states` gives one: `--temporal-budget` stops it, and
   the hint names the flag to raise.
 - **(D/M) A use case that invokes two APIs is two actions, and the second ran without the
   guard and without the first.** `OpenSettlement` invokes the case API (moving the case to

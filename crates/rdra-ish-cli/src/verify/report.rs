@@ -140,7 +140,7 @@ pub(super) struct Temporal {
     pub(super) violated: usize,
     /// Counterexamples that failed their own check: a tool bug.
     pub(super) faults: usize,
-    /// Properties a cone run stopped at the state cap or the memory limit left undecided.
+    /// Properties a cone run stopped at the state cap or the work budget left undecided.
     pub(super) capped: usize,
     /// The symbolic engine's work budget is a reason for one of `capped`.
     pub(super) over_work: bool,

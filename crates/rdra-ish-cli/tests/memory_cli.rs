@@ -1,5 +1,6 @@
-//! `--memory` and `memory` in `rdra.toml`: a BFS cone whose states pass the limit stops as it
-//! does at the state cap, and `verify` sizes and queues its TLC runs to fit the limit.
+//! `--memory` and `memory` in `rdra.toml`: a run whose process holds more ends at once as a
+//! failure, one that stays under it goes as without one, and `verify` sizes and queues its TLC
+//! runs to fit it. And what a cone stopped at the state cap leaves, on any number of threads.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -46,235 +47,117 @@ fn project(test: &str, manifest: &str) -> PathBuf {
     dir
 }
 
-#[test]
-fn a_cone_past_the_memory_limit_stops_as_at_the_state_cap() {
-    for cmd in ["check", "states"] {
-        let out = run(&repo(), &[cmd, "--memory", "3KiB", FLAGS]);
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert_eq!(out.status.code(), Some(1), "{cmd}\n{stderr}");
-        assert!(
-            stderr.contains(
-                "  whether some Task can get stuck at status = open is not decided: the Task cone \
-                 stopped at the memory limit (3KiB; raise it with --memory or `memory` under \
-                 [check] in rdra.toml)"
-            ),
-            "{cmd}\n{stderr}"
-        );
-    }
-    // `check` names the stop as an error; `states` on the view it cut, on stdout.
-    let out = run(&repo(), &["check", "--memory", "3KiB", FLAGS]);
+/// Asserts that `out` is a run that passed `limit`: exit code 1, no result on stdout, and an
+/// error that names the limit and how to raise it.
+fn assert_ended_at(out: &Output, limit: &str, raise: &str, what: &str) {
+    let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{what}\n{stderr}");
     assert!(
-        stderr.contains(
-            "error[MemoryCapReached_Task]: state derivation for entity 'Task': memory limit \
-             3KiB reached at 64 states; results are incomplete: the cone has 9 variables"
-        ),
-        "{stderr}"
+        stderr.contains(&format!(
+            "error: memory limit {limit} reached: the process holds "
+        )),
+        "{what}\n{stderr}"
     );
     assert!(
-        stderr.contains(
-            "raise it to 1MiB or more with --memory or `memory` under [check] in rdra.toml, or \
-             narrow with --entity or --buc"
-        ),
-        "{stderr}"
+        stderr.contains(&format!(
+            "MiB, so the run ended without a result; raise it with {raise}, or leave it out for no limit\n"
+        )),
+        "{what}\n{stderr}"
     );
-    let out = run(&repo(), &["states", "--memory", "3KiB", FLAGS]);
-    assert!(
-        String::from_utf8_lossy(&out.stdout).contains("memory limit 3KiB reached at 64 states"),
-        "{}",
-        String::from_utf8_lossy(&out.stdout)
-    );
-    for args in [
-        &["check", FLAGS][..],
-        &["states", FLAGS],
-        &["check", "--memory", "1MiB", FLAGS],
+    assert!(!stdout.contains("result: "), "{what}\n{stdout}");
+    assert!(!stdout.contains("OK:"), "{what}\n{stdout}");
+}
+
+const CHECK_RAISE: &str = "--memory or `memory` under [check] in rdra.toml";
+const VERIFY_RAISE: &str = "--memory or `memory` under [verify] in rdra.toml";
+
+/// The process alone holds more than 1MiB, so every command ends there.
+#[test]
+fn a_run_past_the_memory_limit_ends_as_a_failure() {
+    for (args, raise) in [
+        (&["check", "--memory", "1MiB", ORDER][..], CHECK_RAISE),
+        (&["states", "--memory", "1MiB", ORDER], CHECK_RAISE),
+        (&["verify", "--memory", "1MiB", ORDER], VERIFY_RAISE),
     ] {
         let out = run(&repo(), args);
-        assert!(
-            out.status.success(),
-            "{args:?}\n{}",
+        assert_ended_at(&out, "1MiB", raise, &format!("{args:?}"));
+        assert_eq!(
+            args[0] == "verify",
             String::from_utf8_lossy(&out.stderr)
+                .lines()
+                .any(|l| l == "result: tool_error"),
+            "{args:?}"
         );
     }
 }
 
-/// A run that stops at the memory limit says what it held, and, when the cone's variables
-/// bound its states, what finishing needs and what to give `--memory`. `check` has no state
-/// cap, so the bounds line says so and `--max-states` still caps.
+/// A limit the run passes only while it explores: the process starts under 128MiB, and the
+/// cones of `insurance-claim-ops` hold more with the symbolic engine off.
 #[test]
-fn a_run_at_the_memory_limit_estimates_what_finishing_needs() {
-    let out = run(
-        &repo(),
-        &["check", "--memory", "1KiB", "--instance-count", "2", ORDER],
-    );
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        stderr.starts_with(
-            "bounds: 2 instances per entity, Int 0..5; no state cap per cone, memory 1KiB;"
-        ),
-        "{stderr}"
-    );
-    // A frontier still growing says nothing yet, so the cone's variables bound what it needs.
-    assert!(
-        stderr.contains(
-            "new states first reached by: PlaceOrder 5, CancelOrder 3, CapturePay 3, DeliverOrder \
-             1, ShipOrder 1; held at 71 B per state; the frontier still grows (5 new states at \
-             depth 3, 1.7x the depth before), so its layers give no estimate of the states left; \
-             the cone's variables allow at most 900 states, so if all are reachable this cone \
-             alone needs at least about 1MiB; raise it to 1MiB or more with --memory"
-        ),
-        "{stderr}"
-    );
-    // A cone still growing, whose variables allow far more states than 1TiB holds, gives no
-    // figure. The figures are those of an entity cone that holds every raiser of the events its
-    // use cases wait for (claim A1 of docs/theory/claims.md): such a cone is the entity's exact
-    // cone.
-    let out = run(
-        &repo(),
-        &["check", "--memory", "768KiB", "samples/insurance-claim-ops"],
-    );
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        stderr.contains(
-            "the frontier still grows (244 new states at depth 9, 1.4x the depth before), so its \
-             layers give no estimate of the states left; raise it with --memory or `memory` under \
-             [check] in rdra.toml, or narrow with --entity or --buc"
-        ),
-        "{stderr}"
-    );
-    assert!(!stderr.contains("1TiB"), "{stderr}");
-    // The estimate is a figure `--memory` takes: the run it names completes.
-    let again = run(
-        &repo(),
-        &["check", "--memory", "1MiB", "--instance-count", "2", ORDER],
-    );
-    assert!(
-        again.status.success(),
-        "{}",
-        String::from_utf8_lossy(&again.stderr)
-    );
-
-    let out = run(
-        &repo(),
-        &["check", "--max-states", "3", "--memory", "1GiB", ORDER],
-    );
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        stderr.starts_with("bounds: 1 instance per entity, Int 0..5; 3 states per cone;"),
-        "{stderr}"
-    );
-    assert!(stderr.contains("error[StateCapReached_Order]"), "{stderr}");
+fn a_run_that_grows_past_the_memory_limit_ends_there() {
+    let model = "samples/insurance-claim-ops";
+    let explicit = [("RDRA_ISH_SYMBOLIC", "0")];
+    let args = [
+        "verify",
+        "--instance-count",
+        "2",
+        "--memory",
+        "128MiB",
+        model,
+    ];
+    let out = run_env(&repo(), &explicit, &args);
+    assert_ended_at(&out, "128MiB", VERIFY_RAISE, "verify");
 }
 
-/// A run stopped two layers or more past its frontier's peak estimates the states its cone
-/// reaches from the layers. The `Task` cone of `flags.rdra` holds 257 states, its frontier
-/// rising and falling with the number of flags on, and stopped at 256 the estimate is 258;
-/// the `--memory` it names finishes the run.
+/// Nothing in a run reads the limit: under one it stays within, the output is the output
+/// without one, stopped cones included.
 #[test]
-fn a_run_past_its_frontiers_peak_estimates_the_states_its_cone_reaches() {
-    let out = run(&repo(), &["check", "--memory", "12KiB", FLAGS]);
+fn a_run_within_the_memory_limit_prints_what_it_prints_without_one() {
+    for args in [
+        &["check", FLAGS][..],
+        &["check", "--max-states", "64", FLAGS],
+        &["states", FLAGS],
+        &["verify", FLAGS],
+        &["verify", "--max-states", "64", FLAGS],
+    ] {
+        let without = run(&repo(), args);
+        let (command, rest) = args.split_first().unwrap();
+        let limited = [&[*command, "--memory", "4GiB"], rest].concat();
+        let with = run(&repo(), &limited);
+        assert_eq!(with, without, "{args:?}");
+    }
+}
+
+/// `check` has no state cap, so the bounds line says so and `--max-states` still caps: the
+/// cone of `flags.rdra` holds 257 states.
+#[test]
+fn check_has_no_cap_of_its_own() {
+    let out = run(&repo(), &["check", FLAGS]);
     let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
     assert!(
-        stderr.contains("memory limit 12KiB reached at 256 states; results are incomplete"),
+        stderr.starts_with("bounds: 1 instance per entity, Int 0..5; no state cap per cone;"),
         "{stderr}"
     );
+    let out = run(&repo(), &["check", "--max-states", "257", FLAGS]);
+    assert!(out.status.success());
+    let out = run(&repo(), &["check", "--max-states", "256", FLAGS]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
     assert!(
-        stderr.contains(
-            "the frontier peaked at depth 5 and has shrunk for 3 layers since, so the cone \
-             probably holds about 258 states (its falling side taken to mirror its rising side: \
-             an estimate, not a bound); with a quarter to spare, this cone alone probably needs \
-             about 1MiB: try 1MiB or more with --memory or `memory` under [check] in rdra.toml, or \
-             narrow with --entity or --buc"
-        ),
+        stderr.starts_with("bounds: 1 instance per entity, Int 0..5; 256 states per cone;"),
         "{stderr}"
     );
-    let again = run(&repo(), &["check", "--memory", "1MiB", FLAGS]);
-    assert!(
-        again.status.success(),
-        "{}",
-        String::from_utf8_lossy(&again.stderr)
-    );
-    // The cone holds 257 states: a state cap of 257 finishes it and one of 256 does not.
-    let at = |cap: &str| {
-        run(&repo(), &["check", "--max-states", cap, FLAGS])
-            .status
-            .success()
-    };
-    assert!(at("257") && !at("256"));
+    assert!(stderr.contains("error[StateCapReached_Task]"), "{stderr}");
 }
 
-/// Cones explored side by side share the limit with the results of the cones before them,
-/// and stop where they stop when run one at a time: the run is the same on one thread as on
-/// eight. Three threads is the BFS any-thread test's count, not a second integration.
-#[test]
-fn cones_side_by_side_stop_where_they_stop_one_at_a_time() {
-    let run_on = |jobs: &str| {
-        let out = Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
-            .current_dir(repo())
-            .env("RDRA_JOBS", jobs)
-            .args(["check", "--memory", "768KiB", "samples/insurance-claim-ops"])
-            .output()
-            .expect("rdra-ish runs");
-        String::from_utf8_lossy(&out.stderr).into_owned()
-    };
-    let one = run_on("1");
-    // Ten stop since an entity cone that would leave a raised mark out is the entity's exact
-    // cone (claim A1), whose states are wider; some cones still finish.
-    let stops = one.matches("error[MemoryCapReached_").count();
-    assert!((1..16).contains(&stops), "{stops} cones stopped\n{one}");
-    assert_eq!(run_on("8"), one);
-}
-
-/// The safety and property passes give on any number of threads what they give on one (claims
-/// N4, N17). A safety cone with a partner property runs to the end; beside the other cone's run
-/// it meets the memory limit where alone it completes. It then runs again alone, with the whole
-/// room of the pool, and prints the complete run's state count, as one thread does; before, it
-/// was decided on a run that stopped once its check failed (`counterexample (15150 states)`
-/// against `(65793 states)`). 7MiB, 8MiB and 10MiB all sat in that band and printed the same
-/// complete count, on one, three and eight threads. One memory in the band, and eight threads
-/// against one, is the check. The symbolic engine is off: it decides the cone with no such run.
-#[test]
-fn safety_and_property_passes_stop_where_they_stop_one_at_a_time() {
-    let dir = scratch("memory_cli_partners");
-    let model = repo().join("crates/rdra-ish-cli/tests/fixtures/memory/partners.rdra");
-    let memory = "8MiB";
-    let run_on = |jobs: &str| {
-        let spec = dir.join("spec");
-        let _ = std::fs::remove_dir_all(&spec);
-        let out = Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
-            .current_dir(&dir)
-            .env("RDRA_JOBS", jobs)
-            .env("RDRA_ISH_SYMBOLIC", "0")
-            .args([
-                "verify",
-                "--no-prove",
-                "--instance-count",
-                "2",
-                "--memory",
-                memory,
-            ])
-            .arg(&model)
-            .arg("-o")
-            .arg(&spec)
-            .output()
-            .expect("rdra-ish runs");
-        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr)
-    };
-    let one = run_on("1");
-    assert!(
-        one.contains("Cone_Forbidden_Task_0 [Forbidden_Task_0]: counterexample (65793 states)"),
-        "{memory}: one thread decides the cone on its complete run\n{one}"
-    );
-    assert_eq!(run_on("8"), one, "{memory}: eight threads");
-}
-
-/// `verify` releases an entity cone that stops at the memory limit once its findings are
-/// read, and the cones after it run in the room it held (#284). The run is the same on one
-/// thread as on eight, and every pass after the entity pass reads past the released cones: a
-/// reader of a released cone's graph panics. The symbolic engine, off here, leaves no cone to
+/// `verify` releases an entity cone that stops at the state cap once its findings are read
+/// (#284). The run is the same on one thread as on eight, and every pass after the entity pass
+/// reads past the released cones: a reader of a released cone's graph panics. The symbolic engine, off here, leaves no cone to
 /// stop.
 #[test]
-fn a_stopped_entity_cone_leaves_its_room_on_any_number_of_threads() {
+fn a_stopped_entity_cone_is_released_on_any_number_of_threads() {
     let dir = scratch("memory_cli_released_entity_cones");
     let run_on = |jobs: &str| {
         let spec = dir.join("spec");
@@ -286,8 +169,8 @@ fn a_stopped_entity_cone_leaves_its_room_on_any_number_of_threads() {
             .args([
                 "verify",
                 "--no-prove",
-                "--memory",
-                "1MiB",
+                "--max-states",
+                "2000",
                 "samples/patent-ops",
                 "-o",
             ])
@@ -300,23 +183,19 @@ fn a_stopped_entity_cone_leaves_its_room_on_any_number_of_threads() {
     };
     let one = run_on("1");
     assert!(
-        one.contains("the OfficeAction cone stopped at the memory limit"),
+        one.contains("the OfficeAction cone stopped at the state cap"),
         "an entity cone stops\n{one}"
     );
     assert_eq!(run_on("8"), one, "eight threads");
 }
 
-/// Cones with equal sub-lifecycles share one quotient, which stays counted while `verify`
-/// holds it (#252). Under limits where cones stop, the run is the same on one thread as on
-/// eight: a cone takes a shared quotient only where computing its own would have fit, and the
-/// shared quotients come and are charged in cone order. 2MiB, 3MiB and 8MiB each left every
-/// cone where it stops with the sharing off, and each shared a quotient. The tightest of them
-/// is the check, and its cones stop sooner. The symbolic engine, off here, leaves no cone to
-/// stop.
+/// Cones with equal sub-lifecycles share one quotient (#252). Under a state cap where cones
+/// stop, the run is the same on one thread as on eight, and with the sharing off. The symbolic
+/// engine, off here, leaves no cone to stop.
 #[test]
 fn shared_quotients_stop_no_cone_elsewhere_on_any_number_of_threads() {
     let dir = scratch("memory_cli_shared_quotients");
-    let run_on = |jobs: &str, memory: &str, sharing: bool| {
+    let run_on = |jobs: &str, cap: &str, sharing: bool| {
         let spec = dir.join("spec");
         let _ = std::fs::remove_dir_all(&spec);
         let mut command = Command::new(env!("CARGO_BIN_EXE_rdra-ish"));
@@ -328,8 +207,8 @@ fn shared_quotients_stop_no_cone_elsewhere_on_any_number_of_threads() {
             .args([
                 "verify",
                 "--no-prove",
-                "--memory",
-                memory,
+                "--max-states",
+                cap,
                 "samples/patent-ops",
                 "-o",
             ])
@@ -351,42 +230,47 @@ fn shared_quotients_stop_no_cone_elsewhere_on_any_number_of_threads() {
                 .join("\n");
         (text, hits)
     };
-    let memory = "2MiB";
-    let (one, hits) = run_on("1", memory, true);
-    assert!(
-        one.contains("not decided"),
-        "{memory}: some cone stops\n{one}"
-    );
-    assert!(hits > 0, "{memory}: some cone takes a shared quotient");
-    assert_eq!(run_on("8", memory, true).0, one, "{memory}: eight threads");
-    assert_eq!(run_on("1", memory, false).0, one, "{memory}: no sharing");
+    let cap = "2000";
+    let (one, hits) = run_on("1", cap, true);
+    assert!(one.contains("not decided"), "{cap}: some cone stops\n{one}");
+    assert!(hits > 0, "{cap}: some cone takes a shared quotient");
+    assert_eq!(run_on("8", cap, true).0, one, "{cap}: eight threads");
+    assert_eq!(run_on("1", cap, false).0, one, "{cap}: no sharing");
 }
 
 #[test]
-fn the_flag_overrides_rdra_toml_which_overrides_the_default() {
+fn the_flag_overrides_rdra_toml() {
     let dir = project(
         "memory_cli_precedence",
-        "[model]\nname = \"order\"\n\n[check]\nmemory = \"1KiB\"\n",
+        "[model]\nname = \"order\"\n\n[check]\nmemory = \"1MiB\"\n",
     );
-    let from_toml = run(&dir, &["check", "order.rdra"]);
-    let stderr = String::from_utf8_lossy(&from_toml.stderr);
-    assert_eq!(from_toml.status.code(), Some(1), "{stderr}");
-    assert!(stderr.contains("memory limit 1KiB reached"), "{stderr}");
-
-    let flag = run(&dir, &["check", "--memory", "4GiB", "order.rdra"]);
-    assert!(
-        flag.status.success(),
-        "{}",
-        String::from_utf8_lossy(&flag.stderr)
-    );
+    for command in ["check", "states"] {
+        let out = run(&dir, &[command, "order.rdra"]);
+        assert_ended_at(&out, "1MiB", CHECK_RAISE, command);
+        let flag = run(&dir, &[command, "--memory", "4GiB", "order.rdra"]);
+        assert!(
+            flag.status.success(),
+            "{}",
+            String::from_utf8_lossy(&flag.stderr)
+        );
+    }
 
     // `[check]` does not bound `verify`, which reads `[verify]`.
+    let verify = run(&dir, &["verify", "order.rdra"]);
+    let stderr = String::from_utf8_lossy(&verify.stderr);
+    assert!(!stderr.contains("memory limit"), "{stderr}");
     let dir = project(
         "memory_cli_verify_section",
-        "[model]\nname = \"order\"\n\n[check]\nmemory = \"1KiB\"\n\n[verify]\nmemory = \"1TiB\"\n",
+        "[model]\nname = \"order\"\n\n[verify]\nmemory = \"1MiB\"\n",
     );
-    let states = run(&dir, &["states", "order.rdra"]);
-    assert_eq!(states.status.code(), Some(1));
+    let verify = run(&dir, &["verify", "order.rdra"]);
+    assert_ended_at(&verify, "1MiB", VERIFY_RAISE, "verify");
+    let check = run(&dir, &["check", "order.rdra"]);
+    assert!(
+        check.status.success(),
+        "{}",
+        String::from_utf8_lossy(&check.stderr)
+    );
 }
 
 const WIDE: &str = "crates/rdra-ish-cli/tests/fixtures/memory/wide.rdra";
@@ -411,24 +295,21 @@ fn the_generators_finish_a_cone_check_finishes() {
     assert!(stderr.contains("error[StateCapReached_Task]"), "{stderr}");
 }
 
-/// The generators take `memory` under `[check]` and stop where `check` stops.
+/// The generators take `memory` under `[check]`, and write nothing past it.
 #[test]
-fn the_generators_stop_at_the_check_memory_limit() {
+fn the_generators_end_at_the_check_memory_limit() {
     let dir = project(
         "memory_cli_generators",
-        "[model]\nname = \"order\"\n\n[check]\nmemory = \"1KiB\"\n",
+        "[model]\nname = \"order\"\n\n[check]\nmemory = \"1MiB\"\n",
     );
     for args in [
         &["codegen", "--lang", "ts", "order.rdra"][..],
         &["diagram", "--kind", "state", "order.rdra"],
     ] {
         let out = run(&dir, args);
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert_eq!(out.status.code(), Some(1), "{args:?}\n{stderr}");
-        assert!(
-            stderr.contains("error[MemoryCapReached_Order]") && stderr.contains("1KiB"),
-            "{args:?}\n{stderr}"
-        );
+        let raise = "`memory` under [check] in rdra.toml";
+        assert_ended_at(&out, "1MiB", raise, &format!("{args:?}"));
+        assert!(out.stdout.is_empty(), "{args:?}");
     }
 }
 
@@ -452,95 +333,13 @@ fn a_bad_memory_value_is_a_manifest_error_with_its_line() {
     assert!(String::from_utf8_lossy(&flag.stderr).contains("invalid memory size \"16\""));
 }
 
-/// Without `--with-tlc` BFS has all of `--memory`, and a cone past it leaves its findings
-/// undecided. The symbolic engine is off (`RDRA_ISH_SYMBOLIC=0`): it decides the Task cone
-/// from a set well under 1MiB and keeps that verdict at any `--memory` (#767), which
-/// `the_symbolic_engine_keeps_a_cone_explicit_bfs_stops_on_at_the_memory_limit` holds.
+/// Under `--with-tlc` the TLC runs take their share first, so 64MiB leaves this process none.
 #[test]
-fn verify_leaves_a_cone_past_its_bfs_share_undecided() {
-    let explicit = [("RDRA_ISH_SYMBOLIC", "0")];
-    let small = run_env(&repo(), &explicit, &["verify", "--memory", "1MiB", FLAGS]);
-    let stdout = String::from_utf8_lossy(&small.stdout);
-    let stderr = String::from_utf8_lossy(&small.stderr);
-    assert!(small.status.success(), "{stdout}\n{stderr}");
-    assert!(
-        stdout.contains(
-            "  whether some Task can get stuck at status = open is not decided: the Task cone \
-             stopped at the memory limit (1MiB; raise it with --memory or `memory` under [verify] \
-             in rdra.toml)"
-        ),
-        "{stdout}"
-    );
-    assert!(
-        stderr.contains(
-            "warning: 15 findings a cone stopped at the state cap or the memory limit left undecided"
-        ),
-        "{stderr}"
-    );
-
-    let denied = run_env(
-        &repo(),
-        &explicit,
-        &["verify", "--memory", "1MiB", "--deny-undecided", FLAGS],
-    );
-    assert_eq!(denied.status.code(), Some(1));
-
-    let default = run(&repo(), &["verify", FLAGS]);
-    let stdout = String::from_utf8_lossy(&default.stdout);
-    assert!(default.status.success(), "{stdout}");
-    assert!(!stdout.contains("memory limit"), "{stdout}");
-
-    // Under `--with-tlc` the TLC runs take their share first, so 64MiB leaves BFS none.
-    let too_small = run(
-        &repo(),
-        &["verify", "--with-tlc", "--memory", "64MiB", FLAGS],
-    );
+fn a_limit_with_no_room_beside_tlc_is_refused() {
+    let args = ["verify", "--with-tlc", "--memory", "64MiB", FLAGS];
+    let too_small = run(&repo(), &args);
     assert!(String::from_utf8_lossy(&too_small.stderr)
-        .contains("--memory 64MiB is too small for verify: a TLC run takes 64MiB"),);
-}
-
-/// `two_queues.rdra` at 2KiB: the entity cones fit and the `can_reach` cone, their product,
-/// does not. That `can_reach` is not decided, as at the state cap: listed under `not checked:`
-/// with the limit, `not decided` on the `result:` line, and an error under `--deny-undecided`
-/// (#246).
-#[test]
-fn a_can_reach_whose_cone_stops_at_the_memory_limit_is_not_decided() {
-    const TWO_QUEUES: &str = "crates/rdra-ish-cli/tests/fixtures/reach/two_queues.rdra";
-    let small = run(&repo(), &["verify", "--memory", "2KiB", TWO_QUEUES]);
-    let stdout = String::from_utf8_lossy(&small.stdout);
-    let stderr = String::from_utf8_lossy(&small.stderr);
-    assert!(small.status.success(), "{stdout}\n{stderr}");
-    assert!(
-        stdout.contains(
-            "\nnot checked: 1 finding not decided\n  can_reach BothCanFinish is not decided: the \
-             BothCanFinish cone stopped at the memory limit (2KiB; raise it with --memory or \
-             `memory` under [verify] in rdra.toml)\n"
-        ),
-        "{stdout}"
-    );
-    assert!(
-        stdout
-            .lines()
-            .any(|l| l == "can_reach (BFS on 1 cone): 1 checked, 0 violated, 1 not decided"),
-        "{stdout}"
-    );
-    assert!(
-        stderr.lines().any(|l| l == "result: not decided"),
-        "{stderr}"
-    );
-
-    let denied = run(
-        &repo(),
-        &["verify", "--memory", "2KiB", "--deny-undecided", TWO_QUEUES],
-    );
-    let stdout = String::from_utf8_lossy(&denied.stdout);
-    let stderr = String::from_utf8_lossy(&denied.stderr);
-    assert_eq!(denied.status.code(), Some(1), "{stdout}{stderr}");
-    assert!(
-        stderr.lines().any(|l| l == "result: not decided"),
-        "{stderr}"
-    );
-    assert!(!stdout.contains("OK:"), "{stdout}");
+        .contains("--memory 64MiB is too small for verify: a TLC run takes 64MiB"));
 }
 
 /// Three entities, one rule each: three TLC cones that could run side by side.
@@ -849,4 +648,62 @@ fn a_run_out_of_memory_reruns_once_at_twice_the_heap_within_the_share() {
         "{}",
         runs.stderr
     );
+}
+
+/// A run that passes the limit while TLC goes kills it: the fake `tlc` writes its pid and
+/// becomes a sleep of a minute, and the engine-off cones of `insurance-claim-ops` pass this
+/// process's half of the limit meanwhile, seconds after the first TLC run starts.
+#[cfg(unix)]
+#[test]
+fn a_run_past_the_memory_limit_leaves_no_tlc_behind() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = scratch("memory_cli_tlc_killed");
+    let bin = dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let tlc = bin.join("tlc");
+    std::fs::write(
+        &tlc,
+        "#!/bin/sh\necho $$ >> \"$RDRA_TEST_RECORD\"\nexec sleep 60\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&tlc, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let record = dir.join("record");
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let out = Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
+        .current_dir(&dir)
+        .env("PATH", path)
+        .env("RDRA_TEST_RECORD", &record)
+        .env("RDRA_ISH_SYMBOLIC", "0")
+        .env("TMPDIR", &dir)
+        .env_remove("RDRA_TLC_JAR")
+        .env_remove("RDRA_TLC_HEAP")
+        .env_remove("JAVA_TOOL_OPTIONS")
+        .args(["verify", "--no-prove", "--with-tlc"])
+        .args(["--instance-count", "2", "--memory", "700MiB"])
+        .arg(repo().join("samples/insurance-claim-ops"))
+        .output()
+        .expect("rdra-ish runs");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains(
+            "error: memory limit 700MiB reached (350MiB of it for this process, the rest for TLC)"
+        ),
+        "{stderr}"
+    );
+    let pids = std::fs::read_to_string(&record).expect("tlc ran");
+    for pid in pids.lines() {
+        // A killed process nobody has reaped yet still has its pid: `ps` shows it as `Z`.
+        let out = Command::new("ps").args(["-o", "stat=", "-p", pid]).output();
+        let state = String::from_utf8_lossy(&out.unwrap().stdout).into_owned();
+        let state = state.trim();
+        assert!(
+            state.is_empty() || state.starts_with('Z'),
+            "tlc {pid} goes on: {state}"
+        );
+    }
 }

@@ -160,8 +160,8 @@ two instances, and every `property` form.
   `@end`. A deadlock is an instance at a non-end state that no path can move off.
 - A counterexample prints as use cases with their bound instances and source locations.
 - `verify --buc` and `verify --entity` check part of a model.
-- Every result opens with its `bounds:` line: the instances per entity, the Int range, the
-  state cap, and the memory limit. A run that stops at a bound reports `not decided`.
+- Every result opens with its `bounds:` line: the instances per entity, the Int range,
+  and the state cap. A run that stops at a bound reports `not decided`.
 - CI runs `check` and `verify` on every sample, and each sample states the result it
   expects in its `// expect` header.
 

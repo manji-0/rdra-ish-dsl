@@ -48,10 +48,10 @@ needs. Skills `rdra-ish-review` and `rdra-ish-buc-analyze` both use it.
 - Give the `bounds:` line a lifecycle result holds under. If `check` printed no
   `Witness_*`, `Deadlock_*`, or `Runs_*`, say so.
 - Report everything under `not checked:` as not checked, never as passed.
-- When a cap or the memory limit stopped a cone (`PatternCapReached`,
-  `MemoryCapReached`, `StateCapReached`), say so, name the columns and use cases the
-  message lists as growing the cone, and narrow (`--entity`, `--buc`) before raising a
-  limit. A `MemoryCapReached` message may name the `--memory` that would finish.
+- When a cap stopped a cone (`PatternCapReached`, `StateCapReached`), say so, name the
+  columns and use cases the message lists as growing the cone, and narrow (`--entity`,
+  `--buc`) before raising the cap. A run that ends with `memory limit <size> reached`
+  decided nothing: narrow it, or raise or drop `--memory`.
 
 ## Recommendations
 

@@ -29,7 +29,7 @@
 use std::collections::BTreeMap;
 use std::time::Instant;
 
-use super::bfs::{crowded, recheck_cones, BfsCone};
+use super::bfs::{recheck_cones, BfsCone};
 use super::jobs::{Job, JobKind};
 use rdra_ish_core::lifecycle::{
     Capped, Caps, Checks, ComponentRun, Diag, EngineStop, FromSet, Recheck, RunEnd, Target,
@@ -73,9 +73,9 @@ pub(super) fn value_classes(
             stats(&job.module, "none", started);
             continue;
         };
-        let alone = caps.alone().until_all_violated();
+        let own = caps.until_all_violated();
         let after = |engine: EngineStop| {
-            (classes.system.clone()).run_after_engine(alone, Checks::All, engine)
+            (classes.system.clone()).run_after_engine(own, Checks::All, engine)
         };
         // What a retry the engine's work budget left undecided says of the cone.
         let mut over_work = None;
@@ -96,7 +96,7 @@ pub(super) fn value_classes(
         // Where the cone's run stopped short of what explicit BFS can finish, the rewritten
         // cone may still fit there.
         let fits = match cannot_finish {
-            true => stopped_at.max(classes.system.most_explicit(alone) as u128),
+            true => stopped_at.max(classes.system.most_explicit(own) as u128),
             false => stopped_at,
         };
         let decided = match ts.from_set(&classes.system, caps, &me.targets) {
@@ -113,9 +113,8 @@ pub(super) fn value_classes(
             FromSet::Unknown(engine) => explicit(after(engine)),
             FromSet::Capped => {
                 let sys = &classes.system;
-                let Capped { run, past, .. } = sys.run_capped(alone, |caps| sys.clone().run(caps));
-                // A run that stops at the memory limit of the pass's pool goes to the engine too.
-                match past || crowded(&run) {
+                let Capped { run, past, .. } = sys.run_capped(own, |caps| sys.clone().run(caps));
+                match past {
                     false => explicit(run),
                     true => {
                         drop(run);

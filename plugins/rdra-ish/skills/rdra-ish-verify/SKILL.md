@@ -36,7 +36,7 @@ decided by the `RdraSpec_` line that follows, on the whole model:
 
 ```text
 $ rdra-ish verify samples/order.rdra
-bounds: 2 instances per entity, Int 0..5 (TLA+ InstanceCount=2, IntRange=0..5); no state cap per BFS cone, memory 20GiB; entities a check does not read are unbounded
+bounds: 2 instances per entity, Int 0..5 (TLA+ InstanceCount=2, IntRange=0..5); no state cap per BFS cone; entities a check does not read are unbounded
 ...
 proved: Forbidden_Order_0 (for any number of rows, in the whole model)
 ...

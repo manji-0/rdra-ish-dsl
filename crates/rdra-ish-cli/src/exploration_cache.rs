@@ -30,7 +30,7 @@ struct Key {
     /// The executable: its version, path, size, and modification time, so a rebuilt one
     /// reads no entry of the build before it.
     tool: String,
-    /// The caps, the memory limit included.
+    /// The caps. A memory limit changes no exploration that ends.
     caps: String,
     sources: Vec<Source>,
 }
@@ -58,12 +58,7 @@ impl Entry {
         }
         let key = Key {
             tool: cache_dir::tool()?,
-            caps: format!(
-                "{} {} {}",
-                caps.patterns,
-                caps.states,
-                caps.memory?.limit().bytes()
-            ),
+            caps: format!("{} {}", caps.patterns, caps.states),
             sources: cache_dir::sources(program),
         };
         let mut paths: Vec<&Path> = key.sources.iter().map(|(p, ..)| p.as_path()).collect();
