@@ -512,7 +512,7 @@ impl Cx<'_> {
         let hook = format!("{values} func(ctx context.Context, cx {context}, stores {stores}) ({values_ty}, error)");
         let mut shared: Vec<String> = first_params(a.contract).split_off(1);
         shared.extend(ids.iter().cloned());
-        shared.extend(open.then(|| hook));
+        shared.extend(open.then_some(hook));
         let shared: String = shared.iter().map(|p| format!(", {p}")).collect();
         let stores_arg = free("stores", &taken);
         out.push_str(&format!(
@@ -587,22 +587,22 @@ impl Cx<'_> {
             ));
         }
         let mut at: Vec<String> = (0..first.rows.len()).map(row).collect();
-        for r in 0..first.rows.len() {
+        for (r, row) in at.iter_mut().enumerate() {
             match a.narrowed(self.domain, r).as_deref() {
                 None => {}
                 Some([one]) => {
                     let state = free(&format!("state{}", r + 1), taken);
                     b.push_str(&format!(
                         "\t{state}, ok := {}.({})\n\tif !ok {{\n\t\t{not_enabled}\n\t}}\n",
-                        at[r], one.name
+                        row, one.name
                     ));
-                    at[r] = state;
+                    *row = state;
                 }
                 Some(some) => {
                     let cases: Vec<&str> = some.iter().map(|v| v.name.as_str()).collect();
                     b.push_str(&format!(
                         "\tswitch {}.(type) {{\n\tcase {}:\n\tdefault:\n\t\t{not_enabled}\n\t}}\n",
-                        at[r],
+                        row,
                         cases.join(", ")
                     ));
                 }
