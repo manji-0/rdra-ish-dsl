@@ -60,9 +60,11 @@ output may change in any release.
 5. Write the service against the contracts (`references/contracts.md`): implement each
    `<UseCase>UseCase` and the `ConformancePort`, load rows through `fromRow`, call the
    dispatcher, and store each row in one transaction only where it still is what the
-   result expects. With `skeletons = "<dir>"` in the table (experimental), the generated code
-   does the loading and storing, and you fill in one store per entity and the open values per
-   use case, in files `codegen --code` writes once (`references/contracts.md`).
+   result expects. In Rust, its "Ownership and sharing in Rust" says where `Arc`, `Box`,
+   `dyn` and `clone` belong. With `skeletons = "<dir>"` in the table (experimental), the
+   generated code does the loading and storing, and you fill in one store per entity and the
+   open values per use case, in files `codegen --code` writes once
+   (`references/contracts.md`).
 6. Give each obligation an owner: a line `// rdra: obligation <name> [file]` in the code
    that keeps it, or `<name> = "<file>"` under `[code.obligations]`.
 7. Run `rdra-ish check model --code=build`, then `rdra-ish check model --code=run`. Fix

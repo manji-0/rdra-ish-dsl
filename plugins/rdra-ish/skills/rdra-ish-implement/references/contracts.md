@@ -287,6 +287,26 @@ runtime and the pool across the per-trace `new`. Without the key the contracts a
 `&mut self`; do not wrap an async service in a mutex behind them for production, since that
 serialises every request.
 
+## Ownership and sharing in Rust
+<!-- derived-from ../../../docs/codegen.md#ownership-and-sharing-in-rust -->
+
+Hold values and pass borrows. `Arc` is for what several tasks share, `Box<dyn ..>` for an
+implementation chosen at run time.
+
+| When | Write |
+|---|---|
+| Handlers share an async service | `Arc<Service>`, with no `Mutex`: the contracts take `&self` |
+| The service holds a pool | the pool itself (`PgPool`), not an `Arc` of it |
+| The generated stores over PostgreSQL or SQLite | one `Database` per worker, called inside `spawn_blocking` from an async handler |
+| An async method takes a `std::sync::Mutex` | drop the guard before the next `.await`, or the contract's `Send` future does not compile |
+| Production and tests use different services | a generic, `S: PayUseCase + Send + Sync + 'static` |
+| The service is chosen at run time | `Box<dyn PayUseCase>`; with `async = true`, a trait of your own whose methods return `Pin<Box<dyn Future<Output = T> + Send + '_>>`, held as `Arc<dyn ..>` |
+| You pass a row or a state | move it; read the columns or `clone()` first if the old state is needed later |
+| The store fails | `StoreFailed::new("Pay", e)` with the store's own error, never its text |
+| You branch on a store's error | `failed.cause.downcast_ref::<T>()`; do not compare `StoreFailed` with `==` |
+| A transaction met a conflict | run the whole `execute_<use_case>` call again; keep outside effects out of the values function, which runs again too |
+| An enum of your own holds large rows | no `Box` below about 1 KB |
+
 ## The JSON contract
 
 <!-- derived-from ../../../docs/cli-reference.md#the-json-contract -->
