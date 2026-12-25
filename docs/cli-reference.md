@@ -106,6 +106,15 @@ The generators that explore the lifecycle (`codegen`, `next`, `diagram --kind st
 `MemoryCapReached_<E>`: it refuses `codegen` and the state diagram, and the TLA+ export
 counts it in its note.
 
+`diagram --kind state` and `export --kind tla` keep what the exploration found under the user's
+cache directory, `$XDG_CACHE_HOME/rdra-ish/explorations`, never in the project, and the next
+run reads it when nothing it depends on changed: the text and path of every source file, the
+`memory` limit, and the `rdra-ish` executable. The file holds those in full and is compared with
+them, so an edit of any source file, a comment too, explores again. An exploration a limit
+stopped is not kept. A missing or damaged file costs only the exploration, and the output is the
+same with or without one. `RDRA_ISH_NO_EXPLORATION_CACHE=1` turns it off, as does any other
+`RDRA_ISH_` variable that is set.
+
 ---
 
 ## `check`
@@ -1165,12 +1174,16 @@ rdra-ish verify model/ --instance-count 1 --instances Loan=3 --instances Room=3
 ### Memory limit
 <!-- constrained-by #project-manifest -->
 
-> **Known issue: the limit does not yet bound the whole process** (#237, #242, #243). It
-> bounds what the state stores are counted to hold. On macOS the process has been measured
-> past it: `verify samples/oidc-auth --instance-count 2` peaked at 1.85 times a `2GiB` limit,
-> and passed 19.5 GB at a `16GiB` limit. Until the fixes land, set `--memory` (or
-> `memory`) to about half the memory you can spare when cones stop at the limit. Runs whose
-> cones finish below it, as every sample does at the default limits, are not affected.
+> **The limit does not bound the whole process** (#237). It bounds what the state stores and
+> the symbolic engine are counted to hold, summed over the cones that run side by side. The
+> process takes more: about 100 to 200 MB whatever the limit, and what the allocator keeps of
+> freed memory. On Linux, `verify --no-prove` under `256MiB` peaked at 1.1 to 1.4 times the
+> limit on four samples (4 cores), where it went to 1.5 to 1.9 times before. There a run whose
+> count passes an eighth of the limit has the allocator return freed memory after 10 ms in
+> place of a second, for 2% to 36% more CPU time; a `MIMALLOC_PURGE_DELAY` in the
+> environment replaces that. macOS keeps the system's allocator, and was last measured before these fixes, at
+> 1.85 times a `2GiB` limit. When cones stop at the limit, leave the process about one and a
+> half times `--memory` on Linux, and twice it on macOS.
 
 | Command | Limit |
 |---|---|
@@ -1189,7 +1202,8 @@ number, `0`, and a fraction are refused.
   count, so a cone stops at the same state wherever it runs. A finished cone stays counted
   until its findings are read. `verify` gives back what a cone stopped at the limit held once
   it has read its findings. Cones run side by side, yet each stops where it would alone in
-  order: a cone that met a pool the others filled runs again alone.
+  order: a cone that met a pool the others filled runs again alone. When the finished cones
+  after it leave it too little room, they are dropped and run again after it.
 - **The symbolic engine** (`verify`). A cone's set and what the engine learned for it, and
   an S partition's stores, count in the same pool while the engine holds them: the diagram,
   saturation's memos, the projections asked, the moves learned, the relations, the
@@ -3042,7 +3056,8 @@ Sites are `path:line:col` relative to the working directory, or to `rdra.toml`'s
 | `JAVA_TOOL_OPTIONS` | `verify --with-tlc` | Appended after the options `verify` sets (`-Xmx`, `-Djava.io.tmpdir`, and `-XX:TieredStopAtLevel=1` on a state-model run of at most 10,000 BFS states, added only after TLC started once with it), so a value here wins. |
 | `RDRA_TLC_BATCH` | `verify --with-tlc` | `0` runs each TLC job as its own process instead of in the `tlc-batch` JVM the flake provides. |
 | `RDRA_Z3` | `verify` | The z3 binary, used as `--z3` when the flag is absent. |
-| `XDG_CACHE_HOME` | `verify` (the proof) | Where the proof keeps the set it kept, for the next run to re-check first: `$XDG_CACHE_HOME/rdra-ish/proofs`, else `~/Library/Caches/rdra-ish/proofs` on macOS and `~/.cache/rdra-ish/proofs` elsewhere. See [Proofs](#proofs). |
+| `XDG_CACHE_HOME` | `verify` (the proof), `diagram --kind state`, `export --kind tla` | Where `rdra-ish` keeps files between runs: `$XDG_CACHE_HOME/rdra-ish`, else `~/Library/Caches/rdra-ish` on macOS and `~/.cache/rdra-ish` elsewhere. `proofs` holds the set a proof kept, for the next run to re-check first ([Proofs](#proofs)), and `explorations` what an exploration found ([Lifecycle errors](#lifecycle-errors)). |
+| `RDRA_ISH_NO_EXPLORATION_CACHE` | `diagram --kind state`, `export --kind tla` | Set: read and write no kept exploration; every run explores the lifecycle. The output does not change. See [Lifecycle errors](#lifecycle-errors). |
 | `RDRA_ISH_NO_PROOF_CACHE` | `verify` (the proof) | Set: read and write no certificate; every proof runs from the start. The output does not change. |
 | `RDRA_BIN` | `scripts/data-diff.sh` | The binary to run (default `target/release/rdra-ish`). |
 

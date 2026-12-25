@@ -191,15 +191,18 @@ impl Room {
 
     /// The caps explicit BFS runs a run of `ts` under, `caps` being its own, when the
     /// engine's cost guard stopped it before it counted the set: at most `cost_cap()` and
-    /// `most_states` states, and the pool's room at most `HEADROOM` of the command's. A run that stops at
-    /// either (`ComponentRun::past_room`) cannot finish within the rule, and the engine runs
+    /// `most_states` states, and the pool's room at most `HEADROOM` of the command's, within
+    /// what the runs beside it leave of `caps`' own pool (`MemoryPool::part_with_room`). A run
+    /// that stops at either (`ComponentRun::past_room`) cannot finish within the rule, and the engine runs
     /// it again without the guard; one that ends is the run's own.
     pub(crate) fn capped(&self, ts: &TransitionSystem, caps: Caps, graph: bool) -> Caps {
         let states = (caps.states)
             .min(cost_cap())
             .min(self.most_states(ts, graph));
         let memory = match (caps.memory, self.pool) {
-            (Some(pool), Some(_)) if pool.room() > self.bytes => Some(pool.with_room(self.bytes)),
+            (Some(pool), Some(_)) if pool.room() > self.bytes => {
+                Some(pool.part_with_room(self.bytes))
+            }
             (memory, _) => memory,
         };
         Caps {

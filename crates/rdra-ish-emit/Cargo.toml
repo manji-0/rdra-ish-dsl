@@ -17,6 +17,7 @@ rdra-ish-core  = { path = "../rdra-ish-core" }
 rdra-ish-syntax  = { path = "../rdra-ish-syntax" }
 csv        = { workspace = true }
 thiserror  = { workspace = true }
+serde      = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]
