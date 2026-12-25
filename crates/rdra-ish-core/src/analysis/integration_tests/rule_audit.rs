@@ -220,11 +220,14 @@ const FORMS: &[(&str, Expect)] = &[
         "holds(Ready, Order.status in (paid)).none(Ticket.status in (pending))",
         Recorded,
     ),
-    // chooses: the actor picks a variation column's value again; nothing else is a choice
+    // chooses: the caller gives the column's value; an inline Enum moves by transitions only
     ("chooses(Pay, Order.kind)", Recorded),
     ("chooses(Pay, Order.status)", Error),
-    ("chooses(Pay, Order.rush)", Error),
-    ("chooses(Pay, Order.total)", Error),
+    ("chooses(Pay, Order.rush)", Recorded),
+    ("chooses(Pay, Order.total)", Recorded),
+    ("chooses(Pay, Order.rush, true)", Error),
+    ("chooses(Pay, Order.total, 3)", Error),
+    ("chooses(Pay, Order.id)", Error),
     ("chooses(Pay, Order.nosuch)", Error),
     ("chooses(Pay, Nosuch.kind)", Error),
     ("chooses(Pay, kind)", Error),

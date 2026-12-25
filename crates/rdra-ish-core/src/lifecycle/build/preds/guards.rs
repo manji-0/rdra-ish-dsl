@@ -281,12 +281,33 @@ impl<'m> Builder<'m> {
                 .iter()
                 .position(|ek| *ek == q.related)
                 .filter(|&r| roles[r] == PathRole::Counted);
-            let pred = match counted {
-                Some(r) => {
-                    let anchor = (0..r)
-                        .rev()
-                        .find(|&i| roles[i].is_outer())
-                        .expect("a counted entity follows an anchor");
+            let anchor = counted.map(|r| {
+                (0..r)
+                    .rev()
+                    .find(|&i| roles[i].is_outer())
+                    .expect("a counted entity follows an anchor")
+            });
+            let (rows, hops): (&Binding, &[EntityKey]) = match (counted, anchor) {
+                (Some(r), Some(anchor)) => (&binding, &path[anchor..=r]),
+                _ => (&own, &[]),
+            };
+            let unread =
+                q.conditions.iter().flat_map(cond_entities).find(|ek| {
+                    *ek != q.related && !hops.contains(ek) && at_of(rows, *ek).is_none()
+                });
+            if let Some(ek) = unread {
+                let reason = format!(
+                    "`.{}(...)` compares {}, of which the body reads no row; compare it beside the other conditions, `holds({}, .., {}.column == value)`, or name it on the `.along(...)` path before {}",
+                    q.kind.method(),
+                    model.entities[ek].id,
+                    model.conditions[ck].id,
+                    model.entities[ek].id,
+                    model.entities[q.related].id
+                );
+                self.unbindable(uc, ck, vec![ek], reason, &body_site);
+            }
+            let pred = match counted.zip(anchor) {
+                Some((r, anchor)) => {
                     let chain = Chain {
                         segment: &path[anchor..=r],
                         keys: &keys[anchor..r],

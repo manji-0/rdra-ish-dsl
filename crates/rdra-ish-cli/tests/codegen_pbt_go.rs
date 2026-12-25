@@ -724,6 +724,7 @@ fn the_go_model_port_of_additions_and_of_a_domain_sample_passes_its_traces() {
             fixtures().join("commit_type_entities.rdra"),
         ),
         ("nullable-inputs", fixtures().join("nullable_inputs.rdra")),
+        ("caller-values", fixtures().join("caller_values.rdra")),
         ("ec-site", repo().join("samples/ec-site")),
     ] {
         let dir = model_project(name, &model, &proxy, None);

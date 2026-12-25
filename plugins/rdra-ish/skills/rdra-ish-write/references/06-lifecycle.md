@@ -84,8 +84,10 @@ nothing is `UnbindableCondition`.
   creating use case `sets` it. An update keeps the value unless the use case lets the actor
   pick again: `chooses(UseCase, Entity.col)`, or one `chooses(UseCase, Entity.col, value)`
   line per offered value, never both forms (`ChoosesMixedForms`). `chooses` and `sets` on
-  one column in one use case are an error, and so is `chooses` on a column no variation
-  types.
+  one column in one use case are an error.
+- An update keeps every column no line writes. For a value the caller gives, such as a new name
+  or quantity, write `chooses(UseCase, Entity.col)` on a column of any type but an inline Enum
+  or a key (`ChoosesKey`). Only a variation lists its values.
 - Copy a value from a row the step binds: `sets(Register, Permit.kind == Application.kind)`.
   The source is an entity the use case writes, or the target's parent through a `relate`;
   any other is `UnboundCopySource`. Both columns hold one set of values

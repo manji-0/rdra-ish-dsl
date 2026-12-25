@@ -388,6 +388,16 @@ impl Order {
     }
 }
 
+impl Order {
+    /// The column `id`, which every state holds.
+    pub fn id(&self) -> &OrderId {
+        match self {
+            Self::Open(state) => state.id(),
+            Self::Shipped(state) => state.id(),
+        }
+    }
+}
+
 impl ::core::convert::From<OrderOpen> for Order {
     fn from(state: OrderOpen) -> Self {
         Self::Open(state)

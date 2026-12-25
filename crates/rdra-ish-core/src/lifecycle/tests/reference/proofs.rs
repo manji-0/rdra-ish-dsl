@@ -138,13 +138,24 @@ fn a_guarded_null_beside_a_guarded_present_is_no_proof() {
 /// The same on random models of the subset, on main only (.config/nextest.toml).
 #[test]
 fn rules_proved_on_random_models_hold_at_wider_int_ranges() {
+    proofs_hold(gen::model);
+}
+
+/// The same where use cases `chooses` columns of every type, a number up to the bound among
+/// them, on main only (.config/nextest.toml).
+#[test]
+fn rules_proved_over_given_values_hold_at_wider_int_ranges() {
+    proofs_hold(gen::given_model);
+}
+
+fn proofs_hold(gen: fn(u64) -> (String, super::Bounds)) {
     let Some(z3) = z3() else {
         return;
     };
     let (mut checked, mut proofs, mut explored) = (0, 0, 0);
     let mut wrong = Vec::new();
     for seed in 0..200 {
-        let (src, b) = gen::model(seed);
+        let (src, b) = gen(seed);
         let Some(model) = try_model(&src) else {
             continue;
         };

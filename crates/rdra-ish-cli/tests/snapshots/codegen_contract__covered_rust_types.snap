@@ -352,6 +352,18 @@ pub enum Order {
 impl Order {
     pub fn kind(&self) -> OrderKind
 }
+impl Order {
+    pub fn id(&self) -> &OrderId
+    pub fn total(&self) -> &Money
+    pub fn rate(&self) -> &Decimal
+    pub fn due_on(&self) -> &Date
+    pub fn gift(&self) -> &bool
+    pub fn qty(&self) -> &i64
+    pub fn method(&self) -> &PaymentMethod
+    pub fn channel(&self) -> &OrderChannel
+    pub fn receipt(&self) -> &::std::string::String
+    pub fn customer_code(&self) -> &CustomerId
+}
 impl ::core::convert::From<OrderPending> for Order {
     fn from(state: OrderPending) -> Self
 }
@@ -400,6 +412,12 @@ pub enum Shipment {
 }
 impl Shipment {
     pub fn kind(&self) -> ShipmentStateKind
+}
+impl Shipment {
+    pub fn id(&self) -> &ShipmentId
+    pub fn phase(&self) -> &ShipmentPhase
+    pub fn kind_(&self) -> &ShipmentKind
+    pub fn order_id(&self) -> &OrderId
 }
 impl ::core::convert::From<ShipmentWaiting> for Shipment {
     fn from(state: ShipmentWaiting) -> Self

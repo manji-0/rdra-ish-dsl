@@ -83,6 +83,12 @@ shows(PatientProfileScreen, PatientProfile)
 
 displays(UpdateDemographics, PatientProfileScreen)
 invokes(UpdateDemographics, UpdateDemographicsApi)
+chooses(UpdateDemographics, PatientProfile.legal_name)
+chooses(UpdateDemographics, PatientProfile.preferred_name)
+chooses(UpdateDemographics, PatientProfile.birth_date)
+chooses(UpdateDemographics, PatientProfile.phone)
+chooses(UpdateDemographics, PatientProfile.email)
+chooses(UpdateDemographics, PatientProfile.emergency_contact)
 updates(UpdateDemographicsApi, PatientProfile)
 
 displays(VerifyInsurance, InsuranceScreen)

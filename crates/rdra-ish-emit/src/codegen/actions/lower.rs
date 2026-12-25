@@ -2,7 +2,7 @@
 //! the event payload it raises.
 
 use rdra_ish_core::lifecycle::{Guard, ModelRef, Param};
-use rdra_ish_core::model::LinkKind;
+use rdra_ish_core::model::{ColumnChoice, LinkKind};
 
 use super::*;
 use crate::codegen::ir::{
@@ -292,6 +292,7 @@ impl ActionCx<'_> {
                 label: format!("{entity}.{column} is from 0 to its ceiling"),
                 expr: Expr::InputCeiling {
                     input,
+                    nullable: inputs[input].nullable,
                     ceiling: Ceiling {
                         entity,
                         column: column.clone(),
@@ -593,6 +594,14 @@ impl ActionCx<'_> {
                             numbers.push((usize::from(*param), column.clone()));
                             Write::Input
                         }
+                        Domain::Int if all => {
+                            numbers.push((usize::from(*param), column.clone()));
+                            Write::Input
+                        }
+                        Domain::NullableInt if all => {
+                            numbers.push((usize::from(*param), column.clone()));
+                            Write::InputOrNull
+                        }
                         // Every value, null among them: the caller may pass null.
                         Domain::Nullable | Domain::NullableEnum(_) | Domain::NullableBool
                             if all =>
@@ -606,6 +615,7 @@ impl ActionCx<'_> {
                 Effect::Tick => return Err(unsupported("reads `now`")),
             }
         }
+        self.untracked_choices(&mut writes);
         // `sets(UC, E.column == F.source)`: the column takes the source row's value, in place
         // of the choice the effect forks.
         for guard in &self.action.guards {
@@ -645,6 +655,29 @@ impl ActionCx<'_> {
             numbers,
             raised_at,
         })
+    }
+
+    /// `chooses(UC, E.column)` on a column no rule reads: the system has no var for it, and no
+    /// effect, but the caller still gives its value.
+    fn untracked_choices(&self, writes: &mut BTreeMap<(usize, String), Write>) {
+        let chosen = |c: &&ColumnChoice| self.model.use_cases[c.origin].id == self.usecase;
+        for choice in self.model.column_choices.iter().filter(chosen) {
+            let written = self.action.params.iter().position(|param| {
+                self.ts.entity(param.entity).key == choice.entity && param.role.is_written()
+            });
+            let column = (self.model.entities[choice.entity].columns.iter())
+                .find(|c| c.name == choice.column);
+            let (Some(p), Some(column)) = (written, column) else {
+                continue;
+            };
+            writes
+                .entry((p, column.name.clone()))
+                .or_insert(if column.is_nullable {
+                    Write::InputOrNull
+                } else {
+                    Write::Input
+                });
+        }
     }
 
     /// The successor's tag of each param with a transition: `(tag var, target value)`.

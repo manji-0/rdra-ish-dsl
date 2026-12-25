@@ -11,7 +11,7 @@ sequenceDiagram
   usecase__RenewPermit ->> api__PermitTermApi: 更新の許可
   screen__PermitLedgerScreen ->> api__PermitTermApi: 有効期間 API
   alt BusinessPermit.status == 有効
-    api__PermitTermApi ->> entity__BusinessPermit: update status 有効 -> 有効
+    api__PermitTermApi ->> entity__BusinessPermit: update status 有効 -> 有効, valid_until = input
     api__PermitTermApi -->> screen__PermitLedgerScreen: done
   else guard fails
     api__PermitTermApi -->> screen__PermitLedgerScreen: rejected

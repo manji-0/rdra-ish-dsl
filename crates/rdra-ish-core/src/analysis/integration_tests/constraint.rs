@@ -813,6 +813,76 @@ fn a_quantifier_path_off_the_anchor_or_the_counted_entity_is_an_error_with_the_r
     }
 }
 
+/// A quantifier rule that compares an entity it binds no row of is `QuantifierConditionScope`,
+/// also through a named condition; it used to load and hold whatever the rows. The hint
+/// restates the rule only where the restated one says the same.
+#[test]
+fn a_quantifier_rule_that_compares_an_entity_it_does_not_read_is_an_error() {
+    let when = |kind: &str| format!("invariant(Card).when(Loan.status == open).{kind}");
+    let cases = [
+        (when("none(Member)"), "when", "Loan", "along(Loan, Card, Member)"),
+        (when("at_most(1, Member)"), "when", "Loan", "along(Loan, Card, Member)"),
+        (when("has(Loan)"), "when", "Loan", "write the comparison in `.has(...)`"),
+        (
+            "invariant(Loan).when(Card.id == 1, Member.status == active).none(Fine)".to_string(),
+            "when",
+            "Card",
+            "compare columns of Loan only",
+        ),
+        // A member has several loans, so counting from the member counts them together.
+        (
+            "invariant(Loan).when(Member.status == active).exactly(2, Fine)".to_string(),
+            "when",
+            "Member",
+            "compare columns of Loan only",
+        ),
+        (
+            "invariant(Member).when(status == active).at_least(2, Loan.status == open).along(Member, Card, Loan)\ninvariant(Card, Loan).when(Loan.status == open).none(Member)".to_string(),
+            "when",
+            "Loan",
+            "along(Loan, Card, Member)",
+        ),
+        (
+            "condition Lent \"貸出中\"\nholds(Lent, Loan.status == open)\ninvariant(Card).when(Lent).has(Member)".to_string(),
+            "when",
+            "Loan",
+            "along(Loan, Card, Member)",
+        ),
+        (
+            "invariant(Member).none(Loan, Card.id == 1)".to_string(),
+            "none",
+            "Card",
+            "add `.along(Member, Card, Loan)`",
+        ),
+        (
+            "invariant(Member).at_most(1, Card, Loan.status == open)".to_string(),
+            "at_most",
+            "Loan",
+            "compare columns of Card only",
+        ),
+    ];
+    for (rule, method, entity, hint) in cases {
+        let (_, errors) = library_rule(&rule);
+        assert!(
+            matches!(
+                errors.as_slice(),
+                [RdraError::QuantifierConditionScope { call, other, fix, .. }]
+                    if call == method && other == entity && fix.contains(hint)
+            ),
+            "{rule}: {errors:?}"
+        );
+    }
+    for rule in [
+        "invariant(Member).none(Loan, Card.id == 1, Member.status == active).along(Member, Card, Loan)",
+        "invariant(Card).at_most(1, Loan.status == open, Card.id == 1)",
+        "invariant(Card, Loan).when(Card.id == 1).none(Loan)",
+    ] {
+        let (model, errors) = library_rule(rule);
+        assert!(errors.is_empty(), "{rule}: {errors:?}");
+        assert_eq!(model.quantifier_constraints.len(), 1, "{rule}");
+    }
+}
+
 /// A counted quantifier keeps its bound and count, and prints as written.
 #[test]
 fn a_counted_quantifier_keeps_its_bound_and_count() {

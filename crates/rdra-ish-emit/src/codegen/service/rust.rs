@@ -470,47 +470,53 @@ impl Cx<'_> {
         let m = a.method;
         let Names { db, stores, .. } = &self.names;
         let action = snake(&m.name);
-        let [context, values_ty, execute] = [
+        let [context, values_ty, execute, execute_if] = [
             format!("{}Context", m.name),
             format!("{}Values", m.name),
             format!("Execute{}", m.name),
+            format!("Execute{}If", m.name),
         ]
         .map(|n| name(self.domain, &n));
-        let execute = snake(&execute);
+        let [execute, execute_if] = [execute, execute_if].map(|n| snake(&n));
         let open = a.open();
         let error = &a.contract.error;
         let usecase = string_literal(&m.usecase);
         let (ids, id_names) = self.call_params(a);
         let caller = a.contract.caller.as_ref().map(|c| &c.name);
 
+        out.push_str(&doc(
+            &[format!(
+                "What {} of {} may depend on: the rows it loaded, each in a state it runs from.",
+                if open {
+                    "the values"
+                } else {
+                    "the caller's check"
+                },
+                m.action
+            )],
+            "",
+        ));
+        let mut fields: Vec<String> = Vec::new();
+        fields.extend(caller.map(|c| format!("by: {c}")));
+        for (r, row) in m.rows.iter().enumerate() {
+            fields.push(format!("{}: {}", ident(&row.name), self.row_type(a, r)));
+        }
+        fields.extend(ids.iter().skip(m.rows.len()).cloned());
+        for l in &a.lists {
+            fields.push(format!("{}: {VEC}<{}>", ident(&l.name), l.ty));
+        }
+        out.push_str("#[derive(Debug, Clone, PartialEq, Eq)]\n");
+        out.push_str(&format!("pub struct {context} {{\n"));
+        for f in &fields {
+            let of = f.split(": ").next().unwrap_or_default();
+            let line = match of {
+                "by" => "Who runs it.".to_string(),
+                _ => format!("The model's `{}`.", of.trim_start_matches("r#")),
+            };
+            out.push_str(&format!("    /// {line}\n    pub {f},\n"));
+        }
+        out.push_str("}\n\n");
         if open {
-            out.push_str(&doc(
-                &[format!(
-                    "What the values of {} may depend on: the rows it loaded, each in a state it runs from.",
-                    m.action
-                )],
-                "",
-            ));
-            let mut fields: Vec<String> = Vec::new();
-            fields.extend(caller.map(|c| format!("by: {c}")));
-            for (r, row) in m.rows.iter().enumerate() {
-                fields.push(format!("{}: {}", ident(&row.name), self.row_type(a, r)));
-            }
-            fields.extend(ids.iter().skip(m.rows.len()).cloned());
-            for l in &a.lists {
-                fields.push(format!("{}: {VEC}<{}>", ident(&l.name), l.ty));
-            }
-            out.push_str("#[derive(Debug, Clone, PartialEq, Eq)]\n");
-            out.push_str(&format!("pub struct {context} {{\n"));
-            for f in &fields {
-                let of = f.split(": ").next().unwrap_or_default();
-                let line = match of {
-                    "by" => "Who runs it.".to_string(),
-                    _ => format!("The model's `{}`.", of.trim_start_matches("r#")),
-                };
-                out.push_str(&format!("    /// {line}\n    pub {f},\n"));
-            }
-            out.push_str("}\n\n");
             out.push_str(&doc(
                 &[format!("The values the model leaves open in {}.", m.action)],
                 "",
@@ -529,9 +535,11 @@ impl Cx<'_> {
         let mut taken = id_names.clone();
         taken.extend(a.lists.iter().map(|l| ident(&l.name)));
         taken.push("by".to_string());
-        let [db_arg, tx, values, cx] = ["db", "tx", "values", "cx"].map(|n| free(n, &taken));
+        let [db_arg, tx, cx] = ["db", "tx", "cx"].map(|n| free(n, &taken));
+        // What runs between the load and the core: the values function, or the caller's check.
+        let asked = free(if open { "values" } else { "allow" }, &taken);
         let mut shared: Vec<String> = Vec::new();
-        shared.extend(caller.map(|c| format!(", {}: {c}", if open { "by" } else { "_by" })));
+        shared.extend(caller.map(|c| format!(", by: {c}")));
         shared.extend(ids.iter().map(|p| format!(", {p}")));
         let mut pass: Vec<String> = Vec::new();
         pass.extend(caller.map(|_| "by".to_string()));
@@ -546,88 +554,98 @@ impl Cx<'_> {
                 format!("_{tx}: &mut S")
             }
         };
-        let count = id_names.len() + usize::from(caller.is_some()) + 1 + usize::from(open);
-        out.push_str(&allow_arguments(count - usize::from(open), ""));
-        if open {
-            out.push_str(&format!(
-                "ASYNC fn load_{action}_in<S: {stores}>({}{shared}) -> {RESULT}<{context}, {error}> {{\n{load}}}\n\n",
-                param(&load)
-            ));
-            let cx_param = if run.contains(&format!("{cx}.")) {
-                cx.clone()
-            } else {
-                format!("_{cx}")
-            };
-            out.push_str(&format!(
-                "ASYNC fn run_{action}_in<S: {stores}>({}, {cx_param}: {context}, given: {values_ty}) -> {RESULT}<{}, {error}> {{\n{run}}}\n\n",
-                param(&run),
-                m.write
-            ));
-        } else {
-            let body = load + &run;
-            out.push_str(&format!(
-                "ASYNC fn run_{action}_in<S: {stores}>({}{shared}) -> {RESULT}<{}, {error}> {{\n{body}}}\n\n",
-                param(&body),
-                m.write
-            ));
-        }
-
-        let mut lines = vec![format!(
-            "Runs {} (the action {}) in one transaction: loads its rows, checks that it runs from their states, {}runs the core, and commits what it returns.",
-            m.usecase,
-            m.action,
-            if open {
-                format!("asks `{values}` for what the model leaves open, ")
-            } else {
-                String::new()
-            }
-        )];
-        lines.push(if open {
-            format!("`{values}` runs inside the transaction, and an error it returns rolls back and is returned.")
-        } else {
-            "The model leaves no value open.".to_string()
-        });
-        out.push_str(&doc(&lines, ""));
+        let count = id_names.len() + usize::from(caller.is_some()) + 2;
+        out.push_str(&allow_arguments(count - 1, ""));
         out.push_str(&format!(
-            "///\n/// # Errors\n///\n/// [`{error}`] when the use case does not run or the store fails{}.\n",
-            if open {
-                format!(", and what `{values}` returns")
-            } else {
-                String::new()
-            }
+            "ASYNC fn load_{action}_in<S: {stores}>({}{shared}) -> {RESULT}<{context}, {error}> {{\n{load}}}\n\n",
+            param(&load)
         ));
-        out.push_str(&allow_arguments(count, ""));
-        let reference = if self.asynchronous { "&" } else { "&mut " };
-        let shared = shared.replacen("_by: ", "by: ", 1);
-        let pass: String = pass.iter().map(|p| format!(", {p}")).collect();
-        let head = format!("pub ASYNC fn {execute}");
-        let begin = format!("    let mut {tx} = {db_arg}.begin()AWAIT.map_err(|e| {error}::from(StoreFailed::new({usecase}, e)))?;\n");
-        if open {
-            let hook = if self.asynchronous {
-                "AsyncFnOnce"
-            } else {
-                "FnOnce"
-            };
-            // The transaction's lifetime is named: a function over one `Stores` type is a hook.
-            let (life, hooked, at) = if self.asynchronous {
-                ("", "&", "")
-            } else {
-                ("'t, ", "&'t mut ", "<'t>")
-            };
-            out.push_str(&format!(
-                "{head}<{life}D: {db}, E: ::core::convert::From<{error}>>({db_arg}: {hooked}D{shared}, {values}: impl ::core::ops::{hook}(&{context}, &mut D::Tx{at}) -> {RESULT}<{values_ty}, E>) -> {RESULT}<{}, E> {{\n{begin}    let {cx} = load_{action}_in(&mut {tx}{pass})AWAIT?;\n    let given = {values}(&{cx}, &mut {tx})AWAIT?;\n    let out = run_{action}_in(&mut {tx}, {cx}, given)AWAIT?;\n    commit_tx({tx}, {usecase}, out.clone())AWAIT.map_err({error}::from)?;\n    {RESULT}::Ok(out)\n}}\n\n",
-                m.write
-            ));
+        let cx_param = if run.contains(&format!("{cx}.")) {
+            cx.clone()
         } else {
-            out.push_str(&format!(
-                "{head}<D: {db}>({db_arg}: {reference}D{shared}) -> {RESULT}<{}, {error}> {{\n{begin}    let out = run_{action}_in(&mut {tx}{pass})AWAIT?;\n    commit_tx({tx}, {usecase}, out.clone())AWAIT?;\n    {RESULT}::Ok(out)\n}}\n\n",
-                m.write
+            format!("_{cx}")
+        };
+        let given = if open {
+            format!(", given: {values_ty}")
+        } else {
+            String::new()
+        };
+        out.push_str(&format!(
+            "ASYNC fn run_{action}_in<S: {stores}>({}, {cx_param}: {context}{given}) -> {RESULT}<{}, {error}> {{\n{run}}}\n\n",
+            param(&run),
+            m.write
+        ));
+
+        let runs = |asks: &str| {
+            format!(
+                "Runs {} (the action {}) in one transaction: loads its rows, checks that it runs from their states, {asks}runs the core, and commits what it returns.",
+                m.usecase, m.action
+            )
+        };
+        let errors = |more: &str| {
+            format!("///\n/// # Errors\n///\n/// [`{error}`] when the use case does not run or the store fails{more}.\n")
+        };
+        let reference = if self.asynchronous { "&" } else { "&mut " };
+        let pass: String = pass.iter().map(|p| format!(", {p}")).collect();
+        let hook = if self.asynchronous {
+            "AsyncFnOnce"
+        } else {
+            "FnOnce"
+        };
+        // The transaction's lifetime is named: a function over one `Stores` type is a hook.
+        let (life, hooked, at) = if self.asynchronous {
+            ("", "&", "")
+        } else {
+            ("'t, ", "&'t mut ", "<'t>")
+        };
+        let inside = format!(
+            "`{asked}` runs inside the transaction, and an error it returns rolls back and is returned"
+        );
+        let (entry, lines, answer, ask, given) = if open {
+            (
+                &execute,
+                [
+                    runs(&format!("asks `{asked}` for what the model leaves open, ")),
+                    format!("{inside}."),
+                ],
+                values_ty.as_str(),
+                "let given = ",
+                ", given",
+            )
+        } else {
+            out.push_str(&doc(
+                &[runs(""), "The model leaves no value open.".to_string()],
+                "",
             ));
-        }
+            out.push_str(&errors(""));
+            out.push_str(&allow_arguments(count - 1, ""));
+            out.push_str(&format!(
+                "pub ASYNC fn {execute}<D: {db}>({db_arg}: {reference}D{shared}) -> {RESULT}<{}, {error}> {{\n    {execute_if}({db_arg}{pass}, ASYNC |_: &{context}, _: &mut D::Tx{}| {RESULT}::Ok(()))AWAIT\n}}\n\n",
+                m.write,
+                if self.asynchronous { "" } else { "<'_>" },
+            ));
+            (
+                &execute_if,
+                [
+                    format!("[`{execute}`], once `{asked}` lets it."),
+                    format!("{inside}: the place for a rule of who may run it on which row."),
+                ],
+                "()",
+                "",
+                "",
+            )
+        };
+        out.push_str(&doc(&lines, ""));
+        out.push_str(&errors(&format!(", and what `{asked}` returns")));
+        out.push_str(&allow_arguments(count, ""));
+        out.push_str(&format!(
+            "pub ASYNC fn {entry}<{life}D: {db}, E: ::core::convert::From<{error}>>({db_arg}: {hooked}D{shared}, {asked}: impl ::core::ops::{hook}(&{context}, &mut D::Tx{at}) -> {RESULT}<{answer}, E>) -> {RESULT}<{}, E> {{\n    let mut {tx} = {db_arg}.begin()AWAIT.map_err(|e| {error}::from(StoreFailed::new({usecase}, e)))?;\n    let {cx} = load_{action}_in(&mut {tx}{pass})AWAIT?;\n    {ask}{asked}(&{cx}, &mut {tx})AWAIT?;\n    let out = run_{action}_in(&mut {tx}, {cx}{given})AWAIT?;\n    commit_tx({tx}, {usecase}, out.clone())AWAIT.map_err({error}::from)?;\n    {RESULT}::Ok(out)\n}}\n\n",
+            m.write
+        ));
     }
 
-    /// What comes before the values function, which ends in the context, and what comes after
-    /// it. An action that leaves no value open runs the one after the other.
+    /// What comes before the values function or the caller's check, which ends in the context,
+    /// and what comes after it.
     fn prepare_bodies(
         &self,
         a: &ActionPlan<'_>,
@@ -639,7 +657,6 @@ impl Cx<'_> {
         let first = a.fns[0];
         let error = &a.contract.error;
         let usecase = string_literal(&m.usecase);
-        let open = a.open();
         let not_enabled = format!("{error}::NotEnabled(NotEnabled {{ usecase: {usecase} }})");
         let failed = format!("|e| {error}::from(StoreFailed::new({usecase}, e))");
         let mut b = String::new();
@@ -682,26 +699,18 @@ impl Cx<'_> {
         }
         self.print_lists(a, tx, &rows, &single, &failed, &mut b);
 
-        // Where a value the core takes is: in the context, once the values function has read it.
-        let place = |name: &str| {
-            if open {
-                format!("{cx}.{name}")
-            } else {
-                name.to_string()
-            }
+        // Where a value the core takes is: in the context.
+        let place = |name: &str| format!("{cx}.{name}");
+        let mut fields: Vec<String> = Vec::new();
+        fields.extend(a.contract.caller.iter().map(|_| "by".to_string()));
+        fields.extend(self.call_params(a).1);
+        fields.extend(a.lists.iter().map(|l| ident(&l.name)));
+        let literal = if fields.is_empty() {
+            format!("{context} {{}}")
+        } else {
+            format!("{context} {{ {} }}", fields.join(", "))
         };
-        if open {
-            let mut fields: Vec<String> = Vec::new();
-            fields.extend(a.contract.caller.iter().map(|_| "by".to_string()));
-            fields.extend(self.call_params(a).1);
-            fields.extend(a.lists.iter().map(|l| ident(&l.name)));
-            let literal = if fields.is_empty() {
-                format!("{context} {{}}")
-            } else {
-                format!("{context} {{ {} }}", fields.join(", "))
-            };
-            b.push_str(&format!("    {RESULT}::Ok({literal})\n"));
-        }
+        b.push_str(&format!("    {RESULT}::Ok({literal})\n"));
         let load = std::mem::take(&mut b);
         let event = raised(self.service.port, a);
         if let Some(e) = event {
@@ -926,7 +935,8 @@ impl Cx<'_> {
                 let tx = free("tx", &taken);
                 let pass: String = pass.iter().map(|p| format!(", {p}")).collect();
                 let action = snake(&m.name);
-                let run = if a.open() {
+                let cx = free("cx", &taken);
+                let given = if a.open() {
                     let given: Vec<String> = (m.args())
                         .filter_map(|arg| match arg {
                             PortArg::Input(i) => Some(ident(&i.name)),
@@ -934,15 +944,15 @@ impl Cx<'_> {
                             _ => None,
                         })
                         .collect();
-                    let cx = free("cx", &taken);
                     format!(
-                        "let {cx} = load_{action}_in(&mut {tx}{pass})AWAIT?;\n        run_{action}_in(&mut {tx}, {cx}, {} {{ {} }})AWAIT",
+                        ", {} {{ {} }}",
                         name(self.domain, &format!("{}Values", m.name)),
                         given.join(", ")
                     )
                 } else {
-                    format!("run_{action}_in(&mut {tx}{pass})AWAIT")
+                    String::new()
                 };
+                let run = format!("let {cx} = load_{action}_in(&mut {tx}{pass})AWAIT?;\n        run_{action}_in(&mut {tx}, {cx}{given})AWAIT");
                 let begin = format!("self.0.begin()AWAIT.map_err(|e| {error}::from(StoreFailed::new({usecase}, e)))?");
                 out.push_str(&allow_arguments(ps.len() + 1, "    "));
                 out.push_str(&format!(

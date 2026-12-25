@@ -165,6 +165,17 @@ pub enum RdraError {
         fix: String,
     },
 
+    /// A `.has`, `.none` or counting `invariant` compares a column of an entity it binds no
+    /// row of.
+    #[error("`.{call}(...)` compares {other}, and there it reads {reads} only\n  hint: {fix}")]
+    QuantifierConditionScope {
+        /// `when`, or the quantifier's own method.
+        call: String,
+        other: String,
+        reads: String,
+        fix: String,
+    },
+
     #[error("after({usecase}) asserts nothing\n  hint: add `.assert(Entity.column == value)` for what holds after '{usecase}' runs")]
     AfterWithoutAssert { usecase: String },
 
@@ -535,8 +546,16 @@ pub enum RdraError {
         rewrite: String,
     },
 
-    #[error("chooses({usecase}, {entity}.{col}): '{col}' is not typed by a variation, so the actor has no values to pick from\n  hint: {hint}")]
+    #[error("chooses({usecase}, {entity}.{col}): '{col}' has no values an actor picks from\n  hint: {hint}")]
     ChoosesNotVariation {
+        usecase: String,
+        entity: String,
+        col: String,
+        hint: String,
+    },
+
+    #[error("chooses({usecase}, {entity}.{col}): '{col}' is a key column\n  hint: {hint}")]
+    ChoosesKey {
         usecase: String,
         entity: String,
         col: String,

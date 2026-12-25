@@ -27,7 +27,7 @@ pub(crate) use self::guards::{
     forbidden_when_conditions, mark_lemma, push_rule_guards, resolve_rule_guards, rule_label,
     when_condition_ref,
 };
-pub(crate) use self::quantifier::{check_quantifier_paths, resolve_related_quantifier};
+pub(crate) use self::quantifier::{check_quantifier_rules, resolve_related_quantifier};
 pub(crate) use self::rules::{
     global_arguments, global_chain, process_forbidden, process_invariant,
 };

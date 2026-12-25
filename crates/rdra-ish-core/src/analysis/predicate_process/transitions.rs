@@ -172,8 +172,8 @@ pub(super) fn process_transitions_predicate(
     }
 }
 
-/// `chooses(UseCase, Entity.column)` on a column typed by a variation, or
-/// `chooses(UseCase, Entity.column, value)` with an optional `.when(Cond)`: one listed value.
+/// `chooses(UseCase, Entity.column)` on a column of any type but an inline `Enum`, or, on one
+/// typed by a variation, `chooses(UseCase, Entity.column, value)` with an optional `.when(Cond)`: one listed value.
 pub(super) fn process_chooses_predicate(
     model: &mut SemanticModel,
     pred: &PredicateCall,
@@ -237,11 +237,12 @@ pub(super) fn process_chooses_predicate(
             "an inline Enum is a state model: let the actor pick the next state with several `transitions({uc}, {entity_id}.{column}, from -> to)` arms from one state, or type the column by a `variation`",
             uc = model.use_cases[usecase].id
         )),
-        ColumnType::Bool => Some(format!(
-            "write `sets({uc}, {entity_id}.{column} == true)` for a fixed value, or type the column by a `variation` whose values the actor picks",
+        // The caller gives a value of any other type; only a variation has values to list.
+        _ if pred.args.get(2).is_none() => None,
+        _ => Some(format!(
+            "drop the value, `chooses({uc}, {entity_id}.{column})`, for one the caller gives, write `sets({uc}, {entity_id}.{column} == ..)` for a fixed one, or type the column by a `variation` whose values the actor picks",
             uc = model.use_cases[usecase].id
         )),
-        _ => Some("declare a `variation` with the values the actor picks and type the column by it".to_string()),
     };
     if let Some(hint) = hint {
         push_error(
@@ -257,8 +258,9 @@ pub(super) fn process_chooses_predicate(
         );
         return;
     }
-    let ColumnType::Variation(variation) = &col.col_type else {
-        return;
+    let variation = match &col.col_type {
+        ColumnType::Variation(key) => Some(*key),
+        _ => None,
     };
     let value = match pred.args.get(2) {
         None => None,
@@ -286,7 +288,10 @@ pub(super) fn process_chooses_predicate(
                 }
                 other => predicate_arg_display(other),
             };
-            let variation = &model.variations[*variation];
+            // A listed value of another type is refused above.
+            let Some(variation) = variation.map(|key| &model.variations[key]) else {
+                return;
+            };
             if !variation.has_value(&written) {
                 push_error(
                     ctx,

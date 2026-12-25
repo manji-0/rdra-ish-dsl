@@ -97,13 +97,14 @@ pub fn build_model_layered(
     constraint::resolve_rule_guards(&mut model, &mut diags);
     condition::check_choices(&model, &mut diags);
     resolve_foreign_keys(&mut model, &mut diags);
+    condition::check_choice_keys(&model, &mut diags);
     check_key_column_sets(&model, &mut diags);
     fk::resolve_links(&mut model, &mut diags);
     query::resolve_queries(&mut model, items, &mut diags);
     declared_index::resolve_declared_indexes(&mut model, items, &mut diags);
     sensitivity::check(&model, &mut diags);
     effect::reject_key_copies(&model, &mut diags);
-    constraint::check_quantifier_paths(&mut model, &mut diags);
+    constraint::check_quantifier_rules(&mut model, &mut diags);
     resolve_along_links(&mut model, &mut diags);
     check_join_selectors(&model, &mut diags);
     per::check(&mut model, &per_sites, &mut diags);

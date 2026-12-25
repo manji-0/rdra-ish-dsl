@@ -379,28 +379,30 @@ fn print_action(
     let args = call_args(a);
     let open = a.open();
     let error = &a.contract.error;
-    let fail = if open { " | F" } else { "" };
-    let generics = if open { "<E, F = never>" } else { "<E>" };
-
-    if open {
-        let mut fields: Vec<(String, String)> = Vec::new();
-        fields.extend(by.map(|by| ("by".to_string(), by.to_string())));
-        for (r, row) in m.rows.iter().enumerate() {
-            fields.push((local(&row.name), row_type(a, domain, r)));
-        }
-        fields.extend(args.iter().skip(m.rows.len()).cloned());
-        for l in &a.lists {
-            fields.push((local(&l.name), format!("readonly {}[]", l.ty)));
-        }
-        out.push_str(&doc1(&format!(
-            "What the values of {} may depend on: the rows it loaded, each in a state it runs from.",
-            m.action
-        )));
-        out.push_str(&if fields.is_empty() {
-            format!("export type {context} = Readonly<Record<never, never>>;\n\n")
+    let mut fields: Vec<(String, String)> = Vec::new();
+    fields.extend(by.map(|by| ("by".to_string(), by.to_string())));
+    for (r, row) in m.rows.iter().enumerate() {
+        fields.push((local(&row.name), row_type(a, domain, r)));
+    }
+    fields.extend(args.iter().skip(m.rows.len()).cloned());
+    for l in &a.lists {
+        fields.push((local(&l.name), format!("readonly {}[]", l.ty)));
+    }
+    out.push_str(&doc1(&format!(
+        "What {} of {} may depend on: the rows it loaded, each in a state it runs from.",
+        if open {
+            "the values"
         } else {
-            format!("export type {context} = {};\n\n", args_type(&fields))
-        });
+            "the caller's check"
+        },
+        m.action
+    )));
+    out.push_str(&if fields.is_empty() {
+        format!("export type {context} = Readonly<Record<never, never>>;\n\n")
+    } else {
+        format!("export type {context} = {};\n\n", args_type(&fields))
+    });
+    if open {
         out.push_str(&doc1(&format!(
             "The values the model leaves open in {}.",
             m.action
@@ -423,31 +425,20 @@ fn print_action(
             "values".to_string(),
             format!("(context: {context}, stores: {stores}<E>) => Promise<Result<{values_ty}, F>>"),
         ));
-    }
-    let typed = |ps: &[(String, String)], unused: &[&str]| -> String {
-        ps.iter()
-            .map(|(n, ty)| {
-                let mark = if unused.contains(&n.as_str()) {
-                    "_"
-                } else {
-                    ""
-                };
-                format!(", {mark}{n}: {ty}")
-            })
-            .collect()
-    };
-    let unused: &[&str] = if open { &[] } else { &["by"] };
-    let body = prepare_body(domain, service, a, by.is_some());
-    let stores_param = if body.contains("stores") {
-        "stores"
     } else {
-        "_stores"
-    };
+        shared.push((
+            "allow?".to_string(),
+            format!("(context: {context}, stores: {stores}<E>) => Promise<Result<void, F>>"),
+        ));
+    }
+    let typed: String = shared
+        .iter()
+        .map(|(n, ty)| format!(", {n}: {ty}"))
+        .collect();
+    let body = prepare_body(domain, service, a, by.is_some());
     out.push_str(&format!(
-        "async function $prepare{}{generics}({stores_param}: {stores}<E>{}): Promise<Result<{}, {error}{fail}>> {{\n{body}}}\n\n",
-        m.name,
-        typed(&shared, unused),
-        m.write,
+        "async function $prepare{}<E, F = never>(stores: {stores}<E>{typed}): Promise<Result<{}, {error} | F>> {{\n{body}}}\n\n",
+        m.name, m.write,
     ));
 
     let mut lines = vec![format!(
@@ -459,16 +450,22 @@ fn print_action(
         lines.push("`values` runs inside the transaction, and an error it returns rolls back and is returned.".to_string());
     } else {
         lines.push(
-            "runs the core, and commits what it returns. The model leaves no value open."
+            "asks `allow`, when there is one, runs the core, and commits what it returns."
+                .to_string(),
+        );
+        lines.push("`allow` runs inside the transaction, and an error it returns rolls back and is returned: the".to_string());
+        lines.push(
+            "place for a rule of who may run it on which row. The model leaves no value open."
                 .to_string(),
         );
     }
     out.push_str(&doc(&lines, ""));
-    let pass: String = shared.iter().map(|(n, _)| format!(", {n}")).collect();
+    let pass: String = (shared.iter())
+        .map(|(n, _)| format!(", {}", n.trim_end_matches('?')))
+        .collect();
     out.push_str(&format!(
-        "export function {}{generics}(db: {db}<E>{}): Promise<Result<{}, {error}{fail}>> {{\n  return $transact(db, {usecase}, async (stores): Promise<Result<{2}, {error}{fail}>> => {{\n    const out = await $prepare{}(stores{pass});\n    if (!out.ok) {{\n      return out;\n    }}\n    const written = await $commit(stores, {2}.writes(out.value));\n    return written.ok ? out : written;\n  }});\n}}\n\n",
+        "export function {}<E, F = never>(db: {db}<E>{typed}): Promise<Result<{}, {error} | F>> {{\n  return $transact(db, {usecase}, async (stores): Promise<Result<{1}, {error} | F>> => {{\n    const out = await $prepare{}(stores{pass});\n    if (!out.ok) {{\n      return out;\n    }}\n    const written = await $commit(stores, {1}.writes(out.value));\n    return written.ok ? out : written;\n  }});\n}}\n\n",
         fn_name(&execute),
-        typed(&shared, &[]),
         m.write,
         m.name,
         usecase = string_literal(&m.usecase),
@@ -478,7 +475,9 @@ fn print_action(
 /// The name `$prepare..` holds the row or list `name` by: `name_` where the function has a
 /// binding of its own by that name, or by the `$` name the row is loaded into.
 fn held(name: &str) -> String {
-    const OWN: [&str; 6] = ["stores", "values", "args", "given", "out", "raised"];
+    const OWN: [&str; 7] = [
+        "stores", "values", "allow", "args", "given", "out", "raised",
+    ];
     if OWN.contains(&name) {
         format!("{name}_")
     } else {
@@ -538,28 +537,28 @@ fn prepare_body(
     }
     print_lists(service, a, &rows, &usecase, &mut b);
 
-    if a.open() {
-        let mut fields: Vec<String> = Vec::new();
-        if by {
-            fields.push("by".to_string());
-        }
-        fields.extend(names.iter().zip(&rows).map(|(n, row)| entry(n, row)));
-        for (name, _) in call_args(a).iter().skip(rows.len()) {
-            fields.push(format!("{name}: args.{name}"));
-        }
-        fields.extend(a.lists.iter().map(|l| {
-            let name = local(&l.name);
-            entry(&name, &held(&name))
-        }));
-        let context = if fields.is_empty() {
-            "{}".to_string()
-        } else {
-            format!("{{ {} }}", fields.join(", "))
-        };
-        b.push_str(&format!(
-            "  const $given = await values({context}, stores);\n  if (!$given.ok) {{\n    return $given;\n  }}\n"
-        ));
+    let mut fields: Vec<String> = Vec::new();
+    if by {
+        fields.push("by".to_string());
     }
+    fields.extend(names.iter().zip(&rows).map(|(n, row)| entry(n, row)));
+    for (name, _) in call_args(a).iter().skip(rows.len()) {
+        fields.push(format!("{name}: args.{name}"));
+    }
+    fields.extend(a.lists.iter().map(|l| {
+        let name = local(&l.name);
+        entry(&name, &held(&name))
+    }));
+    let context = if fields.is_empty() {
+        "{}".to_string()
+    } else {
+        format!("{{ {} }}", fields.join(", "))
+    };
+    b.push_str(&if a.open() {
+            format!("  const $given = await values({context}, stores);\n  if (!$given.ok) {{\n    return $given;\n  }}\n")
+        } else {
+            format!("  if (allow !== undefined) {{\n    const $allowed = await allow({context}, stores);\n    if (!$allowed.ok) {{\n      return $allowed;\n    }}\n  }}\n")
+        });
 
     // The core, by the names its parameters have.
     let dispatcher = (domain.dispatchers.iter()).find(|d| d.name == format!("Run{}", m.name));

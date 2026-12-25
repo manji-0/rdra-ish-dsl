@@ -393,6 +393,8 @@ const (
 type Func interface {
 	// Kind is the state's kind.
 	Kind() FuncKind
+	// Id returns id, which every state holds.
+	Id() FuncId
 	// RuleViolations returns the rules the row breaks in its state.
 	RuleViolations() []string
 	isFunc()
@@ -525,6 +527,30 @@ const (
 type Match interface {
 	// Kind is the state's kind.
 	Kind() MatchKind
+	// Id returns id, which every state holds.
+	Id() MatchId
+	// Type returns type, which every state holds.
+	Type() string
+	// Default returns default, which every state holds.
+	Default() int64
+	// New returns new, which every state holds.
+	New() string
+	// Func returns func, which every state holds.
+	Func() string
+	// Self returns self, which every state holds.
+	Self() string
+	// Crate returns crate, which every state holds.
+	Crate() string
+	// Super returns super, which every state holds.
+	Super() string
+	// Kind_ returns kind, which every state holds.
+	Kind_() Kind
+	// FunctionId returns function_id, which every state holds.
+	FunctionId() FunctionId
+	// FuncId returns func_id, which every state holds.
+	FuncId() FuncId
+	// ModId returns mod_id, which every state holds.
+	ModId() ModId
 	// RuleViolations returns the rules the row breaks in its state.
 	RuleViolations() []string
 	isMatch()

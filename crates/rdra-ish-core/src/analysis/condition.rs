@@ -550,6 +550,39 @@ pub(crate) fn check_choices(model: &SemanticModel, diags: &mut Vec<Diagnostic>) 
     }
 }
 
+/// After the foreign keys exist: no use case `chooses` a column of a key. A primary key names
+/// the row for good, and a foreign key moves by `links` and `relinks`.
+pub(crate) fn check_choice_keys(model: &SemanticModel, diags: &mut Vec<Diagnostic>) {
+    for choice in &model.column_choices {
+        let entity = &model.entities[choice.entity];
+        let usecase = &model.use_cases[choice.origin].id;
+        let primary = (entity.columns.iter()).any(|c| c.is_pk && c.name == choice.column);
+        let foreign = model.foreign_keys().find(|(_, fk)| {
+            fk.child == choice.entity && fk.columns.iter().any(|(c, _)| *c == choice.column)
+        });
+        let hint = if primary {
+            "a primary key names the row for good; drop the line, or create a new row".to_string()
+        } else if let Some((_, fk)) = foreign {
+            format!(
+                "move the key with `relinks({usecase}, {}, {})`",
+                entity.id, model.entities[fk.parent].id
+            )
+        } else {
+            continue;
+        };
+        diags.push(Diagnostic {
+            error: RdraError::ChoosesKey {
+                usecase: usecase.clone(),
+                entity: entity.id.clone(),
+                col: choice.column.clone(),
+                hint,
+            },
+            is_warning: false,
+            location: choice.site.clone(),
+        });
+    }
+}
+
 /// After every predicate is processed: a `.when(Cond)` guard, on a `transitions` arm, a
 /// `chooses` value, or a `sets` value, needs the condition's `holds` body, which may come later in the file than
 /// the guarded write. Each guard that has its body becomes a `Guards` relation to its use case,

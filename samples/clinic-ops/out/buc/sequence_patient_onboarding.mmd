@@ -45,7 +45,7 @@ sequenceDiagram
   Note over screen__PatientProfileScreen: 3. 患者属性の変更
   actor__ReceptionClerk ->> screen__PatientProfileScreen: 患者属性の変更
   screen__PatientProfileScreen ->> api__UpdateDemographicsApi: 患者属性変更 API
-  api__UpdateDemographicsApi ->> entity__PatientProfile: update
+  api__UpdateDemographicsApi ->> entity__PatientProfile: update legal_name = input, preferred_name = input, birth_date = input, phone = input, email = input, emergency_contact = input
   api__UpdateDemographicsApi -->> screen__PatientProfileScreen: done
   Note over screen__InsuranceScreen: 4. 保険資格・限度額情報の登録（新患登録）
   actor__ReceptionClerk ->> screen__InsuranceScreen: 保険資格・限度額情報の登録（新患登録）

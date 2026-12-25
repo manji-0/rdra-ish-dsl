@@ -185,7 +185,7 @@ apply together to the pre-state:
 | `transitions(UC, E.col, (a, b) -> z)` | One arm per listed source, as if each were written on its own line; a `.when(Cond)` after the list guards each arm. |
 | `transitions(UC, E.col, a -> b).when(Cond)` | The arm is taken only when the body of `Cond` holds. The column gets one more guard, on the pre-state and the successor: `\/ (col = a /\ col' = b /\ body)` over its arms (an unguarded arm's body is `TRUE`). |
 | a variation column of a created instance | Any value of the variation, unless the creating use case sets it. `@default` never pins it; the info `DefaultOnVariationIgnored` says so. |
-| `chooses(UC, E.col)` | Any value of the variation: one successor per value. A column nothing reads has no variable, so the `chooses` adds no successor. |
+| `chooses(UC, E.col)` | Any value of the column, null included when it is `@null`: one successor per value. A column nothing reads has no variable, so the `chooses` adds no successor. |
 | `chooses(UC, E.col, v).when(Cond)` | One of the listed values; a guarded value only when the body of `Cond` holds, as a guard on the successor. |
 | `sets(UC, E.col == v).when(Cond)` | One listed value per line, read as a guarded `chooses` value. No line enabled, no successor. An unguarded `sets` or a copy of the same column is `ConflictingEffects`. |
 | a column the use case does not write | Unchanged. |
@@ -680,7 +680,8 @@ hop, else `UnbindableScope`. A path entity outside the rule is bound under the l
 the related slots of `R` linked by the key [Joins](#joins) picks, or independent without one.
 With `.along(E, .., R)` every entity between is bound inside the quantifier: `Forall` for
 `.none`, `Exists` for `.has`. The path runs from the anchor to the counted entity, each entity
-once, or the analysis reports `QuantifierAlongShape`. At one instance per entity `states` sees
+once, or the analysis reports `QuantifierAlongShape`; a condition on an entity the rule reads no
+row of is `QuantifierConditionScope`. At one instance per entity `states` sees
 one `E` and one `R`; use `verify` for rules that need two. The syntax is in
 [language-reference.md](./language-reference.md#entity-state-constraints).
 
@@ -728,7 +729,7 @@ headers of the samples list these names
 | `StateTooWide { bits, most }` | `StateTooWide` | error | A state of the system packs into more bits than a packed state addresses (`u32::MAX`, the width of a cell's bit offset): fewer instances or a smaller Int range. |
 | `UnsupportedComparison { comparison }` | `UnsupportedComparison_<E>_<comparison>` | error | An order comparison has a non-numeric operand, `==` / `!=` compares columns of different domains, a property compares a column the lifecycle holds no value of (a `String` without `@null`, or a number column without `@null` that nothing writes or compares as a number), or names in `unchanged` such a column that a `drives` comparison reads, a rule, condition or property compares a key column with anything but `null` or `present` (its owner holds only whether it is linked), or a key column's parent has no lifecycle state. |
 | `UnbindableScope { constraint }` | `UnbindableScope_<E>_<constraint>` | error | An `.along` names a hop no `relate` binds, or misses an entity the rule names. |
-| `UnbindableCondition { condition, usecase }` | `UnbindableCondition_<E>_<condition>_<usecase>` | error | A condition body is applied to a use case that writes nothing, or its `.along` cannot be bound. |
+| `UnbindableCondition { condition, usecase }` | `UnbindableCondition_<E>_<condition>_<usecase>` | error | A condition body is applied to a use case that writes nothing, its `.along` cannot be bound, or a quantifier in it compares an entity the body reads no row of. |
 | `UnjoinedGuardRead { condition, usecase, entity, fix }` | `UnjoinedGuardRead_<E>_<condition>_<usecase>` | warning | A `holds` body compares an entity no key joins to a row the use case binds; `fix` names the `.along(...)` to add. |
 | `UnjoinedWrite { usecase, a, b, path }` | `UnjoinedWrite_<usecase>_<a>_<b>` | warning | One step writes rows of `a` and `b` that nothing joins, while their key path runs through entities the step does not bind, so one run may write rows of different parents. One instance per entity cannot show it; two can. Fix it by writing the entities between, or silence it with `.apart()`. |
 | `GuardReadsLaterStep { condition, usecase, entity, step, apis }` | `GuardReadsLaterStep_<E>_<condition>_<usecase>` | warning | A `holds` body on a split use case compares an entity only a later group creates. The message names `applies_to(Cond, Api)` for that group's APIs. |

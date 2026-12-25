@@ -412,7 +412,7 @@ parameter `p`, applied to the pre-state `s`:
 | `transitions(UC, E.c, a -> b)`, one or more arms on `c` | `c[p]` is the source of some arm | one successor per arm whose source is `c[p]`, with `c[p] := b` (a choice when a source has several arms) |
 | `transitions(UC, E.c, (a₁, a₂) -> b)` | as one arm per listed source | as one arm per listed source |
 | `.when(C)` on an arm | — | the arm's successor is kept only when the body of `C` holds, read as for `sets … .when` |
-| `chooses(UC, E.c)` | — | one successor per value of the variation |
+| `chooses(UC, E.c)` | — | one successor per value of `c`'s domain (D2), `null` among them when `c` is `@null`; `c` is no inline Enum and no key column |
 | `chooses(UC, E.c, v₁, …)` with `.when(Cᵢ)` on values | — | one successor per listed value, a guarded value kept only when its body holds |
 | a variable no line of the step writes | — | unchanged |
 

@@ -1,11 +1,24 @@
 entity_id,entity_label,pattern_idx,column,value,is_initial,is_terminal,via
 AuditLog,Audit Log,0,ip_address,null,true,true,"BucCard/RegisterCard, BucPassword/RequestPasswordReset, BucPassword/SetInitialPassword, BucProfile/RegisterAddress, BucProfile/UpdateProfile"
 CreditCard,Credit Card,0,is_primary,false,true,true,"BucCard/DeleteCard, BucCard/RegisterCard"
+CreditCard,Credit Card,1,is_primary,true,false,true,"BucCard/DeleteCard, BucCard/RegisterCard, BucCard/SetPrimaryCard"
 PasswordCredential,Password Credential,0,(no axes),,true,true,-
-PersonalInfo,Personal Information,0,birth_date,null,true,true,-
-PersonalInfo,Personal Information,0,phone,null,true,true,-
-PostalAddress,Postal Address,0,building,null,true,true,"BucProfile/DeleteAddress, BucProfile/RegisterAddress"
-PostalAddress,Postal Address,0,is_primary,false,true,true,"BucProfile/DeleteAddress, BucProfile/RegisterAddress"
+PersonalInfo,Personal Information,0,birth_date,null,true,false,BucProfile/UpdateProfile
+PersonalInfo,Personal Information,0,phone,null,true,false,BucProfile/UpdateProfile
+PersonalInfo,Personal Information,1,birth_date,null,false,false,BucProfile/UpdateProfile
+PersonalInfo,Personal Information,1,phone,present,false,false,BucProfile/UpdateProfile
+PersonalInfo,Personal Information,2,birth_date,present,false,false,BucProfile/UpdateProfile
+PersonalInfo,Personal Information,2,phone,null,false,false,BucProfile/UpdateProfile
+PersonalInfo,Personal Information,3,birth_date,present,false,false,BucProfile/UpdateProfile
+PersonalInfo,Personal Information,3,phone,present,false,false,BucProfile/UpdateProfile
+PostalAddress,Postal Address,0,building,null,true,true,"BucProfile/DeleteAddress, BucProfile/RegisterAddress, BucProfile/UpdateAddress"
+PostalAddress,Postal Address,0,is_primary,false,true,true,"BucProfile/DeleteAddress, BucProfile/RegisterAddress, BucProfile/UpdateAddress"
+PostalAddress,Postal Address,1,building,null,false,true,"BucProfile/DeleteAddress, BucProfile/RegisterAddress, BucProfile/SetPrimaryAddress, BucProfile/UpdateAddress"
+PostalAddress,Postal Address,1,is_primary,true,false,true,"BucProfile/DeleteAddress, BucProfile/RegisterAddress, BucProfile/SetPrimaryAddress, BucProfile/UpdateAddress"
+PostalAddress,Postal Address,2,building,present,false,true,"BucProfile/DeleteAddress, BucProfile/RegisterAddress, BucProfile/UpdateAddress"
+PostalAddress,Postal Address,2,is_primary,false,false,true,"BucProfile/DeleteAddress, BucProfile/RegisterAddress, BucProfile/UpdateAddress"
+PostalAddress,Postal Address,3,building,present,false,true,"BucProfile/DeleteAddress, BucProfile/RegisterAddress, BucProfile/SetPrimaryAddress, BucProfile/UpdateAddress"
+PostalAddress,Postal Address,3,is_primary,true,false,true,"BucProfile/DeleteAddress, BucProfile/RegisterAddress, BucProfile/SetPrimaryAddress, BucProfile/UpdateAddress"
 UserAccount,User Account,0,status,provisioned,true,false,-
 UserAccount,User Account,0,last_login_at,null,true,false,-
 UserAccount,User Account,1,status,active,false,false,"BucPassword/SetInitialPassword, BucProfile/RestoreAccount, BucProfile/SuspendAccount"

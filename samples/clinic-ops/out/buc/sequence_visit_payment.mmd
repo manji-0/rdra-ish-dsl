@@ -57,7 +57,7 @@ sequenceDiagram
   screen__PaymentWindowScreen ->> api__SettlementApi: 精算 API
   alt Appointment.status == 会計待ち
     Note over api__SettlementApi: transaction (API atomic boundary)
-    api__SettlementApi ->> entity__AccountBalance: update
+    api__SettlementApi ->> entity__AccountBalance: update balance = input
     api__SettlementApi ->> entity__Appointment: update status 会計待ち -> 精算済
     api__SettlementApi ->> entity__PaymentTransaction: create status=posted, processed_at=set
     api__SettlementApi -->> screen__PaymentWindowScreen: done
@@ -69,7 +69,7 @@ sequenceDiagram
   screen__KioskScreen ->> api__SettlementApi: 精算 API
   alt Appointment.status == 会計待ち
     Note over api__SettlementApi: transaction (API atomic boundary)
-    api__SettlementApi ->> entity__AccountBalance: update
+    api__SettlementApi ->> entity__AccountBalance: update balance = input
     api__SettlementApi ->> entity__Appointment: update status 会計待ち -> 精算済
     api__SettlementApi ->> entity__PaymentTransaction: create status=posted, processed_at=set, gateway_ref=set
     api__SettlementApi -->> screen__KioskScreen: done
@@ -92,7 +92,7 @@ sequenceDiagram
   screen__PaymentWindowScreen ->> usecase__RefundPayment: 還付・追加徴収
   alt PaymentTransaction.status == 収納済
     Note over usecase__RefundPayment: transaction (inferred from FK)
-    usecase__RefundPayment ->> entity__AccountBalance: update
+    usecase__RefundPayment ->> entity__AccountBalance: update balance = input
     usecase__RefundPayment ->> entity__PaymentTransaction: update status 収納済 -> 還付済
     usecase__RefundPayment -->> screen__PaymentWindowScreen: done
   else guard fails

@@ -1,5 +1,5 @@
-//! `chooses(UC, Entity.column)` (#54): the actor picks a variation column's value again when
-//! the use case runs, one successor per value, as on a creation.
+//! `chooses(UC, Entity.column)` (#54): the caller gives the column's value when the use case
+//! runs, one successor per value of its domain, as a variation column's on a creation.
 
 use super::*;
 
@@ -122,4 +122,59 @@ fn chooses_alone_writes_the_entity() {
         "{:?}",
         d.diags
     );
+}
+
+const STOCK: &str = r#"
+usecase Receive "R"
+usecase Edit "E"
+usecase Ship "S"
+entity Item "I" {
+  id: Int @pk
+  status: Enum(open, shipped) @default(open)
+  qty: Int
+  weight: Int @null
+  packed: Bool
+  note: String @null
+  title: String
+}
+creates(Receive, Item)
+updates(Edit, Item)
+transitions(Ship, Item.status, open -> shipped)
+"#;
+
+/// Whether `forbidden(Item, atom)` breaks: some reachable state has a row where `atom` holds.
+fn reached(more: &str, atom: &str) -> bool {
+    let d = derive_src(&format!("{STOCK}{more}\nforbidden(Item, {atom})\n"));
+    violated(&d) == ["Forbidden_Item_0"]
+}
+
+/// A column that is no variation takes every value of its domain, null only where it may be;
+/// one no use case chooses keeps its base value.
+#[test]
+fn chooses_takes_every_value_of_any_type() {
+    for (column, atoms) in [
+        ("qty", &["qty == 5", "qty == 1"][..]),
+        ("weight", &["weight == 0", "weight == 5"]),
+        ("packed", &["packed == true"]),
+        ("note", &["note != null"]),
+    ] {
+        for atom in atoms {
+            assert!(!reached("", atom), "{atom} without chooses");
+            let line = format!("chooses(Edit, Item.{column})");
+            assert!(reached(&line, atom), "{atom} with {line}");
+        }
+    }
+    // Back to null, from a value a `sets` gave.
+    let given = "sets(Receive, Item.weight == 3)";
+    assert!(!reached(given, "weight == null"));
+    assert!(reached(
+        &format!("{given}\nchooses(Edit, Item.weight)"),
+        "weight == null"
+    ));
+}
+
+/// The created row takes the value too, in place of the base value.
+#[test]
+fn chooses_gives_a_created_row_its_value() {
+    assert!(reached("chooses(Receive, Item.qty)", "qty == 4"));
 }

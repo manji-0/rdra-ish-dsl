@@ -80,7 +80,7 @@ names the replacement.
 | `triggers` | `(Event\|Timer, UseCase\|Buc\|ExtSystem)` | Starts a use case or BUC; to an external system it is outbound. `.counted(n)` on an event |
 | `outbox` | `(Event)` | Published outside the model; needs no consumer |
 | `transitions` | `(UseCase, Entity.col, from -> to)` | Moves the Enum column; `(a, b) -> c` lists sources; `.when(Cond)` guards the arm |
-| `sets` / `chooses` / `drives` | `(UseCase, Entity.col == val)` / `(UseCase, Entity.col[, value])` / `(UseCase, Entity.col op rhs, true\|false)` | Column effect; actor's pick of a variation value; comparison effect |
+| `sets` / `chooses` / `drives` | `(UseCase, Entity.col == val)` / `(UseCase, Entity.col[, value])` / `(UseCase, Entity.col op rhs, true\|false)` | Column effect; value the caller gives (listed values: a variation only); comparison effect |
 | `links` / `relinks` / `unlinks` | `(UseCase, Child, Parent)` | Gives, moves, or drops an existing row's parent |
 | `forbidden` / `required` / `exclusive` | `(Entity, cond, ...)` | Forbidden, always-required, or mutually exclusive facts |
 | `index` / `unique` | `(Entity, col, col.desc, ...)`, `.where(cond, ...)` | Index with a direction or over some rows; unique set over some rows (always with `.where`) |
