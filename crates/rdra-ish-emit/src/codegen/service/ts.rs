@@ -473,6 +473,26 @@ fn print_action(
     ));
 }
 
+/// The name `$prepare..` holds the row or list `name` by: `name_` where the function has a
+/// binding of its own by that name, or by the `$` name the row is loaded into.
+fn held(name: &str) -> String {
+    const OWN: [&str; 6] = ["stores", "values", "args", "given", "out", "raised"];
+    if OWN.contains(&name) {
+        format!("{name}_")
+    } else {
+        name.to_string()
+    }
+}
+
+/// `name`, or `name: value`, in an object literal.
+fn entry(name: &str, value: &str) -> String {
+    if name == value {
+        name.to_string()
+    } else {
+        format!("{name}: {value}")
+    }
+}
+
 fn prepare_body(
     domain: &DomainModel,
     service: &Service<'_>,
@@ -484,15 +504,16 @@ fn prepare_body(
     let usecase = string_literal(&m.usecase);
     let mut b = String::new();
     // Bindings of the body itself: `$`-names cannot clash with a row's.
-    let rows: Vec<String> = m.rows.iter().map(|r| local(&r.name)).collect();
+    let names: Vec<String> = m.rows.iter().map(|r| local(&r.name)).collect();
+    let rows: Vec<String> = names.iter().map(|n| held(n)).collect();
     let entity = |of: &str| {
         (service.entities.iter())
             .find(|e| e.port.entity == of)
             .expect("the port names every entity of its methods")
     };
-    for (r, name) in first.rows.iter().zip(&rows) {
+    for ((r, name), arg) in first.rows.iter().zip(&rows).zip(&names) {
         b.push_str(&format!(
-            "  const ${name} = await $load{}(stores, args.{name}, {usecase});\n  if (!${name}.ok) {{\n    return ${name};\n  }}\n  const {name} = ${name}.value;\n",
+            "  const ${name} = await $load{}(stores, args.{arg}, {usecase});\n  if (!${name}.ok) {{\n    return ${name};\n  }}\n  const {name} = ${name}.value;\n",
             entity(&r.entity).loaded_as(&r.ty)
         ));
     }
@@ -520,11 +541,14 @@ fn prepare_body(
         if by {
             fields.push("by".to_string());
         }
-        fields.extend(rows.iter().cloned());
+        fields.extend(names.iter().zip(&rows).map(|(n, row)| entry(n, row)));
         for (name, _) in call_args(a).iter().skip(rows.len()) {
             fields.push(format!("{name}: args.{name}"));
         }
-        fields.extend(a.lists.iter().map(|l| local(&l.name)));
+        fields.extend(a.lists.iter().map(|l| {
+            let name = local(&l.name);
+            entry(&name, &held(&name))
+        }));
         let context = if fields.is_empty() {
             "{}".to_string()
         } else {
@@ -559,7 +583,7 @@ fn prepare_body(
             } else if m.event.as_ref().is_some_and(|e| local(&e.name) == n) {
                 format!("args.{n}")
             } else {
-                n.clone()
+                held(&n)
             };
             (n, value)
         })
@@ -618,7 +642,7 @@ fn print_lists(
         b.push_str(&format!("  const {} = {value};\n", row_at(r)));
     }
     for (n, l) in a.lists.iter().enumerate() {
-        let name = local(&l.name);
+        let name = held(&local(&l.name));
         let entity = (service.entities.iter())
             .find(|e| e.port.entity == l.entity)
             .expect("a list is of an entity of the port");
@@ -654,7 +678,7 @@ fn print_lists(
             let (place, mut indent) = match from {
                 From::Row(r) => (row_at(*r), "  ".to_string()),
                 From::List(i) => {
-                    let of = local(&a.lists[*i].name);
+                    let of = held(&local(&a.lists[*i].name));
                     b.push_str(&format!("  for (const $from{n} of {of}) {{\n"));
                     (format!("$from{n}"), "    ".to_string())
                 }
