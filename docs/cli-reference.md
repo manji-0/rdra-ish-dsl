@@ -986,25 +986,26 @@ table with `adapter` or without `traces`, `pbt_cases` or `pbt_seed` without `pbt
 #### Ceilings
 
 `[code.ceilings]` sets the ceiling constants of the generated code: the largest value of a
-column a use case adds to (`sets(UC, E.col == E.col + k)`), past which the function returns
-`Rejected` (`Ceiling_<Entity>_<column>`). Every `codegen` reads it, with or without `--code`,
+column a use case adds to (`sets(UC, E.col == E.col + k)`), or of a nullable `Int` column the
+model compares and the caller passes a value for (`sets(UC, E.col == present)`), past which the
+function returns `Rejected` (`Ceiling_<Entity>_<column>`). Every `codegen` reads it, with or without `--code`,
 so `codegen --check` and `check --code=fresh` compare against the code it generates. There is
 no flag for it.
 
 ```toml
 [code.ceilings]
-default = 1000000         # every column a use case adds to
+default = 1000000         # every column with a ceiling
 "Visit.count" = 99        # one column; overrides default
 ```
 
 | Key | Meaning |
 |---|---|
-| `default` | The ceiling of every column a use case adds to that no other key names. |
+| `default` | The ceiling of every such column that no other key names. |
 | `"Entity.column"` | The ceiling of that column. |
 
 Without a key, a ceiling is the top of the Int range `check` ran at (`0..5`). `codegen` exits
-1, naming `rdra.toml`, on a value below that top (the code would refuse additions the model
-runs) and on a key that names no column a generated function adds to. The constant's comment
+1, naming `rdra.toml`, on a value below that top (the code would refuse values the model
+runs) and on a key that names no such column. The constant's comment
 says whether its value comes from `rdra.toml` or from the checked range ([Code
 generation](./codegen.md#transition-functions-dispatchers-and-contracts)).
 

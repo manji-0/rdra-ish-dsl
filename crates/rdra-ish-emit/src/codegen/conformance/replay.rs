@@ -1176,7 +1176,9 @@ fn referenced(ts: &TransitionSystem, names: &Names, s: &StateSlice, bands: &[usi
 fn reads_input(e: &Expr, i: usize) -> bool {
     match e {
         Expr::InputIsNull { input } => *input == i,
-        Expr::InputEnumEq { input, .. } | Expr::InputBoolEq { input, .. } => *input == i,
+        Expr::InputEnumEq { input, .. }
+        | Expr::InputBoolEq { input, .. }
+        | Expr::InputCeiling { input, .. } => *input == i,
         Expr::Not(x) => reads_input(x, i),
         Expr::And(xs) | Expr::Or(xs) => xs.iter().any(|x| reads_input(x, i)),
         Expr::Exists { body, .. } | Expr::Forall { body, .. } | Expr::Count { body, .. } => {

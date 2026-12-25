@@ -55,7 +55,8 @@ writes `"commonjs"`: `build` then fails with `CodeCommonJs`, or `run` with a
 
 A column a use case adds to (`sets(Again, Visit.count == Visit.count + 1)`) gets a ceiling
 constant in the generated code, and an addition past it is `Rejected`
-(`Ceiling_Visit_count`). Without a key the ceiling is the top of the Int range `check` ran
+(`Ceiling_Visit_count`). So does a nullable `Int` column that the model compares and the caller
+passes a value for (`sets(Grant, Account.credit == present)`). Without a key the ceiling is the top of the Int range `check` ran
 at, 5 by default: a bound of the check, not of the business. The conformance run expects that
 refusal, so it passes with the wrong limit. Ask the user for the real one and set it:
 
@@ -65,7 +66,7 @@ default = 1000000
 "Visit.count" = 99
 ```
 
-`default` covers every column a use case adds to that no other key names. A value below the
+`default` covers every such column that no other key names. A value below the
 checked range is an error.
 
 ## What `codegen` prints

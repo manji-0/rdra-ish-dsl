@@ -1480,13 +1480,28 @@ fn expr(
             field,
             op,
             value,
-        } => format!("{} {} {value}", read(*r, field), cmp(op)),
+        } => match op {
+            CmpOp::Eq | CmpOp::Ne => format!("{} {} {value}", read(*r, field), cmp(op)),
+            // JavaScript orders null as 0.
+            _ if field.nullable => {
+                let x = read(*r, field);
+                format!("{x} !== null && {x} {} {value}", cmp(op))
+            }
+            _ => format!("{} {} {value}", read(*r, field), cmp(op)),
+        },
         Expr::Ceiling {
             row: r,
             field,
             k,
             ceiling,
         } => ceiling.holds(&read(*r, field), *k, super::Lang::TypeScript),
+        Expr::InputCeiling { input: i, ceiling } => {
+            let x = input(*i);
+            format!(
+                "0 <= {x} && {x} <= {}",
+                ceiling.name(super::Lang::TypeScript)
+            )
+        }
         Expr::InputIsNull { input: i } => format!("{} === null", input(*i)),
         Expr::InputEnumEq {
             input: i, value, ..

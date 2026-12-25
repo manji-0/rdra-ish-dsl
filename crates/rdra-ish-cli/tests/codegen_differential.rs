@@ -1584,6 +1584,16 @@ fn printed_code_writes_null_to_nullable_enum_and_bool_columns() {
     ]);
 }
 
+/// Values the caller chooses for nullable Enum, Bool and Int columns (`== present`), and
+/// `==`, `!=` and orderings on a nullable Int, which a null satisfies only as `!=`
+/// (tests/fixtures/codegen/nullable_inputs.rdra).
+#[test]
+fn printed_code_takes_and_compares_values_of_nullable_columns() {
+    agree_on(vec![
+        "crates/rdra-ish-cli/tests/fixtures/codegen/nullable_inputs.rdra".to_string(),
+    ]);
+}
+
 /// The use case vocabulary #335 prints: a created row's optional key left null, `links`,
 /// `relinks` and `unlinks`, a `.when` on a chosen value and on a value chosen present or
 /// null, a copy from the parent row, a condition on the key of the created row, a later step
@@ -1608,8 +1618,8 @@ fn printed_code_adds_to_a_column() {
 }
 
 /// `in` and `not in` in a logical `@derived` over a nullable Int, read in conditions, are
-/// null while the Int is (#374): the functions take the derived columns as inputs and print
-/// no function whose condition compares the nullable Int
+/// null while the Int is (#374): the functions take the derived columns as inputs, and their
+/// conditions compare the nullable Int
 /// (tests/fixtures/codegen/derived_null_in.rdra).
 #[test]
 fn printed_code_agrees_on_a_derived_in_over_a_null_int() {

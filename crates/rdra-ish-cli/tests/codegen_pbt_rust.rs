@@ -576,7 +576,7 @@ fn the_rust_model_port_of_a_domain_sample_passes_its_traces() {
 /// The fixtures of codegen_pbt.rs's edge cases: a seed row that refers to a row not created
 /// yet (reserved), a triggered use case with a condition (event-first), a later split step
 /// that moves a row the core also refuses to move (mark-first), additions up to a ceiling
-/// (offsets). The model port passes its traces and generated cases, and sampled cases replay
+/// (offsets), numbers the caller passes for a nullable column (nullable-inputs). The model port passes its traces and generated cases, and sampled cases replay
 /// to the service.
 #[test]
 fn the_rust_model_port_passes_the_edge_fixtures() {
@@ -588,6 +588,7 @@ fn the_rust_model_port_passes_the_edge_fixtures() {
         ("event-first", "replay/event-first.rdra"),
         ("mark-first", "replay/mark-first.rdra"),
         ("offsets", "offsets.rdra"),
+        ("nullable-inputs", "nullable_inputs.rdra"),
     ] {
         let dir = scratch(&format!("edge-{name}"));
         let model = fixtures().join(model);

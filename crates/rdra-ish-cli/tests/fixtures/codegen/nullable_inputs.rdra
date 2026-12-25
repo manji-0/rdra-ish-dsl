@@ -1,0 +1,48 @@
+// Values the caller chooses for nullable columns, and comparisons on a nullable Int
+// (codegen_builds.rs, codegen_differential.rs, codegen_replay.rs and the property tests).
+// `== present` on a nullable Enum, Bool or Int is an input that may not be null; on an Int the
+// function also refuses a value outside 0 to the column's ceiling, the range the model was
+// checked with. A null Int satisfies no `==` and no ordering, and every `!=` (#359): Spend,
+// Settle and Remind each need the row that a language reading null as 0 would let through.
+entity Account "口座" {
+  id: Int @pk
+  status: Enum(open, closed) @default(open)
+  plan: Enum(free, pro) @null
+  verified: Bool @null
+  credit: Int @null
+}
+
+usecase Join "加入"
+usecase PickPlan "プラン選択"
+usecase Verify "確認"
+usecase Grant "付与"
+usecase Spend "使用"
+usecase Settle "精算"
+usecase Remind "催促"
+usecase Close "解約"
+
+creates(Join, Account)
+sets(PickPlan, Account.plan == present)
+sets(Verify, Account.verified == present)
+sets(Grant, Account.credit == present)
+sets(Spend, Account.credit == null)
+sets(Settle, Account.verified == null)
+sets(Remind, Account.plan == free)
+transitions(Close, Account.status, open -> closed)
+sets(Close, Account.credit == present)
+
+condition HasCredit "残高あり"
+holds(HasCredit, Account.credit >= 1)
+applies_to(HasCredit, Spend)
+
+condition LowCredit "残高が少ない"
+holds(LowCredit, Account.credit < 2)
+applies_to(LowCredit, Settle)
+
+condition NotOne "1 でない"
+holds(NotOne, Account.credit != 1)
+applies_to(NotOne, Remind)
+
+condition Empty "残高なし"
+holds(Empty, Account.credit == 0)
+applies_to(Empty, Close)

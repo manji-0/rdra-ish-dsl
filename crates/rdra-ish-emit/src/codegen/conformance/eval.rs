@@ -117,9 +117,10 @@ impl<'a> Rows<'a> {
                 any
             }
             // A value the caller passes: the pre-state does not hold it.
-            Expr::InputIsNull { .. } | Expr::InputEnumEq { .. } | Expr::InputBoolEq { .. } => {
-                return None
-            }
+            Expr::InputIsNull { .. }
+            | Expr::InputEnumEq { .. }
+            | Expr::InputBoolEq { .. }
+            | Expr::InputCeiling { .. } => return None,
             Expr::IsNull { row, field } => self.get(*row, &field.wire)?.1 == Value::NULL,
             Expr::EnumEq { row, field, value } => {
                 let (var, v) = self.get(*row, &field.wire)?;
@@ -179,8 +180,10 @@ impl<'a> Rows<'a> {
                 value,
             } => {
                 let (var, v) = self.get(*row, &field.wire)?;
-                let n = self.ts.var(var).domain.number(v)?;
-                op.holds(n, *value)
+                match self.ts.var(var).domain.number(v) {
+                    Some(n) => op.holds(n, *value),
+                    None => *op == crate::codegen::ir::CmpOp::Ne,
+                }
             }
             Expr::Ceiling {
                 row,

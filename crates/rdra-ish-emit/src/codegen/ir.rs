@@ -557,6 +557,7 @@ pub enum Expr {
         field: Field,
         value: bool,
     },
+    /// A nullable field that is null is `!=` every number and holds no other comparison.
     IntCmp {
         row: usize,
         field: Field,
@@ -587,6 +588,12 @@ pub enum Expr {
         input: usize,
         nullable: bool,
         value: bool,
+    },
+    /// An Int input is from 0 to the ceiling of the column it is written to: what the model
+    /// was checked with.
+    InputCeiling {
+        input: usize,
+        ceiling: Ceiling,
     },
     /// The child row's key names the parent row.
     KeyEq {
@@ -698,10 +705,10 @@ impl Expr {
     }
 }
 
-/// The top of an Int column that a use case adds to (`sets(UC, E.col == E.col + k)`). The
-/// model refuses an addition past the top of the Int range it was checked at, `top`; that is
-/// a bound of the check, not a rule of the model, so the module declares the ceiling as a
-/// constant, `top` unless `[code.ceilings]` in `rdra.toml` sets it (`set`).
+/// The top of an Int column that a use case adds to (`sets(UC, E.col == E.col + k)`) or takes
+/// a value for (`sets(UC, E.col == present)`). The model holds no value past the top of the
+/// Int range it was checked at, `top`; that is a bound of the check, not a rule of the model,
+/// so the module declares the ceiling as a constant, `top` unless `[code.ceilings]` in `rdra.toml` sets it (`set`).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Ceiling {
     pub entity: String,
@@ -751,7 +758,7 @@ impl Ceiling {
     /// The constant's doc comment, one line per entry: where its value comes from.
     pub fn doc(&self) -> Vec<String> {
         let first = format!(
-            "The largest value {} takes: an addition past it is Rejected (condition Ceiling_{}_{}).",
+            "The largest value {} takes: a use case that would pass it is Rejected (condition Ceiling_{}_{}).",
             self.key(),
             self.entity,
             self.column
@@ -1008,7 +1015,9 @@ impl DomainModel {
         let mut out: Vec<Ceiling> = (self.fns.iter())
             .flat_map(|f| &f.conditions)
             .filter_map(|c| match &c.expr {
-                Expr::Ceiling { ceiling, .. } => Some(ceiling.clone()),
+                Expr::Ceiling { ceiling, .. } | Expr::InputCeiling { ceiling, .. } => {
+                    Some(ceiling.clone())
+                }
                 _ => None,
             })
             .collect();

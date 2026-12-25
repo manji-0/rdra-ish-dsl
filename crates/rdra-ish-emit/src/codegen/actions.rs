@@ -39,8 +39,13 @@ pub(super) use pred::expr;
 use pred::{remap_lists, Quant};
 use values::{enum_lit, input_index, literal, start_literal, start_value, Write};
 
-/// The most functions one action gets; past it the action is skipped.
-const MAX_COMBINATIONS: usize = 16;
+/// The most functions one action gets, and the most choices among its arms; past it the
+/// action is skipped.
+const MAX_FUNCTIONS: usize = 16;
+
+/// The most combinations of source states tried for one action. Most get no function where a
+/// condition fixes the states, so this only bounds the generator's own time.
+const MAX_COMBINATIONS: usize = 1024;
 
 /// The type of an entity, as `build` declared it.
 enum Declared<'d> {
@@ -350,6 +355,11 @@ fn functions(
                     f.doc
                         .insert(0, format!("{} ({}).", usecase.label, usecase.id));
                     out.push(f);
+                    if out.len() > MAX_FUNCTIONS {
+                        return Err(format!(
+                            "more than {MAX_FUNCTIONS} combinations of source states it runs from"
+                        ));
+                    }
                 }
                 Err(Skip::Combination) => {}
                 Err(Skip::Action(reason)) => return Err(reason),
@@ -570,9 +580,9 @@ fn arm_choices(
         }
         choices = next;
     }
-    if choices.len() > MAX_COMBINATIONS {
+    if choices.len() > MAX_FUNCTIONS {
         return Err(format!(
-            "{} choices among arms (more than {MAX_COMBINATIONS})",
+            "{} choices among arms (more than {MAX_FUNCTIONS})",
             choices.len()
         ));
     }

@@ -141,6 +141,9 @@ pub(super) fn atom(
     quant: &mut Option<&mut Quant<'_>>,
 ) -> Result<Expr, String> {
     let unsupported = || "a condition atom the generator does not print".to_string();
+    if matches!(lhs, Term::Now) || matches!(rhs, Term::Now) {
+        return Err("a condition that reads `now`".into());
+    }
     // A key between two rows: the child's key names the parent.
     let key = match (lhs, op, rhs) {
         (Term::Slot { var, at }, TsCmp::Eq, Term::Index(parent))
@@ -295,7 +298,10 @@ pub(super) fn atom(
             })
         }
         // `col == null` / `col == present` on any nullable column.
-        (Domain::Nullable | Domain::NullableEnum(_) | Domain::NullableBool, Term::Lit(v)) => {
+        (
+            Domain::Nullable | Domain::NullableEnum(_) | Domain::NullableBool | Domain::NullableInt,
+            Term::Lit(v),
+        ) => {
             let is_null = match row.fields.iter().find(|f| f.wire == *column) {
                 None if row.always_null.contains(column) => Expr::True,
                 None => return Err(unsupported()),
@@ -312,14 +318,22 @@ pub(super) fn atom(
             };
             negate(e)
         }
-        (Domain::Int, Term::Int(_) | Term::Lit(_)) => {
+        (Domain::Int | Domain::NullableInt, Term::Int(_) | Term::Lit(_)) if !matches!(rhs, Term::Lit(v) if domain.number(*v).is_none()) =>
+        {
+            if row.always_null.contains(column) {
+                return Ok(if op == TsCmp::Ne {
+                    Expr::True
+                } else {
+                    Expr::False
+                });
+            }
             let field = row
                 .fields
                 .iter()
                 .find(|f| f.wire == *column)
                 .ok_or_else(unsupported)?;
-            if field.ty != FieldType::Scalar(crate::codegen::ir::Scalar::Int) || field.nullable {
-                return Err("a comparison on a column that is not a plain Int".into());
+            if field.ty != FieldType::Scalar(crate::codegen::ir::Scalar::Int) {
+                return Err("a comparison on a column that is not an Int".into());
             }
             let value = match rhs {
                 Term::Int(n) => *n,

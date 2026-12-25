@@ -14,6 +14,12 @@
   implements them directly. The harness and the property test run such a service through
   `ConformancePort::block_on`, which a service on tokio overrides with its runtime's. Without
   the key the output is as before.
+- `codegen` prints a function for more use cases, in each language: one that writes `== present`
+  to a nullable `Enum`, `Bool` or compared `Int` column, which takes the value as an input that
+  may not be null (a number is `Rejected` below 0 or past the column's ceiling, which
+  `[code.ceilings]` sets); one whose condition compares a nullable `Int`, where a null meets no
+  `==` and no ordering, and every `!=`; and one whose conditions leave at most 16 combinations of
+  source states, where all the combinations used to count.
 
 ### Fixed
 

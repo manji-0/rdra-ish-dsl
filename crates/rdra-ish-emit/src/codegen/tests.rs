@@ -186,6 +186,104 @@ fn an_addition_checks_a_named_ceiling_and_a_subtraction_the_floor() {
     }
 }
 
+/// A number the caller passes for a nullable Int is refused past the column's ceiling, and a
+/// null satisfies no ordering and no `==`, in every language.
+#[test]
+fn a_nullable_int_takes_an_input_up_to_its_ceiling_and_orders_no_null() {
+    let src = include_str!("../../../rdra-ish-cli/tests/fixtures/codegen/nullable_inputs.rdra");
+    for (lang, input, order, equal, differs) in [
+        (
+            Lang::TypeScript,
+            "0 <= accountCredit && accountCredit <= CEILING_ACCOUNT_CREDIT",
+            "account.credit !== null && account.credit < 2",
+            "account.credit === 0",
+            "account.credit !== 1",
+        ),
+        (
+            Lang::Rust,
+            "(0..=CEILING_ACCOUNT_CREDIT).contains(&account_credit)",
+            "account.credit.is_some_and(|n| n < 2)",
+            "account.credit == ::core::option::Option::Some(0)",
+            "account.credit != ::core::option::Option::Some(1)",
+        ),
+        (
+            Lang::Go,
+            "0 <= accountCredit && accountCredit <= CeilingAccountCredit",
+            "account.Credit() != nil && *account.Credit() < 2",
+            "account.Credit() != nil && *account.Credit() == 0",
+            "account.Credit() == nil || *account.Credit() != 1",
+        ),
+    ] {
+        let code = generated_from(src, "nullable_inputs.rdra", lang);
+        for text in [input, order, equal, differs] {
+            assert!(code.contains(text), "{lang:?}: no {text:?}");
+        }
+        assert!(!code.contains("Use cases with no function"), "{lang:?}");
+    }
+}
+
+/// A Money column that a condition compares gets no input: its text is not a number to bound.
+#[test]
+fn a_compared_money_column_takes_no_input() {
+    let src = r#"
+entity Bill "Bill" { id: Int @pk  total: Money @null }
+usecase Make "Make"
+usecase Price "Price"
+creates(Make, Bill)
+sets(Price, Bill.total == present)
+condition Unpriced "Unpriced"
+holds(Unpriced, Bill.total != 3)
+applies_to(Unpriced, Price)
+"#;
+    let code = generated_from(src, "bill.rdra", Lang::Rust);
+    assert!(code.contains("// - Price: "), "{code}");
+}
+
+/// The limit on an action's functions counts those it gets, not the states its conditions rule
+/// out: 4 x 5 source states leave one function here.
+#[test]
+fn source_states_a_condition_rules_out_do_not_count() {
+    let src = r#"
+entity Student "Student" {
+  id: Int @pk
+  status: Enum(enrolled, leave, graduated, expelled) @default(enrolled)
+}
+entity Course "Course" {
+  id: Int @pk
+  status: Enum(open, planned, running, finished, cancelled) @default(open)
+}
+entity Seat "Seat" { id: Int @pk }
+relate(Seat, Student, N:1)
+relate(Seat, Course, N:1)
+usecase Enrol "Enrol"
+usecase Leave "Leave"
+usecase Move "Move"
+usecase Plan "Plan"
+usecase Run "Run"
+usecase End "End"
+usecase RequestSeat "Request a seat"
+creates(Enrol, Student)
+transitions(Leave, Student.status, enrolled -> leave)
+transitions(Leave, Student.status, leave -> graduated)
+transitions(Leave, Student.status, graduated -> expelled)
+creates(Plan, Course)
+transitions(Run, Course.status, open -> planned)
+transitions(Run, Course.status, planned -> running)
+transitions(End, Course.status, running -> finished)
+transitions(End, Course.status, finished -> cancelled)
+creates(RequestSeat, Seat)
+condition Studying "Studying"
+holds(Studying, Student.status == enrolled)
+condition Taking "Taking requests"
+holds(Taking, Course.status == open)
+applies_to(Studying, RequestSeat)
+applies_to(Taking, RequestSeat)
+"#;
+    let code = generated_from(src, "course.rdra", Lang::Rust);
+    assert!(code.contains("fn request_seat_from_enrolled_and_open("));
+    assert!(!code.contains("- RequestSeat: "));
+}
+
 /// A name the Go printer derives from a model name steps aside, with a trailing `_`, for a
 /// model type that has it already; the model's type keeps its name.
 #[test]

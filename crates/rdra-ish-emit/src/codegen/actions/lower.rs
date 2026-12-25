@@ -74,7 +74,8 @@ pub(super) fn function(
     let mut doc = cx.doc();
     let outputs = f.outputs(&effects, &mut inputs, &mut checks, &mut doc)?;
     let targets = cx.targets(&outputs);
-    let (conditions, elems) = f.conditions(&targets, &mut inputs, &mut checks)?;
+    let (mut conditions, elems) = f.conditions(&targets, &mut inputs, &mut checks)?;
+    conditions.extend(cx.number_ceilings(&effects.numbers, &inputs, &outputs)?);
     f.raised_on_checks(&mut checks)?;
     let raised = f.raised(&effects.raised_at, &inputs, &outputs)?;
     let marks_out = f.marks_out(&effects.runs, &inputs, &outputs, marks)?;
@@ -132,6 +133,8 @@ struct Effects {
     deleted: Vec<usize>,
     /// The run mark each param is left at: `(param, step)`, step 0 for none.
     runs: Vec<(usize, u8)>,
+    /// The Int columns whose value the caller passes.
+    numbers: Vec<(usize, String)>,
     /// The rows each raise marks: `(event id, param)`.
     raised_at: Vec<(String, usize)>,
 }
@@ -208,6 +211,54 @@ impl ActionCx<'_> {
             })
         };
         (key.column().is_some() || !key.parts.iter().any(tracked)).then_some(key)
+    }
+
+    /// The conditions on the numbers the caller passes: each is a value the model was checked
+    /// with, or at most what the project raises the column's ceiling to.
+    fn number_ceilings(
+        &self,
+        numbers: &[(usize, String)],
+        inputs: &[FnInput],
+        outputs: &[RowOut],
+    ) -> Result<Vec<CondGuard>, Skip> {
+        let mut out = Vec::new();
+        for (p, column) in numbers {
+            let input = outputs.iter().find_map(|o| match &o.kind {
+                OutKind::Row { fields, .. } if o.param == *p => {
+                    fields.iter().find_map(|(t, a)| match a {
+                        Assigned::Input { input, .. } if t.wire == *column => Some(*input),
+                        _ => None,
+                    })
+                }
+                _ => None,
+            });
+            let Some(input) = input else {
+                continue;
+            };
+            // A Money or Decimal is a text the module does not order.
+            let int = FieldType::Scalar(crate::codegen::ir::Scalar::Int);
+            if inputs[input].ty != InputType::Value(int) {
+                return Err(unsupported(
+                    "a value of a compared column that is not an Int",
+                ));
+            }
+            let entity = self.entity_id(*p);
+            out.push(CondGuard {
+                id: format!("Ceiling_{entity}_{column}"),
+                label: format!("{entity}.{column} is from 0 to its ceiling"),
+                expr: Expr::InputCeiling {
+                    input,
+                    ceiling: Ceiling {
+                        entity,
+                        column: column.clone(),
+                        top: i64::from(self.ts.bounds.int_max),
+                        set: None,
+                    },
+                },
+                site: None,
+            });
+        }
+        Ok(out)
     }
 
     /// Declares the mark of `entity` at `step` in `marks`; returns its type.
@@ -368,6 +419,7 @@ impl ActionCx<'_> {
         let mut writes: BTreeMap<(usize, String), Write> = BTreeMap::new();
         let mut deleted: Vec<usize> = Vec::new();
         let mut runs: Vec<(usize, u8)> = Vec::new();
+        let mut numbers: Vec<(usize, String)> = Vec::new();
         let mut raised_at: Vec<(String, usize)> = Vec::new();
         for effect in &self.action.effects {
             match effect {
@@ -472,11 +524,19 @@ impl ActionCx<'_> {
                     };
                     let domain = &ts.var(*var).domain;
                     let all = values.len() == domain.size(ts);
+                    let present = domain.has_null()
+                        && values.len() + 1 == domain.size(ts)
+                        && values.iter().all(|c| c.value != Value::NULL);
                     let w = match domain {
                         Domain::Nullable if matches!(&values[..], [c] if c.value == Value::PRESENT) => {
                             Write::Input
                         }
                         Domain::Enum(_) | Domain::Bool if all => Write::Input,
+                        Domain::NullableEnum(_) | Domain::NullableBool if present => Write::Input,
+                        Domain::NullableInt if present => {
+                            numbers.push((usize::from(*param), column.clone()));
+                            Write::Input
+                        }
                         // Every value, null among them: the caller may pass null.
                         Domain::Nullable | Domain::NullableEnum(_) | Domain::NullableBool
                             if all =>
@@ -526,6 +586,7 @@ impl ActionCx<'_> {
             writes,
             deleted,
             runs,
+            numbers,
             raised_at,
         })
     }

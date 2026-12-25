@@ -179,25 +179,27 @@ subtraction returns `Rejected` below 0 (`Floor_<E>_<col>`). The ceiling is a con
 module, one per column. By default it is the top of the Int range `check` ran at, Int `0..5`:
 
 ```rust
-/// The largest value Visit.count takes: an addition past it is Rejected (condition Ceiling_Visit_count).
+/// The largest value Visit.count takes: a use case that would pass it is Rejected (condition Ceiling_Visit_count).
 /// It is the top of the Int range the model was checked at (0..5), a bound of the check, not a business limit: set the project's own in rdra.toml, [code.ceilings] "Visit.count" = N.
 pub const CEILING_VISIT_COUNT: i64 = 5;
 ```
 
-TypeScript names it `CEILING_VISIT_COUNT` too, and Go `CeilingVisitCount`. The top of the
+TypeScript names it `CEILING_VISIT_COUNT` too, and Go `CeilingVisitCount`. A number the
+caller passes for a nullable `Int` column that the model compares (`sets(UC, E.col ==
+present)`) is `Rejected` below 0 or past the same ceiling. The top of the
 checked range is a bound of the check, not a business limit. A project sets its own in
 [`[code.ceilings]`](./cli-reference.md#ceilings) of `rdra.toml`, which every `codegen` reads, so
 generating again keeps the value and `codegen --check` passes:
 
 ```toml
 [code.ceilings]
-default = 1000000         # every column a use case adds to
+default = 1000000         # every column with a ceiling
 "Visit.count" = 99        # one column
 ```
 
 The comment then says the value comes from `rdra.toml` and that the values past the checked
 top are past what the check reached. A value below the checked top is refused: the code
-would refuse additions the model runs. On a raised column the conformance traces do not try
+would refuse values the model runs. On a raised column the conformance traces do not try
 the calls the model refuses past its checked top, which the code runs; the coverage counts
 them on a line of its own ("calls past a raised ceiling").
 
@@ -244,18 +246,19 @@ its actions has:
   a key between rows an earlier step wrote
   (their marks carry ids, not keys); a link guard on a column that is not a key, on a created
   row, or with no `links` line.
-- **Writes.** A choice among some, not all, values of a column (a choice among all of them is
-  an input), or of something that is not a column; an assignment or a literal the types
+- **Writes.** A choice among some, not all, values of a column (a choice among all of them, or
+  among all but null, is an input), a passed value of a `Money` or `Decimal` column that the
+  model compares, or of something that is not a column; an assignment or a literal the types
   cannot hold; a transition on a column that is not an enum; a created row with no start
   state; a second lifecycle column on a created row, or one that is nullable; a copy from a
   row that is not an argument, between columns of different types, or from a column that
   may be null into one that may not.
 - **Conditions.** A condition on what a later step of the use case writes, or on a second
   lifecycle column or a created row's own key after the use case; an ordering comparison on
-  a column that is not a plain (non-null) `Int`; a condition atom or a guard of a form the
+  a column that is not an `Int`; a condition atom or a guard of a form the
   generator does not print.
-- **Size.** More than 16 combinations of its rows' source states, or more than 16 choices
-  among its arms.
+- **Size.** More than 16 functions, one per combination of its rows' source states that its
+  conditions allow, or more than 16 choices among its arms.
 - **No reachable source.** The verified model never runs it from any combination of source
   states.
 

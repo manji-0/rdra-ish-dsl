@@ -1602,7 +1602,7 @@ fn expr(
     row: &dyn Fn(usize) -> String,
     input: &dyn Fn(usize) -> String,
 ) -> String {
-    use super::ir::Expr;
+    use super::ir::{CmpOp, Expr};
     let go = |e: &Expr| expr(e, row, input);
     let place = |r: &usize, field: &Field| format!("{}.{}", row(*r), ident(&field.name));
     match e {
@@ -1664,13 +1664,32 @@ fn expr(
             field,
             op,
             value,
-        } => format!("{} {} {value}", place(r, field), op.symbol()),
+        } => match (field.nullable, op) {
+            (false, _) => format!("{} {} {value}", place(r, field), op.symbol()),
+            (true, CmpOp::Eq | CmpOp::Ne) => {
+                format!(
+                    "{} {} {OPTION}::Some({value})",
+                    place(r, field),
+                    op.symbol()
+                )
+            }
+            (true, _) => format!(
+                "{}.is_some_and(|n| n {} {value})",
+                place(r, field),
+                op.symbol()
+            ),
+        },
         Expr::Ceiling {
             row: r,
             field,
             k,
             ceiling,
         } => ceiling.holds(&place(r, field), *k, super::Lang::Rust),
+        Expr::InputCeiling { input: i, ceiling } => format!(
+            "(0..={}).contains(&{})",
+            ceiling.name(super::Lang::Rust),
+            input(*i)
+        ),
         Expr::InputIsNull { input: i } => format!("{}.is_none()", input(*i)),
         Expr::InputEnumEq {
             input: i,

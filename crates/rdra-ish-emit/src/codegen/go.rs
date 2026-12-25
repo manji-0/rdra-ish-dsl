@@ -1568,7 +1568,7 @@ fn expr(
     input: &dyn Fn(usize) -> String,
     ind: usize,
 ) -> String {
-    use super::ir::Expr;
+    use super::ir::{CmpOp, Expr};
     let sub = |x: &Expr| expr(x, row, row_ty, acc, input, ind);
     let quantified = |helper: &str, i: usize, elem: usize, body: &Expr| {
         format!(
@@ -1645,6 +1645,18 @@ fn expr(
             field,
             op,
             value,
+        } if field.nullable => {
+            let a = acc(*r, field);
+            match op {
+                CmpOp::Ne => format!("{a} == nil || *{a} != {value}"),
+                _ => format!("{a} != nil && *{a} {} {value}", op.symbol()),
+            }
+        }
+        Expr::IntCmp {
+            row: r,
+            field,
+            op,
+            value,
         } => format!("{} {} {value}", acc(*r, field), op.symbol()),
         Expr::Ceiling {
             row: r,
@@ -1652,6 +1664,10 @@ fn expr(
             k,
             ceiling,
         } => ceiling.holds(&acc(*r, field), *k, super::Lang::Go),
+        Expr::InputCeiling { input: i, ceiling } => {
+            let x = input(*i);
+            format!("0 <= {x} && {x} <= {}", ceiling.name(super::Lang::Go))
+        }
         Expr::InputIsNull { input: i } => format!("{} == nil", input(*i)),
         Expr::InputEnumEq {
             input: i,

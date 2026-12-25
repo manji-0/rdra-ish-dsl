@@ -620,15 +620,17 @@ fn the_model_port_checks_a_run_mark_after_the_core() {
 }
 
 #[test]
-fn the_model_port_of_additions_passes_its_traces() {
+fn the_model_port_of_additions_and_nullable_inputs_passes_its_traces() {
     let Some(modules) = fast_check() else {
         return;
     };
-    let dir = scratch("offsets");
-    project(&fixtures().join("offsets.rdra"), &dir, &modules);
-    let model = run(&dir, "model", "");
-    assert_eq!(model["failure"], serde_json::Value::Null, "{model}");
-    assert_eq!(model["runs"], 100, "{model}");
+    for name in ["offsets", "nullable_inputs"] {
+        let dir = scratch(name);
+        project(&fixtures().join(format!("{name}.rdra")), &dir, &modules);
+        let model = run(&dir, "model", "");
+        assert_eq!(model["failure"], serde_json::Value::Null, "{name}: {model}");
+        assert_eq!(model["runs"], 100, "{name}: {model}");
+    }
 }
 
 /// rdra.toml of a `check --code` project around the reference service with its PBT faults,
