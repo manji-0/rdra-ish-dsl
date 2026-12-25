@@ -55,7 +55,8 @@ writes `"commonjs"`: `build` then fails with `CodeCommonJs`, or `run` with a
 
 A column a use case adds to (`sets(Again, Visit.count == Visit.count + 1)`) gets a ceiling
 constant in the generated code, and an addition past it is `Rejected`
-(`Ceiling_Visit_count`). Without a key the ceiling is the top of the Int range `check` ran
+(`Ceiling_Visit_count`). So does a nullable `Int` column that the model compares and the caller
+passes a value for (`sets(Grant, Account.credit == present)`). Without a key the ceiling is the top of the Int range `check` ran
 at, 5 by default: a bound of the check, not of the business. The conformance run expects that
 refusal, so it passes with the wrong limit. Ask the user for the real one and set it:
 
@@ -65,7 +66,7 @@ default = 1000000
 "Visit.count" = 99
 ```
 
-`default` covers every column a use case adds to that no other key names. A value below the
+`default` covers every such column that no other key names. A value below the
 checked range is an error.
 
 ## What `codegen` prints
@@ -86,7 +87,10 @@ checked range is an error.
   .then(paid_at == present)` makes `paid_at` present there).
 - A use case gets one transition function per combination of its rows' source states. It
   takes the rows, then one input per value the model leaves open (a `present`, a chosen
-  variation, a created row's free column).
+  variation, a created row's free column, a date the model gives as a number).
+- A condition that compares a `Date` or `DateTime` column with `now` makes the function and its
+  contract take the current time, `now`. Read the clock once per call, in the caller, and pass
+  it. A `snapshot` returns a `DateTime` as the traces write it, in UTC with seconds and `Z`.
 - `<UseCase>Error` is `NotEnabled` (the use case does not run from these states),
   `NotFound` (a row the call names does not exist), `Rejected` (a condition applied to it
   fails), `InvalidArgument` (a row breaks what the model keeps), or `StoreFailed` (the store

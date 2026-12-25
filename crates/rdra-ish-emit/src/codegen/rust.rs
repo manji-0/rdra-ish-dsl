@@ -46,6 +46,10 @@ pub(super) fn print(
         print_scalar(scalar, serde, &mut out);
     }
 
+    if domain.compares_date_times() {
+        out.push_str(COMPARE_DATE_TIMES);
+    }
+
     let ceilings = domain.ceilings();
     if !ceilings.is_empty() {
         out.push_str("// ── Ceilings: the Int range the model was checked at; raise them to the project's own ──\n\n");
@@ -199,6 +203,31 @@ fn rdra_is_date_time(text: &str) -> bool {{
 "#
     ));
 }
+
+/// The order of two DateTimes by instant: their texts have offsets.
+const COMPARE_DATE_TIMES: &str = r#"/// The order of two instants: `a` is `Less` when it is before `b`.
+fn rdra_compare_date_times(a: &DateTime, b: &DateTime) -> ::core::cmp::Ordering {
+    rdra_instant(a.as_str()).cmp(&rdra_instant(b.as_str()))
+}
+
+/// The seconds of a date and time on one scale for every offset, and the digits of its fraction
+/// without trailing zeros.
+fn rdra_instant(text: &str) -> (i64, &str) {
+    let num = |from: usize, to: usize| -> i64 {
+        text.get(from..to).and_then(|t| t.parse().ok()).unwrap_or(0)
+    };
+    let zone = text.get(19..).and_then(|t| t.find(['Z', '+', '-'])).map_or(text.len(), |i| i + 19);
+    let fraction = text.get(20..zone).unwrap_or("").trim_end_matches('0');
+    let minutes = num(zone + 1, zone + 3) * 60 + num(zone + 4, zone + 6);
+    let offset = if text.get(zone..).is_some_and(|t| t.starts_with('-')) { -minutes } else { minutes };
+    // Days on the proleptic Gregorian calendar, with a year that starts in March.
+    let month = (num(5, 7) + 9) % 12;
+    let year = num(0, 4) + 400 - i64::from(month >= 10);
+    let days = 365 * year + year / 4 - year / 100 + year / 400 + (153 * month + 2) / 5 + num(8, 10);
+    (((days * 24 + num(11, 13)) * 60 + num(14, 16) - offset) * 60 + num(17, 19), fraction)
+}
+
+"#;
 
 fn print_scalar(scalar: Scalar, serde: bool, out: &mut String) {
     let (check, shape) = match scalar {
@@ -1602,7 +1631,7 @@ fn expr(
     row: &dyn Fn(usize) -> String,
     input: &dyn Fn(usize) -> String,
 ) -> String {
-    use super::ir::Expr;
+    use super::ir::{CmpOp, Expr, TimeOperand};
     let go = |e: &Expr| expr(e, row, input);
     let place = |r: &usize, field: &Field| format!("{}.{}", row(*r), ident(&field.name));
     match e {
@@ -1664,13 +1693,66 @@ fn expr(
             field,
             op,
             value,
-        } => format!("{} {} {value}", place(r, field), op.symbol()),
+        } => match (field.nullable, op) {
+            (false, _) => format!("{} {} {value}", place(r, field), op.symbol()),
+            (true, CmpOp::Eq | CmpOp::Ne) => {
+                format!(
+                    "{} {} {OPTION}::Some({value})",
+                    place(r, field),
+                    op.symbol()
+                )
+            }
+            (true, _) => format!(
+                "{}.is_some_and(|n| n {} {value})",
+                place(r, field),
+                op.symbol()
+            ),
+        },
         Expr::Ceiling {
             row: r,
             field,
             k,
             ceiling,
         } => ceiling.holds(&place(r, field), *k, super::Lang::Rust),
+        Expr::InputCeiling { input: i, ceiling } => format!(
+            "(0..={}).contains(&{})",
+            ceiling.name(super::Lang::Rust),
+            input(*i)
+        ),
+        Expr::TimeCmp { left, op, now } => {
+            let now = input(*now);
+            let (time, nullable) = match left {
+                TimeOperand::Field { row: r, field } => (place(r, field), field.nullable),
+                TimeOperand::Input {
+                    input: i, nullable, ..
+                } => (input(*i), *nullable),
+            };
+            let holds = |t: &str, by_ref: bool| {
+                if left.is_date_time() {
+                    let borrow = if by_ref { "" } else { "&" };
+                    let is = match op {
+                        CmpOp::Eq => "is_eq",
+                        CmpOp::Ne => "is_ne",
+                        CmpOp::Lt => "is_lt",
+                        CmpOp::Le => "is_le",
+                        CmpOp::Gt => "is_gt",
+                        CmpOp::Ge => "is_ge",
+                    };
+                    format!("rdra_compare_date_times({borrow}{t}, &{now}).{is}()")
+                } else {
+                    let deref = if by_ref { "*" } else { "" };
+                    format!("{deref}{t} {} {now}", op.symbol())
+                }
+            };
+            match (nullable, op) {
+                (false, _) => holds(&time, false),
+                // Null is `!=` every time.
+                (true, CmpOp::Ne) => {
+                    format!("{time}.as_ref().is_none_or(|t| {})", holds("t", true))
+                }
+                (true, _) => format!("{time}.as_ref().is_some_and(|t| {})", holds("t", true)),
+            }
+        }
         Expr::InputIsNull { input: i } => format!("{}.is_none()", input(*i)),
         Expr::InputEnumEq {
             input: i,

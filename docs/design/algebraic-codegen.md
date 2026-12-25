@@ -210,7 +210,8 @@ system keeps only the columns some check reads.
 | `Guard` `Transition` (`from` states) | the argument type is the union of the source variants, so a call from another state does not compile |
 | `Guard` `Condition` (`holds` body) | a generated predicate; the function returns `Err(Rejected { condition })` when it fails |
 | `.has(..)` / `.none(..)` in a body | the related rows are an argument (`lines: readonly OrderLine[]`), filtered by the generated key |
-| a guard that reads `now` | `now` is an argument |
+| a condition or guard that compares a `Date` or `DateTime` column with `now` | the current time is an argument, `now`, of that type; `DateTime`s compare as instants |
+| `sets(.., E.col == 3)` on a `Date` or `DateTime` | an input of the column's type: a mark of the clock names no date |
 | `Effect` `Transition`, one arm | the return type is the target variant |
 | arms that share a `from` (a choice) | a choice argument of a generated enum (`DecideFilingOutcome`), and the return type is the union of the targets |
 | `sets(.., col == present)` | an input of the column's type |
@@ -851,8 +852,10 @@ computes the same rows without calling the core passes. A column the system does
 stopped at the cap covers the states it reached and tries no refused call, and the header
 says so; `check --code=run` and `codegen` print a coverage statement and a warning for it,
 and `--deny-incomplete` fails the check
-([code-check.md](./code-check.md#what-a-passing-run-claims)). A counted trigger, a comparison proposition, and the clock are not compared, and no
-trace takes a tick, so a move after one is left out; the header lists these. An
+([code-check.md](./code-check.md#what-a-passing-run-claims)). A counted trigger and a comparison proposition are not compared; the header lists
+these. A tick of the clock is no call: the trace's next call that takes the current time passes
+the later day. Where no function takes it, no trace takes a tick, a move after one is left out,
+and the header lists the clock. An
 interleaving is tried only where B changes the state of a row A writes, so a service that
 does not hold a non-tag column a condition read, a row it reads and does not write, or a run
 mark or event it consumes still passes; and the harness is one thread, so it shows the

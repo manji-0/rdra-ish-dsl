@@ -20,6 +20,8 @@ pub(super) struct ActionCx<'a> {
     pub(super) site: &'a dyn Fn(&LocatedSpan) -> Option<String>,
     pub(super) usecase: &'a str,
     pub(super) steps: Option<(u8, u8)>,
+    /// The type of the current time its guards read.
+    pub(super) clock: Option<Scalar>,
 }
 
 /// The arms a function takes of each param's state tag: `(from, to)` by value names.
@@ -74,7 +76,8 @@ pub(super) fn function(
     let mut doc = cx.doc();
     let outputs = f.outputs(&effects, &mut inputs, &mut checks, &mut doc)?;
     let targets = cx.targets(&outputs);
-    let (conditions, elems) = f.conditions(&targets, &mut inputs, &mut checks)?;
+    let (mut conditions, elems) = f.conditions(&targets, &mut inputs, &mut checks)?;
+    conditions.extend(cx.number_ceilings(&effects.numbers, &inputs, &outputs)?);
     f.raised_on_checks(&mut checks)?;
     let raised = f.raised(&effects.raised_at, &inputs, &outputs)?;
     let marks_out = f.marks_out(&effects.runs, &inputs, &outputs, marks)?;
@@ -132,6 +135,8 @@ struct Effects {
     deleted: Vec<usize>,
     /// The run mark each param is left at: `(param, step)`, step 0 for none.
     runs: Vec<(usize, u8)>,
+    /// The Int columns whose value the caller passes.
+    numbers: Vec<(usize, String)>,
     /// The rows each raise marks: `(event id, param)`.
     raised_at: Vec<(String, usize)>,
 }
@@ -208,6 +213,96 @@ impl ActionCx<'_> {
             })
         };
         (key.column().is_some() || !key.parts.iter().any(tracked)).then_some(key)
+    }
+
+    /// Whether `value` of `var` is a mark of the model's clock ([`time_column`]).
+    fn is_mark(&self, var: VarId, value: Value) -> bool {
+        time_column(self.model, self.ts, var).is_some()
+            && self.ts.var(var).domain.number(value).is_some()
+    }
+
+    /// The marks the use case writes to the Date or DateTime column `column` of param `p`: its
+    /// start value on a created row that no effect gives one.
+    fn marks_written(&self, p: usize, column: &str) -> Vec<i64> {
+        let ts = self.ts;
+        let of_column = |var: &VarId| {
+            matches!(&ts.var(*var).kind, VarKind::Column { entity, column: c, .. }
+                if *entity == self.action.params[p].entity && c == column)
+        };
+        let Some(var) = ts.var_ids().find(of_column) else {
+            return Vec::new();
+        };
+        let written = self.action.effects.iter().find_map(|e| match e {
+            Effect::Assign {
+                var: v,
+                param,
+                rhs: Rhs::Lit(x),
+                ..
+            } if *v == var && usize::from(*param) == p => Some(vec![*x]),
+            Effect::Choose {
+                var: v,
+                param,
+                values,
+                ..
+            } if *v == var && usize::from(*param) == p => {
+                Some(values.iter().map(|c| c.value).collect())
+            }
+            _ => None,
+        });
+        written
+            .unwrap_or_else(|| vec![ts.var(var).base])
+            .into_iter()
+            .filter(|v| self.is_mark(var, *v))
+            .filter_map(|v| ts.var(var).domain.number(v))
+            .collect()
+    }
+
+    /// The conditions on the numbers the caller passes: each is a value the model was checked
+    /// with, or at most what the project raises the column's ceiling to.
+    fn number_ceilings(
+        &self,
+        numbers: &[(usize, String)],
+        inputs: &[FnInput],
+        outputs: &[RowOut],
+    ) -> Result<Vec<CondGuard>, Skip> {
+        let mut out = Vec::new();
+        for (p, column) in numbers {
+            let input = outputs.iter().find_map(|o| match &o.kind {
+                OutKind::Row { fields, .. } if o.param == *p => {
+                    fields.iter().find_map(|(t, a)| match a {
+                        Assigned::Input { input, .. } if t.wire == *column => Some(*input),
+                        _ => None,
+                    })
+                }
+                _ => None,
+            });
+            let Some(input) = input else {
+                continue;
+            };
+            // A Money or Decimal is a text the module does not order.
+            let int = FieldType::Scalar(crate::codegen::ir::Scalar::Int);
+            if inputs[input].ty != InputType::Value(int) {
+                return Err(unsupported(
+                    "a value of a compared column that is not an Int",
+                ));
+            }
+            let entity = self.entity_id(*p);
+            out.push(CondGuard {
+                id: format!("Ceiling_{entity}_{column}"),
+                label: format!("{entity}.{column} is from 0 to its ceiling"),
+                expr: Expr::InputCeiling {
+                    input,
+                    ceiling: Ceiling {
+                        entity,
+                        column: column.clone(),
+                        top: i64::from(self.ts.bounds.int_max),
+                        set: None,
+                    },
+                },
+                site: None,
+            });
+        }
+        Ok(out)
     }
 
     /// Declares the mark of `entity` at `step` in `marks`; returns its type.
@@ -368,6 +463,7 @@ impl ActionCx<'_> {
         let mut writes: BTreeMap<(usize, String), Write> = BTreeMap::new();
         let mut deleted: Vec<usize> = Vec::new();
         let mut runs: Vec<(usize, u8)> = Vec::new();
+        let mut numbers: Vec<(usize, String)> = Vec::new();
         let mut raised_at: Vec<(String, usize)> = Vec::new();
         for effect in &self.action.effects {
             match effect {
@@ -429,6 +525,9 @@ impl ActionCx<'_> {
                 } => {
                     let p = usize::from(*param);
                     match (&ts.var(*var).kind, rhs) {
+                        (VarKind::Column { column, .. }, Rhs::Lit(v)) if self.is_mark(*var, *v) => {
+                            writes.insert((p, column.clone()), Write::Input);
+                        }
                         (VarKind::Column { column, .. }, Rhs::Lit(v)) => {
                             let w = literal(&ts.var(*var).domain, *v).ok_or_else(|| {
                                 unsupported("a value the generator does not print")
@@ -472,11 +571,25 @@ impl ActionCx<'_> {
                     };
                     let domain = &ts.var(*var).domain;
                     let all = values.len() == domain.size(ts);
+                    let present = domain.has_null()
+                        && values.len() + 1 == domain.size(ts)
+                        && values.iter().all(|c| c.value != Value::NULL);
+                    let marks = values
+                        .iter()
+                        .filter(|c| self.is_mark(*var, c.value))
+                        .count();
                     let w = match domain {
+                        _ if marks > 0 && marks == values.len() => Write::Input,
+                        _ if marks > 0 => Write::InputOrNull,
                         Domain::Nullable if matches!(&values[..], [c] if c.value == Value::PRESENT) => {
                             Write::Input
                         }
                         Domain::Enum(_) | Domain::Bool if all => Write::Input,
+                        Domain::NullableEnum(_) | Domain::NullableBool if present => Write::Input,
+                        Domain::NullableInt if present => {
+                            numbers.push((usize::from(*param), column.clone()));
+                            Write::Input
+                        }
                         // Every value, null among them: the caller may pass null.
                         Domain::Nullable | Domain::NullableEnum(_) | Domain::NullableBool
                             if all =>
@@ -526,6 +639,7 @@ impl ActionCx<'_> {
             writes,
             deleted,
             runs,
+            numbers,
             raised_at,
         })
     }
@@ -737,6 +851,7 @@ impl Frame<'_> {
                     var: v, param, rhs, ..
                 } if *v == var && *param == p => {
                     return Some(match rhs {
+                        Rhs::Lit(x) if self.cx.is_mark(var, *x) => NextRead::Input,
                         Rhs::Lit(x) => NextRead::Value(*x),
                         Rhs::Param(q) => NextRead::Term(Term::Index(At::Param(*q))),
                     })
@@ -748,7 +863,7 @@ impl Frame<'_> {
                     ..
                 } if *v == var && *param == p => {
                     return Some(match values.as_slice() {
-                        [one] => NextRead::Value(one.value),
+                        [one] if !self.cx.is_mark(var, one.value) => NextRead::Value(one.value),
                         _ => NextRead::Input,
                     })
                 }
@@ -766,14 +881,18 @@ impl Frame<'_> {
                 _ => {}
             }
         }
-        Some(if created(p) {
-            NextRead::Value(self.cx.ts.var(var).base)
-        } else {
-            NextRead::Term(Term::Slot {
-                var,
-                at: At::Param(p),
-            })
-        })
+        Some(
+            if created(p) && self.cx.is_mark(var, self.cx.ts.var(var).base) {
+                NextRead::Input
+            } else if created(p) {
+                NextRead::Value(self.cx.ts.var(var).base)
+            } else {
+                NextRead::Term(Term::Slot {
+                    var,
+                    at: At::Param(p),
+                })
+            },
+        )
     }
 
     /// A `TransitionFrom` guard of a second lifecycle column the function chose a target of,
@@ -807,6 +926,43 @@ impl Frame<'_> {
             .cloned()
             .collect();
         Pred::Or(kept)
+    }
+
+    /// An `ArmCondition` guard for a date the caller passes: `next == mark and Cond`, one per
+    /// guarded `sets`, asks only for some date, as no mark says which one it is.
+    fn any_mark(&self, pred: &Pred) -> Pred {
+        let written = |p: &Pred| -> Option<Pred> {
+            let Pred::Cmp(
+                next @ Term::Slot {
+                    var,
+                    at: At::Next(param),
+                },
+                TsCmp::Eq,
+                Term::Lit(v),
+            ) = p
+            else {
+                return None;
+            };
+            let chosen = self.cx.action.effects.iter().any(
+                |e| matches!(e, Effect::Choose { var: w, param: q, .. } if w == var && q == param),
+            );
+            (chosen && self.cx.is_mark(*var, *v)).then(|| {
+                if self.cx.ts.var(*var).domain.has_null() {
+                    Pred::Cmp(next.clone(), TsCmp::Ne, Term::Lit(Value::NULL))
+                } else {
+                    Pred::True
+                }
+            })
+        };
+        match pred {
+            Pred::Or(ps) => Pred::Or(ps.iter().map(|p| self.any_mark(p)).collect()),
+            Pred::And(ps) => Pred::And(
+                ps.iter()
+                    .map(|p| written(p).unwrap_or_else(|| p.clone()))
+                    .collect(),
+            ),
+            p => written(p).unwrap_or_else(|| p.clone()),
+        }
     }
 
     /// A guard as a condition of the function: `None` when it always holds, a skipped
@@ -1105,11 +1261,13 @@ impl Frame<'_> {
                 // Null is the caller's to pass only where the target state lets the column be
                 // null; a state that keeps it present takes a present value.
                 let or_null = matches!(write, Write::InputOrNull) && target.nullable;
+                let marks = cx.marks_written(p, &target.wire);
                 inputs.push(FnInput {
                     name: input_name(entity, &target.wire),
                     ty: InputType::Value(target.ty.clone()),
                     nullable: or_null,
                     doc: format!("The value the use case writes to {entity}.{}.", target.wire),
+                    marks,
                 });
                 Assigned::Input {
                     input: inputs.len() - 1,
@@ -1205,7 +1363,26 @@ impl Frame<'_> {
                 }
             }
             None if param.role == ParamRole::New => {
-                match start_literal(cx.ts, cx.action.params[p].entity, &target.wire, target) {
+                let start = start_literal(cx.ts, cx.action.params[p].entity, &target.wire, target);
+                let is_time = matches!(
+                    target.ty,
+                    FieldType::Scalar(Scalar::Date | Scalar::DateTime)
+                );
+                match start {
+                    // A mark of the model's clock, not a date: the caller passes one.
+                    Some(Some(Lit::Int(_))) if is_time => {
+                        let i = input_index(
+                            inputs,
+                            input_name(entity, &target.wire),
+                            InputType::Value(target.ty.clone()),
+                            format!("{entity}.{} of the created row.", target.wire),
+                        );
+                        inputs[i].marks = cx.marks_written(p, &target.wire);
+                        Assigned::Input {
+                            input: i,
+                            wrap: target.nullable,
+                        }
+                    }
                     Some(Some(lit)) => Assigned::Lit {
                         lit,
                         wrap: target.nullable,
@@ -1220,6 +1397,7 @@ impl Frame<'_> {
                             format!("{entity}.{} of the created row.", target.wire),
                         );
                         inputs[i].nullable = target.nullable;
+                        inputs[i].marks = cx.marks_written(p, &target.wire);
                         Assigned::Input {
                             input: i,
                             wrap: false,
@@ -1334,6 +1512,7 @@ impl Frame<'_> {
             elems: Vec::new(),
             stack: Vec::new(),
             lists: Vec::new(),
+            clock: cx.clock,
         };
         let mut conditions = Vec::new();
         for guard in &cx.action.guards {
@@ -1436,7 +1615,8 @@ impl Frame<'_> {
                 // `.when` on an arm: the successor's tag is the function's target, so the guard
                 // folds to the conditions of the arm taken. On a chosen value it reads the input.
                 GuardWhy::ArmCondition { .. } => {
-                    if let Some(e) = self.lower_guard(&guard.pred, targets, &mut quant)? {
+                    let pred = self.any_mark(&guard.pred);
+                    if let Some(e) = self.lower_guard(&pred, targets, &mut quant)? {
                         let (id, label) =
                             arm_conditions(cx.model, cx.ts, cx.action, self.arms, self.columns);
                         conditions.push(self.condition(guard, id, label, e));
@@ -1559,6 +1739,26 @@ impl Frame<'_> {
         }
         for c in &mut conditions {
             remap_lists(&mut c.expr, &list_input);
+        }
+        // The current time, when a condition reads it.
+        if let (Some(ty), true) = (
+            cx.clock,
+            conditions.iter().any(|c| !c.expr.time_cmps().is_empty()),
+        ) {
+            let taken = |n: &str| {
+                self.rows.iter().any(|r| r.name == n) || inputs.iter().any(|i| i.name == n)
+            };
+            let name = if taken("now") { "current_time" } else { "now" };
+            let now = input_index(
+                inputs,
+                name.to_string(),
+                InputType::Value(FieldType::Scalar(ty)),
+                "The current time, which the conditions compare with.".to_string(),
+            );
+            inputs[now].marks = (0..=i64::from(cx.ts.bounds.int_max)).collect();
+            for c in &mut conditions {
+                set_clock(&mut c.expr, now);
+            }
         }
         Ok((conditions, quant.elems))
     }

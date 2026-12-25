@@ -111,7 +111,9 @@ impl Ceilings {
         let mut used = std::collections::BTreeSet::new();
         for f in &mut domain.fns {
             for c in &mut f.conditions {
-                let ir::Expr::Ceiling { ceiling, .. } = &mut c.expr else {
+                let (ir::Expr::Ceiling { ceiling, .. } | ir::Expr::InputCeiling { ceiling, .. }) =
+                    &mut c.expr
+                else {
                     continue;
                 };
                 let key = ceiling.key();
@@ -124,7 +126,7 @@ impl Ceilings {
                             "default".to_string()
                         };
                         return Err(CodegenError::Ceiling(format!(
-                            "{at} = {n} is below {}, the top of the Int range the model was checked at: the code would refuse additions to {key} the model runs",
+                            "{at} = {n} is below {}, the top of the Int range the model was checked at: the code would refuse values of {key} the model runs",
                             ceiling.top
                         )));
                     }
@@ -135,7 +137,7 @@ impl Ceilings {
         }
         if let Some(key) = self.columns.keys().find(|k| !used.contains(*k)) {
             return Err(CodegenError::Ceiling(format!(
-                "\"{key}\" names no column a generated function adds to (sets(UC, E.col == E.col + k))"
+                "\"{key}\" names no column a generated function adds to (sets(UC, E.col == E.col + k)) or takes a number for (sets(UC, E.col == present))"
             )));
         }
         Ok(())

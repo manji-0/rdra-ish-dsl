@@ -11,7 +11,7 @@ use super::conformance::{ID_BAND, TRACES_FORMAT};
 use super::ir::{DomainModel, FieldType, InputType, PortArg, PortDecl, PortMethod};
 use super::rust::{allow_arguments, field_type, ident, is_copy};
 use super::ts_pbt::{
-    created_entity, entity_of, list_entity, mark_decl, scalar_values, unsupported,
+    created_entity, entity_of, input_values, list_entity, mark_decl, scalar_values, unsupported,
 };
 use super::{function_name, string_literal, Lang};
 
@@ -698,6 +698,8 @@ fn print_actions(
         let mut domains: Vec<String> = Vec::new();
         let mut keys: Vec<bool> = Vec::new();
         let mut creates: Vec<String> = Vec::new();
+        // The argument that is the current time.
+        let mut clock = "::core::option::Option::None".to_string();
         let mut i = 0usize;
         for a in m.args() {
             match a {
@@ -722,8 +724,18 @@ fn print_actions(
                     }
                 }
                 PortArg::Input(input) => {
-                    domains.push(value_domain(domain, port, &input.ty, input.nullable));
-                    keys.push(matches!(input.ty, FieldType::Id(_)));
+                    domains.push(value_domain(
+                        domain,
+                        port,
+                        &input.ty,
+                        input.nullable,
+                        input_values(domain, input),
+                    ));
+                    // Every time is tried, like an arm: a call may run at a later one only.
+                    keys.push(matches!(input.ty, FieldType::Id(_)) || input.clock);
+                    if input.clock {
+                        clock = format!("::core::option::Option::Some({i})");
+                    }
                     if let FieldType::Id(ty) = &input.ty {
                         if let Some(e) = created_entity(domain, port, &m.action, &input.name, ty) {
                             creates.push(format!("({i}, {})", string_literal(e)));
@@ -732,11 +744,13 @@ fn print_actions(
                     i += 1;
                 }
                 PortArg::Choice(a) => {
+                    let ty = FieldType::Enum(a.ty.clone());
                     domains.push(value_domain(
                         domain,
                         port,
-                        &FieldType::Enum(a.ty.clone()),
+                        &ty,
                         false,
+                        scalar_values(domain, &ty),
                     ));
                     keys.push(true);
                     i += 1;
@@ -744,7 +758,7 @@ fn print_actions(
             }
         }
         out.push_str(&format!(
-            "        PbtAction {{\n            name: {},\n            args: ::std::vec![{}],\n            keys: ::std::vec![{}],\n            creates: ::std::vec![{}],\n            one_row: {},\n        }},\n",
+            "        PbtAction {{\n            name: {},\n            args: ::std::vec![{}],\n            keys: ::std::vec![{}],\n            creates: ::std::vec![{}],\n            clock: {clock},\n            one_row: {},\n        }},\n",
             string_literal(&m.action),
             domains.join(", "),
             keys.iter().map(bool::to_string).collect::<Vec<_>>().join(", "),
@@ -755,16 +769,20 @@ fn print_actions(
     out.push_str("    ]\n}\n\n");
 }
 
-/// The values an input of `ty` takes, as the traces spell them: ids at the slots, every enum
-/// value, `Int` over `0..=5`, two values of an open scalar.
-fn value_domain(domain: &DomainModel, port: &PortDecl, ty: &FieldType, nullable: bool) -> String {
+/// The values an input of `ty` takes, as the traces spell them: ids at the slots, or `values`.
+fn value_domain(
+    domain: &DomainModel,
+    port: &PortDecl,
+    ty: &FieldType,
+    nullable: bool,
+    mut values: Vec<String>,
+) -> String {
     let list = match ty {
         FieldType::Id(name) => {
             let (e, _) = entity_of(domain, port, name);
             format!("pbt_slots({}, slots)", e * ID_BAND)
         }
         _ => {
-            let mut values = scalar_values(domain, ty);
             values.dedup();
             let quoted: Vec<String> = values.iter().map(|v| string_literal(v)).collect();
             format!("pbt_values(&[{}])", quoted.join(", "))
@@ -839,6 +857,8 @@ struct PbtAction {
     keys: ::std::vec::Vec<bool>,
     /// The arguments that are the id of a row the action creates: the argument's index and the row's entity.
     creates: ::std::vec::Vec<(usize, &'static str)>,
+    /// The argument that is the current time, if it takes one.
+    clock: ::core::option::Option<usize>,
     /// Whether the action loads exactly one row: its NotFound is compared, as the rows load before the core, the run marks and the raise.
     one_row: bool,
 }
@@ -1140,6 +1160,41 @@ fn pbt_ordered(g: &PbtGen, m: &ModelPort, call: &[::std::string::String]) -> ::s
     out
 }
 
+/// The day of a case: no call passes an earlier one than a call before it, as the model's
+/// clock only goes on. A mark of the clock is a day, also where a call takes it as a DateTime.
+#[derive(Default)]
+struct PbtClock(::std::string::String);
+
+impl PbtClock {
+    /// Whether `call` passes no time, or none before the last.
+    fn allows(&self, a: &PbtAction, call: &[::std::string::String]) -> bool {
+        a.clock.is_none_or(|i| Self::day(&call[i + 1]) >= self.0.as_str())
+    }
+
+    /// The day of a time as the traces spell it.
+    fn day(time: &str) -> &str {
+        time.get(..10).unwrap_or(time)
+    }
+
+    /// Sets `calls` to one day: the latest of the last one and theirs.
+    fn wait(&mut self, g: &PbtGen, calls: &mut [&mut ::std::vec::Vec<::std::string::String>]) {
+        for call in calls.iter() {
+            if let ::core::option::Option::Some(i) = g.action(call).clock {
+                let day = Self::day(&call[i + 1]);
+                if day > self.0.as_str() {
+                    self.0 = day.to_string();
+                }
+            }
+        }
+        for call in calls.iter_mut() {
+            if let ::core::option::Option::Some(i) = g.action(call).clock {
+                let end = Self::day(&call[i + 1]).len();
+                call[i + 1].replace_range(..end, &self.0);
+            }
+        }
+    }
+}
+
 /// When each call the model runs became enabled: the number of the `enabled` step that found it
 /// so, kept while it stays so. The `enabled` step prefers the newest calls.
 #[derive(Default)]
@@ -1157,7 +1212,7 @@ struct PbtSince {
 /// few. Past 256 combinations an action's calls hold its values other than rows and arms at
 /// their first, and the digits of `pick` above those choose them, if the model runs that call
 /// too.
-fn pbt_pick(g: &PbtGen, m: &mut ModelPort, ran: &::std::collections::BTreeMap<::std::string::String, usize>, since: &mut PbtSince, pick: usize) -> ::core::option::Option<::std::vec::Vec<::std::string::String>> {
+fn pbt_pick(g: &PbtGen, m: &mut ModelPort, ran: &::std::collections::BTreeMap<::std::string::String, usize>, since: &mut PbtSince, clock: &PbtClock, pick: usize) -> ::core::option::Option<::std::vec::Vec<::std::string::String>> {
     // A call that creates a row with another id than the model's is the same as the one with it:
     // keep the calls whose new ids are the lowest unused (the first of the entity's slots).
     let mut lowest: ::std::collections::BTreeMap<&str, ::core::option::Option<::std::string::String>> = ::std::collections::BTreeMap::new();
@@ -1178,7 +1233,7 @@ fn pbt_pick(g: &PbtGen, m: &mut ModelPort, ran: &::std::collections::BTreeMap<::
                 low.as_deref() == ::core::option::Option::Some(id)
             })
         };
-        if in_order && pbt_runs(m, &c.call) {
+        if clock.allows(a, &c.call) && in_order && pbt_runs(m, &c.call) {
             enabled.push(c);
         }
     }
@@ -1280,10 +1335,11 @@ pub fn traces(g: &PbtGen, seed: &PbtSeed, steps: &[PbtStep]) -> ::std::string::S
     // How often each action has run in the case, for the `enabled` step.
     let mut ran: ::std::collections::BTreeMap<::std::string::String, usize> = ::std::collections::BTreeMap::new();
     let mut since = PbtSince::default();
+    let mut clock = PbtClock::default();
     let start: ::std::vec::Vec<PbtStep> = seed.path.iter().cloned().map(PbtStep::Call).collect();
     for s in start.iter().chain(steps) {
-        let step = match s {
-            PbtStep::Enabled(pick) => match pbt_pick(g, &mut m, &ran, &mut since, *pick) {
+        let mut step = match s {
+            PbtStep::Enabled(pick) => match pbt_pick(g, &mut m, &ran, &mut since, &clock, *pick) {
                 ::core::option::Option::None => continue,
                 ::core::option::Option::Some(call) => PbtStep::Call(call),
             },
@@ -1291,6 +1347,11 @@ pub fn traces(g: &PbtGen, seed: &PbtSeed, steps: &[PbtStep]) -> ::std::string::S
             // Both in the order of the state the first call reads, as the model takes them.
             PbtStep::Interleave(first, second) => PbtStep::Interleave(pbt_ordered(g, &m, first), pbt_ordered(g, &m, second)),
         };
+        match &mut step {
+            PbtStep::Call(call) => clock.wait(g, &mut [call]),
+            PbtStep::Interleave(first, second) => clock.wait(g, &mut [first, second]),
+            PbtStep::Enabled(_) => {}
+        }
         let (first, second) = match step {
             PbtStep::Call(call) => {
                 match pbt_run(&mut m, &call) {
