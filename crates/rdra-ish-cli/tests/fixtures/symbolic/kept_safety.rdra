@@ -1,0 +1,96 @@
+// `RDRA_ISH_SYMBOLIC_PARTITION_ABOVE=0 verify --no-prove --work 10000 --instance-count 2` decides
+// a safety cone unreduced and keeps the answer for its run (the `kept_safety` twin in ci.yml's
+// shadow job). Generated: scripts/reduction-diff.py gen 5079.
+entity E0 "e0" {
+  id: Int @pk
+  status: Enum(s0, s1, s2) @default(s0)
+  due: Date
+}
+
+entity E1 "e1" {
+  id: Int @pk
+  status: Enum(s0, s1, s2, s3) @default(s0)
+}
+
+entity E2 "e2" {
+  id: Int @pk
+  status: Enum(s0, s1) @default(s0)
+  flag: Bool @default(false)
+}
+
+relate(E1, E0, N:1)
+relate(E2, E1, N:1).optional()
+
+usecase New0 "New0"
+creates(New0, E0)
+usecase New1 "New1"
+creates(New1, E1)
+usecase New2 "New2"
+creates(New2, E2)
+usecase T0_0 "T0_0"
+updates(T0_0, E0)
+usecase T1_0 "T1_0"
+updates(T1_0, E1)
+usecase T1_1 "T1_1"
+updates(T1_1, E1)
+usecase T2_0 "T2_0"
+updates(T2_0, E2)
+usecase T2_1 "T2_1"
+updates(T2_1, E2)
+usecase T2_2 "T2_2"
+updates(T2_2, E2)
+
+transitions(T0_0, E0.status, s0 -> s1)
+transitions(T0_0, E0.status, s1 -> s2)
+condition C0 "C0"
+holds(C0, E0.status in (s2, s0))
+transitions(T0_0, E0.status, s1 -> s2).when(C0)
+sets(T0_0, E0.due == 2)
+usecase Exp0 "Exp0"
+timer Tm0 "tm0"
+triggers(Tm0, Exp0)
+updates(Exp0, E0)
+condition Due0 "due0"
+holds(Due0, E0.due < now)
+transitions(Exp0, E0.status, s1 -> s2).when(Due0)
+condition C1 "C1"
+holds(C1, E2.status == s1)
+transitions(T1_0, E1.status, s0 -> s1).when(C1)
+condition C2 "C2"
+holds(C2, E0.status in (s2, s1)).has(E1.status == s1)
+transitions(T1_0, E1.status, s0 -> s3).when(C2)
+condition C3 "C3"
+holds(C3, E2.status == s1)
+transitions(T1_0, E1.status, s1 -> s0).when(C3)
+condition C4 "C4"
+holds(C4, E2.status == s0)
+applies_to(C4, T1_0)
+transitions(T1_1, E1.status, s1 -> s2)
+condition C5 "C5"
+holds(C5, E2.status == s1)
+transitions(T1_1, E1.status, s2 -> s3).when(C5)
+condition C6 "C6"
+holds(C6, E0.status == s1)
+applies_to(C6, T1_1)
+transitions(T2_0, E2.status, s0 -> s1)
+condition C7 "C7"
+holds(C7, E2.status == s1)
+transitions(T2_0, E2.status, s0 -> s1).when(C7)
+transitions(T2_1, E2.status, s0 -> s1)
+condition C8 "C8"
+holds(C8, E2.status == s1)
+sets(T2_1, E2.flag == true).when(C8)
+condition C9 "C9"
+holds(C9, E2.status == s1)
+transitions(T2_2, E2.status, s1 -> s0).when(C9)
+sets(T2_2, E2.flag == true)
+
+forbidden(E1, E2, E1.status == s2, E2.status == s1).along(E1, E2)
+forbidden(E2, status == s1)
+after(T0_0).assert(E0.status == s2)
+event Ev0 "ev0"
+raises(T1_0, Ev0)
+triggers(Ev0, T0_0)
+event Ev1 "ev1"
+raises(T1_1, Ev1)
+triggers(Ev1, T0_0)
