@@ -173,4 +173,27 @@ impl IndexSuggestion {
         let sort = &self.columns[self.equal..];
         sort.iter().any(|k| k.desc) && sort.iter().any(|k| !k.desc)
     }
+
+    /// The states a partial index can keep to: every reader is a sweep on the one indexed
+    /// column, so no other row is looked up by it. In reader order, each once.
+    pub fn swept_states(&self) -> Option<(&str, Vec<&str>)> {
+        let [key] = self.columns.as_slice() else {
+            return None;
+        };
+        let mut states: Vec<&str> = Vec::new();
+        for reader in &self.readers {
+            let Reader::Batch { column, from, .. } = reader else {
+                return None;
+            };
+            if *column != key.column {
+                return None;
+            }
+            for state in from {
+                if !states.contains(&state.as_str()) {
+                    states.push(state);
+                }
+            }
+        }
+        Some((&key.column, states))
+    }
 }

@@ -125,35 +125,6 @@ pub(crate) fn push_rule_guards(
     }
 }
 
-/// A body comparison as an entity-local rule reads it, or `None` when it names another
-/// entity.
-fn local_condition(cond: &CrossEntityCondition, entity: EntityKey) -> Option<EntityCondition> {
-    match cond {
-        CrossEntityCondition::Equals { column, value } if column.entity == entity => {
-            Some(EntityCondition::Equals {
-                column: column.column.clone(),
-                value: value.clone(),
-            })
-        }
-        CrossEntityCondition::Comparison(prop) if prop.lhs.entity == entity => {
-            let rhs = match &prop.rhs {
-                CrossCmpRhs::Column(c) if c.entity == entity => CmpRhs::Column(c.column.clone()),
-                CrossCmpRhs::Column(_) => return None,
-                CrossCmpRhs::IntLit(n) => CmpRhs::IntLit(*n),
-                CrossCmpRhs::Now => CmpRhs::Now,
-                CrossCmpRhs::Value(v) => CmpRhs::Value(v.clone()),
-                CrossCmpRhs::Values(vs) => CmpRhs::Values(vs.clone()),
-            };
-            Some(EntityCondition::Comparison(ComparisonProp {
-                lhs_column: prop.lhs.column.clone(),
-                op: prop.op,
-                rhs,
-            }))
-        }
-        _ => None,
-    }
-}
-
 /// The entity a body comparison names first.
 fn first_entity(cond: &CrossEntityCondition) -> EntityKey {
     match cond {
@@ -228,7 +199,7 @@ pub(crate) fn resolve_rule_guards(model: &mut SemanticModel, diags: &mut Vec<Dia
                 let mut local = Vec::new();
                 let mut outside = None;
                 for cond in &conds {
-                    match local_condition(cond, entity) {
+                    match cond.on_entity(entity) {
                         Some(cond) => local.push(cond),
                         None => {
                             outside = Some(first_entity(cond));
