@@ -41,7 +41,7 @@ fn print_part(domain: &DomainModel, out: &mut String) {
 
     // StoredRow.
     out.push_str(
-        "/// A row of any entity, as a store holds it: the case names the entity.\n#[derive(Debug, Clone, PartialEq, Eq)]\n",
+        "/// A row of any entity, as a store holds it: the case names the entity.\n#[derive(Debug, Clone, PartialEq, Eq)]\n#[allow(clippy::large_enum_variant)] // the entities' rows differ in size\n",
     );
     out.push_str(&format!("pub enum {stored_row} {{\n"));
     for s in &m.stored {
@@ -91,7 +91,7 @@ fn print_part(domain: &DomainModel, out: &mut String) {
 
     // RowWrite.
     out.push_str(&format!(
-        "/// One row a commit writes, only where the row is still what `expected` names: when it is\n/// not, the commit writes nothing and the call is `NotEnabled`.\n#[derive(Debug, Clone, PartialEq, Eq)]\npub enum {row_write} {{\n    /// Store the row: insert it when `expected` is `Absent`, else update it.\n    Put {{\n        /// The row's id.\n        id: {stored_id},\n        /// The row.\n        row: {stored_row},\n        /// What the row must still be.\n        expected: ExpectedSource,\n    }},\n    /// Delete the row.\n    Delete {{\n        /// The row's id.\n        id: {stored_id},\n        /// What the row must still be.\n        expected: ExpectedSource,\n    }},\n}}\n\n"
+        "/// One row a commit writes, only where the row is still what `expected` names: when it is\n/// not, the commit writes nothing and the call is `NotEnabled`.\n#[derive(Debug, Clone, PartialEq, Eq)]\n#[allow(clippy::large_enum_variant)] // a commit makes one per row and passes it on\npub enum {row_write} {{\n    /// Store the row: insert it when `expected` is `Absent`, else update it.\n    Put {{\n        /// The row's id.\n        id: {stored_id},\n        /// The row.\n        row: {stored_row},\n        /// What the row must still be.\n        expected: ExpectedSource,\n    }},\n    /// Delete the row.\n    Delete {{\n        /// The row's id.\n        id: {stored_id},\n        /// What the row must still be.\n        expected: ExpectedSource,\n    }},\n}}\n\n"
     ));
 
     // RunMark.

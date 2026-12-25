@@ -495,7 +495,13 @@ fn conf_message(payload: &(dyn ::core::any::Any + ::core::marker::Send)) -> {OPT
                 PortArg::Input(i) => parse(domain, &i.ty, i.nullable),
                 PortArg::Choice(a) => parse(domain, &FieldType::Enum(a.ty.clone()), false),
             };
-            let v = ident(&format!("conf_{}", a.name()));
+            // The names of the function around it.
+            let own = if ["args", "port"].contains(&a.name()) {
+                "_"
+            } else {
+                ""
+            };
+            let v = ident(&format!("conf_{}{own}", a.name()));
             out.push_str(&format!("            let {v} = {value};\n"));
             args.push(v);
         }
