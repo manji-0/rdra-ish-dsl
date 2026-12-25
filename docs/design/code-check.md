@@ -386,19 +386,21 @@ are not reused). The claim rests on five assumptions:
 
 - **H1 Deterministic.** The answer depends only on the tracked columns, ids, run marks and
   raised marks, and on the call; not on hidden state, untracked columns or the clock.
-- **H2 Complete coverage.** Every reachable state and every call in the finite label domain
-  is tried, run and refused. This needs the BFS to finish.
+- **H2 Footprint.** What a call does depends only on the cells the model has it read and
+  write. The traces try every combination of those the model reaches, run and refused, when
+  the BFS of the use case finishes ([conformance-patterns.md](./conformance-patterns.md)).
+  Until those traces, H2 was that every reachable state and call is tried.
 - **H3 Real store.** `seed` and `snapshot` reach the production store.
 - **H4 Port-only writes.** Every write goes through the port, one call is one transaction,
   and writes are conditional.
 - **H5 Tracked columns.** The rule reads tracked columns only.
 
 The C rows give only model ⊑ implementation; the safety direction needs the X rows, every
-call the model refuses refused with the store unchanged. A BFS stopped at its cap has no X
-rows, so H2 fails there and the safety direction is not checked at all.
+call the model refuses refused with the store unchanged. A use case whose BFS stopped at its cap has
+no X rows on existing rows, so the safety direction is not checked for it.
 
 `--code=run` prints this on stdout before its summary line, one statement per table: the
-bound, whether the BFS completed or stopped at its cap, the moves run and left out, the
+bound, whether the BFS completed or stopped at its cap, the patterns run and refused, the
 refused calls tried, what the harness does not compare, H1 to H5 in one line, and what no
 test can show (the [list above](#what-it-cannot-detect), shortened) in another. A capped suite
 gets `warning[CodeCoverageIncomplete]` and the exit status does not change; `--deny-incomplete`

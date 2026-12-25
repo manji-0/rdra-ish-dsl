@@ -51,7 +51,7 @@ pub struct Replayed {
 }
 
 /// The most states the BFS that looks for a seed at a reached state explores.
-pub const SEED_STATES: usize = super::DEFAULT_STATES;
+pub const SEED_STATES: usize = 1 << 16;
 
 /// Replays every trace of the case `text` against `model`, whose domain (with its port) is
 /// `domain`. `Err` for a case that does not parse.

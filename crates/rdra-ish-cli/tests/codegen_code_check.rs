@@ -414,7 +414,7 @@ fn statement(stdout: &str) -> Vec<&str> {
 }
 
 /// #439: `--code=run` states what the traces cover, on stdout before the summary line: the
-/// bound, the BFS, the moves run and left out, the refused calls, and the assumptions of
+/// bound, the BFS, the patterns run and refused, the refused calls, and the assumptions of
 /// bounded conformance. A complete suite warns of nothing.
 #[test]
 fn a_conformance_run_states_its_coverage() {
@@ -434,9 +434,9 @@ fn a_conformance_run_states_its_coverage() {
         [
             "coverage of [code.rust]: bounded conformance to the model, not equivalence",
             "  bound: 1 row created per entity, Int 0..5",
-            "  BFS: complete, 6 states; 6 reached by the traces' calls",
-            "  moves: 5 of 5 run",
-            "  refused calls: 13 tried (NotEnabled 10, NotFound 2, Rejected 1); interleaved commits: 7",
+            "  BFS: complete, 4 cones of the use cases, 6 states in the largest; the traces pass 6 states",
+            "  patterns: 5 run and 9 refused, every one of the model",
+            "  refused calls: 11 tried (NotEnabled 8, NotFound 2, Rejected 1); interleaved commits: 7",
             "  seeded at a reached state: 2 traces, each then one call (H1: seed and path agree)",
             "  never refused: 1 (Place)",
         ],
@@ -460,7 +460,7 @@ fn a_conformance_run_states_its_coverage() {
     assert!(!build.contains("coverage of"), "{build}");
 }
 
-/// A suite whose BFS stopped at its cap tries no refused call: it warns and passes, and
+/// A suite whose BFS stopped at its cap tries no refused call on an existing row: it warns and passes, and
 /// `--deny-incomplete` fails it. The flag needs `--code=run`.
 #[test]
 fn a_capped_suite_warns_and_deny_incomplete_fails_it() {
@@ -476,13 +476,11 @@ fn a_capped_suite_warns_and_deny_incomplete_fails_it() {
     );
     let lines = statement(&stdout);
     assert!(
-        lines.contains(&"  BFS: stopped at its cap of 3 states; 3 reached by the traces' calls"),
+        lines.contains(&"  BFS: stopped at its cap of 3 states for Cancel, Pay, Place, Send, Ship; 4 cones, the traces pass 6 states"),
         "{stdout}"
     );
     assert!(
-        lines.contains(
-            &"  refused calls: 2 tried, each on a row that does not exist (the BFS stopped at its cap); interleaved commits: 2"
-        ),
+        lines.contains(&"  refused calls: 2 tried (NotFound 2); interleaved commits: 2"),
         "{stdout}"
     );
 
@@ -602,7 +600,7 @@ fn codegen_states_the_coverage_of_the_traces_it_writes() {
     );
     let dir = project("codegen-complete", MANIFEST);
     let (_, _, stderr) = outcome(&rdra(&dir, &["codegen", "model", "--code"]));
-    assert!(stderr.contains("  BFS: complete, 6 states"), "{stderr}");
+    assert!(stderr.contains("  BFS: complete, 4 cones"), "{stderr}");
     assert!(!stderr.contains("warning: "), "{stderr}");
 }
 

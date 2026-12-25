@@ -512,12 +512,16 @@ fn conformance_lines(
         .to_string(),
         format!("{conform} with the traces written with this file."),
         format!(
-            "The traces take {} of the {} moves of the printed use cases between the {} states",
-            t.covered, t.moves, t.states
+            "The traces run the {} patterns of the printed use cases at `check`'s bounds{} (a call,",
+            t.patterns, t.more_rows
         ),
         format!(
-            "they reach at `check`'s bounds{}, in {} traces of {} calls, and try {} calls the model refuses",
-            t.more_rows, t.traces, t.calls, t.refusals
+            "the values it reads and writes, and what it leaves) and try the {} the model refuses,",
+            t.refused_patterns
+        ),
+        format!(
+            "in {} traces of {} calls and {} refused ones, through {} states,",
+            t.traces, t.calls, t.refusals, t.states
         ),
         format!(
             "and {} commits after another call changed a row they write.",
@@ -526,15 +530,18 @@ fn conformance_lines(
     ];
     if !t.complete {
         lines.push(
-            "BFS stopped at its state cap: moves past it are not in the traces, and no call is"
+            "BFS stopped at its state cap on the cone of these use cases: their patterns past it"
                 .to_string(),
         );
-        lines.push("tried as refused.".to_string());
-    }
-    if t.left_out > 0 {
         lines.push(format!(
-            "{} moves of use cases with no function, or of no use case, are left out.",
-            t.left_out
+            "are not in the traces, and none is tried as refused: {}.",
+            t.capped.join(", ")
+        ));
+    }
+    if !t.left_out.is_empty() {
+        lines.push(format!(
+            "Left out, a use case with no function or a tick: {}.",
+            t.left_out.join(", ")
         ));
     }
     if !decl.unchecked.is_empty() {

@@ -23,6 +23,7 @@ mod lasso;
 mod live;
 mod narrow;
 mod offsets;
+mod patterns;
 pub(crate) mod planted;
 pub mod prove;
 mod reach;
@@ -73,6 +74,7 @@ pub use guards::{GuardDeps, GuardKind, GuardSubject};
 pub use havoc::{HavocCut, HavocGroup, HavocSplit};
 pub use lasso::{Fairness, LassoReplay, Loop, Unfair};
 pub use live::{LiveHolds, LiveRun, OnSet};
+pub use patterns::{CallCone, CallCones, CallEdge, CallRules, Walk, WalkFault, WalkStep};
 pub use reduce::{
     ClassMove, ClassTable, Divergence, Fold, FoldKey, NoClassTable, QuotientCache, Reduction, Step,
     CLASS_TABLE_CAP,

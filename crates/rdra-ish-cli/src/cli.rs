@@ -200,8 +200,8 @@ pub(crate) enum Commands {
         /// `run` that the conformance test passes. Only `build` and `run` start a compiler
         #[arg(long, value_name = "LEVEL", num_args = 0..=1, require_equals = true, default_missing_value = "fresh")]
         code: Option<CodeLevel>,
-        /// With `--code=run`: fail when the conformance traces are not complete (their BFS
-        /// stopped at `conformance_states`, so no refused call is tried), or when calls reached
+        /// With `--code=run`: fail when the conformance traces are not complete (a BFS
+        /// stopped at `conformance_states`, so refused calls are left out), or when calls reached
         /// the unimplemented port; without it, a warning
         #[arg(long, requires = "code")]
         deny_incomplete: bool,
@@ -364,7 +364,8 @@ pub(crate) enum Commands {
         /// this file the traces the harness drives a finished service along
         #[arg(long, value_name = "FILE")]
         conformance: Option<PathBuf>,
-        /// The states the BFS behind the traces explores at most (with --conformance)
+        /// The states the BFS of each cone of the traces, the part of the model behind one or more
+        /// use cases, explores at most (with --conformance)
         #[arg(long, value_name = "N", default_value_t = rdra_ish_emit::codegen::conformance::DEFAULT_STATES, requires = "conformance")]
         conformance_states: usize,
         /// --lang ts only: leave out the brand of the state types, a symbol only the module can

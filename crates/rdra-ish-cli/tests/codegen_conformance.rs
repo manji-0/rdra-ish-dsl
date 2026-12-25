@@ -69,7 +69,7 @@ const FAULTS: [(&str, &str); 6] = [
     ),
     (
         "unconditional",
-        "the service committed `Place 1 101 card s`, prepared before `Place 1 101 card s` changed a row it writes",
+        "the service committed `Pay 101 2026-01-01T00:00:00Z`, prepared before `Pay 101 2026-01-01T00:00:00Z` changed a row it writes",
     ),
     (
         "missing-not-enabled",
@@ -89,7 +89,7 @@ fn check(lang: &str, run: impl Fn(&str) -> Output) {
         "{lang}: the reference service fails:\n{out}"
     );
     assert!(
-        out.contains("ok 11 traces, 21 calls, 13 refusals, 7 interleavings"),
+        out.contains("ok 11 traces, 21 calls, 11 refusals, 7 interleavings"),
         "{lang}: the reference service checked less than expected:\n{out}"
     );
     for (fault, report) in FAULTS {
@@ -202,7 +202,10 @@ fn every_target_of_a_second_lifecycle_column_is_run() {
         .expect("runs rdra-ish");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{stderr}");
-    assert!(stderr.contains("  moves: 8 of 8 run\n"), "{stderr}");
+    assert!(
+        stderr.contains("  patterns: 6 run and 5 refused, every one of the model\n"),
+        "{stderr}"
+    );
     let traces = std::fs::read_to_string(dir.join("traces.txt")).unwrap();
     for target in ["at_fault", "no_fault"] {
         assert!(
