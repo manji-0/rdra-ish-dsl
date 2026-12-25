@@ -9,10 +9,10 @@ use crate::lifecycle::types::{
     Action, ActionOrigin, At, Birth, CmpOp, Domain, Effect, Guard, GuardWhy, InvText, Invariant,
     ModelRef, ParamRole, Pred, Premise, Rhs, Site, Term, Value, VarId, VarKind,
 };
-use crate::lifecycle::EntId;
+use crate::lifecycle::{EntId, UncheckedKind, UncheckedReason, UncheckedSet};
 use crate::model::{
-    CmpRhs, CountBound, EntityCondition, EntityKey, ForeignKey, Min, RefAction, UniqueSource,
-    UseCaseKey,
+    CmpRhs, ColumnType, CountBound, EntityCondition, EntityKey, ForeignKey, Min, RefAction,
+    UniqueSource, UseCaseKey,
 };
 
 impl Builder<'_> {
@@ -667,6 +667,7 @@ impl Builder<'_> {
             let primary = (created && model.primary_key_is_checkable(ek))
                 .then(|| (entity.primary_key.clone(), None));
             let primary_columns = primary.as_ref().map(|(columns, _)| columns.clone());
+            self.unchecked_key(ek, created);
             let mut held: Vec<Vec<VarId>> = Vec::new();
             for (columns, source) in sets.chain(primary).collect::<Vec<_>>() {
                 let site = match source {
@@ -681,6 +682,12 @@ impl Builder<'_> {
                     }
                 };
                 let Some(vars) = self.unique_set_vars(ek, e, &columns) else {
+                    let kind = match source {
+                        None => UncheckedKind::PrimaryKey,
+                        Some(_) => UncheckedKind::Unique,
+                    };
+                    let reason = self.unheld_reason(ek, &columns);
+                    self.unchecked(ek, kind, &columns, reason);
                     continue;
                 };
                 let one_to_one = |&v: &VarId| {
@@ -705,6 +712,8 @@ impl Builder<'_> {
                     && source == Some(UniqueSource::Declared)
                     && !self.ts.actions.iter().any(written)
                 {
+                    let reason = UncheckedReason::RowsNotCreated;
+                    self.unchecked(ek, UncheckedKind::Unique, &columns, reason);
                     continue;
                 }
                 // A checked primary key over the same columns covers every row.
@@ -729,6 +738,75 @@ impl Builder<'_> {
                 self.push_unique(name, e, &vars, marker, text, site);
             }
         }
+    }
+
+    /// Lists the primary key of `ek` when it is not a set `unique_columns` checks: it holds a
+    /// number or a `String`, or no use case creates the rows. A 1:1 key has a rule of its own,
+    /// and a key over the columns of a `@unique` set is that set's.
+    fn unchecked_key(&mut self, ek: EntityKey, created: bool) {
+        let model = self.model;
+        let key = &model.entities[ek].primary_key;
+        let same = |set: &[String]| set.len() == key.len() && set.iter().all(|c| key.contains(c));
+        let one_to_one = model.foreign_keys().any(|(_, fk)| {
+            let columns: Vec<String> = fk.columns.iter().map(|(c, _)| c.clone()).collect();
+            fk.child == ek && fk.unique() && same(&columns)
+        });
+        if key.is_empty() || one_to_one || model.unique_keys(ek).iter().any(|u| same(&u.columns)) {
+            return;
+        }
+        let reason = match (model.primary_key_is_checkable(ek), created) {
+            (true, true) => return,
+            (true, false) => UncheckedReason::RowsNotCreated,
+            (false, _) => match self.unheld_reason(ek, key) {
+                UncheckedReason::UnreadNumber => UncheckedReason::KeyNumber,
+                reason => reason,
+            },
+        };
+        self.unchecked(ek, UncheckedKind::PrimaryKey, key, reason);
+    }
+
+    /// Why the lifecycle holds no value for `columns`: the first of a `String` column, a number
+    /// or a date, and a foreign key whose other columns the set leaves out.
+    fn unheld_reason(&self, ek: EntityKey, columns: &[String]) -> UncheckedReason {
+        let types = || {
+            let declared = self.model.entities[ek].columns.iter();
+            declared
+                .filter(|c| columns.contains(&c.name))
+                .filter(|c| self.model.column_fk(ek, &c.name).is_none())
+                .map(|c| &c.col_type)
+        };
+        let numeric = |t: &ColumnType| {
+            matches!(
+                t,
+                ColumnType::Int
+                    | ColumnType::Money
+                    | ColumnType::Decimal
+                    | ColumnType::Date
+                    | ColumnType::DateTime
+            )
+        };
+        if types().any(|t| *t == ColumnType::String) {
+            UncheckedReason::StringColumn
+        } else if types().any(numeric) {
+            UncheckedReason::UnreadNumber
+        } else {
+            UncheckedReason::PartOfKey
+        }
+    }
+
+    fn unchecked(
+        &mut self,
+        ek: EntityKey,
+        kind: UncheckedKind,
+        columns: &[String],
+        reason: UncheckedReason,
+    ) {
+        self.unchecked.push(UncheckedSet {
+            reason,
+            kind,
+            columns: columns.to_vec(),
+            entity: self.model.entities[ek].id.clone(),
+        });
     }
 
     /// The vars that hold the values of `columns`, each once, or `None` when one is not held

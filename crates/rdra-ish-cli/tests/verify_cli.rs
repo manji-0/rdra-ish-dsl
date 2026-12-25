@@ -791,6 +791,58 @@ fn a_deadlock_fails_verify_while_the_checks_pass() {
 
 /// `verify` decides a `can_reach` by BFS at its bounds and says so; TLC could not check it.
 /// At two instances the trap is the same, and the passing model passes.
+/// `verify` lists each declared unique set and primary key that gives no rule, by reason, in
+/// the text and the JSON. A scoped run does not look, and a model with none prints nothing.
+#[test]
+fn verify_lists_the_unique_sets_it_does_not_check() {
+    let tmp = scratch("verify_cli_unchecked_sets");
+    let root = tmp.join("member.rdra");
+    let write = |member: &str, key: &str| {
+        let src = format!(
+            "entity Member \"会員\" {{ {member}  rank: Enum(a, b) @unique }}\n\
+             entity Card \"会員証\" {{ code: {key} @pk }}\nrelate(Card, Member, 1:1).key(code)\n\
+             usecase Join \"入会\"\ncreates(Join, Member)\n"
+        );
+        std::fs::write(&root, src).unwrap();
+    };
+    let run = |args: &[&str]| {
+        let args = [&[root.to_str().unwrap(), "--instance-count", "1"], args];
+        let out = verify(&repo(), &tmp, &args.concat());
+        let text = String::from_utf8_lossy(&out.stdout).to_string();
+        assert_eq!(out.status.code(), Some(0), "{text}{out:?}");
+        text
+    };
+    write("id: String @pk  email: String @unique", "String");
+    let text = run(&[]);
+    assert!(
+        text.contains(
+            "left to the database: 2 unique set(s) and primary key(s), not checked\n  \
+             the lifecycle holds no value of a String column: @unique(email) of Member; @pk(id) of Member\n"
+        ),
+        "{text}"
+    );
+    let json = |args: &[&str]| -> serde_json::Value {
+        serde_json::from_str(&run(&[args, &["--format", "json"]].concat())).unwrap()
+    };
+    let sets = &json(&[])["unchecked_sets"];
+    assert_eq!(sets.as_array().unwrap().len(), 2);
+    assert_eq!(
+        sets[0],
+        serde_json::json!({
+            "reason": "string_column",
+            "kind": "unique",
+            "columns": ["email"],
+            "entity": "Member",
+            "text": "the lifecycle holds no value of a String column",
+        })
+    );
+    let scope = ["--entity", "Member"];
+    assert!(!run(&scope).contains("left to the database"));
+    assert!(json(&scope)["unchecked_sets"].is_null());
+    write("rank2: Enum(a, b) @pk", "Enum(a, b)");
+    assert!(!run(&[]).contains("left to the database"));
+}
+
 #[test]
 fn verify_decides_a_can_reach_natively() {
     let tmp = scratch("verify_cli_can_reach");
@@ -810,7 +862,8 @@ fn verify_decides_a_can_reach_natively() {
             .any(|l| l == "can_reach (BFS on 1 cone): 1 checked, 1 violated"),
         "{stdout}"
     );
-    assert!(!stdout.contains("not checked"), "{stdout}");
+    let unchecked = |l: &str| l.starts_with("can_reach") && l.contains("not checked");
+    assert!(!stdout.lines().any(unchecked), "{stdout}");
     assert!(
         stderr.contains(
             "error[OrderCanFinish]: property OrderCanFinish is violated: from the counterexample's last state no path reaches its goal for Order#1"
@@ -1835,7 +1888,6 @@ fn a_tlc_counterexample_that_does_not_replay_fails_the_run_as_a_tool_bug() {
         .env("PATH", path)
         .args([
             "verify",
-            "--no-prove",
             "--with-tlc",
             "--entity",
             "Order",

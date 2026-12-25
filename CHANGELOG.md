@@ -39,6 +39,9 @@
 - The [compatibility contract](docs/compatibility.md#the-rust-and-go-types-of-codegen) covers
   the types `codegen` prints in Rust and Go: scalars, ids, value sets, state types and rows, as
   it covered them in TypeScript. The functions and contracts stay experimental.
+- `verify` lists the `@unique` sets and primary keys it does not check, with the reason, under
+  `left to the database:` and in `--format json` as `unchecked_sets`: one with a `String` column,
+  or `id: Int @pk`, used to go without a word. No verdict and no exit code changes.
 
 ### Changed
 
