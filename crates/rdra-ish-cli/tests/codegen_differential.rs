@@ -1441,6 +1441,7 @@ fn printed(model: &SemanticModel, lang: Lang, package: &str) -> String {
         seal: false,
         serde: false,
         asynchronous: false,
+        skeletons: false,
         ceilings: Default::default(),
         check: CheckStatus::Passed {
             bounds: "test".to_string(),

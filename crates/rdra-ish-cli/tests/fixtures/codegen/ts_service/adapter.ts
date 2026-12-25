@@ -57,34 +57,43 @@ async function prepareOn(svc: OrderService, call: m.Call): Promise<Prepared> {
   switch (call.kind) {
     case "Place":
       return done(
-        await svc.preparePlace(
-          core(d.CustomerId.parse(call.parent_customer)),
-          core(d.OrderId.parse(call.order_id)),
-          core(d.Method.parse(call.order_method)),
-          call.order_note,
-        ),
+        await svc.preparePlace({
+          parentCustomer: core(d.CustomerId.parse(call.parent_customer)),
+          orderId: core(d.OrderId.parse(call.order_id)),
+          orderMethod: core(d.Method.parse(call.order_method)),
+          orderNote: call.order_note,
+        }),
         svc.commitPlace,
       );
     case "Pay":
       return done(
-        await svc.preparePay(core(d.OrderId.parse(call.order)), core(d.DateTime.parse(call.order_paid_at))),
+        await svc.preparePay({
+          order: core(d.OrderId.parse(call.order)),
+          orderPaidAt: core(d.DateTime.parse(call.order_paid_at)),
+        }),
         svc.commitPay,
       );
     case "Ship":
       return done(
-        await svc.prepareShip(core(d.OrderId.parse(call.order)), core(d.ShipmentId.parse(call.shipment_id))),
+        await svc.prepareShip({
+          order: core(d.OrderId.parse(call.order)),
+          shipmentId: core(d.ShipmentId.parse(call.shipment_id)),
+        }),
         svc.commitShip,
       );
     case "Send":
       return done(
-        await svc.prepareSend(core(d.ShipmentId.parse(call.shipment)), {
-          kind: "EvShipped",
-          shipment_id: core(d.ShipmentId.parse(call.ev_shipped.shipment_id)),
+        await svc.prepareSend({
+          shipment: core(d.ShipmentId.parse(call.shipment)),
+          evShipped: {
+            kind: "EvShipped",
+            shipment_id: core(d.ShipmentId.parse(call.ev_shipped.shipment_id)),
+          },
         }),
         svc.commitSend,
       );
     case "Cancel":
-      return done(await svc.prepareCancel(core(d.OrderId.parse(call.order))), svc.commitCancel);
+      return done(await svc.prepareCancel({ order: core(d.OrderId.parse(call.order)) }), svc.commitCancel);
   }
 }
 

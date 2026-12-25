@@ -311,17 +311,20 @@ fn the_ledger_wants_an_owner_per_obligation() {
     );
 }
 
-/// `--seal` and the `[code.ts]` keys `seal` and `tsconfig` are TypeScript's: on another
-/// language, `--seal` is a usage error (exit 2) and the keys an error naming the table.
+/// `--no-seal` and the `[code.ts]` keys `seal` and `tsconfig` are TypeScript's: on another
+/// language, `--no-seal` is a usage error (exit 2) and the keys an error naming the table.
 #[test]
 fn seal_is_for_typescript_only() {
     let dir = project("seal", MANIFEST);
     let (code, _, stderr) = outcome(&rdra(
         &dir,
-        &["codegen", "model/order.rdra", "--lang", "rust", "--seal"],
+        &["codegen", "model/order.rdra", "--lang", "rust", "--no-seal"],
     ));
     assert_eq!(code, Some(2), "{stderr}");
-    assert!(stderr.contains("--seal is for --lang ts only"), "{stderr}");
+    assert!(
+        stderr.contains("--seal and --no-seal are for --lang ts only"),
+        "{stderr}"
+    );
     let dir = project("seal-key", &format!("{MANIFEST}seal = true\n"));
     let (code, _, stderr) = outcome(&rdra(&dir, &["codegen", "model", "--code"]));
     assert_eq!(code, Some(1), "{stderr}");
@@ -329,6 +332,30 @@ fn seal_is_for_typescript_only() {
         stderr.contains(
             "[code.rust] in model/rdra.toml: `seal` and `tsconfig` are for [code.ts] only"
         ),
+        "{stderr}"
+    );
+}
+
+/// `[code.ts]` seals the state types unless it says `seal = false`; a table with `adapter`,
+/// whose file has no state types, takes no `seal`.
+#[test]
+fn typescript_states_are_sealed_by_default() {
+    let ts = MANIFEST
+        .replace("[code.rust]", "[code.ts]")
+        .replace(".rs\"", ".ts\"");
+    for (name, key, sealed) in [("sealed", "", true), ("open", "seal = false\n", false)] {
+        let dir = project(name, &format!("{ts}{key}"));
+        let (code, _, stderr) = outcome(&rdra(&dir, &["codegen", "model", "--code"]));
+        assert_eq!(code, Some(0), "{stderr}");
+        let domain = std::fs::read_to_string(dir.join("svc/src/domain.ts")).unwrap();
+        assert_eq!(domain.contains("[$sealed]: true;"), sealed, "{name}");
+    }
+    let adapter = ts.replace("domain =", "adapter =");
+    let dir = project("sealed-adapter", &format!("{adapter}seal = true\n"));
+    let (code, _, stderr) = outcome(&rdra(&dir, &["codegen", "model", "--code"]));
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(
+        stderr.contains("`seal` is about the state types of the domain code"),
         "{stderr}"
     );
 }

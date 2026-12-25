@@ -106,6 +106,7 @@ export type OrderKind =
   | "V2day";
 export type OrderPending = Readonly<{
   kind: "Pending";
+  [$sealed]: true;
   id: OrderId;
   total: Money;
   rate: Decimal;
@@ -124,6 +125,7 @@ export type OrderPending = Readonly<{
 }>;
 export type OrderPaid = Readonly<{
   kind: "Paid";
+  [$sealed]: true;
   id: OrderId;
   total: Money;
   rate: Decimal;
@@ -142,6 +144,7 @@ export type OrderPaid = Readonly<{
 }>;
 export type OrderShipped = Readonly<{
   kind: "Shipped";
+  [$sealed]: true;
   id: OrderId;
   total: Money;
   rate: Decimal;
@@ -160,6 +163,7 @@ export type OrderShipped = Readonly<{
 }>;
 export type OrderOnHold = Readonly<{
   kind: "OnHold";
+  [$sealed]: true;
   id: OrderId;
   total: Money;
   rate: Decimal;
@@ -178,6 +182,7 @@ export type OrderOnHold = Readonly<{
 }>;
 export type OrderOnHold2 = Readonly<{
   kind: "OnHold2";
+  [$sealed]: true;
   id: OrderId;
   total: Money;
   rate: Decimal;
@@ -196,6 +201,7 @@ export type OrderOnHold2 = Readonly<{
 }>;
 export type OrderV2day = Readonly<{
   kind: "V2day";
+  [$sealed]: true;
   id: OrderId;
   total: Money;
   rate: Decimal;
@@ -228,6 +234,7 @@ export type ShipmentStateKind =
   | "Delivered";
 export type ShipmentWaiting = Readonly<{
   kind: "Waiting";
+  [$sealed]: true;
   id: ShipmentId;
   phase: ShipmentPhase;
   kind_: ShipmentKind;
@@ -235,6 +242,7 @@ export type ShipmentWaiting = Readonly<{
 }>;
 export type ShipmentDelivered = Readonly<{
   kind: "Delivered";
+  [$sealed]: true;
   id: ShipmentId;
   phase: ShipmentPhase;
   kind_: ShipmentKind;

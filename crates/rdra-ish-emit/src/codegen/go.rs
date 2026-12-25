@@ -45,8 +45,18 @@ pub(super) fn print(
     if !domain.fns.is_empty() || !domain.sums.is_empty() {
         imports.insert("errors");
     }
+    if domain.port_with_contracts().is_some() {
+        imports.insert("context");
+    }
     if domain.harness().is_some() {
         imports.extend(super::go_port::IMPORTS);
+    }
+    let mut service = String::new();
+    if options.skeletons {
+        super::service::go::print(domain, &mut service);
+    }
+    if service.contains("strconv.") {
+        imports.insert("strconv");
     }
     if !imports.is_empty() {
         out.push_str("import (\n");
@@ -84,6 +94,10 @@ pub(super) fn print(
     super::writes::go::print(domain, &mut out);
     print_helpers(&mut out);
     super::go_port::print_port(domain, &mut out);
+    out.push_str(&service);
+    if domain.harness().is_some() {
+        super::go_port::print_conf_helpers(&mut out);
+    }
     // `codegen` ends the file with one newline.
     while out.ends_with('\n') {
         out.pop();
@@ -266,7 +280,7 @@ pub(super) fn doc(name: &str, lines: &[String], indent: &str) -> String {
 
 /// A Go identifier for a local name: camelCase, with a keyword given a trailing `_`.
 pub(super) fn local(snake_name: &str) -> String {
-    const KEYWORDS: [&str; 25] = [
+    const KEYWORDS: [&str; 27] = [
         "break",
         "case",
         "chan",
@@ -292,6 +306,9 @@ pub(super) fn local(snake_name: &str) -> String {
         "switch",
         "type",
         "var",
+        // The parameters a contract method takes before the call's own.
+        "ctx",
+        "by",
     ];
     let name = super::camel(&super::type_ident(snake_name));
     if KEYWORDS.contains(&name.as_str()) {
@@ -412,7 +429,7 @@ fn error_kind(domain: &DomainModel, usecase: &str) -> String {
 }
 
 /// The constant of a use case error's case.
-fn error_case(domain: &DomainModel, usecase: &str, case: &str) -> String {
+pub(super) fn error_case(domain: &DomainModel, usecase: &str, case: &str) -> String {
     derived(domain, &format!("go:errorcase:{usecase}:{case}"), || {
         format!("{}{case}", domain.error_name(usecase))
     })

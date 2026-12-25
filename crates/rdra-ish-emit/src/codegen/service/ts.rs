@@ -1,0 +1,1036 @@
+//! The service layer in TypeScript: `<Entity>Store` per entity, `Stores` and `Db` over them,
+//! `execute<Action>` per action, the conformance port over a `TestDb`, and `checkStores`.
+
+use super::super::ir::{DomainModel, EventIn, PortArg};
+use super::super::ts::{
+    args_type, args_value, dispatcher_params, doc, doc1, fn_name, fn_params, key_of, local,
+    property,
+};
+use super::super::ts_port::{method_names, params};
+use super::super::{camel, string_literal, type_ident, writes};
+use super::{name, sample_rows, tag_enum, ActionPlan, EntityStore, From, Member, Service, Source};
+
+/// The member of `Stores` for `entity`.
+pub(super) fn member(entity: &str) -> String {
+    let name = camel(&type_ident(entity));
+    // The run marks' and events' store.
+    if name == "runs" {
+        "runs_".to_string()
+    } else {
+        name
+    }
+}
+
+/// `by<Column>`, the lookup by `column`.
+fn finder(column: &str) -> String {
+    format!("by{}", type_ident(column))
+}
+
+pub(in crate::codegen) fn print(domain: &DomainModel, out: &mut String) {
+    let Some(service) = super::service(domain) else {
+        return;
+    };
+    out.push_str("// ── Service: what runs between a call and the store ──\n\n");
+    for e in &service.entities {
+        print_store(domain, e, out);
+    }
+    let [db, stores, runs] = ["Db", "Stores", "RunStore"].map(|n| name(domain, n));
+    print_runs(domain, &runs, out);
+    out.push_str(&doc1(
+        "The stores of one transaction: what each reads and writes is part of it.",
+    ));
+    out.push_str(&format!("export type {stores}<E> = Readonly<{{\n"));
+    for e in &service.entities {
+        out.push_str(&format!(
+            "  {}: {}<E>;\n",
+            property(&member(&e.port.entity)),
+            store_name(domain, e)
+        ));
+    }
+    if domain.keeps_runs() {
+        out.push_str(&format!("  runs: {runs}<E>;\n"));
+    }
+    out.push_str("}>;\n\n");
+    out.push_str(&doc1("The database of the service. `E` is its own error."));
+    out.push_str(&format!(
+        "export type {db}<E> = Readonly<{{\n  /** Runs `body` in one transaction and returns what it returned: commits when that is ok, and rolls back when it is an error or `body` rejects. Rejects with what `body` rejected with, and with an error of its own when the database fails to begin or to commit. */\n  transaction: <T, F>(body: (stores: {stores}<E>) => Promise<Result<T, F>>) => Promise<Result<T, F>>;\n}}>;\n\n"
+    ));
+    out.push_str(&format!(
+        "/** Stands in for `member` of a skeleton until it is written; `given` is what it will use. */\nexport function {}(member: string, ..._given: readonly unknown[]): never {{\n  throw new Unimplemented(member);\n}}\n\n",
+        fn_name(&name(domain, "Unwritten"))
+    ));
+    print_helpers(domain, &service, &stores, out);
+    for a in &service.actions {
+        print_action(domain, &service, a, &db, &stores, out);
+    }
+    if service.port.harness {
+        print_service_port(domain, &service, out);
+        print_check(domain, &service, out);
+    }
+}
+
+pub(super) fn store_name(domain: &DomainModel, e: &EntityStore<'_>) -> String {
+    name(domain, &format!("{}Store", type_ident(&e.port.entity)))
+}
+
+/// The parameter that names the state a written row must still be in, `from: <Enum>`.
+fn from_param(e: &EntityStore<'_>) -> Option<(&'static str, String)> {
+    let sum = e.sum?;
+    let null = if e.unread { " | null" } else { "" };
+    Some(("from", format!("{}{null}", tag_enum(sum))))
+}
+
+/// When a write of `e` matches its row, for a member's doc.
+fn while_still(e: &EntityStore<'_>) -> String {
+    match e.sum {
+        Some(sum) if e.unread => format!(
+            "where its `{}` is still `from` (any, when `from` is null)",
+            sum.tag.wire
+        ),
+        Some(sum) => format!("where its `{}` is still `from`", sum.tag.wire),
+        None => "where there is one".to_string(),
+    }
+}
+
+fn print_store(domain: &DomainModel, e: &EntityStore<'_>, out: &mut String) {
+    out.push_str(&doc1(&format!(
+        "Reads and writes the {} rows, inside the transaction it was given to.",
+        e.port.entity
+    )));
+    print_members(&store_name(domain, e), &store_members(e), out);
+}
+
+fn print_members(ty: &str, members: &[Member], out: &mut String) {
+    out.push_str(&format!("export type {ty}<E> = Readonly<{{\n"));
+    for m in members {
+        let params: Vec<String> = (m.params.iter())
+            .map(|(n, ty)| format!("{n}: {ty}"))
+            .collect();
+        out.push_str(&format!(
+            "  /** {} */\n  {}: ({}) => Promise<Result<{}, E>>;\n",
+            m.doc,
+            m.name,
+            params.join(", "),
+            m.ok
+        ));
+    }
+    out.push_str("}>;\n\n");
+}
+
+/// The members of the store of `e`.
+pub(super) fn store_members(e: &EntityStore<'_>) -> Vec<Member> {
+    let (id, row) = (&e.port.key.ty, &e.port.ty);
+    let mut out = vec![Member::new(
+        "The row with this id, or null. Hold it until the transaction ends (`SELECT .. FOR UPDATE`).",
+        "load",
+        &[("id", id.clone())],
+        &format!("{row} | null"),
+    )];
+    for f in &e.finders {
+        out.push(Member::new(
+            &format!(
+                "Every row whose `{}` is the value. Hold them until the transaction ends.",
+                f.wire
+            ),
+            &finder(&f.wire),
+            &[("value", super::super::ts::field_type(&f.ty))],
+            &format!("readonly {row}[]"),
+        ));
+    }
+    out.push(Member::new(
+        "Every row. The tests read it, and so does a use case whose condition ranges over all of them.",
+        "all",
+        &[],
+        &format!("readonly {row}[]"),
+    ));
+    out.push(Member::new(
+        "Stores a new row: false, and nothing stored, when a row has its id or a deleted one had it.",
+        "insert",
+        &[("row", row.clone())],
+        "boolean",
+    ));
+    let with_from = |first: (&'static str, String)| -> Vec<(&'static str, String)> {
+        std::iter::once(first).chain(from_param(e)).collect()
+    };
+    if e.update {
+        out.push(Member::new(
+            &format!(
+                "Stores every column of `row` over the row with its id, {}: false, and nothing stored, otherwise.",
+                while_still(e)
+            ),
+            "update",
+            &with_from(("row", row.clone())),
+            "boolean",
+        ));
+    }
+    if e.delete {
+        out.push(Member::new(
+            &format!(
+                "Deletes the row with this id, {}: false, and nothing deleted, otherwise.",
+                while_still(e)
+            ),
+            "delete",
+            &with_from(("id", id.clone())),
+            "boolean",
+        ));
+    }
+    out
+}
+
+fn print_runs(domain: &DomainModel, runs: &str, out: &mut String) {
+    if !domain.keeps_runs() {
+        return;
+    }
+    out.push_str(&doc1(
+        "Keeps the run marks of the use cases split into transactions, and the events raised.",
+    ));
+    print_members(runs, &run_members(domain), out);
+}
+
+/// The members of `RunStore`.
+pub(super) fn run_members(domain: &DomainModel) -> Vec<Member> {
+    let mut out = Vec::new();
+    if !domain.marks.is_empty() {
+        let [mark, write] = ["RunMark", "MarkWrite"].map(|n| writes::name(domain, n));
+        out.push(Member::new(
+            "Writes the run mark of a use case on a row where it is still what the step needs: none for a put at step 1, the step before for a later put, its own step for a delete. False, and nothing written, otherwise.",
+            "writeMark",
+            &[("write", write)],
+            "boolean",
+        ));
+        out.push(Member::new(
+            "Every run mark. The tests read it.",
+            "marks",
+            &[],
+            &format!("readonly {mark}[]"),
+        ));
+    }
+    if !domain.events.is_empty() {
+        let event = writes::name(domain, "RaisedEvent");
+        out.push(Member::new(
+            "Records a raised event.",
+            "recordEvent",
+            &[("event", event.clone())],
+            "void",
+        ));
+        out.push(Member::new(
+            "Whether the event was raised: the use case it triggers runs on no other.",
+            "hasEvent",
+            &[("event", event.clone())],
+            "boolean",
+        ));
+        out.push(Member::new(
+            "Every raised event. The tests read it.",
+            "events",
+            &[],
+            &format!("readonly {event}[]"),
+        ));
+    }
+    out
+}
+
+/// What every action shares: the errors, a loader per entity, and the commit store.
+fn print_helpers(domain: &DomainModel, service: &Service<'_>, stores: &str, out: &mut String) {
+    out.push_str(
+        "function $storeFailed(usecase: string, cause: unknown): Result<never, StoreFailed> {\n  return { ok: false, error: { kind: \"StoreFailed\", usecase, cause } };\n}\n\n",
+    );
+    out.push_str(&format!(
+        "/** Runs `body` in one transaction. A failure of the database itself is a StoreFailed. */\nasync function $transact<E, T, F>(db: {}<E>, usecase: string, body: (stores: {stores}<E>) => Promise<Result<T, F>>): Promise<Result<T, F | StoreFailed>> {{\n  const seen: {{ failed: Result<T, F> | null; threw: boolean }} = {{ failed: null, threw: false }};\n  try {{\n    return await db.transaction(async (stores): Promise<Result<T, F>> => {{\n      // A database library may run a transaction again after a conflict.\n      seen.failed = null;\n      seen.threw = false;\n      try {{\n        const out = await body(stores);\n        if (!out.ok) {{\n          seen.failed = out;\n        }}\n        return out;\n      }} catch (e) {{\n        seen.threw = true;\n        throw e;\n      }}\n    }});\n  }} catch (e) {{\n    if (seen.threw) {{\n      throw e;\n    }}\n    return seen.failed ?? $storeFailed(usecase, e);\n  }}\n}}\n\n",
+        name(domain, "Db")
+    ));
+    for e in &service.entities {
+        // As its state, and as the flat row, where a core reads the row and does not move it.
+        for ty in e.sum.map(|s| &s.name).into_iter().chain([&e.port.ty]) {
+            let loaded = (service.actions.iter())
+                .flat_map(|a| &a.fns[0].rows)
+                .any(|r| r.entity == e.port.entity && e.loaded_as(&r.ty) == ty);
+            if loaded {
+                print_loader(e, ty, stores, out);
+            }
+        }
+    }
+    let [commit_store, commit, writes_ty] =
+        ["CommitStore", "CommitWrites", "Writes"].map(|n| writes::name(domain, n));
+    out.push_str(&format!(
+        "/** Commits what a result writes through the stores of the transaction. */\nfunction $commit<E>(stores: {stores}<E>, writes: {writes_ty}): Promise<Result<void, NotEnabled | StoreFailed>> {{\n  const none: Result<boolean, never> = {{ ok: true, value: false }};\n  const store: {commit_store}<E> = {{\n    writeRow: async (write) => {{\n      const entity = write.entity;\n      switch (entity) {{\n"
+    ));
+    for e in &service.entities {
+        let at = format!("stores.{}", member(&e.port.entity));
+        let from = match e.sum {
+            Some(sum) if e.unread => format!(
+                ", write.expected.kind === \"in\" ? (write.expected.value as {}) : null",
+                tag_enum(sum)
+            ),
+            Some(sum) => format!(", $from<{}>(write.expected)", tag_enum(sum)),
+            None => String::new(),
+        };
+        let delete = if e.delete {
+            format!("{at}.delete(write.id{from})")
+        } else {
+            "none".to_string()
+        };
+        let update = if e.update {
+            format!("{at}.update(write.row{from})")
+        } else {
+            "none".to_string()
+        };
+        out.push_str(&format!(
+            "        case {}:\n          return write.kind === \"delete\" ? {delete} : write.expected.kind === \"absent\" ? {at}.insert(write.row) : {update};\n",
+            string_literal(&e.port.entity)
+        ));
+    }
+    let marks = if domain.marks.is_empty() {
+        "async () => none"
+    } else {
+        "stores.runs.writeMark"
+    };
+    let events = if domain.events.is_empty() {
+        "async () => ({ ok: true, value: undefined })"
+    } else {
+        "stores.runs.recordEvent"
+    };
+    out.push_str(&format!(
+        "        default:\n          return assertNever(entity);\n      }}\n    }},\n    writeMark: {marks},\n    recordEvent: {events},\n  }};\n  return {}(store, writes);\n}}\n\n",
+        fn_name(&commit)
+    ));
+    if service
+        .entities
+        .iter()
+        .any(|e| e.sum.is_some() && !e.unread && (e.update || e.delete))
+    {
+        out.push_str("/** The state a written row must still be in, which every write of a row in a state names. */\nfunction $from<T extends string>(expected: ExpectedSource): T {\n  return (expected.kind === \"in\" ? expected.value : \"\") as T;\n}\n\n");
+    }
+}
+
+/// `$load<Type>`: a row of `e` as a value of `ty`, its state type or its flat row.
+fn print_loader(e: &EntityStore<'_>, ty: &str, stores: &str, out: &mut String) {
+    let (id, entity) = (&e.port.key.ty, &e.port.entity);
+    let text = if e.port.key.column().is_some() {
+        "String(id)".to_string()
+    } else {
+        format!("{id}.key(id)")
+    };
+    let value = if e.sum.is_some_and(|s| s.name == ty) {
+        format!("  const state = {ty}.fromRow(row.value);\n  return state.ok ? state : $storeFailed(usecase, state.error);\n")
+    } else {
+        "  return { ok: true, value: row.value };\n".to_string()
+    };
+    out.push_str(&format!(
+        "async function $load{ty}<E>(stores: {stores}<E>, id: {id}, usecase: string): Promise<Result<{ty}, NotFound | StoreFailed>> {{\n  const row = await stores.{}.load(id);\n  if (!row.ok) {{\n    return $storeFailed(usecase, row.error);\n  }}\n  if (row.value === null) {{\n    return {{ ok: false, error: {{ kind: \"NotFound\", usecase, entity: {}, id: {text} }} }};\n  }}\n{value}}}\n\n",
+        member(entity),
+        string_literal(entity),
+    ));
+}
+
+/// The type of row `r` as the values function sees it: the states the action runs from.
+fn row_type(a: &ActionPlan<'_>, domain: &DomainModel, r: usize) -> String {
+    match &a.sources[r] {
+        None => a.fns[0].rows[r].ty.clone(),
+        Some(states) => {
+            let sum = (domain.sums.iter())
+                .find(|s| s.entity == a.fns[0].rows[r].entity)
+                .expect("a row with a state is of a state type");
+            if states.len() == sum.variants.len() {
+                sum.name.clone()
+            } else {
+                states.join(" | ")
+            }
+        }
+    }
+}
+
+/// The arguments of `execute` for `a`, `(name, type)`: the ids and the event of the port
+/// method, without the values the service gives.
+pub(super) fn call_args(a: &ActionPlan<'_>) -> Vec<(String, String)> {
+    (a.method.args())
+        .zip(params(a.method))
+        .filter(|(arg, _)| matches!(arg, PortArg::Id(_) | PortArg::Event(_)))
+        .map(|(_, p)| p)
+        .collect()
+}
+
+/// The values the service gives, `(name, type)`.
+pub(super) fn value_args(a: &ActionPlan<'_>) -> Vec<(String, String)> {
+    (a.method.args())
+        .zip(params(a.method))
+        .filter(|(arg, _)| matches!(arg, PortArg::Input(_) | PortArg::Choice(_)))
+        .map(|(_, p)| p)
+        .collect()
+}
+
+fn print_action(
+    domain: &DomainModel,
+    service: &Service<'_>,
+    a: &ActionPlan<'_>,
+    db: &str,
+    stores: &str,
+    out: &mut String,
+) {
+    let m = a.method;
+    let [context, values_ty, execute] = [
+        format!("{}Context", m.name),
+        format!("{}Values", m.name),
+        format!("Execute{}", m.name),
+    ]
+    .map(|n| name(domain, &n));
+    let by = a.contract.caller.as_ref().map(|c| c.name.as_str());
+    let args = call_args(a);
+    let open = a.open();
+    let error = &a.contract.error;
+    let fail = if open { " | F" } else { "" };
+    let generics = if open { "<E, F = never>" } else { "<E>" };
+
+    if open {
+        let mut fields: Vec<(String, String)> = Vec::new();
+        fields.extend(by.map(|by| ("by".to_string(), by.to_string())));
+        for (r, row) in m.rows.iter().enumerate() {
+            fields.push((local(&row.name), row_type(a, domain, r)));
+        }
+        fields.extend(args.iter().skip(m.rows.len()).cloned());
+        for l in &a.lists {
+            fields.push((local(&l.name), format!("readonly {}[]", l.ty)));
+        }
+        out.push_str(&doc1(&format!(
+            "What the values of {} may depend on: the rows it loaded, each in a state it runs from.",
+            m.action
+        )));
+        out.push_str(&if fields.is_empty() {
+            format!("export type {context} = Readonly<Record<never, never>>;\n\n")
+        } else {
+            format!("export type {context} = {};\n\n", args_type(&fields))
+        });
+        out.push_str(&doc1(&format!(
+            "The values the model leaves open in {}.",
+            m.action
+        )));
+        out.push_str(&format!("export type {values_ty} = Readonly<{{\n"));
+        for ((name, ty), arg) in value_args(a).iter().zip(super::value_docs(a)) {
+            out.push_str(&format!("  /** {arg} */\n  {name}: {ty};\n"));
+        }
+        out.push_str("}>;\n\n");
+    }
+
+    // The parameters `prepare` and `execute` share.
+    let mut shared: Vec<(String, String)> = Vec::new();
+    shared.extend(by.map(|by| ("by".to_string(), by.to_string())));
+    if !args.is_empty() {
+        shared.push(("args".to_string(), args_type(&args)));
+    }
+    if open {
+        shared.push((
+            "values".to_string(),
+            format!("(context: {context}, stores: {stores}<E>) => Promise<Result<{values_ty}, F>>"),
+        ));
+    }
+    let typed = |ps: &[(String, String)], unused: &[&str]| -> String {
+        ps.iter()
+            .map(|(n, ty)| {
+                let mark = if unused.contains(&n.as_str()) {
+                    "_"
+                } else {
+                    ""
+                };
+                format!(", {mark}{n}: {ty}")
+            })
+            .collect()
+    };
+    let unused: &[&str] = if open { &[] } else { &["by"] };
+    let body = prepare_body(domain, service, a, by.is_some());
+    let stores_param = if body.contains("stores") {
+        "stores"
+    } else {
+        "_stores"
+    };
+    out.push_str(&format!(
+        "async function $prepare{}{generics}({stores_param}: {stores}<E>{}): Promise<Result<{}, {error}{fail}>> {{\n{body}}}\n\n",
+        m.name,
+        typed(&shared, unused),
+        m.write,
+    ));
+
+    let mut lines = vec![format!(
+        "Runs {} (the action {}) in one transaction: loads its rows, checks that it runs from their states,",
+        m.usecase, m.action
+    )];
+    if open {
+        lines.push("asks `values` for what the model leaves open, runs the core, and commits what it returns.".to_string());
+        lines.push("`values` runs inside the transaction, and an error it returns rolls back and is returned.".to_string());
+    } else {
+        lines.push(
+            "runs the core, and commits what it returns. The model leaves no value open."
+                .to_string(),
+        );
+    }
+    out.push_str(&doc(&lines, ""));
+    let pass: String = shared.iter().map(|(n, _)| format!(", {n}")).collect();
+    out.push_str(&format!(
+        "export function {}{generics}(db: {db}<E>{}): Promise<Result<{}, {error}{fail}>> {{\n  return $transact(db, {usecase}, async (stores): Promise<Result<{2}, {error}{fail}>> => {{\n    const out = await $prepare{}(stores{pass});\n    if (!out.ok) {{\n      return out;\n    }}\n    const written = await $commit(stores, {2}.writes(out.value));\n    return written.ok ? out : written;\n  }});\n}}\n\n",
+        fn_name(&execute),
+        typed(&shared, &[]),
+        m.write,
+        m.name,
+        usecase = string_literal(&m.usecase),
+    ));
+}
+
+fn prepare_body(
+    domain: &DomainModel,
+    service: &Service<'_>,
+    a: &ActionPlan<'_>,
+    by: bool,
+) -> String {
+    let m = a.method;
+    let first = a.fns[0];
+    let usecase = string_literal(&m.usecase);
+    let mut b = String::new();
+    // Bindings of the body itself: `$`-names cannot clash with a row's.
+    let rows: Vec<String> = m.rows.iter().map(|r| local(&r.name)).collect();
+    let entity = |of: &str| {
+        (service.entities.iter())
+            .find(|e| e.port.entity == of)
+            .expect("the port names every entity of its methods")
+    };
+    for (r, name) in first.rows.iter().zip(&rows) {
+        b.push_str(&format!(
+            "  const ${name} = await $load{}(stores, args.{name}, {usecase});\n  if (!${name}.ok) {{\n    return ${name};\n  }}\n  const {name} = ${name}.value;\n",
+            entity(&r.entity).loaded_as(&r.ty)
+        ));
+    }
+    for (r, states) in a.sources.iter().enumerate() {
+        let Some(states) = states else { continue };
+        let sum = (domain.sums.iter())
+            .find(|s| s.entity == first.rows[r].entity)
+            .expect("a row with a state is of a state type");
+        if states.len() == sum.variants.len() {
+            continue;
+        }
+        let tests: Vec<String> = (sum.variants.iter())
+            .filter(|v| states.contains(&v.name.as_str()))
+            .map(|v| format!("{}.kind !== {}", rows[r], string_literal(&v.value.ident)))
+            .collect();
+        b.push_str(&format!(
+            "  if ({}) {{\n    return {{ ok: false, error: {{ kind: \"NotEnabled\", usecase: {usecase} }} }};\n  }}\n",
+            tests.join(" && ")
+        ));
+    }
+    print_lists(domain, service, a, &rows, &usecase, &mut b);
+
+    if a.open() {
+        let mut fields: Vec<String> = Vec::new();
+        if by {
+            fields.push("by".to_string());
+        }
+        fields.extend(rows.iter().cloned());
+        for (name, _) in call_args(a).iter().skip(rows.len()) {
+            fields.push(format!("{name}: args.{name}"));
+        }
+        fields.extend(a.lists.iter().map(|l| local(&l.name)));
+        let context = if fields.is_empty() {
+            "{}".to_string()
+        } else {
+            format!("{{ {} }}", fields.join(", "))
+        };
+        b.push_str(&format!(
+            "  const $given = await values({context}, stores);\n  if (!$given.ok) {{\n    return $given;\n  }}\n"
+        ));
+    }
+
+    // The core, by the names its parameters have.
+    let dispatcher = (domain.dispatchers.iter()).find(|d| d.name == format!("Run{}", m.name));
+    let (core, core_params) = match dispatcher {
+        Some(d) => (camel(&d.name), dispatcher_params(d)),
+        None => (fn_name(&first.name), fn_params(first)),
+    };
+    let given = value_args(a);
+    let args: Vec<(String, String)> = core_params
+        .into_iter()
+        .map(|(n, _)| {
+            let value = if let Some(mark) = first.marks_in.iter().find(|x| local(&x.name) == n) {
+                let decl = (domain.marks.iter())
+                    .find(|d| d.name == mark.ty)
+                    .expect("a mark argument has a mark type");
+                format!(
+                    "{{ usecase: {}, step: {}, id: args.{n} }}",
+                    string_literal(&decl.usecase),
+                    decl.step
+                )
+            } else if given.iter().any(|(g, _)| *g == n) {
+                format!("$given.value.{n}")
+            } else if m.event.as_ref().is_some_and(|e| local(&e.name) == n) {
+                format!("args.{n}")
+            } else {
+                n.clone()
+            };
+            (n, value)
+        })
+        .collect();
+    let call = format!("{core}({})", args_value(&args));
+    match tracked_event(service, first.event_in.as_ref()) {
+        None => b.push_str(&format!("  return {call};\n")),
+        Some(event) => {
+            // After the core: the order of the model's checks (docs/design/pbt-conformance.md).
+            b.push_str(&format!(
+                "  const $out = {call};\n  if (!$out.ok) {{\n    return $out;\n  }}\n  const $raised = await stores.runs.hasEvent(args.{});\n  if (!$raised.ok) {{\n    return $storeFailed({usecase}, $raised.error);\n  }}\n  return $raised.value ? $out : {{ ok: false, error: {{ kind: \"NotEnabled\", usecase: {usecase} }} }};\n",
+                local(&event.name)
+            ));
+        }
+    }
+    b
+}
+
+/// The event an action runs on, when the model remembers the raise.
+fn tracked_event<'e>(service: &Service<'_>, event: Option<&'e EventIn>) -> Option<&'e EventIn> {
+    event.filter(|e| service.port.events.iter().any(|p| p.ty == e.ty))
+}
+
+/// The related rows, each list after those it starts from, no row twice.
+fn print_lists(
+    domain: &DomainModel,
+    service: &Service<'_>,
+    a: &ActionPlan<'_>,
+    rows: &[String],
+    usecase: &str,
+    b: &mut String,
+) {
+    // A state holds only its own columns: a key is read from the row as stored.
+    let mut flat: Vec<usize> = (a.lists.iter().flat_map(|l| &l.sources))
+        .filter_map(|s| match s {
+            Source::Key {
+                from: From::Row(r), ..
+            }
+            | Source::Column {
+                from: From::Row(r), ..
+            } => Some(*r),
+            _ => None,
+        })
+        .collect();
+    flat.sort_unstable();
+    flat.dedup();
+    let row_at = |r: usize| format!("${}Row", rows[r].trim_end_matches('_'));
+    for r in flat {
+        let row = &a.fns[0].rows[r];
+        let value = match (domain.sums.iter()).find(|s| {
+            s.entity == row.entity && !(service.entities.iter()).any(|e| e.port.ty == row.ty)
+        }) {
+            Some(sum) => format!("{}.toRow({})", sum.name, rows[r]),
+            None => rows[r].clone(),
+        };
+        b.push_str(&format!("  const {} = {value};\n", row_at(r)));
+    }
+    for (n, l) in a.lists.iter().enumerate() {
+        let name = local(&l.name);
+        let entity = (service.entities.iter())
+            .find(|e| e.port.entity == l.entity)
+            .expect("a list is of an entity of the port");
+        let at = format!("stores.{}", member(&l.entity));
+        if l.sources == [Source::All] {
+            b.push_str(&format!(
+                "  const ${name} = await {at}.all();\n  if (!${name}.ok) {{\n    return $storeFailed({usecase}, ${name}.error);\n  }}\n  const {name} = ${name}.value;\n"
+            ));
+            continue;
+        }
+        let key = |row: &str| match entity.port.key.column() {
+            Some(f) => format!("{row}.{}", property(&f.wire)),
+            None => format!("{}.key({row})", entity.port.key.ty),
+        };
+        let key_ty = match entity.port.key.column() {
+            Some(_) => entity.port.key.ty.as_str(),
+            None => "string",
+        };
+        b.push_str(&format!(
+            "  const ${name} = new Map<{key_ty}, {}>();\n",
+            l.ty
+        ));
+        for source in &l.sources {
+            let (from, value, call) = match source {
+                Source::Key { from, value } => (from, value, "load".to_string()),
+                Source::Column {
+                    column,
+                    from,
+                    value,
+                } => (from, value, finder(column)),
+                Source::All => unreachable!("a list loaded whole has no other source"),
+            };
+            let (place, mut indent) = match from {
+                From::Row(r) => (row_at(*r), "  ".to_string()),
+                From::List(i) => {
+                    let of = local(&a.lists[*i].name);
+                    b.push_str(&format!("  for (const $from{n} of {of}) {{\n"));
+                    (format!("$from{n}"), "    ".to_string())
+                }
+            };
+            let value_at = format!("{place}.{}", property(&value.wire));
+            let closing = indent.clone();
+            if value.nullable {
+                b.push_str(&format!("{indent}if ({value_at} !== null) {{\n"));
+            } else {
+                b.push_str(&format!("{indent}{{\n"));
+            }
+            indent.push_str("  ");
+            b.push_str(&format!(
+                "{indent}const found = await {at}.{call}({value_at});\n{indent}if (!found.ok) {{\n{indent}  return $storeFailed({usecase}, found.error);\n{indent}}}\n"
+            ));
+            if matches!(source, Source::Key { .. }) {
+                b.push_str(&format!(
+                    "{indent}if (found.value !== null) {{\n{indent}  ${name}.set({}, found.value);\n{indent}}}\n",
+                    key("found.value")
+                ));
+            } else {
+                b.push_str(&format!(
+                    "{indent}for (const row of found.value) {{\n{indent}  ${name}.set({}, row);\n{indent}}}\n",
+                    key("row")
+                ));
+            }
+            b.push_str(&format!("{closing}}}\n"));
+            if matches!(from, From::List(_)) {
+                b.push_str("  }\n");
+            }
+        }
+        b.push_str(&format!("  const {name} = [...${name}.values()];\n"));
+    }
+}
+
+/// `TestDb` and `servicePort`: the conformance port over a database, with the values of the
+/// traces in place of the service's.
+fn print_service_port(domain: &DomainModel, service: &Service<'_>, out: &mut String) {
+    let [db, test_db, port] = ["Db", "TestDb", "ServicePort"].map(|n| name(domain, n));
+    let writes_ty = writes::name(domain, "Writes");
+    out.push_str(&doc1(
+        "A database the tests may empty. Never give it one that holds data to keep.",
+    ));
+    out.push_str(&format!(
+        "export type {test_db}<E> = {db}<E> &\n  Readonly<{{\n    /** Deletes everything, the ids of deleted rows too. The tests store rows whose parents are absent: turn foreign key checks off. */\n    reset: () => Promise<void>;\n  }}>;\n\n"
+    ));
+    out.push_str(&doc(
+        &[
+            "The conformance port of a service that runs `execute*` over `db`. The traces give the values,".to_string(),
+            "so a run checks the stores and the transactions, not the service's own values.".to_string(),
+        ],
+        "",
+    ));
+    out.push_str(&format!(
+        "export function {}<E>(db: {test_db}<E>): ConformancePort {{\n  const commit = (writes: {writes_ty}): Promise<Result<void, NotEnabled | StoreFailed>> => db.transaction((stores) => $commit(stores, writes));\n",
+        fn_name(&port)
+    ));
+    if service.actions.iter().any(ActionPlan::open) {
+        out.push_str("  const given = <V>(value: V) => async (): Promise<Result<V, never>> => ({ ok: true, value });\n");
+    }
+    out.push_str("  return {\n    seed: async (rows) => {\n      await db.reset();\n      const stored = await db.transaction(async (stores): Promise<Result<void, unknown>> => {\n");
+    for e in &service.entities {
+        out.push_str(&format!(
+            "        for (const row of rows.{}) {{\n          const r = await stores.{}.insert(row);\n          if (!r.ok || !r.value) {{\n            return {{ ok: false, error: r.ok ? {} : r.error }};\n          }}\n        }}\n",
+            property(&e.port.field),
+            member(&e.port.entity),
+            string_literal(&format!("insert into an empty store refused a row of {}", e.port.entity))
+        ));
+    }
+    for r in &service.port.runs {
+        out.push_str(&format!(
+            "        for (const mark of rows.{}) {{\n          for (let step = 1; step <= mark.step; step++) {{\n            const r = await stores.runs.writeMark({{ kind: \"put\", mark: {{ usecase: {}, entity: {}, id: mark.id, step }} }});\n            if (!r.ok || !r.value) {{\n              return {{ ok: false, error: r.ok ? \"writeMark refused a mark in an empty store\" : r.error }};\n            }}\n          }}\n        }}\n",
+            property(&r.field),
+            string_literal(&r.usecase),
+            string_literal(&r.entity)
+        ));
+    }
+    for ev in &service.port.events {
+        out.push_str(&format!(
+            "        for (const event of rows.{}) {{\n          const r = await stores.runs.recordEvent(event);\n          if (!r.ok) {{\n            return r;\n          }}\n        }}\n",
+            property(&ev.field)
+        ));
+    }
+    out.push_str("        return { ok: true, value: undefined };\n      });\n      if (!stored.ok) {\n        throw stored.error;\n      }\n    },\n    snapshot: async () => {\n      const read = await db.transaction(async (stores): Promise<Result<StoreSnapshot, unknown>> => {\n");
+    let mut fields = Vec::new();
+    for e in &service.entities {
+        let var = format!("${}", member(&e.port.entity));
+        out.push_str(&format!(
+            "        const {var} = await stores.{}.all();\n        if (!{var}.ok) {{\n          return {var};\n        }}\n",
+            member(&e.port.entity)
+        ));
+        fields.push(format!("{}: {var}.value", property(&e.port.field)));
+    }
+    if !service.port.runs.is_empty() {
+        out.push_str("        const $$marks = await stores.runs.marks();\n        if (!$$marks.ok) {\n          return $$marks;\n        }\n");
+        for r in &service.port.runs {
+            fields.push(format!(
+                "{}: $$marks.value.flatMap((m) => (m.usecase === {} && m.entity === {} ? [{{ id: m.id, step: m.step }}] : []))",
+                property(&r.field),
+                string_literal(&r.usecase),
+                string_literal(&r.entity)
+            ));
+        }
+    }
+    if !service.port.events.is_empty() {
+        out.push_str("        const $$events = await stores.runs.events();\n        if (!$$events.ok) {\n          return $$events;\n        }\n");
+        for ev in &service.port.events {
+            fields.push(format!(
+                "{}: $$events.value.flatMap((e) => (e.kind === {} ? [e] : []))",
+                property(&ev.field),
+                string_literal(&ev.ty)
+            ));
+        }
+    }
+    out.push_str("        return {\n          ok: true,\n          value: {\n");
+    for f in fields {
+        out.push_str(&format!("            {f},\n"));
+    }
+    out.push_str("          },\n        };\n      });\n      if (!read.ok) {\n        throw read.error;\n      }\n      return read.value;\n    },\n");
+    for a in &service.actions {
+        let m = a.method;
+        let [prepare, commit] = method_names(m);
+        let by = a.contract.caller.is_some();
+        let mut ps: Vec<String> = Vec::new();
+        let mut pass: Vec<String> = vec!["stores".to_string()];
+        if by {
+            ps.push("by".to_string());
+            pass.push("by".to_string());
+        }
+        if !params(m).is_empty() {
+            ps.push("args".to_string());
+        }
+        if !call_args(a).is_empty() {
+            pass.push("args".to_string());
+        }
+        if a.open() {
+            pass.push("given(args)".to_string());
+        }
+        out.push_str(&format!(
+            "    {prepare}: ({}) => db.transaction((stores) => $prepare{}({})),\n    {commit}: (write) => commit({}.writes(write)),\n",
+            ps.join(", "),
+            m.name,
+            pass.join(", "),
+            m.write
+        ));
+    }
+    for c in &service.port.contracts {
+        for e in &c.entries {
+            out.push_str(&format!(
+                "    {}: () => Promise.reject(new Unimplemented({})),\n",
+                super::super::ts_port::entry_name(&e.name),
+                string_literal(&e.action)
+            ));
+        }
+    }
+    out.push_str("  };\n}\n\n");
+}
+
+/// `checkStores`: each store by itself, which the traces reach only where a call depends on it.
+fn print_check(domain: &DomainModel, service: &Service<'_>, out: &mut String) {
+    let [test_db, stores, check] = ["TestDb", "Stores", "CheckStores"].map(|n| name(domain, n));
+    let check = fn_name(&check);
+    out.push_str(
+        &CHECK
+            .replace("@TestDb", &test_db)
+            .replace("@Stores", &stores)
+            .replace("@check", &check),
+    );
+    out.push_str(&doc(
+        &[
+            "Tries every store by itself on an emptied `db`: each column comes back as it was stored,".to_string(),
+            "each lookup finds its rows and no other, a write whose row is no longer what it names".to_string(),
+            "changes nothing, and a transaction that fails leaves nothing. Returns what is wrong, one".to_string(),
+            "line each. A conformance run shows a store's fault only where a use case depends on it.".to_string(),
+        ],
+        "",
+    ));
+    out.push_str(&format!(
+        "export async function {check}<E>(db: {test_db}<E>): Promise<readonly string[]> {{\n  const wrong: string[] = [];\n  const rows = $confEmpty();\n"
+    ));
+    for e in &service.entities {
+        for row in sample_rows(domain, e) {
+            let toks: Vec<String> = std::iter::once(e.port.entity.clone())
+                .chain(row)
+                .map(|t| string_literal(&t))
+                .collect();
+            out.push_str(&format!("  $confSeedRow(rows, [{}]);\n", toks.join(", ")));
+        }
+    }
+    for e in &service.entities {
+        let at = format!("s.{}", member(&e.port.entity));
+        let key = &e.port.key;
+        let columns: Vec<String> = (e.port.columns.iter())
+            .map(|c| format!("r.{}", property(&c.wire)))
+            .collect();
+        let rekey: Vec<String> = (key.parts.iter())
+            .map(|f| format!("{0}: k.{0}", property(&f.wire)))
+            .collect();
+        let id = key_of(key, |f| format!("r.{}", property(&f.wire)));
+        let violations = format!(
+            "{}RuleViolations",
+            camel(e.sum.map_or(&e.port.ty, |s| &s.name))
+        );
+        let valid = match e.sum {
+            Some(sum) => format!(
+                "((s) => s.ok && {violations}(s.value).length === 0)({}.fromRow(r))",
+                sum.name
+            ),
+            None => format!("{violations}(r).length === 0"),
+        };
+        let (states, state, from) = match e.sum {
+            Some(sum) => (
+                format!("{}.values", tag_enum(sum)),
+                format!(
+                    "(r) => r.{}{}",
+                    property(&sum.tag.wire),
+                    // Null is no state: `rows` below holds no such row.
+                    if sum.tag.nullable { " ?? \"\"" } else { "" }
+                ),
+                format!(", from as {}", tag_enum(sum)),
+            ),
+            None => ("[]".to_string(), "() => \"\"".to_string(), String::new()),
+        };
+        let from_name = if e.sum.is_some() { ", from" } else { "" };
+        let update = if e.update {
+            format!("(s, r{from_name}) => {at}.update(r{from})")
+        } else {
+            "null".to_string()
+        };
+        let delete = if e.delete {
+            format!("(s, r{from_name}) => {at}.delete({id}{from})")
+        } else {
+            "null".to_string()
+        };
+        let finders: Vec<String> = (e.finders.iter())
+            .map(|f| {
+                let v = format!("r.{}", property(&f.wire));
+                let find = if f.nullable {
+                    format!(
+                        "async (s, r) => ({v} === null ? {{ ok: true, value: [] }} : {at}.{}({v}))",
+                        finder(&f.wire)
+                    )
+                } else {
+                    format!("(s, r) => {at}.{}({v})", finder(&f.wire))
+                };
+                format!(
+                    "{{ name: {}, value: (r) => {v}, find: {find} }}",
+                    string_literal(&finder(&f.wire))
+                )
+            })
+            .collect();
+        out.push_str(&format!(
+            "  await $checkStore<{}, E>(db, wrong, {{\n    entity: {},\n    rows: rows.{}.filter((r) => {valid}),\n    text: (r) => JSON.stringify([{}]),\n    rekey: (r, k) => ({{ ...r, {} }}),\n    states: {states},\n    state: {state},\n    load: (s, r) => {at}.load({id}),\n    all: (s) => {at}.all(),\n    insert: (s, r) => {at}.insert(r),\n    update: {update},\n    delete: {delete},\n    finders: [{}],\n  }});\n",
+            e.port.ty,
+            string_literal(&e.port.entity),
+            property(&e.port.field),
+            columns.join(", "),
+            rekey.join(", "),
+            finders.join(", ")
+        ));
+    }
+    out.push_str("  await db.reset();\n  return wrong;\n}\n\n");
+}
+
+const CHECK: &str = r##"/** What `@check` needs of one entity's store. */
+type $StoreCheck<Row, E> = Readonly<{
+  entity: string;
+  rows: readonly Row[];
+  /** Every column of a row, as one text. */
+  text: (row: Row) => string;
+  /** `row` with the key of `key`. */
+  rekey: (row: Row, key: Row) => Row;
+  states: readonly string[];
+  state: (row: Row) => string;
+  load: (stores: @Stores<E>, row: Row) => Promise<Result<Row | null, E>>;
+  all: (stores: @Stores<E>) => Promise<Result<readonly Row[], E>>;
+  insert: (stores: @Stores<E>, row: Row) => Promise<Result<boolean, E>>;
+  update: ((stores: @Stores<E>, row: Row, from: string) => Promise<Result<boolean, E>>) | null;
+  delete: ((stores: @Stores<E>, row: Row, from: string) => Promise<Result<boolean, E>>) | null;
+  finders: readonly Readonly<{ name: string; value: (row: Row) => unknown; find: (stores: @Stores<E>, row: Row) => Promise<Result<readonly Row[], E>> }>[];
+}>;
+
+async function $checkStore<Row, E>(db: @TestDb<E>, wrong: string[], c: $StoreCheck<Row, E>): Promise<void> {
+  /** Runs one step in its own transaction and compares what it returned, as text. */
+  const step = async <T>(what: string, run: (stores: @Stores<E>) => Promise<Result<T, E>>, show: (value: T) => string, want: string): Promise<void> => {
+    let got: string;
+    try {
+      const r = await db.transaction(run);
+      got = r.ok ? show(r.value) : `the error ${$confShow(r.error)}`;
+    } catch (e: unknown) {
+      if (!(e instanceof Unimplemented)) {
+        throw e;
+      }
+      got = "not implemented";
+    }
+    if (got !== want) {
+      wrong.push(`${c.entity}: ${what}: want ${want}, got ${got}`);
+    }
+  };
+  const one = (r: Row | null): string => (r === null ? "no row" : c.text(r));
+  const many = (rs: readonly Row[]): string => rs.map(c.text).sort().join(" ") || "no row";
+  const holds = async (when: string, row: Row | null, of: Row): Promise<void> => {
+    await step(`load ${when}`, (s) => c.load(s, of), one, one(row));
+    await step(`all ${when}`, (s) => c.all(s), many, row === null ? "no row" : c.text(row));
+  };
+  for (const [i, row] of c.rows.entries()) {
+    const at = c.state(row);
+    const other = c.states.find((s) => s !== at);
+    await db.reset();
+    await holds("in an empty store", null, row);
+    await step("insert", (s) => c.insert(s, row), String, "true");
+    await holds("after insert", row, row);
+    await step("insert of the same id", (s) => c.insert(s, row), String, "false");
+    const next = c.rows[(i + 1) % c.rows.length];
+    if (c.update !== null && next !== undefined) {
+      const update = c.update;
+      const to = c.rekey(next, row);
+      if (other !== undefined) {
+        await step("update from a state the row is not in", (s) => update(s, to, other), String, "false");
+        await holds("after an update from a state the row is not in", row, row);
+      }
+      await step("update", (s) => update(s, to, at), String, "true");
+      await holds("after update", to, row);
+      await step("update back", (s) => update(s, row, c.state(to)), String, "true");
+      if (next !== row) {
+        await step("update of an absent row", (s) => update(s, next, c.state(next)), String, "false");
+        await holds("after the update of an absent row", row, row);
+      }
+    }
+    if (c.delete !== null) {
+      const remove = c.delete;
+      if (other !== undefined) {
+        await step("delete from a state the row is not in", (s) => remove(s, row, other), String, "false");
+        await holds("after a delete from a state the row is not in", row, row);
+      }
+      await step("delete", (s) => remove(s, row, at), String, "true");
+      await holds("after delete", null, row);
+      await step("delete of an absent row", (s) => remove(s, row, at), String, "false");
+      await step("insert of a deleted row's id", (s) => c.insert(s, row), String, "false");
+    }
+  }
+  const [first] = c.rows;
+  if (first === undefined) {
+    return;
+  }
+  await db.reset();
+  const failed = await db
+    .transaction(async (s): Promise<Result<void, "rolled back" | E>> => {
+      const r = await c.insert(s, first);
+      return r.ok ? { ok: false, error: "rolled back" } : r;
+    })
+    .catch((e: unknown) => {
+      if (e instanceof Unimplemented) {
+        return null;
+      }
+      throw e;
+    });
+  if (failed !== null && failed.ok) {
+    wrong.push(`${c.entity}: transaction: want the error its body returned, got ok`);
+  }
+  await holds("after a transaction that failed", null, first);
+  if (c.finders.length === 0) {
+    return;
+  }
+  await db.reset();
+  for (const row of c.rows) {
+    await step("insert", (s) => c.insert(s, row), String, "true");
+  }
+  for (const f of c.finders) {
+    for (const row of c.rows) {
+      const value = f.value(row);
+      if (value !== null) {
+        await step(f.name, (s) => f.find(s, row), many, many(c.rows.filter((r) => f.value(r) === value)));
+      }
+    }
+  }
+}
+
+"##;

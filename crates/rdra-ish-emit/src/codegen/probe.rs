@@ -201,6 +201,7 @@ mod tests {
             usecase: usecase.to_string(),
             label: String::new(),
             site: None,
+            intent: Vec::new(),
             error: format!("{usecase}Error"),
             methods,
             entries: Vec::new(),
