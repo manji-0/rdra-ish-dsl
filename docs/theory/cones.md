@@ -2007,9 +2007,9 @@ Under `--instances E=k`, `n` gives each entity's own count, not a maximum over t
 entities
 (`cli/tests/prove_cli.rs::escalation_names_each_entitys_instances_under_per_entity_bounds`).
 
-**Memory.** Each escalated run is charged to `pool.with_room(min(pool.left(), GROWTH × peak))`, and one that decides nothing there runs again in `pool.with_room(min(pool.left(), FLOOR))` when that is more (`cli/src/verify/escalate.rs::rooms`)
-(`core-root/memory.rs::MemoryPool::with_room`), with `GROWTH = 20`, `FLOOR` 16 MiB, and `peak` the store the rule's cone, or the cone that covers it, held at `β`, or, when its symbolic set decided it, the store explicit BFS would hold there as `symbolic/fit.rs::Room::explicit_store` models it;
-`verify` always gives BFS a pool (`cli/src/verify/mod.rs` charges its caps to `MemoryPool::share_of`), so the
+**Memory.** Each escalated run is charged to `pool.with_room(min(MOST, GROWTH × peak))`, and one that decides nothing there runs again in `pool.with_room(min(MOST, FLOOR))` when that is more (`cli/src/verify/escalate.rs::rooms`)
+(`core-root/memory.rs::MemoryPool::with_room`), with `MOST` 20 GiB, `GROWTH = 20`, `FLOOR` 16 MiB, and `peak` the store the rule's cone, or the cone that covers it, held at `β`, or, when its symbolic set decided it, the store explicit BFS would hold there as `symbolic/fit.rs::Room::explicit_store` models it;
+`verify` always gives BFS a pool (`cli/src/verify/mod.rs` charges its caps to `MemoryPool::unlimited`), so the
 arm without a pool (`_ => caps`) does not occur under `verify`. The bound is on the run's BFS state stores, a child pool of
 BFS's share: the reduction's run of `S` draws on the same child pool
 (`reduce/partition.rs` runs it under the caps it is given, with `without_views`, and checks it
