@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### Fixed
+
+- The TypeScript property test of `codegen --pbt` (experimental) loads and runs with fast-check 5,
+  which `npm install fast-check` installs since 2026-12-16 (#944). It now needs fast-check 4.11 or
+  later in place of any 4.x; with one before 4.10 `check --code=run` fails as
+  `CodePbtLibraryMissing` and names the version to install.
+
+## v5.4.0 - 2026-12-25
+
+A minor release. `verify` ends on more models at larger bounds and runs fewer instructions
+where guards use quantifiers. No model that loaded fails to load. Check these before you upgrade:
+
+- Where reducing a check's cone costs too much, `verify` prints the state count of the
+  unreduced cone, in the text and in `--format json`. That count is larger than v5.3.0's.
+- A check that ended `not decided` or ran out of time at your bounds can now end `ok` or
+  `counterexample`.
+- A counterexample can be another valid trace.
+
 ### Changed
 
 - `verify` is faster on a cone whose rows are alike in every action, where the symbolic engine's
@@ -24,13 +42,6 @@
   corpus case proves the same rules with the same lemmas. A rule left `unproved` can show another
   CTI, or `z3 gave up` in place of one; on 2 of 110 generated models the search for one takes
   about 10 s longer.
-
-### Fixed
-
-- The TypeScript property test of `codegen --pbt` (experimental) loads and runs with fast-check 5,
-  which `npm install fast-check` installs since 2026-12-16 (#944). It now needs fast-check 4.11 or
-  later in place of any 4.x; with one before 4.10 `check --code=run` fails as
-  `CodePbtLibraryMissing` and names the version to install.
 
 ## v5.3.0 - 2026-12-24
 
