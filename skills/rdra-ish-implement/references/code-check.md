@@ -18,15 +18,15 @@ A passing run prints one `ok:` line per file on stderr and ends with
 
 At `run`, a coverage statement per table comes before that line: the bound (rows created per
 entity, the Int range), whether the BFS behind the traces completed or stopped at its cap,
-the moves run and left out, the refused calls tried, and the assumptions H1 to H5. A pass is
+the patterns run and refused (a pattern is a call with the values it reads and writes), the refused calls tried, and the assumptions H1 to H5. A pass is
 **bounded conformance**, never equivalence: the safety rules the model verified over tracked
 columns hold for runs through the port, within that bound, if the service answers from the
-tracked columns alone (H1), every reachable call is tried (H2), seed and snapshot reach the
+tracked columns alone (H1), what a call does depends on the cells the model has it read and write (H2), seed and snapshot reach the
 real store (H3), every write goes through the port (H4), and the rules read tracked columns
 only (H5). Say so when you report a pass.
 
-A BFS stopped at its cap tries no refused call, so a service that runs a call the model
-refuses passes. `run` then prints `warning[CodeCoverageIncomplete]` and still exits 0; raise
+A use case whose BFS stopped at its cap has no refused call on an existing row, so a service
+that runs a call the model refuses passes. `run` then prints `warning[CodeCoverageIncomplete]` and still exits 0; raise
 `conformance_states` in the table and run `codegen --code` again, or pass `--deny-incomplete`
 in CI to fail on it.
 

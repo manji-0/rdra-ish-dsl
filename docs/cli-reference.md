@@ -351,7 +351,7 @@ error[CodeObligationUnowned_Unique_Order_note]: no code owns the obligation Uniq
 | `CodePbtUnavailable` | error | `run`: with `--pbt`, a `[code.ts]`, `[code.rust]` or `[code.go]` table names no `pbt` or no table has one; in Go, a `pbt` that is no `_test.go` file beside the probe; or the model is outside the property test. |
 | `CodePbtError` | error | `run`: the property test failed with no case to replay (it threw), or passed and printed no `rdra-ish pbt: ok` line. |
 | `CodeUnimplemented` | warning; error with `--deny-incomplete` | `run`: the run passed, but calls reached the [unimplemented port](#the-unimplemented-port) (the message names their use cases and calls), or the run printed no line saying whether any did. |
-| `CodeCoverageIncomplete` | warning; error with `--deny-incomplete` | `run`: the BFS behind the traces stopped at `conformance_states`, so the moves past it are not run and no call on an existing row is tried as refused; or the traces leave refusals of the model untried, or never run a use case of the port. |
+| `CodeCoverageIncomplete` | warning; error with `--deny-incomplete` | `run`: the BFS of some use cases stopped at `conformance_states`, so their patterns past it are not run and none of their calls on an existing row is tried as refused; or the traces leave refusals of the model untried, or never run a use case of the port. |
 | `CodeObligationUnowned_<name>` | error | The obligation has no owner. |
 | `CodeObligationOwnerMissing_<name>` | error | Its owner names a file that does not exist. |
 | `CodeObligationUnknown_<name>` | warning | An owner names an obligation the model does not have. |
@@ -394,21 +394,28 @@ run of the same model. On `tests/fixtures/codegen/conformance.rdra`:
 ```
 coverage of [code.rust]: bounded conformance to the model, not equivalence
   bound: 1 row created per entity, Int 0..5
-  BFS: complete, 6 states; 6 reached by the traces' calls
-  moves: 5 of 5 run
-  refused calls: 13 tried (NotEnabled 10, NotFound 2, Rejected 1); interleaved commits: 7
+  BFS: complete, 4 cones of the use cases, 6 states in the largest; the traces pass 6 states
+  patterns: 5 run and 9 refused, every one of the model
+  refused calls: 11 tried (NotEnabled 8, NotFound 2, Rejected 1); interleaved commits: 7
   seeded at a reached state: 2 traces, each then one call (H1: seed and path agree)
   never refused: 1 (Place)
-  assumes: H1 the service answers from the tracked columns and the call alone; H2 every reachable call is tried; H3 seed and snapshot reach the real store; H4 every write goes through the port, one call one transaction; H5 the rules read tracked columns only
+  assumes: H1 the service answers from the tracked columns and the call alone; H2 what a call does depends on the cells the model has it read and write; H3 seed and snapshot reach the real store; H4 every write goes through the port, one call one transaction; H5 the rules read tracked columns only
   cannot show: writes outside the port, locking, races, external effects, liveness, who issues a capability, data outside the model
 ```
 
-When there is something to list, the `moves` line ends `; <n> left out (a tick, or a use case
-with no function: <what> <n>, ...)`, counted by use case (`a tick` for the clock), and a
+The `patterns` line counts what the traces cover. A pattern is a call, the values it reads and
+writes as they were before it, and what it leaves, or that the model refuses it; states that
+differ elsewhere are one pattern ([design](./design/conformance-patterns.md)). A cone is the
+part of the model that decides one or more use cases, and each has a BFS of its own. The line
+ends `; <n> traces vary the other rows` when the traces go on to run calls beside other
+values of the rows they do not touch.
+
+When there is something to list, a `left out (a tick, or a use case with no function):` line
+after the patterns names it (`a tick` for the clock), and a
 `not compared:` line after the refused calls names what the harness
 does not compare (a counted trigger, a proposition, a clock no function reads).
 
-- **Refused calls.** In each state the traces try every call the model refuses: each binding
+- **Refused calls.** The traces try every pattern of a call the model refuses: each binding
   of the use case's rows to the rows there (a created row on the lowest free slot, never
   when none is free), for every use case of the port. A row names the kind of refusal the
   functions give, and the service must refuse with it: `NotEnabled` when no function runs
@@ -418,7 +425,7 @@ does not compare (a counted trigger, a proposition, a clock no function reads).
   the counts). The first trace also calls, once, each use case over one existing row with
   no run mark or event, naming an id no row has: the service must refuse it with
   `NotFound`. `NotEnabled` does not pass there, and `NotFound` does not pass for a row that
-  exists. These calls are tried even when the BFS stopped at its cap, and do not count for
+  exists. These calls are tried even when a BFS stopped at its cap, and do not count for
   `never refused:`. A `StoreFailed` fails the run as a failure of the service, on any row.
 - **`untried refusals:`** counts the refusals no trace tries: those of a use case with more
   than 64 bindings in one state.
@@ -434,10 +441,10 @@ Ids are banded by entity: the `k`-th entity of the port numbers its rows from `1
 entity's id finds none.
 A passing run means bounded conformance: under H1 to H5, the safety rules the model verified
 over tracked columns hold for runs driven through the port, with at most that many rows
-created per entity. It does not mean the service is equivalent to the model. When the BFS
-stopped at its cap, the `BFS` line says `stopped at its cap of <N> states`, the refused calls
-are only the `NotFound` calls on rows that do not exist (`<n> tried, each on a row that does
-not exist`, or `none tried` when there are none), and stderr gets `warning[CodeCoverageIncomplete]`: a service that runs a
+created per entity. It does not mean the service is equivalent to the model. When a BFS
+stopped at its cap, the `BFS` line says `stopped at its cap of <N> states for <use cases>`,
+the traces try no refused call of those use cases but the `NotFound` calls on rows that do not
+exist, and stderr gets `warning[CodeCoverageIncomplete]`: a service that runs a
 call the model refuses passes such a suite. The same warning names untried refusals and
 use cases never run. The exit status does not change unless `--deny-incomplete` is given.
 Raise `conformance_states` and run `codegen --code` again to complete a capped suite. The statement describes the traces, so it is the same when `run` in the table
@@ -945,7 +952,7 @@ both.
 [code.rust]
 domain = "../service/src/domain.rs"
 traces = "../service/tests/traces.txt"
-conformance_states = 65536
+conformance_states = 262144
 
 [code.ts]
 domain = "../web/src/domain.ts"
@@ -969,7 +976,7 @@ Unique_Payment_Order = "../service/migrations/003_payment.sql"
 | `domain` | The file `codegen` writes for the language. |
 | `adapter` | In place of `domain`: the [model adapter](#the-model-adapter) (`codegen --adapter`). Needs `traces`. `fresh` then compares only this file, the traces, and the probe, so the project may rename and edit the domain code it took. |
 | `traces` | The conformance traces. With it, `domain` also holds the conformance port and harness (`--conformance`). |
-| `conformance_states` | `--conformance-states` of the traces. Default `65536`. |
+| `conformance_states` | `--conformance-states` of the traces. Default `262144`. |
 | `probe` | The file `codegen --code` (or `--probe`) writes: one line per use case stating that `service` implements its contract (`<UseCase>UseCase`). Rust: a file under the service crate's `tests/`. TypeScript: a `.ts` file in the project; `codegen --code` also writes `tsconfig.rdra.json` in `root`. Go: a `_test.go` in the service's package directory (`package <svc>_test`). `build` needs it. |
 | `service` | The type that implements the contracts. Rust: its path, `svc::service::Service`. TypeScript: its file relative to `rdra.toml`, `#`, and the exported type, `../web/src/order_service.ts#OrderService`. Go: `<import path>.<Type>`. |
 | `module` | Rust: the path of the generated module in the service's crate, `svc::domain`; the Rust probe needs it. Go: the import path of `domain`'s package; default: the service's import path moved as `domain`'s directory is from the probe's. |
@@ -2748,7 +2755,7 @@ going, and [Generated code style](./design/algebraic-codegen.md#generated-code-s
 | `--package <NAME>` | `domain` | Go only: the package name. Put the file in its own directory and finish it in another package, so only code outside it is kept from building a state. |
 | `--allow-failing` | off | Generate when `check` fails. The state types then narrow no column, there are no functions or rule checks, and each error is an obligation `NotMet_<error>`. |
 | `--conformance <FILE>` | none | On a model `check` passes, also print the conformance port and harness, and write the traces to `FILE`. |
-| `--conformance-states <N>` | `65536` | The most states the BFS behind the traces explores. After writing the traces, `codegen` prints their coverage statement on stderr (as [`check --code=run`](#what-a-run-covers) does), and `warning: <traces>: the conformance BFS stopped at its cap ...` when it stopped there. |
+| `--conformance-states <N>` | `262144` | The most states the BFS of each cone of the traces explores. A cone is the part of the model that decides one or more use cases. After writing the traces, `codegen` prints their coverage statement on stderr (as [`check --code=run`](#what-a-run-covers) does), and `warning: <traces>: the conformance BFS stopped at its cap ...` when it stopped there. |
 | `--no-seal` | off | `--lang ts` only (else exit 2). By default each state type has a property keyed by an unexported `unique symbol`, so code outside the module cannot write a state as an object literal (TS2741); a type assertion still gets around it. This leaves the property out. `--seal`, the option that asked for it before v6.0.0, is accepted and does nothing. |
 | `--check <FILE>` | none | Generate again and compare with `FILE` instead of printing. Not with `-o`. With `--conformance <TRACES>`, also compares the traces by hash. |
 | `--adapter` | off | Experimental, with `--conformance` only (else exit 2). Print the [model adapter](#the-model-adapter) in place of the domain code: plain data of the model's state and calls, `ModelAdapter`, and its harness. The traces are the same. Not with `--code`, `--probe`, `--no-seal` or `--verus`. |
@@ -2954,13 +2961,12 @@ while `Seed` runs (SQLite: `PRAGMA foreign_keys = OFF` around the inserts; a def
 still fails at the commit), or give the model a use case that creates the child after its parent so the warning goes away.
 The harness does not invent the missing parent, because the model's state has no such row.
 
-**Traces.** A text file from a BFS of the whole system at `check`'s bounds, taking every move
-of a use case with a function in as few traces as a greedy walk finds, and in each state
-trying every call the model refuses, with the kind it must fail with (`X <kind> <call>`, `-`
-for any kind; see [What a run covers](#what-a-run-covers)), and once a call on a row that
-does not exist (`X NotFound <call>`). A BFS that stops at `--conformance-states` covers only
-what it reached and tries no refusal of the model's states. The header says how
-many moves are covered and what the harness does not compare (a counted trigger, a comparison
+**Traces.** A text file of calls at `check`'s bounds, running every pattern of a use case with
+a function, trying every pattern the model refuses, with the kind it must fail with (`X <kind>
+<call>`, `-` for any kind; see [What a run covers](#what-a-run-covers)), and once a call on a row that
+does not exist (`X NotFound <call>`). A use case whose BFS stops at `--conformance-states` has
+only the patterns it found and tries no refusal on an existing row. The header says how
+many patterns are covered and what the harness does not compare (a counted trigger, a comparison
 proposition, the clock where no function takes the current time). The file opens `# rdra-ish conformance traces 5`, then a fingerprint
 line.
 

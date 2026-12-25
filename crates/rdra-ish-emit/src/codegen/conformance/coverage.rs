@@ -6,7 +6,11 @@
 use super::Traces;
 
 /// The assumptions the claim rests on, in one line.
-pub const ASSUMES: &str = "assumes: H1 the service answers from the tracked columns and the call alone; H2 every reachable call is tried; H3 seed and snapshot reach the real store; H4 every write goes through the port, one call one transaction; H5 the rules read tracked columns only";
+pub const ASSUMES: &str = "assumes: H1 the service answers from the tracked columns and the call alone; H2 what a call does depends on the cells the model has it read and write; H3 seed and snapshot reach the real store; H4 every write goes through the port, one call one transaction; H5 the rules read tracked columns only";
+
+fn plural(n: usize, what: &str) -> String {
+    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
+}
 
 /// What no run of the traces can show, in one line.
 pub const CANNOT_SHOW: &str = "cannot show: writes outside the port, locking, races, external effects, liveness, who issues a capability, data outside the model";
@@ -24,62 +28,63 @@ impl Traces {
             "  bound: {} {rows} created per entity{}, Int 0..{}",
             self.instances, self.more_rows, self.int_max
         ));
+        let cones = plural(self.cones, "cone");
         lines.push(if self.complete {
             format!(
-                "  BFS: complete, {} states; {} reached by the traces' calls",
+                "  BFS: complete, {cones} of the use cases, {} states in the largest; the traces pass {} states",
                 self.explored, self.states
             )
         } else {
             format!(
-                "  BFS: stopped at its cap of {} states; {} reached by the traces' calls",
-                self.cap, self.states
+                "  BFS: stopped at its cap of {} states for {}; {cones}, the traces pass {} states",
+                self.cap,
+                self.capped.join(", "),
+                self.states
             )
         });
-        let mut moves = format!("  moves: {} of {} run", self.covered, self.moves);
-        if self.left_out > 0 {
-            let by: Vec<String> = self
-                .left_out_by
-                .iter()
-                .map(|(what, n)| format!("{what} {n}"))
-                .collect();
-            moves.push_str(&format!(
-                "; {} left out (a tick, or a use case with no function: {})",
-                self.left_out,
-                by.join(", ")
+        let mut patterns = format!("  patterns: {} run", self.patterns);
+        if self.complete {
+            patterns.push_str(&format!(
+                " and {} refused, every one of the model",
+                self.refused_patterns
+            ));
+        } else {
+            patterns.push_str(&format!(
+                " and {} refused, every one the BFS found",
+                self.refused_patterns
             ));
         }
-        lines.push(moves);
-        lines.push(if self.complete {
-            let kinds: Vec<String> = self
-                .kinds
-                .iter()
-                .map(|(kind, n)| match *kind {
-                    "-" => format!("any kind {n}"),
-                    kind => format!("{kind} {n}"),
-                })
-                .collect();
-            let kinds = if kinds.is_empty() {
-                String::new()
-            } else {
-                format!(" ({})", kinds.join(", "))
-            };
-            format!(
-                "  refused calls: {} tried{kinds}; interleaved commits: {}",
-                self.refusals, self.interleavings
-            )
-        } else if self.refusals == 0 {
-            format!(
-                "  refused calls: none tried (the BFS stopped at its cap); interleaved commits: {}",
-                self.interleavings
-            )
+        if self.varied > 0 {
+            patterns.push_str(&format!(
+                "; {} vary the other rows",
+                plural(self.varied, "trace")
+            ));
+        }
+        lines.push(patterns);
+        if !self.left_out.is_empty() {
+            lines.push(format!(
+                "  left out (a tick, or a use case with no function): {}",
+                self.left_out.join(", ")
+            ));
+        }
+        let kinds: Vec<String> = self
+            .kinds
+            .iter()
+            .map(|(kind, n)| match *kind {
+                "-" => format!("any kind {n}"),
+                kind => format!("{kind} {n}"),
+            })
+            .collect();
+        let kinds = if kinds.is_empty() {
+            String::new()
         } else {
-            // A call on a row that does not exist is tried whatever the BFS reached.
-            format!(
-                "  refused calls: {} tried, each on a row that does not exist (the BFS stopped at its cap); interleaved commits: {}",
-                self.refusals, self.interleavings
-            )
-        });
-        if self.complete && self.untried.total() > 0 {
+            format!(" ({})", kinds.join(", "))
+        };
+        lines.push(format!(
+            "  refused calls: {} tried{kinds}; interleaved commits: {}",
+            self.refusals, self.interleavings
+        ));
+        if self.untried.total() > 0 {
             lines.push(format!("  untried refusals: {}", self.untried_parts()));
         }
         if self.untried.past_ceiling > 0 {
@@ -134,10 +139,12 @@ impl Traces {
         let mut why = Vec::new();
         if !self.complete {
             why.push(format!(
-                "the conformance BFS stopped at its cap of {} states: the moves past it are not run and no call on an existing row is tried as refused, so a service that runs a call the model refuses passes",
-                self.cap
+                "the conformance BFS stopped at its cap of {} states for {}: their patterns past it are not run and no call of theirs on an existing row is tried as refused, so a service that runs one the model refuses passes",
+                self.cap,
+                self.capped.join(", ")
             ));
-        } else if self.untried.total() > 0 {
+        }
+        if self.untried.total() > 0 {
             why.push(format!(
                 "the model refuses calls the traces do not try, {}: a service that runs one of them passes",
                 self.untried_parts()
@@ -161,20 +168,24 @@ mod tests {
         Traces {
             explored: 40,
             states: 37,
-            moves: 12,
-            covered: 12,
-            left_out: 3,
-            left_out_by: [("a tick".to_string(), 2), ("Audit".to_string(), 1)]
-                .into_iter()
-                .collect(),
+            patterns: 12,
+            refused_patterns: if complete { 8 } else { 2 },
+            left_out: vec!["Audit".to_string(), "a tick".to_string()],
             complete,
+            capped: if complete {
+                Vec::new()
+            } else {
+                vec!["Pay".to_string()]
+            },
+            cones: 3,
+            varied: 2,
             traces: 5,
             calls: 30,
-            refusals: if complete { 8 } else { 0 },
+            refusals: if complete { 8 } else { 2 },
             kinds: if complete {
                 [("NotEnabled", 6), ("Rejected", 2)].into_iter().collect()
             } else {
-                Default::default()
+                [("NotFound", 2)].into_iter().collect()
             },
             interleavings: 2,
             instances: 1,
@@ -192,8 +203,9 @@ mod tests {
             [
                 "coverage of [code.rust]: bounded conformance to the model, not equivalence",
                 "  bound: 1 row created per entity, Int 0..5",
-                "  BFS: complete, 40 states; 37 reached by the traces' calls",
-                "  moves: 12 of 12 run; 3 left out (a tick, or a use case with no function: Audit 1, a tick 2)",
+                "  BFS: complete, 3 cones of the use cases, 40 states in the largest; the traces pass 37 states",
+                "  patterns: 12 run and 8 refused, every one of the model; 2 traces vary the other rows",
+                "  left out (a tick, or a use case with no function): Audit, a tick",
                 "  refused calls: 8 tried (NotEnabled 6, Rejected 2); interleaved commits: 2",
                 "  not compared: the clock",
                 &format!("  {ASSUMES}"),
@@ -244,16 +256,15 @@ mod tests {
     }
 
     #[test]
-    fn a_capped_suite_says_no_refused_call_is_tried() {
+    fn a_capped_suite_names_the_use_cases_it_cuts() {
         let t = stats(false);
         let lines = t.coverage("[code.go]", &[]);
         assert!(lines.contains(
-            &"  BFS: stopped at its cap of 4096 states; 37 reached by the traces' calls"
+            &"  BFS: stopped at its cap of 4096 states for Pay; 3 cones, the traces pass 37 states"
                 .to_string()
         ));
         assert!(lines.contains(
-            &"  refused calls: none tried (the BFS stopped at its cap); interleaved commits: 2"
-                .to_string()
+            &"  refused calls: 2 tried (NotFound 2); interleaved commits: 2".to_string()
         ));
         assert!(!lines.iter().any(|l| l.contains("not compared")));
         let warning = t.incomplete("[code.go]").expect("a capped suite warns");

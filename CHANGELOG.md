@@ -94,6 +94,18 @@
 
 ### Changed
 
+- `codegen --conformance` covers every pattern of each use case: the call, the values it reads
+  and writes, and what it leaves, or that the model refuses it. Each use case is explored on
+  the part of the model that decides it, not on the whole model, so no sample reaches the state
+  cap any more, and the traces of clinic-ops go from 1.6 million calls (237 MB, 9 s) to 7,095
+  (3.7 MB, 0.8 s). Refused calls on existing rows are tried on every sample; the large ones had
+  none. States that differ only in rows a call does not touch are one pattern, so a service
+  that wrongly depends on such a row can pass more easily than before; extra traces vary those
+  rows. `--conformance-states` and `conformance_states` now cap each use case's exploration,
+  and default to 262,144. The coverage statement counts patterns in place of moves, and its
+  assumption H2 is reworded. The traces format is as it was, so a harness generated before
+  still reads them.
+  ([docs/design/conformance-patterns.md](docs/design/conformance-patterns.md))
 - **Breaking:** `--memory`, and `memory` in `rdra.toml`, is now a hard limit on the process, and
   there is none by default (#237). `check`, `states` and `refines` used to run within `6GiB` and
   `verify` within `20GiB`, counted over the stored states: a cone past it stopped and left its

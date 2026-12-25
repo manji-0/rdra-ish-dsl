@@ -458,9 +458,12 @@ fn the_model_port_keeps_run_marks_and_loads_related_rows() {
         .expect("runs tsc");
     assert!(tsc.status.success(), "{}", text(&tsc));
     let traces = std::fs::read_to_string(dir.join("traces.txt")).unwrap();
-    for row in ["X - Ship_2 101 201", "I 6 Ship_2 101 201 | Ship_2 101 201"] {
-        assert!(traces.contains(row), "no {row:?} in the traces");
-    }
+    let refused = "X - Ship_2 101 201";
+    assert!(traces.contains(refused), "no {refused:?} in the traces");
+    let interleaved = traces
+        .lines()
+        .any(|l| l.starts_with("I ") && l.ends_with(" Ship_2 101 201 | Ship_2 101 201"));
+    assert!(interleaved, "no two second steps interleave in the traces");
     let model = run(&dir, "model", "");
     assert_eq!(model["failure"], serde_json::Value::Null, "{model}");
     assert_eq!(model["runs"], 100, "{model}");

@@ -835,11 +835,12 @@ fn write_traces(path: &Path, text: &str, traces: &Traces, unchecked: &[String]) 
     }
     fs::write(path, text).with_context(|| format!("failed to write {}", path.display()))?;
     eprintln!(
-        "wrote {}: {} of {} moves in {} traces, {} refused calls, {} interleaved commits{}",
+        "wrote {}: {} patterns run and {} refused in {} traces, {} calls, {} refused calls, {} interleaved commits{}",
         shown(path),
-        traces.covered,
-        traces.moves,
+        traces.patterns,
+        traces.refused_patterns,
         traces.traces,
+        traces.calls,
         traces.refusals,
         traces.interleavings,
         if traces.complete {
