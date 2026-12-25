@@ -25,7 +25,7 @@ const NODE: &str = "22.18";
 const TSCONFIG: &str = "tsconfig.rdra.json";
 
 /// An import specifier of `to` from a file in `from`: `./x.ts`, `../x.ts`.
-pub(super) fn specifier(from: &Path, to: &Path) -> String {
+pub(crate) fn specifier(from: &Path, to: &Path) -> String {
     let rel = relative(from, to);
     if rel.starts_with("../") {
         rel
@@ -35,7 +35,7 @@ pub(super) fn specifier(from: &Path, to: &Path) -> String {
 }
 
 /// `path` without `.` and `..` components, so two spellings of one file compare equal.
-pub(super) fn normal(path: &Path) -> PathBuf {
+pub(crate) fn normal(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for c in path.components() {
         match c {
@@ -93,7 +93,7 @@ impl TypeScript {
             "rdra-ish codegen {} --replay -",
             crate::next::shell_word(&model)
         );
-        let module = specifier(&dir, &normal(&t.path(t.target.code_file())));
+        let module = specifier(&dir, &normal(&t.path(t.target.harness_file())));
         let pbt = rdra_ish_emit::codegen::ts_pbt::generate(domain, &module, &replay);
         let new = t
             .target
@@ -171,7 +171,7 @@ impl Backend for TypeScript {
             .unwrap_or_else(|| format!("new service.{ty}()"));
         let binding = ProbeBinding {
             service: format!("{}#{ty}", specifier(&probe_dir, &service_file)),
-            module: specifier(&probe_dir, &normal(&t.path(t.target.code_file()))),
+            module: specifier(&probe_dir, &normal(&t.path(t.target.harness_file()))),
             conformance: traces.map(|traces| (new, traces)),
             package: None,
             stores: super::skeletons::test_db(t),

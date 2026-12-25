@@ -14,6 +14,7 @@ pub mod conformance;
 mod go;
 pub mod go_pbt;
 mod go_port;
+pub mod harness;
 mod intent;
 /// The test the Go probe holds when bound to traces: `check --code=run` runs it.
 pub use go_port::CONFORMANCE_TEST as GO_CONFORMANCE_TEST;

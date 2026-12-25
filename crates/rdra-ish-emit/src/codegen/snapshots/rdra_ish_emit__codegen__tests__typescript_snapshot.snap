@@ -827,7 +827,7 @@ export type PlaceUseCase = {
   readonly commitPlace: (write: PlaceResult) => Promise<Result<void, PlaceError>>;
 };
 
-// ── The unimplemented port: extend it to build before every member exists ──
+// ── Unfinished code: what it fails with ──
 
 /**
  * What the members of `UnimplementedConformancePort` reject with: the service has not implemented the call
@@ -840,6 +840,8 @@ export class Unimplemented extends globalThis.Error {
     this.name = "Unimplemented";
   }
 }
+
+// ── The unimplemented port: extend it to build before every member exists ──
 
 /**
  * The `prepare*` and `commit*` members of every contract, each rejecting with `Unimplemented`.

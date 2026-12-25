@@ -18,6 +18,13 @@ impl OrderStore for Tx<'_> {
         Ok(free)
     }
 
+    fn next_order_id(&mut self) -> Result<OrderId, DbError> {
+        // The deleted ids count too: `insert_order` refuses them.
+        let ids = (self.data.orders.iter().map(|r| r.id)).chain(self.data.gone.iter().copied());
+        let last = ids.map(|id| id.get()).max().unwrap_or(0);
+        Ok((last + i64::from(!fault("taken-id"))).into())
+    }
+
     fn update_order(&mut self, row: &OrderRow, from: OrderStatus) -> Result<bool, DbError> {
         let still =
             |r: &&mut OrderRow| r.id == row.id && (r.status == from || fault("blind-write"));

@@ -1136,6 +1136,10 @@ mod at_most_one;
 mod declared_index;
 mod no_overlap;
 mod reads;
+mod stores;
+
+pub use stores::StoreTables;
+pub(crate) use stores::{StoreColumn, StoreTable};
 
 #[cfg(test)]
 mod tests;

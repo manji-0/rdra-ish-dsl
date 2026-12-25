@@ -41,6 +41,7 @@ new = "svc.New()"
 | `pbt` | Experimental: the property test `codegen --code` writes and `check --code=run` runs (`code-check.md`). TypeScript, a `.ts` file; Rust, a `.rs` file under the crate's `tests/`; Go, a `_test.go` beside `probe`. Needs `domain`, `traces`, and `service`, so not with `adapter`; in Rust also `module` and `new`; in Go also `probe`. |
 | `pbt_cases`, `pbt_seed` | The number of generated cases (default 200) and their seed (default 0). Need `pbt`. |
 | `skeletons` | Experimental: a directory for the files you write once, a store per entity and the open values per use case; the rest of the service layer is generated ([The skeletons](#the-skeletons)). |
+| `stores` | Experimental: `"memory"`, `"postgres"` or `"sqlite"` generates the stores and the database of `skeletons` too. |
 | `adapter` | In place of `domain`, with `traces`: for a project that renamed or rewrote the domain code it took, a file of plain data with the `ModelAdapter` interface the service implements over its own code. `fresh` then leaves the domain code alone. |
 
 `[code.typescript]` is another spelling of `[code.ts]`. An unknown key fails every loading
@@ -96,8 +97,8 @@ checked range is an error.
   transition function and `fromRow` make a state, so a call from a wrong state does not
   compile. A rule narrows a nullable column in a state (`invariant(..).when(status == paid)
   .then(paid_at == present)` makes `paid_at` present there).
-- A use case gets one transition function per combination of its rows' source states. It
-  takes the rows, then one input per value the model leaves open (a `present`, a chosen
+- A use case gets one transition function per combination of its rows' source states; a
+  row it only takes the id of, such as a parent, is taken in any state. It takes the rows, then one input per value the model leaves open (a `present`, a chosen
   variation, a created row's free column, a date the model gives as a number).
 - A condition that compares a `Date` or `DateTime` column with `now` makes the function and its
   contract take the current time, `now`. Read the clock once per call, in the caller, and pass
@@ -243,6 +244,12 @@ stores of the section above. The domain code then holds `execute<UseCase>` for e
 
 Leave out `service`, `new` and `module`: they default to the port in `db`. In Go put `probe` in
 the same directory. `skeletons` is not the directory of `domain`, and does not go with `adapter`.
+Set `stores = "memory"` while there is no database yet, and `"postgres"` or `"sqlite"` for one with the
+tables of `export --kind sql`: `codegen --code` then generates every store, and `db` is complete, so
+only the values functions are left. Over a database, add the driver `db` imports, run the statements
+of `storeTables` in the migration, and set `TEST_DATABASE_URL` for `check --code=run` on PostgreSQL.
+Without the key it writes a file for
+each store to fill in.
 A service calls `execute<UseCase>` for a use case with no file. Do not begin a transaction or
 load the rows again in a values function: it runs inside `execute<UseCase>`, with the rows and
 the stores in its arguments.

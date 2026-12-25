@@ -231,12 +231,12 @@ func (sv *service) PrepareAddStudent(_ context.Context, id domain.StudentId) (do
 	return domain.AddStudent(id)
 }
 
-func (sv *service) PrepareBook(_ context.Context, id domain.CourseId, no int64, room string) (domain.BookOutcome, error) {
+func (sv *service) PrepareBook(_ context.Context, id domain.CourseId, no int64, room string) (domain.BookResult, error) {
 	c, err := sv.course(id, "Book")
 	if err != nil {
-		return domain.BookOutcome{}, err
+		return domain.BookResult{}, err
 	}
-	return domain.RunBook(c, no, room)
+	return domain.Book(c, no, room)
 }
 
 func (sv *service) PrepareCancel(_ context.Context, id domain.SlotId) (domain.CancelResult, error) {
@@ -247,16 +247,16 @@ func (sv *service) PrepareCancel(_ context.Context, id domain.SlotId) (domain.Ca
 	return domain.Cancel(s)
 }
 
-func (sv *service) PrepareEnroll(_ context.Context, student domain.StudentId, course domain.CourseId) (domain.EnrollOutcome, error) {
+func (sv *service) PrepareEnroll(_ context.Context, student domain.StudentId, course domain.CourseId) (domain.EnrollResult, error) {
 	s, ok := sv.s.rows[student].(domain.Student)
 	if !ok {
-		return domain.EnrollOutcome{}, notFound("Enroll", "Student", student)
+		return domain.EnrollResult{}, notFound("Enroll", "Student", student)
 	}
 	c, err := sv.course(course, "Enroll")
 	if err != nil {
-		return domain.EnrollOutcome{}, err
+		return domain.EnrollResult{}, err
 	}
-	return domain.RunEnroll(s, c)
+	return domain.Enroll(s, c)
 }
 
 // PrepareGreet checks the row, then the core, then the raise: the model's order.
@@ -333,13 +333,13 @@ func (sv *service) CommitDrop(ctx context.Context, w domain.DropOutcome) error {
 func (sv *service) CommitAddStudent(ctx context.Context, w domain.AddStudentResult) error {
 	return sv.commit(ctx, w)
 }
-func (sv *service) CommitBook(ctx context.Context, w domain.BookOutcome) error {
+func (sv *service) CommitBook(ctx context.Context, w domain.BookResult) error {
 	return sv.commit(ctx, w)
 }
 func (sv *service) CommitCancel(ctx context.Context, w domain.CancelResult) error {
 	return sv.commit(ctx, w)
 }
-func (sv *service) CommitEnroll(ctx context.Context, w domain.EnrollOutcome) error {
+func (sv *service) CommitEnroll(ctx context.Context, w domain.EnrollResult) error {
 	return sv.commit(ctx, w)
 }
 func (sv *service) CommitGreet(ctx context.Context, w domain.GreetOutcome) error {

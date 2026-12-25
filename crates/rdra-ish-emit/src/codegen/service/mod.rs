@@ -10,7 +10,7 @@ pub(super) mod ts;
 
 use super::ir::{
     Assigned, ContractDecl, DomainModel, Expected, Expr, Field, FieldType, FnDecl, InputType,
-    OutKind, PortDecl, PortEntity, PortMethod, RecordDecl, SumDecl, VariantDecl,
+    OutKind, PortDecl, PortEntity, PortMethod, RecordDecl, Scalar, SumDecl, VariantDecl,
 };
 
 /// The names the service layer declares once per module, claimed after the model's names.
@@ -25,6 +25,9 @@ const NAMES: [&str; 8] = [
     // TypeScript's stand-in for a function of a skeleton nobody has written.
     "Unwritten",
 ];
+
+/// The section of what only tests call.
+const TESTS: &str = "// ── Service tests: what checks the stores and the transactions ──\n\n";
 
 /// Everything the printers print the service layer from.
 pub(super) struct Service<'d> {
@@ -45,6 +48,8 @@ pub(super) struct EntityStore<'d> {
     pub finders: Vec<&'d Field>,
     pub update: bool,
     pub delete: bool,
+    /// Whether some action creates a row whose id the store numbers ([`ActionPlan::numbered`]).
+    pub numbers: bool,
     /// Whether some write of a state entity names no state the row must still be in: a later
     /// step of a split use case, which has its row's run mark alone.
     pub unread: bool,
@@ -99,9 +104,31 @@ pub(super) struct ActionPlan<'d> {
     /// record.
     pub sources: Vec<Option<Vec<&'d str>>>,
     pub lists: Vec<RowList>,
+    /// The inputs that are the id of a row it creates: the store numbers one the service leaves
+    /// out.
+    pub numbered: Vec<Numbered<'d>>,
+}
+
+/// The input that is a new row's id, and the entity of the row.
+pub(super) struct Numbered<'d> {
+    /// snake_case, as the port method names it.
+    pub input: &'d str,
+    pub entity: &'d str,
 }
 
 impl<'d> ActionPlan<'d> {
+    /// The entity whose store numbers the input `name`.
+    pub fn numbered_by(&self, name: &str) -> Option<&'d str> {
+        (self.numbered.iter())
+            .find(|n| n.input == name)
+            .map(|n| n.entity)
+    }
+
+    /// Whether the store can give every value the model leaves open.
+    pub fn all_numbered(&self) -> bool {
+        self.method.choices.is_empty() && self.numbered.len() == self.method.inputs.len()
+    }
+
     /// The states row `r` may be in, when they are not all its entity has.
     pub fn narrowed(&self, domain: &'d DomainModel, r: usize) -> Option<Vec<&'d VariantDecl>> {
         let states = self.sources[r].as_ref()?;
@@ -291,6 +318,7 @@ pub(super) fn service(domain: &DomainModel) -> Option<Service<'_>> {
                     .expect("every method is of a contract"),
                 sources: sources(&fns),
                 lists: lists(port, &fns),
+                numbered: numbered(domain, port, method, &fns),
                 fns,
             }
         })
@@ -306,6 +334,7 @@ pub(super) fn service(domain: &DomainModel) -> Option<Service<'_>> {
                 finders: Vec::new(),
                 update: false,
                 delete: false,
+                numbers: (actions.iter().flat_map(|a| &a.numbered)).any(|n| n.entity == e.entity),
                 unread: false,
             };
             let lists = actions.iter().flat_map(|a| &a.lists);
@@ -348,6 +377,63 @@ pub(super) fn service(domain: &DomainModel) -> Option<Service<'_>> {
         entities,
         actions,
     })
+}
+
+/// The inputs of `method` that every function writes to the id column of a row it creates. A key
+/// over several columns, and one that is another entity's id, name something the store cannot
+/// make up.
+fn numbered<'d>(
+    domain: &DomainModel,
+    port: &'d PortDecl,
+    method: &'d PortMethod,
+    fns: &[&FnDecl],
+) -> Vec<Numbered<'d>> {
+    let creates = |f: &FnDecl, input: &str, e: &PortEntity| {
+        let at = f.inputs.iter().position(|i| i.name == input);
+        f.outputs.iter().any(|o| match &o.kind {
+            OutKind::Row { ty, fields, .. } => {
+                let of = (domain.sums.iter())
+                    .find(|s| s.variants.iter().any(|v| v.name == *ty))
+                    .map_or_else(
+                        || {
+                            e.ty == *ty
+                                || domain
+                                    .record_with_row(&e.entity)
+                                    .is_some_and(|r| r.name == *ty)
+                        },
+                        |s| s.entity == e.entity,
+                    );
+                of && f.expected(o) == Expected::Absent
+                    && fields.iter().any(|(field, value)| {
+                        e.key.column().is_some_and(|k| k.wire == field.wire)
+                            && matches!(value, Assigned::Input { input, .. } if Some(*input) == at)
+                    })
+            }
+            OutKind::Deleted { .. } => false,
+        })
+    };
+    (method.inputs.iter())
+        .filter(|i| !i.nullable)
+        .filter_map(|i| {
+            let FieldType::Id(ty) = &i.ty else {
+                return None;
+            };
+            let own = |e: &PortEntity| {
+                (domain.ids.iter()).any(|id| id.name == *ty && id.entity == e.entity)
+            };
+            // A store counts in numbers or their text: no other key has a next one.
+            if !matches!(domain.id_repr(ty), Scalar::Int | Scalar::String) {
+                return None;
+            }
+            let e = (port.entities.iter()).find(|e| own(e))?;
+            fns.iter()
+                .all(|f| creates(f, &i.name, e))
+                .then_some(Numbered {
+                    input: &i.name,
+                    entity: &e.entity,
+                })
+        })
+        .collect()
 }
 
 /// Whether `ty` is the record of the store's entity, or one of its states.
@@ -695,6 +781,11 @@ pub(super) fn value_docs(a: &ActionPlan<'_>) -> Vec<String> {
             "The current time: read the clock once per call.".to_string()
         } else if to.is_empty() {
             "Read by the conditions.".to_string()
+        } else if a.numbered_by(&i.name).is_some() {
+            format!(
+                "Written to {}. The store numbers one that is left out.",
+                to.join(", ")
+            )
         } else {
             format!("Written to {}.", to.join(", "))
         }

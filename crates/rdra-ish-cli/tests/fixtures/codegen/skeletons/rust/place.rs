@@ -1,5 +1,5 @@
 use super::db::Database;
-use crate::domain::{execute_place, AccountId, OrderId, PlaceError, PlaceResult, PlaceValues};
+use crate::domain::{execute_place, AccountId, PlaceError, PlaceResult, PlaceValues};
 
 /// The use case's errors, and one of the service's own.
 #[derive(Debug)]
@@ -17,10 +17,12 @@ impl From<PlaceError> for Refused {
 pub fn place(
     db: &mut Database,
     account: AccountId,
-    order: Option<OrderId>,
+    open: bool,
 ) -> Result<PlaceResult, Refused> {
     execute_place(db, account, |_, _| {
-        let order_id = order.ok_or(Refused::Closed)?;
-        Ok(PlaceValues { order_id })
+        if !open {
+            return Err(Refused::Closed);
+        }
+        Ok(PlaceValues { order_id: None })
     })
 }

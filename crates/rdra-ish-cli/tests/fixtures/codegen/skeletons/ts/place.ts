@@ -1,9 +1,9 @@
 import {
   type AccountId,
   type Db,
-  type OrderId,
   type PlaceError,
   type PlaceResult,
+  type PlaceValues,
   type Result,
   executePlace,
 } from "../domain.ts";
@@ -15,9 +15,9 @@ export type Closed = Readonly<{ kind: "Closed" }>;
 export function place(
   db: Db<DbError>,
   args: Readonly<{ parentAccount: AccountId }>,
-  order: OrderId | null,
+  open: boolean,
 ): Promise<Result<PlaceResult, PlaceError | Closed>> {
-  return executePlace(db, args, async (): Promise<Result<{ orderId: OrderId }, Closed>> =>
-    order === null ? { ok: false, error: { kind: "Closed" } } : { ok: true, value: { orderId: order } },
+  return executePlace(db, args, async (): Promise<Result<PlaceValues, Closed>> =>
+    open ? { ok: true, value: {} } : { ok: false, error: { kind: "Closed" } },
   );
 }

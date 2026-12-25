@@ -23,6 +23,7 @@ crate may change in any release.
 | `codegen ... --adapter` | With `--conformance`: prints the model adapter in place of the domain code. | [The model adapter](./cli-reference.md#the-model-adapter) |
 | `codegen ... --lang rust --verus <DIR>` | Also writes a Verus crate to `DIR`. | [`codegen`](./cli-reference.md#codegen) |
 | `codegen <INPUTS> --format json` | Prints the contract the code is generated from, as data. | [The JSON contract](./cli-reference.md#the-json-contract) |
+| `codegen <INPUTS> --init <LANG>` | Writes a `[code.<lang>]` table to `rdra.toml` to start from, and prints what to run next. | [The code tables](./cli-reference.md#the-code-tables) |
 | `codegen <INPUTS> --code` | Writes every file the `[code.<lang>]` tables of `rdra.toml` name: domain code (or adapter), traces, probe. `--probe` writes only the probes. | [The code tables](./cli-reference.md#the-code-tables) |
 | `codegen ... --check <FILE>` | Generates again and compares the text with `FILE`, ignoring the fingerprint line, which names the cause of a difference. | [`codegen`](./cli-reference.md#codegen) |
 | `check <INPUTS> --code[=fresh\|build\|run]` | Checks the service code the `[code]` tables name: the files are fresh, the probe compiles, the conformance test passes. `--deny-incomplete`, `--mutants` and `--mutant-seed` go with `run`. | [`check --code`](./cli-reference.md#check---code) |
@@ -47,6 +48,7 @@ With `--code`, the `[code.<lang>]` table decides the paths, relative to `rdra.to
 |---|---|
 | `domain` (or `adapter`) | The domain code (or the model adapter). |
 | `traces` | The conformance traces, a text file. With it, `domain` also holds the port and the harness. |
+| `harness` | The port of the store, the harness and the tests of the service layer, taken out of `domain` into a file of their own. See [The harness in its own file](#the-harness-in-its-own-file). |
 | `probe` | One line per use case that states `service` implements its contract, and the conformance test. Rust: a file under the crate's `tests/`. TypeScript: a `.ts` file, plus `tsconfig.rdra.json` in `root`. Go: a `_test.go` in the service's package. |
 
 For example, this table:
@@ -206,6 +208,9 @@ pub fn pay(order: OrderPending, order_paid_at: DateTime) -> ::core::result::Resu
 }
 ```
 
+A row the use case only takes the id of, such as the parent of the row it creates, is taken in any
+state: a function per state of it would differ in that type alone.
+
 `Cancel` gets `cancel_from_pending` and `cancel_from_paid`. A dispatcher (`run_cancel`) takes
 an `Order` in any state, calls the function of its state, or returns `NotEnabled`. Each
 record and state type gets a rule check (`rule_violations`), which names the entity-local
@@ -312,8 +317,8 @@ its actions has:
   lifecycle column or a created row's own key after the use case; an ordering comparison with
   a number on a column that is not an `Int`; a condition atom or a guard of a form the
   generator does not print.
-- **Size.** More than 16 functions, one per combination of its rows' source states that its
-  conditions allow, or more than 16 choices among its arms.
+- **Size.** More than 16 functions, one per combination of the source states that make a
+  difference to it and that its conditions allow, or more than 16 choices among its arms.
 - **No reachable source.** The verified model never runs it from any combination of source
   states.
 
@@ -363,6 +368,22 @@ is what `<row>_expected` names (`UPDATE .. WHERE id = ? AND status = ?`).
 With `--conformance` (or `traces` in the table), the code also holds `ConformancePort`, which
 is every contract plus `seed` (empty the store, store a state) and `snapshot` (return every
 row, run mark and read raise). It also holds the harness, `conform` / `Conform`.
+
+#### The harness in its own file
+
+`harness = "<file>"` in the table moves that code out of `domain`: the conformance port and its
+harness, the port that answers "not implemented" (`UnimplementedPort`), and, with `skeletons`,
+`servicePort` and `checkStores`. The domain file then holds what the service runs, and the
+harness file what only its tests run.
+
+- **TypeScript**: `domain` no longer exports these names. Import them from the harness file, which
+  exports everything of `domain` too. `domain` exports a few names the harness needs, each marked
+  `For the harness.`
+- **Rust**: `domain` declares the file as a module and re-exports it, so every path stays as it was.
+- **Go**: the file is one more of `domain`'s package, so it must be in the same directory, and
+  every name stays as it was.
+
+#### The traces
 
 The traces are a text file of calls on the model at `check`'s bounds. They run every *pattern*
 of a use case that has a function: a call, the values it reads and writes as they were before,
@@ -452,6 +473,8 @@ function per use case that returns the open values, and a store per entity. A se
 call on the rows it loaded there, or in the `allow` of a use case that leaves nothing open. See
 [The skeletons](./cli-reference.md#the-skeletons), and
 [the design](./design/codegen-skeletons.md) for the choices and limits.
+`stores` generates the stores too, over the memory of the process, PostgreSQL or SQLite, so only the
+open values are left to write ([Generated stores](./cli-reference.md#generated-stores)).
 
 ### The Verus crate
 

@@ -85,6 +85,9 @@ pub struct CodeTarget {
     pub adapter: Option<PathBuf>,
     /// The conformance traces; with it the domain code holds the harness.
     pub traces: Option<PathBuf>,
+    /// The conformance harness, and the tests of the stores, in a file of their own: `domain`
+    /// then holds what the service runs. Needs `traces`. In Go, in the directory of `domain`.
+    pub harness: Option<PathBuf>,
     /// `--conformance-states` of the traces.
     pub conformance_states: Option<usize>,
     /// The probe `codegen` writes: one line per use case stating that `service` implements it.
@@ -118,6 +121,9 @@ pub struct CodeTarget {
     /// The directory of the hand-written files of the service layer: `codegen --code` writes
     /// the ones that are missing and changes none that is there.
     pub skeletons: Option<PathBuf>,
+    /// The database `codegen --code` writes the stores for, in place of a hand-written file per
+    /// entity. Needs `skeletons`.
+    pub stores: Option<StoreKind>,
     /// TypeScript: the project's tsconfig that the generated `tsconfig.rdra.json` extends.
     /// Default: `tsconfig.json` in `root`, when it exists.
     pub tsconfig: Option<PathBuf>,
@@ -132,6 +138,18 @@ pub struct CodeTarget {
     pub pbt_seed: Option<u32>,
 }
 
+/// What the generated stores keep their rows in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StoreKind {
+    /// The memory of the process: empty at each start.
+    Memory,
+    /// PostgreSQL, over the tables `export --kind sql --dialect postgres` writes.
+    Postgres,
+    /// SQLite, over the tables `export --kind sql --dialect sqlite` writes.
+    Sqlite,
+}
+
 impl CodeTarget {
     /// The generated code file: `adapter`, else `domain`. A table with neither is refused
     /// before any command reads it ([`CodeTarget::problem`]).
@@ -140,6 +158,11 @@ impl CodeTarget {
             .as_deref()
             .or(self.domain.as_deref())
             .unwrap_or(Path::new(""))
+    }
+
+    /// The file a test imports the harness from: `harness`, else [`CodeTarget::code_file`].
+    pub fn harness_file(&self) -> &Path {
+        self.harness.as_deref().unwrap_or(self.code_file())
     }
 
     /// What is wrong with the table's choice of code file, when something is.
@@ -151,6 +174,20 @@ impl CodeTarget {
             }
             (None, Some(_)) if self.traces.is_none() => {
                 Some("names `adapter` without `traces`: the adapter drives the traces")
+            }
+            (_, _) if self.harness.is_some() && (self.traces.is_none() || self.adapter.is_some()) => {
+                Some("names `harness` without `domain` and `traces`: it is the part of `domain` that runs the traces")
+            }
+            _ if self.stores.is_some() && self.skeletons.is_none() => {
+                Some("names `stores` without `skeletons`: the stores are written there")
+            }
+            _ if self.asynchronous == Some(true)
+                && matches!(self.stores, Some(StoreKind::Postgres | StoreKind::Sqlite)) =>
+            {
+                Some("names a database as `stores` with `async = true`: only `\"memory\"` has async stores; write the others by hand")
+            }
+            (Some(domain), None) if self.harness.as_ref() == Some(domain) => {
+                Some("names one file as `domain` and `harness`")
             }
             (None, Some(_)) if self.skeletons.is_some() => {
                 Some("names `adapter` and `skeletons`: the skeletons are written against the domain code")

@@ -442,6 +442,7 @@ impl ActionCx<'_> {
                 ty: picked[p].ty.clone(),
                 fields: picked[p].fields.clone(),
                 always_null: picked[p].always_null.clone(),
+                any_state: false,
             });
         }
         (rows, row_of)

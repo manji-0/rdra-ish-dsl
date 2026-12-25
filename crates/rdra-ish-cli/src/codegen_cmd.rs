@@ -16,14 +16,16 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Context, Result};
 use rdra_ish_core::fingerprint;
 use rdra_ish_core::lifecycle::{Bounds, Scope, Severity};
-use rdra_ish_core::project::{CodeTarget, Manifest};
+use rdra_ish_core::project::{CodeTarget, Manifest, StoreKind};
 use rdra_ish_core::{format_location, ResolvedProgram, SemanticModel};
 use rdra_ish_emit::codegen::conformance::replay::{Replayed, Verdict};
 use rdra_ish_emit::codegen::conformance::{Traces, DEFAULT_STATES};
 use rdra_ish_emit::codegen::ir::DomainModel;
+use rdra_ish_emit::codegen::skeleton::Stores;
 use rdra_ish_emit::codegen::{
     generate_all, generate_json, Ceilings, CheckStatus, CodegenError, JsonSlice, Lang, Options,
 };
+use rdra_ish_emit::sql::{Dialect, StoreTables};
 use rdra_ish_syntax::ast::Kind;
 
 use crate::cli::CodegenLang;
@@ -51,6 +53,11 @@ pub(crate) struct Request {
     pub asynchronous: bool,
     /// The service layer the hand-written files are called by (`[code.<lang>] skeletons`).
     pub skeletons: bool,
+    /// What the generated stores are over (`[code.<lang>] stores`).
+    pub stores: Option<StoreKind>,
+    /// The harness goes to a file of its own (`[code.<lang>] harness`): how that file and the
+    /// domain code name each other (`codegen::harness::split`).
+    pub harness: Option<String>,
     /// The code is the model adapter (`--adapter`, `[code.<lang>] adapter`), not the domain.
     pub adapter: bool,
     /// The inputs as the header names them.
@@ -63,10 +70,13 @@ pub(crate) struct Request {
 /// (stamped too).
 pub(crate) struct Generated {
     pub code: String,
+    /// The harness, stamped, when it is a file of its own.
+    pub harness: Option<String>,
     pub traces: Option<(String, Traces)>,
     pub model_hash: String,
     /// The domain model the code was printed from (its contracts); none for JSON.
     pub domain: Option<DomainModel>,
+    pub stores: Stores,
 }
 
 /// The model loaded for generating, with the hash of its source text.
@@ -162,6 +172,8 @@ pub fn run_codegen(args: CodegenArgs<'_>) -> Result<()> {
         serde: false,
         asynchronous: false,
         skeletons: false,
+        stores: None,
+        harness: None,
         adapter: args.adapter,
         model_path: args
             .inputs
@@ -478,9 +490,11 @@ pub(crate) fn generate(loaded: &Loaded, request: &Request) -> Result<Generated> 
     if request.json {
         return Ok(Generated {
             code: generate_json(model, &options, &site).map_err(in_manifest)?,
+            harness: None,
             traces: None,
             model_hash,
             domain: None,
+            stores: Stores::ByHand,
         });
     }
     let generated = generate_all(model, &options, &site).map_err(in_manifest)?;
@@ -489,13 +503,31 @@ pub(crate) fn generate(loaded: &Loaded, request: &Request) -> Result<Generated> 
     } else {
         generated.code
     };
+    let (code, harness) = match &request.harness {
+        Some(path) => {
+            let (code, harness) = rdra_ish_emit::codegen::harness::split(request.lang, &code, path);
+            (code, Some(stamp(&harness, &model_hash)))
+        }
+        None => (code, None),
+    };
+    let over = |dialect| StoreTables::new(model, dialect).map(Stores::Database);
+    let stores = match request.stores {
+        None => Ok(Stores::ByHand),
+        Some(StoreKind::Memory) => Ok(Stores::Memory),
+        Some(StoreKind::Postgres) => over(Dialect::Postgres),
+        Some(StoreKind::Sqlite) => over(Dialect::Sqlite),
+    };
+    let stores =
+        stores.map_err(|why| anyhow::anyhow!("`stores`: {why}: write the stores by hand"))?;
     Ok(Generated {
         code: stamp(&code, &model_hash),
+        harness,
         traces: generated
             .traces
             .map(|t| (stamp_traces(&t.text, &model_hash), t)),
         model_hash,
         domain: Some(generated.domain),
+        stores,
     })
 }
 
@@ -678,6 +710,16 @@ pub(crate) fn configured_request(
         serde: lang == Lang::Rust && target.serde.unwrap_or(false),
         asynchronous: lang == Lang::Rust && target.asynchronous.unwrap_or(false),
         skeletons: target.skeletons.is_some(),
+        stores: target.stores,
+        harness: target.harness.as_ref().map(|harness| {
+            let at = |p: &Path| crate::code_check::ts::normal(&manifest.dir().join(p));
+            let (domain, harness) = (at(target.code_file()), at(harness));
+            let dir = |p: &Path| p.parent().map(Path::to_path_buf).unwrap_or_default();
+            match lang {
+                Lang::TypeScript => crate::code_check::ts::specifier(&dir(&harness), &domain),
+                _ => crate::paths::relative(&dir(&domain), &harness),
+            }
+        }),
         adapter: target.adapter.is_some(),
         model_path: inputs
             .iter()
@@ -704,6 +746,9 @@ fn write_configured(loaded: &Loaded, inputs: &[PathBuf], probe_only: bool) -> Re
         let dir = manifest.dir();
         if !probe_only {
             write_file(&dir.join(target.code_file()), &generated.code)?;
+            if let (Some(path), Some(text)) = (&target.harness, &generated.harness) {
+                write_file(&dir.join(path), text)?;
+            }
             if let (Some(path), Some((text, stats))) = (&target.traces, &generated.traces) {
                 write_traces(&dir.join(path), text, stats, unchecked(&generated))?;
             }
@@ -776,6 +821,19 @@ pub(crate) fn code_manifest(manifest: Option<&Manifest>) -> Result<&Manifest> {
                 if target.pbt.is_some() && (target.adapter.is_some() || target.traces.is_none()) {
                     bail!(
                         "[code.{name}] in {}: `pbt` needs `domain` and `traces`: the property test runs the domain code's harness",
+                        shown(&manifest.path)
+                    );
+                }
+                let dir =
+                    |p: &Path| crate::code_check::ts::normal(p.parent().unwrap_or(Path::new("")));
+                if name == "go"
+                    && (target.harness.as_ref()).is_some_and(|h| {
+                        dir(h) != dir(target.code_file())
+                            || h.to_string_lossy().ends_with("_test.go")
+                    })
+                {
+                    bail!(
+                        "[code.go] in {}: `harness` is a file of the package of `domain` that is no `_test.go`: the probe imports both",
                         shown(&manifest.path)
                     );
                 }

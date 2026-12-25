@@ -31,7 +31,10 @@ slow-timeout = "10s"
 # A pull request that touches codegen runs them.
 #
 # codegen_skeletons' three tests that fill the skeletons in run `check --code` five times each: 3
-# to 10 s here on warm caches.
+# to 10 s here on warm caches. Its three `_runs_with_a_harness_file` tests build and run one such
+# service each: 3 to 10 s here. Its `_memory_stores_pass_as_written` tests build and run three
+# services each: 4 to 12 s here. codegen_stores' two tests over the real drivers take a minute or
+# more, and only the `sql-stores` job has the drivers and the server.
 #
 # The short Go tests are off the list because CI's check job builds Go's standard library before
 # the tests. Without that, the first of them to run paid for it: 12 to 14 s against about 1 s.
@@ -54,7 +57,8 @@ not (
   | (binary_id(rdra-ish-cli::codegen_adapter) & (test(=go_adapter_tells_faults_apart) | test(=rust_adapters_build) | test(=go_adapters_build) | test(=typescript_adapters_build)))
   | (binary_id(rdra-ish-cli::codegen_code_build) & (test(=the_self_check_catches_a_service_that_ignores_the_id) | test(=a_model_adapter_conforms_whatever_the_domain_code_became) | test(=serde_derives_round_trip_a_row)))
   | (binary_id(rdra-ish-cli::codegen_code_build_ts) & (test(=the_self_check_catches_a_service_that_ignores_the_id) | test(=a_model_adapter_conforms_whatever_the_domain_code_became) | test(=each_fault_fails_the_run) | test(=each_omission_is_a_named_diagnostic)))
-  | (binary_id(rdra-ish-cli::codegen_skeletons) & (test(=typescript_skeletons_fill_in) | test(=rust_skeletons_fill_in) | test(=go_skeletons_fill_in) | test(=skeletons_of_hidden_names_compile) | test(=skeletons_of_a_self_key_compile)))
+  | (binary_id(rdra-ish-cli::codegen_skeletons) & (test(=typescript_skeletons_fill_in) | test(=rust_skeletons_fill_in) | test(=go_skeletons_fill_in) | test(=skeletons_of_hidden_names_compile) | test(=skeletons_of_a_self_key_compile) | test(=typescript_runs_with_a_harness_file) | test(=rust_runs_with_a_harness_file) | test(=go_runs_with_a_harness_file) | test(=typescript_memory_stores_pass_as_written) | test(=rust_memory_stores_pass_as_written) | test(=async_rust_memory_stores_pass_as_written) | test(=go_memory_stores_pass_as_written)))
+  | (binary_id(rdra-ish-cli::codegen_stores) & (test(=sqlite_stores_pass_as_written) | test(=postgres_stores_pass_as_written)))
   | (binary_id(rdra-ish-cli::codegen_async_rust) & test(=the_property_test_runs_on_an_async_service))
   | (binary_id(rdra-ish-cli::codegen_replay) & test(=the_generators_own_traces_replay_to_the_service))
   | (binary_id(rdra-ish-cli::codegen_code_check_go) & (

@@ -1,0 +1,22 @@
+// Fixture of tests/codegen_verus.rs: `Comment` creates a child of a ticket in whatever state it
+// is, so its function takes a ticket of any state and reads only its id.
+entity Ticket "T" {
+  id: Int @pk
+  status: Enum(open, closed) @default(open)
+}
+entity Note "N" {
+  id: Int @pk
+  read: Bool @default(false)
+}
+relate(Note, Ticket, N:1)
+usecase Open "Open"
+usecase Close "Close"
+usecase Comment "Comment"
+usecase Read "Read"
+creates(Open, Ticket)
+transitions(Close, Ticket.status, open -> closed)
+creates(Comment, Note)
+sets(Read, Note.read == true)
+condition AllRead "every note is read"
+holds(AllRead, Ticket.status == open).none(Note.read == false)
+applies_to(AllRead, Close)

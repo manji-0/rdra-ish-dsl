@@ -22,6 +22,10 @@ func (s orderStore) Insert(_ context.Context, row domain.OrderRow) (bool, error)
 	return s.insert(row.Id, row)
 }
 
+func (s orderStore) NextId(context.Context) (domain.OrderId, error) {
+	return next(s.table)
+}
+
 func (s orderStore) Update(_ context.Context, row domain.OrderRow, from domain.OrderStatus) (bool, error) {
 	return s.update(row.Id, row, func(at domain.OrderRow) bool { return at.Status == from })
 }
