@@ -29,6 +29,7 @@
 //! | a `QuotientCache` hit (`reduce/cache.rs`, #252), a declined entry's included (#289) | `Classes::of` itself, through a cache that holds nothing |
 //! | a run of S another quotient key ran (`QuotientCache::run_of_s`, #296) | a fresh run of the sub-lifecycle |
 //! | a cone's run taken from an earlier cone with an equal plan (`run_cones` in `targets.rs`, #296) | a fresh run of the cone's own plan, without a pool, counted as `shared_cone` |
+//! | a cone's run answered by what the engine decided of the cone to choose it unreduced (`ConePlan::run` in `targets.rs`, `cone_decided` in `reduce/whole.rs`) | the engine's run of the cone's own plan, without a pool: the same count, violations and findings, counted as `decided_cone` |
 //! | the reduced step's class moves (`moves_of_into`, #252) | `reduce/reference.rs`: `moves_from` |
 //! | a reduced state's key, input bytes and S part copied a run of adjacent vars at a time (`Runs`, `reduce/mod.rs`, #296) | `reduce/reference.rs`: the copies one var's span at a time, counted as `reduction_runs` |
 //! | a fold's input bit without allocations (`Fold::holds`, `reduce/fold.rs`, #296) | `reduce/fold/reference.rs`: the bit with its `Vec`s |
@@ -115,6 +116,7 @@ pub(crate) enum Twin {
     BackwardAdjacency,
     Writes,
     SharedCone,
+    DecidedCone,
     ReductionRuns,
     Recycled,
     Fork,
@@ -202,6 +204,7 @@ const TWINS: [(Twin, &str); 72] = [
     (Twin::BackwardAdjacency, "backward_adjacency"),
     (Twin::Writes, "writes"),
     (Twin::SharedCone, "shared_cone"),
+    (Twin::DecidedCone, "decided_cone"),
     (Twin::ReductionRuns, "reduction_runs"),
     (Twin::Recycled, "recycled"),
     (Twin::Fork, "fork"),

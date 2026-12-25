@@ -35,6 +35,10 @@
   such as with `.none(Booking.slot == am)` on the parent it binds. A key with a column the
   lifecycle holds no value of, such as a `String`, is still left to the database.
 
+- `verify` decides a large lifecycle once where it used to decide it twice in a row: when the
+  engine takes a cone unreduced, the entity checks and an `eventually` or `leads_to` that holds
+  now use the answer that chose it. The output is unchanged.
+
 ### Fixed
 
 - `codegen` printed the number itself where `sets` writes a mark of the clock to a `Date` or

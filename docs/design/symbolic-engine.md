@@ -1663,12 +1663,17 @@ A cone whose S stays within `COSTLY` prints what it printed. That holds for ever
 the default bounds. Both limits count work, and `--work` lowers them, so the choice does not
 depend on the machine. The one exception is a memory stop, which is not cached.
 
-The attempt keeps its answer and drops its set, so the cone's own run decides it a second
-time. A failed attempt costs at most `WHOLE` on top of the reduction.
+The attempt drops its set and keeps its answer. An entity cone's run takes that answer, since
+the attempt decides the cone under the run's own caps and checks (`cone_decided`), and so does
+the plain run of a liveness property that holds (`LiveHolds`). Three runs still decide their
+cone a second time: a safety cone's, an `always`'s, and that of a liveness property with a
+counterexample, whose trace the run finds. A failed attempt costs at most `WHOLE` on top of
+the reduction.
 
 Three runs never take this route: one that writes modules (`Caps::cell_budget`), since TLC
 checks the cone BFS explores, one with a deadline or entity views, which the engine does not
-take, and one with the engine off. The change skips work, so no `shadow` twin holds it. Rule 8
+take, and one with the engine off. The route skips work, so no `shadow` twin holds it; an
+entity cone's kept answer has one, a second run of the engine (`decided_cone`). Rule 8
 of [the engine agreement](../engine-agreement.md) compares unreduced with reduced verdicts on
 the corpus, and the samples' output at their `// expect` flags was compared before and after.
 

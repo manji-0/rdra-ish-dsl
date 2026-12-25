@@ -4,6 +4,7 @@
 use super::*;
 use crate::lifecycle::cone::Target;
 use crate::lifecycle::explore::Checks;
+use crate::lifecycle::live::{LiveHolds, LiveOnSet};
 use crate::lifecycle::symbolic;
 use crate::lifecycle::work::WorkBudget;
 
@@ -15,6 +16,19 @@ pub enum Asks<'a> {
     /// `properties()[i]`.
     Property(usize),
 }
+
+/// What the engine found when it decided a cone unreduced (`decides_whole`).
+enum Known {
+    /// Of the cone's targets, under the caps and checks of its run.
+    Targets(Box<symbolic::Decided>),
+    /// The property holds.
+    Holds(LiveHolds),
+    /// It decides the cone, whose run decides it again.
+    Decides,
+}
+
+/// The caps and checks a cone's run takes on the system chosen for it.
+type RunsAs<'a> = &'a dyn Fn(&TransitionSystem) -> (Caps, Checks);
 
 impl TransitionSystem {
     /// The system `asks` are decided on: `reduced_cone_in`, or the cone unreduced where
@@ -33,13 +47,45 @@ impl TransitionSystem {
         caps: Caps,
         cache: &QuotientCache,
     ) -> TransitionSystem {
-        self.cone_within(
-            cone,
-            asks,
-            caps,
-            (symbolic::costly(caps), symbolic::whole(caps)),
-            cache,
-        )
+        let most = (symbolic::costly(caps), symbolic::whole(caps));
+        self.cone_within(cone, asks, caps, most, cache, &|_| (caps, Checks::All))
+            .0
+    }
+
+    /// `cone_for` for `targets`, whose run on the system it returns takes the caps and checks
+    /// `runs_as` gives. When the engine decided the cone unreduced, what it decided comes
+    /// with the system: it is that run's answer, so the run need not decide it again.
+    pub(in crate::lifecycle) fn cone_decided(
+        &self,
+        cone: &Cone,
+        targets: &[Target],
+        caps: Caps,
+        cache: &QuotientCache,
+        runs_as: RunsAs,
+    ) -> (TransitionSystem, Option<symbolic::Decided>) {
+        let most = (symbolic::costly(caps), symbolic::whole(caps));
+        let asks = Asks::Targets(targets);
+        match self.cone_within(cone, asks, caps, most, cache, runs_as) {
+            (sys, Some(Known::Targets(decided))) => (sys, Some(*decided)),
+            (sys, _) => (sys, None),
+        }
+    }
+
+    /// `cone_for` for `properties()[i]`, and that it holds, when it is a liveness property and
+    /// the engine showed so to choose the cone: its run need not decide it again.
+    pub fn property_cone_for(
+        &self,
+        cone: &Cone,
+        i: usize,
+        caps: Caps,
+        cache: &QuotientCache,
+    ) -> (TransitionSystem, Option<LiveHolds>) {
+        let most = (symbolic::costly(caps), symbolic::whole(caps));
+        let same = |_: &TransitionSystem| (caps, Checks::All);
+        match self.cone_within(cone, Asks::Property(i), caps, most, cache, &same) {
+            (sys, Some(Known::Holds(holds))) => (sys, Some(holds)),
+            (sys, _) => (sys, None),
+        }
     }
 
     /// `cone_for`, where the reduction may cost the first of `most` before the engine tries
@@ -51,7 +97,8 @@ impl TransitionSystem {
         caps: Caps,
         (costly, whole): (WorkBudget, WorkBudget),
         cache: &QuotientCache,
-    ) -> TransitionSystem {
+        runs_as: RunsAs,
+    ) -> (TransitionSystem, Option<Known>) {
         let seeds: Vec<Seed> = match asks {
             Asks::Targets(ts) => ts.iter().map(|t| self.target_seed(*t)).collect(),
             Asks::Property(i) => vec![self.property_seed(i)],
@@ -59,7 +106,7 @@ impl TransitionSystem {
         let (sys, local) = self.cone_system(cone, seeds);
         let sys = sys.cut_to_classes(caps.class_cut).0;
         if no_reduce() {
-            return sys;
+            return (sys, None);
         }
         // The engine takes no run with a deadline or with entity views.
         let engine = symbolic::enabled() && caps.deadline.is_none() && !caps.views;
@@ -69,44 +116,48 @@ impl TransitionSystem {
                 ..caps
             };
             match sys.reduced_noting(&local, held, cache, &mut false) {
-                Ok((out, _)) => return out,
-                Err(_) if self.decides_whole(&sys, asks, caps, whole) => return sys,
-                Err(_) => {}
+                Ok((out, _)) => return (out, None),
+                Err(_) => {
+                    if let Some(known) = self.decides_whole(&sys, asks, whole, runs_as(&sys)) {
+                        return (sys, Some(known));
+                    }
+                }
             }
         }
-        sys.reduced_in(&local, caps, cache).0
+        (sys.reduced_in(&local, caps, cache).0, None)
     }
 
-    /// Whether the engine decides `asks`, of this system, on `sys`, their cone unreduced,
+    /// What the engine decides of `asks`, of this system, on `sys`, their cone unreduced,
     /// within `most`. The cone's own run decides them again: a run that stops where
     /// this one did not would leave a cone explicit BFS cannot finish, so the answer is asked
-    /// for whole, not only the set.
+    /// for whole, not only the set. `None` when it does not.
     fn decides_whole(
         &self,
         sys: &TransitionSystem,
         asks: Asks,
-        caps: Caps,
         most: WorkBudget,
-    ) -> bool {
+        (caps, checks): (Caps, Checks),
+    ) -> Option<Known> {
         let caps = Caps {
             work: Some(most),
             ..caps
         };
         match asks {
             Asks::Targets(targets) => {
-                symbolic::decide(self, sys, caps, &Checks::All, targets, true).is_ok()
+                let decided = symbolic::decide(self, sys, caps, &checks, targets, true).ok()?;
+                Some(Known::Targets(Box::new(decided)))
             }
             Asks::Property(i) => {
                 let name = &self.properties()[i].name;
-                let at = sys.properties().iter().position(|p| p.name == *name);
-                at.is_some_and(
-                    |at| match self.properties()[i].formula.kind().is_liveness() {
-                        true => sys.live_on_set(at, caps),
-                        false => {
-                            symbolic::decide_property(sys, at, caps, symbolic::How::Guarded).is_ok()
-                        }
-                    },
-                )
+                let at = sys.properties().iter().position(|p| p.name == *name)?;
+                if !self.properties()[i].formula.kind().is_liveness() {
+                    symbolic::decide_property(sys, at, caps, symbolic::How::Guarded).ok()?;
+                    return Some(Known::Decides);
+                }
+                Some(match sys.live_on_set(at, caps)? {
+                    LiveOnSet::Holds(holds) => Known::Holds(holds),
+                    LiveOnSet::Fails => Known::Decides,
+                })
             }
         }
     }
@@ -183,7 +234,10 @@ property Never always(Job.status != j2)
             (0..ts.properties().len()).map(|i| (ts.property_cone(i), Asks::Property(i)));
         std::iter::once(rule)
             .chain(properties)
-            .map(|(cone, asks)| ts.cone_within(&cone, asks, caps, most, cache))
+            .map(|(cone, asks)| {
+                ts.cone_within(&cone, asks, caps, most, cache, &|_| (caps, Checks::All))
+                    .0
+            })
             .collect()
     }
 
