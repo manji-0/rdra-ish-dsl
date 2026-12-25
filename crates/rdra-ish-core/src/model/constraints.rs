@@ -1,4 +1,4 @@
-use super::comparison::{CmpOpModel, ComparisonProp};
+use super::comparison::{CmpOpModel, CmpRhs, ComparisonProp};
 use super::effects::EffectValue;
 use super::foreign_key::FkId;
 use super::keys::{EntityKey, EventKey, UseCaseKey};
@@ -120,6 +120,39 @@ pub enum CrossEntityCondition {
     /// A row's run or raised mark (`Door.in_run(Open)`, `Claim.raised(EvPaid)`), which only a
     /// `.lemma()` rule reads.
     Mark { entity: EntityKey, mark: RowMark },
+}
+
+impl CrossEntityCondition {
+    /// The condition as a rule of `entity` alone reads it, or `None` when it names another
+    /// entity or reads a mark.
+    pub fn on_entity(&self, entity: EntityKey) -> Option<EntityCondition> {
+        match self {
+            CrossEntityCondition::Equals { column, value } if column.entity == entity => {
+                Some(EntityCondition::Equals {
+                    column: column.column.clone(),
+                    value: value.clone(),
+                })
+            }
+            CrossEntityCondition::Comparison(prop) if prop.lhs.entity == entity => {
+                let rhs = match &prop.rhs {
+                    CrossCmpRhs::Column(c) if c.entity == entity => {
+                        CmpRhs::Column(c.column.clone())
+                    }
+                    CrossCmpRhs::Column(_) => return None,
+                    CrossCmpRhs::IntLit(n) => CmpRhs::IntLit(*n),
+                    CrossCmpRhs::Now => CmpRhs::Now,
+                    CrossCmpRhs::Value(v) => CmpRhs::Value(v.clone()),
+                    CrossCmpRhs::Values(vs) => CmpRhs::Values(vs.clone()),
+                };
+                Some(EntityCondition::Comparison(ComparisonProp {
+                    lhs_column: prop.lhs.column.clone(),
+                    op: prop.op,
+                    rhs,
+                }))
+            }
+            _ => None,
+        }
+    }
 }
 
 /// The mark a `CrossEntityCondition::Mark` reads.

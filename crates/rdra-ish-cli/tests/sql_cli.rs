@@ -219,6 +219,38 @@ except sqlite3.IntegrityError:
     assert_eq!(out, "reused\nduplicate rejected\n");
 }
 
+/// `.at_most(1, ...)` holds in the database: a second row the condition holds for is rejected
+/// for one parent, and stored for another parent or at another state.
+#[test]
+fn an_at_most_one_rule_rejects_a_second_matching_child() {
+    if !have_python() {
+        return;
+    }
+    let dir = scratch("sql_at_most_one");
+    let model = dir.join("plans.rdra");
+    std::fs::write(
+        &model,
+        "entity Member \"Member\" { id: Int @pk }\nentity Plan \"Plan\" {\n  id: Int @pk\n  status: Enum(trial, paid, ended)\n}\nrelate(Plan, Member, N:1)\ninvariant(Member).at_most(1, Plan.status in (trial, paid))\n",
+    )
+    .unwrap();
+    let ddl = dir.join("plans.sql");
+    export_sqlite(&model, &ddl);
+    let script = r#"
+import sqlite3, sys
+con = sqlite3.connect(":memory:")
+con.executescript(open(sys.argv[1], encoding="utf-8").read())
+rows = [(1, 1, "ended"), (2, 1, "ended"), (3, 1, "trial"), (4, 2, "paid"), (5, 1, "paid")]
+for id, member, status in rows:
+    try:
+        con.execute("INSERT INTO Plan (id, member_id, status) VALUES (?, ?, ?)", (id, member, status))
+        print(id, "stored")
+    except sqlite3.IntegrityError:
+        print(id, "rejected")
+"#;
+    let out = python(script, &ddl);
+    assert_eq!(out, "1 stored\n2 stored\n3 stored\n4 stored\n5 rejected\n");
+}
+
 /// Each suggested index and each `SELECT` the reads become runs in SQLite as written, and a
 /// keyset page over a sort that mixes directions continues where the previous page ended.
 #[test]

@@ -138,19 +138,10 @@ impl SemanticModel {
                 column: t.column.clone(),
                 from: vec![t.from.clone()],
             };
-            let mut equal: Vec<String> = self.entities[t.entity]
-                .columns
-                .iter()
-                .filter(|c| c.is_tenant_scope)
-                .map(|c| c.name.clone())
-                .collect();
-            if !equal.contains(&t.column) {
-                equal.push(t.column.clone());
-            }
             wants.push(Want {
                 reader,
                 entity: t.entity,
-                equal,
+                equal: vec![t.column.clone()],
                 order: Vec::new(),
                 key: None,
             });
@@ -294,6 +285,16 @@ impl SemanticModel {
             }
             let rows = self.entities[w.entity].rows;
             let existing = self.existing_indexes(w.entity);
+            // A sweep may also run tenant by tenant: an index that leads with the tenant
+            // serves it then.
+            let by_tenant = matches!(w.reader, Reader::Batch { .. }).then(|| {
+                let tenant = self.entities[w.entity]
+                    .columns
+                    .iter()
+                    .filter(|c| c.is_tenant_scope)
+                    .map(|c| c.name.clone());
+                tenant.chain(w.equal.iter().cloned()).collect::<Vec<_>>()
+            });
             let by_key = w.key.as_ref().is_some_and(|key| {
                 rows.is_none_or(|n| n < LARGE_TABLE_ROWS)
                     && existing.iter().any(|idx| {
@@ -301,12 +302,18 @@ impl SemanticModel {
                             && idx[..key.len()].iter().all(|k| key.contains(&k.column))
                     })
             });
-            if by_key || existing.iter().any(|idx| serves(idx, &w.equal, &w.order)) {
+            let served = |idx: &Vec<OrderKey>| {
+                serves(idx, &w.equal, &w.order)
+                    || by_tenant
+                        .as_ref()
+                        .is_some_and(|equal| serves(idx, equal, &w.order))
+            };
+            if by_key || existing.iter().any(served) {
                 continue;
             }
             if let Some(s) = out
                 .iter_mut()
-                .find(|s| s.entity == w.entity && serves(&s.columns, &w.equal, &w.order))
+                .find(|s| s.entity == w.entity && served(&s.columns))
             {
                 s.readers.push(w.reader.clone());
                 continue;

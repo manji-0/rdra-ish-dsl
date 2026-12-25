@@ -6,8 +6,8 @@
 //! `verify` name them. A rule reads a comparison with a null operand as false, except `!=`
 //! (docs/language-reference.md, "Null"); SQL would read it as unknown, which a `CHECK`
 //! accepts, so each comparison is written out with its null case. Rules the schema cannot
-//! enforce (several entities, related rows, minimum cardinality, a condition guard, `now`)
-//! close the script as a comment, by name.
+//! enforce (several entities, related rows other than `.at_most(1, ...)`, minimum
+//! cardinality, a condition guard, `now`) close the script as a comment, by name.
 
 use std::collections::BTreeSet;
 
@@ -114,7 +114,7 @@ impl<'m> Script<'m> {
             .into_iter()
             .flat_map(|(key, entity)| self.entity_rules(key, entity))
             .filter(|r| r.check.is_none())
-            .chain(self.model_obligations())
+            .chain(self.unindexed_obligations())
             .collect()
     }
 
@@ -472,6 +472,7 @@ impl<'m> Script<'m> {
                 None => covered.push(unique),
             }
         }
+        live.extend(self.at_most_one_indexes(key));
         let mut wanted: Vec<Vec<String>> = Vec::new();
         for columns in &entity.indexes {
             if !wanted.contains(columns) {
@@ -553,7 +554,6 @@ impl<'m> Script<'m> {
 
     // ── Rules ───────────────────────────────────────────────────────────────
 
-    /// The name `check` gives the invariant built from `fact`, or `fallback`.
     /// The name `check` gives the rule declared at `fact`, and its label.
     fn rule_name(&self, fact: &ModelRef, fallback: String) -> (String, Option<String>) {
         self.invariants
@@ -1121,6 +1121,7 @@ fn string(value: &str) -> String {
     format!("'{}'", value.replace('\'', "''"))
 }
 
+mod at_most_one;
 mod reads;
 
 #[cfg(test)]
