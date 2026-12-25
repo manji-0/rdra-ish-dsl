@@ -165,6 +165,17 @@ pub enum RdraError {
         fix: String,
     },
 
+    /// A `.has`, `.none` or counting `invariant` compares a column of an entity it binds no
+    /// row of.
+    #[error("`.{call}(...)` compares {other}, and there it reads {reads} only\n  hint: {fix}")]
+    QuantifierConditionScope {
+        /// `when`, or the quantifier's own method.
+        call: String,
+        other: String,
+        reads: String,
+        fix: String,
+    },
+
     #[error("after({usecase}) asserts nothing\n  hint: add `.assert(Entity.column == value)` for what holds after '{usecase}' runs")]
     AfterWithoutAssert { usecase: String },
 

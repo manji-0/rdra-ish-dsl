@@ -83,6 +83,13 @@
 
 ### Changed
 
+- **Breaking for a rule that was never checked.** `invariant(Order).when(Single.status ==
+  on).at_most(1, Line)`, a quantifier rule (`.has`, `.none`, `.at_most`, `.at_least`,
+  `.exactly`) whose `.when` or whose own conditions compare an entity the rule reads no row of,
+  is now the error `QuantifierConditionScope`. `verify` read that comparison as false, so such a
+  `.when` made the rule `ok` whatever the rows. The hint writes the rule that says the same,
+  `invariant(Single).when(...).at_most(...).along(Single, Order, Line)`, where there is one. The
+  same comparison in a quantifier of a `holds` body is `UnbindableCondition`.
 - **Breaking:** `--memory`, and `memory` in `rdra.toml`, is now a hard limit on the process, and
   there is none by default (#237). `check`, `states` and `refines` used to run within `6GiB` and
   `verify` within `20GiB`, counted over the stored states: a cone past it stopped and left its

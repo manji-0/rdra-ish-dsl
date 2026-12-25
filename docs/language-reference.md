@@ -1481,6 +1481,7 @@ forbidden(BusinessPermit, PermitApplication, BusinessPermit.business_type != Per
 | `RoleWithoutJoin` | `.role` on a `forbidden` or `invariant` with no `.along`, `.has`, or `.none`, or on a `sets` that copies nothing. |
 | `RoleArguments` | `.role(...)` that picks a key with an argument that is not a name (an expression, a dotted name) or with none. |
 | `QuantifierAlongShape` | An `invariant` quantifier's `.along` does not run from the anchor to the counted entity, each once. The hint writes the shortest key path. |
+| `QuantifierConditionScope` | An `invariant` quantifier rule compares an entity it reads no row of ([Rows a rule reads](#rows-a-quantifier-rule-reads)). |
 
 In the LSP a role is a symbol: go to definition on `.role(renews)` opens the `relate` that
 declares it, and find references and rename cover every `.role(...)` that names it. A
@@ -2267,6 +2268,22 @@ the quantifier is not read.
 // Without the path no key joins Member and Loan, and the rule would count every loan.
 invariant(Member).when(status == withdrawn).none(Loan.status == open).along(Member, Card, Loan)
 ```
+
+#### Rows a quantifier rule reads
+
+The `.when(...)` of a quantifier rule compares columns of the anchor only. The conditions in
+`.has`, `.none`, `.at_most`, `.at_least` and `.exactly` compare the counted entity, the anchor,
+and the entities `.along` names. Any other entity is `QuantifierConditionScope`. To limit a rule
+by another child of the anchor, start it at that child:
+
+```rdra
+// Not `invariant(Order).when(Discount.status == on).at_most(1, Line)`
+invariant(Discount).when(status == on).at_most(1, Line).along(Discount, Order, Line)
+```
+
+A quantifier in a `holds` body compares the counted entity, the entities the body compares
+outside its quantifiers, and the ones its path has read by then; any other is
+`UnbindableCondition`.
 
 #### Scope of a property over several entities
 

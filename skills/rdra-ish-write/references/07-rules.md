@@ -46,6 +46,9 @@ then comparisons and cross-entity rules (7C).
    `.at_most(n, ..)`, `.at_least(n, ..)`, or `.exactly(n, ..)`. Write `.none(Related)` for
    "no related row", not a list of values. A count of `n` breaks only with `n + 1` rows:
    verify it with `--instances Loan=4` (skill `rdra-ish-verify`).
+   Its `.when` compares `E` only. For "an order with an active discount has one line at
+   most", start at the other child:
+   `invariant(Discount).when(status == on).at_most(1, Line).along(Discount, Order, Line)`.
 6. Write `after(UseCase).assert(...)` for a postcondition (read after the use case's last
    step) and `property` for a temporal rule (only `verify` checks it).
 7. End every rule with `.label("...")`: the rule as the business says it. `list --kind rule`

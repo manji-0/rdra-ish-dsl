@@ -427,3 +427,60 @@ invariant(Member).when(status == withdrawn).none(Loan.status == open).along(Memb
         vec!["no N:1, 1:N, or 1:1 relate binds Member and Branch".to_string()]
     );
 }
+
+/// The rule the hint of `QuantifierConditionScope` writes for "an order with an active discount
+/// has one line at most" is violated by an order with a discount and two lines.
+#[test]
+fn a_rule_about_another_child_starts_at_that_child() {
+    let model = model_from(
+        r#"
+entity Order "注文" { id: Int @pk }
+entity Line "明細" { id: Int @pk }
+entity Discount "割引" { id: Int @pk  status: Enum(on, off) @default(on) }
+relate(Line, Order, N:1)
+relate(Discount, Order, N:1)
+usecase Place "注文する"
+usecase Add "明細を足す"
+usecase Reduce "割り引く"
+creates(Place, Order)
+creates(Add, Line)
+creates(Reduce, Discount)
+invariant(Discount).when(status == on).at_most(1, Line).along(Discount, Order, Line)
+"#,
+    );
+    assert!(rule_violated(&model, "Quantifier_Discount_0"));
+}
+
+/// A `holds` quantifier that compares an entity the body reads no row of is
+/// `UnbindableCondition`. Compared beside the other conditions, or named on the path, it is read.
+#[test]
+fn a_holds_quantifier_reads_only_the_rows_of_its_body() {
+    let unbindable = |body: &str| -> Vec<String> {
+        let model = model_from(
+            &CASE
+                .replace("holds(Signed, Settlement.status == agreed){GUARD}", body)
+                .replace("{GUARD}", ""),
+        );
+        TransitionSystem::build(&model, Bounds::STATES, &Scope::ALL)
+            .diags
+            .into_iter()
+            .filter_map(|d| match d.diag {
+                StateDiag::UnbindableCondition { reason, .. } => Some(reason),
+                _ => None,
+            })
+            .collect()
+    };
+    let unread = unbindable(
+        "holds(Signed, Case.status == open).none(Settlement, Claim.status == completed)",
+    );
+    assert!(
+        matches!(unread.as_slice(), [reason] if reason.contains("`.none(...)` compares Claim")),
+        "{unread:?}"
+    );
+    for body in [
+        "holds(Signed, Case.status == open, Claim.status == submitted).none(Settlement, Claim.status == completed)",
+        "holds(Signed, Claim.status == submitted).none(Settlement, Case.status == open).along(Claim, Case, Settlement)",
+    ] {
+        assert_eq!(unbindable(body), Vec::<String>::new(), "{body}");
+    }
+}
