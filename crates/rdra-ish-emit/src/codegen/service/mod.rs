@@ -10,7 +10,7 @@ pub(super) mod ts;
 
 use super::ir::{
     Assigned, ContractDecl, DomainModel, Expected, Expr, Field, FieldType, FnDecl, InputType,
-    OutKind, PortDecl, PortEntity, PortMethod, SumDecl, VariantDecl,
+    OutKind, PortDecl, PortEntity, PortMethod, RecordDecl, SumDecl, VariantDecl,
 };
 
 /// The names the service layer declares once per module, claimed after the model's names.
@@ -39,6 +39,8 @@ pub(super) struct EntityStore<'d> {
     pub port: &'d PortEntity,
     /// The states, for an entity whose writes name the state the row must still be in.
     pub sum: Option<&'d SumDecl>,
+    /// The record, for an entity whose record has a row type of its own ([`RecordDecl::row`]).
+    pub record: Option<&'d RecordDecl>,
     /// The columns rows are looked up by.
     pub finders: Vec<&'d Field>,
     pub update: bool,
@@ -52,10 +54,15 @@ impl EntityStore<'_> {
     /// The type a row that a core takes as `ty` is loaded as: a state's type is one variant of
     /// the state type.
     pub fn loaded_as(&self, ty: &str) -> &String {
-        match self.sum {
-            Some(sum) if ty != self.port.ty => &sum.name,
+        match self.domain_type() {
+            Some(domain) if ty != self.port.ty => domain,
             _ => &self.port.ty,
         }
+    }
+
+    /// The domain type its rows convert to: `None` for a record that is its own row.
+    pub fn domain_type(&self) -> Option<&String> {
+        (self.sum.map(|s| &s.name)).or(self.record.map(|r| &r.name))
     }
 }
 
@@ -293,6 +300,7 @@ pub(super) fn service(domain: &DomainModel) -> Option<Service<'_>> {
             let mut store = EntityStore {
                 port: e,
                 sum: domain.sums.iter().find(|s| s.entity == e.entity),
+                record: domain.record_with_row(&e.entity),
                 finders: Vec::new(),
                 update: false,
                 delete: false,
@@ -344,7 +352,7 @@ pub(super) fn service(domain: &DomainModel) -> Option<Service<'_>> {
 fn is_of(store: &EntityStore<'_>, ty: &str) -> bool {
     match store.sum {
         Some(sum) => sum.variants.iter().any(|v| v.name == ty),
-        None => store.port.ty == ty,
+        None => store.domain_type().unwrap_or(&store.port.ty) == ty,
     }
 }
 

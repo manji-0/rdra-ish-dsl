@@ -4,7 +4,8 @@
 //! a self-contained `Result`, errors as values, and no `as` but `as const`.
 
 use super::ir::{
-    DomainModel, Field, FieldType, FnDecl, InputType, RecordKind, RowKey, Scalar, SumDecl,
+    DomainModel, Field, FieldType, FnDecl, FnInput, InputType, RecordDecl, RecordKind, RowKey,
+    Scalar, SumDecl, SENSITIVE,
 };
 use super::{header_lines, obligation_lines, one_line, string_literal, Options};
 use rdra_ish_core::model::SetValue;
@@ -73,6 +74,9 @@ pub(super) fn print(
     print_results(&mut out);
     let mut body = String::new();
     print_scalars(domain, &mut body);
+    if domain.has_marks() {
+        body.push_str(SENSITIVE_CLASS);
+    }
     print_ceilings(domain, &mut body);
     print_records(&cx, &mut body);
     print_sums(&cx, &mut body);
@@ -100,6 +104,79 @@ pub(super) fn field_type(ty: &FieldType) -> String {
     }
 }
 
+/// The redacting wrapper. `#value` makes the class nominal and keeps the value out of every
+/// generic traversal: `console.log`, `JSON.stringify`, a spread.
+const SENSITIVE_CLASS: &str = r#"// ── Personal data and secrets ──
+
+/**
+ * The value of a `@personal` or `@secret` column. Printed, joined to a string, or turned into
+ * JSON, it is `[REDACTED]`; `expose()` reads it. Two of them are never `===`, and Node's
+ * `isDeepStrictEqual` does not compare what they hold: compare what `expose()` returns.
+ */
+export class Sensitive<T> {
+  readonly #value: T;
+  private constructor(value: T) {
+    this.#value = value;
+  }
+  static of<T>(value: T): Sensitive<T> {
+    return new Sensitive(value);
+  }
+  /** The value itself. */
+  expose(): T {
+    return this.#value;
+  }
+  toString(): string {
+    return "[REDACTED]";
+  }
+  toJSON(): string {
+    return "[REDACTED]";
+  }
+  /** What Node's `util.inspect`, and so `console.log`, prints. */
+  [Symbol.for("nodejs.util.inspect.custom")](): string {
+    return "[REDACTED]";
+  }
+}
+
+"#;
+
+/// The type of a field where it is declared: a marked column's is wrapped in a domain type.
+fn typed(field: &Field) -> String {
+    or_null(
+        wrapped_type(field_type(&field.ty), field.wrapped),
+        field.nullable,
+    )
+}
+
+/// `ty`, or `Sensitive<ty>`.
+pub(super) fn wrapped_type(ty: String, wrapped: bool) -> String {
+    if wrapped {
+        format!("{SENSITIVE}<{ty}>")
+    } else {
+        ty
+    }
+}
+
+/// The value of `place` as a comparison reads it: out of its wrapper, and `undefined` where a
+/// wrapped one is null, which equals no value as null does.
+fn value(place: &str, nullable: bool, wrapped: bool) -> String {
+    match (wrapped, nullable) {
+        (false, _) => place.to_string(),
+        (true, false) => format!("{place}.expose()"),
+        (true, true) => format!("{place}?.expose()"),
+    }
+}
+
+/// `place`, which holds a value `from` a wrapper or not, as a field `to` one or not has it.
+pub(super) fn rewrap(place: String, nullable: bool, from: bool, to: bool) -> String {
+    match (from, to, nullable) {
+        (true, false, true) => format!("{place}?.expose() ?? null"),
+        (true, false, false) => format!("{place}.expose()"),
+        (false, true, true) => format!("{place} === null ? null : {SENSITIVE}.of({place})"),
+        (false, true, false) => format!("{SENSITIVE}.of({place})"),
+        _ => place,
+    }
+}
+
 /// The type of a column, with `| null` when it is nullable.
 pub(super) fn column_type(ty: &FieldType, nullable: bool) -> String {
     or_null(field_type(ty), nullable)
@@ -107,16 +184,16 @@ pub(super) fn column_type(ty: &FieldType, nullable: bool) -> String {
 
 /// The type of a function input (a value's, or a list of rows), with `| null` when it is
 /// nullable.
-fn input_type(ty: &InputType, nullable: bool) -> String {
-    let ty = match ty {
-        InputType::Value(ty) => field_type(ty),
+fn input_type(input: &FnInput) -> String {
+    let ty = match &input.ty {
+        InputType::Value(ty) => wrapped_type(field_type(ty), input.wrapped),
         InputType::Rows(name) => format!("readonly {name}[]"),
     };
-    or_null(ty, nullable)
+    or_null(ty, input.nullable)
 }
 
 /// `ty`, or `ty | null` when it is nullable.
-fn or_null(ty: String, nullable: bool) -> String {
+pub(super) fn or_null(ty: String, nullable: bool) -> String {
     if nullable {
         format!("{ty} | null")
     } else {
@@ -616,11 +693,7 @@ fn properties(fields: &[Field]) -> String {
     let mut out = String::new();
     for field in fields {
         out.push_str(&doc(&field.doc, "  "));
-        out.push_str(&format!(
-            "  {}: {};\n",
-            dprop(field),
-            column_type(&field.ty, field.nullable)
-        ));
+        out.push_str(&format!("  {}: {};\n", dprop(field), typed(field)));
     }
     out
 }
@@ -765,9 +838,53 @@ fn print_records(cx: &Cx<'_>, out: &mut String) {
             out.push_str(&format!("export type {} = Readonly<{{\n", record.name));
             out.push_str(&properties(&record.fields));
             out.push_str("}>;\n\n");
-            out.push_str(&row_parser(cx, &record.name, &record.id, &record.fields));
+            print_record_row(record, &mut *out);
+            let (row, fields) = record.stored();
+            out.push_str(&row_parser(cx, row, &record.id, fields));
         }
     }
+}
+
+/// `<Entity>Row` of a record with a marked column, and the companion that maps between them.
+fn print_record_row(record: &RecordDecl, out: &mut String) {
+    let Some(row) = &record.row else {
+        return;
+    };
+    out.push_str(&doc(
+        &[
+            format!(
+                "Every column of {} as a store or the wire holds it: the",
+                record.id
+            ),
+            "values of the marked columns are bare here, so do not log one.".to_string(),
+        ],
+        "",
+    ));
+    out.push_str(&format!("export type {} = Readonly<{{\n", row.name));
+    for f in &row.fields {
+        out.push_str(&format!("  {}: {};\n", property(&f.wire), typed(f)));
+    }
+    out.push_str("}>;\n\n");
+    let map = |of: &str, from: &[Field], to: &[Field]| -> String {
+        (from.iter().zip(to))
+            .map(|(f, t)| {
+                let at = property(&f.wire);
+                let v = rewrap(format!("{of}.{at}"), f.nullable, f.wrapped, t.wrapped);
+                format!("    {at}: {v},\n")
+            })
+            .collect()
+    };
+    out.push_str(&doc1(&format!(
+        "Maps a {} to and from its flat row {}. Neither can fail.",
+        record.id, row.name
+    )));
+    out.push_str(&format!(
+        "export const {0} = {{\n  fromRow: (row: {1}): {0} => ({{\n{2}  }}),\n  toRow: (record: {0}): {1} => ({{\n{3}  }}),\n}} as const;\n\n",
+        record.name,
+        row.name,
+        map("row", &row.fields, &record.fields),
+        map("record", &record.fields, &row.fields),
+    ));
 }
 
 /// `$<sum>Tag`: the tag column's value of each state.
@@ -903,10 +1020,11 @@ fn print_sums(cx: &Cx<'_>, out: &mut String) {
                 out.push_str(&format!("            {SEAL},\n"));
             }
             for f in &v.fields {
+                let at = format!("row.{}", property(&f.wire));
                 out.push_str(&format!(
-                    "            {}: row.{},\n",
+                    "            {}: {},\n",
                     dprop(f),
-                    property(&f.wire)
+                    rewrap(at, f.nullable, false, f.wrapped)
                 ));
             }
             for f in &v.always_null {
@@ -946,10 +1064,14 @@ fn print_sums(cx: &Cx<'_>, out: &mut String) {
                     tag_table(sum)
                 ));
             } else {
+                let at = format!("state.{}", sum_prop(sum, &f.wire));
+                // A state may keep null a column that no state wraps.
+                let wrapped = (sum.variants.iter().flat_map(|v| &v.fields))
+                    .any(|x| x.wire == f.wire && x.wrapped);
                 out.push_str(&format!(
-                    "    {}: state.{},\n",
+                    "    {}: {},\n",
                     property(&f.wire),
-                    sum_prop(sum, &f.wire)
+                    rewrap(at, f.nullable, wrapped, false)
                 ));
             }
         }
@@ -1188,11 +1310,7 @@ pub(super) fn fn_params(f: &FnDecl) -> Vec<(String, String)> {
         .map(|r| (local(&r.name), r.ty.clone()))
         .chain(f.marks_in.iter().map(|m| (local(&m.name), m.ty.clone())))
         .chain(f.event_in.iter().map(|e| (local(&e.name), e.ty.clone())))
-        .chain(
-            f.inputs
-                .iter()
-                .map(|i| (local(&i.name), input_type(&i.ty, i.nullable))),
-        )
+        .chain(f.inputs.iter().map(|i| (local(&i.name), input_type(i))))
         .collect()
 }
 
@@ -1203,11 +1321,7 @@ pub(super) fn dispatcher_params(d: &super::ir::DispatchDecl) -> Vec<(String, Str
         .iter()
         .chain(&d.marks)
         .map(|(n, ty)| (local(n), ty.clone()))
-        .chain(
-            d.inputs
-                .iter()
-                .map(|i| (local(&i.name), input_type(&i.ty, i.nullable))),
-        )
+        .chain(d.inputs.iter().map(|i| (local(&i.name), input_type(i))))
         .chain(d.choices.iter().map(|(n, ty)| (local(n), ty.clone())))
         .collect()
 }
@@ -1234,7 +1348,9 @@ fn print_function(cx: &Cx<'_>, f: &FnDecl, out: &mut String) {
     let body_at = out.len();
     let row = |r: usize| local(&f.row(r).name);
     let read = |r: usize, field: &Field| format!("{}.{}", row(r), dprop(field));
+    let compared = |r: usize, field: &Field| value(&read(r, field), field.nullable, field.wrapped);
     let input = |i: usize| local(&f.inputs[i].name);
+    let compared_input = |i: usize| (input(i), f.inputs[i].wrapped);
     for check in &f.checks {
         match check {
             ArgCheck::Link {
@@ -1246,8 +1362,8 @@ fn print_function(cx: &Cx<'_>, f: &FnDecl, out: &mut String) {
             } => {
                 out.push_str(&format!(
                     "  if ({} !== {}) {{\n{}  }}\n",
-                    read(*child, child_field),
-                    read(*parent, parent_field),
+                    compared(*child, child_field),
+                    compared(*parent, parent_field),
                     invalid_argument("    ", message)
                 ));
             }
@@ -1303,7 +1419,7 @@ fn print_function(cx: &Cx<'_>, f: &FnDecl, out: &mut String) {
     for c in &f.conditions {
         out.push_str(&format!(
             "  if (!({})) {{\n{}  }}\n",
-            expr(&c.expr, &row, &input),
+            expr(&c.expr, &row, &compared_input),
             fail(
                 "    ",
                 &format!(
@@ -1394,15 +1510,35 @@ fn print_function(cx: &Cx<'_>, f: &FnDecl, out: &mut String) {
                             field,
                             adapt,
                         } => match adapt {
-                            Adapt::Same | Adapt::Wrap | Adapt::Unwrap(_) => read(*r, field),
+                            Adapt::Same | Adapt::Wrap | Adapt::Unwrap(_) => rewrap(
+                                read(*r, field),
+                                field.nullable && !matches!(adapt, Adapt::Unwrap(_)),
+                                field.wrapped,
+                                target.wrapped,
+                            ),
                             Adapt::AbsentNull => "null".to_string(),
                         },
-                        Assigned::Lit { lit, .. } => lit_ts(lit),
-                        Assigned::Input { input: i, .. } => input(*i),
-                        Assigned::ParentId { row: r, field, .. } => read(*r, field),
-                        Assigned::Sum { row: r, field, k } => {
-                            format!("{}{}", read(*r, field), SetValue::offset_text(*k))
+                        Assigned::Lit { lit, .. } => {
+                            rewrap(lit_ts(lit), false, false, target.wrapped)
                         }
+                        Assigned::Input { input: i, .. } => rewrap(
+                            input(*i),
+                            f.inputs[*i].nullable,
+                            f.inputs[*i].wrapped,
+                            target.wrapped,
+                        ),
+                        Assigned::ParentId { row: r, field, .. } => rewrap(
+                            read(*r, field),
+                            field.nullable,
+                            field.wrapped,
+                            target.wrapped,
+                        ),
+                        Assigned::Sum { row: r, field, k } => rewrap(
+                            format!("{}{}", compared(*r, field), SetValue::offset_text(*k)),
+                            false,
+                            false,
+                            target.wrapped,
+                        ),
                         Assigned::Switch {
                             row: r,
                             field,
@@ -1433,7 +1569,10 @@ fn print_function(cx: &Cx<'_>, f: &FnDecl, out: &mut String) {
                             format!("{}.id", local(&f.marks_in[*mark].name))
                         }
                         Assigned::Null => "null".to_string(),
-                        Assigned::Derived { expr: e, .. } => expr(e, &row, &input),
+                        Assigned::Derived { expr: e, .. } => {
+                            let v = expr(e, &row, &compared_input);
+                            rewrap(v, false, false, target.wrapped)
+                        }
                     };
                     out.push_str(&format!("        {}: {v},\n", dprop(target)));
                 }
@@ -1545,14 +1684,20 @@ fn lit_ts(lit: &super::ir::Lit) -> String {
     }
 }
 
-/// `e` as a TypeScript expression. `row` gives a row's name and type.
+/// `e` as a TypeScript expression. `row` gives a row's name; `input` an input's, and whether it
+/// is wrapped.
 fn expr(
     e: &super::ir::Expr,
     row: &dyn Fn(usize) -> String,
-    input: &dyn Fn(usize) -> String,
+    input: &dyn Fn(usize) -> (String, bool),
 ) -> String {
     use super::ir::{CmpOp, Expr, TimeOperand};
-    let read = |r: usize, field: &Field| format!("{}.{}", row(r), dprop(field));
+    let place = |r: usize, field: &Field| format!("{}.{}", row(r), dprop(field));
+    let read = |r: usize, field: &Field| value(&place(r, field), field.nullable, field.wrapped);
+    let given = |i: usize, nullable: bool| {
+        let (name, wrapped) = input(i);
+        value(&name, nullable, wrapped)
+    };
     let cmp = |op: &CmpOp| match op {
         CmpOp::Eq => "===",
         CmpOp::Ne => "!==",
@@ -1574,7 +1719,7 @@ fn expr(
             .map(|i| format!("({})", expr(i, row, input)))
             .collect::<Vec<_>>()
             .join(" || "),
-        Expr::IsNull { row: r, field } => format!("{} === null", read(*r, field)),
+        Expr::IsNull { row: r, field } => format!("{} === null", place(*r, field)),
         Expr::EnumEq {
             row: r,
             field,
@@ -1595,7 +1740,7 @@ fn expr(
             // JavaScript orders null as 0.
             _ if field.nullable => {
                 let x = read(*r, field);
-                format!("{x} !== null && {x} {} {value}", cmp(op))
+                format!("{} !== null && {x} {} {value}", place(*r, field), cmp(op))
             }
             _ => format!("{} {} {value}", read(*r, field), cmp(op)),
         },
@@ -1606,19 +1751,21 @@ fn expr(
             ceiling,
         } => ceiling.holds(&read(*r, field), *k, super::Lang::TypeScript),
         Expr::InputCeiling { input: i, ceiling } => {
-            let x = input(*i);
+            let x = given(*i, false);
             format!(
                 "0 <= {x} && {x} <= {}",
                 ceiling.name(super::Lang::TypeScript)
             )
         }
         Expr::TimeCmp { left, op, now } => {
-            let now = input(*now);
-            let (time, nullable) = match left {
-                TimeOperand::Field { row: r, field } => (read(*r, field), field.nullable),
+            let now = given(*now, false);
+            let (at, time, nullable) = match left {
+                TimeOperand::Field { row: r, field } => {
+                    (place(*r, field), read(*r, field), field.nullable)
+                }
                 TimeOperand::Input {
                     input: i, nullable, ..
-                } => (input(*i), *nullable),
+                } => (input(*i).0, given(*i, *nullable), *nullable),
             };
             let holds = if left.is_date_time() {
                 format!("$compareDateTimes({time}, {now}) {} 0", cmp(op))
@@ -1627,17 +1774,26 @@ fn expr(
             };
             match (nullable, op) {
                 (false, _) => holds,
-                (true, CmpOp::Ne) => format!("{time} === null || {holds}"),
-                (true, _) => format!("{time} !== null && {holds}"),
+                (true, CmpOp::Ne) => format!("{at} === null || {holds}"),
+                (true, _) => format!("{at} !== null && {holds}"),
             }
         }
-        Expr::InputIsNull { input: i } => format!("{} === null", input(*i)),
+        Expr::InputIsNull { input: i } => format!("{} === null", input(*i).0),
         Expr::InputEnumEq {
-            input: i, value, ..
-        } => format!("{} === {}", input(*i), string_literal(&value.wire)),
+            input: i,
+            nullable,
+            value,
+            ..
+        } => format!(
+            "{} === {}",
+            given(*i, *nullable),
+            string_literal(&value.wire)
+        ),
         Expr::InputBoolEq {
-            input: i, value, ..
-        } => format!("{} === {value}", input(*i)),
+            input: i,
+            nullable,
+            value,
+        } => format!("{} === {value}", given(*i, *nullable)),
         Expr::KeyEq {
             child,
             child_field,
@@ -1654,7 +1810,7 @@ fn expr(
             body,
         } => format!(
             "{}.some(({}) => {})",
-            input(*i),
+            input(*i).0,
             row(*elem),
             expr(body, row, input)
         ),
@@ -1664,7 +1820,7 @@ fn expr(
             body,
         } => format!(
             "{}.every(({}) => {})",
-            input(*i),
+            input(*i).0,
             row(*elem),
             expr(body, row, input)
         ),
@@ -1676,7 +1832,7 @@ fn expr(
             n,
         } => format!(
             "{}.filter(({}) => {}).length {} {n}",
-            input(*i),
+            input(*i).0,
             row(*elem),
             expr(body, row, input),
             cmp(op)
@@ -1713,7 +1869,7 @@ fn print_validators(cx: &Cx<'_>, out: &mut String) {
         for rule in &v.rules {
             out.push_str(&format!(
                 "  if ({}) {{\n    out.push({}); // {}\n  }}\n",
-                expr(&rule.expr.fails(), &row, &|_| String::new()),
+                expr(&rule.expr.fails(), &row, &|_| (String::new(), false)),
                 string_literal(&rule.name),
                 one_line(&rule.text)
             ));

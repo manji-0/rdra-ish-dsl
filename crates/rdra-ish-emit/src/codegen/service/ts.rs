@@ -240,7 +240,7 @@ fn print_helpers(domain: &DomainModel, service: &Service<'_>, stores: &str, out:
     ));
     for e in &service.entities {
         // As its state, and as the flat row, where a core reads the row and does not move it.
-        for ty in e.sum.map(|s| &s.name).into_iter().chain([&e.port.ty]) {
+        for ty in e.domain_type().into_iter().chain([&e.port.ty]) {
             let loaded = (service.actions.iter())
                 .flat_map(|a| &a.fns[0].rows)
                 .any(|r| r.entity == e.port.entity && e.loaded_as(&r.ty) == ty);
@@ -312,6 +312,8 @@ fn print_loader(e: &EntityStore<'_>, ty: &str, stores: &str, out: &mut String) {
     };
     let value = if e.sum.is_some_and(|s| s.name == ty) {
         format!("  const state = {ty}.fromRow(row.value);\n  return state.ok ? state : $storeFailed(usecase, state.error);\n")
+    } else if e.record.is_some_and(|r| r.name == ty) {
+        format!("  return {{ ok: true, value: {ty}.fromRow(row.value) }};\n")
     } else {
         "  return { ok: true, value: row.value };\n".to_string()
     };
@@ -534,7 +536,7 @@ fn prepare_body(
             tests.join(" && ")
         ));
     }
-    print_lists(domain, service, a, &rows, &usecase, &mut b);
+    print_lists(service, a, &rows, &usecase, &mut b);
 
     if a.open() {
         let mut fields: Vec<String> = Vec::new();
@@ -609,7 +611,6 @@ fn tracked_event<'e>(service: &Service<'_>, event: Option<&'e EventIn>) -> Optio
 
 /// The related rows, each list after those it starts from, no row twice.
 fn print_lists(
-    domain: &DomainModel,
     service: &Service<'_>,
     a: &ActionPlan<'_>,
     rows: &[String],
@@ -633,10 +634,11 @@ fn print_lists(
     let row_at = |r: usize| format!("${}Row", rows[r].trim_end_matches('_'));
     for r in flat {
         let row = &a.fns[0].rows[r];
-        let value = match (domain.sums.iter()).find(|s| {
-            s.entity == row.entity && !(service.entities.iter()).any(|e| e.port.ty == row.ty)
-        }) {
-            Some(sum) => format!("{}.toRow({})", sum.name, rows[r]),
+        let value = match (service.entities.iter())
+            .find(|e| e.port.entity == row.entity && e.port.ty != row.ty)
+            .and_then(EntityStore::domain_type)
+        {
+            Some(ty) => format!("{ty}.toRow({})", rows[r]),
             None => rows[r].clone(),
         };
         b.push_str(&format!("  const {} = {value};\n", row_at(r)));
@@ -880,14 +882,17 @@ fn print_check(domain: &DomainModel, service: &Service<'_>, out: &mut String) {
         let id = key_of(key, |f| format!("r.{}", property(&f.wire)));
         let violations = format!(
             "{}RuleViolations",
-            camel(e.sum.map_or(&e.port.ty, |s| &s.name))
+            camel(e.domain_type().unwrap_or(&e.port.ty))
         );
         let valid = match e.sum {
             Some(sum) => format!(
                 "((s) => s.ok && {violations}(s.value).length === 0)({}.fromRow(r))",
                 sum.name
             ),
-            None => format!("{violations}(r).length === 0"),
+            None => match e.record {
+                Some(record) => format!("{violations}({}.fromRow(r)).length === 0", record.name),
+                None => format!("{violations}(r).length === 0"),
+            },
         };
         let (states, state, from) = match e.sum {
             Some(sum) => (

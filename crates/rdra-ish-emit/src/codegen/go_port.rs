@@ -4,8 +4,10 @@
 use super::conformance::{
     id_types, STORES_OK, STORES_REPORT, STORES_UNWRITTEN, TRACES_ENV, TRACES_FORMAT,
 };
-use super::go::{doc, field_type, local, struct_decl, Line};
-use super::ir::{DomainModel, Field, FieldType, PortArg, PortDecl, PortMethod, Scalar, Track};
+use super::go::{doc, field_type, local, struct_decl, wrapped_type, Line};
+use super::ir::{
+    DomainModel, Field, FieldType, PortArg, PortDecl, PortMethod, Scalar, Track, SENSITIVE_OF,
+};
 use super::{string_literal, type_ident};
 
 /// The first parameter of every method that reaches the store: a caller's deadline and
@@ -846,7 +848,7 @@ pub(super) fn print_calls(domain: &DomainModel, port: &PortDecl, out: &mut Strin
                         .collect();
                     format!("{}{{{}}}", a.ty, fields.join(", "))
                 }
-                PortArg::Input(i) => parse(domain, &i.ty, i.nullable),
+                PortArg::Input(i) => parse_wrapped(domain, &i.ty, i.nullable, i.wrapped),
                 PortArg::Choice(a) => parse(domain, &FieldType::Enum(a.ty.clone()), false),
             };
             let v = local(&format!("conf_{}", a.name()));
@@ -957,7 +959,7 @@ pub(super) fn params(m: &super::ir::PortMethod) -> Vec<String> {
                 format!("{} {}", local(&a.name), a.ty)
             }
             PortArg::Input(i) => {
-                let ty = field_type(&i.ty);
+                let ty = wrapped_type(field_type(&i.ty), i.wrapped);
                 let ty = if i.nullable { format!("*{ty}") } else { ty };
                 format!("{} {ty}", local(&i.name))
             }
@@ -984,25 +986,35 @@ fn print_key_reader(domain: &DomainModel, id: &str, out: &mut String) {
 
 /// An expression that reads the next value of `confA` as `ty`.
 fn parse(domain: &DomainModel, ty: &FieldType, nullable: bool) -> String {
+    parse_wrapped(domain, ty, nullable, false)
+}
+
+/// [`parse`], into the wrapper of a marked column where `wrapped`.
+fn parse_wrapped(domain: &DomainModel, ty: &FieldType, nullable: bool, wrapped: bool) -> String {
     if let FieldType::Id(name) = ty {
         if domain.id_parts(name).is_some() {
             return format!("confKeyOf{name}(confA)");
         }
     }
     let value = |t: &str| -> String {
-        match ty {
+        let value = match ty {
             FieldType::Scalar(s) => scalar_parse(*s, t),
             FieldType::Enum(name) => format!("confEnum(confA, {name}({t}))"),
             FieldType::Id(name) => match domain.id_repr(name) {
                 Scalar::Int => format!("{name}(confA.int({t}))"),
                 _ => format!("{name}({t})"),
             },
+        };
+        if wrapped {
+            format!("{SENSITIVE_OF}({value})")
+        } else {
+            value
         }
     };
     if nullable {
         format!(
             "confOpt(confA.next(), func(t string) {} {{ return {} }})",
-            field_type(ty),
+            wrapped_type(field_type(ty), wrapped),
             value("t")
         )
     } else {

@@ -160,6 +160,12 @@ suffix `2`, `3`, and so on.
   InvalidRow>` reads one from outside (a store, the wire): each column through the parser
   of its type, so a scalar of another shape, a value outside a value set, or a number that
   is not an integer gives `InvalidRow` naming the column.
+- **Marked columns.** A column marked `@personal` or `@secret` is `Sensitive<T>` in a state
+  type, where `T` is its type below, and `Sensitive<T> | null` when it is nullable there. In
+  the row type it is `T`. `Sensitive<T>` has `expose(): T`, and `Sensitive.of(value)` makes one;
+  its text and its JSON hold no part of the value. A model with a mark declares `Sensitive`, so
+  a model type of that name fails with a `NameCollision`. Adding or removing a mark changes the
+  type of the column, as any change of the model does.
 - **Properties.** The name of a property is the column name, except `kind_` above. The
   property type follows the column type:
 
@@ -241,12 +247,14 @@ in a state. `codegen_contract.rs` pins the declarations of both languages for th
 | The kind | `enum OrderKind` | a string type with constants |
 | Rows | `OrderRow`, `Order::from_row`, `into_row`, and the `TryFrom` and `From` they stand for | `OrderRow` with `json` tags, `OrderFromRow`, `OrderToRow` |
 | Refusals | `InvalidValue`, `InvalidRow` | `*InvalidValue`, `*InvalidRow` |
+| A marked column of a state | `Sensitive<T>` with `new`, `expose` and `into_exposed` | `Sensitive[T]` with `SensitiveOf` and `Expose` |
 
 - In Rust a column that is a keyword is a raw identifier (`r#type`), or takes a trailing `_`
   where Rust allows none (`self_`). In Go a column is a field or a method in PascalCase. A
   column named `kind` is `kind_` or `Kind_` in a state.
 - In Rust each covered type derives `Debug`, `Clone`, `PartialEq` and `Eq`; a scalar, an id and
-  a value set derive `Hash` too. A later minor may derive more.
+  a value set derive `Hash` too. A row with a marked column implements `Debug` instead of
+  deriving it, without the values. A later minor may derive more.
 - A state in Rust or Go is made only by a row's conversion or a transition function: its
   fields, and the Go methods that close an interface, are not part of the contract. A Go
   interface of a state may gain a method in a minor release, since no code outside the package

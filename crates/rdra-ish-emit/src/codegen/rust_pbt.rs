@@ -154,11 +154,10 @@ fn commit_name(domain: &DomainModel, base: &str) -> String {
 
 /// The case of `StoredRow` / `StoredId` of the port entity `entity`: its sum, or its record.
 fn stored_case(domain: &DomainModel, entity: &str, ty: &str) -> String {
-    domain
-        .sums
-        .iter()
-        .find(|s| s.entity == entity)
-        .map_or_else(|| ty.to_string(), |s| s.name.clone())
+    let sum = domain.sums.iter().find(|s| s.entity == entity);
+    (sum.map(|s| &s.name))
+        .or(domain.record_with_row(entity).map(|r| &r.name))
+        .map_or_else(|| ty.to_string(), String::clone)
 }
 
 /// `.clone()` where the id type is not `Copy`, nothing where it is.
@@ -574,6 +573,9 @@ fn print_method(
                 }
                 None => format!("pbt_r{i}"),
             },
+            None if domain.record_with_row(entity).is_some_and(|r| r.name == ty) => {
+                format!("{ty}::from_row(pbt_r{i})")
+            }
             None => format!("pbt_r{i}"),
         };
         args.push(arg);

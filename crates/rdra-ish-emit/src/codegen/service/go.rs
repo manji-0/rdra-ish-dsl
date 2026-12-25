@@ -315,7 +315,7 @@ impl Cx<'_> {
             "// svcRun runs body in one transaction. An error of the database itself is a *StoreFailed.\nfunc svcRun[T any](ctx context.Context, db {db}, usecase string, fail func(error) error, body func(ctx context.Context, stores {stores}) (T, error)) (T, error) {{\n\tvar out, none T\n\tvar failed error\n\terr := db.Transaction(ctx, func(ctx context.Context, stores {stores}) error {{\n\t\tout, failed = body(ctx, stores)\n\t\treturn failed\n\t}})\n\tif failed != nil {{\n\t\treturn none, failed\n\t}}\n\tif err != nil {{\n\t\treturn none, fail(&StoreFailed{{UseCase: usecase, Cause: err}})\n\t}}\n\treturn out, nil\n}}\n\n"
         ));
         for e in &self.service.entities {
-            for ty in (e.sum.map(|s| &s.name).into_iter()).chain([&e.port.ty]) {
+            for ty in (e.domain_type().into_iter()).chain([&e.port.ty]) {
                 let loaded = (self.service.actions.iter())
                     .flat_map(|a| &a.fns[0].rows)
                     .any(|r| r.entity == e.port.entity && e.loaded_as(&r.ty) == ty);
@@ -326,6 +326,11 @@ impl Cx<'_> {
                 let state = e.sum.is_some_and(|s| s.name == *ty);
                 let (none, row) = if state {
                     ("nil".to_string(), format!("\tstate, err := {ty}FromRow(*row)\n\tif err != nil {{\n\t\treturn nil, &StoreFailed{{UseCase: usecase, Cause: err}}\n\t}}\n\treturn state, nil\n"))
+                } else if e.record.is_some_and(|r| r.name == *ty) {
+                    (
+                        format!("{ty}{{}}"),
+                        format!("\treturn {ty}FromRow(*row), nil\n"),
+                    )
                 } else {
                     (format!("{ty}{{}}"), "\treturn *row, nil\n".to_string())
                 };
@@ -1030,7 +1035,13 @@ impl Cx<'_> {
                 "\t\t\tstate, err := {}FromRow(row)\n\t\t\treturn err == nil && len(state.RuleViolations()) == 0\n",
                 sum.name
             ),
-            None => "\t\t\treturn len(row.RuleViolations()) == 0\n".to_string(),
+            None => match e.record {
+                Some(record) => format!(
+                    "\t\t\treturn len({}FromRow(row).RuleViolations()) == 0\n",
+                    record.name
+                ),
+                None => "\t\t\treturn len(row.RuleViolations()) == 0\n".to_string(),
+            },
         };
         let write = |name: &str, params: &str, call: String| {
             format!("\t\t{name}: func(ctx context.Context, s {stores}{params}) (bool, error) {{\n\t\t\treturn {at}.{call}\n\t\t}},\n")

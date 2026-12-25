@@ -9,8 +9,14 @@
   for `dto` too), JSON Schema and OpenAPI write `x-rdra-ish-sensitivity`, and SQL and DBML a
   note. `check` refuses a mark on a primary key, on a key to an unmarked column
   (`SensitiveKeyColumn`) and on a column `transitions` moves (`SensitiveStateColumn`), and warns
-  where a marked value reaches an unmarked column (`SensitiveValueUnmarked`). `codegen` does not
-  read the marks yet. A model without one gives the same output but for the new column.
+  where a marked value reaches an unmarked column (`SensitiveValueUnmarked`). A model
+  without one gives the same output but for the new column.
+- `codegen` gives a `@personal` or `@secret` column the type `Sensitive<T>` (Go `Sensitive[T]`)
+  in the state types, records and use case inputs, in TypeScript, Rust and Go (#365). It prints
+  as `[REDACTED]` in logs, debug output and JSON, and `expose()` reads the value.
+  `<Entity>Row` and the DTOs hold it bare, and in Rust and Go print it redacted. An entity
+  without states that has a marked column gets an `<Entity>Row` with `fromRow` and `toRow`.
+  `--format json` has `sensitivity` on the field. A model without a mark gives the same code.
 - `codegen` covers an entity whose primary key is over several columns, as a link entity's
   `@pk(student_id, course_id)` is. It gets an id type of the key's columns (`EnrollmentId`), in
   TypeScript, Rust and Go, and the contracts, events, run marks and conformance traces name its

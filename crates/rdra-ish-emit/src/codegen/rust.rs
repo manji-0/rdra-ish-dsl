@@ -6,7 +6,8 @@
 //! `Error` shadows nothing.
 
 use super::ir::{
-    DomainModel, Field, FieldType, FnDecl, InputType, RecordKind, RowKey, Scalar, UseCaseErrorDecl,
+    DomainModel, Field, FieldType, FnDecl, FnInput, InputType, RecordDecl, RecordKind, RowDecl,
+    RowKey, Scalar, UseCaseErrorDecl, SENSITIVE,
 };
 use super::{header_lines, obligation_lines, one_line, string_literal, Options};
 use rdra_ish_core::model::SetValue;
@@ -44,6 +45,10 @@ pub(super) fn print(
     out.push_str("// ── Scalars: replace with the project's own types if it has them ──\n\n");
     for scalar in Scalar::PRELUDE {
         print_scalar(scalar, serde, &mut out);
+    }
+
+    if domain.has_marks() {
+        out.push_str(SENSITIVE_TYPE);
     }
 
     if domain.compares_date_times() {
@@ -89,6 +94,11 @@ pub(super) fn print(
         for record in records {
             let mut lines = record.doc.clone();
             lines.push(match kind {
+                RecordKind::Entity if record.row.is_some() => format!(
+                    "A record of entity {0}, with the values of its marked columns wrapped. A store holds it as [`{1}`]: `from_row` (or `From`) reads one, `into_row` writes one.",
+                    record.id,
+                    record.stored().0
+                ),
                 RecordKind::Entity => format!(
                     "A record of entity {}: it has no states, so it is its own row, and the types of its fields are what it keeps.",
                     record.id
@@ -96,12 +106,24 @@ pub(super) fn print(
                 RecordKind::Dto => format!("The fields of DTO {}.", record.id),
             });
             out.push_str(&doc(&lines, ""));
-            out.push_str(&derive("Debug, Clone, PartialEq, Eq", serde));
+            match &record.row {
+                // Over the wire as its row, like a state type.
+                Some(row) => {
+                    out.push_str(&derive("Debug, Clone, PartialEq, Eq", serde));
+                    if serde {
+                        out.push_str(&format!(
+                            "#[serde(from = \"{0}\", into = \"{0}\")]\n",
+                            row.name
+                        ));
+                    }
+                }
+                None => out.push_str(&flat_derive(&record.fields, serde)),
+            }
             out.push_str(&allow_names(&record.fields));
             out.push_str(&format!("pub struct {} {{\n", record.name));
             for field in &record.fields {
                 out.push_str(&field_doc(field, "    "));
-                out.push_str(&serde_rename(&field.wire, serde));
+                out.push_str(&serde_rename(&field.wire, serde && record.row.is_none()));
                 out.push_str(&format!(
                     "    pub {}: {},\n",
                     ident(&field.wire),
@@ -109,6 +131,10 @@ pub(super) fn print(
                 ));
             }
             out.push_str("}\n\n");
+            match &record.row {
+                Some(row) => print_record_row(record, row, serde, &mut out),
+                None => out.push_str(&redacted_debug(&record.name, &record.fields)),
+            }
         }
     }
     if !domain.sums.is_empty() {
@@ -508,7 +534,7 @@ fn print_sum(sum: &super::ir::SumDecl, serde: bool, out: &mut String) {
             out.push_str(&allow_accessor_names(&variant.fields));
             out.push_str(&format!("impl {} {{\n", variant.name));
             for field in &variant.fields {
-                let ty = field_type(&field.ty);
+                let ty = wrapped_type(field_type(&field.ty), field.wrapped);
                 let (ret, body) = if field.nullable {
                     (
                         format!("{OPTION}<&{ty}>"),
@@ -616,12 +642,172 @@ fn print_sum(sum: &super::ir::SumDecl, serde: bool, out: &mut String) {
 
 /// The type of `field` with its nullability.
 fn typed(field: &Field) -> String {
-    let ty = field_type(&field.ty);
+    let ty = wrapped_type(field_type(&field.ty), field.wrapped);
     if field.nullable {
         format!("{OPTION}<{ty}>")
     } else {
         ty
     }
+}
+
+/// `ty`, or `Sensitive<ty>`.
+pub(super) fn wrapped_type(ty: String, wrapped: bool) -> String {
+    if wrapped {
+        format!("{SENSITIVE}<{ty}>")
+    } else {
+        ty
+    }
+}
+
+/// `place`, which holds a value `from` a wrapper or not, by value as a field `to` one or not
+/// has it.
+fn rewrap(place: String, nullable: bool, from: bool, to: bool) -> String {
+    match (from, to, nullable) {
+        (true, false, true) => format!("{place}.map({SENSITIVE}::into_exposed)"),
+        (true, false, false) => format!("{place}.into_exposed()"),
+        (false, true, true) => format!("{place}.map({SENSITIVE}::new)"),
+        (false, true, false) => format!("{SENSITIVE}::new({place})"),
+        _ => place,
+    }
+}
+
+/// The non-null value at `place`, out of its wrapper: a place expression.
+fn value(place: &str, wrapped: bool) -> String {
+    if wrapped {
+        format!("*{place}.expose()")
+    } else {
+        place.to_string()
+    }
+}
+
+/// `value`, an expression [`value`] returns, by reference.
+fn by_ref(value: &str) -> String {
+    value
+        .strip_prefix('*')
+        .map_or_else(|| format!("&{value}"), str::to_string)
+}
+
+/// The nullable value at `place` as an `Option` of a reference, out of its wrapper.
+fn option_ref(place: &str, wrapped: bool) -> String {
+    if wrapped {
+        format!("{place}.as_ref().map({SENSITIVE}::expose)")
+    } else {
+        format!("{place}.as_ref()")
+    }
+}
+
+/// `place == Some(<v>)`, or with another operator `op`.
+fn some_cmp(place: &str, wrapped: bool, op: &str, v: &str) -> String {
+    if wrapped {
+        format!("{} {op} {OPTION}::Some(&{v})", option_ref(place, true))
+    } else {
+        format!("{place} {op} {OPTION}::Some({v})")
+    }
+}
+
+const SENSITIVE_TYPE: &str = r#"// ── Personal data and secrets ──
+
+/// The value of a `@personal` or `@secret` column. `Debug` prints `[REDACTED]`, there is no
+/// `Display`, and [`Sensitive::expose`] reads it.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Sensitive<T>(T);
+
+impl<T> Sensitive<T> {
+    /// Wraps `value`.
+    pub fn new(value: T) -> Self {
+        Self(value)
+    }
+
+    /// The value itself.
+    pub fn expose(&self) -> &T {
+        &self.0
+    }
+
+    /// The value itself, by value.
+    pub fn into_exposed(self) -> T {
+        self.0
+    }
+}
+
+impl<T> ::core::fmt::Debug for Sensitive<T> {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.write_str("[REDACTED]")
+    }
+}
+
+"#;
+
+/// The derives of the flat type `ty` over `fields`: without `Debug` where a field holds the
+/// value of a marked column, which [`redacted_debug`] writes.
+fn flat_derive(fields: &[Field], serde: bool) -> String {
+    if fields.iter().any(|f| f.mark.is_some()) {
+        derive("Clone, PartialEq, Eq", serde)
+    } else {
+        derive("Debug, Clone, PartialEq, Eq", serde)
+    }
+}
+
+/// `Debug` of the flat type `ty`, with the values of its marked columns as `[REDACTED]`;
+/// nothing where no column has a mark.
+fn redacted_debug(ty: &str, fields: &[Field]) -> String {
+    if fields.iter().all(|f| f.mark.is_none()) {
+        return String::new();
+    }
+    let shown: String = (fields.iter())
+        .map(|f| {
+            let at = format!("self.{}", ident(&f.wire));
+            let value = match (f.mark.is_some(), f.nullable) {
+                (false, _) => format!("&{at}"),
+                (true, false) => format!("&{SENSITIVE}(())"),
+                (true, true) => format!("&{at}.as_ref().map(|_| {SENSITIVE}(()))"),
+            };
+            format!("            .field({}, {value})\n", string_literal(&f.wire))
+        })
+        .collect();
+    format!(
+        "/// The values of the marked columns print as `[REDACTED]`.\nimpl {FMT}::Debug for {ty} {{\n    fn fmt(&self, f: &mut {FMT}::Formatter<'_>) -> {FMT}::Result {{\n        f.debug_struct({})\n{shown}            .finish()\n    }}\n}}\n\n",
+        string_literal(ty)
+    )
+}
+
+/// `<Entity>Row` of a record with a marked column, and the conversions between them.
+fn print_record_row(record: &RecordDecl, row: &RowDecl, serde: bool, out: &mut String) {
+    out.push_str(&doc(
+        &[
+            format!(
+                "Every column of {} as a store or the wire holds it:",
+                record.id
+            ),
+            "the values of the marked columns are bare here.".to_string(),
+        ],
+        "",
+    ));
+    out.push_str(&flat_derive(&row.fields, serde));
+    out.push_str(&allow_names(&row.fields));
+    out.push_str(&format!("pub struct {} {{\n", row.name));
+    for f in &row.fields {
+        out.push_str(&format!("    /// The column `{}`.\n", f.wire));
+        out.push_str(&serde_rename(&f.wire, serde));
+        out.push_str(&format!("    pub {}: {},\n", ident(&f.wire), typed(f)));
+    }
+    out.push_str("}\n\n");
+    out.push_str(&redacted_debug(&row.name, &row.fields));
+    let map = |of: &str, from: &[Field], to: &[Field]| -> String {
+        (from.iter().zip(to))
+            .map(|(f, t)| {
+                let at = ident(&f.wire);
+                let v = rewrap(format!("{of}.{at}"), f.nullable, f.wrapped, t.wrapped);
+                format!("            {at}: {v},\n")
+            })
+            .collect()
+    };
+    out.push_str(&format!(
+        "impl ::core::convert::From<{row}> for {record} {{\n    /// The record of a row.\n    fn from(row: {row}) -> Self {{\n        Self {{\n{from}        }}\n    }}\n}}\n\nimpl ::core::convert::From<{record}> for {row} {{\n    /// The flat row of a record.\n    fn from(record: {record}) -> Self {{\n        Self {{\n{into}        }}\n    }}\n}}\n\nimpl {record} {{\n    /// The record of a row: [`From`] by name.\n    pub fn from_row(row: {row}) -> Self {{\n        Self::from(row)\n    }}\n\n    /// The flat row of this record: [`From`] by name.\n    pub fn into_row(self) -> {row} {{\n        {row}::from(self)\n    }}\n}}\n\n",
+        record = record.name,
+        row = row.name,
+        from = map("row", &row.fields, &record.fields),
+        into = map("record", &record.fields, &row.fields),
+    ));
 }
 
 /// A field's doc lines, or a line naming its column when it has none.
@@ -714,9 +900,9 @@ pub(super) fn field_type(ty: &FieldType) -> String {
 }
 
 /// The type of a function input: a value's, or a slice of rows.
-fn input_type(ty: &InputType) -> String {
-    match ty {
-        InputType::Value(ty) => field_type(ty),
+fn input_type(input: &FnInput) -> String {
+    match &input.ty {
+        InputType::Value(ty) => wrapped_type(field_type(ty), input.wrapped),
         InputType::Rows(name) => format!("&[{name}]"),
     }
 }
@@ -1211,6 +1397,7 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
     let error = domain.error_name(&f.usecase);
     let row = |r: usize| ident(&f.row(r).name);
     let input = |i: usize| ident(&f.inputs[i].name);
+    let compared_input = |i: usize| (input(i), f.inputs[i].wrapped);
     let invalid = |reason: &str| invalid_argument(domain, f, reason);
     let mut body = String::new();
     for check in &f.checks {
@@ -1227,9 +1414,17 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
                     format!("{}.{}", row(*parent), ident(&parent_field.name)),
                 );
                 let differs = if child_field.nullable {
-                    format!("{c}.as_ref() != {OPTION}::Some(&{p})")
+                    format!(
+                        "{} != {OPTION}::Some({})",
+                        option_ref(&c, child_field.wrapped),
+                        by_ref(&value(&p, parent_field.wrapped))
+                    )
                 } else {
-                    format!("{c} != {p}")
+                    format!(
+                        "{} != {}",
+                        value(&c, child_field.wrapped),
+                        value(&p, parent_field.wrapped)
+                    )
                 };
                 (differs, message)
             }
@@ -1278,7 +1473,7 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
     for c in &f.conditions {
         body.push_str(&format!(
                 "    if {} {{\n        return {RESULT}::Err({error}::Rejected(Rejected {{\n            condition: {},\n            label: {},\n            site: {},\n        }}));\n    }}\n",
-                expr(&c.expr.fails(), &row, &input),
+                expr(&c.expr.fails(), &row, &compared_input),
                 string_literal(&c.id),
                 string_literal(&c.label),
                 c.site.as_ref().map_or(format!("{OPTION}::None"), |s| format!("{OPTION}::Some({})", string_literal(s)))
@@ -1351,10 +1546,11 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
         };
         for (target, assigned) in fields {
             if let Assigned::Derived { expr: e, .. } = assigned {
+                let v = expr(e, &row, &compared_input);
                 body.push_str(&format!(
                     "    let {} = {};\n",
                     derived(&o.name, &target.name),
-                    expr(e, &row, &input)
+                    rewrap(v, false, false, target.wrapped)
                 ));
             }
         }
@@ -1379,36 +1575,47 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
                             adapt,
                         } => {
                             let read = format!("{}.{}", row(*r), ident(&field.name));
+                            let (from, to) = (field.wrapped, target.wrapped);
                             match adapt {
-                                Adapt::Same => read,
-                                Adapt::Wrap => format!("{OPTION}::Some({read})"),
+                                Adapt::Same => rewrap(read, field.nullable, from, to),
+                                Adapt::Wrap => {
+                                    format!("{OPTION}::Some({})", rewrap(read, false, from, to))
+                                }
                                 Adapt::Unwrap(message) => {
-                                    format!("{read}.ok_or({})?", invalid(message))
+                                    let read = format!("{read}.ok_or({})?", invalid(message));
+                                    rewrap(read, false, from, to)
                                 }
                                 Adapt::AbsentNull => format!("{OPTION}::None"),
                             }
                         }
-                        Assigned::Lit { lit, wrap: w } => wrap(lit_rust(lit, &target.ty), *w),
-                        Assigned::Input { input: i, wrap: w } => wrap(input(*i), *w),
-                        Assigned::Sum { row: r, field, k } => format!(
-                            "{}.{}{}",
-                            row(*r),
-                            ident(&field.name),
-                            SetValue::offset_text(*k)
-                        ),
+                        Assigned::Lit { lit, wrap: w } => {
+                            let v = lit_rust(lit, &target.ty);
+                            wrap(rewrap(v, false, false, target.wrapped), *w)
+                        }
+                        Assigned::Input { input: i, wrap: w } => {
+                            let from = &f.inputs[*i];
+                            let v = rewrap(input(*i), from.nullable, from.wrapped, target.wrapped);
+                            wrap(v, *w)
+                        }
+                        Assigned::Sum { row: r, field, k } => {
+                            let read = format!("{}.{}", row(*r), ident(&field.name));
+                            let v = format!(
+                                "{}{}",
+                                value(&read, field.wrapped),
+                                SetValue::offset_text(*k)
+                            );
+                            rewrap(v, false, false, target.wrapped)
+                        }
                         Assigned::ParentId {
                             row: r,
                             field,
                             wrap: w,
-                        } => wrap(
-                            format!(
-                                "{}.{}{}",
-                                row(*r),
-                                ident(&field.name),
-                                clone_of(domain, &field.ty)
-                            ),
-                            *w,
-                        ),
+                        } => {
+                            let clone = clone_of(domain, &field.ty);
+                            let read = format!("{}.{}{clone}", row(*r), ident(&field.name));
+                            let v = rewrap(read, field.nullable, field.wrapped, target.wrapped);
+                            wrap(v, *w)
+                        }
                         Assigned::Switch {
                             row: r,
                             field,
@@ -1542,7 +1749,7 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
         ));
     }
     for i in &f.inputs {
-        let ty = input_type(&i.ty);
+        let ty = input_type(i);
         let ty = if i.nullable {
             format!("{OPTION}<{ty}>")
         } else {
@@ -1632,11 +1839,17 @@ fn lit_rust(lit: &super::ir::Lit, ty: &FieldType) -> String {
 fn expr(
     e: &super::ir::Expr,
     row: &dyn Fn(usize) -> String,
-    input: &dyn Fn(usize) -> String,
+    // An input's name, and whether it is wrapped.
+    input: &dyn Fn(usize) -> (String, bool),
 ) -> String {
     use super::ir::{CmpOp, Expr, TimeOperand};
     let go = |e: &Expr| expr(e, row, input);
     let place = |r: &usize, field: &Field| format!("{}.{}", row(*r), ident(&field.name));
+    let read = |r: &usize, field: &Field| value(&place(r, field), field.wrapped);
+    let given = |i: &usize| {
+        let (name, wrapped) = input(*i);
+        value(&name, wrapped)
+    };
     match e {
         Expr::True => "true".to_string(),
         Expr::False => "false".to_string(),
@@ -1658,19 +1871,17 @@ fn expr(
             row: r,
             field,
             value,
-        } if field.nullable => format!(
-            "{} == {OPTION}::Some({}::{})",
-            place(r, field),
-            field.enum_ty(),
-            variant_ident(&value.ident)
-        ),
+        } if field.nullable => {
+            let v = format!("{}::{}", field.enum_ty(), variant_ident(&value.ident));
+            some_cmp(&place(r, field), field.wrapped, "==", &v)
+        }
         Expr::EnumEq {
             row: r,
             field,
             value,
         } => format!(
             "{} == {}::{}",
-            place(r, field),
+            read(r, field),
             field.enum_ty(),
             variant_ident(&value.ident)
         ),
@@ -1679,16 +1890,16 @@ fn expr(
             row: r,
             field,
             value,
-        } if field.nullable => format!("{} == {OPTION}::Some({value})", place(r, field)),
+        } if field.nullable => some_cmp(&place(r, field), field.wrapped, "==", &value.to_string()),
         Expr::BoolEq {
             row: r,
             field,
             value,
         } => {
             if *value {
-                place(r, field)
+                read(r, field)
             } else {
-                format!("!{}", place(r, field))
+                format!("!{}", read(r, field))
             }
         }
         Expr::IntCmp {
@@ -1697,14 +1908,18 @@ fn expr(
             op,
             value,
         } => match (field.nullable, op) {
-            (false, _) => format!("{} {} {value}", place(r, field), op.symbol()),
-            (true, CmpOp::Eq | CmpOp::Ne) => {
-                format!(
-                    "{} {} {OPTION}::Some({value})",
-                    place(r, field),
-                    op.symbol()
-                )
-            }
+            (false, _) => format!("{} {} {value}", read(r, field), op.symbol()),
+            (true, CmpOp::Eq | CmpOp::Ne) => some_cmp(
+                &place(r, field),
+                field.wrapped,
+                op.symbol(),
+                &value.to_string(),
+            ),
+            (true, _) if field.wrapped => format!(
+                "{}.is_some_and(|n| *n {} {value})",
+                option_ref(&place(r, field), true),
+                op.symbol()
+            ),
             (true, _) => format!(
                 "{}.is_some_and(|n| n {} {value})",
                 place(r, field),
@@ -1716,20 +1931,27 @@ fn expr(
             field,
             k,
             ceiling,
-        } => ceiling.holds(&place(r, field), *k, super::Lang::Rust),
+        } => ceiling.holds(&read(r, field), *k, super::Lang::Rust),
         Expr::InputCeiling { input: i, ceiling } => format!(
-            "(0..={}).contains(&{})",
+            "(0..={}).contains({})",
             ceiling.name(super::Lang::Rust),
-            input(*i)
+            by_ref(&given(i))
         ),
         Expr::TimeCmp { left, op, now } => {
-            let now = input(*now);
-            let (time, nullable) = match left {
-                TimeOperand::Field { row: r, field } => (place(r, field), field.nullable),
+            let now = given(now);
+            let (time, nullable, wrapped) = match left {
+                TimeOperand::Field { row: r, field } => {
+                    (place(r, field), field.nullable, field.wrapped)
+                }
                 TimeOperand::Input {
                     input: i, nullable, ..
-                } => (input(*i), *nullable),
+                } => {
+                    let (name, wrapped) = input(*i);
+                    (name, *nullable, wrapped)
+                }
             };
+            let time_ref = option_ref(&time, wrapped);
+            // `t` is a reference: a closure's, or what `expose()` returns.
             let holds = |t: &str, by_ref: bool| {
                 if left.is_date_time() {
                     let borrow = if by_ref { "" } else { "&" };
@@ -1748,15 +1970,16 @@ fn expr(
                 }
             };
             match (nullable, op) {
+                (false, _) if wrapped => holds(&format!("{time}.expose()"), true),
                 (false, _) => holds(&time, false),
                 // Null is `!=` every time.
                 (true, CmpOp::Ne) => {
-                    format!("{time}.as_ref().is_none_or(|t| {})", holds("t", true))
+                    format!("{time_ref}.is_none_or(|t| {})", holds("t", true))
                 }
-                (true, _) => format!("{time}.as_ref().is_some_and(|t| {})", holds("t", true)),
+                (true, _) => format!("{time_ref}.is_some_and(|t| {})", holds("t", true)),
             }
         }
-        Expr::InputIsNull { input: i } => format!("{}.is_none()", input(*i)),
+        Expr::InputIsNull { input: i } => format!("{}.is_none()", input(*i).0),
         Expr::InputEnumEq {
             input: i,
             nullable,
@@ -1765,23 +1988,27 @@ fn expr(
         } => {
             let v = format!("{enum_ty}::{}", variant_ident(&value.ident));
             if *nullable {
-                format!("{} == {OPTION}::Some({v})", input(*i))
+                let (name, wrapped) = input(*i);
+                some_cmp(&name, wrapped, "==", &v)
             } else {
-                format!("{} == {v}", input(*i))
+                format!("{} == {v}", given(i))
             }
         }
         Expr::InputBoolEq {
             input: i,
             nullable: true,
             value,
-        } => format!("{} == {OPTION}::Some({value})", input(*i)),
+        } => {
+            let (name, wrapped) = input(*i);
+            some_cmp(&name, wrapped, "==", &value.to_string())
+        }
         Expr::InputBoolEq {
             input: i, value, ..
         } => {
             if *value {
-                input(*i)
+                given(i)
             } else {
-                format!("!{}", input(*i))
+                format!("!{}", given(i))
             }
         }
         Expr::KeyEq {
@@ -1791,23 +2018,27 @@ fn expr(
             parent_field,
         } => {
             let c = place(child, child_field);
-            let p = place(parent, parent_field);
+            let p = read(parent, parent_field);
             if child_field.nullable {
-                format!("{c}.as_ref() == {OPTION}::Some(&{p})")
+                format!(
+                    "{} == {OPTION}::Some({})",
+                    option_ref(&c, child_field.wrapped),
+                    by_ref(&p)
+                )
             } else {
-                format!("{c} == {p}")
+                format!("{} == {p}", read(child, child_field))
             }
         }
         Expr::Exists {
             input: i,
             elem,
             body,
-        } => format!("{}.iter().any(|{}| {})", input(*i), row(*elem), go(body)),
+        } => format!("{}.iter().any(|{}| {})", input(*i).0, row(*elem), go(body)),
         Expr::Forall {
             input: i,
             elem,
             body,
-        } => format!("{}.iter().all(|{}| {})", input(*i), row(*elem), go(body)),
+        } => format!("{}.iter().all(|{}| {})", input(*i).0, row(*elem), go(body)),
         Expr::Count {
             input: i,
             elem,
@@ -1816,7 +2047,7 @@ fn expr(
             n,
         } => format!(
             "{}.iter().filter(|{}| {}).count() {} {n}",
-            input(*i),
+            input(*i).0,
             row(*elem),
             go(body),
             op.symbol()
@@ -1847,7 +2078,7 @@ pub(super) fn print_validators(domain: &DomainModel, out: &mut String) {
             out.push_str(&format!(
                 "        // {}\n        if {} {{\n            out.push({});\n        }}\n",
                 one_line(&rule.text),
-                expr(&rule.expr.fails(), &row, &|_| String::new()),
+                expr(&rule.expr.fails(), &row, &|_| (String::new(), false)),
                 string_literal(&rule.name)
             ));
         }
@@ -1906,7 +2137,7 @@ impl ::std::error::Error for InvalidRow {{}}
             "/// Every column of {} as the data layer declares it: the shape a store or the wire holds. The\n/// scalars it holds were parsed when it was built.\n",
             sum.entity
         ));
-        out.push_str(&derive("Debug, Clone, PartialEq, Eq", serde));
+        out.push_str(&flat_derive(&sum.row_fields, serde));
         let wires: Vec<Field> = sum
             .row_fields
             .iter()
@@ -1923,6 +2154,7 @@ impl ::std::error::Error for InvalidRow {{}}
             out.push_str(&format!("    pub {}: {},\n", ident(&f.wire), typed(f)));
         }
         out.push_str("}\n\n");
+        out.push_str(&redacted_debug(&sum.row, &sum.row_fields));
 
         // TryFrom<Row>. A tag column marked `@null` holds null in no state: such a row is an
         // `InvalidRow`, and the row of a state holds its tag.
@@ -1971,9 +2203,16 @@ impl ::std::error::Error for InvalidRow {{}}
                         ident(&f.wire),
                         invalid(&f.wire, format!("present in the state {}", v.value.wire))
                     ));
-                    inits.push(format!("{}: {local}", ident(&f.name)));
+                    let v = rewrap(local, false, false, f.wrapped);
+                    inits.push(format!("{}: {v}", ident(&f.name)));
                 } else {
-                    inits.push(format!("{}: row.{}", ident(&f.name), ident(&f.wire)));
+                    let v = rewrap(
+                        format!("row.{}", ident(&f.wire)),
+                        f.nullable,
+                        false,
+                        f.wrapped,
+                    );
+                    inits.push(format!("{}: {v}", ident(&f.name)));
                 }
             }
             let state = if inits.is_empty() {
@@ -2010,6 +2249,7 @@ impl ::std::error::Error for InvalidRow {{}}
                     inits.push(format!("{name}: {OPTION}::None"));
                 } else if let Some(vf) = v.fields.iter().find(|x| x.wire == f.wire) {
                     let value = format!("s.{}", ident(&vf.name));
+                    let value = rewrap(value, vf.nullable, vf.wrapped, false);
                     if f.nullable && !vf.nullable {
                         inits.push(format!("{name}: {OPTION}::Some({value})"));
                     } else {
@@ -2074,7 +2314,7 @@ pub(super) fn print_dispatchers(domain: &DomainModel, out: &mut String) {
             params.push(format!("{}: {ty}", ident(n)));
         }
         for i in &d.inputs {
-            let ty = input_type(&i.ty);
+            let ty = input_type(i);
             let ty = if i.nullable {
                 format!("{OPTION}<{ty}>")
             } else {

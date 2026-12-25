@@ -335,7 +335,7 @@ impl Cx<'_> {
     fn print_helpers(&self, out: &mut String) {
         let Names { stores, .. } = &self.names;
         for e in &self.service.entities {
-            for ty in (e.sum.map(|s| &s.name).into_iter()).chain([&e.port.ty]) {
+            for ty in (e.domain_type().into_iter()).chain([&e.port.ty]) {
                 let loaded = (self.service.actions.iter())
                     .flat_map(|a| &a.fns[0].rows)
                     .any(|r| r.entity == e.port.entity && e.loaded_as(&r.ty) == ty);
@@ -347,6 +347,10 @@ impl Cx<'_> {
                 let row = if e.sum.is_some_and(|s| s.name == *ty) {
                     format!(
                         "{RESULT}::Ok({OPTION}::Some(row)) => {ty}::try_from(row).map_err(|e| StoreFailed::new(usecase, e).into())"
+                    )
+                } else if e.record.is_some_and(|r| r.name == *ty) {
+                    format!(
+                        "{RESULT}::Ok({OPTION}::Some(row)) => {RESULT}::Ok({ty}::from_row(row))"
                     )
                 } else {
                     format!("{RESULT}::Ok({OPTION}::Some(row)) => {RESULT}::Ok(row)")
@@ -378,7 +382,7 @@ impl Cx<'_> {
             "/// Commits what a result writes through the stores of a transaction.\nstruct TxCommit<'a, S>(&'a mut S);\n\nimpl<S: {stores}> {commit_store} for TxCommit<'_, S> {{\n    type Error = S::Error;\n\n    ASYNC fn write_row(&mut self, write: {row_write}) -> {RESULT}<bool, S::Error> {{\n        match write {{\n"
         ));
         for e in &self.service.entities {
-            let (case, noun) = (e.sum.map_or(&e.port.ty, |s| &s.name), noun(&e.port.entity));
+            let (case, noun) = (e.domain_type().unwrap_or(&e.port.ty), noun(&e.port.entity));
             let from = |write: String| {
                 match e.sum {
                 Some(sum) if e.unread => format!(
@@ -1133,7 +1137,13 @@ impl Cx<'_> {
                     "{}::try_from(r.clone()).is_ok_and(|s| s.rule_violations().is_empty())",
                     sum.name
                 ),
-                None => "r.rule_violations().is_empty()".to_string(),
+                None => match e.record {
+                    Some(record) => format!(
+                        "{}::from_row(r.clone()).rule_violations().is_empty()",
+                        record.name
+                    ),
+                    None => "r.rule_violations().is_empty()".to_string(),
+                },
             };
             out.push_str(&format!(
                 "    rows.{0}.retain(|r| {valid});\n    conf_check_store::<D, Check{1}>(db, &mut wrong, &rows.{0})AWAIT;\n",

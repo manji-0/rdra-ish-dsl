@@ -2837,6 +2837,12 @@ column marked `@null` keeps its declared values as states: its row column is nul
 row whose state column is null is an `InvalidRow`. TypeScript's `parseOrderRow(value:
 unknown)` reads a row from outside, each column through its type's parser.
 
+**Marked columns.** A `@personal` or `@secret` column is `Sensitive<T>` (Go `Sensitive[T]`) in
+the state types, the records, and the inputs of the use cases, and bare in `<Entity>Row` and in
+a DTO. `Sensitive` prints as `[REDACTED]` and `expose()` reads the value. A record with such a
+column gets a `<Entity>Row` of its own. See [Personal data and
+secrets](./codegen.md#personal-data-and-secrets).
+
 The two serialize differently: a state names its variant in `kind` (`"Paid"`, the state's
 name) and has no tag column, a row holds the tag column with the model's value (`status:
 "paid"`). A result holds states, a store holds rows. An API that answers a write with the
@@ -3026,7 +3032,7 @@ without changing them. `check` and `model_hash` still describe the whole model.
 | `generator`, `model`, `check` | The rdra-ish version, the input paths as a single string, and whether `check` passed (`passed`, and `bounds` or `errors`). |
 | `model_hash` | The whole-model fingerprint, identical to `model=<hash>` in generated code (16 hexadecimal digits). |
 | `scope` | `null` for the whole-model contract. Otherwise the requested IDs as four arrays: `bucs`, `usecases`, `entities`, and `events`. |
-| `types` | Value sets (`kind: "enum"`, with `variation` and `site` for a variation), id types (`"id"`, with `entity`, and `repr`, or `fields` for a primary key over several columns), records (`"entity"` or `"dto"`, with `id`, `site`, `fields`). A field has `name` (the column as the model and the row spell it), `domain_name` (the field's name in the generated state and record types, from which each language derives its own spelling; today the same as `name`), `ident` (PascalCase), `type` (`{"kind": "scalar" \| "enum" \| "id" \| "rows", "name"}`), and `nullable`. A field of an entity record also has `primary_key` and `unique` (`@unique` on the column; a key spanning several columns is a `unique` obligation). |
+| `types` | Value sets (`kind: "enum"`, with `variation` and `site` for a variation), id types (`"id"`, with `entity`, and `repr`, or `fields` for a primary key over several columns), records (`"entity"` or `"dto"`, with `id`, `site`, `fields`). A field has `name` (the column as the model and the row spell it), `domain_name` (the field's name in the generated state and record types, from which each language derives its own spelling; today the same as `name`), `ident` (PascalCase), `type` (`{"kind": "scalar" \| "enum" \| "id" \| "rows", "name"}`), and `nullable`. A field of an entity record also has `primary_key` and `unique` (`@unique` on the column; a key spanning several columns is a `unique` obligation). A column marked `@personal` or `@secret` has `sensitivity` (`"personal"` or `"secret"`), a record with one has `row`, the name of its row type, and a function's input that the code takes as `Sensitive` has `sensitive: true`. |
 | `states` | Each state type: `name`, `entity`, `site`, `row`, `tag`, and `variants` with their `fields` and `always_null` columns. |
 | `events` | Each generated event type: `id` (the DSL event ID), `name`, `doc`, and `fields`, the id of each row the raise marks (`name`, `entity`, `type`). |
 | `usecases` | The selected use cases in model order: `id`, `label`, `site`, `kind` (`functions`, `unprinted`, or `read-only`), `actors` (the ids of the actors that perform it, whose capabilities its `Caller` takes; empty for one an event or a timer starts), and `actions`, each with its `functions`, `dispatcher`, and why it is `unprinted`. |

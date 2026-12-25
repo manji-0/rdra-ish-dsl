@@ -40,8 +40,8 @@ use rdra_ish_core::model::{CheckExpr, CmpOpModel, CmpRhs, DerivedExpr, EffectVal
 use rdra_ish_core::SemanticModel;
 use rdra_ish_emit::codegen::conformance::eval::now;
 use rdra_ish_emit::codegen::ir::{
-    Adapt, Assigned, DomainModel, Field, FieldType, FnDecl, InputType, Lit, MarkSource, OutKind,
-    Scalar,
+    Adapt, Assigned, DomainModel, Field, FieldType, FnDecl, FnInput, InputType, Lit, MarkSource,
+    OutKind, Scalar,
 };
 use rdra_ish_emit::codegen::{generate, CheckStatus, Lang, Options};
 use serde_json::{json, Map, Value as Json};
@@ -481,7 +481,7 @@ fn arguments(
 fn list_entity(d: &DomainModel, ty: &str) -> String {
     d.records
         .iter()
-        .find(|r| r.name == ty)
+        .find(|r| r.name == ty || r.row.as_ref().is_some_and(|row| row.name == ty))
         .map(|r| r.id.clone())
         .or_else(|| {
             d.sums
@@ -872,6 +872,17 @@ fn cases(sample: &str, x: &Explored) -> (Vec<Case>, Vec<String>) {
     (out, failures)
 }
 
+/// Every record and flat row, with its fields.
+fn shapes(d: &DomainModel) -> Vec<(&str, &[Field])> {
+    let records = d.records.iter().flat_map(|r| {
+        let own = (r.name.as_str(), r.fields.as_slice());
+        let row = (r.row.as_ref()).map(|row| (row.name.as_str(), row.fields.as_slice()));
+        std::iter::once(own).chain(row)
+    });
+    let rows = (d.sums.iter()).map(|s| (s.row.as_str(), s.row_fields.as_slice()));
+    records.chain(rows).collect()
+}
+
 // ── The Rust driver ──────────────────────────────────────────────────────────
 
 const RS_PRELUDE: &str = include_str!("fixtures/codegen/differential/prelude.rs");
@@ -916,10 +927,22 @@ fn rs_dec(d: &DomainModel, ty: &FieldType, nullable: bool, j: &str) -> String {
     }
 }
 
-/// An expression decoding the input `j` (a `&DrvJ`) as a value of `ty`.
-fn rs_input_dec(d: &DomainModel, ty: &InputType, nullable: bool, j: &str) -> String {
-    match ty {
-        InputType::Value(ty) => rs_dec(d, ty, nullable, j),
+/// [`rs_dec`] into the wrapper of a marked column where `wrapped`.
+fn rs_dec_wrapped(d: &DomainModel, ty: &FieldType, null: bool, wrapped: bool, j: &str) -> String {
+    match (wrapped, null) {
+        (false, _) => rs_dec(d, ty, null, j),
+        (true, true) => format!(
+            "drv_opt({j}, |j| {})",
+            rs_dec_wrapped(d, ty, false, true, "j")
+        ),
+        (true, false) => format!("Sensitive::new({})", rs_dec(d, ty, false, j)),
+    }
+}
+
+/// An expression decoding the input `j` (a `&DrvJ`).
+fn rs_input_dec(d: &DomainModel, i: &FnInput, j: &str) -> String {
+    match &i.ty {
+        InputType::Value(ty) => rs_dec_wrapped(d, ty, i.nullable, i.wrapped, j),
         InputType::Rows(name) => format!("{j}.arr().iter().map(dec_{name}).collect::<Vec<_>>()"),
     }
 }
@@ -940,19 +963,23 @@ fn rs_enc(d: &DomainModel, ty: &FieldType, nullable: bool, r: &str) -> String {
     }
 }
 
+/// [`rs_enc`] of the field `f` of `v`.
+fn rs_field_enc(d: &DomainModel, f: &Field) -> String {
+    let at = format!("v.{}", rs_ident(&f.wire));
+    match (f.wrapped, f.nullable) {
+        (false, _) => rs_enc(d, &f.ty, f.nullable, &format!("(&{at})")),
+        (true, true) => format!(
+            "drv_opt_enc((&{at}), |x| {})",
+            rs_enc(d, &f.ty, false, "x.expose()")
+        ),
+        (true, false) => rs_enc(d, &f.ty, false, &format!("{at}.expose()")),
+    }
+}
+
 fn rust_driver(d: &DomainModel) -> String {
     let mut out = String::from(RS_PRELUDE);
     // Decoders and encoders of every record and flat row.
-    let mut shapes: Vec<(&str, &[Field])> = d
-        .records
-        .iter()
-        .map(|r| (r.name.as_str(), r.fields.as_slice()))
-        .collect();
-    shapes.extend(
-        d.sums
-            .iter()
-            .map(|s| (s.row.as_str(), s.row_fields.as_slice())),
-    );
+    let shapes = shapes(d);
     for (name, fields) in &shapes {
         let inits: Vec<String> = fields
             .iter()
@@ -960,7 +987,13 @@ fn rust_driver(d: &DomainModel) -> String {
                 format!(
                     "{}: {}",
                     rs_ident(&f.wire),
-                    rs_dec(d, &f.ty, f.nullable, &format!("j.get({:?})", f.wire))
+                    rs_dec_wrapped(
+                        d,
+                        &f.ty,
+                        f.nullable,
+                        f.wrapped,
+                        &format!("j.get({:?})", f.wire)
+                    )
                 )
             })
             .collect();
@@ -971,13 +1004,7 @@ fn rust_driver(d: &DomainModel) -> String {
         );
         let pairs: Vec<String> = fields
             .iter()
-            .map(|f| {
-                format!(
-                    "({:?}, {})",
-                    f.wire,
-                    rs_enc(d, &f.ty, f.nullable, &format!("(&v.{})", rs_ident(&f.wire)))
-                )
-            })
+            .map(|f| format!("({:?}, {})", f.wire, rs_field_enc(d, f)))
             .collect();
         let _ = writeln!(
             out,
@@ -1061,7 +1088,7 @@ fn rust_driver(d: &DomainModel) -> String {
             let _ = writeln!(
                 body,
                 "    let a{at} = {};",
-                rs_input_dec(d, &i.ty, i.nullable, &format!("(&a[{at}])"))
+                rs_input_dec(d, i, &format!("(&a[{at}])"))
             );
             call.push(if matches!(i.ty, InputType::Rows(_)) {
                 format!("&a{at}")
@@ -1205,10 +1232,23 @@ fn go_dec(d: &DomainModel, ty: &FieldType, nullable: bool, j: &str) -> String {
     }
 }
 
-/// An expression decoding the input `j` as a value of `ty`.
-fn go_input_dec(d: &DomainModel, ty: &InputType, nullable: bool, j: &str) -> String {
-    match ty {
-        InputType::Value(ty) => go_dec(d, ty, nullable, j),
+/// [`go_dec`] into the wrapper of a marked column where `wrapped`.
+fn go_dec_wrapped(d: &DomainModel, ty: &FieldType, null: bool, wrapped: bool, j: &str) -> String {
+    match (wrapped, null) {
+        (false, _) => go_dec(d, ty, null, j),
+        (true, true) => format!(
+            "drvOpt({j}, func(j any) Sensitive[{}] {{ return {} }})",
+            go_type(ty),
+            go_dec_wrapped(d, ty, false, true, "j")
+        ),
+        (true, false) => format!("SensitiveOf({})", go_dec(d, ty, false, j)),
+    }
+}
+
+/// An expression decoding the input `j`.
+fn go_input_dec(d: &DomainModel, i: &FnInput, j: &str) -> String {
+    match &i.ty {
+        InputType::Value(ty) => go_dec_wrapped(d, ty, i.nullable, i.wrapped, j),
         InputType::Rows(name) => format!("drvList({j}, drvDec{name})"),
     }
 }
@@ -1228,18 +1268,23 @@ fn go_enc(d: &DomainModel, ty: &FieldType, nullable: bool, v: &str) -> String {
     }
 }
 
+/// [`go_enc`] of the field `f` of `v`.
+fn go_field_enc(d: &DomainModel, f: &Field) -> String {
+    let at = format!("v.{}", f.pascal);
+    match (f.wrapped, f.nullable) {
+        (false, _) => go_enc(d, &f.ty, f.nullable, &at),
+        (true, true) => format!(
+            "drvPtr({at}, func(x Sensitive[{}]) any {{ return {} }})",
+            go_type(&f.ty),
+            go_enc(d, &f.ty, false, "x.Expose()")
+        ),
+        (true, false) => go_enc(d, &f.ty, false, &format!("{at}.Expose()")),
+    }
+}
+
 fn go_driver(d: &DomainModel) -> String {
     let mut out = String::from(GO_PRELUDE);
-    let mut shapes: Vec<(&str, &[Field])> = d
-        .records
-        .iter()
-        .map(|r| (r.name.as_str(), r.fields.as_slice()))
-        .collect();
-    shapes.extend(
-        d.sums
-            .iter()
-            .map(|s| (s.row.as_str(), s.row_fields.as_slice())),
-    );
+    let shapes = shapes(d);
     for (name, fields) in &shapes {
         let inits: Vec<String> = fields
             .iter()
@@ -1247,7 +1292,13 @@ fn go_driver(d: &DomainModel) -> String {
                 format!(
                     "{}: {}",
                     f.pascal,
-                    go_dec(d, &f.ty, f.nullable, &format!("drvGet(j, {:?})", f.wire))
+                    go_dec_wrapped(
+                        d,
+                        &f.ty,
+                        f.nullable,
+                        f.wrapped,
+                        &format!("drvGet(j, {:?})", f.wire)
+                    )
                 )
             })
             .collect();
@@ -1258,13 +1309,7 @@ fn go_driver(d: &DomainModel) -> String {
         );
         let pairs: Vec<String> = fields
             .iter()
-            .map(|f| {
-                format!(
-                    "{:?}: {}",
-                    f.wire,
-                    go_enc(d, &f.ty, f.nullable, &format!("v.{}", f.pascal))
-                )
-            })
+            .map(|f| format!("{:?}: {}", f.wire, go_field_enc(d, f)))
             .collect();
         let _ = writeln!(
             out,
@@ -1332,7 +1377,7 @@ fn go_driver(d: &DomainModel) -> String {
             at += 1;
         }
         for i in &f.inputs {
-            call.push(go_input_dec(d, &i.ty, i.nullable, &format!("a[{at}]")));
+            call.push(go_input_dec(d, i, &format!("a[{at}]")));
             at += 1;
         }
         // Only `Rejected` is a refusal; any other error (`InvalidArgument`) is reported as
@@ -1662,6 +1707,15 @@ fn printed_code_adds_to_a_column() {
 fn printed_code_agrees_on_a_derived_in_over_a_null_int() {
     agree_on(vec![
         "crates/rdra-ish-cli/tests/fixtures/codegen/derived_null_in.rdra".to_string(),
+    ]);
+}
+
+/// The functions take and return the values of `@personal` and `@secret` columns wrapped, and
+/// their conditions read them (tests/fixtures/codegen/personal_data.rdra).
+#[test]
+fn printed_code_agrees_on_marked_columns() {
+    agree_on(vec![
+        "crates/rdra-ish-cli/tests/fixtures/codegen/personal_data.rdra".to_string(),
     ]);
 }
 

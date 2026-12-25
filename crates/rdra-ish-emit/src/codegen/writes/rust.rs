@@ -180,8 +180,12 @@ fn print_part(domain: &DomainModel, out: &mut String) {
                     let s = &m.stored[stored];
                     let local = format!("row_{}", rows.len());
                     let value = format!("self.{}", ident(&field));
-                    let row = match s.sum {
-                        Some(sum) => format!("{}::from({value}).into_row()", sum.name),
+                    let row = match s.domain {
+                        // A state, or the sum it belongs to; a record is what it converts from.
+                        Some(_) if domain.record_with_row(s.entity).is_some() => {
+                            format!("{value}.into_row()")
+                        }
+                        Some(ty) => format!("{ty}::from({value}).into_row()"),
                         None => value,
                     };
                     lets.push_str(&format!("        let {local} = {row};\n"));
@@ -316,8 +320,7 @@ fn print_part(domain: &DomainModel, out: &mut String) {
 
 /// The case of an entity in `StoredRow` and `StoredId`: its type name.
 fn case(s: &super::Stored<'_>) -> String {
-    s.sum
-        .map_or_else(|| s.row.to_string(), |sum| sum.name.clone())
+    s.domain.unwrap_or(s.row).to_string()
 }
 
 /// `impl <ty> { fn entity(&self) }` over the stored entities, each case matched by `pattern`.

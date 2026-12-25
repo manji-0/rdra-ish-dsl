@@ -1,0 +1,91 @@
+// Columns marked `@personal` and `@secret` (codegen_marks.rs, codegen_builds.rs,
+// codegen_differential.rs and the property tests): on an entity with states, on one without
+// (which gets a row type of its own), on a DTO, and in every kind of condition a use case has.
+entity Member "Member" {
+  id: Int @pk
+  status: Enum(active, locked, gone) @default(active)
+  email: String @unique @personal
+  phone: String @null @personal
+  tier: Enum(basic, gold) @null @personal
+  misses: Int @default(0) @secret
+  verified: Bool @default(false) @secret
+  code_until: DateTime @null @secret
+  nickname: String @null
+}
+
+entity Memo "Memo" {
+  id: Int @pk
+  body: String @personal
+  reply: String @null @personal
+  flagged: Bool @default(false) @secret
+  written_at: DateTime
+}
+
+dto MemberCard "Member card" {
+  email: String @personal
+  phone: String @null @personal
+  nickname: String @null
+}
+
+relate(Memo, Member, N:1)
+
+actor Visitor "Visitor"
+buc BucMembers "Members"
+performs(Visitor, BucMembers)
+
+usecase Join "Join"
+usecase Miss "Miss a code"
+usecase Verify "Verify"
+usecase Upgrade "Upgrade"
+usecase Lock "Lock"
+usecase Write "Write a memo"
+usecase Flag "Flag a memo"
+usecase Leave "Leave"
+usecase Show "Show"
+api ShowApi "Show"
+
+contains(BucMembers, Join)
+contains(BucMembers, Miss)
+contains(BucMembers, Verify)
+contains(BucMembers, Upgrade)
+contains(BucMembers, Lock)
+contains(BucMembers, Write)
+contains(BucMembers, Flag)
+contains(BucMembers, Leave)
+contains(BucMembers, Show)
+
+creates(Join, Member)
+updates(Miss, Member)
+sets(Miss, Member.misses == Member.misses + 1)
+sets(Verify, Member.verified == true)
+sets(Verify, Member.misses == 0)
+sets(Upgrade, Member.tier == gold)
+transitions(Lock, Member.status, active -> locked)
+sets(Lock, Member.phone == null)
+creates(Write, Memo)
+updates(Write, Member)
+sets(Flag, Memo.flagged == true)
+transitions(Leave, Member.status, active -> gone)
+invokes(Show, ShowApi)
+reads(ShowApi, Member)
+response(ShowApi, MemberCard)
+
+condition Few "Fewer than three misses"
+holds(Few, Member.misses < 3)
+applies_to(Few, Miss)
+
+condition ManyMisses "At least two misses"
+holds(ManyMisses, Member.misses >= 2)
+applies_to(ManyMisses, Lock)
+
+condition Verified "Verified"
+holds(Verified, Member.verified == true)
+applies_to(Verified, Upgrade)
+
+condition NotGold "Not gold yet"
+holds(NotGold, Member.tier == null)
+applies_to(NotGold, Upgrade)
+
+condition NoFlag "No flagged memo"
+holds(NoFlag, Member.status == active).none(Memo.flagged == true)
+applies_to(NoFlag, Leave)
