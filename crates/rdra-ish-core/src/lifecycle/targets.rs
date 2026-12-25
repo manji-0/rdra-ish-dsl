@@ -2,7 +2,7 @@
 //! cone it reads, and identical cones are explored once.
 
 use std::borrow::Borrow;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::fmt;
 use std::sync::Arc;
 
@@ -451,8 +451,23 @@ impl TransitionSystem {
 /// What the runs side by side gave a cone: its own run and what it met on the way, or the
 /// index of the earlier cone with its plan, and the plan.
 enum Ran {
-    Own(Arc<ComponentRun>, Option<FromSet>, Watched),
+    /// The run is `None` once dropped: the cone runs again.
+    Own(Option<(Arc<ComponentRun>, Option<FromSet>)>, Watched),
     Twin(usize, Box<ConePlan>),
+}
+
+impl Ran {
+    /// Whether it holds a run of its own.
+    fn holds(&self) -> bool {
+        matches!(self, Ran::Own(Some(_), _))
+    }
+
+    /// Drops the cone's own run.
+    fn forget(&mut self) {
+        if let Ran::Own(run, _) = self {
+            *run = None;
+        }
+    }
 }
 
 /// The twin of a run a cone took from an earlier cone with its plan (`run_cones`): the
@@ -886,7 +901,9 @@ impl TransitionSystem {
                     Some(first) => Ran::Twin(first, Box::new(plan)),
                     None => {
                         let (explored, seen) = watch(|| plan.run(self, &shared, decided));
-                        Ran::Own(Arc::new(explored.run), explored.set, seen)
+                        let crowded = planning.crowded || seen.crowded;
+                        let run = (!crowded).then(|| (Arc::new(explored.run), explored.set));
+                        Ran::Own(run, seen)
                     }
                 };
                 (cone, shared, ran, planning)
@@ -895,23 +912,24 @@ impl TransitionSystem {
         // Under a memory limit the result is the one of the cones run one at a time in cone
         // order, each with the room the results before it leave. A cone whose run side by
         // side met a fuller pool, or reached past that room, runs again alone with it.
-        // A crowded run is dropped before the first run again, so that what the runs hold
-        // stays near the limit. A stopped cone of entity targets alone leaves no result
-        // under `release`: its findings are read at once, and its run is released
-        // (`ComponentRun::release`), so the cones after it have the room it held.
+        // A crowded run is dropped where it ends, before the first run again. The runs of the
+        // cones after one that runs again stay while the pool has room for them beside it;
+        // when it has not, they are dropped too, and those cones run again. So what the runs
+        // hold stays near the limit, and where each stops does not depend on what is beside
+        // it. A stopped cone of entity targets alone leaves no result under `release`: its
+        // findings are read at once, and its run is released (`ComponentRun::release`), so the
+        // cones after it have the room it held.
         let mut held = 0u64;
         let mut cones: Vec<ConeRun> = Vec::with_capacity(ran.len());
         // By cone: the peak of the run side by side it took, `None` when it ran again.
         let mut took: Vec<Option<u64>> = Vec::with_capacity(ran.len());
         // By cone: the findings of a released cone, read before its release.
         let mut reads: Reads = HashMap::new();
-        for (cone, shared, ran, planning) in ran {
+        let mut ran = VecDeque::from(ran);
+        while let Some((cone, shared, own_ran, planning)) = ran.pop_front() {
             // The run side by side, and the most bytes planning and running it took.
-            let (run, peak, own) = match ran {
-                Ran::Own(run, set, seen) => {
-                    let run = (!planning.crowded && !seen.crowded).then_some((run, set));
-                    (run, planning.peak.max(seen.peak), Some(seen.peak))
-                }
+            let (run, peak, own) = match own_ran {
+                Ran::Own(run, seen) => (run, planning.peak.max(seen.peak), Some(seen.peak)),
                 // The first cone's run is the run of this cone's system, caps and checks,
                 // when it is the one side by side and complete: a run that stopped may have
                 // been released, and is not one to share. A run decided from the symbolic
@@ -943,7 +961,19 @@ impl TransitionSystem {
                     let room = pool.room().saturating_sub(held);
                     match run.filter(|_| peak <= room) {
                         Some(run) => (run, true),
-                        None => (explore(caps.charged_to(pool.with_room(room))), false),
+                        None => {
+                            // Beside the runs of the cones after it, while they fit.
+                            let beside = (ran.iter().any(|r| r.2.holds()))
+                                .then(|| {
+                                    watch(|| explore(caps.charged_to(pool.part_with_room(room))))
+                                })
+                                .and_then(|(run, seen)| (!seen.crowded).then_some(run));
+                            let run = beside.unwrap_or_else(|| {
+                                ran.iter_mut().for_each(|r| r.2.forget());
+                                explore(caps.charged_to(pool.with_room(room)))
+                            });
+                            (run, false)
+                        }
                     }
                 }
                 // Only a run charged to a pool is crowded: the first cone of this one's plan
