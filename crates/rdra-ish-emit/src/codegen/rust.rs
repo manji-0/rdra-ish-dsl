@@ -123,6 +123,9 @@ pub(super) fn print(
     print_dispatchers(domain, &mut out);
     super::writes::rust::print(domain, &mut out);
     super::rust_port::print_port(domain, &mut out);
+    if options.skeletons {
+        super::service::rust::print(domain, &mut out);
+    }
     while out.ends_with("\n\n") {
         out.pop();
     }

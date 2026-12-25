@@ -3,16 +3,18 @@
 //! it runs from, and which values the service gives. Computed once from the IR, so the three
 //! printers agree.
 
+pub(super) mod rust;
 pub(super) mod ts;
 
 use super::ir::{
     Assigned, ContractDecl, DomainModel, Expected, Expr, Field, FieldType, FnDecl, InputType,
-    OutKind, PortDecl, PortEntity, PortMethod, SumDecl,
+    OutKind, PortDecl, PortEntity, PortMethod, SumDecl, VariantDecl,
 };
 
 /// The names the service layer declares once per module, claimed after the model's names.
-const NAMES: [&str; 6] = [
+const NAMES: [&str; 7] = [
     "Db",
+    "StoreTx",
     "TestDb",
     "Stores",
     "RunStore",
@@ -42,6 +44,17 @@ pub(super) struct EntityStore<'d> {
     pub unread: bool,
 }
 
+impl EntityStore<'_> {
+    /// The type a row that a core takes as `ty` is loaded as: a state's type is one variant of
+    /// the state type.
+    pub fn loaded_as(&self, ty: &str) -> &String {
+        match self.sum {
+            Some(sum) if ty != self.port.ty => &sum.name,
+            _ => &self.port.ty,
+        }
+    }
+}
+
 /// One action: a port method, and what comes before its transition function.
 pub(super) struct ActionPlan<'d> {
     pub method: &'d PortMethod,
@@ -54,7 +67,18 @@ pub(super) struct ActionPlan<'d> {
     pub lists: Vec<RowList>,
 }
 
-impl ActionPlan<'_> {
+impl<'d> ActionPlan<'d> {
+    /// The states row `r` may be in, when they are not all its entity has.
+    pub fn narrowed(&self, domain: &'d DomainModel, r: usize) -> Option<Vec<&'d VariantDecl>> {
+        let states = self.sources[r].as_ref()?;
+        let sum = (domain.sums.iter()).find(|s| s.entity == self.fns[0].rows[r].entity)?;
+        (states.len() < sum.variants.len()).then(|| {
+            (sum.variants.iter())
+                .filter(|v| states.contains(&v.name.as_str()))
+                .collect()
+        })
+    }
+
     /// Whether the service gives values: an input the model leaves open, or a choice.
     pub fn open(&self) -> bool {
         !self.method.inputs.is_empty() || !self.method.choices.is_empty()
@@ -93,6 +117,76 @@ pub(super) enum From {
     Row(usize),
     /// Each row of an earlier list.
     List(usize),
+}
+
+/// The core an action calls: the dispatcher, or its one function.
+pub(super) struct Core<'d> {
+    /// The PascalCase name.
+    pub name: &'d str,
+    pub args: Vec<CoreArg<'d>>,
+}
+
+pub(super) enum CoreArg<'d> {
+    /// A loaded row, as the type the core takes.
+    Row(usize, &'d str),
+    /// A run mark of the type `decl`, by the port's id argument `name`.
+    Mark {
+        name: &'d str,
+        decl: &'d super::ir::MarkDecl,
+    },
+    Event(&'d str),
+    /// A list of related rows, by its index in [`ActionPlan::lists`].
+    List(usize),
+    /// A value the service gives.
+    Given(&'d str),
+}
+
+pub(super) fn core<'d>(domain: &'d DomainModel, a: &ActionPlan<'d>) -> Core<'d> {
+    let first = a.fns[0];
+    let of = |name: &'d str, ty: &'d str| {
+        if let Some(r) = first.rows.iter().position(|r| r.name == name) {
+            CoreArg::Row(r, ty)
+        } else if let Some(mark) = first.marks_in.iter().find(|m| m.name == name) {
+            let decl = (domain.marks.iter())
+                .find(|d| d.name == mark.ty)
+                .expect("a mark argument has a mark type");
+            CoreArg::Mark { name, decl }
+        } else if first.event_in.as_ref().is_some_and(|e| e.name == name) {
+            CoreArg::Event(name)
+        } else if let Some(l) = a.lists.iter().position(|l| l.name == name) {
+            CoreArg::List(l)
+        } else {
+            CoreArg::Given(name)
+        }
+    };
+    let dispatcher = domain
+        .dispatchers
+        .iter()
+        .find(|d| d.name == format!("Run{}", a.method.name));
+    match dispatcher {
+        Some(d) => Core {
+            name: &d.name,
+            args: (d.rows.iter().chain(&d.marks))
+                .map(|(n, ty)| of(n, ty))
+                .chain(d.inputs.iter().map(|i| of(&i.name, "")))
+                .chain(d.choices.iter().map(|(n, ty)| of(n, ty)))
+                .collect(),
+        },
+        None => Core {
+            name: &first.name,
+            args: (first.rows.iter().map(|r| of(&r.name, &r.ty)))
+                .chain(first.marks_in.iter().map(|m| of(&m.name, &m.ty)))
+                .chain(first.event_in.iter().map(|e| of(&e.name, &e.ty)))
+                .chain(first.inputs.iter().map(|i| of(&i.name, "")))
+                .collect(),
+        },
+    }
+}
+
+/// The event an action runs on, when the model remembers the raise: the port holds the
+/// events a triggered use case reads.
+pub(super) fn raised<'d>(port: &PortDecl, a: &ActionPlan<'d>) -> Option<&'d super::ir::EventIn> {
+    (a.fns[0].event_in.as_ref()).filter(|e| port.events.iter().any(|p| p.ty == e.ty))
 }
 
 /// The derived names of the layer: the shared ones, one store per entity, and the values,
@@ -171,7 +265,10 @@ pub(super) fn service(domain: &DomainModel) -> Option<Service<'_>> {
                 unread: false,
             };
             let lists = actions.iter().flat_map(|a| &a.lists);
-            for source in lists.filter(|l| l.entity == e.entity).flat_map(|l| &l.sources) {
+            for source in lists
+                .filter(|l| l.entity == e.entity)
+                .flat_map(|l| &l.sources)
+            {
                 if let Source::Column { column, .. } = source {
                     let field = column_of(e, column).expect("a finder reads a column");
                     if !store.finders.iter().any(|f| f.wire == field.wire) {
@@ -180,7 +277,11 @@ pub(super) fn service(domain: &DomainModel) -> Option<Service<'_>> {
                 }
             }
             store.finders.sort_by(|a, b| a.wire.cmp(&b.wire));
-            for (f, o) in domain.fns.iter().flat_map(|f| f.outputs.iter().map(move |o| (f, o))) {
+            for (f, o) in domain
+                .fns
+                .iter()
+                .flat_map(|f| f.outputs.iter().map(move |o| (f, o)))
+            {
                 let expected = f.expected(o);
                 let written = match &o.kind {
                     OutKind::Deleted { row, .. } => f.row(*row).entity == e.entity,
@@ -260,12 +361,11 @@ fn lists(port: &PortDecl, fns: &[&FnDecl]) -> Vec<RowList> {
             OutKind::Row { fields, .. } => fields.as_slice(),
             OutKind::Deleted { .. } => &[],
         });
-        let exprs = (f.conditions.iter().map(|c| &c.expr)).chain(derived.filter_map(|(_, a)| {
-            match a {
+        let exprs =
+            (f.conditions.iter().map(|c| &c.expr)).chain(derived.filter_map(|(_, a)| match a {
                 Assigned::Derived { expr, .. } => Some(expr),
                 _ => None,
-            }
-        }));
+            }));
         for expr in exprs {
             quantifiers(port, f, expr, &mut Vec::new(), &mut found);
         }
@@ -290,9 +390,10 @@ fn quantifiers(
             }
             return;
         }
-        Expr::Exists { input, elem, body } | Expr::Count { input, elem, body, .. } => {
-            (*input, *elem, body, false)
-        }
+        Expr::Exists { input, elem, body }
+        | Expr::Count {
+            input, elem, body, ..
+        } => (*input, *elem, body, false),
         Expr::Forall { input, elem, body } => (*input, *elem, body, true),
         _ => return,
     };
@@ -437,7 +538,8 @@ fn in_load_order(mut found: Vec<RowList>) -> Vec<RowList> {
     let mut order: Vec<usize> = Vec::new();
     while order.len() < found.len() {
         let waiting: Vec<usize> = (0..found.len()).filter(|i| !order.contains(i)).collect();
-        let ready = (waiting.iter()).find(|i| starts(&found[**i]).iter().all(|s| order.contains(s)));
+        let ready =
+            (waiting.iter()).find(|i| starts(&found[**i]).iter().all(|s| order.contains(s)));
         match ready {
             Some(i) => order.push(*i),
             None => found[waiting[0]].sources = vec![Source::All],
@@ -495,7 +597,7 @@ pub(super) fn tag_enum(sum: &SumDecl) -> &str {
 /// state two rows, one with every nullable column set and one with none. No two hold the same
 /// value in a key column. The printed check leaves out those that break a rule of the model.
 pub(super) fn sample_rows(domain: &DomainModel, entity: &EntityStore<'_>) -> Vec<Vec<String>> {
-    let states: Vec<Option<&super::ir::VariantDecl>> = match entity.sum {
+    let states: Vec<Option<&VariantDecl>> = match entity.sum {
         Some(sum) => sum.variants.iter().map(Some).collect(),
         None => vec![None],
     };
@@ -539,4 +641,20 @@ fn sample(domain: &DomainModel, ty: &FieldType, k: usize) -> String {
             .join(","),
         None => super::conformance::fuzzed(domain, &FieldType::Scalar(domain.id_repr(id)), k),
     }
+}
+
+/// One line per value the service gives: the columns it is written to, or what it chooses.
+pub(super) fn value_docs(a: &ActionPlan<'_>) -> Vec<String> {
+    let inputs = a.method.inputs.iter().map(|i| {
+        let to = written_to(a, &i.name);
+        if i.clock {
+            "The current time: read the clock once per call.".to_string()
+        } else if to.is_empty() {
+            "Read by the conditions.".to_string()
+        } else {
+            format!("Written to {}.", to.join(", "))
+        }
+    });
+    let choices = (a.method.choices.iter()).map(|_| "The state to move to.".to_string());
+    inputs.chain(choices).collect()
 }

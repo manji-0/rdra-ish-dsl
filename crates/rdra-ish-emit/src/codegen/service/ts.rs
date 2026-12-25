@@ -197,7 +197,7 @@ fn print_helpers(domain: &DomainModel, service: &Service<'_>, stores: &str, out:
         for ty in e.sum.map(|s| &s.name).into_iter().chain([&e.port.ty]) {
             let loaded = (service.actions.iter())
                 .flat_map(|a| &a.fns[0].rows)
-                .any(|r| r.entity == e.port.entity && loaded_as(e, &r.ty) == ty);
+                .any(|r| r.entity == e.port.entity && e.loaded_as(&r.ty) == ty);
             if loaded {
                 print_loader(e, ty, stores, out);
             }
@@ -247,17 +247,12 @@ fn print_helpers(domain: &DomainModel, service: &Service<'_>, stores: &str, out:
         "        default:\n          return assertNever(entity);\n      }}\n    }},\n    writeMark: {marks},\n    recordEvent: {events},\n  }};\n  return {}(store, writes);\n}}\n\n",
         fn_name(&commit)
     ));
-    if service.entities.iter().any(|e| e.sum.is_some() && !e.unread && (e.update || e.delete)) {
+    if service
+        .entities
+        .iter()
+        .any(|e| e.sum.is_some() && !e.unread && (e.update || e.delete))
+    {
         out.push_str("/** The state a written row must still be in, which every write of a row in a state names. */\nfunction $from<T extends string>(expected: ExpectedSource): T {\n  return (expected.kind === \"in\" ? expected.value : \"\") as T;\n}\n\n");
-    }
-}
-
-/// The type a row of `e` that a core takes as `ty` is loaded as: a state's type is one variant
-/// of the state type.
-fn loaded_as<'e>(e: &EntityStore<'e>, ty: &str) -> &'e String {
-    match e.sum {
-        Some(sum) if ty != e.port.ty => &sum.name,
-        _ => &e.port.ty,
     }
 }
 
@@ -326,9 +321,12 @@ fn print_action(
     out: &mut String,
 ) {
     let m = a.method;
-    let [context, values_ty, execute] =
-        [format!("{}Context", m.name), format!("{}Values", m.name), format!("Execute{}", m.name)]
-            .map(|n| name(domain, &n));
+    let [context, values_ty, execute] = [
+        format!("{}Context", m.name),
+        format!("{}Values", m.name),
+        format!("Execute{}", m.name),
+    ]
+    .map(|n| name(domain, &n));
     let by = a.contract.caller.as_ref().map(|c| c.name.as_str());
     let args = call_args(a);
     let open = a.open();
@@ -360,7 +358,7 @@ fn print_action(
             m.action
         )));
         out.push_str(&format!("export type {values_ty} = Readonly<{{\n"));
-        for ((name, ty), arg) in value_args(a).iter().zip(value_docs(a)) {
+        for ((name, ty), arg) in value_args(a).iter().zip(super::value_docs(a)) {
             out.push_str(&format!("  /** {arg} */\n  {name}: {ty};\n"));
         }
         out.push_str("}>;\n\n");
@@ -381,14 +379,22 @@ fn print_action(
     let typed = |ps: &[(String, String)], unused: &[&str]| -> String {
         ps.iter()
             .map(|(n, ty)| {
-                let mark = if unused.contains(&n.as_str()) { "_" } else { "" };
+                let mark = if unused.contains(&n.as_str()) {
+                    "_"
+                } else {
+                    ""
+                };
                 format!(", {mark}{n}: {ty}")
             })
             .collect()
     };
     let unused: &[&str] = if open { &[] } else { &["by"] };
     let body = prepare_body(domain, service, a, by.is_some());
-    let stores_param = if body.contains("stores") { "stores" } else { "_stores" };
+    let stores_param = if body.contains("stores") {
+        "stores"
+    } else {
+        "_stores"
+    };
     out.push_str(&format!(
         "async function $prepare{}{generics}({stores_param}: {stores}<E>{}): Promise<Result<{}, {error}{fail}>> {{\n{body}}}\n\n",
         m.name,
@@ -404,7 +410,10 @@ fn print_action(
         lines.push("asks `values` for what the model leaves open, runs the core, and commits what it returns.".to_string());
         lines.push("`values` runs inside the transaction, and an error it returns rolls back and is returned.".to_string());
     } else {
-        lines.push("runs the core, and commits what it returns. The model leaves no value open.".to_string());
+        lines.push(
+            "runs the core, and commits what it returns. The model leaves no value open."
+                .to_string(),
+        );
     }
     out.push_str(&doc(&lines, ""));
     let pass: String = shared.iter().map(|(n, _)| format!(", {n}")).collect();
@@ -415,22 +424,6 @@ fn print_action(
         m.write,
         m.name,
     ));
-}
-
-/// One line per value the service gives: the columns it is written to, or what it chooses.
-pub(super) fn value_docs(a: &ActionPlan<'_>) -> Vec<String> {
-    let inputs = a.method.inputs.iter().map(|i| {
-        let to = super::written_to(a, &i.name);
-        if i.clock {
-            "The current time: read the clock once per call.".to_string()
-        } else if to.is_empty() {
-            "Read by the conditions.".to_string()
-        } else {
-            format!("Written to {}.", to.join(", "))
-        }
-    });
-    let choices = (a.method.choices.iter()).map(|_| "The state to move to.".to_string());
-    inputs.chain(choices).collect()
 }
 
 fn prepare_body(
@@ -453,7 +446,7 @@ fn prepare_body(
     for (r, name) in first.rows.iter().zip(&rows) {
         b.push_str(&format!(
             "  const ${name} = await $load{}(stores, args.{name}, {usecase});\n  if (!${name}.ok) {{\n    return ${name};\n  }}\n  const {name} = ${name}.value;\n",
-            loaded_as(entity(&r.entity), &r.ty)
+            entity(&r.entity).loaded_as(&r.ty)
         ));
     }
     for (r, states) in a.sources.iter().enumerate() {
@@ -555,9 +548,12 @@ fn print_lists(
     // A state holds only its own columns: a key is read from the row as stored.
     let mut flat: Vec<usize> = (a.lists.iter().flat_map(|l| &l.sources))
         .filter_map(|s| match s {
-            Source::Key { from: From::Row(r), .. } | Source::Column { from: From::Row(r), .. } => {
-                Some(*r)
+            Source::Key {
+                from: From::Row(r), ..
             }
+            | Source::Column {
+                from: From::Row(r), ..
+            } => Some(*r),
             _ => None,
         })
         .collect();
@@ -594,11 +590,18 @@ fn print_lists(
             Some(_) => entity.port.key.ty.as_str(),
             None => "string",
         };
-        b.push_str(&format!("  const ${name} = new Map<{key_ty}, {}>();\n", l.ty));
+        b.push_str(&format!(
+            "  const ${name} = new Map<{key_ty}, {}>();\n",
+            l.ty
+        ));
         for source in &l.sources {
             let (from, value, call) = match source {
                 Source::Key { from, value } => (from, value, "load".to_string()),
-                Source::Column { column, from, value } => (from, value, finder(column)),
+                Source::Column {
+                    column,
+                    from,
+                    value,
+                } => (from, value, finder(column)),
                 Source::All => unreachable!("a list loaded whole has no other source"),
             };
             let (place, mut indent) = match from {
@@ -765,13 +768,14 @@ fn print_service_port(domain: &DomainModel, service: &Service<'_>, out: &mut Str
 
 /// `checkStores`: each store by itself, which the traces reach only where a call depends on it.
 fn print_check(domain: &DomainModel, service: &Service<'_>, out: &mut String) {
-    let [test_db, stores, check] =
-        ["TestDb", "Stores", "CheckStores"].map(|n| name(domain, n));
+    let [test_db, stores, check] = ["TestDb", "Stores", "CheckStores"].map(|n| name(domain, n));
     let check = fn_name(&check);
-    out.push_str(&CHECK
-        .replace("@TestDb", &test_db)
-        .replace("@Stores", &stores)
-        .replace("@check", &check));
+    out.push_str(
+        &CHECK
+            .replace("@TestDb", &test_db)
+            .replace("@Stores", &stores)
+            .replace("@check", &check),
+    );
     out.push_str(&doc(
         &[
             "Tries every store by itself on an emptied `db`: each column comes back as it was stored,".to_string(),
@@ -803,7 +807,10 @@ fn print_check(domain: &DomainModel, service: &Service<'_>, out: &mut String) {
             .map(|f| format!("{0}: k.{0}", property(&f.wire)))
             .collect();
         let id = key_of(key, |f| format!("r.{}", property(&f.wire)));
-        let violations = format!("{}RuleViolations", camel(e.sum.map_or(&e.port.ty, |s| &s.name)));
+        let violations = format!(
+            "{}RuleViolations",
+            camel(e.sum.map_or(&e.port.ty, |s| &s.name))
+        );
         let valid = match e.sum {
             Some(sum) => format!(
                 "((s) => s.ok && {violations}(s.value).length === 0)({}.fromRow(r))",

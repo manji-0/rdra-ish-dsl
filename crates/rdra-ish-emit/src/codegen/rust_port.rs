@@ -562,7 +562,7 @@ fn print_seed_rows(domain: &DomainModel, port: &PortDecl, out: &mut String) {
 
 /// `{}`, `row.id` as `conf_abstract` formats the id of type `id_ty` at `place`: a key over
 /// several columns has one per column.
-fn id_text(domain: &DomainModel, id_ty: &str, place: &str) -> (String, String) {
+pub(super) fn id_text(domain: &DomainModel, id_ty: &str, place: &str) -> (String, String) {
     match domain.id_parts(id_ty) {
         Some(parts) => (
             vec!["{}"; parts.len()].join(","),
