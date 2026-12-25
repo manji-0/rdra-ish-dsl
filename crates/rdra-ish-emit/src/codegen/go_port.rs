@@ -1,7 +1,9 @@
 //! The Go conformance port and harness: `StoreSnapshot`, `ConformancePort`, and `Conform`,
 //! which drives a port along the traces `conformance::traces` writes.
 
-use super::conformance::{id_types, STORES_REPORT, STORES_UNWRITTEN, TRACES_ENV, TRACES_FORMAT};
+use super::conformance::{
+    id_types, STORES_OK, STORES_REPORT, STORES_UNWRITTEN, TRACES_ENV, TRACES_FORMAT,
+};
 use super::go::{doc, field_type, local, struct_decl, Line};
 use super::ir::{DomainModel, Field, FieldType, PortArg, PortDecl, PortMethod, Scalar, Track};
 use super::{string_literal, type_ident};
@@ -314,7 +316,7 @@ pub(super) fn probe(
             .filter(|_| domain.keeps_stores())
             .map(|db| {
                 format!(
-                    "\n\tif path != {} {{\n\t\treturn\n\t}}\n\t// Each store by itself.\n\twrong := {dom}.{}(context.Background(), {db})\n\tfor _, w := range wrong {{\n\t\tif strings.Contains(w, {}) {{\n\t\t\treturn\n\t\t}}\n\t}}\n\tif len(wrong) > 0 {{\n\t\tt.Fatal(strings.Join(wrong, \"\\n\") + \"\\n{STORES_REPORT}\" + wrong[0])\n\t}}",
+                    "\n\tif path != {} {{\n\t\treturn\n\t}}\n\t// Each store by itself.\n\twrong := {dom}.{}(context.Background(), {db})\n\tfor _, w := range wrong {{\n\t\tif strings.Contains(w, {}) {{\n\t\t\treturn\n\t\t}}\n\t}}\n\tif len(wrong) > 0 {{\n\t\tt.Fatal(strings.Join(wrong, \"\\n\") + \"\\n{STORES_REPORT}\" + wrong[0])\n\t}}\n\tt.Log(\"{STORES_OK}\")",
                     string_literal(traces),
                     super::service::check_name(domain),
                     string_literal(STORES_UNWRITTEN)

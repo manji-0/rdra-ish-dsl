@@ -1,7 +1,7 @@
 //! The Rust conformance port and harness: `StoreSnapshot`, `ConformancePort`, and `conform`,
 //! which drives a port along the traces `conformance::traces` writes.
 
-use super::conformance::{STORES_REPORT, STORES_UNWRITTEN, TRACES_ENV, TRACES_FORMAT};
+use super::conformance::{STORES_OK, STORES_REPORT, STORES_UNWRITTEN, TRACES_ENV, TRACES_FORMAT};
 use super::ir::{DomainModel, Field, FieldType, PortArg, PortDecl, PortMethod, Scalar, Track};
 use super::rust::{doc, field_type, ident, OPTION, STRING};
 use super::snake;
@@ -702,6 +702,9 @@ pub(super) fn probe(
             w.line(&format!(
                 "            panic!(\"{STORES_REPORT}{{}}\", wrong[0]);"
             ));
+            w.line("        }");
+            w.line("        if wrong.is_empty() {");
+            w.line(&format!("            println!(\"{STORES_OK}\");"));
             w.line("        }");
             w.line("    }");
         }

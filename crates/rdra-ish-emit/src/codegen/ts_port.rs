@@ -4,7 +4,9 @@
 //! `conformance::traces` writes. The contracts are async (`Promise<Result<..>>`): a TypeScript
 //! service reads its store asynchronously; the Rust and Go ones are sync.
 
-use super::conformance::{id_types, STORES_REPORT, STORES_UNWRITTEN, TRACES_ENV, TRACES_FORMAT};
+use super::conformance::{
+    id_types, STORES_OK, STORES_REPORT, STORES_UNWRITTEN, TRACES_ENV, TRACES_FORMAT,
+};
 use super::ir::{
     ContractDecl, DomainModel, Field, FieldType, PortArg, PortDecl, PortMethod, Scalar, Track,
 };
@@ -247,15 +249,20 @@ pub(super) fn probe(domain: &DomainModel, binding: &super::ProbeBinding) -> Opti
             None => w.line(");"),
             Some(db) => {
                 w.line(&format!(
-                    ").then(async () => (process.env[{}] ? [] : domain.{}({db}))).then(",
+                    ").then(async () => (process.env[{}] ? null : domain.{}({db}))).then(",
                     string_literal(TRACES_ENV),
                     super::ts::fn_name(&super::service::check_name(domain))
                 ));
                 w.line("  // Each store by itself, but not on a substitute's traces.");
                 w.line("  (wrong) => {");
+                w.line("    if (wrong === null) {");
+                w.line("      return;");
+                w.line("    }");
                 w.line("    const [first] = wrong;");
+                w.line("    if (first === undefined) {");
+                w.line(&format!("      console.log(\"{STORES_OK}\");"));
                 w.line(&format!(
-                    "    if (first !== undefined && !wrong.some((w) => w.includes({}))) {{",
+                    "    }} else if (!wrong.some((w) => w.includes({}))) {{",
                     string_literal(STORES_UNWRITTEN)
                 ));
                 w.line("      console.error(wrong.join(\"\\n\"));");

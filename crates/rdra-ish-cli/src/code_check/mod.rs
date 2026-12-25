@@ -22,8 +22,8 @@ use rdra_ish_core::project::{CodeTarget, Manifest};
 use rdra_ish_emit::codegen::adapter::{Ran, REPORT};
 use rdra_ish_emit::codegen::conformance::replay::{Replayed, Verdict};
 use rdra_ish_emit::codegen::conformance::{
-    mutants, Mutant, MutantKind, PBT_CASE_END, PBT_REPORT, PBT_RUNS_ENV, PBT_SEED_ENV, TRACES_ENV,
-    UNIMPLEMENTED_REPORT,
+    mutants, Mutant, MutantKind, PBT_CASE_END, PBT_REPORT, PBT_RUNS_ENV, PBT_SEED_ENV, STORES_OK,
+    TRACES_ENV, UNIMPLEMENTED_REPORT,
 };
 use rdra_ish_emit::codegen::ir::{ContractDecl, PortMethod};
 use rdra_ish_emit::codegen::probe::{ContractIndex, Probe};
@@ -411,6 +411,13 @@ fn run_step(backend: &dyn Backend, t: &Target<'_>) -> Option<Result<Stepped>> {
                 let (more, findings) = Unimplemented::statement(t, &format!("{stdout}\n{stderr}"));
                 lines.extend(more);
                 found.extend(findings);
+                if t.target.skeletons.is_some() {
+                    lines.push(if format!("{stdout}\n{stderr}").contains(STORES_OK) {
+                        "  stores: each tried by itself (columns, lookups, writes to a changed row, rollback)".to_string()
+                    } else {
+                        "  stores: not tried by themselves: the run printed no result of it".to_string()
+                    });
+                }
             }
             return Ok((found, lines));
         }

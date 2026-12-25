@@ -286,14 +286,33 @@ fn resolve(text: &str, prefix: &str) -> (String, BTreeSet<String>) {
     (out, names)
 }
 
-/// `{open}{ a, b }{close}` on one line, or a name a line when that is over 100 columns.
-fn imported(open: &str, names: &[String], close: &str, multi: &str) -> String {
+/// `{open}a, b{close}` on one line, or over 100 columns the names on lines of their own.
+fn imported(open: &str, names: &[String], close: &str) -> String {
     let line = format!("{open}{}{close}\n", names.join(", "));
     if line.len() <= 100 {
         return line;
     }
-    let names: String = names.iter().map(|n| format!("{multi}{n},\n")).collect();
+    let names: String = names.iter().map(|n| format!("  {n},\n")).collect();
     format!("{}\n{names}{}\n", open.trim_end(), close.trim_start())
+}
+
+/// `use <module>::{names};`, filled to 100 columns as rustfmt fills it.
+fn rs_use(module: &str, names: &[String]) -> String {
+    let line = format!("use {module}::{{{}}};\n", names.join(", "));
+    // Two columns short of the width, which is where rustfmt breaks a list of names.
+    if line.trim_end().len() <= 98 {
+        return line;
+    }
+    let mut lines = vec![String::from("   ")];
+    for n in names {
+        let last = lines.last_mut().expect("starts with one");
+        if last.len() + n.len() + 2 > 100 {
+            lines.push(format!("    {n},"));
+        } else {
+            last.push_str(&format!(" {n},"));
+        }
+    }
+    format!("use {module}::{{\n{}\n}};\n", lines.join("\n"))
 }
 
 /// `names` and types of the values of `a`, one comment line each.
@@ -348,7 +367,7 @@ impl TypeScript<'_> {
         format!(
             "// {}\n{}{siblings}\n{}",
             header(about),
-            imported("import { ", &names, &from, "  "),
+            imported("import { ", &names, &from),
             body.trim_end()
         )
     }
@@ -508,12 +527,7 @@ impl Rust<'_> {
         format!(
             "//! {}\n\n{siblings}{}\n{}",
             header(about),
-            imported(
-                &format!("use {}::{{", self.binding.module),
-                &names,
-                "};",
-                "    "
-            ),
+            rs_use(&self.binding.module, &names),
             body.trim_end()
         )
     }
@@ -539,19 +553,11 @@ impl Rust<'_> {
                 let params: Vec<String> = std::iter::once("&mut self".to_string())
                     .chain((m.params.iter()).map(|(n, ty)| format!("{n}: {}", Self::typed(ty))))
                     .collect();
-                let signature = |params: &str| {
-                    format!(
-                        "    {fun} {}({params}) -> Result<{}, DbError> {{\n",
-                        m.name,
-                        Self::typed(&m.ok)
-                    )
-                };
-                let mut head = signature(&params.join(", "));
-                // As rustfmt breaks it. The marks of the generated names are not columns.
-                if head.trim_end().replace([OPEN, CLOSE], "").len() > 100 {
-                    let lines: String = params.iter().map(|p| format!("        {p},\n")).collect();
-                    head = signature(&format!("\n{lines}    "));
-                }
+                let head = rs_head(
+                    &format!("    {fun} {}", m.name),
+                    &params,
+                    &format!("Result<{}, DbError>", Self::typed(&m.ok)),
+                );
                 let names: Vec<&str> = m.params.iter().map(|(n, _)| n.as_str()).collect();
                 let unused = match names.as_slice() {
                     [] => String::new(),
@@ -566,6 +572,21 @@ impl Rust<'_> {
             .collect();
         format!("impl {ty} for Tx {{\n{}}}\n", methods.join("\n"))
     }
+}
+
+/// The head of a function, `<fun>(<params>) -> <returns> {`, broken as rustfmt breaks it when it
+/// is over 100 columns.
+fn rs_head(fun: &str, params: &[String], returns: &str) -> String {
+    let line = format!("{fun}({}) -> {returns} {{", params.join(", "));
+    // The marks of the generated names are not columns.
+    if line.replace([OPEN, CLOSE], "").len() <= 100 {
+        return line + "\n";
+    }
+    let indent = &fun[..fun.len() - fun.trim_start().len()];
+    let lines: String = (params.iter())
+        .map(|p| format!("{indent}    {p},\n"))
+        .collect();
+    format!("{fun}(\n{lines}{indent}) -> {returns} {{\n")
 }
 
 const RS_DB: &str = "use super::db::{DbError, Tx};\n";
@@ -615,18 +636,18 @@ impl Printer for Rust<'_> {
         let execute = d(&snake(&name(self.domain, &format!("Execute{}", m.name))));
         let (ids, names) = cx.call_params(a);
         let (fun, reference, closure, wait) = if self.asynchronous() {
-            ("async fn", "&", "async ", ".await")
+            ("async fn", "&", "async ", "\n    .await")
         } else {
             ("fn", "&mut ", "", "")
         };
-        let mut params = format!("db: {reference}Database");
+        let mut params = vec![format!("db: {reference}Database")];
         let mut pass = String::from("db");
         if let Some(c) = &a.contract.caller {
-            params.push_str(&format!(", by: {}", typed(&c.name)));
+            params.push(format!("by: {}", typed(&c.name)));
             pass.push_str(", by");
         }
         for (p, n) in ids.iter().zip(&names) {
-            params.push_str(&format!(", {}", Self::typed(p)));
+            params.push(Self::typed(p));
             pass.push_str(&format!(", {n}"));
         }
         let given = (m.args())
@@ -641,14 +662,30 @@ impl Printer for Rust<'_> {
                 (n.to_string(), ty)
             });
         let error = d(&a.contract.error);
+        // Over 100 columns, an argument a line, as rustfmt breaks it.
+        let call = format!("    {execute}({pass}, {closure}|cx, tx| {{");
+        let broken = call.replace([OPEN, CLOSE], "").len() > 100;
+        let (call, indent, end) = if broken {
+            let args = pass.replace(", ", ",\n        ");
+            (
+                format!("    {execute}(\n        {args},\n        {closure}|cx, tx| {{"),
+                "            ",
+                "        },\n    )",
+            )
+        } else {
+            (call, "        ", "    })")
+        };
         let body = format!(
-            "/// {}\n///\n/// # Errors\n///\n/// The use case's, or your own: return any error that is `From<{}>`.\npub {fun} {}({params}) -> Result<{}, {error}> {{\n    {execute}({pass}, {closure}|cx, tx| {{\n        // Return Ok({} {{ .. }}) with what the model leaves open, or an error to refuse the call:\n{}        let _ = (cx, tx);\n        {RS_UNWRITTEN}\n    }}){wait}\n}}\n",
+            "/// {}\n///\n/// # Errors\n///\n/// The use case's, or your own: return any error that is `From<{}>`.\n{}{call}\n{indent}// Return Ok({} {{ .. }}) with what the model leaves open, or an error to refuse the call:\n{}{indent}let _ = (cx, tx);\n{indent}{RS_UNWRITTEN}\n{end}{wait}\n}}\n",
             titled(a),
             a.contract.error,
-            rs::fn_ident(&m.name),
-            d(&m.write),
+            rs_head(
+                &format!("pub {fun} {}", rs::fn_ident(&m.name)),
+                &params,
+                &format!("Result<{}, {error}>", d(&m.write)),
+            ),
             name(self.domain, &format!("{}Values", m.name)),
-            values(given, a, "        "),
+            values(given, a, indent),
         );
         self.file(about, "use super::db::Database;\n", &body)
     }
@@ -754,7 +791,7 @@ impl Printer for Go<'_> {
                 None => ("Runs".to_string(), self.name("RunStore")),
             };
             out.push_str(&format!(
-                "\n// {member} returns its store in the transaction.\nfunc (s txStores) {member}() {ty} {{ return {}{{s.tx}} }}\n",
+                "\n// {member} returns its store in the transaction.\nfunc (s txStores) {member}() {ty} {{\n\treturn {}{{s.tx}}\n}}\n",
                 go_store(*e)
             ));
         }
