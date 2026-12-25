@@ -114,6 +114,7 @@ impl<'m> Script<'m> {
             .into_iter()
             .flat_map(|(key, entity)| self.entity_rules(key, entity))
             .filter(|r| r.check.is_none())
+            .chain(self.no_overlap_obligations())
             .chain(self.unindexed_obligations())
             .collect()
     }
@@ -130,6 +131,7 @@ impl<'m> Script<'m> {
              -- CHECK constraints carry the names check and verify report.\n\n",
             self.dialect.as_str()
         );
+        out.push_str(&self.no_overlap_extension());
         let types = self.enum_types();
         if !types.is_empty() {
             out.push_str(match self.dialect {
@@ -150,8 +152,9 @@ impl<'m> Script<'m> {
             let rules = self.entity_rules(key, entity);
             out.push_str(&self.table(key, entity, &rules));
             out.push('\n');
-            for index in self.indexes(key, entity) {
-                out.push_str(&index);
+            let indexes = self.indexes(key, entity).into_iter();
+            for statement in indexes.chain(self.no_overlap_constraints(key)) {
+                out.push_str(&statement);
                 out.push('\n');
             }
             out.push('\n');
@@ -1131,6 +1134,7 @@ fn string(value: &str) -> String {
 
 mod at_most_one;
 mod declared_index;
+mod no_overlap;
 mod reads;
 
 #[cfg(test)]

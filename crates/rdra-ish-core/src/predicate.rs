@@ -107,6 +107,7 @@ predicates! {
     Exclusive = "exclusive",
     Index = "index",
     Unique = "unique",
+    NoOverlap = "no_overlap",
     Refines = "refines",
     Overlays = "overlays",
 }
@@ -242,7 +243,7 @@ impl Predicate {
                 vec![nodes(&["usecase"]), nodes(&["entity"]), nodes(&["entity"])]
             }
             Forbidden | Invariant | Required | Exclusive => vec![nodes(&["entity"])],
-            Index | Unique => vec![nodes(&["entity"])],
+            Index | Unique | NoOverlap => vec![nodes(&["entity"])],
             // The path of the high-level model, a string its processor reads.
             Refines | Overlays => vec![vec![Value]],
         }
@@ -252,7 +253,7 @@ impl Predicate {
         use Predicate::*;
         match self {
             Sets => Arity::Exact(2),
-            Drives => Arity::Exact(3),
+            Drives | NoOverlap => Arity::Exact(3),
             After | Forbidden | Invariant | Required | Exclusive => Arity::AtLeast(1),
             Holds | Index | Unique => Arity::AtLeast(2),
             Chooses => Arity::OneOf(2, 3),
@@ -294,6 +295,7 @@ impl Predicate {
             Triggers => &["counted"],
             Reads => &["by", "where", "range", "order", "page", "count", "sum"],
             Index | Unique => &["where"],
+            NoOverlap => &["by", "where"],
             Refines => &["maps", "stutter", "variant", "invariant", "when"],
             Overlays => &[
                 "implements",

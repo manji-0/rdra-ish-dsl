@@ -4,6 +4,10 @@
 
 ### Added
 
+- `no_overlap(Slot, start_at, end_at).by(provider_id).where(blocked == false)` says that the
+  ranges of two rows never overlap. `export --kind sql` writes a PostgreSQL exclusion constraint,
+  and lists the rule under `Not enforced` for SQLite. `verify` does not check it and says so under
+  `left to the database:`; `codegen` lists it as an obligation of kind `no-overlap`.
 - `index(Order, customer_id, created_at.desc).where(status == pending)` declares an index with
   sort directions, over some of the rows, or both, and `unique(Member, email).where(status ==
   active)` a unique set among some rows. `export --kind sql` writes them, `verify` checks a

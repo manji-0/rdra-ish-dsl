@@ -570,3 +570,47 @@ fn a_filtered_unique_index_keeps_to_live_rows() {
     assert!(index("rank > 0").ends_with("WHERE \"rank\" > 0 AND \"gone_at\" IS NULL;"));
     assert!(index("gone_at == null").ends_with("WHERE \"gone_at\" IS NULL;"));
 }
+
+/// `no_overlap(...)` is an exclusion constraint in PostgreSQL and an obligation in SQLite.
+#[test]
+fn ranges_that_stay_apart_are_an_exclusion_constraint() {
+    let slot = |marker: &str, rules: &str| {
+        format!(
+            "entity Slot \"Slot\" {{ id: Int @pk  room: Enum(a, b)  open: Bool  start_at: DateTime  end_at: DateTime  first: Int  last: Int  day: Date  until: Date  low: Money  high: Decimal {marker} }}\n{rules}"
+        )
+    };
+    let src = slot(
+        "",
+        "no_overlap(Slot, start_at, end_at).by(room).where(open == true)",
+    );
+    let pg = sql(&src, Dialect::Postgres);
+    assert!(
+        pg.contains("CREATE EXTENSION IF NOT EXISTS btree_gist;"),
+        "{pg}"
+    );
+    assert!(pg.contains("ALTER TABLE \"Slot\" ADD CONSTRAINT \"NoOverlap_Slot_start_at_end_at\" EXCLUDE USING gist (\"room\" WITH =, tstzrange(\"start_at\", \"end_at\") WITH &&) WHERE (\"open\" = TRUE);"), "{pg}");
+    assert!(!pg.contains("Not enforced"), "{pg}");
+    let lite = sql(&src, Dialect::Sqlite);
+    assert!(
+        !lite.contains("EXCLUDE") && !lite.contains("EXTENSION"),
+        "{lite}"
+    );
+    assert!(lite.contains("-- NoOverlap_Slot_start_at_end_at (SQLite has no exclusion constraint): Slot: [start_at, end_at) of two rows never overlap by (room) where open == true"), "{lite}");
+
+    let pg = sql(
+        &slot(
+            "gone: Bool @soft_delete",
+            "no_overlap(Slot, first, last)\nno_overlap(Slot, first, last).where(open == true)\nno_overlap(Slot, day, until)\nno_overlap(Slot, low, high)",
+        ),
+        Dialect::Postgres,
+    );
+    assert!(!pg.contains("EXTENSION"), "{pg}");
+    for want in [
+        "\"NoOverlap_Slot_first_last\" EXCLUDE USING gist (int4range(\"first\", \"last\") WITH &&) WHERE (\"gone\"",
+        "\"NoOverlap_Slot_first_last_2\" EXCLUDE",
+        "daterange(\"day\", \"until\")",
+        "numrange(\"low\", \"high\")",
+    ] {
+        assert!(pg.contains(want), "{want}\n{pg}");
+    }
+}

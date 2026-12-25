@@ -1435,6 +1435,17 @@ fn obligations(
                 ),
             );
         }
+        for (name, rule) in model.no_overlaps_of(key) {
+            let mut columns = vec![rule.start.as_str(), rule.end.as_str()];
+            columns.extend(rule.by.iter().map(String::as_str));
+            push(
+                name,
+                false,
+                format!("{}: {}.", entity.id, rule.text()),
+                rule.site.as_ref(),
+                on("no-overlap", &columns),
+            );
+        }
         for (_, name, unique) in model.filtered_uniques(key) {
             let columns = unique.column_names();
             push(
