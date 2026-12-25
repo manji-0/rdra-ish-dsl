@@ -106,6 +106,15 @@ The generators that explore the lifecycle (`codegen`, `next`, `diagram --kind st
 `MemoryCapReached_<E>`: it refuses `codegen` and the state diagram, and the TLA+ export
 counts it in its note.
 
+`diagram --kind state` and `export --kind tla` keep what the exploration found under the user's
+cache directory, `$XDG_CACHE_HOME/rdra-ish/explorations`, never in the project, and the next
+run reads it when nothing it depends on changed: the text and path of every source file, the
+`memory` limit, and the `rdra-ish` executable. The file holds those in full and is compared with
+them, so an edit of any source file, a comment too, explores again. An exploration a limit
+stopped is not kept. A missing or damaged file costs only the exploration, and the output is the
+same with or without one. `RDRA_ISH_NO_EXPLORATION_CACHE=1` turns it off, as does any other
+`RDRA_ISH_` variable that is set.
+
 ---
 
 ## `check`
@@ -2067,6 +2076,28 @@ nothing undecided, otherwise on stderr.
 
 Usage errors exit 2.
 
+### The list of unchecked sets
+
+A `@unique` set or a `@pk` that gives no `Unique_*` rule is the database's to hold
+([Unique column sets](./state-derivation.md#unique-column-sets)). `verify` lists each one after
+the plan, one line for each reason, so an `ok` does not read as a check of them:
+
+```text
+left to the database: 3 unique set(s) and primary key(s), not checked
+  the lifecycle holds no value of a String column: @unique(email) of Member
+  the model does not say which number or date a new row's key gets: @pk(id) of Member, Order
+```
+
+| `reason` in JSON | The set or key |
+|---|---|
+| `string_column` | Has a `String` column, which has no value in the lifecycle. |
+| `key_number` | Is a `@pk` with a number or a date. A created row starts at the column's base value. |
+| `unread_number` | Is a `@unique` set with a number or a date that no rule or use case gives a value. |
+| `part_of_key` | Holds some but not all columns of a composite foreign key. |
+| `rows_not_created` | Is on rows no use case creates, and for a `@unique` set, no use case writes it. |
+
+The list changes no verdict and no exit code. A run with a scope flag does not print it.
+
 ### JSON output
 
 `--format json` writes one pretty-printed object and a newline to stdout, including when a
@@ -2086,6 +2117,7 @@ exit codes. Usage errors and models that fail to load or build have no report.
 | `checks` | Each entry has a `name`; a `kind` of `invariant`, `after_assert`, `temporal`, `order_stability`, or `can_reach`; and a `verdict` of `ok`, `violated`, `not_decided`, `transferred`, or `tool_error`. `cone`, `states`, `proof` (rule proof status), and `transferred_from` (`<check> on <model>`) are `null` when unavailable. See below for whole-model and escalated runs. |
 | `undecided` | Descriptions of undecided findings, a check's ending with `: <reason>` when the [work budget](#work-budget) is one. Scope exclusions do not trigger `--deny-undecided`. |
 | `violations` | Errors from violated checks or state-model findings. Each entry has `name`, `severity` (`error`), `message`, nullable `site`, and a `trace` array of rendered lines (empty when there is no trace). A native BFS trace also has a `steps` array. |
+| `unchecked_sets` | `null` in a scoped run. Otherwise one entry for each declared unique set and primary key [left to the database](#the-list-of-unchecked-sets): `reason`, `kind` (`unique` or `primary_key`), `columns`, `entity`, and `text`, the reason in words. |
 
 When a temporal check falls back to the whole model, `cone` names the whole-model module
 and `states` counts its states. A `.lemma()` neither the proof nor a cone decided is a
@@ -3019,7 +3051,8 @@ Sites are `path:line:col` relative to the working directory, or to `rdra.toml`'s
 | `JAVA_TOOL_OPTIONS` | `verify --with-tlc` | Appended after the options `verify` sets (`-Xmx`, `-Djava.io.tmpdir`, and `-XX:TieredStopAtLevel=1` on a state-model run of at most 10,000 BFS states, added only after TLC started once with it), so a value here wins. |
 | `RDRA_TLC_BATCH` | `verify --with-tlc` | `0` runs each TLC job as its own process instead of in the `tlc-batch` JVM the flake provides. |
 | `RDRA_Z3` | `verify` | The z3 binary, used as `--z3` when the flag is absent. |
-| `XDG_CACHE_HOME` | `verify` (the proof) | Where the proof keeps the set it kept, for the next run to re-check first: `$XDG_CACHE_HOME/rdra-ish/proofs`, else `~/Library/Caches/rdra-ish/proofs` on macOS and `~/.cache/rdra-ish/proofs` elsewhere. See [Proofs](#proofs). |
+| `XDG_CACHE_HOME` | `verify` (the proof), `diagram --kind state`, `export --kind tla` | Where `rdra-ish` keeps files between runs: `$XDG_CACHE_HOME/rdra-ish`, else `~/Library/Caches/rdra-ish` on macOS and `~/.cache/rdra-ish` elsewhere. `proofs` holds the set a proof kept, for the next run to re-check first ([Proofs](#proofs)), and `explorations` what an exploration found ([Lifecycle errors](#lifecycle-errors)). |
+| `RDRA_ISH_NO_EXPLORATION_CACHE` | `diagram --kind state`, `export --kind tla` | Set: read and write no kept exploration; every run explores the lifecycle. The output does not change. See [Lifecycle errors](#lifecycle-errors). |
 | `RDRA_ISH_NO_PROOF_CACHE` | `verify` (the proof) | Set: read and write no certificate; every proof runs from the start. The output does not change. |
 | `RDRA_BIN` | `scripts/data-diff.sh` | The binary to run (default `target/release/rdra-ish`). |
 

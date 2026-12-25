@@ -16,20 +16,22 @@
 
 use std::sync::OnceLock;
 
-use rdra_ish_core::lifecycle::{derive_states_built, Bounds, Caps, Scope};
+use rdra_ish_core::lifecycle::{derive_states_built, Bounds, Caps, Scope, Severity};
 use rdra_ish_core::{ResolvedProgram, SemanticModel};
 use rdra_ish_emit::{EmitError, Emitter, Explored, StatesEmitter, View};
 
 use crate::cli::{CsvKind, ListKind};
+use crate::exploration_cache::Entry;
 use crate::state_findings::{
     findings_of, note_state_errors, reject_state_errors_except_deadlock, Finding, TLA_STATE_MODELS,
 };
 
-/// One exploration of the lifecycle: what it found, and the states it reached.
+/// One exploration of the lifecycle: the errors it found, which are all a gate reads of its
+/// findings, and the states it reached.
 pub(crate) type Exploration = OnceLock<(Vec<Finding>, Explored)>;
 
-/// The lifecycle at the `check` defaults, explored on the first gate that reads it and at
-/// most once, so a command that gates several outputs runs one search, and one that gates
+/// The lifecycle at the `check` defaults, explored on the first gate that reads it, or read
+/// from the run before (`exploration_cache`), and at most once, so a command that gates several outputs runs one search, and one that gates
 /// only outputs of declared facts runs none.
 pub(crate) struct Lifecycle<'a> {
     program: &'a ResolvedProgram,
@@ -78,10 +80,19 @@ impl<'a> Lifecycle<'a> {
             Held::Shared(once) => once,
         };
         once.get_or_init(|| {
+            let entry = Entry::of(self.program, self.caps);
+            if let Some(kept) = entry.as_ref().and_then(Entry::read) {
+                return kept;
+            }
             let (report, ts) =
                 derive_states_built(self.model, &Scope::ALL, Bounds::STATES, self.caps);
-            let findings = findings_of(self.program, self.model, &report, &ts).findings;
-            (findings, Explored::from_report(&report))
+            let mut errors = findings_of(self.program, self.model, &report, &ts).findings;
+            errors.retain(|f| f.severity == Severity::Error);
+            let explored = Explored::from_report(&report);
+            if let Some(entry) = entry.filter(|_| report.complete()) {
+                entry.write(&errors, &explored);
+            }
+            (errors, explored)
         })
     }
 }

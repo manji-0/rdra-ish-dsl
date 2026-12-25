@@ -3,7 +3,9 @@ use super::jobs::Job;
 use super::json::VerifyJsonReport;
 use super::native::{Native, Natives};
 use crate::state_findings::{Finding, TraceSource};
-use rdra_ish_core::lifecycle::{BoundsLine, Scope, Selection, Target, TransitionSystem};
+use rdra_ish_core::lifecycle::{
+    BoundsLine, Scope, Selection, Target, TransitionSystem, UncheckedSet,
+};
 use rdra_ish_core::{ResolvedProgram, SemanticModel};
 use std::time::Duration;
 
@@ -102,6 +104,33 @@ pub(super) fn print_plan(
             p.name,
             ucs.join(", ")
         );
+    }
+}
+
+/// The declared unique sets and primary keys that give no rule, one line for each reason:
+/// `  <reason>: @unique(email) of Member; @pk(id) of Member, Order`.
+pub(super) fn print_unchecked(sets: &[UncheckedSet]) {
+    if sets.is_empty() {
+        return;
+    }
+    println!(
+        "left to the database: {} unique set(s) and primary key(s), not checked",
+        sets.len()
+    );
+    for same_reason in sets.chunk_by(|a, b| a.reason == b.reason) {
+        let groups: Vec<String> = same_reason
+            .chunk_by(|a, b| (a.kind, &a.columns) == (b.kind, &b.columns))
+            .map(|g| {
+                let entities: Vec<&str> = g.iter().map(|s| s.entity.as_str()).collect();
+                format!(
+                    "{}({}) of {}",
+                    g[0].kind.annotation(),
+                    g[0].columns.join(", "),
+                    entities.join(", ")
+                )
+            })
+            .collect();
+        println!("  {}: {}", same_reason[0].reason.text(), groups.join("; "));
     }
 }
 

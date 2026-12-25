@@ -318,3 +318,47 @@ fn a_primary_key_of_pre_existing_rows_is_not_checked() {
     );
     assert_eq!(unique_rules(&link), Vec::<String>::new());
 }
+
+/// Every declared set that gives no rule is listed with its reason, and none that gives one.
+#[test]
+fn the_sets_and_keys_that_give_no_rule_are_listed_with_why() {
+    let src = "variation Plan \"プラン\" { free paid }\n\
+        entity Site \"棚\" { a: Int  b: Int  @pk(a, b) }\n\
+        entity Day \"曜日\" { day: Enum(mon, tue) @pk  tag: Enum(x, y) @unique  open: Bool }\n\
+        entity Member \"会員\" { id: Int @pk  email: String @null @unique  plan: Plan @unique(plan, email)  no: Int @unique  rank: Enum(p, q) @unique }\n\
+        entity Stock \"在庫\" { code: String @pk  kind: Enum(m, n) @unique(site_a, kind) }\n\
+        entity Tag \"札\" { site_id: Enum(s, t) @pk }\n\
+        relate(Stock, Site, N:1)\n\
+        usecase Join \"入会\"\ncreates(Join, Member)\ncreates(Join, Stock)\ncreates(Join, Tag)\n\
+        usecase Close \"休業\"\nsets(Close, Day.open == true)\n";
+    let built = built_from(src, Bounds::VERIFY);
+    let listed: Vec<String> = (built.unchecked.iter())
+        .map(|s| {
+            let columns = s.columns.join(", ");
+            format!(
+                "{:?} {}({columns}) {}",
+                s.reason,
+                s.kind.annotation(),
+                s.entity
+            )
+        })
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            "StringColumn @unique(email) Member",
+            "StringColumn @unique(plan, email) Member",
+            "StringColumn @pk(code) Stock",
+            "KeyNumber @pk(a, b) Site",
+            "KeyNumber @pk(id) Member",
+            "UnreadNumber @unique(no) Member",
+            "PartOfKey @unique(site_a, kind) Stock",
+            "RowsNotCreated @unique(tag) Day",
+            "RowsNotCreated @pk(day) Day",
+        ]
+    );
+    assert_eq!(
+        unique_rules(src),
+        ["Unique_Member_rank", "Unique_Tag_site_id"]
+    );
+}

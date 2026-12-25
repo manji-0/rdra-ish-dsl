@@ -1,10 +1,12 @@
 use anyhow::Result;
 use clap::Parser;
+mod cache_dir;
 mod cli;
 mod code_check;
 mod codegen_cmd;
 mod csv_cmd;
 mod diagram;
+mod exploration_cache;
 mod export;
 mod fmt_cmd;
 mod generated_file;

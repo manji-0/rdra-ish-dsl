@@ -1973,3 +1973,27 @@ creates(PayApi, Pay)
 invokes(Checkout, LogApi)
 creates(LogApi, Log)
 "#;
+
+/// An entity with a key to itself has two rows in the traces, so that a row's parent can be
+/// another; and one row again when the cap stops the BFS over two.
+#[test]
+fn the_traces_link_a_row_to_another_of_its_entity() {
+    let src = r#"
+entity Task "T" { id: Int @pk }
+relate(Task, Task, N:1).optional()
+usecase Add "a"
+creates(Add, Task)
+usecase Nest "n"
+links(Nest, Task, Task)
+"#;
+    let model = model_from(src);
+    let domain = build_with(&model, Some(CAPS), true, &|_| None).expect("builds");
+    let two = conformance::traces(&model, &domain, conformance::DEFAULT_STATES, &[]).unwrap();
+    assert!(two.complete);
+    assert_eq!(two.more_rows, " (Task=2)");
+    assert!(two.text.contains(" Nest 1 2\n"), "{}", two.text);
+    let one = conformance::traces(&model, &domain, two.explored - 1, &[]).unwrap();
+    assert!(one.complete);
+    assert_eq!(one.more_rows, "");
+    assert!(one.text.contains(" Nest 1 1\n"), "{}", one.text);
+}
