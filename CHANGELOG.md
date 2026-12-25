@@ -88,6 +88,9 @@
 - `verify` lists the `@unique` sets and primary keys it does not check, with the reason, under
   `left to the database:` and in `--format json` as `unchecked_sets`: one with a `String` column,
   or `id: Int @pk`, used to go without a word. No verdict and no exit code changes.
+- Two pairs of samples where the choice between a soft and a hard delete breaks a rule:
+  `retire_room_soft_delete` and `retire_room_hard_delete`, `cancel_trial_hard_delete` and
+  `cancel_trial_soft_delete`, in `samples/formal-verification/`.
 
 ### Changed
 

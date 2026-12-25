@@ -38,6 +38,10 @@ samples/formal-verification/unwitnessed_state.rdra
 samples/formal-verification/unique_double_booking.rdra
 samples/formal-verification/unique_booking_guarded.rdra
 samples/formal-verification/counting_rules.rdra
+samples/formal-verification/retire_room_soft_delete.rdra
+samples/formal-verification/retire_room_hard_delete.rdra
+samples/formal-verification/cancel_trial_hard_delete.rdra
+samples/formal-verification/cancel_trial_soft_delete.rdra
 samples/formal-verification/refines_order.rdra
 samples/formal-verification/refines_order_protocol.rdra
 samples/formal-verification/refines_order_overlay.rdra
