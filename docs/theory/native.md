@@ -372,8 +372,8 @@ the run its own would be (twin `Twin::SharedCone`). The safety and property cone
   refuses nothing (`MemoryPool::unlimited`), so there no run is crowded, and none stops for
   memory but at the room its own rule gives it (`symbolic/fit.rs::Room::capped`, an escalated
   run's), which no other run shares. `--memory` ends the whole process instead. Evidence:
-  `cli/tests/memory_cli.rs::a_stopped_entity_cone_is_released_on_any_number_of_threads` and
-  `::shared_quotients_stop_no_cone_elsewhere_on_any_number_of_threads`, under a state cap.
+  `cli/tests/memory_cli.rs::a_stopped_entity_cone_is_released_on_any_number_of_threads` (main only) and
+  `::shared_quotients_stop_no_cone_elsewhere_on_any_number_of_threads` (main only), under a state cap.
 - *The table under probing* (step 3) holds only on the probe paths, which release builds
   do not take.
 
