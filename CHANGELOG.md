@@ -84,6 +84,12 @@
 
 ### Fixed
 
+- `verify` goes past `--memory` by less (#237). Cones that ran side by side under half the limit
+  each were not held to the limit together, and the finished cones stayed in memory beside one that
+  ran again. On Linux a run whose count passes an eighth of the limit now also has its allocator
+  return freed memory after 10 ms in place of a second. Four samples that peaked at 1.5 to 1.9
+  times `256MiB` now peak at 1.1 to 1.4 times. Verdicts and counts are the same; a run near its
+  limit takes up to about 20% more CPU time.
 - `codegen` output compiles for a model whose names the output uses itself. In Go, a parameter
   named after an entity `Error`, `Context` or `Db` hid what the function names, and so did a column
   `row`. In TypeScript, columns `int` and `string` hid the parsers' helpers. A TypeScript type

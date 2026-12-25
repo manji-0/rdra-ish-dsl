@@ -6,6 +6,7 @@ use std::fmt;
 use std::num::NonZeroU64;
 use std::str::FromStr;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Once, OnceLock};
 
 const KIB: u64 = 1 << 10;
 const MIB: u64 = 1 << 20;
@@ -109,6 +110,24 @@ impl<'de> serde::Deserialize<'de> for MemorySize {
     }
 }
 
+/// The part of a command's room past which its pool counts as filling (`when_filling`).
+const FILLING: u64 = 8;
+
+static WHEN_FILLING: OnceLock<fn()> = OnceLock::new();
+
+/// Has `f` called once in the process, when a command's own pool first holds more than an
+/// eighth of its room, on the thread whose charge took it there. The pool counts what its runs
+/// hold; what the allocator keeps of what they freed is beside that, as much again as they
+/// held where it was measured. So the program then has its allocator give freed memory back
+/// sooner, which costs time that a run far below its limit is spared. An eighth, because the
+/// allocator also keeps what a run holds uncounted: from a half on, clinic-ops at three
+/// instances under 256MiB went to 1.8 times the limit, its pool never half full.
+pub fn when_filling(f: fn()) {
+    WHEN_FILLING
+        .set(f)
+        .expect("set once, as the program starts");
+}
+
 /// The bytes the BFS runs of one command hold, against the share of its memory they may
 /// hold. A run charges its state store here as the store grows and stops at the memory limit
 /// when the pool refuses. A finished run keeps charged what its result holds (`kept`) until
@@ -125,6 +144,9 @@ pub struct MemoryPool {
     held: AtomicU64,
     /// The pool this one is carved from, which counts what this one holds as well.
     parent: Option<&'static MemoryPool>,
+    /// Whether `parent` may refuse what this one's runs ask (`part_with_room`), or counts it
+    /// past its own room (`with_room`).
+    bounded: bool,
 }
 
 impl MemoryPool {
@@ -147,16 +169,31 @@ impl MemoryPool {
             raise,
             held: AtomicU64::new(0),
             parent: None,
+            bounded: false,
         }))
     }
 
     /// A pool that lets its runs hold `room` bytes and names this pool's limit. What its runs
-    /// hold counts in this pool too, past its limit if need be.
+    /// hold counts in this pool too, past its limit if need be: where such a run stops does not
+    /// depend on what else this pool holds.
     pub fn with_room(&'static self, room: u64) -> &'static MemoryPool {
+        self.carved(room, false)
+    }
+
+    /// `with_room` for a run beside others: this pool refuses what would take it past its own
+    /// room, so the runs side by side stay within the limit together. Such a refusal is within
+    /// the room of the pool the run charges, so the run counts as crowded (`watch`), and its
+    /// caller runs it again alone.
+    pub(crate) fn part_with_room(&'static self, room: u64) -> &'static MemoryPool {
+        self.carved(room, true)
+    }
+
+    fn carved(&'static self, room: u64, bounded: bool) -> &'static MemoryPool {
         Box::leak(Box::new(MemoryPool {
             room,
             held: AtomicU64::new(0),
             parent: Some(self),
+            bounded,
             ..*self
         }))
     }
@@ -208,16 +245,25 @@ impl MemoryPool {
         at
     }
 
-    /// Takes `bytes` from the pool; false, taking nothing, when the pool has less left.
+    /// Takes `bytes` from the pool, and from those it is carved from; false, taking nothing,
+    /// when the pool has less left, or the pool that bounds it has.
     fn charge(&self, bytes: u64) -> bool {
-        let taken = self
+        let mut taken = self
             .held
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |held| {
                 held.checked_add(bytes).filter(|after| *after <= self.room)
             })
             .is_ok();
         if let (true, Some(parent)) = (taken, self.parent) {
-            parent.held.fetch_add(bytes, Ordering::Relaxed);
+            if !self.bounded {
+                parent.count(bytes);
+            } else if !parent.charge(bytes) {
+                self.held.fetch_sub(bytes, Ordering::Relaxed);
+                taken = false;
+            }
+        }
+        if taken {
+            self.look_filling();
         }
         #[cfg(feature = "perf")]
         if taken {
@@ -230,10 +276,31 @@ impl MemoryPool {
         taken
     }
 
+    /// Counts `bytes` that a pool carved from this one took, past the room if need be, in this
+    /// pool and in those it is carved from.
+    fn count(&self, bytes: u64) {
+        self.held.fetch_add(bytes, Ordering::Relaxed);
+        if let Some(parent) = self.parent {
+            parent.count(bytes);
+        }
+        self.look_filling();
+    }
+
+    /// Calls what `when_filling` was given, the first time a command's own pool is past the
+    /// part of its room `FILLING` names.
+    fn look_filling(&self) {
+        if self.parent.is_none() && self.held.load(Ordering::Relaxed) > self.room / FILLING {
+            static CALLED: Once = Once::new();
+            if let Some(f) = WHEN_FILLING.get() {
+                CALLED.call_once(f);
+            }
+        }
+    }
+
     fn release(&self, bytes: u64) {
         self.held.fetch_sub(bytes, Ordering::Relaxed);
         if let Some(parent) = self.parent {
-            parent.held.fetch_sub(bytes, Ordering::Relaxed);
+            parent.release(bytes);
         }
     }
 }
@@ -429,5 +496,47 @@ mod tests {
         assert!(!c.cover(51), "past the room");
         assert!(c.cover(50));
         assert!(!Charge::new(pool).cover(21), "30 + 50 + 21 is past 100");
+    }
+
+    #[test]
+    fn a_part_refuses_what_the_pool_it_is_carved_from_has_no_room_for() {
+        let pool = MemoryPool::for_command(MemorySize::from_bytes(100).unwrap(), "--memory");
+        let mut beside = Charge::new(pool.part_with_room(50));
+        assert!(beside.cover(50));
+        let mut third = Charge::new(pool);
+        assert!(third.cover(20));
+        let part = pool.part_with_room(50);
+        let mut run = Charge::new(part);
+        let (refused, seen) = watch(|| run.cover(40));
+        assert!(
+            !refused && seen.crowded,
+            "40 fits the part, and 50 + 20 + 40 not the pool"
+        );
+        assert_eq!(
+            (part.held(), pool.held()),
+            (0, 70),
+            "a refusal takes nothing"
+        );
+        assert!(run.cover(30));
+        drop(beside);
+        let (refused, seen) = watch(|| run.cover(51));
+        assert!(
+            !refused && !seen.crowded,
+            "51 is past the part, whatever the pool holds"
+        );
+        assert!(run.cover(50));
+    }
+
+    #[test]
+    fn what_a_run_holds_counts_in_every_pool_its_own_is_carved_from() {
+        let pool = MemoryPool::for_command(MemorySize::from_bytes(100).unwrap(), "--memory");
+        let mut held = Charge::new(pool);
+        assert!(held.cover(80));
+        let alone = pool.with_room(60);
+        let mut run = Charge::new(alone.part_with_room(30));
+        assert!(run.cover(30), "a pool `with_room` counts past the limit");
+        assert_eq!((alone.held(), pool.held()), (30, 110));
+        drop(run);
+        assert_eq!((alone.held(), pool.held()), (0, 80));
     }
 }
