@@ -5332,196 +5332,196 @@ erDiagram
 
 <details><summary>エンティティの列の一覧</summary>
 
-| entity_id | entity_label | column_name | column_type | is_pk | is_unique | is_indexed | is_fk | fk_target | fk_optional | fk_on_delete | fk_on_update | is_nullable | default_val | check_constraints | is_soft_delete | is_history | is_tenant_scope | derived_expr |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| AccountBalance | 未収金残高 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| AccountBalance | 未収金残高 | balance | Money | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| AccountBalance | 未収金残高 | is_closed | Bool | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| AccountBalance | 未収金残高 | closed_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |
-| AccountBalance | 未収金残高 | patientaccount_id | Int | false | true | false | true | PatientAccount | false |  |  | false |  |  | false | false | false |  |
-| Appointment | 予約・受診 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| Appointment | 予約・受診 | reason | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| Appointment | 予約・受診 | referral | ReferralCategory | false | false | false | false |  | false |  |  | false | revisit |  | false | false | false |  |
-| Appointment | 予約・受診 | status | Enum | false | false | false | false |  | false |  |  | false | requested |  | false | false | false |  |
-| Appointment | 予約・受診 | scheduled_at | DateTime | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| Appointment | 予約・受診 | checked_in_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |
-| Appointment | 予約・受診 | completed_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |
-| Appointment | 予約・受診 | cancel_reason | String | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |
-| Appointment | 予約・受診 | patientaccount_id | Int | false | false | false | true | PatientAccount | false |  |  | false |  |  | false | false | false |  |
-| Appointment | 予約・受診 | provider_id | Int | false | false | false | true | Provider | false |  |  | false |  |  | false | false | false |  |
-| Appointment | 予約・受診 | cliniclocation_id | Int | false | false | false | true | ClinicLocation | false |  |  | false |  |  | false | false | false |  |
-| Appointment | 予約・受診 | room_id | Int | false | false | false | true | Room | false |  |  | false |  |  | false | false | false |  |
-| Appointment | 予約・受診 | providerschedule_id | Int | false | false | false | true | ProviderSchedule | false |  |  | false |  |  | false | false | false |  |
-| AuditEvent | 監査ログ | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| AuditEvent | 監査ログ | action | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| AuditEvent | 監査ログ | actor_id | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| AuditEvent | 監査ログ | occurred_at | DateTime | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| AuditEvent | 監査ログ | severity | AuditSeverity | false | false | false | false |  | false |  |  | false | low |  | false | false | false |  |
-| AuditEvent | 監査ログ | is_resolved | Bool | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| AuditEvent | 監査ログ | patientaccount_id | Int | false | false | false | true | PatientAccount | false |  |  | false |  |  | false | false | false |  |
-| CarePlan | ケアプラン | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| CarePlan | ケアプラン | goal | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| CarePlan | ケアプラン | status | Enum | false | false | false | false |  | false |  |  | false | open |  | false | false | false |  |
-| CarePlan | ケアプラン | opened_at | DateTime | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| CarePlan | ケアプラン | closed_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |
-| CarePlan | ケアプラン | patientaccount_id | Int | false | false | false | true | PatientAccount | false |  |  | false |  |  | false | false | false |  |
-| CarePlan | ケアプラン | encounter_id | Int | false | false | false | true | Encounter | false |  |  | false |  |  | false | false | false |  |
-| Charge | コスト（診療行為） | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| Charge | コスト（診療行為） | code | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| Charge | コスト（診療行為） | kind | ChargeKind | false | false | false | false |  | false |  |  | false | insured |  | false | false | false |  |
-| Charge | コスト（診療行為） | origin | ChargeOrigin | false | false | false | false |  | false |  |  | false | chart |  | false | false | false |  |
-| Charge | コスト（診療行為） | amount | Money | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| Charge | コスト（診療行為） | posted_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |
-| Charge | コスト（診療行為） | status | Enum | false | false | false | false |  | false |  |  | false | posted |  | false | false | false |  |
-| Charge | コスト（診療行為） | encounter_id | Int | false | false | false | true | Encounter | false |  |  | false |  |  | false | false | false |  |
-| Charge | コスト（診療行為） | claimstatement_id | Int | false | false | false | true | ClaimStatement | true |  |  | true |  |  | false | false | false |  |
-| ClaimStatement | レセプト | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| ClaimStatement | レセプト | service_month | Date | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| ClaimStatement | レセプト | status | Enum | false | false | false | false |  | false |  |  | false | drafting |  | false | false | false |  |
-| ClaimStatement | レセプト | payer_change | PayerChange | false | false | false | false |  | false |  |  | false | nochange |  | false | false | false |  |
-| ClaimStatement | レセプト | submitted_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |
-| ClaimStatement | レセプト | paid_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |
-| ClaimStatement | レセプト | return_reason | String | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |
-| ClaimStatement | レセプト | patientaccount_id | Int | false | false | false | true | PatientAccount | false |  |  | false |  |  | false | false | false |  |
-| ClaimStatement | レセプト | insurancepolicy_id | Int | false | false | false | true | InsurancePolicy | false |  |  | false |  |  | false | false | false |  |
-| ClinicLocation | 施設 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| ClinicLocation | 施設 | name | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| ClinicLocation | 施設 | postal_code | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| ClinicLocation | 施設 | phone | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| ClinicalOrder | 検査オーダ | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| ClinicalOrder | 検査オーダ | order_type | OrderType | false | false | false | false |  | false |  |  | false | lab |  | false | false | false |  |
-| ClinicalOrder | 検査オーダ | status | Enum | false | false | false | false |  | false |  |  | false | ordered |  | false | false | false |  |
-| ClinicalOrder | 検査オーダ | physician_confirmed | Bool | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| ClinicalOrder | 検査オーダ | ordered_at | DateTime | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| ClinicalOrder | 検査オーダ | collected_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |
-| ClinicalOrder | 検査オーダ | resulted_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |
-| ClinicalOrder | 検査オーダ | encounter_id | Int | false | false | false | true | Encounter | false |  |  | false |  |  | false | false | false |  |
-| ConsentRecord | 同意記録 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| ConsentRecord | 同意記録 | consent_type | ConsentType | false | false | false | false |  | false |  |  | false | treatment |  | false | false | false |  |
-| ConsentRecord | 同意記録 | signed_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |
-| ConsentRecord | 同意記録 | expires_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |
-| ConsentRecord | 同意記録 | revoked | Bool | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| ConsentRecord | 同意記録 | patientaccount_id | Int | false | false | false | true | PatientAccount | false |  |  | false |  |  | false | false | false |  |
-| Diagnosis | 診断 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| Diagnosis | 診断 | code | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| Diagnosis | 診断 | description | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| Diagnosis | 診断 | is_primary | Bool | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| Diagnosis | 診断 | encounter_id | Int | false | false | false | true | Encounter | false |  |  | false |  |  | false | false | false |  |
-| EligibilityCheck | 資格確認 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| EligibilityCheck | 資格確認 | checked_at | DateTime | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| EligibilityCheck | 資格確認 | result | Enum | false | false | false | false |  | false |  |  | false | pending |  | false | false | false |  |
-| EligibilityCheck | 資格確認 | reference_no | String | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |
-| EligibilityCheck | 資格確認 | insurancepolicy_id | Int | false | false | false | true | InsurancePolicy | false |  |  | false |  |  | false | false | false |  |
-| Encounter | 診療記録 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| Encounter | 診療記録 | chief_complaint | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| Encounter | 診療記録 | status | Enum | false | false | false | false |  | false |  |  | false | open |  | false | false | false |  |
-| Encounter | 診療記録 | opened_at | DateTime | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| Encounter | 診療記録 | signed_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |
-| Encounter | 診療記録 | appointment_id | Int | false | true | false | true | Appointment | false |  |  | false |  |  | false | false | false |  |
-| Encounter | 診療記録 | patientaccount_id | Int | false | false | false | true | PatientAccount | false |  |  | false |  |  | false | false | false |  |
-| Encounter | 診療記録 | provider_id | Int | false | false | false | true | Provider | false |  |  | false |  |  | false | false | false |  |
-| FollowUpMessage | フォローアップ連絡 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| FollowUpMessage | フォローアップ連絡 | channel | MessageChannel | false | false | false | false |  | false |  |  | false | portal |  | false | false | false |  |
-| FollowUpMessage | フォローアップ連絡 | status | Enum | false | false | false | false |  | false |  |  | false | sent |  | false | false | false |  |
-| FollowUpMessage | フォローアップ連絡 | sent_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |
-| FollowUpMessage | フォローアップ連絡 | read_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |
-| FollowUpMessage | フォローアップ連絡 | careplan_id | Int | false | true | false | true | CarePlan | false |  |  | false |  |  | false | false | false |  |
-| InsurancePolicy | 保険資格 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| InsurancePolicy | 保険資格 | payer_name | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| InsurancePolicy | 保険資格 | payer_no | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| InsurancePolicy | 保険資格 | member_no | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| InsurancePolicy | 保険資格 | burden_ratio | BurdenRatio | false | false | false | false |  | false |  |  | false | thirty |  | false | false | false |  |
-| InsurancePolicy | 保険資格 | limit_category | LimitCategory | false | false | false | false |  | false |  |  | false | notobtained |  | false | false | false |  |
-| InsurancePolicy | 保険資格 | verification_status | Enum | false | false | false | false |  | false |  |  | false | unverified |  | false | false | false |  |
-| InsurancePolicy | 保険資格 | verified_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |
-| InsurancePolicy | 保険資格 | active | Bool | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| InsurancePolicy | 保険資格 | patientaccount_id | Int | false | false | false | true | PatientAccount | false |  |  | false |  |  | false | false | false |  |
-| IntakePacket | 問診票 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| IntakePacket | 問診票 | status | Enum | false | false | false | false |  | false |  |  | false | sent |  | false | false | false |  |
-| IntakePacket | 問診票 | sent_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |
-| IntakePacket | 問診票 | completed_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |
-| IntakePacket | 問診票 | patientaccount_id | Int | false | false | false | true | PatientAccount | false |  |  | false |  |  | false | false | false |  |
-| LabResult | 検査結果 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| LabResult | 検査結果 | result_text | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| LabResult | 検査結果 | abnormal | Bool | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| LabResult | 検査結果 | received_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |
-| LabResult | 検査結果 | reviewed_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |
-| LabResult | 検査結果 | clinicalorder_id | Int | false | true | false | true | ClinicalOrder | false |  |  | false |  |  | false | false | false |  |
-| Medication | 薬剤 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| Medication | 薬剤 | name | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| Medication | 薬剤 | strength | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| Medication | 薬剤 | route | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| Notification | 通知 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| Notification | 通知 | topic | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| Notification | 通知 | delivered_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |
-| Notification | 通知 | patientaccount_id | Int | false | false | false | true | PatientAccount | false |  |  | false |  |  | false | false | false |  |
-| PatientAccount | 患者登録 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| PatientAccount | 患者登録 | medical_record_no | String | false | true | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| PatientAccount | 患者登録 | status | Enum | false | false | false | false |  | false |  |  | false | active |  | false | false | false |  |
-| PatientAccount | 患者登録 | created_at | DateTime | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| PatientAccount | 患者登録 | archived_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |
-| PatientMessage | 患者連絡 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| PatientMessage | 患者連絡 | channel | MessageChannel | false | false | false | false |  | false |  |  | false | portal |  | false | false | false |  |
-| PatientMessage | 患者連絡 | status | Enum | false | false | false | false |  | false |  |  | false | sent |  | false | false | false |  |
-| PatientMessage | 患者連絡 | sent_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |
-| PatientMessage | 患者連絡 | patientaccount_id | Int | false | false | false | true | PatientAccount | false |  |  | false |  |  | false | false | false |  |
-| PatientProfile | 患者基本情報 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| PatientProfile | 患者基本情報 | legal_name | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| PatientProfile | 患者基本情報 | preferred_name | String | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |
-| PatientProfile | 患者基本情報 | birth_date | Date | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| PatientProfile | 患者基本情報 | phone | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| PatientProfile | 患者基本情報 | email | String | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |
-| PatientProfile | 患者基本情報 | emergency_contact | String | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |
-| PatientProfile | 患者基本情報 | patientaccount_id | Int | false | true | false | true | PatientAccount | false |  |  | false |  |  | false | false | false |  |
-| PaymentTransaction | 精算 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| PaymentTransaction | 精算 | amount | Money | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| PaymentTransaction | 精算 | method | PaymentMethod | false | false | false | false |  | false |  |  | false | card |  | false | false | false |  |
-| PaymentTransaction | 精算 | status | Enum | false | false | false | false |  | false |  |  | false | posted |  | false | false | false |  |
-| PaymentTransaction | 精算 | processed_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |
-| PaymentTransaction | 精算 | gateway_ref | String | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |
-| PaymentTransaction | 精算 | appointment_id | Int | false | false | false | true | Appointment | false |  |  | false |  |  | false | false | false |  |
-| PaymentTransaction | 精算 | accountbalance_id | Int | false | false | false | true | AccountBalance | false |  |  | false |  |  | false | false | false |  |
-| Prescription | 処方箋 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| Prescription | 処方箋 | directions | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| Prescription | 処方箋 | status | Enum | false | false | false | false |  | false |  |  | false | drafted |  | false | false | false |  |
-| Prescription | 処方箋 | issued_on | Date | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| Prescription | 処方箋 | use_period_days | Int | false | false | false | false |  | false |  |  | false | 4 |  | false | false | false |  |
-| Prescription | 処方箋 | refill_limit | Int | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |
-| Prescription | 処方箋 | sent_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |
-| Prescription | 処方箋 | dispensed_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |
-| Prescription | 処方箋 | encounter_id | Int | false | false | false | true | Encounter | false |  |  | false |  |  | false | false | false |  |
-| Prescription | 処方箋 | medication_id | Int | false | false | false | true | Medication | false |  |  | false |  |  | false | false | false |  |
-| Provider | 医師マスタ | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| Provider | 医師マスタ | license_no | String | false | true | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| Provider | 医師マスタ | name | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| Provider | 医師マスタ | specialty | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| Provider | 医師マスタ | active | Bool | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| ProviderSchedule | 診療枠 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| ProviderSchedule | 診療枠 | service_date | Date | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| ProviderSchedule | 診療枠 | start_at | DateTime | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| ProviderSchedule | 診療枠 | end_at | DateTime | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| ProviderSchedule | 診療枠 | capacity | Int | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| ProviderSchedule | 診療枠 | blocked | Bool | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| ProviderSchedule | 診療枠 | provider_id | Int | false | false | false | true | Provider | false |  |  | false |  |  | false | false | false |  |
-| ProviderSchedule | 診療枠 | cliniclocation_id | Int | false | false | false | true | ClinicLocation | false |  |  | false |  |  | false | false | false |  |
-| ReferralLetter | 紹介状・診療情報提供書 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| ReferralLetter | 紹介状・診療情報提供書 | direction | ReferralDirection | false | false | false | false |  | false |  |  | false | inbound |  | false | false | false |  |
-| ReferralLetter | 紹介状・診療情報提供書 | received_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |
-| ReferralLetter | 紹介状・診療情報提供書 | patientaccount_id | Int | false | false | false | true | PatientAccount | false |  |  | false |  |  | false | false | false |  |
-| Room | 診察室 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| Room | 診察室 | name | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| Room | 診察室 | occupancy_status | Enum | false | false | false | false |  | false |  |  | false | available |  | false | false | false |  |
-| Room | 診察室 | cliniclocation_id | Int | false | false | false | true | ClinicLocation | false |  |  | false |  |  | false | false | false |  |
-| SelectedTreatmentFeeSetting | 選定療養費の設定 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| SelectedTreatmentFeeSetting | 選定療養費の設定 | first_visit_fee | Money | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| SelectedTreatmentFeeSetting | 選定療養費の設定 | return_visit_fee | Money | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| VitalSign | バイタル | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| VitalSign | バイタル | taken_at | DateTime | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| VitalSign | バイタル | height_cm | Decimal | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |
-| VitalSign | バイタル | weight_kg | Decimal | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |
-| VitalSign | バイタル | systolic | Int | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |
-| VitalSign | バイタル | diastolic | Int | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |
-| VitalSign | バイタル | encounter_id | Int | false | false | false | true | Encounter | false |  |  | false |  |  | false | false | false |  |
+| entity_id | entity_label | column_name | column_type | is_pk | is_unique | is_indexed | is_fk | fk_target | fk_optional | fk_on_delete | fk_on_update | is_nullable | default_val | check_constraints | is_soft_delete | is_history | is_tenant_scope | derived_expr | sensitivity |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| AccountBalance | 未収金残高 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| AccountBalance | 未収金残高 | balance | Money | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| AccountBalance | 未収金残高 | is_closed | Bool | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| AccountBalance | 未収金残高 | closed_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |  |
+| AccountBalance | 未収金残高 | patientaccount_id | Int | false | true | false | true | PatientAccount | false |  |  | false |  |  | false | false | false |  |  |
+| Appointment | 予約・受診 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| Appointment | 予約・受診 | reason | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| Appointment | 予約・受診 | referral | ReferralCategory | false | false | false | false |  | false |  |  | false | revisit |  | false | false | false |  |  |
+| Appointment | 予約・受診 | status | Enum | false | false | false | false |  | false |  |  | false | requested |  | false | false | false |  |  |
+| Appointment | 予約・受診 | scheduled_at | DateTime | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| Appointment | 予約・受診 | checked_in_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |  |
+| Appointment | 予約・受診 | completed_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |  |
+| Appointment | 予約・受診 | cancel_reason | String | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |  |
+| Appointment | 予約・受診 | patientaccount_id | Int | false | false | false | true | PatientAccount | false |  |  | false |  |  | false | false | false |  |  |
+| Appointment | 予約・受診 | provider_id | Int | false | false | false | true | Provider | false |  |  | false |  |  | false | false | false |  |  |
+| Appointment | 予約・受診 | cliniclocation_id | Int | false | false | false | true | ClinicLocation | false |  |  | false |  |  | false | false | false |  |  |
+| Appointment | 予約・受診 | room_id | Int | false | false | false | true | Room | false |  |  | false |  |  | false | false | false |  |  |
+| Appointment | 予約・受診 | providerschedule_id | Int | false | false | false | true | ProviderSchedule | false |  |  | false |  |  | false | false | false |  |  |
+| AuditEvent | 監査ログ | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| AuditEvent | 監査ログ | action | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| AuditEvent | 監査ログ | actor_id | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| AuditEvent | 監査ログ | occurred_at | DateTime | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| AuditEvent | 監査ログ | severity | AuditSeverity | false | false | false | false |  | false |  |  | false | low |  | false | false | false |  |  |
+| AuditEvent | 監査ログ | is_resolved | Bool | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| AuditEvent | 監査ログ | patientaccount_id | Int | false | false | false | true | PatientAccount | false |  |  | false |  |  | false | false | false |  |  |
+| CarePlan | ケアプラン | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| CarePlan | ケアプラン | goal | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| CarePlan | ケアプラン | status | Enum | false | false | false | false |  | false |  |  | false | open |  | false | false | false |  |  |
+| CarePlan | ケアプラン | opened_at | DateTime | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| CarePlan | ケアプラン | closed_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |  |
+| CarePlan | ケアプラン | patientaccount_id | Int | false | false | false | true | PatientAccount | false |  |  | false |  |  | false | false | false |  |  |
+| CarePlan | ケアプラン | encounter_id | Int | false | false | false | true | Encounter | false |  |  | false |  |  | false | false | false |  |  |
+| Charge | コスト（診療行為） | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| Charge | コスト（診療行為） | code | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| Charge | コスト（診療行為） | kind | ChargeKind | false | false | false | false |  | false |  |  | false | insured |  | false | false | false |  |  |
+| Charge | コスト（診療行為） | origin | ChargeOrigin | false | false | false | false |  | false |  |  | false | chart |  | false | false | false |  |  |
+| Charge | コスト（診療行為） | amount | Money | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| Charge | コスト（診療行為） | posted_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |  |
+| Charge | コスト（診療行為） | status | Enum | false | false | false | false |  | false |  |  | false | posted |  | false | false | false |  |  |
+| Charge | コスト（診療行為） | encounter_id | Int | false | false | false | true | Encounter | false |  |  | false |  |  | false | false | false |  |  |
+| Charge | コスト（診療行為） | claimstatement_id | Int | false | false | false | true | ClaimStatement | true |  |  | true |  |  | false | false | false |  |  |
+| ClaimStatement | レセプト | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| ClaimStatement | レセプト | service_month | Date | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| ClaimStatement | レセプト | status | Enum | false | false | false | false |  | false |  |  | false | drafting |  | false | false | false |  |  |
+| ClaimStatement | レセプト | payer_change | PayerChange | false | false | false | false |  | false |  |  | false | nochange |  | false | false | false |  |  |
+| ClaimStatement | レセプト | submitted_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |  |
+| ClaimStatement | レセプト | paid_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |  |
+| ClaimStatement | レセプト | return_reason | String | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |  |
+| ClaimStatement | レセプト | patientaccount_id | Int | false | false | false | true | PatientAccount | false |  |  | false |  |  | false | false | false |  |  |
+| ClaimStatement | レセプト | insurancepolicy_id | Int | false | false | false | true | InsurancePolicy | false |  |  | false |  |  | false | false | false |  |  |
+| ClinicLocation | 施設 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| ClinicLocation | 施設 | name | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| ClinicLocation | 施設 | postal_code | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| ClinicLocation | 施設 | phone | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| ClinicalOrder | 検査オーダ | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| ClinicalOrder | 検査オーダ | order_type | OrderType | false | false | false | false |  | false |  |  | false | lab |  | false | false | false |  |  |
+| ClinicalOrder | 検査オーダ | status | Enum | false | false | false | false |  | false |  |  | false | ordered |  | false | false | false |  |  |
+| ClinicalOrder | 検査オーダ | physician_confirmed | Bool | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| ClinicalOrder | 検査オーダ | ordered_at | DateTime | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| ClinicalOrder | 検査オーダ | collected_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |  |
+| ClinicalOrder | 検査オーダ | resulted_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |  |
+| ClinicalOrder | 検査オーダ | encounter_id | Int | false | false | false | true | Encounter | false |  |  | false |  |  | false | false | false |  |  |
+| ConsentRecord | 同意記録 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| ConsentRecord | 同意記録 | consent_type | ConsentType | false | false | false | false |  | false |  |  | false | treatment |  | false | false | false |  |  |
+| ConsentRecord | 同意記録 | signed_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |  |
+| ConsentRecord | 同意記録 | expires_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |  |
+| ConsentRecord | 同意記録 | revoked | Bool | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| ConsentRecord | 同意記録 | patientaccount_id | Int | false | false | false | true | PatientAccount | false |  |  | false |  |  | false | false | false |  |  |
+| Diagnosis | 診断 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| Diagnosis | 診断 | code | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| Diagnosis | 診断 | description | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| Diagnosis | 診断 | is_primary | Bool | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| Diagnosis | 診断 | encounter_id | Int | false | false | false | true | Encounter | false |  |  | false |  |  | false | false | false |  |  |
+| EligibilityCheck | 資格確認 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| EligibilityCheck | 資格確認 | checked_at | DateTime | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| EligibilityCheck | 資格確認 | result | Enum | false | false | false | false |  | false |  |  | false | pending |  | false | false | false |  |  |
+| EligibilityCheck | 資格確認 | reference_no | String | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |  |
+| EligibilityCheck | 資格確認 | insurancepolicy_id | Int | false | false | false | true | InsurancePolicy | false |  |  | false |  |  | false | false | false |  |  |
+| Encounter | 診療記録 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| Encounter | 診療記録 | chief_complaint | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| Encounter | 診療記録 | status | Enum | false | false | false | false |  | false |  |  | false | open |  | false | false | false |  |  |
+| Encounter | 診療記録 | opened_at | DateTime | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| Encounter | 診療記録 | signed_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |  |
+| Encounter | 診療記録 | appointment_id | Int | false | true | false | true | Appointment | false |  |  | false |  |  | false | false | false |  |  |
+| Encounter | 診療記録 | patientaccount_id | Int | false | false | false | true | PatientAccount | false |  |  | false |  |  | false | false | false |  |  |
+| Encounter | 診療記録 | provider_id | Int | false | false | false | true | Provider | false |  |  | false |  |  | false | false | false |  |  |
+| FollowUpMessage | フォローアップ連絡 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| FollowUpMessage | フォローアップ連絡 | channel | MessageChannel | false | false | false | false |  | false |  |  | false | portal |  | false | false | false |  |  |
+| FollowUpMessage | フォローアップ連絡 | status | Enum | false | false | false | false |  | false |  |  | false | sent |  | false | false | false |  |  |
+| FollowUpMessage | フォローアップ連絡 | sent_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |  |
+| FollowUpMessage | フォローアップ連絡 | read_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |  |
+| FollowUpMessage | フォローアップ連絡 | careplan_id | Int | false | true | false | true | CarePlan | false |  |  | false |  |  | false | false | false |  |  |
+| InsurancePolicy | 保険資格 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| InsurancePolicy | 保険資格 | payer_name | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| InsurancePolicy | 保険資格 | payer_no | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| InsurancePolicy | 保険資格 | member_no | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| InsurancePolicy | 保険資格 | burden_ratio | BurdenRatio | false | false | false | false |  | false |  |  | false | thirty |  | false | false | false |  |  |
+| InsurancePolicy | 保険資格 | limit_category | LimitCategory | false | false | false | false |  | false |  |  | false | notobtained |  | false | false | false |  |  |
+| InsurancePolicy | 保険資格 | verification_status | Enum | false | false | false | false |  | false |  |  | false | unverified |  | false | false | false |  |  |
+| InsurancePolicy | 保険資格 | verified_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |  |
+| InsurancePolicy | 保険資格 | active | Bool | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| InsurancePolicy | 保険資格 | patientaccount_id | Int | false | false | false | true | PatientAccount | false |  |  | false |  |  | false | false | false |  |  |
+| IntakePacket | 問診票 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| IntakePacket | 問診票 | status | Enum | false | false | false | false |  | false |  |  | false | sent |  | false | false | false |  |  |
+| IntakePacket | 問診票 | sent_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |  |
+| IntakePacket | 問診票 | completed_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |  |
+| IntakePacket | 問診票 | patientaccount_id | Int | false | false | false | true | PatientAccount | false |  |  | false |  |  | false | false | false |  |  |
+| LabResult | 検査結果 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| LabResult | 検査結果 | result_text | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| LabResult | 検査結果 | abnormal | Bool | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| LabResult | 検査結果 | received_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |  |
+| LabResult | 検査結果 | reviewed_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |  |
+| LabResult | 検査結果 | clinicalorder_id | Int | false | true | false | true | ClinicalOrder | false |  |  | false |  |  | false | false | false |  |  |
+| Medication | 薬剤 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| Medication | 薬剤 | name | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| Medication | 薬剤 | strength | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| Medication | 薬剤 | route | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| Notification | 通知 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| Notification | 通知 | topic | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| Notification | 通知 | delivered_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |  |
+| Notification | 通知 | patientaccount_id | Int | false | false | false | true | PatientAccount | false |  |  | false |  |  | false | false | false |  |  |
+| PatientAccount | 患者登録 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| PatientAccount | 患者登録 | medical_record_no | String | false | true | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| PatientAccount | 患者登録 | status | Enum | false | false | false | false |  | false |  |  | false | active |  | false | false | false |  |  |
+| PatientAccount | 患者登録 | created_at | DateTime | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| PatientAccount | 患者登録 | archived_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |  |
+| PatientMessage | 患者連絡 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| PatientMessage | 患者連絡 | channel | MessageChannel | false | false | false | false |  | false |  |  | false | portal |  | false | false | false |  |  |
+| PatientMessage | 患者連絡 | status | Enum | false | false | false | false |  | false |  |  | false | sent |  | false | false | false |  |  |
+| PatientMessage | 患者連絡 | sent_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |  |
+| PatientMessage | 患者連絡 | patientaccount_id | Int | false | false | false | true | PatientAccount | false |  |  | false |  |  | false | false | false |  |  |
+| PatientProfile | 患者基本情報 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| PatientProfile | 患者基本情報 | legal_name | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| PatientProfile | 患者基本情報 | preferred_name | String | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |  |
+| PatientProfile | 患者基本情報 | birth_date | Date | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| PatientProfile | 患者基本情報 | phone | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| PatientProfile | 患者基本情報 | email | String | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |  |
+| PatientProfile | 患者基本情報 | emergency_contact | String | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |  |
+| PatientProfile | 患者基本情報 | patientaccount_id | Int | false | true | false | true | PatientAccount | false |  |  | false |  |  | false | false | false |  |  |
+| PaymentTransaction | 精算 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| PaymentTransaction | 精算 | amount | Money | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| PaymentTransaction | 精算 | method | PaymentMethod | false | false | false | false |  | false |  |  | false | card |  | false | false | false |  |  |
+| PaymentTransaction | 精算 | status | Enum | false | false | false | false |  | false |  |  | false | posted |  | false | false | false |  |  |
+| PaymentTransaction | 精算 | processed_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |  |
+| PaymentTransaction | 精算 | gateway_ref | String | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |  |
+| PaymentTransaction | 精算 | appointment_id | Int | false | false | false | true | Appointment | false |  |  | false |  |  | false | false | false |  |  |
+| PaymentTransaction | 精算 | accountbalance_id | Int | false | false | false | true | AccountBalance | false |  |  | false |  |  | false | false | false |  |  |
+| Prescription | 処方箋 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| Prescription | 処方箋 | directions | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| Prescription | 処方箋 | status | Enum | false | false | false | false |  | false |  |  | false | drafted |  | false | false | false |  |  |
+| Prescription | 処方箋 | issued_on | Date | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| Prescription | 処方箋 | use_period_days | Int | false | false | false | false |  | false |  |  | false | 4 |  | false | false | false |  |  |
+| Prescription | 処方箋 | refill_limit | Int | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |  |
+| Prescription | 処方箋 | sent_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |  |
+| Prescription | 処方箋 | dispensed_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |  |
+| Prescription | 処方箋 | encounter_id | Int | false | false | false | true | Encounter | false |  |  | false |  |  | false | false | false |  |  |
+| Prescription | 処方箋 | medication_id | Int | false | false | false | true | Medication | false |  |  | false |  |  | false | false | false |  |  |
+| Provider | 医師マスタ | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| Provider | 医師マスタ | license_no | String | false | true | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| Provider | 医師マスタ | name | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| Provider | 医師マスタ | specialty | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| Provider | 医師マスタ | active | Bool | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| ProviderSchedule | 診療枠 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| ProviderSchedule | 診療枠 | service_date | Date | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| ProviderSchedule | 診療枠 | start_at | DateTime | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| ProviderSchedule | 診療枠 | end_at | DateTime | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| ProviderSchedule | 診療枠 | capacity | Int | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| ProviderSchedule | 診療枠 | blocked | Bool | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| ProviderSchedule | 診療枠 | provider_id | Int | false | false | false | true | Provider | false |  |  | false |  |  | false | false | false |  |  |
+| ProviderSchedule | 診療枠 | cliniclocation_id | Int | false | false | false | true | ClinicLocation | false |  |  | false |  |  | false | false | false |  |  |
+| ReferralLetter | 紹介状・診療情報提供書 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| ReferralLetter | 紹介状・診療情報提供書 | direction | ReferralDirection | false | false | false | false |  | false |  |  | false | inbound |  | false | false | false |  |  |
+| ReferralLetter | 紹介状・診療情報提供書 | received_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |  |
+| ReferralLetter | 紹介状・診療情報提供書 | patientaccount_id | Int | false | false | false | true | PatientAccount | false |  |  | false |  |  | false | false | false |  |  |
+| Room | 診察室 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| Room | 診察室 | name | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| Room | 診察室 | occupancy_status | Enum | false | false | false | false |  | false |  |  | false | available |  | false | false | false |  |  |
+| Room | 診察室 | cliniclocation_id | Int | false | false | false | true | ClinicLocation | false |  |  | false |  |  | false | false | false |  |  |
+| SelectedTreatmentFeeSetting | 選定療養費の設定 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| SelectedTreatmentFeeSetting | 選定療養費の設定 | first_visit_fee | Money | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| SelectedTreatmentFeeSetting | 選定療養費の設定 | return_visit_fee | Money | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| VitalSign | バイタル | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| VitalSign | バイタル | taken_at | DateTime | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| VitalSign | バイタル | height_cm | Decimal | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |  |
+| VitalSign | バイタル | weight_kg | Decimal | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |  |
+| VitalSign | バイタル | systolic | Int | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |  |
+| VitalSign | バイタル | diastolic | Int | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |  |
+| VitalSign | バイタル | encounter_id | Int | false | false | false | true | Encounter | false |  |  | false |  |  | false | false | false |  |  |
 
 </details>
 
