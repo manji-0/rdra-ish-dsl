@@ -115,7 +115,7 @@ fn rust_pbt_leaves_the_domain_module_as_it_is() {
         "            name: \"Place\",",
         "            args: ::std::vec![pbt_id(0, slots), pbt_slots(100, slots), pbt_values(&[\"card\", \"cash\"]), pbt_values(&[\"s0\", \"s1\"])],",
         "            creates: ::std::vec![(1, \"Order\")],",
-        "fn conf_prepare<P: ConformancePort>(",
+        "fn conf_prepare(conf_port: &mut ModelPort, call: &[&str])",
         "fn conf_abstract(s: &StoreSnapshot)",
         "pub fn pbt<P: ConformancePort>(",
         "::proptest_state_machine::strategy::Sequential::new(",

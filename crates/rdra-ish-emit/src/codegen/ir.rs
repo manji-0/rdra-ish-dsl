@@ -1203,6 +1203,8 @@ pub struct PortDecl {
     /// Whether the conformance harness is printed (`--conformance`): the snapshot,
     /// `ConformancePort`, and `conform`.
     pub harness: bool,
+    /// Rust: whether the service's methods are async, on `&self` with `Send` futures.
+    pub asynchronous: bool,
 }
 
 /// The contract of one use case (docs/design/code-check.md, decision 6): a trait / interface

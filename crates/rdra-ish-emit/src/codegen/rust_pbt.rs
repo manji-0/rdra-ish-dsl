@@ -71,9 +71,10 @@ pub fn generate(
     }
     out.push_str("}\n\n");
     out.push_str(CONF_HELPERS);
-    super::rust_port::print_calls(domain, port, &mut out);
+    super::rust_port::print_calls(domain, port, super::rust_port::Callee::Model, &mut out);
     super::rust_port::print_abstraction(domain, port, &mut out);
     print_model(domain, port, &skip, &mut out);
+    print_pbt_port(port, &mut out);
     print_actions(domain, port, &skip, &mut out);
     out.push_str(RUNTIME);
     Ok(super::ts_pbt::Pbt {
@@ -201,7 +202,7 @@ fn print_model(
     out.push_str("    /// Run marks, by `<use case> <entity> <id>`: the step of the run that last wrote the row.\n    runs: ::std::collections::BTreeMap<::std::string::String, u8>,\n");
     out.push_str("    /// The rows deleted since the seed, as `<entity> <id>`: as in the model, an id is created at most once.\n    pub gone: ::std::collections::BTreeSet<::std::string::String>,\n");
     out.push_str("    /// Whether the last call refused for a run mark, a raise or a deleted id, which the model's functions do not give: the traces take any kind (`X -`).\n    any: bool,\n");
-    out.push_str("    /// Where `seed` leaves the rows it takes: how a model is seeded through `conform`.\n    caught: ::core::option::Option<::std::rc::Rc<::std::cell::RefCell<::core::option::Option<StoreSnapshot>>>>,\n");
+    out.push_str("    /// Where `seed` leaves the rows it takes: how a model is seeded through `conform`.\n    caught: ::core::option::Option<::std::sync::Arc<::std::sync::Mutex<::core::option::Option<StoreSnapshot>>>>,\n");
     out.push_str("}\n\n");
 
     // The id of a row as the traces spell it.
@@ -329,7 +330,16 @@ fn print_model(
     out.push_str("        ::core::result::Result::Ok(())\n    }\n}\n\n");
 
     // seed and snapshot.
-    out.push_str("impl ConformancePort for ModelPort {\n    fn seed(&mut self, rows: StoreSnapshot) {\n        if let ::core::option::Option::Some(caught) = &self.caught {\n            *caught.borrow_mut() = ::core::option::Option::Some(rows.clone());\n        }\n        let caught = self.caught.take();\n        *self = Self { caught, ..Self::default() };\n");
+    // The methods of an async port are not the traits' (`print_pbt_port` implements those).
+    let of = |name: &str| {
+        if port.asynchronous {
+            "impl ModelPort {\n".to_string()
+        } else {
+            format!("impl {name} for ModelPort {{\n")
+        }
+    };
+    out.push_str(&of("ConformancePort"));
+    out.push_str("    fn seed(&mut self, rows: StoreSnapshot) {\n        if let ::core::option::Option::Some(caught) = &self.caught {\n            *caught.lock().unwrap() = ::core::option::Option::Some(rows.clone());\n        }\n        let caught = self.caught.take();\n        *self = Self { caught, ..Self::default() };\n");
     for e in &port.entities {
         out.push_str(&format!(
             "        for r in rows.{} {{\n            self.t_{}.insert({}, r);\n        }}\n",
@@ -387,7 +397,7 @@ fn print_model(
 
     // The contracts.
     for c in &port.contracts {
-        out.push_str(&format!("impl {} for ModelPort {{\n", c.name));
+        out.push_str(&of(&c.name));
         for &k in &c.methods {
             let m = &port.methods[k];
             if skip(m) {
@@ -407,6 +417,68 @@ fn print_model(
                 super::rust_port::entry_name(&e.name),
                 params.concat(),
                 c.error
+            ));
+        }
+        out.push_str("}\n\n");
+    }
+}
+
+/// `pbt_port`: the model as `conform` takes it. An async port is the model behind a mutex, each
+/// of whose methods is the model's own.
+fn print_pbt_port(port: &PortDecl, out: &mut String) {
+    if !port.asynchronous {
+        out.push_str("/// The model as `conform` takes it.\nfn pbt_port(m: ModelPort) -> ModelPort {\n    m\n}\n\n");
+        return;
+    }
+    out.push_str("/// The model as `conform` takes it: an async port, each of whose calls is ready at once.\npub struct AsyncModelPort(::std::sync::Mutex<ModelPort>);\n\nfn pbt_port(m: ModelPort) -> AsyncModelPort {\n    AsyncModelPort(::std::sync::Mutex::new(m))\n}\n\n");
+    let delegate = |name: &str, params: &[String], returns: &str| {
+        let named: String = (params.iter().enumerate())
+            .map(|(i, ty)| format!(", a{i}: {ty}"))
+            .collect();
+        let args: Vec<String> = (0..params.len()).map(|i| format!("a{i}")).collect();
+        format!(
+            "    {} {{\n        self.0.lock().unwrap().{name}({})\n    }}\n",
+            super::rust_port::implemented(true, name, &named, returns),
+            args.join(", ")
+        )
+    };
+    out.push_str("impl ConformancePort for AsyncModelPort {\n");
+    out.push_str(&delegate("seed", &["StoreSnapshot".to_string()], "()"));
+    out.push_str(&delegate("snapshot", &[], "StoreSnapshot"));
+    out.push_str("}\n\n");
+    for c in &port.contracts {
+        out.push_str(&format!("impl {} for AsyncModelPort {{\n", c.name));
+        for &k in &c.methods {
+            let m = &port.methods[k];
+            let [prepare, commit] = super::rust_port::method_names(m);
+            let params: Vec<String> = method_params(c, m, true)
+                .iter()
+                .map(|p| {
+                    p.split_once(": ")
+                        .map_or(p.as_str(), |(_, t)| t)
+                        .to_string()
+                })
+                .collect();
+            out.push_str(&delegate(
+                &prepare,
+                &params,
+                &format!("::core::result::Result<{}, {}>", m.write, c.error),
+            ));
+            out.push_str(&delegate(
+                &commit,
+                ::core::slice::from_ref(&m.write),
+                &format!("::core::result::Result<(), {}>", c.error),
+            ));
+        }
+        for e in &c.entries {
+            let caller = c.caller.iter().map(|caller| caller.name.clone());
+            let params: Vec<String> = caller
+                .chain(e.rows.iter().map(|(_, ty)| ty.clone()))
+                .collect();
+            out.push_str(&delegate(
+                &super::rust_port::entry_name(&e.name),
+                &params,
+                &format!("::core::result::Result<(), {}>", c.error),
             ));
         }
         out.push_str("}\n\n");
@@ -997,13 +1069,13 @@ fn pbt_seeded(seed: &PbtSeed) -> ModelPort {
     text.extend(seed.rows.iter().cloned());
     text.push("G".to_string());
     text.push(::std::string::String::new());
-    let caught = ::std::rc::Rc::new(::std::cell::RefCell::new(::core::option::Option::None));
+    let caught = ::std::sync::Arc::new(::std::sync::Mutex::new(::core::option::Option::None));
     let held = caught.clone();
-    let new = move || ModelPort { caught: ::core::option::Option::Some(held.clone()), ..ModelPort::default() };
+    let new = move || pbt_port(ModelPort { caught: ::core::option::Option::Some(held.clone()), ..ModelPort::default() });
     if let ::core::result::Result::Err(why) = conform(new, &text.join("\n")) {
         panic!("rdra-ish pbt: the model does not take the seed: {why}");
     }
-    let rows = caught.borrow_mut().take().unwrap_or_default();
+    let rows = caught.lock().unwrap().take().unwrap_or_default();
     let mut m = ModelPort::default();
     m.seed(rows);
     m
@@ -1378,7 +1450,7 @@ pub struct PbtReport {
 /// service, each a traces file of the model's answers that `conform` checks, shrunk by
 /// proptest-state-machine (steps dropped from the end, then each step and the start shrunk).
 pub fn pbt<P: ConformancePort>(new_port: impl Fn() -> P, traces_text: &str, opts: &PbtOptions) -> PbtReport {
-    let self_check = conform(ModelPort::default, traces_text).unwrap_or_else(|why| panic!("rdra-ish pbt: the model fails the traces: {why}"));
+    let self_check = conform(|| pbt_port(ModelPort::default()), traces_text).unwrap_or_else(|why| panic!("rdra-ish pbt: the model fails the traces: {why}"));
     let lines: ::std::vec::Vec<::std::string::String> = traces_text.lines().map(|l| l.to_string()).collect();
     let all = seeds(&lines).len();
     let seed = opts.seed.or_else(|| ::std::env::var("RDRA_PBT_SEED").ok().and_then(|s| s.parse().ok())).unwrap_or_else(|| {

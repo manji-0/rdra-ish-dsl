@@ -211,33 +211,35 @@ In TypeScript:
 ## An async Rust service
 <!-- derived-from ../../../docs/cli-reference.md#an-async-rust-service -->
 
-The Rust contracts are synchronous `&mut self`. On an async database crate (sqlx), keep the
-domain calls pure and do the I/O around them: write prepare and commit once as async methods,
-and let the HTTP handlers call those. For the conformance test, implement the contracts on an
-adapter that `block_on`s the same methods, with the runtime and pool shared across the
-per-trace `new`:
+On an async database crate (sqlx, tokio-postgres), set `async = true` in `[code.rust]`. The
+contracts, `ConformancePort` and `CommitStore` are then async, and the service implements them
+with `async fn` on `&self`:
 
 ```rust
 static RT: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
 
-pub struct Conform(Service); // Service: the async service over a shared sqlx pool
-
-fn rt() -> &'static tokio::runtime::Runtime {
-    RT.get_or_init(|| tokio::runtime::Runtime::new().expect("a runtime"))
+impl PayUseCase for Service {
+    async fn prepare_pay(&self, order: OrderId, paid_at: DateTime) -> Result<PayOutcome, PayError> {
+        // load the row, then the dispatcher
+    }
+    async fn commit_pay(&self, write: PayOutcome) -> Result<(), PayError> {
+        // begin, `commit_writes(&mut tx, write).await`, commit
+    }
 }
 
-impl PayUseCase for Conform {
-    fn prepare_pay(&mut self, order: OrderId, paid_at: DateTime) -> Result<PayOutcome, PayError> {
-        rt().block_on(self.0.prepare_pay(order, paid_at))
-    }
-    fn commit_pay(&mut self, write: PayOutcome) -> Result<(), PayError> {
-        rt().block_on(self.0.commit_pay(write))
+impl ConformancePort for Service {
+    async fn seed(&self, rows: StoreSnapshot) { /* ... */ }
+    async fn snapshot(&self) -> StoreSnapshot { /* ... */ }
+    fn block_on<F: Future>(&self, call: F) -> F::Output {
+        RT.get_or_init(|| tokio::runtime::Runtime::new().expect("a runtime")).block_on(call)
     }
 }
 ```
 
-Do not wrap the async service in a mutex behind the synchronous contracts for production:
-that serialises every request.
+Override `block_on` for a service on tokio: the default polls without a runtime. Share the
+runtime and the pool across the per-trace `new`. Without the key the contracts are synchronous
+`&mut self`; do not wrap an async service in a mutex behind them for production, since that
+serialises every request.
 
 ## The JSON contract
 
