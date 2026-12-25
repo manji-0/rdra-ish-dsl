@@ -9,8 +9,8 @@ pub mod skeleton;
 pub(super) mod ts;
 
 use super::ir::{
-    Assigned, ContractDecl, DomainModel, Expected, Expr, Field, FieldType, FnDecl, InputType,
-    OutKind, PortDecl, PortEntity, PortMethod, RecordDecl, Scalar, SumDecl, VariantDecl,
+    AddedRow, Assigned, ContractDecl, DomainModel, Expected, Expr, Field, FieldType, FnDecl,
+    InputType, OutKind, PortDecl, PortEntity, PortMethod, RecordDecl, Scalar, SumDecl, VariantDecl,
 };
 
 /// The names the service layer declares once per module, claimed after the model's names.
@@ -107,6 +107,51 @@ pub(super) struct ActionPlan<'d> {
     /// The inputs that are the id of a row it creates: the store numbers one the service leaves
     /// out.
     pub numbered: Vec<Numbered<'d>>,
+    /// The steps that add rows to its call (`creates(..).many()`).
+    pub more: Vec<MoreRows>,
+}
+
+/// The list of further rows a call takes: each runs the step [`Service::actions`]`[plan]` in the
+/// call's transaction.
+#[derive(Clone, Copy)]
+pub(super) struct MoreRows {
+    pub plan: usize,
+}
+
+impl MoreRows {
+    pub fn step<'s, 'd>(&self, service: &'s Service<'d>) -> &'s ActionPlan<'d> {
+        &service.actions[self.plan]
+    }
+
+    /// What the step adds.
+    pub fn row<'d>(&self, service: &Service<'d>) -> &'d AddedRow {
+        (self.step(service).method.adds.as_ref()).expect("a step that adds a row")
+    }
+
+    /// The list among the values, snake_case.
+    pub fn field(&self, service: &Service<'_>) -> String {
+        format!("more_{}_rows", super::snake(&self.row(service).child))
+    }
+
+    /// The type of one row of the list.
+    pub fn ty(&self, domain: &DomainModel, service: &Service<'_>) -> String {
+        name(domain, &format!("{}Row", self.step(service).method.name))
+    }
+
+    /// The rows the step loads but the parent, by their place among its rows.
+    pub fn given_rows(&self, service: &Service<'_>) -> Vec<usize> {
+        let at = self.row(service).at;
+        (0..self.step(service).method.rows.len())
+            .filter(|r| *r != at)
+            .collect()
+    }
+
+    pub fn doc(&self, service: &Service<'_>) -> String {
+        format!(
+            "The {} rows of the call after its first, each stored in the same transaction.",
+            self.row(service).child
+        )
+    }
 }
 
 /// The input that is a new row's id, and the entity of the row.
@@ -122,6 +167,11 @@ impl<'d> ActionPlan<'d> {
         (self.numbered.iter())
             .find(|n| n.input == name)
             .map(|n| n.entity)
+    }
+
+    /// Whether it is a step of another action's call, which nothing runs by itself.
+    pub fn added(&self) -> bool {
+        self.method.adds.is_some()
     }
 
     /// Whether the store can give every value the model leaves open.
@@ -280,6 +330,8 @@ pub(super) fn derived_names(domain: &DomainModel) -> Vec<super::DerivedName> {
             format!("Execute{}", m.name),
             // Rust's entry that asks a function first, for an action that leaves no value open.
             format!("Execute{}If", m.name),
+            // One of the rows a step adds to a call.
+            format!("{}Row", m.name),
         ] {
             names.push(of(name, format!("the service layer of {}", m.action)));
         }
@@ -319,6 +371,11 @@ pub(super) fn service(domain: &DomainModel) -> Option<Service<'_>> {
                 sources: sources(&fns),
                 lists: lists(port, &fns),
                 numbered: numbered(domain, port, method, &fns),
+                more: (port.methods.iter().enumerate())
+                    .filter(|(_, m)| m.adds.is_some() && m.usecase == method.usecase)
+                    .filter(|_| method.adds.is_none())
+                    .map(|(plan, _)| MoreRows { plan })
+                    .collect(),
                 fns,
             }
         })

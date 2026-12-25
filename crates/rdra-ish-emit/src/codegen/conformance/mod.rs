@@ -21,15 +21,16 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use rdra_ish_core::lifecycle::{
-    ActId, ActionOrigin, Bounds, CallCones, CallRules, Domain, EntId, Param, ParamRole, Scope,
-    State, StateSlice, TransitionSystem, Value, VarId, VarKind, WalkFault, WalkStep,
+    ActId, ActionOrigin, Bounds, CallCones, CallRules, Domain, EntId, Param, ParamRole, State,
+    StateSlice, TransitionSystem, Value, VarId, VarKind, WalkFault, WalkStep,
 };
+use rdra_ish_core::model::{NodeRef, RelKind};
 use rdra_ish_core::SemanticModel;
 
 use super::ir::{
-    Arg, ArgCheck, CallerDecl, CapabilityDecl, ContractDecl, DomainModel, EntryDecl, Field,
-    FieldType, FnDecl, InputType, OutKind, PortArg, PortDecl, PortEntity, PortEvent, PortInput,
-    PortMethod, PortRun, Scalar, Track,
+    AddedRow, Arg, ArgCheck, CallerDecl, CapabilityDecl, ContractDecl, DomainModel, EntryDecl,
+    Field, FieldType, FnDecl, InputType, OutKind, PortArg, PortDecl, PortEntity, PortEvent,
+    PortInput, PortMethod, PortRun, Scalar, Track,
 };
 use super::snake;
 use super::{type_ident, CodegenError, Names};
@@ -270,7 +271,18 @@ pub(super) fn port(
             .iter()
             .find(|d| d.name == format!("Run{pascal}"))
             .map_or_else(|| first.result.clone(), |d| d.outcome.clone());
+        let adds = (ts.actions().iter())
+            .find(|a| a.name == action && a.adds_a_row())
+            .map(|a| {
+                let [child, parent] =
+                    [0, 1].map(|p: usize| ts.entity(a.params[p].entity).id.clone());
+                let at = (first.rows.iter())
+                    .position(|r| r.param == Some(1))
+                    .expect("the step takes the parent it adds the row to");
+                AddedRow { child, parent, at }
+            });
         port.methods.push(PortMethod {
+            adds,
             write,
             action: action.to_string(),
             name: type_ident(action),
@@ -647,13 +659,26 @@ pub struct Guarded {
 
 /// The bounds the traces explore: `Bounds::STATES`, and two rows of an entity with a key to
 /// itself. With one row its parent is always the row itself, so a service that writes a row's
-/// own id as its parent would pass.
+/// own id as its parent would pass. Two rows also of an entity a call creates several rows of
+/// (`creates(..).many()`), and of its other parents, which the rows may
+/// have to differ on.
 pub fn trace_bounds(model: &SemanticModel) -> Bounds {
     let mut bounds = Bounds::STATES;
     for (_, fk) in model.foreign_keys() {
         if fk.parent == fk.child {
             let id = model.entities[fk.child].id.clone();
             bounds.per_entity.insert(id, Bounds::VERIFY.instances);
+        }
+        for (from, _) in model.many_creates.iter().filter(|(_, c)| *c == fk.child) {
+            // The parent the call creates may stay one row: it has the rows of the one call.
+            let created = (model.relations.iter()).any(|r| {
+                r.kind == RelKind::Creates && r.from == *from && r.to == NodeRef::Entity(fk.parent)
+            });
+            for entity in [Some(fk.child), (!created).then_some(fk.parent)] {
+                let Some(entity) = entity else { continue };
+                let id = model.entities[entity].id.clone();
+                bounds.per_entity.insert(id, Bounds::VERIFY.instances);
+            }
         }
     }
     bounds
@@ -940,7 +965,7 @@ fn traces_at(
         .port
         .as_ref()
         .expect("traces are written for a model with a port");
-    let ts = &TransitionSystem::build(model, bounds.clone(), &Scope::ALL).ts;
+    let ts = &TransitionSystem::build_for_code(model, bounds.clone()).ts;
     let cx = &Cx::new(model, ts, domain);
     let mut rules = Rules {
         cx,

@@ -1726,6 +1726,7 @@ impl Reader<'_> {
             ("a multi-entity invariant", m.cross_entity_invariants.len()),
             ("counted triggers", m.counted_triggers.len()),
             ("an .apart() write", m.apart_writes.len()),
+            ("a .many() create", m.many_creates.len()),
             ("a junction", m.junction_keys.len()),
         ];
         match lists.iter().find(|(_, n)| *n > 0) {

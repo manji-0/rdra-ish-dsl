@@ -506,7 +506,10 @@ fn printable_guards(action: &Action) -> Result<(), String> {
             GuardWhy::Copy => {}
             GuardWhy::Room | GuardWhy::Floor => {}
             GuardWhy::ArmCondition { .. } => {}
-            GuardWhy::Run { .. } | GuardWhy::Restrict { .. } => {}
+            GuardWhy::Run { .. }
+            | GuardWhy::Restrict { .. }
+            | GuardWhy::RowsDiffer
+            | GuardWhy::AsCreated => {}
             GuardWhy::Condition { later: Some(_), .. } => {
                 return Err("a condition on what a later step of the use case writes".into())
             }

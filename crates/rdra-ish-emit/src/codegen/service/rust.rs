@@ -11,7 +11,7 @@ use super::super::rust_port::{declared, entry_name, id_text, implemented, method
 use super::super::{snake, string_literal, type_ident, writes};
 use super::{
     core, name, raised, sample_rows, tag_enum, ActionPlan, CoreArg, EntityStore, From, Member,
-    Service, Source,
+    MoreRows, Service, Source,
 };
 
 const VEC: &str = "::std::vec::Vec";
@@ -543,7 +543,18 @@ impl Cx<'_> {
                 };
                 out.push_str(&format!("    /// {line}\n    pub {n}: {ty},\n"));
             }
+            for more in &a.more {
+                out.push_str(&format!(
+                    "    /// {}\n    pub {}: {VEC}<{}>,\n",
+                    more.doc(&self.service),
+                    ident(&more.field(&self.service)),
+                    more.ty(self.domain, &self.service)
+                ));
+            }
             out.push_str("}\n\n");
+        }
+        for more in &a.more {
+            self.print_more_row(*more, out);
         }
 
         let mut taken = id_names.clone();
@@ -556,7 +567,13 @@ impl Cx<'_> {
         shared.extend(caller.map(|c| format!(", by: {c}")));
         shared.extend(ids.iter().map(|p| format!(", {p}")));
         let mut pass: Vec<String> = Vec::new();
-        pass.extend(caller.map(|_| "by".to_string()));
+        // The steps of further rows take it again.
+        let by = if a.more.is_empty() {
+            "by"
+        } else {
+            "by.clone()"
+        };
+        pass.extend(caller.map(|_| by.to_string()));
         pass.extend(id_names.iter().cloned());
         let shared = shared.concat();
         let (load, run) = self.prepare_bodies(a, &tx, &cx, &context);
@@ -590,6 +607,9 @@ impl Cx<'_> {
             m.write
         ));
 
+        if a.added() {
+            return;
+        }
         let runs = |asks: &str| {
             format!(
                 "Runs {} (the action {}) in one transaction: loads its rows, checks that it runs from their states, {asks}runs the core, and commits what it returns.",
@@ -620,10 +640,18 @@ impl Cx<'_> {
                 &execute,
                 [
                     runs(&format!("asks `{asked}` for what the model leaves open, ")),
-                    format!("{inside}."),
+                    if a.more.is_empty() {
+                        format!("{inside}.")
+                    } else {
+                        format!("{inside}. Each further row the values list runs in the same transaction, and a refused one rolls back the call.")
+                    },
                 ],
                 values_ty.as_str(),
-                "let given = ",
+                if a.more.is_empty() {
+                    "let given = "
+                } else {
+                    "let mut given = "
+                },
                 ", given",
             )
         } else {
@@ -649,13 +677,105 @@ impl Cx<'_> {
                 "",
             )
         };
+        let (keep, commit) = self.more_rows(a, &taken, &tx);
         out.push_str(&doc(&lines, ""));
         out.push_str(&errors(&format!(", and what `{asked}` returns")));
         out.push_str(&allow_arguments(count, ""));
         out.push_str(&format!(
-            "pub ASYNC fn {entry}<{life}D: {db}, E: ::core::convert::From<{error}>>({db_arg}: {hooked}D{shared}, {asked}: impl ::core::ops::{hook}(&{context}, &mut D::Tx{at}) -> {RESULT}<{answer}, E>) -> {RESULT}<{}, E> {{\n    let mut {tx} = {db_arg}.begin()AWAIT.map_err(|e| {error}::from(StoreFailed::new({usecase}, e)))?;\n    let {cx} = load_{action}_in(&mut {tx}{pass})AWAIT?;\n    {ask}{asked}(&{cx}, &mut {tx})AWAIT?;\n    let out = run_{action}_in(&mut {tx}, {cx}{given})AWAIT?;\n    commit_tx({tx}, {usecase}, out.clone())AWAIT.map_err({error}::from)?;\n    {RESULT}::Ok(out)\n}}\n\n",
+            "pub ASYNC fn {entry}<{life}D: {db}, E: ::core::convert::From<{error}>>({db_arg}: {hooked}D{shared}, {asked}: impl ::core::ops::{hook}(&{context}, &mut D::Tx{at}) -> {RESULT}<{answer}, E>) -> {RESULT}<{}, E> {{\n    let mut {tx} = {db_arg}.begin()AWAIT.map_err(|e| {error}::from(StoreFailed::new({usecase}, e)))?;\n    let {cx} = load_{action}_in(&mut {tx}{pass})AWAIT?;\n    {ask}{asked}(&{cx}, &mut {tx})AWAIT?;\n{keep}    let out = run_{action}_in(&mut {tx}, {cx}{given})AWAIT?;\n{commit}    {RESULT}::Ok(out)\n}}\n\n",
             m.write
         ));
+    }
+
+    /// The type of one further row of a call: the rows it names but the parent, which the call
+    /// creates, and the values the model leaves open in it.
+    fn print_more_row(&self, more: MoreRows, out: &mut String) {
+        let step = more.step(&self.service);
+        let (ids, names) = self.call_params(step);
+        out.push_str(&doc(
+            &[format!(
+                "One {} row of a call of {} after the first.",
+                more.row(&self.service).child,
+                step.method.usecase
+            )],
+            "",
+        ));
+        out.push_str(&format!(
+            "#[derive(Debug, Clone, PartialEq, Eq)]\npub struct {} {{\n",
+            more.ty(self.domain, &self.service)
+        ));
+        for r in more.given_rows(&self.service) {
+            out.push_str(&format!(
+                "    /// The model's `{}`.\n    pub {},\n",
+                names[r].trim_start_matches("r#"),
+                ids[r]
+            ));
+        }
+        if step.open() {
+            out.push_str(&format!(
+                "    /// What the model leaves open.\n    pub values: {},\n",
+                name(self.domain, &format!("{}Values", step.method.name))
+            ));
+        }
+        out.push_str("}\n\n");
+    }
+
+    /// What `execute_..` does before the core, with the further rows the values list, and after
+    /// it: the commit, with the steps of those rows before it.
+    fn more_rows(&self, a: &ActionPlan<'_>, taken: &[String], tx: &str) -> (String, String) {
+        let error = &a.contract.error;
+        let usecase = string_literal(&a.method.usecase);
+        if a.more.is_empty() {
+            return (
+                String::new(),
+                format!(
+                    "    commit_tx({tx}, {usecase}, out.clone())AWAIT.map_err({error}::from)?;\n"
+                ),
+            );
+        }
+        let [commit, row_write, stored_id] =
+            ["CommitWrites", "RowWrite", "StoredId"].map(|n| writes::name(self.domain, n));
+        let commit = snake(&commit);
+        let into = |at: &str| {
+            format!("{commit}(&mut TxCommit(&mut {tx}), {at})AWAIT.map_err({error}::from)?;\n")
+        };
+        let mut keep = String::new();
+        let mut added = format!("    {}", into("out.clone()"));
+        for more in &a.more {
+            let step = more.step(&self.service);
+            let of = more.row(&self.service);
+            let parent = self.entity(&of.parent);
+            let field = ident(&more.field(&self.service));
+            let list = free(&field, taken);
+            keep.push_str(&format!(
+                "    let {list} = ::core::mem::take(&mut given.{field});\n"
+            ));
+            let id = FieldType::Id(step.method.rows[of.at].ty.clone());
+            let copied = clone_of(self.domain, &id);
+            let action = snake(&step.method.name);
+            let (_, names) = self.call_params(step);
+            let args: String = (names.iter().enumerate())
+                .map(|(r, n)| match r == of.at {
+                    true => format!(", created{copied}"),
+                    false => format!(", row.{n}"),
+                })
+                .collect();
+            let by = if a.contract.caller.is_some() {
+                ", by"
+            } else {
+                ""
+            };
+            let given = if step.open() { ", row.values" } else { "" };
+            added.push_str(&format!(
+                "    let created = out.clone().into_writes().rows.into_iter().find_map(|w| match w {{\n        {row_write}::Put {{ id: {stored_id}::{case}(id), expected: ExpectedSource::Absent, .. }} => {OPTION}::Some(id),\n        _ => {OPTION}::None,\n    }});\n    if let {OPTION}::Some(created) = created {{\n        for row in {list} {{\n            let cx = load_{action}_in(&mut {tx}{by}{args})AWAIT?;\n            let next = run_{action}_in(&mut {tx}, cx{given})AWAIT?;\n            {}        }}\n    }}\n",
+                into("next"),
+                case = parent.domain_type().unwrap_or(&parent.port.ty),
+            ));
+        }
+        added.push_str(&format!(
+            "    {tx}.commit()AWAIT.map_err(|e| {error}::from(StoreFailed::new({usecase}, e)))?;\n"
+        ));
+        (keep, added)
     }
 
     /// What comes before the values function or the caller's check, which ends in the context,
@@ -970,6 +1090,9 @@ impl Cx<'_> {
                             _ => None,
                         })
                         .collect();
+                    let more = (a.more.iter())
+                        .map(|m| format!("{}: {VEC}::new()", ident(&m.field(&self.service))));
+                    let given: Vec<String> = given.into_iter().chain(more).collect();
                     format!(
                         ", {} {{ {} }}",
                         name(self.domain, &format!("{}Values", m.name)),

@@ -476,6 +476,12 @@ call on the rows it loaded there, or in the `allow` of a use case that leaves no
 `stores` generates the stores too, over the memory of the process, PostgreSQL or SQLite, so only the
 open values are left to write ([Generated stores](./cli-reference.md#generated-stores)).
 
+`creates(PlaceOrder, OrderLine).many()` gives the values of `PlaceOrder` a list of further rows.
+`executePlaceOrder` stores the order and its first line, then each further one, and commits once; a
+row the model refuses rolls the whole call back. The added row has a transition function of its
+own (`placeOrderMoreOrderLine`) and a method on the conformance port, which the traces call, and
+no `execute` of its own.
+
 ### The Verus crate
 
 `--lang rust --verus <DIR>` writes, beside the ordinary Rust output, a crate checked with

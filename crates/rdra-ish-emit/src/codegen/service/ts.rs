@@ -8,7 +8,9 @@ use super::super::ts::{
 };
 use super::super::ts_port::{method_names, params};
 use super::super::{camel, string_literal, type_ident, writes};
-use super::{name, sample_rows, tag_enum, ActionPlan, EntityStore, From, Member, Service, Source};
+use super::{
+    name, sample_rows, tag_enum, ActionPlan, EntityStore, From, Member, MoreRows, Service, Source,
+};
 
 /// The member of `Stores` for `entity`.
 pub(super) fn member(entity: &str) -> String {
@@ -424,7 +426,18 @@ fn print_action(
             };
             out.push_str(&format!("  /** {arg} */\n  {name}{ty};\n"));
         }
+        for more in &a.more {
+            out.push_str(&format!(
+                "  /** {} */\n  {}?: readonly {}[] | undefined;\n",
+                more.doc(service),
+                local(&more.field(service)),
+                more.ty(domain, service)
+            ));
+        }
         out.push_str("}>;\n\n");
+    }
+    for more in &a.more {
+        print_more_row(domain, service, *more, out);
     }
 
     // The parameters `prepare` and `execute` share.
@@ -454,6 +467,9 @@ fn print_action(
         m.name, m.write,
     ));
 
+    if a.added() {
+        return;
+    }
     let mut lines = vec![format!(
         "Runs {} (the action {}) in one transaction: loads its rows, checks that it runs from their states,",
         m.usecase, m.action
@@ -472,17 +488,111 @@ fn print_action(
                 .to_string(),
         );
     }
+    if !a.more.is_empty() {
+        lines.push("Each further row the values list runs in the same transaction, and a refused one rolls back the call.".to_string());
+    }
     out.push_str(&doc(&lines, ""));
+    let usecase = string_literal(&m.usecase);
     let pass: String = (shared.iter())
-        .map(|(n, _)| format!(", {}", n.trim_end_matches('?')))
+        .map(|(n, _)| match *n == "values" && !a.more.is_empty() {
+            true => String::new(),
+            false => format!(", {}", n.trim_end_matches('?')),
+        })
         .collect();
+    let (keep, asked, added) = more_rows(domain, service, a, &context, stores);
     out.push_str(&format!(
-        "export function {}<E, F = never>(db: {db}<E>{typed}): Promise<Result<{}, {error} | F>> {{\n  return $transact(db, {usecase}, async (stores): Promise<Result<{1}, {error} | F>> => {{\n    const out = await $prepare{}(stores{pass});\n    if (!out.ok) {{\n      return out;\n    }}\n    const written = await $commit(stores, {1}.writes(out.value));\n    return written.ok ? out : written;\n  }});\n}}\n\n",
+        "export function {}<E, F = never>(db: {db}<E>{typed}): Promise<Result<{}, {error} | F>> {{\n  return $transact(db, {usecase}, async (stores): Promise<Result<{1}, {error} | F>> => {{\n{keep}    const out = await $prepare{}(stores{pass}{asked});\n    if (!out.ok) {{\n      return out;\n    }}\n    const written = await $commit(stores, {1}.writes(out.value));\n{added}    return written.ok ? out : written;\n  }});\n}}\n\n",
         fn_name(&execute),
         m.write,
         m.name,
-        usecase = string_literal(&m.usecase),
     ));
+}
+
+/// The type of one further row of a call: what the values of the call's own row name, but the
+/// parent, which the call creates.
+fn print_more_row(domain: &DomainModel, service: &Service<'_>, more: MoreRows, out: &mut String) {
+    let step = more.step(service);
+    let args = call_args(step);
+    let ids: Vec<(String, String)> = (more.given_rows(service).into_iter())
+        .map(|r| args[r].clone())
+        .collect();
+    let values = (step.open()).then(|| name(domain, &format!("{}Values", step.method.name)));
+    let parts: Vec<String> = (!ids.is_empty())
+        .then(|| args_type(&ids))
+        .into_iter()
+        .chain(values)
+        .collect();
+    out.push_str(&doc1(&format!(
+        "One {} row of a call of {} after the first.",
+        more.row(service).child,
+        step.method.usecase
+    )));
+    out.push_str(&format!(
+        "export type {} = {};\n\n",
+        more.ty(domain, service),
+        if parts.is_empty() {
+            "Readonly<Record<never, never>>".to_string()
+        } else {
+            parts.join(" & ")
+        }
+    ));
+}
+
+/// What `execute..` of an action with further rows does: the bindings that keep the lists, the
+/// values function that fills them, and the steps after the first commit.
+fn more_rows(
+    domain: &DomainModel,
+    service: &Service<'_>,
+    a: &ActionPlan<'_>,
+    context: &str,
+    stores: &str,
+) -> (String, String, String) {
+    if a.more.is_empty() {
+        return Default::default();
+    }
+    let mut keep = String::new();
+    let mut set = String::new();
+    let mut added = String::from("    if (!written.ok) {\n      return written;\n    }\n");
+    for more in &a.more {
+        let step = more.step(service);
+        let row = more.row(service);
+        let list = local(&more.field(service));
+        keep.push_str(&format!(
+            "    let ${list}: readonly {}[] = [];\n",
+            more.ty(domain, service)
+        ));
+        set.push_str(&format!(
+            "      if (given.ok) {{\n        ${list} = given.value.{list} ?? [];\n      }}\n"
+        ));
+        let by = if a.contract.caller.is_some() {
+            ", by"
+        } else {
+            ""
+        };
+        let args: Vec<String> = (call_args(step).iter().enumerate())
+            .map(|(r, (n, _))| match r == row.at {
+                true => format!("{n}: created.id"),
+                false => format!("{n}: row.{n}"),
+            })
+            .collect();
+        let given = if step.open() {
+            ", async () => ({ ok: true, value: row })"
+        } else {
+            ""
+        };
+        added.push_str(&format!(
+            "    for (const created of {write}.writes(out.value).rows) {{\n      if (created.kind !== \"put\" || created.entity !== {parent} || created.expected.kind !== \"absent\") {{\n        continue;\n      }}\n      for (const row of ${list}) {{\n        const next = await $prepare{step}(stores{by}, {{ {args} }}{given});\n        if (!next.ok) {{\n          return next;\n        }}\n        const stored = await $commit(stores, {next_write}.writes(next.value));\n        if (!stored.ok) {{\n          return stored;\n        }}\n      }}\n    }}\n",
+            write = a.method.write,
+            parent = string_literal(&row.parent),
+            step = step.method.name,
+            args = args.join(", "),
+            next_write = step.method.write,
+        ));
+    }
+    let asked = format!(
+        ", async (context: {context}, stores: {stores}<E>) => {{\n      const given = await values(context, stores);\n{set}      return given;\n    }}"
+    );
+    (keep, asked, added)
 }
 
 /// The name `$prepare..` holds the row or list `name` by: `name_` where the function has a

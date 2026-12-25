@@ -540,6 +540,9 @@ pub enum ActionOrigin {
         /// The tracked event this copy of the first step runs on, when several events
         /// trigger the use case (`<UC>_by_<Ev>`); `None` otherwise.
         trigger: Option<EventKey>,
+        /// The entity of a `.many()` line, for the step that adds one row of it to a call
+        /// (`<UC>_more_<E>`, `build/many.rs`); `None` for every other action.
+        more: Option<EntityKey>,
     },
     /// The `now` tick; exists only when a predicate reads `now`.
     Clock,
@@ -766,6 +769,11 @@ pub enum GuardWhy {
     /// unset (the SQL default): no present child the step does not delete names the row, as
     /// the database rejects the delete otherwise.
     Restrict { fk: FkId },
+    /// `creates(UC, Child).many()`: the row the call adds agrees with no row of its parent on
+    /// a `@unique` set or a key that names the parent.
+    RowsDiffer,
+    /// `creates(UC, Child).many()`: the parent is as the call created it.
+    AsCreated,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -810,6 +818,11 @@ pub enum Effect {
 }
 
 impl Action {
+    /// Whether the action adds a row to a call of its use case (`.many()`).
+    pub fn adds_a_row(&self) -> bool {
+        matches!(self.origin, ActionOrigin::UseCase { more: Some(_), .. })
+    }
+
     /// Each `(var, param)` slot that two of the action's effects write (`Assign`,
     /// `Transition`, or `Choose`), once. The builder makes none: an action writes each slot
     /// at most once (`ConflictingEffects`, `DoubleModeledEnum`, a `chooses` that a write
@@ -1154,9 +1167,11 @@ impl Property {
         std::iter::once(&self.link).chain(self.formula.preds())
     }
 
-    /// Whether `.fair` names the use case of `action`.
+    /// Whether `.fair` names the use case of `action`. A step that adds a row to a call
+    /// (`more`) is no call of its own.
     pub fn is_fair(&self, action: &Action) -> bool {
-        matches!(&action.origin, ActionOrigin::UseCase { uc, .. } if self.fair.contains(uc))
+        matches!(&action.origin,
+            ActionOrigin::UseCase { uc, more: None, .. } if self.fair.contains(uc))
     }
 
     /// The fair instance a move of `action` bound to `params` is a step of: the slots of the

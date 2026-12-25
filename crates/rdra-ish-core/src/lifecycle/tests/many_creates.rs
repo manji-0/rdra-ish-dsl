@@ -1,0 +1,130 @@
+//! `creates(UC, Child).many()`: one call creates one row of the child or more under the parent it
+//! creates. The corpus case `safety_many_rows` holds what the engines decide of it.
+
+use super::*;
+use crate::lifecycle::types::{GuardWhy, ParamRole};
+
+const ORDER: &str = r#"
+variation Kind "k" { gift "g" plain "p" }
+entity Order "O" { id: Int @pk  status: Enum(open, sent) @default(open) }
+entity Line "L" {
+  id: Int @pk
+  kind: Kind
+  @unique(order_id, kind)
+}
+relate(Line, Order, N:1)
+usecase Place "place"
+"#;
+
+fn model(lines: &str) -> SemanticModel {
+    model_from(&format!("{ORDER}{lines}"))
+}
+
+/// The names of the findings `check` gives the model at two slots.
+fn findings(model: &SemanticModel) -> Vec<String> {
+    let d = derive_scoped(model, Bounds::VERIFY, &Scope::ALL);
+    let names = d.diags.iter().map(|x| x.diag.name(&[]));
+    names.collect()
+}
+
+/// Why `Place` cannot create several lines, or `None` when it can.
+fn refusal(lines: &str) -> Option<String> {
+    let built = TransitionSystem::build(&model(lines), Bounds::VERIFY, &Scope::ALL);
+    built.diags.into_iter().find_map(|x| match x.diag {
+        StateDiag::UnsupportedMany { why, .. } => Some(why),
+        _ => None,
+    })
+}
+
+#[test]
+fn a_call_of_several_rows_adds_a_step_under_the_parent_it_created() {
+    let model = model("creates(Place, Order)\ncreates(Place, Line).many()");
+    let ts = TransitionSystem::build(&model, Bounds::VERIFY, &Scope::ALL).ts;
+    let added = (ts.actions.iter())
+        .find(|a| a.name == "Place_more_Line")
+        .expect("the added step");
+    let params: Vec<_> = added.params.iter().map(|p| (p.entity, p.role)).collect();
+    let (line, order) = (ent(&ts, "Line"), ent(&ts, "Order"));
+    assert_eq!(
+        params,
+        [(line, ParamRole::New), (order, ParamRole::Existing)]
+    );
+}
+
+#[test]
+fn a_model_without_many_keeps_its_steps() {
+    let model = model("creates(Place, Order)\ncreates(Place, Line)");
+    let ts = TransitionSystem::build(&model, Bounds::VERIFY, &Scope::ALL).ts;
+    let names: Vec<&str> = ts.actions.iter().map(|a| a.name.as_str()).collect();
+    assert_eq!(names, ["Place"]);
+}
+
+/// Two lines of one order at one kind break the set. The caller picks each kind, so the call
+/// refuses such a list; a call that gives every line one kind has no way to.
+#[test]
+fn the_rows_of_one_call_differ_where_the_call_can_vary_them() {
+    let creates = "creates(Place, Order)\ncreates(Place, Line).many()\n";
+    let picked = format!("{creates}chooses(Place, Line.kind)");
+    assert_eq!(findings(&model(&picked)), Vec::<String>::new());
+    let ts = TransitionSystem::build(&model(&picked), Bounds::VERIFY, &Scope::ALL).ts;
+    let guards = ts.actions.iter().flat_map(|a| &a.guards);
+    assert_eq!(guards.filter(|g| g.why == GuardWhy::RowsDiffer).count(), 1);
+    let fixed = findings(&model(&format!("{creates}sets(Place, Line.kind == plain)")));
+    assert!(
+        fixed
+            .iter()
+            .any(|n| n.contains("Unique_Line_order_id_kind")),
+        "{fixed:?}"
+    );
+}
+
+/// A call takes several rows only of a child of a row it creates, in one transaction.
+#[test]
+fn many_needs_the_parent_created_in_the_same_transaction() {
+    for (lines, says) in [
+        ("creates(Place, Line).many()", "create the parent there too"),
+        (
+            "updates(Place, Order)\ncreates(Place, Line).many()",
+            "create the parent there too",
+        ),
+        (
+            "api PostOrder \"o\"\napi PostLine \"l\"\ninvokes(Place, PostOrder)\n\
+             invokes(Place, PostLine)\ncreates(PostOrder, Order)\ncreates(PostLine, Line).many()",
+            "several transactions",
+        ),
+    ] {
+        let why = refusal(lines).unwrap_or_else(|| panic!("no refusal: {lines}"));
+        assert!(why.contains(says), "{lines}: {why}");
+    }
+    assert_eq!(
+        refusal("creates(Place, Order)\ncreates(Place, Line).many()"),
+        None
+    );
+}
+
+/// A gift goes to an order of one line. The step that gives it counts the lines, so it runs
+/// after the call and no line of that call follows it.
+#[test]
+fn a_step_that_counts_the_rows_runs_after_the_call() {
+    let gift = r#"
+entity Gift "G" { id: Int @pk  status: Enum(on, off) @default(on) }
+relate(Gift, Order, N:1)
+usecase Give "give"
+creates(Place, Order)
+creates(Place, Line).many()
+chooses(Place, Line.kind)
+creates(Give, Gift)
+condition OneLine "one line"
+holds(OneLine, Order.status == open).at_most(1, Line)
+applies_to(OneLine, Give)
+"#;
+    let broken = |rule: &str| findings(&model(&format!("{gift}{rule}")));
+    let after = broken("invariant(Gift).at_most(1, Line).along(Gift, Order, Line)");
+    assert!(
+        !after.iter().any(|n| n.starts_with("Quantifier_")),
+        "{after:?}"
+    );
+    // The orders of two lines are there: a call of two.
+    let two = broken("invariant(Order).at_most(1, Line)");
+    assert!(two.iter().any(|n| n.starts_with("Quantifier_")), "{two:?}");
+}

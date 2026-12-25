@@ -108,7 +108,7 @@ pub fn skeletons(lang: Lang, domain: &DomainModel, binding: &SkeletonBinding) ->
         files.generated();
     }
     files.push(&db, "Db", about, text);
-    for a in service.actions.iter().filter(|a| a.open()) {
+    for a in service.actions.iter().filter(|a| a.open() && !a.added()) {
         let stem = files.claim(&snake(&a.method.name));
         let about = format!("the values of {}", a.method.name);
         let text = printer.action(a, &about);
@@ -378,16 +378,38 @@ fn rs_use(module: &str, names: &[String]) -> String {
     format!("use {module}::{{\n{}\n}};\n", lines.join("\n"))
 }
 
-/// `names` and types of the values of `a`, one comment line each.
+/// `names` and types of the values of `a`, one comment line each, and the lists of further rows,
+/// as `(name, type, doc)`.
 fn values(
     given: impl IntoIterator<Item = (String, String)>,
+    more: &[(String, String, String)],
     a: &ActionPlan<'_>,
     indent: &str,
 ) -> String {
-    given
-        .into_iter()
-        .zip(super::value_docs(a))
-        .map(|((name, ty), line)| format!("{indent}// - {name}: {ty}. {line}\n"))
+    let own = (given.into_iter().zip(super::value_docs(a)))
+        .map(|((name, ty), line)| format!("{indent}// - {name}: {ty}. {line}\n"));
+    let more = (more.iter()).map(|(name, ty, line)| format!("{indent}// - {name}: {ty}. {line}\n"));
+    own.chain(more).collect()
+}
+
+/// The lists of further rows `a` takes, as `(name, type, doc)`: the name as `member` spells it,
+/// the type of a list of `T` as `list` does.
+fn further(
+    domain: &DomainModel,
+    a: &ActionPlan<'_>,
+    member: fn(&str) -> String,
+    list: fn(&str) -> String,
+    none: &str,
+) -> Vec<(String, String, String)> {
+    let service = super::service(domain).expect("a skeleton is of a service");
+    (a.more.iter())
+        .map(|m| {
+            (
+                member(&m.field(&service)),
+                list(&m.ty(domain, &service)),
+                format!("{} {none}", m.doc(&service)),
+            )
+        })
         .collect()
 }
 
@@ -574,7 +596,14 @@ impl Printer for TypeScript<'_> {
             params.push_str(&format!(", args: {}", typed(&ts::args_type(&args))));
             pass.push_str(", args");
         }
-        let given = values(super::ts::value_args(a), a, "    ");
+        let more = further(
+            self.domain,
+            a,
+            ts::local,
+            |ty| format!("readonly {ty}[]"),
+            "May be left out.",
+        );
+        let given = values(super::ts::value_args(a), &more, a, "    ");
         let written = if a.all_numbered() {
             // Complete as it is: nothing is left to the caller.
             format!("async () => {{\n    // Every value may be left out. An error of your own (add it to the return type) refuses the call.\n{given}    return {{ ok: true, value: {{}} }};\n  }}")
@@ -808,11 +837,19 @@ impl Printer for Rust<'_> {
             (call, "        ", "    })")
         };
         let values_ty = name(self.domain, &format!("{}Values", m.name));
-        let given = values(given, a, indent);
+        let more = further(
+            self.domain,
+            a,
+            rs::ident,
+            |ty| format!("Vec<{ty}>"),
+            "`Vec::new()` for none.",
+        );
+        let given = values(given, &more, a, indent);
         let written = if a.all_numbered() {
             // Complete as it is: nothing is left to the caller.
             let fields: String = (a.numbered.iter())
                 .map(|n| format!("{indent}    {}: None,\n", rs::ident(n.input)))
+                .chain((more.iter()).map(|(n, ..)| format!("{indent}    {n}: Vec::new(),\n")))
                 .collect();
             format!(
                 "{indent}// Every value may be left out. An error refuses the call.\n{given}{indent}Ok({} {{\n{fields}{indent}}})\n",
@@ -1037,7 +1074,14 @@ impl Printer for Go<'_> {
             })
             .collect();
         let new_values = self.name(&format!("New{}Values", m.name));
-        let given = values(given, a, "\t\t");
+        let more = further(
+            self.domain,
+            a,
+            super::super::type_ident,
+            |ty| format!("[]{ty}"),
+            "May be left out.",
+        );
+        let given = values(given, &more, a, "\t\t");
         let written = if a.all_numbered() {
             // Complete as it is: nothing is left to the caller.
             format!("\t\t// Every value may be left out. An error of your own refuses the call.\n{given}\t\treturn {new_values}(), nil\n")

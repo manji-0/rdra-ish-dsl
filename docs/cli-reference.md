@@ -1100,6 +1100,9 @@ skeletons = "../src/svc"
   the file is complete as written.
   An update takes a value from its caller where the model says
   [`chooses`](./language-reference.md#choosing-a-value-again-chooses).
+  For a [`.many()`](./language-reference.md#several-rows-in-one-call-many) line it returns the
+  first row's values with the others and each further row in a list (`moreOrderLineRows`,
+  `more_order_line_rows` in Rust, `MoreOrderLineRows` in Go).
 - `<entity>_store`: how the entity's rows are read and written in a transaction. Each method's
   comment says what it does. `nextId` (`next_order_id` in Rust, `NextId` in Go) returns the id of a
   new row: a sequence's next value, or a UUID. `run_store` holds the run marks of split use cases.

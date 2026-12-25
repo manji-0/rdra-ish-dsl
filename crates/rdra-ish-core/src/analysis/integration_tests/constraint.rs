@@ -719,6 +719,23 @@ fn apart_with_an_argument_is_an_error() {
     assert_eq!(model.apart_writes.len(), 1);
 }
 
+/// `.many()` takes no argument and stands on a use case's `creates` alone.
+#[test]
+fn many_with_an_argument_or_on_another_write_is_an_error() {
+    let (_, errors) = library_rule("usecase Lend \"l\"\ncreates(Lend, Loan).many(Card)");
+    assert!(
+        matches!(errors.as_slice(), [RdraError::ManyRequiresNoArguments]),
+        "{errors:?}"
+    );
+    for write in ["updates", "deletes"] {
+        let (_, errors) = library_rule(&format!("usecase Lend \"l\"\n{write}(Lend, Loan).many()"));
+        assert_eq!(errors.len(), 1, "{write}: {errors:?}");
+    }
+    let (model, errors) = library_rule("usecase Lend \"l\"\ncreates(Lend, Loan).many()");
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(model.many_creates.len(), 1);
+}
+
 /// `.optional()` takes no argument: an argument, which nothing reads, is
 /// `OptionalRequiresNoArguments`, so a name nothing declares there is reported.
 #[test]

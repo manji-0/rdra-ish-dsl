@@ -360,6 +360,7 @@ mod tests {
 
     fn method(action: &str) -> PortMethod {
         PortMethod {
+            adds: None,
             action: action.to_string(),
             name: action.to_string(),
             usecase: action.to_string(),

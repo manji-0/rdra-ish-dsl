@@ -1177,6 +1177,11 @@ impl TransitionSystem {
             false => self.merge_variants(runs, &mut out.verdicts, &mut out.undecided),
         };
         for (i, r) in judged {
+            // The step that adds a row to a call is no use case of its own, and it cannot run
+            // where the bounds hold one row.
+            if self.actions[i].adds_a_row() {
+                continue;
+            }
             if r.fired {
                 for arm in r.arms.into_iter().filter(|a| !a.taken) {
                     if let Some(diag) = arm.never {

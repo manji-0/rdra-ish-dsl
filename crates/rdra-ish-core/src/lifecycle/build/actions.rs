@@ -22,6 +22,7 @@ impl<'m> Builder<'m> {
         let left_out = self.usecase_actions(scope);
         self.left_out_last = self.left_out_raisers_last(&left_out);
         self.event_marks();
+        self.many_creates();
         if let Some(tick) = self.tick() {
             self.ts.actions.push(tick);
         }
@@ -335,6 +336,7 @@ impl<'m> Builder<'m> {
                 buc: first_buc(model, uc),
                 step: (groups.len() > 1).then(|| u8::try_from(step + 1).expect("few groups")),
                 trigger: None,
+                more: None,
             },
             site: Site::new(
                 ModelRef::UseCase(uc),

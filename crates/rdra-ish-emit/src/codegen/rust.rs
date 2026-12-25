@@ -1598,6 +1598,18 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
             }
         }
     }
+    // How many fields of the result still take each input: the last one moves it.
+    let mut uses = vec![0_usize; f.inputs.len()];
+    for o in &f.outputs {
+        let OutKind::Row { fields, .. } = &o.kind else {
+            continue;
+        };
+        for (_, assigned) in fields {
+            if let Assigned::Input { input, .. } = assigned {
+                uses[*input] += 1;
+            }
+        }
+    }
     let mut result = format!("{} {{\n", f.result);
     for o in &f.outputs {
         match &o.kind {
@@ -1637,7 +1649,13 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
                         }
                         Assigned::Input { input: i, wrap: w } => {
                             let from = &f.inputs[*i];
-                            let v = rewrap(input(*i), from.nullable, from.wrapped, target.wrapped);
+                            uses[*i] -= 1;
+                            let copied = match &from.ty {
+                                InputType::Value(ty) if uses[*i] > 0 => clone_of(domain, ty),
+                                _ => "",
+                            };
+                            let v = format!("{}{copied}", input(*i));
+                            let v = rewrap(v, from.nullable, from.wrapped, target.wrapped);
                             wrap(v, *w)
                         }
                         Assigned::Sum { row: r, field, k } => {

@@ -10,7 +10,7 @@ use super::super::ir::{DomainModel, FieldType, PortArg, Track};
 use super::super::{string_literal, type_ident, writes};
 use super::{
     core, name, raised, sample_rows, tag_enum, ActionPlan, CoreArg, EntityStore, From, Member,
-    Service, Source,
+    MoreRows, Service, Source,
 };
 
 pub(super) struct Cx<'d> {
@@ -519,6 +519,12 @@ impl Cx<'_> {
                     };
                     Line::Cells(vec![name, format!("{star}{}", type_of(p))])
                 })
+                .chain(a.more.iter().map(|more| {
+                    Line::Cells(vec![
+                        type_ident(&more.field(&self.service)),
+                        format!("[]{}", more.ty(self.domain, &self.service)),
+                    ])
+                }))
                 .collect();
             out.push_str(&struct_decl(&values_ty, &cells));
             out.push_str(&doc(
@@ -535,6 +541,13 @@ impl Cx<'_> {
                 };
                 out.push_str(&format!("//   - {}: {line}{set}\n", name_of(p)));
             }
+            for more in &a.more {
+                let field = type_ident(&more.field(&self.service));
+                out.push_str(&format!(
+                    "//   - {field}: {} Set it to give some.\n",
+                    more.doc(&self.service)
+                ));
+            }
             let required: Vec<String> = given
                 .iter()
                 .filter(|p| !numbered.contains(p))
@@ -549,6 +562,10 @@ impl Cx<'_> {
                 required.join(", "),
                 set.join(", ")
             ));
+        }
+
+        for more in &a.more {
+            self.print_more_row(*more, out);
         }
 
         let taken: Vec<String> = ids.iter().map(|p| name_of(p).to_string()).collect();
@@ -570,6 +587,9 @@ impl Cx<'_> {
             self.prepare_body(a, &stores_arg, &values, &context, &taken)
         ));
 
+        if a.added() {
+            return;
+        }
         let mut lines = vec![format!(
             "runs {} (the action {}) in one transaction: it loads the rows, checks that the use case runs from their states, {}runs the core, and commits what that returns.",
             m.usecase,
@@ -589,22 +609,125 @@ impl Cx<'_> {
                 format!(", or what an {values} returns, which runs inside the transaction: the place for a rule of who may run it on which row. The model leaves no value open")
             }
         ));
+        if !a.more.is_empty() {
+            lines.push("Each further row the values list runs in the same transaction, and a refused one rolls back the call.".to_string());
+        }
         out.push_str(&doc(&execute, &lines, ""));
         let db = free("db", &taken);
+        let (keep, asked, added) =
+            self.more_rows(a, &taken, &stores_arg, &values, &context, &values_ty);
         let pass: String = (a.contract.caller.iter().map(|_| "by"))
             .chain(ids.iter().map(|p| name_of(p)))
-            .chain([values.as_str()])
+            .chain([asked.as_str()])
             .map(|n| format!(", {n}"))
             .collect::<String>()
             + if open { "" } else { "..." };
         out.push_str(&format!(
-            "func {execute}(ctx context.Context, {db} {}{shared}) ({}, error) {{\n\treturn svcRun(ctx, {db}, {usecase}, {fail}, func(ctx context.Context, {stores_arg} {stores}) ({1}, error) {{\n\t\tout, err := svcPrepare{}(ctx, {stores_arg}{pass})\n\t\tif err != nil {{\n\t\t\treturn out, err\n\t\t}}\n\t\treturn out, {fail}({}(ctx, svcCommit{{{stores_arg}}}, out))\n\t}})\n}}\n\n",
+            "func {execute}(ctx context.Context, {db} {}{shared}) ({}, error) {{\n\treturn svcRun(ctx, {db}, {usecase}, {fail}, func(ctx context.Context, {stores_arg} {stores}) ({1}, error) {{\n{keep}\t\tout, err := svcPrepare{}(ctx, {stores_arg}{pass})\n\t\tif err != nil {{\n\t\t\treturn out, err\n\t\t}}\n{added}\t}})\n}}\n\n",
             self.db,
             m.write,
             m.name,
-            writes::name(self.domain, "CommitWrites"),
             fail = failure(a),
         ));
+    }
+
+    /// The type of one further row of a call: the rows it names but the parent, which the call
+    /// creates, and the values the model leaves open in it.
+    fn print_more_row(&self, more: MoreRows, out: &mut String) {
+        let step = more.step(&self.service);
+        let ids = self.call_params(step);
+        let mut fields: Vec<Line> = (more.given_rows(&self.service).into_iter())
+            .map(|r| {
+                let p = &ids[r];
+                Line::Cells(vec![type_ident(name_of(p)), type_of(p).to_string()])
+            })
+            .collect();
+        if step.open() {
+            let ty = name(self.domain, &format!("{}Values", step.method.name));
+            fields.push(Line::Cells(vec!["Values".to_string(), ty]));
+        }
+        let ty = more.ty(self.domain, &self.service);
+        out.push_str(&doc(
+            &ty,
+            &[format!(
+                "is one {} row of a call of {} after the first.",
+                more.row(&self.service).child,
+                step.method.usecase
+            )],
+            "",
+        ));
+        out.push_str(&struct_decl(&ty, &fields));
+    }
+
+    /// What `Execute..` does: the variables that keep the further rows the values list, the
+    /// values function that fills them, and what comes after the core.
+    fn more_rows(
+        &self,
+        a: &ActionPlan<'_>,
+        taken: &[String],
+        stores: &str,
+        values: &str,
+        context: &str,
+        values_ty: &str,
+    ) -> (String, String, String) {
+        let commit = writes::name(self.domain, "CommitWrites");
+        let fail = failure(a);
+        if a.more.is_empty() {
+            return (
+                String::new(),
+                values.to_string(),
+                format!("\t\treturn out, {fail}({commit}(ctx, svcCommit{{{stores}}}, out))\n"),
+            );
+        }
+        let mut keep = String::new();
+        let mut set = String::new();
+        let mut added = format!(
+            "\t\tif err := {commit}(ctx, svcCommit{{{stores}}}, out); err != nil {{\n\t\t\treturn out, {fail}(err)\n\t\t}}\n"
+        );
+        for more in &a.more {
+            let step = more.step(&self.service);
+            let of = more.row(&self.service);
+            let field = type_ident(&more.field(&self.service));
+            let list = free(&local(&more.field(&self.service)), taken);
+            keep.push_str(&format!(
+                "\t\tvar {list} []{}\n",
+                more.ty(self.domain, &self.service)
+            ));
+            set.push_str(&format!("\t\t\t{list} = given.{field}\n"));
+            let ids = self.call_params(step);
+            let args: String = (ids.iter().enumerate())
+                .map(|(r, p)| match r == of.at {
+                    true => ", created".to_string(),
+                    false => format!(", row.{}", type_ident(name_of(p))),
+                })
+                .collect();
+            let by = if a.contract.caller.is_some() {
+                ", by"
+            } else {
+                ""
+            };
+            let given = if step.open() {
+                let [context, values_ty] = ["Context", "Values"]
+                    .map(|s| name(self.domain, &format!("{}{s}", step.method.name)));
+                format!(
+                    ", func(context.Context, {context}, {}) ({values_ty}, error) {{\n\t\t\t\t\treturn row.Values, nil\n\t\t\t\t}}",
+                    self.stores
+                )
+            } else {
+                String::new()
+            };
+            added.push_str(&format!(
+                "\t\tfor _, w := range out.Writes().Rows {{\n\t\t\tcreated, ok := w.Id.({id})\n\t\t\tif !ok || !w.Expected.Absent {{\n\t\t\t\tcontinue\n\t\t\t}}\n\t\t\tfor _, row := range {list} {{\n\t\t\t\tnext, err := svcPrepare{name}(ctx, {stores}{by}{args}{given})\n\t\t\t\tif err != nil {{\n\t\t\t\t\treturn out, err\n\t\t\t\t}}\n\t\t\t\tif err := {commit}(ctx, svcCommit{{{stores}}}, next); err != nil {{\n\t\t\t\t\treturn out, {fail}(err)\n\t\t\t\t}}\n\t\t\t}}\n\t\t}}\n",
+                id = type_of(&ids[of.at]),
+                name = step.method.name,
+            ));
+        }
+        added.push_str("\t\treturn out, nil\n");
+        let asked = format!(
+            "func(ctx context.Context, cx {context}, stores {}) ({values_ty}, error) {{\n\t\t\tgiven, err := {values}(ctx, cx, stores)\n{set}\t\t\treturn given, err\n\t\t}}",
+            self.stores
+        );
+        (keep, asked, added)
     }
 
     fn prepare_body(

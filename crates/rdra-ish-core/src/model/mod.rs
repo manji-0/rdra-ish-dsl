@@ -332,6 +332,9 @@ pub struct SemanticModel {
     /// `creates/updates/deletes(UseCase, Entity).apart()`: the use case writes a row of the
     /// entity that need not be joined to the other rows it writes.
     pub apart_writes: Vec<(UseCaseKey, EntityKey)>,
+    /// `creates(UseCase or Api, Entity).many()`: one call creates one row of the entity or more,
+    /// each a child of a row the call creates too (docs/state-derivation.md, "Several rows").
+    pub many_creates: Vec<(NodeRef, EntityKey)>,
     /// `triggers(Event, UseCase).counted(k)`: the use case runs once per raise of the event,
     /// with at most `k` raises pending per row (docs/design/counted-events.md).
     pub counted_triggers: Vec<(EventKey, UseCaseKey, u8)>,

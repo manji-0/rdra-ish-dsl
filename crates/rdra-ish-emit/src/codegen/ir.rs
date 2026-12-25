@@ -1591,6 +1591,17 @@ pub struct PortMethod {
     /// What the read returns and the write takes: the dispatcher's outcome, or the one
     /// function's result.
     pub write: String,
+    /// Set on a step that adds a row to a call of its use case (`creates(..).many()`).
+    pub adds: Option<AddedRow>,
+}
+
+/// The row a step adds to a call: a row of `child`, under the row of `parent` the call created,
+/// which the step takes as its row `at`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AddedRow {
+    pub child: String,
+    pub parent: String,
+    pub at: usize,
 }
 
 /// A value input of a port method: the lists of related rows are the service's to load.

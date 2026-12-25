@@ -139,6 +139,7 @@ variation column only such lines mention is read by nothing, and has no variable
 | `drives(UC, E.c op r, b)` on a comparison `c op r` | the proposition | `{false, true}` | some `drives` names it |
 | a `relate` of shape N:1, 1:N, or 1:1 (its child is the left entity of `N:1` and `1:1` and the right of `1:N`) | the owner of the child | `[n_Parent]`, plus `⊥` under `.optional()` | always |
 | a use case split into `k ≥ 2` transaction groups (D10) | the run mark `E._run_UC` | `{none, 1, …, k-1}` | a step before the last writes `E` |
+| `creates(UC, C).many()` (D10a) | the run mark `P._run_UC` of the parent `P` the call creates | `{none, 1}` | always |
 | a tracked event `Ev` (D11) | the latch `E._raised_Ev` | `{false, true}` | `E` is a mark entity of `Ev` that a handler without `.counted` on its `triggers(Ev, …)` reads |
 | `triggers(Ev, UC).counted(k)` (D11) | the counter `E._pending_Ev_UC` | `{0, …, k, over}` | `E` is a mark entity of `Ev` that `UC` reads |
 | a predicate reads `now` | `now`, one global component | `[m+1]` | always |
@@ -487,6 +488,35 @@ applied to an API guards that API's step, or step 1 when the use case writes not
 *Implemented by* `VarKind::Run` and `build/actions.rs` (`run_marks`). The build departs from
 D10 where two API groups write one entity, and the reference does not read that case (claim
 [I1](./claims.md#0-the-build), open).
+
+<a id="d10a"></a>**D10a (Calls of several rows).** `creates(UC, C).many()`, on a use case with one
+transaction group that creates a parent `P` of `C` under an N:1 key `κ`, adds the action
+`UC_more_C`. It binds a `New` row `c` of `C` and an `Existing` row `p` of `P`, and a `Parent` row for each
+other key of `C` that `UC` binds one for. Its effects on `c` are those of `UC` on its row of `C`,
+with `p` for the row of `P` that `UC` creates. Both actions also choose the mark of their row of
+`P` from `{none, 1}`. The guards of `UC_more_C` are:
+
+- the mark of `p` is `1`;
+- every other variable of `p` holds a value `UC` can give a row it creates, where that is one value
+  or a listed choice (`GuardWhy::AsCreated`);
+- each guard of `UC` with no quantifier that reads only rows `UC_more_C` binds;
+- for each unique set over `C` that holds `κ` and a column or key `UC` gives by choice, no present
+  row agrees with `c` on the set (`GuardWhy::RowsDiffer`).
+
+An action other than these two with a guard that quantifies over `C` (`Forall`, `Exists`, `Count`)
+sets the mark of each row of `P` it binds to `none`: it reads which children the row has, so it
+runs after the call.
+
+*What it decides.* Let `call_k` be the step a call of `k` rows is: the parent and `k` children
+created together. `UC` and `k - 1` runs of `UC_more_C` in a row reach every state `call_k` reaches, so
+a rule that holds has no exception. For the other direction, a step of another use case between
+two of them leaves `p` alone and binds no quantifier over `C` with `p`, so it can run after `call_k`
+instead and reach the same state. Two readings escape that: a step that quantifies over `C` and
+reaches `P` without binding it, and one that moves a present child off a value the added row then
+takes on a unique set. There the run can report a state a real call does not reach, never miss one.
+
+*Implemented by* `build/many.rs`. The reference interpreter leaves `.many()` out, so claim I1 has no
+independent evidence for it; `engine_corpus/safety_many_rows` states the verdicts by hand.
 
 <a id="d11"></a>**D11 (Triggers).** `raises(UC, Ev)` and `triggers(Ev, UC2)` order the two
 use cases. An event is *tracked* when every `raises` of it names a use case with an action.

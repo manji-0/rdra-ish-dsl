@@ -1766,6 +1766,29 @@ impl Frame<'_> {
                         ));
                     }
                 }
+                GuardWhy::AsCreated => {
+                    if let Some(e) = self.lower_guard(&guard.pred, targets, &mut quant)? {
+                        let parent = &cx.ts.entity(cx.action.params[1].entity).id;
+                        conditions.push(self.condition(
+                            guard,
+                            format!("AsCreated_{parent}"),
+                            format!("the {parent} is as the call created it"),
+                            e,
+                        ));
+                    }
+                }
+                // A later row of one call under a key of another row of it.
+                GuardWhy::RowsDiffer => {
+                    if let Some(e) = self.lower_guard(&guard.pred, targets, &mut quant)? {
+                        let child = &cx.ts.entity(cx.action.params[0].entity).id;
+                        conditions.push(self.condition(
+                            guard,
+                            format!("RowsDiffer_{child}"),
+                            format!("the {child} rows of one call have different keys"),
+                            e,
+                        ));
+                    }
+                }
                 _ => return Err(unsupported("a guard the generator does not print")),
             }
         }
