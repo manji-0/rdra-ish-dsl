@@ -650,6 +650,57 @@ impl Order {
     }
 }
 
+impl Order {
+    /// The column `id`, which every state holds.
+    pub fn id(&self) -> &OrderId {
+        match self {
+            Self::Pending(state) => state.id(),
+            Self::Paid(state) => state.id(),
+            Self::Cancelled(state) => state.id(),
+        }
+    }
+    /// The column `total`, which every state holds.
+    pub fn total(&self) -> &Money {
+        match self {
+            Self::Pending(state) => state.total(),
+            Self::Paid(state) => state.total(),
+            Self::Cancelled(state) => state.total(),
+        }
+    }
+    /// The column `method`, which every state holds.
+    pub fn method(&self) -> &PaymentMethod {
+        match self {
+            Self::Pending(state) => state.method(),
+            Self::Paid(state) => state.method(),
+            Self::Cancelled(state) => state.method(),
+        }
+    }
+    /// The column `delivered_at`, which every state holds.
+    pub fn delivered_at(&self) -> ::core::option::Option<&DateTime> {
+        match self {
+            Self::Pending(state) => state.delivered_at(),
+            Self::Paid(state) => state.delivered_at(),
+            Self::Cancelled(state) => state.delivered_at(),
+        }
+    }
+    /// The column `type`, which every state holds.
+    pub fn r#type(&self) -> ::core::option::Option<&::std::string::String> {
+        match self {
+            Self::Pending(state) => state.r#type(),
+            Self::Paid(state) => state.r#type(),
+            Self::Cancelled(state) => state.r#type(),
+        }
+    }
+    /// The column `customer_id`, which every state holds.
+    pub fn customer_id(&self) -> &CustomerId {
+        match self {
+            Self::Pending(state) => state.customer_id(),
+            Self::Paid(state) => state.customer_id(),
+            Self::Cancelled(state) => state.customer_id(),
+        }
+    }
+}
+
 impl ::core::convert::From<OrderPending> for Order {
     fn from(state: OrderPending) -> Self {
         Self::Pending(state)

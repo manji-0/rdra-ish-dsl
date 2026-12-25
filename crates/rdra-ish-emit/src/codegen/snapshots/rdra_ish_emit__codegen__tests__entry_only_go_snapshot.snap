@@ -280,6 +280,8 @@ const (
 type Order interface {
 	// Kind is the state's kind.
 	Kind() OrderKind
+	// Id returns id, which every state holds.
+	Id() OrderId
 	// RuleViolations returns the rules the row breaks in its state.
 	RuleViolations() []string
 	isOrder()
