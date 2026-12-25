@@ -15,6 +15,10 @@
   in 7, 28 and 62 s; none ended in 100 s before. Such a check prints the state count of its
   unreduced cone, which is larger, and may show another valid counterexample. Verdicts do not
   change. A run that writes modules (`-o`, `--with-tlc`) is as before.
+- `verify` runs fewer instructions where explicit search evaluates many guards and rules. It
+  compiles them to lookup tables before the search in place of walking each expression in every
+  state (#938). microblog-oidc runs 32% fewer instructions, insurance-claim-ops 2.5% fewer.
+  Output does not change.
 - The Nix package and the dev shell provide z3 5.4.1 in place of 5.1.0, and the proof's budgets
   are measured on both, so neither prints the `note:` about an unmeasured z3. Every sample and
   corpus case proves the same rules with the same lemmas. A rule left `unproved` can show another

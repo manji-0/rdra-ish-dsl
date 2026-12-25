@@ -7,7 +7,7 @@ use crate::model::SemanticModel;
 use super::plan::{conjuncts, one_row, Masks};
 
 /// Every model the repository ships: the roots `samples.txt` lists and the engine corpus.
-fn shipped_models() -> Vec<(String, SemanticModel)> {
+pub(super) fn shipped_models() -> Vec<(String, SemanticModel)> {
     let root = crate::lifecycle::tests::repo_root();
     let listed = std::fs::read_to_string(root.join("samples.txt")).expect("samples.txt");
     let mut corpus: Vec<std::path::PathBuf> =
@@ -33,10 +33,10 @@ fn shipped_models() -> Vec<(String, SemanticModel)> {
 }
 
 /// SplitMix64, so the random states are the same on every run.
-struct Mix(u64);
+pub(super) struct Mix(pub(super) u64);
 
 impl Mix {
-    fn below(&mut self, n: usize) -> u8 {
+    pub(super) fn below(&mut self, n: usize) -> u8 {
         self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
         let mut z = self.0;
         z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
@@ -46,7 +46,7 @@ impl Mix {
 }
 
 /// A state of `ts` with every byte drawn from its var's domain, reachable or not.
-fn random_state(ts: &TransitionSystem, mix: &mut Mix) -> State {
+pub(super) fn random_state(ts: &TransitionSystem, mix: &mut Mix) -> State {
     let mut state = ts.base_state();
     for var in ts.var_ids() {
         let size = ts.var(var).domain.size(ts);

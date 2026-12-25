@@ -16,6 +16,7 @@
 //! |---|---|
 //! | `each_masked` (`explore/moves.rs`, #713), each param's candidate mask read from the masks of the state's `SlotTest`s, each computed once for every action (`Masks`, `explore/plan.rs`) | `explore/moves/reference.rs`: `each_planned`, each action's masks computed for it alone, as before #713, counted as `enable_mask` |
 //! | `each_planned` (`explore/moves/reference.rs`, #253), each param's candidates one mask (`ParamSlots`, #296) | `explore/moves/reference.rs`: `bindings` filtered by `pre_guards_hold`, both in `explore/moves.rs` |
+//! | a guard the row tests leave, a guard on the successor, a state rule and an `after` assertion's post read compiled: negations pushed onto the atoms, each atom a table, a condition read before the rows it does not name (`Compiled`, `explore/compiled.rs`, #938) | the `Pred` tree read by `eval` and `find_violation`, on every read, and the `after` assertions a step breaks found by `after_violation` (`explore/bfs/reference.rs`: `check_broken`), counted as `compiled_pred` |
 //! | a step cache hit, an action's moves from a state taken from the moves recorded for the bytes of the cells it reads (`step_cache.rs`, `each_raw_move` in `explore/moves.rs`, #709) | `explore/step_cache/reference.rs`: the action's moves generated uncached (`each_step`), compared move by move, counted as `step_cache` |
 //! | `Successor::fork`, a step's open choices made in place in one state (`explore/successor.rs`, #296) | `explore/successor/reference.rs`: each combination built in a state of its own, counted as `fork` |
 //! | a chunk expanded into the buffers of one already read (`Scratch::spare`, `explore/bfs.rs`, #296) | `explore/bfs/reference.rs`: the chunk expanded into fresh buffers, every move, end and probe compared, counted as `recycled` |
@@ -167,9 +168,11 @@ pub(crate) enum Twin {
     CapGrowth,
     Stable,
     DraftMoves,
+    /// A guard or a rule read compiled (`explore/compiled.rs`).
+    CompiledPred,
 }
 
-const TWINS: [(Twin, &str); 71] = [
+const TWINS: [(Twin, &str); 72] = [
     (Twin::EachEnabled, "each_enabled"),
     (Twin::EnableMask, "enable_mask"),
     (Twin::Seen, "seen"),
@@ -241,6 +244,7 @@ const TWINS: [(Twin, &str); 71] = [
     (Twin::CapGrowth, "cap_growth"),
     (Twin::Stable, "stable"),
     (Twin::DraftMoves, "draft_moves"),
+    (Twin::CompiledPred, "compiled_pred"),
 ];
 
 static COMPARED: [AtomicU64; TWINS.len()] = [const { AtomicU64::new(0) }; TWINS.len()];

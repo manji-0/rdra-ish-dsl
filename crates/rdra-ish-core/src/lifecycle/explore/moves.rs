@@ -274,15 +274,24 @@ impl TransitionSystem {
         }
     }
 
-    /// Whether the pre-state guards `plan` leaves to `eval` hold.
+    /// Whether the pre-state guards `plan` leaves beside the row tests hold, read compiled.
     pub(super) fn rest_holds(&self, plan: &Plan, state: &StateSlice, params: &[u8]) -> bool {
-        let mut env = Env::new(params);
-        #[cfg(feature = "perf")]
-        return (plan.pre.iter().zip(&plan.pre_kinds)).all(|(pred, kind)| {
-            super::perf::evaluated(*kind, || self.eval(pred, state, &mut env))
-        });
-        #[cfg(not(feature = "perf"))]
-        plan.pre.iter().all(|pred| self.eval(pred, state, &mut env))
+        (plan.pre_compiled.iter().enumerate()).all(|(i, compiled)| {
+            #[cfg(feature = "perf")]
+            let holds = super::perf::evaluated(plan.pre_kinds[i], || {
+                compiled.holds(self, state, params, None)
+            });
+            #[cfg(not(feature = "perf"))]
+            let holds = compiled.holds(self, state, params, None);
+            #[cfg(feature = "shadow")]
+            {
+                let pred = &plan.pre[i];
+                let want = self.eval(pred, state, &mut Env::new(params));
+                super::compiled::check(holds, want, pred, state, params);
+            }
+            let _ = i;
+            holds
+        })
     }
 
     pub(super) fn successors(&self, act: ActId, params: &[u8], s: &StateSlice) -> Vec<State> {
@@ -553,23 +562,32 @@ impl TransitionSystem {
             log.borrow_mut().clear();
         }
         let next = Successor::start(s, scratch, action, plan, |next: &mut State| {
-            let holds = {
-                let mut env = Env {
-                    next: Some(next),
-                    ..Env::new(params)
-                };
-                plan.post.iter().all(|&g| {
-                    if let Some(holds) = over(g, s, Some(next)) {
+            let next_state: &StateSlice = next;
+            let holds = plan
+                .post
+                .iter()
+                .zip(&plan.post_compiled)
+                .all(|(&g, guard)| {
+                    if let Some(holds) = over(g, s, Some(next_state)) {
                         return holds;
                     }
+                    let read = || guard.holds(self, s, params, Some(next_state));
                     #[cfg(feature = "perf")]
-                    return super::perf::evaluated(super::perf::Kind::Post, || {
-                        self.eval(&action.guards[g].pred, s, &mut env)
-                    });
+                    let holds = super::perf::evaluated(super::perf::Kind::Post, read);
                     #[cfg(not(feature = "perf"))]
-                    self.eval(&action.guards[g].pred, s, &mut env)
-                })
-            };
+                    let holds = read();
+                    #[cfg(feature = "shadow")]
+                    {
+                        let pred = &action.guards[g].pred;
+                        let mut env = Env {
+                            next: Some(next_state),
+                            ..Env::new(params)
+                        };
+                        let want = self.eval(pred, s, &mut env);
+                        super::compiled::check(holds, want, pred, s, params);
+                    }
+                    holds
+                });
             if holds {
                 #[cfg(any(debug_assertions, feature = "shadow"))]
                 self.check_writes(act, s, next);

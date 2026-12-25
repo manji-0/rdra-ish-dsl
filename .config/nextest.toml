@@ -158,6 +158,7 @@ not (
   | (binary_id(rdra-ish-core) & test(=lifecycle::tests::reference::refines::checks_verify_leaves_to_the_refinement_hold_of_the_model))
   | (binary_id(rdra-ish-core) & test(=lifecycle::tests::vouch::no_counterexample_certificate_fires_on_the_samples))
   | (binary_id(rdra-ish-core) & test(=lifecycle::tests::reduce::every_quotient_passes_the_checks_of_its_hypotheses))
+  | (binary_id(rdra-ish-core) & test(=lifecycle::reduce::whole::tests::a_cone_is_decided_unreduced_only_where_reducing_it_costs_too_much))
   | (binary_id(rdra-ish-syntax::roundtrip_generated) & test(=every_generated_ast_prints_to_text_that_parses_back_to_it))
 )
 """

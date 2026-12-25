@@ -89,7 +89,9 @@ read-locality harnesses of `cone.rs`), an effect only its transition's var or th
 the bindings only the existence of the params' entities; the cache holds each move as its
 params and the cells its successor writes, with their values, logged as `Successor` writes
 them. The twin `Twin::StepCache` (`explore/step_cache/reference.rs`) recomputes every hit
-uncached and compares the moves in order. In every build, under `verify`, a complete run a safety cone's verdict is read from
+uncached and compares the moves in order. The guards the row tests do not decide, those on the
+successor included, are read compiled (`explore/compiled.rs::Compiled`), which gives what
+`eval` gives, by [N5's argument](#compiled-predicates). In every build, under `verify`, a complete run a safety cone's verdict is read from
 (`cli/src/verify/bfs.rs::BfsCone::of`: the cone's run or the run of its value-classes rewrite), of at
 most 2^20 states and 2^24 moves and with no violation that failed to lift (a `LiftFault`,
 already a tool error), is checked once more after it ends
@@ -454,6 +456,25 @@ state of the path has a smaller `idx` and so breaks no binding. ∎ On a stopped
 of `T`; no violation gives `Undecided`. On the runs N1's closure check reads, the check also
 evaluates every stored state on every state rule the run passed, none skipped, and every
 recomputed move with `s' != s` on every `after` assertion it passed (`ClosureFault` on a break).
+
+<a id="compiled-predicates"></a>**Compiled predicates.** `Bfs::check_invariants` and
+`Bfs::check_after` do not walk a rule's `Pred` tree; they read it compiled for the system
+(`explore/compiled.rs::Rules`), and the tree only to report a violation. The compiled form has
+the tree's value in every state, by induction on the tree:
+
+- An atom reads at most two bytes, and its table holds `expr.rs::compare`'s answer, the
+  function `eval` calls, for each value (or pair of values) of those bytes.
+- A negation is pushed to the atoms by `¬∀x. p = ∃x. ¬p`, `¬∃x. p = ∀x. ¬p`, De Morgan's laws,
+  and the opposite comparison of a count.
+- A part that does not name `x` leaves the quantifier by `∃x. (p ∧ q) = p ∧ ∃x. q` and
+  `∀x. (p ∨ q) = p ∨ ∀x. q`, `x` not free in `p`. Both hold over no present rows too: the two
+  sides are then false, and true. No other combination is moved.
+- No part has an effect, so the order of an `∧` or an `∨` changes no value.
+
+It reads no cell the tree does not name, so the skip's argument above holds of it. The twin
+`compiled_pred` compares each answer with the tree's in `shadow` builds. The closure
+check reads the trees in every build, so on the runs it reads no verdict rests on the compiled
+rules.
 
 **`after` assertions (D17).** `Bfs::check_after` evaluates each `after(UC)` on every move of
 the last step of `UC` read from an expanded state, on the move's concrete successor, before

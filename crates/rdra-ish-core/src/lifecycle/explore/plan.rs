@@ -8,6 +8,8 @@ use crate::lifecycle::expr::{Env, StateSlice};
 use crate::lifecycle::types::{Action, At, ParamRole, Pred, Term, VarId, VarKind};
 use crate::lifecycle::TransitionSystem;
 
+use super::compiled::Compiled;
+
 /// Per action of a system, in action order.
 pub(crate) struct Plan {
     /// Per param, the tests a slot must pass to be a candidate: the pre-state guard conjuncts
@@ -23,10 +25,15 @@ pub(crate) struct Plan {
     pub tests: Option<Box<[usize]>>,
     /// What is left of the pre-state guards once the row tests hold, in guard order: whole
     /// guards, or the conjuncts of a guard that the row tests do not decide.
+    #[cfg(feature = "shadow")]
     pub pre: Box<[Pred]>,
+    /// Those guards, compiled.
+    pub pre_compiled: Box<[Compiled]>,
     /// The guards read on the pre-state and the successor together, as indices into
     /// `Action::guards`, in guard order.
     pub post: Box<[usize]>,
+    /// The guards `post` names, compiled.
+    pub post_compiled: Box<[Compiled]>,
     /// Per `pre` item, what it reads (`perf::Kind`), for the evaluator counts of #300.
     #[cfg(feature = "perf")]
     pub pre_kinds: Box<[super::perf::Kind]>,
@@ -312,7 +319,12 @@ impl TransitionSystem {
             tests: None,
             #[cfg(feature = "perf")]
             pre_kinds: pre.iter().map(super::perf::Kind::of).collect(),
+            pre_compiled: pre.iter().map(|p| Compiled::of(self, p)).collect(),
+            #[cfg(feature = "shadow")]
             pre: pre.into(),
+            post_compiled: (post.iter())
+                .map(|&g| Compiled::of(self, &action.guards[g].pred))
+                .collect(),
             post: post.into(),
             writes: self.written_cells(action),
             reads: self.read_cells(action),

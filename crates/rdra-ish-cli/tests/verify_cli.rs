@@ -3915,7 +3915,8 @@ fn tlc_leaves_a_cone_past_the_states_bfs_numbers_to_the_native_checker() {
 /// engine counts it to its end (`over_cap`) or stops on it (`past_bfs`), is not run explicitly:
 /// the cone runs unreduced, as it does once that explicit run stops. Oidc-auth's Interaction
 /// cone at three instances, cut to its value classes (rule Q1) before the reduction, has two
-/// such S, of more than 10^16 states each. The symbolic route is forced on them, and the state
+/// such S, of more than 10^16 states each. The first is stopped on once before, under the
+/// smaller limit `cone_for` sets the reduction before it tries the cone unreduced (#938). The symbolic route is forced on them, and the state
 /// cap keeps the unreduced cone short. Its output is the engine-off run's.
 #[test]
 fn an_s_past_the_states_bfs_numbers_leaves_its_cone_unreduced() {
@@ -3941,13 +3942,16 @@ fn an_s_past_the_states_bfs_numbers_leaves_its_cone_unreduced() {
         )
     };
     let (on, stderr) = run(false);
-    let past = (stderr.lines())
-        .filter_map(|l| l.strip_prefix("symbolic-partition: no route why="))
-        .filter_map(|l| l.split_once(" states="))
-        .filter(|(why, _)| ["over_cap", "past_bfs"].contains(why))
-        .filter_map(|(_, rest)| rest.split(' ').next()?.parse::<u128>().ok())
-        .filter(|&states| states > u128::from(u32::MAX));
-    assert_eq!(past.count(), 2, "{stderr}");
+    let past = |reason: &str| {
+        (stderr.lines())
+            .filter_map(|l| l.strip_prefix("symbolic-partition: no route why="))
+            .filter_map(|l| l.split_once(" states="))
+            .filter(|(why, _)| *why == reason)
+            .filter_map(|(_, rest)| rest.split(' ').next()?.parse::<u128>().ok())
+            .filter(|&states| states > u128::from(u32::MAX))
+            .count()
+    };
+    assert_eq!((past("past_bfs"), past("over_cap")), (1, 2), "{stderr}");
     assert!(on.contains("not decided (100 states"), "{on}");
     let (off, _) = run(true);
     assert_eq!(on, off);
