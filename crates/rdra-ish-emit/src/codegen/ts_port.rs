@@ -42,6 +42,7 @@ fn print_contracts(domain: &DomainModel, port: &PortDecl, out: &mut String) {
         lines.push("by id and returns what the core returns, writing nothing; `commit*` stores that result in".to_string());
         lines.push("one transaction, each row only where it still is what the result expects. Either returns".to_string());
         lines.push("an error and changes nothing when the use case does not run. Async: a TypeScript store is.".to_string());
+        lines.extend(c.intent.iter().cloned());
         out.push_str(&doc(&lines, ""));
         // `readonly` members rather than `Readonly<{..}>`: tsc then names the contract in its
         // messages ("missing ... from type 'ShipUseCase'"), which `check --code` reads.

@@ -307,6 +307,7 @@ fn contracts(
             usecase: m.usecase.clone(),
             label: decl.map_or_else(String::new, |d| d.label.clone()),
             site: decl.and_then(|d| d.site.clone()),
+            intent: decl.map_or_else(Vec::new, |d| d.intent.clone()),
             error: domain
                 .error_of(&m.usecase)
                 .map_or_else(String::new, |e| e.name.clone()),
@@ -428,6 +429,7 @@ pub(super) fn add_entries(
             usecase: skipped.usecase.clone(),
             label: decl.map_or_else(String::new, |d| d.label.clone()),
             site: decl.and_then(|d| d.site.clone()),
+            intent: decl.map_or_else(Vec::new, |d| d.intent.clone()),
             error: domain
                 .error_of(&skipped.usecase)
                 .map_or_else(String::new, |e| e.name.clone()),

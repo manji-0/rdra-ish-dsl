@@ -1046,6 +1046,8 @@ pub struct UseCaseDecl {
     pub label: String,
     /// Its declaration's site.
     pub site: Option<String>,
+    /// Why the model has it and where it is used, one sentence per line (`intent.rs`).
+    pub intent: Vec<String>,
     /// The transition system's actions it runs as, in order: one, one per step of a split use
     /// case, or one per event of a triggered one. None for a use case that writes nothing.
     pub actions: Vec<String>,
@@ -1295,6 +1297,8 @@ pub struct ContractDecl {
     pub label: String,
     /// Where the use case is declared, `path:line:col`.
     pub site: Option<String>,
+    /// [`UseCaseDecl::intent`], printed in the contract's doc.
+    pub intent: Vec<String>,
     /// The use case's error type, `<UseCase>Error`.
     pub error: String,
     /// Its methods: indices into [`PortDecl::methods`], one per action with functions.

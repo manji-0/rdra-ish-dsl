@@ -2468,6 +2468,7 @@ type ReturnUseCase interface {
 
 // DeleteUseCase is the use case Delete: Delete.
 // Each action is two calls: Prepare* loads its rows by id and calls the dispatcher or transition function, writing nothing; the matching Commit* stores the rows, marks, and events the result holds in one transaction, each row only where it still is what the result's <Row>Expected names. Either returns an error, a *DeleteError where the use case does not run, and changes nothing then.
+// Started by the event Switch "Switch".
 type DeleteUseCase interface {
 	// PrepareDelete loads the rows of Delete (the action Delete) and runs it, writing nothing.
 	PrepareDelete(match MatchId, switch_ Switch) (DeleteOutcome, error)

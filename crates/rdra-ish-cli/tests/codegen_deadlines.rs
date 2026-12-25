@@ -210,3 +210,16 @@ for (const [expires, at] of cases) {
     );
     check(Command::new("node").arg(dir.join("out/main.js")));
 }
+
+/// The doc of a function names where the model declares its use case.
+#[test]
+fn a_function_names_the_declaration_of_its_use_case() {
+    let file = scratch("site").join("domain.ts");
+    generate("ts", &file);
+    let code = std::fs::read_to_string(file).unwrap();
+    let line = code.lines().find(|l| l.starts_with(" * 使用 (Use) at "));
+    assert!(
+        line.is_some_and(|l| l.contains("deadlines.rdra:")),
+        "{line:?}"
+    );
+}

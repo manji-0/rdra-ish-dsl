@@ -25,6 +25,10 @@
   current time as an input, `now`; `DateTime`s compare as instants, whatever their offsets. The
   conformance traces, `--pbt` and `--replay` run such calls before, at and after the deadline.
   These use cases used to be listed under `Use cases with no function`.
+- The doc comment of each contract `codegen` prints says what the model has the use case for: its
+  description, its actors or the event or timer that starts it, its BUCs, steps, screens and APIs,
+  and the requirements its BUCs serve. Each transition function names the use case's declaration
+  (#339).
 
 ### Changed
 

@@ -14,6 +14,7 @@ pub mod conformance;
 mod go;
 pub mod go_pbt;
 mod go_port;
+mod intent;
 /// The test the Go probe holds when bound to traces: `check --code=run` runs it.
 pub use go_port::CONFORMANCE_TEST as GO_CONFORMANCE_TEST;
 pub mod ir;
@@ -1350,8 +1351,8 @@ fn usecases(
 ) -> Vec<UseCaseDecl> {
     model
         .use_cases
-        .values()
-        .map(|uc| UseCaseDecl {
+        .iter()
+        .map(|(key, uc)| UseCaseDecl {
             id: uc.id.clone(),
             label: uc.label.clone(),
             site: model
@@ -1359,6 +1360,7 @@ fn usecases(
                 .located(Kind::UseCase, &uc.id)
                 .as_ref()
                 .and_then(site),
+            intent: intent::of(model, key),
             actions: Vec::new(),
             error: None,
         })

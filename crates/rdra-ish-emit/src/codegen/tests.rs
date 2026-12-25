@@ -273,6 +273,65 @@ applies_to(Started, Pay)
     );
 }
 
+/// The contract's doc says why the model has the use case and where it is used.
+#[test]
+fn a_contract_says_what_its_use_case_is_for() {
+    let src = r#"
+actor Clerk "Clerk"
+requirement ReqPay "Pay on time"
+buc BucPay "Payment"
+flow PayFlow "Payment flow"
+step PayStep "Pay the bill"
+screen PayScreen "Payment screen"
+api PayApi "Payment API"
+  method POST
+  path "/pay"
+timer Nightly "Every night"
+entity Bill "Bill" { id: Int @pk  status: Enum(open, paid) @default(open) }
+usecase Make "Make"
+usecase Pay "Pay"
+  description "Settles a bill */ once"
+usecase Remind "Remind"
+performs(Clerk, BucPay)
+motivates(ReqPay, BucPay)
+contains(BucPay, Pay)
+contains(BucPay, Make)
+contains(BucPay, PayFlow)
+contains(PayFlow, PayStep)
+covers(PayStep, Pay)
+displays(Pay, PayScreen)
+invokes(Pay, PayApi)
+triggers(Nightly, Make)
+creates(Make, Bill)
+transitions(Pay, Bill.status, open -> paid)
+"#;
+    let facts = [
+        "Performed by the actor Clerk \"Clerk\".",
+        "Part of the BUC BucPay \"Payment\".",
+        "Covered by the step PayStep \"Pay the bill\".",
+        "Shown on the screen PayScreen \"Payment screen\".",
+        "Calls the API PayApi \"Payment API\" (POST /pay).",
+        "Its BUCs serve the requirement ReqPay \"Pay on time\".",
+        "Started by the timer Nightly \"Every night\".",
+    ];
+    for (lang, comment, contract) in [
+        (Lang::TypeScript, " * ", "export type PayUseCase = {"),
+        (Lang::Rust, "/// ", "pub trait PayUseCase {"),
+        (Lang::Go, "// ", "type PayUseCase interface {"),
+    ] {
+        let code = generated_from(src, "pay.rdra", lang);
+        for fact in facts {
+            assert!(
+                code.contains(&format!("\n{comment}{fact}\n")),
+                "{lang:?}: no {fact:?} in\n{code}"
+            );
+        }
+        let (before, _) = code.split_once(contract).expect("the contract");
+        let doc: String = before.lines().rev().take(9).collect::<Vec<_>>().join("\n");
+        assert!(doc.contains("Purpose: Settles a bill "), "{lang:?}: {doc}");
+    }
+}
+
 /// A Money column that a condition compares gets no input: its text is not a number to bound.
 #[test]
 fn a_compared_money_column_takes_no_input() {

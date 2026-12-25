@@ -220,6 +220,10 @@ export type PayUseCase = {
 };
 ```
 
+The contract's doc comment holds the model's intent, so whoever writes the service reads it
+there: the use case's `description`, its actors or the event or timer that starts it, its BUCs,
+steps, screens and APIs, and the requirements its BUCs serve, each with its id and label.
+
 Until a method exists, the service can take the unimplemented port, a stand-in whose methods
 fail as "not implemented" (Go and TypeScript return an error, Rust panics); `check --code=run`
 counts the calls that reach it ([The unimplemented port](./cli-reference.md#the-unimplemented-port)).

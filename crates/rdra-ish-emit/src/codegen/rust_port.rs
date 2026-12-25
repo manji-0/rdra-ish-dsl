@@ -768,13 +768,12 @@ fn print_contracts(domain: &DomainModel, port: &super::ir::PortDecl, out: &mut S
             .as_ref()
             .map(|s| format!(" ({s})"))
             .unwrap_or_default();
-        out.push_str(&doc(
-            &[
+        let mut lines = vec![
                 format!("The use case {}{at}: {}.", c.usecase, c.label),
                 "Each action with functions is two calls: `prepare_*` loads its rows by id and calls the dispatcher or transition function, writing nothing; the matching `commit_*` stores the rows, marks, and events the result holds in one transaction, each row only where it still is what the result's `<row>_expected` names. Either returns the use case's error and changes nothing when the use case does not run.".to_string(),
-            ],
-            "",
-        ));
+            ];
+        lines.extend(c.intent.iter().cloned());
+        out.push_str(&doc(&lines, ""));
         out.push_str(&format!("pub trait {} {{\n", c.name));
         for &i in &c.methods {
             let m = &port.methods[i];

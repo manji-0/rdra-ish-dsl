@@ -115,6 +115,10 @@ checked range is an error.
 - A use case outside the vocabulary the generator prints gets no function; the header says
   why, and the service writes it through its entry point (`run_<action>`).
 
+- The doc comment of a contract says what the use case is for (its description), who performs
+  it or what starts it, its screens and APIs, and the requirements its BUCs serve. Read it
+  before you write the service's methods.
+
 ## A use case in the service
 
 `prepare` reads and decides; `commit` writes.

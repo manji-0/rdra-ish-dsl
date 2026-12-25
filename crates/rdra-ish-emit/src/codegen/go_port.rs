@@ -102,14 +102,12 @@ fn print_contracts(domain: &DomainModel, port: &super::ir::PortDecl, out: &mut S
             .as_ref()
             .map(|s| format!(" ({s})"))
             .unwrap_or_default();
-        out.push_str(&doc(
-            &c.name,
-            &[
+        let mut lines = vec![
                 format!("is the use case {}{at}: {}.", c.usecase, super::one_line(&c.label)),
                 format!("Each action is two calls: Prepare* loads its rows by id and calls the dispatcher or transition function, writing nothing; the matching Commit* stores the rows, marks, and events the result holds in one transaction, each row only where it still is what the result's <Row>Expected names. Either returns an error, a *{} where the use case does not run, and changes nothing then.", c.error),
-            ],
-            "",
-        ));
+            ];
+        lines.extend(c.intent.iter().cloned());
+        out.push_str(&doc(&c.name, &lines, ""));
         out.push_str(&format!("type {} interface {{\n", c.name));
         let by: Vec<String> = c
             .caller

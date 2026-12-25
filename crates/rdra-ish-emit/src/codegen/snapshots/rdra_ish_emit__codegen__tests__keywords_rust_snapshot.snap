@@ -3133,6 +3133,7 @@ impl<T: UnimplementedReturnUseCase> ReturnUseCase for T {
 
 /// The use case Delete: Delete.
 /// Each action with functions is two calls: `prepare_*` loads its rows by id and calls the dispatcher or transition function, writing nothing; the matching `commit_*` stores the rows, marks, and events the result holds in one transaction, each row only where it still is what the result's `<row>_expected` names. Either returns the use case's error and changes nothing when the use case does not run.
+/// Started by the event Switch "Switch".
 pub trait DeleteUseCase {
     /// Loads the rows of Delete (the action Delete) and runs it, writing nothing.
     fn prepare_delete(&mut self, r#match: MatchId, switch: Switch) -> ::core::result::Result<DeleteOutcome, DeleteError>;
