@@ -174,7 +174,7 @@ pub(crate) enum Twin {
     CompiledPred,
 }
 
-const TWINS: [(Twin, &str); 72] = [
+const TWINS: [(Twin, &str); 73] = [
     (Twin::EachEnabled, "each_enabled"),
     (Twin::EnableMask, "enable_mask"),
     (Twin::Seen, "seen"),
