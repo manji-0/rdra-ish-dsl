@@ -1,6 +1,9 @@
 //! Query shapes declared on `reads(UseCase | Api, Entity)` and the indexes they want.
 
-use super::{ConditionKey, EntityKey, NodeRef, RelKind, SemanticModel, UseCaseKey};
+use super::{
+    CmpOpModel, ConditionKey, EntityCondition, EntityKey, NodeRef, RelKind, SemanticModel,
+    UseCaseKey,
+};
 
 /// `reads(Source, Entity).by(...).order(...).page(...)` with an optional `.count()` or
 /// `.sum(column)`: what a read filters on, how it sorts, and how it pages.
@@ -11,6 +14,10 @@ pub struct Query {
     pub entity: EntityKey,
     /// `.by(a, b)`: columns the read compares for equality, as written.
     pub filter: Vec<String>,
+    /// `.where(status == open)`: conditions that are the same at every call.
+    pub fixed: Vec<EntityCondition>,
+    /// `.range(col)`: the column the read bounds, from a value up to but not including another.
+    pub range: Option<String>,
     /// `.order(a, b.desc)`: the sort, first key first.
     pub order: Vec<OrderKey>,
     pub page: Option<Page>,
@@ -79,6 +86,9 @@ pub struct IndexSuggestion {
     pub equal: usize,
     /// What it serves, declared reads first.
     pub readers: Vec<Reader>,
+    /// The condition of a partial index: the `.where` of the reads it serves. Empty for an
+    /// index of every row.
+    pub filter: Vec<EntityCondition>,
     /// The entity's `rows`, when it says.
     pub rows: Option<u64>,
 }
@@ -128,15 +138,19 @@ impl Query {
         out
     }
 
-    /// The index this query wants: the tenant column, the `.by` columns, then the sort, and
+    /// The columns a call fixes and the sort: the tenant column, the `.by` columns, then the sort, and
     /// for cursor paging the primary key columns the sort does not name, so the key is
     /// unique. A sort column that `.by` compares is constant and drops out. The sort is empty
     /// for a cursor only when the equality columns hold the primary key: one row at most.
     /// Both are empty when the query neither filters nor sorts.
-    pub fn wanted_index(&self, model: &SemanticModel) -> (Vec<String>, Vec<OrderKey>) {
+    pub fn lookup(&self, model: &SemanticModel) -> (Vec<String>, Vec<OrderKey>) {
         let entity = &model.entities[self.entity];
         let mut equal: Vec<String> = Vec::new();
-        if !self.filter.is_empty() || !self.order.is_empty() {
+        let whole_table = self.filter.is_empty()
+            && self.order.is_empty()
+            && self.fixed.is_empty()
+            && self.range.is_none();
+        if !whole_table {
             if let Some(tenant) = entity.columns.iter().find(|c| c.is_tenant_scope) {
                 equal.push(tenant.name.clone());
             }
@@ -164,6 +178,38 @@ impl Query {
             }
         }
         (equal, order)
+    }
+
+    /// The columns of the index this query wants: the equality columns, then the sort. A
+    /// `.range` column the sort does not start with takes the sort's place, since an index
+    /// orders the rows by the ranged column first. A read with `.where` alone wants the first
+    /// column it compares.
+    pub fn wanted_index(&self, model: &SemanticModel) -> (Vec<String>, Vec<OrderKey>) {
+        let (mut equal, mut order) = self.lookup(model);
+        if let Some(range) = &self.range {
+            if order.first().is_none_or(|k| k.column != *range) {
+                order = vec![OrderKey {
+                    column: range.clone(),
+                    desc: false,
+                }];
+            }
+        }
+        if equal.is_empty() && order.is_empty() {
+            equal.extend(self.fixed.first().map(|c| c.column().to_string()));
+        }
+        (equal, order)
+    }
+
+    /// The `.where` columns an index can hold beside the equality columns in place of a
+    /// condition: each one compared with `==`, and with `in` when no sort has to follow it.
+    pub fn fixed_columns(&self, sorted: bool) -> impl Iterator<Item = &str> {
+        self.fixed
+            .iter()
+            .filter(move |c| match c {
+                EntityCondition::Equals { .. } => true,
+                EntityCondition::Comparison(p) => p.op == CmpOpModel::In && !sorted,
+            })
+            .map(EntityCondition::column)
     }
 }
 

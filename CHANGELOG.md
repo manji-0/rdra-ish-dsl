@@ -4,6 +4,10 @@
 
 ### Added
 
+- `reads(...)` takes `.where(status == paid)`, conditions that are the same at every call, and
+  `.range(paid_at)`, a number or date column between two values of the call. `export --kind sql`
+  writes both in the `SELECT`, and suggests a partial index for a `.where`. `lint`
+  `query-index-missing` counts them.
 - `export --kind sql` writes `invariant(Parent).at_most(1, Child...)` as a unique index over the
   child's key, partial when the rule compares columns, so the database holds the rule under
   concurrent writes. The rule leaves the `Not enforced` list, and `verify` no longer marks it

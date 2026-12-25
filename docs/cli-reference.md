@@ -1925,7 +1925,7 @@ sample's script loads into SQLite and PostgreSQL 16.
   the states they move off (`WHERE "status" = 'pending'`); write the state as a literal in the
   statement, since a planner cannot match a parameter to that condition. Each comes with `small table, <n> rows: a scan is cheap` under
   10,000 `rows`. Then each declared read as its `SELECT`: tenant and `.by` columns compared to
-  parameters (`$1` / `?1`), live rows only under `@soft_delete`, `ORDER BY`, and the page. A
+  parameters (`$1` / `?1`), `.where` with its values as literals, `.range` as `>= $1 AND < $2`, live rows only under `@soft_delete`, `ORDER BY`, and the page. A
   cursor page continues after the last row (`("created_at", "id") < ($2, $3)`; one disjunct per
   key for mixed directions). `.count()` and `.sum(col)` select `count(*)` and `sum("col")`. A
   read by an API selects the columns its response DTO maps, else `*`.

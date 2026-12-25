@@ -3,6 +3,7 @@
 //! name a key column (`customer_id`).
 
 use crate::analysis::arg_resolve::resolve_arg;
+use crate::analysis::constraint::collect_entity_conditions;
 use crate::analysis::predicate_process::{is_dto_mapping, process_dto_maps_predicate};
 use crate::analysis_diag::push_error;
 use crate::diagnostics::*;
@@ -76,6 +77,8 @@ fn build_query(
         source,
         entity,
         filter: Vec::new(),
+        fixed: Vec::new(),
+        range: None,
         order: Vec::new(),
         page: None,
         aggregate: None,
@@ -97,7 +100,7 @@ fn build_query(
         seen.push(slot);
         let words: Vec<Option<Vec<String>>> = call.args.iter().map(arg_words).collect();
         match name {
-            "by" | "sum" | "order" if call.args.is_empty() => {
+            "by" | "sum" | "order" | "range" if call.args.is_empty() => {
                 fail(&call.span, format!("`.{name}(...)` names a column"), diags);
             }
             "by" => {
@@ -117,6 +120,63 @@ fn build_query(
                     }
                 }
             }
+            "where" if call.args.is_empty() => fail(
+                &call.span,
+                "`.where(...)` takes a comparison".to_string(),
+                diags,
+            ),
+            "where" => {
+                query.fixed = collect_entity_conditions(
+                    &pred.name,
+                    &model.variations,
+                    &e.columns,
+                    &e.id,
+                    &call.args,
+                    ctx,
+                    diags,
+                )
+                .unwrap_or_default();
+                if EntityCondition::comparisons(&query.fixed).any(|p| p.rhs == CmpRhs::Now) {
+                    fail(
+                        &call.span,
+                        "`.where(...)` is the same at every call, and `now` is not: give the time as `.range(column)`"
+                            .to_string(),
+                        diags,
+                    );
+                }
+            }
+            "range" => match words.as_slice() {
+                [Some(w)] if w.len() == 1 => {
+                    let column = &w[0];
+                    match e.columns.iter().find(|c| &c.name == column) {
+                        Some(c)
+                            if matches!(
+                                c.col_type,
+                                ColumnType::Int
+                                    | ColumnType::Money
+                                    | ColumnType::Decimal
+                                    | ColumnType::Date
+                                    | ColumnType::DateTime
+                            ) =>
+                        {
+                            query.range = Some(column.clone());
+                        }
+                        Some(_) => fail(
+                            &call.span,
+                            format!("`.range({column})` needs a number or a date column"),
+                            diags,
+                        ),
+                        None => {
+                            unknown_column(ctx, diags, e, column, &call.span);
+                        }
+                    }
+                }
+                _ => fail(
+                    &call.span,
+                    "`.range(...)` takes one column".to_string(),
+                    diags,
+                ),
+            },
             "order" => {
                 for (arg, w) in call.args.iter().zip(&words) {
                     let key = match w.as_deref() {
@@ -189,6 +249,20 @@ fn build_query(
             },
             _ => {}
         }
+    }
+    for column in &query.filter {
+        let twice = if query.range.as_ref() == Some(column) {
+            "range"
+        } else if (query.fixed.iter()).any(|c| c.column() == column) {
+            "where"
+        } else {
+            continue;
+        };
+        fail(
+            &pred.span,
+            format!("`.by(...)` already fixes `{column}`, so `.{twice}(...)` cannot compare it"),
+            diags,
+        );
     }
     if query.page == Some(Page::Cursor) && query.order.is_empty() {
         fail(

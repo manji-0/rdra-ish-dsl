@@ -382,6 +382,10 @@ performs(Staff, Book)
                     _ => "condition C \"c\"\nholds(C, A.status == x).exactly(3, Tgt.status == y)",
                 },
             ),
+            ("reads", "where") => (
+                ENTITY_TGT,
+                "usecase U \"u\"\nreads(U, Tgt).where(Tgt.status == x)",
+            ),
             ("after", "assert") => (
                 ENTITY_TGT,
                 "usecase U \"u\"\nafter(U).assert(Tgt.status == x)",
@@ -390,7 +394,7 @@ performs(Staff, Book)
             | ("creates" | "updates" | "deletes", "apart")
             | ("triggers", "counted")
             | ("overlays", "retries")
-            | ("reads", "by" | "order" | "page" | "count" | "sum")
+            | ("reads", "by" | "range" | "order" | "page" | "count" | "sum")
             | ("forbidden" | "invariant", "global" | "lemma") => return None,
             ("navigates", "via") => (USECASE_TGT, "navigates(S1, S2).via(Tgt)"),
             ("transitions", "when") => (

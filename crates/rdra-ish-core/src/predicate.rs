@@ -289,7 +289,7 @@ impl Predicate {
             Transitions | Chooses => &["when"],
             Creates | Updates | Deletes => &["apart"],
             Triggers => &["counted"],
-            Reads => &["by", "order", "page", "count", "sum"],
+            Reads => &["by", "where", "range", "order", "page", "count", "sum"],
             Refines => &["maps", "stutter", "variant", "invariant", "when"],
             Overlays => &[
                 "implements",
