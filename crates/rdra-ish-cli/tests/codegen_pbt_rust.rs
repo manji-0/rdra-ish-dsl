@@ -597,6 +597,7 @@ fn the_rust_model_port_passes_the_edge_fixtures() {
         ("offsets", "offsets.rdra"),
         ("nullable-inputs", "nullable_inputs.rdra"),
         ("deadlines", "deadlines.rdra"),
+        ("personal-data", "personal_data.rdra"),
         ("three-steps", "three_steps.rdra"),
         ("self-key", "self_key.rdra"),
     ] {

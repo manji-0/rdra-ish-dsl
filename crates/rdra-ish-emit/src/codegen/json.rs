@@ -5,12 +5,13 @@
 //! are only ever added to it under one `format`.
 
 use rdra_ish_core::location::LocatedSpan;
+use rdra_ish_core::model::Sensitivity;
 use rdra_ish_core::SemanticModel;
 use rdra_ish_syntax::ast::Kind;
 use serde_json::{json, Value};
 
 use super::ir::{
-    DomainModel, EnumDecl, Field, FieldType, FnDecl, InputType, RecordKind, UseCaseKind,
+    DomainModel, EnumDecl, Field, FieldType, FnDecl, FnInput, InputType, RecordKind, UseCaseKind,
     VariantDecl,
 };
 use super::slice::{result_fields, Projection};
@@ -174,13 +175,18 @@ fn types(
                 v
             })
             .collect::<Vec<_>>();
-        out.push(json!({
+        let mut v = json!({
             "kind": match r.kind { RecordKind::Entity => "entity", RecordKind::Dto => "dto" },
             "name": r.name,
             "id": r.id,
             "site": at(match r.kind { RecordKind::Entity => Kind::Entity, RecordKind::Dto => Kind::Dto }, &r.id),
             "fields": fields,
-        }));
+        });
+        // The type a store holds, where it is not the record itself.
+        if let Some(row) = &r.row {
+            v["row"] = json!(row.name);
+        }
+        out.push(v);
     }
     for event in domain
         .events
@@ -247,14 +253,23 @@ fn variant(v: &VariantDecl) -> Value {
     })
 }
 
+/// `v` with the mark of a `@personal` or `@secret` column; as it is without one.
+fn marked(mut v: Value, mark: Option<Sensitivity>) -> Value {
+    if let Some(mark) = mark {
+        v["sensitivity"] = json!(mark.as_str());
+    }
+    v
+}
+
 fn field(f: &Field) -> Value {
-    json!({
+    let v = json!({
         "name": f.wire,
         "domain_name": f.name,
         "ident": f.pascal,
         "type": ty(&f.ty),
         "nullable": f.nullable,
-    })
+    });
+    marked(v, f.mark)
 }
 
 fn ty(t: &FieldType) -> Value {
@@ -272,6 +287,19 @@ fn input_ty(t: &InputType) -> Value {
     }
 }
 
+fn input(i: &FnInput) -> Value {
+    let mut v = json!({
+        "name": i.name,
+        "type": input_ty(&i.ty),
+        "nullable": i.nullable,
+    });
+    // The code takes it as `Sensitive`: a use case writes it to a marked column.
+    if i.wrapped {
+        v["sensitive"] = json!(true);
+    }
+    v
+}
+
 fn function(f: &FnDecl) -> Value {
     json!({
         "name": f.name,
@@ -286,11 +314,7 @@ fn function(f: &FnDecl) -> Value {
         })).collect::<Vec<_>>(),
         "marks": f.marks_in.iter().map(|m| json!({ "name": m.name, "type": m.ty })).collect::<Vec<_>>(),
         "event": f.event_in.as_ref().map(|e| json!({ "name": e.name, "type": e.ty, "event": e.event })),
-        "inputs": f.inputs.iter().map(|i| json!({
-            "name": i.name,
-            "type": input_ty(&i.ty),
-            "nullable": i.nullable,
-        })).collect::<Vec<_>>(),
+        "inputs": f.inputs.iter().map(input).collect::<Vec<_>>(),
         "conditions": f.conditions.iter().map(|c| json!({ "id": c.id, "site": c.site })).collect::<Vec<_>>(),
         "result": f.result,
         "writes": f.outputs.iter().map(|o| o.name.clone()).collect::<Vec<_>>(),

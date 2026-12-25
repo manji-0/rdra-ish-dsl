@@ -1110,6 +1110,7 @@ impl Frame<'_> {
                             format!("{entity}.{} of the written row.", field.wire),
                         );
                         inputs[k].nullable = field.nullable;
+                        inputs[k].wrapped = field.wrapped;
                         doc.push(format!(
                             "`{name}` is an input: {entity}.{} is derived ({}), and this function does not compute it because {why}. Pass the value it has on the written row.",
                             field.wire,
@@ -1269,6 +1270,7 @@ impl Frame<'_> {
                     name: input_name(entity, &target.wire),
                     ty: InputType::Value(target.ty.clone()),
                     nullable: or_null,
+                    wrapped: target.wrapped,
                     doc: format!("The value the use case writes to {entity}.{}.", target.wire),
                     marks,
                 });
@@ -1348,6 +1350,7 @@ impl Frame<'_> {
                     InputType::Value(target.ty.clone()),
                     format!("{parent}.{parent_col} of the created row."),
                 );
+                inputs[i].wrapped = target.wrapped;
                 Assigned::Input {
                     input: i,
                     wrap: target.nullable,
@@ -1380,6 +1383,7 @@ impl Frame<'_> {
                             InputType::Value(target.ty.clone()),
                             format!("{entity}.{} of the created row.", target.wire),
                         );
+                        inputs[i].wrapped = target.wrapped;
                         inputs[i].marks = cx.marks_written(p, &target.wire);
                         Assigned::Input {
                             input: i,
@@ -1400,6 +1404,7 @@ impl Frame<'_> {
                             format!("{entity}.{} of the created row.", target.wire),
                         );
                         inputs[i].nullable = target.nullable;
+                        inputs[i].wrapped = target.wrapped;
                         inputs[i].marks = cx.marks_written(p, &target.wire);
                         Assigned::Input {
                             input: i,
@@ -1492,7 +1497,10 @@ impl Frame<'_> {
         let cx = self.cx;
         let row_type = |entity: &str| -> Option<(String, Vec<Field>)> {
             match cx.declared.get(entity)? {
-                Declared::Record(r) => Some((r.name.clone(), r.fields.clone())),
+                Declared::Record(r) => {
+                    let (ty, fields) = r.stored();
+                    Some((ty.clone(), fields.clone()))
+                }
                 Declared::Sum(s) => Some((s.row.clone(), s.row_fields.clone())),
             }
         };

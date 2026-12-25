@@ -2,8 +2,10 @@
 //! which drives a port along the traces `conformance::traces` writes.
 
 use super::conformance::{STORES_OK, STORES_REPORT, STORES_UNWRITTEN, TRACES_ENV, TRACES_FORMAT};
-use super::ir::{DomainModel, Field, FieldType, PortArg, PortDecl, PortMethod, Scalar, Track};
-use super::rust::{doc, field_type, ident, OPTION, STRING};
+use super::ir::{
+    DomainModel, Field, FieldType, PortArg, PortDecl, PortMethod, Scalar, Track, SENSITIVE,
+};
+use super::rust::{doc, field_type, ident, wrapped_type, OPTION, STRING};
 use super::snake;
 use super::string_literal;
 
@@ -492,7 +494,7 @@ fn conf_message(payload: &(dyn ::core::any::Any + ::core::marker::Send)) -> {OPT
                         format!("{} {{ {} }}", a.ty, fields.join(", "))
                     }
                 }
-                PortArg::Input(i) => parse(domain, &i.ty, i.nullable),
+                PortArg::Input(i) => parse_wrapped(domain, &i.ty, i.nullable, i.wrapped),
                 PortArg::Choice(a) => parse(domain, &FieldType::Enum(a.ty.clone()), false),
             };
             // The names of the function around it.
@@ -944,7 +946,7 @@ pub(super) fn params(m: &super::ir::PortMethod) -> Vec<String> {
                 format!("{}: {}", ident(&a.name), a.ty)
             }
             PortArg::Input(i) => {
-                let ty = field_type(&i.ty);
+                let ty = wrapped_type(field_type(&i.ty), i.wrapped);
                 let ty = if i.nullable {
                     format!("{OPTION}<{ty}>")
                 } else {
@@ -959,6 +961,11 @@ pub(super) fn params(m: &super::ir::PortMethod) -> Vec<String> {
 /// An expression that reads the next value of `conf_args` as `ty`, through the parser of the
 /// type: the harness meets the module at its boundary as a store would.
 fn parse(domain: &DomainModel, ty: &FieldType, nullable: bool) -> String {
+    parse_wrapped(domain, ty, nullable, false)
+}
+
+/// [`parse`], into the wrapper of a marked column where `wrapped`.
+fn parse_wrapped(domain: &DomainModel, ty: &FieldType, nullable: bool, wrapped: bool) -> String {
     // The id of a key over several columns is one value: its columns, joined by `,`.
     if let FieldType::Id(name) = ty {
         if let Some(parts) = domain.id_parts(name) {
@@ -973,9 +980,14 @@ fn parse(domain: &DomainModel, ty: &FieldType, nullable: bool) -> String {
         }
     }
     let value = |t: &str| -> String {
-        match ty {
+        let value = match ty {
             FieldType::Scalar(Scalar::String) => format!("{t}.to_string()"),
             other => format!("conf_parse::<{}>({t})?", field_type(other)),
+        };
+        if wrapped {
+            format!("{SENSITIVE}::new({value})")
+        } else {
+            value
         }
     };
     if nullable {

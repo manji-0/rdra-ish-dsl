@@ -7,7 +7,7 @@ pub(super) mod go;
 pub(super) mod rust;
 pub(super) mod ts;
 
-use super::ir::{DomainModel, Field, FnDecl, OutKind, RecordKind, RowKey, SumDecl};
+use super::ir::{DomainModel, Field, FnDecl, OutKind, RecordKind, RowKey};
 
 /// The names the commit part declares, claimed after the model's names (`_` appended on a
 /// collision): the types, Rust's trait and error, Go's interface, and the helper.
@@ -52,8 +52,9 @@ pub(super) struct Stored<'d> {
     pub entity: &'d str,
     /// Its row type: `<Entity>Row`, or the record itself.
     pub row: &'d str,
-    /// The sum of a state type, `None` for a record.
-    pub sum: Option<&'d SumDecl>,
+    /// The domain type that converts to `row`: a state type, or a record with a row of its
+    /// own. `None` for a record that is its own row.
+    pub domain: Option<&'d str>,
     /// The id type and the row fields that hold it; `None` when the entity has no primary key.
     pub key: Option<RowKey>,
 }
@@ -129,17 +130,20 @@ pub(super) fn model<'d>(domain: &'d DomainModel) -> Model<'d> {
         .records
         .iter()
         .filter(|r| r.kind == RecordKind::Entity)
-        .map(|r| Stored {
-            entity: &r.id,
-            row: &r.name,
-            sum: None,
-            key: key(&r.id, &r.fields),
+        .map(|r| {
+            let (row, fields) = r.stored();
+            Stored {
+                entity: &r.id,
+                row,
+                domain: r.row.as_ref().map(|_| r.name.as_str()),
+                key: key(&r.id, fields),
+            }
         })
         .collect();
     stored.extend(domain.sums.iter().map(|s| Stored {
         entity: &s.entity,
         row: &s.row,
-        sum: Some(s),
+        domain: Some(&s.name),
         key: key(&s.entity, &s.row_fields),
     }));
     let mut marks: Vec<Mark<'_>> = Vec::new();

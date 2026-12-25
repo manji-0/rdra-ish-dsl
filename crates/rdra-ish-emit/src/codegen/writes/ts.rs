@@ -152,8 +152,8 @@ fn companion(
                 let s = &m.stored[stored];
                 let local = format!("row{}", rows.len());
                 let value = format!("r.{}", property(&field));
-                let row = match s.sum {
-                    Some(sum) => format!("{}.toRow({value})", sum.name),
+                let row = match s.domain {
+                    Some(ty) => format!("{ty}.toRow({value})"),
                     None => value,
                 };
                 lets.push_str(&format!("    const {local} = {row};\n"));

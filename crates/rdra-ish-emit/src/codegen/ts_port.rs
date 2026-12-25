@@ -12,7 +12,9 @@ use super::ir::{
 };
 use super::probe::{Probe, ProbeWriter};
 use super::string_literal;
-use super::ts::{args_type, args_value, column_type, doc, doc1, local, property};
+use super::ts::{
+    args_type, args_value, doc, doc1, field_type, local, or_null, property, rewrap, wrapped_type,
+};
 
 /// `(name, type)` per argument of a method's `prepare`, after the caller.
 pub(super) fn params(m: &PortMethod) -> Vec<(String, String)> {
@@ -21,7 +23,10 @@ pub(super) fn params(m: &PortMethod) -> Vec<(String, String)> {
             PortArg::Id(a) | PortArg::Event(a) | PortArg::Choice(a) => {
                 (local(&a.name), a.ty.clone())
             }
-            PortArg::Input(i) => (local(&i.name), column_type(&i.ty, i.nullable)),
+            PortArg::Input(i) => {
+                let ty = wrapped_type(field_type(&i.ty), i.wrapped);
+                (local(&i.name), or_null(ty, i.nullable))
+            }
         })
         .collect()
 }
@@ -859,7 +864,10 @@ function $confTry<T>(f: () => Promise<Result<T, unknown>>): Promise<Result<T, un
                     }
                     format!("{{ {} }}", parts.join(", "))
                 }
-                PortArg::Input(i) => arg(&mut *p, reader(domain, &i.ty, i.nullable)),
+                PortArg::Input(i) => {
+                    let v = arg(&mut *p, reader(domain, &i.ty, i.nullable));
+                    rewrap(v, i.nullable, false, i.wrapped)
+                }
                 PortArg::Choice(a) => arg(
                     &mut *p,
                     reader(domain, &FieldType::Enum(a.ty.clone()), false),

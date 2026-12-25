@@ -11,7 +11,7 @@ use rdra_ish_core::lifecycle::Bounds;
 use super::conformance::{ID_BAND, TRACES_FORMAT};
 use super::ir::{
     Assigned, DomainModel, FieldType, InputType, MarkDecl, OutKind, PortArg, PortDecl, PortEntity,
-    PortInput, PortMethod, Scalar,
+    PortInput, PortMethod, Scalar, SENSITIVE,
 };
 use super::{conformance, function_name, string_literal, Lang};
 
@@ -242,19 +242,20 @@ pub(super) fn created_entity<'a>(
 }
 
 /// A value type of the domain module, as this file names it.
-fn ts_type(ty: &FieldType, nullable: bool) -> String {
-    let base = match ty {
+fn ts_type(input: &PortInput) -> String {
+    let base = match &input.ty {
         FieldType::Scalar(Scalar::Int) => "number".to_string(),
         FieldType::Scalar(Scalar::Bool) => "boolean".to_string(),
         FieldType::Scalar(Scalar::String) => "string".to_string(),
         FieldType::Scalar(s) => format!("d.{}", s.name()),
         FieldType::Enum(name) | FieldType::Id(name) => format!("d.{name}"),
     };
-    if nullable {
-        format!("{base} | null")
+    let base = if input.wrapped {
+        format!("d.{}", super::ts::wrapped_type(base, true))
     } else {
         base
-    }
+    };
+    super::ts::or_null(base, input.nullable)
 }
 
 /// `ModelPort`: every member of the port over an in-memory store, each call the core's.
@@ -503,7 +504,12 @@ fn print_method(domain: &DomainModel, port: &PortDecl, k: usize, m: &PortMethod,
                 }
                 None => format!("$r{i} as unknown as d.{ty}"),
             },
-            None => format!("$r{i} as unknown as d.{ty}"),
+            None => match domain.record_with_row(entity).and_then(|r| r.row.as_ref()) {
+                Some(row) if ty != row.name => {
+                    format!("d.{ty}.fromRow($r{i} as unknown as d.{})", row.name)
+                }
+                _ => format!("$r{i} as unknown as d.{ty}"),
+            },
         };
         args.push(arg);
     }
@@ -517,7 +523,7 @@ fn print_method(domain: &DomainModel, port: &PortDecl, k: usize, m: &PortMethod,
     }
     for i in &m.inputs {
         let name = super::ts::local(&i.name);
-        params.push((name, ts_type(&i.ty, i.nullable)));
+        params.push((name, ts_type(i)));
     }
     let callee_inputs = match dispatched {
         Some(x) => x.inputs.as_slice(),
@@ -673,7 +679,13 @@ fn print_actions(
                     if input.clock {
                         clock = i.to_string();
                     }
-                    values.push(input_value(domain, &input.ty, input.nullable, i));
+                    values.push(input_value(
+                        domain,
+                        &input.ty,
+                        input.nullable,
+                        input.wrapped,
+                        i,
+                    ));
                     if let FieldType::Id(ty) = &input.ty {
                         if let Some(e) = created_entity(domain, port, &m.action, &input.name, ty) {
                             creates.push(format!("[{i}, {}]", string_literal(e)));
@@ -691,7 +703,7 @@ fn print_actions(
                         scalar_values(domain, &ty),
                     ));
                     keys.push(true);
-                    values.push(input_value(domain, &ty, false, i));
+                    values.push(input_value(domain, &ty, false, false, i));
                     i += 1;
                 }
             }
@@ -726,7 +738,13 @@ fn id_value(domain: &DomainModel, id_ty: &str, i: usize) -> String {
 }
 
 /// The expression reading an input of `ty` at argument `i`.
-fn input_value(domain: &DomainModel, ty: &FieldType, nullable: bool, i: usize) -> String {
+fn input_value(
+    domain: &DomainModel,
+    ty: &FieldType,
+    nullable: bool,
+    wrapped: bool,
+    i: usize,
+) -> String {
     let read = match ty {
         FieldType::Scalar(Scalar::Int) => format!("Number($v(v, {i}))"),
         FieldType::Scalar(Scalar::Bool) => format!("$v(v, {i}) === \"true\""),
@@ -734,6 +752,11 @@ fn input_value(domain: &DomainModel, ty: &FieldType, nullable: bool, i: usize) -
         FieldType::Scalar(s) => format!("$ok(d.{}.parse($v(v, {i})))", s.name()),
         FieldType::Enum(name) => format!("$ok(d.{name}.parse($v(v, {i})))"),
         FieldType::Id(name) => id_value(domain, name, i),
+    };
+    let read = if wrapped {
+        format!("d.{SENSITIVE}.of({read})")
+    } else {
+        read
     };
     if nullable {
         format!("($v(v, {i}) === \"~\" ? null : {read})")
