@@ -99,6 +99,10 @@
   reduces a cone by it, as it did of a cone's set. A set that fails, a bug of the engine, leaves
   the sub-lifecycle to explicit exploration (#873).
 
+- `verify` decides a large lifecycle once where it used to decide it twice in a row: when the
+  engine takes a cone unreduced, the entity checks and an `eventually` or `leads_to` that holds
+  now use the answer that chose it. The output is unchanged.
+
 ### Fixed
 
 - `check`, `states`, `verify` and the TLA+ export took a created row as its own parent on a key
@@ -107,6 +111,11 @@
   unlinked, or belongs to the row an earlier step of its run wrote, `links` and `relinks` bind
   any present row, and an update needs no row that is its own parent. On a mandatory self key no
   use case can create the first row, which the `Runs_*` warning says: write `.optional()`.
+- `codegen` compiles for an entity whose key to itself adopts a column declared before the primary
+  key (`.key(alias_of)`). The stores took that column for the row's id.
+- The conformance traces of a model that relates an entity to itself now have two rows of that
+  entity, so they link a row to another. They had one, whose parent could only be itself, so a
+  service that wrote a row's own id as its parent passed.
 - `codegen` output compiles for a model whose names the output uses itself. In Go, a parameter
   named after an entity `Error`, `Context` or `Db` hid what the function names, and so did a column
   `row`. In TypeScript, columns `int` and `string` hid the parsers' helpers. A TypeScript type

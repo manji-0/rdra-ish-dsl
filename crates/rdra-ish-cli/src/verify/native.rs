@@ -208,6 +208,17 @@ impl Plain {
     /// (`TransitionSystem::run_live`, `LiveRun::decide`).
     fn of_live(ts: &TransitionSystem, p: &PropertyJob, caps: Caps, alone: bool) -> Plain {
         let cone = &p.cone;
+        if let Some(holds) = &cone.holds {
+            return Plain {
+                vacuous: holds.property_vacuity(ts, p.index),
+                states: holds.states,
+                answer: Answer::Verdict(Outcome::Ok, None),
+                reduced_wf: None,
+                crowded: false,
+                complete: true,
+                work: None,
+            };
+        }
         let run = cone.reduced.clone().run_live(caps, alone);
         let (run, verdict, reduced_wf) =
             run.decide(cone.reduced_index, Fairness::Plain, Plain::unreduced(p));
