@@ -236,7 +236,7 @@ pub(in crate::codegen) fn print(domain: &DomainModel, out: &mut String) {
 
 /// The name of the method that returns a result's writes: `Writes`, or `Writes_` when a
 /// result of the model has a field of that name, which Go does not allow beside a method.
-fn writes_method(domain: &DomainModel) -> String {
+pub(in crate::codegen) fn writes_method(domain: &DomainModel) -> String {
     let clash = domain.fns.iter().any(|f| {
         let mut fields: Vec<String> = Vec::new();
         for o in &f.outputs {

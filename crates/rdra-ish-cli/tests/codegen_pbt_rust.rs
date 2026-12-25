@@ -600,6 +600,7 @@ fn the_rust_model_port_passes_the_edge_fixtures() {
         ("personal-data", "personal_data.rdra"),
         ("three-steps", "three_steps.rdra"),
         ("self-key", "self_key.rdra"),
+        ("commit-type-entities", "commit_type_entities.rdra"),
     ] {
         let dir = scratch(&format!("edge-{name}"));
         let model = fixtures().join(model);

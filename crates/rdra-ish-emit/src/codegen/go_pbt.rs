@@ -16,7 +16,7 @@ use super::ts_pbt::{
     created_entity, entity_of, input_values, list_entity, mark_decl, scalar_values, unsupported,
     Pbt,
 };
-use super::{go_port, string_literal, type_ident};
+use super::{go_port, string_literal, type_ident, writes};
 
 /// The property test of `domain`'s port as a file of the Go package `package` (a `<pkg>_test`
 /// name), which dot-imports the domain package at `import`; or why no action is covered.
@@ -156,7 +156,7 @@ fn print(
     harness.push_str(go_port::CONF_ARGS);
     go_port::print_conf_helpers(&mut harness);
     out.push_str(&harness);
-    out.push_str(RUNTIME);
+    out.push_str(&commit_types(domain, RUNTIME));
     if let Some(r) = runner {
         while out.ends_with('\n') {
             out.pop();
@@ -188,15 +188,19 @@ fn print_model(
     out: &mut String,
 ) {
     out.push_str("// ModelPort is the model: the generated core over an in-memory store, a reference\n// implementation of the port. Its calls are the core's functions; only the store is this file's.\n// A method of an action the test leaves out is the embedded port's, which returns ErrUnimplemented.\n");
-    out.push_str("type ModelPort struct {\n\tUnimplementedConformancePort\n\tt    map[string]map[any]StoredRow\n\tgone map[string]bool\n\tev   []any\n\truns map[pbtMarkKey]int\n\tlast Committable\n}\n\n");
+    out.push_str(&commit_types(
+        domain,
+        "type ModelPort struct {\n\tUnimplementedConformancePort\n\tt    map[string]map[any]StoredRow\n\tgone map[string]bool\n\tev   []any\n\truns map[pbtMarkKey]int\n\tlast Committable\n}\n\n",
+    ));
     out.push_str("// NewModelPort returns the model with an empty store.\nfunc NewModelPort() *ModelPort {\n\tpbtM := &ModelPort{}\n\tpbtM.reset()\n\treturn pbtM\n}\n\n");
+    let stored_row = writes::name(domain, "StoredRow");
     let tables: Vec<String> = port
         .entities
         .iter()
         .map(|e| format!("{}: {{}}", string_literal(&e.entity)))
         .collect();
     out.push_str(&format!(
-        "func (pbtM *ModelPort) reset() {{\n\tpbtM.t = map[string]map[any]StoredRow{{{}}}\n\tpbtM.gone = map[string]bool{{}}\n\tpbtM.ev = nil\n\tpbtM.runs = map[pbtMarkKey]int{{}}\n}}\n\n",
+        "func (pbtM *ModelPort) reset() {{\n\tpbtM.t = map[string]map[any]{stored_row}{{{}}}\n\tpbtM.gone = map[string]bool{{}}\n\tpbtM.ev = nil\n\tpbtM.runs = map[pbtMarkKey]int{{}}\n}}\n\n",
         tables.join(", ")
     ));
 
@@ -249,7 +253,7 @@ fn print_model(
     out.push_str("\treturn s, nil\n}\n\n");
 
     // The column a result's Expected names, by row type.
-    out.push_str("// pbtColumn is the text of a row's column, as a result's Expected names it.\nfunc pbtColumn(row StoredRow, column string) string {\n\tswitch r := row.(type) {\n");
+    out.push_str(&format!("// pbtColumn is the text of a row's column, as a result's Expected names it.\nfunc pbtColumn(row {stored_row}, column string) string {{\n\tswitch r := row.(type) {{\n"));
     for e in &port.entities {
         out.push_str(&format!("\tcase {}:\n\t\tswitch column {{\n", e.ty));
         for c in e.columns.iter().filter(|c| !c.nullable) {
@@ -424,7 +428,10 @@ fn print_method(domain: &DomainModel, port: &PortDecl, k: usize, m: &PortMethod,
         .iter()
         .any(|f| !f.marks_out.is_empty() || !f.marks_in.is_empty())
     {
-        checks.push("!pbtM.marksHold(pbtOut.Writes().Marks)".to_string());
+        checks.push(format!(
+            "!pbtM.marksHold(pbtOut.{}().Marks)",
+            writes::go::writes_method(domain)
+        ));
     }
     body.push_str(&format!(
         "\tpbtOut, pbtErr := {function}({})\n",
@@ -448,8 +455,9 @@ fn print_method(domain: &DomainModel, port: &PortDecl, k: usize, m: &PortMethod,
         m.write
     ));
     out.push_str(&format!(
-        "// {commit} commits what {prepare} returned in one step.\nfunc (pbtM *ModelPort) {commit}(_ context.Context, w {}) error {{\n\treturn pbtM.commit(w.Writes())\n}}\n\n",
-        m.write
+        "// {commit} commits what {prepare} returned in one step.\nfunc (pbtM *ModelPort) {commit}(_ context.Context, w {}) error {{\n\treturn pbtM.commit(w.{}())\n}}\n\n",
+        m.write,
+        writes::go::writes_method(domain)
     ));
 }
 
@@ -550,6 +558,28 @@ fn string_list(values: &[String]) -> String {
 }
 
 /// The store, the generator, the runner and the report, the same for every model.
+/// `text` with the commit types and the method that gives a result's writes under the names the
+/// domain package gives them, which a model's own `Writes` or `StoredRow` moves.
+fn commit_types(domain: &DomainModel, text: &str) -> String {
+    let name = |base: &str| writes::name(domain, base);
+    text.replace(
+        "map[any]StoredRow",
+        &format!("map[any]{}", name("StoredRow")),
+    )
+    .replace("(w Writes)", &format!("(w {})", name("Writes")))
+    .replace("[]MarkWrite", &format!("[]{}", name("MarkWrite")))
+    .replace("last Committable", &format!("last {}", name("Committable")))
+    .replace("w Committable)", &format!("w {})", name("Committable")))
+    .replace(
+        "(Committable, string)",
+        &format!("({}, string)", name("Committable")),
+    )
+    .replace(
+        "w.Writes()",
+        &format!("w.{}()", writes::go::writes_method(domain)),
+    )
+}
+
 const RUNTIME: &str = r#"// ── The property: the same for every model ──
 
 // pbtAction is an action a case calls; see pbtActions.
