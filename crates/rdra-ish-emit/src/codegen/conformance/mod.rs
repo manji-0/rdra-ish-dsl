@@ -88,7 +88,8 @@ pub(super) fn port(
                     .iter()
                     .find(|r| r.id == *entity && r.kind == super::ir::RecordKind::Entity)
                     .expect("every entity is a record or a state type");
-                (record.name.clone(), record.fields.clone())
+                let (ty, fields) = record.stored();
+                (ty.clone(), fields.clone())
             }
         };
         let key = domain
@@ -244,6 +245,7 @@ pub(super) fn port(
                         name: input.name.clone(),
                         ty: ty.clone(),
                         nullable: input.nullable,
+                        wrapped: input.wrapped,
                         marks: input.marks.clone(),
                         clock,
                     }),

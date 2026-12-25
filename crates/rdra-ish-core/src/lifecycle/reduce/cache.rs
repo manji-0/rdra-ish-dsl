@@ -48,6 +48,10 @@
 //! itself. A held run is charged to the command's pool, in the bytes it keeps, as an entry
 //! is.
 //!
+//! So is what the engine gave up on: an S whose set it could not learn within its work budget
+//! has no classes under any key, so a later key takes that answer instead of the same work
+//! (`unlearned`). It holds the sub-lifecycle and two numbers, and no part of the set.
+//!
 //! An entry stays charged to the command's pool while the cache holds it, in the bytes its
 //! tables take (`Classes::bytes`), and never to a room-limited child pool, so a cone that
 //! happened to fill it loses no room for its own run. What the cache holds is the same on any
@@ -70,6 +74,7 @@ use super::partition::{Classes, Classified, Ended};
 use super::{ClassMove, Reduction};
 use crate::lifecycle::cone::VarSet;
 use crate::lifecycle::explore::{Caps, ComponentRun};
+use crate::lifecycle::symbolic::{s_work_of, NoPartition};
 use crate::lifecycle::WorkBudget;
 use crate::lifecycle::{Action, TransitionSystem};
 use crate::memory::{watch, Charge, Watched};
@@ -81,6 +86,8 @@ pub struct QuotientCache {
     slots: Mutex<Vec<Arc<Slot>>>,
     /// The complete runs of S, by sub-lifecycle and caps (`run_of_s`).
     runs: Mutex<Vec<Arc<RunSlot>>>,
+    /// The sub-lifecycles the engine gave up on before it learned their sets (`unlearned`).
+    unlearned: Mutex<Vec<Unlearned>>,
     off: bool,
     stats: Mutex<Stats>,
 }
@@ -127,6 +134,20 @@ impl RunKey {
         } = self;
         *stops == Stops::of(caps) && same_runs(held, system)
     }
+}
+
+/// A sub-lifecycle, and what the engine reads of its caps, on which it gave up within its work
+/// budget before it learned the set (`NoPartition::Unlearned`). The guard reads the room of the
+/// command's pool too, which is one for all the keys of a cache.
+struct Unlearned {
+    key: RunKey,
+    /// The engine's work budget and whether its cost guard applied.
+    work: u128,
+    guard: bool,
+    /// The states it had met.
+    seen: u128,
+    /// The most bytes it asked its pool to cover.
+    need: u64,
 }
 
 /// The caps that can stop a run of S, in both keys: the state cap, stopping once every check
@@ -324,6 +345,7 @@ impl QuotientCache {
         QuotientCache {
             slots: Mutex::new(Vec::new()),
             runs: Mutex::new(Vec::new()),
+            unlearned: Mutex::new(Vec::new()),
             off: std::env::var_os("RDRA_ISH_NO_QUOTIENT_CACHE").is_some(),
             stats: Mutex::new(Stats::default()),
         }
@@ -406,6 +428,61 @@ impl QuotientCache {
             }
         }
         (Arc::new(fresh), seen)
+    }
+
+    /// What `partition` gives for `sub` under `caps`, and what `watch` saw of it, unless the
+    /// engine already gave up on `sub` for another key before it learned the set: then that,
+    /// when the pool covers what the attempt needed, as for a run (`run_of_s`). A partition
+    /// is not held, nor a stop that may depend on what the key reads.
+    ///
+    /// A `shadow` build holds each hit to its reference twin: `partition` itself.
+    pub(super) fn unlearned<T>(
+        &self,
+        sub: &TransitionSystem,
+        caps: Caps,
+        guard: bool,
+        partition: impl Fn() -> Result<T, NoPartition>,
+    ) -> (Result<T, NoPartition>, Watched) {
+        let work = s_work_of(caps);
+        let known =
+            |u: &Unlearned| u.guard == guard && u.work == work && u.key.is(sub, caps) && !self.off;
+        let lock = || (self.unlearned.lock()).unwrap_or_else(PoisonError::into_inner);
+        let held = (lock().iter().find(|u| known(u))).map(|u| (u.seen, u.need));
+        if let Some((met, need)) = held {
+            let (fits, seen) = watch(|| fits(need, caps));
+            if fits {
+                // The cache's own tests ask for a hit with a `partition` that must not run.
+                #[cfg(all(feature = "shadow", not(test)))]
+                match watch(&partition).0 {
+                    Err(NoPartition::Unlearned(n)) if n == met => {
+                        crate::shadow::compared(crate::shadow::Twin::Unlearned);
+                    }
+                    Err(NoPartition::Memory(_)) => crate::shadow::skipped(
+                        crate::shadow::Twin::Unlearned,
+                        crate::shadow::Skip::Stopped,
+                    ),
+                    got => panic!(
+                        "shadow: QuotientCache::unlearned: the engine gave up on the sub-lifecycle of {:?} at {met} states for another key, and now gives {}",
+                        sub.entities.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(),
+                        got.map_or_else(|why| why.name().to_string(), |_| "a partition".into()),
+                    ),
+                }
+                return (Err(NoPartition::Unlearned(met)), seen);
+            }
+        }
+        let (got, seen) = watch(partition);
+        if let (Err(NoPartition::Unlearned(met)), false, None, None) =
+            (&got, self.off, held, caps.deadline)
+        {
+            lock().push(Unlearned {
+                key: RunKey::of(sub, caps),
+                work,
+                guard,
+                seen: *met,
+                need: seen.peak,
+            });
+        }
+        (got, seen)
     }
 
     /// The classes of `ext` under `caps`, and how their runs ended: the entry when one is
@@ -538,6 +615,7 @@ impl QuotientCache {
         QuotientCache {
             slots: Mutex::new(Vec::new()),
             runs: Mutex::new(Vec::new()),
+            unlearned: Mutex::new(Vec::new()),
             off: true,
             stats: Mutex::new(Stats::default()),
         }
@@ -740,7 +818,7 @@ mod tests {
     use crate::lifecycle::reduce::partition::tests::model;
     use crate::lifecycle::tests::model_from;
     use crate::lifecycle::types::{ActId, Value};
-    use crate::lifecycle::{Bounds, Scope};
+    use crate::lifecycle::{Bounds, Scope, WorkBudget};
     use crate::memory::{MemoryPool, MemorySize, Watched};
 
     /// The extended sub-lifecycle of the job's cone: the gate and the key behind it.
@@ -758,6 +836,7 @@ mod tests {
         QuotientCache {
             slots: Mutex::new(Vec::new()),
             runs: Mutex::new(Vec::new()),
+            unlearned: Mutex::new(Vec::new()),
             off: false,
             stats: Mutex::new(Stats::default()),
         }
@@ -784,6 +863,74 @@ mod tests {
             Classes::of(ext, caps, cache, &mut false)
         });
         ran.get()
+    }
+
+    /// What the engine gave up on before it learned the set is taken for the same system, work
+    /// budget and guard, where the pool covers what the attempt needed. A stop that may depend
+    /// on the key is not.
+    #[test]
+    fn an_engine_that_gave_up_on_a_sub_lifecycle_is_not_asked_again() {
+        let (gate, key) = (job_ext(false).system, job_ext(true).system);
+        let work = |units| Caps {
+            work: Some(WorkBudget::of_at_most(units, u64::MAX)),
+            ..Caps::VERIFY
+        };
+        let asks = |cache: &QuotientCache, ts, caps, guard, why: fn(u128) -> NoPartition| {
+            let asked = Cell::new(false);
+            let (got, _) = cache.unlearned(ts, caps, guard, || {
+                asked.set(true);
+                Err::<(), _>(why(7))
+            });
+            let name = got.expect_err("no partition").name();
+            assert_eq!(name, why(7).name());
+            asked.get()
+        };
+        let cache = cache();
+        assert!(asks(&cache, &gate, work(100), true, NoPartition::Work));
+        assert!(asks(&cache, &gate, work(100), true, NoPartition::Unlearned));
+        assert!(!asks(
+            &cache,
+            &gate,
+            work(100),
+            true,
+            NoPartition::Unlearned
+        ));
+        assert!(asks(&cache, &gate, work(101), true, NoPartition::Unlearned));
+        assert!(asks(
+            &cache,
+            &gate,
+            work(100),
+            false,
+            NoPartition::Unlearned
+        ));
+        assert!(asks(&cache, &key, work(100), true, NoPartition::Unlearned));
+    }
+
+    /// An attempt that asked its pool for more than the pool has now is made again.
+    #[test]
+    fn an_engine_that_gave_up_is_asked_again_where_the_pool_is_short() {
+        let gate = job_ext(false).system;
+        let pool = MemoryPool::for_command(MemorySize::VERIFY, "--memory");
+        let caps = Caps::VERIFY.charged_to(pool);
+        let cache = cache();
+        let asks = || {
+            let asked = Cell::new(false);
+            let _ = cache.unlearned(&gate, caps, true, || {
+                asked.set(true);
+                assert!(
+                    Charge::new(pool).cover(pool.room() / 2),
+                    "the pool has room"
+                );
+                Err::<(), _>(NoPartition::Unlearned(7))
+            });
+            asked.get()
+        };
+        assert!(asks());
+        assert!(!asks());
+        let mut others = Charge::new(pool);
+        assert!(others.cover(pool.room() / 4 * 3));
+        let short = cache.unlearned(&gate, caps, true, || Ok(())).0;
+        assert!(short.is_ok(), "the attempt does not fit beside the others");
     }
 
     /// The job's cone, reduced through `cache` under `caps`.

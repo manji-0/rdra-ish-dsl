@@ -882,6 +882,9 @@ type Run<'a> = (Order, Option<Box<Live<'a>>>);
 pub(super) struct Rows<'c> {
     pub(super) cells: &'c [usize],
     pub(super) most: usize,
+    /// Set once the engine compares the set with `most`: until then what it gives does not
+    /// depend on the caller's `cells`.
+    pub(super) read: &'c std::cell::Cell<bool>,
 }
 
 /// `reach_among`, or `GaveUp::Rows` where the search for an order (`by_search`) already met more
@@ -925,11 +928,18 @@ fn turns(
     let given: Vec<Order> = (orders.iter().copied())
         .filter(|&o| o != Order::Searched)
         .collect();
-    let (mut spent, mut why) = (0, GaveUp::Nodes);
+    let (mut spent, mut why, mut first) = (0, GaveUp::Nodes, None);
     if given.len() < orders.len() {
         match by_search(ts, budget, &given, memory, (seen, &mut spent), rows) {
-            Err(e @ (GaveUp::Budget | GaveUp::Nodes | GaveUp::Ids | GaveUp::Memory)) => why = e,
-            got => return got,
+            Ok(r) => return Ok(r),
+            Err(Unsearched { why: e, rounds }) => match e {
+                GaveUp::Budget | GaveUp::Nodes | GaveUp::Ids | GaveUp::Memory => {
+                    // The pool may have room for the same rounds later.
+                    first = Some(e).filter(|&e| rounds && e != GaveUp::Memory);
+                    why = e;
+                }
+                e => return Err(e),
+            },
         }
     }
     if given.is_empty() {
@@ -939,10 +949,28 @@ fn turns(
         work: budget.work.saturating_sub(spent),
         ..budget
     };
-    in_turns(ts, left, &given, memory, seen).map(|mut r| {
+    #[cfg(feature = "shadow")]
+    if let Some(why) = first {
+        reference::first_rounds(ts, left, &given, memory, why);
+    }
+    in_turns(ts, left, &given, first, memory, seen).map(|mut r| {
         r.work += spent;
         r
     })
+}
+
+/// Why `by_search` has no set.
+struct Unsearched {
+    why: GaveUp,
+    /// The first of the orders given gave up in its rounds, before any other work: under the
+    /// same budget it gives up there again.
+    rounds: bool,
+}
+
+impl From<GaveUp> for Unsearched {
+    fn from(why: GaveUp) -> Self {
+        Unsearched { why, rounds: false }
+    }
 }
 
 /// The work the first order may do before the search: a set that closes within it takes well
@@ -975,7 +1003,7 @@ fn by_search(
     memory: Option<&'static MemoryPool>,
     (seen, spent): (&mut u128, &mut u128),
     takes: Option<Rows>,
-) -> Result<Reached, GaveUp> {
+) -> Result<Reached, Unsearched> {
     let most = budget.work - budget.work / 4;
     let (mut unguarded, mut counted) = (budget, 0);
     if let Some(&first) = given.first() {
@@ -990,14 +1018,14 @@ fn by_search(
             &mut counted,
         );
         *seen = counted.max(*seen);
-        match begun? {
+        match begun.map_err(|why| Unsearched { why, rounds: true })? {
             Begun::Closed(r) => return Ok(*r),
             Begun::Live(mut live) => {
                 let got = live.go(BEFORE_SEARCH.min(most));
                 *spent += live.work();
                 match got {
-                    Ok(()) => return live.finish(),
-                    Err(why) if !why.at_work() => return Err(why),
+                    Ok(()) => return Ok(live.finish()?),
+                    Err(why) if !why.at_work() => return Err(why.into()),
                     Err(_) => *seen = live.seen().max(*seen),
                 }
             }
@@ -1007,15 +1035,18 @@ fn by_search(
         unguarded.cost = false;
     }
     if Split::applies_to(ts) {
-        return Err(GaveUp::Nodes);
+        return Err(GaveUp::Nodes.into());
+    }
+    if let Some(takes) = takes {
+        takes.read.set(true);
     }
     let (laid, rows) = Order::laid(ts);
     let Some((mut search, took)) = Search::new(ts, laid, rows, memory, takes) else {
-        return Err(GaveUp::Nodes);
+        return Err(GaveUp::Nodes.into());
     };
     *spent += took;
     if search.over {
-        return Err(GaveUp::Rows);
+        return Err(GaveUp::Rows.into());
     }
     let mut pass: Option<(Box<Live>, Vec<usize>)> = None;
     for i in 0..=SEARCHES {
@@ -1071,18 +1102,21 @@ fn by_search(
                 let (live, _) = pass.expect("a pass begun");
                 *seen = live.seen().max(*seen);
                 *spent += live.work();
-                return Err(why);
+                return Err(why.into());
             }
         }
     }
     unreachable!("the last pass has the rest of the budget")
 }
 
-/// The set closed in the first of `orders` that closes it, the orders taking turns.
+/// The set closed in the first of `orders` that closes it, the orders taking turns. `first` is
+/// why the first of them gave up in its rounds under this budget, when it already did: it is
+/// not run again.
 fn in_turns(
     ts: &TransitionSystem,
     mut budget: Budget,
     orders: &[Order],
+    first: Option<GaveUp>,
     memory: Option<&'static MemoryPool>,
     seen: &mut u128,
 ) -> Result<Reached, GaveUp> {
@@ -1090,6 +1124,14 @@ fn in_turns(
     let mut runs: Vec<Run> = orders.iter().map(|&o| (o, None)).collect();
     // The work of the passes that are gone, and why the last order left the running.
     let (mut spent, mut why) = (0u128, GaveUp::Memory);
+    match first {
+        None => {}
+        Some(e @ (GaveUp::Nodes | GaveUp::Ids)) => {
+            why = e;
+            runs.remove(0);
+        }
+        Some(e) => return Err(e),
+    }
     let (mut turn, mut i) = (TURN, 0);
     while !runs.is_empty() {
         if i == runs.len() {

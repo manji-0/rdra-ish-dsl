@@ -249,7 +249,8 @@ fn close_types<'a>(
             let keep = match record.kind {
                 RecordKind::Entity => entities.contains(record.id.as_str()),
                 RecordKind::Dto => dtos.contains(record.id.as_str()),
-            } || names.contains(record.name.as_str());
+            } || names.contains(record.name.as_str())
+                || names.contains(record.stored().0.as_str());
             if keep {
                 if record.kind == RecordKind::Entity {
                     entities.insert(&record.id);

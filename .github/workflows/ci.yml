@@ -702,8 +702,13 @@ jobs:
           # decides it unreduced, and the answer it keeps is held to a second run (`decided_cone`).
           RDRA_ISH_SHADOW_STATS=1 target/release/rdra-ish verify --no-prove --work 200000 crates/rdra-ish-cli/tests/fixtures/symbolic/decided_unreduced.rdra 2>&1 >/dev/null \
             | grep '^shadow: compared/skipped/stopped ' >> shadow-stats.txt || true
+          # Within this budget the engine learns no set of a sub-lifecycle two reductions of
+          # unlearned_twice share: the second takes that answer (`unlearned`), and the first order
+          # is not begun again after the search for one (`first_rounds`).
+          RDRA_ISH_SYMBOLIC_PARTITION_ABOVE=0 RDRA_ISH_SHADOW_STATS=1 target/release/rdra-ish verify --no-prove --work 5000 --instance-count 2 crates/rdra-ish-cli/tests/fixtures/symbolic/unlearned_twice.rdra 2>&1 >/dev/null \
+            | grep '^shadow: compared/skipped/stopped ' >> shadow-stats.txt || true
           cat shadow-stats.txt
-          test "$(wc -l < shadow-stats.txt)" -eq 18
+          test "$(wc -l < shadow-stats.txt)" -eq 19
           python3 - <<'EOF'
           import collections, re
           runs = []

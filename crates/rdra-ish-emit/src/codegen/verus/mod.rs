@@ -48,6 +48,8 @@ pub type Files = Vec<(String, String)>;
 /// model is outside what this version covers.
 pub fn generate(model: &SemanticModel, domain: &DomainModel) -> Result<Files, Vec<String>> {
     let built = TransitionSystem::build(model, Bounds::STATES, &Scope::ALL);
+    // The crate's own types are plain: a `@personal` or `@secret` column has no wrapper there.
+    let domain = &domain.without_wrappers();
     let ctx = Ctx::new(model, &built.ts, domain)?;
     let atoms = model::Atoms::default();
     let model_rs = model::print(&ctx, &atoms)?;

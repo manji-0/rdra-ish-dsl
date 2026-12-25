@@ -197,6 +197,10 @@ pub enum Annotation {
     History,
     /// `@tenant`
     Tenant,
+    /// `@personal`: the column holds personal data.
+    Personal,
+    /// `@secret`: the column holds a credential.
+    Secret,
     /// `@derived(expr)`
     Derived(ColumnExpr),
     /// `@end(a, b)`: values of a lifecycle `Enum` column a row may stay at for good.

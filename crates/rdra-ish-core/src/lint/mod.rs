@@ -231,6 +231,7 @@ fn is_consistency_diag(err: &RdraError) -> bool {
             | RdraError::PublishedEntityNeverWritten { .. }
             | RdraError::SharedInternalEntity { .. }
             | RdraError::SharedEntityAlsoExposed { .. }
+            | RdraError::SensitiveValueUnmarked { .. }
     )
 }
 

@@ -58,6 +58,8 @@ impl fmt::Display for Token {
             Token::AtSoftDelete => "@soft_delete",
             Token::AtHistory => "@history",
             Token::AtTenant => "@tenant",
+            Token::AtPersonal => "@personal",
+            Token::AtSecret => "@secret",
             Token::AtDerived => "@derived",
             Token::AtEnd => "@end",
             Token::AtGenerated => "@generated",

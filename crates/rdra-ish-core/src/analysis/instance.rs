@@ -502,6 +502,7 @@ fn ast_column_to_model(
         is_soft_delete: false,
         is_history: false,
         is_tenant_scope: false,
+        sensitivity: None,
         derived_expr: None,
         value_labels: match &col.col_type {
             ColType::Enum(vs) => vs.iter().map(|v| v.label.clone()).collect(),
@@ -576,6 +577,24 @@ fn ast_column_to_model(
             Annotation::SoftDelete => mc.is_soft_delete = true,
             Annotation::History => mc.is_history = true,
             Annotation::Tenant => mc.is_tenant_scope = true,
+            Annotation::Personal | Annotation::Secret => {
+                let mark = match ann {
+                    Annotation::Secret => Sensitivity::Secret,
+                    _ => Sensitivity::Personal,
+                };
+                if mc.sensitivity.is_some_and(|m| m != mark) {
+                    push_error(
+                        ctx,
+                        diags,
+                        col.span.clone(),
+                        RdraError::SensitivityConflict {
+                            owner: inst.id.clone(),
+                            column: col.name.clone(),
+                        },
+                    );
+                }
+                mc.sensitivity = Some(mark);
+            }
             Annotation::DefaultCall(f) => {
                 let written = format!("@default({f}())");
                 match column_function(f, &mc.col_type) {

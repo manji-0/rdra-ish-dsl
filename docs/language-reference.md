@@ -1027,6 +1027,7 @@ scale above the precision, or a `DateTime` argument other than `tz` / `local` is
 | `@soft_delete` | The soft-delete marker (`deleted_at`, `is_deleted`). |
 | `@history` | Part of history or versioning (`valid_from`, `version`). |
 | `@tenant` | The tenant discriminator. A key unique within a tenant is a composite set with it: `code: String @unique(tenant_id, code)`. |
+| `@personal`, `@secret` | The column holds personal data, or a credential such as a password hash. Outputs name the mark, and `check` follows the value ([Personal data and secrets](#personal-data-and-secrets)). |
 | `@end(v, ...)` | States of an `Enum` or variation column a row may stay at for good: no `Deadlock` there, even when an arm leaves it, and the state diagram draws an end state. An undeclared value is `UnknownEndValue`; `@end` on a column with no values is `EndOnNonEnumColumn`. `lint` `end-redundant` warns on a value no arm leaves ([Deadlocks](./state-derivation.md#deadlocks)). |
 | `@derived(expr)` | Derived from the entity's own columns: a condition for a `Bool` (`@derived(qty >= 3)`), or one `+`, `-`, or `*` over a column or integer for an `Int`, `Money`, or `Decimal` (`@derived(total - discount)`). A non-numeric operand is `ArithTypeMismatch`; an expression that cannot give the column's type is `DerivedTypeMismatch`. It takes no `@check`, `@default`, `@pk`, or `@unique` (`DerivedColumnAnnotation`); a `sets` on it is `DerivedColumnWritten`. It may read another derived column of the entity, but not in a cycle: columns that read each other, or one that reads itself, are `DerivedColumnCycle`, which names them in order from the first one declared. A logical one that reads a derived column may hold at most 64 comparisons once every derived column it reads is substituted, each substituted comparison counted as well (`DerivedChainTooLarge`). A derived column counts once in a comparison that the lifecycle reads through its expression at most once (`d == true`, `d != false`, `d == false`), and twice in one it reads twice (`d == null`, `d == present`, `d in (true, false)`), so a chain of `d == null` links doubles per link and the limit admits six. The lifecycle cannot evaluate an arithmetic one (`DerivedColumnRead`). |
 
@@ -1039,6 +1040,42 @@ scale above the precision, or a `DateTime` argument other than `tz` / `local` is
 - `fmt` keeps a written `Order.qty` qualifier; the exports print bare column names.
   [`export`](./cli-reference.md#export) says how DBML, SQL, and JSON Schema print each
   annotation and key.
+
+#### Personal data and secrets
+
+```rdra
+entity PersonalInfo "Personal information" {
+  id: Int @pk
+  given_name: String @label("Given name") @personal
+  birth_date: Date @null @personal
+}
+entity PasswordCredential "Password credential" {
+  id: Int @pk
+  password_hash: String @secret
+}
+```
+
+`@personal` marks data about a person, `@secret` a credential: a password hash, a salt, a
+token. An entity or DTO column takes either one. A mark records the author's judgement; it does
+not decide what a law counts as personal data. The two behave alike, and are apart so that a
+list of the personal data holds no credentials: `list --kind entity --format csv` and
+`csv --kind entity` have a `sensitivity` column with `personal`, `secret`, or nothing. The JSON
+Schema and OpenAPI exports write `x-rdra-ish-sensitivity`, and SQL and DBML a note. `codegen`
+wraps the values in a type that logs do not print ([Personal data and
+secrets](./codegen.md#personal-data-and-secrets)). The diagrams, `states`, and `verify` do not
+read a mark.
+
+A key column a `relate` generates or adopts has the mark of the parent column it refers to
+(`.references(email)`).
+
+| Diagnostic | When |
+|---|---|
+| `SensitivityConflict` | One column has both marks. |
+| `SensitiveKeyColumn` | The marked column is part of the primary key, or a `relate`'s key to an unmarked column. |
+| `SensitiveStateColumn` | `transitions` moves the marked column: a state's name is in diagrams, findings, and types. |
+| `SensitiveValueUnmarked` (warning) | A marked value reaches an unmarked column: a `sets` copy, a `@derived` that reads it, or a DTO field `maps_field` maps to it. A test for `null` or `present` reads no value: a mark does not hide whether the column holds one. |
+
+`check` cannot tell that a mark is missing on a column of its own.
 
 ### Variations
 

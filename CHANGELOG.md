@@ -4,6 +4,19 @@
 
 ### Added
 
+- `@personal` and `@secret` mark an entity or DTO column that holds personal data or a
+  credential (#365). `list` and `csv` print a `sensitivity` column last for `entity` (`list`
+  for `dto` too), JSON Schema and OpenAPI write `x-rdra-ish-sensitivity`, and SQL and DBML a
+  note. `check` refuses a mark on a primary key, on a key to an unmarked column
+  (`SensitiveKeyColumn`) and on a column `transitions` moves (`SensitiveStateColumn`), and warns
+  where a marked value reaches an unmarked column (`SensitiveValueUnmarked`). A model
+  without one gives the same output but for the new column.
+- `codegen` gives a `@personal` or `@secret` column the type `Sensitive<T>` (Go `Sensitive[T]`)
+  in the state types, records and use case inputs, in TypeScript, Rust and Go (#365). It prints
+  as `[REDACTED]` in logs, debug output and JSON, and `expose()` reads the value.
+  `<Entity>Row` and the DTOs hold it bare, and in Rust and Go print it redacted. An entity
+  without states that has a marked column gets an `<Entity>Row` with `fromRow` and `toRow`.
+  `--format json` has `sensitivity` on the field. A model without a mark gives the same code.
 - `codegen` covers an entity whose primary key is over several columns, as a link entity's
   `@pk(student_id, course_id)` is. It gets an id type of the key's columns (`EnrollmentId`), in
   TypeScript, Rust and Go, and the contracts, events, run marks and conformance traces name its
@@ -112,6 +125,10 @@
   z3 are those of that run, with a `note: (cached)` line on stderr; stdout and the exit code are
   that run's. A result with anything undecided is not kept, and `--no-cache` checks again
   ([Repeated runs](./docs/cli-reference.md#repeated-runs), #210).
+
+- `verify` no longer repeats work of the symbolic engine that ended at its work budget. It gave
+  a sub-lifecycle's first variable order the same rounds twice, and tried a sub-lifecycle again
+  for each cone that reduces by it. The output is unchanged.
 
 ### Fixed
 

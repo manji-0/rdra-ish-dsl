@@ -136,6 +136,10 @@ pub enum Token {
     AtHistory,
     #[token("@tenant")]
     AtTenant,
+    #[token("@personal")]
+    AtPersonal,
+    #[token("@secret")]
+    AtSecret,
     #[token("@derived")]
     AtDerived,
     #[token("@end")]

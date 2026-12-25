@@ -49,6 +49,17 @@ name the `.ts` files, and the `package.json` sets `"type": "module"` (npm 11's `
 writes `"commonjs"`: `build` then fails with `CodeCommonJs`, or `run` with a
 `CodeConformance` that says so).
 
+### Personal data and secrets
+
+<!-- derived-from ../../../docs/codegen.md#personal-data-and-secrets -->
+
+A `@personal` or `@secret` column is `Sensitive<T>` (Go `Sensitive[T]`) in states, records and
+inputs, and prints as `[REDACTED]`. Wrap what a request brings in as it enters
+(`Sensitive.of(v)`, `Sensitive::new(v)`, `SensitiveOf(v)`) and call `expose()` only where the
+value leaves: a hash comparison, a mail, an API response. Store `<Entity>Row` (`toRow`,
+`into_row`, `MemoToRow`), which holds the values bare: the JSON of a state or record holds
+`[REDACTED]`. In TypeScript do not log a row or a DTO, which print their values.
+
 ### Ceilings
 
 <!-- derived-from ../../../docs/cli-reference.md#ceilings -->

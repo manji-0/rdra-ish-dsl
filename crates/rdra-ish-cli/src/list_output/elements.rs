@@ -463,13 +463,15 @@ pub(crate) fn format_dtos(
         "field_name",
         "field_type",
         "required",
+        "sensitivity",
     ];
-    let mut rows: Vec<[String; 5]> = Vec::new();
+    let mut rows: Vec<[String; 6]> = Vec::new();
     for (_, dto) in dtos {
         if dto.fields.is_empty() {
             rows.push([
                 dto.id.clone(),
                 dto.label.clone(),
+                String::new(),
                 String::new(),
                 String::new(),
                 String::new(),
@@ -483,6 +485,7 @@ pub(crate) fn format_dtos(
                 field.name.clone(),
                 col_type_s(model, &field.col_type),
                 bool_cell(!field.is_nullable),
+                field.sensitivity.map_or("", |s| s.as_str()).to_string(),
             ]);
         }
     }
@@ -573,9 +576,10 @@ pub(crate) fn format_entities(
         "is_history",
         "is_tenant_scope",
         "derived_expr",
+        "sensitivity",
     ];
 
-    let mut rows: Vec<[String; 19]> = Vec::new();
+    let mut rows: Vec<[String; 20]> = Vec::new();
     for (key, ent) in &ents {
         for col in &ent.columns {
             let fk = model.column_fk(*key, &col.name).map(|(_, fk)| fk);
@@ -601,6 +605,7 @@ pub(crate) fn format_entities(
                 bool_cell(col.is_history),
                 bool_cell(col.is_tenant_scope),
                 col.derived_display(),
+                col.sensitivity.map_or("", |s| s.as_str()).to_string(),
             ]);
         }
     }

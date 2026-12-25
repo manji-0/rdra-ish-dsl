@@ -46,7 +46,7 @@ use rdra_ish_core::SemanticModel;
 
 use ir::{
     DomainModel, EnumDecl, EnumValue, Field, FieldType, IdDecl, Obligation, ObligationSubject,
-    RecordDecl, RecordKind, Scalar, SumDecl, UseCaseDecl, VariantDecl,
+    RecordDecl, RecordKind, RowDecl, Scalar, SumDecl, UseCaseDecl, VariantDecl,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -172,6 +172,13 @@ pub enum CodegenError {
     },
     #[error("codegen: no conformance harness for this model: {0}")]
     Conformance(String),
+    #[error("codegen: {owner}.{column} gives the Go type `{ty}` a member `{method}`, the method that keeps a marked column's value out of its logs: rename the column")]
+    LogMethod {
+        owner: String,
+        column: String,
+        ty: String,
+        method: &'static str,
+    },
     #[error("[code.ceilings]: {0}")]
     Ceiling(String),
 }
@@ -647,7 +654,7 @@ fn lang_derived_names(lang: Lang, domain: &DomainModel) -> Vec<DerivedName> {
             let rows = domain
                 .records
                 .iter()
-                .map(|r| r.name.as_str())
+                .map(|r| r.stored().0.as_str())
                 .chain(domain.sums.iter().map(|s| s.row.as_str()));
             rows.map(|row| DerivedName {
                 key: format!("ts:parse:{row}"),
@@ -675,6 +682,15 @@ pub fn build_for(
             name.to_string(),
             "a name the printer of this language writes".to_string(),
         )?;
+    }
+    let mut columns = (model.entities.values().flat_map(|e| &e.columns))
+        .chain(model.dtos.values().flat_map(|d| &d.fields));
+    if columns.any(|c| c.sensitivity.is_some()) {
+        let by = "the type of a @personal or @secret column";
+        names.claim(ir::SENSITIVE.to_string(), by.to_string())?;
+        if lang == Some(Lang::Go) {
+            names.claim(ir::SENSITIVE_OF.to_string(), by.to_string())?;
+        }
     }
     let mut domain = DomainModel::default();
     // The prelude's names, and `Self`, which no language takes as a type name.
@@ -773,13 +789,27 @@ pub fn build_for(
                 )?;
                 sums.push((name, &entity.id, sum));
             }
-            None => domain.records.push(RecordDecl {
-                name,
-                id: entity.id.clone(),
-                kind: RecordKind::Entity,
-                doc,
-                fields,
-            }),
+            None => {
+                let row = if fields.iter().any(|f| f.mark.is_some()) {
+                    Some(RowDecl {
+                        name: names.claim(
+                            format!("{name}Row"),
+                            format!("the row type of {}", entity.id),
+                        )?,
+                        fields: fields.clone(),
+                    })
+                } else {
+                    None
+                };
+                domain.records.push(RecordDecl {
+                    name,
+                    id: entity.id.clone(),
+                    kind: RecordKind::Entity,
+                    doc,
+                    fields: fields.into_iter().map(Field::domain).collect(),
+                    row,
+                });
+            }
         }
     }
 
@@ -801,6 +831,7 @@ pub fn build_for(
             kind: RecordKind::Dto,
             doc: doc_of(&dto.label, dto.description.as_deref()),
             fields: distinct(fields, |f| &mut f.pascal),
+            row: None,
         });
     }
 
@@ -854,6 +885,10 @@ pub fn build_for(
             column: None,
             parts,
         });
+    }
+
+    if lang == Some(Lang::Go) {
+        go::check_log_methods(&domain)?;
     }
 
     domain.obligations = obligations(model, site);
@@ -968,7 +1003,7 @@ fn sum_decl(
         format!("the row type of {}", entity.id),
     )?;
     let (tag_field, rest): (Vec<Field>, Vec<Field>) =
-        fields.into_iter().partition(|f| f.wire == tag);
+        (fields.into_iter().map(Field::domain)).partition(|f| f.wire == tag);
     let tag_field = tag_field
         .into_iter()
         .next()
@@ -1197,6 +1232,8 @@ fn field(column: &ModelColumn, ty: FieldType) -> Field {
         ty,
         nullable: column.is_nullable,
         doc,
+        mark: column.sensitivity,
+        wrapped: false,
     }
 }
 

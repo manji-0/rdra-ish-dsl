@@ -58,6 +58,7 @@ impl Emitter for EntityListCsvEmitter {
             "is_history",
             "is_tenant_scope",
             "derived_expr",
+            "sensitivity",
         ])?;
 
         let mut entities: Vec<_> = model.entities.iter().collect();
@@ -106,6 +107,7 @@ impl Emitter for EntityListCsvEmitter {
                     is_history,
                     is_tenant_scope,
                     derived_expr.as_str(),
+                    col.sensitivity.map_or("", |s| s.as_str()),
                 ])?;
             }
         }

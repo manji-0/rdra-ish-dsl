@@ -109,6 +109,7 @@ For it, `--lang ts` prints 650 lines, `--lang rust` 1,338 and `--lang go` 1,023.
   one, and takes a row too.
 - **Value sets.** Each variation and inline `Enum` (`OrderStatus`).
 - **Records.** Each entity without states, and each DTO.
+- **Marked columns.** `Sensitive<T>` ([Personal data and secrets](#personal-data-and-secrets)).
 - **Null.** A `@null` column is `T | null` (TypeScript), `Option<T>` (Rust) or `*T` (Go).
 
 ### State types
@@ -147,6 +148,44 @@ Each state type also has `<Entity>Row`, every column as stored. `fromRow` / `fro
 `OrderFromRow` turns a row into a state, or returns `InvalidRow` naming the column the state
 rules out; `toRow` turns a state back into a row. Only a transition function and `from_row`
 make a state.
+
+### Personal data and secrets
+
+A column marked [`@personal` or `@secret`](./language-reference.md#personal-data-and-secrets)
+has the type `Sensitive<T>` (`Sensitive[T]` in Go) wherever the service computes with it: state
+types, records, and the inputs and results of the use cases. A nullable one is `Sensitive<T> |
+null`, `Option<Sensitive<T>>` or `*Sensitive[T]`, so whether it holds a value still shows. The
+wrapper prints as `[REDACTED]`, and `expose` reads the value:
+
+| | TypeScript | Rust | Go |
+|---|---|---|---|
+| Wrap | `Sensitive.of(v)` | `Sensitive::new(v)` | `SensitiveOf(v)` |
+| Read | `s.expose()` | `s.expose()`, `s.into_exposed()` | `s.Expose()` |
+| `[REDACTED]` in | template strings, `console.log`, `util.inspect`, `JSON.stringify` | `Debug`; there is no `Display` | every verb of `fmt`, `log/slog`, `encoding/json` |
+
+A store and the wire need the value, so `<Entity>Row` holds it bare. An entity without states
+that has a marked column gets a row type too, and `fromRow` / `toRow` (`from_row` / `into_row`,
+`MemoFromRow` / `MemoToRow`), which cannot fail. Store the row, never the record or the state:
+their JSON holds `[REDACTED]` in TypeScript and Go. In Rust with `serde`, both go over the wire
+as their row, with the values. A DTO holds its values bare, since it is what an API sends.
+
+In Rust and Go a row and a DTO still print `[REDACTED]` for their marked columns. Some
+things the wrapper does not hide:
+
+- In TypeScript a row and a DTO are plain objects, so `console.log(row)` prints the values.
+- `JSON.stringify(row)`, and serializing a row in Rust or Go, gives the values: that is what it
+  is for.
+- Go calls no method of a value in an unexported field, so `fmt` prints the value of a
+  `Sensitive` kept in an unexported field of a struct of your own. The generated types print it
+  redacted.
+- Two wrappers in TypeScript compare by identity (`===`), and Node's `isDeepStrictEqual` calls
+  any two of them equal. Compare what `expose()` returns.
+- In Rust and Go the `InvalidValue` of a parser holds the text it refused: a mistyped
+  `birth_date` is in the error of `Date`'s parser.
+
+A primary key and a state are never marked (`check` refuses it), so the other errors,
+the events and the run marks hold no marked value. The conformance traces and the property tests
+spell the values they make up. The Verus crate keeps plain types. A model with no mark gets no `Sensitive`.
 
 ### Transition functions, dispatchers and contracts
 

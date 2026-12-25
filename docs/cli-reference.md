@@ -1845,11 +1845,11 @@ command prints `wrote <path>`.
 
 | Kind | What it writes |
 |---|---|
-| `openapi` | OpenAPI 3.0 JSON. Only APIs with both `method` and `path` become operations. `{name}` path segments are required `in: path` string parameters. `auth` `bearer` / `api_key` map to standard schemes; another value is an `apiKey` header `X-Auth` with `x-rdra-ish-auth-scheme`. `requires_permission(Api, P)` is `x-rdra-ish-requires-permission`, not `security`. DTOs are `components.schemas`. |
+| `openapi` | OpenAPI 3.0 JSON. Only APIs with both `method` and `path` become operations. `{name}` path segments are required `in: path` string parameters. `auth` `bearer` / `api_key` map to standard schemes; another value is an `apiKey` header `X-Auth` with `x-rdra-ish-auth-scheme`. `requires_permission(Api, P)` is `x-rdra-ish-requires-permission`, not `security`. DTOs are `components.schemas`; a marked field has `x-rdra-ish-sensitivity`. |
 | `asyncapi` | AsyncAPI 3.1. Each `event` is a channel and message. `raises` and `outbox` are `send` operations; `triggers` are `receive` operations listing the triggered use cases' `transitions`. An external system that raises the event is `x-publisher`; one it triggers, `x-subscriber` (each only when non-empty). Protocols, servers, and payloads are not modeled; other facts are `x-rdra-ish-*`. |
-| `dbml` | One table per `entity`, with its Enum types (one per inline Enum column, one per variation), indexes, unique sets, and a `Ref` per key (`-` for 1:1, the composite form `Ref: Stock.(bin_site, bin_shelf) > Bin.(site, shelf)`). `@check`, `@soft_delete`, `@history`, `@tenant`, and `@derived` are column notes; a table's rules are listed in its `Note` by name, label, and text (a multi-entity rule on its first entity). |
+| `dbml` | One table per `entity`, with its Enum types (one per inline Enum column, one per variation), indexes, unique sets, and a `Ref` per key (`-` for 1:1, the composite form `Ref: Stock.(bin_site, bin_shelf) > Bin.(site, shelf)`). `@check`, `@soft_delete`, `@history`, `@tenant`, `@personal`, `@secret`, and `@derived` are column notes; a table's rules are listed in its `Note` by name, label, and text (a multi-entity rule on its first entity). |
 | `sql` | SQL DDL; see [SQL export](#sql-export). |
-| `json-schema` | Draft 2020-12 definitions under `$defs` as `Dto.<id>` and `Entity.<id>`. Keys, indexes, checks, soft delete, history, tenant, and derived expressions are `x-rdra-ish-*`: `x-rdra-ish-foreign-key`, `x-rdra-ish-fk-target`, `x-rdra-ish-fk-target-column` (composite or `.references` keys), `x-rdra-ish-fk-role` (explicit `.role`), `x-rdra-ish-fk-min-children: 1`, `x-rdra-ish-version`, `x-rdra-ish-maps-to`, `x-rdra-ish-check-constraints`, `x-rdra-ish-derived`. |
+| `json-schema` | Draft 2020-12 definitions under `$defs` as `Dto.<id>` and `Entity.<id>`. Keys, indexes, checks, soft delete, history, tenant, and derived expressions are `x-rdra-ish-*`: `x-rdra-ish-foreign-key`, `x-rdra-ish-fk-target`, `x-rdra-ish-fk-target-column` (composite or `.references` keys), `x-rdra-ish-fk-role` (explicit `.role`), `x-rdra-ish-fk-min-children: 1`, `x-rdra-ish-version`, `x-rdra-ish-maps-to`, `x-rdra-ish-check-constraints`, `x-rdra-ish-derived`, `x-rdra-ish-sensitivity`. |
 | `mermaid-er` | The text of `diagram --kind er`, without `model=` in the header. |
 | `tla` | A TLA+ module and TLC config of the lifecycle and rules. See [formal-verification.md](./formal-verification.md). |
 
@@ -1887,7 +1887,7 @@ sample's script loads into SQLite and PostgreSQL 16.
   What a dialect cannot compute (a UUID in SQLite, a ULID, `@on_update(now())`) is a comment.
 - **Columns.** No `@null` is `NOT NULL`. `@default(v)` is `DEFAULT v`. `@derived` is `GENERATED
   ALWAYS AS (...)` (`STORED` in PostgreSQL, `VIRTUAL` in SQLite). `@label`, `@soft_delete`,
-  `@history`, `@tenant`, and `@derived` are comments.
+  `@history`, `@tenant`, `@personal`, `@secret`, and `@derived` are comments.
 - **Indexes.** `@index` / `@index(a, b)` is `CREATE INDEX "<Entity>_<columns>_idx"`. Each
   foreign key gets one unless the primary key, a unique set, or an `@index` starts with its
   columns.
@@ -2529,8 +2529,8 @@ only, Markdown the header and separator, JSON `[]`. **Exit codes:** `0`; `1` on 
 | `quality`, `flow`, `step`, `system`, `variation`, `screen`, `event`, `timer` | Id and label |
 | `field` | Field metadata, `Entity.column` mappings, then `screens`; see [Links](#list-links) |
 | `api` | API contract metadata: `api_id,api_label,method,path,idempotency,mode,auth_scheme`, then `request,responses,errors,permissions`; see [Links](#list-links) |
-| `dto` | DTO fields |
-| `entity` | Each column with type, PK / unique / index / FK flags, FK optionality and actions, checks, soft-delete / history / tenant markers, derived expressions |
+| `dto` | DTO fields, with the `sensitivity` of each |
+| `entity` | Each column with type, PK / unique / index / FK flags, FK optionality and actions, checks, soft-delete / history / tenant markers, derived expressions, `sensitivity` (`personal`, `secret`, or empty) |
 | `condition` | The `holds` body, the variations and state models it combines (from the body, or `combines` when there is none), and the `applies_to` targets |
 | `rule` | Every rule and condition: `kind,label,entities,rule,applies_to,site`. `kind` is `forbidden`, `invariant`, `required`, `exclusive`, `quantifier`, `after`, or `condition`; `label` is the `.label` (empty when none); `applies_to` is the use case an `after` follows or what a condition guards; `site` is `file:line` |
 | `permission-callables` | Each permission with the use cases and APIs that require it, and `UseCase->Api` paths |
@@ -2863,6 +2863,12 @@ column marked `@null` keeps its declared values as states: its row column is nul
 row whose state column is null is an `InvalidRow`. TypeScript's `parseOrderRow(value:
 unknown)` reads a row from outside, each column through its type's parser.
 
+**Marked columns.** A `@personal` or `@secret` column is `Sensitive<T>` (Go `Sensitive[T]`) in
+the state types, the records, and the inputs of the use cases, and bare in `<Entity>Row` and in
+a DTO. `Sensitive` prints as `[REDACTED]` and `expose()` reads the value. A record with such a
+column gets a `<Entity>Row` of its own. See [Personal data and
+secrets](./codegen.md#personal-data-and-secrets).
+
 The two serialize differently: a state names its variant in `kind` (`"Paid"`, the state's
 name) and has no tag column, a row holds the tag column with the model's value (`status:
 "paid"`). A result holds states, a store holds rows. An API that answers a write with the
@@ -3052,7 +3058,7 @@ without changing them. `check` and `model_hash` still describe the whole model.
 | `generator`, `model`, `check` | The rdra-ish version, the input paths as a single string, and whether `check` passed (`passed`, and `bounds` or `errors`). |
 | `model_hash` | The whole-model fingerprint, identical to `model=<hash>` in generated code (16 hexadecimal digits). |
 | `scope` | `null` for the whole-model contract. Otherwise the requested IDs as four arrays: `bucs`, `usecases`, `entities`, and `events`. |
-| `types` | Value sets (`kind: "enum"`, with `variation` and `site` for a variation), id types (`"id"`, with `entity`, and `repr`, or `fields` for a primary key over several columns), records (`"entity"` or `"dto"`, with `id`, `site`, `fields`). A field has `name` (the column as the model and the row spell it), `domain_name` (the field's name in the generated state and record types, from which each language derives its own spelling; today the same as `name`), `ident` (PascalCase), `type` (`{"kind": "scalar" \| "enum" \| "id" \| "rows", "name"}`), and `nullable`. A field of an entity record also has `primary_key` and `unique` (`@unique` on the column; a key spanning several columns is a `unique` obligation). |
+| `types` | Value sets (`kind: "enum"`, with `variation` and `site` for a variation), id types (`"id"`, with `entity`, and `repr`, or `fields` for a primary key over several columns), records (`"entity"` or `"dto"`, with `id`, `site`, `fields`). A field has `name` (the column as the model and the row spell it), `domain_name` (the field's name in the generated state and record types, from which each language derives its own spelling; today the same as `name`), `ident` (PascalCase), `type` (`{"kind": "scalar" \| "enum" \| "id" \| "rows", "name"}`), and `nullable`. A field of an entity record also has `primary_key` and `unique` (`@unique` on the column; a key spanning several columns is a `unique` obligation). A column marked `@personal` or `@secret` has `sensitivity` (`"personal"` or `"secret"`), a record with one has `row`, the name of its row type, and a function's input that the code takes as `Sensitive` has `sensitive: true`. |
 | `states` | Each state type: `name`, `entity`, `site`, `row`, `tag`, and `variants` with their `fields` and `always_null` columns. |
 | `events` | Each generated event type: `id` (the DSL event ID), `name`, `doc`, and `fields`, the id of each row the raise marks (`name`, `entity`, `type`). |
 | `usecases` | The selected use cases in model order: `id`, `label`, `site`, `kind` (`functions`, `unprinted`, or `read-only`), `actors` (the ids of the actors that perform it, whose capabilities its `Caller` takes; empty for one an event or a timer starts), and `actions`, each with its `functions`, `dispatcher`, and why it is `unprinted`. |
