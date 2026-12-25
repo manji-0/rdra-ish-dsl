@@ -1174,12 +1174,16 @@ rdra-ish verify model/ --instance-count 1 --instances Loan=3 --instances Room=3
 ### Memory limit
 <!-- constrained-by #project-manifest -->
 
-> **Known issue: the limit does not yet bound the whole process** (#237, #242, #243). It
-> bounds what the state stores are counted to hold. On macOS the process has been measured
-> past it: `verify samples/oidc-auth --instance-count 2` peaked at 1.85 times a `2GiB` limit,
-> and passed 19.5 GB at a `16GiB` limit. Until the fixes land, set `--memory` (or
-> `memory`) to about half the memory you can spare when cones stop at the limit. Runs whose
-> cones finish below it, as every sample does at the default limits, are not affected.
+> **The limit does not bound the whole process** (#237). It bounds what the state stores and
+> the symbolic engine are counted to hold, summed over the cones that run side by side. The
+> process takes more: about 100 to 200 MB whatever the limit, and what the allocator keeps of
+> freed memory. On Linux, `verify --no-prove` under `256MiB` peaked at 1.1 to 1.4 times the
+> limit on four samples (4 cores), where it went to 1.5 to 1.9 times before. There a run whose
+> count passes an eighth of the limit has the allocator return freed memory after 10 ms in
+> place of a second, for 2% to 36% more CPU time; a `MIMALLOC_PURGE_DELAY` in the
+> environment replaces that. macOS keeps the system's allocator, and was last measured before these fixes, at
+> 1.85 times a `2GiB` limit. When cones stop at the limit, leave the process about one and a
+> half times `--memory` on Linux, and twice it on macOS.
 
 | Command | Limit |
 |---|---|
@@ -1198,7 +1202,8 @@ number, `0`, and a fraction are refused.
   count, so a cone stops at the same state wherever it runs. A finished cone stays counted
   until its findings are read. `verify` gives back what a cone stopped at the limit held once
   it has read its findings. Cones run side by side, yet each stops where it would alone in
-  order: a cone that met a pool the others filled runs again alone.
+  order: a cone that met a pool the others filled runs again alone. When the finished cones
+  after it leave it too little room, they are dropped and run again after it.
 - **The symbolic engine** (`verify`). A cone's set and what the engine learned for it, and
   an S partition's stores, count in the same pool while the engine holds them: the diagram,
   saturation's memos, the projections asked, the moves learned, the relations, the

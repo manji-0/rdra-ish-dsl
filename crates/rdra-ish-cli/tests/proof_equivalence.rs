@@ -567,6 +567,7 @@ fn a_refuted_rule_left_out_changes_no_other_verdict() {
         .filter(|s| s.contains("formal-verification"));
     let (mut refuted_total, mut beside) = (0, 0);
     let log = Arc::new(Mutex::new(Vec::new()));
+    let mut ran_out_in = Vec::new();
     for sample in samples.chain(cases) {
         let Some((ts, twin)) = proving(&sample) else {
             continue;
@@ -601,7 +602,16 @@ fn a_refuted_rule_left_out_changes_no_other_verdict() {
             )
             .unwrap_or_else(|e| panic!("{sample}: {e}"))
         };
+        let before = log.lock().unwrap().len();
         let (all, left_out) = (proof(&BTreeSet::new()), proof(&refuted));
+        match log.lock().unwrap()[before..]
+            .iter()
+            .filter(|(.., r)| *r)
+            .count()
+        {
+            0 => {}
+            n => ran_out_in.push(format!("{sample}: {n}")),
+        }
         for (a, b) in all.rules.iter().zip(&left_out.rules) {
             let name = &ts.invariants()[a.inv].name;
             match refuted.contains(&a.inv) {
@@ -631,7 +641,7 @@ fn a_refuted_rule_left_out_changes_no_other_verdict() {
     );
     assert_eq!(
         ran_out, 0,
-        "a check ran out of its limit, so the verdicts compared may rest on an answer that depends on what its solver checked before"
+        "a check ran out of its limit, so the verdicts compared may rest on an answer that depends on what its solver checked before: {ran_out_in:?}"
     );
 }
 
