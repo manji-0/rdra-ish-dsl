@@ -564,9 +564,7 @@ fn types(ctx: &Ctx, why: &mut Vec<String>) -> String {
         for o in &f.outputs {
             let ty = match &o.kind {
                 OutKind::Row { ty, .. } => ty.clone(),
-                OutKind::Deleted {
-                    id: Some((t, _)), ..
-                } => t.clone(),
+                OutKind::Deleted { id: Some(key), .. } => key.ty.clone(),
                 OutKind::Deleted { id: None, .. } => continue,
             };
             fields.push(format!("    pub {}: {ty},\n", ident(&o.name)));
@@ -1027,15 +1025,12 @@ fn exec_body(
                     inits.join(", ")
                 ));
             }
-            OutKind::Deleted {
-                row,
-                id: Some((_, field)),
-            } => {
+            OutKind::Deleted { row, id: Some(key) } => {
                 fields.push(format!(
                     "            {}: {}.{},\n",
                     ident(&o.name),
                     row_name(*row),
-                    ident(&field.name)
+                    ident(&key.only().name)
                 ));
             }
             OutKind::Deleted { id: None, .. } => {

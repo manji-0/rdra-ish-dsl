@@ -410,18 +410,65 @@ fn a_derived_name_falls_back_to_an_underscore() {
 /// every language.
 #[test]
 fn a_model_with_no_port_says_why_it_has_no_contracts() {
-    let src = "entity Line \"Line\" {\n  a: Int @pk\n  b: Int @pk\n  status: Enum(open, done) @default(open)\n}\nusecase Open \"Open\"\nusecase Close \"Close\"\ncreates(Open, Line)\ntransitions(Close, Line.status, open -> done)\n";
+    let src = "entity Line \"Line\" {\n  a: Int\n  status: Enum(open, done) @default(open)\n}\nusecase Open \"Open\"\nusecase Close \"Close\"\ncreates(Open, Line)\ntransitions(Close, Line.status, open -> done)\n";
     for lang in [Lang::Rust, Lang::TypeScript, Lang::Go] {
         let out = generated_from(src, "k2.rdra", lang);
         assert!(
             out.contains(
-                "No contracts: entity Line has no one-column primary key to name its rows by."
+                "No contracts: entity Line has no primary key to name its rows by (mark its key columns @pk)."
             ),
             "{lang:?}:\n{out}"
         );
         assert!(!out.contains("CloseUseCase"), "{lang:?}");
     }
     assert!(!generated(Lang::Rust).contains("No contracts:"));
+}
+
+/// The id of a key over several columns is a type of them, taken by the contracts, unless the
+/// model declares its name; a column of it that is its parent's key has the parent's id type.
+#[test]
+fn a_key_over_several_columns_is_an_id_of_them() {
+    let src = "entity Order \"Order\" { id: Int @pk }\nentity Line \"Line\" {\n  order_id: Int\n  no: Int\n  status: Enum(open, done) @default(open)\n  @pk(order_id, no)\n}\nrelate(Line, Order, N:1).key(order_id)\nusecase Open \"Open\"\nusecase Close \"Close\"\ncreates(Open, Line)\ntransitions(Close, Line.status, open -> done)\n";
+    let rust = generated_from(src, "line.rdra", Lang::Rust);
+    assert!(
+        rust.contains("pub struct LineId {\n    /// Primary key.\n    pub order_id: OrderId,"),
+        "{rust}"
+    );
+    assert!(rust.contains("fn prepare_close(&mut self, line: LineId)"));
+    let go = generated_from(src, "line.rdra", Lang::Go);
+    assert!(go.contains("PrepareClose(line LineId)"), "{go}");
+    let ts = generated_from(src, "line.rdra", Lang::TypeScript);
+    assert!(
+        ts.contains("key: (id: LineId): string => JSON.stringify([id.order_id, id.no]),"),
+        "{ts}"
+    );
+
+    let taken = format!("{src}entity LineId \"L\" {{ id: Int @pk }}\n");
+    let rust = generated_from(&taken, "line.rdra", Lang::Rust);
+    assert!(
+        rust.contains("fn prepare_close(&mut self, line: LineKey)"),
+        "{rust}"
+    );
+}
+
+/// A write names its row by the id it leaves, so a use case that moves a column of a key over
+/// several has no contract to commit through, and the header names it.
+#[test]
+fn a_use_case_that_moves_a_key_over_several_columns_leaves_no_contracts() {
+    let src = "entity Line \"Line\" {\n  no: Int\n  side: Enum(left, right) @default(left)\n  status: Enum(open, done) @default(open)\n  @pk(no, side)\n}\nusecase Open \"Open\"\nusecase Close \"Close\"\nusecase Turn \"Turn\"\ncreates(Open, Line)\ntransitions(Close, Line.status, open -> done)\nsets(Turn, Line.side == right)\n";
+    let out = generated_from(src, "line.rdra", Lang::Rust);
+    assert!(
+        out.contains("No contracts: Turn writes Line.side, a column of its primary key."),
+        "{out}"
+    );
+    let tag = src
+        .replace("sets(Turn, Line.side == right)", "")
+        .replace("@pk(no, side)", "@pk(no, status)");
+    let out = generated_from(&tag, "line.rdra", Lang::Rust);
+    assert!(
+        out.contains("No contracts: entity Line has its state column in its primary key."),
+        "{out}"
+    );
 }
 
 /// The port and its contracts are built whenever `check` passed: one contract per use case,

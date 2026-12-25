@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Added
+
+- `codegen` covers an entity whose primary key is over several columns, as a link entity's
+  `@pk(student_id, course_id)` is. It gets an id type of the key's columns (`EnrollmentId`), in
+  TypeScript, Rust and Go, and the contracts, events, run marks and conformance traces name its
+  rows by it. One such entity used to leave the whole model with `No contracts` and no
+  `--conformance`. `--adapter`, `--pbt` and `--replay` still refuse the model, now by name.
+
 ### Fixed
 
 - The TypeScript property test of `codegen --pbt` (experimental) loads and runs with fast-check 5,

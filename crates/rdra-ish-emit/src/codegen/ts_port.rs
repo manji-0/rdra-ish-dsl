@@ -4,7 +4,7 @@
 //! `conformance::traces` writes. The contracts are async (`Promise<Result<..>>`): a TypeScript
 //! service reads its store asynchronously; the Rust and Go ones are sync.
 
-use super::conformance::{TRACES_ENV, TRACES_FORMAT};
+use super::conformance::{id_types, TRACES_ENV, TRACES_FORMAT};
 use super::ir::{DomainModel, Field, FieldType, PortArg, PortDecl, PortMethod, Scalar, Track};
 use super::probe::{Probe, ProbeWriter};
 use super::string_literal;
@@ -368,7 +368,7 @@ pub(super) fn print_port(domain: &DomainModel, out: &mut String) {
     print_conform(port, &fields, &mut p);
     print_calls(domain, port, &mut p);
     print_seed_rows(domain, port, &mut p);
-    print_abstraction(port, &mut p);
+    print_abstraction(domain, port, &mut p);
 
     // Only the readers a call or a row uses, for `noUnusedLocals`.
     for (name, text) in CONF_READERS {
@@ -784,6 +784,11 @@ function $confTry<T>(f: () => Promise<Result<T, unknown>>): Promise<Result<T, un
 
 "##,
     );
+    for a in port.methods.iter().flat_map(PortMethod::args) {
+        for id in id_types(domain, &a) {
+            print_key_reader(domain, id, p);
+        }
+    }
     p.push_str("async function $confPrepare(port: ConformancePort, call: readonly string[]): Promise<Result<Result<$ConfWrite, unknown>, string>> {\n");
     p.push_str("  const [action, ...values] = call;\n  switch (action) {\n");
     for (k, m) in port.methods.iter().enumerate() {
@@ -877,8 +882,21 @@ fn print_seed_rows(domain: &DomainModel, port: &PortDecl, p: &mut String) {
     p.push_str("    default:\n      return { ok: false, error: `no entity ${entity ?? \"\"} in this port` };\n  }\n}\n\n");
 }
 
+/// The id of type `id_ty` at `place`, in a template literal: a key over several columns is its
+/// columns, joined by `,`.
+fn id_text(domain: &DomainModel, id_ty: &str, place: &str) -> String {
+    match domain.id_parts(id_ty) {
+        Some(parts) => parts
+            .iter()
+            .map(|f| format!("${{{place}.{}}}", property(&f.wire)))
+            .collect::<Vec<_>>()
+            .join(","),
+        None => format!("${{{place}}}"),
+    }
+}
+
 /// `$confAbstract`: the store as the traces spell a state.
-pub(super) fn print_abstraction(port: &PortDecl, p: &mut String) {
+pub(super) fn print_abstraction(domain: &DomainModel, port: &PortDecl, p: &mut String) {
     // The abstraction.
     p.push_str(&doc(
         &[
@@ -890,7 +908,13 @@ pub(super) fn print_abstraction(port: &PortDecl, p: &mut String) {
     ));
     p.push_str("function $confAbstract(s: StoreSnapshot): readonly string[] {\n  const out: string[] = [];\n");
     for e in &port.entities {
-        let mut line = format!("{} ${{row.{}}}", e.entity, property(&e.id.wire));
+        let id: Vec<String> = e
+            .key
+            .parts
+            .iter()
+            .map(|f| format!("${{row.{}}}", property(&f.wire)))
+            .collect();
+        let mut line = format!("{} {}", e.entity, id.join(","));
         for (field, how) in &e.tracked {
             line.push_str(&format!(" {}=${{{}}}", field.wire, abstracted(field, *how)));
         }
@@ -902,10 +926,11 @@ pub(super) fn print_abstraction(port: &PortDecl, p: &mut String) {
     }
     for r in &port.runs {
         p.push_str(&format!(
-            "  for (const m of s.{}) {{\n    out.push(`mark {} {} ${{m.id}} ${{m.step}}`);\n  }}\n",
+            "  for (const m of s.{}) {{\n    out.push(`mark {} {} {} ${{m.step}}`);\n  }}\n",
             property(&r.field),
             r.usecase,
-            r.entity
+            r.entity,
+            id_text(domain, &r.id_ty, "m.id")
         ));
     }
     for ev in &port.events {
@@ -919,10 +944,14 @@ pub(super) fn print_abstraction(port: &PortDecl, p: &mut String) {
         ));
         for (field, _) in tracked {
             p.push_str(&format!(
-                "    out.push(`raised {} {} ${{ev.{}}}`);\n",
+                "    out.push(`raised {} {} {}`);\n",
                 ev.ty,
                 field.entity,
-                property(&field.name)
+                id_text(
+                    domain,
+                    &field.id_ty,
+                    &format!("ev.{}", property(&field.name))
+                )
             ));
         }
         p.push_str("  }\n");
@@ -978,6 +1007,30 @@ function $confNullable<T>(read: (text: string) => Result<T, string>): (text: str
     ),
 ];
 
+/// `$conf<Id>`: the reader of an id of a key over several columns, one value in the traces: its
+/// columns, joined by `,`. Nothing for another id, or one printed already.
+fn print_key_reader(domain: &DomainModel, id: &str, p: &mut String) {
+    let head = format!("function $conf{id}(text: string)");
+    let Some(parts) = domain.id_parts(id).filter(|_| !p.contains(&head)) else {
+        return;
+    };
+    p.push_str(&format!(
+        "{head}: Result<{id}, string> {{\n  const values = text.split(\",\");\n"
+    ));
+    let mut fields = Vec::new();
+    for (i, f) in parts.iter().enumerate() {
+        p.push_str(&format!(
+            "  const $a{i} = $confArg(values, {i}, {});\n  if (!$a{i}.ok) {{\n    return $a{i};\n  }}\n",
+            reader(domain, &f.ty, f.nullable)
+        ));
+        fields.push(format!("{}: $a{i}.value", property(&f.wire)));
+    }
+    p.push_str(&format!(
+        "  return {{ ok: true, value: {{ {} }} }};\n}}\n\n",
+        fields.join(", ")
+    ));
+}
+
 /// The reader of a value of `ty` from the traces' text: `(text: string) => Result<T, string>`.
 fn reader(domain: &DomainModel, ty: &FieldType, nullable: bool) -> String {
     let read = match ty {
@@ -986,6 +1039,7 @@ fn reader(domain: &DomainModel, ty: &FieldType, nullable: bool) -> String {
         FieldType::Scalar(Scalar::String) => "$confText($string)".to_string(),
         FieldType::Scalar(s) => format!("$confText({}.parse)", s.name()),
         FieldType::Enum(name) => format!("$confText({name}.parse)"),
+        FieldType::Id(name) if domain.id_parts(name).is_some() => format!("$conf{name}"),
         FieldType::Id(name) => {
             let repr = domain.id_repr(name);
             if repr == Scalar::Int {

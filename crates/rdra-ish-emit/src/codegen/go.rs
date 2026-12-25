@@ -9,7 +9,8 @@ use rdra_ish_core::model::SetValue;
 use std::collections::BTreeSet;
 
 use super::ir::{
-    DomainModel, Field, FieldType, FnDecl, InputType, RecordKind, Scalar, SumDecl, VariantDecl,
+    DomainModel, Field, FieldType, FnDecl, InputType, RecordKind, RowKey, Scalar, SumDecl,
+    VariantDecl,
 };
 use super::{header_lines, obligation_lines, one_line, string_literal, Options};
 
@@ -536,6 +537,10 @@ fn print_ids(domain: &DomainModel, out: &mut String) {
     }
     out.push_str("// ── Ids ──\n\n");
     for id in &domain.ids {
+        if !id.parts.is_empty() {
+            print_key(id, out);
+            continue;
+        }
         let repr = scalar(id.repr);
         out.push_str(&doc(
             &id.name,
@@ -565,6 +570,58 @@ fn print_ids(domain: &DomainModel, out: &mut String) {
                 id.name, base
             ));
         }
+    }
+}
+
+/// The id of a key over several columns: a comparable struct of them, so it is a map key.
+fn print_key(id: &super::ir::IdDecl, out: &mut String) {
+    out.push_str(&doc(
+        &id.name,
+        &[format!(
+            "is the id of entity {}: the columns of its primary key.",
+            id.entity
+        )],
+        "",
+    ));
+    let mut lines = Vec::new();
+    for field in &id.parts {
+        field_lines(
+            &mut lines,
+            &field.doc,
+            field.pascal.clone(),
+            value_type(&field.ty, field.nullable),
+            Some(&field.wire),
+        );
+    }
+    out.push_str(&struct_decl(&id.name, &lines));
+}
+
+/// The id `key` of a row whose fields `read` reads: its key column, or a literal of the key's
+/// struct.
+pub(super) fn key_of(key: &RowKey, read: impl Fn(&Field) -> String) -> String {
+    key.column().map_or_else(
+        || {
+            let parts: Vec<String> = key
+                .parts
+                .iter()
+                .map(|f| format!("{}: {}", f.pascal, read(f)))
+                .collect();
+            format!("{}{{{}}}", key.ty, parts.join(", "))
+        },
+        &read,
+    )
+}
+
+/// Whether the id `key` of a row whose fields `read` reads is not the id at `id`.
+fn key_differs(key: &RowKey, read: impl Fn(&Field) -> String, id: &str) -> String {
+    match key.column() {
+        Some(f) => format!("{} != {id}", read(f)),
+        None => key
+            .parts
+            .iter()
+            .map(|f| format!("{} != {id}.{}", read(f), f.pascal))
+            .collect::<Vec<_>>()
+            .join(" || "),
     }
 }
 
@@ -1083,9 +1140,10 @@ fn print_result(f: &FnDecl, out: &mut String) {
             OutKind::Row { ty, .. } => {
                 lines.push(Line::Cells(vec![super::type_ident(&o.name), ty.clone()]))
             }
-            OutKind::Deleted {
-                id: Some((ty, _)), ..
-            } => lines.push(Line::Cells(vec![super::type_ident(&o.name), ty.clone()])),
+            OutKind::Deleted { id: Some(key), .. } => lines.push(Line::Cells(vec![
+                super::type_ident(&o.name),
+                key.ty.clone(),
+            ])),
             OutKind::Deleted { id: None, .. } => {}
         }
     }
@@ -1240,7 +1298,7 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
             }
             ArgCheck::EventRow {
                 row: r,
-                field,
+                key,
                 event_field,
                 message,
             } => {
@@ -1250,24 +1308,24 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
                     .map(|e| local(&e.name))
                     .unwrap_or_default();
                 (
-                    format!(
-                        "{} != {ev}.{}",
-                        acc(*r, field),
-                        super::type_ident(event_field)
+                    key_differs(
+                        key,
+                        |f| acc(*r, f),
+                        &format!("{ev}.{}", super::type_ident(event_field)),
                     ),
                     message,
                 )
             }
             ArgCheck::MarkRow {
                 row: r,
-                field,
+                key,
                 mark,
                 message,
             } => (
-                format!(
-                    "{} != {}.Id",
-                    acc(*r, field),
-                    local(&f.marks_in[*mark].name)
+                key_differs(
+                    key,
+                    |f| acc(*r, f),
+                    &format!("{}.Id", local(&f.marks_in[*mark].name)),
                 ),
                 message,
             ),
@@ -1413,11 +1471,11 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
             }
             OutKind::Deleted {
                 row: r,
-                id: Some((_, field)),
+                id: Some(key),
             } => parts.push(format!(
                 "{}: {}",
                 super::type_ident(&o.name),
-                acc(*r, field)
+                key_of(key, |f| acc(*r, f))
             )),
             OutKind::Deleted { id: None, .. } => {}
         }
@@ -1437,10 +1495,22 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
             super::type_ident(&o.expected_name())
         ));
     }
-    let source = |s: &super::ir::MarkSource| match s {
+    let part = |s: &super::ir::MarkSource| match s {
         super::ir::MarkSource::Row { row: r, field } => acc(*r, field),
         super::ir::MarkSource::Input(i) => input(*i),
         super::ir::MarkSource::Mark(k) => format!("{}.Id", local(&f.marks_in[*k].name)),
+        super::ir::MarkSource::Lit { lit, ty } => lit_go(lit, ty),
+        super::ir::MarkSource::Key { .. } => unreachable!("a column of a key is no key"),
+    };
+    let source = |s: &super::ir::MarkSource| match s {
+        super::ir::MarkSource::Key { ty, parts } => {
+            let parts: Vec<String> = parts
+                .iter()
+                .map(|(f, s)| format!("{}: {}", f.pascal, part(s)))
+                .collect();
+            format!("{ty}{{{}}}", parts.join(", "))
+        }
+        one => part(one),
     };
     for m in &f.marks_out {
         parts.push(format!(

@@ -101,7 +101,12 @@ For it, `--lang ts` prints 650 lines, `--lang rust` 1,338 and `--lang go` 1,023.
 - **Scalars.** `Money`, `Decimal`, `Date` and `DateTime` are opaque. They are made only by
   parsing text of the right shape; other text is `InvalidValue`. A project may replace them.
 - **Ids.** Each entity with a one-column primary key gets an id type (`OrderId`). A key
-  column takes its parent's id type.
+  column takes its parent's id type. A primary key over several columns gets an id type of
+  them: `@pk(student_id, course_id)` on `Enrollment` gives `EnrollmentId`, a struct with
+  `student_id: StudentId` and `course_id: CourseId` (`EnrollmentKey` when the model declares
+  `EnrollmentId` itself). Contracts, events, run marks and `StoredId` name the row by it. In
+  Rust and Go it is a map key as it is; in TypeScript, `EnrollmentId.key(id)` is its text for
+  one, and takes a row too.
 - **Value sets.** Each variation and inline `Enum` (`OrderStatus`).
 - **Records.** Each entity without states, and each DTO.
 - **Null.** A `@null` column is `T | null` (TypeScript), `Option<T>` (Rust) or `*T` (Go).
@@ -232,8 +237,11 @@ its actions has:
 - **Events.** It raises or handles a counted event (`triggers(..).counted(k)`); two events
   order one step; an event guard has another form than an equality on a row the step takes;
   it raises an event without marking its row; or it raises an event or keeps a run mark on
-  an entity with no one-column key, or on a created row with no id input.
-- **Keys and links.** A key over several columns; a key between rows an earlier step wrote
+  an entity with no primary key, on one whose key over several columns holds an `Enum`,
+  `Bool` or `Int` column the system tracks, or on a created row whose id the call does not
+  give.
+- **Keys and links.** A foreign key over several columns, to a parent whose primary key is;
+  a key between rows an earlier step wrote
   (their marks carry ids, not keys); a link guard on a column that is not a key, on a created
   row, or with no `links` line.
 - **Writes.** A choice among some, not all, values of a column (a choice among all of them is
@@ -514,10 +522,16 @@ the moves and 16 seeded at a reached state) and `seed` empties the store each ti
   ordering comparison, entity whose key is not one `Int` column, list argument, or input
   other than a row's id. Verus may also reject a model in scope: a rule that holds but
   is not inductive with the key lemmas alone fails its preservation lemma.
-- The contracts and the conformance port need every entity to have a one-column primary
-  key that is not `Bool`. For another model the code has no contracts, its header says
+- The contracts and the conformance port need every entity to have a primary key. It is not
+  one `Bool` column, a key over several columns does not hold the state column, and no use
+  case writes a column of one. For another model the code has no contracts, its header says
   `No contracts: <why>`, and `--conformance` fails with `no conformance harness for this
   model`.
+- The model adapter (`--adapter`), the property tests (`--pbt`) and `--replay` name a row by
+  one value. They refuse a model with a primary key over several columns and name the entity.
+- The traces do not call a use case that creates a row with a key over several columns after
+  a row with that key was deleted. The verified model creates no row twice, but such a key
+  names a fact that may hold again (a student enrolls, withdraws, and enrolls again).
 - Use cases outside the printed vocabulary get no function (see
   [Transition functions](#transition-functions-dispatchers-and-contracts)).
 - The Rust contracts are synchronous. An async service implements them on a small adapter

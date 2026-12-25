@@ -2682,7 +2682,8 @@ reachable row of a state holds present (or null) with no rule saying so, printed
 as one no use case writes).
 
 **Types.** The scalars a project may replace (`Money`, `Decimal`, `Date`, `DateTime`), an id
-type per entity with a one-column primary key, each variation and inline `Enum` as a value
+type per entity with a primary key (a struct of the columns when there are several), each
+variation and inline `Enum` as a value
 set, and each entity and DTO as a record. A key column takes its parent's id type; a `@null`
 column is `T | null`, `Option<T>`, or `*T`. Ids and scalars are opaque and made only by parsing:
 `OrderId.parse(1)` / `OrderId::from(7)` / `ParseOrderId`, `"12.50".parse::<Money>()`,
@@ -2807,7 +2808,8 @@ still forges one); a Go interface with an unexported method only those capabilit
 made valid only by `Issue<Actor>Capability()`. Go cannot forbid the zero value or a nil
 caller; `Valid()` and `CallerValid(by)` report them. Whether the code that calls `issue`
 authenticated the actor is not checked. The contracts name rows by their key, so they need
-every entity to have a one-column primary key that is not `Bool`. When the conformance port
+every entity to have a primary key; [codegen.md](codegen.md#known-limitations) names the keys
+they do not cover. When the conformance port
 cannot be built for the model (chiefly for that key), the header says `No contracts: <why>`,
 the output has no contracts, entry points, callers, or conformance port (the functions, rule
 checks and dispatchers stay), `check --code` has no contract to check the service against,
@@ -2901,7 +2903,7 @@ without changing them. `check` and `model_hash` still describe the whole model.
 | `generator`, `model`, `check` | The rdra-ish version, the input paths as a single string, and whether `check` passed (`passed`, and `bounds` or `errors`). |
 | `model_hash` | The whole-model fingerprint, identical to `model=<hash>` in generated code (16 hexadecimal digits). |
 | `scope` | `null` for the whole-model contract. Otherwise the requested IDs as four arrays: `bucs`, `usecases`, `entities`, and `events`. |
-| `types` | Value sets (`kind: "enum"`, with `variation` and `site` for a variation), id types (`"id"`, with `entity` and `repr`), records (`"entity"` or `"dto"`, with `id`, `site`, `fields`). A field has `name` (the column as the model and the row spell it), `domain_name` (the field's name in the generated state and record types, from which each language derives its own spelling; today the same as `name`), `ident` (PascalCase), `type` (`{"kind": "scalar" \| "enum" \| "id" \| "rows", "name"}`), and `nullable`. A field of an entity record also has `primary_key` and `unique` (`@unique` on the column; a key spanning several columns is a `unique` obligation). |
+| `types` | Value sets (`kind: "enum"`, with `variation` and `site` for a variation), id types (`"id"`, with `entity`, and `repr`, or `fields` for a primary key over several columns), records (`"entity"` or `"dto"`, with `id`, `site`, `fields`). A field has `name` (the column as the model and the row spell it), `domain_name` (the field's name in the generated state and record types, from which each language derives its own spelling; today the same as `name`), `ident` (PascalCase), `type` (`{"kind": "scalar" \| "enum" \| "id" \| "rows", "name"}`), and `nullable`. A field of an entity record also has `primary_key` and `unique` (`@unique` on the column; a key spanning several columns is a `unique` obligation). |
 | `states` | Each state type: `name`, `entity`, `site`, `row`, `tag`, and `variants` with their `fields` and `always_null` columns. |
 | `events` | Each generated event type: `id` (the DSL event ID), `name`, `doc`, and `fields`, the id of each row the raise marks (`name`, `entity`, `type`). |
 | `usecases` | The selected use cases in model order: `id`, `label`, `site`, `kind` (`functions`, `unprinted`, or `read-only`), `actors` (the ids of the actors that perform it, whose capabilities its `Caller` takes; empty for one an event or a timer starts), and `actions`, each with its `functions`, `dispatcher`, and why it is `unprinted`. |

@@ -82,12 +82,48 @@ pub struct EnumDecl {
     pub values: Vec<EnumValue>,
 }
 
-/// The id of an entity with a one-column primary key.
+/// The id of an entity: of its one-column primary key, or of a key over several columns.
 #[derive(Clone, Debug)]
 pub struct IdDecl {
     pub name: String,
     pub entity: String,
+    /// What a one-column key holds; `String` for a key over several columns, whose id is
+    /// `parts`.
     pub repr: Scalar,
+    /// The columns of a key over several columns, in key order, as the row type has them: the
+    /// id is a struct of them. Empty for a one-column key, whose column has the id type.
+    pub parts: Vec<Field>,
+}
+
+/// How a row names itself: its id type and the columns that hold the id.
+#[derive(Clone, Debug)]
+pub struct RowKey {
+    /// The id type.
+    pub ty: String,
+    /// One column, whose type is `ty`; or the columns of the struct `ty`, in key order.
+    pub parts: Vec<Field>,
+}
+
+impl RowKey {
+    /// The one column that holds the id; `None` for a key over several columns.
+    pub fn column(&self) -> Option<&Field> {
+        match self.parts.as_slice() {
+            [one] => Some(one),
+            _ => None,
+        }
+    }
+
+    /// Whether the column `wire` is part of the key.
+    pub fn has(&self, wire: &str) -> bool {
+        self.parts.iter().any(|f| f.wire == wire)
+    }
+
+    /// The id column, for the outputs that take one-column keys alone and refuse any other
+    /// model first ([`DomainModel::composite_key`]).
+    pub fn only(&self) -> &Field {
+        self.column()
+            .expect("an output that covers one-column keys alone refuses the others first")
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -417,6 +453,13 @@ pub enum MarkSource {
     Input(usize),
     /// The id of a mark argument, advanced to this step.
     Mark(usize),
+    /// A column of a created row's key over several that the use case sets itself.
+    Lit { lit: Lit, ty: FieldType },
+    /// An id of a key over several columns: its type, and where each column comes from.
+    Key {
+        ty: String,
+        parts: Vec<(Field, MarkSource)>,
+    },
 }
 
 /// A row the function reads: a row it writes, or a parent it links a child to.
@@ -459,7 +502,8 @@ pub enum ArgCheck {
     /// The row is the one the event argument was raised on.
     EventRow {
         row: usize,
-        field: Field,
+        /// The columns that hold the id: the row's own key, or its key to the event's row.
+        key: RowKey,
         event_field: String,
         message: String,
     },
@@ -467,7 +511,7 @@ pub enum ArgCheck {
     /// case that reads an earlier step's row takes it beside its mark.
     MarkRow {
         row: usize,
-        field: Field,
+        key: RowKey,
         mark: usize,
         message: String,
     },
@@ -794,10 +838,7 @@ pub enum OutKind {
         always_null: Vec<String>,
     },
     /// A deleted row: the result names its id, when its entity has an id type.
-    Deleted {
-        row: usize,
-        id: Option<(String, Field)>,
-    },
+    Deleted { row: usize, id: Option<RowKey> },
 }
 
 /// What a field of an output row holds.
@@ -984,6 +1025,45 @@ impl DomainModel {
     /// The error type of the use case `usecase`.
     pub fn error_of(&self, usecase: &str) -> Option<&UseCaseErrorDecl> {
         self.errors.iter().find(|e| e.usecase == usecase)
+    }
+
+    /// The columns of the id type `id` when it is a key over several columns.
+    pub fn id_parts(&self, id: &str) -> Option<&[Field]> {
+        self.ids
+            .iter()
+            .find(|i| i.name == id && !i.parts.is_empty())
+            .map(|i| i.parts.as_slice())
+    }
+
+    /// The key of `entity` over `fields`, the columns of its row type or of a state.
+    pub fn row_key(&self, entity: &str, fields: &[Field]) -> Option<RowKey> {
+        let id = self.ids.iter().find(|i| i.entity == entity)?;
+        let parts = if id.parts.is_empty() {
+            vec![fields
+                .iter()
+                .find(|f| f.ty == FieldType::Id(id.name.clone()))?
+                .clone()]
+        } else {
+            id.parts
+                .iter()
+                .map(|p| fields.iter().find(|f| f.wire == p.wire).cloned())
+                .collect::<Option<_>>()?
+        };
+        Some(RowKey {
+            ty: id.name.clone(),
+            parts,
+        })
+    }
+
+    /// The first entity of the port whose key is over several columns: what the model
+    /// adapter, the property tests and `--replay`, which name a row by one value, do not
+    /// cover yet.
+    pub fn composite_key(&self) -> Option<&str> {
+        self.port
+            .iter()
+            .flat_map(|p| &p.entities)
+            .find(|e| e.key.column().is_none())
+            .map(|e| e.entity.as_str())
     }
 
     /// The representation of the id type `id`; `Int` when the model declares no such id.
@@ -1189,8 +1269,8 @@ pub struct PortEntity {
     pub field: String,
     /// The row type: `<Entity>Row` of a state type, or the entity's record.
     pub ty: String,
-    /// The primary key column.
-    pub id: Field,
+    /// The primary key.
+    pub key: RowKey,
     /// Every column of the row type, in order.
     pub columns: Vec<Field>,
     /// The columns the transition system tracks, in column order, and how.

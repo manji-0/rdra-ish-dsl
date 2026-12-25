@@ -76,6 +76,9 @@ fn print(
             "--pbt needs the conformance harness (--conformance)".to_string()
         ]);
     };
+    if let Some(entity) = domain.composite_key() {
+        return Err(vec![super::ts_pbt::composite(entity)]);
+    }
     let left_out = unsupported(domain, port);
     if port
         .methods
@@ -203,7 +206,7 @@ fn print_model(
             "\tfor _, r := range rows.{} {{\n\t\tpbtM.t[{}][r.{}] = r\n\t}}\n",
             type_ident(&e.entity),
             string_literal(&e.entity),
-            e.id.pascal
+            e.key.only().pascal
         ));
     }
     for ev in &port.events {

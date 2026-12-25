@@ -28,6 +28,9 @@ pub fn generate(
             "--pbt needs the conformance harness (--conformance)".to_string()
         ]);
     };
+    if let Some(entity) = domain.composite_key() {
+        return Err(vec![super::ts_pbt::composite(entity)]);
+    }
     let left_out = unsupported(domain, port);
     if port
         .methods
@@ -69,7 +72,7 @@ pub fn generate(
     out.push_str("}\n\n");
     out.push_str(CONF_HELPERS);
     super::rust_port::print_calls(domain, port, &mut out);
-    super::rust_port::print_abstraction(port, &mut out);
+    super::rust_port::print_abstraction(domain, port, &mut out);
     print_model(domain, port, &skip, &mut out);
     print_actions(domain, port, &skip, &mut out);
     out.push_str(RUNTIME);
@@ -188,7 +191,7 @@ fn print_model(
         out.push_str(&format!(
             "    t_{}: ::std::collections::BTreeMap<{}, {}>,\n",
             e.field,
-            field_type(&e.id.ty),
+            field_type(&e.key.only().ty),
             e.ty
         ));
     }
@@ -276,7 +279,7 @@ fn print_model(
             "            {stored_row}::{}(r) => {{\n                self.t_{}.insert({}, r);\n            }}\n",
             stored_case(domain, &e.entity, &e.ty),
             e.field,
-            clone_id(domain, &e.id.ty, &format!("r.{}", ident(&e.id.wire)))
+            clone_id(domain, &e.key.only().ty, &format!("r.{}", ident(&e.key.only().wire)))
         ));
     }
     out.push_str("            _ => {}\n        }\n    }\n\n");
@@ -332,7 +335,11 @@ fn print_model(
             "        for r in rows.{} {{\n            self.t_{}.insert({}, r);\n        }}\n",
             ident(&e.field),
             e.field,
-            clone_id(domain, &e.id.ty, &format!("r.{}", ident(&e.id.wire)))
+            clone_id(
+                domain,
+                &e.key.only().ty,
+                &format!("r.{}", ident(&e.key.only().wire))
+            )
         ));
     }
     for e in &port.events {

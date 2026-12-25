@@ -4,7 +4,7 @@
 
 use super::super::ir::{DomainModel, FnDecl};
 use super::super::string_literal;
-use super::super::ts::{doc1, fn_name, property};
+use super::super::ts::{doc1, fn_name, key_of, property};
 use super::{items, model, name, Item, Model};
 
 pub(in crate::codegen) fn print(domain: &DomainModel, out: &mut String) {
@@ -27,12 +27,12 @@ pub(in crate::codegen) fn print(domain: &DomainModel, out: &mut String) {
     out.push_str("// ── Commit: what a result writes ──\n\n");
 
     out.push_str(&doc1(
-        "One row a commit writes, only where the row is still what `expected` names: when it is not, the commit writes nothing and the call is NotEnabled. A put stores the row (inserts it when `expected` is absent, else updates it); a delete removes it. `id` is null for an entity with no one-column key.",
+        "One row a commit writes, only where the row is still what `expected` names: when it is not, the commit writes nothing and the call is NotEnabled. A put stores the row (inserts it when `expected` is absent, else updates it); a delete removes it. `id` is null for an entity with no primary key.",
     ));
     let mut cases = Vec::new();
     for s in &m.stored {
         let entity = string_literal(s.entity);
-        let id = s.key.map_or("null", |(ty, _)| ty);
+        let id = s.key.as_ref().map_or("null", |k| k.ty.as_str());
         cases.push(format!(
             "Readonly<{{ kind: \"put\"; entity: {entity}; id: {id}; row: {}; expected: ExpectedSource }}>",
             s.row
@@ -157,8 +157,8 @@ fn companion(
                     None => value,
                 };
                 lets.push_str(&format!("    const {local} = {row};\n"));
-                let id = s.key.map_or("null".to_string(), |(_, k)| {
-                    format!("{local}.{}", property(&k.wire))
+                let id = s.key.as_ref().map_or("null".to_string(), |k| {
+                    key_of(k, |f| format!("{local}.{}", property(&f.wire)))
                 });
                 rows.push(format!(
                     "{{ kind: \"put\", entity: {}, id: {id}, row: {local}, expected: r.{} }}",
@@ -172,7 +172,7 @@ fn companion(
                 stored,
             } => {
                 let s = &m.stored[stored];
-                let id = match (field, s.key) {
+                let id = match (field, &s.key) {
                     (Some(field), Some(_)) => format!("r.{}", property(&field)),
                     _ => "null".to_string(),
                 };

@@ -7,7 +7,7 @@ pub(super) mod go;
 pub(super) mod rust;
 pub(super) mod ts;
 
-use super::ir::{DomainModel, Field, FieldType, FnDecl, OutKind, RecordKind, SumDecl};
+use super::ir::{DomainModel, Field, FnDecl, OutKind, RecordKind, RowKey, SumDecl};
 
 /// The names the commit part declares, claimed after the model's names (`_` appended on a
 /// collision): the types, Rust's trait and error, Go's interface, and the helper.
@@ -54,9 +54,8 @@ pub(super) struct Stored<'d> {
     pub row: &'d str,
     /// The sum of a state type, `None` for a record.
     pub sum: Option<&'d SumDecl>,
-    /// The id type and the row field that holds it; `None` when the entity has no
-    /// one-column key.
-    pub key: Option<(&'d str, &'d Field)>,
+    /// The id type and the row fields that hold it; `None` when the entity has no primary key.
+    pub key: Option<RowKey>,
 }
 
 /// The run marks of one split use case on one entity.
@@ -122,18 +121,7 @@ pub(super) fn shape(items: &[Item]) -> Vec<String> {
 
 /// The entities, marks, and events of `domain`.
 pub(super) fn model<'d>(domain: &'d DomainModel) -> Model<'d> {
-    fn key<'d>(
-        domain: &'d DomainModel,
-        entity: &str,
-        fields: &'d [Field],
-    ) -> Option<(&'d str, &'d Field)> {
-        let id = domain.ids.iter().find(|i| i.entity == entity)?;
-        let field = fields
-            .iter()
-            .find(|f| f.ty == FieldType::Id(id.name.clone()))?;
-        Some((id.name.as_str(), field))
-    }
-    let key = |entity: &str, fields: &'d [Field]| key(domain, entity, fields);
+    let key = |entity: &str, fields: &[Field]| domain.row_key(entity, fields);
     let mut stored: Vec<Stored<'_>> = domain
         .records
         .iter()

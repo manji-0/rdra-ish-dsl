@@ -6,13 +6,14 @@ use rdra_ish_core::model::LinkKind;
 
 use super::*;
 use crate::codegen::ir::{
-    Ceiling, Chosen, EventIn, MarkDecl, MarkIn, MarkOut, MarkSource, RaisedEvent,
+    Ceiling, Chosen, EventIn, MarkDecl, MarkIn, MarkOut, MarkSource, RaisedEvent, RowKey,
 };
 
 /// What every combination of one action shares.
 pub(super) struct ActionCx<'a> {
     pub(super) model: &'a SemanticModel,
     pub(super) ts: &'a TransitionSystem,
+    pub(super) domain: &'a DomainModel,
     pub(super) action: &'a Action,
     pub(super) declared: &'a BTreeMap<String, Declared<'a>>,
     pub(super) raises: &'a [String],
@@ -75,8 +76,8 @@ pub(super) fn function(
     let targets = cx.targets(&outputs);
     let (conditions, elems) = f.conditions(&targets, &mut inputs, &mut checks)?;
     f.raised_on_checks(&mut checks)?;
-    let raised = f.raised(&effects.raised_at, &inputs)?;
-    let marks_out = f.marks_out(&effects.runs, &inputs, marks)?;
+    let raised = f.raised(&effects.raised_at, &inputs, &outputs)?;
+    let marks_out = f.marks_out(&effects.runs, &inputs, &outputs, marks)?;
     let chosen = f.chosen();
     Ok(FnDecl {
         name: name.to_string(),
@@ -138,6 +139,43 @@ struct Effects {
 /// `(param, event field holding its id)` per row an event was raised on.
 type RaisedOn = Vec<(usize, String)>;
 
+/// The id of the row the step creates at param `p`, by its key over several columns: where
+/// `outputs` takes each column from. `None` when one is not an input, a parent's id or a value.
+fn created_key(p: usize, key: &RowKey, outputs: &[RowOut]) -> Option<MarkSource> {
+    let fields = outputs.iter().find_map(|o| match &o.kind {
+        OutKind::Row { fields, .. } if o.param == p => Some(fields),
+        _ => None,
+    })?;
+    let parts = key
+        .parts
+        .iter()
+        .map(|part| {
+            let (_, assigned) = fields.iter().find(|(t, _)| t.wire == part.wire)?;
+            let source = match assigned {
+                Assigned::Input { input, wrap: false } => MarkSource::Input(*input),
+                Assigned::ParentId {
+                    row,
+                    field,
+                    wrap: false,
+                } => MarkSource::Row {
+                    row: *row,
+                    field: field.clone(),
+                },
+                Assigned::Lit { lit, wrap: false } => MarkSource::Lit {
+                    lit: lit.clone(),
+                    ty: part.ty.clone(),
+                },
+                _ => return None,
+            };
+            Some((part.clone(), source))
+        })
+        .collect::<Option<_>>()?;
+    Some(MarkSource::Key {
+        ty: key.ty.clone(),
+        parts,
+    })
+}
+
 /// The state and type a written row ends in.
 struct Target {
     ty: String,
@@ -154,13 +192,22 @@ impl ActionCx<'_> {
             .clone()
     }
 
-    /// The id type and id field of an entity, which a run mark holds.
-    fn id_of(&self, entity: &str) -> Option<(String, Field)> {
+    /// How a row of `entity` names itself in a run mark or an event. A key over several
+    /// columns is one only when the system tracks no column of it but its keys to parents: a
+    /// deleted row's mark or raise outlives what the state holds of the row.
+    fn id_of(&self, entity: &str) -> Option<RowKey> {
         let fields = match self.declared.get(entity)? {
             Declared::Record(r) => &r.fields,
             Declared::Sum(s) => &s.row_fields,
         };
-        declared_id(entity, fields)
+        let key = self.domain.row_key(entity, fields)?;
+        let tracked = |f: &Field| {
+            self.ts.var_ids().any(|v| {
+                matches!(&self.ts.var(v).kind, VarKind::Column { entity: e, column, .. }
+                    if self.ts.entity(*e).id == entity && *column == f.wire)
+            })
+        };
+        (key.column().is_some() || !key.parts.iter().any(tracked)).then_some(key)
     }
 
     /// Declares the mark of `entity` at `step` in `marks`; returns its type.
@@ -197,10 +244,10 @@ impl ActionCx<'_> {
         for (p, param) in self.action.params.iter().enumerate() {
             if let ParamRole::Earlier { step } = param.role {
                 let entity = self.entity_id(p);
-                let (id_ty, _) = self
-                    .id_of(&entity)
-                    .ok_or_else(|| unsupported("a run mark on an entity with no one-column key"))?;
-                let ty = self.declare_mark(marks, &entity, step, id_ty);
+                let key = self.id_of(&entity).ok_or_else(|| {
+                    unsupported("a run mark on an entity with no key to name its row by")
+                })?;
+                let ty = self.declare_mark(marks, &entity, step, key.ty);
                 mark_of.insert(p, marks_in.len());
                 marks_in.push(MarkIn {
                     name: fresh(format!("{}_mark", snake(&entity)), taken),
@@ -254,7 +301,7 @@ impl ActionCx<'_> {
             let entity = self.entity_id(usize::from(*p));
             if self.id_of(&entity).is_none() {
                 return Err(unsupported(
-                    "an event raised on an entity with no one-column key",
+                    "an event raised on an entity with no key to name its row by",
                 ));
             }
             raised_on.push((usize::from(*p), format!("{}_id", snake(&entity))));
@@ -798,20 +845,31 @@ impl Frame<'_> {
     fn mark_source(
         &self,
         p: usize,
-        id_field: &Field,
+        key: &RowKey,
         inputs: &[FnInput],
+        outputs: &[RowOut],
         no_input: &str,
     ) -> Result<MarkSource, Skip> {
         if let Some(m) = self.mark_of.get(&p) {
             return Ok(MarkSource::Mark(*m));
         }
         if let Some(r) = self.row_of.get(&p) {
-            return Ok(MarkSource::Row {
+            let part = |f: &Field| MarkSource::Row {
                 row: *r,
-                field: id_field.clone(),
+                field: f.clone(),
+            };
+            return Ok(match key.column() {
+                Some(id) => part(id),
+                None => MarkSource::Key {
+                    ty: key.ty.clone(),
+                    parts: key.parts.iter().map(|f| (f.clone(), part(f))).collect(),
+                },
             });
         }
         // Neither a mark nor a row: a created row.
+        let Some(id_field) = key.column() else {
+            return created_key(p, key, outputs).ok_or_else(|| unsupported(no_input));
+        };
         let name = input_name(&self.cx.entity_id(p), &id_field.wire);
         let i = inputs
             .iter()
@@ -840,7 +898,7 @@ impl Frame<'_> {
             let entity = self.cx.entity_id(p);
             if effects.deleted.contains(&p) {
                 let r = self.row_of[&p];
-                let id = declared_id(&entity, &self.picked[p].fields);
+                let id = self.cx.domain.row_key(&entity, &self.picked[p].fields);
                 outputs.push(RowOut {
                     name: format!("deleted_{}", snake(&entity)),
                     param: p,
@@ -1535,7 +1593,10 @@ impl Frame<'_> {
                 };
                 return Ok(ArgCheck::EventRow {
                     row: cr,
-                    field: child_field,
+                    key: RowKey {
+                        ty: String::new(),
+                        parts: vec![child_field],
+                    },
                     event_field,
                     message: format!(
                         "rdra-ish: the {} row is not a child of the row the event was raised on",
@@ -1594,13 +1655,12 @@ impl Frame<'_> {
             let Some(&r) = self.row_of.get(p) else {
                 continue;
             };
-            let (_, id_field) = self
-                .cx
-                .id_of(&self.rows[r].entity)
-                .ok_or_else(|| unsupported("a run mark on an entity with no one-column key"))?;
+            let key = self.cx.id_of(&self.rows[r].entity).ok_or_else(|| {
+                unsupported("a run mark on an entity with no key to name its row by")
+            })?;
             checks.push(ArgCheck::MarkRow {
                 row: r,
-                field: id_field,
+                key,
                 mark: *m,
                 message: format!(
                     "rdra-ish: the {} row is not the row its run mark names",
@@ -1615,12 +1675,12 @@ impl Frame<'_> {
     fn raised_on_checks(&self, checks: &mut Vec<ArgCheck>) -> Result<(), Skip> {
         for (p, event_field) in &self.raised_on {
             if let Some(&r) = self.row_of.get(p) {
-                let (_, id_field) = self.cx.id_of(&self.rows[r].entity).ok_or_else(|| {
-                    unsupported("an event raised on an entity with no one-column key")
+                let key = self.cx.id_of(&self.rows[r].entity).ok_or_else(|| {
+                    unsupported("an event raised on an entity with no key to name its row by")
                 })?;
                 checks.push(ArgCheck::EventRow {
                     row: r,
-                    field: id_field,
+                    key,
                     event_field: event_field.clone(),
                     message: format!(
                         "rdra-ish: the {} row is not the row the event was raised on",
@@ -1637,12 +1697,13 @@ impl Frame<'_> {
         &self,
         raised_at: &[(String, usize)],
         inputs: &[FnInput],
+        outputs: &[RowOut],
     ) -> Result<Vec<RaisedEvent>, Skip> {
         let cx = self.cx;
         let mut raised: Vec<RaisedEvent> = Vec::new();
         for event in cx.raises {
             let mut ids = Vec::new();
-            for field in event_fields(cx.ts, cx.declared, event) {
+            for field in event_fields(cx.ts, cx.domain, event) {
                 let at = raised_at
                     .iter()
                     .find(|(e, p)| e == event && cx.entity_id(*p) == field.entity)
@@ -1650,13 +1711,14 @@ impl Frame<'_> {
                 let Some(p) = at else {
                     return Err(unsupported("raises an event without marking its row"));
                 };
-                let (_, id_field) = cx.id_of(&field.entity).ok_or_else(|| {
-                    unsupported("an event raised on an entity with no one-column key")
+                let key = cx.id_of(&field.entity).ok_or_else(|| {
+                    unsupported("an event raised on an entity with no key to name its row by")
                 })?;
                 let source = self.mark_source(
                     p,
-                    &id_field,
+                    &key,
                     inputs,
+                    outputs,
                     "an event raised on a created row with no id input",
                 )?;
                 ids.push((field, source));
@@ -1674,6 +1736,7 @@ impl Frame<'_> {
         &self,
         runs: &[(usize, u8)],
         inputs: &[FnInput],
+        outputs: &[RowOut],
         marks: &mut Vec<MarkDecl>,
     ) -> Result<Vec<MarkOut>, Skip> {
         let cx = self.cx;
@@ -1683,16 +1746,17 @@ impl Frame<'_> {
                 continue; // the run ends on this row: its mark is consumed
             }
             let entity = cx.entity_id(p);
-            let (id_ty, id_field) = cx
-                .id_of(&entity)
-                .ok_or_else(|| unsupported("a run mark on an entity with no one-column key"))?;
+            let key = cx.id_of(&entity).ok_or_else(|| {
+                unsupported("a run mark on an entity with no key to name its row by")
+            })?;
             let source = self.mark_source(
                 p,
-                &id_field,
+                &key,
                 inputs,
+                outputs,
                 "a run mark on a created row with no id input",
             )?;
-            let ty = cx.declare_mark(marks, &entity, step, id_ty);
+            let ty = cx.declare_mark(marks, &entity, step, key.ty);
             marks_out.push(MarkOut {
                 name: format!("{}_mark", snake(&entity)),
                 ty,

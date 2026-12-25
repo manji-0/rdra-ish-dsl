@@ -915,7 +915,7 @@ each type has one case per entity, per run mark, or per event:
 
 A put stores the row: it inserts the row when `expected` is `Absent`, and otherwise updates
 it where the row is still `expected`. A delete removes the row where it is still `expected`.
-An entity with no one-column key has no id. Its `StoredId` case holds nothing (Go: `Id` is
+An entity with no primary key has no id. Its `StoredId` case holds nothing (Go: `Id` is
 nil, TypeScript: `id: null`), because the result cannot name the row. A mark put with step 1 inserts the mark, and the row must have
 no mark of that use case (rule 3). A mark put with a later step advances the row's mark from
 the step before. A mark delete removes the mark at the step named. The run ends on that row.

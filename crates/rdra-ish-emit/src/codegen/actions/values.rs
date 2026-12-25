@@ -84,16 +84,6 @@ pub(super) fn start_value(ts: &TransitionSystem, e: EntId, tag: &str) -> Option<
     decl.domain.name(decl.base).map(str::to_string)
 }
 
-/// The id type and id field of an entity's type, when it has one.
-pub(super) fn declared_id(entity: &str, fields: &[Field]) -> Option<(String, Field)> {
-    fields.iter().find_map(|f| match &f.ty {
-        FieldType::Id(ty) if *ty == format!("{}Id", type_ident(entity)) => {
-            Some((ty.clone(), f.clone()))
-        }
-        _ => None,
-    })
-}
-
 /// An enum value as a literal of its target field's enum type; none when the field is not an enum.
 pub(super) fn enum_lit(value: EnumValue, target: &Field) -> Option<Lit> {
     match &target.ty {
