@@ -2,7 +2,7 @@
 //! two present rows break by agreeing on every column of the set.
 
 use super::*;
-use crate::lifecycle::Trace;
+use crate::lifecycle::{Trace, UncheckedReason};
 
 /// The trace of the `Unique_*` violation named `name`, if `check` at two slots finds one.
 fn violation(src: &str, name: &str) -> Option<Trace> {
@@ -366,6 +366,66 @@ fn a_unique_number_no_creator_sets_is_not_checked() {
     // A number issued to each row is told apart whatever else the column says.
     let issued = "@generated(identity) @default(1) @unique";
     assert_eq!(unique_rules(&ticket(issued, "")), Vec::<String>::new());
+}
+
+/// A value the caller of each creating use case gives is refused where a row has it, so the set
+/// gives no rule and `verify` says why. Where another use case brings rows to one value, or back
+/// among those the set holds for, nothing the caller gives can prevent it: the set stays with the
+/// database.
+#[test]
+fn a_value_the_caller_gives_is_refused_when_taken() {
+    let product = |columns: &str, more: &str| {
+        format!(
+            "entity Product \"商品\" {{ sku: String @pk  code: Int  size: Enum(s, m)  \
+             gone: Bool @default(false) @soft_delete {columns} }}\n\
+             usecase Register \"登録\"\ncreates(Register, Product)\n\
+             forbidden(Product, code > 4)\n{more}"
+        )
+    };
+    let reasons = |src: &str| -> Vec<UncheckedReason> {
+        assert_eq!(unique_rules(src), Vec::<String>::new(), "{src}");
+        let built = built_from(src, Bounds::VERIFY);
+        built.unchecked.iter().map(|s| s.reason).collect()
+    };
+    let (given, string, number) = (
+        UncheckedReason::Given,
+        UncheckedReason::StringColumn,
+        UncheckedReason::UnreadNumber,
+    );
+    let sku = "chooses(Register, Product.sku)\n";
+    assert_eq!(reasons(&product("", "")), [string]);
+    assert_eq!(reasons(&product("", sku)), [given]);
+    // Another creator that does not take the value leaves it unknown.
+    let import = format!("{sku}usecase Import \"取込\"\ncreates(Import, Product)\n");
+    assert_eq!(reasons(&product("", &import)), [string]);
+
+    let both = format!("{sku}chooses(Register, Product.code)\n");
+    let set = "@unique(code, size)";
+    assert_eq!(reasons(&product(set, &both)), [given, given]);
+    let with = |more: &str| {
+        reasons(&product(
+            set,
+            &format!("{both}usecase Fix \"変更\"\n{more}"),
+        ))
+    };
+    assert_eq!(with("chooses(Fix, Product.code)\n"), [given, given]);
+    assert_eq!(
+        with("chooses(Fix, Product.code)\nsets(Fix, Product.size == m)\n"),
+        [given, given]
+    );
+    assert_eq!(with("sets(Fix, Product.size == m)\n"), [number, given]);
+    assert_eq!(
+        with("transitions(Fix, Product.size, s -> m)\n"),
+        [number, given]
+    );
+    // Deleting a row takes it out of the set, and restoring it may bring back a taken value.
+    assert_eq!(with("sets(Fix, Product.gone == true)\n"), [given, given]);
+    assert_eq!(with("sets(Fix, Product.gone == false)\n"), [number, given]);
+
+    let filtered = format!("{both}unique(Product, code).where(size == s)\n");
+    assert_eq!(reasons(&product("", &filtered)), [given, given]);
+    let moved = format!("{filtered}usecase Fix \"変更\"\ntransitions(Fix, Product.size, m -> s)\n");
+    assert_eq!(reasons(&product("", &moved)), [number, given]);
 }
 
 /// Pre-existing rows all start at the base values, so a key over them would break with no

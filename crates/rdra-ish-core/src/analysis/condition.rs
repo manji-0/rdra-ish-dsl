@@ -550,23 +550,24 @@ pub(crate) fn check_choices(model: &SemanticModel, diags: &mut Vec<Diagnostic>) 
     }
 }
 
-/// After the foreign keys exist: no use case `chooses` a column of a key. A primary key names
-/// the row for good, and a foreign key moves by `links` and `relinks`.
+/// After the foreign keys exist: no use case `chooses` a column of a foreign key, or of the
+/// primary key of a row it does not create. A primary key names the row for good, and a foreign
+/// key moves by `links` and `relinks`.
 pub(crate) fn check_choice_keys(model: &SemanticModel, diags: &mut Vec<Diagnostic>) {
     for choice in &model.column_choices {
         let entity = &model.entities[choice.entity];
         let usecase = &model.use_cases[choice.origin].id;
-        let primary = (entity.columns.iter()).any(|c| c.is_pk && c.name == choice.column);
+        let primary = entity.primary_key.contains(&choice.column);
         let foreign = model.foreign_keys().find(|(_, fk)| {
             fk.child == choice.entity && fk.columns.iter().any(|(c, _)| *c == choice.column)
         });
-        let hint = if primary {
-            "a primary key names the row for good; drop the line, or create a new row".to_string()
-        } else if let Some((_, fk)) = foreign {
+        let hint = if let Some((_, fk)) = foreign {
             format!(
                 "move the key with `relinks({usecase}, {}, {})`",
                 entity.id, model.entities[fk.parent].id
             )
+        } else if primary && !model.creators(choice.entity).contains(&choice.origin) {
+            "a primary key names the row for good; drop the line, or create a new row".to_string()
         } else {
             continue;
         };

@@ -2,10 +2,13 @@
 // sets it to a literal. Open gives each Ledger the key 1, so two ledgers share it. File gives
 // the first line of each new Slip the number 1, and its slip tells the lines apart, so z3
 // proves the key. Ticket's `code` has no value the model names: every row reads as 0, which is
-// no clash, so the `@unique` gives no rule though a `forbidden` compares the column.
+// no clash, so the `@unique` gives no rule though a `forbidden` compares the column. The caller
+// of Place gives a Stall's key, any number of the range, and the service refuses a taken one, so
+// the key gives no rule and the `forbidden` is broken.
 // expect Unique_Ledger_id: native=counterexample tlc=counterexample z3=refuted bfs=ok,counterexample,counterexample
 // expect Unique_SlipLine_slip_id_no: native=ok tlc=ok z3=proved bfs=ok,ok,ok
 // expect Forbidden_Ticket_0: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+// expect Forbidden_Stall_1: native=counterexample tlc=counterexample z3=refuted bfs=counterexample,counterexample,counterexample
 entity Ledger "台帳" {
   id: Int @pk
 }
@@ -24,9 +27,14 @@ entity Ticket "整理券" {
   code: Int @unique
 }
 
+entity Stall "屋台" {
+  no: Int @pk
+}
+
 usecase Open "台帳開設"
 usecase File "起票"
 usecase Draw "発券"
+usecase Place "出店"
 
 creates(Open, Ledger)
 sets(Open, Ledger.id == 1)
@@ -34,7 +42,10 @@ creates(File, Slip)
 creates(File, SlipLine)
 sets(File, SlipLine.no == 1)
 creates(Draw, Ticket)
+creates(Place, Stall)
+chooses(Place, Stall.no)
 
 relate(SlipLine, Slip, N:1).key(slip_id)
 
 forbidden(Ticket, code == 5)
+forbidden(Stall, no == 5)

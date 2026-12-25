@@ -387,7 +387,9 @@ X NotEnabled Pay 1 2026-01-01T00:00:00Z
 `S`/`A` define a state and its rows, `T` starts a trace, `R` is a row its seed stores, `G`
 ends the seed, `C` is a call and the state it reaches, `X` is a call that must be refused, and
 `I <state> <call> | <call>` prepares the first call, makes the second (reaching `<state>`),
-then commits the first, which must be refused (an interleaved commit). Per trace, the harness
+then commits the first, which must be refused (an interleaved commit). Where the caller gives a
+new row's key (`chooses(Place, Order.id)`), one `X` call creates a second row under the key of a
+row. Per trace, the harness
 makes a fresh port, seeds it, makes each call, and compares the store with the state, cut
 down to what the model tracks: an enum's value, null or present, an integer, a key's parent.
 

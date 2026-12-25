@@ -88,6 +88,9 @@ nothing is `UnbindableCondition`.
 - An update keeps every column no line writes. For a value the caller gives, such as a new name
   or quantity, write `chooses(UseCase, Entity.col)` on a column of any type but an inline Enum
   or a key (`ChoosesKey`). Only a variation lists its values.
+- For a key the caller gives, such as a product code, write `chooses(UseCase, Entity.key)` on
+  each use case that creates the row. `verify` takes it as unique, and the service must refuse
+  a key that a row has.
 - Copy a value from a row the step binds: `sets(Register, Permit.kind == Application.kind)`.
   The source is an entity the use case writes, or the target's parent through a `relate`;
   any other is `UnboundCopySource`. Both columns hold one set of values

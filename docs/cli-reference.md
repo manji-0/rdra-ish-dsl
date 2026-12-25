@@ -2048,6 +2048,7 @@ the plan, one line for each reason, so an `ok` does not read as a check of them:
 
 ```text
 issued by @generated, taken as unique: @pk(id) of Order
+given by the caller, refused when a row has it: @pk(sku) of Product
 left to the database: 3 unique set(s) and primary key(s), not checked
   the lifecycle holds no value of a String column: @unique(email) of Member
   the model does not say which number or date a new row's key gets: @pk(id) of Member, Shop
@@ -2057,10 +2058,11 @@ left to the database: 3 unique set(s) and primary key(s), not checked
 |---|---|
 | `string_column` | Has a `String` column, which has no value in the lifecycle. |
 | `key_number` | Is a `@pk` with a number or a date that some use case creates a row without setting to a literal. A created row starts at the column's base value. |
-| `unread_number` | Is a `@unique` set with a number or a date that nothing reads, or that has no `@default` and some use case creates a row without setting. |
+| `unread_number` | Is a `@unique` set with a number or a date that nothing reads, or that has no `@default` and some use case creates a row without setting. So is one that the caller gives, where another use case can bring a row to a taken value. |
 | `part_of_key` | Holds some but not all columns of a composite foreign key. |
 | `rows_not_created` | Is on rows no use case creates, and for a `@unique` set, no use case writes it. |
-| `issued` | Has a `@generated` column that no use case sets, so each new row gets a value of its own. The text names these on the first line, outside the count. |
+| `issued` | Has a `@generated` column that no use case sets or `chooses`, so each new row gets a value of its own. The text names these on a line of their own, outside the count. |
+| `given` | Has a column that each use case that creates the row `chooses`, so the caller gives the value and the service refuses one that a row has. The text names these on a line of their own, outside the count. |
 
 A `no_overlap(...)` rule is on the list too, counted apart: `left to the database: 2 unique
 set(s) and primary key(s), 1 no_overlap rule(s), not checked`. Its `reason` is `range_overlap`, as

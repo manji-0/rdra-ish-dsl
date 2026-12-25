@@ -172,6 +172,12 @@
   unique:` (`"reason": "issued"` in `unchecked_sets`). `sets(Open, Ledger.id == 1)` used to print
   `ok` though each run of `Open` makes a row with the key 1: such a model now fails; let the
   database issue the key with `@generated(identity)`, or guard the use case.
+- `chooses(Register, Product.sku)` on a use case that creates the row says that its caller gives
+  the key; it was the error `ChoosesKey`, and still is on an update and for a foreign key. The
+  service refuses a key that a row has. `verify` names such a key, and a `@unique` number, date or
+  `String` that every creating use case `chooses`, as `given by the caller, refused when a row has
+  it:` (`"reason": "given"` in `unchecked_sets`), and `codegen --conformance` adds to the traces a
+  call that creates a second row under the same key.
 - A `@unique` number or date that has no `@default` and that some use case creates a row without
   setting gives no rule, and is listed under `left to the database:`. When another rule read the
   column, every new row counted as 0, and `verify` reported a clash that no guard could prevent.

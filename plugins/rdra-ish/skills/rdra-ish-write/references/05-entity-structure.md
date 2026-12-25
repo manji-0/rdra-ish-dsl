@@ -23,7 +23,7 @@ relation, and whether a relation crosses systems.
 
    | Annotation | Meaning |
    |---|---|
-   | `@pk`, `@pk(a, b)` | Primary key; a composite one is a valid `relate` target. Write `id: Int @pk @generated(identity)` for a key the system issues. One over foreign key, Enum, Bool, or variation columns, or numbers each creating use case sets to a literal, is checked as a unique set (below) where a use case creates the entity |
+   | `@pk`, `@pk(a, b)` | Primary key; a composite one is a valid `relate` target. Write `id: Int @pk @generated(identity)` for a key the system issues, and `chooses(UseCase, Entity.key)` on the creating use case for one the caller gives. One over foreign key, Enum, Bool, or variation columns, or numbers each creating use case sets to a literal, is checked as a unique set (below) where a use case creates the entity |
    | `@unique`, `@unique(a, b)` | Unique set, checked as `Unique_<Entity>_<columns>` (below) |
    | `@index`, `@index(a, b)` | Index for a read shape; with a direction or over some rows, the statement `index(E, a, b.desc).where(c == v)` |
    | `@check(expr)` | Invariant `Check_<Entity>_<column>_<n>`; a created row must meet it, so give a `@default` or a creating `sets` |

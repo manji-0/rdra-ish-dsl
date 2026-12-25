@@ -43,6 +43,9 @@ pub enum UncheckedReason {
     RangeOverlap,
     /// A `@generated` column no use case sets: each new row gets a value of its own.
     Issued,
+    /// A number, a date or a `String` the caller of each creating use case gives: the service
+    /// refuses a value some row has.
+    Given,
 }
 
 impl UncheckedKind {
@@ -69,6 +72,7 @@ impl UncheckedReason {
             UncheckedReason::RowsNotCreated => "no use case creates the rows or writes the set",
             UncheckedReason::RangeOverlap => "verify compares no ranges of two rows",
             UncheckedReason::Issued => "each new row is issued its own value",
+            UncheckedReason::Given => "the caller gives the value, and one a row has is refused",
         }
     }
 }

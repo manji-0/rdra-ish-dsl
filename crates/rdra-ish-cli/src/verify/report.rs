@@ -109,16 +109,20 @@ pub(super) fn print_plan(
 }
 
 /// The declared unique sets and primary keys that give no rule: the ones whose rows are issued a
-/// value on one line, and the others under a count, one line for each reason:
+/// value on one line, the ones the caller gives on another, and the rest under a count, one line for each reason:
 /// `  <reason>: @unique(email) of Member; @pk(id) of Member, Order`.
 pub(super) fn print_unchecked(sets: &[UncheckedSet]) {
     let (issued, sets): (Vec<_>, Vec<_>) =
         (sets.iter()).partition(|s| s.reason == UncheckedReason::Issued);
-    if !issued.is_empty() {
-        println!(
-            "issued by @generated, taken as unique: {}",
-            grouped(&issued)
-        );
+    let (given, sets): (Vec<_>, Vec<_>) =
+        (sets.into_iter()).partition(|s| s.reason == UncheckedReason::Given);
+    for (told_apart, how) in [
+        (issued, "issued by @generated, taken as unique"),
+        (given, "given by the caller, refused when a row has it"),
+    ] {
+        if !told_apart.is_empty() {
+            println!("{how}: {}", grouped(&told_apart));
+        }
     }
     if sets.is_empty() {
         return;
