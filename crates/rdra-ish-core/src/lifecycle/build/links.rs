@@ -55,6 +55,11 @@ impl<'m> Builder<'m> {
     /// [`Self::written_parent_key`] gives it; every other key is bound as if the action did
     /// not write the parent, and several keys none of which a `.by` or a `links` of the use case
     /// names are `AmbiguousOwnerLink`.
+    ///
+    /// Self key (a tree): the written row is a child and never its own parent for being
+    /// written. A created child belongs to the row an earlier step of the run wrote, and
+    /// otherwise is unlinked under an optional key and under any present row on a mandatory
+    /// one, so no first row can be created there. An updated row keeps its key, with no guard.
     pub(super) fn owner_bindings(
         &mut self,
         uc: UseCaseKey,
@@ -63,7 +68,14 @@ impl<'m> Builder<'m> {
     ) {
         let whens = self.when_bodies(uc, a);
         for &(var, child, parent) in &self.owners.clone() {
-            let Some(c) = a.row_of(child) else { continue };
+            let own = child == parent;
+            let new_row = || {
+                (a.param_of(child))
+                    .filter(|&c| own && a.params[usize::from(c)].role == ParamRole::New)
+            };
+            let Some(c) = new_row().or_else(|| a.row_of(child)) else {
+                continue;
+            };
             let VarKind::Owner { fk, .. } = self.ts.vars[var.index()].kind else {
                 continue;
             };
@@ -72,7 +84,15 @@ impl<'m> Builder<'m> {
                 continue;
             }
             let site = self.ts.vars[var.index()].site.clone();
-            let written = match a.row_of(parent) {
+            let child_is_new = a.params[usize::from(c)].role == ParamRole::New;
+            let optional = matches!(
+                self.ts.vars[var.index()].domain,
+                Domain::Instance { optional: true, .. }
+            );
+            if own && !child_is_new {
+                continue;
+            }
+            let written = match a.row_but(parent, c) {
                 Some(p) => match self.written_parent_key(uc, fk) {
                     Join::Key(k) if k == fk => Some(p),
                     Join::Ambiguous(candidates) => {
@@ -85,12 +105,7 @@ impl<'m> Builder<'m> {
             };
             let parent_is_new =
                 written.is_some_and(|p| a.params[usize::from(p)].role == ParamRole::New);
-            let child_is_new = a.params[usize::from(c)].role == ParamRole::New;
             if child_is_new || parent_is_new {
-                let optional = matches!(
-                    self.ts.vars[var.index()].domain,
-                    Domain::Instance { optional: true, .. }
-                );
                 if optional && !child_is_new {
                     a.guards.push(Guard {
                         pred: Pred::Cmp(
@@ -105,8 +120,11 @@ impl<'m> Builder<'m> {
                         site: site.clone(),
                     });
                 }
-                let guarded =
-                    || self.guard_reads_parent(bodies, fk) || self.guard_reads_parent(&whens, fk);
+                // A guard on the entity of a self key reads the written row, not its parent.
+                let guarded = || {
+                    !own && (self.guard_reads_parent(bodies, fk)
+                        || self.guard_reads_parent(&whens, fk))
+                };
                 let rhs = match written {
                     Some(p) => Rhs::Param(p),
                     None if optional && !(child_is_new && guarded()) => Rhs::Lit(Value::NULL),
@@ -146,7 +164,8 @@ impl<'m> Builder<'m> {
     /// `links`, `relinks` or `unlinks(UC, Child, Parent)` on the step that writes the child,
     /// each a guard (`GuardWhy::Link`) and an assignment on the child's owner slot of the key.
     /// The parent the step binds is the row it writes, the row an earlier step of its run
-    /// wrote, or else any present parent, bound as a `Parent` param of the key.
+    /// wrote, or else any present parent, bound as a `Parent` param of the key. On a self key
+    /// the written child is not that parent, though the param may range over it.
     /// - `links`: the child is unlinked, and the owner becomes the bound parent.
     /// - `relinks`: the child is linked (no guard on a mandatory key, whose child always is),
     ///   and the owner becomes the bound parent, the one it already has included: a move
@@ -178,7 +197,7 @@ impl<'m> Builder<'m> {
                 var,
                 at: At::Param(c),
             };
-            let bound = a.row_of(parent);
+            let bound = a.row_but(parent, c);
             let guard = match link.kind {
                 LinkKind::Links => Some(Pred::Cmp(owner, CmpOp::Eq, Term::Lit(Value::NULL))),
                 LinkKind::Relinks if !optional => None,
