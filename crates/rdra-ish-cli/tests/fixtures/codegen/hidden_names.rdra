@@ -1,0 +1,145 @@
+// Fixture of tests/codegen_builds.rs and tests/codegen_skeletons.rs: names the generated code uses
+// itself, as a parameter, a local or a package, and labels that end or start a comment.
+entity Wide "+build w" {
+  id: Int @pk
+  st: Enum(x, y) @default(x)
+  row: Int @null
+  int: String @null
+  string: Int @null
+  column: Int @null
+  note_a: String @null
+  note_b: String @null
+  note_c: String @null
+  note_d: String @null
+  note_e: String @null
+  note_f: String @null
+  note_g: String @null
+  note_h: String @null
+}
+entity Db "Db */ x" {
+  id: Int @pk
+  s: Enum(a, b) @default(a)
+  n: Int @null
+}
+entity Error "Error */ x" {
+  id: Int @pk
+  s: Enum(a, b) @default(a)
+  n: Int @null
+}
+entity Context "Context */ x" {
+  id: Int @pk
+  s: Enum(a, b) @default(a)
+  n: Int @null
+}
+entity Stores "Stores */ x" {
+  id: Int @pk
+  s: Enum(a, b) @default(a)
+  n: Int @null
+}
+entity Args "Args */ x" {
+  id: Int @pk
+  s: Enum(a, b) @default(a)
+  n: Int @null
+}
+entity Values "Values */ x" {
+  id: Int @pk
+  s: Enum(a, b) @default(a)
+  n: Int @null
+}
+entity Given "Given */ x" {
+  id: Int @pk
+  s: Enum(a, b) @default(a)
+  n: Int @null
+}
+entity Out "Out */ x" {
+  id: Int @pk
+  s: Enum(a, b) @default(a)
+  n: Int @null
+}
+entity Nil "Nil */ x" {
+  id: Int @pk
+  s: Enum(a, b) @default(a)
+  n: Int @null
+}
+relate(Error, Db, N:1)
+relate(Context, Error, N:1)
+relate(Stores, Context, N:1)
+relate(Args, Stores, N:1)
+relate(Values, Args, N:1)
+relate(Given, Values, N:1)
+relate(Out, Given, N:1)
+relate(Nil, Out, N:1)
+usecase AddWide "+build w"
+creates(AddWide, Wide)
+usecase MoveWide "w */ x"
+transitions(MoveWide, Wide.st, x -> y)
+sets(MoveWide, Wide.row == present)
+usecase AddDb "add */ x"
+creates(AddDb, Db)
+usecase MoveDb "+build x"
+transitions(MoveDb, Db.s, a -> b)
+sets(MoveDb, Db.n == present)
+condition FreeDb "f"
+holds(FreeDb, Db.s == a).none(Error.s == a)
+applies_to(FreeDb, MoveDb)
+usecase AddError "add */ x"
+creates(AddError, Error)
+usecase MoveError "+build x"
+transitions(MoveError, Error.s, a -> b)
+sets(MoveError, Error.n == present)
+condition FreeError "f"
+holds(FreeError, Error.s == a).none(Context.s == a)
+applies_to(FreeError, MoveError)
+usecase AddContext "add */ x"
+creates(AddContext, Context)
+usecase MoveContext "+build x"
+transitions(MoveContext, Context.s, a -> b)
+sets(MoveContext, Context.n == present)
+condition FreeContext "f"
+holds(FreeContext, Context.s == a).none(Stores.s == a)
+applies_to(FreeContext, MoveContext)
+usecase AddStores "add */ x"
+creates(AddStores, Stores)
+usecase MoveStores "+build x"
+transitions(MoveStores, Stores.s, a -> b)
+sets(MoveStores, Stores.n == present)
+condition FreeStores "f"
+holds(FreeStores, Stores.s == a).none(Args.s == a)
+applies_to(FreeStores, MoveStores)
+usecase AddArgs "add */ x"
+creates(AddArgs, Args)
+usecase MoveArgs "+build x"
+transitions(MoveArgs, Args.s, a -> b)
+sets(MoveArgs, Args.n == present)
+condition FreeArgs "f"
+holds(FreeArgs, Args.s == a).none(Values.s == a)
+applies_to(FreeArgs, MoveArgs)
+usecase AddValues "add */ x"
+creates(AddValues, Values)
+usecase MoveValues "+build x"
+transitions(MoveValues, Values.s, a -> b)
+sets(MoveValues, Values.n == present)
+condition FreeValues "f"
+holds(FreeValues, Values.s == a).none(Given.s == a)
+applies_to(FreeValues, MoveValues)
+usecase AddGiven "add */ x"
+creates(AddGiven, Given)
+usecase MoveGiven "+build x"
+transitions(MoveGiven, Given.s, a -> b)
+sets(MoveGiven, Given.n == present)
+condition FreeGiven "f"
+holds(FreeGiven, Given.s == a).none(Out.s == a)
+applies_to(FreeGiven, MoveGiven)
+usecase AddOut "add */ x"
+creates(AddOut, Out)
+usecase MoveOut "+build x"
+transitions(MoveOut, Out.s, a -> b)
+sets(MoveOut, Out.n == present)
+condition FreeOut "f"
+holds(FreeOut, Out.s == a).none(Nil.s == a)
+applies_to(FreeOut, MoveOut)
+usecase AddNil "add */ x"
+creates(AddNil, Nil)
+usecase MoveNil "+build x"
+transitions(MoveNil, Nil.s, a -> b)
+sets(MoveNil, Nil.n == present)

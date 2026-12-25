@@ -25,7 +25,7 @@ const NODE: &str = "22.18";
 const TSCONFIG: &str = "tsconfig.rdra.json";
 
 /// An import specifier of `to` from a file in `from`: `./x.ts`, `../x.ts`.
-fn specifier(from: &Path, to: &Path) -> String {
+pub(super) fn specifier(from: &Path, to: &Path) -> String {
     let rel = relative(from, to);
     if rel.starts_with("../") {
         rel
@@ -174,6 +174,7 @@ impl Backend for TypeScript {
             module: specifier(&probe_dir, &normal(&t.path(t.target.code_file()))),
             conformance: traces.map(|traces| (new, traces)),
             package: None,
+            stores: super::skeletons::test_db(t),
         };
         Some((
             path,

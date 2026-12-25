@@ -5,6 +5,7 @@
 package domain_test
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"testing"
@@ -60,7 +61,7 @@ func (s *store) holds(id domain.StoredId, e domain.ExpectedSource) bool {
 	return true
 }
 
-func (s *store) WriteRow(w domain.RowWrite) (bool, error) {
+func (s *store) WriteRow(_ context.Context, w domain.RowWrite) (bool, error) {
 	if !s.holds(w.Id, w.Expected) {
 		return false, nil
 	}
@@ -72,12 +73,8 @@ func (s *store) WriteRow(w domain.RowWrite) (bool, error) {
 	return true, nil
 }
 
-func (s *store) WriteMark(w domain.MarkWrite) (bool, error) {
-	now, before := s.certifying[w.Mark.Id], w.Mark.Step
-	if !w.Delete {
-		before--
-	}
-	if now != before {
+func (s *store) WriteMark(_ context.Context, w domain.MarkWrite) (bool, error) {
+	if s.certifying[w.Mark.Id] != w.From {
 		return false, nil
 	}
 	if w.Delete {
@@ -88,7 +85,7 @@ func (s *store) WriteMark(w domain.MarkWrite) (bool, error) {
 	return true, nil
 }
 
-func (s *store) RecordEvent(e domain.RaisedEvent) error {
+func (s *store) RecordEvent(_ context.Context, e domain.RaisedEvent) error {
 	s.raised[e] = true
 	return nil
 }
@@ -98,9 +95,9 @@ type service struct {
 	halfKey bool
 }
 
-func (sv *service) commit(w domain.Committable) error {
+func (sv *service) commit(ctx context.Context, w domain.Committable) error {
 	saved := sv.s.clone()
-	if err := domain.CommitWrites(sv.s, w); err != nil {
+	if err := domain.CommitWrites(ctx, sv.s, w); err != nil {
 		sv.s = saved
 		return err
 	}
@@ -149,7 +146,7 @@ func (sv *service) slot(id domain.SlotId, usecase string) (domain.Slot, error) {
 	return row, nil
 }
 
-func (sv *service) Seed(rows domain.StoreSnapshot) error {
+func (sv *service) Seed(_ context.Context, rows domain.StoreSnapshot) error {
 	sv.s = newStore()
 	for _, r := range rows.Student {
 		sv.s.rows[r.Id] = r
@@ -178,7 +175,7 @@ func (sv *service) Seed(rows domain.StoreSnapshot) error {
 	return nil
 }
 
-func (sv *service) Snapshot() (domain.StoreSnapshot, error) {
+func (sv *service) Snapshot(context.Context) (domain.StoreSnapshot, error) {
 	var snap domain.StoreSnapshot
 	for id, row := range sv.s.rows {
 		switch r := row.(type) {
@@ -214,7 +211,7 @@ func (sv *service) Snapshot() (domain.StoreSnapshot, error) {
 	return snap, nil
 }
 
-func (sv *service) PrepareClose(id domain.CourseId) (domain.CloseOutcome, error) {
+func (sv *service) PrepareClose(_ context.Context, id domain.CourseId) (domain.CloseOutcome, error) {
 	c, err := sv.course(id, "Close")
 	if err != nil {
 		return domain.CloseOutcome{}, err
@@ -222,7 +219,7 @@ func (sv *service) PrepareClose(id domain.CourseId) (domain.CloseOutcome, error)
 	return domain.RunClose(c)
 }
 
-func (sv *service) PrepareDrop(id domain.EnrollmentId) (domain.DropOutcome, error) {
+func (sv *service) PrepareDrop(_ context.Context, id domain.EnrollmentId) (domain.DropOutcome, error) {
 	e, err := sv.enrollment(id, "Drop")
 	if err != nil {
 		return domain.DropOutcome{}, err
@@ -230,11 +227,11 @@ func (sv *service) PrepareDrop(id domain.EnrollmentId) (domain.DropOutcome, erro
 	return domain.RunDrop(e)
 }
 
-func (sv *service) PrepareAddStudent(id domain.StudentId) (domain.AddStudentResult, error) {
+func (sv *service) PrepareAddStudent(_ context.Context, id domain.StudentId) (domain.AddStudentResult, error) {
 	return domain.AddStudent(id)
 }
 
-func (sv *service) PrepareBook(id domain.CourseId, no int64, room string) (domain.BookOutcome, error) {
+func (sv *service) PrepareBook(_ context.Context, id domain.CourseId, no int64, room string) (domain.BookOutcome, error) {
 	c, err := sv.course(id, "Book")
 	if err != nil {
 		return domain.BookOutcome{}, err
@@ -242,7 +239,7 @@ func (sv *service) PrepareBook(id domain.CourseId, no int64, room string) (domai
 	return domain.RunBook(c, no, room)
 }
 
-func (sv *service) PrepareCancel(id domain.SlotId) (domain.CancelResult, error) {
+func (sv *service) PrepareCancel(_ context.Context, id domain.SlotId) (domain.CancelResult, error) {
 	s, err := sv.slot(id, "Cancel")
 	if err != nil {
 		return domain.CancelResult{}, err
@@ -250,7 +247,7 @@ func (sv *service) PrepareCancel(id domain.SlotId) (domain.CancelResult, error) 
 	return domain.Cancel(s)
 }
 
-func (sv *service) PrepareEnroll(student domain.StudentId, course domain.CourseId) (domain.EnrollOutcome, error) {
+func (sv *service) PrepareEnroll(_ context.Context, student domain.StudentId, course domain.CourseId) (domain.EnrollOutcome, error) {
 	s, ok := sv.s.rows[student].(domain.Student)
 	if !ok {
 		return domain.EnrollOutcome{}, notFound("Enroll", "Student", student)
@@ -263,7 +260,7 @@ func (sv *service) PrepareEnroll(student domain.StudentId, course domain.CourseI
 }
 
 // PrepareGreet checks the row, then the core, then the raise: the model's order.
-func (sv *service) PrepareGreet(id domain.EnrollmentId, ev domain.EvEnrolled, text string) (domain.GreetOutcome, error) {
+func (sv *service) PrepareGreet(_ context.Context, id domain.EnrollmentId, ev domain.EvEnrolled, text string) (domain.GreetOutcome, error) {
 	e, err := sv.enrollment(id, "Greet")
 	if err != nil {
 		return domain.GreetOutcome{}, err
@@ -275,7 +272,7 @@ func (sv *service) PrepareGreet(id domain.EnrollmentId, ev domain.EvEnrolled, te
 	return out, err
 }
 
-func (sv *service) PrepareArchive(id domain.EnrollmentId, ev domain.EvDropped) (domain.ArchiveOutcome, error) {
+func (sv *service) PrepareArchive(_ context.Context, id domain.EnrollmentId, ev domain.EvDropped) (domain.ArchiveOutcome, error) {
 	e, err := sv.enrollment(id, "Archive")
 	if err != nil {
 		return domain.ArchiveOutcome{}, err
@@ -287,7 +284,7 @@ func (sv *service) PrepareArchive(id domain.EnrollmentId, ev domain.EvDropped) (
 	return out, err
 }
 
-func (sv *service) PrepareCertify1(id domain.EnrollmentId) (domain.Certify1Outcome, error) {
+func (sv *service) PrepareCertify1(_ context.Context, id domain.EnrollmentId) (domain.Certify1Outcome, error) {
 	e, err := sv.enrollment(id, "Certify")
 	if err != nil {
 		return domain.Certify1Outcome{}, err
@@ -299,7 +296,7 @@ func (sv *service) PrepareCertify1(id domain.EnrollmentId) (domain.Certify1Outco
 	return out, err
 }
 
-func (sv *service) PrepareCertify2(id domain.EnrollmentId, certificate domain.CertificateId) (domain.Certify2Result, error) {
+func (sv *service) PrepareCertify2(_ context.Context, id domain.EnrollmentId, certificate domain.CertificateId) (domain.Certify2Result, error) {
 	out, err := domain.Certify2(domain.CertifyEnrollmentMark1{Id: id}, certificate)
 	if err == nil && sv.s.certifying[id] != 1 {
 		return domain.Certify2Result{}, &domain.NotEnabled{UseCase: "Certify"}
@@ -307,7 +304,7 @@ func (sv *service) PrepareCertify2(id domain.EnrollmentId, certificate domain.Ce
 	return out, err
 }
 
-func (sv *service) PrepareNote(id domain.SlotId, text string) (domain.NoteResult, error) {
+func (sv *service) PrepareNote(_ context.Context, id domain.SlotId, text string) (domain.NoteResult, error) {
 	s, err := sv.slot(id, "Note")
 	if err != nil {
 		return domain.NoteResult{}, err
@@ -315,11 +312,11 @@ func (sv *service) PrepareNote(id domain.SlotId, text string) (domain.NoteResult
 	return domain.Note(s, text)
 }
 
-func (sv *service) PrepareOpenCourse(code domain.CourseId) (domain.OpenCourseResult, error) {
+func (sv *service) PrepareOpenCourse(_ context.Context, code domain.CourseId) (domain.OpenCourseResult, error) {
 	return domain.OpenCourse(code)
 }
 
-func (sv *service) PrepareWithdraw(id domain.EnrollmentId) (domain.WithdrawOutcome, error) {
+func (sv *service) PrepareWithdraw(_ context.Context, id domain.EnrollmentId) (domain.WithdrawOutcome, error) {
 	e, err := sv.enrollment(id, "Withdraw")
 	if err != nil {
 		return domain.WithdrawOutcome{}, err
@@ -327,19 +324,45 @@ func (sv *service) PrepareWithdraw(id domain.EnrollmentId) (domain.WithdrawOutco
 	return domain.RunWithdraw(e)
 }
 
-func (sv *service) CommitClose(w domain.CloseOutcome) error          { return sv.commit(w) }
-func (sv *service) CommitDrop(w domain.DropOutcome) error            { return sv.commit(w) }
-func (sv *service) CommitAddStudent(w domain.AddStudentResult) error { return sv.commit(w) }
-func (sv *service) CommitBook(w domain.BookOutcome) error            { return sv.commit(w) }
-func (sv *service) CommitCancel(w domain.CancelResult) error         { return sv.commit(w) }
-func (sv *service) CommitEnroll(w domain.EnrollOutcome) error        { return sv.commit(w) }
-func (sv *service) CommitGreet(w domain.GreetOutcome) error          { return sv.commit(w) }
-func (sv *service) CommitArchive(w domain.ArchiveOutcome) error      { return sv.commit(w) }
-func (sv *service) CommitCertify1(w domain.Certify1Outcome) error    { return sv.commit(w) }
-func (sv *service) CommitCertify2(w domain.Certify2Result) error     { return sv.commit(w) }
-func (sv *service) CommitNote(w domain.NoteResult) error             { return sv.commit(w) }
-func (sv *service) CommitOpenCourse(w domain.OpenCourseResult) error { return sv.commit(w) }
-func (sv *service) CommitWithdraw(w domain.WithdrawOutcome) error    { return sv.commit(w) }
+func (sv *service) CommitClose(ctx context.Context, w domain.CloseOutcome) error {
+	return sv.commit(ctx, w)
+}
+func (sv *service) CommitDrop(ctx context.Context, w domain.DropOutcome) error {
+	return sv.commit(ctx, w)
+}
+func (sv *service) CommitAddStudent(ctx context.Context, w domain.AddStudentResult) error {
+	return sv.commit(ctx, w)
+}
+func (sv *service) CommitBook(ctx context.Context, w domain.BookOutcome) error {
+	return sv.commit(ctx, w)
+}
+func (sv *service) CommitCancel(ctx context.Context, w domain.CancelResult) error {
+	return sv.commit(ctx, w)
+}
+func (sv *service) CommitEnroll(ctx context.Context, w domain.EnrollOutcome) error {
+	return sv.commit(ctx, w)
+}
+func (sv *service) CommitGreet(ctx context.Context, w domain.GreetOutcome) error {
+	return sv.commit(ctx, w)
+}
+func (sv *service) CommitArchive(ctx context.Context, w domain.ArchiveOutcome) error {
+	return sv.commit(ctx, w)
+}
+func (sv *service) CommitCertify1(ctx context.Context, w domain.Certify1Outcome) error {
+	return sv.commit(ctx, w)
+}
+func (sv *service) CommitCertify2(ctx context.Context, w domain.Certify2Result) error {
+	return sv.commit(ctx, w)
+}
+func (sv *service) CommitNote(ctx context.Context, w domain.NoteResult) error {
+	return sv.commit(ctx, w)
+}
+func (sv *service) CommitOpenCourse(ctx context.Context, w domain.OpenCourseResult) error {
+	return sv.commit(ctx, w)
+}
+func (sv *service) CommitWithdraw(ctx context.Context, w domain.WithdrawOutcome) error {
+	return sv.commit(ctx, w)
+}
 
 func TestConformance(t *testing.T) {
 	traces, err := os.ReadFile(os.Getenv("TRACES"))

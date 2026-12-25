@@ -378,6 +378,7 @@ mod tests {
             usecase: usecase.to_string(),
             label: format!("{usecase} label"),
             site: Some(format!("m.rdra:{}:1", m + 1)),
+            intent: Vec::new(),
             error: format!("{usecase}Error"),
             methods: vec![m],
             entries: Vec::new(),

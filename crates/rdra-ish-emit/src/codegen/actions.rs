@@ -354,8 +354,12 @@ fn functions(
             let name = choice_name(&base, &tag_choices, &chosen, &columns);
             match function(&cx, &picked, &chosen, &columns, &tag_choices, &name, marks) {
                 Ok(mut f) => {
+                    let at = (domain.usecases.iter())
+                        .find(|u| u.id == usecase.id)
+                        .and_then(|u| u.site.as_ref())
+                        .map_or_else(String::new, |site| format!(" at {site}"));
                     f.doc
-                        .insert(0, format!("{} ({}).", usecase.label, usecase.id));
+                        .insert(0, format!("{} ({}){at}.", usecase.label, usecase.id));
                     out.push(f);
                     if out.len() > MAX_FUNCTIONS {
                         return Err(format!(

@@ -1,0 +1,43 @@
+// A use case of three transactions that writes a row, creates one, and creates another: a later
+// step starts the run's mark on the row it creates and advances the mark of the row before it.
+entity Cart "C" { id: Int @pk
+ st: Enum(open, paid, sent) @default(open) @end(paid)
+ total: Int @null }
+entity Pay "P" { id: Int @pk
+ st: Enum(new, ok, ng) @default(new) }
+entity Log "L" { id: Int @pk
+ at: DateTime }
+relate(Pay, Cart, 1:1)
+relate(Log, Pay, N:1).optional()
+api CA "a"
+api PA "p"
+api LA "l"
+usecase Mk "m"
+creates(Mk, Cart)
+usecase Checkout "c"
+invokes(Checkout, CA)
+updates(CA, Cart)
+transitions(Checkout, Cart.st, open -> paid)
+sets(Checkout, Cart.total == present)
+invokes(Checkout, PA)
+creates(PA, Pay)
+invokes(Checkout, LA)
+creates(LA, Log)
+event Paid "paid"
+raises(Checkout, Paid)
+usecase OnPaid "x"
+triggers(Paid, OnPaid)
+transitions(OnPaid, Pay.st, new -> ok)
+event Done "done"
+raises(OnPaid, Done)
+usecase Ship "s"
+triggers(Done, Ship)
+transitions(Ship, Cart.st, paid -> sent)
+usecase Fail "f"
+transitions(Fail, Pay.st, new -> ng)
+usecase DelC "d"
+deletes(DelC, Cart)
+condition Sent "s"
+holds(Sent, Cart.st == sent)
+applies_to(Sent, DelC)
+relate(Log, Cart, N:1).optional().on_delete(set_null)

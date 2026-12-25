@@ -12,11 +12,11 @@ use rdra_ish_core::model::SetValue;
 /// What the printers below read of the model.
 struct Cx<'a> {
     domain: &'a DomainModel,
-    /// `--seal`: the state types carry the module's brand.
+    /// Not `--no-seal`: the state types carry the module's brand.
     seal: bool,
 }
 
-/// The property a sealed state has and only this module can write (`--seal`).
+/// The property a sealed state has and only this module can write.
 const SEAL: &str = "[$sealed]: true";
 
 impl Cx<'_> {
@@ -82,6 +82,9 @@ pub(super) fn print(
     print_dispatchers(&cx, &mut body);
     super::writes::ts::print(domain, &mut body);
     super::ts_port::print_port(domain, &mut body);
+    if options.skeletons {
+        super::service::ts::print(domain, &mut body);
+    }
     out.push_str(&helpers(&body));
     out.push_str(&body);
     while out.ends_with("\n\n") {
@@ -155,6 +158,55 @@ pub(super) fn local(snake_name: &str) -> String {
     binding(super::camel(&super::type_ident(snake_name)))
 }
 
+/// The type of the one object a transition function, a dispatcher and a contract member take
+/// their arguments as, so that a caller names each and cannot swap two of one type (#461).
+/// `params` is `(name, type)` per argument, each named as [`local`] binds it.
+pub(super) fn args_type(params: &[(String, String)]) -> String {
+    let fields: Vec<String> = params
+        .iter()
+        .map(|(name, ty)| format!("{name}: {ty}"))
+        .collect();
+    format!("Readonly<{{ {} }}>", fields.join("; "))
+}
+
+/// The parameter that takes `params` as one object and binds those `used` reads; empty when
+/// there is no argument.
+pub(super) fn args_param(params: &[(String, String)], used: impl Fn(&str) -> bool) -> String {
+    if params.is_empty() {
+        return String::new();
+    }
+    let bound: Vec<&str> = params
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .filter(|name| used(name))
+        .collect();
+    let pattern = if bound.is_empty() {
+        "_args".to_string()
+    } else {
+        format!("{{ {} }}", bound.join(", "))
+    };
+    format!("{pattern}: {}", args_type(params))
+}
+
+/// The object that gives each `(name, value)` to a parameter of [`args_param`]; empty when
+/// there is no argument.
+pub(super) fn args_value(args: &[(String, String)]) -> String {
+    if args.is_empty() {
+        return String::new();
+    }
+    let fields: Vec<String> = args
+        .iter()
+        .map(|(name, value)| {
+            if name == value {
+                name.clone()
+            } else {
+                format!("{name}: {value}")
+            }
+        })
+        .collect();
+    format!("{{ {} }}", fields.join(", "))
+}
+
 /// A name a declaration binds: the words strict-mode TypeScript reserves there take a
 /// trailing `_`. A property name needs no escape (see [`property`]).
 pub(super) fn binding(name: String) -> String {
@@ -212,6 +264,26 @@ pub(super) fn binding(name: String) -> String {
         format!("{name}_")
     } else {
         name
+    }
+}
+
+/// What a parser holds the column `wire` by: `$` and the name, with a trailing `_` where a
+/// helper of the module has the name.
+fn column_var(wire: &str) -> String {
+    const HELPERS: [&str; 8] = [
+        "compareDateTimes",
+        "invalidValue",
+        "isObject",
+        "int",
+        "string",
+        "boolean",
+        "nullable",
+        "column",
+    ];
+    if HELPERS.contains(&wire) {
+        format!("${wire}_")
+    } else {
+        format!("${wire}")
     }
 }
 
@@ -601,7 +673,7 @@ fn row_parser(cx: &Cx<'_>, ty: &str, entity: &str, fields: &[Field]) -> String {
     ));
     out.push_str("  }\n");
     for f in fields {
-        let var = format!("${}", f.wire);
+        let var = column_var(&f.wire);
         out.push_str(&format!(
             "  const {var} = {}(value[{}]);\n  if (!{var}.ok) {{\n    return $column({}, {}, {var}.error);\n  }}\n",
             reader(&f.ty, f.nullable),
@@ -613,9 +685,9 @@ fn row_parser(cx: &Cx<'_>, ty: &str, entity: &str, fields: &[Field]) -> String {
     out.push_str("  return {\n    ok: true,\n    value: {\n");
     for f in fields {
         out.push_str(&format!(
-            "      {}: ${}.value,\n",
+            "      {}: {}.value,\n",
             property(&f.wire),
-            f.wire
+            column_var(&f.wire)
         ));
     }
     out.push_str("    },\n  };\n}\n\n");
@@ -711,7 +783,7 @@ fn print_sums(cx: &Cx<'_>, out: &mut String) {
     if cx.seal {
         out.push_str(&doc(
             &[
-                "The brand of the state types (`--seal`): the module does not export it, so code outside".to_string(),
+                "The brand of the state types: the module does not export it, so code outside".to_string(),
                 "cannot write a state as an object literal; only `fromRow` and the transition functions".to_string(),
                 "make one. A type assertion (`as`) still gets around it.".to_string(),
             ],
@@ -1108,6 +1180,38 @@ fn print_result(f: &FnDecl, out: &mut String) {
     out.push_str("}>;\n\n");
 }
 
+/// The arguments of the transition function `f`, `(name, type)`: its rows, run marks, event
+/// and inputs.
+pub(super) fn fn_params(f: &FnDecl) -> Vec<(String, String)> {
+    f.rows
+        .iter()
+        .map(|r| (local(&r.name), r.ty.clone()))
+        .chain(f.marks_in.iter().map(|m| (local(&m.name), m.ty.clone())))
+        .chain(f.event_in.iter().map(|e| (local(&e.name), e.ty.clone())))
+        .chain(
+            f.inputs
+                .iter()
+                .map(|i| (local(&i.name), input_type(&i.ty, i.nullable))),
+        )
+        .collect()
+}
+
+/// The arguments of the dispatcher `d`, `(name, type)`: its rows, run marks and event, inputs
+/// and choices.
+pub(super) fn dispatcher_params(d: &super::ir::DispatchDecl) -> Vec<(String, String)> {
+    d.rows
+        .iter()
+        .chain(&d.marks)
+        .map(|(n, ty)| (local(n), ty.clone()))
+        .chain(
+            d.inputs
+                .iter()
+                .map(|i| (local(&i.name), input_type(&i.ty, i.nullable))),
+        )
+        .chain(d.choices.iter().map(|(n, ty)| (local(n), ty.clone())))
+        .collect()
+}
+
 /// The function `f`: its checks, conditions, and the result it builds.
 fn print_function(cx: &Cx<'_>, f: &FnDecl, out: &mut String) {
     use super::ir::{Adapt, ArgCheck, Assigned, OutKind};
@@ -1125,21 +1229,8 @@ fn print_function(cx: &Cx<'_>, f: &FnDecl, out: &mut String) {
         ));
     }
     out.push_str(&doc(&lines, ""));
-    let mut params: Vec<(String, String)> = f
-        .rows
-        .iter()
-        .map(|r| (local(&r.name), r.ty.clone()))
-        .collect();
-    for m in &f.marks_in {
-        params.push((local(&m.name), m.ty.clone()));
-    }
-    if let Some(ev) = &f.event_in {
-        params.push((local(&ev.name), ev.ty.clone()));
-    }
-    for input in &f.inputs {
-        params.push((local(&input.name), input_type(&input.ty, input.nullable)));
-    }
-    // The body comes first, so a parameter it does not read can be marked unused (`_`).
+    let params = fn_params(f);
+    // The body comes first, so that the parameter binds only the arguments it reads.
     let body_at = out.len();
     let row = |r: usize| local(&f.row(r).name);
     let read = |r: usize, field: &Field| format!("{}.{}", row(r), dprop(field));
@@ -1425,17 +1516,10 @@ fn print_function(cx: &Cx<'_>, f: &FnDecl, out: &mut String) {
     }
     out.push_str("    },\n  };\n}\n\n");
     let body = out.split_off(body_at);
-    let params: Vec<String> = params
-        .iter()
-        .map(|(name, ty)| {
-            let used = if mentions(&body, name) { "" } else { "_" };
-            format!("{used}{name}: {ty}")
-        })
-        .collect();
     out.push_str(&format!(
         "export function {}({}): Result<{}, {}> {{\n",
         fn_name(&f.name),
-        params.join(", "),
+        args_param(&params, |name| mentions(&body, name)),
         f.result,
         domain.error_name(&f.usecase)
     ));
@@ -1683,28 +1767,11 @@ fn print_dispatchers(cx: &Cx<'_>, out: &mut String) {
             "Runs {} from whatever states its rows are in: the transition function of those states, or NotEnabled.",
             d.usecase
         )));
-        let mut params: Vec<String> = d
-            .rows
-            .iter()
-            .map(|(n, ty)| format!("{}: {ty}", local(n)))
-            .collect();
-        for (n, ty) in &d.marks {
-            params.push(format!("{}: {ty}", local(n)));
-        }
-        for i in &d.inputs {
-            params.push(format!(
-                "{}: {}",
-                local(&i.name),
-                input_type(&i.ty, i.nullable)
-            ));
-        }
-        for (n, ty) in &d.choices {
-            params.push(format!("{}: {ty}", local(n)));
-        }
+        let params = dispatcher_params(d);
         out.push_str(&format!(
             "export function {}({}): Result<{}, {}> {{\n",
             super::camel(&d.name),
-            params.join(", "),
+            args_param(&params, |_| true),
             d.outcome,
             domain.error_name(&d.usecase)
         ));
@@ -1729,10 +1796,23 @@ fn print_dispatchers(cx: &Cx<'_>, out: &mut String) {
                     )
                 }))
                 .collect();
-            let mut args: Vec<String> = d.rows.iter().map(|(n, _)| local(n)).collect();
-            args.extend(d.marks.iter().map(|(n, _)| local(n)));
-            args.extend(c.inputs.iter().map(|i| local(&d.inputs[*i].name)));
-            let call = format!("{}({})", fn_name(&c.function), args.join(", "));
+            let function = domain
+                .fns
+                .iter()
+                .find(|f| f.name == c.function)
+                .expect("a dispatcher runs printed functions");
+            let values = d
+                .rows
+                .iter()
+                .chain(&d.marks)
+                .map(|(n, _)| local(n))
+                .chain(c.inputs.iter().map(|i| local(&d.inputs[*i].name)));
+            let args: Vec<(String, String)> = fn_params(function)
+                .into_iter()
+                .map(|(name, _)| name)
+                .zip(values)
+                .collect();
+            let call = format!("{}({})", fn_name(&c.function), args_value(&args));
             if tests.is_empty() {
                 out.push_str(&format!("  return {call};\n"));
             } else {

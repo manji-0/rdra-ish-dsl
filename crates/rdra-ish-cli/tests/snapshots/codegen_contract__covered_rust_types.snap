@@ -1,0 +1,468 @@
+---
+source: crates/rdra-ish-cli/tests/codegen_contract.rs
+expression: covered
+---
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InvalidValue {
+    pub type_name: &'static str,
+    pub value: ::std::string::String,
+}
+impl ::core::fmt::Display for InvalidValue {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result
+}
+impl ::std::error::Error for InvalidValue {}
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Money(::std::string::String);
+impl Money {
+    pub fn as_str(&self) -> &str
+}
+impl ::core::convert::TryFrom<::std::string::String> for Money {
+    type Error = InvalidValue;
+    fn try_from(text: ::std::string::String) -> ::core::result::Result<Self, InvalidValue>
+}
+impl ::core::str::FromStr for Money {
+    type Err = InvalidValue;
+    fn from_str(text: &str) -> ::core::result::Result<Self, InvalidValue>
+}
+impl ::core::fmt::Display for Money {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result
+}
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Decimal(::std::string::String);
+impl Decimal {
+    pub fn as_str(&self) -> &str
+}
+impl ::core::convert::TryFrom<::std::string::String> for Decimal {
+    type Error = InvalidValue;
+    fn try_from(text: ::std::string::String) -> ::core::result::Result<Self, InvalidValue>
+}
+impl ::core::str::FromStr for Decimal {
+    type Err = InvalidValue;
+    fn from_str(text: &str) -> ::core::result::Result<Self, InvalidValue>
+}
+impl ::core::fmt::Display for Decimal {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result
+}
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Date(::std::string::String);
+impl Date {
+    pub fn as_str(&self) -> &str
+}
+impl ::core::convert::TryFrom<::std::string::String> for Date {
+    type Error = InvalidValue;
+    fn try_from(text: ::std::string::String) -> ::core::result::Result<Self, InvalidValue>
+}
+impl ::core::str::FromStr for Date {
+    type Err = InvalidValue;
+    fn from_str(text: &str) -> ::core::result::Result<Self, InvalidValue>
+}
+impl ::core::fmt::Display for Date {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result
+}
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct DateTime(::std::string::String);
+impl DateTime {
+    pub fn as_str(&self) -> &str
+}
+impl ::core::convert::TryFrom<::std::string::String> for DateTime {
+    type Error = InvalidValue;
+    fn try_from(text: ::std::string::String) -> ::core::result::Result<Self, InvalidValue>
+}
+impl ::core::str::FromStr for DateTime {
+    type Err = InvalidValue;
+    fn from_str(text: &str) -> ::core::result::Result<Self, InvalidValue>
+}
+impl ::core::fmt::Display for DateTime {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result
+}
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct CustomerId(::std::string::String);
+impl CustomerId {
+    pub fn get(&self) -> &::std::string::String
+}
+impl ::core::convert::From<::std::string::String> for CustomerId {
+    fn from(value: ::std::string::String) -> Self
+}
+impl ::core::str::FromStr for CustomerId {
+    type Err = InvalidValue;
+    fn from_str(text: &str) -> ::core::result::Result<Self, InvalidValue>
+}
+impl ::core::fmt::Display for CustomerId {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct OrderId(i64);
+impl OrderId {
+    pub fn get(self) -> i64
+}
+impl ::core::convert::From<i64> for OrderId {
+    fn from(value: i64) -> Self
+}
+impl ::core::str::FromStr for OrderId {
+    type Err = InvalidValue;
+    fn from_str(text: &str) -> ::core::result::Result<Self, InvalidValue>
+}
+impl ::core::fmt::Display for OrderId {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ShipmentId(i64);
+impl ShipmentId {
+    pub fn get(self) -> i64
+}
+impl ::core::convert::From<i64> for ShipmentId {
+    fn from(value: i64) -> Self
+}
+impl ::core::str::FromStr for ShipmentId {
+    type Err = InvalidValue;
+    fn from_str(text: &str) -> ::core::result::Result<Self, InvalidValue>
+}
+impl ::core::fmt::Display for ShipmentId {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct AllocationId {
+    pub slot: i64,
+    pub lane: i64,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum PaymentMethod {
+    CreditCard,
+    BankTransfer,
+}
+impl PaymentMethod {
+    pub const ALL: [Self; 2] = [Self::CreditCard, Self::BankTransfer];
+    pub fn as_str(self) -> &'static str
+}
+impl ::core::str::FromStr for PaymentMethod {
+    type Err = InvalidValue;
+    fn from_str(text: &str) -> ::core::result::Result<Self, InvalidValue>
+}
+impl ::core::fmt::Display for PaymentMethod {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum OrderStatus {
+    Pending,
+    Paid,
+    Shipped,
+    OnHold,
+    OnHold2,
+    V2day,
+}
+impl OrderStatus {
+    pub const ALL: [Self; 6] = [Self::Pending, Self::Paid, Self::Shipped, Self::OnHold, Self::OnHold2, Self::V2day];
+    pub fn as_str(self) -> &'static str
+}
+impl ::core::str::FromStr for OrderStatus {
+    type Err = InvalidValue;
+    fn from_str(text: &str) -> ::core::result::Result<Self, InvalidValue>
+}
+impl ::core::fmt::Display for OrderStatus {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum OrderChannel {
+    Web,
+    Shop,
+}
+impl OrderChannel {
+    pub const ALL: [Self; 2] = [Self::Web, Self::Shop];
+    pub fn as_str(self) -> &'static str
+}
+impl ::core::str::FromStr for OrderChannel {
+    type Err = InvalidValue;
+    fn from_str(text: &str) -> ::core::result::Result<Self, InvalidValue>
+}
+impl ::core::fmt::Display for OrderChannel {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ShipmentPhase {
+    Packing,
+    Sealed,
+}
+impl ShipmentPhase {
+    pub const ALL: [Self; 2] = [Self::Packing, Self::Sealed];
+    pub fn as_str(self) -> &'static str
+}
+impl ::core::str::FromStr for ShipmentPhase {
+    type Err = InvalidValue;
+    fn from_str(text: &str) -> ::core::result::Result<Self, InvalidValue>
+}
+impl ::core::fmt::Display for ShipmentPhase {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ShipmentDeliveryStatus {
+    Waiting,
+    Delivered,
+}
+impl ShipmentDeliveryStatus {
+    pub const ALL: [Self; 2] = [Self::Waiting, Self::Delivered];
+    pub fn as_str(self) -> &'static str
+}
+impl ::core::str::FromStr for ShipmentDeliveryStatus {
+    type Err = InvalidValue;
+    fn from_str(text: &str) -> ::core::result::Result<Self, InvalidValue>
+}
+impl ::core::fmt::Display for ShipmentDeliveryStatus {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ShipmentKind {
+    Parcel,
+    Letter,
+}
+impl ShipmentKind {
+    pub const ALL: [Self; 2] = [Self::Parcel, Self::Letter];
+    pub fn as_str(self) -> &'static str
+}
+impl ::core::str::FromStr for ShipmentKind {
+    type Err = InvalidValue;
+    fn from_str(text: &str) -> ::core::result::Result<Self, InvalidValue>
+}
+impl ::core::fmt::Display for ShipmentKind {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OrderPending {
+}
+impl OrderPending {
+    pub fn id(&self) -> &OrderId
+    pub fn total(&self) -> &Money
+    pub fn rate(&self) -> &Decimal
+    pub fn due_on(&self) -> &Date
+    pub fn gift(&self) -> &bool
+    pub fn qty(&self) -> &i64
+    pub fn method(&self) -> &PaymentMethod
+    pub fn channel(&self) -> &OrderChannel
+    pub fn paid_at(&self) -> ::core::option::Option<&DateTime>
+    pub fn receipt(&self) -> &::std::string::String
+    pub fn note(&self) -> ::core::option::Option<&::std::string::String>
+    pub fn customer_code(&self) -> &CustomerId
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OrderPaid {
+}
+impl OrderPaid {
+    pub fn id(&self) -> &OrderId
+    pub fn total(&self) -> &Money
+    pub fn rate(&self) -> &Decimal
+    pub fn due_on(&self) -> &Date
+    pub fn gift(&self) -> &bool
+    pub fn qty(&self) -> &i64
+    pub fn method(&self) -> &PaymentMethod
+    pub fn channel(&self) -> &OrderChannel
+    pub fn paid_at(&self) -> &DateTime
+    pub fn receipt(&self) -> &::std::string::String
+    pub fn note(&self) -> ::core::option::Option<&::std::string::String>
+    pub fn customer_code(&self) -> &CustomerId
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OrderShipped {
+}
+impl OrderShipped {
+    pub fn id(&self) -> &OrderId
+    pub fn total(&self) -> &Money
+    pub fn rate(&self) -> &Decimal
+    pub fn due_on(&self) -> &Date
+    pub fn gift(&self) -> &bool
+    pub fn qty(&self) -> &i64
+    pub fn method(&self) -> &PaymentMethod
+    pub fn channel(&self) -> &OrderChannel
+    pub fn paid_at(&self) -> &DateTime
+    pub fn shipped_at(&self) -> &DateTime
+    pub fn receipt(&self) -> &::std::string::String
+    pub fn note(&self) -> ::core::option::Option<&::std::string::String>
+    pub fn customer_code(&self) -> &CustomerId
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OrderOnHold {
+}
+impl OrderOnHold {
+    pub fn id(&self) -> &OrderId
+    pub fn total(&self) -> &Money
+    pub fn rate(&self) -> &Decimal
+    pub fn due_on(&self) -> &Date
+    pub fn gift(&self) -> &bool
+    pub fn qty(&self) -> &i64
+    pub fn method(&self) -> &PaymentMethod
+    pub fn channel(&self) -> &OrderChannel
+    pub fn paid_at(&self) -> ::core::option::Option<&DateTime>
+    pub fn shipped_at(&self) -> ::core::option::Option<&DateTime>
+    pub fn receipt(&self) -> &::std::string::String
+    pub fn memo(&self) -> ::core::option::Option<&::std::string::String>
+    pub fn customer_code(&self) -> &CustomerId
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OrderOnHold2 {
+}
+impl OrderOnHold2 {
+    pub fn id(&self) -> &OrderId
+    pub fn total(&self) -> &Money
+    pub fn rate(&self) -> &Decimal
+    pub fn due_on(&self) -> &Date
+    pub fn gift(&self) -> &bool
+    pub fn qty(&self) -> &i64
+    pub fn method(&self) -> &PaymentMethod
+    pub fn channel(&self) -> &OrderChannel
+    pub fn paid_at(&self) -> ::core::option::Option<&DateTime>
+    pub fn shipped_at(&self) -> ::core::option::Option<&DateTime>
+    pub fn receipt(&self) -> &::std::string::String
+    pub fn note(&self) -> ::core::option::Option<&::std::string::String>
+    pub fn customer_code(&self) -> &CustomerId
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OrderV2day {
+}
+impl OrderV2day {
+    pub fn id(&self) -> &OrderId
+    pub fn total(&self) -> &Money
+    pub fn rate(&self) -> &Decimal
+    pub fn due_on(&self) -> &Date
+    pub fn gift(&self) -> &bool
+    pub fn qty(&self) -> &i64
+    pub fn method(&self) -> &PaymentMethod
+    pub fn channel(&self) -> &OrderChannel
+    pub fn paid_at(&self) -> ::core::option::Option<&DateTime>
+    pub fn shipped_at(&self) -> ::core::option::Option<&DateTime>
+    pub fn receipt(&self) -> &::std::string::String
+    pub fn note(&self) -> ::core::option::Option<&::std::string::String>
+    pub fn customer_code(&self) -> &CustomerId
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum OrderKind {
+    Pending,
+    Paid,
+    Shipped,
+    OnHold,
+    OnHold2,
+    V2day,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Order {
+    Pending(OrderPending),
+    Paid(OrderPaid),
+    Shipped(OrderShipped),
+    OnHold(OrderOnHold),
+    OnHold2(OrderOnHold2),
+    V2day(OrderV2day),
+}
+impl Order {
+    pub fn kind(&self) -> OrderKind
+}
+impl ::core::convert::From<OrderPending> for Order {
+    fn from(state: OrderPending) -> Self
+}
+impl ::core::convert::From<OrderPaid> for Order {
+    fn from(state: OrderPaid) -> Self
+}
+impl ::core::convert::From<OrderShipped> for Order {
+    fn from(state: OrderShipped) -> Self
+}
+impl ::core::convert::From<OrderOnHold> for Order {
+    fn from(state: OrderOnHold) -> Self
+}
+impl ::core::convert::From<OrderOnHold2> for Order {
+    fn from(state: OrderOnHold2) -> Self
+}
+impl ::core::convert::From<OrderV2day> for Order {
+    fn from(state: OrderV2day) -> Self
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShipmentWaiting {
+}
+impl ShipmentWaiting {
+    pub fn id(&self) -> &ShipmentId
+    pub fn phase(&self) -> &ShipmentPhase
+    pub fn kind_(&self) -> &ShipmentKind
+    pub fn order_id(&self) -> &OrderId
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShipmentDelivered {
+}
+impl ShipmentDelivered {
+    pub fn id(&self) -> &ShipmentId
+    pub fn phase(&self) -> &ShipmentPhase
+    pub fn kind_(&self) -> &ShipmentKind
+    pub fn order_id(&self) -> &OrderId
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ShipmentStateKind {
+    Waiting,
+    Delivered,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Shipment {
+    Waiting(ShipmentWaiting),
+    Delivered(ShipmentDelivered),
+}
+impl Shipment {
+    pub fn kind(&self) -> ShipmentStateKind
+}
+impl ::core::convert::From<ShipmentWaiting> for Shipment {
+    fn from(state: ShipmentWaiting) -> Self
+}
+impl ::core::convert::From<ShipmentDelivered> for Shipment {
+    fn from(state: ShipmentDelivered) -> Self
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InvalidRow {
+    pub entity: &'static str,
+    pub column: &'static str,
+    pub reason: &'static str,
+}
+impl ::core::fmt::Display for InvalidRow {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result
+}
+impl ::std::error::Error for InvalidRow {}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OrderRow {
+    pub id: OrderId,
+    pub status: OrderStatus,
+    pub total: Money,
+    pub rate: Decimal,
+    pub due_on: Date,
+    pub gift: bool,
+    pub qty: i64,
+    pub method: PaymentMethod,
+    pub channel: OrderChannel,
+    pub paid_at: ::core::option::Option<DateTime>,
+    pub shipped_at: ::core::option::Option<DateTime>,
+    pub receipt: ::core::option::Option<::std::string::String>,
+    pub note: ::core::option::Option<::std::string::String>,
+    pub memo: ::core::option::Option<::std::string::String>,
+    pub legacy_ref: ::core::option::Option<::std::string::String>,
+    pub customer_code: CustomerId,
+}
+impl ::core::convert::TryFrom<OrderRow> for Order {
+    type Error = InvalidRow;
+    fn try_from(row: OrderRow) -> ::core::result::Result<Self, InvalidRow>
+}
+impl ::core::convert::From<Order> for OrderRow {
+    fn from(state: Order) -> Self
+}
+impl Order {
+    pub fn from_row(row: OrderRow) -> ::core::result::Result<Self, InvalidRow>
+    pub fn into_row(self) -> OrderRow
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShipmentRow {
+    pub id: ShipmentId,
+    pub phase: ShipmentPhase,
+    pub delivery_status: ShipmentDeliveryStatus,
+    pub kind: ShipmentKind,
+    pub order_id: OrderId,
+}
+impl ::core::convert::TryFrom<ShipmentRow> for Shipment {
+    type Error = InvalidRow;
+    fn try_from(row: ShipmentRow) -> ::core::result::Result<Self, InvalidRow>
+}
+impl ::core::convert::From<Shipment> for ShipmentRow {
+    fn from(state: Shipment) -> Self
+}
+impl Shipment {
+    pub fn from_row(row: ShipmentRow) -> ::core::result::Result<Self, InvalidRow>
+    pub fn into_row(self) -> ShipmentRow
+}

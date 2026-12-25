@@ -80,8 +80,8 @@ fn typescript_behaves() {
     if !tools(&["tsc", "node"], CODEGEN) {
         return;
     }
-    // The driver runs the same on sealed state types (`--seal`).
-    for (name, extra) in [("ts", &[][..]), ("ts-sealed", &["--seal"][..])] {
+    // The driver runs the same on sealed state types, the default, and without the seal.
+    for (name, extra) in [("ts", &[][..]), ("ts-open", &["--no-seal"][..])] {
         let dir = scratch(name);
         generate_with("ts", &dir.join("domain.ts"), extra);
         std::fs::copy(fixture().join("driver.ts"), dir.join("driver.ts")).unwrap();
@@ -103,7 +103,7 @@ fn typescript_behaves() {
 }
 
 /// A TypeScript state written as an object literal outside the module: what tsc says with
-/// `--seal` (decision 9 of docs/design/code-check.md), and that without it, or through a type
+/// the default seal (decision 9 of docs/design/code-check.md), and that with `--no-seal`, or through a type
 /// assertion, tsc accepts it.
 const TS_FORGERY: &str = "const o: d.OrderPaid = { kind: \"Paid\", id: 1 as d.OrderId, paid_at: \"2026-01-01T00:00:00Z\" as d.DateTime, method: \"card\", qty: 9, note: \"\", customer_id: 1 as d.CustomerId };";
 const TS_CAST: &str = "const o = { kind: \"Paid\" } as unknown as d.OrderPaid;";
@@ -127,20 +127,20 @@ fn typescript_sealed_states_are_not_built_outside() {
             .output()
             .expect("runs tsc")
     };
-    let sealed = forge(&["--seal"], TS_FORGERY);
+    let sealed = forge(&[], TS_FORGERY);
     let says = String::from_utf8_lossy(&sealed.stdout);
     assert!(!sealed.status.success(), "tsc builds a forged sealed state");
     assert!(
         says.contains("TS2741") && says.contains("[$sealed]"),
         "{says}"
     );
-    let open = forge(&[], TS_FORGERY);
+    let open = forge(&["--no-seal"], TS_FORGERY);
     assert!(
         open.status.success(),
         "an unsealed state is a plain object type: {}",
         String::from_utf8_lossy(&open.stdout)
     );
-    let cast = forge(&["--seal"], TS_CAST);
+    let cast = forge(&[], TS_CAST);
     assert!(
         cast.status.success(),
         "a type assertion gets around the seal: {}",
@@ -391,20 +391,20 @@ fn rust_a_use_case_takes_the_capability_of_an_actor_that_performs_it() {
 /// type assertion can, as with the state brand.
 const TS_CAPABILITY_CALLS: [(&str, Option<&str>); 5] = [
     (
-        "void s.prepareDenyDevice(d.EndUserCapability.issue(), id);",
+        "void s.prepareDenyDevice(d.EndUserCapability.issue(), { deviceAuthorization: id });",
         None,
     ),
-    ("void s.prepareDenyDevice(id);", Some("TS2554")),
+    ("void s.prepareDenyDevice({ deviceAuthorization: id });", Some("TS2554")),
     (
-        "void s.prepareDenyDevice(d.RelyingPartyCapability.issue(), id);",
+        "void s.prepareDenyDevice(d.RelyingPartyCapability.issue(), { deviceAuthorization: id });",
         Some("TS2345"),
     ),
     (
-        "void s.prepareDenyDevice({ kind: \"EndUser\" }, id);",
+        "void s.prepareDenyDevice({ kind: \"EndUser\" }, { deviceAuthorization: id });",
         Some("TS2741"),
     ),
     (
-        "void s.prepareDenyDevice({ kind: \"EndUser\" } as unknown as d.EndUserCapability, id);",
+        "void s.prepareDenyDevice({ kind: \"EndUser\" } as unknown as d.EndUserCapability, { deviceAuthorization: id });",
         None,
     ),
 ];
@@ -455,15 +455,15 @@ fn typescript_a_use_case_takes_the_capability_of_an_actor_that_performs_it() {
 /// `DenyDeviceCaller`, which only `EndUserCapability` implements.
 const GO_CAPABILITY_CALLS: [(&str, Option<&str>); 3] = [
     (
-        "_, _ = s.PrepareDenyDevice(domain.IssueEndUserCapability(), d)",
+        "_, _ = s.PrepareDenyDevice(context.Background(), domain.IssueEndUserCapability(), d)",
         None,
     ),
     (
-        "_, _ = s.PrepareDenyDevice(d)",
+        "_, _ = s.PrepareDenyDevice(context.Background(), d)",
         Some("not enough arguments in call to s.PrepareDenyDevice"),
     ),
     (
-        "_, _ = s.PrepareDenyDevice(domain.IssueRelyingPartyCapability(), d)",
+        "_, _ = s.PrepareDenyDevice(context.Background(), domain.IssueRelyingPartyCapability(), d)",
         Some("domain.RelyingPartyCapability does not implement domain.DenyDeviceCaller (missing method isDenyDeviceCaller)"),
     ),
 ];
@@ -493,7 +493,7 @@ fn go_a_use_case_takes_the_capability_of_an_actor_that_performs_it() {
     let call = |decl: &str, body: &str| {
         std::fs::write(
             dir.join("call_test.go"),
-            format!("package domain_test\n\nimport (\n\t\"testing\"\n\n\t\"example.com/domain\"\n)\n\n{decl}\n\nfunc TestCall(t *testing.T) {{\n{body}\n}}\n"),
+            format!("package domain_test\n\nimport (\n\t\"context\"\n\t\"testing\"\n\n\t\"example.com/domain\"\n)\n\nvar _ context.Context\n\n{decl}\n\nfunc TestCall(t *testing.T) {{\n{body}\n}}\n"),
         )
         .unwrap();
     };

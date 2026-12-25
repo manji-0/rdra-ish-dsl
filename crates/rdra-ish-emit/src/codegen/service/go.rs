@@ -1,0 +1,1291 @@
+//! The service layer in Go: `<Entity>Store` per entity, `Stores` and `Db` over them,
+//! `Execute<Action>` per action, the conformance port over a `TestDb`, and `CheckStores`.
+
+use super::super::conformance::UNIMPLEMENTED_PORT;
+use super::super::go::{comment, doc, error_case, field_type, key_of, local, struct_decl, Line};
+use super::super::go_port::{
+    abstracted, entry_name, entry_params, first_params, method_names, params, text,
+};
+use super::super::ir::{DomainModel, FieldType, PortArg, Track};
+use super::super::{string_literal, type_ident, writes};
+use super::{
+    core, name, raised, sample_rows, tag_enum, ActionPlan, CoreArg, EntityStore, From, Member,
+    Service, Source,
+};
+
+pub(super) struct Cx<'d> {
+    pub domain: &'d DomainModel,
+    pub service: Service<'d>,
+    pub db: String,
+    pub test_db: String,
+    pub stores: String,
+    pub runs: String,
+}
+
+/// The service layer of `domain` with its names: `None` for a model with no contract to run.
+pub(super) fn cx(domain: &DomainModel) -> Option<Cx<'_>> {
+    let service = super::service(domain)?;
+    let [db, test_db, stores, runs] =
+        ["Db", "TestDb", "Stores", "RunStore"].map(|n| name(domain, n));
+    Some(Cx {
+        domain,
+        service,
+        db,
+        test_db,
+        stores,
+        runs,
+    })
+}
+
+pub(in crate::codegen) fn print(domain: &DomainModel, out: &mut String) {
+    let Some(cx) = cx(domain) else {
+        return;
+    };
+    cx.print_stores(out);
+    cx.print_helpers(out);
+    let mut errors: Vec<&str> = Vec::new();
+    for a in &cx.service.actions {
+        if !errors.contains(&a.contract.error.as_str()) {
+            errors.push(&a.contract.error);
+            cx.print_failure(a, out);
+        }
+        cx.print_action(a, out);
+    }
+    if cx.service.port.harness {
+        cx.print_service_port(out);
+        cx.print_check(out);
+    }
+}
+
+/// The method of `Stores` that returns the store of `entity`.
+pub(super) fn member(entity: &str) -> String {
+    let name = type_ident(entity);
+    // The run marks' and events' store.
+    if name == "Runs" {
+        "Runs_".to_string()
+    } else {
+        name
+    }
+}
+
+/// `By<Column>`, the lookup by a column.
+fn finder(column: &str) -> String {
+    format!("By{}", type_ident(column))
+}
+
+/// The service's mapping of a detail to the error of the action's use case.
+fn failure(a: &ActionPlan<'_>) -> String {
+    format!("svcFail{}", a.contract.error)
+}
+
+/// `name`, or `name_` when a parameter of the model has it.
+fn free(name: &str, taken: &[String]) -> String {
+    let mut name = name.to_string();
+    while taken.contains(&name) {
+        name.push('_');
+    }
+    name
+}
+
+/// The type of `param`, `name type`.
+pub(super) fn type_of(param: &str) -> &str {
+    param.split_once(' ').map_or(param, |(_, t)| t)
+}
+
+pub(super) fn name_of(param: &str) -> &str {
+    param.split_once(' ').map_or(param, |(n, _)| n)
+}
+
+/// The signature of `m` after its name: `(ctx context.Context, id OrderId) (*OrderRow, error)`.
+pub(super) fn signature(m: &Member) -> String {
+    let params: String = (m.params.iter())
+        .map(|(n, ty)| format!(", {n} {ty}"))
+        .collect();
+    let returns = if m.ok.is_empty() {
+        "error".to_string()
+    } else {
+        format!("({}, error)", m.ok)
+    };
+    format!("(ctx context.Context{params}) {returns}")
+}
+
+fn print_members(ty: &str, members: &[Member], out: &mut String) {
+    out.push_str(&format!("type {ty} interface {{\n"));
+    for m in members {
+        out.push_str(&comment(&format!("{} {}", m.name, m.doc), "\t"));
+        out.push_str(&format!("\t{}{}\n", m.name, signature(m)));
+    }
+    out.push_str("}\n\n");
+}
+
+impl Cx<'_> {
+    pub(super) fn store_name(&self, e: &EntityStore<'_>) -> String {
+        name(self.domain, &format!("{}Store", type_ident(&e.port.entity)))
+    }
+
+    fn entity(&self, of: &str) -> &EntityStore<'_> {
+        (self.service.entities.iter())
+            .find(|e| e.port.entity == of)
+            .expect("the port names every entity of its methods")
+    }
+
+    fn print_stores(&self, out: &mut String) {
+        out.push_str("// ── Service: what runs between a call and the store ──\n\n");
+        for e in &self.service.entities {
+            self.print_store(e, out);
+        }
+        self.print_runs(out);
+        out.push_str(&doc(
+            &self.stores,
+            &[
+                "holds the stores of one transaction: what each reads and writes is part of it."
+                    .to_string(),
+            ],
+            "",
+        ));
+        out.push_str(&format!("type {} interface {{\n", self.stores));
+        for e in &self.service.entities {
+            out.push_str(&format!(
+                "\t{}() {}\n",
+                member(&e.port.entity),
+                self.store_name(e)
+            ));
+        }
+        if self.domain.keeps_runs() {
+            out.push_str(&format!("\tRuns() {}\n", self.runs));
+        }
+        out.push_str("}\n\n");
+        out.push_str(&doc(
+            &self.db,
+            &["is the database of the service.".to_string()],
+            "",
+        ));
+        out.push_str(&format!(
+            "type {} interface {{\n\t// Transaction runs body in one transaction and commits when it returns nil. It rolls back\n\t// when body returns an error, which it returns, or panics. Another error it returns is the\n\t// database's own: nothing of the transaction was stored.\n\tTransaction(ctx context.Context, body func(ctx context.Context, stores {}) error) error\n}}\n\n",
+            self.db, self.stores
+        ));
+    }
+
+    fn print_store(&self, e: &EntityStore<'_>, out: &mut String) {
+        let ty = self.store_name(e);
+        out.push_str(&doc(
+            &ty,
+            &[
+                format!(
+                    "reads and writes the {} rows, inside the transaction it was given to.",
+                    e.port.entity
+                ),
+                "Each method's error is the store's own, when the store fails.".to_string(),
+            ],
+            "",
+        ));
+        print_members(&ty, &self.store_members(e), out);
+    }
+
+    /// The methods of the store of `e`.
+    pub(super) fn store_members(&self, e: &EntityStore<'_>) -> Vec<Member> {
+        let (id, row) = (&e.port.key.ty, &e.port.ty);
+        let mut out = vec![Member::new(
+            "returns the row with this id, or nil. Hold it until the transaction ends (SELECT .. FOR UPDATE).",
+            "Load",
+            &[("id", id.clone())],
+            &format!("*{row}"),
+        )];
+        for f in &e.finders {
+            out.push(Member::new(
+                &format!(
+                    "returns every row whose {} is the value. Hold them until the transaction ends.",
+                    f.wire
+                ),
+                &finder(&f.wire),
+                &[("value", field_type(&f.ty))],
+                &format!("[]{row}"),
+            ));
+        }
+        out.push(Member::new(
+            "returns every row. The tests read it, and so does a use case whose condition ranges over all of them.",
+            "All",
+            &[],
+            &format!("[]{row}"),
+        ));
+        out.push(Member::new(
+            "stores a new row: false, and nothing stored, when a row has its id or a deleted one had it.",
+            "Insert",
+            &[("row", row.clone())],
+            "bool",
+        ));
+        let from = e.sum.map(|sum| ("from", tag_enum(sum).to_string()));
+        let with_from = |first: (&'static str, String)| -> Vec<(&'static str, String)> {
+            std::iter::once(first).chain(from.clone()).collect()
+        };
+        let still = match e.sum {
+            Some(sum) => format!(
+                "where its {} is still from{}",
+                sum.tag.wire,
+                if e.unread {
+                    " (any, when from is empty)"
+                } else {
+                    ""
+                }
+            ),
+            None => "where there is one".to_string(),
+        };
+        if e.update {
+            out.push(Member::new(
+                &format!("stores every column of row over the row with its id, {still}: false, and nothing stored, otherwise."),
+                "Update",
+                &with_from(("row", row.clone())),
+                "bool",
+            ));
+        }
+        if e.delete {
+            out.push(Member::new(
+                &format!(
+                    "deletes the row with this id, {still}: false, and nothing deleted, otherwise."
+                ),
+                "Delete",
+                &with_from(("id", id.clone())),
+                "bool",
+            ));
+        }
+        out
+    }
+
+    fn print_runs(&self, out: &mut String) {
+        if !self.domain.keeps_runs() {
+            return;
+        }
+        out.push_str(&doc(
+            &self.runs,
+            &[
+                "keeps the run marks of the use cases split into transactions, and the events raised.".to_string(),
+                "Each method's error is the store's own, when the store fails.".to_string(),
+            ],
+            "",
+        ));
+        print_members(&self.runs, &self.run_members(), out);
+    }
+
+    /// The methods of `RunStore`.
+    pub(super) fn run_members(&self) -> Vec<Member> {
+        let [mark, write, event] =
+            ["RunMark", "MarkWrite", "RaisedEvent"].map(|n| writes::name(self.domain, n));
+        let mut out = Vec::new();
+        if !self.domain.marks.is_empty() {
+            out.push(Member::new(
+                "writes the run mark of a use case on a row where the row's mark is still at w.From, or still absent where that is 0. False, and nothing written, otherwise.",
+                "WriteMark",
+                &[("w", write)],
+                "bool",
+            ));
+            out.push(Member::new(
+                "returns every run mark. The tests read it.",
+                "Marks",
+                &[],
+                &format!("[]{mark}"),
+            ));
+        }
+        if !self.domain.events.is_empty() {
+            out.push(Member::new(
+                "records a raised event.",
+                "RecordEvent",
+                &[("e", event.clone())],
+                "",
+            ));
+            out.push(Member::new(
+                "reports whether the event was raised: the use case it triggers runs on no other.",
+                "HasEvent",
+                &[("e", event.clone())],
+                "bool",
+            ));
+            out.push(Member::new(
+                "returns every raised event. The tests read it.",
+                "Events",
+                &[],
+                &format!("[]{event}"),
+            ));
+        }
+        out
+    }
+
+    /// What every action shares: the transaction, a loader per entity, and the commit store.
+    fn print_helpers(&self, out: &mut String) {
+        let (db, stores) = (&self.db, &self.stores);
+        out.push_str(&format!(
+            "// svcRun runs body in one transaction. An error of the database itself is a *StoreFailed.\nfunc svcRun[T any](ctx context.Context, db {db}, usecase string, fail func(error) error, body func(ctx context.Context, stores {stores}) (T, error)) (T, error) {{\n\tvar out, none T\n\tvar failed error\n\terr := db.Transaction(ctx, func(ctx context.Context, stores {stores}) error {{\n\t\tout, failed = body(ctx, stores)\n\t\treturn failed\n\t}})\n\tif failed != nil {{\n\t\treturn none, failed\n\t}}\n\tif err != nil {{\n\t\treturn none, fail(&StoreFailed{{UseCase: usecase, Cause: err}})\n\t}}\n\treturn out, nil\n}}\n\n"
+        ));
+        for e in &self.service.entities {
+            for ty in (e.sum.map(|s| &s.name).into_iter()).chain([&e.port.ty]) {
+                let loaded = (self.service.actions.iter())
+                    .flat_map(|a| &a.fns[0].rows)
+                    .any(|r| r.entity == e.port.entity && e.loaded_as(&r.ty) == ty);
+                if !loaded {
+                    continue;
+                }
+                let id = &e.port.key.ty;
+                let state = e.sum.is_some_and(|s| s.name == *ty);
+                let (none, row) = if state {
+                    ("nil".to_string(), format!("\tstate, err := {ty}FromRow(*row)\n\tif err != nil {{\n\t\treturn nil, &StoreFailed{{UseCase: usecase, Cause: err}}\n\t}}\n\treturn state, nil\n"))
+                } else {
+                    (format!("{ty}{{}}"), "\treturn *row, nil\n".to_string())
+                };
+                out.push_str(&format!(
+                    "func svcLoad{ty}(ctx context.Context, stores {stores}, id {id}, usecase string) ({ty}, error) {{\n\trow, err := stores.{}().Load(ctx, id)\n\tif err != nil {{\n\t\treturn {none}, &StoreFailed{{UseCase: usecase, Cause: err}}\n\t}}\n\tif row == nil {{\n\t\treturn {none}, &NotFound{{UseCase: usecase, Entity: {}, Id: {}}}\n\t}}\n{row}}}\n\n",
+                    member(&e.port.entity),
+                    string_literal(&e.port.entity),
+                    // gofmt spaces an operator here, and not in the argument of a call.
+                    text(self.domain, "id", &FieldType::Id(id.clone()))
+                        .replace("+\",\"+", " + \",\" + ")
+                ));
+            }
+        }
+        let [row_write, mark_write, event] =
+            ["RowWrite", "MarkWrite", "RaisedEvent"].map(|n| writes::name(self.domain, n));
+        out.push_str(&format!(
+            "// svcCommit commits what a result writes through the stores of a transaction.\ntype svcCommit struct {{\n\tstores {stores}\n}}\n\nfunc (c svcCommit) WriteRow(ctx context.Context, w {row_write}) (bool, error) {{\n\tswitch w.Entity {{\n"
+        ));
+        for e in &self.service.entities {
+            let (id, row) = (&e.port.key.ty, &e.port.ty);
+            let at = format!("c.stores.{}()", member(&e.port.entity));
+            let from = e
+                .sum
+                .map(|sum| format!(", {}(w.Expected.Value)", tag_enum(sum)))
+                .unwrap_or_default();
+            out.push_str(&format!("\tcase {}:\n", string_literal(&e.port.entity)));
+            if e.delete {
+                out.push_str(&format!(
+                    "\t\tif id, ok := w.Id.({id}); ok && w.Delete {{\n\t\t\treturn {at}.Delete(ctx, id{from})\n\t\t}}\n"
+                ));
+            }
+            out.push_str(&format!(
+                "\t\tif row, ok := w.Row.({row}); ok && w.Expected.Absent {{\n\t\t\treturn {at}.Insert(ctx, row)\n\t\t}}"
+            ));
+            if e.update {
+                out.push_str(&format!(
+                    " else if ok {{\n\t\t\treturn {at}.Update(ctx, row{from})\n\t\t}}"
+                ));
+            }
+            out.push('\n');
+        }
+        let mark = if self.domain.marks.is_empty() {
+            "false, nil"
+        } else {
+            "c.stores.Runs().WriteMark(ctx, w)"
+        };
+        let record = if self.domain.events.is_empty() {
+            "nil"
+        } else {
+            "c.stores.Runs().RecordEvent(ctx, e)"
+        };
+        out.push_str(&format!(
+            "\t}}\n\treturn false, nil\n}}\n\nfunc (c svcCommit) WriteMark(ctx context.Context, w {mark_write}) (bool, error) {{\n\treturn {mark}\n}}\n\nfunc (c svcCommit) RecordEvent(ctx context.Context, e {event}) error {{\n\treturn {record}\n}}\n\n"
+        ));
+    }
+
+    /// `svcFail<Error>`: a detail as the error of its use case.
+    fn print_failure(&self, a: &ActionPlan<'_>, out: &mut String) {
+        let error = &a.contract.error;
+        let usecase = &a.method.usecase;
+        let mut cases = String::new();
+        for case in ["NotEnabled", "NotFound", "StoreFailed"] {
+            cases.push_str(&format!(
+                "\tcase *{case}:\n\t\treturn &{error}{{Kind: {}, Err: e}}\n",
+                error_case(self.domain, usecase, case)
+            ));
+        }
+        out.push_str(&format!(
+            "// {0} returns the detail err as a *{error}, and any other error as it is.\nfunc {0}(err error) error {{\n\tswitch e := err.(type) {{\n{cases}\t}}\n\treturn err\n}}\n\n",
+            failure(a)
+        ));
+    }
+
+    /// The parameters of `a` that name rows and the event, `name type`.
+    pub(super) fn call_params(&self, a: &ActionPlan<'_>) -> Vec<String> {
+        (a.method.args())
+            .zip(params(a.method))
+            .filter(|(arg, _)| matches!(arg, PortArg::Id(_) | PortArg::Event(_)))
+            .map(|(_, p)| p)
+            .collect()
+    }
+
+    /// The values the service gives, `name type`.
+    pub(super) fn value_params(&self, a: &ActionPlan<'_>) -> Vec<String> {
+        (a.method.args())
+            .zip(params(a.method))
+            .filter(|(arg, _)| matches!(arg, PortArg::Input(_) | PortArg::Choice(_)))
+            .map(|(_, p)| p)
+            .collect()
+    }
+
+    fn row_type<'s>(&'s self, a: &'s ActionPlan<'_>, r: usize) -> &'s str {
+        match a.narrowed(self.domain, r).as_deref() {
+            Some([one]) => &one.name,
+            _ => {
+                let row = &a.fns[0].rows[r];
+                self.entity(&row.entity).loaded_as(&row.ty)
+            }
+        }
+    }
+
+    fn print_action(&self, a: &ActionPlan<'_>, out: &mut String) {
+        let m = a.method;
+        let stores = &self.stores;
+        let [context, values_ty, new_values, execute] = [
+            format!("{}Context", m.name),
+            format!("{}Values", m.name),
+            format!("New{}Values", m.name),
+            format!("Execute{}", m.name),
+        ]
+        .map(|n| name(self.domain, &n));
+        let open = a.open();
+        let usecase = string_literal(&m.usecase);
+        let ids = self.call_params(a);
+        let given = self.value_params(a);
+        if open {
+            out.push_str(&doc(
+                &context,
+                &[format!(
+                    "is what the values of {} may depend on: the rows it loaded, each in a state it runs from.",
+                    m.action
+                )],
+                "",
+            ));
+            let mut fields: Vec<Line> = Vec::new();
+            let mut field = |name: String, ty: String| {
+                fields.push(Line::Cells(vec![name, ty]));
+            };
+            if let Some(c) = &a.contract.caller {
+                field("By".to_string(), c.name.clone());
+            }
+            for (r, row) in m.rows.iter().enumerate() {
+                field(type_ident(&row.name), self.row_type(a, r).to_string());
+            }
+            for (arg, p) in m.args().zip(params(m)) {
+                if let PortArg::Event(e) = arg {
+                    field(type_ident(&e.name), type_of(&p).to_string());
+                }
+            }
+            for id in m.args().zip(params(m)).skip(m.rows.len()) {
+                if let (PortArg::Id(of), p) = id {
+                    field(type_ident(&of.name), type_of(&p).to_string());
+                }
+            }
+            for l in &a.lists {
+                field(type_ident(&l.name), format!("[]{}", l.ty));
+            }
+            out.push_str(&struct_decl(&context, &fields));
+            out.push_str(&doc(
+                &values_ty,
+                &[
+                    format!("holds the values the model leaves open in {}.", m.action),
+                    format!("{new_values} makes one, so that a new value of the model is a compile error."),
+                ],
+                "",
+            ));
+            let cells: Vec<Line> = given
+                .iter()
+                .map(|p| Line::Cells(vec![name_of(p).to_string(), type_of(p).to_string()]))
+                .collect();
+            out.push_str(&struct_decl(&values_ty, &cells));
+            out.push_str(&doc(
+                &new_values,
+                &[format!("returns the values of {}:", m.action)],
+                "",
+            ));
+            out.push_str("//\n");
+            for (p, line) in given.iter().zip(super::value_docs(a)) {
+                out.push_str(&format!("//   - {}: {line}\n", name_of(p)));
+            }
+            let set: Vec<String> = given
+                .iter()
+                .map(|p| format!("{0}: {0}", name_of(p)))
+                .collect();
+            out.push_str(&format!(
+                "func {new_values}({}) {values_ty} {{\n\treturn {values_ty}{{{}}}\n}}\n\n",
+                given.join(", "),
+                set.join(", ")
+            ));
+        }
+
+        let taken: Vec<String> = ids.iter().map(|p| name_of(p).to_string()).collect();
+        let values = free("values", &taken);
+        let hook = format!("{values} func(ctx context.Context, cx {context}, stores {stores}) ({values_ty}, error)");
+        let mut shared: Vec<String> = first_params(a.contract).split_off(1);
+        shared.extend(ids.iter().cloned());
+        shared.extend(open.then_some(hook));
+        let shared: String = shared.iter().map(|p| format!(", {p}")).collect();
+        let stores_arg = free("stores", &taken);
+        out.push_str(&format!(
+            "func svcPrepare{}(ctx context.Context, {stores_arg} {stores}{shared}) (none {}, err error) {{\n{}}}\n\n",
+            m.name,
+            m.write,
+            self.prepare_body(a, &stores_arg, &values, &context, &taken)
+        ));
+
+        let mut lines = vec![format!(
+            "runs {} (the action {}) in one transaction: it loads the rows, checks that the use case runs from their states, {}runs the core, and commits what that returns.",
+            m.usecase,
+            m.action,
+            if open {
+                format!("asks {values} for what the model leaves open, ")
+            } else {
+                String::new()
+            }
+        )];
+        lines.push(format!(
+            "Its error is a *{} when the use case does not run or the store fails{}.",
+            a.contract.error,
+            if open {
+                format!(", or what {values} returns, which runs inside the transaction")
+            } else {
+                ". The model leaves no value open".to_string()
+            }
+        ));
+        out.push_str(&doc(&execute, &lines, ""));
+        let db = free("db", &taken);
+        let pass: String = (a.contract.caller.iter().map(|_| "by"))
+            .chain(ids.iter().map(|p| name_of(p)))
+            .chain(open.then_some(values.as_str()))
+            .map(|n| format!(", {n}"))
+            .collect();
+        out.push_str(&format!(
+            "func {execute}(ctx context.Context, {db} {}{shared}) ({}, error) {{\n\treturn svcRun(ctx, {db}, {usecase}, {fail}, func(ctx context.Context, {stores_arg} {stores}) ({1}, error) {{\n\t\tout, err := svcPrepare{}(ctx, {stores_arg}{pass})\n\t\tif err != nil {{\n\t\t\treturn out, err\n\t\t}}\n\t\treturn out, {fail}({}(ctx, svcCommit{{{stores_arg}}}, out))\n\t}})\n}}\n\n",
+            self.db,
+            m.write,
+            m.name,
+            writes::name(self.domain, "CommitWrites"),
+            fail = failure(a),
+        ));
+    }
+
+    fn prepare_body(
+        &self,
+        a: &ActionPlan<'_>,
+        stores: &str,
+        values: &str,
+        context: &str,
+        taken: &[String],
+    ) -> String {
+        let m = a.method;
+        let first = a.fns[0];
+        let fail = failure(a);
+        let usecase = string_literal(&m.usecase);
+        let not_enabled = format!("return none, {fail}(&NotEnabled{{UseCase: {usecase}}})");
+        let store_failed =
+            format!("return none, {fail}(&StoreFailed{{UseCase: {usecase}, Cause: err}})");
+        let mut b = String::new();
+        // The loaded rows and lists, by names no parameter of the model has.
+        let row = |r: usize| free(&format!("row{}", r + 1), taken);
+        let list = |l: usize| free(&format!("list{}", l + 1), taken);
+        let core = core(self.domain, a);
+        for (r, decl) in first.rows.iter().enumerate() {
+            let ty = self.entity(&decl.entity).loaded_as(&decl.ty);
+            b.push_str(&format!(
+                "\t{}, err := svcLoad{ty}(ctx, {stores}, {}, {usecase})\n\tif err != nil {{\n\t\treturn none, {fail}(err)\n\t}}\n",
+                row(r),
+                local(&m.rows[r].name)
+            ));
+        }
+        let mut at: Vec<String> = (0..first.rows.len()).map(row).collect();
+        for (r, row) in at.iter_mut().enumerate() {
+            match a.narrowed(self.domain, r).as_deref() {
+                None => {}
+                Some([one]) => {
+                    let state = free(&format!("state{}", r + 1), taken);
+                    b.push_str(&format!(
+                        "\t{state}, ok := {}.({})\n\tif !ok {{\n\t\t{not_enabled}\n\t}}\n",
+                        row, one.name
+                    ));
+                    *row = state;
+                }
+                Some(some) => {
+                    let cases: Vec<&str> = some.iter().map(|v| v.name.as_str()).collect();
+                    b.push_str(&format!(
+                        "\tswitch {}.(type) {{\n\tcase {}:\n\tdefault:\n\t\t{not_enabled}\n\t}}\n",
+                        row,
+                        cases.join(", ")
+                    ));
+                }
+            }
+        }
+        self.print_lists(a, stores, &at, &list, taken, &store_failed, &mut b);
+
+        let given = free("given", taken);
+        if a.open() {
+            let mut fields: Vec<String> = Vec::new();
+            fields.extend(a.contract.caller.iter().map(|_| "By: by".to_string()));
+            for (r, decl) in m.rows.iter().enumerate() {
+                fields.push(format!("{}: {}", type_ident(&decl.name), at[r]));
+            }
+            for (i, arg) in m.args().enumerate() {
+                match arg {
+                    PortArg::Id(of) if i >= m.rows.len() => {
+                        fields.push(format!("{}: {}", type_ident(&of.name), local(&of.name)));
+                    }
+                    PortArg::Event(e) => {
+                        fields.push(format!("{}: {}", type_ident(&e.name), local(&e.name)));
+                    }
+                    _ => {}
+                }
+            }
+            for (i, l) in a.lists.iter().enumerate() {
+                fields.push(format!("{}: {}", type_ident(&l.name), list(i)));
+            }
+            b.push_str(&format!(
+                "\t{given}, err := {values}(ctx, {context}{{{}}}, {stores})\n\tif err != nil {{\n\t\treturn none, err\n\t}}\n",
+                fields.join(", ")
+            ));
+        }
+        let args: Vec<String> = core
+            .args
+            .iter()
+            .map(|arg| match arg {
+                CoreArg::Row(r, _) => at[*r].clone(),
+                CoreArg::Mark { name, decl } => format!("{}{{Id: {}}}", decl.name, local(name)),
+                CoreArg::Event(name) => local(name),
+                CoreArg::List(l) => list(*l),
+                CoreArg::Given(name) => format!("{given}.{}", local(name)),
+            })
+            .collect();
+        let call = format!("{}({})", core.name, args.join(", "));
+        match raised(self.service.port, a) {
+            None => b.push_str(&format!("\treturn {call}\n")),
+            // After the core: the order of the model's checks (docs/design/pbt-conformance.md).
+            Some(event) => b.push_str(&format!(
+                "\tout, err := {call}\n\tif err != nil {{\n\t\treturn none, err\n\t}}\n\traised, err := {stores}.Runs().HasEvent(ctx, {})\n\tif err != nil {{\n\t\t{store_failed}\n\t}}\n\tif !raised {{\n\t\t{not_enabled}\n\t}}\n\treturn out, nil\n",
+                local(&event.name)
+            )),
+        }
+        b
+    }
+
+    /// The related rows, each list after those it starts from, no row twice.
+    #[allow(clippy::too_many_arguments)] // the names prepare_body has chosen
+    fn print_lists(
+        &self,
+        a: &ActionPlan<'_>,
+        stores: &str,
+        at: &[String],
+        list: &dyn Fn(usize) -> String,
+        taken: &[String],
+        store_failed: &str,
+        b: &mut String,
+    ) {
+        // A state holds only its own columns: a key is read from the row as stored.
+        let flat = |r: usize| {
+            let row = &a.fns[0].rows[r];
+            let e = self.entity(&row.entity);
+            let ty = e.loaded_as(&row.ty);
+            if *ty == e.port.ty {
+                (at[r].clone(), None)
+            } else {
+                (
+                    free(&format!("flat{}", r + 1), taken),
+                    Some(format!("{ty}ToRow({})", at[r])),
+                )
+            }
+        };
+        let mut done: Vec<usize> = Vec::new();
+        for source in a.lists.iter().flat_map(|l| &l.sources) {
+            let (Source::Key { from, .. } | Source::Column { from, .. }) = source else {
+                continue;
+            };
+            let From::Row(r) = from else { continue };
+            if done.contains(r) {
+                continue;
+            }
+            done.push(*r);
+            if let (name, Some(value)) = flat(*r) {
+                b.push_str(&format!("\t{name} := {value}\n"));
+            }
+        }
+        for (i, l) in a.lists.iter().enumerate() {
+            let name = list(i);
+            let e = self.entity(&l.entity);
+            let store = format!("{stores}.{}()", member(&l.entity));
+            if l.sources == [Source::All] {
+                b.push_str(&format!(
+                    "\t{name}, err := {store}.All(ctx)\n\tif err != nil {{\n\t\t{store_failed}\n\t}}\n"
+                ));
+                continue;
+            }
+            let once = matches!(
+                l.sources.as_slice(),
+                [Source::Key {
+                    from: From::Row(_),
+                    ..
+                } | Source::Column {
+                    from: From::Row(_),
+                    ..
+                }]
+            );
+            b.push_str(&format!("\tvar {name} []{}\n", l.ty));
+            let seen = free(&format!("seen{}", i + 1), taken);
+            if !once {
+                b.push_str(&format!("\t{seen} := map[{}]bool{{}}\n", e.port.key.ty));
+            }
+            for source in &l.sources {
+                let (from, value, call) = match source {
+                    Source::Key { from, value } => (from, value, "Load".to_string()),
+                    Source::Column {
+                        column,
+                        from,
+                        value,
+                    } => (from, value, finder(column)),
+                    Source::All => unreachable!("a list loaded whole has no other source"),
+                };
+                let mut lines: Vec<String> = Vec::new();
+                let mut depth = 1;
+                let place = match from {
+                    From::Row(r) => flat(*r).0,
+                    From::List(from) => {
+                        lines.push(format!("\tfor _, from := range {} {{", list(*from)));
+                        depth += 1;
+                        "from".to_string()
+                    }
+                };
+                let mut value_at = format!("{place}.{}", value.pascal);
+                if value.nullable {
+                    lines.push(format!("{}if {value_at} != nil {{", "\t".repeat(depth)));
+                    value_at = format!("*{value_at}");
+                    depth += 1;
+                } else if depth == 1 {
+                    // A block of its own, for the names it declares.
+                    lines.push("\t{".to_string());
+                    depth += 1;
+                }
+                let tab = "\t".repeat(depth);
+                lines.push(format!(
+                    "{tab}found, err := {store}.{call}(ctx, {value_at})\n{tab}if err != nil {{\n{tab}\t{store_failed}\n{tab}}}"
+                ));
+                let by_key = matches!(source, Source::Key { .. });
+                let (row, id_of) = if by_key {
+                    ("*found", "found")
+                } else {
+                    ("row", "row")
+                };
+                let id = key_of(&e.port.key, |f| format!("{id_of}.{}", f.pascal));
+                let add = |tab: &str| {
+                    let seen = if once {
+                        String::new()
+                    } else {
+                        format!("{tab}{seen}[{id}] = true\n")
+                    };
+                    format!("{seen}{tab}{name} = append({name}, {row})")
+                };
+                // An id over several columns is a composite literal: parenthesized in an `if`.
+                let fresh = if e.port.key.column().is_some() {
+                    format!("!{seen}[{id}]")
+                } else {
+                    format!("(!{seen}[{id}])")
+                };
+                if by_key {
+                    let and = if once {
+                        String::new()
+                    } else {
+                        format!(" && {fresh}")
+                    };
+                    lines.push(format!(
+                        "{tab}if found != nil{and} {{\n{}\n{tab}}}",
+                        add(&format!("{tab}\t"))
+                    ));
+                } else if once {
+                    lines.push(format!("{tab}{name} = found"));
+                } else {
+                    lines.push(format!(
+                        "{tab}for _, row := range found {{\n{tab}\tif {fresh} {{\n{}\n{tab}\t}}\n{tab}}}",
+                        add(&format!("{tab}\t\t"))
+                    ));
+                }
+                for d in (1..depth).rev() {
+                    lines.push(format!("{}}}", "\t".repeat(d)));
+                }
+                b.push_str(&lines.join("\n"));
+                b.push('\n');
+            }
+        }
+    }
+
+    /// `TestDb` and `ServicePort`: the conformance port over a database, with the values of
+    /// the traces in place of the service's.
+    fn print_service_port(&self, out: &mut String) {
+        let port = name(self.domain, "ServicePort");
+        let (test_db, stores) = (&self.test_db, &self.stores);
+        out.push_str(&doc(
+            test_db,
+            &["is a database the tests may empty. Never implement it for one that holds data to keep.".to_string()],
+            "",
+        ));
+        out.push_str(&format!(
+            "type {test_db} interface {{\n\t{}\n\t// Reset deletes everything, the ids of deleted rows too. The tests store rows whose parents\n\t// are absent: turn foreign key checks off.\n\tReset(ctx context.Context) error\n}}\n\n",
+            self.db
+        ));
+        let entries: usize = (self.service.port.contracts.iter())
+            .map(|c| c.entries.len())
+            .sum();
+        out.push_str(&doc(
+            &port,
+            &[
+                "is the conformance port of a service that runs Execute* over Db. The traces give the".to_string(),
+                "values, so a run checks the stores and the transactions, not the service's own values.".to_string(),
+            ],
+            "",
+        ));
+        out.push_str(&format!(
+            "type {port} struct {{\n\t{}\n\tDb {test_db}\n}}\n\n",
+            UNIMPLEMENTED_PORT
+        ));
+        if entries > 0 {
+            for c in &self.service.port.contracts {
+                for e in &c.entries {
+                    let types: Vec<String> = (first_params(c).into_iter())
+                        .chain(entry_params(e))
+                        .map(|p| type_of(&p).to_string())
+                        .collect();
+                    out.push_str(&format!(
+                        "// {0} returns ErrUnimplemented: the harness drives no entry point.\nfunc ({port}) {0}({1}) error {{\n\treturn ErrUnimplemented\n}}\n\n",
+                        entry_name(&e.name),
+                        types.join(", ")
+                    ));
+                }
+            }
+        }
+        for a in &self.service.actions {
+            let m = a.method;
+            let [prepare, commit] = method_names(m);
+            let ids = self.call_params(a);
+            let given = self.value_params(a);
+            let mut ps = first_params(a.contract);
+            ps.extend(params(m));
+            let taken: Vec<String> = ps.iter().map(|p| name_of(p).to_string()).collect();
+            let [recv, stores_arg] = ["p", "stores"].map(|n| free(n, &taken));
+            let pass: String = (a.contract.caller.iter().map(|_| "by"))
+                .chain(ids.iter().map(|p| name_of(p)))
+                .map(|n| format!(", {n}"))
+                .collect();
+            let values = if a.open() {
+                let [context, values_ty, new_values] = [
+                    format!("{}Context", m.name),
+                    format!("{}Values", m.name),
+                    format!("New{}Values", m.name),
+                ]
+                .map(|n| name(self.domain, &n));
+                let names: Vec<&str> = given.iter().map(|p| name_of(p)).collect();
+                format!(
+                    ", func(context.Context, {context}, {stores}) ({values_ty}, error) {{\n\t\t\treturn {new_values}({}), nil\n\t\t}}",
+                    names.join(", ")
+                )
+            } else {
+                String::new()
+            };
+            let usecase = string_literal(&m.usecase);
+            let fail = failure(a);
+            out.push_str(&format!(
+                "// {prepare} runs {} in a transaction that writes nothing.\nfunc ({recv} {port}) {prepare}({}) ({}, error) {{\n\treturn svcRun(ctx, {recv}.Db, {usecase}, {fail}, func(ctx context.Context, {stores_arg} {stores}) ({2}, error) {{\n\t\treturn svcPrepare{}(ctx, {stores_arg}{pass}{values})\n\t}})\n}}\n\n",
+                m.action,
+                ps.join(", "),
+                m.write,
+                m.name
+            ));
+            out.push_str(&format!(
+                "// {commit} commits what {prepare} returned.\nfunc (p {port}) {commit}(ctx context.Context, write {}) error {{\n\t_, err := svcRun(ctx, p.Db, {usecase}, {fail}, func(ctx context.Context, stores {stores}) (struct{{}}, error) {{\n\t\treturn struct{{}}{{}}, {fail}({}(ctx, svcCommit{{stores}}, write))\n\t}})\n\treturn err\n}}\n\n",
+                m.write,
+                writes::name(self.domain, "CommitWrites")
+            ));
+        }
+        self.print_seed(&port, out);
+    }
+
+    fn print_seed(&self, port: &str, out: &mut String) {
+        let stores = &self.stores;
+        let [mark, mark_write] = ["RunMark", "MarkWrite"].map(|n| writes::name(self.domain, n));
+        out.push_str(&format!(
+            "// Seed empties the store and stores the rows.\nfunc (p {port}) Seed(ctx context.Context, rows StoreSnapshot) error {{\n\tif err := p.Db.Reset(ctx); err != nil {{\n\t\treturn err\n\t}}\n\treturn p.Db.Transaction(ctx, func(ctx context.Context, stores {stores}) error {{\n"
+        ));
+        let stored = |call: String, refused: String| {
+            format!("if ok, err := {call}; err != nil {{\n\t\t\t\treturn err\n\t\t\t}} else if !ok {{\n\t\t\t\treturn errors.New({})\n\t\t\t}}\n", string_literal(&refused))
+        };
+        for e in &self.service.entities {
+            out.push_str(&format!(
+                "\t\tfor _, row := range rows.{} {{\n\t\t\t{}\t\t}}\n",
+                type_ident(&e.port.field),
+                stored(
+                    format!("stores.{}().Insert(ctx, row)", member(&e.port.entity)),
+                    format!(
+                        "Insert into an empty store refused a row of {}",
+                        e.port.entity
+                    )
+                )
+            ));
+        }
+        for r in &self.service.port.runs {
+            out.push_str(&format!(
+                "\t\tfor _, run := range rows.{} {{\n\t\t\tmark := {mark}{{UseCase: {}, Entity: {}, Id: run.Id, Step: run.Step}}\n\t\t\t{}\t\t}}\n",
+                type_ident(&r.field),
+                string_literal(&r.usecase),
+                string_literal(&r.entity),
+                stored(
+                    format!("stores.Runs().WriteMark(ctx, {mark_write}{{Mark: mark}})"),
+                    "WriteMark refused a mark in an empty store".to_string()
+                )
+            ));
+        }
+        for ev in &self.service.port.events {
+            out.push_str(&format!(
+                "\t\tfor _, event := range rows.{} {{\n\t\t\tif err := stores.Runs().RecordEvent(ctx, event); err != nil {{\n\t\t\t\treturn err\n\t\t\t}}\n\t\t}}\n",
+                type_ident(&ev.field)
+            ));
+        }
+        out.push_str(&format!(
+            "\t\treturn nil\n\t}})\n}}\n\n// Snapshot returns everything the store holds.\nfunc (p {port}) Snapshot(ctx context.Context) (rows StoreSnapshot, err error) {{\n\terr = p.Db.Transaction(ctx, func(ctx context.Context, stores {stores}) (err error) {{\n"
+        ));
+        for e in &self.service.entities {
+            out.push_str(&format!(
+                "\t\tif rows.{}, err = stores.{}().All(ctx); err != nil {{\n\t\t\treturn err\n\t\t}}\n",
+                type_ident(&e.port.field),
+                member(&e.port.entity)
+            ));
+        }
+        if !self.service.port.runs.is_empty() {
+            out.push_str("\t\tmarks, err := stores.Runs().Marks(ctx)\n\t\tif err != nil {\n\t\t\treturn err\n\t\t}\n\t\tfor _, m := range marks {\n");
+            for r in &self.service.port.runs {
+                let field = type_ident(&r.field);
+                out.push_str(&format!(
+                    "\t\t\tif id, ok := m.Id.({}); ok && m.UseCase == {} && m.Entity == {} {{\n\t\t\t\trows.{field} = append(rows.{field}, {}{{Id: id, Step: m.Step}})\n\t\t\t}}\n",
+                    r.id_ty,
+                    string_literal(&r.usecase),
+                    string_literal(&r.entity),
+                    r.name
+                ));
+            }
+            out.push_str("\t\t}\n");
+        }
+        if !self.service.port.events.is_empty() {
+            out.push_str("\t\tevents, err := stores.Runs().Events(ctx)\n\t\tif err != nil {\n\t\t\treturn err\n\t\t}\n\t\tfor _, e := range events {\n");
+            for ev in &self.service.port.events {
+                let field = type_ident(&ev.field);
+                out.push_str(&format!(
+                    "\t\t\tif e, ok := e.({}); ok {{\n\t\t\t\trows.{field} = append(rows.{field}, e)\n\t\t\t}}\n",
+                    ev.ty
+                ));
+            }
+            out.push_str("\t\t}\n");
+        }
+        out.push_str("\t\treturn nil\n\t})\n\treturn rows, err\n}\n\n");
+    }
+
+    /// `CheckStores`: each store by itself, which the traces reach only where a call depends
+    /// on it.
+    fn print_check(&self, out: &mut String) {
+        let check = name(self.domain, "CheckStores");
+        let (test_db, stores) = (&self.test_db, &self.stores);
+        out.push_str(
+            &CHECK
+                .replace("@TestDb", test_db)
+                .replace("@Stores", stores)
+                .replace("@Check", &check),
+        );
+        out.push_str(&doc(
+            &check,
+            &[
+                "tries every store by itself on an emptied db: each column comes back as it was".to_string(),
+                "stored, each lookup finds its rows and no other, a write whose row is no longer what it".to_string(),
+                "names changes nothing, and a transaction that fails leaves nothing. It returns what is".to_string(),
+                "wrong, one line each. A conformance run shows a store's fault only where a use case".to_string(),
+                "depends on it.".to_string(),
+            ],
+            "",
+        ));
+        out.push_str(&format!(
+            "func {check}(ctx context.Context, db {test_db}) []string {{\n\tc := &svcCheck{{ctx: ctx, db: db}}\n\tvar rows StoreSnapshot\n\tfor _, row := range [][]string{{\n"
+        ));
+        for e in &self.service.entities {
+            for row in sample_rows(self.domain, e) {
+                let toks: Vec<String> = std::iter::once(e.port.entity.clone())
+                    .chain(row)
+                    .map(|t| string_literal(&t))
+                    .collect();
+                out.push_str(&format!("\t\t{{{}}},\n", toks.join(", ")));
+            }
+        }
+        out.push_str("\t} {\n\t\tif err := confSeedRow(&rows, row); err != nil {\n\t\t\tc.wrong = append(c.wrong, err.Error())\n\t\t}\n\t}\n");
+        for e in &self.service.entities {
+            self.print_store_check(e, out);
+        }
+        out.push_str("\tc.reset()\n\treturn c.wrong\n}\n\n");
+    }
+
+    fn print_store_check(&self, e: &EntityStore<'_>, out: &mut String) {
+        let (row, stores) = (&e.port.ty, &self.stores);
+        let at = format!("s.{}()", member(&e.port.entity));
+        let id = key_of(&e.port.key, |f| format!("row.{}", f.pascal));
+        let columns: Vec<String> = (e.port.columns.iter())
+            .map(|c| abstracted(self.domain, c, Track::Exact))
+            .collect();
+        let rekey: String = (e.port.key.parts.iter())
+            .map(|f| format!("\t\t\trow.{0} = key.{0}\n", f.pascal))
+            .collect();
+        let valid = match e.sum {
+            Some(sum) => format!(
+                "\t\t\tstate, err := {}FromRow(row)\n\t\t\treturn err == nil && len(state.RuleViolations()) == 0\n",
+                sum.name
+            ),
+            None => "\t\t\treturn len(row.RuleViolations()) == 0\n".to_string(),
+        };
+        let write = |name: &str, params: &str, call: String| {
+            format!("\t\t{name}: func(ctx context.Context, s {stores}{params}) (bool, error) {{\n\t\t\treturn {at}.{call}\n\t\t}},\n")
+        };
+        // The composite literal is laid out as gofmt lays it: no value beside a longer key of a
+        // neighbouring line, since each value spans lines.
+        out.push_str(&format!(
+            "\tsvcCheckStore(c, rows.{}, svcStoreCheck[{row}]{{\n\t\tentity: {},\n\t\tvalid: func(row {row}) bool {{\n{valid}\t\t}},\n\t\ttext: func(row {row}) string {{\n\t\t\treturn strings.Join([]string{{{}}}, \" \")\n\t\t}},\n\t\trekey: func(row, key {row}) {row} {{\n{rekey}\t\t\treturn row\n\t\t}},\n",
+            type_ident(&e.port.field),
+            string_literal(&e.port.entity),
+            columns.join(", ")
+        ));
+        if let Some(sum) = e.sum {
+            let states: Vec<String> = (sum.variants.iter())
+                .map(|v| string_literal(&v.value.wire))
+                .collect();
+            out.push_str(&format!(
+                "\t\tstates: []string{{{}}},\n\t\tstate: func(row {row}) string {{\n\t\t\treturn string({}row.{})\n\t\t}},\n",
+                states.join(", "),
+                if sum.tag.nullable { "*" } else { "" },
+                sum.tag.pascal
+            ));
+        }
+        out.push_str(&format!(
+            "\t\tload: func(ctx context.Context, s {stores}, row {row}) (*{row}, error) {{\n\t\t\treturn {at}.Load(ctx, {id})\n\t\t}},\n\t\tall: func(ctx context.Context, s {stores}) ([]{row}, error) {{\n\t\t\treturn {at}.All(ctx)\n\t\t}},\n"
+        ));
+        out.push_str(&write(
+            "insert",
+            &format!(", row {row}"),
+            "Insert(ctx, row)".to_string(),
+        ));
+        let from = e
+            .sum
+            .map(|sum| format!(", {}(from)", tag_enum(sum)))
+            .unwrap_or_default();
+        let write_params = format!(", row {row}, from string");
+        if e.update {
+            out.push_str(&write(
+                "update",
+                &write_params,
+                format!("Update(ctx, row{from})"),
+            ));
+        }
+        if e.delete {
+            out.push_str(&write(
+                "remove",
+                &write_params,
+                format!("Delete(ctx, {id}{from})"),
+            ));
+        }
+        if !e.finders.is_empty() {
+            out.push_str(&format!("\t\tfinders: []svcFinder[{row}]{{\n"));
+            for f in &e.finders {
+                let (guard, find_guard, star) = if f.nullable {
+                    (
+                        format!("row.{0} != nil && other.{0} != nil && ", f.pascal),
+                        format!(
+                            "\t\t\t\tif row.{} == nil {{\n\t\t\t\t\treturn nil, nil\n\t\t\t\t}}\n",
+                            f.pascal
+                        ),
+                        "*",
+                    )
+                } else {
+                    (String::new(), String::new(), "")
+                };
+                out.push_str(&format!(
+                    "\t\t\t{{{}, func(row, other {row}) bool {{\n\t\t\t\treturn {guard}{star}row.{2} == {star}other.{2}\n\t\t\t}}, func(ctx context.Context, s {stores}, row {row}) ([]{row}, error) {{\n{find_guard}\t\t\t\treturn {at}.{1}(ctx, {star}row.{2})\n\t\t\t}}}},\n",
+                    string_literal(&finder(&f.wire)),
+                    finder(&f.wire),
+                    f.pascal
+                ));
+            }
+            out.push_str("\t\t},\n");
+        }
+        out.push_str("\t})\n");
+    }
+}
+
+const CHECK: &str = r##"// svcCheck collects what @Check finds wrong.
+type svcCheck struct {
+	ctx   context.Context
+	db    @TestDb
+	wrong []string
+}
+
+func (c *svcCheck) reset() {
+	if err := c.db.Reset(c.ctx); err != nil {
+		c.wrong = append(c.wrong, fmt.Sprintf("Reset: the error %v", err))
+	}
+}
+
+// svcStoreCheck is what svcCheckStore needs of one entity's store: update and remove are nil where
+// no use case writes the entity so.
+type svcStoreCheck[R any] struct {
+	entity  string
+	valid   func(row R) bool
+	text    func(row R) string
+	rekey   func(row, key R) R
+	states  []string
+	state   func(row R) string
+	load    func(ctx context.Context, s @Stores, row R) (*R, error)
+	all     func(ctx context.Context, s @Stores) ([]R, error)
+	insert  func(ctx context.Context, s @Stores, row R) (bool, error)
+	update  func(ctx context.Context, s @Stores, row R, from string) (bool, error)
+	remove  func(ctx context.Context, s @Stores, row R, from string) (bool, error)
+	finders []svcFinder[R]
+}
+
+// svcFinder is one lookup: whether it finds other by the column of row, and the lookup itself.
+type svcFinder[R any] struct {
+	name  string
+	finds func(row, other R) bool
+	find  func(ctx context.Context, s @Stores, row R) ([]R, error)
+}
+
+func svcCheckStore[R any](c *svcCheck, samples []R, k svcStoreCheck[R]) {
+	var rows []R
+	for _, row := range samples {
+		if k.valid(row) {
+			rows = append(rows, row)
+		}
+	}
+	// step runs one step in its own transaction and compares what it returned, as text.
+	step := func(what, want string, run func(ctx context.Context, s @Stores) (string, error)) {
+		var got string
+		err := c.db.Transaction(c.ctx, func(ctx context.Context, s @Stores) (err error) {
+			got, err = run(ctx, s)
+			return err
+		})
+		if errors.Is(err, ErrUnimplemented) {
+			got = "not implemented"
+		} else if err != nil {
+			got = fmt.Sprintf("the error %v", err)
+		}
+		if got != want {
+			c.wrong = append(c.wrong, fmt.Sprintf("%s: %s: want %s, got %s", k.entity, what, want, got))
+		}
+	}
+	many := func(rows []R) string {
+		if len(rows) == 0 {
+			return "no row"
+		}
+		var texts []string
+		for _, row := range rows {
+			texts = append(texts, "["+k.text(row)+"]")
+		}
+		sort.Strings(texts)
+		return strings.Join(texts, " ")
+	}
+	holds := func(when string, of R, rows ...R) {
+		step("Load "+when, many(rows), func(ctx context.Context, s @Stores) (string, error) {
+			row, err := k.load(ctx, s, of)
+			if row == nil {
+				return many(nil), err
+			}
+			return many([]R{*row}), err
+		})
+		step("All "+when, many(rows), func(ctx context.Context, s @Stores) (string, error) {
+			rows, err := k.all(ctx, s)
+			return many(rows), err
+		})
+	}
+	insert := func(what string, row R, want bool) {
+		step(what, strconv.FormatBool(want), func(ctx context.Context, s @Stores) (string, error) {
+			ok, err := k.insert(ctx, s, row)
+			return strconv.FormatBool(ok), err
+		})
+	}
+	write := func(what string, do func(ctx context.Context, s @Stores, row R, from string) (bool, error), row R, from string, want bool) {
+		step(what, strconv.FormatBool(want), func(ctx context.Context, s @Stores) (string, error) {
+			ok, err := do(ctx, s, row, from)
+			return strconv.FormatBool(ok), err
+		})
+	}
+	state := func(row R) string {
+		if k.state == nil {
+			return ""
+		}
+		return k.state(row)
+	}
+	for i, row := range rows {
+		at, other := state(row), ""
+		for _, s := range k.states {
+			if s != at {
+				other = s
+				break
+			}
+		}
+		c.reset()
+		holds("in an empty store", row)
+		insert("Insert", row, true)
+		holds("after Insert", row, row)
+		insert("Insert of the same id", row, false)
+		next := rows[(i+1)%len(rows)]
+		if k.update != nil {
+			to := k.rekey(next, row)
+			if other != "" {
+				write("Update from a state the row is not in", k.update, to, other, false)
+				holds("after an Update from a state the row is not in", row, row)
+			}
+			write("Update", k.update, to, at, true)
+			holds("after Update", row, to)
+			write("Update back", k.update, row, state(to), true)
+			if len(rows) > 1 {
+				write("Update of an absent row", k.update, next, state(next), false)
+				holds("after the Update of an absent row", row, row)
+			}
+		}
+		if k.remove != nil {
+			if other != "" {
+				write("Delete from a state the row is not in", k.remove, row, other, false)
+				holds("after a Delete from a state the row is not in", row, row)
+			}
+			write("Delete", k.remove, row, at, true)
+			holds("after Delete", row)
+			write("Delete of an absent row", k.remove, row, at, false)
+			insert("Insert of a deleted row's id", row, false)
+		}
+	}
+	if len(rows) == 0 {
+		return
+	}
+	c.reset()
+	rolledBack := errors.New("rolled back")
+	err := c.db.Transaction(c.ctx, func(ctx context.Context, s @Stores) error {
+		if _, err := k.insert(ctx, s, rows[0]); err != nil {
+			return err
+		}
+		return rolledBack
+	})
+	if !errors.Is(err, rolledBack) {
+		c.wrong = append(c.wrong, fmt.Sprintf("%s: Transaction: want the error its body returned, got %v", k.entity, err))
+	}
+	holds("after a transaction that failed", rows[0])
+	if len(k.finders) == 0 {
+		return
+	}
+	c.reset()
+	for _, row := range rows {
+		insert("Insert", row, true)
+	}
+	for _, f := range k.finders {
+		for _, row := range rows {
+			var want []R
+			for _, other := range rows {
+				if f.finds(row, other) {
+					want = append(want, other)
+				}
+			}
+			step(f.name, many(want), func(ctx context.Context, s @Stores) (string, error) {
+				rows, err := f.find(ctx, s, row)
+				return many(rows), err
+			})
+		}
+	}
+}
+
+"##;

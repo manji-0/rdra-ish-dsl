@@ -298,7 +298,7 @@ fn print_model(
     // marks
     if !port.runs.is_empty() {
         out.push_str(&format!(
-            "    /// Whether the marks hold what each write needs: none for a put at step 1, the step before for a later put, its own step for a delete.\n    fn pbt_marks_hold(&self, ms: &[{mark_write}]) -> bool {{\n        ms.iter().all(|m| match m {{\n            {mark_write}::Delete(m) => self.runs.get(&pbt_mark_key(m)).copied() == ::core::option::Option::Some(m.step()),\n            {mark_write}::Put(m) => self.runs.get(&pbt_mark_key(m)).copied() == if m.step() == 1 {{ ::core::option::Option::None }} else {{ ::core::option::Option::Some(m.step() - 1) }},\n        }})\n    }}\n\n"
+            "    /// Whether each row's mark is where the write needs it.\n    fn pbt_marks_hold(&self, ms: &[{mark_write}]) -> bool {{\n        ms.iter().all(|m| match m {{\n            {mark_write}::Put {{ mark, from }} | {mark_write}::Delete {{ mark, from }} => self.runs.get(&pbt_mark_key(mark)) == from.as_ref(),\n        }})\n    }}\n\n"
         ));
     }
     // any
@@ -314,7 +314,7 @@ fn print_model(
     ));
     if !port.runs.is_empty() {
         out.push_str(&format!(
-            "        for m in w.marks {{\n            match m {{\n                {mark_write}::Put(m) => {{\n                    self.runs.insert(pbt_mark_key(&m), m.step());\n                }}\n                {mark_write}::Delete(m) => {{\n                    self.runs.remove(&pbt_mark_key(&m));\n                }}\n            }}\n        }}\n"
+            "        for m in w.marks {{\n            match m {{\n                {mark_write}::Put {{ mark, .. }} => {{\n                    self.runs.insert(pbt_mark_key(&mark), mark.step());\n                }}\n                {mark_write}::Delete {{ mark, .. }} => {{\n                    self.runs.remove(&pbt_mark_key(&mark));\n                }}\n            }}\n        }}\n"
         ));
     }
     if !domain.events.is_empty() {

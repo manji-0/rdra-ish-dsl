@@ -307,6 +307,7 @@ fn contracts(
             usecase: m.usecase.clone(),
             label: decl.map_or_else(String::new, |d| d.label.clone()),
             site: decl.and_then(|d| d.site.clone()),
+            intent: decl.map_or_else(Vec::new, |d| d.intent.clone()),
             error: domain
                 .error_of(&m.usecase)
                 .map_or_else(String::new, |e| e.name.clone()),
@@ -428,6 +429,7 @@ pub(super) fn add_entries(
             usecase: skipped.usecase.clone(),
             label: decl.map_or_else(String::new, |d| d.label.clone()),
             site: decl.and_then(|d| d.site.clone()),
+            intent: decl.map_or_else(Vec::new, |d| d.intent.clone()),
             error: domain
                 .error_of(&skipped.usecase)
                 .map_or_else(String::new, |e| e.name.clone()),
@@ -468,6 +470,16 @@ pub(super) fn claim_unimplemented(
 
 /// The type a service embeds or extends to build before it implements every contract.
 pub(crate) const UNIMPLEMENTED_PORT: &str = "UnimplementedConformancePort";
+
+/// What the conformance test prints before the first fault of the stores.
+pub(crate) const STORES_REPORT: &str = "rdra-ish conformance: the store check fails, first at: ";
+
+/// What it prints when it found none (`check --code=run` reads the line).
+pub const STORES_OK: &str = "rdra-ish stores: ok";
+
+/// What a store check's line holds where a store is not written yet: such a check is not one
+/// of a finished store, so it fails nothing.
+pub(crate) const STORES_UNWRITTEN: &str = "not implemented";
 
 /// What the harness prints, then the calls it stopped at, when a service returned the
 /// unimplemented port's error (`check --code=run` reads the line).

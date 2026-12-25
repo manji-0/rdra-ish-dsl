@@ -8,6 +8,7 @@
 package domain_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -92,7 +93,7 @@ func (s *store) holds(id domain.StoredId, e domain.ExpectedSource) bool {
 	}
 }
 
-func (s *store) WriteRow(w domain.RowWrite) (bool, error) {
+func (s *store) WriteRow(_ context.Context, w domain.RowWrite) (bool, error) {
 	if !s.holds(w.Id, w.Expected) {
 		return false, nil
 	}
@@ -119,20 +120,16 @@ func (s *store) WriteRow(w domain.RowWrite) (bool, error) {
 	return true, nil
 }
 
-func (s *store) WriteMark(w domain.MarkWrite) (bool, error) {
+func (s *store) WriteMark(_ context.Context, w domain.MarkWrite) (bool, error) {
 	key := markKey{w.Mark.UseCase, w.Mark.Entity, w.Mark.Id}
-	now, ok := s.marks[key]
+	if s.marks[key] != w.From {
+		return false, nil
+	}
 	if w.Delete {
-		if !ok || now != w.Mark.Step {
-			return false, nil
-		}
 		if !s.keepMarks {
 			delete(s.marks, key)
 		}
 		return true, nil
-	}
-	if (w.Mark.Step == 1 && ok) || (w.Mark.Step > 1 && (!ok || now != w.Mark.Step-1)) {
-		return false, nil
 	}
 	s.marks[key] = w.Mark.Step
 	return true, nil
@@ -141,7 +138,7 @@ func (s *store) WriteMark(w domain.MarkWrite) (bool, error) {
 // errEventLog is the store's error under FAULT=store-fails.
 var errEventLog = errors.New("the event log is down")
 
-func (s *store) RecordEvent(e domain.RaisedEvent) error {
+func (s *store) RecordEvent(_ context.Context, e domain.RaisedEvent) error {
 	if os.Getenv("FAULT") == "store-fails" {
 		return errEventLog
 	}
@@ -154,9 +151,9 @@ func (s *store) RecordEvent(e domain.RaisedEvent) error {
 type service struct{ s *store }
 
 // commit commits any result in one transaction: the store as it was comes back on an error.
-func (sv *service) commit(w domain.Committable) error {
+func (sv *service) commit(ctx context.Context, w domain.Committable) error {
 	saved := sv.s.clone()
-	if err := domain.CommitWrites(sv.s, w); err != nil {
+	if err := domain.CommitWrites(ctx, sv.s, w); err != nil {
 		sv.s = saved
 		// The store's error stays reachable through the *StoreFailed.
 		if errors.Is(err, domain.ErrStoreFailed) && !errors.Is(err, errEventLog) {
@@ -181,7 +178,7 @@ func (sv *service) order(id domain.OrderId, usecase string) (domain.Order, error
 	return domain.OrderFromRow(row)
 }
 
-func (sv *service) Seed(rows domain.StoreSnapshot) error {
+func (sv *service) Seed(_ context.Context, rows domain.StoreSnapshot) error {
 	sv.s = newStore(sv.s.keepMarks)
 	for _, a := range rows.Account {
 		sv.s.accounts[a.Id] = a
@@ -202,7 +199,7 @@ func (sv *service) Seed(rows domain.StoreSnapshot) error {
 	return nil
 }
 
-func (sv *service) Snapshot() (domain.StoreSnapshot, error) {
+func (sv *service) Snapshot(context.Context) (domain.StoreSnapshot, error) {
 	var snap domain.StoreSnapshot
 	for _, a := range sv.s.accounts {
 		snap.Account = append(snap.Account, a)
@@ -222,7 +219,7 @@ func (sv *service) Snapshot() (domain.StoreSnapshot, error) {
 	return snap, nil
 }
 
-func (sv *service) PreparePlace(parent domain.AccountId, orderId domain.OrderId) (domain.PlaceResult, error) {
+func (sv *service) PreparePlace(_ context.Context, parent domain.AccountId, orderId domain.OrderId) (domain.PlaceResult, error) {
 	account, ok := sv.s.accounts[parent]
 	if !ok {
 		return domain.PlaceResult{}, notFound("Place", "Account", parent)
@@ -230,9 +227,11 @@ func (sv *service) PreparePlace(parent domain.AccountId, orderId domain.OrderId)
 	return domain.Place(account, orderId)
 }
 
-func (sv *service) CommitPlace(w domain.PlaceResult) error { return sv.commit(w) }
+func (sv *service) CommitPlace(ctx context.Context, w domain.PlaceResult) error {
+	return sv.commit(ctx, w)
+}
 
-func (sv *service) PreparePay(id domain.OrderId) (domain.PayOutcome, error) {
+func (sv *service) PreparePay(_ context.Context, id domain.OrderId) (domain.PayOutcome, error) {
 	o, err := sv.order(id, "Pay")
 	if err != nil {
 		return domain.PayOutcome{}, err
@@ -240,10 +239,12 @@ func (sv *service) PreparePay(id domain.OrderId) (domain.PayOutcome, error) {
 	return domain.RunPay(o)
 }
 
-func (sv *service) CommitPay(w domain.PayOutcome) error { return sv.commit(w) }
+func (sv *service) CommitPay(ctx context.Context, w domain.PayOutcome) error {
+	return sv.commit(ctx, w)
+}
 
 // PrepareShip1 checks the rows, then the core, then the run mark: the model's order.
-func (sv *service) PrepareShip1(id domain.OrderId) (domain.Ship1Outcome, error) {
+func (sv *service) PrepareShip1(_ context.Context, id domain.OrderId) (domain.Ship1Outcome, error) {
 	o, err := sv.order(id, "Ship")
 	if err != nil {
 		return domain.Ship1Outcome{}, err
@@ -258,10 +259,12 @@ func (sv *service) PrepareShip1(id domain.OrderId) (domain.Ship1Outcome, error) 
 	return out, nil
 }
 
-func (sv *service) CommitShip1(w domain.Ship1Outcome) error { return sv.commit(w) }
+func (sv *service) CommitShip1(ctx context.Context, w domain.Ship1Outcome) error {
+	return sv.commit(ctx, w)
+}
 
 // PrepareShip2 checks the core, then the run mark it continues: the model's order.
-func (sv *service) PrepareShip2(mark domain.OrderId, shipmentId domain.ShipmentId) (domain.Ship2Result, error) {
+func (sv *service) PrepareShip2(_ context.Context, mark domain.OrderId, shipmentId domain.ShipmentId) (domain.Ship2Result, error) {
 	out, err := domain.Ship2(domain.ShipOrderMark1{Id: mark}, shipmentId)
 	if err != nil {
 		return domain.Ship2Result{}, err
@@ -272,9 +275,11 @@ func (sv *service) PrepareShip2(mark domain.OrderId, shipmentId domain.ShipmentI
 	return out, nil
 }
 
-func (sv *service) CommitShip2(w domain.Ship2Result) error { return sv.commit(w) }
+func (sv *service) CommitShip2(ctx context.Context, w domain.Ship2Result) error {
+	return sv.commit(ctx, w)
+}
 
-func (sv *service) PrepareSend(id domain.ShipmentId, ev domain.EvShipped) (domain.SendOutcome, error) {
+func (sv *service) PrepareSend(_ context.Context, id domain.ShipmentId, ev domain.EvShipped) (domain.SendOutcome, error) {
 	raised := false
 	for _, e := range sv.s.evShipped {
 		raised = raised || e == ev
@@ -298,9 +303,11 @@ func (sv *service) PrepareSend(id domain.ShipmentId, ev domain.EvShipped) (domai
 	return out, nil
 }
 
-func (sv *service) CommitSend(w domain.SendOutcome) error { return sv.commit(w) }
+func (sv *service) CommitSend(ctx context.Context, w domain.SendOutcome) error {
+	return sv.commit(ctx, w)
+}
 
-func (sv *service) PrepareCancel(id domain.OrderId) (domain.CancelOutcome, error) {
+func (sv *service) PrepareCancel(_ context.Context, id domain.OrderId) (domain.CancelOutcome, error) {
 	o, err := sv.order(id, "Cancel")
 	if err != nil {
 		return domain.CancelOutcome{}, err
@@ -308,9 +315,11 @@ func (sv *service) PrepareCancel(id domain.OrderId) (domain.CancelOutcome, error
 	return domain.RunCancel(o)
 }
 
-func (sv *service) CommitCancel(w domain.CancelOutcome) error { return sv.commit(w) }
+func (sv *service) CommitCancel(ctx context.Context, w domain.CancelOutcome) error {
+	return sv.commit(ctx, w)
+}
 
-func (sv *service) PreparePurge(id domain.OrderId) (domain.PurgeOutcome, error) {
+func (sv *service) PreparePurge(_ context.Context, id domain.OrderId) (domain.PurgeOutcome, error) {
 	o, err := sv.order(id, "Purge")
 	if err != nil {
 		return domain.PurgeOutcome{}, err
@@ -322,7 +331,9 @@ func (sv *service) PreparePurge(id domain.OrderId) (domain.PurgeOutcome, error) 
 	return domain.RunPurge(o, shipments)
 }
 
-func (sv *service) CommitPurge(w domain.PurgeOutcome) error { return sv.commit(w) }
+func (sv *service) CommitPurge(ctx context.Context, w domain.PurgeOutcome) error {
+	return sv.commit(ctx, w)
+}
 
 func TestConformance(t *testing.T) {
 	traces, err := os.ReadFile(os.Getenv("TRACES"))

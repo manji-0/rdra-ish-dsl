@@ -392,10 +392,8 @@ fn print_method(domain: &DomainModel, port: &PortDecl, k: usize, m: &PortMethod,
         .iter()
         .find(|c| c.methods.contains(&k))
         .and_then(|c| c.caller.as_ref());
-    let mut params: Vec<String> = Vec::new();
-    if let Some(c) = caller {
-        params.push(format!("_by: d.{}", c.name));
-    }
+    // The arguments the method takes, `(name, type)`, and the values it gives the core.
+    let mut params: Vec<(String, String)> = Vec::new();
     let mut args: Vec<String> = Vec::new();
     let mut body = String::new();
     let error = format!("d.{}Error", m.name);
@@ -412,7 +410,7 @@ fn print_method(domain: &DomainModel, port: &PortDecl, k: usize, m: &PortMethod,
     let mut raise_check = None;
     if let Some(ev) = &m.event {
         let name = super::ts::local(&ev.name);
-        event_param = Some(format!("{name}: d.{}", ev.ty));
+        event_param = Some((name.clone(), format!("d.{}", ev.ty)));
         let fields: Vec<String> = port
             .events
             .iter()
@@ -443,14 +441,14 @@ fn print_method(domain: &DomainModel, port: &PortDecl, k: usize, m: &PortMethod,
             .map(|f| f.marks_in.iter().map(|mk| mk.ty.clone()).collect())
             .unwrap_or_default(),
     };
-    let mut mark_params: Vec<String> = Vec::new();
+    let mut mark_params: Vec<(String, String)> = Vec::new();
     let mut mark_args: Vec<String> = Vec::new();
     for (a, ty) in m.marks.iter().zip(&mark_types) {
         let Some(decl) = mark_decl(domain, ty) else {
             continue;
         };
         let name = super::ts::local(&a.name);
-        mark_params.push(format!("{name}: d.{}", a.ty));
+        mark_params.push((name.clone(), format!("d.{}", a.ty)));
         mark_checks.push(format!(
             "this.mark({}, {}, {name}) !== {}",
             string_literal(&decl.usecase),
@@ -465,7 +463,7 @@ fn print_method(domain: &DomainModel, port: &PortDecl, k: usize, m: &PortMethod,
     }
     for (i, a) in m.rows.iter().enumerate() {
         let name = super::ts::local(&a.name);
-        params.push(format!("{name}: d.{}", a.ty));
+        params.push((name.clone(), format!("d.{}", a.ty)));
         let (_, entity) = entity_of(domain, port, &a.ty);
         body.push_str(&format!(
             "    const $r{i} = this.row({e}, {name});\n    if ($r{i} === undefined) return $notFound({u}, {e}, {name});\n",
@@ -519,7 +517,7 @@ fn print_method(domain: &DomainModel, port: &PortDecl, k: usize, m: &PortMethod,
     }
     for i in &m.inputs {
         let name = super::ts::local(&i.name);
-        params.push(format!("{name}: {}", ts_type(&i.ty, i.nullable)));
+        params.push((name, ts_type(&i.ty, i.nullable)));
     }
     let callee_inputs = match dispatched {
         Some(x) => x.inputs.as_slice(),
@@ -539,7 +537,7 @@ fn print_method(domain: &DomainModel, port: &PortDecl, k: usize, m: &PortMethod,
     }
     for c in &m.choices {
         let name = super::ts::local(&c.name);
-        params.push(format!("{name}: d.{}", c.ty));
+        params.push((name.clone(), format!("d.{}", c.ty)));
         args.push(name);
     }
     let function = if let Some(x) = dispatched {
@@ -554,7 +552,15 @@ fn print_method(domain: &DomainModel, port: &PortDecl, k: usize, m: &PortMethod,
     let writes_marks = fns
         .iter()
         .any(|f| !f.marks_out.is_empty() || !f.marks_in.is_empty());
-    let call = format!("d.{function}({})", args.join(", "));
+    let names = match dispatched {
+        Some(x) => super::ts::dispatcher_params(x),
+        None => fns
+            .first()
+            .map(|f| super::ts::fn_params(f))
+            .unwrap_or_default(),
+    };
+    let args: Vec<(String, String)> = names.into_iter().map(|(n, _)| n).zip(args).collect();
+    let call = format!("d.{function}({})", super::ts::args_value(&args));
     let mut after: Vec<String> = mark_checks;
     after.extend(raise_check);
     if writes_marks {
@@ -575,7 +581,12 @@ fn print_method(domain: &DomainModel, port: &PortDecl, k: usize, m: &PortMethod,
     };
     out.push_str(&format!(
         "  {prepare} = async ({}): Promise<d.Result<d.{w}, {error}>> => {{\n{body}{ret}  }};\n",
-        params.join(", "),
+        caller
+            .map(|c| format!("_by: d.{}", c.name))
+            .into_iter()
+            .chain((!params.is_empty()).then(|| super::ts::args_param(&params, |_| true)))
+            .collect::<Vec<_>>()
+            .join(", "),
         w = m.write
     ));
     out.push_str(&format!(
@@ -599,6 +610,7 @@ fn print_actions(
         }
         let [prepare, commit] = super::ts_port::method_names(m);
         let mut domains: Vec<String> = Vec::new();
+        let mut given: Vec<String> = Vec::new();
         let mut values: Vec<String> = Vec::new();
         // Whether each argument names a row or picks an arm: the `enabled` step tries all of them.
         let mut keys: Vec<bool> = Vec::new();
@@ -612,7 +624,7 @@ fn print_actions(
             .find(|c| c.methods.contains(&k))
             .and_then(|c| c.caller.as_ref())
         {
-            values.push(format!(
+            given.push(format!(
                 "d.{}.issue()",
                 domain.capabilities[caller.actors[0]].name
             ));
@@ -684,6 +696,12 @@ fn print_actions(
                 }
             }
         }
+        let args: Vec<(String, String)> = super::ts_port::params(m)
+            .into_iter()
+            .map(|(name, _)| name)
+            .zip(values)
+            .collect();
+        given.extend((!args.is_empty()).then(|| super::ts::args_value(&args)));
         let one_row = m.rows.len() == 1;
         out.push_str(&format!(
             "  {}: {{\n    args: (k) => [{}],\n    keys: [{}],\n    creates: [{}],\n    clock: {clock},\n    prepare: (m, v) => m.{prepare}({}),\n    commit: (m, w) => m.{commit}(w as d.{}),\n    oneRow: {one_row},\n  }},\n",
@@ -691,7 +709,7 @@ fn print_actions(
             domains.join(", "),
             keys.iter().map(bool::to_string).collect::<Vec<_>>().join(", "),
             creates.join(", "),
-            values.join(", "),
+            given.join(", "),
             m.write
         ));
     }
@@ -932,12 +950,9 @@ const MARKS: &str = r#"  /** The step of `usecase`'s run mark on `entity`'s row 
     return [...this.runs.values()].filter((m) => m.usecase === usecase && m.entity === entity).map((m) => ({ id: m.id, step: m.step }));
   }
 
-  /** Whether the marks hold what each write needs: none for a put at step 1, the step before for a later put, its own step for a delete. */
+  /** Whether each row's mark is where the write needs it. */
   private marksHold(ms: readonly d.MarkWrite[]): boolean {
-    return ms.every((m) => {
-      const now = this.runs.get($markKey(m.mark))?.step;
-      return m.kind === "delete" ? now === m.mark.step : now === (m.mark.step === 1 ? undefined : m.mark.step - 1);
-    });
+    return ms.every((m) => (this.runs.get($markKey(m.mark))?.step ?? null) === m.from);
   }
 
 "#;

@@ -1,7 +1,7 @@
 //! The Rust conformance port and harness: `StoreSnapshot`, `ConformancePort`, and `conform`,
 //! which drives a port along the traces `conformance::traces` writes.
 
-use super::conformance::{TRACES_ENV, TRACES_FORMAT};
+use super::conformance::{STORES_OK, STORES_REPORT, STORES_UNWRITTEN, TRACES_ENV, TRACES_FORMAT};
 use super::ir::{DomainModel, Field, FieldType, PortArg, PortDecl, PortMethod, Scalar, Track};
 use super::rust::{doc, field_type, ident, OPTION, STRING};
 use super::snake;
@@ -495,7 +495,13 @@ fn conf_message(payload: &(dyn ::core::any::Any + ::core::marker::Send)) -> {OPT
                 PortArg::Input(i) => parse(domain, &i.ty, i.nullable),
                 PortArg::Choice(a) => parse(domain, &FieldType::Enum(a.ty.clone()), false),
             };
-            let v = ident(&format!("conf_{}", a.name()));
+            // The names of the function around it.
+            let own = if ["args", "port"].contains(&a.name()) {
+                "_"
+            } else {
+                ""
+            };
+            let v = ident(&format!("conf_{}{own}", a.name()));
             out.push_str(&format!("            let {v} = {value};\n"));
             args.push(v);
         }
@@ -562,7 +568,7 @@ fn print_seed_rows(domain: &DomainModel, port: &PortDecl, out: &mut String) {
 
 /// `{}`, `row.id` as `conf_abstract` formats the id of type `id_ty` at `place`: a key over
 /// several columns has one per column.
-fn id_text(domain: &DomainModel, id_ty: &str, place: &str) -> (String, String) {
+pub(super) fn id_text(domain: &DomainModel, id_ty: &str, place: &str) -> (String, String) {
     match domain.id_parts(id_ty) {
         Some(parts) => (
             vec!["{}"; parts.len()].join(","),
@@ -683,6 +689,31 @@ pub(super) fn probe(
         w.line("        Err(why) => panic!(\"rdra-ish conformance: {why}\"),");
         w.line("        Ok(report) => println!(\"{}\", report.unimplemented_line()),");
         w.line("    }");
+        if let Some(db) = binding.stores.as_ref().filter(|_| domain.keeps_stores()) {
+            w.line("    // Each store by itself, but not on a substitute's traces.");
+            w.line(&format!(
+                "    if std::env::var({}).map_or(true, |path| path.is_empty()) {{",
+                string_literal(TRACES_ENV)
+            ));
+            let reference = if port.asynchronous { "&" } else { "&mut " };
+            w.line(&format!(
+                "        let wrong = {module}::{}({reference}{db});",
+                super::snake(&super::service::check_name(domain))
+            ));
+            w.line(&format!(
+                "        if !wrong.is_empty() && !wrong.iter().any(|w| w.contains({})) {{",
+                string_literal(STORES_UNWRITTEN)
+            ));
+            w.line("            println!(\"{}\", wrong.join(\"\\n\"));");
+            w.line(&format!(
+                "            panic!(\"{STORES_REPORT}{{}}\", wrong[0]);"
+            ));
+            w.line("        }");
+            w.line("        if wrong.is_empty() {");
+            w.line(&format!("            println!(\"{STORES_OK}\");"));
+            w.line("        }");
+            w.line("    }");
+        }
         w.line("}");
     }
     Some(w.finish())
@@ -768,13 +799,12 @@ fn print_contracts(domain: &DomainModel, port: &super::ir::PortDecl, out: &mut S
             .as_ref()
             .map(|s| format!(" ({s})"))
             .unwrap_or_default();
-        out.push_str(&doc(
-            &[
+        let mut lines = vec![
                 format!("The use case {}{at}: {}.", c.usecase, c.label),
                 "Each action with functions is two calls: `prepare_*` loads its rows by id and calls the dispatcher or transition function, writing nothing; the matching `commit_*` stores the rows, marks, and events the result holds in one transaction, each row only where it still is what the result's `<row>_expected` names. Either returns the use case's error and changes nothing when the use case does not run.".to_string(),
-            ],
-            "",
-        ));
+            ];
+        lines.extend(c.intent.iter().cloned());
+        out.push_str(&doc(&lines, ""));
         out.push_str(&format!("pub trait {} {{\n", c.name));
         for &i in &c.methods {
             let m = &port.methods[i];

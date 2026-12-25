@@ -20,7 +20,8 @@ Status (2026-11-26): accepted in scope on 2026-11-07 as an experimental extra
   on 2026-11-24 for `codegen --lang ts` (#238; see
   [The state unions before codegen](#the-state-unions-before-codegen)). Since then the
   TypeScript types are covered by
-  [compatibility](../compatibility.md#the-typescript-types-of-codegen); the rest of the
+  [compatibility](../compatibility.md#the-typescript-types-of-codegen), and since v6.0.0 the
+  [Rust and Go types](../compatibility.md#the-rust-and-go-types-of-codegen); the rest of the
   subcommand and its output stays experimental.
 
 The model already states the shape of the domain: the values an actor chooses
@@ -107,9 +108,9 @@ build depends on. The maintainer decided on 2026-11-07 that this is in scope
 Code generation is an experimental extra, outside [compatibility](../compatibility.md),
 except for the TypeScript types of `codegen --lang ts`, which
 [compatibility](../compatibility.md#the-typescript-types-of-codegen) covers since
-2026-11-24. The other flags of the subcommand may change or go away in any release. So may
-the rest of the generated code: its functions, the obligation list, the Rust and Go output,
-and the JSON form. `rdra-ish --help`, the CLI reference, and the header of every output
+2026-11-24, and the [Rust and Go types](../compatibility.md#the-rust-and-go-types-of-codegen),
+which it covers since v6.0.0. The other flags of the subcommand may change or go away in any release. So may
+the rest of the generated code: its functions, the obligation list, and the JSON form. `rdra-ish --help`, the CLI reference, and the header of every output
 say which part is covered. An agent therefore treats the output as a starting point
 to finish, not as an interface to depend on across rdra-ish upgrades. After an upgrade,
 it generates again and compares the new output with the old. Phase 1 adds the
@@ -454,7 +455,7 @@ CHANGELOG gives the migration):
   `assertNever` for exhaustiveness, and no `as` except `as const` / `satisfies`.
 - `parse<Entity>Row(value: unknown): Result<<Entity>Row, InvalidRow>` at the boundary.
 - Function-property notation in contract types (`prepareShipOrder: (...) => ...`), so a narrower
-  parameter type does not pass. Brand sealing of state types stays opt-in (decision 9 of
+  parameter type does not pass. Brand sealing of state types is the default since v6.0.0 (decision 9 of
   [code-check.md](./code-check.md#decisions)).
 - Async contracts: each `prepare*` / `commit*` returns `Promise<Result<..>>`, since a
   TypeScript service reads and writes its store asynchronously and a synchronous contract would
@@ -705,7 +706,7 @@ model order until #363, so adding a `relate` renumbered every later one. Each no
 name built from model identifiers only: the invariant name where `check` and `verify` have one
 (`Unique_Payment_Order`, `MinCard_*`, `Check_*`), and otherwise a new one (`Ref_Product_category_id`
 for a reference, `UniqueColumns_*`, `OnDelete_*`, `Derived_*`, `OneTransaction`, `RunMarks_*`,
-`CompleteRows_*`, `RuleChecks`, `NotMet_*`). `--format json` landed as the data of P0 of
+`CompleteRows_*`, `RuleChecks`, `Fair_*`, `Timer_*`, `NotMet_*`). `--format json` landed as the data of P0 of
 [code-check.md](./code-check.md): the types, states, use cases, functions and obligations with
 their model locations, not the whole intermediate form.
 
@@ -912,16 +913,18 @@ each type has one case per entity, per run mark, or per event:
 | The id of a row of any entity | `enum StoredId { Order(OrderId), .. }` | `StoredId` interface, which every id type implements | in `RowWrite` |
 | A row write | `enum RowWrite { Put { id, row, expected }, Delete { id, expected } }` | `struct RowWrite { Entity, Id, Row, Delete, Expected }` | union on `kind` and `entity`: `{ kind: "put"; entity: "Order"; id: OrderId; row: OrderRow; expected } \| ..` |
 | A run mark: use case, entity, id, step | `enum RunMark { OpenSettlementClaim { id, step }, .. }` | `struct RunMark { UseCase, Entity, Id, Step }` | union `{ usecase; entity; id; step }` |
-| A mark write | `enum MarkWrite { Put(RunMark), Delete(RunMark) }` | `struct MarkWrite { Mark, Delete }` | `{ kind: "put" \| "delete"; mark: RunMark }` |
+| A mark write | `enum MarkWrite { Put { mark, from }, Delete { mark, from } }` | `struct MarkWrite { Mark, From, Delete }` | `{ kind: "put" \| "delete"; mark: RunMark; from: number \| null }` |
 | An event of any type | `enum RaisedEvent { EvShipped(EvShipped), .. }` | `RaisedEvent` interface, which every event struct implements | union of the event types |
 | What one commit stores | `struct Writes { usecase, rows, marks, events }` | `struct Writes { UseCase, Rows, Marks, Events }` | `Writes = { usecase, rows, marks, events }` |
 
 A put stores the row: it inserts the row when `expected` is `Absent`, and otherwise updates
 it where the row is still `expected`. A delete removes the row where it is still `expected`.
 An entity with no primary key has no id. Its `StoredId` case holds nothing (Go: `Id` is
-nil, TypeScript: `id: null`), because the result cannot name the row. A mark put with step 1 inserts the mark, and the row must have
-no mark of that use case (rule 3). A mark put with a later step advances the row's mark from
-the step before. A mark delete removes the mark at the step named. The run ends on that row.
+nil, TypeScript: `id: null`), because the result cannot name the row. A mark put stores the
+mark, and a mark delete removes it: the run ends on that row. Each names in `from` the step
+the row's mark must be at. A row an earlier step of the run wrote is at the step before. A row
+this step writes first has no mark of that use case (rule 3), so `from` is empty, whether this
+is step 1 or a later one.
 
 **The accessor.** Every result type and every outcome type of a dispatcher returns its
 `Writes`. Rust has the trait `IntoWrites` (`fn into_writes(self) -> Writes`). Go has the
@@ -943,13 +946,13 @@ function then writes a `Writes` in order and stops at the first conditional writ
 matches nothing:
 
 - `write_row(RowWrite) -> bool`: false when the row is not `expected`.
-- `write_mark(MarkWrite) -> bool`: false when the mark is not what the step needs.
+- `write_mark(MarkWrite) -> bool`: false when the row's mark is not at `from`.
 - `record_event(RaisedEvent)`.
 
 Each operation can fail with the store's own error. The helper is `commit_writes(store,
 result)` in Rust (trait `CommitStore` with an associated `Error`, result
 `Result<(), CommitFailed>`, where `CommitFailed` is `NotEnabled` or `StoreFailed`),
-`CommitWrites(store, result) error` in Go (`*NotEnabled`, or `*StoreFailed` wrapping the
+`CommitWrites(ctx, store, result) error` in Go (`*NotEnabled`, or `*StoreFailed` wrapping the
 store's error), and `commitWrites(store, writes)` in TypeScript (async, generic in the
 store's error, `Result<void, NotEnabled | StoreFailed>`). The helper does not begin or end
 the transaction. The caller runs it inside the transaction of the call and rolls back on an
@@ -958,6 +961,12 @@ cases are cases of every `<UseCase>Error` ([Not found and store
 failures](#not-found-and-store-failures)): Rust converts `CommitFailed` with `From`, Go
 wraps the detail, and TypeScript returns it as it is. (Before that change the helper
 returned the store's error itself: `CommitFailed::Store(E)` in Rust.)
+
+**The context in Go.** Every Go method that reaches the store takes a `context.Context` first,
+since v6.0.0: a database client needs it for the deadline and the cancellation of the request,
+and a service could pass it only by keeping it in a struct. The core reads no store and takes
+none. There is no option without it: a store in memory ignores the parameter (`_`), which
+costs less than two forms of each contract.
 
 **Names.** Each new type and helper name is claimed after the model's names. A model type
 with the same name gets the trailing `_`, as the other derived names do. In Go a result field
@@ -1293,7 +1302,8 @@ The maintainer decided these on 2026-11-07:
    [Goals and non-goals](#goals-and-non-goals)). On 2026-11-24 the owner narrowed this:
    the TypeScript types (scalars, ids, value sets, state types, and row types) are covered
    by [compatibility](../compatibility.md#the-typescript-types-of-codegen), and the rest
-   stays experimental.
+   stays experimental. On 2026-12-25 the owner added the
+   [Rust and Go types](../compatibility.md#the-rust-and-go-types-of-codegen), from v6.0.0.
 2. **Use cases split into transactions.** One function per step, linked by stored run
    marks ([the decision](#split)).
 3. **Default refinement.** Declared refinement. It is sound regardless of the bounds, and

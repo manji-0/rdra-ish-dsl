@@ -73,6 +73,7 @@ fn generated_from(src: &str, path: &str, lang: Lang) -> String {
         seal: false,
         serde: false,
         asynchronous: false,
+        skeletons: false,
         ceilings: Ceilings::default(),
     };
     generate(&model, &options, &|_| None).expect("generates")
@@ -236,8 +237,8 @@ sets(Pay, Bill.paid_on == 1)
 "#;
     let code = generated_from(src, "bill.rdra", Lang::TypeScript);
     for text in [
-        "make(billId: BillId, billDueAt: DateTime)",
-        "pay(bill: Bill, billPaidOn: Date)",
+        "make({ billId, billDueAt }: Readonly<{ billId: BillId; billDueAt: DateTime }>)",
+        "pay({ bill, billPaidOn }: Readonly<{ bill: Bill; billPaidOn: Date }>)",
     ] {
         assert!(code.contains(text), "no {text:?} in\n{code}");
     }
@@ -270,6 +271,110 @@ applies_to(Started, Pay)
     assert!(
         line.is_some_and(|l| l.contains("compare `now` with a Date and with a DateTime")),
         "{line:?}"
+    );
+}
+
+/// The contract's doc says why the model has the use case and where it is used.
+#[test]
+fn a_contract_says_what_its_use_case_is_for() {
+    let src = r#"
+actor Clerk "Clerk"
+requirement ReqPay "Pay on time"
+buc BucPay "Payment"
+flow PayFlow "Payment flow"
+step PayStep "Pay the bill"
+screen PayScreen "Payment screen"
+api PayApi "Payment API"
+  method POST
+  path "/pay"
+timer Nightly "Every night"
+entity Bill "Bill" { id: Int @pk  status: Enum(open, paid) @default(open) }
+usecase Make "Make"
+usecase Pay "Pay"
+  description "Settles a bill */ once"
+usecase Remind "Remind"
+performs(Clerk, BucPay)
+motivates(ReqPay, BucPay)
+contains(BucPay, Pay)
+contains(BucPay, Make)
+contains(BucPay, PayFlow)
+contains(PayFlow, PayStep)
+covers(PayStep, Pay)
+displays(Pay, PayScreen)
+invokes(Pay, PayApi)
+triggers(Nightly, Make)
+creates(Make, Bill)
+transitions(Pay, Bill.status, open -> paid)
+"#;
+    let facts = [
+        "Performed by the actor Clerk \"Clerk\".",
+        "Part of the BUC BucPay \"Payment\".",
+        "Covered by the step PayStep \"Pay the bill\".",
+        "Shown on the screen PayScreen \"Payment screen\".",
+        "Calls the API PayApi \"Payment API\" (POST /pay).",
+        "Its BUCs serve the requirement ReqPay \"Pay on time\".",
+        "Started by the timer Nightly \"Every night\".",
+    ];
+    for (lang, comment, contract) in [
+        (Lang::TypeScript, " * ", "export type PayUseCase = {"),
+        (Lang::Rust, "/// ", "pub trait PayUseCase {"),
+        (Lang::Go, "// ", "type PayUseCase interface {"),
+    ] {
+        let code = generated_from(src, "pay.rdra", lang);
+        for fact in facts {
+            assert!(
+                code.contains(&format!("\n{comment}{fact}\n")),
+                "{lang:?}: no {fact:?} in\n{code}"
+            );
+        }
+        let (before, _) = code.split_once(contract).expect("the contract");
+        let doc: String = before.lines().rev().take(9).collect::<Vec<_>>().join("\n");
+        assert!(doc.contains("Purpose: Settles a bill "), "{lang:?}: {doc}");
+    }
+}
+
+/// What a liveness property and a timer ask of the service is an obligation, by a name of the
+/// property or the timer. A property that names no `.fair` use case rests on some use case
+/// running while one can; a safety property and a timer whose use case writes nothing ask
+/// nothing.
+#[test]
+fn liveness_properties_and_timers_are_obligations() {
+    let src = r#"
+entity Bill "Bill" { id: Int @pk  status: Enum(open, paid, void) @default(open) }
+usecase Make "Make"
+usecase Pay "Pay"
+usecase Expire "Expire"
+usecase Report "Report"
+timer Due "The end of the month"
+timer Weekly "Every week"
+creates(Make, Bill)
+transitions(Pay, Bill.status, open -> paid)
+transitions(Expire, Bill.status, open -> void)
+reads(Report, Bill)
+triggers(Due, Expire)
+triggers(Weekly, Report)
+property Settled "every bill ends"
+  leads_to(Bill.status == open, Bill.status in (paid, void)).fair(Pay, Expire)
+property Closed "a bill closes"
+  eventually(Bill.status in (paid, void))
+property Known "a bill has a state"
+  always(Bill.status in (open, paid, void))
+"#;
+    let domain = functions_of(src);
+    let kept: Vec<(&str, Vec<&str>)> = (domain.obligations.iter())
+        .filter(|o| ["fairness", "timer"].contains(&o.subject.kind))
+        .map(|o| {
+            let usecases = o.subject.usecases.iter().map(String::as_str).collect();
+            (o.name.as_str(), usecases)
+        })
+        .collect();
+    assert_eq!(
+        kept,
+        [
+            ("Fair_Settled", vec!["Pay", "Expire"]),
+            ("Fair_Closed", vec![]),
+            ("Timer_Due", vec!["Expire"]),
+        ]
     );
 }
 
@@ -448,6 +553,7 @@ fn json_snapshot() {
         seal: false,
         serde: false,
         asynchronous: false,
+        skeletons: false,
         ceilings: Ceilings::default(),
     };
     insta::assert_snapshot!(generate_json(&model, &options, &|_| None).expect("generates"));
@@ -575,6 +681,68 @@ fn a_model_with_no_port_says_why_it_has_no_contracts() {
     assert!(!generated(Lang::Rust).contains("No contracts:"));
 }
 
+/// A column of a foreign key over several columns has the type the parent's column has: the id
+/// of the entity the parent's own key names, through any number of such keys, or a plain value.
+#[test]
+fn a_column_of_a_key_over_several_columns_has_the_type_of_the_parents() {
+    let src = r#"
+entity Student "Student" { id: Int @pk }
+entity Course "Course" { code: String @pk }
+entity Enrollment "Enrollment" {
+  student_id: Int
+  course_id: String
+  term: Int
+  @pk(student_id, course_id, term)
+}
+entity Grade "Grade" {
+  student: Int
+  course: String
+  term: Int
+  no: Int
+  @pk(student, course, term, no)
+}
+entity Appeal "Appeal" { id: Int @pk  s: Int  c: String  t: Int  n: Int }
+relate(Enrollment, Student, N:1).key(student_id)
+relate(Enrollment, Course, N:1).key(course_id)
+relate(Grade, Enrollment, N:1).key(student, course, term)
+relate(Appeal, Grade, N:1).key(s, c, t, n)
+usecase Enter "Enter"
+creates(Enter, Student)
+"#;
+    let ts = generated_from(src, "grades.rdra", Lang::TypeScript);
+    let go = generated_from(src, "grades.rdra", Lang::Go);
+    let row = |code: &str, from: &str, end: &str| {
+        let at = code
+            .find(from)
+            .unwrap_or_else(|| panic!("no {from}\n{code}"));
+        let lines = &code[at..at + code[at..].find(end).unwrap()];
+        lines.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    let grade = row(&ts, "export type Grade = ", "}>;");
+    for field in [
+        "student: StudentId;",
+        "course: CourseId;",
+        "term: number;",
+        "no: number;",
+    ] {
+        assert!(grade.contains(field), "no {field} in {grade}");
+    }
+    let appeal = row(&ts, "export type Appeal = ", "}>;");
+    for field in [
+        "id: AppealId;",
+        "s: StudentId;",
+        "c: CourseId;",
+        "t: number;",
+        "n: number;",
+    ] {
+        assert!(appeal.contains(field), "no {field} in {appeal}");
+    }
+    let appeal = row(&go, "type Appeal struct", "\n}");
+    for field in ["S StudentId", "C CourseId", "T int64", "N int64"] {
+        assert!(appeal.contains(field), "no {field} in {appeal}");
+    }
+}
+
 /// The id of a key over several columns is a type of them, taken by the contracts, unless the
 /// model declares its name; a column of it that is its parent's key has the parent's id type.
 #[test]
@@ -587,7 +755,10 @@ fn a_key_over_several_columns_is_an_id_of_them() {
     );
     assert!(rust.contains("fn prepare_close(&mut self, line: LineId)"));
     let go = generated_from(src, "line.rdra", Lang::Go);
-    assert!(go.contains("PrepareClose(line LineId)"), "{go}");
+    assert!(
+        go.contains("PrepareClose(ctx context.Context, line LineId)"),
+        "{go}"
+    );
     let ts = generated_from(src, "line.rdra", Lang::TypeScript);
     assert!(
         ts.contains("key: (id: LineId): string => JSON.stringify([id.order_id, id.no]),"),
@@ -1215,7 +1386,7 @@ transitions(ParseOrderRow, Order.status, open -> done)
         "{ts}"
     );
     assert!(
-        ts.contains("export function parseOrderRow(order: OrderOpen)"),
+        ts.contains("export function parseOrderRow({ order }: Readonly<{ order: OrderOpen }>)"),
         "{ts}"
     );
 }
@@ -1454,7 +1625,7 @@ fn earlier_rows_and_a_second_column_choice_are_printed() {
 
     let ts = generated_from(EARLIER_ROWS_SRC, "desk.rdra", Lang::TypeScript);
     for line in [
-        "export function visit2(desk: DeskRow, ticket: TicketRow, parentCounter: Counter, deskMark: VisitDeskMark1, ticketMark: VisitTicketMark1, stampId: StampId)",
+        "export function visit2({ desk, ticket, parentCounter, deskMark, ticketMark, stampId }: Readonly<{ desk: DeskRow; ticket: TicketRow; parentCounter: Counter; deskMark: VisitDeskMark1; ticketMark: VisitTicketMark1; stampId: StampId }>)",
         "if (ticket.id !== ticketMark.id) {",
         "if (!(ticket.desk_id === desk.id)) {",
         r#"verdict: ("refused"),"#,
@@ -1671,6 +1842,7 @@ fn go_probe_imports_are_sorted_by_path() {
             module: "example.com/clinic/domain".to_string(),
             conformance: Some(("svc.New()".to_string(), "traces.txt".to_string())),
             package: None,
+            stores: None,
         };
         let contract = go_port::probe(&domain, &binding).expect("a contract probe");
         let adapter = adapter::probe(Lang::Go, &domain, &binding).expect("an adapter probe");
@@ -1715,3 +1887,89 @@ fn the_unimplemented_port_stands_in_for_no_entry_point() {
     }
     assert!(port.contracts.iter().any(|c| !c.entries.is_empty()));
 }
+
+/// A row that step 1 wrote is at step 2 when step 3 runs: the mark step 3 takes says so.
+#[test]
+fn a_later_step_takes_each_mark_at_the_step_before() {
+    let src = r#"
+entity Cart "C" {
+  id: Int @pk
+  st: Enum(open, paid) @default(open)
+}
+entity Pay "P" { id: Int @pk }
+entity Log "L" { id: Int @pk }
+relate(Pay, Cart, 1:1)
+relate(Log, Pay, N:1)
+api CartApi "c"
+api PayApi "p"
+api LogApi "l"
+usecase Mk "m"
+creates(Mk, Cart)
+usecase Checkout "c"
+invokes(Checkout, CartApi)
+updates(CartApi, Cart)
+transitions(Checkout, Cart.st, open -> paid)
+invokes(Checkout, PayApi)
+creates(PayApi, Pay)
+invokes(Checkout, LogApi)
+creates(LogApi, Log)
+"#;
+    let model = model_from(src);
+    let domain = build(&model, Some(CAPS), &|_| None).expect("builds");
+    let taken = |name: &str| -> Vec<&str> {
+        let f = (domain.fns.iter()).find(|f| f.name == name);
+        let f = f.expect("the step has a function");
+        f.marks_in.iter().map(|m| m.ty.as_str()).collect()
+    };
+    assert_eq!(taken("Checkout2"), ["CheckoutCartMark1"]);
+    assert_eq!(
+        taken("Checkout3"),
+        ["CheckoutCartMark2", "CheckoutPayMark2"]
+    );
+}
+
+/// A step after the first that creates a row starts the run's mark on it: only a row an earlier
+/// step wrote has one to advance.
+#[test]
+fn a_mark_put_names_the_step_the_row_is_at() {
+    let text = generated_from(SPLIT_SRC, "split.rdra", Lang::TypeScript);
+    let step2 = text
+        .split("export const Checkout2Result")
+        .nth(1)
+        .and_then(|t| t.split("\n};\n").next())
+        .expect("the writes of step 2");
+    for mark in [
+        "entity: \"Cart\", id: r.cart_mark.id, step: 2 }, from: 1 }",
+        "entity: \"Pay\", id: r.pay_mark.id, step: 2 }, from: null }",
+    ] {
+        assert!(step2.contains(mark), "{mark}\n{step2}");
+    }
+}
+
+/// Three transactions: the cart is written, the payment created, the log created.
+const SPLIT_SRC: &str = r#"
+entity Cart "cart" {
+  id: Int @pk
+  st: Enum(open, paid) @default(open) @end(paid)
+}
+entity Pay "payment" {
+  id: Int @pk
+  st: Enum(new, ok) @default(new) @end(ok)
+}
+entity Log "log" { id: Int @pk }
+relate(Pay, Cart, N:1)
+relate(Log, Pay, N:1)
+api CartApi "cart"
+api PayApi "payment"
+api LogApi "log"
+usecase Open "open"
+creates(Open, Cart)
+usecase Checkout "check out"
+invokes(Checkout, CartApi)
+updates(CartApi, Cart)
+transitions(Checkout, Cart.st, open -> paid)
+invokes(Checkout, PayApi)
+creates(PayApi, Pay)
+invokes(Checkout, LogApi)
+creates(LogApi, Log)
+"#;

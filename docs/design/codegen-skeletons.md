@@ -1,0 +1,91 @@
+# Skeletons: the service layer around the generated core
+
+<!-- derived-from ../codegen.md#transition-functions-dispatchers-and-contracts -->
+<!-- constrained-by ../codegen.md#what-a-conformance-run-shows -->
+<!-- constrained-by ./code-check.md -->
+
+Status: built for TypeScript, Rust and Go, experimental. `skeletons` in a `[code.<lang>]`
+table turns it on; the reference is [The skeletons](../cli-reference.md#the-skeletons).
+
+## The problem
+
+The contracts say what a use case takes and returns. Around each transition function a service
+still wrote the same steps: begin a transaction, load the rows by id, load the related rows a
+condition ranges over, check the states, call the function, store each written row only where
+it still is what the function read, store the events and the run marks, and commit or roll
+back. All of it follows from the model, and each step is a place to get it wrong.
+
+What does not follow from the model is small. Of the 370 use cases that write in the samples,
+243 leave no value open. The other 127 need values: an id, an amount, a time.
+
+## The split
+
+| Written by | What |
+|---|---|
+| `codegen`, on every run | `execute<Action>` for each action, in the domain file: the steps above. The interfaces it calls: `Db`, `Stores`, and a `<Entity>Store` per entity. The conformance port over them (`servicePort`), and a check of the stores by themselves (`checkStores`). |
+| You, once | A **values function** per action that leaves something open: it gets the rows as loaded and the stores of the transaction, and returns the open values or an error of your own. |
+| You, once | A **store** per entity, the run store where a use case is split, and `db`, which runs a transaction. |
+
+An action the model decides whole has no file. The service calls `executeCancel(db, args)`.
+
+A store has only the operations some use case calls, besides `load`, `all` and `insert`: a
+lookup by a column exists because a condition ranges over the rows linked by it. A write
+names the state the row must still be in, so a store that ignores it is a lost update, which
+the interleaved traces find.
+
+## The choices
+
+- **Skeletons are files you own, one per action or entity.** `codegen --code` writes a file
+  where there is none and never touches one that is there. The alternative, marked regions
+  inside a generated file, makes every regeneration a merge.
+- **What the model decides stays in the generated file.** A changed condition, a new state or
+  another related row changes `execute<Action>` and no file of yours. A new open value or
+  column changes a type, and the compiler names the function to change. In Go a struct literal
+  with a missing field compiles, so the values are made by `New<Action>Values(..)`, whose
+  argument list the compiler checks.
+- **An unwritten function fails with one name the check knows** (`unwritten(..)`,
+  `unimplemented!("rdra-ish unimplemented port")`, `ErrUnimplemented`), so a service builds from the
+  first day, and `check --code` lists what is left.
+- **A values function runs in the transaction, after the rows are loaded.** It may refuse the
+  call with its own error, and it may read through the stores. It is not told whether the
+  use case will pass: the transition function decides that, on the values it returns.
+- **The stores are checked by themselves.** The traces call the stores through the use cases,
+  and pass a lookup that finds nothing where no trace depends on the row it lost. So the probe
+  also stores, reads, looks up, updates and deletes a few rows of each entity directly, and
+  compares.
+
+## What a model change does to the files
+
+| Change | Your files |
+|---|---|
+| A condition, a target state, a link between rows | None |
+| A new column the caller gives | The values function of each use case that writes it, and the store |
+| A new column the model decides | The store, when it lists its columns |
+| A new use case that leaves something open | One new file, written by `codegen --code` |
+| A new entity | One new store, and one line in `db` |
+| A renamed or removed use case | A left-over file, which `check --code` names |
+
+## Limits
+
+- **A row deleted between two steps of a split use case.** `execute<Action>` loads the rows its
+  transition function takes. Where an earlier step deleted a row a later step only names, the
+  later step finds no row and answers `NotFound`; the model allows the step. The conformance run
+  reports it as a difference on the first trace that does so.
+- **All rows of an entity.** A condition over rows no key links to the use case's own loads every
+  row through `all`.
+- **Every use case is one transaction on one database.** A call to another system goes before or
+  after `execute<Action>`, or through the events it stores.
+- **Reads are not covered.** Screens and lists query the database as they like.
+- **The store check uses the column types, not the database's own rules.** It stores rows without
+  their parents, so the test database keeps foreign key checks off. It reads back every column of
+  a row, and cannot show that a column has the type you want.
+- **The Go probe is a `_test.go` in the skeletons' directory**, unless `service` names another
+  package: Go's test imports the service's package.
+- `adapter` and `skeletons` exclude each other: the skeletons are written against the domain code.
+
+## How it is tested
+
+`crates/rdra-ish-cli/tests/codegen_skeletons.rs` writes the skeletons of one model, compiles them
+as written, fills them in over a store in memory in each language, and runs `check --code=run`.
+Two planted faults must fail it: an update that ignores the state its row is in, by the traces,
+and a lookup that returns nothing, by the store check alone.
