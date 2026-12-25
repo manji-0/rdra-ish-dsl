@@ -26,8 +26,8 @@ use tools::{tool, CODEGEN};
 /// The models every language builds: the samples, a model whose names are keywords, one
 /// whose functions compute derived columns, one whose Enum and Bool columns hold null, and one
 /// whose derived `in` reads a null Int, one whose use cases link, copy and choose (#335), and
-/// one whose every action is an entry point: it has no function, only use-case errors, and one
-/// whose primary keys are over several columns.
+/// one whose every action is an entry point: it has no function, only use-case errors, one
+/// whose primary keys are over several columns, and one with a foreign key to such a key.
 fn models() -> Vec<String> {
     let mut models = samples();
     models.push("crates/rdra-ish-cli/tests/fixtures/codegen/keywords.rdra".to_string());
@@ -40,6 +40,8 @@ fn models() -> Vec<String> {
     models.push("crates/rdra-ish-cli/tests/fixtures/codegen/entry_only.rdra".to_string());
     models.push("crates/rdra-ish-cli/tests/fixtures/codegen/offsets.rdra".to_string());
     models.push("crates/rdra-ish-cli/tests/fixtures/codegen/composite_key.rdra".to_string());
+    models
+        .push("crates/rdra-ish-cli/tests/fixtures/codegen/composite_foreign_key.rdra".to_string());
     models
 }
 
@@ -244,6 +246,7 @@ fn rust_probes_name_every_contract() {
             module: "svc::domain".to_string(),
             conformance: None,
             package: None,
+            stores: None,
         };
         let Some(probe) = rdra_ish_emit::codegen::probe_for(
             rdra_ish_emit::codegen::Lang::Rust,
@@ -346,6 +349,7 @@ fn typescript_probes_name_every_contract() {
             module: "./domain.ts".to_string(),
             conformance: None,
             package: None,
+            stores: None,
         };
         let Some(probe) = rdra_ish_emit::codegen::probe_for(
             rdra_ish_emit::codegen::Lang::TypeScript,

@@ -25,9 +25,54 @@
   current time as an input, `now`; `DateTime`s compare as instants, whatever their offsets. The
   conformance traces, `--pbt` and `--replay` run such calls before, at and after the deadline.
   These use cases used to be listed under `Use cases with no function`.
+- `skeletons = "<dir>"` in a `[code.<lang>]` table (experimental) prints the service layer into the
+  domain code, in TypeScript, Rust and Go: `execute<UseCase>` runs the transaction, loads the
+  rows, calls the transition function and stores the result. `codegen --code` writes the files
+  left to you once and never overwrites them: a function per use case that returns the values the
+  model leaves open, a store per entity, and `db`. `check --code` names the files that are missing
+  (`CodeSkeletonMissing`), not written yet (`CodeSkeletonUnwritten`) or left over
+  (`CodeSkeletonLeftOver`), and at `run` also tries each store by itself.
+- The doc comment of each contract `codegen` prints says what the model has the use case for: its
+  description, its actors or the event or timer that starts it, its BUCs, steps, screens and APIs,
+  and the requirements its BUCs serve. Each transition function names the use case's declaration
+  (#339).
+- The [compatibility contract](docs/compatibility.md#the-rust-and-go-types-of-codegen) covers
+  the types `codegen` prints in Rust and Go: scalars, ids, value sets, state types and rows, as
+  it covered them in TypeScript. The functions and contracts stay experimental.
 
 ### Changed
 
+- **Breaking.** `codegen --lang ts` seals the state types by default (#461): code outside the
+  module that writes a state as an object literal, or spreads one into a new state, fails with
+  TS2741. Make states with `fromRow` and the transition functions, or set `seal = false` under
+  `[code.ts]` (`--no-seal` on the command line) for the output as it was. `seal` in a table with
+  `adapter`, which has no state types, was ignored and is now an error.
+- **Breaking.** In TypeScript the transition functions, the `run*` dispatchers, and the
+  `prepare*` and `run*` members of the contracts take their arguments as one object, after the
+  caller (`by`) where there is one (#461): `d.runPay(order, paidAt)` is now
+  `d.runPay({ order, orderPaidAt: paidAt })`, and a service declares
+  `preparePay: async ({ order, orderPaidAt }) => ..`. The property names are the parameter
+  names of before, and `check --code=build` names each use case still to change. Positional
+  arguments of one type could be swapped with no error from tsc or the conformance run. The
+  traces, the probe and `tsconfig.rdra.json` are as they were.
+- **Breaking.** In Go every generated method that reaches the store takes a `context.Context`
+  first: `Prepare*`, `Commit*` and `Run*` of the contracts, `CommitWrites` and the methods of
+  `CommitStore`, and `Seed` and `Snapshot` of the conformance port. A service adds the
+  parameter to each method and passes it to its store's client. The transition functions and
+  dispatchers are as they were. A local name the generator derives as `ctx` or `by` is now
+  `ctx_` or `by_`.
+- **Breaking for a model with a foreign key over several columns.** A column of such a key now
+  has the type the parent's column has: where `Grade(student, course)` names `Enrollment`, whose
+  own key names `Student` and `Course`, they are a `StudentId` and a `CourseId`, not a number
+  and a string, in the three languages. A column two keys share has the id of its own parent,
+  whichever `relate` comes first.
+- **Breaking for a project that keeps the obligation ledger.** `codegen` lists two more kinds of
+  obligation: `Fair_<Property>` for each `eventually` and `leads_to` property, whose verdict
+  assumes that the use cases it names are run in the end, and `Timer_<Timer>` for each timer that
+  starts a use case that writes, which the service's scheduler runs (#338). Where one obligation
+  has an owner, `check --code` reports `CodeObligationUnowned_<name>` for each of these until it
+  has one: add `rdra: obligation Timer_<Timer>` beside the scheduler, or list it under
+  `[code.obligations]`. `--format json` gives their use cases in `usecases`.
 - `verify` checks that no two rows share a primary key made of foreign key, Enum, Bool, or
   variation columns, on an entity some use case creates: `@pk(student_id, course_id)` is the rule
   `Unique_Enrollment_student_id_course_id`, as `@unique(student_id, course_id)` already was, and

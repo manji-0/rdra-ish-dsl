@@ -109,7 +109,7 @@ fn print(
         ));
     }
     out.push_str(&format!("\npackage {package}\n\n"));
-    out.push_str("import (\n\t\"errors\"\n\t\"flag\"\n\t\"fmt\"\n\t\"os\"\n\t\"sort\"\n\t\"strconv\"\n\t\"strings\"\n\t\"testing\"\n\t\"time\"\n\n");
+    out.push_str("import (\n\t\"context\"\n\t\"errors\"\n\t\"flag\"\n\t\"fmt\"\n\t\"os\"\n\t\"sort\"\n\t\"strconv\"\n\t\"strings\"\n\t\"testing\"\n\t\"time\"\n\n");
     // The domain package by the dot import; the runner's service and domain names beside it,
     // in gofmt's order (by path, then by name).
     let mut imports = vec![(import.to_string(), ".".to_string())];
@@ -201,7 +201,7 @@ fn print_model(
     ));
 
     // Seed and Snapshot.
-    out.push_str("// Seed empties the store and stores rows: the deleted ids and the run marks are the snapshot's.\nfunc (pbtM *ModelPort) Seed(rows StoreSnapshot) error {\n\tpbtM.reset()\n");
+    out.push_str("// Seed empties the store and stores rows: the deleted ids and the run marks are the snapshot's.\nfunc (pbtM *ModelPort) Seed(_ context.Context, rows StoreSnapshot) error {\n\tpbtM.reset()\n");
     for e in &port.entities {
         out.push_str(&format!(
             "\tfor _, r := range rows.{} {{\n\t\tpbtM.t[{}][r.{}] = r\n\t}}\n",
@@ -225,7 +225,7 @@ fn print_model(
         ));
     }
     out.push_str("\treturn nil\n}\n\n");
-    out.push_str("// Snapshot returns everything the store holds.\nfunc (pbtM *ModelPort) Snapshot() (StoreSnapshot, error) {\n\tvar s StoreSnapshot\n");
+    out.push_str("// Snapshot returns everything the store holds.\nfunc (pbtM *ModelPort) Snapshot(context.Context) (StoreSnapshot, error) {\n\tvar s StoreSnapshot\n");
     for e in &port.entities {
         out.push_str(&format!(
             "\ts.{} = pbtRows[{}](pbtM, {})\n",
@@ -291,9 +291,8 @@ fn print_method(domain: &DomainModel, port: &PortDecl, k: usize, m: &PortMethod,
         .iter()
         .find(|c| c.methods.contains(&k))
         .and_then(|c| c.caller.as_ref());
-    let params: Vec<String> = caller
-        .map(|c| format!("_ {}", c.name))
-        .into_iter()
+    let params: Vec<String> = std::iter::once("_ context.Context".to_string())
+        .chain(caller.map(|c| format!("_ {}", c.name)))
         .chain(go_port::params(m))
         .collect();
     let fns: Vec<_> = domain.fns.iter().filter(|f| f.action == m.action).collect();
@@ -446,7 +445,7 @@ fn print_method(domain: &DomainModel, port: &PortDecl, k: usize, m: &PortMethod,
         m.write
     ));
     out.push_str(&format!(
-        "// {commit} commits what {prepare} returned in one step.\nfunc (pbtM *ModelPort) {commit}(w {}) error {{\n\treturn pbtM.commit(w.Writes())\n}}\n\n",
+        "// {commit} commits what {prepare} returned in one step.\nfunc (pbtM *ModelPort) {commit}(_ context.Context, w {}) error {{\n\treturn pbtM.commit(w.Writes())\n}}\n\n",
         m.write
     ));
 }
@@ -1070,7 +1069,7 @@ func pbtNewCase(s pbtStart, slots int) *pbtCase {
 
 // state is the number of the state m holds, defined in the case the first time it is reached.
 func (c *pbtCase) state(m *ModelPort) int {
-	snap, _ := m.Snapshot()
+	snap, _ := m.Snapshot(context.Background())
 	lines := confAbstract(snap)
 	key := strings.Join(lines, "\n")
 	id, ok := c.ids[key]
@@ -1290,8 +1289,8 @@ func (c *pbtCase) interleave(first, second []string) {
 }
 
 func pbtSameState(a, b *ModelPort) bool {
-	sa, _ := a.Snapshot()
-	sb, _ := b.Snapshot()
+	sa, _ := a.Snapshot(context.Background())
+	sb, _ := b.Snapshot(context.Background())
 	return pbtSame(confAbstract(sa), confAbstract(sb))
 }
 

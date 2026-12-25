@@ -299,7 +299,8 @@ On 2026-11-24:
   `states` reaches, are removed.
 - The TypeScript types of `codegen` are covered by
   [compatibility](./compatibility.md#the-typescript-types-of-codegen). The rest of `codegen`
-  stays experimental. `export --kind json-schema` stays as it is.
+  stays experimental. (Since v6.0.0 its Rust and Go types are covered
+  [too](./compatibility.md#the-rust-and-go-types-of-codegen).) `export --kind json-schema` stays as it is.
 
 ## Sources
 

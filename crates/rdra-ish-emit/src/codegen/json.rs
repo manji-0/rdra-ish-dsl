@@ -102,6 +102,7 @@ pub fn print(
             "entity": o.subject.entity,
             "columns": o.subject.columns,
             "parent": o.subject.parent,
+            "usecases": o.subject.usecases,
         })).collect::<Vec<_>>(),
     });
     if let Some(hash) = &options.model_hash {

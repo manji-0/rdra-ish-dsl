@@ -198,7 +198,7 @@ pub struct Obligation {
 pub struct ObligationSubject {
     /// `reference`, `unique`, `min-children`, `max-children`, `on-delete`, `on-update`,
     /// `check`, `derived`, `invariant`, `rule-checks`, `transaction`, `run-marks`,
-    /// `complete-rows`, or `not-met`.
+    /// `complete-rows`, `fairness`, `timer`, or `not-met`.
     pub kind: &'static str,
     /// The entity whose rows it constrains, where it is one entity's.
     pub entity: Option<String>,
@@ -208,6 +208,8 @@ pub struct ObligationSubject {
     /// The entity a reference names: of `reference`, a `unique` through a key,
     /// `min-children`, `max-children`, `on-delete`, `on-update`.
     pub parent: Option<String>,
+    /// The use cases a `fairness` or `timer` one asks the service to keep running.
+    pub usecases: Vec<String>,
 }
 
 impl ObligationSubject {
@@ -1046,6 +1048,8 @@ pub struct UseCaseDecl {
     pub label: String,
     /// Its declaration's site.
     pub site: Option<String>,
+    /// Why the model has it and where it is used, one sentence per line (`intent.rs`).
+    pub intent: Vec<String>,
     /// The transition system's actions it runs as, in order: one, one per step of a split use
     /// case, or one per event of a triggered one. None for a use case that writes nothing.
     pub actions: Vec<String>,
@@ -1066,6 +1070,16 @@ pub enum UseCaseKind {
 }
 
 impl DomainModel {
+    /// Whether the service layer has stores for the harness to try: some action writes.
+    pub fn keeps_stores(&self) -> bool {
+        (self.port.as_ref()).is_some_and(|p| p.harness && !p.methods.is_empty())
+    }
+
+    /// Whether a store keeps run marks or raised events for the model.
+    pub fn keeps_runs(&self) -> bool {
+        !self.marks.is_empty() || !self.events.is_empty()
+    }
+
     /// Whether a function takes the current time.
     pub fn reads_clock(&self) -> bool {
         self.fns.iter().any(|f| f.clock().is_some())
@@ -1295,6 +1309,8 @@ pub struct ContractDecl {
     pub label: String,
     /// Where the use case is declared, `path:line:col`.
     pub site: Option<String>,
+    /// [`UseCaseDecl::intent`], printed in the contract's doc.
+    pub intent: Vec<String>,
     /// The use case's error type, `<UseCase>Error`.
     pub error: String,
     /// Its methods: indices into [`PortDecl::methods`], one per action with functions.

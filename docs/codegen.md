@@ -10,9 +10,9 @@ does and does not show. Every flag and every finding name is in
 the tables.
 
 Most of the output is experimental. [compatibility.md](./compatibility.md#the-typescript-types-of-codegen)
-covers one part: the TypeScript types `--lang ts` prints for a model `check` passes. The
-functions, the contracts, the harness, the Rust and Go output, the model adapter, the JSON
-contract and the Verus crate may change in any release.
+covers one part: the types it prints for a model `check` passes, in TypeScript, Rust and Go. The
+functions, the contracts, the harness, the model adapter, the JSON contract and the Verus
+crate may change in any release.
 
 ## The commands
 
@@ -215,10 +215,24 @@ It is a Rust trait, a Go interface, or a TypeScript type whose members return `P
 ```ts
 export type PayUseCase = {
   /** Runs Pay (the action Pay). */
-  readonly preparePay: (order: OrderId, orderPaidAt: DateTime) => Promise<Result<PayOutcome, PayError>>;
+  readonly preparePay: (args: Readonly<{ order: OrderId; orderPaidAt: DateTime }>) => Promise<Result<PayOutcome, PayError>>;
   readonly commitPay: (write: PayOutcome) => Promise<Result<void, PayError>>;
 };
 ```
+
+In TypeScript the functions, the dispatchers and the contracts' `prepare*` and `run*` members
+take their arguments as one object, after the caller where there is one. A call names each, so
+two of one type (`title: string`, `technicalField: string`) cannot trade places unseen:
+`d.runPay({ order, orderPaidAt: now })`. An action with no argument takes no object.
+
+In Go every method that reaches the store takes a `context.Context` first, before the caller:
+`Prepare*`, `Commit*` and `Run*` of the contracts, the methods of `CommitStore`, `CommitWrites`,
+and `Seed` and `Snapshot` of the conformance port. Pass the request's context to the store's
+client. The functions and dispatchers read no store and take none.
+
+The contract's doc comment holds the model's intent, so whoever writes the service reads it
+there: the use case's `description`, its actors or the event or timer that starts it, its BUCs,
+steps, screens and APIs, and the requirements its BUCs serve, each with its id and label.
 
 Until a method exists, the service can take the unimplemented port, a stand-in whose methods
 fail as "not implemented" (Go and TypeScript return an error, Rust panics); `check --code=run`
@@ -279,7 +293,7 @@ column with `now`, the function and its contract take the current time as an inp
 (`current_time` where the model has another input of that name), in the column's type:
 
 ```ts
-export function use(coupon: CouponActive, now: DateTime): Result<UseResult, UseError> {
+export function use({ coupon, now }: Readonly<{ coupon: CouponActive; now: DateTime }>): Result<UseResult, UseError> {
   if (!($compareDateTimes(coupon.expires_at, now) > 0)) {
 ```
 
@@ -299,7 +313,8 @@ a `DateTime` as the traces write it: in UTC, with seconds and `Z` (`2026-01-04T0
 
 What `check` and `verify` assume of the data, and no type enforces, is listed in the header
 as named obligations, each with its site: `OneTransaction`, `Ref_<Entity>_<columns>`,
-`Unique_*`, `OnDelete_*`, `RunMarks_<UseCase>`, and the others
+`Unique_*`, `OnDelete_*`, `RunMarks_<UseCase>`, `Fair_<Property>` (what a liveness property
+assumes the service keeps running), `Timer_<Timer>` (a scheduler the service has), and the others
 [`codegen`](./cli-reference.md#codegen) lists. For the model above the only one is
 `OneTransaction`: each function runs in one transaction, and writes a row only where it still
 is what `<row>_expected` names (`UPDATE .. WHERE id = ? AND status = ?`).
@@ -384,6 +399,15 @@ through `Conform`, then rapid's generated cases (200 by default, as in the other
 and on a failure prints the shrunk case and its `--replay -` command. A model port's checks, steps and case shapes are those of the
 TypeScript test.
 
+### The skeletons
+
+A `[code.<lang>]` table with `skeletons` (experimental) adds the service layer to the domain
+code: `execute<UseCase>` loads the rows, runs the transition function, and stores the result in
+one transaction. What the model leaves open is yours, in files `codegen --code` writes once: a
+function per use case that returns the open values, and a store per entity. See
+[The skeletons](./cli-reference.md#the-skeletons), and
+[the design](./design/codegen-skeletons.md) for the choices and limits.
+
 ### The Verus crate
 
 `--lang rust --verus <DIR>` writes, beside the ordinary Rust output, a crate checked with
@@ -418,7 +442,7 @@ Error: --verus does not cover this model (3 reason(s) above); the ordinary outpu
 | State type | union of `Readonly` types told apart by `kind` | enum of structs with private fields | interface per state, one unexported struct each, a visitor |
 | Errors | `Result<T, E>` values | `Result<T, E>`, each error a `std::error::Error` | `(T, error)`, `*<UseCase>Error`, `errors.Is` / `errors.As` |
 | Contracts | type of `readonly` members returning `Promise` | synchronous trait (`&mut self`) | interface |
-| Sealing a state | `--seal` (`seal = true`): a literal fails with TS2741 | always: private fields | always: unexported struct |
+| Sealing a state | a brand the module does not export: a literal fails with TS2741 (`--no-seal`, `seal = false` leave it out) | always: private fields | always: unexported struct |
 | Serialization | `parse<Entity>Row` reads a row from `unknown` | `serde = true` derives serde on the data types | `json` tags on the rows |
 
 The commands `check --code=build` and `--code=run` start per language are in
@@ -445,14 +469,13 @@ The `# bounds:` line of a traces file is `check`'s line; the cap shows in the su
   does not compile.
 - A state holds only the columns its state allows, narrowed by the model's rules.
 - Outside the generated module or package, code cannot build a state or change its fields:
-  Rust fields are private, Go structs are unexported, and TypeScript states are sealed under
-  `--seal`.
+  Rust fields are private, Go structs are unexported, and TypeScript states are sealed by a
+  brand.
 
 The types do not stop code that goes around them:
 
-- In TypeScript without `--seal`, a state can be written as an object literal, which skips
-  the transition function and its rule checks. With `--seal`, a type assertion
-  (`as unknown as`) still forges one, and also forges a caller capability.
+- In TypeScript a type assertion (`as unknown as`) forges a state, which skips the transition
+  function and its rule checks (with `--no-seal`, an object literal does too), and also forges a caller capability.
 - In Go, the zero value and a `nil` state or caller cannot be forbidden. The functions refuse
   a `nil` state with `InvalidArgument`; `Valid()` and `CallerValid(by)` report the rest.
 - Whether the code that calls `issue` authenticated the actor is not checked.
@@ -560,6 +583,8 @@ the moves and 16 seeded at a reached state) and `seed` empties the store each ti
 - The traces do not call a use case that creates a row with a key over several columns after
   a row with that key was deleted. The verified model creates no row twice, but such a key
   names a fact that may hold again (a student enrolls, withdraws, and enrolls again).
+- In the service layer of `skeletons`, a later step of a split use case answers `NotFound` where an
+  earlier step deleted a row it names.
 - Use cases outside the printed vocabulary get no function (see
   [Transition functions](#transition-functions-dispatchers-and-contracts)).
 - The Rust contracts are synchronous unless `[code.rust]` sets `async = true` ([An async Rust

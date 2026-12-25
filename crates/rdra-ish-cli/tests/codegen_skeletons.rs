@@ -1,0 +1,403 @@
+//! `[code.<lang>] skeletons` (docs/design/codegen-skeletons.md): `codegen --code` writes the
+//! hand-written files of the service layer once, and `check --code` says which are missing, not
+//! written, or left over. On `fixtures/codegen/skeletons/shop.rdra` the files filled in over a
+//! store in memory, in TypeScript, Rust and Go, pass `check --code=run` with nothing else in the
+//! table: the traces, then the check of each store by itself. That check catches a lookup that
+//! loses its rows, which no trace of the model depends on.
+//!
+//! A language whose tools are not on PATH is skipped, except under `RDRA_REQUIRE_CODEGEN_TOOLS=1`.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+#[path = "common/output.rs"]
+mod output;
+use output::text_slashed;
+
+#[path = "common/tools.rs"]
+mod tools;
+use tools::{tools, CODEGEN};
+
+struct Language {
+    /// The table's name, and the fixture directory's.
+    table: &'static str,
+    ext: &'static str,
+    tools: &'static [&'static str],
+    /// The paths of the table, relative to `model/`.
+    paths: &'static str,
+    /// The project's own files.
+    files: &'static [(&'static str, &'static str)],
+    /// The names of the skeletons' directory and one values function's own code there.
+    pay: &'static str,
+}
+
+const TS: Language = Language {
+    table: "ts",
+    ext: "ts",
+    tools: &["tsc", "node"],
+    paths: "domain = \"../src/domain.ts\"\ntraces = \"../src/traces.txt\"\nprobe = \"../src/rdra_contract.ts\"\n",
+    files: &[
+        ("package.json", "{ \"type\": \"module\" }\n"),
+        (
+            "tsconfig.json",
+            r#"{
+  "compilerOptions": {
+    "strict": true,
+    "target": "es2022",
+    "module": "nodenext",
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "exactOptionalPropertyTypes": true,
+    "noUncheckedIndexedAccess": true
+  },
+  "include": ["src"]
+}
+"#,
+        ),
+    ],
+    pay: "return executePay(db, args, async (context, stores) => {",
+};
+
+const RUST: Language = Language {
+    table: "rust",
+    ext: "rs",
+    tools: &["cargo"],
+    paths: "domain = \"../src/domain.rs\"\ntraces = \"../tests/traces.txt\"\nprobe = \"../tests/rdra_contract.rs\"\n",
+    files: &[
+        (
+            "Cargo.toml",
+            "[package]\nname = \"my-shop\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n",
+        ),
+        (
+            "src/lib.rs",
+            "//! The shop.\npub mod domain;\npub mod svc;\n",
+        ),
+    ],
+    pay: "execute_pay(db, order, |cx, tx| {",
+};
+
+const GO: Language = Language {
+    table: "go",
+    ext: "go",
+    tools: &["go"],
+    paths: "domain = \"../domain/domain.go\"\ntraces = \"../src/svc/traces.txt\"\nprobe = \"../src/svc/rdra_contract_test.go\"\n",
+    files: &[("go.mod", "module example.com/shop\n\ngo 1.21\n")],
+    pay: "return domain.ExecutePay(ctx, db, order, func(ctx context.Context, cx domain.PayContext, stores domain.Stores)",
+};
+
+fn fixtures() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/codegen/skeletons")
+}
+
+fn shop() -> String {
+    std::fs::read_to_string(fixtures().join("shop.rdra")).unwrap()
+}
+
+/// A project of `lang` with the skeletons in `src/svc`, before `codegen --code`. `more` is
+/// appended to the table.
+fn project(name: &str, lang: &Language, more: &str) -> PathBuf {
+    let dir = std::env::temp_dir()
+        .join(format!("rdra-ish-skeletons-{}", std::process::id()))
+        .join(format!("{name}-{}", lang.table));
+    let _ = std::fs::remove_dir_all(&dir);
+    // A `.git` marks the project's top, so no rdra.toml above it applies.
+    for d in ["model", ".git", "src"] {
+        std::fs::create_dir_all(dir.join(d)).unwrap();
+    }
+    for (path, text) in lang.files {
+        std::fs::write(dir.join(path), text).unwrap();
+    }
+    std::fs::write(dir.join("model/shop.rdra"), shop()).unwrap();
+    std::fs::write(
+        dir.join("model/rdra.toml"),
+        format!(
+            "[model]\nname = \"shop\"\n\n[code.{}]\n{}skeletons = \"../src/svc\"\n{more}",
+            lang.table, lang.paths
+        ),
+    )
+    .unwrap();
+    dir
+}
+
+fn rdra(dir: &Path, args: &[&str], fault: &str) -> (bool, String) {
+    let out: Output = Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
+        .current_dir(dir)
+        .args(args)
+        .env("FAULT", fault)
+        .env("CARGO_TARGET_DIR", dir.join("target"))
+        .output()
+        .expect("runs rdra-ish");
+    (out.status.success(), text_slashed(&out))
+}
+
+fn generate(dir: &Path) -> String {
+    let (ok, all) = rdra(dir, &["codegen", "model", "--code"], "");
+    assert!(ok, "{all}");
+    all
+}
+
+/// The filled-in files of `lang` over the skeletons of `dir`.
+fn fill(dir: &Path, lang: &Language) {
+    for entry in std::fs::read_dir(fixtures().join(lang.table)).unwrap() {
+        let path = entry.unwrap().path();
+        let to = dir.join("src/svc").join(path.file_name().unwrap());
+        assert!(to.is_file(), "no skeleton {}", to.display());
+        std::fs::copy(&path, to).unwrap();
+    }
+}
+
+/// Each file is written where there is none, once: a file the service has changed stays as it
+/// is, and one it deleted comes back.
+#[test]
+fn a_skeleton_is_written_once() {
+    for lang in [&TS, &RUST, &GO] {
+        let dir = project("once", lang, "");
+        let first = generate(&dir);
+        let svc = dir.join("src/svc");
+        for stem in [
+            "db",
+            "account_store",
+            "order_store",
+            "shipment_store",
+            "run_store",
+            "pay",
+            "place",
+            "ship2",
+        ] {
+            assert!(
+                first.contains(&format!("wrote src/svc/{stem}.{}\n", lang.ext)),
+                "{stem}: {first}"
+            );
+        }
+        // The model decides everything Cancel, Purge and Send write: nothing to fill in.
+        for stem in ["cancel", "purge", "send", "ship1"] {
+            assert!(!first.contains(&format!("/{stem}.")), "{stem}: {first}");
+        }
+        let pay = svc.join(format!("pay.{}", lang.ext));
+        let text = std::fs::read_to_string(&pay).unwrap();
+        assert!(text.contains(lang.pay), "{text}");
+        std::fs::write(&pay, "mine\n").unwrap();
+        std::fs::remove_file(svc.join(format!("place.{}", lang.ext))).unwrap();
+        let second = generate(&dir);
+        assert_eq!(std::fs::read_to_string(&pay).unwrap(), "mine\n");
+        let skeletons: Vec<&str> = second
+            .lines()
+            .filter(|l| l.starts_with("wrote src/svc/"))
+            .filter(|l| !l.contains("/mod.rs") && !l.contains("contract") && !l.contains("traces"))
+            .collect();
+        assert_eq!(
+            skeletons,
+            [format!("wrote src/svc/place.{}", lang.ext)],
+            "{second}"
+        );
+    }
+}
+
+/// `check --code` names the files that are missing, not written, and left over.
+#[test]
+fn check_names_the_files_to_write_and_to_delete() {
+    let dir = project("check", &TS, "");
+    generate(&dir);
+    let (ok, all) = rdra(&dir, &["check", "model", "--code"], "");
+    assert!(ok, "{all}");
+    assert!(
+        all.contains("warning[CodeSkeletonUnwritten]: [code.ts]: 8 hand-written files"),
+        "{all}"
+    );
+    assert!(all.contains("src/svc/pay.ts (the values of Pay)"), "{all}");
+
+    fill(&dir, &TS);
+    let (ok, all) = rdra(&dir, &["check", "model", "--code"], "");
+    assert!(ok, "{all}");
+    assert!(!all.contains("CodeSkeleton"), "{all}");
+
+    // Pay is renamed: its file is left over, and Settle has none yet.
+    let renamed = shop()
+        .replace("usecase Pay ", "usecase Settle ")
+        .replace("(Pay,", "(Settle,");
+    std::fs::write(dir.join("model/shop.rdra"), renamed).unwrap();
+    generate(&dir);
+    std::fs::remove_file(dir.join("src/svc/settle.ts")).unwrap();
+    std::fs::write(
+        dir.join("src/svc/pay.ts"),
+        "// Written once by rdra-ish codegen for the values of Pay: yours to edit, and never written again.\n",
+    )
+    .unwrap();
+    let (ok, all) = rdra(&dir, &["check", "model", "--code"], "");
+    assert!(!ok, "{all}");
+    assert!(
+        all.contains("error[CodeSkeletonMissing]: [code.ts]: 1 hand-written file"),
+        "{all}"
+    );
+    assert!(
+        all.contains("src/svc/settle.ts (the values of Settle)"),
+        "{all}"
+    );
+    assert!(
+        all.contains("warning[CodeSkeletonLeftOver]: [code.ts]: 1 hand-written file"),
+        "{all}"
+    );
+    assert!(all.contains("src/svc/pay.ts (the values of Pay)"), "{all}");
+}
+
+/// A table no skeleton can be written for is refused before anything is written.
+#[test]
+fn a_table_that_cannot_hold_skeletons_is_refused() {
+    let refuse = |lang: &Language, from: &str, to: &str, why: &str| {
+        let dir = project("refused", lang, "");
+        let toml = dir.join("model/rdra.toml");
+        let text = std::fs::read_to_string(&toml).unwrap();
+        assert!(text.contains(from), "{text}");
+        std::fs::write(&toml, text.replace(from, to)).unwrap();
+        let (ok, all) = rdra(&dir, &["codegen", "model", "--code"], "");
+        assert!(!ok && all.contains(why), "{all}");
+        assert!(!dir.join("src/svc").exists());
+    };
+    refuse(
+        &TS,
+        "domain = \"../src/domain.ts\"",
+        "adapter = \"../src/adapter.ts\"",
+        "names `adapter` and `skeletons`",
+    );
+    refuse(
+        &TS,
+        "skeletons = \"../src/svc\"",
+        "skeletons = \"../src\"",
+        "names the directory of `domain` as `skeletons`",
+    );
+    refuse(
+        &RUST,
+        "skeletons = \"../src/svc\"",
+        "skeletons = \"../svc\"",
+        "`domain` and `skeletons` are modules of one crate",
+    );
+}
+
+/// The skeletons as written compile, and filled in they pass; a write that ignores the state
+/// its row is in fails, and so does a lookup that loses its rows, by the check of the stores.
+fn fills_in(lang: &Language) {
+    if !tools(lang.tools, CODEGEN) {
+        return;
+    }
+    let dir = project("run", lang, "");
+    generate(&dir);
+    let (ok, all) = rdra(&dir, &["check", "model", "--code=build"], "");
+    assert!(ok, "{all}");
+    let deny = ["check", "model", "--code=run", "--deny-incomplete"];
+    let (ok, all) = rdra(&dir, &deny, "");
+    assert!(!ok, "{all}");
+    assert!(all.contains("error[CodeSkeletonUnwritten]"), "{all}");
+
+    fill(&dir, lang);
+    let run = |fault: &str| rdra(&dir, &["check", "model", "--code=run"], fault);
+    let (ok, all) = run("");
+    assert!(ok, "{all}");
+    assert!(!all.contains("CodeSkeleton"), "{all}");
+    assert!(all.contains("  stores: each tried by itself"), "{all}");
+
+    let (ok, all) = run("lost-lookup");
+    assert!(!ok, "{all}");
+    assert!(
+        all.contains("code:  the store check fails, first at: Shipment: "),
+        "{all}"
+    );
+    let (ok, all) = run("blind-write");
+    assert!(!ok && all.contains("error[CodeConformance]"), "{all}");
+}
+
+#[test]
+fn typescript_skeletons_fill_in() {
+    fills_in(&TS);
+    // Every file of the project, the values functions too, which no test calls.
+    if tools(TS.tools, CODEGEN) {
+        let dir = project("tsc", &TS, "");
+        generate(&dir);
+        for filled in [false, true] {
+            if filled {
+                fill(&dir, &TS);
+            }
+            let out = Command::new("tsc").current_dir(&dir).output().unwrap();
+            let all = text_slashed(&out);
+            // The probe declares Node's globals, and so does the filled-in store.
+            assert!(out.status.success(), "filled: {filled}\n{all}");
+        }
+    }
+}
+
+/// A database library may run a transaction's body again after a conflict: only the last run
+/// says whether a failure was the body's or the database's.
+#[test]
+fn a_retried_typescript_transaction_fails_as_its_last_run_did() {
+    if !tools(TS.tools, CODEGEN) {
+        return;
+    }
+    let dir = project("retry", &TS, "");
+    generate(&dir);
+    std::fs::write(
+        dir.join("src/retry.ts"),
+        r#"import { type Db, type OrderId, executeCancel, executePay, OrderId as Id } from "./domain.ts";
+
+const id = Id.parse(1);
+if (!id.ok) throw new Error("no id");
+const order: OrderId = id.value;
+let run = 0;
+const stores = {
+  order: {
+    load: async () => {
+      run += 1;
+      if (run === 1) throw new Error("conflict");
+      return { ok: true, value: null };
+    },
+  },
+};
+// Runs the body, runs it again when it throws, and fails to end the transaction.
+const db = {
+  transaction: async (body: (s: unknown) => Promise<unknown>) => {
+    await body(stores).catch(() => body(stores));
+    throw new Error("rollback failed");
+  },
+} as unknown as Db<unknown>;
+const pay = await executePay(db, { order }, async () => { throw new Error("not reached"); });
+run = 0;
+const cancel = await executeCancel(db, { order });
+console.log([pay, cancel].map((r) => (r.ok ? "ok" : r.error.kind)).join(" "));
+"#,
+    )
+    .unwrap();
+    let out = Command::new("node")
+        .current_dir(&dir)
+        .arg("src/retry.ts")
+        .output()
+        .unwrap();
+    let all = text_slashed(&out);
+    assert!(all.contains("NotFound NotFound"), "{all}");
+}
+
+#[test]
+fn rust_skeletons_fill_in() {
+    fills_in(&RUST);
+}
+
+#[test]
+fn go_skeletons_fill_in() {
+    fills_in(&GO);
+}
+
+/// `async = true`: the skeletons are of the async traits.
+#[test]
+fn async_rust_skeletons_compile() {
+    if !tools(RUST.tools, CODEGEN) {
+        return;
+    }
+    let dir = project("async", &RUST, "async = true\n");
+    generate(&dir);
+    let store = std::fs::read_to_string(dir.join("src/svc/order_store.rs")).unwrap();
+    assert!(
+        store.contains("async fn load_order(&mut self, id: &OrderId)"),
+        "{store}"
+    );
+    let (ok, all) = rdra(&dir, &["check", "model", "--code=build"], "");
+    assert!(ok, "{all}");
+}

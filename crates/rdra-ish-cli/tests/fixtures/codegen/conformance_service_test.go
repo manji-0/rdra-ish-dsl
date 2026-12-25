@@ -12,6 +12,7 @@
 package domain_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -83,7 +84,7 @@ func (s *service) order(id domain.OrderId, usecase string) (domain.Order, error)
 	return state, nil
 }
 
-func (s *service) Seed(rows domain.StoreSnapshot) error {
+func (s *service) Seed(_ context.Context, rows domain.StoreSnapshot) error {
 	*s = *newService(s.fault)
 	for _, c := range rows.Customer {
 		s.customers[c.Id] = c
@@ -98,7 +99,7 @@ func (s *service) Seed(rows domain.StoreSnapshot) error {
 	return nil
 }
 
-func (s *service) Snapshot() (domain.StoreSnapshot, error) {
+func (s *service) Snapshot(context.Context) (domain.StoreSnapshot, error) {
 	var snap domain.StoreSnapshot
 	for _, c := range s.customers {
 		snap.Customer = append(snap.Customer, c)
@@ -114,7 +115,7 @@ func (s *service) Snapshot() (domain.StoreSnapshot, error) {
 	return snap, nil
 }
 
-func (s *service) PreparePlace(parent domain.CustomerId, id domain.OrderId, method domain.Method, note string) (domain.PlaceResult, error) {
+func (s *service) PreparePlace(_ context.Context, parent domain.CustomerId, id domain.OrderId, method domain.Method, note string) (domain.PlaceResult, error) {
 	customer, ok := s.customers[parent]
 	if !ok {
 		return domain.PlaceResult{}, notFound("Place", "Customer", parent)
@@ -122,7 +123,7 @@ func (s *service) PreparePlace(parent domain.CustomerId, id domain.OrderId, meth
 	return domain.Place(customer, id, method, note)
 }
 
-func (s *service) CommitPlace(r domain.PlaceResult) error {
+func (s *service) CommitPlace(_ context.Context, r domain.PlaceResult) error {
 	id := r.Order.Id()
 	if !s.orderHolds(id, r.OrderExpected) {
 		if s.fault == "store-fails" {
@@ -134,7 +135,7 @@ func (s *service) CommitPlace(r domain.PlaceResult) error {
 	return nil
 }
 
-func (s *service) PreparePay(id domain.OrderId, paidAt domain.DateTime) (domain.PayOutcome, error) {
+func (s *service) PreparePay(_ context.Context, id domain.OrderId, paidAt domain.DateTime) (domain.PayOutcome, error) {
 	state, err := s.order(id, "Pay")
 	if err != nil {
 		return domain.PayOutcome{}, err
@@ -142,7 +143,7 @@ func (s *service) PreparePay(id domain.OrderId, paidAt domain.DateTime) (domain.
 	return domain.RunPay(state, paidAt)
 }
 
-func (s *service) CommitPay(out domain.PayOutcome) error {
+func (s *service) CommitPay(_ context.Context, out domain.PayOutcome) error {
 	id := out.Ran.Order.Id()
 	if !s.orderHolds(id, out.Ran.OrderExpected) {
 		return notEnabled("Pay")
@@ -157,7 +158,7 @@ func (s *service) CommitPay(out domain.PayOutcome) error {
 	return nil
 }
 
-func (s *service) PrepareShip(id domain.OrderId, shipmentID domain.ShipmentId) (domain.ShipOutcome, error) {
+func (s *service) PrepareShip(_ context.Context, id domain.OrderId, shipmentID domain.ShipmentId) (domain.ShipOutcome, error) {
 	state, err := s.order(id, "Ship")
 	if err != nil {
 		return domain.ShipOutcome{}, err
@@ -165,7 +166,7 @@ func (s *service) PrepareShip(id domain.OrderId, shipmentID domain.ShipmentId) (
 	return domain.RunShip(state, shipmentID)
 }
 
-func (s *service) CommitShip(out domain.ShipOutcome) error {
+func (s *service) CommitShip(_ context.Context, out domain.ShipOutcome) error {
 	r := out.Ran
 	order, shipment := r.Order.Id(), r.Shipment.Id()
 	if !s.orderHolds(order, r.OrderExpected) || !s.shipmentHolds(shipment, r.ShipmentExpected) {
@@ -179,7 +180,7 @@ func (s *service) CommitShip(out domain.ShipOutcome) error {
 	return nil
 }
 
-func (s *service) PrepareSend(id domain.ShipmentId, ev domain.EvShipped) (domain.SendOutcome, error) {
+func (s *service) PrepareSend(_ context.Context, id domain.ShipmentId, ev domain.EvShipped) (domain.SendOutcome, error) {
 	raised := false
 	for _, e := range s.evShipped {
 		raised = raised || e == ev
@@ -203,7 +204,7 @@ func (s *service) PrepareSend(id domain.ShipmentId, ev domain.EvShipped) (domain
 	return out, nil
 }
 
-func (s *service) CommitSend(out domain.SendOutcome) error {
+func (s *service) CommitSend(_ context.Context, out domain.SendOutcome) error {
 	id := out.Ran.Shipment.Id()
 	if !s.shipmentHolds(id, out.Ran.ShipmentExpected) {
 		return notEnabled("Send")
@@ -212,7 +213,7 @@ func (s *service) CommitSend(out domain.SendOutcome) error {
 	return nil
 }
 
-func (s *service) PrepareCancel(id domain.OrderId) (domain.CancelOutcome, error) {
+func (s *service) PrepareCancel(_ context.Context, id domain.OrderId) (domain.CancelOutcome, error) {
 	state, err := s.order(id, "Cancel")
 	if err != nil {
 		return domain.CancelOutcome{}, err
@@ -230,7 +231,7 @@ func (s *service) PrepareCancel(id domain.OrderId) (domain.CancelOutcome, error)
 	return out, err
 }
 
-func (s *service) CommitCancel(out domain.CancelOutcome) error {
+func (s *service) CommitCancel(_ context.Context, out domain.CancelOutcome) error {
 	var order domain.OrderCancelled
 	var expected domain.ExpectedSource
 	switch {
