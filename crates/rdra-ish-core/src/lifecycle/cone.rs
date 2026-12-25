@@ -622,7 +622,7 @@ impl TransitionSystem {
     /// `new_slots`, `seed` also grows by the existence of each entity such an action creates.
     /// The actions of `keep` take part from the start: a var only their guards read brings
     /// in its writers too.
-    fn keep_writers(
+    pub(crate) fn keep_writers(
         &self,
         seed: &mut VarSet,
         mut keep: BTreeSet<ActId>,

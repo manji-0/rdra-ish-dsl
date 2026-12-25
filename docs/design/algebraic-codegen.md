@@ -800,6 +800,10 @@ method). A list of related rows is not an argument: the service loads it. Either
 returns an error when the use case does not run. The port is how the harness drives and
 reads the service, not a persistence layer: the service still decides how it stores rows.
 
+[Since then the traces explore one cone per use case and cover its patterns, not every move of
+the whole system; the paragraphs and counts below describe the first version. See
+[conformance-patterns.md](./conformance-patterns.md).]
+
 **The oracle.** The expected values come from BFS, never from the generated core. `traces`
 in `codegen/conformance` explores the whole transition system at `check`'s bounds
 (`Bounds::STATES`), from its initial states, and keeps each move of a use case with a printed

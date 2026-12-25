@@ -62,6 +62,7 @@ mod null_table;
 mod offsets;
 mod oracle;
 mod owners;
+mod patterns;
 mod prove;
 mod reach;
 mod reduce;

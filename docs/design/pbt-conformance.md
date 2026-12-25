@@ -74,7 +74,9 @@ whether the service or the core is wrong.
   rows once the BFS stops at its cap), and interleaved commits of moves that write the
   same row. The harness `conform` drives a fresh port per trace and compares the
   store, cut down to the tracked columns, after every call.
-- The traces BFS stops at `--conformance-states` (65,536 by default). On clinic-ops, at the
+- [Since [conformance-patterns.md](./conformance-patterns.md) the traces cover the patterns of
+  each use case and no sample reaches the cap; this item describes the traces before it.]
+  The traces BFS stops at `--conformance-states` (65,536 by default). On clinic-ops, at the
   cap, it tries only 48 refused calls and never runs 22 use cases
   ([What is not checked](../codegen.md#what-is-not-checked)).
   [The stream study](./conformance-stream.md) shows that removing the cap does not make
@@ -342,7 +344,7 @@ passing property run claims is different:
 - **H1, the service answers from the tracked columns and the call alone.** The run tests
   H1 directly. Every case reaches states with several rows, which the traces cannot reach.
   This is where the property adds the most.
-- **H2, every reachable call is tried.** A property run cannot claim H2 at any bound. H2
+- **H2, every reachable call is tried** (now: every pattern of a call). A property run cannot claim H2 at any bound. H2
   stays with the traces, which run first. The property adds a sample of the states past
   the traces' bound, not an enumeration of them.
 - **H3, `seed` and `snapshot` reach the real store.** The run tests H3 on every case, and

@@ -2,9 +2,11 @@
 //! port a finished service implements, and the traces the generated harness drives it along.
 //!
 //! [`port`] decides the port once, in the IR, so the Rust and Go harnesses agree. [`traces`]
-//! explores the transition system `check` and `verify` explore, at `Bounds::STATES`, and
-//! writes walks from its initial states that take every move of a printed use case, with the
-//! state the model reaches after each move and the calls it refuses on the way. The harness
+//! explores, for each printed use case, the cone of the transition system `check` and `verify`
+//! explore that the use case reads and writes, at `Bounds::STATES`, and writes walks of the
+//! whole system from its initial states that run every pattern of a printed use case, with the
+//! state the model reaches after each call and the calls it refuses on the way
+//! (docs/design/conformance-patterns.md). The harness
 //! abstracts the service's store to the same text and compares; it never asks the generated
 //! core what to expect.
 
@@ -15,11 +17,12 @@ pub mod replay;
 
 pub use mutants::{mutants, Mutant, MutantKind, Mutants};
 
-use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use rdra_ish_core::lifecycle::{
-    ActionOrigin, Bounds, Caps, Domain, EntId, ParamRole, Scope, StateSlice, TransitionSystem,
-    Value, VarId, VarKind,
+    ActId, ActionOrigin, Bounds, CallCones, CallRules, Domain, EntId, ParamRole, Scope, State,
+    StateSlice, TransitionSystem, Value, VarId, VarKind, WalkFault, WalkStep,
 };
 use rdra_ish_core::SemanticModel;
 
@@ -40,8 +43,8 @@ pub const TRACES_FORMAT: &str = "# rdra-ish conformance traces 5";
 /// mutant traces of its self-check (#439), and clears it for the run itself.
 pub const TRACES_ENV: &str = "RDRA_ISH_TRACES";
 
-/// The states the traces explore at most by default.
-pub const DEFAULT_STATES: usize = 1 << 16;
+/// The states each cone of the traces explores at most by default.
+pub const DEFAULT_STATES: usize = 1 << 18;
 
 /// The port of `domain`'s functions over the system `ts`, or why the harness cannot name a
 /// row of it.
@@ -582,30 +585,35 @@ fn raised_var(ts: &TransitionSystem, entity: &str, event: &str) -> Option<VarId>
 #[derive(Clone, Debug, Default)]
 pub struct Traces {
     pub text: String,
-    /// States the printed use cases reach from the initial states.
+    /// The distinct states the traces pass through.
     pub states: usize,
-    /// Distinct moves of the printed use cases from those states, and how many a trace takes.
-    pub moves: usize,
-    pub covered: usize,
-    /// Moves of use cases with no function, or of no use case (a tick), which the traces leave out.
-    pub left_out: usize,
-    /// The left-out moves by what makes them: a use case, or a tick.
-    pub left_out_by: std::collections::BTreeMap<String, usize>,
-    /// Whether BFS reached every state below the cap.
+    /// The patterns of the printed use cases that run, and those the model refuses: a call, the
+    /// values it reads and writes as the state before holds them, and what it leaves. The
+    /// traces hold every one.
+    pub patterns: usize,
+    pub refused_patterns: usize,
+    /// What the traces leave out: each use case with no function, and a tick no function reads.
+    pub left_out: Vec<String>,
+    /// Whether every cone's BFS ended below the cap.
     pub complete: bool,
+    /// The use cases whose cone's BFS stopped at the cap.
+    pub capped: Vec<String>,
     pub traces: usize,
+    /// The traces that take moves at random, after those that cover the patterns.
+    pub varied: usize,
     pub calls: usize,
     pub refusals: usize,
     /// Calls whose write the traces try after another call changed a row it writes.
     pub interleavings: usize,
-    /// States the BFS explored, reached by any move (a tick, a use case with no function too).
+    /// The cones explored, and the states of the largest.
+    pub cones: usize,
     pub explored: usize,
     /// The bound the BFS ran at: rows per entity, and the top of the Int range `0..=int_max`.
     pub instances: u8,
     /// The entities with another count, as ` (Task=2)`, or nothing.
     pub more_rows: String,
     pub int_max: u8,
-    /// The state cap the BFS stopped at, or would have.
+    /// The state cap of each cone's BFS.
     pub cap: usize,
     /// The actions whose call takes one existing row, first: the calls an `X` row tries.
     pub one_row: Vec<String>,
@@ -637,19 +645,6 @@ pub struct Guarded {
     pub row: String,
 }
 
-/// One move of a printed use case: the call that makes it.
-struct Call {
-    from: u32,
-    to: u32,
-    /// Empty for a tick of the model's clock, which no line of the traces spells.
-    action: String,
-    act: usize,
-    /// The function the move takes, and the slot of each param.
-    function: String,
-    params: Vec<u8>,
-    args: Vec<String>,
-}
-
 /// The bounds the traces explore: `Bounds::STATES`, and two rows of an entity with a key to
 /// itself. With one row its parent is always the row itself, so a service that writes a row's
 /// own id as its parent would pass.
@@ -664,48 +659,336 @@ pub fn trace_bounds(model: &SemanticModel) -> Bounds {
     bounds
 }
 
-/// The traces of `domain`'s port, from a BFS of `model` at [`trace_bounds`] that stops at
-/// `cap` states. `header` lines go after the format line.
+/// The calls the traces may make: the printed use cases, and a tick where a function reads
+/// the clock.
+struct Rules<'a, 'c> {
+    cx: &'c Cx<'a>,
+    covers: BTreeSet<ActId>,
+    ticks: BTreeSet<ActId>,
+    /// The refusals left out, by call and state, so that each counts once.
+    untried: RefCell<Vec<HashSet<UntriedCall>>>,
+}
+
+/// A refusal left out: its action, its binding, and the state.
+type UntriedCall = (ActId, Box<[u8]>, State);
+
+impl CallRules for Rules<'_, '_> {
+    fn takes(&self, act: ActId) -> bool {
+        self.covers.contains(&act) || self.ticks.contains(&act)
+    }
+
+    fn covers(&self, act: ActId) -> bool {
+        self.covers.contains(&act)
+    }
+
+    fn also_reads(&self, act: ActId) -> Vec<(VarId, u8)> {
+        let ts = self.cx.ts;
+        let action = &ts.actions()[act.index()];
+        let mut out = BTreeSet::new();
+        for f in (self.cx.domain.fns.iter()).filter(|f| f.action == action.name) {
+            for row in &f.rows {
+                let (Some(p), Some((tag, _))) = (row.param, &row.state) else {
+                    continue;
+                };
+                let entity = &ts.entity(action.params[p].entity).id;
+                out.extend(column_var(ts, entity, tag).map(|v| (v, slot8(p))));
+            }
+        }
+        out.into_iter().collect()
+    }
+
+    fn refused(
+        &self,
+        act: ActId,
+        state: &StateSlice,
+        moves: &dyn Fn(&[u8]) -> bool,
+    ) -> Vec<Box<[u8]>> {
+        (self.cx).refused_bindings(act, state, moves, &mut |capped, params| {
+            self.untried.borrow_mut()[usize::from(capped)].insert((
+                act,
+                params.into(),
+                state.to_owned(),
+            ));
+        })
+    }
+}
+
+/// The body of the traces as it is written, and what it counts.
+struct Writer<'a, 'c> {
+    cx: &'c Cx<'a>,
+    port: &'a PortDecl,
+    body: String,
+    /// The number of each state a line names, in the order the traces reach them.
+    ids: HashMap<State, usize>,
+    states: Vec<State>,
+    out: Traces,
+}
+
+impl Writer<'_, '_> {
+    fn id(&mut self, state: &State) -> usize {
+        if let Some(id) = self.ids.get(state) {
+            return *id;
+        }
+        self.ids.insert(state.clone(), self.states.len());
+        self.states.push(state.clone());
+        self.states.len() - 1
+    }
+
+    /// Starts a trace: a fresh store that holds `state`.
+    fn start(&mut self, state: &State) {
+        let id = self.id(state);
+        self.body.push_str(&format!("T {id}\n"));
+        for line in self.cx.seed(self.port, state, self.out.traces) {
+            self.body.push_str(&format!("R {line}\n"));
+        }
+        self.body.push_str("G\n");
+        self.out.traces += 1;
+    }
+
+    /// The call that makes the move, as `<action> <args>`, and its function's name; `None` for
+    /// a tick, which no line spells.
+    fn spelled(
+        &self,
+        act: ActId,
+        params: &[u8],
+        pre: &StateSlice,
+        post: &StateSlice,
+    ) -> Result<Option<(String, String)>, CodegenError> {
+        let action = &self.cx.ts.actions()[act.index()];
+        if !matches!(action.origin, ActionOrigin::UseCase { .. }) {
+            return Ok(None);
+        }
+        let method = (self.port.methods.iter().find(|m| m.action == action.name))
+            .expect("the walk takes the port's actions");
+        // The port runs the action, so one of its functions makes the move: a move the traces
+        // cannot give a function would leave a use case the code has untested.
+        let f = (self.cx.function(&action.name, params, pre, post)).ok_or_else(|| {
+            CodegenError::Conformance(format!(
+                "no one function makes some moves of {}: the traces would leave them out (a bug in rdra-ish)",
+                action.name
+            ))
+        })?;
+        let args = self.cx.args(method, f, params, pre, post);
+        Ok(Some((
+            format!("{}{}", action.name, joined(&args)),
+            f.name.clone(),
+        )))
+    }
+
+    /// A call that makes the move from `pre` to `post`; nothing for a tick.
+    fn call(
+        &mut self,
+        act: ActId,
+        params: &[u8],
+        pre: &State,
+        post: &State,
+    ) -> Result<(), CodegenError> {
+        if let Some((call, _)) = self.spelled(act, params, pre, post)? {
+            let id = self.id(post);
+            self.out.calls += 1;
+            self.body.push_str(&format!("C {id} {call}\n"));
+        }
+        Ok(())
+    }
+
+    fn refuse(&mut self, refused: Refused, state: &State) {
+        self.out.refusals += 1;
+        *self.out.kinds.entry(refused.kind).or_default() += 1;
+        let row = format!(
+            "X {} {}{}",
+            refused.kind,
+            refused.action,
+            joined(&refused.args)
+        );
+        self.body.push_str(&row);
+        self.body.push('\n');
+        if !refused.conditions.is_empty() {
+            let id = self.id(state).to_string();
+            for condition in refused.conditions {
+                self.out.guards.push(Guarded {
+                    condition,
+                    state: id.clone(),
+                    row: row.clone(),
+                });
+            }
+        }
+    }
+
+    /// One trace per pair of a function A and a use case B, where a cone has B leave a row A
+    /// writes in another state than A read it in, delete it, or create the row A creates, and
+    /// the model has no move of A from there: B is called between the read and the write of A
+    /// (B may be A again), and A's write must be refused and change nothing. `check` and
+    /// `verify` ran A as one atomic action and never explored that write. What B changes of A's
+    /// rows is in A's cone, so its cone has every such pair.
+    fn interleavings(&mut self, cones: &CallCones<'_>) -> Result<(), CodegenError> {
+        let ts = self.cx.ts;
+        let mut tried: BTreeSet<(String, ActId)> = BTreeSet::new();
+        for cone in cones.cones() {
+            let own: BTreeSet<ActId> = cone.own().collect();
+            for s in cone.reached() {
+                let edges = cone.edges_from(s);
+                for ea in edges.iter().filter(|e| own.contains(&cone.call(e).0)) {
+                    let (a, a_params) = cone.call(ea);
+                    let mut function: Option<String> = None;
+                    for eb in edges {
+                        let (b, b_params) = cone.call(eb);
+                        if !matches!(ts.actions()[b.index()].origin, ActionOrigin::UseCase { .. })
+                            || cone.moves(eb.to, a, a_params)
+                        {
+                            continue;
+                        }
+                        let name = match &function {
+                            Some(name) => name,
+                            None => {
+                                let pre = cones.whole(cone, s);
+                                let post = cones.whole(cone, ea.to);
+                                let (_, name) = (self.spelled(a, a_params, &pre, &post)?)
+                                    .expect("an owned action is a use case");
+                                function.insert(name)
+                            }
+                        };
+                        if tried.contains(&(name.clone(), b))
+                            || !self.cx.breaks(
+                                &ts.actions()[a.index()].name,
+                                name,
+                                a_params,
+                                &cones.whole(cone, eb.to),
+                            )
+                        {
+                            continue;
+                        }
+                        tried.insert((name.clone(), b));
+                        let path = cones.trace_to(cone, s).map_err(walk_fault)?;
+                        let here = self.follow(&path)?;
+                        let after_a = cones.step(cone, ea, &here).map_err(walk_fault)?;
+                        let after_b = cones.step(cone, eb, &here).map_err(walk_fault)?;
+                        let (Some((first, _)), Some((second, _))) = (
+                            self.spelled(a, a_params, &here, &after_a)?,
+                            self.spelled(b, b_params, &here, &after_b)?,
+                        ) else {
+                            unreachable!("both are use cases");
+                        };
+                        let id = self.id(&after_b);
+                        self.out.interleavings += 1;
+                        self.body.push_str(&format!("I {id} {first} | {second}\n"));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Writes a trace's start and calls, and gives the state it ends in.
+    fn follow(&mut self, steps: &[WalkStep]) -> Result<State, CodegenError> {
+        let mut here = None;
+        for step in steps {
+            match step {
+                WalkStep::Start(state) => {
+                    self.start(state);
+                    here = Some(state.clone());
+                }
+                WalkStep::Call { act, params, to } => {
+                    let pre = here.take().expect("a trace starts before its calls");
+                    self.call(*act, params, &pre, to)?;
+                    here = Some(to.clone());
+                }
+                WalkStep::Refused { act, params } => {
+                    let state = here.as_ref().expect("a trace starts before its calls");
+                    let refused = self.cx.refused_call(self.port, *act, params, state);
+                    self.refuse(refused, &state.clone());
+                }
+            }
+        }
+        Ok(here.expect("a trace has a start"))
+    }
+}
+
+fn walk_fault(fault: WalkFault) -> CodegenError {
+    CodegenError::Conformance(format!("{fault} (a bug in rdra-ish)"))
+}
+
+/// The traces of `domain`'s port at [`trace_bounds`]: the patterns of each printed use case,
+/// from a BFS of its cone that stops at `cap` states, along a walk of the whole system.
+/// `header` lines go after the format line.
 pub fn traces(
     model: &SemanticModel,
     domain: &DomainModel,
     cap: usize,
     header: &[String],
 ) -> Result<Traces, CodegenError> {
+    let bounds = trace_bounds(model);
+    let out = traces_at(model, domain, cap, header, &bounds)?;
+    if !out.complete && bounds != Bounds::STATES {
+        // A second row of those entities is worth less than the refused calls, which only a
+        // complete run can name.
+        let one = traces_at(model, domain, cap, header, &Bounds::STATES)?;
+        if one.complete {
+            return Ok(one);
+        }
+    }
+    Ok(out)
+}
+
+fn traces_at(
+    model: &SemanticModel,
+    domain: &DomainModel,
+    cap: usize,
+    header: &[String],
+    bounds: &Bounds,
+) -> Result<Traces, CodegenError> {
     let port = domain
         .port
         .as_ref()
         .expect("traces are written for a model with a port");
-    let explore = |bounds: &Bounds| {
-        let ts = TransitionSystem::build(model, bounds.clone(), &Scope::ALL).ts;
-        ts.run(Caps::new(Caps::for_instances(1).patterns, cap))
+    let ts = &TransitionSystem::build(model, bounds.clone(), &Scope::ALL).ts;
+    let cx = &Cx::new(model, ts, domain);
+    let mut rules = Rules {
+        cx,
+        covers: BTreeSet::new(),
+        ticks: BTreeSet::new(),
+        untried: RefCell::new(vec![HashSet::new(), HashSet::new()]),
     };
-    let mut bounds = trace_bounds(model);
-    let mut run = explore(&bounds);
-    if !run.complete && bounds != Bounds::STATES {
-        // A second row of those entities is worth less than the refused calls, which only a
-        // complete run can name.
-        let one = explore(&Bounds::STATES);
-        if one.complete {
-            (bounds, run) = (Bounds::STATES, one);
+    let mut left_out = BTreeSet::new();
+    for (act, action) in ts.action_ids().zip(ts.actions()) {
+        if !matches!(action.origin, ActionOrigin::UseCase { .. }) {
+            // Time passes between two calls: the next one takes the later time.
+            if domain.reads_clock() {
+                rules.ticks.insert(act);
+            } else {
+                left_out.insert("a tick".to_string());
+            }
+        } else if port.methods.iter().any(|m| m.action == action.name) {
+            rules.covers.insert(act);
+        } else {
+            left_out.insert(action.name.clone());
         }
     }
-    let ts = &run.system;
-    let cx = Cx::new(model, ts, domain);
-
-    // Every move, and the calls that make the moves of a printed use case.
-    let mut seen: HashSet<(u32, u32, usize, Vec<u8>)> = HashSet::new();
-    let mut moved: HashSet<(u32, usize, Vec<u8>)> = HashSet::new();
-    let mut calls: Vec<Call> = Vec::new();
-    let mut dropped: BTreeSet<String> = BTreeSet::new();
+    let cones = ts.call_cones(&rules, cap);
+    let walk = cones.walk(&rules).map_err(walk_fault)?;
+    let capped: BTreeSet<&str> = (cones.cones().iter())
+        .filter(|c| !c.complete)
+        .flat_map(|c| c.own().map(|a| ts.actions()[a.index()].name.as_str()))
+        .collect();
     let mut out = Traces {
-        complete: run.complete,
-        explored: run.states.len(),
+        patterns: walk.ran,
+        refused_patterns: walk.refused,
+        left_out: left_out.into_iter().collect(),
+        complete: capped.is_empty(),
+        capped: capped.into_iter().map(str::to_string).collect(),
+        cones: cones.cones().len(),
+        explored: cones.cones().iter().map(|c| c.len()).max().unwrap_or(0),
         instances: bounds.instances.get(),
         more_rows: bounds.per_entity_note(),
         int_max: bounds.int_max,
         cap,
         ..Traces::default()
+    };
+    out.untried = {
+        let untried = rules.untried.borrow();
+        Untried {
+            capped: untried[1].len(),
+            past_ceiling: untried[0].len(),
+        }
     };
     out.absent_id = (port.entities.len() * ID_BAND + 1).to_string();
     out.one_row = port
@@ -720,347 +1003,111 @@ pub fn traces(
         .map(|m| m.action.clone())
         .collect();
 
-    for edge in run.edges() {
-        let (act, params) = run.step(edge);
-        moved.insert((edge.from, act.index(), params.to_vec()));
-        if !seen.insert((edge.from, edge.to, act.index(), params.to_vec())) {
-            continue;
-        }
-        let action = &ts.actions()[act.index()];
-        let ActionOrigin::UseCase { .. } = action.origin else {
-            // Time passes between two calls: the next one takes the later time.
-            if domain.reads_clock() {
-                calls.push(Call {
-                    from: edge.from,
-                    to: edge.to,
-                    action: String::new(),
-                    act: act.index(),
-                    function: String::new(),
-                    params: Vec::new(),
-                    args: Vec::new(),
-                });
-                continue;
-            }
-            out.left_out += 1;
-            *out.left_out_by.entry("a tick".to_string()).or_default() += 1;
-            continue;
-        };
-        let Some(method) = port.methods.iter().find(|m| m.action == action.name) else {
-            out.left_out += 1;
-            *out.left_out_by.entry(action.name.clone()).or_default() += 1;
-            continue;
-        };
-        let pre = &run.states.at(edge.from as usize);
-        let post = &run.states.at(edge.to as usize);
-        let Some(f) = cx.function(&action.name, params, pre, post) else {
-            // The port runs the action, so one of its functions makes the move: a move the
-            // traces cannot give a function would leave a use case the code has untested.
-            dropped.insert(action.name.clone());
-            continue;
-        };
-        calls.push(Call {
-            from: edge.from,
-            to: edge.to,
-            action: action.name.clone(),
-            act: act.index(),
-            function: f.name.clone(),
-            params: params.to_vec(),
-            args: cx.args(method, f, params, pre, post),
-        });
-    }
-
-    if !dropped.is_empty() {
-        return Err(CodegenError::Conformance(format!(
-            "no one function makes some moves of {}: the traces would leave them out (a bug in rdra-ish)",
-            dropped.into_iter().collect::<Vec<_>>().join(", ")
-        )));
-    }
-
-    // The states the calls reach from the initial states, and a shortest call path to each.
-    let n = run.states.len();
-    let mut out_of: Vec<Vec<usize>> = vec![Vec::new(); n];
-    for (i, c) in calls.iter().enumerate() {
-        out_of[c.from as usize].push(i);
-    }
-    let mut parent: Vec<Option<usize>> = vec![None; n];
-    let mut root: Vec<Option<u32>> = vec![None; n];
-    let mut queue = VecDeque::new();
-    let states = u32::try_from(n).expect("a run numbers its states with a `u32`");
-    for at in 0..states {
-        if run.parent(at).is_none() {
-            root[at as usize] = Some(at);
-            queue.push_back(at);
-        }
-    }
-    while let Some(u) = queue.pop_front() {
-        for &c in &out_of[u as usize] {
-            let to = calls[c].to;
-            let v = to as usize;
-            if root[v].is_none() {
-                root[v] = root[u as usize];
-                parent[v] = Some(c);
-                queue.push_back(to);
-            }
-        }
-    }
-    let reached: Vec<u32> = (0..states)
-        .filter(|s| root[*s as usize].is_some())
-        .collect();
-    out.states = reached.len();
-    out.moves = (reached.iter().flat_map(|s| &out_of[*s as usize]))
-        .filter(|c| !calls[**c].is_tick())
-        .count();
-
-    // The calls the model refuses from each reached state: a use case over one row it runs
-    // from no state of that row, where BFS makes no move and the functions allow none. Only
-    // a complete run says no move exists.
-    let refusals = |s: u32, untried: &mut Untried| -> Vec<Refused> {
-        if !run.complete {
-            return Vec::new();
-        }
-        cx.refusals(
-            port,
-            &run.states.at(s as usize),
-            |act, params| moved.contains(&(s, act, params.to_vec())),
-            untried,
-        )
+    let mut writer = Writer {
+        cx,
+        port,
+        body: String::new(),
+        ids: HashMap::new(),
+        states: Vec::new(),
+        out,
     };
-    // A call on a row that does not exist is refused in any state, complete run or not.
-    let mut absent = cx.absent_refusals(port, &out.one_row, &out.absent_id);
+    // Every initial state starts a trace, so its seeding is checked even with no move.
+    let mut unseeded: Vec<State> = ts.starts();
+    // A call on a row that does not exist is refused in any state, complete run or not: the
+    // first trace names one, once per action over one existing row.
+    let mut absent = cx.absent_refusals(port, &writer.out.one_row, &writer.out.absent_id);
     // Nor is a row found by a part of its key: once per action, in the first state that has one.
-    let mut near: BTreeMap<u32, Vec<Refused>> = BTreeMap::new();
-    let mut unmissed = out.one_row.clone();
-    for &s in &reached {
-        if unmissed.is_empty() {
-            break;
+    let mut unmissed = writer.out.one_row.clone();
+    let mut missed: HashSet<State> = HashSet::new();
+    // The first states a call reached and another left, for the traces seeded there.
+    let mut seedable: Vec<(State, ActId, Box<[u8]>, State)> = Vec::new();
+    let mut seen: HashSet<State> = HashSet::new();
+    let absent_id = writer.out.absent_id.clone();
+    let mut here: Option<State> = None;
+    let mut called = false;
+    for (i, step) in walk.steps.iter().enumerate() {
+        if i == walk.varied {
+            writer.out.varied = writer.out.traces;
         }
-        let misses = cx.near_misses(
-            port,
-            &mut unmissed,
-            &run.states.at(s as usize),
-            &out.absent_id,
-        );
-        if !misses.is_empty() {
-            near.insert(s, misses);
+        match step {
+            WalkStep::Start(state) => {
+                writer.start(state);
+                unseeded.retain(|s| s != state);
+                here = Some(state.clone());
+                called = false;
+                for refused in absent.drain(..) {
+                    writer.refuse(refused, state);
+                }
+            }
+            WalkStep::Call { act, params, to } => {
+                let pre = here.take().expect("a trace starts before its calls");
+                writer.call(*act, params, &pre, to)?;
+                let use_case = rules.covers.contains(act);
+                if called
+                    && use_case
+                    && seedable.len() < SEEDED
+                    && seen.len() < SEEDED * 16
+                    && seen.insert(pre.clone())
+                    && (cx.abstract_state(port, &pre).iter())
+                        .all(|l| !l.starts_with("mark ") && !l.starts_with("raised "))
+                {
+                    seedable.push((pre, *act, params.clone(), to.clone()));
+                }
+                called |= use_case;
+                here = Some(to.clone());
+            }
+            WalkStep::Refused { act, params } => {
+                let state = here.clone().expect("a trace starts before its calls");
+                let refused = cx.refused_call(port, *act, params, &state);
+                writer.refuse(refused, &state);
+            }
+        }
+        if let Some(state) = here.as_ref().filter(|_| !unmissed.is_empty()) {
+            if missed.insert(state.clone()) {
+                for refused in cx.near_misses(port, &mut unmissed, state, &absent_id) {
+                    writer.refuse(refused, state);
+                }
+            }
         }
     }
+    writer.out.varied = if walk.varied < walk.steps.len() {
+        writer.out.traces - writer.out.varied
+    } else {
+        0
+    };
+    for state in &unseeded {
+        writer.start(state);
+        for refused in absent.drain(..) {
+            writer.refuse(refused, state);
+        }
+    }
+    writer.interleavings(&cones)?;
+    // Seed and path (H1): a few reached states seeded directly, each followed by one call out
+    // of it, which the traces above make from the same state reached by calls. A state with a
+    // run mark or a raise is left out: the rows of a seed do not hold those.
+    for (state, act, params, to) in &seedable {
+        writer.start(state);
+        writer.call(*act, params, state, to)?;
+        writer.out.seeded += 1;
+    }
 
-    // The walk: take a move not taken yet from where the trace is; when there is none, start
-    // a new trace and follow the shortest path to a state that has one.
+    let Writer {
+        body,
+        states,
+        mut out,
+        ..
+    } = writer;
+    out.states = states.len();
     let mut text = String::new();
     text.push_str(TRACES_FORMAT);
     text.push('\n');
     for line in header {
         text.push_str(&format!("# {line}\n"));
     }
-    let mut body = String::new();
-    let mut used_states: BTreeSet<u32> = BTreeSet::new();
-    let mut visited: HashSet<u32> = HashSet::new();
-    let mut left: Vec<Vec<usize>> = out_of.clone();
-    let mut pending: BTreeSet<u32> = reached
-        .iter()
-        .copied()
-        .filter(|s| !left[*s as usize].is_empty())
-        .collect();
-    let arrive = |s: u32,
-                  body: &mut String,
-                  visited: &mut HashSet<u32>,
-                  out: &mut Traces,
-                  used: &mut BTreeSet<u32>| {
-        used.insert(s);
-        if visited.insert(s) {
-            let misses = near.get(&s).into_iter().flatten().cloned();
-            for r in refusals(s, &mut out.untried).into_iter().chain(misses) {
-                out.refusals += 1;
-                *out.kinds.entry(r.kind).or_default() += 1;
-                let row = format!("X {} {}{}", r.kind, r.action, joined(&r.args));
-                for c in r.conditions {
-                    out.guards.push(Guarded {
-                        condition: c,
-                        state: s.to_string(),
-                        row: row.clone(),
-                    });
-                }
-                body.push_str(&row);
-                body.push('\n');
-            }
-        }
-    };
-    // Every initial state starts a trace, so its seeding is checked even with no move.
-    let mut starts: Vec<u32> = reached
-        .iter()
-        .copied()
-        .filter(|s| root[*s as usize] == Some(*s))
-        .collect();
-    starts.reverse();
-    loop {
-        let target = match starts.pop() {
-            Some(s) => s,
-            None => match pending.iter().next() {
-                Some(s) => *s,
-                None => break,
-            },
-        };
-        // A new trace: seed the initial state, then follow the path to `target`.
-        let init = root[target as usize].expect("a reached state has an initial state");
-        out.traces += 1;
-        used_states.insert(init);
-        body.push_str(&format!("T {init}\n"));
-        for line in cx.seed(port, &run.states.at(init as usize), out.traces - 1) {
-            body.push_str(&format!("R {line}\n"));
-        }
-        body.push_str("G\n");
-        arrive(init, &mut body, &mut visited, &mut out, &mut used_states);
-        // The first trace also names, once per action over one existing row, a row that does
-        // not exist: the service's load must answer `NotFound`.
-        for r in absent.drain(..) {
-            out.refusals += 1;
-            *out.kinds.entry(r.kind).or_default() += 1;
-            body.push_str(&format!("X {} {}{}\n", r.kind, r.action, joined(&r.args)));
-        }
-        let mut path = Vec::new();
-        let mut at = target;
-        while let Some(c) = parent[at as usize] {
-            path.push(c);
-            at = calls[c].from;
-        }
-        path.reverse();
-        let mut here = init;
-        for c in path {
-            let call = &calls[c];
-            if !call.is_tick() {
-                out.calls += 1;
-                body.push_str(&call.line());
-            }
-            here = call.to;
-            arrive(here, &mut body, &mut visited, &mut out, &mut used_states);
-        }
-        // Take moves not taken yet while there are some here, preferring one into a state
-        // that has more.
-        loop {
-            if left[here as usize].is_empty() {
-                pending.remove(&here);
-                break;
-            }
-            let pick = left[here as usize]
-                .iter()
-                .position(|c| {
-                    let to = calls[*c].to;
-                    to != here && !left[to as usize].is_empty()
-                })
-                .unwrap_or(0);
-            let c = left[here as usize].remove(pick);
-            if left[here as usize].is_empty() {
-                pending.remove(&here);
-            }
-            let call = &calls[c];
-            if !call.is_tick() {
-                out.calls += 1;
-                out.covered += 1;
-                body.push_str(&call.line());
-            }
-            here = call.to;
-            arrive(here, &mut body, &mut visited, &mut out, &mut used_states);
-        }
-    }
-    // Interleavings: in a reached state, call B between the read and the write of A (B may be
-    // A again). When B leaves a row A writes in another state than A read it in, deletes it,
-    // or creates the row A creates, and the model has no move of A from there, A's write must
-    // be refused and change nothing: `check` and `verify` ran A as one atomic action and never
-    // explored that write. One trace per pair of A's function and B's use case.
-    let mut tried: BTreeSet<(String, String)> = BTreeSet::new();
-    for &s in &reached {
-        for &a in &out_of[s as usize] {
-            for &b in &out_of[s as usize] {
-                let (ca, cb) = (&calls[a], &calls[b]);
-                if tried.contains(&(ca.function.clone(), cb.action.clone()))
-                    || moved.contains(&(cb.to, ca.act, ca.params.clone()))
-                    || !cx.breaks(
-                        &ca.action,
-                        &ca.function,
-                        &ca.params,
-                        &run.states.at(cb.to as usize),
-                    )
-                {
-                    continue;
-                }
-                tried.insert((ca.function.clone(), cb.action.clone()));
-                let init = root[s as usize].expect("a reached state has an initial state");
-                out.traces += 1;
-                out.interleavings += 1;
-                used_states.insert(init);
-                used_states.insert(cb.to);
-                body.push_str(&format!("T {init}\n"));
-                for line in cx.seed(port, &run.states.at(init as usize), out.traces - 1) {
-                    body.push_str(&format!("R {line}\n"));
-                }
-                body.push_str("G\n");
-                let mut path = Vec::new();
-                let mut at = s;
-                while let Some(c) = parent[at as usize] {
-                    path.push(c);
-                    at = calls[c].from;
-                }
-                path.reverse();
-                for c in path {
-                    let call = &calls[c];
-                    if call.is_tick() {
-                        continue;
-                    }
-                    out.calls += 1;
-                    used_states.insert(call.to);
-                    body.push_str(&call.line());
-                }
-                body.push_str(&format!(
-                    "I {} {}{} | {}{}\n",
-                    cb.to,
-                    ca.action,
-                    joined(&ca.args),
-                    cb.action,
-                    joined(&cb.args)
-                ));
-            }
-        }
-    }
-    // Seed and path (H1): a few reached states seeded directly, each followed by one call
-    // out of it, which the paths above make from the same state reached by calls. A state
-    // with a run mark or a raise is left out: the rows of a seed do not hold those.
-    // The first such states in BFS order, of at most `SEEDED * 16` looked at.
-    let first_call = |s: u32| {
-        (out_of[s as usize].iter())
-            .map(|c| &calls[*c])
-            .find(|c| !c.is_tick())
-    };
-    let seedable: Vec<u32> = reached
-        .iter()
-        .copied()
-        .filter(|s| root[*s as usize] != Some(*s) && first_call(*s).is_some())
-        .take(SEEDED * 16)
-        .filter(|s| {
-            cx.abstract_state(port, &run.states.at(*s as usize))
-                .iter()
-                .all(|l| !l.starts_with("mark ") && !l.starts_with("raised "))
-        })
-        .take(SEEDED)
-        .collect();
-    for &s in &seedable {
-        let call = first_call(s).expect("a seeded state has a call");
-        out.traces += 1;
-        out.seeded += 1;
-        out.calls += 1;
-        used_states.insert(s);
-        used_states.insert(call.to);
-        body.push_str(&format!("T {s}\n"));
-        for line in cx.seed(port, &run.states.at(s as usize), out.traces - 1) {
-            body.push_str(&format!("R {line}\n"));
-        }
-        body.push_str("G\n");
-        body.push_str(&call.line());
-    }
     // The states first, so the harness knows each before a trace names it.
-    for s in &used_states {
-        text.push_str(&format!("S {s}\n"));
-        for line in cx.abstract_state(port, &run.states.at(*s as usize)) {
+    for (id, state) in states.iter().enumerate() {
+        text.push_str(&format!("S {id}\n"));
+        for line in cx.abstract_state(port, state) {
             text.push_str(&format!("A {line}\n"));
         }
     }
@@ -1072,16 +1119,6 @@ pub fn traces(
         match (toks.next(), toks.next(), toks.next()) {
             (Some("C"), _, Some(action)) => {
                 ran.insert(action);
-            }
-            (Some("I"), _, Some(first)) => {
-                ran.insert(first);
-                if let Some(second) = line
-                    .split(" | ")
-                    .nth(1)
-                    .and_then(|r| r.split_whitespace().next())
-                {
-                    ran.insert(second);
-                }
             }
             // A call on a row that does not exist is no refusal of the model's states.
             (Some("X"), Some(kind), Some(action)) if kind != "NotFound" => {
@@ -1101,17 +1138,6 @@ pub fn traces(
     text.push_str(&body);
     out.text = text;
     Ok(out)
-}
-
-impl Call {
-    fn is_tick(&self) -> bool {
-        self.action.is_empty()
-    }
-
-    /// Its line in the traces.
-    fn line(&self) -> String {
-        format!("C {} {}{}\n", self.to, self.action, joined(&self.args))
-    }
 }
 
 fn joined(args: &[String]) -> String {
@@ -1703,11 +1729,6 @@ impl Cx<'_> {
         lines
     }
 
-    /// The calls the model refuses in `state`: each binding of a method's params to rows (a
-    /// created row on the lowest free slot, as BFS binds it, and never when there is none) that
-    /// no move runs (`moves`), with the kind the functions refuse it with, or `-` when they
-    /// would run it (the model refuses it for a mark, a raise, or a rule the service keeps
-    /// outside them). A method whose bindings pass `BINDINGS` is counted in `untried`.
     /// Whether a `Room` guard of `action` fails on the rows `params` binds in `state`, on a
     /// column whose ceiling `[code.ceilings]` raises past the checked top.
     fn past_raised_ceiling(
@@ -1749,106 +1770,106 @@ impl Cx<'_> {
             })
     }
 
-    fn refusals(
+    /// The bindings of `act` the model refuses in `state`: each binding of its params to rows
+    /// (a created row on the lowest free slot, as BFS binds it, and never when there is none)
+    /// that no move runs (`moves`). Those the traces do not try go to `untried` instead: every
+    /// one of an action whose bindings pass `BINDINGS`, and those only a ceiling refuses.
+    fn refused_bindings(
+        &self,
+        act: ActId,
+        state: &StateSlice,
+        moves: &dyn Fn(&[u8]) -> bool,
+        untried: &mut dyn FnMut(bool, &[u8]),
+    ) -> Vec<Box<[u8]>> {
+        let ts = self.ts;
+        let action = &ts.actions()[act.index()];
+        // The slots each param may bind before any guard reads them.
+        let mut bindings: Vec<Vec<u8>> = vec![Vec::new()];
+        for p in &action.params {
+            let present = (0..ts.slots(p.entity))
+                .filter(|s| state.is_present(ts, p.entity, *s))
+                .map(slot8);
+            let slots: Vec<u8> = match p.role {
+                ParamRole::New => (0..ts.slots(p.entity))
+                    .find(|s| !state.is_present(ts, p.entity, *s))
+                    // A deleted row's slot is not taken again, so the model has no move here.
+                    // An id over several columns names a fact (this student, this course)
+                    // that may hold again, so that a service takes it is no fault.
+                    .filter(|s| {
+                        self.port_entity(&ts.entity(p.entity).id)
+                            .is_none_or(|x| x.key.column().is_some())
+                            || state.get(ts, ts.entity(p.entity).exists, *s) == Value::ABSENT
+                    })
+                    .map(slot8)
+                    .into_iter()
+                    .collect(),
+                ParamRole::Existing
+                | ParamRole::Parent { .. }
+                | ParamRole::Earlier { .. }
+                | ParamRole::Triggered => present.collect(),
+            };
+            bindings = bindings
+                .into_iter()
+                .flat_map(|b| {
+                    slots.iter().map(move |s| {
+                        let mut b = b.clone();
+                        b.push(*s);
+                        b
+                    })
+                })
+                .collect();
+        }
+        let capped = bindings.len() > BINDINGS;
+        bindings.retain(|params| {
+            if moves(params) {
+                return false;
+            }
+            // Past the top the model was checked at, a raised ceiling runs the addition: the
+            // model's refusal is no refusal of the code.
+            if capped || self.past_raised_ceiling(action, params, state) {
+                untried(capped, params);
+                return false;
+            }
+            true
+        });
+        bindings.into_iter().map(Vec::into).collect()
+    }
+
+    /// The refused call of `act` at `params` in `state`, with the kind the functions refuse it
+    /// with, or `-` when they would run it (the model refuses it for a mark, a raise, or a rule
+    /// the service keeps outside them).
+    fn refused_call(
         &self,
         port: &PortDecl,
+        act: ActId,
+        params: &[u8],
         state: &StateSlice,
-        moves: impl Fn(usize, &[u8]) -> bool,
-        untried: &mut Untried,
-    ) -> Vec<Refused> {
-        let ts = self.ts;
-        let mut out = Vec::new();
-        for m in &port.methods {
-            let Some((act, action)) = ts
-                .actions()
-                .iter()
-                .enumerate()
-                .find(|(_, a)| a.name == m.action)
-            else {
-                continue;
-            };
-            let fns: Vec<&FnDecl> = self
-                .domain
-                .fns
-                .iter()
-                .filter(|f| f.action == m.action)
-                .collect();
-            let Some(first) = fns.first() else {
-                continue;
-            };
-            // The slots each param may bind before any guard reads them.
-            let mut bindings: Vec<Vec<u8>> = vec![Vec::new()];
-            for p in &action.params {
-                let present = (0..ts.slots(p.entity))
-                    .filter(|s| state.is_present(ts, p.entity, *s))
-                    .map(slot8);
-                let slots: Vec<u8> = match p.role {
-                    ParamRole::New => (0..ts.slots(p.entity))
-                        .find(|s| !state.is_present(ts, p.entity, *s))
-                        // A deleted row's slot is not taken again, so the model has no move here.
-                        // An id over several columns names a fact (this student, this course)
-                        // that may hold again, so that a service takes it is no fault.
-                        .filter(|s| {
-                            self.port_entity(&ts.entity(p.entity).id)
-                                .is_none_or(|x| x.key.column().is_some())
-                                || state.get(ts, ts.entity(p.entity).exists, *s) == Value::ABSENT
-                        })
-                        .map(slot8)
-                        .into_iter()
-                        .collect(),
-                    ParamRole::Existing
-                    | ParamRole::Parent { .. }
-                    | ParamRole::Earlier { .. }
-                    | ParamRole::Triggered => present.collect(),
-                };
-                bindings = bindings
-                    .into_iter()
-                    .flat_map(|b| {
-                        slots.iter().map(move |s| {
-                            let mut b = b.clone();
-                            b.push(*s);
-                            b
-                        })
-                    })
-                    .collect();
-            }
-            if bindings.len() > BINDINGS {
-                untried.capped += bindings.iter().filter(|b| !moves(act, b)).count();
-                continue;
-            }
-            for params in bindings {
-                if moves(act, &params) {
-                    continue;
-                }
-                // Past the top the model was checked at, a raised ceiling runs the addition:
-                // the model's refusal is no refusal of the code.
-                if self.past_raised_ceiling(action, &params, state) {
-                    untried.past_ceiling += 1;
-                    continue;
-                }
-                // A refusal the functions do not give (a mark, a raise, a rule the service keeps
-                // outside them) is tried too, with no kind to expect.
-                let (kind, conditions) = self
-                    .refusal_kind(m, &fns, action, &params, state, &|name| {
-                        self.refused_choice(m, first, name)
-                    })
-                    .unwrap_or(("-", Vec::new()));
-                out.push(Refused {
-                    kind,
-                    conditions,
-                    action: m.action.clone(),
-                    args: self.refused_args(
-                        m,
-                        first,
-                        action,
-                        &params,
-                        &|e, slot| self.key(e, slot, state),
-                        Some(state),
-                    ),
-                });
-            }
+    ) -> Refused {
+        let action = &self.ts.actions()[act.index()];
+        let m = (port.methods.iter().find(|m| m.action == action.name))
+            .expect("a refused call is of an action of the port");
+        let fns: Vec<&FnDecl> = (self.domain.fns.iter())
+            .filter(|f| f.action == m.action)
+            .collect();
+        let first = fns[0];
+        let (kind, conditions) = self
+            .refusal_kind(m, &fns, action, params, state, &|name| {
+                self.refused_choice(m, first, name)
+            })
+            .unwrap_or(("-", Vec::new()));
+        Refused {
+            kind,
+            conditions,
+            action: m.action.clone(),
+            args: self.refused_args(
+                m,
+                first,
+                action,
+                params,
+                &|e, slot| self.key(e, slot, state),
+                Some(state),
+            ),
         }
-        out
     }
 
     /// The calls that name a row that does not exist: one per action of `one_row` whose call
