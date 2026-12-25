@@ -304,9 +304,11 @@ fn rs_use(module: &str, names: &[String]) -> String {
         return line;
     }
     let mut lines = vec![String::from("   ")];
-    for n in names {
+    for (i, n) in names.iter().enumerate() {
+        // The last name may fill the line.
+        let width = if i + 1 == names.len() { 100 } else { 99 };
         let last = lines.last_mut().expect("starts with one");
-        if last.len() + n.len() + 2 > 100 {
+        if last.len() + n.len() + 2 > width {
             lines.push(format!("    {n},"));
         } else {
             last.push_str(&format!(" {n},"));
@@ -662,9 +664,12 @@ impl Printer for Rust<'_> {
                 (n.to_string(), ty)
             });
         let error = d(&a.contract.error);
-        // Over 100 columns, an argument a line, as rustfmt breaks it.
-        let call = format!("    {execute}({pass}, {closure}|cx, tx| {{");
-        let broken = call.replace([OPEN, CLOSE], "").len() > 100;
+        // An argument a line where rustfmt breaks the call: from 60 columns of arguments, or over
+        // 98 of the line.
+        let given_to = format!("{pass}, {closure}|cx, tx| {{");
+        let call = format!("    {execute}({given_to}");
+        let width = |s: &str| s.replace([OPEN, CLOSE], "").len();
+        let broken = width(&given_to) >= 60 || width(&call) > 98;
         let (call, indent, end) = if broken {
             let args = pass.replace(", ", ",\n        ");
             (
