@@ -83,6 +83,13 @@
 
 ### Changed
 
+- **Breaking for a rule that was never checked.** `invariant(Order).when(Single.status ==
+  on).at_most(1, Line)`, a quantifier rule (`.has`, `.none`, `.at_most`, `.at_least`,
+  `.exactly`) whose `.when` or whose own conditions compare an entity the rule reads no row of,
+  is now the error `QuantifierConditionScope`. `verify` read that comparison as false, so such a
+  `.when` made the rule `ok` whatever the rows. The hint writes the rule that says the same,
+  `invariant(Single).when(...).at_most(...).along(Single, Order, Line)`, where there is one. The
+  same comparison in a quantifier of a `holds` body is `UnbindableCondition`.
 - `codegen --conformance` covers every pattern of each use case: the call, the values it reads
   and writes, and what it leaves, or that the model refuses it. Each use case is explored on
   the part of the model that decides it, not on the whole model, so no sample reaches the state

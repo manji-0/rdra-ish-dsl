@@ -103,7 +103,7 @@ pub fn build_model_layered(
     declared_index::resolve_declared_indexes(&mut model, items, &mut diags);
     sensitivity::check(&model, &mut diags);
     effect::reject_key_copies(&model, &mut diags);
-    constraint::check_quantifier_paths(&mut model, &mut diags);
+    constraint::check_quantifier_rules(&mut model, &mut diags);
     resolve_along_links(&mut model, &mut diags);
     check_join_selectors(&model, &mut diags);
     per::check(&mut model, &per_sites, &mut diags);
