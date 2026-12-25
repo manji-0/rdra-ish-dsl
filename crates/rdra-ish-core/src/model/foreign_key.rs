@@ -1,6 +1,6 @@
 //! The key facts `relate` yields. `analysis::fk` writes them once; every consumer reads them.
 
-use super::{ColumnType, EntityKey, ModelColumn, SemanticModel, SetValue};
+use super::{ColumnType, EffectValue, EntityKey, ModelColumn, SemanticModel, SetValue, UseCaseKey};
 use crate::location::LocatedSpan;
 use crate::tx::{infer_usecase_transactions, WriteKind};
 use std::collections::BTreeSet;
@@ -342,26 +342,102 @@ impl SemanticModel {
             .filter(|e| e.guard.is_none() && counts(&e.value))
             .map(|e| e.origin)
             .collect();
+        self.creators_are_in(entity, &writers)
+    }
+
+    /// Whether some use case creates rows of `entity` and `usecases` holds each that does.
+    fn creators_are_in(&self, entity: EntityKey, usecases: &BTreeSet<UseCaseKey>) -> bool {
         // Few columns have a writer, and the inference reads the whole model.
-        !writers.is_empty() && {
-            let mut creators = (infer_usecase_transactions(self).into_iter())
-                .filter(|utx| {
-                    utx.writes()
-                        .any(|w| w.entity == entity && w.kind == WriteKind::Creates)
-                })
-                .map(|utx| utx.usecase)
-                .peekable();
-            creators.peek().is_some() && creators.all(|uc| writers.contains(&uc))
+        !usecases.is_empty() && {
+            let creators = self.creators(entity);
+            !creators.is_empty() && creators.is_subset(usecases)
         }
     }
 
+    /// The use cases that create rows of `entity`.
+    pub fn creators(&self, entity: EntityKey) -> BTreeSet<UseCaseKey> {
+        (infer_usecase_transactions(self).into_iter())
+            .filter(|utx| {
+                utx.writes()
+                    .any(|w| w.entity == entity && w.kind == WriteKind::Creates)
+            })
+            .map(|utx| utx.usecase)
+            .collect()
+    }
+
+    /// Whether the caller of each use case that creates a row of `entity` gives one of `columns`,
+    /// a number, a date or a `String`: `chooses(UC, E.col)`.
+    pub fn creators_choose_one_of(&self, entity: EntityKey, columns: &[String]) -> bool {
+        let open = |c: &&ModelColumn| {
+            let finite = matches!(
+                c.col_type,
+                ColumnType::Enum(_) | ColumnType::Bool | ColumnType::Variation(_)
+            );
+            !finite && columns.contains(&c.name)
+        };
+        (self.entities[entity].columns.iter().filter(open)).any(|c| {
+            let choosers = (self.column_choices.iter())
+                .filter(|x| x.entity == entity && x.column == c.name)
+                .map(|x| x.origin)
+                .collect();
+            self.creators_are_in(entity, &choosers)
+        })
+    }
+
+    /// Whether two rows of `entity` can come to agree on `columns` only by a value a caller gives
+    /// (`creators_choose_one_of`), so a service that refuses a value another row has keeps the set
+    /// unique. `among` are the other columns that say which rows the set holds for, those of its
+    /// `.where(...)`. A use case that brings an existing row to a value of the model's own, or
+    /// back among those rows, makes two rows agree with nothing for its caller to change.
+    pub fn callers_give_one_of(
+        &self,
+        entity: EntityKey,
+        columns: &[String],
+        among: &[String],
+    ) -> bool {
+        if !self.creators_choose_one_of(entity, columns) {
+            return false;
+        }
+        let read = |column: &String| columns.contains(column) || among.contains(column);
+        // A primary key covers the deleted rows too, so a restored row has its key all along.
+        let key = &self.entities[entity].primary_key;
+        let keyed = key.len() == columns.len() && key.iter().all(|c| columns.contains(c));
+        let marker = (self.live_marker(entity, columns).filter(|_| !keyed)).map(|m| &m.name);
+        let deletes = |value: &SetValue| {
+            matches!(
+                value.literal(),
+                Some(EffectValue::Present | EffectValue::Bool(true))
+            )
+        };
+        let set = (self.column_effects.iter())
+            .filter(|e| e.entity == entity)
+            .filter(|e| read(&e.column) || (marker == Some(&e.column) && !deletes(&e.value)))
+            .map(|e| e.origin);
+        let moved = (self.state_transitions.iter())
+            .filter(|t| t.entity == entity && read(&t.column))
+            .map(|t| t.usecase);
+        let has_link = columns.iter().any(|c| self.column_fk(entity, c).is_some());
+        let linked = (self.links.iter())
+            .filter(|l| has_link && l.child == entity)
+            .map(|l| l.origin);
+        let writers: BTreeSet<_> = set.chain(moved).chain(linked).collect();
+        let creators = self.creators(entity);
+        writers.iter().all(|uc| {
+            creators.contains(uc)
+                || (self.column_choices.iter())
+                    .any(|x| x.origin == *uc && x.entity == entity && columns.contains(&x.column))
+        })
+    }
+
     /// Whether each new row of `entity` gets a value of its own in one of `columns`: a
-    /// `@generated` column no use case sets. The rows then differ in the set.
+    /// `@generated` column no use case sets or `chooses`. The rows then differ in the set.
     pub fn issues_one_of(&self, entity: EntityKey, columns: &[String]) -> bool {
         (self.entities[entity].columns.iter())
             .filter(|c| c.generated.is_some() && columns.contains(&c.name))
             .any(|c| {
-                !(self.column_effects.iter()).any(|e| e.entity == entity && e.column == c.name)
+                let set = (self.column_effects.iter()).map(|e| (e.entity, &e.column));
+                let given = (self.column_choices.iter()).map(|x| (x.entity, &x.column));
+                !set.chain(given).any(|w| w == (entity, &c.name))
             })
     }
 }

@@ -352,6 +352,14 @@ it. A `@pk` over the same columns as another of these sets adds no second rule.
 - **Issued values.** A set with a `@generated` column that no use case sets gives no rule: each
   new row gets a value of its own there, so no two agree. `verify` names these on a line of their
   own, `issued by @generated, taken as unique:`.
+- **Values the caller gives.** A set gives no rule when every use case that creates the row
+  `chooses` one number, date or `String` column of it: `chooses(Register, Product.sku)`. The
+  service has to refuse a call whose values another row has, and `verify` takes it that it does:
+  `given by the caller, refused when a row has it:`. The state search does not refuse such a
+  call, so a rule that reads the column is checked with two rows at one value as well. The set is
+  left to the database when another use case can bring an existing row to a taken value and its
+  caller gives no value of the set: it `sets` or moves another column of it, moves a row under
+  the `.where(...)`, or restores a soft-deleted row.
 
 `verify` lists the other sets and keys that give no rule, by reason, under `left to the database:`
 ([The list of unchecked sets](./cli-reference.md#the-list-of-unchecked-sets)).

@@ -25,7 +25,7 @@
   `@unique` set only where each sets it or it has a `@default`. Sets with any other number or a
   `String`, the `@pk` of an entity no use case creates, and a `@unique` set no use case writes
   there are not checked: `verify` lists them under `left to the database:`. A set with a
-  `@generated` column is taken as unique. On a
+  `@generated` column, or one each creating use case `chooses`, is taken as unique. On a
   `@soft_delete` entity a `@unique` set holds among live rows. `1..*:1` is `MinCard_*`, `0..n:1` is `MaxCard_*`, and a delete under a key
   with no `.on_delete` is guarded by `DanglingKey_*`. `cascade`, `set_null`, and
   `set_default` deletes are not run yet: the children stay, unchecked.

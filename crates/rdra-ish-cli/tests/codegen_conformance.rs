@@ -56,6 +56,26 @@ fn generate(lang: &str, dir: &Path, file: &str) {
     );
 }
 
+/// The traces of the fixture where the caller of Place gives the order's key, written into `dir`.
+/// The generated code stays the same but for what its comments say.
+fn given_key_traces(dir: &Path) {
+    let source = std::fs::read_to_string(fixture().join("conformance.rdra")).unwrap();
+    let model = dir.join("given.rdra");
+    std::fs::write(&model, format!("{source}chooses(Place, Order.id)\n")).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
+        .args(["codegen", "--lang", "ts", "-o"])
+        .arg(dir.join("given.ts.txt"))
+        .arg("--conformance")
+        .arg(dir.join(GIVEN))
+        .arg(&model)
+        .output()
+        .expect("runs rdra-ish");
+    assert!(output.status.success(), "{}", text(&output));
+}
+
+const TRACES: &str = "traces.txt";
+const GIVEN: &str = "given-traces.txt";
+
 /// Each fault, and what the harness reports for it.
 const FAULTS: [(&str, &str); 6] = [
     (
@@ -81,8 +101,8 @@ const FAULTS: [(&str, &str); 6] = [
     ),
 ];
 
-fn check(lang: &str, run: impl Fn(&str) -> Output) {
-    let passed = run("");
+fn check(lang: &str, run: impl Fn(&str, &str) -> Output) {
+    let passed = run(TRACES, "");
     let out = text(&passed);
     assert!(
         passed.status.success(),
@@ -93,7 +113,7 @@ fn check(lang: &str, run: impl Fn(&str) -> Output) {
         "{lang}: the reference service checked less than expected:\n{out}"
     );
     for (fault, report) in FAULTS {
-        let failed = run(fault);
+        let failed = run(TRACES, fault);
         let out = text(&failed);
         assert!(!failed.status.success(), "{lang}: {fault} passes:\n{out}");
         // `go test` indents the lines of a message, so each line is looked for on its own.
@@ -102,12 +122,25 @@ fn check(lang: &str, run: impl Fn(&str) -> Output) {
             "{lang}: {fault} fails for another reason:\n{out}"
         );
     }
+    // Where the caller gives the key, a second Place with the key of a row is refused.
+    let passed = run(GIVEN, "");
+    let out = text(&passed);
+    assert!(
+        passed.status.success() && out.contains("12 refusals"),
+        "{lang}: the reference service on a key the caller gives:\n{out}"
+    );
+    let out = text(&run(GIVEN, "unconditional"));
+    assert!(
+        out.contains("the model refuses `Place 1 101 card s` here, and the service ran it"),
+        "{lang}: a service that stores a second row under one key:\n{out}"
+    );
 }
 
 #[test]
 fn rust_harness_tells_faults_apart() {
     let dir = scratch("rust");
     generate("rust", &dir, "domain.rs");
+    given_key_traces(&dir);
     std::fs::copy(
         fixture().join("conformance_service.rs"),
         dir.join("service.rs"),
@@ -122,9 +155,9 @@ fn rust_harness_tells_faults_apart() {
         .output()
         .expect("runs rustc");
     assert!(built.status.success(), "rustc:\n{}", text(&built));
-    check("rust", |fault| {
+    check("rust", |traces, fault| {
         Command::new(&exe)
-            .arg(dir.join("traces.txt"))
+            .arg(dir.join(traces))
             .env("FAULT", fault)
             .output()
             .expect("runs the service")
@@ -138,18 +171,19 @@ fn go_harness_tells_faults_apart() {
     }
     let dir = scratch("go");
     generate("go", &dir, "domain.go");
+    given_key_traces(&dir);
     std::fs::copy(
         fixture().join("conformance_service_test.go"),
         dir.join("service_test.go"),
     )
     .unwrap();
     std::fs::write(dir.join("go.mod"), "module example.com/domain\n\ngo 1.21\n").unwrap();
-    check("go", |fault| {
+    check("go", |traces, fault| {
         Command::new("go")
             .args(["test", "-count=1", "-v", "./..."])
             .current_dir(&dir)
             .env("FAULT", fault)
-            .env("TRACES", dir.join("traces.txt"))
+            .env("TRACES", dir.join(traces))
             .output()
             .expect("runs go test")
     });
@@ -162,6 +196,7 @@ fn typescript_harness_tells_faults_apart() {
     }
     let dir = scratch("ts");
     generate("ts", &dir, "domain.ts");
+    given_key_traces(&dir);
     std::fs::copy(
         fixture().join("conformance_service.ts"),
         dir.join("service.ts"),
@@ -176,10 +211,10 @@ fn typescript_harness_tells_faults_apart() {
         .output()
         .expect("runs tsc");
     assert!(built.status.success(), "tsc:\n{}", text(&built));
-    check("ts", |fault| {
+    check("ts", |traces, fault| {
         Command::new("node")
             .arg(dir.join("out/service.js"))
-            .arg(dir.join("traces.txt"))
+            .arg(dir.join(traces))
             .env("FAULT", fault)
             .output()
             .expect("runs the service")
