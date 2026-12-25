@@ -1,0 +1,39 @@
+// trap: a `@unique` set on an entity with a `@soft_delete` column holds among live rows.
+// A seat is opened, closed (marked) and opened again, so two rows of one floor and slot exist and only
+// one is live; the guard on Seat keeps the floor free of live rows. A desk is opened with no
+// guard. Kind is a variation column nothing but the set names.
+// expect Unique_Seat_floor_id_slot: native=ok tlc=ok z3=proved
+// expect Unique_Desk_slot: native=counterexample tlc=counterexample z3=refuted
+// expect Unique_Label_kind: native=counterexample tlc=counterexample z3=refuted
+entity Floor "階" { id: Int @pk  open: Bool @default(true) }
+entity Seat "席" {
+  id: Int @pk
+  slot: Enum(am, pm) @default(am) @unique(floor_id, slot)
+  gone_at: DateTime @null @soft_delete
+}
+relate(Seat, Floor, N:1)
+usecase OpenSeat "席を開く"
+usecase CloseSeat "席を閉じる"
+creates(OpenSeat, Seat)
+sets(CloseSeat, Seat.gone_at == present)
+condition NoneLive "空いている"
+holds(NoneLive, Floor.open == true).none(Seat.gone_at == null)
+applies_to(NoneLive, OpenSeat)
+
+entity Desk "机" {
+  id: Int @pk
+  slot: Enum(am, pm) @default(am) @unique
+  is_gone: Bool @default(false) @soft_delete
+}
+usecase OpenDesk "机を開く"
+usecase CloseDesk "机を閉じる"
+creates(OpenDesk, Desk)
+sets(CloseDesk, Desk.is_gone == true)
+
+variation Kind "種類" { paper "紙" film "フィルム" }
+entity Label "ラベル" {
+  id: Int @pk
+  kind: Kind @unique
+}
+usecase Print "刷る"
+creates(Print, Label)

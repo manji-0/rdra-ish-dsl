@@ -469,6 +469,16 @@ impl ActionDraft {
             .map(|i| id8(i))
     }
 
+    /// [`Self::row_of`], but another row than the one at param `not`: the parent of a child on
+    /// a key from an entity to itself.
+    fn row_but(&self, entity: EntId, not: u8) -> Option<u8> {
+        self.params
+            .iter()
+            .enumerate()
+            .position(|(i, p)| p.entity == entity && p.role.is_row() && id8(i) != not)
+            .map(|i| id8(i))
+    }
+
     fn writes(&self, var: VarId, param: u8) -> bool {
         self.effects.iter().any(|eff| match eff {
             Effect::Assign {

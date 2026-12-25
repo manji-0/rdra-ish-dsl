@@ -36,9 +36,19 @@
   guard each use case that writes the key, such as with `.none(Booking.slot == am)` on the parent
   it binds, or relate the row `1:1` when its key is its parent's. A key with a number or a
   `String` is still left to the database.
+- `verify` checks a `@unique` set on an entity with a `@soft_delete` column among the live rows,
+  as the partial index of the SQL export does, and a `@unique` variation column that no rule
+  names. Both used to be left out without a word, so a model that can hold two such rows now
+  fails; guard each use case that writes the set. A `@unique` set that no use case writes, on an
+  entity that no use case creates, gives no rule any more: it used to fail before any step.
 
 ### Fixed
 
+- `check`, `states`, `verify` and the TLA+ export took a created row as its own parent on a key
+  from an entity to itself (`relate(Folder, Folder, N:1).optional()`), and let `links` join a row
+  only to itself. So `1..*:1` and a `1:1` self key held in every model. A created row now starts
+  unlinked, or belongs to the row an earlier step of its run wrote, `links` and `relinks` bind
+  any present row, and an update needs no row that is its own parent.
 - `codegen` printed the number itself where `sets` writes a mark of the clock to a `Date` or
   `DateTime` column (`sets(Issue, Coupon.expires_at == 3)`), and the output did not compile. The
   function now takes the date as an input.

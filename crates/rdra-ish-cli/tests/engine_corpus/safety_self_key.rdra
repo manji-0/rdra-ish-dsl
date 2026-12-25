@@ -1,0 +1,31 @@
+// trap: a key from an entity to itself, whose written row is the child and not its own parent.
+// A created folder is a root, and marking one reads no key. An engine that bound the written
+// row as its own parent would hold the minimum of one child at every count, and would let no
+// link join two folders to one, so the 1:1 key would hold too. A child a later step creates
+// belongs to the row the earlier step updated.
+// expect MinCard_Folder_shelf: native=counterexample tlc=counterexample z3=refuted
+// expect Unique_Page_prev: native=counterexample tlc=counterexample z3=refuted
+// expect Forbidden_Task_0: native=ok tlc=ok z3=proved
+entity Folder "フォルダ" { id: Int @pk }
+relate(Folder, Folder, 1..*:1).optional().role(shelf)
+usecase AddFolder "フォルダを作る"
+creates(AddFolder, Folder)
+
+entity Page "ページ" { id: Int @pk }
+relate(Page, Page, 1:1).optional().role(prev)
+usecase AddPage "ページを作る"
+creates(AddPage, Page)
+usecase Follow "前のページをつなぐ"
+links(Follow, Page, Page).role(prev)
+
+entity Task "作業" {
+  id: Int @pk
+  seen: Bool @default(false)
+  child: Bool @default(false)
+}
+relate(Task, Task, N:1).optional().role(parent)
+usecase AddTask "作業を作る"
+creates(AddTask, Task)
+usecase See "確認する"
+sets(See, Task.seen == true)
+forbidden(Task, child == true)

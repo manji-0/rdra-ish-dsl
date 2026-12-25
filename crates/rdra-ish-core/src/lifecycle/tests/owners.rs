@@ -945,3 +945,62 @@ fn a_property_reads_a_key_columns_null() {
     );
     assert!(!unsupported_key(&d), "{:?}", d.diags);
 }
+
+/// A tree: a key from an entity to itself. A created row is a root and an update keeps the
+/// row's key, so a row is no parent of its own for being written: the minimum of one child
+/// fails, and a flag may be set on a root. `links` binds any present row.
+#[test]
+fn a_row_with_a_self_key_is_not_its_own_parent() {
+    let violated = |src: &str, name: &str| {
+        derive_scoped(&model_from(src), Bounds::VERIFY, &Scope::ALL)
+            .diags
+            .iter()
+            .any(|d| matches!(&d.diag, StateDiag::ConstraintViolated { name: n, .. } if n == name))
+    };
+    let tree = |card: &str, more: &str| {
+        format!(
+            "entity Node \"節\" {{ id: Int @pk  seen: Bool @default(false) }}\n\
+             relate(Node, Node, {card}:1).optional().role(parent)\n\
+             usecase Add \"追加\"\ncreates(Add, Node)\n{more}"
+        )
+    };
+    assert!(violated(&tree("1..*", ""), "MinCard_Node_parent"));
+    let see = "usecase See \"確認\"\nsets(See, Node.seen == true)\nforbidden(Node, seen == true)\n";
+    assert!(violated(&tree("N", see), "Forbidden_Node_0"));
+    let link = "usecase Link \"接続\"\nlinks(Link, Node, Node).role(parent)\n";
+    assert!(violated(&tree("1", link), "Unique_Node_parent"));
+    assert!(!violated(&tree("1", ""), "Unique_Node_parent"));
+}
+
+/// A child created in a later step of a run belongs to the row of its entity an earlier step
+/// wrote, not to itself. Under a mandatory key a row with no other to name is a root, its own
+/// parent.
+#[test]
+fn a_created_row_with_a_self_key_belongs_to_the_row_of_the_earlier_step() {
+    let ts = system_from(
+        "entity Node \"節\" { id: Int @pk }\nrelate(Node, Node, N:1)\n\
+         usecase Add \"追加\"\ncreates(Add, Node)\n\
+         usecase Spawn \"子追加\"\napi Up \"親\"\napi Down \"子\"\n\
+         invokes(Spawn, Up)\nupdates(Up, Node)\ninvokes(Spawn, Down)\ncreates(Down, Node)\n",
+        Bounds::VERIFY,
+    );
+    let parent = |name: &str| {
+        let a = ts.actions().iter().find(|a| a.name == name).expect(name);
+        a.effects.iter().find_map(|e| match e {
+            Effect::Assign {
+                param,
+                rhs: Rhs::Param(p),
+                ..
+            } => Some((
+                a.params[usize::from(*param)].role,
+                a.params[usize::from(*p)].role,
+            )),
+            _ => None,
+        })
+    };
+    assert_eq!(parent("Add"), Some((ParamRole::New, ParamRole::New)));
+    assert!(matches!(
+        parent("Spawn_2"),
+        Some((ParamRole::New, ParamRole::Earlier { .. }))
+    ));
+}

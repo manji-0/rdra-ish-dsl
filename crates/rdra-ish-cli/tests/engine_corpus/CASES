@@ -67,9 +67,11 @@ safety_null_enum_bool_columns
 safety_null_enum_bool_literals
 safety_precedes_latch
 safety_primary_keys
+safety_self_key
 safety_stable_across_delete
 safety_stable_frees_slots
 safety_state_model_no_deadlock_check
+safety_unique_live_rows
 safety_unique_sets
 safety_vacuity
 sym_arm_reorders

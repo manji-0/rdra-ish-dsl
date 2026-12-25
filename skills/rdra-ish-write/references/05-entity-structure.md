@@ -62,7 +62,7 @@ relation, and whether a relation crosses systems.
 4. A unique set is checked when the lifecycle holds every column (an Enum, Bool, variation,
    compared Int, or key), and needs two instances to break. Guard the use case that writes
    it, such as `holds(AmFree, Room.open == true).none(Booking.slot == am)`. A set with a
-   `String` column, or on a `@soft_delete` entity, is left to the database.
+   `String` column is left to the database. On a `@soft_delete` entity it holds among live rows.
 5. Declare each list or search read's shape:
    `reads(ListOrders, Order).by(customer_id, status).order(created_at.desc).page(cursor)`, or
    `.count()` / `.sum(total)`. A shape that does not fit is `InvalidQueryShape`.

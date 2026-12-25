@@ -209,7 +209,10 @@ instance sees the chosen value. The body's columns become variables.
 
 **Owners.** An action that writes two entities joined by a `relate` binds them. A created child
 gets its parent's slot as its owner, and an updated child must belong to the parent the action
-also writes. A mandatory `relate` adds the parent as a parameter when a created child needs one;
+also writes. On a key from an entity to itself the row the action writes is the child, not its
+own parent: a created row belongs to the row of the entity an earlier step of the run wrote, and
+otherwise starts a tree, unlinked under `.optional()` and as its own parent under a mandatory
+key. An updated row keeps its key. A mandatory `relate` adds the parent as a parameter when a created child needs one;
 an `.optional()` one does not, so the child is created unlinked unless the action writes the
 parent or a `holds` guard compares a column of the parent through that key ([Joins](#joins)). An
 unlinked owner is not linked for `.along`, quantifiers, or owner guards, so a guard that reads
@@ -315,7 +318,7 @@ a `@pk` or `@pk(a, b)`, or the two keys of an N:M junction
 (`Unique_Enrollment_course_id_student_id`). Two present rows that agree on every column break
 it. A `@pk` over the same columns as another of these sets adds no second rule.
 
-- **Which columns count.** An Enum or Bool column, a variation column a rule names, and an Int,
+- **Which columns count.** An Enum or Bool column, a variation column, and an Int,
   Money, Decimal, Date, or DateTime column a rule compares. A key column reads as its owner, and
   the set must hold every column of a composite key. A set with a column that has no value
   variable, such as a `String`, is left to the database, with no finding; most `@unique`
@@ -323,8 +326,14 @@ it. A `@pk` over the same columns as another of these sets adds no second rule.
 - **Null.** A row whose column is null agrees with no row, as SQL counts NULLs as distinct.
   That covers a `@null` Int, Enum, or Bool and an unlinked `.optional()` key.
 - **Left to other rules.** A set that is a 1:1 key is `Unique_<Child>_<role>` already. A
-  `@unique` set on an entity with a `@soft_delete` column is not checked, since its index covers
-  live rows only. A `@pk` there is checked, since a primary key covers every row.
+  `@pk` over the same columns as a `@unique` set adds no second rule.
+- **Soft delete.** On an entity with a `@soft_delete` column, a declared `@unique` set holds
+  among the live rows, as the partial index of the SQL export does: a row whose marker is set
+  (`true` for a `Bool`, not null for another column) agrees with no row. A `@pk`, a key a
+  `relate` makes, and a set a foreign key references cover every row.
+- **Rows no use case creates.** They all start at the base values. A `@unique` set that no use
+  case writes gives no rule there: the database holds those rows already. One that a use case
+  writes is checked, and fails before any step when two rows start at one value.
 - **Primary keys.** A `@pk` is checked when every column of it is a foreign key, an Enum, a Bool,
   or a variation column. One with a number or a `String`, such as `id: Int @pk`, is left to the
   database: a created row starts at the column's base value, which says nothing about the key it
