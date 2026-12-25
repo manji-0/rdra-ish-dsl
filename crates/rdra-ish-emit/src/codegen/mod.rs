@@ -20,6 +20,7 @@ pub use go_port::CONFORMANCE_TEST as GO_CONFORMANCE_TEST;
 pub mod ir;
 pub mod json;
 pub mod probe;
+mod progress;
 mod rust;
 pub mod rust_pbt;
 mod rust_port;
@@ -871,6 +872,8 @@ pub fn build_for(
                 .find(|e| e.usecase == uc.id)
                 .map(|e| e.name.clone());
         }
+        let progress = progress::obligations(model, &domain.usecases, site);
+        domain.obligations.extend(progress);
     }
     unique_names(&mut domain.obligations);
 
@@ -1180,6 +1183,7 @@ fn obligations(
             entity: Some(entity.id.clone()),
             columns: columns.iter().map(|c| c.to_string()).collect(),
             parent: None,
+            ..ObligationSubject::default()
         };
         for (_, fk) in model.foreign_keys().filter(|(_, fk)| fk.child == key) {
             if fk.columns.is_empty() {
@@ -1205,6 +1209,7 @@ fn obligations(
                 entity: Some(entity.id.clone()),
                 columns: fk.columns.iter().map(|(c, _)| c.clone()).collect(),
                 parent: Some(parent.id.clone()),
+                ..ObligationSubject::default()
             };
             push(
                 format!("Ref_{}_{col_names}", entity.id),

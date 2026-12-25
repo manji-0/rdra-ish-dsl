@@ -198,7 +198,7 @@ pub struct Obligation {
 pub struct ObligationSubject {
     /// `reference`, `unique`, `min-children`, `max-children`, `on-delete`, `on-update`,
     /// `check`, `derived`, `invariant`, `rule-checks`, `transaction`, `run-marks`,
-    /// `complete-rows`, or `not-met`.
+    /// `complete-rows`, `fairness`, `timer`, or `not-met`.
     pub kind: &'static str,
     /// The entity whose rows it constrains, where it is one entity's.
     pub entity: Option<String>,
@@ -208,6 +208,8 @@ pub struct ObligationSubject {
     /// The entity a reference names: of `reference`, a `unique` through a key,
     /// `min-children`, `max-children`, `on-delete`, `on-update`.
     pub parent: Option<String>,
+    /// The use cases a `fairness` or `timer` one asks the service to keep running.
+    pub usecases: Vec<String>,
 }
 
 impl ObligationSubject {

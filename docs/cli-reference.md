@@ -2700,7 +2700,9 @@ no type enforces, each named and with its site. The name is the invariant's wher
 checks one (`Unique_*`, `MinCard_*`, `MaxCard_*`, `Check_*`, marked `[checked]`), else
 `Ref_<Entity>_<columns>`, `Unique_<Entity>_<columns>`, `OnDelete_*`, `OnUpdate_*`,
 `Derived_<Entity>_<column>`, `OneTransaction`, `RunMarks_<UseCase>`, `CompleteRows_<Type>`,
-`RuleChecks`, or `NotMet_<error>`. A name does not move when the model gains an unrelated
+`RuleChecks`, `Fair_<Property>`, `Timer_<Timer>`, or `NotMet_<error>`. `Fair_*` and `Timer_*` ask
+the service to keep running: a liveness property (`eventually`, `leads_to`) holds only where the
+use cases it names are not starved, and a timer is a scheduler the service has. A name does not move when the model gains an unrelated
 declaration, so the [obligation ledger](#check---code) can name it. The header also lists the
 use cases with no function and why, and **candidate rules**: a nullable column that every
 reachable row of a state holds present (or null) with no rule saying so, printed as the
@@ -2936,7 +2938,7 @@ without changing them. `check` and `model_hash` still describe the whole model.
 | `events` | Each generated event type: `id` (the DSL event ID), `name`, `doc`, and `fields`, the id of each row the raise marks (`name`, `entity`, `type`). |
 | `usecases` | The selected use cases in model order: `id`, `label`, `site`, `kind` (`functions`, `unprinted`, or `read-only`), `actors` (the ids of the actors that perform it, whose capabilities its `Caller` takes; empty for one an event or a timer starts), and `actions`, each with its `functions`, `dispatcher`, and why it is `unprinted`. |
 | `functions` | Each function: `name`, `usecase`, `action`, `step`, `rows`, `marks`, `event`, `inputs`, `conditions`, `result`, `writes`, `raises`. |
-| `obligations` | Each obligation: `name`, `checked`, `text`, `site`, and what it is about: `kind` (`reference`, `unique`, `min-children`, `max-children`, `on-delete`, `on-update`, `check`, `derived`, `invariant`, `rule-checks`, `transaction`, `run-marks`, `complete-rows`, or `not-met`), `entity` (or `null`), `columns` (the key, the unique set, or the column a check or a derivation is on; `[]` when none), and `parent` (the entity a key names, or `null`). |
+| `obligations` | Each obligation: `name`, `checked`, `text`, `site`, and what it is about: `kind` (`reference`, `unique`, `min-children`, `max-children`, `on-delete`, `on-update`, `check`, `derived`, `invariant`, `rule-checks`, `transaction`, `run-marks`, `complete-rows`, `fairness`, `timer`, or `not-met`), `entity` (or `null`), `columns` (the key, the unique set, or the column a check or a derivation is on; `[]` when none), `parent` (the entity a key names, or `null`), and `usecases` (the use cases a `fairness` or `timer` one asks the service to keep running; `[]` for the rest). |
 
 Keys are only added under one `format`: a reader of format 1 ignores a key it does not know.
 Both the full contract and a slice declare generated `mark`, `result`, `error`, and

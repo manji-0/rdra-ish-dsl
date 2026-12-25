@@ -332,6 +332,51 @@ transitions(Pay, Bill.status, open -> paid)
     }
 }
 
+/// What a liveness property and a timer ask of the service is an obligation, by a name of the
+/// property or the timer. A property that names no `.fair` use case rests on some use case
+/// running while one can; a safety property and a timer whose use case writes nothing ask
+/// nothing.
+#[test]
+fn liveness_properties_and_timers_are_obligations() {
+    let src = r#"
+entity Bill "Bill" { id: Int @pk  status: Enum(open, paid, void) @default(open) }
+usecase Make "Make"
+usecase Pay "Pay"
+usecase Expire "Expire"
+usecase Report "Report"
+timer Due "The end of the month"
+timer Weekly "Every week"
+creates(Make, Bill)
+transitions(Pay, Bill.status, open -> paid)
+transitions(Expire, Bill.status, open -> void)
+reads(Report, Bill)
+triggers(Due, Expire)
+triggers(Weekly, Report)
+property Settled "every bill ends"
+  leads_to(Bill.status == open, Bill.status in (paid, void)).fair(Pay, Expire)
+property Closed "a bill closes"
+  eventually(Bill.status in (paid, void))
+property Known "a bill has a state"
+  always(Bill.status in (open, paid, void))
+"#;
+    let domain = functions_of(src);
+    let kept: Vec<(&str, Vec<&str>)> = (domain.obligations.iter())
+        .filter(|o| ["fairness", "timer"].contains(&o.subject.kind))
+        .map(|o| {
+            let usecases = o.subject.usecases.iter().map(String::as_str).collect();
+            (o.name.as_str(), usecases)
+        })
+        .collect();
+    assert_eq!(
+        kept,
+        [
+            ("Fair_Settled", vec!["Pay", "Expire"]),
+            ("Fair_Closed", vec![]),
+            ("Timer_Due", vec!["Expire"]),
+        ]
+    );
+}
+
 /// A Money column that a condition compares gets no input: its text is not a number to bound.
 #[test]
 fn a_compared_money_column_takes_no_input() {

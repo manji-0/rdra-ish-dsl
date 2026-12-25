@@ -32,6 +32,13 @@
 
 ### Changed
 
+- **Breaking for a project that keeps the obligation ledger.** `codegen` lists two more kinds of
+  obligation: `Fair_<Property>` for each `eventually` and `leads_to` property, whose verdict
+  assumes that the use cases it names are run in the end, and `Timer_<Timer>` for each timer that
+  starts a use case that writes, which the service's scheduler runs (#338). Where one obligation
+  has an owner, `check --code` reports `CodeObligationUnowned_<name>` for each of these until it
+  has one: add `rdra: obligation Timer_<Timer>` beside the scheduler, or list it under
+  `[code.obligations]`. `--format json` gives their use cases in `usecases`.
 - `verify` checks that no two rows share a composite primary key: `@pk(student_id, course_id)`
   is the rule `Unique_Enrollment_student_id_course_id`, as `@unique(student_id, course_id)`
   already was. It used to be left out without a word (`nothing to check`). A model whose use

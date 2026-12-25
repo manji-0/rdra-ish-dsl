@@ -303,7 +303,8 @@ a `DateTime` as the traces write it: in UTC, with seconds and `Z` (`2026-01-04T0
 
 What `check` and `verify` assume of the data, and no type enforces, is listed in the header
 as named obligations, each with its site: `OneTransaction`, `Ref_<Entity>_<columns>`,
-`Unique_*`, `OnDelete_*`, `RunMarks_<UseCase>`, and the others
+`Unique_*`, `OnDelete_*`, `RunMarks_<UseCase>`, `Fair_<Property>` (what a liveness property
+assumes the service keeps running), `Timer_<Timer>` (a scheduler the service has), and the others
 [`codegen`](./cli-reference.md#codegen) lists. For the model above the only one is
 `OneTransaction`: each function runs in one transaction, and writes a row only where it still
 is what `<row>_expected` names (`UPDATE .. WHERE id = ? AND status = ?`).

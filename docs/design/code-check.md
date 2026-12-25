@@ -611,7 +611,7 @@ yet, #335) or `read-only` (no action: it writes nothing). Obligation names come 
 identifiers only: the invariant's name where `check` names one (marked `checked`), else
 `Ref_<Entity>_<columns>`, `Unique_<Entity>_<columns>` (the name `check` gives a unique set it
 holds), `OnDelete_*` / `OnUpdate_*`, `Derived_*`, `OneTransaction`, `RunMarks_<UseCase>`,
-`CompleteRows_<Type>`, `RuleChecks`, `NotMet_<error>`. A second obligation of a checked
+`CompleteRows_<Type>`, `RuleChecks`, `Fair_<Property>`, `Timer_<Timer>`, `NotMet_<error>`. A second obligation of a checked
 invariant (an `@check` the data layer lists and the rule checks list again) is dropped; two
 unchecked ones of one name are numbered `_2`, `_3` in model order, which an unrelated
 declaration cannot reach.

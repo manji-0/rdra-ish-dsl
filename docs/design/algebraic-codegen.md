@@ -705,7 +705,7 @@ model order until #363, so adding a `relate` renumbered every later one. Each no
 name built from model identifiers only: the invariant name where `check` and `verify` have one
 (`Unique_Payment_Order`, `MinCard_*`, `Check_*`), and otherwise a new one (`Ref_Product_category_id`
 for a reference, `UniqueColumns_*`, `OnDelete_*`, `Derived_*`, `OneTransaction`, `RunMarks_*`,
-`CompleteRows_*`, `RuleChecks`, `NotMet_*`). `--format json` landed as the data of P0 of
+`CompleteRows_*`, `RuleChecks`, `Fair_*`, `Timer_*`, `NotMet_*`). `--format json` landed as the data of P0 of
 [code-check.md](./code-check.md): the types, states, use cases, functions and obligations with
 their model locations, not the whole intermediate form.
 
