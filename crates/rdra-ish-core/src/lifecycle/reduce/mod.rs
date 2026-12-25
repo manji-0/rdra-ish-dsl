@@ -69,7 +69,6 @@ pub use partition::Divergence;
 use partition::{NoQuotient, Quotient};
 use split::Split;
 pub use table::{ClassTable, NoClassTable, CLASS_TABLE_CAP};
-pub use whole::Asks;
 
 /// The most cells (`Reduction::tla_cells`) a reduced cone may print for TLC. A run that writes
 /// modules (`Caps::cell_budget`: `export`, `verify -o`, `--with-tlc`) reduces under it, so the

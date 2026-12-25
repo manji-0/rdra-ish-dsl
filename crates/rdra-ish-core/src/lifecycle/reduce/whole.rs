@@ -6,11 +6,12 @@ use crate::lifecycle::cone::Target;
 use crate::lifecycle::explore::Checks;
 use crate::lifecycle::live::{LiveHolds, LiveOnSet};
 use crate::lifecycle::symbolic;
+use crate::lifecycle::targets::SafetyDecided;
 use crate::lifecycle::work::WorkBudget;
 
-/// What a cone's run answers (`TransitionSystem::cone_for`).
+/// What a cone's run answers (`TransitionSystem::cone_within`).
 #[derive(Clone, Copy, Debug)]
-pub enum Asks<'a> {
+enum Asks<'a> {
     /// These targets, which share the cone.
     Targets(&'a [Target]),
     /// `properties()[i]`.
@@ -31,28 +32,31 @@ enum Known {
 type RunsAs<'a> = &'a dyn Fn(&TransitionSystem) -> (Caps, Checks);
 
 impl TransitionSystem {
-    /// The system `asks` are decided on: `reduced_cone_in`, or the cone unreduced where
+    /// The system the safety cone `cone` of `targets` is decided on: `reduced_cone_in`, or the cone unreduced where
     /// reducing it costs more than `symbolic::COSTLY` and the symbolic engine decides all of
-    /// `asks` on the unreduced one within `symbolic::WHOLE`. The reduction is there for
+    /// `targets` on the unreduced one within `symbolic::WHOLE`. The reduction is there for
     /// explicit BFS, whose cost follows the states; the engine's follows the diagram, which
     /// can be small where S has too many states to partition (docs/design/symbolic-engine.md,
     /// "A cone decided unreduced"). Only for caps that write no module
     /// (`Caps::cell_budget` off): TLC checks the cone BFS explores.
     ///
     /// Both limits count work, so the choice does not depend on the machine.
-    pub fn cone_for(
+    ///
+    /// What the engine decided of the unreduced cone comes with it, for `decide_alone`.
+    pub fn safety_cone_for(
         &self,
         cone: &Cone,
-        asks: Asks,
+        targets: &[Target],
         caps: Caps,
         cache: &QuotientCache,
-    ) -> TransitionSystem {
-        let most = (symbolic::costly(caps), symbolic::whole(caps));
-        self.cone_within(cone, asks, caps, most, cache, &|_| (caps, Checks::All))
-            .0
+    ) -> (TransitionSystem, Option<SafetyDecided>) {
+        let runs_as = |_: &TransitionSystem| (caps, Checks::All);
+        let (sys, decided) = self.cone_decided(cone, targets, caps, cache, &runs_as);
+        let kept = decided.map(|decided| SafetyDecided::new(decided, targets));
+        (sys, kept)
     }
 
-    /// `cone_for` for `targets`, whose run on the system it returns takes the caps and checks
+    /// `safety_cone_for` for any `targets`, whose run on the system it returns takes the caps and checks
     /// `runs_as` gives. When the engine decided the cone unreduced, what it decided comes
     /// with the system: it is that run's answer, so the run need not decide it again.
     pub(in crate::lifecycle) fn cone_decided(
@@ -71,7 +75,7 @@ impl TransitionSystem {
         }
     }
 
-    /// `cone_for` for `properties()[i]`, and that it holds, when it is a liveness property and
+    /// `safety_cone_for` for `properties()[i]`, and that it holds, when it is a liveness property and
     /// the engine showed so to choose the cone: its run need not decide it again.
     pub fn property_cone_for(
         &self,
@@ -88,7 +92,7 @@ impl TransitionSystem {
         }
     }
 
-    /// `cone_for`, where the reduction may cost the first of `most` before the engine tries
+    /// `safety_cone_for`, where the reduction may cost the first of `most` before the engine tries
     /// the cone unreduced, and that attempt the second.
     fn cone_within(
         &self,
@@ -247,7 +251,7 @@ property Never always(Job.status != j2)
         let Ok([rule, ends, never]) = <[TransitionSystem; 3]>::try_from(cones) else {
             panic!("three checks");
         };
-        let rule = match rule.decide_alone(ts, caps, &RULE) {
+        let rule = match rule.decide_alone(ts, caps, &RULE, None) {
             crate::lifecycle::Alone::Decided(run) => run.diags.is_empty(),
             _ => panic!("the engine decides the rule's cone"),
         };

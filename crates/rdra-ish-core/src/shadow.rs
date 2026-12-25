@@ -32,6 +32,7 @@
 //! | the first order's rounds, not run again after the search for an order when they gave up (`in_turns`, `symbolic/learn.rs`) | the same rounds, counted as `first_rounds` |
 //! | a cone's run taken from an earlier cone with an equal plan (`run_cones` in `targets.rs`, #296) | a fresh run of the cone's own plan, without a pool, counted as `shared_cone` |
 //! | a cone's run answered by what the engine decided of the cone to choose it unreduced (`ConePlan::run` in `targets.rs`, `cone_decided` in `reduce/whole.rs`) | the engine's run of the cone's own plan, without a pool: the same count, violations and findings, counted as `decided_cone` |
+//! | a safety cone's run answered the same way (`SafetyDecided::run` in `targets.rs`) | the engine's run of the cone, without a pool: the same count, violations and vacuity, counted as `kept_safety` |
 //! | the reduced step's class moves (`moves_of_into`, #252) | `reduce/reference.rs`: `moves_from` |
 //! | a reduced state's key, input bytes and S part copied a run of adjacent vars at a time (`Runs`, `reduce/mod.rs`, #296) | `reduce/reference.rs`: the copies one var's span at a time, counted as `reduction_runs` |
 //! | a fold's input bit without allocations (`Fold::holds`, `reduce/fold.rs`, #296) | `reduce/fold/reference.rs`: the bit with its `Vec`s |
@@ -121,6 +122,7 @@ pub(crate) enum Twin {
     Writes,
     SharedCone,
     DecidedCone,
+    KeptSafety,
     ReductionRuns,
     Recycled,
     Fork,
@@ -178,7 +180,7 @@ pub(crate) enum Twin {
     CompiledPred,
 }
 
-const TWINS: [(Twin, &str); 75] = [
+const TWINS: [(Twin, &str); 76] = [
     (Twin::EachEnabled, "each_enabled"),
     (Twin::EnableMask, "enable_mask"),
     (Twin::Seen, "seen"),
@@ -211,6 +213,7 @@ const TWINS: [(Twin, &str); 75] = [
     (Twin::Writes, "writes"),
     (Twin::SharedCone, "shared_cone"),
     (Twin::DecidedCone, "decided_cone"),
+    (Twin::KeptSafety, "kept_safety"),
     (Twin::ReductionRuns, "reduction_runs"),
     (Twin::Recycled, "recycled"),
     (Twin::Fork, "fork"),

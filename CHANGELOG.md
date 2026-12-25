@@ -113,8 +113,8 @@
   ([Lifecycle errors](./docs/cli-reference.md#lifecycle-errors)). The output and the errors that
   refuse a diagram do not change.
 - `verify` decides a large lifecycle once where it used to decide it twice in a row: when the
-  engine takes a cone unreduced, the entity checks and an `eventually` or `leads_to` that holds
-  now use the answer that chose it. The output is unchanged.
+  engine takes a cone unreduced, the entity checks, the rules and an `eventually` or `leads_to` that
+  holds now use the answer that chose it. The output is unchanged.
 
 - `verify` no longer repeats work of the symbolic engine that ended at its work budget. It gave
   a sub-lifecycle's first variable order the same rounds twice, and tried a sub-lifecycle again

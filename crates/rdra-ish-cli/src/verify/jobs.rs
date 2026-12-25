@@ -1,7 +1,8 @@
 use crate::export::Modules;
 use crate::property_cone::{inexact, ConeRun, PropertyCone, Why};
 use rdra_ish_core::lifecycle::{
-    ActId, Asks, Caps, Cone, Fairness, HavocSplit, QuotientCache, Target, TransitionSystem, VarSet,
+    ActId, Caps, Cone, Fairness, HavocSplit, QuotientCache, SafetyDecided, Target,
+    TransitionSystem, VarSet,
 };
 use rdra_ish_core::model::{EntityKey, SystemKey};
 use rdra_ish_core::{in_parallel, jobs};
@@ -162,6 +163,8 @@ pub(super) struct ConeSystem {
     /// The invariants and after-asserts whose cone this is.
     pub(super) targets: Vec<Target>,
     pub(super) system: TransitionSystem,
+    /// What the engine decided of `system` when it chose the cone unreduced.
+    pub(super) decided: Option<SafetyDecided>,
     /// The choices of `system` were cut to value classes (`Caps::class_cut`), so its states
     /// are fewer than the cone's own.
     pub(super) lumped: bool,
@@ -214,16 +217,16 @@ pub(super) fn cone_jobs(
     // order, so the quotients `quotients` holds, and what it is charged, are the same on any
     // number of threads, and each quotient run has the room it has alone; printing a cone
     // reads nothing of another, so the cones are printed side by side.
-    let named: Vec<(Cone, String, Vec<Target>, TransitionSystem)> = order
+    let named: Vec<_> = order
         .into_iter()
         .map(|(cone, first, shared)| {
             let module = modules.claim(&format!("Cone_{first}"));
-            let sub = ts.cone_for(&cone, Asks::Targets(&shared), caps, quotients);
+            let sub = ts.safety_cone_for(&cone, &shared, caps, quotients);
             (cone, module, shared, sub)
         })
         .collect();
     let modules = &*modules;
-    in_parallel(named, jobs(), |(cone, module, shared, sub)| {
+    in_parallel(named, jobs(), |(cone, module, shared, (sub, decided))| {
         let bundle = modules.print(&sub, PrintMode::Safety, &module);
         let n = &bundle.names;
         let checks = (0..sub.invariants().len())
@@ -249,6 +252,7 @@ pub(super) fn cone_jobs(
                 lumped: ts.cone_on_classes(&cone, caps.class_cut).1,
                 cone,
                 system: sub,
+                decided,
                 names: bundle.names,
             })),
         }

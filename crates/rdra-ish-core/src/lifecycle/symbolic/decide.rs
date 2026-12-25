@@ -164,6 +164,10 @@ pub(crate) struct Decided {
     /// bound escalation of `verify --prove` grows its room from; 0 where explicit BFS cannot
     /// finish the run, and on a property's.
     pub(crate) store: u64,
+    /// `store` of the cone's run that stops once every check fails, which keeps no edge list;
+    /// `None` where every check is broken, so that run ends before it explored the cone, and on
+    /// a property's.
+    pub(crate) early_store: Option<u64>,
 }
 
 impl Decided {
@@ -179,6 +183,7 @@ impl Decided {
             certified,
             work,
             store: 0,
+            early_store: None,
         }
     }
 
@@ -537,7 +542,12 @@ fn decide_in(
     if let Some(r) = verdicts.untraced() {
         return Err(Fallback::Found(r));
     }
-    let store = super::Room::of(caps).explicit_store(sys, &reached, graph);
+    let stored = |graph| {
+        let store = super::Room::of(caps).explicit_store(sys, &reached, graph);
+        store.unwrap_or(0)
+    };
+    let store = stored(graph);
+    let early_store = (!verdicts.all_broken(sys, checks)).then(|| stored(false));
     let diags = verdicts.diags;
     let entities = (verdicts.entities.into_iter())
         .map(|(e, _, r)| {
@@ -561,7 +571,8 @@ fn decide_in(
             .collect(),
         certified,
         work,
-        store: store.unwrap_or(0),
+        store,
+        early_store,
     })
 }
 
@@ -670,7 +681,7 @@ fn reads_s_action(whole: &TransitionSystem, sys: &TransitionSystem, targets: &[T
 }
 
 /// The rule and assert targets of `whole` whose checks `sys` holds.
-fn check_targets<'a>(
+pub(crate) fn check_targets<'a>(
     whole: &'a TransitionSystem,
     sys: &'a TransitionSystem,
 ) -> impl Iterator<Item = Target> + 'a {
