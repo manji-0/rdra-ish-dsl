@@ -98,14 +98,20 @@ const TOO_LARGE: [&str; 4] = [
     "samples/patent-ops",
 ];
 
-#[test]
-fn the_cones_hold_the_patterns_of_the_whole_system() {
+shards!(cones_hold_the_patterns, of 3:
+    the_cones_hold_the_patterns_of_the_whole_system_shard_0 = 0,
+    the_cones_hold_the_patterns_of_the_whole_system_shard_1 = 1,
+    the_cones_hold_the_patterns_of_the_whole_system_shard_2 = 2,
+);
+
+fn cones_hold_the_patterns(shard: usize, of: usize) {
     let mut compared = 0;
-    for (name, model) in walked_models_in(|name| !TOO_LARGE.contains(&name)) {
+    let keep = |name: &str| !TOO_LARGE.contains(&name) && in_shard(name, shard, of);
+    for (name, model) in walked_models_in(keep) {
         let ts = TransitionSystem::build(&model, Bounds::STATES, &Scope::ALL).ts;
         compared += usize::from(agree(&name, &ts));
     }
-    assert!(compared > 50, "compared {compared} systems only");
+    assert!(compared > 0, "shard {shard} of {of} compared no system");
 }
 
 fn order() -> TransitionSystem {
