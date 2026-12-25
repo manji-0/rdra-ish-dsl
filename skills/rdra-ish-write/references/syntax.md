@@ -83,6 +83,7 @@ names the replacement.
 | `sets` / `chooses` / `drives` | `(UseCase, Entity.col == val)` / `(UseCase, Entity.col[, value])` / `(UseCase, Entity.col op rhs, true\|false)` | Column effect; actor's pick of a variation value; comparison effect |
 | `links` / `relinks` / `unlinks` | `(UseCase, Child, Parent)` | Gives, moves, or drops an existing row's parent |
 | `forbidden` / `required` / `exclusive` | `(Entity, cond, ...)` | Forbidden, always-required, or mutually exclusive facts |
+| `index` / `unique` | `(Entity, col, col.desc, ...)`, `.where(cond, ...)` | Index with a direction or over some rows; unique set over some rows (always with `.where`) |
 | `invariant` | `(Entity).when(...).then(...)`, or `.none/.has/.at_most/.at_least/.exactly(...)` | Required co-occurrence; quantifier over related rows |
 | multi-entity `forbidden` / `invariant` | `(Entity, Entity, ..., Entity.col ...)` then `.along(...)[.role(r)]` or `.global()` | Rule across entities |
 | `property` | `Name ["label"] always\|eventually\|leads_to\|stable\|unchanged\|precedes\|can_reach(...)` | Temporal or order property; only `verify` checks it |

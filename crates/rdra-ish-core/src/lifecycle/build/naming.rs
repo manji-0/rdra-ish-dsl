@@ -7,8 +7,8 @@ use std::collections::HashSet;
 use crate::analysis::applied_bodies;
 use crate::model::{
     CheckExpr, CmpRhs, ColumnType, ComparisonProp, ConditionKey, CrossCmpRhs, CrossEntityCondition,
-    DerivedExpr, EffectValue, EntityCondition, EntityKey, EntityRule, SemanticModel, SetValue,
-    TemporalExpr, TemporalRhs,
+    DeclaredIndex, DerivedExpr, EffectValue, EntityCondition, EntityKey, EntityRule, SemanticModel,
+    SetValue, TemporalExpr, TemporalRhs,
 };
 
 /// The conditions of every `.when(Cond)` guard, on a `transitions` arm, a `chooses` value or a
@@ -58,16 +58,7 @@ impl Named {
                     .flat_map(|c| [(c.entity, &c.guards), (c.entity, &c.requireds)]),
             );
         for (ek, conds) in local {
-            for cond in conds {
-                match cond {
-                    EntityCondition::Equals { column, value } => n.value(ek, column, value),
-                    EntityCondition::Comparison(prop) => {
-                        if !is_driven(model, ek, prop) {
-                            n.comparison(ek, prop);
-                        }
-                    }
-                }
-            }
+            n.local(model, ek, conds);
         }
         let cross = model
             .cross_forbidden_constraints
@@ -164,23 +155,59 @@ impl Named {
                         .then(|| entity.primary_key.clone()),
                 );
             for set in sets {
-                let column = |name: &String| entity.columns.iter().find(|c| c.name == *name);
-                let held = |name: &String| {
-                    model.column_fk(ek, name).is_some()
-                        || column(name).is_some_and(|c| match c.col_type {
-                            ColumnType::Enum(_) | ColumnType::Bool | ColumnType::Variation(_) => {
-                                true
-                            }
-                            ColumnType::String => false,
-                            _ => self.numeric.contains(&(ek, name.clone())),
-                        })
-                };
-                if set.iter().all(held) {
-                    for name in &set {
-                        if matches!(column(name), Some(c) if matches!(c.col_type, ColumnType::Variation(_)))
-                        {
-                            self.any.insert((ek, name.clone()));
-                        }
+                self.unique_set(model, ek, &set);
+            }
+        }
+        // A filter may name a number that another set holds, so the sets are read until none
+        // is new.
+        let mut left: Vec<&DeclaredIndex> =
+            model.declared_indexes.iter().filter(|d| d.unique).collect();
+        loop {
+            let before = left.len();
+            left.retain(|d| {
+                let held = self.unique_set(model, d.entity, &d.column_names());
+                if held {
+                    self.local(model, d.entity, &d.filter);
+                }
+                !held
+            });
+            if left.len() == before {
+                break;
+            }
+        }
+    }
+
+    /// Names the variation columns of a unique set the lifecycle holds whole, and says whether
+    /// it does.
+    fn unique_set(&mut self, model: &SemanticModel, ek: EntityKey, set: &[String]) -> bool {
+        let entity = &model.entities[ek];
+        let column = |name: &String| entity.columns.iter().find(|c| c.name == *name);
+        let held = |name: &String| {
+            model.column_fk(ek, name).is_some()
+                || column(name).is_some_and(|c| match c.col_type {
+                    ColumnType::Enum(_) | ColumnType::Bool | ColumnType::Variation(_) => true,
+                    ColumnType::String => false,
+                    _ => self.numeric.contains(&(ek, name.clone())),
+                })
+        };
+        if !set.iter().all(held) {
+            return false;
+        }
+        for name in set {
+            if matches!(column(name), Some(c) if matches!(c.col_type, ColumnType::Variation(_))) {
+                self.any.insert((ek, name.clone()));
+            }
+        }
+        true
+    }
+
+    fn local(&mut self, model: &SemanticModel, ek: EntityKey, conds: &[EntityCondition]) {
+        for cond in conds {
+            match cond {
+                EntityCondition::Equals { column, value } => self.value(ek, column, value),
+                EntityCondition::Comparison(prop) => {
+                    if !is_driven(model, ek, prop) {
+                        self.comparison(ek, prop);
                     }
                 }
             }

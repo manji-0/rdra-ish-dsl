@@ -215,6 +215,7 @@ Predicates connect declared instances by id (kind-qualified when ambiguous).
 | `sets` | `(UseCase, Entity.column == value)` | A column effect; see [Value vocabulary for `sets`](#value-vocabulary-for-sets). |
 | `drives` | `(UseCase, Entity.column op rhs, true \| false)` | Drives a comparison's truth; see [`drives`](#driving-comparison-propositions-with-drives). |
 | `links`, `relinks`, `unlinks` | `(UseCase, Entity, Entity)` | Link, move, or unlink a child; see [Linking](#linking-moving-and-unlinking-an-existing-child-links-relinks-unlinks). |
+| `index`, `unique` | `(Entity, column, ...)` | An index with a sort direction or over some rows, a unique set over some rows; see [Indexes over some rows](#indexes-over-some-rows-index-unique). |
 | `after` | `(UseCase).assert(...)` | An assertion on the state each run of the use case leaves; see [Cross-entity constraints](#cross-entity-constraints). |
 
 ### Deleting a parent
@@ -282,6 +283,7 @@ method` error (`UnknownChainMethod`), including the removed `.where(...)` and `.
 | `property` | `.along(...)`, `.role(...)`, `.global()`, `.fair(UseCase, ...)`; `.when(...)` directly after `unchanged(...)` |
 | `exposes` | `.append()`, `.upsert()` (an entity), `.caller(actor \| system \| any)` (a use case) |
 | `reads` | `.by(...)`, `.where(...)`, `.range(...)`, `.order(...)`, `.page(...)`, `.count()`, `.sum(...)`, each once |
+| `index`, `unique` | `.where(...)`, once |
 | `links`, `relinks`, `unlinks` | `.role(...)` |
 | `creates`, `updates`, `deletes` | `.apart()` on a use case's write: the row need not join the use case's other rows, so no `UnjoinedWrite` |
 | `triggers` | `.counted(k)`, once, from an event to a use case; see [Counting raises](#counting-raises-counted) |
@@ -1015,7 +1017,7 @@ scale above the precision, or a `DateTime` argument other than `tz` / `local` is
 |---|---|
 | `@pk`, `@pk(a, b)` | The primary key, or a composite one over the named columns. A `relate` generates one key column per key column. On an entity some use case creates, the lifecycle checks one over foreign key, Enum, Bool, or variation columns as `Unique_<Entity>_<columns>`; any other is left to the database ([Unique column sets](./state-derivation.md#unique-column-sets)). |
 | `@unique`, `@unique(a, b)` | A unique constraint, single or composite. The lifecycle checks it as `Unique_<Entity>_<columns>` when it holds every column's value; a key column such as `room_id` reads as its key's owner. A set with a column the lifecycle holds no value of (a `String`) is left to the database. On an entity with a `@soft_delete` column it holds among live rows ([Unique column sets](./state-derivation.md#unique-column-sets)). Two rows whose column is null do not agree. |
-| `@index`, `@index(a, b)` | An index, single or composite. |
+| `@index`, `@index(a, b)` | An index, single or composite. One with a sort direction or over some rows is an [`index(...)`](#indexes-over-some-rows-index-unique) statement. |
 | `@check(expr)` | A check over the entity's own columns (`and`, `or`, `not` over comparisons), typed like a `forbidden` comparison. A missing column is `UnknownColumn`; arithmetic is `ArithNotInCheck`. Checked as `Check_<Entity>_<column>_<n>` ([Checks](./state-derivation.md#checks)). |
 | `@null` | Nullable: `null` is one of the column's values. A nullable `Int`, `String`, ... is an axis `{null, present}`; a nullable `Enum` or `Bool` holds `null` beside its values (see [Null](#null)). |
 | `@default(v)` | The start value. On an `Enum`, one of its values (else `InvalidEnumVariant`); on a `Bool`, `true` or `false` (else `InvalidBoolValue`); on a variation column, one of its values (else `InvalidVariationValue`); `@default(null)` is none of these. An integer default on a numeric or date column a rule reads lies in `0..--int-range-max` (else `IntLiteralOutOfBounds_<Entity>_<value>`). A variation column starts at any value unless the creating use case sets it; its `@default` does not pick the start (info `DefaultOnVariationIgnored`, see [Actions](./state-derivation.md#actions)). |
@@ -1531,8 +1533,9 @@ does not start with takes the sort's place, as an index orders by the ranged col
 also holds the columns `.where` compares with `==`, after the equality columns; without them it
 serves only a read that has a `.by` or a `.range`. An index serves it when its
 leading columns are the equality columns in any order, then the sort in its direction or all
-reversed. The primary key, unique sets, `@index`es, and foreign keys count; a read one of them
-serves, or the index of a longer read serves, wants nothing. Three lookups want an index with no
+reversed. The primary key, unique sets, `@index`es, `index(...)` statements, and foreign keys
+count; a read one of them serves, or the index of a longer read serves, wants nothing. An index
+with a `.where` counts when the read makes each of its conditions too. Three lookups want an index with no
 `reads`:
 
 - **A timer's sweep.** A use case a timer triggers finds every row at the states its arms move
@@ -1546,13 +1549,49 @@ serves, or the index of a longer read serves, wants nothing. Three lookups want 
   `==` columns. When the guard means a related row, join it with `.along`.
 
 `lint` `query-index-missing` warns at a lookup no index serves, unless the entity declares fewer
-than 10,000 `rows`, and names the `@index(...)` to add. A sort of mixed directions needs an
-index `@index` cannot declare; the hint points at the one `export --kind sql` writes.
+than 10,000 `rows`, and names the `@index(...)` to add, or the `index(...)` statement when the
+sort mixes directions or a condition has to be the index's.
 
 | Diagnostic | When |
 |---|---|
 | `InvalidQueryShape` | Wrong arguments, a method twice, or a misfit: `.page(cursor)` without `.order`, `.count()` / `.sum` with `.order` or `.page`, `.sum` on a non-number, `.range` on a column that is no number or date, `.where` that reads `now`, a `.by` column compared again by `.where` or `.range`. |
 | `UnknownColumn` | `.by`, `.where`, `.range`, `.order`, or `.sum` names an unknown column. |
+
+### Indexes over some rows: `index`, `unique`
+
+```rdra
+index(Order, customer_id, created_at.desc)
+index(Order, created_at).where(status == pending)
+unique(Member, email).where(status in (trial, active))
+```
+
+`@index` and `@unique` on a column cover every row in ascending order. These statements say what
+the annotations have no room for. Both name an entity, then its columns: declared ones, or key
+columns a `relate` generates.
+
+| Statement | Meaning |
+|---|---|
+| `index(E, a, b.desc)` | An index; `.desc` descending, bare or `.asc` ascending. |
+| `index(E, a).where(c == v)` | An index of the rows the conditions hold for. |
+| `unique(E, a, b).where(c == v)` | No two rows the conditions hold for agree on every column. |
+
+- `.where` takes conditions as a rule does, all required, over the entity's own columns and not
+  `now`.
+- `unique` is a rule: `verify` checks it as `Unique_<Entity>_<columns>_where_<condition columns>`
+  under the terms of a `@unique` set
+  ([Unique column sets](./state-derivation.md#unique-column-sets)). A second one over the same
+  names has `_2` after it. On an entity with a `@soft_delete` column it covers live rows only,
+  unless `.where` compares that column.
+- `invariant(Parent).at_most(1, Child.status == active)` states the same as
+  `unique(Child, parent_id).where(status == active)`. Write the first for a rule a reader looks
+  for on the parent, as it takes a `.label`, and the second for a set with other columns.
+- `index` changes no check. `export --kind sql` writes both
+  ([SQL export](./cli-reference.md#sql-export)).
+
+| Diagnostic | When |
+|---|---|
+| `InvalidIndex` | A column twice, a direction on `unique`, a second or empty `.where`, a `.where` that reads `now`, or a statement `@index(...)` / `@unique(...)` says already. |
+| `UnknownColumn` | A column the entity does not have. |
 
 ---
 

@@ -469,6 +469,8 @@ pub enum ModelRef {
     CrossForbidden(usize),
     CrossInvariant(usize),
     Quantifier(usize),
+    /// Index into `SemanticModel::declared_indexes`.
+    DeclaredIndex(usize),
     TemporalAssertion(usize),
     TemporalProperty(usize),
     /// Index into `SemanticModel::relations`.
@@ -1068,6 +1070,9 @@ pub enum InvText {
     UniqueSet {
         entity: String,
         columns: String,
+        /// The rows a `unique(...).where(...)` covers, as ` where status == active`; empty
+        /// for every row.
+        filter: String,
     },
     /// `relate(child, parent, 1..*:1)`, by the key's role.
     MinCard {

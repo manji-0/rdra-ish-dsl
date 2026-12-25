@@ -45,7 +45,7 @@ fn serves(index: &[OrderKey], equal: &[String], order: &[OrderKey]) -> bool {
 
 impl SemanticModel {
     /// Column lists an entity's schema indexes: its primary key, each unique set, each
-    /// `@index`, and each foreign key, all ascending.
+    /// `@index`, and each foreign key, all ascending, and each `index(...)` of every row.
     fn existing_indexes(&self, entity: EntityKey) -> Vec<Vec<OrderKey>> {
         let asc = |cols: &[String]| {
             cols.iter()
@@ -59,6 +59,8 @@ impl SemanticModel {
         let mut sets = vec![asc(&e.primary_key)];
         sets.extend(self.unique_keys(entity).iter().map(|u| asc(&u.columns)));
         sets.extend(e.indexes.iter().map(|i| asc(i)));
+        let whole = |d: &&DeclaredIndex| d.entity == entity && d.filter.is_empty();
+        sets.extend((self.declared_indexes.iter().filter(whole)).map(|d| d.columns.clone()));
         for (_, fk) in self.foreign_keys() {
             if fk.child == entity {
                 let cols: Vec<String> = fk.columns.iter().map(|(c, _)| c.clone()).collect();
@@ -288,6 +290,51 @@ impl SemanticModel {
         }
     }
 
+    /// Whether an index of some rows serves `w`: it holds every row the lookup reads, since
+    /// each condition of its filter is one the lookup makes, and its columns serve what else
+    /// the lookup compares.
+    fn partial_serves(&self, index: &DeclaredIndex, w: &Want) -> bool {
+        let made = |cond: &EntityCondition| match &w.reader {
+            // The `SELECT` of a declared read keeps to the live rows.
+            Reader::Query(_) => {
+                w.fixed.conditions.contains(cond)
+                    || self.entities[w.entity].columns.iter().any(|c| {
+                        let live = match c.col_type {
+                            ColumnType::Bool => EffectValue::Bool(false),
+                            _ => EffectValue::Null,
+                        };
+                        c.is_soft_delete
+                            && matches!(cond, EntityCondition::Equals { column, value }
+                                if *column == c.name && *value == live)
+                    })
+            }
+            Reader::Batch { column, from, .. } => {
+                let state = |v: &EffectValue| match v {
+                    EffectValue::EnumVariant(s) => Some(s.clone()),
+                    _ => None,
+                };
+                let held: Vec<String> = match cond {
+                    EntityCondition::Equals { value, .. } => state(value).into_iter().collect(),
+                    EntityCondition::Comparison(p) => match &p.rhs {
+                        CmpRhs::Values(vs) if p.op == CmpOpModel::In => {
+                            vs.iter().filter_map(state).collect()
+                        }
+                        _ => Vec::new(),
+                    },
+                };
+                cond.column() == column && from.iter().all(|s| held.contains(s))
+            }
+            Reader::Quantifier { .. } | Reader::Guard { .. } => false,
+        };
+        let rest: Vec<String> = (w.equal.iter())
+            .filter(|c| !index.filter.iter().any(|cond| cond.column() == *c))
+            .cloned()
+            .collect();
+        index.filter.iter().all(made)
+            && (serves(&index.columns, &w.equal, &w.order)
+                || serves(&index.columns, &rest, &w.order))
+    }
+
     /// The indexes the lookups want and the schema does not have: declared reads first, in
     /// query order, then batch moves and quantifiers. A lookup an existing index or another
     /// suggestion serves adds none. A quantifier reads one parent's rows, which an index
@@ -340,7 +387,9 @@ impl SemanticModel {
                         .as_ref()
                         .is_some_and(|equal| serves(idx, equal, &w.order))
             };
-            if by_key || existing.iter().any(served) {
+            let partial = (self.declared_indexes.iter())
+                .any(|d| d.entity == w.entity && !d.filter.is_empty() && self.partial_serves(d, w));
+            if by_key || partial || existing.iter().any(served) {
                 continue;
             }
             if let Some(s) = out.iter_mut().find(|s| {

@@ -10,6 +10,9 @@ pub struct UncheckedSet {
     pub kind: UncheckedKind,
     pub columns: Vec<String>,
     pub entity: String,
+    /// The `.where(...)` of a `unique(...)` statement; `None` for an annotation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub filter: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]

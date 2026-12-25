@@ -1808,8 +1808,11 @@ sample's script loads into SQLite and PostgreSQL 16.
   ALWAYS AS (...)` (`STORED` in PostgreSQL, `VIRTUAL` in SQLite). `@label`, `@soft_delete`,
   `@history`, `@tenant`, `@personal`, `@secret`, and `@derived` are comments.
 - **Indexes.** `@index` / `@index(a, b)` is `CREATE INDEX "<Entity>_<columns>_idx"`. Each
-  foreign key gets one unless the primary key, a unique set, or an `@index` starts with its
-  columns.
+  foreign key gets one unless the primary key, a unique set, an `@index`, or an `index(...)` of
+  every row starts with its columns. `index(Order, created_at.desc).where(status == pending)` is
+  `CREATE INDEX "Order_created_at_desc_where_status_idx" ... ("created_at" DESC) WHERE "status" =
+  'pending'`, and `unique(...).where(...)` is a `CREATE UNIQUE INDEX` named as `check` names the
+  rule.
 - **At most one child.** `invariant(Member).at_most(1, Plan.status in (trial, paid))` is
   `CREATE UNIQUE INDEX "Quantifier_Member_<n>" ON "Plan" ("member_id") WHERE "status" IN
   ('trial', 'paid')`, named as `check` names the rule, so two sessions that write at once cannot
@@ -2076,7 +2079,7 @@ exit codes. Usage errors and models that fail to load or build have no report.
 | `checks` | Each entry has a `name`; a `kind` of `invariant`, `after_assert`, `temporal`, `order_stability`, or `can_reach`; and a `verdict` of `ok`, `violated`, `not_decided`, `transferred`, or `tool_error`. `cone`, `states`, `proof` (rule proof status), and `transferred_from` (`<check> on <model>`) are `null` when unavailable. See below for whole-model and escalated runs. |
 | `undecided` | Descriptions of undecided findings, a check's ending with `: <reason>` when the [work budget](#work-budget) is one. Scope exclusions do not trigger `--deny-undecided`. |
 | `violations` | Errors from violated checks or state-model findings. Each entry has `name`, `severity` (`error`), `message`, nullable `site`, and a `trace` array of rendered lines (empty when there is no trace). A native BFS trace also has a `steps` array. |
-| `unchecked_sets` | `null` in a scoped run. Otherwise one entry for each declared unique set and primary key [left to the database](#the-list-of-unchecked-sets): `reason`, `kind` (`unique` or `primary_key`), `columns`, `entity`, and `text`, the reason in words. |
+| `unchecked_sets` | `null` in a scoped run. Otherwise one entry for each declared unique set and primary key [left to the database](#the-list-of-unchecked-sets): `reason`, `kind` (`unique` or `primary_key`), `columns`, `entity`, `filter` (the condition of a `unique(...).where(...)`, absent for the others), and `text`, the reason in words. |
 
 When a temporal check falls back to the whole model, `cone` names the whole-model module
 and `states` counts its states. A `.lemma()` neither the proof nor a cone decided is a
