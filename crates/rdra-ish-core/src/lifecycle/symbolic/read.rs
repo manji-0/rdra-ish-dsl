@@ -36,7 +36,7 @@ mod guarded_arms;
 
 /// The most distinct rows a reader reads of one projection when the run has no memory pool:
 /// past it the cone runs explicitly. Under a pool the pool alone bounds them (`Held`). Every
-/// command of the CLI charges its runs to a pool (`--memory`), so only the tests and a caller
+/// command of the CLI charges its runs to a pool (`MemoryPool::unlimited`), so only the tests and a caller
 /// of the library with no pool read this cap.
 pub(super) const ROW_CAP: u128 = 1 << 20;
 

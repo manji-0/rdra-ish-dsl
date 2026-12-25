@@ -392,7 +392,7 @@ The bounds are inputs of the system, and every result states them.
 `check` print their bounds on stderr first:
 
 ```
-bounds: 1 instance per entity, Int 0..5; no state cap per cone, memory 6GiB; entities a check does not read are unbounded
+bounds: 1 instance per entity, Int 0..5; no state cap per cone; entities a check does not read are unbounded
 ```
 
 With one slot, an entity is created once, and deleting it does not free the slot. An entity a
@@ -446,22 +446,23 @@ the end, and so does a safety cone whose system is also an entity or property co
 explored once for all of them; its line then counts the whole cone. A cone evaluates only the checks something reads from it; a check is always
 reported from its own cone, so this changes no finding.
 
-Two caps and the memory limit stop a cone:
+Two caps stop a cone:
 
 - `--max-patterns` caps the distinct patterns of one entity view. Default:
   2^(10 + 8 * (n - 1)) for `n` = `--instance-count`: 1,024 at one instance, 2^18 at two. Only a
   run that builds an entity view gathers patterns, so it stops no `verify` run.
 - `--max-states` caps the joint states of one cone. Default: none.
-- `--memory` (default `6GiB` for `check` and `states`) stops a cone whose stored states pass the
-  limit, which the cones of one run share ([Memory limit](./cli-reference.md#memory-limit)).
+
+`--memory` stops no cone: a run whose process holds more ends as a whole, with an error and no
+result. There is no limit by default ([Memory limit](./cli-reference.md#memory-limit)).
 
 The generators (`codegen`, `next`, and the lifecycle gate of `diagram`, `export`, `list`, and
 `csv`) explore at `check`'s default caps and `memory` under `[check]` in `rdra.toml`, with no
 `--memory` flag. A model `check` passes at its defaults explores the same in them.
 
-At a cap the view is marked `truncated`, and `PatternCapReached`, `StateCapReached`, or
-`MemoryCapReached` is an error, since a rule checked on part of a cone is not sound. The
-`StateCapReached` and `MemoryCapReached` messages name what the reached states vary in, with the
+At a cap the view is marked `truncated`, and `PatternCapReached` or `StateCapReached` is an
+error, since a rule checked on part of a cone is not sound. The
+`StateCapReached` message names what the reached states vary in, with the
 values reached out of each domain, and the use cases that first reached the most states. A
 variable of another entity in that list was pulled into the cone by a guard or a transition
 source that reads it:
@@ -472,8 +473,8 @@ $ rdra-ish check samples/patent-ops --max-states 1000
 error[StateCapReached_OfficeAction]: state derivation for entity 'OfficeAction': state cap 1000 reached; results are incomplete: the cone has 23 variables, 20 of them vary (values reached/domain: PatentApplication.status 12/12, InventionDisclosure.status 8/8, OfficeAction.status 6/6, ...); new states first reached by: DraftResponse 110, ExpireResponseTerm 107, ...; raise --max-states, or narrow with --entity or --buc
 ```
 
-`MemoryCapReached` also gives the bytes each state took and an estimate of the memory the cone
-needs; [Memory limit](./cli-reference.md#memory-limit) explains the estimate. In `verify` a
+The [editor check](./cli-reference.md#editor-support) also runs its cones within a memory limit
+of its own, and a cone past it is `MemoryCapReached`. In `verify` a
 stopped cone's findings are `not decided` instead. The example
 `crates/rdra-ish-core/examples/lifecycle_measure.rs` prints the size of each cone of every
 sample, at the bounds of `check` or of `verify`.
@@ -512,7 +513,7 @@ Every other declared Enum variant that no pattern holds draws the warning
 
 ```
 $ rdra-ish check samples/formal-verification/unwitnessed_state.rdra
-bounds: 1 instance per entity, Int 0..5; no state cap per cone, memory 6GiB; entities a check does not read are unbounded
+bounds: 1 instance per entity, Int 0..5; no state cap per cone; entities a check does not read are unbounded
 error[Witness_Order_status_refunded]: state Order.status = refunded has no reachability witness: no sequence of use cases from the start reaches it
   state model: Order.status, entered by Refund (shipped -> refunded)   skills/rdra-ish-verify/samples/unwitnessed_state.rdra:31:1
 ...
@@ -571,7 +572,7 @@ path. `check` prints each way out with what blocks it, then the path:
 
 ```
 $ rdra-ish check samples/formal-verification/deadlock.rdra
-bounds: 1 instance per entity, Int 0..5; no state cap per cone, memory 6GiB; entities a check does not read are unbounded
+bounds: 1 instance per entity, Int 0..5; no state cap per cone; entities a check does not read are unbounded
 error[Deadlock_Order_status_paid]: deadlock: Order#1 stays at status = paid forever, and paid is not an end state
   leaves paid: Ship (paid -> shipped)   skills/rdra-ish-verify/samples/deadlock.rdra:29:1
     guard: condition Packed             skills/rdra-ish-verify/samples/deadlock.rdra:33:1
@@ -603,7 +604,7 @@ check each deadlock as an invariant instead
 
 ```
 $ rdra-ish states samples/formal-verification/order.rdra
-bounds: 1 instance per entity, Int 0..5; no state cap per cone, memory 6GiB; entities a check does not read are unbounded
+bounds: 1 instance per entity, Int 0..5; no state cap per cone; entities a check does not read are unbounded
 Entity: Order (注文)
   axes: status[pending|paid|shipped|delivered|cancelled], delivered_at[null|present]
 
@@ -681,8 +682,7 @@ one `E` and one `R`; use `verify` for rules that need two. The syntax is in
 
 `StateDiag` in `crates/rdra-ish-core/src/lifecycle/diag.rs` lists every diagnostic. `states`,
 `check`, `export --kind tla`, and `verify` share the severities. An error makes the command exit
-non-zero in every format and the generators refuse to emit, except that `MemoryCapReached`
-refuses only `codegen` and the outputs that read the explored states, and is a note on the others.
+non-zero in every format and the generators refuse to emit.
 
 Every diagnostic has a stable name, printed after the severity:
 `error[Deadlock_Order_status_paid]: deadlock: ...`. `states --format table` and `--format json`
@@ -743,7 +743,7 @@ headers of the samples list these names
 | `GoalMetByDelete { property, entity }` | `GoalMetByDelete_<E>_<property>_<entity>` | info | An `eventually` / `leads_to` goal holds on the base values of a bound row some use case deletes, so the delete meets it; `.present()` asks for a present row. |
 | `PatternCapReached { cap, bound }` | `PatternCapReached_<E>` | error | An entity view exceeded `--max-patterns`. |
 | `StateCapReached { cap, growth }` | `StateCapReached_<E>` | error | A cone exceeded `--max-states`, or reached 4294967295 states (`u32::MAX`), the most one run numbers, which `--max-states` cannot raise; the message then says so and suggests `--instances` instead. `verify`'s symbolic engine decides an entity cone past that count from its reachable set, up to `--max-states`, without this error (docs/design/symbolic-engine.md). The message names what the states vary in. |
-| `MemoryCapReached { limit, states, growth, held, .. }` | `MemoryCapReached_<E>` | error | A cone outgrew the [memory limit](./cli-reference.md#memory-limit). The message estimates what finishing needs. In `verify`, the cone's findings are `not decided` instead. |
+| `MemoryCapReached { limit, states, growth, held, .. }` | `MemoryCapReached_<E>` | error | A cone outgrew the memory limit of the language server (`lifecycleCheck.memory`). No command reports it: past `--memory` a run ends as a whole. |
 | `TimeBudgetReached { states }` | `TimeBudgetReached` | error | The whole-model run of a property in `verify` passed `--temporal-budget`. It prints no line of its own: the property is `not decided`. |
 
 ---

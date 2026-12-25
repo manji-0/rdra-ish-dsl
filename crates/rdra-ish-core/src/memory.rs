@@ -1,12 +1,15 @@
-//! The memory a command may use (`--memory`, `memory` in `rdra.toml`), and the pool its BFS
-//! runs charge their state stores to.
+//! A size in bytes (`--memory`, `memory` in `rdra.toml`), and the pool that counts what runs
+//! store and bounds it. A command's runs share one that refuses nothing (`unlimited`):
+//! `--memory` bounds its process, which the CLI watches. The language server's runs share one of
+//! `lifecycleCheck.memory`, and a run the checker bounds by its own rule has one to itself: a run
+//! explicit BFS may not be able to finish (`symbolic::Room::capped`), and one at more instances
+//! (`verify`'s escalation).
 
 use std::cell::Cell;
 use std::fmt;
 use std::num::NonZeroU64;
 use std::str::FromStr;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Once, OnceLock};
 
 const KIB: u64 = 1 << 10;
 const MIB: u64 = 1 << 20;
@@ -19,12 +22,8 @@ const TIB: u64 = 1 << 40;
 pub struct MemorySize(NonZeroU64);
 
 impl MemorySize {
-    /// What `check` and `states` may use unless told otherwise.
-    pub const CHECK: MemorySize = MemorySize::gib(6);
-    /// What `verify` may use unless told otherwise.
-    pub const VERIFY: MemorySize = MemorySize::gib(20);
-
-    const fn gib(n: u64) -> MemorySize {
+    /// `n` GiB.
+    pub const fn gib(n: u64) -> MemorySize {
         match NonZeroU64::new(n * GIB) {
             Some(bytes) => MemorySize(bytes),
             None => panic!("a size is not zero"),
@@ -47,6 +46,9 @@ impl MemorySize {
         MemorySize(NonZeroU64::new(rounded).expect("a size is not zero"))
     }
 }
+
+/// The limit of `MemoryPool::unlimited`: 1 EiB, which leaves room to add to and to double.
+const UNLIMITED: MemorySize = MemorySize::gib(1 << 30);
 
 /// Why a size did not parse.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -110,27 +112,8 @@ impl<'de> serde::Deserialize<'de> for MemorySize {
     }
 }
 
-/// The part of a command's room past which its pool counts as filling (`when_filling`).
-const FILLING: u64 = 8;
-
-static WHEN_FILLING: OnceLock<fn()> = OnceLock::new();
-
-/// Has `f` called once in the process, when a command's own pool first holds more than an
-/// eighth of its room, on the thread whose charge took it there. The pool counts what its runs
-/// hold; what the allocator keeps of what they freed is beside that, as much again as they
-/// held where it was measured. So the program then has its allocator give freed memory back
-/// sooner, which costs time that a run far below its limit is spared. An eighth, because the
-/// allocator also keeps what a run holds uncounted: from a half on, clinic-ops at three
-/// instances under 256MiB went to 1.8 times the limit, its pool never half full.
-pub fn when_filling(f: fn()) {
-    WHEN_FILLING
-        .set(f)
-        .expect("set once, as the program starts");
-}
-
-/// The bytes the BFS runs of one command hold, against the share of its memory they may
-/// hold. A run charges its state store here as the store grows and stops at the memory limit
-/// when the pool refuses. A finished run keeps charged what its result holds (`kept`) until
+/// The bytes the runs that share it hold, against what they may hold. A run charges its state
+/// store here as the store grows and stops at the memory limit when the pool refuses. A finished run keeps charged what its result holds (`kept`) until
 /// the result is dropped.
 #[derive(Debug)]
 pub struct MemoryPool {
@@ -150,27 +133,37 @@ pub struct MemoryPool {
 }
 
 impl MemoryPool {
-    /// A pool for one command, alive until the process ends, so that the `Copy` caps of every
-    /// run can name it. `raise` says how to raise `limit`, such as `--memory`.
+    /// A pool for the runs that share `limit`, alive until the process ends, so that the `Copy`
+    /// caps of every run can name it. `raise` says how to raise `limit`, such as `--memory`.
     pub fn for_command(limit: MemorySize, raise: &'static str) -> &'static MemoryPool {
-        MemoryPool::share_of(limit, limit, raise)
-    }
-
-    /// `for_command` for the runs that may hold only `share` of the command's `limit`. A run
-    /// that stops names the limit.
-    pub fn share_of(
-        limit: MemorySize,
-        share: MemorySize,
-        raise: &'static str,
-    ) -> &'static MemoryPool {
         Box::leak(Box::new(MemoryPool {
             limit,
-            room: share.bytes(),
+            room: limit.bytes(),
             raise,
             held: AtomicU64::new(0),
             parent: None,
             bounded: false,
         }))
+    }
+
+    /// A pool that refuses nothing a machine can hold, for a command, whose process alone has a
+    /// limit, if any. A run under no pool at all has the caps of a caller that bounds nothing
+    /// (`symbolic::read::ROW_CAP`), which a large cone of a command's passes.
+    ///
+    /// A `shadow` build gives it `RDRA_ISH_FORCE_POOL`'s size, so that a small run meets a limit
+    /// where a command's has none, and reaches the twins of what the engine does then.
+    pub fn unlimited() -> &'static MemoryPool {
+        #[cfg(feature = "shadow")]
+        if let Ok(size) = std::env::var("RDRA_ISH_FORCE_POOL") {
+            let limit = size.parse().expect("RDRA_ISH_FORCE_POOL is a size");
+            return MemoryPool::for_command(limit, "RDRA_ISH_FORCE_POOL");
+        }
+        MemoryPool::for_command(UNLIMITED, "")
+    }
+
+    /// Whether this pool, or the one it is carved from, is `unlimited`.
+    pub fn is_unlimited(&self) -> bool {
+        self.limit == UNLIMITED
     }
 
     /// A pool that lets its runs hold `room` bytes and names this pool's limit. What its runs
@@ -196,21 +189,6 @@ impl MemoryPool {
             bounded,
             ..*self
         }))
-    }
-
-    /// A pool for a run that goes alone, with the room this one has left: what other runs
-    /// charge to this pool from now on does not stop it, so where it stops is a function of
-    /// the run alone. The callers rerun once every other run of their pass has ended and
-    /// every result they keep holds no charge, so the room left is the whole room; a debug
-    /// build checks that (claim N17 of docs/theory/claims.md), and a release build never lets
-    /// the run pass the limit.
-    pub fn whole(&'static self) -> &'static MemoryPool {
-        debug_assert_eq!(
-            self.left(),
-            self.room,
-            "a run alone has the whole room: nothing else holds a charge"
-        );
-        self.with_room(self.left())
     }
 
     pub fn limit(&self) -> MemorySize {
@@ -262,9 +240,6 @@ impl MemoryPool {
                 taken = false;
             }
         }
-        if taken {
-            self.look_filling();
-        }
         #[cfg(feature = "perf")]
         if taken {
             let mut root = self;
@@ -282,18 +257,6 @@ impl MemoryPool {
         self.held.fetch_add(bytes, Ordering::Relaxed);
         if let Some(parent) = self.parent {
             parent.count(bytes);
-        }
-        self.look_filling();
-    }
-
-    /// Calls what `when_filling` was given, the first time a command's own pool is past the
-    /// part of its room `FILLING` names.
-    fn look_filling(&self) {
-        if self.parent.is_none() && self.held.load(Ordering::Relaxed) > self.room / FILLING {
-            static CALLED: Once = Once::new();
-            if let Some(f) = WHEN_FILLING.get() {
-                CALLED.call_once(f);
-            }
         }
     }
 

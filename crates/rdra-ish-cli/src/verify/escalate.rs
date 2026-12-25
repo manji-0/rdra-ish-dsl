@@ -7,8 +7,8 @@
 //!
 //! Each run may hold `GROWTH` times the store the rule's cone held at the run's bounds. One that
 //! decides nothing there runs again within `FLOOR` where that is more. Neither holds more than
-//! BFS's pool has left (owner decision: managed by memory, with no state count). A run stopped
-//! there, by the memory limit, or by the state cap decides nothing.
+//! `MOST` (owner decision: managed by memory, with no state count). A run stopped
+//! there or by the state cap decides nothing.
 //!
 //! The runs go one at a time, after every other BFS run and the TLC cone runs, so what stops
 //! one does not depend on the schedule. Their verdicts stay out of the safety cones', which
@@ -29,6 +29,7 @@ use rdra_ish_core::lifecycle::{
     has_errors, label_prefix, Bounds, Caps, Cone, ConeRun, Invariant, Recheck, RunEnd, Scope,
     StateDiag, Target, TransitionSystem,
 };
+use rdra_ish_core::memory::{MemoryPool, MemorySize};
 use rdra_ish_core::{ResolvedProgram, SemanticModel};
 
 /// How many instances past the run's the escalation tries.
@@ -45,8 +46,7 @@ const STEPS: u8 = 2;
 /// within the room; these are explicit BFS's stores.) Before #719, 10 let all but one run finish (`safety_count_guard_order` at 4
 /// instances, 10.1, which z3 now proves, #428).
 /// Before #719, insurance-claim-ops with its lemma dropped held 34 MB at 2 instances, and at 3
-/// its run stopped at 340 MB after about 40 s, where the memory limit alone let it run past
-/// 8 GB.
+/// its run stopped at 340 MB after about 40 s, where without it the run went past 8 GB.
 const GROWTH: u64 = 20;
 
 /// The store an escalated run may hold once `GROWTH` alone decided nothing, however little its
@@ -65,11 +65,15 @@ const GROWTH: u64 = 20;
 /// 6 times the instructions for the same output when the first run had 16 MiB.
 const FLOOR: u64 = 16 << 20;
 
+/// The most any escalated run may hold: the escalation is a second look at a rule BFS already
+/// passed, so it does not grow with the machine.
+const MOST: MemorySize = MemorySize::gib(20);
+
 /// The rooms a run at more instances tries in turn, where the cone held `peak` at the run's
-/// bounds and BFS's pool has `left`: its growth, then the floor where that is more.
-fn rooms(left: u64, peak: u64) -> impl Iterator<Item = u64> {
-    let first = left.min(GROWTH.saturating_mul(peak));
-    let second = left.min(FLOOR);
+/// bounds: its growth, then the floor where that is more, each at most `most`.
+fn rooms(most: u64, peak: u64) -> impl Iterator<Item = u64> {
+    let first = most.min(GROWTH.saturating_mul(peak));
+    let second = most.min(FLOOR);
     std::iter::once(first).chain((second > first).then_some(second))
 }
 
@@ -97,29 +101,26 @@ pub(super) fn escalate(
         .collect();
     // By bound, the runs so far that found no violation (#722).
     let mut clean: Vec<Vec<Clean>> = systems.iter().map(|_| Vec::new()).collect();
+    // One pool, so that each room is its run's own and the engine's rule reads `MOST`.
+    let pool = MemoryPool::for_command(MOST, "");
     let (mut broken, mut faults) = (0, 0);
     for (i, (at, peak)) in passed {
         let inv = &ts.invariants()[i];
         let target = Target::Invariant(i);
         let mut said = Vec::new();
         for (system, clean) in systems.iter().map_while(Option::as_ref).zip(&mut clean) {
-            let (decided, n) = match caps.memory {
-                None => decide(clean, system, (inv, target), None, caps),
-                Some(pool) => {
-                    let mut run = |room| {
-                        let caps = caps.charged_to(pool.with_room(room));
-                        decide(clean, system, (inv, target), Some(room), caps)
-                    };
-                    let mut rooms = rooms(pool.left(), peak);
-                    let mut got = run(rooms.next().expect("a first room"));
-                    for room in rooms {
-                        if matches!(got.0, Recheck::Undecided(..)) {
-                            got = run(room);
-                        }
-                    }
-                    got
-                }
+            let mut run = |room| {
+                let caps = caps.charged_to(pool.with_room(room));
+                decide(clean, system, (inv, target), room, caps)
             };
+            let mut rooms = rooms(MOST.bytes(), peak);
+            let mut got = run(rooms.next().expect("a first room"));
+            for room in rooms {
+                if matches!(got.0, Recheck::Undecided(..)) {
+                    got = run(room);
+                }
+            }
+            let (decided, n) = got;
             match decided {
                 Recheck::Violated(d) => {
                     said.push(format!("counterexample at {n} instances"));
@@ -176,7 +177,7 @@ fn decide(
     clean: &mut Vec<Clean>,
     system: &TransitionSystem,
     (inv, target): (&Invariant, Target),
-    room: Option<u64>,
+    room: u64,
     caps: Caps,
 ) -> (Recheck, Instances) {
     if let Some(taken) = Clean::taken(clean, system, target, room, caps) {
@@ -235,8 +236,7 @@ fn verdict(
 }
 
 /// A rule's run at one bound that found no violation of any check its system held: its
-/// system, explored as `explore_check_reduced` planned it, the room it had (`None` with no
-/// memory limit), and whether it reached the end (#722).
+/// system, explored as `explore_check_reduced` planned it, the room it had, and whether it reached the end (#722).
 ///
 /// Another rule whose run at that bound would explore the same system in the same room ends
 /// the same way: `explore_check_reduced` runs a check's cone with every check its system
@@ -246,14 +246,14 @@ fn verdict(
 /// stopped: what its own run would say. A run under a deadline is not a function of these,
 /// and is never taken.
 struct Clean {
-    room: Option<u64>,
+    room: u64,
     system: TransitionSystem,
     complete: bool,
 }
 
 impl Clean {
     /// The entry for a run that found no violation, unless `caps` has a deadline.
-    fn of(ended: Option<(TransitionSystem, bool)>, room: Option<u64>, caps: Caps) -> Option<Clean> {
+    fn of(ended: Option<(TransitionSystem, bool)>, room: u64, caps: Caps) -> Option<Clean> {
         let (system, complete) = ended.filter(|_| caps.deadline.is_none())?;
         Some(Clean {
             room,
@@ -270,7 +270,7 @@ impl Clean {
         clean: &'a [Clean],
         system: &TransitionSystem,
         target: Target,
-        room: Option<u64>,
+        room: u64,
         caps: Caps,
     ) -> Option<&'a Clean> {
         if caps.deadline.is_some() || !clean.iter().any(|c| c.room == room) {
@@ -435,11 +435,11 @@ forbidden(Lamp, state == broken)
         TransitionSystem::build(&model, Bounds::uniform(n(2), 5), &Scope::ALL).ts
     }
 
-    /// What `escalate` prints of rule `i`'s verdict at one bound with no memory limit, and
+    /// What `escalate` prints of rule `i`'s verdict at one bound, and
     /// how many runs `clean` keeps after it.
     fn outcome(ts: &TransitionSystem, i: usize, caps: Caps, clean: &mut Vec<Clean>) -> String {
         let rule = (&ts.invariants()[i], Target::Invariant(i));
-        let (decided, n) = decide(clean, ts, rule, None, caps);
+        let (decided, n) = decide(clean, ts, rule, u64::MAX, caps);
         let decided = match decided {
             Recheck::Holds => "ok",
             Recheck::Undecided(..) => "not decided",
@@ -483,7 +483,13 @@ forbidden(Light, state == broken)
         let target = Target::Invariant(0);
         assert!(ts.explore_check_reduced(target, caps).run.complete);
         let mut clean = Vec::new();
-        let (decided, _) = decide(&mut clean, &ts, (&ts.invariants()[0], target), None, caps);
+        let (decided, _) = decide(
+            &mut clean,
+            &ts,
+            (&ts.invariants()[0], target),
+            u64::MAX,
+            caps,
+        );
         assert!(matches!(decided, Recheck::Undecided(ref why, _)
             if matches!(why.as_slice(), [StateDiag::StateCapReached { cap: 19, .. }])));
         assert!(clean.is_empty());

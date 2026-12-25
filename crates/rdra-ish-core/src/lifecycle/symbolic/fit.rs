@@ -2,8 +2,8 @@
 //! docs/design/symbolic-engine.md, "Where explicit BFS can finish"): the one rule that sends
 //! to the engine what explicit BFS cannot run to its end. Explicit BFS gets a run only when it
 //! holds at most `bfs_states()` states, the count it checks within minutes on a CI runner, and
-//! its store, as `store_bytes` models it, takes at most half of what `--memory` leaves the
-//! run (`HEADROOM`). Both are counts, so the rule routes a run the same way on every
+//! its store, as `store_bytes` models it, takes at most `BFS_BYTES` and half the room of the
+//! run's pool (`HEADROOM`). Both are counts, so the rule routes a run the same way on every
 //! machine and at any `RDRA_JOBS`.
 //!
 //! A cone whose set the engine finished is decided from it, whatever the rule says (owner
@@ -70,9 +70,14 @@ pub(crate) fn cost_cap() -> usize {
     })
 }
 
-/// The bytes `RDRA_ISH_SYMBOLIC_BFS_BYTES` names, in place of the share `HEADROOM` gives of a
-/// pool's room: it sends a cone the cost guard stopped, whose store passes `--memory`, to
-/// explicit BFS, which then stops at the limit (`decide_at_memory_limit`).
+/// The largest store explicit BFS gets a run of: a larger one goes to the engine, which holds
+/// most sets in far less. `--memory` does not move it, so a limit ends a run or changes nothing.
+/// It is the half of `verify`'s earlier default limit, 20 GiB, that the rule took, so a run at
+/// the defaults goes the way it did.
+const BFS_BYTES: u64 = 10 << 30;
+
+/// The bytes `RDRA_ISH_SYMBOLIC_BFS_BYTES` names, in place of `BFS_BYTES` and of the share
+/// `HEADROOM` gives of a pool's room, for a test that sends a small run past it.
 fn bfs_bytes() -> Option<u64> {
     static AT: OnceLock<Option<u64>> = OnceLock::new();
     *AT.get_or_init(|| {
@@ -85,7 +90,7 @@ fn bfs_bytes() -> Option<u64> {
 /// The store explicit BFS may take, as a fraction of the pool's room: the process's memory
 /// was 1.14 to 1.67 times the store a run charged (its physical footprint, release, macOS,
 /// 2026-12-22; 1.67 on clinic-ops' S of `Charge` at three instances), so a run that takes half
-/// the room stays within `--memory`, with room for what the command holds beside it.
+/// the room stays within the pool's limit, with room for what the process holds beside it.
 const HEADROOM: (u64, u64) = (1, 2);
 
 /// The states the engine reads the moves of to estimate a set's (`moves`).
@@ -107,27 +112,23 @@ fn count_bindings(ts: &TransitionSystem, action: &Action) -> u128 {
 pub(crate) struct Room {
     states: usize,
     bytes: u64,
-    /// The pool the bytes come from, the command's: its room is the same for every run of
-    /// the command, whatever ran beside it or before.
-    pool: Option<&'static MemoryPool>,
 }
 
 impl Room {
-    /// The room of a run under `caps`: `bfs_states()` states and half the room of the
-    /// command's pool, the one `caps.memory` is carved from (`MemoryPool::root`), so
-    /// that the rule does not depend on what ran beside the run or before it.
+    /// The room of a run under `caps`: `bfs_states()` states and `BFS_BYTES`, or less where half
+    /// the room of the pool `caps.memory` is carved from (`MemoryPool::root`) is less: the root's,
+    /// so that the rule does not depend on what ran beside the run or before it. With no pool,
+    /// the states alone.
     pub(crate) fn of(caps: Caps) -> Room {
-        let pool = caps.memory.map(MemoryPool::root);
-        let bytes = pool.map_or(u64::MAX, |p| {
+        let bytes = caps.memory.map(MemoryPool::root).map_or(u64::MAX, |p| {
             let (num, den) = HEADROOM;
             let share = u64::try_from(u128::from(p.room()) * u128::from(num) / u128::from(den))
                 .expect("a part of a u64");
-            bfs_bytes().unwrap_or(share)
+            bfs_bytes().unwrap_or(share.min(BFS_BYTES))
         });
         Room {
             states: bfs_states(),
             bytes,
-            pool,
         }
     }
 
@@ -191,19 +192,17 @@ impl Room {
 
     /// The caps explicit BFS runs a run of `ts` under, `caps` being its own, when the
     /// engine's cost guard stopped it before it counted the set: at most `cost_cap()` and
-    /// `most_states` states, and the pool's room at most `HEADROOM` of the command's, within
-    /// what the runs beside it leave of `caps`' own pool (`MemoryPool::part_with_room`). A run
+    /// `most_states` states, and a store of at most this room, within what the runs beside it
+    /// leave of `caps`' own pool where it has one (`MemoryPool::part_with_room`). A run
     /// that stops at either (`ComponentRun::past_room`) cannot finish within the rule, and the engine runs
     /// it again without the guard; one that ends is the run's own.
     pub(crate) fn capped(&self, ts: &TransitionSystem, caps: Caps, graph: bool) -> Caps {
         let states = (caps.states)
             .min(cost_cap())
             .min(self.most_states(ts, graph));
-        let memory = match (caps.memory, self.pool) {
-            (Some(pool), Some(_)) if pool.room() > self.bytes => {
-                Some(pool.part_with_room(self.bytes))
-            }
-            (memory, _) => memory,
+        let memory = match caps.memory {
+            Some(pool) if pool.room() > self.bytes => Some(pool.part_with_room(self.bytes)),
+            memory => memory,
         };
         Caps {
             states,

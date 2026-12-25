@@ -1,8 +1,7 @@
 // Two entities no use case links: each entity view explores its own small cone, while the
 // `can_reach` goal reads both, so its cone is their product. A lost Order never gets done,
-// so the property fails on its whole cone; a `--max-states` or a `--memory` between the
-// entity cones and the product stops only the `can_reach` cone, which then decides
-// nothing (#246).
+// so the property fails on its whole cone; a `--max-states` between the entity cones and
+// the product stops only the `can_reach` cone, which then decides nothing (#246).
 entity Order "注文" {
   id: Int @pk
   status: Enum(open, done, lost) @default(open)

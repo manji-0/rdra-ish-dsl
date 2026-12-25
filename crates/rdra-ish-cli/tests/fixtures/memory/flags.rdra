@@ -1,5 +1,5 @@
 // Seven flags any use case can turn on and off: a Task cone of 129 states per instance, so
-// 16,000-odd joint states at two instances. A small `--memory` stops it; the default does not.
+// 16,000-odd joint states at two instances. A small `--max-states` stops it; the default does not.
 entity Task "Task" {
   id: Int @pk
   status: Enum(open, done) @default(open)

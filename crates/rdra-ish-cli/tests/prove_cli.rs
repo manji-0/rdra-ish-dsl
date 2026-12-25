@@ -21,7 +21,13 @@ use tools::tool;
 /// also holds each proof's encoding to 1,000,000 native moves at one instance
 /// (`CHECK_LEMMAS_ENV`), where users' runs stop at 20,000.
 fn verify(args: &[&str]) -> Output {
+    verify_env(args, &[])
+}
+
+/// `verify` with `env` set.
+fn verify_env(args: &[&str], env: &[(&str, &str)]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
+        .envs(env.iter().copied())
         .env(rdra_ish_core::lifecycle::prove::CHECK_LEMMAS_ENV, "1")
         .current_dir(repo())
         .env_remove("RDRA_Z3")
@@ -1378,7 +1384,19 @@ fn cone_line<'a>(stdout: &'a str, module: &str) -> &'a str {
         .unwrap_or_else(|| panic!("no {module} line\n{stdout}"))
 }
 
-const BY_PROOF: &str = " states, BFS stopped at the memory limit, decided by proof: z3 proved every check for any number of rows)";
+const BY_PROOF: &str = " states, BFS stopped, as it cannot finish the cone, decided by proof: z3 proved every check for any number of rows)";
+
+/// `verify` where explicit BFS finishes no run past 3 states, so a low `--work` leaves a cone
+/// neither engine can finish.
+fn verify_stopped(args: &[&str]) -> Output {
+    verify_env(
+        args,
+        &[
+            ("RDRA_ISH_SYMBOLIC_BFS_CAP", "3"),
+            ("RDRA_ISH_SYMBOLIC_COST_CAP", "3"),
+        ],
+    )
+}
 
 /// Whether `line` says its cone is not decided.
 fn not_decided(line: &str) -> bool {
@@ -1386,15 +1404,15 @@ fn not_decided(line: &str) -> bool {
 }
 
 #[test]
-fn a_proof_decides_a_cone_that_stopped_at_the_memory_limit() {
+fn a_proof_decides_a_cone_bfs_cannot_finish() {
     if !tool("z3", "RDRA_REQUIRE_Z3") {
         return;
     }
-    // At four instances the cone has tens of states, and 1KiB stops BFS after a few. z3
+    // At four instances the cone has tens of states, which the engine and BFS both leave. z3
     // proves both of its rules for any number of rows, so they hold at the run's bounds too,
-    // and the run leaves nothing open.
-    let args = ["--instance-count", "4", "--memory", "1KiB"];
-    let out = verify(&[&args[..], &["--prove", &sample("check_met")]].concat());
+    // and the run leaves neither open.
+    let args = ["--instance-count", "4", "--work", "100"];
+    let out = verify_stopped(&[&args[..], &["--prove", &sample("check_met")]].concat());
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{stdout}");
     let line = cone_line(&stdout, "Cone_Forbidden_CartLine_0");
@@ -1404,9 +1422,12 @@ fn a_proof_decides_a_cone_that_stopped_at_the_memory_limit() {
         ) && line.ends_with(BY_PROOF),
         "{stdout}"
     );
-    assert!(stdout.contains("\nresult: ok\n"), "{stdout}");
+    assert!(
+        stdout.contains("\nOK: no errors within 4 instances per entity"),
+        "{stdout}"
+    );
     // Without the proof the same cone is not decided.
-    let out = verify(&[&args[..], &["--no-prove", &sample("check_met")]].concat());
+    let out = verify_stopped(&[&args[..], &["--no-prove", &sample("check_met")]].concat());
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
         not_decided(cone_line(&stdout, "Cone_Forbidden_CartLine_0")),
@@ -1415,15 +1436,15 @@ fn a_proof_decides_a_cone_that_stopped_at_the_memory_limit() {
 }
 
 #[test]
-fn a_cone_at_the_memory_limit_is_decided_only_when_every_rule_in_it_is_proved() {
+fn a_cone_bfs_cannot_finish_is_decided_only_when_every_rule_in_it_is_proved() {
     if !tool("z3", "RDRA_REQUIRE_Z3") {
         return;
     }
     // One true rule. Alone it is not inductive and stays unproved (its proof needs a run
-    // mark no mined lemma reads), so its cone, stopped at the memory limit, stays not
+    // mark no mined lemma reads), so its cone, which BFS leaves, stays not
     // decided. In z3_lemma a `.lemma()` makes the rule there inductive, z3 proves both checks
     // of the cone, and that decides it.
-    let out = verify(&["--memory", "1KiB", "--prove", &corpus("z3_needs_run_mark")]);
+    let out = verify_stopped(&["--work", "200", "--prove", &corpus("z3_needs_run_mark")]);
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
         stdout.contains("\nunproved: MultiForbidden_Light_0 "),
@@ -1433,7 +1454,7 @@ fn a_cone_at_the_memory_limit_is_decided_only_when_every_rule_in_it_is_proved() 
         not_decided(cone_line(&stdout, "Cone_MultiForbidden_Light_0")),
         "{stdout}"
     );
-    let out = verify(&["--memory", "1KiB", "--prove", &corpus("z3_lemma")]);
+    let out = verify_stopped(&["--work", "200", "--prove", &corpus("z3_lemma")]);
     let stdout = String::from_utf8_lossy(&out.stdout);
     let line = cone_line(&stdout, "Cone_MultiForbidden_Light_0");
     assert!(
@@ -1451,7 +1472,7 @@ fn a_proof_leaves_an_after_assert_and_a_state_cap_undecided() {
     }
     // z3 proves both rules of the cone, but the cone also checks an after-assert, which the
     // proof does not state.
-    let out = verify(&["--memory", "1KiB", "--prove", &sample("order")]);
+    let out = verify_stopped(&["--work", "200", "--prove", &sample("order")]);
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
         stdout.contains("\nproof: 2 proved, 0 unproved, 0 out of scope\n"),
@@ -1461,7 +1482,7 @@ fn a_proof_leaves_an_after_assert_and_a_state_cap_undecided() {
         not_decided(cone_line(&stdout, "Cone_Forbidden_Order_0")),
         "{stdout}"
     );
-    // check_met's cone holds only proved rules, but a state cap stops it, not the memory limit.
+    // check_met's cone holds only proved rules, but a state cap stops it, which the user chose.
     let out = verify(&["--max-states", "3", "--prove", &sample("check_met")]);
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(

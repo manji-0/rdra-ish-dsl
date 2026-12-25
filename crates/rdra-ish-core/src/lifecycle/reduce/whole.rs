@@ -259,9 +259,7 @@ property Never always(Job.status != j2)
             (sys.properties().iter().position(|p| p.name == name)).expect("its property")
         };
         let i = at(&ends, "Ends");
-        let ends = ends
-            .run_live(caps, true)
-            .decide_liveness(i, Fairness::Plain);
+        let ends = ends.run_live(caps).decide_liveness(i, Fairness::Plain);
         let i = at(&never, "Never");
         let never = never.run_property(i, caps).decide_property(i);
         let holds = |v: PropertyVerdict| match v {

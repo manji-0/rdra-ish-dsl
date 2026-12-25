@@ -40,14 +40,14 @@ Each rule prints one line after the `proof (...)` header:
   at 2)`: the rule was unproved and BFS passed it, so BFS checked its cone again at one and two
   instances more. A counterexample there is an error with its trace (`counterexample (<k>
   steps, at <n> instances):`) and fails the run. `not decided at <n> instances` means the
-  run outgrew ten times the store of the cone at the run's bounds, or met the memory limit or
+  run outgrew ten times the store of the cone at the run's bounds, or met
   `--max-states`; it decides nothing. Under `--instances E=k` the counts there list each
   entity of the cone, as `ok at Loan=3 Member=2 instances`.
 
 The `OK:` line ends with `; <n> of <m> rules proved` and the claim the `proved:` lines
 state (`for any number of rows and every --int-range-max from <a> to <b>, in the whole
 model`). An unproved rule fails the run with `--deny-unproved`, or when its escalation finds a
-counterexample. A cone that BFS stopped at the memory limit is decided when z3 proves every
+counterexample. A cone that neither the symbolic engine nor BFS can finish is decided when z3 proves every
 rule in it and every formula the proof keeps was read on some explored state: its line reads
 `ok (..., decided by proof: ...)`, and otherwise `not decided by proof: ...`.
 
