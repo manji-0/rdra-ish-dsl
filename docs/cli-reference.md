@@ -974,10 +974,11 @@ Unique_Payment_Order = "../service/migrations/003_payment.sql"
 | `pbt_cases` | The number of generated cases the `pbt` test runs, at least 1; `--pbt=N` overrides it. Default 200. Needs `pbt`. |
 | `pbt_seed` | The seed of the `pbt` test's generated cases, `0` to `4294967295`; `--pbt-seed` overrides it. Default 0. Needs `pbt`. |
 | `serde` | Rust: `true` adds `::serde::Serialize` and `::serde::Deserialize` to the derives of the data types in `domain`, so the crate needs `serde` with its `derive` feature. Ids go over the wire as their value, and scalars and value sets in the model's spelling (`"paid"`, `"12.50"`); a scalar or value set comes back through its parser, so text the parser refuses fails to deserialize. Rows, records, DTOs, events and run marks are plain structs with each column under its model name. An entity with states goes over the wire as its `<Entity>Row` and comes back through `from_row`, so a row that fits no state fails; a state struct gets no derive, and stays made only by a transition function and `from_row`. The errors, results and dispatcher outcomes, and the conformance types, get none. Default `false`, which leaves the output as it was before the key. |
+| `async` | Rust: `true` makes the contracts, `ConformancePort` and `CommitStore` async, on `&self` with `Send` futures. See [An async Rust service](#an-async-rust-service). Needs `domain`. Default `false`. |
 
 An unknown key fails every loading command, as under `[check]`. `seal` or `tsconfig` under
-`[code.rust]` or `[code.go]` makes `--code` exit 1, and so does `serde` under `[code.go]` or
-`[code.ts]`, `serde = true` in a table with `adapter`, `pbt` in a
+`[code.rust]` or `[code.go]` makes `--code` exit 1, and so does `serde` or `async` under
+`[code.go]` or `[code.ts]`, either set to `true` in a table with `adapter`, `pbt` in a
 table with `adapter` or without `traces`, `pbt_cases` or `pbt_seed` without `pbt`,
 `pbt_cases = 0`, a table with neither
 `domain` nor `adapter`, one with both, or one with `adapter` and no `traces`.
@@ -1009,18 +1010,42 @@ generation](./codegen.md#transition-functions-dispatchers-and-contracts)).
 
 #### An async Rust service
 
-The Rust contracts and `ConformancePort` are synchronous (`&mut self`). A service on an async
-database crate (sqlx, tokio-postgres) keeps them that way and does its I/O around the domain
-functions, which are pure: an async handler opens a transaction, loads the rows, converts each
-with `from_row`, calls the dispatcher (`run_<use case>`), writes the result's rows where they
-still are what `<row>_expected` names, and commits. Write that prepare and commit once, as
-async methods of the service. For the conformance test, implement the contracts on a small
-adapter that owns a runtime and the async service and calls `block_on` on those same methods,
-so the check runs the code production runs. The test calls `new` once per trace, so share the
-runtime and the connection pool across calls (a `static` `OnceLock`) instead of making them in
-`new`. Do not put the async service behind a mutex to call it through the synchronous
-contracts from a handler: that serialises every request. A service on a synchronous driver
-(rusqlite) can implement the contracts directly and run them on `spawn_blocking`.
+`async = true` in `[code.rust]` makes the Rust contracts, `ConformancePort` and `CommitStore`
+async, for a service on an async database crate (sqlx, tokio-postgres). The transition
+functions, the dispatchers and the types stay as they are: they do no I/O.
+
+```rust
+pub trait PayUseCase {
+    fn prepare_pay(&self, order: OrderId) -> impl Future<Output = Result<PayOutcome, PayError>> + Send;
+    fn commit_pay(&self, write: PayOutcome) -> impl Future<Output = Result<(), PayError>> + Send;
+}
+
+impl PayUseCase for Service {
+    async fn prepare_pay(&self, order: OrderId) -> Result<PayOutcome, PayError> { /* ... */ }
+    async fn commit_pay(&self, write: PayOutcome) -> Result<(), PayError> { /* ... */ }
+}
+```
+
+- A service writes each method as an `async fn`. The trait states the future as `Send`, so a
+  handler generic over `PayUseCase` runs on a runtime of several threads, and a method that
+  holds a value that is not `Send` across an `.await` fails to compile.
+- The methods take `&self`, so requests share one service. Hold the pool in it, and no lock
+  across a request.
+- `CommitStore` takes `&mut self`: implement it on the transaction of the call, and call
+  `commit_writes(&mut tx, writes).await`.
+- The generated code names no runtime. The harness runs each call through
+  `ConformancePort::block_on`, which polls on the test's thread. A service on tokio overrides it
+  with its runtime's `block_on`. The test calls `new` once per trace, so share the runtime and
+  the pool across calls (a `static` `OnceLock`).
+- The contracts return `impl Future`, so there is no `dyn PayUseCase`. The generated code then
+  needs Rust 1.75 or later.
+
+Without the key, the contracts are synchronous (`&mut self`). A service on a synchronous driver
+(rusqlite) implements them directly and runs them on `spawn_blocking`. An async service can also
+keep them: write prepare and commit once as async methods of the service, and implement the
+contracts for the test on an adapter that calls `block_on` on those methods. Do not put the
+async service behind a mutex to call it through the synchronous contracts from a handler: that
+serialises every request.
 
 #### The model adapter
 <!-- derived-from ./design/code-check.md#the-black-box-model-adapter -->

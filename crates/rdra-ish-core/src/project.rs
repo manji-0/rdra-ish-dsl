@@ -112,6 +112,9 @@ pub struct CodeTarget {
     pub seal: Option<bool>,
     /// Rust: derive serde's `Serialize` and `Deserialize` on the data types of `domain`.
     pub serde: Option<bool>,
+    /// Rust: the contracts of `domain` are async, `&self` and `Send` futures.
+    #[serde(rename = "async")]
+    pub asynchronous: Option<bool>,
     /// TypeScript: the project's tsconfig that the generated `tsconfig.rdra.json` extends.
     /// Default: `tsconfig.json` in `root`, when it exists.
     pub tsconfig: Option<PathBuf>,

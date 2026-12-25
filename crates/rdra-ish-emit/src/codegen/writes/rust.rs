@@ -272,8 +272,25 @@ fn print_part(domain: &DomainModel, out: &mut String) {
     }
 
     // CommitStore, CommitFailed, and the helper.
+    let asynchronous = domain.port.as_ref().is_some_and(|p| p.asynchronous);
+    let method = |name: &str, param: &str, ok: &str| {
+        let returns = format!("{RESULT}<{ok}, Self::Error>");
+        if asynchronous {
+            format!("fn {name}(&mut self, {param}) -> impl ::core::future::Future<Output = {returns}> + ::core::marker::Send;")
+        } else {
+            format!("fn {name}(&mut self, {param}) -> {returns};")
+        }
+    };
+    let write_row = method("write_row", &format!("write: {row_write}"), "bool");
+    let write_mark = method("write_mark", &format!("write: {mark_write}"), "bool");
+    let record_event = method("record_event", &format!("event: {raised}"), "()");
+    let (async_fn, wait) = if asynchronous {
+        ("async fn", ".await")
+    } else {
+        ("fn", "")
+    };
     out.push_str(&format!(
-        "/// A store that commits a result, inside the transaction of the call: [`{commit}`] calls it\n/// once per write, in order. Each method writes one item only where it is still what it names.\npub trait {store} {{\n    /// The store's own error: a failure of the store, not an answer of the use case.\n    type Error;\n\n    /// Writes the row where it is still what its `expected` names: `Ok(false)`, and nothing\n    /// written, when it is not.\n    ///\n    /// # Errors\n    ///\n    /// The store's error when the store fails.\n    fn write_row(&mut self, write: {row_write}) -> {RESULT}<bool, Self::Error>;\n\n    /// Writes the run mark where the row's mark is still what the step needs: none of the\n    /// use case for a put at step 1, the step before for a later put, the mark's own step for\n    /// a delete. `Ok(false)`, and nothing written, when it is not.\n    ///\n    /// # Errors\n    ///\n    /// The store's error when the store fails.\n    fn write_mark(&mut self, write: {mark_write}) -> {RESULT}<bool, Self::Error>;\n\n    /// Records a raised event.\n    ///\n    /// # Errors\n    ///\n    /// The store's error when the store fails.\n    fn record_event(&mut self, event: {raised}) -> {RESULT}<(), Self::Error>;\n}}\n\n"
+        "/// A store that commits a result, inside the transaction of the call: [`{commit}`] calls it\n/// once per write, in order. Each method writes one item only where it is still what it names.\npub trait {store} {{\n    /// The store's own error: a failure of the store, not an answer of the use case.\n    type Error;\n\n    /// Writes the row where it is still what its `expected` names: `Ok(false)`, and nothing\n    /// written, when it is not.\n    ///\n    /// # Errors\n    ///\n    /// The store's error when the store fails.\n    {write_row}\n\n    /// Writes the run mark where the row's mark is still what the step needs: none of the\n    /// use case for a put at step 1, the step before for a later put, the mark's own step for\n    /// a delete. `Ok(false)`, and nothing written, when it is not.\n    ///\n    /// # Errors\n    ///\n    /// The store's error when the store fails.\n    {write_mark}\n\n    /// Records a raised event.\n    ///\n    /// # Errors\n    ///\n    /// The store's error when the store fails.\n    {record_event}\n}}\n\n"
     ));
     out.push_str(&format!(
         "/// Why [`{commit}`] stopped: the same cases every `<UseCase>Error` has, which it converts\n/// into. Either way the caller rolls the transaction back.\n#[derive(Debug, Clone, PartialEq, Eq)]\npub enum {failed} {{\n    /// A row or a run mark is no longer what the result expects: another call changed it,\n    /// and the use case does not run from the state it left.\n    NotEnabled(NotEnabled),\n    /// The store failed.\n    StoreFailed(StoreFailed),\n}}\n\n"
@@ -291,7 +308,7 @@ fn print_part(domain: &DomainModel, out: &mut String) {
         ));
     }
     out.push_str(&format!(
-        "/// Commits `writes` through `store`: every row, then every run mark, then every event, and\n/// stops at the first row or mark that is no longer what it names. It begins and ends no\n/// transaction: call it inside the transaction of the call, and roll back on an error.\n///\n/// # Errors\n///\n/// `NotEnabled` when a row or a run mark is no longer what the result expects, and\n/// `StoreFailed`, with the store's error as its cause, when the store fails.\npub fn {commit}<S: {store} + ?Sized>(store: &mut S, writes: impl {into}) -> {RESULT}<(), {failed}>\nwhere\n    S::Error: ::core::convert::Into<::std::boxed::Box<dyn ::std::error::Error + ::core::marker::Send + ::core::marker::Sync + 'static>>,\n{{\n    let writes = writes.into_writes();\n    let usecase = writes.usecase;\n    let store_failed = |e: S::Error| {failed}::StoreFailed(StoreFailed::new(usecase, e));\n    let not_enabled = NotEnabled {{ usecase }};\n    for write in writes.rows {{\n        if !store.write_row(write).map_err(store_failed)? {{\n            return {RESULT}::Err({failed}::NotEnabled(not_enabled));\n        }}\n    }}\n    for write in writes.marks {{\n        if !store.write_mark(write).map_err(store_failed)? {{\n            return {RESULT}::Err({failed}::NotEnabled(not_enabled));\n        }}\n    }}\n    for event in writes.events {{\n        store.record_event(event).map_err(store_failed)?;\n    }}\n    {RESULT}::Ok(())\n}}\n\n"
+        "/// Commits `writes` through `store`: every row, then every run mark, then every event, and\n/// stops at the first row or mark that is no longer what it names. It begins and ends no\n/// transaction: call it inside the transaction of the call, and roll back on an error.\n///\n/// # Errors\n///\n/// `NotEnabled` when a row or a run mark is no longer what the result expects, and\n/// `StoreFailed`, with the store's error as its cause, when the store fails.\npub {async_fn} {commit}<S: {store} + ?Sized>(store: &mut S, writes: impl {into}) -> {RESULT}<(), {failed}>\nwhere\n    S::Error: ::core::convert::Into<::std::boxed::Box<dyn ::std::error::Error + ::core::marker::Send + ::core::marker::Sync + 'static>>,\n{{\n    let writes = writes.into_writes();\n    let usecase = writes.usecase;\n    let store_failed = |e: S::Error| {failed}::StoreFailed(StoreFailed::new(usecase, e));\n    let not_enabled = NotEnabled {{ usecase }};\n    for write in writes.rows {{\n        if !store.write_row(write){wait}.map_err(store_failed)? {{\n            return {RESULT}::Err({failed}::NotEnabled(not_enabled));\n        }}\n    }}\n    for write in writes.marks {{\n        if !store.write_mark(write){wait}.map_err(store_failed)? {{\n            return {RESULT}::Err({failed}::NotEnabled(not_enabled));\n        }}\n    }}\n    for event in writes.events {{\n        store.record_event(event){wait}.map_err(store_failed)?;\n    }}\n    {RESULT}::Ok(())\n}}\n\n"
     ));
 }
 

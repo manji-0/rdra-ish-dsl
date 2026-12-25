@@ -9,6 +9,11 @@
   TypeScript, Rust and Go, and the contracts, events, run marks and conformance traces name its
   rows by it. One such entity used to leave the whole model with `No contracts` and no
   `--conformance`. `--adapter`, `--pbt` and `--replay` still refuse the model, now by name.
+- `async = true` in `[code.rust]` makes the generated Rust contracts, `ConformancePort` and
+  `CommitStore` async, on `&self` with `Send` futures, so a service on sqlx or tokio-postgres
+  implements them directly. The harness and the property test run such a service through
+  `ConformancePort::block_on`, which a service on tokio overrides with its runtime's. Without
+  the key the output is as before.
 
 ### Changed
 
