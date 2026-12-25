@@ -23,7 +23,7 @@ relation, and whether a relation crosses systems.
 
    | Annotation | Meaning |
    |---|---|
-   | `@pk`, `@pk(a, b)` | Primary key; a composite one is a valid `relate` target and is checked as a unique set (below) |
+   | `@pk`, `@pk(a, b)` | Primary key; a composite one is a valid `relate` target. One over foreign key, Enum, Bool, or variation columns is checked as a unique set (below) where a use case creates the entity |
    | `@unique`, `@unique(a, b)` | Unique set, checked as `Unique_<Entity>_<columns>` (below) |
    | `@index`, `@index(a, b)` | Index for a read shape |
    | `@check(expr)` | Invariant `Check_<Entity>_<column>_<n>`; a created row must meet it, so give a `@default` or a creating `sets` |
