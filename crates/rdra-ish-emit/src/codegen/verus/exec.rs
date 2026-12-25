@@ -40,7 +40,8 @@ enum Arg {
         ty: String,
         tag: String,
     },
-    /// A state of any of its states (`Loan`), in a dispatcher.
+    /// A state of any of its states (`Loan`): in a dispatcher, and in a function that reads only
+    /// the row's id.
     Sum { name: String },
     /// A record (an entity with no states), which is its own row type.
     Record { name: String },
@@ -77,6 +78,9 @@ impl Ctx<'_> {
             let Some(k) = r.param else { continue };
             let e = self.ent_of_row(&r.entity);
             args[k] = Some(match &e.sum {
+                Some(_) if r.any_state => Arg::Sum {
+                    name: ident(&r.name),
+                },
                 Some(s) => {
                     let (_, tag) =
                         s.variants.iter().find(|(v, _)| *v == r.ty).ok_or_else(|| {
@@ -636,12 +640,38 @@ fn views(ctx: &Ctx) -> String {
                 s.name
             ));
         }
+        let read_in_any_state = |f: &FnDecl| {
+            (f.rows.iter()).any(|r| r.any_state && r.param.is_some() && r.entity == e.id)
+        };
+        if ctx.domain.fns.iter().any(read_in_any_state) {
+            let arms: String = (s.variants.iter())
+                .map(|(_, tag_ident)| format!("        {}::{tag_ident}(x) => x.id,\n", s.name))
+                .collect();
+            out.push_str(&format!(
+                "/// The id of a {}, in whatever state it is.\npub fn {}(x: &{}) -> (r: {})\n    ensures r.0 as int == {}_id(*x)\n{{\n    match x {{\n{arms}    }}\n}}\n\n",
+                e.id,
+                id_fn(e),
+                s.name,
+                e.id_ty,
+                e.snake,
+            ));
+        }
         out.push_str(&format!(
             "pub open spec fn {0}_view(x: {1}) -> {2} {{\n    match x {{\n{arms_view}    }}\n}}\n\npub open spec fn {0}_id(x: {1}) -> int {{\n    match x {{\n{arms_id}    }}\n}}\n\n",
             e.snake, s.name, e.m
         ));
     }
     out
+}
+
+/// The function that reads the id of a row in any state.
+fn id_fn(e: &Ent) -> String {
+    format!("{}_id_of", e.snake)
+}
+
+/// The id of the row `name` in any state, as exec code.
+fn id_of(e: &Ent, name: &str) -> String {
+    format!("{}(&{name})", id_fn(e))
 }
 
 fn tag_value(f: &super::MField, ident_: &str) -> String {
@@ -759,9 +789,16 @@ fn exec_body(
                 Ok(match (arg, r.is_empty()) {
                     (_, false) => (format!("{r}.id.0"), XTy::I64),
                     (Some(Arg::New { input }), _) => (format!("{input}.0"), XTy::I64),
-                    (Some(Arg::Variant { name, .. }), _)
-                    | (Some(Arg::Record { name }), _)
-                    | (Some(Arg::Sum { name }), _) => (format!("{name}.id.0"), XTy::I64),
+                    (Some(Arg::Variant { name, .. }), _) | (Some(Arg::Record { name }), _) => {
+                        (format!("{name}.id.0"), XTy::I64)
+                    }
+                    (Some(Arg::Sum { name }), _) => {
+                        let At::Param(k) = at else {
+                            unreachable!("only a param has an argument");
+                        };
+                        let e = ctx.ent(a.params[usize::from(*k)].entity);
+                        (format!("{}.0", id_of(e, &name)), XTy::I64)
+                    }
                     _ => return Err("the id of a row the function does not take".to_string()),
                 })
             }
@@ -1003,6 +1040,19 @@ fn exec_body(
                             }
                         },
                         Assigned::Input { input, wrap: false } => ident(&f.inputs[*input].name),
+                        Assigned::ParentId {
+                            row,
+                            field: src,
+                            wrap: false,
+                        } if f.row(*row).any_state => {
+                            if src.name != "id" {
+                                return Err(format!(
+                                    "{}: {} of a row in any state is not covered",
+                                    f.name, src.wire
+                                ));
+                            }
+                            id_of(ctx.ent_of_row(&f.row(*row).entity), &row_name(*row))
+                        }
                         Assigned::ParentId {
                             row,
                             field: src,

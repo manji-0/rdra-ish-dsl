@@ -29,6 +29,7 @@ const REQUIRE: &str = "RDRA_REQUIRE_VERUS";
 /// The models the crate verifies, and the BFS check of the port runs on.
 const COVERED: &[&str] = &[
     "crates/rdra-ish-cli/tests/fixtures/verus/library.rdra",
+    "crates/rdra-ish-cli/tests/fixtures/verus/any_state.rdra",
     "samples/formal-verification/quantifier_guard.rdra",
     "samples/formal-verification/counting_rules.rdra",
     "samples/formal-verification/min_card_met.rdra",

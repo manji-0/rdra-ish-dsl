@@ -22,7 +22,8 @@ output may change in any release.
 
 1. Make the model pass `rdra-ish check model/`. `codegen` refuses a model `check` rejects.
    Run `rdra-ish verify model/` for rules that need two rows.
-2. Name the files in `model/rdra.toml`, paths relative to it. Only `domain` is required.
+2. Name the files in `model/rdra.toml`, paths relative to it. `rdra-ish codegen model --init rust`
+   (or `ts`, `go`) writes a table to start from, with `skeletons` (step 5). Only `domain` is required.
    `probe` and `service` enable `build`; `traces` adds the conformance test that `run`
    runs (in Rust it also needs `new`). Go, TypeScript, and every key are in
    `references/contracts.md`. When a use case adds to a column

@@ -550,6 +550,9 @@ pub struct RowParam {
     pub fields: Vec<Field>,
     /// The type's columns that are null in this state (absent from the Rust and Go struct).
     pub always_null: Vec<String>,
+    /// Whether `ty` is the entity's state type and the row may be in any of its states:
+    /// `fields` are the ones every state holds, read through their accessors.
+    pub any_state: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -747,6 +750,37 @@ impl Expr {
                 body.time_cmps()
             }
             _ => Vec::new(),
+        }
+    }
+
+    /// Whether it reads the row `r`.
+    pub fn reads_row(&self, r: usize) -> bool {
+        match self {
+            Expr::Not(x) => x.reads_row(r),
+            Expr::And(xs) | Expr::Or(xs) => xs.iter().any(|x| x.reads_row(r)),
+            Expr::Exists { body, .. } | Expr::Forall { body, .. } | Expr::Count { body, .. } => {
+                body.reads_row(r)
+            }
+            Expr::IsNull { row, .. }
+            | Expr::EnumEq { row, .. }
+            | Expr::BoolEq { row, .. }
+            | Expr::IntCmp { row, .. }
+            | Expr::Ceiling { row, .. }
+            | Expr::TimeCmp {
+                left: TimeOperand::Field { row, .. },
+                ..
+            } => *row == r,
+            Expr::KeyEq { child, parent, .. } => *child == r || *parent == r,
+            Expr::True
+            | Expr::False
+            | Expr::InputIsNull { .. }
+            | Expr::InputEnumEq { .. }
+            | Expr::InputBoolEq { .. }
+            | Expr::InputCeiling { .. }
+            | Expr::TimeCmp {
+                left: TimeOperand::Input { .. },
+                ..
+            } => false,
         }
     }
 

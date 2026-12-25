@@ -374,9 +374,8 @@ pub(super) fn key_of(key: &RowKey, read: impl Fn(&Field) -> String) -> String {
     )
 }
 
-/// Whether the id `key` of the row at `place` is not the id at `id`.
-fn key_differs(key: &RowKey, place: &str, id: &str) -> String {
-    let read = |f: &Field| format!("{place}.{}", ident(&f.name));
+/// Whether the id `key` of the row whose columns `read` spells is not the id at `id`.
+fn key_differs(key: &RowKey, read: impl Fn(&Field) -> String, id: &str) -> String {
     match key.column() {
         Some(f) => format!("{} != {id}", read(f)),
         None => key
@@ -1430,6 +1429,22 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
     use super::snake;
     let error = domain.error_name(&f.usecase);
     let row = |r: usize| ident(&f.row(r).name);
+    // A column of a row, and a copy of it.
+    let read = |r: usize, field: &Field| {
+        let name = ident(&field.name);
+        if f.row(r).any_state {
+            format!("*{}.{name}()", row(r))
+        } else {
+            format!("{}.{name}", row(r))
+        }
+    };
+    let copied = |r: usize, field: &Field| {
+        let place = read(r, field);
+        match clone_of(domain, &field.ty) {
+            "" => place,
+            clone => format!("{}{clone}", place.trim_start_matches('*')),
+        }
+    };
     let input = |i: usize| ident(&f.inputs[i].name);
     let compared_input = |i: usize| (input(i), f.inputs[i].wrapped);
     let invalid = |reason: &str| invalid_argument(domain, f, reason);
@@ -1443,10 +1458,7 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
                 parent_field,
                 message,
             } => {
-                let (c, p) = (
-                    format!("{}.{}", row(*child), ident(&child_field.name)),
-                    format!("{}.{}", row(*parent), ident(&parent_field.name)),
-                );
+                let (c, p) = (read(*child, child_field), read(*parent, parent_field));
                 let differs = if child_field.nullable {
                     format!(
                         "{} != {OPTION}::Some({})",
@@ -1473,7 +1485,11 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
                     .as_ref()
                     .map_or_else(String::new, |e| ident(&e.name));
                 (
-                    key_differs(key, &row(*r), &format!("{ev}.{}", ident(event_field))),
+                    key_differs(
+                        key,
+                        |f| read(*r, f),
+                        &format!("{ev}.{}", ident(event_field)),
+                    ),
                     message,
                 )
             }
@@ -1485,7 +1501,7 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
             } => (
                 key_differs(
                     key,
-                    &row(*r),
+                    |f| read(*r, f),
                     &format!("{}.id", ident(&f.marks_in[*mark].name)),
                 ),
                 message,
@@ -1514,14 +1530,7 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
             ));
     }
     let part = |s: &super::ir::MarkSource| match s {
-        super::ir::MarkSource::Row { row: r, field } => {
-            format!(
-                "{}.{}{}",
-                row(*r),
-                ident(&field.name),
-                clone_of(domain, &field.ty)
-            )
-        }
+        super::ir::MarkSource::Row { row: r, field } => copied(*r, field),
         super::ir::MarkSource::Input(i) => {
             let clone = match &f.inputs[*i].ty {
                 InputType::Value(ty) => clone_of(domain, ty),
@@ -1645,9 +1654,12 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
                             field,
                             wrap: w,
                         } => {
-                            let clone = clone_of(domain, &field.ty);
-                            let read = format!("{}.{}{clone}", row(*r), ident(&field.name));
-                            let v = rewrap(read, field.nullable, field.wrapped, target.wrapped);
+                            let v = rewrap(
+                                copied(*r, field),
+                                field.nullable,
+                                field.wrapped,
+                                target.wrapped,
+                            );
                             wrap(v, *w)
                         }
                         Assigned::Switch {

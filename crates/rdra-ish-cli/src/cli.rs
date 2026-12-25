@@ -413,6 +413,15 @@ pub(crate) enum Commands {
         /// outside the model; exit 1). The last line is `verdict: service|core|outside`
         #[arg(long, value_name = "CASE", conflicts_with_all = ["lang", "code", "probe", "out", "check", "conformance", "seal", "no_seal", "verus", "adapter", "pbt", "allow_failing", "buc", "usecase", "entity", "event"])]
         replay: Option<PathBuf>,
+        /// Generate nothing: write a `[code.<lang>]` table to rdra.toml (a new one beside the
+        /// model where there is none) with a path for each file --code writes, and print what to
+        /// run next. Refuses a table that is there, and paths that hold a file
+        #[arg(long, value_name = "LANG", conflicts_with_all = ["lang", "code", "probe", "out", "check", "conformance", "seal", "no_seal", "verus", "adapter", "pbt", "replay", "allow_failing", "format", "package", "buc", "usecase", "entity", "event"])]
+        init: Option<CodegenLang>,
+        /// With --init: the directory of the service, which holds its Cargo.toml, go.mod or
+        /// package.json. Default: the nearest one from the model's directory up
+        #[arg(long, value_name = "DIR", requires = "init")]
+        into: Option<PathBuf>,
     },
     /// Check that the model refines the model its `refines(...)` block names: every initial
     /// state maps to an initial state of that model, and every reachable step to a step of the

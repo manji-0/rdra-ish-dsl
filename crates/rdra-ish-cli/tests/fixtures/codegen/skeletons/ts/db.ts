@@ -53,6 +53,11 @@ export const table = <Id extends number, Row extends { readonly id: Id }, From>(
   return {
     load: async (id: Id) => ok(load(id)),
     all: async () => ok(all()),
+    nextId: async () => {
+      // The deleted ids count too: `insert` refuses them.
+      const ids = [...tx.rows.keys(), ...tx.gone].filter((k) => k.startsWith(`${name} `)).map((k) => Number(k.slice(name.length)));
+      return ok((Math.max(0, ...ids) + (fault === "taken-id" ? 0 : 1)) as Id);
+    },
     where: async (keep: (row: Row) => boolean) => ok(all().filter(keep)),
     insert: async (row: Row) => {
       const free = load(row.id) === null && !tx.gone.has(key(row.id));

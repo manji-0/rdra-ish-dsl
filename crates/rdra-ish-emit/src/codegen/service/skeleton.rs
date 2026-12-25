@@ -4,12 +4,17 @@
 //! changes none, so each holds only what its owner fills in. A function nobody has written yet
 //! fails as the unimplemented port does, which `check --code` counts.
 
+mod database;
+mod memory;
+mod statements;
+
 use std::collections::BTreeSet;
 
 use super::super::go;
 use super::super::ir::DomainModel;
 use super::super::{one_line, rust as rs, snake, string_literal, ts, Lang};
-use super::{name, ActionPlan, EntityStore, Member};
+use super::{name, ActionPlan, EntityStore, Member, Service};
+use crate::sql::{Dialect, StoreTables};
 
 /// The first line of a skeleton, before what it is for.
 pub const HEADER: &str = "Written once by rdra-ish codegen for ";
@@ -20,10 +25,25 @@ pub struct SkeletonBinding {
     /// The generated code: an import specifier (TypeScript), `crate::domain` (Rust), or an
     /// import path (Go).
     pub module: String,
+    /// TypeScript: the module `db` imports, which has the harness too.
+    pub harness: String,
     /// Go: the name in the generated package's `package` clause.
     pub package: String,
     /// Go: the package of the skeletons.
     pub own_package: String,
+    pub stores: Stores,
+}
+
+/// What the stores are over.
+#[derive(Clone, Debug, Default)]
+pub enum Stores {
+    /// A database library of the project's: a file per store, to fill in.
+    #[default]
+    ByHand,
+    /// Generated, over the memory of the process.
+    Memory,
+    /// Generated, over the tables `export --kind sql` writes.
+    Database(StoreTables),
 }
 
 /// One file of the skeletons' directory.
@@ -66,23 +86,27 @@ pub fn skeletons(lang: Lang, domain: &DomainModel, binding: &SkeletonBinding) ->
     };
     // The stores first: `db` names their modules.
     let db = files.claim("db");
-    let runs = (domain.keeps_runs()).then(|| files.claim("run_store"));
-    let mut stores: Vec<(String, Option<&EntityStore<'_>>)> = Vec::new();
-    for e in &service.entities {
-        let stem = files.claim(&format!("{}_store", snake(&e.port.entity)));
-        let about = format!("the store of {}", e.port.entity);
-        let text = printer.store(e, &about);
-        files.push(&stem, &e.port.entity, about, text);
-        stores.push((stem, Some(e)));
-    }
-    if let Some(stem) = runs {
-        let about = "the run marks and the events".to_string();
-        let text = printer.runs(&about);
-        files.push(&stem, "Runs", about, text);
-        stores.push((stem, None));
-    }
     let about = "the database".to_string();
-    let text = printer.db(&stores, service.port.harness, &about);
+    let harness = service.port.harness;
+    let (generated, text) = match &binding.stores {
+        Stores::ByHand => {
+            let stores = by_hand(&mut files, printer, domain, &service);
+            (None, printer.db(&stores, harness, &about))
+        }
+        Stores::Memory => (
+            Some(printer.memory_stores(&service)),
+            printer.memory_database(harness, &about),
+        ),
+        Stores::Database(tables) => (
+            Some(printer.database_stores(&service, tables)),
+            printer.database(tables.dialect, harness, &about),
+        ),
+    };
+    if let Some(text) = generated {
+        let stem = files.claim("stores");
+        files.push(&stem, "Stores", "the stores".to_string(), text);
+        files.generated();
+    }
     files.push(&db, "Db", about, text);
     for a in service.actions.iter().filter(|a| a.open()) {
         let stem = files.claim(&snake(&a.method.name));
@@ -109,6 +133,32 @@ pub fn skeletons(lang: Lang, domain: &DomainModel, binding: &SkeletonBinding) ->
         });
     }
     files.out
+}
+
+/// The stores that are written by hand: each one's module with its entity, `None` for the run
+/// marks' and events'.
+fn by_hand<'s, 'd>(
+    files: &mut Files,
+    printer: &dyn Printer,
+    domain: &DomainModel,
+    service: &'s Service<'d>,
+) -> Vec<(String, Option<&'s EntityStore<'d>>)> {
+    let runs = (domain.keeps_runs()).then(|| files.claim("run_store"));
+    let mut stores: Vec<(String, Option<&EntityStore<'_>>)> = Vec::new();
+    for e in &service.entities {
+        let stem = files.claim(&format!("{}_store", snake(&e.port.entity)));
+        let about = format!("the store of {}", e.port.entity);
+        let text = printer.store(e, &about);
+        files.push(&stem, &e.port.entity, about, text);
+        stores.push((stem, Some(e)));
+    }
+    if let Some(stem) = runs {
+        let about = "the run marks and the events".to_string();
+        let text = printer.runs(&about);
+        files.push(&stem, "Runs", about, text);
+        stores.push((stem, None));
+    }
+    stores
 }
 
 struct Files {
@@ -151,6 +201,11 @@ impl Files {
             text,
             generated: false,
         });
+    }
+
+    /// The last file is written again on every run.
+    fn generated(&mut self) {
+        self.out.last_mut().expect("a file").generated = true;
     }
 }
 
@@ -216,6 +271,12 @@ trait Printer {
         about: &str,
     ) -> String;
     fn action(&self, a: &ActionPlan<'_>, about: &str) -> String;
+    /// The generated stores, over the memory of the process, and `db` over them, complete.
+    fn memory_stores(&self, service: &Service<'_>) -> String;
+    fn memory_database(&self, harness: bool, about: &str) -> String;
+    /// The generated stores, over `tables`, and `db` over a driver of the dialect, complete.
+    fn database_stores(&self, service: &Service<'_>, tables: &StoreTables) -> String;
+    fn database(&self, dialect: Dialect, harness: bool, about: &str) -> String;
 }
 
 fn header(about: &str) -> String {
@@ -352,7 +413,15 @@ impl TypeScript<'_> {
         )
     }
 
-    fn file(&self, about: &str, siblings: &str, body: &str) -> String {
+    /// A file that is written on every run: `first` is its first line.
+    fn generated_file(&self, first: &str, body: &str) -> String {
+        let text = self.file(&self.binding.module, "", "", body);
+        let (_, rest) = text.split_once('\n').expect("a first line");
+        format!("// {first}\n{rest}")
+    }
+
+    /// `module`: the generated module it imports from.
+    fn file(&self, module: &str, about: &str, siblings: &str, body: &str) -> String {
         let (body, names) = resolve(body, "");
         // A name used as a value is a function or a constant: the types start uppercase.
         let names: Vec<String> = names
@@ -365,7 +434,7 @@ impl TypeScript<'_> {
                 }
             })
             .collect();
-        let from = format!(" }} from {};", string_literal(&self.binding.module));
+        let from = format!(" }} from {};", string_literal(module));
         format!(
             "// {}\n{}{siblings}\n{}",
             header(about),
@@ -410,6 +479,22 @@ fn ts_store(e: Option<&EntityStore<'_>>) -> String {
 const TS_DB: &str = "import type { DbError, Tx } from \"./db.ts\";\n";
 
 impl Printer for TypeScript<'_> {
+    fn memory_stores(&self, service: &Service<'_>) -> String {
+        self.memory_stores(service)
+    }
+
+    fn memory_database(&self, harness: bool, about: &str) -> String {
+        self.memory_database(harness, about)
+    }
+
+    fn database_stores(&self, service: &Service<'_>, tables: &StoreTables) -> String {
+        self.database_stores(service, tables)
+    }
+
+    fn database(&self, dialect: Dialect, harness: bool, about: &str) -> String {
+        self.database(dialect, harness, about)
+    }
+
     fn store(&self, e: &EntityStore<'_>, about: &str) -> String {
         let body = self.members(
             &ts_store(Some(e)),
@@ -417,7 +502,7 @@ impl Printer for TypeScript<'_> {
             &super::ts::store_members(e),
             &format!("Reads and writes the {} rows in `tx`.", e.port.entity),
         );
-        self.file(about, TS_DB, &body)
+        self.file(&self.binding.module, about, TS_DB, &body)
     }
 
     fn runs(&self, about: &str) -> String {
@@ -427,7 +512,7 @@ impl Printer for TypeScript<'_> {
             &super::ts::run_members(self.domain),
             "Keeps the run marks and the raised events in `tx`.",
         );
-        self.file(about, TS_DB, &body)
+        self.file(&self.binding.module, about, TS_DB, &body)
     }
 
     fn db(
@@ -469,7 +554,7 @@ impl Printer for TypeScript<'_> {
                 d(&ts::fn_name(&name(self.domain, "ServicePort")))
             ));
         }
-        self.file(about, &siblings, &out)
+        self.file(&self.binding.harness, about, &siblings, &out)
     }
 
     fn action(&self, a: &ActionPlan<'_>, about: &str) -> String {
@@ -489,17 +574,30 @@ impl Printer for TypeScript<'_> {
             params.push_str(&format!(", args: {}", typed(&ts::args_type(&args))));
             pass.push_str(", args");
         }
+        let given = values(super::ts::value_args(a), a, "    ");
+        let written = if a.all_numbered() {
+            // Complete as it is: nothing is left to the caller.
+            format!("async () => {{\n    // Every value may be left out. An error of your own (add it to the return type) refuses the call.\n{given}    return {{ ok: true, value: {{}} }};\n  }}")
+        } else {
+            format!(
+                "async (context, stores) => {{\n    // Return {{ ok: true, value: {{ .. }} }} with what the model leaves open, or an error of your own\n    // (add it to the return type) to refuse the call:\n{given}    return {};\n  }}",
+                self.unwritten(&m.name, &["context", "stores"])
+            )
+        };
         let body = format!(
-            "/** {} */\nexport function {}({params}): Promise<{}<{}, {}>> {{\n  return {execute}({pass}, async (context, stores) => {{\n    // Return {{ ok: true, value: {{ .. }} }} with what the model leaves open, or an error of your own\n    // (add it to the return type) to refuse the call:\n{}    return {};\n  }});\n}}\n",
+            "/** {} */\nexport function {}({params}): Promise<{}<{}, {}>> {{\n  return {execute}({pass}, {written});\n}}\n",
             titled(a),
             ts::fn_name(&m.name),
             d("Result"),
             d(&m.write),
-            d(&a.contract.error),
-            values(super::ts::value_args(a), a, "    "),
-            self.unwritten(&m.name, &["context", "stores"])
+            d(&a.contract.error)
         );
-        self.file(about, "import type { DbError } from \"./db.ts\";\n", &body)
+        self.file(
+            &self.binding.module,
+            about,
+            "import type { DbError } from \"./db.ts\";\n",
+            &body,
+        )
     }
 }
 
@@ -519,6 +617,13 @@ impl Rust<'_> {
 
     fn name(&self, base: &str) -> String {
         d(&name(self.domain, base))
+    }
+
+    /// A file that is written on every run: `first` is its first line, `about` its module's.
+    fn generated_file(&self, first: &str, about: &str, uses: &str, body: &str) -> String {
+        let text = self.file("", uses, body);
+        let (_, rest) = text.split_once("\n\n").expect("a first line");
+        format!("// {first}\n//! {about}\n\n{rest}")
     }
 
     fn file(&self, about: &str, siblings: &str, body: &str) -> String {
@@ -594,6 +699,22 @@ fn rs_head(fun: &str, params: &[String], returns: &str) -> String {
 const RS_DB: &str = "use super::db::{DbError, Tx};\n";
 
 impl Printer for Rust<'_> {
+    fn memory_stores(&self, service: &Service<'_>) -> String {
+        self.memory_stores(service)
+    }
+
+    fn memory_database(&self, harness: bool, about: &str) -> String {
+        self.memory_database(harness, about)
+    }
+
+    fn database_stores(&self, service: &Service<'_>, tables: &StoreTables) -> String {
+        self.database_stores(service, tables)
+    }
+
+    fn database(&self, dialect: Dialect, harness: bool, about: &str) -> String {
+        self.database(dialect, harness, about)
+    }
+
     fn store(&self, e: &EntityStore<'_>, about: &str) -> String {
         let cx = super::rust::cx(self.domain).expect("a skeleton is of a service");
         let body = self.members(&d(&cx.store_name(e)), &cx.store_members(e));
@@ -671,22 +792,37 @@ impl Printer for Rust<'_> {
         let error = d(&a.contract.error);
         // An argument a line where rustfmt breaks the call: from 60 columns of arguments, or over
         // 98 of the line.
-        let given_to = format!("{pass}, {closure}|cx, tx| {{");
+        let bound = if a.all_numbered() { "_, _" } else { "cx, tx" };
+        let given_to = format!("{pass}, {closure}|{bound}| {{");
         let call = format!("    {execute}({given_to}");
         let width = |s: &str| s.replace([OPEN, CLOSE], "").len();
         let broken = width(&given_to) >= 60 || width(&call) > 98;
         let (call, indent, end) = if broken {
             let args = pass.replace(", ", ",\n        ");
             (
-                format!("    {execute}(\n        {args},\n        {closure}|cx, tx| {{"),
+                format!("    {execute}(\n        {args},\n        {closure}|{bound}| {{"),
                 "            ",
                 "        },\n    )",
             )
         } else {
             (call, "        ", "    })")
         };
+        let values_ty = name(self.domain, &format!("{}Values", m.name));
+        let given = values(given, a, indent);
+        let written = if a.all_numbered() {
+            // Complete as it is: nothing is left to the caller.
+            let fields: String = (a.numbered.iter())
+                .map(|n| format!("{indent}    {}: None,\n", rs::ident(n.input)))
+                .collect();
+            format!(
+                "{indent}// Every value may be left out. An error refuses the call.\n{given}{indent}Ok({} {{\n{fields}{indent}}})\n",
+                d(&values_ty)
+            )
+        } else {
+            format!("{indent}// Return Ok({values_ty} {{ .. }}) with what the model leaves open, or an error to refuse the call:\n{given}{indent}let _ = (cx, tx);\n{indent}{RS_UNWRITTEN}\n")
+        };
         let body = format!(
-            "/// {}\n///\n/// # Errors\n///\n/// The use case's, or your own: return any error that is `From<{}>`.\n{}{call}\n{indent}// Return Ok({} {{ .. }}) with what the model leaves open, or an error to refuse the call:\n{}{indent}let _ = (cx, tx);\n{indent}{RS_UNWRITTEN}\n{end}{wait}\n}}\n",
+            "/// {}\n///\n/// # Errors\n///\n/// The use case's, or your own: return any error that is `From<{}>`.\n{}{call}\n{written}{end}{wait}\n}}\n",
             titled(a),
             a.contract.error,
             rs_head(
@@ -694,8 +830,6 @@ impl Printer for Rust<'_> {
                 &params,
                 &format!("Result<{}, {error}>", d(&m.write)),
             ),
-            name(self.domain, &format!("{}Values", m.name)),
-            values(given, a, indent),
         );
         self.file(about, "use super::db::Database;\n", &body)
     }
@@ -718,10 +852,22 @@ impl Go<'_> {
     }
 
     fn file(&self, about: &str, body: &str) -> String {
+        self.file_with(&header(about), &["context"], body)
+    }
+
+    /// `first`: the first line; `std`: the packages of Go's own library it uses.
+    fn file_with(&self, first: &str, std: &[&str], body: &str) -> String {
+        self.file_over(first, std, &[], body)
+    }
+
+    /// `driver`: the import lines of a database library.
+    fn file_over(&self, first: &str, std: &[&str], driver: &[&str], body: &str) -> String {
         let SkeletonBinding {
             module,
             package,
             own_package,
+            harness: _,
+            stores: _,
         } = self.binding;
         let (body, _) = resolve(body, &format!("{package}."));
         let alias = if module.rsplit('/').next() == Some(package) {
@@ -729,9 +875,15 @@ impl Go<'_> {
         } else {
             format!("{package} ")
         };
+        let mut std: String = std.iter().map(|p| format!("\t\"{p}\"\n")).collect();
+        if !std.is_empty() {
+            std.push('\n');
+        }
+        if !driver.is_empty() {
+            std.push_str(&format!("{}\n\n", driver.join("\n")));
+        }
         format!(
-            "// {}\n\npackage {own_package}\n\nimport (\n\t\"context\"\n\n{}\n{}",
-            header(about),
+            "// {first}\n\npackage {own_package}\n\nimport (\n{std}{}\n{}",
             go::import_group([(module.as_str(), alias)]),
             body.trim_end()
         )
@@ -740,13 +892,14 @@ impl Go<'_> {
     fn members(&self, ty: &str, members: &[Member], line: &str) -> String {
         let mut out = format!("// {ty} {line}\ntype {ty} struct{{ tx Tx }}\n");
         for m in members {
-            let none = match m.ok.chars().next() {
-                None => String::new(),
-                Some('*' | '[') => "nil, ".to_string(),
-                Some(_) => "false, ".to_string(),
+            let (declared, none) = match m.ok.as_str() {
+                "" => (String::new(), ""),
+                "bool" => (String::new(), "false, "),
+                ok if ok.starts_with(['*', '[']) => (String::new(), "nil, "),
+                id => (format!("\tvar none {}\n", typed(id)), "none, "),
             };
             out.push_str(&format!(
-                "\n{}func (s {ty}) {}{} {{\n\treturn {none}{}\n}}\n",
+                "\n{}func (s {ty}) {}{} {{\n{declared}\treturn {none}{}\n}}\n",
                 go::comment(&format!("{} {}", m.name, m.doc), ""),
                 m.name,
                 typed(&super::go::signature(m)),
@@ -763,9 +916,34 @@ fn go_store(e: Option<&EntityStore<'_>>) -> String {
 }
 
 /// The names `db.go` declares, which no action's function may take.
-const GO_DB: [&str; 5] = ["Tx", "Database", "TestDatabase", "Port", "NewTestPort"];
+const GO_DB: [&str; 8] = [
+    "Tx",
+    "Database",
+    "TestDatabase",
+    "Port",
+    "NewTestPort",
+    "NewDatabase",
+    "Open",
+    "StoreTables",
+];
 
 impl Printer for Go<'_> {
+    fn memory_stores(&self, service: &Service<'_>) -> String {
+        self.memory_stores(service)
+    }
+
+    fn memory_database(&self, harness: bool, about: &str) -> String {
+        self.memory_database(harness, about)
+    }
+
+    fn database_stores(&self, service: &Service<'_>, tables: &StoreTables) -> String {
+        self.database_stores(service, tables)
+    }
+
+    fn database(&self, dialect: Dialect, harness: bool, about: &str) -> String {
+        self.database(dialect, harness, about)
+    }
+
     fn store(&self, e: &EntityStore<'_>, about: &str) -> String {
         let cx = super::go::cx(self.domain).expect("a skeleton is of a service");
         let line = format!("reads and writes the {} rows in tx.", e.port.entity);
@@ -858,14 +1036,22 @@ impl Printer for Go<'_> {
                 )
             })
             .collect();
+        let new_values = self.name(&format!("New{}Values", m.name));
+        let given = values(given, a, "\t\t");
+        let written = if a.all_numbered() {
+            // Complete as it is: nothing is left to the caller.
+            format!("\t\t// Every value may be left out. An error of your own refuses the call.\n{given}\t\treturn {new_values}(), nil\n")
+        } else {
+            format!(
+                "\t\t// Return {new_values}(..) with what the model leaves open, or an error of your own to refuse the call:\n{given}\t\treturn {values_ty}{{}}, {}\n",
+                self.unwritten()
+            )
+        };
         let body = format!(
-            "// {function} runs {}.\nfunc {function}({params}) ({}, error) {{\n\treturn {execute}({pass}, func(ctx context.Context, cx {context}, stores {}) ({values_ty}, error) {{\n\t\t// Return {}(..) with what the model leaves open, or an error of your own to refuse the call:\n{}\t\treturn {values_ty}{{}}, {}\n\t}})\n}}\n",
+            "// {function} runs {}.\nfunc {function}({params}) ({}, error) {{\n\treturn {execute}({pass}, func(ctx context.Context, cx {context}, stores {}) ({values_ty}, error) {{\n{written}\t}})\n}}\n",
             titled(a),
             d(&m.write),
             self.name("Stores"),
-            self.name(&format!("New{}Values", m.name)),
-            values(given, a, "\t\t"),
-            self.unwritten()
         );
         self.file(about, &body)
     }

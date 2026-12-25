@@ -6,5 +6,9 @@ pub fn ship2(
     order: OrderId,
     shipment_id: ShipmentId,
 ) -> Result<Ship2Result, ShipError> {
-    execute_ship2(db, order, |_, _| Ok(Ship2Values { shipment_id }))
+    execute_ship2(db, order, |_, _| {
+        Ok(Ship2Values {
+            shipment_id: Some(shipment_id),
+        })
+    })
 }

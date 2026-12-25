@@ -2137,9 +2137,9 @@ pub fn class(func: FuncReturn) -> ::core::result::Result<ClassResult, ClassError
     })
 }
 
-/// What `new_from_new` returns.
+/// What `new` returns.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NewFromNewResult {
+pub struct NewResult {
     /// The row `match` to write.
     pub r#match: MatchNew,
     /// What `match` must still be when it is written.
@@ -2149,8 +2149,8 @@ pub struct NewFromNewResult {
 /// New (New).
 /// One run of the use case, from the states of the arguments' types. It requires what `New` requires and writes what it writes; the values the model leaves open are the inputs.
 #[allow(clippy::too_many_arguments)] // one argument per row and input of the use case
-pub fn new_from_new(parent_function: Function, parent_func: FuncNew, parent_mod: Mod, match_id: MatchId, match_type: ::std::string::String, match_new: ::std::string::String, match_func: ::std::string::String, match_self: ::std::string::String, match_crate: ::std::string::String, match_super: ::std::string::String, match_kind: Kind) -> ::core::result::Result<NewFromNewResult, NewError> {
-    ::core::result::Result::Ok(NewFromNewResult {
+pub fn new(parent_function: Function, parent_func: Func, parent_mod: Mod, match_id: MatchId, match_type: ::std::string::String, match_new: ::std::string::String, match_func: ::std::string::String, match_self: ::std::string::String, match_crate: ::std::string::String, match_super: ::std::string::String, match_kind: Kind) -> ::core::result::Result<NewResult, NewError> {
+    ::core::result::Result::Ok(NewResult {
         r#match: MatchNew {
             id: match_id,
             r#type: match_type,
@@ -2162,71 +2162,7 @@ pub fn new_from_new(parent_function: Function, parent_func: FuncNew, parent_mod:
             super_: match_super,
             kind_: match_kind,
             function_id: parent_function.id,
-            func_id: parent_func.id,
-            mod_id: parent_mod.id,
-        },
-        match_expected: ExpectedSource::Absent,
-    })
-}
-
-/// What `new_from_return` returns.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NewFromReturnResult {
-    /// The row `match` to write.
-    pub r#match: MatchNew,
-    /// What `match` must still be when it is written.
-    pub match_expected: ExpectedSource,
-}
-
-/// New (New).
-/// One run of the use case, from the states of the arguments' types. It requires what `New` requires and writes what it writes; the values the model leaves open are the inputs.
-#[allow(clippy::too_many_arguments)] // one argument per row and input of the use case
-pub fn new_from_return(parent_function: Function, parent_func: FuncReturn, parent_mod: Mod, match_id: MatchId, match_type: ::std::string::String, match_new: ::std::string::String, match_func: ::std::string::String, match_self: ::std::string::String, match_crate: ::std::string::String, match_super: ::std::string::String, match_kind: Kind) -> ::core::result::Result<NewFromReturnResult, NewError> {
-    ::core::result::Result::Ok(NewFromReturnResult {
-        r#match: MatchNew {
-            id: match_id,
-            r#type: match_type,
-            default: 0,
-            new: match_new,
-            func: match_func,
-            self_: match_self,
-            crate_: match_crate,
-            super_: match_super,
-            kind_: match_kind,
-            function_id: parent_function.id,
-            func_id: parent_func.id,
-            mod_id: parent_mod.id,
-        },
-        match_expected: ExpectedSource::Absent,
-    })
-}
-
-/// What `new_from_func` returns.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NewFromFuncResult {
-    /// The row `match` to write.
-    pub r#match: MatchNew,
-    /// What `match` must still be when it is written.
-    pub match_expected: ExpectedSource,
-}
-
-/// New (New).
-/// One run of the use case, from the states of the arguments' types. It requires what `New` requires and writes what it writes; the values the model leaves open are the inputs.
-#[allow(clippy::too_many_arguments)] // one argument per row and input of the use case
-pub fn new_from_func(parent_function: Function, parent_func: FuncFunc, parent_mod: Mod, match_id: MatchId, match_type: ::std::string::String, match_new: ::std::string::String, match_func: ::std::string::String, match_self: ::std::string::String, match_crate: ::std::string::String, match_super: ::std::string::String, match_kind: Kind) -> ::core::result::Result<NewFromFuncResult, NewError> {
-    ::core::result::Result::Ok(NewFromFuncResult {
-        r#match: MatchNew {
-            id: match_id,
-            r#type: match_type,
-            default: 0,
-            new: match_new,
-            func: match_func,
-            self_: match_self,
-            crate_: match_crate,
-            super_: match_super,
-            kind_: match_kind,
-            function_id: parent_function.id,
-            func_id: parent_func.id,
+            func_id: *parent_func.id(),
             mod_id: parent_mod.id,
         },
         match_expected: ExpectedSource::Absent,
@@ -2701,32 +2637,6 @@ pub fn run_class(func: Func) -> ::core::result::Result<ClassOutcome, ClassError>
     }
 }
 
-/// What `run_new` returns when the use case runs.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum NewOutcome {
-    /// `new_from_new` ran.
-    FromNew(NewFromNewResult),
-    /// `new_from_return` ran.
-    FromReturn(NewFromReturnResult),
-    /// `new_from_func` ran.
-    FromFunc(NewFromFuncResult),
-}
-
-/// Runs New from whatever states its rows are in: the transition function of those states.
-///
-/// # Errors
-///
-/// `NotEnabled` when the rows are in states it does not run from, and what the transition
-/// function returns.
-#[allow(clippy::too_many_arguments)] // one argument per row and input of the use case
-pub fn run_new(parent_function: Function, parent_func: Func, parent_mod: Mod, match_id: MatchId, match_type: ::std::string::String, match_new: ::std::string::String, match_func: ::std::string::String, match_self: ::std::string::String, match_crate: ::std::string::String, match_super: ::std::string::String, match_kind: Kind) -> ::core::result::Result<NewOutcome, NewError> {
-    match (parent_function, parent_func, parent_mod,) {
-        (parent_function, Func::New(parent_func), parent_mod,) => new_from_new(parent_function, parent_func, parent_mod, match_id, match_type, match_new, match_func, match_self, match_crate, match_super, match_kind).map(NewOutcome::FromNew),
-        (parent_function, Func::Return(parent_func), parent_mod,) => new_from_return(parent_function, parent_func, parent_mod, match_id, match_type, match_new, match_func, match_self, match_crate, match_super, match_kind).map(NewOutcome::FromReturn),
-        (parent_function, Func::Func(parent_func), parent_mod,) => new_from_func(parent_function, parent_func, parent_mod, match_id, match_type, match_new, match_func, match_self, match_crate, match_super, match_kind).map(NewOutcome::FromFunc),
-    }
-}
-
 // ── Commit: what a result writes ──
 
 /// A row of any entity, as a store holds it: the case names the entity.
@@ -2974,35 +2884,7 @@ impl IntoWrites for ClassResult {
     }
 }
 
-impl IntoWrites for NewFromNewResult {
-    fn into_writes(self) -> Writes {
-        let row_0 = Match::from(self.r#match).into_row();
-        Writes {
-            usecase: "New",
-            rows: ::std::vec![
-                RowWrite::Put { id: StoredId::Match(row_0.id), row: StoredRow::Match(row_0), expected: self.match_expected },
-            ],
-            marks: ::std::vec::Vec::new(),
-            events: ::std::vec::Vec::new(),
-        }
-    }
-}
-
-impl IntoWrites for NewFromReturnResult {
-    fn into_writes(self) -> Writes {
-        let row_0 = Match::from(self.r#match).into_row();
-        Writes {
-            usecase: "New",
-            rows: ::std::vec![
-                RowWrite::Put { id: StoredId::Match(row_0.id), row: StoredRow::Match(row_0), expected: self.match_expected },
-            ],
-            marks: ::std::vec::Vec::new(),
-            events: ::std::vec::Vec::new(),
-        }
-    }
-}
-
-impl IntoWrites for NewFromFuncResult {
+impl IntoWrites for NewResult {
     fn into_writes(self) -> Writes {
         let row_0 = Match::from(self.r#match).into_row();
         Writes {
@@ -3082,16 +2964,6 @@ impl IntoWrites for ClassOutcome {
     fn into_writes(self) -> Writes {
         match self {
             Self::Ran(r) => r.into_writes(),
-        }
-    }
-}
-
-impl IntoWrites for NewOutcome {
-    fn into_writes(self) -> Writes {
-        match self {
-            Self::FromNew(r) => r.into_writes(),
-            Self::FromReturn(r) => r.into_writes(),
-            Self::FromFunc(r) => r.into_writes(),
         }
     }
 }
@@ -3423,9 +3295,9 @@ impl<T: UnimplementedClassUseCase> ClassUseCase for T {
 pub trait NewUseCase {
     /// Loads the rows of New (the action New) and runs it, writing nothing.
     #[allow(clippy::too_many_arguments)] // one argument per row and input of the use case
-    fn prepare_new(&mut self, parent_function: FunctionId, parent_func: FuncId, parent_mod: ModId, match_id: MatchId, match_type: ::std::string::String, match_new: ::std::string::String, match_func: ::std::string::String, match_self: ::std::string::String, match_crate: ::std::string::String, match_super: ::std::string::String, match_kind: Kind) -> ::core::result::Result<NewOutcome, NewError>;
+    fn prepare_new(&mut self, parent_function: FunctionId, parent_func: FuncId, parent_mod: ModId, match_id: MatchId, match_type: ::std::string::String, match_new: ::std::string::String, match_func: ::std::string::String, match_self: ::std::string::String, match_crate: ::std::string::String, match_super: ::std::string::String, match_kind: Kind) -> ::core::result::Result<NewResult, NewError>;
     /// Stores what `prepare_new` returned in one transaction.
-    fn commit_new(&mut self, write: NewOutcome) -> ::core::result::Result<(), NewError>;
+    fn commit_new(&mut self, write: NewResult) -> ::core::result::Result<(), NewError>;
 }
 
 /// Implement it for a service that does not implement `NewUseCase` yet: the service then has `NewUseCase`, each method of which panics as `unimplemented!` does. `conform` stops a trace at such a call and reports the calls by use case; `rdra-ish check --code=run` lists them, and `--deny-incomplete` fails on any. Remove the impl when the service implements `NewUseCase`.
@@ -3433,10 +3305,10 @@ pub trait UnimplementedNewUseCase {}
 
 impl<T: UnimplementedNewUseCase> NewUseCase for T {
     #[allow(clippy::too_many_arguments)] // one argument per row and input of the use case
-    fn prepare_new(&mut self, _: FunctionId, _: FuncId, _: ModId, _: MatchId, _: ::std::string::String, _: ::std::string::String, _: ::std::string::String, _: ::std::string::String, _: ::std::string::String, _: ::std::string::String, _: Kind) -> ::core::result::Result<NewOutcome, NewError> {
+    fn prepare_new(&mut self, _: FunctionId, _: FuncId, _: ModId, _: MatchId, _: ::std::string::String, _: ::std::string::String, _: ::std::string::String, _: ::std::string::String, _: ::std::string::String, _: ::std::string::String, _: Kind) -> ::core::result::Result<NewResult, NewError> {
         unimplemented!("rdra-ish unimplemented port")
     }
-    fn commit_new(&mut self, _: NewOutcome) -> ::core::result::Result<(), NewError> {
+    fn commit_new(&mut self, _: NewResult) -> ::core::result::Result<(), NewError> {
         unimplemented!("rdra-ish unimplemented port")
     }
 }

@@ -36,6 +36,7 @@ pub(super) fn add_validators(
                 ty: record.name.clone(),
                 fields: record.fields.clone(),
                 always_null: Vec::new(),
+                any_state: false,
             },
             None,
         ));
@@ -52,6 +53,7 @@ pub(super) fn add_validators(
                     ty: v.name.clone(),
                     fields: v.fields.clone(),
                     always_null: v.always_null.iter().map(|f| f.wire.clone()).collect(),
+                    any_state: false,
                 },
                 Some(v.clone()),
             ));

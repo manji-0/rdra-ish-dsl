@@ -948,6 +948,14 @@ service in that language, which [`check --code`](#check---code) holds against th
 path is relative to the directory of `rdra.toml`. A table names `domain` or `adapter`, not
 both.
 
+`codegen <INPUTS> --init <ts|rust|go>` writes the table for you, with a path for the domain code, the
+[harness](./codegen.md#the-harness-in-its-own-file), the traces, the probe and the
+[skeletons](#the-skeletons), and prints the commands to run next. It generates no code. The paths
+start from the service's directory: `--into <DIR>`, or the nearest one from the model up that has a
+`package.json`, `Cargo.toml` or `go.mod`. Where the model has no `rdra.toml` it writes one beside the
+model, whose `[model]` name is that directory's. It exits 1 with nothing written when the table is
+there, or when a path holds a file, which `codegen --code` would overwrite.
+
 ```toml
 [code.rust]
 domain = "../service/src/domain.rs"
@@ -977,6 +985,7 @@ Unique_Payment_Order = "../service/migrations/003_payment.sql"
 | `adapter` | In place of `domain`: the [model adapter](#the-model-adapter) (`codegen --adapter`). Needs `traces`. `fresh` then compares only this file, the traces, and the probe, so the project may rename and edit the domain code it took. |
 | `traces` | The conformance traces. With it, `domain` also holds the conformance port and harness (`--conformance`). |
 | `conformance_states` | `--conformance-states` of the traces. Default `262144`. |
+| `harness` | A file for the part of `domain` that only tests run: the conformance port and harness, and the tests of the service layer. See [The harness in its own file](./codegen.md#the-harness-in-its-own-file). Needs `domain` and `traces`. Go: in the directory of `domain`, not a `_test.go`. |
 | `probe` | The file `codegen --code` (or `--probe`) writes: one line per use case stating that `service` implements its contract (`<UseCase>UseCase`). Rust: a file under the service crate's `tests/`. TypeScript: a `.ts` file in the project; `codegen --code` also writes `tsconfig.rdra.json` in `root`. Go: a `_test.go` in the service's package directory (`package <svc>_test`). `build` needs it. |
 | `service` | The type that implements the contracts. Rust: its path, `svc::service::Service`. TypeScript: its file relative to `rdra.toml`, `#`, and the exported type, `../web/src/order_service.ts#OrderService`. Go: `<import path>.<Type>`. |
 | `module` | Rust: the path of the generated module in the service's crate, `svc::domain`; the Rust probe needs it. Go: the import path of `domain`'s package; default: the service's import path moved as `domain`'s directory is from the probe's. |
@@ -991,12 +1000,15 @@ Unique_Payment_Order = "../service/migrations/003_payment.sql"
 | `pbt_seed` | The seed of the `pbt` test's generated cases, `0` to `4294967295`; `--pbt-seed` overrides it. Default 0. Needs `pbt`. |
 | `serde` | Rust: `true` adds `::serde::Serialize` and `::serde::Deserialize` to the derives of the data types in `domain`, so the crate needs `serde` with its `derive` feature. Ids go over the wire as their value, and scalars and value sets in the model's spelling (`"paid"`, `"12.50"`); a scalar or value set comes back through its parser, so text the parser refuses fails to deserialize. Rows, records, DTOs, events and run marks are plain structs with each column under its model name. An entity with states goes over the wire as its `<Entity>Row` and comes back through `from_row`, so a row that fits no state fails; a state struct gets no derive, and stays made only by a transition function and `from_row`. The errors, results and dispatcher outcomes, and the conformance types, get none. Default `false`, which leaves the output as it was before the key. |
 | `skeletons` | Experimental: the directory of the files you write once, a store per entity and the open values per use case, which `codegen --code` creates and never overwrites. See [The skeletons](#the-skeletons). Needs `domain`, in another directory. |
+| `stores` | Experimental: generates the stores and the database of `skeletons` too, over `"memory"`, `"postgres"` or `"sqlite"`, which leaves only the open values to you. See [Generated stores](#generated-stores). Needs `skeletons`, and `"memory"` with `async`. |
 | `async` | Rust: `true` makes the contracts, `ConformancePort` and `CommitStore` async, on `&self` with `Send` futures. See [An async Rust service](#an-async-rust-service). Needs `domain`. Default `false`. |
 
 An unknown key fails every loading command, as under `[check]`. `seal` or `tsconfig` under
 `[code.rust]` or `[code.go]` makes `--code` exit 1, and so does `serde` or `async` under
 `[code.go]` or `[code.ts]`, either set to `true` in a table with `adapter`, `seal` in a
 table with `adapter`, `skeletons` in a table with `adapter` or naming the directory of `domain`,
+`stores` without `skeletons`, or naming a database with `async`,
+`harness` in a table with `adapter`, without `traces`, or naming the file of `domain`,
 `pbt` in a
 table with `adapter` or without `traces`, `pbt_cases` or `pbt_seed` without `pbt`,
 `pbt_cases = 0`, a table with neither
@@ -1084,10 +1096,13 @@ skeletons = "../src/svc"
 - `<use_case>`, one for each use case that leaves a value open: a function that returns the
   values. Its comment lists them with the columns they go to. It gets the rows as loaded and the
   stores of the transaction, and refuses the call by returning an error of your own.
+  The id of a new row may be left out: the store numbers it. Where ids are all that is left open,
+  the file is complete as written.
   An update takes a value from its caller where the model says
   [`chooses`](./language-reference.md#choosing-a-value-again-chooses).
 - `<entity>_store`: how the entity's rows are read and written in a transaction. Each method's
-  comment says what it does. `run_store` holds the run marks of split use cases.
+  comment says what it does. `nextId` (`next_order_id` in Rust, `NextId` in Go) returns the id of a
+  new row: a sequence's next value, or a UUID. `run_store` holds the run marks of split use cases.
 - `db`: the transaction type of your database library, `transaction`, and a test database.
 - Rust also has a `mod.rs`, which is generated on every run.
 
@@ -1128,6 +1143,60 @@ lookup that loses rows no trace depends on.
 
 A row that an earlier step of a split use case deleted cannot be loaded by a later step that
 names it, and `execute<UseCase>` answers `NotFound` there.
+
+#### Generated stores
+<!-- derived-from ./design/codegen-skeletons.md -->
+
+`stores` beside `skeletons` generates what would otherwise be yours: `codegen --code`
+writes `stores.ts` (`stores.rs`, `stores.go`) on every run, with every entity's store, the run
+marks and events, and the transaction, and writes no `<entity>_store` or `run_store`. `db` is still
+written once, and is complete: the service builds, runs, and passes `check --code=run` before you
+write a line. What stays unwritten is the open values of each use case.
+
+| `stores` | The rows are in | Driver of `db` in TypeScript, Rust and Go |
+|---|---|---|
+| `"memory"` | the process | none |
+| `"postgres"` | PostgreSQL | `pg`, `postgres`, `pgx` through `database/sql` |
+| `"sqlite"` | a file | `node:sqlite`, `rusqlite`, `modernc.org/sqlite` |
+
+`codegen --init` sets `"memory"`.
+
+**In memory.** The rows are gone when the process ends, which fits a prototype and the
+tests of the code that calls the service. A transaction works on a copy of the rows, so one that
+fails leaves nothing. In TypeScript and Go, transactions run one at a time: do not begin one inside
+another's body. In Rust a transaction borrows the `Database`; with `async = true` a `Database` is
+shared by its clones, and `commit` fails when another transaction committed after this one began.
+A new row's id is one more than the highest id so far, as text where the id is a `String`.
+
+**Over a database.** The project adds the driver, and `db` opens the database: `openDb(url)` in
+TypeScript, `Database::open(url)` in Rust, `Open(url)` in Go; SQLite takes the path of the file. The
+tables are the ones `export --kind sql` writes for the same dialect. The stores need a few more, for
+events, run marks, the ids of deleted rows and the numbering of new ones: run the statements of
+`storeTables` (`STORE_TABLES`, `StoreTables`) in the same migration. Each does nothing where its
+table exists.
+
+- PostgreSQL runs each transaction as `SERIALIZABLE`. In TypeScript and Go, `transaction` runs its
+  body again, up to seven times, when the server ends it for a conflict, so a values function may run
+  more than once for one call. In Rust the call returns the error `40001`, and the caller runs it
+  again; `Database` is one connection, so give each worker its own.
+- SQLite takes the write lock when a transaction begins, so transactions run one at a time.
+- A new row's id is the next value of a sequence in PostgreSQL, which leaves gaps, and one more than
+  the highest id in SQLite. An id that is a `String` gets a UUID where the column has room for one.
+- A rule only the database checks, such as a unique index over a name, fails the call as
+  `StoreFailed`. The rows of one commit are written one after another, and PostgreSQL checks a unique
+  index at each statement: a use case that moves a unique value from one row to another fails where
+  the row that takes it is written before the row that gives it up.
+- SQLite has no exact decimal type: a `Money` or `Decimal` of more than 15 digits is rounded.
+- An entity with a `@derived` column is refused, since the database computes it: write the stores of
+  that model by hand.
+- `check --code=run` uses a database of its own, which it empties. For SQLite it is in memory. For
+  PostgreSQL set `TEST_DATABASE_URL`: the tests make temporary tables there, and touch no other table.
+
+To move from memory to a database, change the key and delete `db.*`, and `codegen --code` writes both
+again. To write the stores yourself, remove the key and `stores.*`: `codegen --code` then writes a
+file for each store to fill in. `db` is yours by then, so write its `transaction` too. Where you add
+the key to a table that had hand-written stores, `check --code` lists them as left over, and `db`,
+which imports them, is yours to change: delete it to have it written again.
 
 #### The model adapter
 <!-- derived-from ./design/code-check.md#the-black-box-model-adapter -->
@@ -2841,7 +2910,8 @@ answer both with rows, or each row through `Order.fromRow` to answer both with s
 
 **Transition functions.** Each use case gets one function per combination of its rows'
 source states (`cancelFromPending`, `cancelFromPaid`), so a call from another state does not
-compile. It takes the rows it reads, then an input per value the model leaves open (a column
+compile. A row whose state changes nothing but the parameter's type, such as the parent of a
+created row, is one parameter of the entity's type. It takes the rows it reads, then an input per value the model leaves open (a column
 `sets` makes `present`, a chosen variation value, a created row's column no var holds, a date
 `sets` gives as a mark of the clock), then the current time when a condition compares a column
 with `now` ([The current time](./codegen.md#the-current-time)). A

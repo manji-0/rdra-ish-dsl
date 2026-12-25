@@ -24,6 +24,11 @@ impl ShipmentStore for Tx<'_> {
         Ok(free)
     }
 
+    fn next_shipment_id(&mut self) -> Result<ShipmentId, DbError> {
+        let last = self.data.shipments.iter().map(|r| r.id.get()).max();
+        Ok((last.unwrap_or(0) + 1).into())
+    }
+
     fn update_shipment(
         &mut self,
         row: &ShipmentRow,
