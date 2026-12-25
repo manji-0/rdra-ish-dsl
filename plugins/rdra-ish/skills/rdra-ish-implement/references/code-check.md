@@ -43,7 +43,7 @@ TypeScript and Rust, experimental: with `pbt = "<file>"` in `[code.ts]` or `[cod
 the self-check (`--no-pbt` skips it): 200 generated cases (`pbt_cases` in the table, or
 `--pbt=N`) at two rows per entity, seed 0 (`pbt_seed`, or `--pbt-seed`), which show
 faults the traces at one row created per entity cannot, such as a write keyed by the parent
-instead of the row. The project needs fast-check (4.11 or later, or 5) where the file resolves it; a Rust crate needs
+instead of the row, an update lost on a second row, or a wrong value in a column no rule reads. The project needs fast-check (4.11 or later, or 5) where the file resolves it; a Rust crate needs
 `cargo add --dev proptest@1 proptest-state-machine@0.9`. A pass adds a
 `pbt:` line to the statement. A failing case is replayed through the model, and stderr gets
 the case with the `rdra-ish codegen model --replay -` command that replays it.

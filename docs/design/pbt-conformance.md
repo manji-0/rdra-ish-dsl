@@ -110,13 +110,14 @@ What a service can get wrong that the traces cannot show:
 
 ### Commands and the model
 
-A **step** is one of three kinds. The weights are 4, 8 and 1 by default.
+A **step** is one of four kinds. The weights are 3, 10, 3 and 2 by default.
 
 | Step | Generated as | What the model makes of it |
 |---|---|---|
 | `call` | an action and one value per argument, from the [value domains](#argument-values) | `C <state> <call>` if the model runs it, else `X <kind> <call>` |
 | `enabled` | a natural number `n` | the `n mod k`-th of the `k` calls the model runs in the current state, among the actions the case has run least (enumerated; each prepared, and committed on a copy of the model); nothing if `k = 0` |
-| `interleave` | two calls | prepare the first, run the second, commit the first: `I` if the model refuses the late commit; the two calls one after the other if the accepted late commit amounts to that; else the second call alone. The first call's refusal (`X`) if the model refuses it even alone |
+| `refused` | a natural number `n` | one of the calls the model refuses in the current state: `n` picks a kind of refusal, then an action refused so least in the case, then one of its calls |
+| `interleave` | a natural number `n` | two calls the model runs in the current state, the second one that breaks what the first prepared ([Refused and interleaved calls](#refused-and-interleaved-calls)). Prepare the first, run the second, commit the first: `I` if the model refuses the late commit; the two calls one after the other if the accepted late commit amounts to that; else the second call alone. The first call's refusal (`X`) if the model refuses it even alone |
 
 fast-check's generator cannot see the model state, so a `call` step is often refused. That
 is useful in itself, because refusals are half of what the traces check. The `enabled` step
@@ -140,6 +141,56 @@ the comparison step by step in generated code, a second copy of what `conform` a
 does. An array of plain steps gives the same shrinking: fast-check drops steps and
 shrinks each step's values.
 
+### Refused and interleaved calls
+
+The first generator drew both calls of an `interleave` step, and every refused call, without
+a look at the model's state. Measured on the samples at 200 cases:
+
+- Almost no interleaved commit was refused, so past one row per entity the cases never asked
+  whether a service checks that a row is still what it read.
+- More than half of the refused calls named a row that does not exist. On clinic-ops, 10 of
+  1,949 refusals were `Rejected`, the kind of a business condition.
+
+Both steps now pick from the calls the model port was asked in the current state:
+
+- `refused` picks the kind first, so that a condition that refuses few calls is tried as
+  often as the states that refuse most. On clinic-ops, 200 cases then hold 257 `Rejected`.
+- `interleave` takes a call the model runs, then looks among the calls that name one of its
+  rows, itself included, for one after which the first call's commit is refused. The same
+  call twice is a double submit. It tries at most 16. The samples then have 1 to 3
+  refused late commits in a case (ec-site 191 in 200 cases, insurance-claim-ops 517).
+
+`call` steps stay as they were, drawn without a look at the state, so a call that the two
+lists leave out (a created id out of the model's order, a value past the first of a large
+domain) is still made.
+
+The answers are kept until a call runs or the day changes. A call with a loaded row that does
+not exist is `NotFound` without a prepare.
+
+### Whole rows at the end of a case
+
+The traces compare the columns the model tracks. A service that stores a wrong value in
+another column, such as a name, a number the caller gives, or a date no condition reads,
+passes them, and passed the property too. In a generated case every value comes from a call
+or from a row of the seed, so the model port knows them all. After `conform` passes a case,
+the test compares every column of every row the service holds with the model port's. Two
+spellings of one number or of one instant are the same value.
+
+- The report says `at the end of the case, the rows differ from the model's in a column the
+  traces do not compare`, then the rows that differ. The case replays to `service`. `conform`
+  alone passes it, since the traces format has no place for the value.
+- Free text takes a third value, `é'"😀`, beside `s0` and `s1`, so that a store that loses
+  letters or quotes the text wrongly is found.
+- The comparison is made once, at the end. A wrong value that a later call overwrites is not
+  seen in that case.
+- It is skipped where the service leaves a call of the case unimplemented.
+
+### What a passing run says
+
+The `ok` line ends with what the cases made the service do: the actions run, the refusals, the
+refused late commits, and the actions no case ran (`never run: ...`), which a larger
+`pbt_cases` may reach. The report of `pbt()` holds the same as `coverage`.
+
 ### Argument values
 
 Each argument takes values from a small domain that is derived from the model. The traces
@@ -152,7 +203,8 @@ spell these values the same way.
 - **`Int`:** `0..=5`, `check`'s domain.
 - **`Bool`:** both values.
 - **Other scalars:** the two values the traces' generator uses (`s0`, `s1`;
-  `2026-01-01` and `2026-01-02`).
+  `2026-01-01` and `2026-01-02`), and `é'"😀` for a `String`
+  ([Whole rows at the end of a case](#whole-rows-at-the-end-of-a-case)).
 - **Nullable inputs:** the domain values, plus `~`.
 
 Each entity has its own id band, so an id read for the wrong entity finds no row, as in
@@ -281,8 +333,9 @@ Three changes take the cases further:
 - **The `enabled` step picks among the actions the case has run least**, the start's calls
   included. A case therefore moves on through the lifecycle instead of repeating the first
   action that is enabled.
-- **Longer cases.** Up to 64 steps, and the `enabled` step weighs 8 against 4 for `call` and
-  1 for `interleave`.
+- **Longer cases.** Up to 64 steps, and the `enabled` step weighed 8 against 4 for `call` and
+  1 for `interleave`. The weights are now 10 against 3, 3 for `refused` and 2 for
+  `interleave`.
 - **The newest calls first, one action at a time.** Among the calls of the actions run least, the
   `enabled` step takes those that became enabled last: each call keeps the number of the
   `enabled` step that first found it enabled, for as long as it stays so. A case therefore
@@ -349,10 +402,12 @@ passing property run claims is different:
   the traces' bound, not an enumeration of them.
 - **H3, `seed` and `snapshot` reach the real store.** The run tests H3 on every case, and
   on the model port as well.
-- **H4, one call one transaction, every write through the port.** Unchanged. Interleaved
-  commits on two rows are generated, but rarely refused: about 0.03 per case on the
-  fixture with the first generator. The traces still carry H4.
-- **H5, the rules read tracked columns only.** Unchanged.
+- **H4, one call one transaction, every write through the port.** Interleaved commits are
+  generated at two rows per entity, and most of them are refused by the model
+  ([Refused and interleaved calls](#refused-and-interleaved-calls)). The traces still carry
+  H4 at one row.
+- **H5, the rules read tracked columns only.** Unchanged. The run also compares the columns
+  that are not tracked, at the end of each case.
 - **New, H6p: the model port is the model past the traces' bound.** Beyond one row per
   entity, the oracle is the core's functions plus the generated store (load by id, the
   `expected` check, the deleted-id set). The traces check that store at their bound. The
@@ -362,7 +417,7 @@ A passing `check --code=run` with a `pbt` file prints the traces' coverage state
 then one line for the property, with its seed, so that a failure can be reproduced:
 
 ```
-  pbt: 200 cases at 2 rows per entity, up to 64 steps after the trace calls each starts with (seed 0): no difference from the model port
+  pbt: 200 cases at 2 rows per entity, up to 64 steps after the trace calls each starts with; 5 of 5 actions run, 2094 refusals, 137 interleavings (seed 0): no difference from the model port
 ```
 
 ## The trust gap
@@ -500,6 +555,14 @@ The deeper cases found two bugs, both fixed:
   its run mark, on a model whose step also moves a row (`replay/mark-first.rdra`): the model
   port failed its own traces there. It now checks the mark after the core too, and
   `replay/mark-first.txt` and `replay/mark-checked-first.txt` hold `--replay` to that order.
+
+- **Three more wrong verdicts.** Replaying sampled cases of every fixture and sample found
+  cases that `--replay` put on the core although the core is right. The id of a created row
+  that the call also writes to a row under it was read from the lower row (every
+  `.many()` creation, `IssueCodeResponse` of oidc-auth). A run mark that names another
+  row than the one loaded is `InvalidArgument` in the core, before the conditions, and was
+  expected as `Rejected`. The first call of an interleaving with a date the model does not
+  write there is now `outside`, as the same call alone is.
 
 The tests are in `codegen_replay.rs` and `codegen_pbt.rs`. Hand-written cases on the
 fixture cover each verdict and the line it names, and a fixture whose row exists from the
@@ -659,6 +722,14 @@ table:
   a retry, so it returns success and writes nothing.
 - `long-history`: every commit after the fifth fails.
 
+Two were added with the steps of [Refused and interleaved
+calls](#refused-and-interleaved-calls) and the comparison of [whole
+rows](#whole-rows-at-the-end-of-a-case):
+
+- `ascii-note`: Place keeps the note without its non-ASCII letters. No trace compares the note.
+- `lost-update`: Cancel overwrites an order that changed since it was read, except the first
+  order.
+
 Each fault ran over 50 fast-check seeds of up to 300 cases. The traces were skipped for
 the property column, so that the property's own time to find a fault shows. The
 `check --code=run` column is the whole run of a `[code.ts]` project around the service:
@@ -683,6 +754,24 @@ to find to the 2 / 5 / 7 below.
 | **`one-order-per-customer`** | **pass** | **pass** | 50 / 50 | 1 / 2 / 3 (1 / 2 / 4) | 4 / 6 (2 / 4) |
 | **`idempotency-by-time`** | **pass** | **pass** | 50 / 50 | 2 / 7 / 8 (5 / 13 / 18) | 5 / 7 (4 / 6) |
 | **`long-history`** | **pass** | **pass** | 50 / 50 | 2 / 3 / 8 (3 / 9 / 20) | 6 / 7 |
+
+The table was measured before the `refused` step and the comparison of whole rows. The faults the
+traces pass, measured again with fast-check 4.11 on one machine, 50 seeds of up to 300 cases,
+before and after them (cases to find: p50 / p90 / max). At the default cap of the traces and seed 1,
+200 cases with the model port as the service take 1.1 s on ec-site (2.8 s before) and 7.4 s
+on clinic-ops (27 s before), since the calls the model runs are asked for only after a change:
+
+| Fault | Found before | Cases to find before | Found after | Cases to find after |
+|---|---|---|---|---|
+| `cancel-by-customer` | 50 / 50 | 2 / 6 / 18 | 50 / 50 | 2 / 5 / 17 |
+| `one-order-per-customer` | 50 / 50 | 1 / 2 / 3 | 50 / 50 | 1 / 2 / 4 |
+| `idempotency-by-time` | 50 / 50 | 2 / 7 / 8 | 50 / 50 | 3 / 7 / 10 |
+| `long-history` | 50 / 50 | 2 / 3 / 8 | 50 / 50 | 1 / 3 / 7 |
+| **`ascii-note`** | 0 / 50 | | 50 / 50 | 2 / 6 / 13 |
+| **`lost-update`** | 13 / 50 | 157 / 237 / 280 | 50 / 50 | 15 / 39 / 48 |
+
+The other seven faults are found in every seed within 6 cases, and the clean service passes all
+50 seeds.
 
 - The traces find every fault they can see at the first failing trace, in 0.1 ms. The
   property finds the same faults within 10 cases. **The traces stay the fast,
@@ -780,6 +869,10 @@ of decision 5):
 | **`idempotency-by-time`** | 50 / 50 | 2 / 4 / 11 | 5 / 8 |
 | **`long-history`** | 50 / 50 | 1 / 2 / 3 | 6 / 7 |
 
+The table was not measured again with the `refused` step and the comparison of whole rows.
+`codegen_pbt_rust.rs` holds the test to finding `ascii-note` and `lost-update` too, at seed 7
+within 100 cases.
+
 The four faults pass Rust's `check --code=run --no-pbt` too, the traces and the mutant self-check (5 of
 5 mutant traces failed), and `check --code=run` with `pbt` finds each and replays it to `service`.
 The property finds them by every seed within 11 cases, and the shrunk cases are about as long
@@ -820,7 +913,7 @@ the TypeScript one, and the generated file follows it part for part:
   marks and lists of related rows are those of [Lists of related rows and run
   marks](#lists-of-related-rows-and-run-marks); an id created again is refused with `-`.
 - **Cases.** A case starts on a trace prefix, then draws `call`, `enabled` and `interleave`
-  steps (weights 4, 8, 1) through `t.Repeat`. `enabled` takes, among the least-run actions'
+  steps, and now `refused` ones, through `t.Repeat`, with the weights of the TypeScript test. `enabled` takes, among the least-run actions'
   calls whose created ids are next in the model's order ([Ids in the model's
   order](#ids-in-the-models-order)), the calls enabled last, and draws an action before one
   of its calls, as the TypeScript test does since `check --code=run --pbt`. Each case is a
@@ -867,6 +960,10 @@ first failing trace of `Conform`.
 | **`idempotency-by-time`** | **pass** | 50 / 50 | 2 / 5 / 9 | 6 / 6 | 386 ms |
 | **`long-history`** | **pass** | 50 / 50 | 1 / 4 / 5 | 6 / 8 | 401 ms |
 
+Measured again with the `refused` step and the comparison of whole rows, `ascii-note` is found by
+50 of 50 seeds in 2 / 5 / 6 cases and `lost-update` by 50 of 50 in 17 / 35 / 68. The other faults
+stay within 6 cases.
+
 The traces pass the four bold faults, as in TypeScript, and the property finds each in
 every seed, within 12 cases. With the least-run pick alone, before the newest-first pick,
 the numbers were within one or two cases of these. The time of a failing seed is mostly rapid's shrinking (about
@@ -896,8 +993,8 @@ cases at seed 7 on each; on clinic-ops that run takes 2.7 s.
 - **Slots.** Two slots reach every two-row fault here. Three slots make each call less
   likely to hit an existing row. `slots` is an option.
 - **Interleavings.** Random pairs rarely touch the same row: 0.03 refused interleavings per
-  case with the first generator. A pair drawn from the enabled calls that write one row
-  would test H4 better. The traces already cover it at one row.
+  case with the first generator. The pair is now drawn from the calls the model runs
+  ([Refused and interleaved calls](#refused-and-interleaved-calls)).
 - **Determinism.** A run prints its seed, and `RDRA_PBT_SEED` reproduces it. A CI gate
   should pin the seed and the run count, as `codegen_pbt.rs` does (seed 7, 100 cases), or
   report a new seed on each run for exploration only. `check --code=run` pins both by

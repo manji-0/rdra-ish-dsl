@@ -129,7 +129,7 @@ fn pbt_go_leaves_the_domain_package_as_it_is() {
         "func (pbtM *ModelPort) PreparePay(_ context.Context, order OrderId, orderPaidAt DateTime) (PayOutcome, error) {",
         "\tpbtOut, pbtErr := RunPay(pbtOk(OrderFromRow(pbtR0.(OrderRow))), orderPaidAt)\n",
         "\tif pbtErr == nil && !pbtM.raised(func(pbtE any) bool {\n\t\tpbtX, pbtOK := pbtE.(EvShipped)\n\t\treturn pbtOK && pbtX.ShipmentId == evShipped.ShipmentId\n\t}) {\n\t\treturn pbtZero, pbtAny(\"Send\")\n",
-        "\tpbtAct(\"Place\", true, []bool{true, true, false, false}, []pbtCreate{{1, \"Order\"}}, -1, func(k int) [][]string {\n\t\treturn [][]string{pbtIds(0, k, true), pbtIds(100, k, false), []string{\"card\", \"cash\"}, []string{\"s0\", \"s1\"}}\n",
+        "\tpbtAct(\"Place\", true, []bool{true, true, false, false}, []pbtCreate{{1, \"Order\"}}, -1, []string{\"Customer\"}, func(k int) [][]string {\n\t\treturn [][]string{pbtIds(0, k, true), pbtIds(100, k, false), []string{\"card\", \"cash\"}, []string{\"s0\", \"s1\", \"é'\\\"😀\"}}\n",
         "func confPrepare(confP ConformancePort, call []string) (func() error, error, error) {",
         "func confAbstract(s StoreSnapshot) []string {",
         "func PbtRun(newPort func() ConformancePort, traces string, opts PbtOptions) (PbtReport, error) {",
@@ -460,7 +460,8 @@ fn the_go_property_finds_a_fault_check_code_run_passes() {
         .expect("runs the test binary");
     assert!(pbt.status.success(), "{}", text(&pbt));
     assert!(
-        text(&pbt).contains("rdra-ish pbt: ok 100 cases at 2 rows per entity, up to 64 steps after the trace calls each starts with (seed 7)\n"),
+        text(&pbt).contains("rdra-ish pbt: ok 100 cases at 2 rows per entity, up to 64 steps after the trace calls each starts with; 5 of 5 actions run, ")
+            && text(&pbt).contains(" (seed 7)\n"),
         "{}",
         text(&pbt)
     );
@@ -843,7 +844,8 @@ fn check_code_run_pbt_attributes_go_faults_the_traces_miss() {
     let shown = text(&pass);
     assert!(pass.status.success(), "{shown}");
     assert!(
-        shown.contains("  pbt: 100 cases at 2 rows per entity, up to 64 steps after the trace calls each starts with (seed 7): no difference from the model port"),
+        shown.contains("  pbt: 100 cases at 2 rows per entity, up to 64 steps after the trace calls each starts with; 5 of 5 actions run, ")
+            && shown.contains(" (seed 7): no difference from the model port"),
         "{shown}"
     );
     // A table that names `pbt` runs it without a flag: the shared default, 200 cases at seed 0.
@@ -856,7 +858,8 @@ fn check_code_run_pbt_attributes_go_faults_the_traces_miss() {
     let shown = text(&default);
     assert!(default.status.success(), "{shown}");
     assert!(
-        shown.contains("  pbt: 200 cases at 2 rows per entity, up to 64 steps after the trace calls each starts with (seed 0): no difference from the model port"),
+        shown.contains("  pbt: 200 cases at 2 rows per entity, up to 64 steps after the trace calls each starts with; 5 of 5 actions run, ")
+            && shown.contains(" (seed 0): no difference from the model port"),
         "{shown}"
     );
     for fault in [
@@ -864,6 +867,8 @@ fn check_code_run_pbt_attributes_go_faults_the_traces_miss() {
         "one-order-per-customer",
         "idempotency-by-time",
         "long-history",
+        "ascii-note",
+        "lost-update",
     ] {
         let traces_alone = check(
             &dir,

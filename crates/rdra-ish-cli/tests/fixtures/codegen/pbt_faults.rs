@@ -7,6 +7,8 @@
 //   one-order-per-customer  Place refuses a second order of a customer
 //   idempotency-by-time     a Pay at another order's payment time is a retry: ok, nothing written
 //   long-history            every commit after the fifth fails
+//   ascii-note              Place keeps the note without its non-ASCII letters, a column no trace compares
+//   lost-update             Cancel overwrites a changed order, except the first one
 use super::domain::*;
 use super::Service;
 
@@ -74,6 +76,11 @@ impl PlaceUseCase for FaultyService {
 
     fn commit_place(&mut self, write: PlaceResult) -> Result<(), PlaceError> {
         let out = self.base.commit_place(write);
+        if self.pbt_fault == "ascii-note" {
+            for o in self.base.orders.values_mut() {
+                o.note.retain(|c| c.is_ascii());
+            }
+        }
         self.count(out)
     }
 }
@@ -129,11 +136,23 @@ impl CancelUseCase for FaultyService {
     }
 
     /// Cancel writes every order of the customer, not just the one named (WHERE customer_id = ?).
+    /// Under `lost-update` it writes without a look at what the order became since it was read.
     fn commit_cancel(&mut self, write: CancelOutcome) -> Result<(), CancelError> {
         let customer = match &write {
             CancelOutcome::FromPending(r) => *r.order.customer_id(),
             CancelOutcome::FromPaid(r) => *r.order.customer_id(),
         };
+        if self.pbt_fault == "lost-update" {
+            let order = match &write {
+                CancelOutcome::FromPending(r) => r.order.clone(),
+                CancelOutcome::FromPaid(r) => r.order.clone(),
+            };
+            let id = order.id().get();
+            if self.base.orders.keys().min() != Some(&id) {
+                self.base.orders.insert(id, Order::Cancelled(order).into_row());
+                return Ok(());
+            }
+        }
         let out = self.base.commit_cancel(write);
         if out.is_ok() && self.pbt_fault == "cancel-by-customer" {
             for o in self.base.orders.values_mut() {

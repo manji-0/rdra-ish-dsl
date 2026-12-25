@@ -1,0 +1,17 @@
+# rdra-ish conformance traces 5
+# Two calls of Extend that differ in the date. The core takes any date in due_on; the model
+# writes 2026-01-04 for an inquiry, so it cannot run the first call and says nothing of it.
+S 0
+A Coupon 101 status=active expires_at=2026-01-04T00:00:00Z paused_until=~
+S 1
+A Claim 1 period=running
+A Coupon 101 status=active expires_at=2026-01-04T00:00:00Z paused_until=~
+S 2
+A Claim 1 period=extended
+A Coupon 101 status=active expires_at=2026-01-04T00:00:00Z paused_until=~
+A Extension 201 reason=inquiry due_on=2026-01-04 claim_id=1
+T 0
+R Coupon 101 active 2026-01-04T00:00:00Z ~
+G
+C 1 FileClaim 1
+I 2 Extend 1 201 inquiry 2026-01-03 | Extend 1 201 inquiry 2026-01-04

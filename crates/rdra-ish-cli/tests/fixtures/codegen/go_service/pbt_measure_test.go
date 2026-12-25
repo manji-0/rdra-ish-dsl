@@ -37,7 +37,7 @@ func TestPbtMeasure(t *testing.T) {
 		{"", ""},
 		{"skip-core", ""}, {"drop-row", ""}, {"accept-disabled", ""}, {"unconditional", ""},
 		{"missing-not-enabled", ""}, {"store-fails", ""}, {"constant-observe", ""},
-		{"ignore-id", ""}, {"", "cancel-by-customer"}, {"", "one-order-per-customer"}, {"", "idempotency-by-time"}, {"", "long-history"},
+		{"ignore-id", ""}, {"", "cancel-by-customer"}, {"", "one-order-per-customer"}, {"", "idempotency-by-time"}, {"", "long-history"}, {"", "ascii-note"}, {"", "lost-update"},
 	}
 	at := regexp.MustCompile(`^traces line (\d+):`)
 	for _, f := range faults {
