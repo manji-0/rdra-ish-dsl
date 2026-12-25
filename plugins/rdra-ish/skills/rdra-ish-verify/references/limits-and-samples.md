@@ -19,9 +19,10 @@
   raise marked. The mark is never cleared, so after the first raise `UC2` runs as often as
   its guards allow. Write `.counted(n)` on the trigger for once per raise. A timer, or an
   event an external system raises, orders nothing.
-- **Keys.** A 1:1 key (`Unique_<Child>_<role>`), a `@unique` set, and a composite `@pk(a, b)`
-  (both `Unique_<E>_<cols>`) break only with two rows. A set with a `String` column, or a
-  `@unique` set on a `@soft_delete` entity, is not checked. `1..*:1` is `MinCard_*`, `0..n:1` is `MaxCard_*`, and a delete under a key
+- **Keys.** A 1:1 key (`Unique_<Child>_<role>`), a `@unique` set, and a `@pk` over foreign
+  key, Enum, Bool, or variation columns (both `Unique_<E>_<cols>`) break only with two rows. A
+  set with a `String` column, a `@unique` set on a `@soft_delete` entity, a `@pk` with a
+  number, and the `@pk` of an entity no use case creates are not checked. `1..*:1` is `MinCard_*`, `0..n:1` is `MaxCard_*`, and a delete under a key
   with no `.on_delete` is guarded by `DanglingKey_*`. `cascade`, `set_null`, and
   `set_default` deletes are not run yet: the children stay, unchecked.
 - **Null.** A `@null` column adds `null` to its values. See

@@ -616,12 +616,16 @@ impl Builder<'_> {
 
     /// `Unique_{entity}_{columns}` per unique column set whose every column the system holds
     /// by value: a single `@unique` column, a `@unique(a, b)`, an N:M junction's pair of
-    /// keys, and a composite `@pk(a, b)`. A key column reads as its key's owner, so a set must
-    /// hold every column of the key. A set with a column held as null or present only, or with none, is the database's
-    /// to check; so is a declared set on an entity with a `@soft_delete` column, whose index
-    /// covers only live rows; and a set that is a 1:1 key already has `Unique_{child}_{role}`.
+    /// keys, and a primary key (`SemanticModel::primary_key_is_checkable`). A key column reads
+    /// as its key's owner, so a set must hold every column of the key. A set with a column held
+    /// as null or present only, or with none, is the database's to check; so is a declared set
+    /// on an entity with a `@soft_delete` column, whose index covers only live rows; and a set
+    /// that is a 1:1 key already has `Unique_{child}_{role}`.
+    ///
     /// A primary key covers the soft-deleted rows too, so it is checked there, and it gives no
-    /// second rule beside a set over the same columns.
+    /// second rule beside a set over the same columns. It is checked only where some use case
+    /// creates the rows: pre-existing rows all start at the base values, so they would share a
+    /// key before any step, and no guard could prevent it.
     fn unique_columns(&mut self) {
         let model = self.model;
         let mut keys: Vec<(EntityKey, EntId)> = self.ent_of.iter().map(|(&k, &e)| (k, e)).collect();
@@ -640,8 +644,9 @@ impl Builder<'_> {
                     .into_iter()
                     .map(|u| (u.columns, Some(u.source))),
             );
-            let primary =
-                (entity.primary_key.len() > 1).then(|| (entity.primary_key.clone(), None));
+            let primary = (self.ts.entities[e.index()].birth == Birth::Created
+                && model.primary_key_is_checkable(ek))
+            .then(|| (entity.primary_key.clone(), None));
             let mut held: Vec<Vec<VarId>> = Vec::new();
             for (columns, source) in sets.chain(primary).collect::<Vec<_>>() {
                 let site = match source {

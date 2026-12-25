@@ -218,14 +218,48 @@ fn a_composite_primary_key_on_a_soft_deleted_entity_is_checked() {
     }
 }
 
-/// A key with a column the lifecycle does not hold is the database's, and so is a one-column
-/// key.
+/// A one-column key that is an Enum or an N:1 foreign key is checked as a composite one is: two
+/// lines of one order share `order_id`. A 1:1 key keeps its own rule.
 #[test]
-fn a_primary_key_the_lifecycle_does_not_hold_is_not_checked() {
-    let string = link_entity("room: String  @pk(student_id, room)");
-    assert_eq!(unique_rules(&string), Vec::<String>::new());
-    let single = SINGLE
+fn two_rows_at_one_single_column_primary_key_break_it() {
+    let slot = SINGLE
         .replace("id: Int @pk  ", "")
         .replace("@unique", "@pk");
-    assert_eq!(unique_rules(&single), Vec::<String>::new());
+    assert!(violation(&slot, "Unique_Booking_slot").is_some());
+    let line = |cardinality: &str| {
+        format!(
+            "entity Order \"注文\" {{ id: Int @pk }}\nentity Line \"明細\" {{ order_id: Int @pk }}\n\
+             relate(Line, Order, {cardinality}).key(order_id)\n\
+             usecase Add \"追加\"\ncreates(Add, Line)\n"
+        )
+    };
+    assert!(violation(&line("N:1"), "Unique_Line_order_id").is_some());
+    assert_eq!(unique_rules(&line("1:1")), ["Unique_Line_Order"]);
+}
+
+/// A key with a `String` or a number is the database's, also where a rule compares the number:
+/// every created row starts at its base value, which says nothing about the key it will get.
+#[test]
+fn a_primary_key_with_a_string_or_a_number_is_not_checked() {
+    for src in [
+        link_entity("room: String  @pk(student_id, room)"),
+        link_entity("no: Int  @pk(student_id, no)") + "forbidden(Enrollment, no > 3)\n",
+        link_entity("id: Int @pk") + "forbidden(Enrollment, id > 3)\n",
+    ] {
+        assert_eq!(unique_rules(&src), Vec::<String>::new(), "{src}");
+    }
+}
+
+/// Pre-existing rows all start at the base values, so a key over them would break with no
+/// step taken. The database holds them already, so they give no rule.
+#[test]
+fn a_primary_key_of_pre_existing_rows_is_not_checked() {
+    let day = "entity Day \"曜日\" { day: Enum(mon, tue) @pk  open: Bool @default(true) }\n\
+               usecase Close \"休業\"\nsets(Close, Day.open == false)\n";
+    assert_eq!(unique_rules(day), Vec::<String>::new());
+    let link = link_entity("open: Bool @default(true)  @pk(student_id, course_id)").replace(
+        "creates(Enroll, Enrollment)",
+        "sets(Enroll, Enrollment.open == false)",
+    );
+    assert_eq!(unique_rules(&link), Vec::<String>::new());
 }
