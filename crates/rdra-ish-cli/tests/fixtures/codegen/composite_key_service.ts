@@ -164,74 +164,74 @@ function service(halfKey: boolean): d.ConformancePort {
       ev_enrolled: [...t.enrolled],
       ev_dropped: [...t.dropped],
     }),
-    prepareClose: async (id) => {
+    prepareClose: async ({ course: id }) => {
       const c = course(id, "Close");
-      return c.ok ? d.runClose(c.value) : c;
+      return c.ok ? d.runClose({ course: c.value }) : c;
     },
     commitClose: (w) => commit(d.CloseOutcome.writes(w)),
-    prepareDrop: async (id) => {
+    prepareDrop: async ({ enrollment: id }) => {
       const e = enrollment(id, "Drop");
-      return e.ok ? d.runDrop(e.value) : e;
+      return e.ok ? d.runDrop({ enrollment: e.value }) : e;
     },
     commitDrop: (w) => commit(d.DropOutcome.writes(w)),
-    prepareAddStudent: async (id) => d.addStudent(id),
+    prepareAddStudent: async ({ studentId }) => d.addStudent({ studentId }),
     commitAddStudent: (w) => commit(d.AddStudentResult.writes(w)),
-    prepareBook: async (id, no, room) => {
+    prepareBook: async ({ parentCourse: id, slotNo, slotRoom }) => {
       const c = course(id, "Book");
-      return c.ok ? d.runBook(c.value, no, room) : c;
+      return c.ok ? d.runBook({ parentCourse: c.value, slotNo, slotRoom }) : c;
     },
     commitBook: (w) => commit(d.BookOutcome.writes(w)),
-    prepareCancel: async (id) => {
+    prepareCancel: async ({ slot: id }) => {
       const s = slot(id, "Cancel");
-      return s.ok ? d.cancel(s.value) : s;
+      return s.ok ? d.cancel({ slot: s.value }) : s;
     },
     commitCancel: (w) => commit(d.CancelResult.writes(w)),
-    prepareEnroll: async (studentId, courseId) => {
+    prepareEnroll: async ({ parentStudent: studentId, parentCourse: courseId }) => {
       const s = t.students.get(studentId);
       if (s === undefined) return notFound("Enroll", "Student", studentId);
       const c = course(courseId, "Enroll");
-      return c.ok ? d.runEnroll(s, c.value) : c;
+      return c.ok ? d.runEnroll({ parentStudent: s, parentCourse: c.value }) : c;
     },
     commitEnroll: (w) => commit(d.EnrollOutcome.writes(w)),
     // The row, then the core, then the raise: the model's order.
-    prepareGreet: async (id, ev, text) => {
+    prepareGreet: async ({ enrollment: id, evEnrolled: ev, enrollmentGreeting }) => {
       const e = enrollment(id, "Greet");
       if (!e.ok) return e;
-      const out = d.runGreet(e.value, ev, text);
+      const out = d.runGreet({ enrollment: e.value, evEnrolled: ev, enrollmentGreeting });
       const raised = t.enrolled.some((x) => sameEnrollment(x.enrollment_id, ev.enrollment_id));
       return out.ok && !raised ? notEnabled("Greet") : out;
     },
     commitGreet: (w) => commit(d.GreetOutcome.writes(w)),
-    prepareArchive: async (id, ev) => {
+    prepareArchive: async ({ enrollment: id, evDropped: ev }) => {
       const e = enrollment(id, "Archive");
       if (!e.ok) return e;
-      const out = d.runArchive(e.value, ev);
+      const out = d.runArchive({ enrollment: e.value, evDropped: ev });
       const raised = t.dropped.some((x) => sameEnrollment(x.enrollment_id, ev.enrollment_id));
       return out.ok && !raised ? notEnabled("Archive") : out;
     },
     commitArchive: (w) => commit(d.ArchiveOutcome.writes(w)),
-    prepareCertify1: async (id) => {
+    prepareCertify1: async ({ enrollment: id }) => {
       const e = enrollment(id, "Certify");
       if (!e.ok) return e;
-      const out = d.runCertify1(e.value);
+      const out = d.runCertify1({ enrollment: e.value });
       return out.ok && t.certifying.has(d.EnrollmentId.key(id)) ? notEnabled("Certify") : out;
     },
     commitCertify1: (w) => commit(d.Certify1Outcome.writes(w)),
-    prepareCertify2: async (id, certificateId) => {
-      const out = d.certify2({ usecase: "Certify", step: 1, id }, certificateId);
+    prepareCertify2: async ({ enrollmentMark: id, certificateId }) => {
+      const out = d.certify2({ enrollmentMark: { usecase: "Certify", step: 1, id }, certificateId });
       return out.ok && t.certifying.get(d.EnrollmentId.key(id))?.step !== 1 ? notEnabled("Certify") : out;
     },
     commitCertify2: (w) => commit(d.Certify2Result.writes(w)),
-    prepareNote: async (id, text) => {
+    prepareNote: async ({ slot: id, slotNote }) => {
       const s = slot(id, "Note");
-      return s.ok ? d.note(s.value, text) : s;
+      return s.ok ? d.note({ slot: s.value, slotNote }) : s;
     },
     commitNote: (w) => commit(d.NoteResult.writes(w)),
-    prepareOpenCourse: async (code) => d.openCourse(code),
+    prepareOpenCourse: async ({ courseCode }) => d.openCourse({ courseCode }),
     commitOpenCourse: (w) => commit(d.OpenCourseResult.writes(w)),
-    prepareWithdraw: async (id) => {
+    prepareWithdraw: async ({ enrollment: id }) => {
       const e = enrollment(id, "Withdraw");
-      return e.ok ? d.runWithdraw(e.value) : e;
+      return e.ok ? d.runWithdraw({ enrollment: e.value }) : e;
     },
     commitWithdraw: (w) => commit(d.WithdrawOutcome.writes(w)),
   };

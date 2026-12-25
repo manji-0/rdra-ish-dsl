@@ -1,5 +1,5 @@
-//! `rdra-ish codegen`: the model's domain types as code, on stdout. Only the TypeScript types
-//! are covered by docs/compatibility.md; the rest is experimental.
+//! `rdra-ish codegen`: the model's domain types as code, on stdout. Only the types are
+//! covered by docs/compatibility.md; the rest is experimental.
 //!
 //! The second line of the output is a fingerprint: a hash of the model's source text and one
 //! of the output without that line. `--check <FILE>` generates again and compares, and the
@@ -49,6 +49,8 @@ pub(crate) struct Request {
     pub serde: bool,
     /// Rust: async contracts (`[code.rust] async`).
     pub asynchronous: bool,
+    /// The service layer the hand-written files are called by (`[code.<lang>] skeletons`).
+    pub skeletons: bool,
     /// The code is the model adapter (`--adapter`, `[code.<lang>] adapter`), not the domain.
     pub adapter: bool,
     /// The inputs as the header names them.
@@ -98,7 +100,7 @@ pub(crate) struct CodegenArgs<'a> {
     pub package: &'a str,
     pub allow_failing: bool,
     pub conformance: Option<(&'a Path, usize)>,
-    pub seal: bool,
+    pub no_seal: bool,
     pub check_file: Option<&'a Path>,
     pub code: bool,
     pub probe: bool,
@@ -143,8 +145,8 @@ pub fn run_codegen(args: CodegenArgs<'_>) -> Result<()> {
         (None, true) => Lang::TypeScript,
         (None, false) => bail!("--lang is required, except with --code or --format json"),
     };
-    if args.seal && lang != Lang::TypeScript {
-        bail!("--seal is for --lang ts only");
+    if args.no_seal && lang != Lang::TypeScript {
+        bail!("--no-seal is for --lang ts only");
     }
     if args.verus.is_some() && (lang != Lang::Rust || args.json) {
         bail!("--verus is for --lang rust only");
@@ -156,9 +158,10 @@ pub fn run_codegen(args: CodegenArgs<'_>) -> Result<()> {
         package: args.package.to_string(),
         allow_failing: args.allow_failing,
         conformance: args.conformance.map(|(_, states)| states),
-        seal: args.seal,
+        seal: lang == Lang::TypeScript && !args.no_seal,
         serde: false,
         asynchronous: false,
+        skeletons: false,
         adapter: args.adapter,
         model_path: args
             .inputs
@@ -384,7 +387,7 @@ fn write_go_pbt(
 
 /// The package clause of a Go file in `dir` other than `skip`: a non-test file's first, else a
 /// test file's.
-fn go_package_of(dir: &Path, skip: &str) -> Option<String> {
+pub(crate) fn go_package_of(dir: &Path, skip: &str) -> Option<String> {
     let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
         .ok()?
         .filter_map(|e| e.ok().map(|e| e.path()))
@@ -461,6 +464,7 @@ pub(crate) fn generate(loaded: &Loaded, request: &Request) -> Result<Generated> 
         seal: request.seal,
         serde: request.serde,
         asynchronous: request.asynchronous,
+        skeletons: request.skeletons,
         ceilings,
     };
     // A `[code.ceilings]` error names the manifest it is in.
@@ -581,6 +585,7 @@ pub(crate) fn replay(loaded: &Loaded, text: &str) -> Result<Replayed> {
         seal: false,
         serde: false,
         asynchronous: false,
+        skeletons: false,
         ceilings: ceilings_of(loaded.manifest.as_ref()),
     };
     let site = |loc: &_| format_location(&loaded.program, loc);
@@ -668,9 +673,10 @@ pub(crate) fn configured_request(
             .traces
             .as_ref()
             .map(|_| target.conformance_states.unwrap_or(DEFAULT_STATES)),
-        seal: lang == Lang::TypeScript && target.seal.unwrap_or(false),
+        seal: lang == Lang::TypeScript && target.seal.unwrap_or(true),
         serde: lang == Lang::Rust && target.serde.unwrap_or(false),
         asynchronous: lang == Lang::Rust && target.asynchronous.unwrap_or(false),
+        skeletons: target.skeletons.is_some(),
         adapter: target.adapter.is_some(),
         model_path: inputs
             .iter()
@@ -687,6 +693,7 @@ fn write_configured(loaded: &Loaded, inputs: &[PathBuf], probe_only: bool) -> Re
     let manifest = code_manifest(loaded.manifest.as_ref())?;
     let code = manifest.code.as_ref().expect("checked");
     for (name, target) in code.targets() {
+        let target = &crate::code_check::skeletons::bound(name, target, manifest)?;
         let request = configured_request(manifest, name, target, inputs);
         let generated = generate(loaded, &request)?;
         let dir = manifest.dir();
@@ -696,10 +703,15 @@ fn write_configured(loaded: &Loaded, inputs: &[PathBuf], probe_only: bool) -> Re
                 write_traces(&dir.join(path), text, stats, unchecked(&generated))?;
             }
         }
-        for (path, text) in
-            crate::code_check::extra_files(name, target, manifest, request, generated)
-        {
-            write_file(&dir.join(path), &text)?;
+        let extra = crate::code_check::extra_files(name, target, manifest, request, generated);
+        for (path, text) in &extra.generated {
+            write_file(&dir.join(path), text)?;
+        }
+        if !probe_only {
+            // The owner's from the first time on.
+            for (path, text) in extra.once.iter().filter(|(p, _)| !dir.join(p).exists()) {
+                write_file(&dir.join(path), text)?;
+            }
         }
     }
     Ok(())
@@ -716,6 +728,12 @@ pub(crate) fn code_manifest(manifest: Option<&Manifest>) -> Result<&Manifest> {
                 if name != "ts" && (target.seal.is_some() || target.tsconfig.is_some()) {
                     bail!(
                         "[code.{name}] in {}: `seal` and `tsconfig` are for [code.ts] only",
+                        shown(&manifest.path)
+                    );
+                }
+                if target.seal.is_some() && target.adapter.is_some() {
+                    bail!(
+                        "[code.{name}] in {}: `seal` is about the state types of the domain code, and this table names `adapter`",
                         shown(&manifest.path)
                     );
                 }

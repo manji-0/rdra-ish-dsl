@@ -95,16 +95,21 @@ export class OrderService {
           ev_shipped: [...this.evShipped],
         };
 
-  preparePlace = async (
-    parentCustomer: d.CustomerId,
-    orderId: d.OrderId,
-    orderMethod: d.Method,
-    orderNote: string,
-  ): Promise<d.Result<d.PlaceResult, d.PlaceError>> => {
+  preparePlace = async ({
+    parentCustomer,
+    orderId,
+    orderMethod,
+    orderNote,
+  }: Readonly<{
+    parentCustomer: d.CustomerId;
+    orderId: d.OrderId;
+    orderMethod: d.Method;
+    orderNote: string;
+  }>): Promise<d.Result<d.PlaceResult, d.PlaceError>> => {
     const customer = this.customers.get(parentCustomer);
     return customer === undefined
       ? notFound("Place", "Customer", parentCustomer)
-      : d.place(customer, orderId, orderMethod, orderNote);
+      : d.place({ parentCustomer: customer, orderId, orderMethod, orderNote });
   };
   commitPlace = async (r: d.PlaceResult): Promise<d.Result<void, d.PlaceError>> => {
     if (!this.check([[r.order.id, r.order_expected]], [])) {
@@ -114,12 +119,12 @@ export class OrderService {
     return done;
   };
 
-  preparePay = async (
-    id: d.OrderId,
-    paidAt: d.DateTime,
-  ): Promise<d.Result<d.PayOutcome, d.PayError>> => {
+  preparePay = async ({
+    order: id,
+    orderPaidAt: paidAt,
+  }: Readonly<{ order: d.OrderId; orderPaidAt: d.DateTime }>): Promise<d.Result<d.PayOutcome, d.PayError>> => {
     const state = this.order(id);
-    return state === undefined ? this.missing("Pay", id) : d.runPay(state, paidAt);
+    return state === undefined ? this.missing("Pay", id) : d.runPay({ order: state, orderPaidAt: paidAt });
   };
   commitPay = async (r: d.PayOutcome): Promise<d.Result<void, d.PayError>> => {
     if (!this.check([[r.order.id, r.order_expected]], [])) return notEnabled("Pay");
@@ -132,12 +137,12 @@ export class OrderService {
     return done;
   };
 
-  prepareShip = async (
-    id: d.OrderId,
-    shipmentId: d.ShipmentId,
-  ): Promise<d.Result<d.ShipOutcome, d.ShipError>> => {
+  prepareShip = async ({
+    order: id,
+    shipmentId,
+  }: Readonly<{ order: d.OrderId; shipmentId: d.ShipmentId }>): Promise<d.Result<d.ShipOutcome, d.ShipError>> => {
     const state = this.order(id);
-    return state === undefined ? this.missing("Ship", id) : d.runShip(state, shipmentId);
+    return state === undefined ? this.missing("Ship", id) : d.runShip({ order: state, shipmentId });
   };
   commitShip = async (r: d.ShipOutcome): Promise<d.Result<void, d.ShipError>> => {
     if (!this.check([[r.order.id, r.order_expected]], [[r.shipment.id, r.shipment_expected]])) {
@@ -151,14 +156,14 @@ export class OrderService {
     return done;
   };
 
-  prepareSend = async (
-    id: d.ShipmentId,
-    ev: d.EvShipped,
-  ): Promise<d.Result<d.SendOutcome, d.SendError>> => {
+  prepareSend = async ({
+    shipment: id,
+    evShipped: ev,
+  }: Readonly<{ shipment: d.ShipmentId; evShipped: d.EvShipped }>): Promise<d.Result<d.SendOutcome, d.SendError>> => {
     // The rows, then the core, then the raise: the model's order.
     const row = this.fault === "ignore-id" ? [...this.shipments.values()][0] : this.shipments.get(id);
     if (row === undefined) return notFound("Send", "Shipment", id);
-    const out = d.runSend(stored(d.Shipment.fromRow(row)), ev);
+    const out = d.runSend({ shipment: stored(d.Shipment.fromRow(row)), evShipped: ev });
     if (out.ok && !this.evShipped.some((e) => e.shipment_id === ev.shipment_id)) return notEnabled("Send");
     return out;
   };
@@ -168,13 +173,13 @@ export class OrderService {
     return done;
   };
 
-  prepareCancel = async (id: d.OrderId): Promise<d.Result<d.CancelOutcome, d.CancelError>> => {
+  prepareCancel = async ({ order: id }: Readonly<{ order: d.OrderId }>): Promise<d.Result<d.CancelOutcome, d.CancelError>> => {
     const state = this.order(id);
     if (state === undefined) return this.missing("Cancel", id);
-    const ran = d.runCancel(state);
+    const ran = d.runCancel({ order: state });
     if (!ran.ok && ran.error.kind === "NotEnabled" && this.fault === "accept-disabled") {
       const row = { ...d.Order.toRow(state), status: "paid" as const };
-      return d.runCancel(stored(d.Order.fromRow(row)));
+      return d.runCancel({ order: stored(d.Order.fromRow(row)) });
     }
     return ran;
   };

@@ -85,6 +85,10 @@ FAIL: code: 1 error(s) at --code=build
 | `CodePbtLibraryMissing`, `CodePbtUnavailable` | fast-check (or, in Rust, proptest; in Go, `pgregory.net/rapid`) is not installed; or, with `--pbt`, the table names no `pbt` | `npm install --save-dev fast-check@4`, `cargo add --dev proptest@1 proptest-state-machine@0.9`, or `go get pgregory.net/rapid@v1.3.0`; set `pbt` in `[code.ts]`, `[code.rust]` or `[code.go]`, then `codegen --code` |
 | `CodePbtError` | the property test failed with no case to replay, or passed without its closing `ok` line | Read its output on stderr |
 | `CodeCoverageIncomplete` | `run`: the BFS behind the traces stopped at `conformance_states`, or the traces leave a refusal untried or a use case never run; a warning, an error with `--deny-incomplete` | For the cap, raise `conformance_states`, then `codegen --code`; else report what the statement lists under `untried refusals:` and `never run:` |
+| `CodeSkeletonMissing` | A file of `skeletons` is not there | `rdra-ish codegen model --code` writes the missing ones only |
+| `CodeSkeletonUnwritten` | Files of `skeletons` with a function nobody has written; a warning, an error with `--deny-incomplete` | Write each function that fails as not implemented |
+| `CodeSkeletonLeftOver` | A file of `skeletons` for a use case or an entity the model no longer has; a warning | Move what is still needed to the file of the new name; delete the old one |
+| `CodeConformance` with `the store check fails` | `run`: a store of `skeletons`, tried by itself, lost or changed a row | Fix the method of the store the line names |
 | `CodeUnimplemented` | `run`: calls reached the unimplemented port, so their traces stopped; a warning, an error with `--deny-incomplete` | Implement the use cases it names in place of the stand-in |
 
 ## The obligation ledger

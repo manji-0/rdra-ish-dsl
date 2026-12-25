@@ -29,6 +29,9 @@ slow-timeout = "10s"
 # runner, as the Go build tests of codegen_code_check_go are: 4 to 6 s each here on a cold Go
 # cache. Its two `check --code=run --pbt` tests run `go test` on every step: 20 s and 4.6 s here.
 # A pull request that touches codegen runs them.
+#
+# codegen_skeletons' three tests that fill the skeletons in run `check --code` five times each: 3
+# to 10 s here on warm caches.
 default-filter = """
 not (
     (binary_id(rdra-ish-cli::codegen_equivalence) & test(=functions_agree_with_the_transition_system))
@@ -48,6 +51,7 @@ not (
   | (binary_id(rdra-ish-cli::codegen_adapter) & (test(=go_adapter_tells_faults_apart) | test(=rust_adapters_build) | test(=go_adapters_build) | test(=typescript_adapters_build)))
   | (binary_id(rdra-ish-cli::codegen_code_build) & (test(=the_self_check_catches_a_service_that_ignores_the_id) | test(=a_model_adapter_conforms_whatever_the_domain_code_became) | test(=serde_derives_round_trip_a_row)))
   | (binary_id(rdra-ish-cli::codegen_code_build_ts) & (test(=the_self_check_catches_a_service_that_ignores_the_id) | test(=a_model_adapter_conforms_whatever_the_domain_code_became) | test(=each_fault_fails_the_run) | test(=each_omission_is_a_named_diagnostic)))
+  | (binary_id(rdra-ish-cli::codegen_skeletons) & (test(=typescript_skeletons_fill_in) | test(=rust_skeletons_fill_in) | test(=go_skeletons_fill_in)))
   | (binary_id(rdra-ish-cli::codegen_code_check_go) & (
         test(=the_probe_of_every_sample_compiles)
       | test(=a_prepare_takes_the_caller_of_its_use_case)

@@ -348,6 +348,9 @@ error[CodeObligationUnowned_Unique_Order_note]: no code owns the obligation Uniq
 | `CodeObligationUnowned_<name>` | error | The obligation has no owner. |
 | `CodeObligationOwnerMissing_<name>` | error | Its owner names a file that does not exist. |
 | `CodeObligationUnknown_<name>` | warning | An owner names an obligation the model does not have. |
+| `CodeSkeletonMissing` | error | A file of [`skeletons`](#the-skeletons) is not there. `codegen --code` writes it. |
+| `CodeSkeletonUnwritten` | warning | Files of `skeletons` with a function nobody has written. An error with `--deny-incomplete`. |
+| `CodeSkeletonLeftOver` | warning | A file `codegen` once wrote in `skeletons` for a use case or an entity the model no longer has. |
 
 #### What a pass does not show
 
@@ -942,7 +945,6 @@ domain = "../web/src/domain.ts"
 traces = "../web/src/traces.txt"
 probe = "../web/src/rdra_contract.ts"
 service = "../web/src/order_service.ts#OrderService"
-seal = true
 
 [code.go]
 domain = "../shop/domain/domain.go"
@@ -968,17 +970,20 @@ Unique_Payment_Order = "../service/migrations/003_payment.sql"
 | `package` | Go: the package name of `domain` (`--package`), default `domain`. When set, the probe imports the domain package under this name, so an import path whose last element differs builds. |
 | `root` | The directory the build runs in and the ledger scans. Default: the nearest directory above `domain` with `Cargo.toml`, `go.mod`, `package.json`, or `tsconfig.json`. |
 | `build`, `run` | The command `--code=build` / `--code=run` runs in place of the default, as a list of arguments. Runs only when that level is given on the command line. |
-| `seal` | TypeScript: `true` writes `domain` as `codegen --seal` does. Default `false`; set it in a table with `domain` (an `adapter` has no state types, and ignores it). Without it, a service can build a state as an object literal and skip the transition function and its rule checks, and `run`, which compares only what is stored, passes it wherever the traces store the same rows. With it, the literal fails `build` (TS2741). A service that makes states only through `fromRow` and the transition functions builds the same either way. |
+| `seal` | TypeScript: `false` writes `domain` as `codegen --no-seal` does. Default `true`: a state built as an object literal, which skips the transition function and its rule checks, fails `build` (TS2741). Without the seal it builds, and `run`, which compares only what is stored, passes it wherever the traces store the same rows. A service that makes states only through `fromRow` and the transition functions builds the same either way. |
 | `tsconfig` | TypeScript: the tsconfig `tsconfig.rdra.json` extends. Default: `tsconfig.json` in `root` when it exists; else `tsconfig.rdra.json` sets `strict` itself. |
 | `pbt` | TypeScript, Rust and Go, experimental: the model-based property test `codegen --code` writes, a `.ts` file in the project, a `.rs` file under the crate's `tests/`, or a `_test.go` file in the directory of `probe`, which [`check --code=run`](#the-property-test---pbt) runs unless `--no-pbt` is given. Needs `domain`, `traces` and `service`, in Rust `module` and `new`, and in Go `probe`. |
 | `pbt_cases` | The number of generated cases the `pbt` test runs, at least 1; `--pbt=N` overrides it. Default 200. Needs `pbt`. |
 | `pbt_seed` | The seed of the `pbt` test's generated cases, `0` to `4294967295`; `--pbt-seed` overrides it. Default 0. Needs `pbt`. |
 | `serde` | Rust: `true` adds `::serde::Serialize` and `::serde::Deserialize` to the derives of the data types in `domain`, so the crate needs `serde` with its `derive` feature. Ids go over the wire as their value, and scalars and value sets in the model's spelling (`"paid"`, `"12.50"`); a scalar or value set comes back through its parser, so text the parser refuses fails to deserialize. Rows, records, DTOs, events and run marks are plain structs with each column under its model name. An entity with states goes over the wire as its `<Entity>Row` and comes back through `from_row`, so a row that fits no state fails; a state struct gets no derive, and stays made only by a transition function and `from_row`. The errors, results and dispatcher outcomes, and the conformance types, get none. Default `false`, which leaves the output as it was before the key. |
+| `skeletons` | Experimental: the directory of the files you write once, a store per entity and the open values per use case, which `codegen --code` creates and never overwrites. See [The skeletons](#the-skeletons). Needs `domain`, in another directory. |
 | `async` | Rust: `true` makes the contracts, `ConformancePort` and `CommitStore` async, on `&self` with `Send` futures. See [An async Rust service](#an-async-rust-service). Needs `domain`. Default `false`. |
 
 An unknown key fails every loading command, as under `[check]`. `seal` or `tsconfig` under
 `[code.rust]` or `[code.go]` makes `--code` exit 1, and so does `serde` or `async` under
-`[code.go]` or `[code.ts]`, either set to `true` in a table with `adapter`, `pbt` in a
+`[code.go]` or `[code.ts]`, either set to `true` in a table with `adapter`, `seal` in a
+table with `adapter`, `skeletons` in a table with `adapter` or naming the directory of `domain`,
+`pbt` in a
 table with `adapter` or without `traces`, `pbt_cases` or `pbt_seed` without `pbt`,
 `pbt_cases = 0`, a table with neither
 `domain` nor `adapter`, one with both, or one with `adapter` and no `traces`.
@@ -1047,6 +1052,55 @@ keep them: write prepare and commit once as async methods of the service, and im
 contracts for the test on an adapter that calls `block_on` on those methods. Do not put the
 async service behind a mutex to call it through the synchronous contracts from a handler: that
 serialises every request.
+
+#### The skeletons
+<!-- derived-from ./design/codegen-skeletons.md -->
+
+With `skeletons`, `codegen` also prints the service layer into `domain`, and `codegen --code`
+writes the files it leaves to you, each once:
+
+```toml
+[code.ts]
+domain = "../src/domain.ts"
+traces = "../src/traces.txt"
+probe = "../src/rdra_contract.ts"
+skeletons = "../src/svc"
+```
+
+- `<use_case>`, one for each use case that leaves a value open: a function that returns the
+  values. Its comment lists them with the columns they go to. It gets the rows as loaded and the
+  stores of the transaction, and refuses the call by returning an error of your own.
+- `<entity>_store`: how the entity's rows are read and written in a transaction. Each method's
+  comment says what it does. `run_store` holds the run marks of split use cases.
+- `db`: the transaction type of your database library, `transaction`, and a test database.
+- Rust also has a `mod.rs`, which is generated on every run.
+
+The generated `execute<UseCase>` (`execute_pay` in Rust, `ExecutePay` in Go) does the rest: it
+begins the transaction, loads the rows, asks your function for the values, runs the transition
+function, stores what it wrote, and commits. A use case that leaves nothing open has no file;
+the service calls its `execute<UseCase>`.
+
+A filled-in values function, in TypeScript:
+
+```ts
+export function pay(db: Db<DbError>, args: Readonly<{ order: OrderId }>, at: DateTime): Promise<Result<PayOutcome, PayError>> {
+  return executePay(db, args, async () => ({ ok: true, value: { orderPaidAt: at } }));
+}
+```
+
+`service` defaults to `Port` of `db` in that directory, `new` to the function there that makes one
+(`testPort`, `test_port`, `NewTestPort`), and `module` to where `domain` is by `Cargo.toml` or
+`go.mod`. In Go, `probe` is then a `_test.go` in the directory of `skeletons`.
+
+`check --code` reads the files for one mark, the call a function nobody has written fails with, and
+for their first line. It reports `CodeSkeletonMissing`, `CodeSkeletonUnwritten` and
+`CodeSkeletonLeftOver` ([Findings](#check---code)). At `run`, after the traces, the probe also tries each
+store by itself: it stores, reads, looks up, updates and deletes rows of the entity in the test
+database and compares. A pass prints `stores: each tried by itself`. The traces alone pass a
+lookup that loses rows no trace depends on.
+
+A row that an earlier step of a split use case deleted cannot be loaded by a later step that
+names it, and `execute<UseCase>` answers `NotFound` there.
 
 #### The model adapter
 <!-- derived-from ./design/code-check.md#the-black-box-model-adapter -->
@@ -2644,7 +2698,7 @@ finish.
 ```
 rdra-ish codegen <INPUTS...> --lang ts|rust|go [-o <FILE> | --check <FILE>] [--package <NAME>]
                  [--allow-failing] [--conformance <FILE> [--conformance-states <N>] [--adapter]]
-                 [--seal] [--verus <DIR>] [--pbt <FILE>]
+                 [--no-seal] [--verus <DIR>] [--pbt <FILE>]
 rdra-ish codegen <INPUTS...> --format json [-o <FILE>] [--allow-failing]
                  [--buc <ID>]... [--usecase <ID>]... [--entity <ID>]... [--event <ID>]...
 rdra-ish codegen <INPUTS...> --code
@@ -2653,12 +2707,13 @@ rdra-ish codegen <INPUTS...> --replay <CASE>
 ```
 
 Most of `codegen` is experimental. [compatibility.md](./compatibility.md#the-typescript-types-of-codegen)
-covers one part: the TypeScript types `--lang ts` prints for a model `check` passes (`Result`,
+covers one part: the types it prints for a model `check` passes. In TypeScript they are `Result`,
 `InvalidValue`, `InvalidRow`, the scalars, the id types, the value sets, the state types with
 `<Entity>Kind`, the `<Entity>Row` types, and the signatures of their companion objects and of
-`parse<Entity>Row`). Everything else may change in any release: the functions, rule checks,
-dispatchers, header and obligations, `--allow-failing`, `--check` and the fingerprint, `--seal`,
-and the Rust and Go output. [Code Generation](./codegen.md) says what the output holds and
+`parse<Entity>Row`, and in [Rust and Go](./compatibility.md#the-rust-and-go-types-of-codegen)
+the same types. Everything else may change in any release: the functions, rule checks,
+dispatchers, header and obligations, `--allow-failing`, `--check` and the fingerprint, and
+`--no-seal`. [Code Generation](./codegen.md) says what the output holds and
 guarantees. [The design](./design/algebraic-codegen.md) describes where it is
 going, and [Generated code style](./design/algebraic-codegen.md#generated-code-style) the shapes.
 
@@ -2677,10 +2732,10 @@ going, and [Generated code style](./design/algebraic-codegen.md#generated-code-s
 | `--allow-failing` | off | Generate when `check` fails. The state types then narrow no column, there are no functions or rule checks, and each error is an obligation `NotMet_<error>`. |
 | `--conformance <FILE>` | none | On a model `check` passes, also print the conformance port and harness, and write the traces to `FILE`. |
 | `--conformance-states <N>` | `65536` | The most states the BFS behind the traces explores. After writing the traces, `codegen` prints their coverage statement on stderr (as [`check --code=run`](#what-a-run-covers) does), and `warning: <traces>: the conformance BFS stopped at its cap ...` when it stopped there. |
-| `--seal` | off | `--lang ts` only (else exit 2): each state type gets a property keyed by an unexported `unique symbol`, so code outside the module cannot write a state as an object literal (TS2741). A type assertion still gets around it. |
+| `--no-seal` | off | `--lang ts` only (else exit 2). By default each state type has a property keyed by an unexported `unique symbol`, so code outside the module cannot write a state as an object literal (TS2741); a type assertion still gets around it. This leaves the property out. `--seal`, the option that asked for it before v6.0.0, is accepted and does nothing. |
 | `--check <FILE>` | none | Generate again and compare with `FILE` instead of printing. Not with `-o`. With `--conformance <TRACES>`, also compares the traces by hash. |
-| `--adapter` | off | Experimental, with `--conformance` only (else exit 2). Print the [model adapter](#the-model-adapter) in place of the domain code: plain data of the model's state and calls, `ModelAdapter`, and its harness. The traces are the same. Not with `--code`, `--probe`, `--seal` or `--verus`. |
-| `--pbt <FILE>` | none | Experimental, `--lang ts`, `--lang rust` or `--lang go` (else exit 2), with `--conformance` and `-o`. Also write to `FILE`, in the directory of `-o`, a model-based property test, for fast-check in TypeScript and for proptest with proptest-state-machine in Rust (a module the service declares under `#[cfg(test)]`, which reads the domain module as `super::<stem of -o>`, so the stem must name a module: an identifier, not a keyword, `mod`, `main`, `lib` or the stem of `FILE`, else exit 1): a model port built from the core, then generated cases with two rows per entity, each starting on a trace's calls and checked by `conform`; created rows take the ids the model gives them. The domain code does not change. The model port runs every action, the steps of split use cases and functions that take lists of related rows among them. For `--lang go`, `FILE` is a `_test.go` file for `pgregory.net/rapid` in any directory under the `go.mod` that names the domain package's import path (else exit 1); it is in package `<pkg>_test` (the package clause of that directory, or `--package` beside `-o`), dot-imports the domain package and checks with `Conform`; the domain package does not import rapid. Not with `--code`, `--probe`, `--check`, `--seal`, `--adapter` or `--verus`; in a project, `pbt` in `[code.ts]`, `[code.rust]` or `[code.go]` has `--code` write the test with a runner, which [`check --code=run --pbt`](#the-property-test---pbt) runs. See [the design](./design/pbt-conformance.md). |
+| `--adapter` | off | Experimental, with `--conformance` only (else exit 2). Print the [model adapter](#the-model-adapter) in place of the domain code: plain data of the model's state and calls, `ModelAdapter`, and its harness. The traces are the same. Not with `--code`, `--probe`, `--no-seal` or `--verus`. |
+| `--pbt <FILE>` | none | Experimental, `--lang ts`, `--lang rust` or `--lang go` (else exit 2), with `--conformance` and `-o`. Also write to `FILE`, in the directory of `-o`, a model-based property test, for fast-check in TypeScript and for proptest with proptest-state-machine in Rust (a module the service declares under `#[cfg(test)]`, which reads the domain module as `super::<stem of -o>`, so the stem must name a module: an identifier, not a keyword, `mod`, `main`, `lib` or the stem of `FILE`, else exit 1): a model port built from the core, then generated cases with two rows per entity, each starting on a trace's calls and checked by `conform`; created rows take the ids the model gives them. The domain code does not change. The model port runs every action, the steps of split use cases and functions that take lists of related rows among them. For `--lang go`, `FILE` is a `_test.go` file for `pgregory.net/rapid` in any directory under the `go.mod` that names the domain package's import path (else exit 1); it is in package `<pkg>_test` (the package clause of that directory, or `--package` beside `-o`), dot-imports the domain package and checks with `Conform`; the domain package does not import rapid. Not with `--code`, `--probe`, `--check`, `--no-seal`, `--adapter` or `--verus`; in a project, `pbt` in `[code.ts]`, `[code.rust]` or `[code.go]` has `--code` write the test with a runner, which [`check --code=run --pbt`](#the-property-test---pbt) runs. See [the design](./design/pbt-conformance.md). |
 | `--replay <CASE>` | none | Experimental. Replay `CASE` (`-` reads stdin), a file in the traces format such as the counterexample the `--pbt` test prints, through the model's step relation, at as many rows per entity as the case names. Each line names a trace and what the model makes of it. The last line is `verdict: service` (the model agrees with every step, so a service that fails the case is wrong; exit 0), `verdict: core` (the model disagrees with a step, so the generated core or the model port's store is wrong; exit 1), or `verdict: outside` (the model cannot hold the case; exit 1). A file that is not a case is an error, exit 1. Takes only the inputs. See [Attributing a failure](./design/pbt-conformance.md#attributing-a-failure-service-or-core). |
 | `--verus <DIR>` | none | Experimental, `--lang rust` only (else exit 2). Also write to `DIR` a Verus crate in which a modified core is checked against the verified model for any number of rows: check it with `verus DIR/main.rs`. The ordinary output does not change. Covers `Enum`, `Bool` and key columns, conditions with quantifiers and counts, creates and deletes; on another model it writes the ordinary output, prints one line per reason, and exits 1. Not with `--code`, `--probe`, `--check` or `--conformance`. See [the design](./design/verus.md). |
 
@@ -2700,7 +2755,9 @@ no type enforces, each named and with its site. The name is the invariant's wher
 checks one (`Unique_*`, `MinCard_*`, `MaxCard_*`, `Check_*`, marked `[checked]`), else
 `Ref_<Entity>_<columns>`, `Unique_<Entity>_<columns>`, `OnDelete_*`, `OnUpdate_*`,
 `Derived_<Entity>_<column>`, `OneTransaction`, `RunMarks_<UseCase>`, `CompleteRows_<Type>`,
-`RuleChecks`, or `NotMet_<error>`. A name does not move when the model gains an unrelated
+`RuleChecks`, `Fair_<Property>`, `Timer_<Timer>`, or `NotMet_<error>`. `Fair_*` and `Timer_*` ask
+the service to keep running: a liveness property (`eventually`, `leads_to`) holds only where the
+use cases it names are not starved, and a timer is a scheduler the service has. A name does not move when the model gains an unrelated
 declaration, so the [obligation ledger](#check---code) can name it. The header also lists the
 use cases with no function and why, and **candidate rules**: a nullable column that every
 reachable row of a state holds present (or null) with no rule saying so, printed as the
@@ -2861,7 +2918,8 @@ a commit after another call changed a row it writes. It returns the first differ
 the traces line and the rows only one side holds. It checks what is stored, not how. In Go,
 `Seed` returns an `error` and `Snapshot` a `(StoreSnapshot, error)`: a store that fails ends
 the run with `the service's Seed failed: <error>` (or `Snapshot`) on the traces line, instead
-of a panic.
+of a panic. Its methods take a `context.Context` first, and `Conform` gives each
+`context.Background()`.
 
 A seeded state is the model's state as `check` reached it, row by row, and it can hold a child
 whose parent row does not exist: an entity no use case creates starts present while its parent
@@ -2936,7 +2994,7 @@ without changing them. `check` and `model_hash` still describe the whole model.
 | `events` | Each generated event type: `id` (the DSL event ID), `name`, `doc`, and `fields`, the id of each row the raise marks (`name`, `entity`, `type`). |
 | `usecases` | The selected use cases in model order: `id`, `label`, `site`, `kind` (`functions`, `unprinted`, or `read-only`), `actors` (the ids of the actors that perform it, whose capabilities its `Caller` takes; empty for one an event or a timer starts), and `actions`, each with its `functions`, `dispatcher`, and why it is `unprinted`. |
 | `functions` | Each function: `name`, `usecase`, `action`, `step`, `rows`, `marks`, `event`, `inputs`, `conditions`, `result`, `writes`, `raises`. |
-| `obligations` | Each obligation: `name`, `checked`, `text`, `site`, and what it is about: `kind` (`reference`, `unique`, `min-children`, `max-children`, `on-delete`, `on-update`, `check`, `derived`, `invariant`, `rule-checks`, `transaction`, `run-marks`, `complete-rows`, or `not-met`), `entity` (or `null`), `columns` (the key, the unique set, or the column a check or a derivation is on; `[]` when none), and `parent` (the entity a key names, or `null`). |
+| `obligations` | Each obligation: `name`, `checked`, `text`, `site`, and what it is about: `kind` (`reference`, `unique`, `min-children`, `max-children`, `on-delete`, `on-update`, `check`, `derived`, `invariant`, `rule-checks`, `transaction`, `run-marks`, `complete-rows`, `fairness`, `timer`, or `not-met`), `entity` (or `null`), `columns` (the key, the unique set, or the column a check or a derivation is on; `[]` when none), `parent` (the entity a key names, or `null`), and `usecases` (the use cases a `fairness` or `timer` one asks the service to keep running; `[]` for the rest). |
 
 Keys are only added under one `format`: a reader of format 1 ignores a key it does not know.
 Both the full contract and a slice declare generated `mark`, `result`, `error`, and

@@ -327,6 +327,7 @@ where
             allow_failing,
             conformance,
             conformance_states,
+            no_seal,
             seal,
             check,
             verus,
@@ -350,12 +351,12 @@ where
                 }
                 return Ok(());
             }
-            if seal && !matches!(lang, Some(cli::CodegenLang::Ts) | None) {
+            if (seal || no_seal) && !matches!(lang, Some(cli::CodegenLang::Ts) | None) {
                 use clap::CommandFactory;
                 Cli::command()
                     .error(
                         clap::error::ErrorKind::ArgumentConflict,
-                        "--seal is for --lang ts only",
+                        "--seal and --no-seal are for --lang ts only",
                     )
                     .exit();
             }
@@ -401,7 +402,7 @@ where
                 conformance: conformance
                     .as_deref()
                     .map(|path| (path, conformance_states)),
-                seal,
+                no_seal,
                 check_file: check.as_deref(),
                 code,
                 probe,

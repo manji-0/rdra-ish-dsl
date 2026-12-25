@@ -34,14 +34,14 @@ const badPaid = d.Order.fromRow({ ...pending, status: "paid" });
 assert(!badPaid.ok && badPaid.error.column === "paid_at", "paid without a payment time is invalid");
 
 // Dispatch.
-const paid = value(d.runPay(order, t), "Pay runs from pending");
+const paid = value(d.runPay({ order, orderPaidAt: t }), "Pay runs from pending");
 assert(paid.order.kind === "Paid" && paid.order.paid_at === t && paid.order.qty === 2, "Pay writes");
 assert(paid.ev_paid.kind === "EvPaid", "Pay raises EvPaid");
-const again = d.runPay(paid.order, t);
+const again = d.runPay({ order: paid.order, orderPaidAt: t });
 assert(!again.ok && again.error.kind === "NotEnabled", "Pay does not run from paid");
-const cancelled = value(d.runCancel(paid.order), "Cancel runs from paid");
+const cancelled = value(d.runCancel({ order: paid.order }), "Cancel runs from paid");
 assert(cancelled.order.kind === "Cancelled", "Cancel cancels");
-const rejected = d.runCancel(order);
+const rejected = d.runCancel({ order });
 assert(
   !rejected.ok && rejected.error.kind === "Rejected" && rejected.error.condition === "Big",
   "Big rejects qty 1",

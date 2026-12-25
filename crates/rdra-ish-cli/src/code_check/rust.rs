@@ -164,6 +164,7 @@ impl Backend for Rust {
             module: t.target.module.clone()?,
             conformance: t.target.new.clone().zip(traces),
             package: None,
+            stores: super::skeletons::test_db(t),
         };
         Some((path, super::probe_of(t, Lang::Rust, domain, &binding)?))
     }

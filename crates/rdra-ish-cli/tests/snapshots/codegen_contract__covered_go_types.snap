@@ -1,0 +1,272 @@
+---
+source: crates/rdra-ish-cli/tests/codegen_contract.rs
+expression: covered
+---
+type Money string
+func ParseMoney(s string) (Money, error)
+func (v Money) Valid() bool
+type Decimal string
+func ParseDecimal(s string) (Decimal, error)
+func (v Decimal) Valid() bool
+type Date string
+func ParseDate(s string) (Date, error)
+func (v Date) Valid() bool
+type DateTime string
+func ParseDateTime(s string) (DateTime, error)
+func (v DateTime) Valid() bool
+type InvalidValue struct {
+	Type  string
+	Value string
+}
+func (e *InvalidValue) Error() string
+type CustomerId string
+func ParseCustomerId(v string) (CustomerId, error)
+type OrderId int64
+func ParseOrderId(v int64) (OrderId, error)
+type ShipmentId int64
+func ParseShipmentId(v int64) (ShipmentId, error)
+type AllocationId struct {
+	Slot int64 `json:"slot"`
+	Lane int64 `json:"lane"`
+}
+type PaymentMethod string
+const (
+	PaymentMethodCreditCard   PaymentMethod = "credit_card"
+	PaymentMethodBankTransfer PaymentMethod = "bank_transfer"
+)
+var PaymentMethodValues = []PaymentMethod{PaymentMethodCreditCard, PaymentMethodBankTransfer}
+func (v PaymentMethod) Valid() bool
+func ParsePaymentMethod(s string) (PaymentMethod, error)
+type OrderStatus string
+const (
+	OrderStatusPending OrderStatus = "pending"
+	OrderStatusPaid    OrderStatus = "paid"
+	OrderStatusShipped OrderStatus = "shipped"
+	OrderStatusOnHold  OrderStatus = "on_hold"
+	OrderStatusOnHold2 OrderStatus = "onHold"
+	OrderStatusV2day   OrderStatus = "_2day"
+)
+var OrderStatusValues = []OrderStatus{OrderStatusPending, OrderStatusPaid, OrderStatusShipped, OrderStatusOnHold, OrderStatusOnHold2, OrderStatusV2day}
+func (v OrderStatus) Valid() bool
+func ParseOrderStatus(s string) (OrderStatus, error)
+type OrderChannel string
+const (
+	OrderChannelWeb  OrderChannel = "web"
+	OrderChannelShop OrderChannel = "shop"
+)
+var OrderChannelValues = []OrderChannel{OrderChannelWeb, OrderChannelShop}
+func (v OrderChannel) Valid() bool
+func ParseOrderChannel(s string) (OrderChannel, error)
+type ShipmentPhase string
+const (
+	ShipmentPhasePacking ShipmentPhase = "packing"
+	ShipmentPhaseSealed  ShipmentPhase = "sealed"
+)
+var ShipmentPhaseValues = []ShipmentPhase{ShipmentPhasePacking, ShipmentPhaseSealed}
+func (v ShipmentPhase) Valid() bool
+func ParseShipmentPhase(s string) (ShipmentPhase, error)
+type ShipmentDeliveryStatus string
+const (
+	ShipmentDeliveryStatusWaiting   ShipmentDeliveryStatus = "waiting"
+	ShipmentDeliveryStatusDelivered ShipmentDeliveryStatus = "delivered"
+)
+var ShipmentDeliveryStatusValues = []ShipmentDeliveryStatus{ShipmentDeliveryStatusWaiting, ShipmentDeliveryStatusDelivered}
+func (v ShipmentDeliveryStatus) Valid() bool
+func ParseShipmentDeliveryStatus(s string) (ShipmentDeliveryStatus, error)
+type ShipmentKind string
+const (
+	ShipmentKindParcel ShipmentKind = "parcel"
+	ShipmentKindLetter ShipmentKind = "letter"
+)
+var ShipmentKindValues = []ShipmentKind{ShipmentKindParcel, ShipmentKindLetter}
+func (v ShipmentKind) Valid() bool
+func ParseShipmentKind(s string) (ShipmentKind, error)
+type OrderKind string
+const (
+	OrderKindPending OrderKind = "Pending"
+	OrderKindPaid    OrderKind = "Paid"
+	OrderKindShipped OrderKind = "Shipped"
+	OrderKindOnHold  OrderKind = "OnHold"
+	OrderKindOnHold2 OrderKind = "OnHold2"
+	OrderKindV2day   OrderKind = "V2day"
+)
+type Order interface {
+	Kind() OrderKind
+	RuleViolations() []string
+	isOrder()
+}
+type OrderPending interface {
+	Order
+	Id() OrderId
+	Total() Money
+	Rate() Decimal
+	DueOn() Date
+	Gift() bool
+	Qty() int64
+	Method() PaymentMethod
+	Channel() OrderChannel
+	PaidAt() *DateTime
+	Receipt() string
+	Note() *string
+	CustomerCode() CustomerId
+	isOrderPending()
+}
+type OrderPaid interface {
+	Order
+	Id() OrderId
+	Total() Money
+	Rate() Decimal
+	DueOn() Date
+	Gift() bool
+	Qty() int64
+	Method() PaymentMethod
+	Channel() OrderChannel
+	PaidAt() DateTime
+	Receipt() string
+	Note() *string
+	CustomerCode() CustomerId
+	isOrderPaid()
+}
+type OrderShipped interface {
+	Order
+	Id() OrderId
+	Total() Money
+	Rate() Decimal
+	DueOn() Date
+	Gift() bool
+	Qty() int64
+	Method() PaymentMethod
+	Channel() OrderChannel
+	PaidAt() DateTime
+	ShippedAt() DateTime
+	Receipt() string
+	Note() *string
+	CustomerCode() CustomerId
+	isOrderShipped()
+}
+type OrderOnHold interface {
+	Order
+	Id() OrderId
+	Total() Money
+	Rate() Decimal
+	DueOn() Date
+	Gift() bool
+	Qty() int64
+	Method() PaymentMethod
+	Channel() OrderChannel
+	PaidAt() *DateTime
+	ShippedAt() *DateTime
+	Receipt() string
+	Memo() *string
+	CustomerCode() CustomerId
+	isOrderOnHold()
+}
+type OrderOnHold2 interface {
+	Order
+	Id() OrderId
+	Total() Money
+	Rate() Decimal
+	DueOn() Date
+	Gift() bool
+	Qty() int64
+	Method() PaymentMethod
+	Channel() OrderChannel
+	PaidAt() *DateTime
+	ShippedAt() *DateTime
+	Receipt() string
+	Note() *string
+	CustomerCode() CustomerId
+	isOrderOnHold2()
+}
+type OrderV2day interface {
+	Order
+	Id() OrderId
+	Total() Money
+	Rate() Decimal
+	DueOn() Date
+	Gift() bool
+	Qty() int64
+	Method() PaymentMethod
+	Channel() OrderChannel
+	PaidAt() *DateTime
+	ShippedAt() *DateTime
+	Receipt() string
+	Note() *string
+	CustomerCode() CustomerId
+	isOrderV2day()
+}
+type OrderVisitor[R any] interface {
+	Pending(OrderPending) R
+	Paid(OrderPaid) R
+	Shipped(OrderShipped) R
+	OnHold(OrderOnHold) R
+	OnHold2(OrderOnHold2) R
+	V2day(OrderV2day) R
+}
+func MatchOrder[R any](state Order, v OrderVisitor[R]) (R, error)
+type ShipmentStateKind string
+const (
+	ShipmentStateKindWaiting   ShipmentStateKind = "Waiting"
+	ShipmentStateKindDelivered ShipmentStateKind = "Delivered"
+)
+type Shipment interface {
+	Kind() ShipmentStateKind
+	RuleViolations() []string
+	isShipment()
+}
+type ShipmentWaiting interface {
+	Shipment
+	Id() ShipmentId
+	Phase() ShipmentPhase
+	Kind_() ShipmentKind
+	OrderId() OrderId
+	isShipmentWaiting()
+}
+type ShipmentDelivered interface {
+	Shipment
+	Id() ShipmentId
+	Phase() ShipmentPhase
+	Kind_() ShipmentKind
+	OrderId() OrderId
+	isShipmentDelivered()
+}
+type ShipmentVisitor[R any] interface {
+	Waiting(ShipmentWaiting) R
+	Delivered(ShipmentDelivered) R
+}
+func MatchShipment[R any](state Shipment, v ShipmentVisitor[R]) (R, error)
+type InvalidRow struct {
+	Entity string
+	Column string
+	Reason string
+}
+func (e *InvalidRow) Error() string
+type OrderRow struct {
+	Id           OrderId       `json:"id"`
+	Status       OrderStatus   `json:"status"`
+	Total        Money         `json:"total"`
+	Rate         Decimal       `json:"rate"`
+	DueOn        Date          `json:"due_on"`
+	Gift         bool          `json:"gift"`
+	Qty          int64         `json:"qty"`
+	Method       PaymentMethod `json:"method"`
+	Channel      OrderChannel  `json:"channel"`
+	PaidAt       *DateTime     `json:"paid_at"`
+	ShippedAt    *DateTime     `json:"shipped_at"`
+	Receipt      *string       `json:"receipt"`
+	Note         *string       `json:"note"`
+	Memo         *string       `json:"memo"`
+	LegacyRef    *string       `json:"legacy_ref"`
+	CustomerCode CustomerId    `json:"customer_code"`
+}
+func OrderFromRow(row OrderRow) (Order, error)
+func OrderToRow(state Order) OrderRow
+type ShipmentRow struct {
+	Id             ShipmentId             `json:"id"`
+	Phase          ShipmentPhase          `json:"phase"`
+	DeliveryStatus ShipmentDeliveryStatus `json:"delivery_status"`
+	Kind           ShipmentKind           `json:"kind"`
+	OrderId        OrderId                `json:"order_id"`
+}
+func ShipmentFromRow(row ShipmentRow) (Shipment, error)
+func ShipmentToRow(state Shipment) ShipmentRow

@@ -11,6 +11,7 @@
 package svc
 
 import (
+	"context"
 	"errors"
 	"os"
 
@@ -40,8 +41,8 @@ func (f *faulty) count(err error) error {
 }
 
 // CommitCancel writes every order of the customer, not just the one named (WHERE customer_id = ?).
-func (f *faulty) CommitCancel(out domain.CancelOutcome) error {
-	err := f.Service.CommitCancel(out)
+func (f *faulty) CommitCancel(ctx context.Context, out domain.CancelOutcome) error {
+	err := f.Service.CommitCancel(ctx, out)
 	if err != nil || f.pbtFault != "cancel-by-customer" {
 		return err
 	}
@@ -62,7 +63,7 @@ func (f *faulty) CommitCancel(out domain.CancelOutcome) error {
 }
 
 // PreparePlace lets a customer hold one order: a uniqueness the model does not have.
-func (f *faulty) PreparePlace(parent domain.CustomerId, id domain.OrderId, method domain.Method, note string) (domain.PlaceResult, error) {
+func (f *faulty) PreparePlace(ctx context.Context, parent domain.CustomerId, id domain.OrderId, method domain.Method, note string) (domain.PlaceResult, error) {
 	if f.pbtFault == "one-order-per-customer" {
 		for _, o := range f.orders {
 			if o.CustomerId == parent {
@@ -70,11 +71,11 @@ func (f *faulty) PreparePlace(parent domain.CustomerId, id domain.OrderId, metho
 			}
 		}
 	}
-	return f.Service.PreparePlace(parent, id, method, note)
+	return f.Service.PreparePlace(ctx, parent, id, method, note)
 }
 
 // CommitPay takes a payment whose time another order's payment has as a retry: ok, nothing written.
-func (f *faulty) CommitPay(out domain.PayOutcome) error {
+func (f *faulty) CommitPay(ctx context.Context, out domain.PayOutcome) error {
 	if f.pbtFault == "idempotency-by-time" && out.Ran != nil {
 		paid := domain.OrderToRow(out.Ran.Order)
 		for _, o := range f.orders {
@@ -83,17 +84,17 @@ func (f *faulty) CommitPay(out domain.PayOutcome) error {
 			}
 		}
 	}
-	return f.count(f.Service.CommitPay(out))
+	return f.count(f.Service.CommitPay(ctx, out))
 }
 
-func (f *faulty) CommitShip(out domain.ShipOutcome) error {
-	return f.count(f.Service.CommitShip(out))
+func (f *faulty) CommitShip(ctx context.Context, out domain.ShipOutcome) error {
+	return f.count(f.Service.CommitShip(ctx, out))
 }
 
-func (f *faulty) CommitPlace(r domain.PlaceResult) error {
-	return f.count(f.Service.CommitPlace(r))
+func (f *faulty) CommitPlace(ctx context.Context, r domain.PlaceResult) error {
+	return f.count(f.Service.CommitPlace(ctx, r))
 }
 
-func (f *faulty) CommitSend(out domain.SendOutcome) error {
-	return f.count(f.Service.CommitSend(out))
+func (f *faulty) CommitSend(ctx context.Context, out domain.SendOutcome) error {
+	return f.count(f.Service.CommitSend(ctx, out))
 }

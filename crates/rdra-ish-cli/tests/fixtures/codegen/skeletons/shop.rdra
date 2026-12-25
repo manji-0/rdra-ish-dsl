@@ -1,0 +1,40 @@
+// Fixture of tests/codegen_skeletons.rs: the model of commit.rdra, and a paid order's time, which
+// the service gives. Its hand-written files, filled in over a store in memory, are in ts/, rust/
+// and go/.
+entity Account "A" { id: Int @pk }
+entity Order "O" {
+  id: Int @pk
+  status: Enum(pending, paid, shipped, cancelled) @default(pending)
+  paid_at: DateTime @null
+}
+entity Shipment "S" {
+  id: Int @pk
+  status: Enum(packed, sent) @default(packed)
+}
+relate(Order, Account, N:1)
+relate(Shipment, Order, 1:1)
+usecase Place "P"
+usecase Pay "Pay"
+usecase Ship "Ship"
+usecase Send "Send"
+usecase Cancel "C"
+usecase Purge "Purge"
+api OrderApi "order API"
+api ShipmentApi "shipment API"
+event EvShipped "shipped"
+creates(Place, Order)
+transitions(Pay, Order.status, pending -> paid)
+sets(Pay, Order.paid_at == present)
+invokes(Ship, OrderApi)
+updates(OrderApi, Order)
+transitions(Ship, Order.status, paid -> shipped)
+invokes(Ship, ShipmentApi)
+creates(ShipmentApi, Shipment)
+raises(Ship, EvShipped)
+triggers(EvShipped, Send)
+transitions(Send, Shipment.status, packed -> sent)
+transitions(Cancel, Order.status, (pending, paid) -> cancelled)
+deletes(Purge, Order)
+condition Cancelled "cancelled"
+holds(Cancelled, Order.status == cancelled)
+applies_to(Cancelled, Purge)

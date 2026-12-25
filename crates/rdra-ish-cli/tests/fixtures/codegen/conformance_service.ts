@@ -84,11 +84,11 @@ function service(fault: string): d.ConformancePort {
       ev_shipped: [...evShipped],
     }),
 
-    preparePlace: async (parentCustomer, orderId, orderMethod, orderNote) => {
+    preparePlace: async ({ parentCustomer, orderId, orderMethod, orderNote }) => {
       const customer = customers.get(parentCustomer);
       return customer === undefined
         ? notFound("Place", "Customer", parentCustomer)
-        : d.place(customer, orderId, orderMethod, orderNote);
+        : d.place({ parentCustomer: customer, orderId, orderMethod, orderNote });
     },
     commitPlace: async (r) => {
       if (!check([[r.order.id, r.order_expected]], [])) {
@@ -98,9 +98,9 @@ function service(fault: string): d.ConformancePort {
       return done;
     },
 
-    preparePay: async (id, paidAt) => {
+    preparePay: async ({ order: id, orderPaidAt: paidAt }) => {
       const state = order(id);
-      return state === undefined ? missing("Pay", id) : d.runPay(state, paidAt);
+      return state === undefined ? missing("Pay", id) : d.runPay({ order: state, orderPaidAt: paidAt });
     },
     commitPay: async (r) => {
       if (!check([[r.order.id, r.order_expected]], [])) return notEnabled("Pay");
@@ -113,9 +113,9 @@ function service(fault: string): d.ConformancePort {
       return done;
     },
 
-    prepareShip: async (id, shipmentId) => {
+    prepareShip: async ({ order: id, shipmentId }) => {
       const state = order(id);
-      return state === undefined ? missing("Ship", id) : d.runShip(state, shipmentId);
+      return state === undefined ? missing("Ship", id) : d.runShip({ order: state, shipmentId });
     },
     commitShip: async (r) => {
       if (!check([[r.order.id, r.order_expected]], [[r.shipment.id, r.shipment_expected]])) {
@@ -130,10 +130,10 @@ function service(fault: string): d.ConformancePort {
     },
 
     // The rows, then the core, then the raise: the model's order.
-    prepareSend: async (id, ev) => {
+    prepareSend: async ({ shipment: id, evShipped: ev }) => {
       const row = shipments.get(id);
       if (row === undefined) return notFound("Send", "Shipment", id);
-      const out = d.runSend(stored(d.Shipment.fromRow(row)), ev);
+      const out = d.runSend({ shipment: stored(d.Shipment.fromRow(row)), evShipped: ev });
       if (out.ok && !evShipped.some((e) => e.shipment_id === ev.shipment_id)) return notEnabled("Send");
       return out;
     },
@@ -143,13 +143,13 @@ function service(fault: string): d.ConformancePort {
       return done;
     },
 
-    prepareCancel: async (id) => {
+    prepareCancel: async ({ order: id }) => {
       const state = order(id);
       if (state === undefined) return missing("Cancel", id);
-      const ran = d.runCancel(state);
+      const ran = d.runCancel({ order: state });
       if (!ran.ok && ran.error.kind === "NotEnabled" && fault === "accept-disabled") {
         const row = { ...d.Order.toRow(state), status: "paid" as const };
-        return d.runCancel(stored(d.Order.fromRow(row)));
+        return d.runCancel({ order: stored(d.Order.fromRow(row)) });
       }
       return ran;
     },

@@ -49,7 +49,7 @@ fn service(target: &Target<'_>) -> Option<Service> {
 }
 
 /// `path` absolute and without `.` or `..`, by its text: the files need not exist.
-fn normalize(path: &Path) -> PathBuf {
+pub(super) fn normalize(path: &Path) -> PathBuf {
     let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
     let mut out = PathBuf::new();
     for c in path.components() {
@@ -133,7 +133,7 @@ fn lacked(text: &str) -> Option<&str> {
 
 /// A package name for the import path `path`: its last element, other characters than letters
 /// and digits as `_`, as the probe names it.
-fn qualifier(path: &str) -> String {
+pub(super) fn qualifier(path: &str) -> String {
     path.rsplit('/')
         .next()
         .unwrap_or(path)
@@ -332,6 +332,7 @@ impl Backend for GoBackend {
             module,
             conformance,
             package: target.target.package.clone(),
+            stores: super::skeletons::test_db(target),
         };
         let domain = target.generated.domain.as_ref()?;
         // Each contract's methods, for `classify` to tell a use case with none from one with
