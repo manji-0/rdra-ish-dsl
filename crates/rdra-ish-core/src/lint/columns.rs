@@ -116,7 +116,7 @@ pub(super) fn lint_unwritten_field_columns(model: &SemanticModel, issues: &mut V
                 "{} shows {}.{}, a nullable column that no use case sets, so it stays null",
                 field.id, entity.id, mapping.column
             ),
-            "add sets(UseCase, Entity.column == present) where the value is given, or drop the column's @null",
+            "add chooses(UseCase, Entity.column) where the caller gives the value, sets(UseCase, Entity.column == present) where it is always given, or drop the column's @null",
         );
     }
 }

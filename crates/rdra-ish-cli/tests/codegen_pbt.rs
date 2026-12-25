@@ -635,6 +635,7 @@ fn the_model_port_of_additions_and_nullable_inputs_passes_its_traces() {
     for name in [
         "offsets",
         "nullable_inputs",
+        "caller_values",
         "deadlines",
         "three_steps",
         "personal_data",

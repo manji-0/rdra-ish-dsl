@@ -365,6 +365,18 @@ const (
 type Order interface {
 	// Kind is the state's kind.
 	Kind() OrderKind
+	// Id returns id, which every state holds.
+	Id() OrderId
+	// Total returns total, which every state holds.
+	Total() Money
+	// Method returns method, which every state holds.
+	Method() PaymentMethod
+	// DeliveredAt returns delivered_at, which every state holds.
+	DeliveredAt() *DateTime
+	// Type returns type, which every state holds.
+	Type() *string
+	// CustomerId returns customer_id, which every state holds.
+	CustomerId() CustomerId
 	// RuleViolations returns the rules the row breaks in its state.
 	RuleViolations() []string
 	isOrder()

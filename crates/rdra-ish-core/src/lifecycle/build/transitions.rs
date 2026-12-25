@@ -3,8 +3,8 @@
 use super::{ActionDraft, Builder, GuardedArm};
 use crate::lifecycle::narrow::id8;
 use crate::lifecycle::types::{
-    Arm, At, Choice, CmpOp, Effect, Guard, GuardWhy, ModelRef, Param, ParamRole, Pred, Site, Term,
-    Value, VarKind,
+    Arm, At, Choice, CmpOp, Effect, Guard, GuardWhy, ModelRef, Numbers, Param, ParamRole, Pred,
+    Site, Term, Value, VarKind,
 };
 use crate::model::{ConditionKey, UseCaseKey};
 
@@ -184,9 +184,9 @@ impl Builder<'_> {
         a.guards.extend(guards);
     }
 
-    /// `chooses(UC, E.col)`: the actor picks the variation column's value again, one successor
-    /// per value, as on a creation; `chooses(UC, E.col, v)` lines list the values. A value
-    /// listed twice is enabled by either line, as a `transitions` arm declared twice: an
+    /// `chooses(UC, E.col)`: the caller gives the column's value, one successor per value of its
+    /// domain (null among them for a `@null` one), as a variation column's on a creation;
+    /// `chooses(UC, E.col, v)` lines list a variation column's values. A value listed twice is enabled by either line, as a `transitions` arm declared twice: an
     /// unguarded line clears its guards, guarded lines join theirs. On a created param it is
     /// the creation's own choice.
     pub(super) fn chosen_columns(&mut self, uc: UseCaseKey, a: &mut ActionDraft) {
@@ -220,6 +220,12 @@ impl Builder<'_> {
                     .collect();
             }
             let domain = self.ts.vars[var.index()].domain.clone();
+            // Any number, as a copy of one: the prover reads the bound, not the values.
+            let numbers = (choice.values.is_empty() && domain.is_numeric()).then(|| Numbers {
+                from: Value(0),
+                conds: Vec::new(),
+                site: Site::new(fact.clone(), &choice.site),
+            });
             for chosen in &choice.values {
                 let Some(v) = domain.of_name(&chosen.value) else {
                     continue;
@@ -242,7 +248,7 @@ impl Builder<'_> {
                 var,
                 param: p,
                 values,
-                numbers: None,
+                numbers,
             });
         }
     }

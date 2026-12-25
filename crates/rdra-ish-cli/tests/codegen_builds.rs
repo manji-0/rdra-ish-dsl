@@ -2,7 +2,8 @@
 //! `tests/fixtures/codegen/keywords.rdra`, whose names are keywords of the targets, on
 //! `tests/fixtures/codegen/derived.rdra`, whose functions compute `@derived` columns, on
 //! `tests/fixtures/codegen/nullable_enum_bool.rdra`, whose Enum and Bool columns hold null,
-//! on `tests/fixtures/codegen/derived_null_in.rdra`, whose `@derived` `in` reads a null Int, and
+//! on `tests/fixtures/codegen/caller_values.rdra`, whose use cases take columns of every type
+//! as inputs, on `tests/fixtures/codegen/derived_null_in.rdra`, whose `@derived` `in` reads a null Int, and
 //! on `tests/fixtures/codegen/use_case_vocabulary.rdra`, whose use cases link, copy and choose,
 //! on `tests/fixtures/codegen/entry_only.rdra`, whose every action is an entry point, and on
 //! `tests/fixtures/codegen/offsets.rdra`, whose use cases add to and subtract from a column, the
@@ -35,6 +36,7 @@ fn models() -> Vec<String> {
     models.push("crates/rdra-ish-cli/tests/fixtures/codegen/derived.rdra".to_string());
     models.push("crates/rdra-ish-cli/tests/fixtures/codegen/nullable_enum_bool.rdra".to_string());
     models.push("crates/rdra-ish-cli/tests/fixtures/codegen/nullable_inputs.rdra".to_string());
+    models.push("crates/rdra-ish-cli/tests/fixtures/codegen/caller_values.rdra".to_string());
     models.push("crates/rdra-ish-cli/tests/fixtures/codegen/deadlines.rdra".to_string());
     models.push("crates/rdra-ish-cli/tests/fixtures/codegen/derived_null_in.rdra".to_string());
     models.push("crates/rdra-ish-cli/tests/fixtures/codegen/use_case_vocabulary.rdra".to_string());

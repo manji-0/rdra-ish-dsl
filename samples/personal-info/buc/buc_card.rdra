@@ -46,6 +46,7 @@ creates(DeleteCardApi, AuditLog)
 
 displays(SetPrimaryCard, CardListScreen)
 invokes(SetPrimaryCard, SetPrimaryCardApi)
+sets(SetPrimaryCard, CreditCard.is_primary == true)
 reads(SetPrimaryCardApi, CreditCard)
 updates(SetPrimaryCardApi, CreditCard)
 creates(SetPrimaryCardApi, AuditLog)

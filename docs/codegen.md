@@ -446,7 +446,8 @@ TypeScript test.
 A `[code.<lang>]` table with `skeletons` (experimental) adds the service layer to the domain
 code: `execute<UseCase>` loads the rows, runs the transition function, and stores the result in
 one transaction. What the model leaves open is yours, in files `codegen --code` writes once: a
-function per use case that returns the open values, and a store per entity. See
+function per use case that returns the open values, and a store per entity. A service refuses a
+call on the rows it loaded there, or in the `allow` of a use case that leaves nothing open. See
 [The skeletons](./cli-reference.md#the-skeletons), and
 [the design](./design/codegen-skeletons.md) for the choices and limits.
 

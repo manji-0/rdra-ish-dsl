@@ -98,6 +98,7 @@ applies_to(RenewsValidPermit, RenewPermit)
 displays(ExtendPermitTerm, PermitLedgerScreen)
 invokes(ExtendPermitTerm, PermitTermApi)
 transitions(ExtendPermitTerm, BusinessPermit.status, valid -> valid)
+chooses(ExtendPermitTerm, BusinessPermit.valid_until)
 
 // Started by the timer, no performer. A suspension does not stop the term from running.
 invokes(ExpirePermit, PermitTermApi)

@@ -97,6 +97,7 @@ pub fn build_model_layered(
     constraint::resolve_rule_guards(&mut model, &mut diags);
     condition::check_choices(&model, &mut diags);
     resolve_foreign_keys(&mut model, &mut diags);
+    condition::check_choice_keys(&model, &mut diags);
     check_key_column_sets(&model, &mut diags);
     fk::resolve_links(&mut model, &mut diags);
     query::resolve_queries(&mut model, items, &mut diags);

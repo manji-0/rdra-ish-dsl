@@ -185,7 +185,7 @@ apply together to the pre-state:
 | `transitions(UC, E.col, (a, b) -> z)` | One arm per listed source, as if each were written on its own line; a `.when(Cond)` after the list guards each arm. |
 | `transitions(UC, E.col, a -> b).when(Cond)` | The arm is taken only when the body of `Cond` holds. The column gets one more guard, on the pre-state and the successor: `\/ (col = a /\ col' = b /\ body)` over its arms (an unguarded arm's body is `TRUE`). |
 | a variation column of a created instance | Any value of the variation, unless the creating use case sets it. `@default` never pins it; the info `DefaultOnVariationIgnored` says so. |
-| `chooses(UC, E.col)` | Any value of the variation: one successor per value. A column nothing reads has no variable, so the `chooses` adds no successor. |
+| `chooses(UC, E.col)` | Any value of the column, null included when it is `@null`: one successor per value. A column nothing reads has no variable, so the `chooses` adds no successor. |
 | `chooses(UC, E.col, v).when(Cond)` | One of the listed values; a guarded value only when the body of `Cond` holds, as a guard on the successor. |
 | `sets(UC, E.col == v).when(Cond)` | One listed value per line, read as a guarded `chooses` value. No line enabled, no successor. An unguarded `sets` or a copy of the same column is `ConflictingEffects`. |
 | a column the use case does not write | Unchanged. |

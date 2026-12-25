@@ -1,0 +1,58 @@
+// `chooses` on columns of every type the caller can give (codegen_builds.rs,
+// codegen_differential.rs and the property tests): Edit and Inspect take each value as an input,
+// on an Int from 0 to the column's ceiling, and null where the column may be null. Open gives
+// the quantity of the created row, which would be 0. Ship and Drop read what they wrote. The
+// two are apart so that a step picks from a few values at once, not from all.
+variation Size "サイズ" {
+  small "小"
+  large "大"
+}
+entity Parcel "荷物" {
+  id: Int @pk
+  status: Enum(open, shipped) @default(open)
+  title: String
+  note: String @null
+  phone: String @personal
+  qty: Int
+  weight: Int @null
+  price: Money
+  packed: Bool
+  checked: Bool @null
+  size: Size
+}
+
+usecase Open "登録"
+usecase Edit "編集"
+usecase Inspect "検品"
+usecase Ship "発送"
+usecase Drop "取消"
+creates(Open, Parcel)
+chooses(Open, Parcel.qty)
+updates(Edit, Parcel)
+updates(Inspect, Parcel)
+chooses(Edit, Parcel.title)
+chooses(Inspect, Parcel.note)
+chooses(Edit, Parcel.phone)
+chooses(Edit, Parcel.qty)
+chooses(Edit, Parcel.weight)
+chooses(Edit, Parcel.price)
+chooses(Inspect, Parcel.packed)
+chooses(Inspect, Parcel.checked)
+chooses(Inspect, Parcel.size)
+transitions(Ship, Parcel.status, open -> shipped)
+deletes(Drop, Parcel)
+
+condition Editable "編集できる"
+holds(Editable, Parcel.status == open)
+applies_to(Editable, Edit)
+applies_to(Editable, Inspect)
+
+condition Ready "発送できる"
+holds(Ready, Parcel.qty >= 1, Parcel.weight != null, Parcel.packed == true, Parcel.size == small)
+applies_to(Ready, Ship)
+
+condition Unchecked "未確認"
+holds(Unchecked, Parcel.checked == null, Parcel.note == null)
+applies_to(Unchecked, Drop)
+
+invariant(Parcel).when(status == shipped).then(qty >= 1).label("発送した荷物は空でない")

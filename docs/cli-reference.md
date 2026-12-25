@@ -1084,6 +1084,8 @@ skeletons = "../src/svc"
 - `<use_case>`, one for each use case that leaves a value open: a function that returns the
   values. Its comment lists them with the columns they go to. It gets the rows as loaded and the
   stores of the transaction, and refuses the call by returning an error of your own.
+  An update takes a value from its caller where the model says
+  [`chooses`](./language-reference.md#choosing-a-value-again-chooses).
 - `<entity>_store`: how the entity's rows are read and written in a transaction. Each method's
   comment says what it does. `run_store` holds the run marks of split use cases.
 - `db`: the transaction type of your database library, `transaction`, and a test database.
@@ -1092,7 +1094,18 @@ skeletons = "../src/svc"
 The generated `execute<UseCase>` (`execute_pay` in Rust, `ExecutePay` in Go) does the rest: it
 begins the transaction, loads the rows, asks your function for the values, runs the transition
 function, stores what it wrote, and commits. A use case that leaves nothing open has no file;
-the service calls its `execute<UseCase>`.
+the service calls its `execute<UseCase>`. It takes a check of the service's own, `allow`, which runs
+in the transaction on the rows as loaded, and whose error rolls back and is returned:
+
+```ts
+const cancel = await executeCancel(db, { order }, async ({ order }) =>
+  order.account_id === caller ? { ok: true, value: undefined } : { ok: false, error: { kind: "NotYours" } as const });
+```
+
+That is the place for a rule of who may touch which row, which the model does not have: `by` says
+only that the caller is an actor who performs the use case. In TypeScript and Go `allow` is the
+optional last argument (Go takes several and asks each); in Rust it is the last argument of
+`execute_cancel_if`. The rows of a use case with open values are refused in its values function.
 
 A filled-in values function, in TypeScript:
 

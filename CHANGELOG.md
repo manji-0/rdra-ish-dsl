@@ -60,6 +60,17 @@
   current time as an input, `now`; `DateTime`s compare as instants, whatever their offsets. The
   conformance traces, `--pbt` and `--replay` run such calls before, at and after the deadline.
   These use cases used to be listed under `Use cases with no function`.
+- `chooses(UseCase, Entity.column)` takes a column of any type but an inline `Enum` or a key: the
+  caller gives the value. An update had no way to say so, and the code `codegen` printed for an
+  `UpdateProfile` wrote the row back unchanged and returned ok. The checks try every value the
+  column can hold, and `codegen` makes it an input of the function, in TypeScript, Rust and Go.
+- `codegen` warns on stderr of each use case that `updates` an entity and changes no column of it.
+- `execute<UseCase>` of the service layer that `skeletons` prints takes a check of the service's
+  own for a use case that leaves no value open: `allow` runs in the transaction on the rows as
+  loaded, and an error it returns rolls back. In TypeScript and Go it is an optional last argument;
+  Rust has `execute_<use_case>_if`.
+- The state type of an entity reads the columns every state has without telling the states apart:
+  `order.account_id()` in Rust and `order.AccountId()` in Go, as TypeScript's union does.
 - `skeletons = "<dir>"` in a `[code.<lang>]` table (experimental) prints the service layer into the
   domain code, in TypeScript, Rust and Go: `execute<UseCase>` runs the transaction, loads the
   rows, calls the transition function and stores the result. `codegen --code` writes the files

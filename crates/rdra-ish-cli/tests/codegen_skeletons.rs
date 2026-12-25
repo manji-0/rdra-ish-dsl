@@ -375,6 +375,164 @@ console.log([pay, cancel].map((r) => (r.ok ? "ok" : r.error.kind)).join(" "));
     assert!(all.contains("NotFound NotFound"), "{all}");
 }
 
+/// Runs Place, a Cancel whose check refuses it, a Cancel whose check lets it and one with no
+/// check, over the filled-in store, and compares what each returned. `main` is a program's
+/// path and text.
+fn a_call_can_be_refused(lang: &Language, main: (&str, &str), run: &[&str]) {
+    if !tools(lang.tools, CODEGEN) {
+        return;
+    }
+    let dir = project("allow", lang, "");
+    generate(&dir);
+    fill(&dir, lang);
+    let path = dir.join(main.0);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, main.1).unwrap();
+    let out = Command::new(run[0])
+        .current_dir(&dir)
+        .args(&run[1..])
+        .output()
+        .unwrap();
+    let all = text_slashed(&out);
+    // The refused call left the order as it was, so the next one runs from the same state.
+    assert!(
+        all.contains("placed, not yours, cancelled, NotEnabled"),
+        "{all}"
+    );
+}
+
+#[test]
+fn typescript_a_call_can_be_refused_on_the_rows_it_loaded() {
+    let main = r#"import { AccountId, OrderId, executeCancel, executePlace } from "./domain.ts";
+import { openDb } from "./svc/db.ts";
+
+const db = openDb();
+const id = OrderId.parse(1);
+const account = AccountId.parse(7);
+if (!id.ok || !account.ok) throw new Error("no id");
+await db.transaction((s) => s.account.insert({ id: account.value }));
+const said: string[] = [];
+const place = await executePlace(db, { parentAccount: account.value }, async () => ({ ok: true, value: { orderId: id.value } }));
+said.push(place.ok ? "placed" : place.error.kind);
+const cancelAs = (caller: number) =>
+  executeCancel(db, { order: id.value }, async ({ order }) =>
+    order.account_id === caller ? { ok: true, value: undefined } : { ok: false, error: { kind: "not yours" } as const });
+for (const r of [await cancelAs(8), await cancelAs(7), await executeCancel(db, { order: id.value })]) {
+  said.push(r.ok ? "cancelled" : r.error.kind);
+}
+console.log(said.join(", "));
+"#;
+    a_call_can_be_refused(&TS, ("src/allow.ts", main), &["node", "src/allow.ts"]);
+}
+
+#[test]
+fn rust_a_call_can_be_refused_on_the_rows_it_loaded() {
+    let main = r#"use my_shop::domain::*;
+use my_shop::svc::db::Database;
+
+enum Refused {
+    Model(&'static str),
+    NotYours,
+}
+
+impl From<CancelError> for Refused {
+    fn from(e: CancelError) -> Self {
+        Self::Model(match e {
+            CancelError::NotEnabled(_) => "NotEnabled",
+            _ => "another error",
+        })
+    }
+}
+
+fn main() {
+    let mut db = Database::default();
+    let mut tx = db.begin().unwrap();
+    tx.insert_account(&Account { id: 7.into() }).unwrap();
+    StoreTx::commit(tx).unwrap();
+    let id = OrderId::from(1);
+    let place = execute_place::<_, PlaceError>(&mut db, 7.into(), |_, _| Ok(PlaceValues { order_id: id }));
+    let mut said = vec![if place.is_ok() { "placed" } else { "refused" }];
+    for caller in [8, 7] {
+        let r = execute_cancel_if(&mut db, id, |cx, _| {
+            if cx.order.account_id().get() == caller { Ok(()) } else { Err(Refused::NotYours) }
+        });
+        said.push(match r {
+            Ok(_) => "cancelled",
+            Err(Refused::NotYours) => "not yours",
+            Err(Refused::Model(why)) => why,
+        });
+    }
+    said.push(match execute_cancel(&mut db, id).map_err(Refused::from) {
+        Err(Refused::Model(why)) => why,
+        _ => "cancelled",
+    });
+    println!("{}", said.join(", "));
+}
+"#;
+    let run = ["cargo", "run", "--quiet", "--offline", "--bin", "allow"];
+    a_call_can_be_refused(&RUST, ("src/bin/allow.rs", main), &run);
+}
+
+#[test]
+fn go_a_call_can_be_refused_on_the_rows_it_loaded() {
+    let main = r#"package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"example.com/shop/domain"
+	"example.com/shop/src/svc"
+)
+
+func main() {
+	ctx := context.Background()
+	db := svc.Open()
+	account, id := domain.AccountId(7), domain.OrderId(1)
+	err := db.Transaction(ctx, func(ctx context.Context, s domain.Stores) error {
+		_, err := s.Account().Insert(ctx, domain.Account{Id: account})
+		return err
+	})
+	if err != nil {
+		panic(err)
+	}
+	var said []string
+	say := func(did string, err error) {
+		var refused *domain.CancelError
+		if errors.As(err, &refused) && refused.Kind == domain.CancelErrorNotEnabled {
+			did = "NotEnabled"
+		} else if err != nil {
+			did = err.Error()
+		}
+		said = append(said, did)
+	}
+	_, err = domain.ExecutePlace(ctx, db, account, func(context.Context, domain.PlaceContext, domain.Stores) (domain.PlaceValues, error) {
+		return domain.NewPlaceValues(id), nil
+	})
+	say("placed", err)
+	for _, caller := range []domain.AccountId{8, 7} {
+		_, err := domain.ExecuteCancel(ctx, db, id, func(_ context.Context, cx domain.CancelContext, _ domain.Stores) error {
+			if cx.Order.AccountId() != caller {
+				return errors.New("not yours")
+			}
+			return nil
+		})
+		say("cancelled", err)
+	}
+	_, err = domain.ExecuteCancel(ctx, db, id)
+	say("cancelled", err)
+	fmt.Println(strings.Join(said, ", "))
+}
+"#;
+    a_call_can_be_refused(
+        &GO,
+        ("cmd/allow/main.go", main),
+        &["go", "run", "./cmd/allow"],
+    );
+}
+
 #[test]
 fn rust_skeletons_fill_in() {
     fills_in(&RUST);

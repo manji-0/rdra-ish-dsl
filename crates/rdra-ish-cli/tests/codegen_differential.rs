@@ -1666,6 +1666,16 @@ fn printed_code_takes_and_compares_values_of_nullable_columns() {
     ]);
 }
 
+/// `chooses` on columns of every type: the function writes the value the caller gives, null
+/// where the column may be null, and refuses an Int past its ceiling
+/// (tests/fixtures/codegen/caller_values.rdra).
+#[test]
+fn printed_code_writes_the_values_the_caller_gives() {
+    agree_on(vec![
+        "crates/rdra-ish-cli/tests/fixtures/codegen/caller_values.rdra".to_string(),
+    ]);
+}
+
 /// Date and DateTime columns compared with `now`: the function takes the current time, here in
 /// another time zone than the rows' DateTimes, and compares instants. A mark the model writes
 /// to such a column is an input (tests/fixtures/codegen/deadlines.rdra).

@@ -26,7 +26,8 @@ What does not follow from the model is small. Of the 370 use cases that write in
 | You, once | A **values function** per action that leaves something open: it gets the rows as loaded and the stores of the transaction, and returns the open values or an error of your own. |
 | You, once | A **store** per entity, the run store where a use case is split, and `db`, which runs a transaction. |
 
-An action the model decides whole has no file. The service calls `executeCancel(db, args)`.
+An action the model decides whole has no file. The service calls `executeCancel(db, args)`, with
+`allow` where it has a rule of its own on the rows the action loads.
 
 A store has only the operations some use case calls, besides `load`, `all` and `insert`: a
 lookup by a column exists because a condition ranges over the rows linked by it. A write
@@ -49,6 +50,11 @@ the interleaved traces find.
 - **A values function runs in the transaction, after the rows are loaded.** It may refuse the
   call with its own error, and it may read through the stores. It is not told whether the
   use case will pass: the transition function decides that, on the values it returns.
+- **A service's own refusal has one place per action.** It is the values function, or `allow`
+  where there is none. Both get the same context, and run between the load and the transition
+  function. A check before `execute<Action>` would read the row in another transaction. Rust has
+  `execute_<action>_if` beside `execute_<action>`, since an optional closure leaves its error
+  type open.
 - **The stores are checked by themselves.** The traces call the stores through the use cases,
   and pass a lookup that finds nothing where no trace depends on the row it lost. So the probe
   also stores, reads, looks up, updates and deletes a few rows of each entity directly, and

@@ -904,8 +904,18 @@ fn print_sum(domain: &DomainModel, sum: &SumDecl, out: &mut String) {
     } else {
         "\t// RuleViolations returns the rules the row breaks in its state.\n\tRuleViolations() []string\n"
     };
+    let shared: String = (sum.shared_fields().into_iter())
+        .map(|f| {
+            let name = f.domain_pascal();
+            format!(
+                "\t// {name} returns {}, which every state holds.\n\t{name}() {}\n",
+                f.wire,
+                typed(f)
+            )
+        })
+        .collect();
     out.push_str(&format!(
-        "type {} interface {{\n\t// Kind is the state's kind.\n\tKind() {kind}\n{rules}\t{marker}()\n\trow() {}\n}}\n\n",
+        "type {} interface {{\n\t// Kind is the state's kind.\n\tKind() {kind}\n{shared}{rules}\t{marker}()\n\trow() {}\n}}\n\n",
         sum.name, sum.row
     ));
 
@@ -1843,9 +1853,20 @@ fn expr(
             k,
             ceiling,
         } => ceiling.holds(&read(*r, field), *k, super::Lang::Go),
-        Expr::InputCeiling { input: i, ceiling } => {
-            let x = given(*i);
-            format!("0 <= {x} && {x} <= {}", ceiling.name(super::Lang::Go))
+        Expr::InputCeiling {
+            input: i,
+            nullable,
+            ceiling,
+        } => {
+            let top = ceiling.name(super::Lang::Go);
+            if *nullable {
+                let (name, wrapped) = input(*i);
+                let x = deref(&name, wrapped);
+                format!("{name} == nil || (0 <= {x} && {x} <= {top})")
+            } else {
+                let x = given(*i);
+                format!("0 <= {x} && {x} <= {top}")
+            }
         }
         Expr::TimeCmp {
             left,

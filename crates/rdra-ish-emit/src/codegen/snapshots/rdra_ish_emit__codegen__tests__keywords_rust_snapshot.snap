@@ -635,6 +635,17 @@ impl Func {
     }
 }
 
+impl Func {
+    /// The column `id`, which every state holds.
+    pub fn id(&self) -> &FuncId {
+        match self {
+            Self::New(state) => state.id(),
+            Self::Return(state) => state.id(),
+            Self::Func(state) => state.id(),
+        }
+    }
+}
+
 impl ::core::convert::From<FuncNew> for Func {
     fn from(state: FuncNew) -> Self {
         Self::New(state)
@@ -1125,6 +1136,142 @@ impl Match {
             Self::Super(_) => MatchKind::Super,
             Self::Crate(_) => MatchKind::Crate,
             Self::Default(_) => MatchKind::Default,
+        }
+    }
+}
+
+#[allow(clippy::new_ret_no_self, clippy::should_implement_trait)] // accessors are named after the model's columns
+impl Match {
+    /// The column `id`, which every state holds.
+    pub fn id(&self) -> &MatchId {
+        match self {
+            Self::New(state) => state.id(),
+            Self::Return(state) => state.id(),
+            Self::Self_(state) => state.id(),
+            Self::Super(state) => state.id(),
+            Self::Crate(state) => state.id(),
+            Self::Default(state) => state.id(),
+        }
+    }
+    /// The column `type`, which every state holds.
+    pub fn r#type(&self) -> &::std::string::String {
+        match self {
+            Self::New(state) => state.r#type(),
+            Self::Return(state) => state.r#type(),
+            Self::Self_(state) => state.r#type(),
+            Self::Super(state) => state.r#type(),
+            Self::Crate(state) => state.r#type(),
+            Self::Default(state) => state.r#type(),
+        }
+    }
+    /// The column `default`, which every state holds.
+    pub fn default(&self) -> &i64 {
+        match self {
+            Self::New(state) => state.default(),
+            Self::Return(state) => state.default(),
+            Self::Self_(state) => state.default(),
+            Self::Super(state) => state.default(),
+            Self::Crate(state) => state.default(),
+            Self::Default(state) => state.default(),
+        }
+    }
+    /// The column `new`, which every state holds.
+    pub fn new(&self) -> &::std::string::String {
+        match self {
+            Self::New(state) => state.new(),
+            Self::Return(state) => state.new(),
+            Self::Self_(state) => state.new(),
+            Self::Super(state) => state.new(),
+            Self::Crate(state) => state.new(),
+            Self::Default(state) => state.new(),
+        }
+    }
+    /// The column `func`, which every state holds.
+    pub fn func(&self) -> &::std::string::String {
+        match self {
+            Self::New(state) => state.func(),
+            Self::Return(state) => state.func(),
+            Self::Self_(state) => state.func(),
+            Self::Super(state) => state.func(),
+            Self::Crate(state) => state.func(),
+            Self::Default(state) => state.func(),
+        }
+    }
+    /// The column `self`, which every state holds.
+    pub fn self_(&self) -> &::std::string::String {
+        match self {
+            Self::New(state) => state.self_(),
+            Self::Return(state) => state.self_(),
+            Self::Self_(state) => state.self_(),
+            Self::Super(state) => state.self_(),
+            Self::Crate(state) => state.self_(),
+            Self::Default(state) => state.self_(),
+        }
+    }
+    /// The column `crate`, which every state holds.
+    pub fn crate_(&self) -> &::std::string::String {
+        match self {
+            Self::New(state) => state.crate_(),
+            Self::Return(state) => state.crate_(),
+            Self::Self_(state) => state.crate_(),
+            Self::Super(state) => state.crate_(),
+            Self::Crate(state) => state.crate_(),
+            Self::Default(state) => state.crate_(),
+        }
+    }
+    /// The column `super`, which every state holds.
+    pub fn super_(&self) -> &::std::string::String {
+        match self {
+            Self::New(state) => state.super_(),
+            Self::Return(state) => state.super_(),
+            Self::Self_(state) => state.super_(),
+            Self::Super(state) => state.super_(),
+            Self::Crate(state) => state.super_(),
+            Self::Default(state) => state.super_(),
+        }
+    }
+    /// The column `kind`, which every state holds.
+    pub fn kind_(&self) -> &Kind {
+        match self {
+            Self::New(state) => state.kind_(),
+            Self::Return(state) => state.kind_(),
+            Self::Self_(state) => state.kind_(),
+            Self::Super(state) => state.kind_(),
+            Self::Crate(state) => state.kind_(),
+            Self::Default(state) => state.kind_(),
+        }
+    }
+    /// The column `function_id`, which every state holds.
+    pub fn function_id(&self) -> &FunctionId {
+        match self {
+            Self::New(state) => state.function_id(),
+            Self::Return(state) => state.function_id(),
+            Self::Self_(state) => state.function_id(),
+            Self::Super(state) => state.function_id(),
+            Self::Crate(state) => state.function_id(),
+            Self::Default(state) => state.function_id(),
+        }
+    }
+    /// The column `func_id`, which every state holds.
+    pub fn func_id(&self) -> &FuncId {
+        match self {
+            Self::New(state) => state.func_id(),
+            Self::Return(state) => state.func_id(),
+            Self::Self_(state) => state.func_id(),
+            Self::Super(state) => state.func_id(),
+            Self::Crate(state) => state.func_id(),
+            Self::Default(state) => state.func_id(),
+        }
+    }
+    /// The column `mod_id`, which every state holds.
+    pub fn mod_id(&self) -> &ModId {
+        match self {
+            Self::New(state) => state.mod_id(),
+            Self::Return(state) => state.mod_id(),
+            Self::Self_(state) => state.mod_id(),
+            Self::Super(state) => state.mod_id(),
+            Self::Crate(state) => state.mod_id(),
+            Self::Default(state) => state.mod_id(),
         }
     }
 }

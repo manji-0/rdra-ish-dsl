@@ -211,7 +211,7 @@ Predicates connect declared instances by id (kind-qualified when ambiguous).
 | `decides` | `(Adr, Buc \| UseCase \| Api \| System \| Entity \| Requirement \| Nfr \| Constraint \| Dto)` | The decision affects the target. |
 | `relate` | `(Entity, Entity, Card)` | An ER relationship that generates key columns; see [`relate` and FK generation](#relate-and-fk-generation). |
 | `transitions` | `(UseCase, Entity.column, from -> to)` | A lifecycle edge; see [`transitions`](#transitions-and-the-state-machine). |
-| `chooses` | `(UseCase, Entity.column[, value])` | The actor picks a variation value; see [Choosing a value again](#choosing-a-value-again-chooses). |
+| `chooses` | `(UseCase, Entity.column[, value])` | The caller gives the column's value; see [Choosing a value again](#choosing-a-value-again-chooses). |
 | `sets` | `(UseCase, Entity.column == value)` | A column effect; see [Value vocabulary for `sets`](#value-vocabulary-for-sets). |
 | `drives` | `(UseCase, Entity.column op rhs, true \| false)` | Drives a comparison's truth; see [`drives`](#driving-comparison-propositions-with-drives). |
 | `links`, `relinks`, `unlinks` | `(UseCase, Entity, Entity)` | Link, move, or unlink a child; see [Linking](#linking-moving-and-unlinking-an-existing-child-links-relinks-unlinks). |
@@ -592,8 +592,9 @@ maps_field(ShippingAddress, Order.shipping_address)
 
 `shows(Screen, Entity)` is the coarse link; `maps_field(Field, Entity.column)` maps one item to
 one column, which must exist. `lint` `field-column-unwritten` warns on a field mapped to a
-`@null` column that no `sets` and no `chooses` fills: add `sets(UseCase, Entity.column ==
-present)` to the use case that records it.
+`@null` column that no `sets` and no `chooses` fills: add `chooses(UseCase, Entity.column)`
+to the use case that records it, or `sets(UseCase, Entity.column == present)` where the value is
+always given.
 
 ### Screen transitions
 
@@ -1126,19 +1127,34 @@ transitions(DraftResponse, OfficeAction.status, open -> drafted)
 chooses(DraftResponse, OfficeAction.amendment)
 ```
 
+It is also how a use case takes a value of any other type from its caller, such as a new name
+or quantity. An update without one keeps every column, so the generated code of an
+`UpdateProfile` with only `updates(UpdateProfile, PersonalInfo)` changes nothing:
+
+```rdra
+updates(UpdateProfile, PersonalInfo)
+chooses(UpdateProfile, PersonalInfo.phone)
+```
+
+- An `Int` column takes any number of its range, a `Bool` column either value, a `@null` column
+  null as well. A `sets(.., E.col == present)` takes a value that is never null. A column the
+  checks do not track, such as a required `String`, changes no verdict; `codegen` still makes it
+  an input.
 - After the use case the column holds any value, one run per value, in `states`, `check`, and
   TLA+ (`\E v \in {"limited", "free"} : ...`). Two `chooses` in one use case are independent.
   Each run carries the use case's other effects.
 - A `chooses` counts as a write of the entity, with no CRUD edge needed. On the creating use
-  case it changes nothing.
+  case it changes nothing for a variation column; an `Int` or `Bool` column takes the given
+  value in place of its default.
 - It is not `sets(.., E.col == any)`: a variation may have a value `any`, and `sets` fixes one
   value.
-- To offer some values, list them, one `chooses(UC, E.col, value)` each; to offer one only in
+- To offer some values of a variation, list them, one `chooses(UC, E.col, value)` each; to offer one only in
   some states, guard it with `.when` (below).
 
 | Diagnostic | When |
 |---|---|
-| `ChoosesNotVariation` | The column is an inline `Enum` (pick the next state with several `transitions` arms) or a `Bool` (write `sets`). The hint names the form. |
+| `ChoosesNotVariation` | The column is an inline `Enum` (pick the next state with several `transitions` arms), or a value is listed for a column no variation types. The hint names the form. |
+| `ChoosesKey` | The column is of the primary key, or of a foreign key (move the row with `relinks`). |
 | `InvalidChoosesColumnRef` | The second argument is not `Entity.column`. |
 | `UndefinedSymbol`, `UnknownColumn` | An unknown entity or column. |
 | `ChoosesAndSets` | The use case both `chooses` and `sets` the column. |

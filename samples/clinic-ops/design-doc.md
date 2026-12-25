@@ -258,7 +258,7 @@ sequenceDiagram
   Note over screen__PatientProfileScreen: 3. 患者属性の変更
   actor__ReceptionClerk ->> screen__PatientProfileScreen: 患者属性の変更
   screen__PatientProfileScreen ->> api__UpdateDemographicsApi: 患者属性変更 API
-  api__UpdateDemographicsApi ->> entity__PatientProfile: update
+  api__UpdateDemographicsApi ->> entity__PatientProfile: update legal_name = input, preferred_name = input, birth_date = input, phone = input, email = input, emergency_contact = input
   api__UpdateDemographicsApi -->> screen__PatientProfileScreen: done
   Note over screen__InsuranceScreen: 4. 保険資格・限度額情報の登録（新患登録）
   actor__ReceptionClerk ->> screen__InsuranceScreen: 保険資格・限度額情報の登録（新患登録）
@@ -390,7 +390,7 @@ sequenceDiagram
   participant entity__PatientProfile as 患者基本情報
   actor__ReceptionClerk ->> screen__PatientProfileScreen: 患者属性の変更
   screen__PatientProfileScreen ->> api__UpdateDemographicsApi: 患者属性変更 API
-  api__UpdateDemographicsApi ->> entity__PatientProfile: update
+  api__UpdateDemographicsApi ->> entity__PatientProfile: update legal_name = input, preferred_name = input, birth_date = input, phone = input, email = input, emergency_contact = input
   api__UpdateDemographicsApi -->> screen__PatientProfileScreen: done
 ```
 
@@ -712,7 +712,7 @@ sequenceDiagram
   alt Appointment.status == 予約済
     Note over api__RescheduleAppointmentApi: transaction (API atomic boundary)
     api__RescheduleAppointmentApi ->> entity__ProviderSchedule: update
-    api__RescheduleAppointmentApi ->> entity__Appointment: update status 予約済 -> 予約済
+    api__RescheduleAppointmentApi ->> entity__Appointment: update status 予約済 -> 予約済, scheduled_at = input
     api__RescheduleAppointmentApi -) api__AppointmentNoticeApi: 予約変更
     api__RescheduleAppointmentApi -) extsystem__MessagingGateway: 予約変更
     api__RescheduleAppointmentApi -->> screen__AppointmentScreen: done
@@ -863,7 +863,7 @@ sequenceDiagram
   alt Appointment.status == 予約済
     Note over api__RescheduleAppointmentApi: transaction (API atomic boundary)
     api__RescheduleAppointmentApi ->> entity__ProviderSchedule: update
-    api__RescheduleAppointmentApi ->> entity__Appointment: update status 予約済 -> 予約済
+    api__RescheduleAppointmentApi ->> entity__Appointment: update status 予約済 -> 予約済, scheduled_at = input
     api__RescheduleAppointmentApi -) api__AppointmentNoticeApi: 予約変更
     api__RescheduleAppointmentApi -) extsystem__MessagingGateway: 予約変更
     api__RescheduleAppointmentApi -->> screen__AppointmentScreen: done
@@ -3050,7 +3050,7 @@ sequenceDiagram
   screen__PaymentWindowScreen ->> api__SettlementApi: 精算 API
   alt Appointment.status == 会計待ち
     Note over api__SettlementApi: transaction (API atomic boundary)
-    api__SettlementApi ->> entity__AccountBalance: update
+    api__SettlementApi ->> entity__AccountBalance: update balance = input
     api__SettlementApi ->> entity__Appointment: update status 会計待ち -> 精算済
     api__SettlementApi ->> entity__PaymentTransaction: create status=posted, processed_at=set
     api__SettlementApi -->> screen__PaymentWindowScreen: done
@@ -3062,7 +3062,7 @@ sequenceDiagram
   screen__KioskScreen ->> api__SettlementApi: 精算 API
   alt Appointment.status == 会計待ち
     Note over api__SettlementApi: transaction (API atomic boundary)
-    api__SettlementApi ->> entity__AccountBalance: update
+    api__SettlementApi ->> entity__AccountBalance: update balance = input
     api__SettlementApi ->> entity__Appointment: update status 会計待ち -> 精算済
     api__SettlementApi ->> entity__PaymentTransaction: create status=posted, processed_at=set, gateway_ref=set
     api__SettlementApi -->> screen__KioskScreen: done
@@ -3085,7 +3085,7 @@ sequenceDiagram
   screen__PaymentWindowScreen ->> usecase__RefundPayment: 還付・追加徴収
   alt PaymentTransaction.status == 収納済
     Note over usecase__RefundPayment: transaction (inferred from FK)
-    usecase__RefundPayment ->> entity__AccountBalance: update
+    usecase__RefundPayment ->> entity__AccountBalance: update balance = input
     usecase__RefundPayment ->> entity__PaymentTransaction: update status 収納済 -> 還付済
     usecase__RefundPayment -->> screen__PaymentWindowScreen: done
   else guard fails
@@ -3201,7 +3201,7 @@ sequenceDiagram
   screen__PaymentWindowScreen ->> api__SettlementApi: 精算 API
   alt Appointment.status == 会計待ち
     Note over api__SettlementApi: transaction (API atomic boundary)
-    api__SettlementApi ->> entity__AccountBalance: update
+    api__SettlementApi ->> entity__AccountBalance: update balance = input
     api__SettlementApi ->> entity__Appointment: update status 会計待ち -> 精算済
     api__SettlementApi ->> entity__PaymentTransaction: create status=posted, processed_at=set
     api__SettlementApi -->> screen__PaymentWindowScreen: done
@@ -3229,7 +3229,7 @@ sequenceDiagram
   screen__KioskScreen ->> api__SettlementApi: 精算 API
   alt Appointment.status == 会計待ち
     Note over api__SettlementApi: transaction (API atomic boundary)
-    api__SettlementApi ->> entity__AccountBalance: update
+    api__SettlementApi ->> entity__AccountBalance: update balance = input
     api__SettlementApi ->> entity__Appointment: update status 会計待ち -> 精算済
     api__SettlementApi ->> entity__PaymentTransaction: create status=posted, processed_at=set, gateway_ref=set
     api__SettlementApi -->> screen__KioskScreen: done
@@ -3283,7 +3283,7 @@ sequenceDiagram
   screen__PaymentWindowScreen ->> usecase__RefundPayment: 還付・追加徴収
   alt PaymentTransaction.status == 収納済
     Note over usecase__RefundPayment: transaction (inferred from FK)
-    usecase__RefundPayment ->> entity__AccountBalance: update
+    usecase__RefundPayment ->> entity__AccountBalance: update balance = input
     usecase__RefundPayment ->> entity__PaymentTransaction: update status 収納済 -> 還付済
     usecase__RefundPayment -->> screen__PaymentWindowScreen: done
   else guard fails

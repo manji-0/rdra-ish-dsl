@@ -172,6 +172,7 @@ pub fn run_codegen(args: CodegenArgs<'_>) -> Result<()> {
         base: None,
     };
     let generated = generate(&loaded, &request)?;
+    warn_unchanged(&generated);
     if let Some(path) = args.check_file {
         let mut same = check_code(path, &generated.code, &generated.model_hash, COMMAND_LINE)?;
         if let (Some((traces, _)), Some((tpath, _))) = (&generated.traces, args.conformance) {
@@ -692,10 +693,14 @@ pub(crate) fn configured_request(
 fn write_configured(loaded: &Loaded, inputs: &[PathBuf], probe_only: bool) -> Result<()> {
     let manifest = code_manifest(loaded.manifest.as_ref())?;
     let code = manifest.code.as_ref().expect("checked");
-    for (name, target) in code.targets() {
+    for (nth, (name, target)) in code.targets().into_iter().enumerate() {
         let target = &crate::code_check::skeletons::bound(name, target, manifest)?;
         let request = configured_request(manifest, name, target, inputs);
         let generated = generate(loaded, &request)?;
+        if nth == 0 {
+            // Every language's functions write the same rows.
+            warn_unchanged(&generated);
+        }
         let dir = manifest.dir();
         if !probe_only {
             write_file(&dir.join(target.code_file()), &generated.code)?;
@@ -799,6 +804,17 @@ fn write_file(path: &Path, text: &str) -> Result<()> {
         .with_context(|| format!("failed to write {}", path.display()))?;
     eprintln!("wrote {}", shown(path));
     Ok(())
+}
+
+/// Says on stderr which updates write a row back as they read it: the generated code returns ok
+/// and changes nothing, which is right only for a row the use case touches to lock it.
+fn warn_unchanged(generated: &Generated) {
+    let found = generated.domain.as_ref().map(|d| d.unchanged_updates());
+    for (usecase, entity) in found.into_iter().flatten() {
+        eprintln!(
+            "warning: `{usecase}` updates `{entity}` but changes no column of it: write `chooses({usecase}, {entity}.<column>)` for a value the caller gives, or `sets(..)` for one the model fixes"
+        );
+    }
 }
 
 /// What the harness of `generated` does not compare (`PortDecl::unchecked`).

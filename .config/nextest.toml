@@ -149,6 +149,7 @@ not (
       | test(=lifecycle::tests::reference::certify_finds_no_difference_on_the_whole_corpus)
       | test(=lifecycle::tests::frontend::layout_and_names_do_not_change_the_built_system_on_the_whole_corpus)
       | test(=lifecycle::tests::frontend::an_unknown_name_in_place_of_any_reference_is_reported_on_the_whole_corpus)
+      | test(=lifecycle::tests::reference::proofs::rules_proved_over_given_values_hold_at_wider_int_ranges)
       | test(=lifecycle::tests::reference::proofs::rules_proved_on_random_models_hold_at_wider_int_ranges)))
   | (binary_id(rdra-ish-cli) & test(=verify::bfs::tests::tlc_reads_no_stopped_entity_cone))
   | (binary_id(rdra-ish-emit) & test(=codegen::tests::every_choice_a_function_is_named_for_is_chosen))
