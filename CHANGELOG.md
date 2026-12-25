@@ -1,6 +1,78 @@
 # Changelog
 
-## Unreleased
+## v6.0.0 - 2026-12-26
+
+This is a major release. It completes domain code generation in TypeScript, Rust and Go. The
+compatibility contract now covers the Rust and Go types as it covers the TypeScript ones, and
+`codegen` can also print the service layer and its stores (`skeletons`, `stores`, both
+experimental). In TypeScript the state types are sealed by default, and the generated functions
+take their inputs as one object. `verify` checks uniqueness rules it used to leave out, so some
+models that passed now fail. `--memory` is a hard limit, and there is none by default. New in the
+language are `index`, `unique` and `no_overlap`, `.many()`, conditions on `reads`, and the marks
+`@personal` and `@secret`. The upgrade guide lists what to change.
+
+### Upgrading from v5.4.0
+
+**Models that no longer load**
+
+No v5.4.0 sample or corpus model is affected.
+
+| Model | Now | Fix |
+|---|---|---|
+| A quantifier rule (`.has`, `.none`, `.at_most`, `.at_least`, `.exactly`) whose `.when` or whose own conditions compare an entity the rule reads no row of: `invariant(Order).when(Single.status == on).at_most(1, Line)` | `QuantifierConditionScope`, or `UnbindableCondition` in a `holds` body (the comparison read as false, so the rule was never checked) | Write the rule the hint names, such as `invariant(Single).when(...).at_most(...).along(Single, Order, Line)` |
+
+**Verdicts that can change**
+
+Every v5.4.0 sample keeps its verdict at the flags of its `// expect` headers.
+
+| Change | Affects | Migrate |
+|---|---|---|
+| A primary key made of foreign key, Enum, Bool or variation columns is checked | A model whose use cases can create two rows with one key fails with `Unique_<Entity>_<columns>` | Guard each use case that writes the key, such as with `.none(Booking.slot == am)` on the parent, or relate the row `1:1` when its key is its parent's |
+| A primary key with a number or a date that every creating use case sets to a literal is checked | `sets(Open, Ledger.id == 1)` fails when `Open` can run twice | `@generated(identity)` on the key, or a guard |
+| A `@unique` set on an entity with a `@soft_delete` column is checked among the live rows, and so is a `@unique` variation column | A model that can hold two such rows fails | Guard each use case that writes the set |
+| A created row is no longer its own parent on a key from an entity to itself | Rules over such a key, `1..*:1` and `1:1` keys to itself, and `links` and `relinks`, which bind any present row | Write `.optional()` on the key: with a mandatory one, no use case can create the first row (`Runs_*`) |
+| A `@unique` number or date without `@default` that a creating use case does not set, and a `@unique` set that no use case writes on an entity none creates, give no rule | A counterexample that no guard could prevent is gone | None |
+
+**`--memory` is a hard limit, and none by default**
+
+- `check`, `states` and `refines` ran within `6GiB` and `verify` within `20GiB`. They now run
+  without a limit, so a model too large for the machine can be killed by the operating system.
+  In CI, give `--memory`, or `memory` under `[check]` and `[verify]` in `rdra.toml`.
+- A run that passes a limit you give ends with an error, exit code 1 and no result. It used to
+  leave the large cones `not decided` and go on. To stop one large cone and keep the rest, use
+  `--max-states`.
+- The `bounds:` line no longer names the memory. A script that reads it from there needs a change.
+
+**Generated code**
+
+Generate the code, the traces and the probe again with `codegen --code`. `check --code=build`
+then names each use case of the service still to change.
+
+| Language | Change | Migrate |
+|---|---|---|
+| TypeScript | State types are sealed (#461): a state written as an object literal, or spread into a new state, fails with TS2741 | Make states with `fromRow` and the transition functions, or set `seal = false` under `[code.ts]` (`--no-seal`). Drop `seal` from a table with `adapter`, where it is now an error |
+| TypeScript | Transition functions, `run*` and `prepare*` take one object after `by` (#461) | `d.runPay(order, paidAt)` becomes `d.runPay({ order, orderPaidAt: paidAt })`. The property names are the old parameter names |
+| Go | Each method that reaches the store takes a `context.Context` first | Add the parameter to `Prepare*`, `Commit*`, `Run*`, the `CommitStore` methods, `Seed` and `Snapshot` |
+| All | A use case that only takes the id of a row has one function for all its states | `registerCardFromActive` and `registerCardFromSuspended` become `registerCard` |
+| All | A column of a foreign key over several columns has the type of the parent's column | Pass a `StudentId` where a number or a string went |
+| All | `MarkWrite` says in `from` (Go: `From`) which step the row's mark must be at | In a `CommitStore` of your own, `write_mark` compares the row's mark with `from`, for a put and a delete |
+| All | `codegen` lists the obligations `Fair_<Property>` and `Timer_<Timer>` (#338) | In a project that keeps the obligation ledger, name an owner for each, or `check --code` reports `CodeObligationUnowned_<name>` |
+| All | `--pbt` (experimental) also makes refused calls and interleaved pairs, and compares every column | Fix the faults it finds in a service that passed. In Rust and Go `PbtOptions.weights` holds four numbers. TypeScript needs fast-check 4.11 or later |
+
+### Breaking
+
+- `codegen --lang ts` seals the state types by default, and its functions and contracts take
+  their inputs as one object (#461).
+- A column of a foreign key over several columns has the type of the parent's column, in the three
+  languages.
+- In the experimental part of `codegen`: `context.Context` in Go, one function for the states of
+  a row a use case only takes the id of, `from` in `MarkWrite`, and the obligations
+  `Fair_<Property>` and `Timer_<Timer>` (#338).
+- `verify` checks primary keys and `@unique` sets it left out, and a created row is no longer its
+  own parent, so verdicts can change.
+- `QuantifierConditionScope`, and `UnbindableCondition` in a `holds` body, refuse a rule that was
+  never checked.
+- `--memory` ends the run when it is passed, and has no default (#237).
 
 ### Added
 
