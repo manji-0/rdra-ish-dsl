@@ -92,6 +92,16 @@ const (
 )
 type Order interface {
 	Kind() OrderKind
+	Id() OrderId
+	Total() Money
+	Rate() Decimal
+	DueOn() Date
+	Gift() bool
+	Qty() int64
+	Method() PaymentMethod
+	Channel() OrderChannel
+	Receipt() string
+	CustomerCode() CustomerId
 	RuleViolations() []string
 	isOrder()
 }
@@ -211,6 +221,10 @@ const (
 )
 type Shipment interface {
 	Kind() ShipmentStateKind
+	Id() ShipmentId
+	Phase() ShipmentPhase
+	Kind_() ShipmentKind
+	OrderId() OrderId
 	RuleViolations() []string
 	isShipment()
 }

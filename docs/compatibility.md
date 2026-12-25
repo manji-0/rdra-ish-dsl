@@ -243,7 +243,7 @@ in a state. `codegen_contract.rs` pins the declarations of both languages for th
 | Ids over several columns | a struct with one `pub` field per column | a comparable struct with one field per column |
 | Value sets | an enum with `ALL`, `as_str`, `FromStr` and `Display` | a string type, `<Set><Value>` constants, `<Set>Values`, `Valid` and `Parse<Set>` |
 | A state | a struct with private fields and one method per column | an interface with one method per column |
-| A state type | `enum Order` with a case per state, `kind`, and `From` of each state | `interface Order` with `Kind` and `RuleViolations`, `OrderVisitor` and `MatchOrder` |
+| A state type | `enum Order` with a case per state, `kind`, `From` of each state, and one method per column that every state has with one type | `interface Order` with `Kind`, `RuleViolations` and one method per column that every state has with one type, `OrderVisitor` and `MatchOrder` |
 | The kind | `enum OrderKind` | a string type with constants |
 | Rows | `OrderRow`, `Order::from_row`, `into_row`, and the `TryFrom` and `From` they stand for | `OrderRow` with `json` tags, `OrderFromRow`, `OrderToRow` |
 | Refusals | `InvalidValue`, `InvalidRow` | `*InvalidValue`, `*InvalidRow` |
