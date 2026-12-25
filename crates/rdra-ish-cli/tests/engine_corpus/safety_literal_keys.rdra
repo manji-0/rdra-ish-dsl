@@ -1,0 +1,40 @@
+// trap: a number in a primary key is a value only where every use case that creates the row
+// sets it to a literal. Open gives each Ledger the key 1, so two ledgers share it. File gives
+// the first line of each new Slip the number 1, and its slip tells the lines apart, so z3
+// proves the key. Ticket's `code` has no value the model names: every row reads as 0, which is
+// no clash, so the `@unique` gives no rule though a `forbidden` compares the column.
+// expect Unique_Ledger_id: native=counterexample tlc=counterexample z3=refuted bfs=ok,counterexample,counterexample
+// expect Unique_SlipLine_slip_id_no: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+// expect Forbidden_Ticket_0: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+entity Ledger "台帳" {
+  id: Int @pk
+}
+
+entity Slip "伝票" {
+  id: Int @pk @generated(identity)
+}
+
+entity SlipLine "伝票明細" {
+  slip_id: Int @pk(slip_id, no)
+  no: Int
+}
+
+entity Ticket "整理券" {
+  id: Int @pk @generated(identity)
+  code: Int @unique
+}
+
+usecase Open "台帳開設"
+usecase File "起票"
+usecase Draw "発券"
+
+creates(Open, Ledger)
+sets(Open, Ledger.id == 1)
+creates(File, Slip)
+creates(File, SlipLine)
+sets(File, SlipLine.no == 1)
+creates(Draw, Ticket)
+
+relate(SlipLine, Slip, N:1).key(slip_id)
+
+forbidden(Ticket, code == 5)

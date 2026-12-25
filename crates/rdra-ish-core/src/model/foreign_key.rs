@@ -1,7 +1,8 @@
 //! The key facts `relate` yields. `analysis::fk` writes them once; every consumer reads them.
 
-use super::{ColumnType, EntityKey, ModelColumn, SemanticModel};
+use super::{ColumnType, EntityKey, ModelColumn, SemanticModel, SetValue};
 use crate::location::LocatedSpan;
+use crate::tx::{infer_usecase_transactions, WriteKind};
 use std::collections::BTreeSet;
 
 /// Index into `SemanticModel::foreign_keys`. Stable for the life of the model.
@@ -302,10 +303,10 @@ impl SemanticModel {
     }
 
     /// Whether the lifecycle can check the primary key of `entity` as a unique set: every
-    /// column is a foreign key's, an Enum, a Bool, or a variation's, and the key is no 1:1 key,
-    /// which has a rule of its own. A number or a `String` the key holds is not modelled as
-    /// fresh per row: a created row starts at the column's base value, so two rows would seem
-    /// to share it.
+    /// column is a foreign key's, an Enum, a Bool, a variation's, or a number or a date every
+    /// creating use case sets to a literal, and the key is no 1:1 key, which has a rule of its
+    /// own. Any other number is not modelled as fresh per row: a created row starts at the
+    /// column's base value, so two rows would seem to share it.
     pub fn primary_key_is_checkable(&self, entity: EntityKey) -> bool {
         let e = &self.entities[entity];
         let held = |name: &String| {
@@ -317,6 +318,7 @@ impl SemanticModel {
                             ColumnType::Enum(_) | ColumnType::Bool | ColumnType::Variation(_)
                         )
                 })
+                || self.creators_write(entity, name, |v| matches!(v, SetValue::Value(_)))
         };
         let one_to_one = self.foreign_keys().any(|(_, fk)| {
             fk.child == entity
@@ -325,5 +327,41 @@ impl SemanticModel {
                 && fk.columns.iter().all(|(c, _)| e.primary_key.contains(c))
         });
         !e.primary_key.is_empty() && e.primary_key.iter().all(held) && !one_to_one
+    }
+
+    /// Whether some use case creates rows of `entity` and each that does has a `sets` of
+    /// `column` with no `.when` and a value `counts` takes, so no row keeps the base value.
+    pub fn creators_write(
+        &self,
+        entity: EntityKey,
+        column: &str,
+        counts: impl Fn(&SetValue) -> bool,
+    ) -> bool {
+        let writers: BTreeSet<_> = (self.column_effects.iter())
+            .filter(|e| e.entity == entity && e.column == column)
+            .filter(|e| e.guard.is_none() && counts(&e.value))
+            .map(|e| e.origin)
+            .collect();
+        // Few columns have a writer, and the inference reads the whole model.
+        !writers.is_empty() && {
+            let mut creators = (infer_usecase_transactions(self).into_iter())
+                .filter(|utx| {
+                    utx.writes()
+                        .any(|w| w.entity == entity && w.kind == WriteKind::Creates)
+                })
+                .map(|utx| utx.usecase)
+                .peekable();
+            creators.peek().is_some() && creators.all(|uc| writers.contains(&uc))
+        }
+    }
+
+    /// Whether each new row of `entity` gets a value of its own in one of `columns`: a
+    /// `@generated` column no use case sets. The rows then differ in the set.
+    pub fn issues_one_of(&self, entity: EntityKey, columns: &[String]) -> bool {
+        (self.entities[entity].columns.iter())
+            .filter(|c| c.generated.is_some() && columns.contains(&c.name))
+            .any(|c| {
+                !(self.column_effects.iter()).any(|e| e.entity == entity && e.column == c.name)
+            })
     }
 }
