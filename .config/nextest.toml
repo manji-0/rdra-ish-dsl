@@ -134,7 +134,7 @@ not (
   | (binary_id(rdra-ish-lsp::lifecycle_check) & (
         test(=a_burst_of_edits_ends_on_the_findings_of_the_last_text)
       | test(=a_broken_guard_shows_the_rule_it_breaks_with_its_lens)))
-  | (binary_id(rdra-ish-cli::codegen_pbt) & (test(=check_code_run_pbt_attributes_a_fault_the_traces_miss) | test(=the_model_port_of_additions_and_nullable_inputs_passes_its_traces)))
+  | (binary_id(rdra-ish-cli::codegen_pbt) & (test(=check_code_run_pbt_attributes_a_fault_the_traces_miss) | test(=the_model_port_of_additions_and_nullable_inputs_passes_its_traces) | test(=the_property_finds_a_fault_check_code_run_passes)))
   | (binary_id(rdra-ish-cli::codegen_json_slice) & (
         test(=clinic_slices_are_small_closed_and_preserve_whole_model_states)
       | test(=repeatable_roots_form_a_union_and_events_follow_buc_handoffs)))
