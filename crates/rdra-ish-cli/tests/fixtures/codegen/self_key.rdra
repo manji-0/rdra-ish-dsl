@@ -1,0 +1,28 @@
+// A key of an entity to itself: the row a use case writes is the child, and its parent is any
+// present row. A category has two such keys, so a function that mixes them up is caught too, and
+// one stands before the primary key, whose id type it shares.
+entity Category "Category" {
+  alias_of: Int @null
+  id: Int @pk
+  status: Enum(open, closed) @default(open)
+}
+relate(Category, Category, N:1).optional().role(alias).key(alias_of)
+relate(Category, Category, N:1).optional().role(parent)
+
+usecase Add "Add a category"
+creates(Add, Category)
+
+usecase Close "Close a category"
+transitions(Close, Category.status, open -> closed)
+
+usecase Nest "Put a category under another"
+links(Nest, Category, Category).role(parent)
+
+usecase Free "Take a category from under another"
+unlinks(Free, Category, Category).role(parent)
+
+usecase Name "Make a category an alias of another"
+links(Name, Category, Category).role(alias)
+
+usecase Rename "Make an alias one of another category"
+relinks(Rename, Category, Category).role(alias)

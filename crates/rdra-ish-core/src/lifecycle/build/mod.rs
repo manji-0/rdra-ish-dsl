@@ -71,6 +71,8 @@ struct Builder<'m> {
     /// Each `Entity.column` a predicate read through `read_slot` with no var for it (claim F4
     /// of docs/theory/claims.md): a fault of `naming.rs` unless the build has an error.
     unread: Vec<String>,
+    /// The declared unique sets and primary keys that give no rule.
+    unchecked: Vec<super::UncheckedSet>,
 }
 
 impl<'m> Builder<'m> {
@@ -93,6 +95,7 @@ impl<'m> Builder<'m> {
             later_reads: HashMap::new(),
             overflows: Vec::new(),
             unread: Vec::new(),
+            unchecked: Vec::new(),
         }
     }
 
@@ -137,11 +140,15 @@ impl<'m> Builder<'m> {
         let (diags, selection) = self.ts.select(scope, diags, inactive);
         let mut ts = self.ts;
         unread_columns(erred, &unread);
+        let mut unchecked = self.unchecked;
+        unchecked.sort();
+        unchecked.dedup();
         probe_reference(model, scope, &diags, &mut ts);
         Built {
             ts,
             diags,
             selection,
+            unchecked,
         }
     }
 }
@@ -466,6 +473,16 @@ impl ActionDraft {
         self.params
             .iter()
             .position(|p| p.entity == entity && p.role.is_row())
+            .map(|i| id8(i))
+    }
+
+    /// [`Self::row_of`], but another row than the one at param `not`: the parent of a child on
+    /// a key from an entity to itself.
+    fn row_but(&self, entity: EntId, not: u8) -> Option<u8> {
+        self.params
+            .iter()
+            .enumerate()
+            .position(|(i, p)| p.entity == entity && p.role.is_row() && id8(i) != not)
             .map(|i| id8(i))
     }
 

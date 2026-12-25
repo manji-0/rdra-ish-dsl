@@ -273,7 +273,7 @@ impl Cx<'_> {
         let mut out = Vec::new();
         if !self.domain.marks.is_empty() {
             out.push(Member::new(
-                "writes the run mark of a use case on a row where it is still what the step needs: none for a put at step 1, the step before for a later put, its own step for a delete. False, and nothing written, otherwise.",
+                "writes the run mark of a use case on a row where the row's mark is still at w.From, or still absent where that is 0. False, and nothing written, otherwise.",
                 "WriteMark",
                 &[("w", write)],
                 "bool",
@@ -920,7 +920,7 @@ impl Cx<'_> {
         }
         for r in &self.service.port.runs {
             out.push_str(&format!(
-                "\t\tfor _, run := range rows.{} {{\n\t\t\tfor step := 1; step <= run.Step; step++ {{\n\t\t\t\tmark := {mark}{{UseCase: {}, Entity: {}, Id: run.Id, Step: step}}\n\t\t\t\t{}\t\t\t}}\n\t\t}}\n",
+                "\t\tfor _, run := range rows.{} {{\n\t\t\tmark := {mark}{{UseCase: {}, Entity: {}, Id: run.Id, Step: run.Step}}\n\t\t\t{}\t\t}}\n",
                 type_ident(&r.field),
                 string_literal(&r.usecase),
                 string_literal(&r.entity),
@@ -928,7 +928,6 @@ impl Cx<'_> {
                     format!("stores.Runs().WriteMark(ctx, {mark_write}{{Mark: mark}})"),
                     "WriteMark refused a mark in an empty store".to_string()
                 )
-                .replace("\n\t\t\t", "\n\t\t\t\t")
             ));
         }
         for ev in &self.service.port.events {

@@ -90,6 +90,9 @@ pub struct IdDecl {
     /// What a one-column key holds; `String` for a key over several columns, whose id is
     /// `parts`.
     pub repr: Scalar,
+    /// The column of a one-column key. A key of the entity to itself has the same id type, so
+    /// the type alone does not tell which column this is.
+    pub column: Option<String>,
     /// The columns of a key over several columns, in key order, as the row type has them: the
     /// id is a struct of them. Empty for a one-column key, whose column has the id type.
     pub parts: Vec<Field>,
@@ -451,6 +454,9 @@ pub struct MarkOut {
     pub param: usize,
     /// The step it leaves the row at.
     pub step: u8,
+    /// The step the row's mark must be at: that of a row an earlier step wrote. A row this
+    /// step writes first has no mark, whatever the step's number.
+    pub from: Option<u8>,
     pub source: MarkSource,
 }
 
@@ -1128,17 +1134,14 @@ impl DomainModel {
     /// The key of `entity` over `fields`, the columns of its row type or of a state.
     pub fn row_key(&self, entity: &str, fields: &[Field]) -> Option<RowKey> {
         let id = self.ids.iter().find(|i| i.entity == entity)?;
-        let parts = if id.parts.is_empty() {
-            vec![fields
-                .iter()
-                .find(|f| f.ty == FieldType::Id(id.name.clone()))?
-                .clone()]
-        } else {
-            id.parts
-                .iter()
-                .map(|p| fields.iter().find(|f| f.wire == p.wire).cloned())
-                .collect::<Option<_>>()?
+        let columns: Vec<&String> = match &id.column {
+            Some(column) => vec![column],
+            None => id.parts.iter().map(|p| &p.wire).collect(),
         };
+        let parts = columns
+            .into_iter()
+            .map(|c| fields.iter().find(|f| f.wire == *c).cloned())
+            .collect::<Option<_>>()?;
         Some(RowKey {
             ty: id.name.clone(),
             parts,

@@ -2180,12 +2180,13 @@ type RunMark struct {
 	Step int
 }
 
-// MarkWrite is one run mark a commit writes. A put at step 1 inserts the mark, where the
-// row holds no mark of the use case; a put at a later step advances the row's mark from the
-// step before; a delete removes the mark at its step, and the run ends on the row.
+// MarkWrite is one run mark a commit writes: it stores the mark over the row's mark of the
+// use case, or deletes that mark, as the run ends on the row.
 type MarkWrite struct {
 	// Mark is the mark.
 	Mark RunMark
+	// From is the step the row's mark must be at, or 0 where the row must have none.
+	From int
 	// Delete says the mark is deleted.
 	Delete bool
 }
@@ -2357,9 +2358,9 @@ type CommitStore interface {
 	// WriteRow writes the row where it is still what w.Expected names: false, and nothing
 	// written, when it is not. Its error is the store's own.
 	WriteRow(ctx context.Context, w RowWrite) (bool, error)
-	// WriteMark writes the run mark where the row's mark is still what the step needs: none of
-	// the use case for a put at step 1, the step before for a later put, the mark's own step
-	// for a delete. False, and nothing written, when it is not. Its error is the store's own.
+	// WriteMark writes the run mark where the row's mark of the use case is still at
+	// w.From, or still absent where that is 0. False, and nothing written, when it is not. Its
+	// error is the store's own.
 	WriteMark(ctx context.Context, w MarkWrite) (bool, error)
 	// RecordEvent records a raised event. Its error is the store's own.
 	RecordEvent(ctx context.Context, e RaisedEvent) error

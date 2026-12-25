@@ -249,6 +249,8 @@ $ rdra-ish verify samples/formal-verification/order.rdra
 bounds: 2 instances per entity, Int 0..5 (TLA+ InstanceCount=2, IntRange=0..5); no state cap per BFS cone, memory 20GiB; entities a check does not read are unbounded
 cones: 1 for 2 invariant(s) and 1 after-assert(s)
 temporal properties: 2, each checked on its cone, and on the whole model only when the cone does not decide it (budget 300 s)
+left to the database: 1 unique set(s) and primary key(s), not checked
+  the model does not say which number or date a new row's key gets: @pk(id) of Order
 state models (BFS on 1 entity cone): 1 state model, 5 states witnessed, 0 deadlocks, 0 use cases that never run
 proof (Z3 version 5.4.1 - 64 bit): 2 state rules, for any number of rows, in the whole model
 proved: Forbidden_Order_0 (for any number of rows, in the whole model)
@@ -413,6 +415,8 @@ bounds: 2 instances per entity, Int 0..5 (TLA+ InstanceCount=2, IntRange=0..5); 
 cones: 0 for 0 invariant(s) and 0 after-assert(s)
 temporal properties: none
 can_reach properties: 1, decided natively by BFS on each one's cone (TLC cannot check AG EF)
+left to the database: 1 unique set(s) and primary key(s), not checked
+  the model does not say which number or date a new row's key gets: @pk(id) of Order
 error[OrderCanFinish]: property OrderCanFinish is violated: from the counterexample's last state no path reaches its goal for Order#1
   rule: skills/rdra-ish-verify/samples/can_reach_unmet.rdra:57:1
   counterexample (3 steps):

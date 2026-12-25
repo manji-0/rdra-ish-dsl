@@ -1014,7 +1014,7 @@ scale above the precision, or a `DateTime` argument other than `tz` / `local` is
 | Annotation | Meaning |
 |---|---|
 | `@pk`, `@pk(a, b)` | The primary key, or a composite one over the named columns. A `relate` generates one key column per key column. On an entity some use case creates, the lifecycle checks one over foreign key, Enum, Bool, or variation columns as `Unique_<Entity>_<columns>`; any other is left to the database ([Unique column sets](./state-derivation.md#unique-column-sets)). |
-| `@unique`, `@unique(a, b)` | A unique constraint, single or composite. The lifecycle checks it as `Unique_<Entity>_<columns>` when it holds every column's value; a key column such as `room_id` reads as its key's owner. A set with a column the lifecycle holds no value of (a `String`), or on an entity with a `@soft_delete` column, is left to the database ([Unique column sets](./state-derivation.md#unique-column-sets)). Two rows whose column is null do not agree. |
+| `@unique`, `@unique(a, b)` | A unique constraint, single or composite. The lifecycle checks it as `Unique_<Entity>_<columns>` when it holds every column's value; a key column such as `room_id` reads as its key's owner. A set with a column the lifecycle holds no value of (a `String`) is left to the database. On an entity with a `@soft_delete` column it holds among live rows ([Unique column sets](./state-derivation.md#unique-column-sets)). Two rows whose column is null do not agree. |
 | `@index`, `@index(a, b)` | An index, single or composite. |
 | `@check(expr)` | A check over the entity's own columns (`and`, `or`, `not` over comparisons), typed like a `forbidden` comparison. A missing column is `UnknownColumn`; arithmetic is `ArithNotInCheck`. Checked as `Check_<Entity>_<column>_<n>` ([Checks](./state-derivation.md#checks)). |
 | `@null` | Nullable: `null` is one of the column's values. A nullable `Int`, `String`, ... is an axis `{null, present}`; a nullable `Enum` or `Bool` holds `null` beside its values (see [Null](#null)). |
@@ -1643,6 +1643,10 @@ the parent.
   break `Unique_<Child>_<role>`, and taking the only child of a `1..*` parent breaks
   `MinCard_<Child>_<role>`. A guard such as `holds(Free, Handler.busy == false).none(Case)` keeps
   the parent free.
+- On a key from an entity to itself (`relate(Folder, Folder, N:1).optional()`), `links` and
+  `relinks` bind any present row, the child included. A created row starts unlinked, unless an
+  earlier step of the run wrote another row of the entity, which becomes its parent. Without
+  `.optional()` a created row needs a present one, so the first can never be created.
 - A child the same use case creates needs no `links`: a parent the use case writes, or a `holds`
   guard that compares one, links it.
 

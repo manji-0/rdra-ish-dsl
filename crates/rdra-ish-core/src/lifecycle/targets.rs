@@ -10,7 +10,6 @@ use super::cone::{Cone, Target, VarSet};
 use super::diag::{Diag, StateDiag, UnmetPremise};
 use super::explore::{Caps, Checks, ComponentRun, Ends, StoredRun, MOST_STATES};
 use super::findings::{Progress, Runs, StateModelFindings, Taken, Witness};
-use super::reduce::Asks;
 use super::trace::Trace;
 use super::types::{
     ActId, ActionOrigin, AfterAssert, AfterStep, EntId, GuardWhy, Invariant, Ltl, Pred, Premise,
@@ -69,7 +68,20 @@ impl ConePlan {
     /// the engine left at its work budget or the memory limit, which explicit BFS runs as
     /// `run_after_engine` says. A crowded run is one `run_cones` runs again with its own room,
     /// so where it stops does not depend on the runs beside it.
-    fn run(self, whole: &TransitionSystem, targets: &[Target]) -> Explored {
+    ///
+    /// `decided` is what the engine decided of this plan while it was planned
+    /// (`plan_cone`), which is then the run's answer.
+    fn run(
+        self,
+        whole: &TransitionSystem,
+        targets: &[Target],
+        decided: Option<super::symbolic::Decided>,
+    ) -> Explored {
+        if let Some(decided) = decided {
+            #[cfg(feature = "shadow")]
+            shadow_decided_cone(&self, whole, targets, &decided);
+            return self.on_set(decided);
+        }
         self.route(|plan, engine| plan.decide(whole, targets, engine))
     }
 
@@ -484,6 +496,39 @@ fn shadow_shared_cone(plan: &ConePlan, shared: &ComponentRun) {
     crate::shadow::compared(crate::shadow::Twin::SharedCone);
 }
 
+/// The twin of an answer a cone kept from its planning (`ConePlan::run`): the engine's run of
+/// the plan, without a pool, counts the same states and finds the same.
+#[cfg(feature = "shadow")]
+fn shadow_decided_cone(
+    plan: &ConePlan,
+    whole: &TransitionSystem,
+    targets: &[Target],
+    kept: &super::symbolic::Decided,
+) {
+    let plan = ConePlan {
+        caps: Caps {
+            memory: None,
+            ..plan.caps
+        },
+        ..plan.clone()
+    };
+    let same = plan
+        .decide(whole, targets, Engine::Guarded)
+        .is_ok_and(|fresh| {
+            fresh.count == kept.count
+                && fresh.diags == kept.diags
+                && fresh.entities == kept.entities
+                && fresh.vacuous == kept.vacuous
+        });
+    assert!(
+        same,
+        "shadow: ConePlan::run: the answer kept from planning the cone over {:?} ({} states) is not its run's",
+        plan.system.entities.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(),
+        kept.count,
+    );
+    crate::shadow::compared(crate::shadow::Twin::DecidedCone);
+}
+
 pub struct TargetExploration {
     pub cones: Vec<ConeRun>,
     /// Each target and the index of the cone run that answers it.
@@ -778,7 +823,8 @@ impl TransitionSystem {
     }
 
     /// What one cone and the targets it answers (`shared`) run: a system of its own, the caps
-    /// and the checks.
+    /// and the checks; and what the engine decided of them already, where it chose the system
+    /// by deciding it (`cone_decided`).
     fn plan_cone(
         &self,
         cone: &Cone,
@@ -786,7 +832,7 @@ impl TransitionSystem {
         caps: Caps,
         reduce: Option<&QuotientCache>,
         every_check: &[&TransitionSystem],
-    ) -> ConePlan {
+    ) -> (ConePlan, Option<super::symbolic::Decided>) {
         // Only an entity target's view reads the patterns (`entity_views`), so a cone of
         // other targets gathers none and the pattern cap does not stop it (#251).
         let caps = match shared.iter().any(|t| matches!(t, Target::Entity(_))) {
@@ -795,27 +841,30 @@ impl TransitionSystem {
         };
         // A reduction keeps what LTL reads, not `AG EF`: a `can_reach` cone stays whole.
         let reach = shared.iter().any(|t| matches!(t, Target::Reach(_)));
-        let system = match reduce.filter(|_| !reach) {
-            Some(cache) => self.cone_for(cone, Asks::Targets(shared), caps, cache),
-            None => self.restrict_to(&cone.vars, &cone.keep),
-        };
         // A cone of checks alone is decided once each has failed, which reads every check
         // its system holds; an entity target or a `can_reach` reads the whole graph, and
         // nothing reads the checks of such a cone but its own check targets, and the
         // caller's later pass when the system is one of `every_check`.
-        let checks = shared
+        let checks_alone = shared
             .iter()
             .all(|t| matches!(t, Target::Invariant(_) | Target::AfterAssert(_)));
-        let (caps, checks) = match (checks, every_check.contains(&&system)) {
-            (true, _) => (caps.until_all_violated(), Checks::All),
-            (false, true) => (caps, Checks::All),
-            (false, false) => (caps, self.checks_of(shared)),
+        let runs_as =
+            |system: &TransitionSystem| match (checks_alone, every_check.contains(&system)) {
+                (true, _) => (caps.until_all_violated(), Checks::All),
+                (false, true) => (caps, Checks::All),
+                (false, false) => (caps, self.checks_of(shared)),
+            };
+        let (system, decided) = match reduce.filter(|_| !reach) {
+            Some(cache) => self.cone_decided(cone, shared, caps, cache, &runs_as),
+            None => (self.restrict_to(&cone.vars, &cone.keep), None),
         };
-        ConePlan {
+        let (caps, checks) = runs_as(&system);
+        let plan = ConePlan {
             system,
             caps,
             checks,
-        }
+        };
+        (plan, decided)
     }
 
     /// Each cone's run, in cone order, and by cone the findings of a cone released under
@@ -834,23 +883,24 @@ impl TransitionSystem {
         };
         // Each cone is planned on its own system, so the cones are planned side by side.
         let planned = in_parallel(groups, jobs(), |(cone, shared)| {
-            let (plan, seen) = watch(|| plan(&cone, &shared, caps));
-            (cone, shared, plan, seen)
+            let ((plan, decided), seen) = watch(|| plan(&cone, &shared, caps));
+            (cone, shared, plan, decided, seen)
         });
-        // Distinct cones can reduce to one system (#296): such a cone is explored once.
+        // Distinct cones can reduce to one system (#296): such a cone is explored once. One
+        // the engine decided while it was planned has its answer, for its own targets.
         let twins: Vec<Option<usize>> = (0..planned.len())
-            .map(|i| (0..i).find(|&j| planned[j].2 == planned[i].2))
+            .map(|i| (0..i).find(|&j| planned[i].3.is_none() && planned[j].2 == planned[i].2))
             .collect();
         // The cones with a plan of their own run side by side; the runs come back in cone
         // order, and each is what it is alone.
         let ran = in_parallel(
             planned.into_iter().zip(twins).collect(),
             jobs(),
-            |((cone, shared, plan, planning), twin)| {
+            |((cone, shared, plan, decided, planning), twin)| {
                 let ran = match twin {
                     Some(first) => Ran::Twin(first, Box::new(plan)),
                     None => {
-                        let (explored, seen) = watch(|| plan.run(self, &shared));
+                        let (explored, seen) = watch(|| plan.run(self, &shared, decided));
                         let crowded = planning.crowded || seen.crowded;
                         let run = (!crowded).then(|| (Arc::new(explored.run), explored.set));
                         Ran::Own(run, seen)
@@ -900,7 +950,8 @@ impl TransitionSystem {
                 }
             };
             let explore = |caps: Caps| {
-                let explored = plan(&cone, &shared, caps).run(self, &shared);
+                let (plan, decided) = plan(&cone, &shared, caps);
+                let explored = plan.run(self, &shared, decided);
                 (Arc::new(explored.run), explored.set)
             };
             // Whether the cone took the run side by side.

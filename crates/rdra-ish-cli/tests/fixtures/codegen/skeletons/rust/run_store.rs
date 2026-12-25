@@ -8,16 +8,13 @@ fn order(mark: &RunMark) -> crate::domain::OrderId {
 
 impl RunStore for Tx<'_> {
     fn write_run_mark(&mut self, write: &MarkWrite) -> Result<bool, DbError> {
-        let (mark, needs) = match write {
-            MarkWrite::Put(mark) => (mark, mark.step() - 1),
-            MarkWrite::Delete(mark) => (mark, mark.step()),
-        };
+        let (MarkWrite::Put { mark, from } | MarkWrite::Delete { mark, from }) = write;
         let at = (self.data.marks.iter()).find(|m| order(m) == order(mark));
-        if at.map_or(0, RunMark::step) != needs {
+        if at.map(RunMark::step) != *from {
             return Ok(false);
         }
         self.data.marks.retain(|m| order(m) != order(mark));
-        if let MarkWrite::Put(mark) = write {
+        if let MarkWrite::Put { mark, .. } = write {
             self.data.marks.push(mark.clone());
         }
         Ok(true)

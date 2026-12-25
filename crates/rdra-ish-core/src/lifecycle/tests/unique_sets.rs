@@ -128,15 +128,70 @@ fn a_set_with_a_column_the_lifecycle_does_not_hold_is_not_checked() {
     assert!(!names.iter().any(|n| n.starts_with("Unique_")), "{names:?}");
 }
 
-/// A declared set on an entity with a `@soft_delete` column is a partial index over live
-/// rows, which the lifecycle does not tell apart, so it gives no rule.
+/// A declared set on an entity with a `@soft_delete` column is a partial index over live rows:
+/// two live rows break it, and a row marked as deleted, or deleted, frees its value.
 #[test]
-fn a_set_on_a_soft_deleted_entity_is_not_checked() {
-    let src = "entity Booking \"予約\" { id: Int @pk  slot: Enum(am, pm) @unique  deleted_at: DateTime @null @soft_delete }\n\
-               usecase Book \"予約\"\ncreates(Book, Booking)\n";
-    let ts = system_from(src, Bounds::VERIFY);
-    let names: Vec<&str> = ts.invariants().iter().map(|i| i.name.as_str()).collect();
-    assert!(!names.iter().any(|n| n.starts_with("Unique_")), "{names:?}");
+fn a_set_on_a_soft_deleted_entity_holds_among_live_rows() {
+    let src = |marker: &str, retire: &str| {
+        format!(
+            "entity Booking \"予約\" {{ id: Int @pk  slot: Enum(am, pm) @unique  {marker} }}\n\
+             usecase Book \"予約\"\ncreates(Book, Booking)\n\
+             condition Free \"空き\"\nholds(Free, Booking.slot == am)\n{retire}"
+        )
+    };
+    for (marker, mark) in [
+        (
+            "deleted_at: DateTime @null @soft_delete",
+            "Booking.deleted_at == present",
+        ),
+        (
+            "is_deleted: Bool @default(false) @soft_delete",
+            "Booking.is_deleted == true",
+        ),
+    ] {
+        let trace = violation(&src(marker, ""), "Unique_Booking_slot").expect("two live rows");
+        assert_eq!(trace.steps.len(), 2, "{trace:?}");
+        // Every row is created already marked: no two live rows ever exist.
+        let marked = src(marker, &format!("sets(Book, {mark})\n"));
+        assert_eq!(unique_rules(&marked), ["Unique_Booking_slot"]);
+        assert!(
+            violation(&marked, "Unique_Booking_slot").is_none(),
+            "{mark}"
+        );
+    }
+}
+
+/// A variation column no rule names is held for the set, so two rows of one value break it. A
+/// set that also has a `String` stays the database's.
+#[test]
+fn a_variation_column_only_the_set_names_is_checked() {
+    let src = |set: &str| {
+        format!(
+            "variation Plan \"プラン\" {{ free paid }}\n\
+             entity Slot \"枠\" {{ id: Int @pk  code: String  plan: Plan  {set} }}\n\
+             usecase Open \"開設\"\ncreates(Open, Slot)\n"
+        )
+    };
+    assert!(violation(&src("@unique(plan)"), "Unique_Slot_plan").is_some());
+    assert_eq!(
+        unique_rules(&src("@unique(plan, code)")),
+        Vec::<String>::new()
+    );
+    let key = src("")
+        .replace("id: Int @pk", "")
+        .replace("plan: Plan", "plan: Plan @pk");
+    assert!(violation(&key, "Unique_Slot_plan").is_some());
+}
+
+/// Rows no use case creates all start at the base values. Where no step writes the set, they
+/// stay as the database holds them, and the set gives no rule; a step that writes it does.
+#[test]
+fn a_declared_set_no_step_writes_on_pre_existing_rows_is_not_checked() {
+    let day = "entity Day \"曜日\" { id: Int @pk  day: Enum(mon, tue) @unique  open: Bool @default(true) }\n\
+               usecase Close \"休業\"\nsets(Close, Day.open == false)\n";
+    assert_eq!(unique_rules(day), Vec::<String>::new());
+    let moved = format!("{day}sets(Close, Day.day == tue)\n");
+    assert_eq!(unique_rules(&moved), ["Unique_Day_day"]);
 }
 
 /// The names of the `Unique_*` rules of `src`.
@@ -262,4 +317,48 @@ fn a_primary_key_of_pre_existing_rows_is_not_checked() {
         "sets(Enroll, Enrollment.open == false)",
     );
     assert_eq!(unique_rules(&link), Vec::<String>::new());
+}
+
+/// Every declared set that gives no rule is listed with its reason, and none that gives one.
+#[test]
+fn the_sets_and_keys_that_give_no_rule_are_listed_with_why() {
+    let src = "variation Plan \"プラン\" { free paid }\n\
+        entity Site \"棚\" { a: Int  b: Int  @pk(a, b) }\n\
+        entity Day \"曜日\" { day: Enum(mon, tue) @pk  tag: Enum(x, y) @unique  open: Bool }\n\
+        entity Member \"会員\" { id: Int @pk  email: String @null @unique  plan: Plan @unique(plan, email)  no: Int @unique  rank: Enum(p, q) @unique }\n\
+        entity Stock \"在庫\" { code: String @pk  kind: Enum(m, n) @unique(site_a, kind) }\n\
+        entity Tag \"札\" { site_id: Enum(s, t) @pk }\n\
+        relate(Stock, Site, N:1)\n\
+        usecase Join \"入会\"\ncreates(Join, Member)\ncreates(Join, Stock)\ncreates(Join, Tag)\n\
+        usecase Close \"休業\"\nsets(Close, Day.open == true)\n";
+    let built = built_from(src, Bounds::VERIFY);
+    let listed: Vec<String> = (built.unchecked.iter())
+        .map(|s| {
+            let columns = s.columns.join(", ");
+            format!(
+                "{:?} {}({columns}) {}",
+                s.reason,
+                s.kind.annotation(),
+                s.entity
+            )
+        })
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            "StringColumn @unique(email) Member",
+            "StringColumn @unique(plan, email) Member",
+            "StringColumn @pk(code) Stock",
+            "KeyNumber @pk(a, b) Site",
+            "KeyNumber @pk(id) Member",
+            "UnreadNumber @unique(no) Member",
+            "PartOfKey @unique(site_a, kind) Stock",
+            "RowsNotCreated @unique(tag) Day",
+            "RowsNotCreated @pk(day) Day",
+        ]
+    );
+    assert_eq!(
+        unique_rules(src),
+        ["Unique_Member_rank", "Unique_Tag_site_id"]
+    );
 }

@@ -1965,6 +1965,8 @@ impl Frame<'_> {
                 ty,
                 param: p,
                 step,
+                from: matches!(cx.action.params[p].role, ParamRole::Earlier { .. })
+                    .then(|| step - 1),
                 source,
             });
         }

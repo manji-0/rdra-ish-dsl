@@ -147,7 +147,7 @@ fn print_part(domain: &DomainModel, out: &mut String) {
 
     // MarkWrite.
     out.push_str(&format!(
-        "/// One run mark a commit writes.\n#[derive(Debug, Clone, PartialEq, Eq)]\npub enum {mark_write} {{\n    /// Store the mark: insert it at step 1, where the row holds no mark of the use case;\n    /// at a later step, advance the row's mark from the step before.\n    Put({run_mark}),\n    /// Delete the mark, which is at the step it names: the run ends on the row.\n    Delete({run_mark}),\n}}\n\n"
+        "/// One run mark a commit writes, where the row's mark of the use case is at the step\n/// `from`, or absent where that is `None`.\n#[derive(Debug, Clone, PartialEq, Eq)]\npub enum {mark_write} {{\n    /// Store the mark over the row's.\n    Put {{\n        /// The mark.\n        mark: {run_mark},\n        /// The step the row's mark must be at.\n        from: {OPTION}<u8>,\n    }},\n    /// Delete the mark: the run ends on the row.\n    Delete {{\n        /// The mark.\n        mark: {run_mark},\n        /// The step the row's mark must be at.\n        from: {OPTION}<u8>,\n    }},\n}}\n\n"
     ));
 
     // RaisedEvent.
@@ -221,13 +221,15 @@ fn print_part(domain: &DomainModel, out: &mut String) {
                     field,
                     mark,
                     step,
+                    from,
                     delete,
                 } => {
                     let op = if delete { "Delete" } else { "Put" };
                     marks.push(format!(
-                        "{mark_write}::{op}({run_mark}::{} {{ id: self.{}.id, step: {step} }})",
+                        "{mark_write}::{op} {{ mark: {run_mark}::{} {{ id: self.{}.id, step: {step} }}, from: {} }}",
                         m.marks[mark].case,
-                        ident(&field)
+                        ident(&field),
+                        from.map_or(format!("{OPTION}::None"), |s| format!("{OPTION}::Some({s})"))
                     ));
                 }
                 Item::Event { field, ty } => {
@@ -290,7 +292,7 @@ fn print_part(domain: &DomainModel, out: &mut String) {
         ("fn", "")
     };
     out.push_str(&format!(
-        "/// A store that commits a result, inside the transaction of the call: [`{commit}`] calls it\n/// once per write, in order. Each method writes one item only where it is still what it names.\npub trait {store} {{\n    /// The store's own error: a failure of the store, not an answer of the use case.\n    type Error;\n\n    /// Writes the row where it is still what its `expected` names: `Ok(false)`, and nothing\n    /// written, when it is not.\n    ///\n    /// # Errors\n    ///\n    /// The store's error when the store fails.\n    {write_row}\n\n    /// Writes the run mark where the row's mark is still what the step needs: none of the\n    /// use case for a put at step 1, the step before for a later put, the mark's own step for\n    /// a delete. `Ok(false)`, and nothing written, when it is not.\n    ///\n    /// # Errors\n    ///\n    /// The store's error when the store fails.\n    {write_mark}\n\n    /// Records a raised event.\n    ///\n    /// # Errors\n    ///\n    /// The store's error when the store fails.\n    {record_event}\n}}\n\n"
+        "/// A store that commits a result, inside the transaction of the call: [`{commit}`] calls it\n/// once per write, in order. Each method writes one item only where it is still what it names.\npub trait {store} {{\n    /// The store's own error: a failure of the store, not an answer of the use case.\n    type Error;\n\n    /// Writes the row where it is still what its `expected` names: `Ok(false)`, and nothing\n    /// written, when it is not.\n    ///\n    /// # Errors\n    ///\n    /// The store's error when the store fails.\n    {write_row}\n\n    /// Writes the run mark where the row's mark of the use case is still at `from`, or still\n    /// absent where that is `None`. `Ok(false)`, and nothing written, when it is not.\n    ///\n    /// # Errors\n    ///\n    /// The store's error when the store fails.\n    {write_mark}\n\n    /// Records a raised event.\n    ///\n    /// # Errors\n    ///\n    /// The store's error when the store fails.\n    {record_event}\n}}\n\n"
     ));
     out.push_str(&format!(
         "/// Why [`{commit}`] stopped: the same cases every `<UseCase>Error` has, which it converts\n/// into. Either way the caller rolls the transaction back.\n#[derive(Debug, Clone, PartialEq, Eq)]\npub enum {failed} {{\n    /// A row or a run mark is no longer what the result expects: another call changed it,\n    /// and the use case does not run from the state it left.\n    NotEnabled(NotEnabled),\n    /// The store failed.\n    StoreFailed(StoreFailed),\n}}\n\n"

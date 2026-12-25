@@ -24,8 +24,8 @@ fn main() -> anyhow::Result<()> {
 /// Has mimalloc give a freed page back to the system after 10 ms, from here on, in place of the
 /// second it waits by default. In that second the checker frees up to as much as it holds: four
 /// samples under `--memory 256MiB` peaked at 1.5 to 1.9 times the limit, and at 10 ms at 1.1 to
-/// 1.4 times, for up to about 20% more CPU time (0 ms took up to 50% more). Only a run that
-/// comes near its limit pays that (`when_filling`). A `MIMALLOC_PURGE_DELAY` in the
+/// 1.4 times, for 2% to 36% more CPU time (0 ms cost more still). Only a run that comes near
+/// its limit pays that (`when_filling`). A `MIMALLOC_PURGE_DELAY` in the
 /// environment stands.
 #[cfg(not(any(feature = "perf", target_os = "macos")))]
 fn give_back_freed_memory() {

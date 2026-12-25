@@ -1259,6 +1259,9 @@ off, so the owner kept the cost cap as its time term (decision 10).
   explicitly (`fallback=uncertified_*`), and a `shadow` build panics with
   `shadow: symbolic::certificate:`. `RDRA_ISH_SHADOW_STATS` counts the checks
   (`symbolic_certificate`).
+  The set of an S passes the same certificate before its partition is read off it
+  (`symbolic::s_partition_within`): one that fails leaves S to an explicit run
+  (`symbolic-partition: no route why=uncertified`).
 - **What the certificate rests on.** Condition 3 makes the learned moves the move
   generator's on R only if a step's moves depend on no cell outside its group's reads. That is
   the assumption the step cache already makes of `Plan::reads`. The two-fill check catches a
@@ -1663,12 +1666,17 @@ A cone whose S stays within `COSTLY` prints what it printed. That holds for ever
 the default bounds. Both limits count work, and `--work` lowers them, so the choice does not
 depend on the machine. The one exception is a memory stop, which is not cached.
 
-The attempt keeps its answer and drops its set, so the cone's own run decides it a second
-time. A failed attempt costs at most `WHOLE` on top of the reduction.
+The attempt drops its set and keeps its answer. An entity cone's run takes that answer, since
+the attempt decides the cone under the run's own caps and checks (`cone_decided`), and so does
+the plain run of a liveness property that holds (`LiveHolds`). Three runs still decide their
+cone a second time: a safety cone's, an `always`'s, and that of a liveness property with a
+counterexample, whose trace the run finds. A failed attempt costs at most `WHOLE` on top of
+the reduction.
 
 Three runs never take this route: one that writes modules (`Caps::cell_budget`), since TLC
 checks the cone BFS explores, one with a deadline or entity views, which the engine does not
-take, and one with the engine off. The change skips work, so no `shadow` twin holds it. Rule 8
+take, and one with the engine off. The route skips work, so no `shadow` twin holds it; an
+entity cone's kept answer has one, a second run of the engine (`decided_cone`). Rule 8
 of [the engine agreement](../engine-agreement.md) compares unreduced with reduced verdicts on
 the corpus, and the samples' output at their `// expect` flags was compared before and after.
 

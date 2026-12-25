@@ -696,8 +696,12 @@ jobs:
           # lays the cells out by the next, whose sifting is held to its twin (`symbolic_sift`).
           RDRA_ISH_SHADOW_STATS=1 target/release/rdra-ish verify --no-prove --instance-count 4 --int-range-max 255 --memory 512KiB crates/rdra-ish-cli/tests/fixtures/wide_state/two_creates.rdra 2>&1 >/dev/null \
             | grep '^shadow: compared/skipped/stopped ' >> shadow-stats.txt || true
+          # Reducing an entity cone of decided_unreduced costs more than this budget, so the engine
+          # decides it unreduced, and the answer it keeps is held to a second run (`decided_cone`).
+          RDRA_ISH_SHADOW_STATS=1 target/release/rdra-ish verify --no-prove --work 200000 crates/rdra-ish-cli/tests/fixtures/symbolic/decided_unreduced.rdra 2>&1 >/dev/null \
+            | grep '^shadow: compared/skipped/stopped ' >> shadow-stats.txt || true
           cat shadow-stats.txt
-          test "$(wc -l < shadow-stats.txt)" -eq 17
+          test "$(wc -l < shadow-stats.txt)" -eq 18
           python3 - <<'EOF'
           import collections, re
           runs = []

@@ -1,7 +1,7 @@
 use std::collections::{BTreeSet, VecDeque};
 
 use super::certify::{certify, Failed};
-use super::learn::{reach, reach_with, Budget, GaveUp, Order, Refine, SPLIT_AT};
+use super::learn::{every_binding, reach, reach_with, Budget, GaveUp, Order, Refine, SPLIT_AT};
 use super::mdd::{Mdd, EMPTY, ONE};
 use super::read::View;
 use super::saturate::{Rels, Sat};
@@ -627,8 +627,8 @@ fn the_meter_counts_a_refused_growth_apart() {
     );
 }
 
-/// The partition's stores are charged to the pool with the set they refine: in a pool of the
-/// most both held the partition finishes, in one a byte smaller it stops for memory.
+/// The certificate's and the partition's stores are charged to the pool with the set they
+/// read: in a pool of the most they held the partition finishes, in one a byte smaller it stops for memory.
 #[test]
 fn the_partition_stops_when_its_pool_refuses_what_it_holds() {
     use super::meter::Part;
@@ -824,6 +824,27 @@ fn the_certificate_fails_a_set_missing_a_learned_move() {
         planted += 1;
     }
     assert!(planted > 0, "no move whose drop shrinks the set");
+}
+
+/// No partition is read off a set of S that fails its certificate, while the set as the engine
+/// finished it passes. A `shadow` build panics on such a set instead (`certified`).
+#[cfg(not(feature = "shadow"))]
+#[test]
+fn a_set_that_fails_its_certificate_gives_no_partition() {
+    use super::{certified_for_partition, NoPartition};
+    let ts = system("samples/formal-verification/order.rdra");
+    let mut reached = reach(&ts, Budget::work(super::WORK), None).expect("within the budget");
+    assert!(matches!(certified_for_partition(&ts, &reached), Ok(Ok(()))));
+    // Only the initial states: the first move out of them leaves the set.
+    let mut rows: Vec<Vec<u8>> = (ts.initial_states().iter())
+        .map(|s| reached.top_first.iter().map(|&c| s.0[c]).collect())
+        .collect();
+    rows.sort_unstable();
+    reached.root = (reached.mdd).of_rows(&rows.iter().map(Vec::as_slice).collect::<Vec<_>>());
+    assert!(matches!(
+        certified_for_partition(&ts, &reached),
+        Err(NoPartition::Uncertified(Failed::Image(_)))
+    ));
 }
 
 /// The certificate fails a set without an initial state, and a set one of whose projections
@@ -2049,6 +2070,86 @@ fn the_reach_reader_decides_what_explicit_bfs_does_on_the_whole_corpus() {
         holds >= 100 && violated >= 100 && stopped >= 20,
         "{holds} hold, {violated} violated, {stopped} stopped"
     );
+}
+
+/// Holds `TransitionSystem::step_cells`, from which the learner takes the cells a group per
+/// binding reads, to the move generator: in reachable states of `small_cones`, no value of a
+/// cell outside them changes the moves at the binding. The learner's own check sees two values
+/// of such a cell, this one all of them. A cell that every move leaves as it is, or that every
+/// move sets to one value, is no cell read. Returns how many cells of three or more values it
+/// tried at bindings with a move.
+fn check_step_cells(keep: impl Fn(&str) -> bool) -> usize {
+    use crate::lifecycle::State;
+    const STATES: usize = 12;
+    let mut wide = 0;
+    for (name, sys, _, _) in small_cones(keep) {
+        let run = sys.clone().run(Caps::new(usize::MAX, usize::MAX));
+        assert!(run.complete, "{name}");
+        let mut dom = vec![0; sys.width];
+        for v in sys.var_ids() {
+            let decl = sys.var(v);
+            let at = sys.offset(v);
+            dom[at..at + sys.slots_of(&decl.kind)].fill(decl.domain.size(&sys));
+        }
+        let mut s = State(vec![0; sys.width].into());
+        let mut scratch = s.clone();
+        for i in (0..run.states.len()).step_by(run.states.len().div_ceil(STATES)) {
+            run.states.read_into(i, &mut s.0);
+            for act in sys.action_ids() {
+                let action = &sys.actions[act.index()];
+                let sizes: Vec<_> = (action.params.iter())
+                    .map(|p| sys.slots(p.entity))
+                    .collect();
+                for b in every_binding(&sizes) {
+                    let reads = sys.step_cells(action, &b);
+                    let mut moves = |s: &State| {
+                        let mut out: Vec<Vec<u8>> = Vec::new();
+                        sys.each_bound_move(act, &b, s, &mut scratch, |_, next| {
+                            out.push(next.0.to_vec());
+                        });
+                        out
+                    };
+                    let base = moves(&s);
+                    for c in (0..sys.width).filter(|c| !reads.contains(c)) {
+                        let was = s.0[c];
+                        let at = |v: u8| format!("{name}: {} {b:?}, cell {c} = {v}", action.name);
+                        // Per move, whether it leaves the cell as it is at every value so far.
+                        let mut keeps: Vec<bool> = base.iter().map(|n| n[c] == was).collect();
+                        let mut sets = vec![true; base.len()];
+                        for v in (0..dom[c]).map(|v| v as u8).filter(|&v| v != was) {
+                            s.0[c] = v;
+                            let got = moves(&s);
+                            assert_eq!(got.len(), base.len(), "{}", at(v));
+                            for (j, (got, base)) in got.iter().zip(&base).enumerate() {
+                                keeps[j] &= got[c] == v;
+                                sets[j] &= got[c] == base[c];
+                                let same = |x: usize| x == c || got[x] == base[x];
+                                assert!((0..sys.width).all(same), "{}", at(v));
+                                assert!(keeps[j] || sets[j], "{}", at(v));
+                            }
+                        }
+                        s.0[c] = was;
+                        wide += usize::from(dom[c] > 2 && !base.is_empty());
+                    }
+                }
+            }
+        }
+    }
+    wide
+}
+
+shards!(the_step_cells_agree, of 5:
+    a_step_reads_only_its_step_cells_shard_0 = 0,
+    a_step_reads_only_its_step_cells_shard_1 = 1,
+    a_step_reads_only_its_step_cells_shard_2 = 2,
+    a_step_reads_only_its_step_cells_shard_3 = 3,
+    a_step_reads_only_its_step_cells_shard_4 = 4,
+);
+
+fn the_step_cells_agree(shard: usize, of: usize) {
+    assert_eq!(of, READER_SHARDS);
+    let wide = check_step_cells(|name| in_shard(name, shard, of));
+    assert!(wide > 0, "shard {shard} of {of} checked nothing");
 }
 
 /// The property reader decides what explicit BFS does, reads the premise explicit BFS reads as

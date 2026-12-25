@@ -122,18 +122,14 @@ func (s *store) WriteRow(_ context.Context, w domain.RowWrite) (bool, error) {
 
 func (s *store) WriteMark(_ context.Context, w domain.MarkWrite) (bool, error) {
 	key := markKey{w.Mark.UseCase, w.Mark.Entity, w.Mark.Id}
-	now, ok := s.marks[key]
+	if s.marks[key] != w.From {
+		return false, nil
+	}
 	if w.Delete {
-		if !ok || now != w.Mark.Step {
-			return false, nil
-		}
 		if !s.keepMarks {
 			delete(s.marks, key)
 		}
 		return true, nil
-	}
-	if (w.Mark.Step == 1 && ok) || (w.Mark.Step > 1 && (!ok || now != w.Mark.Step-1)) {
-		return false, nil
 	}
 	s.marks[key] = w.Mark.Step
 	return true, nil
