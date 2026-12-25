@@ -34,6 +34,7 @@ fn models() -> Vec<String> {
     models.push("crates/rdra-ish-cli/tests/fixtures/codegen/derived.rdra".to_string());
     models.push("crates/rdra-ish-cli/tests/fixtures/codegen/nullable_enum_bool.rdra".to_string());
     models.push("crates/rdra-ish-cli/tests/fixtures/codegen/nullable_inputs.rdra".to_string());
+    models.push("crates/rdra-ish-cli/tests/fixtures/codegen/deadlines.rdra".to_string());
     models.push("crates/rdra-ish-cli/tests/fixtures/codegen/derived_null_in.rdra".to_string());
     models.push("crates/rdra-ish-cli/tests/fixtures/codegen/use_case_vocabulary.rdra".to_string());
     models.push("crates/rdra-ish-cli/tests/fixtures/codegen/entry_only.rdra".to_string());

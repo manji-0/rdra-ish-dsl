@@ -222,6 +222,57 @@ fn a_nullable_int_takes_an_input_up_to_its_ceiling_and_orders_no_null() {
     }
 }
 
+/// A mark the model writes to a DateTime column names no date: the function takes the date, and
+/// does not print the number.
+#[test]
+fn a_mark_written_to_a_date_column_is_an_input() {
+    let src = r#"
+entity Bill "Bill" { id: Int @pk  due_at: DateTime  paid_on: Date @null }
+usecase Make "Make"
+usecase Pay "Pay"
+creates(Make, Bill)
+sets(Make, Bill.due_at == 3)
+sets(Pay, Bill.paid_on == 1)
+"#;
+    let code = generated_from(src, "bill.rdra", Lang::TypeScript);
+    for text in [
+        "make(billId: BillId, billDueAt: DateTime)",
+        "pay(bill: Bill, billPaidOn: Date)",
+    ] {
+        assert!(code.contains(text), "no {text:?} in\n{code}");
+    }
+}
+
+/// A function takes one current time, so one whose conditions compare it with a Date and with a
+/// DateTime is not printed, and the file says why.
+#[test]
+fn a_use_case_that_compares_now_with_a_date_and_a_date_time_gets_no_function() {
+    let src = r#"
+entity Bill "Bill" {
+  id: Int @pk
+  status: Enum(open, paid) @default(open)
+  due_at: DateTime
+  from_on: Date
+}
+usecase Make "Make"
+usecase Pay "Pay"
+creates(Make, Bill)
+transitions(Pay, Bill.status, open -> paid)
+condition Due "Due"
+holds(Due, Bill.due_at > now)
+condition Started "Started"
+holds(Started, Bill.from_on <= now)
+applies_to(Due, Pay)
+applies_to(Started, Pay)
+"#;
+    let code = generated_from(src, "bill.rdra", Lang::Go);
+    let line = code.lines().find(|l| l.starts_with("// - Pay: "));
+    assert!(
+        line.is_some_and(|l| l.contains("compare `now` with a Date and with a DateTime")),
+        "{line:?}"
+    );
+}
+
 /// A Money column that a condition compares gets no input: its text is not a number to bound.
 #[test]
 fn a_compared_money_column_takes_no_input() {

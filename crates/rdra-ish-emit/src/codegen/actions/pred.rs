@@ -26,6 +26,8 @@ pub(in crate::codegen) struct Quant<'a> {
     pub stack: Vec<usize>,
     /// `(input name, row type)` per list a quantifier ranges over.
     pub lists: Vec<(String, String)>,
+    /// The type of the current time the action's guards read.
+    pub clock: Option<Scalar>,
 }
 
 /// A predicate on the rows `bind` names. `quant` lets it range over related rows.
@@ -141,8 +143,10 @@ pub(super) fn atom(
     quant: &mut Option<&mut Quant<'_>>,
 ) -> Result<Expr, String> {
     let unsupported = || "a condition atom the generator does not print".to_string();
-    if matches!(lhs, Term::Now) || matches!(rhs, Term::Now) {
-        return Err("a condition that reads `now`".into());
+    match (lhs, rhs) {
+        (time, Term::Now) => return time_atom(ts, time, ir_op(op), rows, bind, quant),
+        (Term::Now, time) => return time_atom(ts, time, flipped(ir_op(op)), rows, bind, quant),
+        _ => {}
     }
     // A key between two rows: the child's key names the parent.
     let key = match (lhs, op, rhs) {
@@ -352,6 +356,83 @@ pub(super) fn atom(
     }
 }
 
+/// `time op now`, where `time` is a Date or DateTime column or the input written to one.
+fn time_atom(
+    ts: &TransitionSystem,
+    time: &Term,
+    op: CmpOp,
+    rows: &[RowParam],
+    bind: Bind<'_, '_>,
+    quant: &mut Option<&mut Quant<'_>>,
+) -> Result<Expr, String> {
+    let unsupported = || "a comparison of `now` the generator does not print".to_string();
+    let q = quant.as_deref().ok_or_else(unsupported)?;
+    let clock = q.clock.ok_or_else(unsupported)?;
+    let Term::Slot { var, at } = time else {
+        return Err(unsupported());
+    };
+    let VarKind::Column { column, .. } = &ts.var(*var).kind else {
+        return Err(unsupported());
+    };
+    let left = if let At::Next(_) = at {
+        let (input, decl) = (q.next_input)(*var).ok_or_else(unsupported)?;
+        TimeOperand::Input {
+            input,
+            nullable: decl.nullable,
+            ty: clock,
+        }
+    } else {
+        let quant_ref: &Option<&mut Quant<'_>> = quant;
+        let (row, _, decl) = resolve(*at, rows, bind, quant_ref).ok_or_else(unsupported)?;
+        // A column the source state keeps null: later than no time, and no time itself.
+        if decl.always_null.contains(column) {
+            return Ok(if op == CmpOp::Ne {
+                Expr::True
+            } else {
+                Expr::False
+            });
+        }
+        let field = (decl.fields.iter().find(|f| f.wire == *column))
+            .ok_or_else(unsupported)?
+            .clone();
+        if field.ty != FieldType::Scalar(clock) {
+            return Err(unsupported());
+        }
+        TimeOperand::Field { row, field }
+    };
+    // `set_clock` points it at the input once the function has one.
+    Ok(Expr::TimeCmp {
+        left,
+        op,
+        now: usize::MAX,
+    })
+}
+
+/// Points each comparison with the current time at the input `now`.
+pub(super) fn set_clock(e: &mut Expr, to: usize) {
+    match e {
+        Expr::TimeCmp { now, .. } => *now = to,
+        Expr::Not(x) => set_clock(x, to),
+        Expr::And(xs) | Expr::Or(xs) => xs.iter_mut().for_each(|x| set_clock(x, to)),
+        Expr::Exists { body, .. } | Expr::Forall { body, .. } | Expr::Count { body, .. } => {
+            set_clock(body, to);
+        }
+        _ => {}
+    }
+}
+
+/// The operator that holds exactly when the operands are swapped.
+fn flipped(op: CmpOp) -> CmpOp {
+    match op {
+        CmpOp::Eq => CmpOp::Eq,
+        CmpOp::Ne => CmpOp::Ne,
+        CmpOp::Lt => CmpOp::Gt,
+        CmpOp::Le => CmpOp::Ge,
+        CmpOp::Gt => CmpOp::Lt,
+        CmpOp::Ge => CmpOp::Le,
+    }
+}
+
 /// `input op rhs` on an input the caller chooses a column's value into. A null input
 /// satisfies no comparison with a value, and so every `!=` (#359).
 fn input_atom(
@@ -386,7 +467,10 @@ fn input_atom(
                 value: domain.truth(*v) == Some(true),
             }
         }
-        (Domain::Nullable | Domain::NullableEnum(_) | Domain::NullableBool, Term::Lit(v)) => {
+        (
+            Domain::Nullable | Domain::NullableEnum(_) | Domain::NullableBool | Domain::NullableInt,
+            Term::Lit(v),
+        ) if matches!(domain, Domain::Nullable) || *v == Value::NULL => {
             let is_null = if decl.nullable {
                 Expr::InputIsNull { input }
             } else {

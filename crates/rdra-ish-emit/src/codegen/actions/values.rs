@@ -110,6 +110,7 @@ pub(super) fn input_index(
         ty,
         nullable: false,
         doc,
+        marks: Vec::new(),
     });
     inputs.len() - 1
 }

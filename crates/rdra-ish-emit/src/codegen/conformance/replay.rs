@@ -19,15 +19,16 @@ use std::collections::{BTreeSet, HashMap};
 use std::num::NonZeroU8;
 
 use rdra_ish_core::lifecycle::{
-    ActId, At, Birth, Bounds, Caps, Domain, EntId, GuardWhy, ParamRole, Pred, Scope, State,
+    ActId, At, Birth, Bounds, Caps, Domain, Effect, EntId, GuardWhy, ParamRole, Pred, Scope, State,
     StateSlice, Term, TransitionSystem, Value, VarKind,
 };
 use rdra_ish_core::SemanticModel;
 
-use super::eval::column_var;
-use super::{owner_var, Cx, ID_BAND, TRACES_FORMAT};
+use super::eval::{self, column_var};
+use super::{mark_text, owner_var, Cx, ID_BAND, TRACES_FORMAT};
 use crate::codegen::ir::{
     Assigned, DomainModel, Expr, FieldType, FnDecl, OutKind, PortArg, PortDecl, PortMethod,
+    TimeOperand,
 };
 
 /// Who a failing service run of the case points at.
@@ -238,6 +239,9 @@ enum Outcome {
 enum Pin {
     /// The value the move takes: a row's id, a tracked column's value, an arm.
     Exact(String),
+    /// The date the move writes to a column whose dates are marks of the clock. The core takes
+    /// any date there.
+    Mark(String),
     /// A column the model tracks only as set or null: whether it is null.
     Null(bool),
     /// The id of the row the move creates in this slot, which no id names yet.
@@ -591,6 +595,12 @@ impl<'a> Trace<'a> {
             mut names,
         } = start;
         for step in &self.trace.steps {
+            let read = match &step.kind {
+                StepKind::Call { call, .. } | StepKind::Refused { call, .. } => call,
+                StepKind::Interleaved { first, .. } => first,
+            };
+            self.wait(ts, read, &mut states, &mut actions)
+                .map_err(|why| Outcome::Outside(format!("line {}: {why}", step.line)))?;
             let here = states.last().expect("a path has a state").clone();
             let fault = |why: String| Outcome::Disagrees {
                 line: step.line,
@@ -644,6 +654,9 @@ impl<'a> Trace<'a> {
                                     .to_string(),
                             ),
                         })?;
+                    self.wait(ts, second, &mut states, &mut actions)
+                        .map_err(&outside)?;
+                    let here = states.last().expect("a path has a state").clone();
                     let target = sorted(&self.case.states[state]);
                     let (act, next, renamed) = self
                         .call(ts, cx, &names, &here, second, Some(&target))
@@ -669,6 +682,47 @@ impl<'a> Trace<'a> {
                 "the path does not replay: {e:?} (a bug in rdra-ish)"
             ))
         })
+    }
+
+    /// Lets the model's clock tick to the time `call` passes, when its action takes one.
+    fn wait(
+        &self,
+        ts: &TransitionSystem,
+        call: &[String],
+        states: &mut Vec<State>,
+        actions: &mut Vec<ActId>,
+    ) -> Result<(), String> {
+        let Some(m) = self.method(call) else {
+            return Ok(());
+        };
+        let Some(k) = m.inputs.iter().position(|i| i.clock) else {
+            return Ok(());
+        };
+        let first_input = self.arity(m) - m.inputs.len() - m.choices.len();
+        let (Some(time), Some(tick)) = (
+            call.get(1 + first_input + k),
+            ts.action_ids().find(|a| {
+                (ts.actions()[a.index()].effects.iter()).any(|e| matches!(e, Effect::Tick))
+            }),
+        ) else {
+            return Ok(());
+        };
+        loop {
+            let here = states.last().expect("a path has a state");
+            let at = eval::now(ts, here).ok_or("the model has no clock")?;
+            let text = mark_text(&m.inputs[k].ty, at);
+            if text == *time {
+                return Ok(());
+            }
+            let next = ts.moves_of(here, tick).into_iter().next();
+            let Some((_, next)) = next.filter(|_| text < *time) else {
+                return Err(format!(
+                    "the model's clock, at {text}, does not reach {time}"
+                ));
+            };
+            states.push(next);
+            actions.push(tick);
+        }
     }
 
     /// Whether, after the second call reached `after`, a row the first call's move from
@@ -725,6 +779,7 @@ impl<'a> Trace<'a> {
             .ok_or_else(|| CallFault::Outside(format!("the model has no action {}", m.action)))?;
         let mut elsewhere: Option<Vec<String>> = None;
         let mut reserved: Option<String> = None;
+        let mut date: Option<String> = None;
         let mut unnamed = false;
         for (params, next) in ts.moves_of(here, act) {
             cx.rename = names.clone();
@@ -740,6 +795,19 @@ impl<'a> Trace<'a> {
                 if bind(&pins, args, names, &cx.bands, ts, true).is_some() {
                     reserved = pins.iter().find_map(|p| match p {
                         Pin::Reserved(e, id) => Some(format!("{} {id}", ts.entity(*e).id)),
+                        _ => None,
+                    });
+                }
+                // The core takes any date in a column whose dates are marks of the clock;
+                // the model writes one of them here.
+                let other_date = |pin: &Pin| match pin {
+                    Pin::Mark(_) => Pin::Free,
+                    pin => pin.clone(),
+                };
+                let any_date: Vec<Pin> = pins.iter().map(other_date).collect();
+                if bind(&any_date, args, names, &cx.bands, ts, false).is_some() {
+                    date = pins.iter().zip(args).find_map(|(p, arg)| match p {
+                        Pin::Mark(v) if v != arg => Some(format!("{v}, not {arg}")),
                         _ => None,
                     });
                 }
@@ -767,6 +835,12 @@ impl<'a> Trace<'a> {
         if let Some(row) = reserved {
             return Err(CallFault::Outside(format!(
                 "a row of the seed refers to {row}, which does not exist; the model creates that row first, and the case creates another"
+            )));
+        }
+        if let Some(date) = date.filter(|_| target.is_some() && elsewhere.is_none()) {
+            return Err(CallFault::Outside(format!(
+                "the model's {} writes the date {date}",
+                m.action
             )));
         }
         if unnamed && elsewhere.is_none() {
@@ -896,6 +970,9 @@ impl<'a> Trace<'a> {
         let ts = cx.ts;
         let action = &ts.actions()[act.index()];
         let input = &f.inputs[i];
+        if f.clock() == Some(i) {
+            return cx.clock_text(&input.ty, post).map_or(Pin::Free, Pin::Exact);
+        }
         for o in &f.outputs {
             let OutKind::Row { fields, .. } = &o.kind else {
                 continue;
@@ -922,7 +999,14 @@ impl<'a> Trace<'a> {
                 if let Some(var) = column_var(ts, &port.entity, &target.wire) {
                     return match ts.var(var).domain {
                         Domain::Nullable => Pin::Null(post.get(ts, var, slot) == Value::NULL),
-                        _ => Pin::Exact(cx.concrete(e, slot, target, input.nullable, post)),
+                        _ => {
+                            let value = cx.concrete(e, slot, target, input.nullable, post);
+                            if input.marks.is_empty() {
+                                Pin::Exact(value)
+                            } else {
+                                Pin::Mark(value)
+                            }
+                        }
                     };
                 }
                 if owner_var(self.model, ts, e, &target.wire).is_some() {
@@ -1129,7 +1213,7 @@ fn bind(
     };
     for (pin, arg) in pins.iter().zip(args) {
         match pin {
-            Pin::Exact(v) if v != arg => return None,
+            Pin::Exact(v) | Pin::Mark(v) if v != arg => return None,
             Pin::Reserved(_, id) if !relax && id.to_string() != *arg => return None,
             Pin::Reserved(e, id) if relax && (id.to_string() == *arg || !fresh(&out, *e, arg)) => {
                 return None
@@ -1178,7 +1262,11 @@ fn reads_input(e: &Expr, i: usize) -> bool {
         Expr::InputIsNull { input } => *input == i,
         Expr::InputEnumEq { input, .. }
         | Expr::InputBoolEq { input, .. }
-        | Expr::InputCeiling { input, .. } => *input == i,
+        | Expr::InputCeiling { input, .. }
+        | Expr::TimeCmp {
+            left: TimeOperand::Input { input, .. },
+            ..
+        } => *input == i,
         Expr::Not(x) => reads_input(x, i),
         Expr::And(xs) | Expr::Or(xs) => xs.iter().any(|x| reads_input(x, i)),
         Expr::Exists { body, .. } | Expr::Forall { body, .. } | Expr::Count { body, .. } => {

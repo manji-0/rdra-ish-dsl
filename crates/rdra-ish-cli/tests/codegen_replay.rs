@@ -182,6 +182,7 @@ fn the_generators_own_traces_replay_to_the_service() {
             "nullable_enum_bool",
             fixtures().join("nullable_enum_bool.rdra"),
         ),
+        ("deadlines", fixtures().join("deadlines.rdra")),
         ("nullable_inputs", fixtures().join("nullable_inputs.rdra")),
         (
             "none_any_child",

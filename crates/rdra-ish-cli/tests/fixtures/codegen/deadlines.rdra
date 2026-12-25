@@ -1,0 +1,74 @@
+// Conditions that compare a Date or DateTime column with `now` (codegen_builds.rs,
+// codegen_differential.rs, codegen_deadlines.rs, codegen_replay.rs and the property tests):
+// the function takes the current time as an input. A mark the model writes to such a column
+// (`due_on == 2`) names no date, so the function takes the date too.
+//
+// Coupon compares DateTimes: a row's (Use, Expire), a nullable one (Resume, Remind; a null one
+// meets no comparison but `!=`) and one the caller chooses (Issue). Extension compares a Date
+// of a related row (FlagOverdue), written by one of two guarded lines.
+entity Coupon "クーポン" {
+  id: Int @pk
+  status: Enum(active, used, expired) @default(active)
+  expires_at: DateTime
+  paused_until: DateTime @null
+}
+
+variation Reason "理由" {
+  disaster "災害"
+  inquiry "照会"
+}
+entity Claim "請求" {
+  id: Int @pk
+  period: Enum(running, extended, overdue) @default(running)
+}
+entity Extension "延長" {
+  id: Int @pk
+  reason: Reason
+  due_on: Date
+}
+relate(Extension, Claim, 1:1)
+
+usecase Issue "発行"
+usecase Use "使用"
+usecase Expire "失効"
+usecase Pause "停止"
+usecase Resume "再開"
+usecase Remind "通知"
+creates(Issue, Coupon)
+sets(Issue, Coupon.expires_at == 3)
+transitions(Use, Coupon.status, active -> used)
+transitions(Expire, Coupon.status, active -> expired)
+sets(Pause, Coupon.paused_until == 2)
+sets(Resume, Coupon.paused_until == null)
+sets(Remind, Coupon.paused_until == 4)
+
+condition Future "未来の期限"
+holds(Future, Coupon.expires_at > now)
+applies_to(Future, Issue)
+applies_to(Future, Use)
+condition Passed "期限切れ"
+holds(Passed, Coupon.expires_at <= now)
+applies_to(Passed, Expire)
+condition Over "停止の終わり"
+holds(Over, Coupon.paused_until <= now)
+applies_to(Over, Resume)
+condition NotToday "今でない"
+holds(NotToday, Coupon.paused_until != now)
+applies_to(NotToday, Remind)
+
+usecase FileClaim "請求"
+usecase Extend "延長"
+usecase FlagOverdue "期限超過"
+creates(FileClaim, Claim)
+creates(Extend, Extension)
+updates(Extend, Claim)
+transitions(Extend, Claim.period, running -> extended)
+condition Disaster "災害"
+holds(Disaster, Extension.reason == disaster)
+condition Inquiry "照会"
+holds(Inquiry, Extension.reason == inquiry)
+sets(Extend, Extension.due_on == 2).when(Disaster)
+sets(Extend, Extension.due_on == 3).when(Inquiry)
+condition DueCame "延長の期限"
+holds(DueCame, Extension.due_on <= now)
+transitions(FlagOverdue, Claim.period, extended -> overdue).when(DueCame)

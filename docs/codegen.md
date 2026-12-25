@@ -234,8 +234,10 @@ one `- <UseCase>: <reason>` line with the exact reason, and the contract gives i
 point (`run_<action>`) that the service writes whole. A use case gets no function when one of
 its actions has:
 
-- **The clock or a proposition.** It reads `now`, guards on or drives a comparison
-  proposition.
+- **The clock or a proposition.** It guards on or drives a comparison proposition, compares
+  `now` with a `Date` and with a `DateTime`, or compares a date with a number. A condition
+  that compares `now` with columns of one of the two types is printed
+  ([The current time](#the-current-time)).
 - **Events.** It raises or handles a counted event (`triggers(..).counted(k)`); two events
   order one step; an event guard has another form than an equality on a row the step takes;
   it raises an event without marking its row; or it raises an event or keeps a run mark on
@@ -254,8 +256,8 @@ its actions has:
   row that is not an argument, between columns of different types, or from a column that
   may be null into one that may not.
 - **Conditions.** A condition on what a later step of the use case writes, or on a second
-  lifecycle column or a created row's own key after the use case; an ordering comparison on
-  a column that is not an `Int`; a condition atom or a guard of a form the
+  lifecycle column or a created row's own key after the use case; an ordering comparison with
+  a number on a column that is not an `Int`; a condition atom or a guard of a form the
   generator does not print.
 - **Size.** More than 16 functions, one per combination of its rows' source states that its
   conditions allow, or more than 16 choices among its arms.
@@ -269,6 +271,29 @@ which.
 A `@derived` column the function cannot compute (for example an arithmetic expression, one
 that reads `now`, an input, or another derived column) does not stop the function: it becomes an input, and the function's
 doc says why.
+
+### The current time
+
+A function reads no clock. When a condition of the use case compares a `Date` or `DateTime`
+column with `now`, the function and its contract take the current time as an input, `now`
+(`current_time` where the model has another input of that name), in the column's type:
+
+```ts
+export function use(coupon: CouponActive, now: DateTime): Result<UseResult, UseError> {
+  if (!($compareDateTimes(coupon.expires_at, now) > 0)) {
+```
+
+Pass one reading of the clock per call. Two `DateTime`s compare as instants, whatever their
+offsets and the digits of their fractions, and two `Date`s as calendar days: the service
+chooses the time zone of today. A null column meets no comparison with `now` but `!=`.
+
+The model's clock counts marks, and a mark names no date. So a number the model writes to a
+`Date` or `DateTime` column (`sets(Issue, Coupon.expires_at == 3)`) is an input of the function,
+and the service passes the date, such as 30 days from now.
+
+In the traces, mark 0 is `2026-01-01`, each tick is one day, and a call passes the day the
+model's clock is at. The harness compares these columns by their text, so `snapshot` must return
+a `DateTime` as the traces write it: in UTC, with seconds and `Z` (`2026-01-04T00:00:00Z`).
 
 ### Obligations
 
@@ -488,7 +513,7 @@ of `OneTransaction`.
   traces never run, refusals they leave untried (more than 64 bindings in one state), and
   calls that reached the unimplemented port (`CodeUnimplemented`).
 - **What the harness does not compare.** A counted trigger, a comparison proposition, and the
-  clock. The traces' header and the run's `not compared:` line name them.
+  clock where no function takes the current time. The traces' header and the run's `not compared:` line name them.
 - **Use cases with no function.** Their moves are left out of the traces; the `moves:` line
   counts them.
 

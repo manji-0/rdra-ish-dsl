@@ -1568,7 +1568,7 @@ fn expr(
     input: &dyn Fn(usize) -> String,
     ind: usize,
 ) -> String {
-    use super::ir::{CmpOp, Expr};
+    use super::ir::{CmpOp, Expr, TimeOperand};
     let sub = |x: &Expr| expr(x, row, row_ty, acc, input, ind);
     let quantified = |helper: &str, i: usize, elem: usize, body: &Expr| {
         format!(
@@ -1667,6 +1667,39 @@ fn expr(
         Expr::InputCeiling { input: i, ceiling } => {
             let x = input(*i);
             format!("0 <= {x} && {x} <= {}", ceiling.name(super::Lang::Go))
+        }
+        Expr::TimeCmp {
+            left,
+            op: op_of,
+            now,
+        } => {
+            let now = input(*now);
+            let (time, nullable) = match left {
+                TimeOperand::Field { row: r, field } => (acc(*r, field), field.nullable),
+                TimeOperand::Input {
+                    input: i, nullable, ..
+                } => (input(*i), *nullable),
+            };
+            let value = if nullable {
+                format!("*{time}")
+            } else {
+                time.clone()
+            };
+            let op = |op: &CmpOp| match op {
+                CmpOp::Eq => "==",
+                CmpOp::Ne => "!=",
+                other => other.symbol(),
+            };
+            let holds = if left.is_date_time() {
+                format!("compareDateTimes({value}, {now}) {} 0", op(op_of))
+            } else {
+                format!("{value} {} {now}", op(op_of))
+            };
+            match (nullable, op_of) {
+                (false, _) => holds,
+                (true, CmpOp::Ne) => format!("{time} == nil || {holds}"),
+                (true, _) => format!("{time} != nil && {holds}"),
+            }
         }
         Expr::InputIsNull { input: i } => format!("{} == nil", input(*i)),
         Expr::InputEnumEq {
@@ -1781,6 +1814,67 @@ pub(super) fn print_validators(domain: &DomainModel, out: &mut String) {
 
 // ── Rows and dispatch ────────────────────────────────────────────────────────
 
+/// The order of two DateTimes by instant: their texts have offsets and may leave out seconds.
+const COMPARE_DATE_TIMES: &str = r#"// compareDateTimes returns a negative number when a is before b, 0 when they are the same
+// instant, and a positive number when a is after b.
+func compareDateTimes(a, b DateTime) int {
+	as, af := instantOf(string(a))
+	bs, bf := instantOf(string(b))
+	switch {
+	case as < bs || (as == bs && af < bf):
+		return -1
+	case as == bs && af == bf:
+		return 0
+	}
+	return 1
+}
+
+// instantOf returns the seconds of a DateTime's text on one scale for every offset, and the
+// digits of its fraction without trailing zeros.
+func instantOf(s string) (int64, string) {
+	num := func(from, to int) int64 {
+		var n int64
+		for i := from; i < to && i < len(s); i++ {
+			n = n*10 + int64(s[i]-'0')
+		}
+		return n
+	}
+	var second int64
+	fraction := ""
+	at := 16
+	if at < len(s) && s[at] == ':' {
+		second = num(17, 19)
+		at = 19
+	}
+	if at < len(s) && s[at] == '.' {
+		end := at + 1
+		for end < len(s) && s[end] >= '0' && s[end] <= '9' {
+			end++
+		}
+		fraction = s[at+1 : end]
+		for fraction != "" && fraction[len(fraction)-1] == '0' {
+			fraction = fraction[:len(fraction)-1]
+		}
+		at = end
+	}
+	var offset int64
+	if at < len(s) && s[at] != 'Z' {
+		offset = num(at+1, at+3)*60 + num(at+4, at+6)
+		if s[at] == '-' {
+			offset = -offset
+		}
+	}
+	// Days on the proleptic Gregorian calendar, with a year that starts in March.
+	year, month := num(0, 4)+400, (num(5, 7)+9)%12
+	if month >= 10 {
+		year--
+	}
+	days := 365*year + year/4 - year/100 + year/400 + (153*month+2)/5 + num(8, 10)
+	return ((days*24+num(11, 13))*60+num(14, 16)-offset)*60 + second, fraction
+}
+
+"#;
+
 pub(super) fn print_helpers(out: &mut String) {
     out.push_str("// ── Helpers ──\n\n");
     out.push_str("func isDigits(s string) bool {\n\tif s == \"\" {\n\t\treturn false\n\t}\n\tfor i := 0; i < len(s); i++ {\n\t\tif s[i] < '0' || s[i] > '9' {\n\t\t\treturn false\n\t\t}\n\t}\n\treturn true\n}\n\n");
@@ -1794,6 +1888,7 @@ pub(super) fn print_helpers(out: &mut String) {
         ("copyOf", "// copyOf returns a pointer to a copy of *p, or nil: a state shares no value with a row.\nfunc copyOf[T any](p *T) *T {\n\tif p == nil {\n\t\treturn nil\n\t}\n\tv := *p\n\treturn &v\n}\n\n"),
         ("anyOf", "// anyOf reports whether some row of rows makes p hold.\nfunc anyOf[T any](rows []T, p func(T) bool) bool {\n\tfor _, r := range rows {\n\t\tif p(r) {\n\t\t\treturn true\n\t\t}\n\t}\n\treturn false\n}\n\n"),
         ("allOf", "// allOf reports whether every row of rows makes p hold.\nfunc allOf[T any](rows []T, p func(T) bool) bool {\n\tfor _, r := range rows {\n\t\tif !p(r) {\n\t\t\treturn false\n\t\t}\n\t}\n\treturn true\n}\n\n"),
+        ("compareDateTimes", COMPARE_DATE_TIMES),
         ("countOf", "// countOf counts the rows of rows that make p hold.\nfunc countOf[T any](rows []T, p func(T) bool) int {\n\tn := 0\n\tfor _, r := range rows {\n\t\tif p(r) {\n\t\t\tn++\n\t\t}\n\t}\n\treturn n\n}\n\n"),
     ];
     for (name, text) in helpers {

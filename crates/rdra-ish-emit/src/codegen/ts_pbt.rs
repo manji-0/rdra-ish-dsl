@@ -11,7 +11,7 @@ use rdra_ish_core::lifecycle::Bounds;
 use super::conformance::{ID_BAND, TRACES_FORMAT};
 use super::ir::{
     Assigned, DomainModel, FieldType, InputType, MarkDecl, OutKind, PortArg, PortDecl, PortEntity,
-    PortMethod, Scalar,
+    PortInput, PortMethod, Scalar,
 };
 use super::{conformance, function_name, string_literal, Lang};
 
@@ -604,6 +604,8 @@ fn print_actions(
         let mut keys: Vec<bool> = Vec::new();
         // The arguments that are the id of a row the action creates, with its entity.
         let mut creates: Vec<String> = Vec::new();
+        // The argument that is the current time.
+        let mut clock = "null".to_string();
         if let Some(caller) = port
             .contracts
             .iter()
@@ -647,8 +649,18 @@ fn print_actions(
                     values.push(format!("{{ {} }}", parts.join(", ")));
                 }
                 PortArg::Input(input) => {
-                    domains.push(value_domain(domain, port, &input.ty, input.nullable));
-                    keys.push(matches!(input.ty, FieldType::Id(_)));
+                    domains.push(value_domain(
+                        domain,
+                        port,
+                        &input.ty,
+                        input.nullable,
+                        input_values(domain, input),
+                    ));
+                    // Every time is tried, like an arm: a call may run at a later one only.
+                    keys.push(matches!(input.ty, FieldType::Id(_)) || input.clock);
+                    if input.clock {
+                        clock = i.to_string();
+                    }
                     values.push(input_value(domain, &input.ty, input.nullable, i));
                     if let FieldType::Id(ty) = &input.ty {
                         if let Some(e) = created_entity(domain, port, &m.action, &input.name, ty) {
@@ -659,7 +671,13 @@ fn print_actions(
                 }
                 PortArg::Choice(a) => {
                     let ty = FieldType::Enum(a.ty.clone());
-                    domains.push(value_domain(domain, port, &ty, false));
+                    domains.push(value_domain(
+                        domain,
+                        port,
+                        &ty,
+                        false,
+                        scalar_values(domain, &ty),
+                    ));
                     keys.push(true);
                     values.push(input_value(domain, &ty, false, i));
                     i += 1;
@@ -668,7 +686,7 @@ fn print_actions(
         }
         let one_row = m.rows.len() == 1;
         out.push_str(&format!(
-            "  {}: {{\n    args: (k) => [{}],\n    keys: [{}],\n    creates: [{}],\n    prepare: (m, v) => m.{prepare}({}),\n    commit: (m, w) => m.{commit}(w as d.{}),\n    oneRow: {one_row},\n  }},\n",
+            "  {}: {{\n    args: (k) => [{}],\n    keys: [{}],\n    creates: [{}],\n    clock: {clock},\n    prepare: (m, v) => m.{prepare}({}),\n    commit: (m, w) => m.{commit}(w as d.{}),\n    oneRow: {one_row},\n  }},\n",
             string_literal(&m.action),
             domains.join(", "),
             keys.iter().map(bool::to_string).collect::<Vec<_>>().join(", "),
@@ -706,9 +724,14 @@ fn input_value(domain: &DomainModel, ty: &FieldType, nullable: bool, i: usize) -
     }
 }
 
-/// The values an input of `ty` takes, as the traces spell them: ids at the slots, every enum
-/// value, `Int` over `0..=5`, two values of an open scalar.
-fn value_domain(domain: &DomainModel, port: &PortDecl, ty: &FieldType, nullable: bool) -> String {
+/// The values an input of `ty` takes, as the traces spell them: ids at the slots, or `scalars`.
+fn value_domain(
+    domain: &DomainModel,
+    port: &PortDecl,
+    ty: &FieldType,
+    nullable: bool,
+    scalars: Vec<String>,
+) -> String {
     let mut values: Vec<String> = match ty {
         FieldType::Id(name) => {
             let (e, _) = entity_of(domain, port, name);
@@ -719,7 +742,7 @@ fn value_domain(domain: &DomainModel, port: &PortDecl, ty: &FieldType, nullable:
                 list
             };
         }
-        _ => scalar_values(domain, ty),
+        _ => scalars,
     };
     values.dedup();
     if nullable {
@@ -744,6 +767,16 @@ pub(super) fn scalar_values(domain: &DomainModel, ty: &FieldType) -> Vec<String>
             .unwrap_or_default(),
         _ => (0..2).map(|k| conformance::fuzzed(domain, ty, k)).collect(),
     }
+}
+
+/// [`scalar_values`] of an input: the dates of its marks where the model's clock gives it some.
+pub(super) fn input_values(domain: &DomainModel, input: &PortInput) -> Vec<String> {
+    if input.marks.is_empty() {
+        return scalar_values(domain, &input.ty);
+    }
+    (input.marks.iter())
+        .map(|n| conformance::mark_text(&input.ty, *n))
+        .collect()
 }
 
 /// `$abstract`: the store as the traces spell a state, as `conform` abstracts it.
@@ -804,6 +837,8 @@ type $Action = Readonly<{
   keys: readonly boolean[];
   /** The arguments that are the id of a row the action creates: the argument's index and the row's entity. */
   creates: readonly (readonly [number, string])[];
+  /** The argument that is the current time, if it takes one. */
+  clock: number | null;
   prepare: (m: ModelPort, v: readonly string[]) => Promise<d.Result<unknown, unknown>>;
   commit: (m: ModelPort, w: unknown) => Promise<d.Result<void, unknown>>;
   /** Whether the action loads exactly one row: its NotFound is compared, as the rows load before the core, the run marks and the raise. */
@@ -1148,6 +1183,35 @@ function $ordered(m: ModelPort, call: readonly string[], slots: number): readonl
 }
 
 /**
+ * The day of a case: no call passes an earlier one than a call before it, as the model's clock
+ * only goes on. A mark of the clock is a day, also where a call takes it as a DateTime.
+ */
+class $Clock {
+  at = "";
+
+  /** Whether `call` passes no time, or none before the last. */
+  allows(call: readonly string[]): boolean {
+    const i = $action(call).clock;
+    return i === null || (call[i + 1] ?? "").slice(0, 10) >= this.at;
+  }
+
+  /** `calls` on one day: the latest of the last one and theirs. */
+  wait(calls: readonly (readonly string[])[]): (readonly string[])[] {
+    for (const call of calls) {
+      const i = $action(call).clock;
+      const day = i === null ? "" : (call[i + 1] ?? "").slice(0, 10);
+      if (day > this.at) {
+        this.at = day;
+      }
+    }
+    return calls.map((call) => {
+      const i = $action(call).clock;
+      return i === null ? call : call.map((x, k) => (k === i + 1 ? this.at + x.slice(10) : x));
+    });
+  }
+}
+
+/**
  * When each call the model runs became enabled: the number of the `enabled` step that found it
  * so, kept while it stays so. The `enabled` step prefers the newest calls.
  */
@@ -1164,7 +1228,7 @@ type $Since = { step: number; readonly at: Map<string, number> };
  * their first, and the digits of `pick` above those choose them, if the model runs that call
  * too.
  */
-async function $pick(m: ModelPort, every: readonly $Candidate[], ran: ReadonlyMap<string, number>, since: $Since, pick: number, slots: number): Promise<readonly string[] | undefined> {
+async function $pick(m: ModelPort, every: readonly $Candidate[], ran: ReadonlyMap<string, number>, since: $Since, clock: $Clock, pick: number, slots: number): Promise<readonly string[] | undefined> {
   // A call that creates a row with another id than the model's is the same as the one with it:
   // keep the calls whose new ids are the lowest unused (the first of the entity's slots).
   const lowest = new Map<string, string | undefined>();
@@ -1183,7 +1247,7 @@ async function $pick(m: ModelPort, every: readonly $Candidate[], ran: ReadonlyMa
       : $ordered(m, c.call, slots) === c.call;
   const enabled: $Candidate[] = [];
   for (const c of every) {
-    if (inOrder(c) && (await $runs(m, c.call))) {
+    if (clock.allows(c.call) && inOrder(c) && (await $runs(m, c.call))) {
       enabled.push(c);
     }
   }
@@ -1268,6 +1332,7 @@ export async function traces(seed: Seed, steps: readonly Step[], slots = 2): Pro
   // How often each action has run in the case, for the `enabled` step.
   const ran = new Map<string, number>();
   const since: $Since = { step: 0, at: new Map() };
+  const clock = new $Clock();
   const ranTo = async (call: readonly string[]): Promise<string> => {
     ran.set(call[0] ?? "", (ran.get(call[0] ?? "") ?? 0) + 1);
     return `C ${await state(m)} ${call.join(" ")}`;
@@ -1276,7 +1341,7 @@ export async function traces(seed: Seed, steps: readonly Step[], slots = 2): Pro
   for (const s of [...start, ...steps]) {
     let step: Step = s;
     if (step.kind === "enabled") {
-      const call = await $pick(m, every, ran, since, step.pick, slots);
+      const call = await $pick(m, every, ran, since, clock, step.pick, slots);
       if (call === undefined) {
         continue;
       }
@@ -1286,6 +1351,13 @@ export async function traces(seed: Seed, steps: readonly Step[], slots = 2): Pro
     } else {
       // Both in the order of the state the first call reads, as the model takes them.
       step = { kind: "interleave", first: $ordered(m, step.first, slots), second: $ordered(m, step.second, slots) };
+    }
+    if (step.kind === "call") {
+      const [call = step.call] = clock.wait([step.call]);
+      step = { kind: "call", call };
+    } else {
+      const [first = step.first, second = step.second] = clock.wait([step.first, step.second]);
+      step = { kind: "interleave", first, second };
     }
     if (step.kind === "call") {
       const r = await $run(m, step.call);

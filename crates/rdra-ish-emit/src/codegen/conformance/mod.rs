@@ -159,7 +159,7 @@ pub(super) fn port(
                     ts.entity(*entity).id
                 ));
             }
-            VarKind::Now => {
+            VarKind::Now if !domain.reads_clock() => {
                 counted.insert("the clock (`now`): the traces take no tick".to_string());
             }
             _ => {}
@@ -233,12 +233,20 @@ pub(super) fn port(
                 let InputType::Value(ty) = &input.ty else {
                     continue;
                 };
-                if !inputs.iter().any(|x| x.name == input.name) {
-                    inputs.push(PortInput {
+                let clock = f.clock().is_some_and(|i| f.inputs[i].name == input.name);
+                match inputs.iter_mut().find(|x| x.name == input.name) {
+                    Some(known) => {
+                        known.marks.extend(&input.marks);
+                        known.marks.sort_unstable();
+                        known.marks.dedup();
+                    }
+                    None => inputs.push(PortInput {
                         name: input.name.clone(),
                         ty: ty.clone(),
                         nullable: input.nullable,
-                    });
+                        marks: input.marks.clone(),
+                        clock,
+                    }),
                 }
             }
             for c in &f.chosen {
@@ -617,6 +625,7 @@ pub struct Guarded {
 struct Call {
     from: u32,
     to: u32,
+    /// Empty for a tick of the model's clock, which no line of the traces spells.
     action: String,
     act: usize,
     /// The function the move takes, and the slot of each param.
@@ -680,6 +689,19 @@ pub fn traces(
         }
         let action = &ts.actions()[act.index()];
         let ActionOrigin::UseCase { .. } = action.origin else {
+            // Time passes between two calls: the next one takes the later time.
+            if domain.reads_clock() {
+                calls.push(Call {
+                    from: edge.from,
+                    to: edge.to,
+                    action: String::new(),
+                    act: act.index(),
+                    function: String::new(),
+                    params: Vec::new(),
+                    args: Vec::new(),
+                });
+                continue;
+            }
             out.left_out += 1;
             *out.left_out_by.entry("a tick".to_string()).or_default() += 1;
             continue;
@@ -746,7 +768,9 @@ pub fn traces(
         .filter(|s| root[*s as usize].is_some())
         .collect();
     out.states = reached.len();
-    out.moves = reached.iter().map(|s| out_of[*s as usize].len()).sum();
+    out.moves = (reached.iter().flat_map(|s| &out_of[*s as usize]))
+        .filter(|c| !calls[**c].is_tick())
+        .count();
 
     // The calls the model refuses from each reached state: a use case over one row it runs
     // from no state of that row, where BFS makes no move and the functions allow none. Only
@@ -865,13 +889,10 @@ pub fn traces(
         let mut here = init;
         for c in path {
             let call = &calls[c];
-            out.calls += 1;
-            body.push_str(&format!(
-                "C {} {}{}\n",
-                call.to,
-                call.action,
-                joined(&call.args)
-            ));
+            if !call.is_tick() {
+                out.calls += 1;
+                body.push_str(&call.line());
+            }
             here = call.to;
             arrive(here, &mut body, &mut visited, &mut out, &mut used_states);
         }
@@ -894,14 +915,11 @@ pub fn traces(
                 pending.remove(&here);
             }
             let call = &calls[c];
-            out.calls += 1;
-            out.covered += 1;
-            body.push_str(&format!(
-                "C {} {}{}\n",
-                call.to,
-                call.action,
-                joined(&call.args)
-            ));
+            if !call.is_tick() {
+                out.calls += 1;
+                out.covered += 1;
+                body.push_str(&call.line());
+            }
             here = call.to;
             arrive(here, &mut body, &mut visited, &mut out, &mut used_states);
         }
@@ -947,14 +965,12 @@ pub fn traces(
                 path.reverse();
                 for c in path {
                     let call = &calls[c];
+                    if call.is_tick() {
+                        continue;
+                    }
                     out.calls += 1;
                     used_states.insert(call.to);
-                    body.push_str(&format!(
-                        "C {} {}{}\n",
-                        call.to,
-                        call.action,
-                        joined(&call.args)
-                    ));
+                    body.push_str(&call.line());
                 }
                 body.push_str(&format!(
                     "I {} {}{} | {}{}\n",
@@ -971,10 +987,15 @@ pub fn traces(
     // out of it, which the paths above make from the same state reached by calls. A state
     // with a run mark or a raise is left out: the rows of a seed do not hold those.
     // The first such states in BFS order, of at most `SEEDED * 16` looked at.
+    let first_call = |s: u32| {
+        (out_of[s as usize].iter())
+            .map(|c| &calls[*c])
+            .find(|c| !c.is_tick())
+    };
     let seedable: Vec<u32> = reached
         .iter()
         .copied()
-        .filter(|s| root[*s as usize] != Some(*s) && !out_of[*s as usize].is_empty())
+        .filter(|s| root[*s as usize] != Some(*s) && first_call(*s).is_some())
         .take(SEEDED * 16)
         .filter(|s| {
             cx.abstract_state(port, &run.states.at(*s as usize))
@@ -984,7 +1005,7 @@ pub fn traces(
         .take(SEEDED)
         .collect();
     for &s in &seedable {
-        let call = &calls[out_of[s as usize][0]];
+        let call = first_call(s).expect("a seeded state has a call");
         out.traces += 1;
         out.seeded += 1;
         out.calls += 1;
@@ -995,12 +1016,7 @@ pub fn traces(
             body.push_str(&format!("R {line}\n"));
         }
         body.push_str("G\n");
-        body.push_str(&format!(
-            "C {} {}{}\n",
-            call.to,
-            call.action,
-            joined(&call.args)
-        ));
+        body.push_str(&call.line());
     }
     // The states first, so the harness knows each before a trace names it.
     for s in &used_states {
@@ -1046,6 +1062,17 @@ pub fn traces(
     text.push_str(&body);
     out.text = text;
     Ok(out)
+}
+
+impl Call {
+    fn is_tick(&self) -> bool {
+        self.action.is_empty()
+    }
+
+    /// Its line in the traces.
+    fn line(&self) -> String {
+        format!("C {} {}{}\n", self.to, self.action, joined(&self.args))
+    }
 }
 
 fn joined(args: &[String]) -> String {
@@ -1354,7 +1381,15 @@ impl Cx<'_> {
             .collect()
     }
 
-    /// The value of input `i`: the id of the row it creates, or what the move left in the
+    /// The current time a call in `state` passes for an input of type `ty`.
+    fn clock_text(&self, ty: &InputType, state: &StateSlice) -> Option<String> {
+        let InputType::Value(ty) = ty else {
+            return None;
+        };
+        Some(mark_text(ty, eval::now(self.ts, state)?))
+    }
+
+    /// The value of input `i`: the current time, the id of the row it creates, or what the move left in the
     /// column it writes.
     fn input_value(
         &self,
@@ -1365,6 +1400,9 @@ impl Cx<'_> {
         post: &StateSlice,
     ) -> Option<String> {
         let input = &f.inputs[i];
+        if f.clock() == Some(i) {
+            return self.clock_text(&input.ty, post);
+        }
         for o in &f.outputs {
             let OutKind::Row { fields, .. } = &o.kind else {
                 continue;
@@ -1457,8 +1495,11 @@ impl Cx<'_> {
                 d @ (Domain::Bool | Domain::NullableBool) => {
                     d.truth(v).expect("a truth value").to_string()
                 }
-                Domain::Int => v.0.to_string(),
                 Domain::NullableInt if v == Value::NULL => "~".to_string(),
+                d @ (Domain::Int | Domain::NullableInt) if is_time(&field.ty) => {
+                    mark_text(&field.ty, d.number(v).expect("a number"))
+                }
+                Domain::Int => v.0.to_string(),
                 Domain::NullableInt => (v.0 - 1).to_string(),
                 Domain::Nullable if v == Value::NULL => "~".to_string(),
                 _ => default_value(self.domain, &field.ty),
@@ -1757,9 +1798,14 @@ impl Cx<'_> {
                     kind,
                     conditions,
                     action: m.action.clone(),
-                    args: self.refused_args(m, first, action, &params, &|e, slot| {
-                        self.key(e, slot, state)
-                    }),
+                    args: self.refused_args(
+                        m,
+                        first,
+                        action,
+                        &params,
+                        &|e, slot| self.key(e, slot, state),
+                        Some(state),
+                    ),
                 });
             }
         }
@@ -1785,8 +1831,14 @@ impl Cx<'_> {
             else {
                 continue;
             };
-            let args =
-                self.refused_args(m, first, action, &[0], &|e, _| self.absent_key(e, absent));
+            let args = self.refused_args(
+                m,
+                first,
+                action,
+                &[0],
+                &|e, _| self.absent_key(e, absent),
+                None,
+            );
             out.push(Refused {
                 kind: "NotFound",
                 conditions: Vec::new(),
@@ -1849,8 +1901,14 @@ impl Cx<'_> {
                     kind: "NotFound",
                     conditions: Vec::new(),
                     action: name.clone(),
-                    args: self
-                        .refused_args(method, first, action, &[slot8(slot)], &|_, _| id.clone()),
+                    args: self.refused_args(
+                        method,
+                        first,
+                        action,
+                        &[slot8(slot)],
+                        &|_, _| id.clone(),
+                        Some(state),
+                    ),
                 });
             }
             false
@@ -1868,6 +1926,7 @@ impl Cx<'_> {
         action: &rdra_ish_core::lifecycle::Action,
         params: &[u8],
         key: &dyn Fn(EntId, usize) -> String,
+        state: Option<&StateSlice>,
     ) -> Vec<String> {
         let mut args = Vec::new();
         for r in &first.rows {
@@ -1884,6 +1943,10 @@ impl Cx<'_> {
             args.extend(self.event_ids(&ev.ty, action, params, key));
         }
         for input in &m.inputs {
+            if let Some(now) = (state.filter(|_| input.clock)).and_then(|s| eval::now(self.ts, s)) {
+                args.push(mark_text(&input.ty, now));
+                continue;
+            }
             let created = first
                 .inputs
                 .iter()
@@ -2084,6 +2147,9 @@ impl Untried {
 }
 
 fn default_input(domain: &DomainModel, input: &PortInput) -> String {
+    if let Some(mark) = input.marks.first() {
+        return mark_text(&input.ty, *mark);
+    }
     if input.nullable {
         "~".to_string()
     } else {
@@ -2095,6 +2161,29 @@ fn default_input(domain: &DomainModel, input: &PortInput) -> String {
 /// [`default_value`]'s, where the type has another.
 /// A slot of an entity as a `u8`: an entity has at most 255 slots (`Bounds::instances` is a
 /// `NonZeroU8`).
+/// Whether a column of type `ty` holds a mark of the model's clock.
+fn is_time(ty: &FieldType) -> bool {
+    matches!(ty, FieldType::Scalar(Scalar::Date | Scalar::DateTime))
+}
+
+/// The date that stands for mark `n` of the model's clock in the traces: day `n` after
+/// 2026-01-01, so that the dates are in the order of the marks.
+pub(super) fn mark_text(ty: &FieldType, n: i64) -> String {
+    let (mut month, mut day) = (1, n + 1);
+    for days in [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30] {
+        if day <= days {
+            break;
+        }
+        day -= days;
+        month += 1;
+    }
+    let date = format!("2026-{month:02}-{day:02}");
+    match ty {
+        FieldType::Scalar(Scalar::DateTime) => format!("{date}T00:00:00Z"),
+        _ => date,
+    }
+}
+
 fn slot8(s: usize) -> u8 {
     u8::try_from(s).expect("an entity has at most 255 slots")
 }

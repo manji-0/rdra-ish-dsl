@@ -38,6 +38,7 @@ use rdra_ish_core::lifecycle::{
 };
 use rdra_ish_core::model::{CheckExpr, CmpOpModel, CmpRhs, DerivedExpr, EffectValue, ModelColumn};
 use rdra_ish_core::SemanticModel;
+use rdra_ish_emit::codegen::conformance::eval::now;
 use rdra_ish_emit::codegen::ir::{
     Adapt, Assigned, DomainModel, Field, FieldType, FnDecl, InputType, Lit, MarkSource, OutKind,
     Scalar,
@@ -342,6 +343,12 @@ impl Conc<'_> {
             d @ (Domain::Bool | Domain::NullableBool) => {
                 (json!(d.truth(value).expect("a truth value")), Known::Exact)
             }
+            Domain::Int | Domain::NullableInt if is_time(&field.ty) => {
+                match ts.var(var).domain.number(value) {
+                    Some(mark) => (json!(date_of(&field.ty, mark, false)), Known::Exact),
+                    None => (Json::Null, Known::Exact),
+                }
+            }
             Domain::Int | Domain::NullableInt => match ts.var(var).domain.number(value) {
                 Some(n) => (json!(n), Known::Exact),
                 None => (Json::Null, Known::Exact),
@@ -397,6 +404,21 @@ struct Case {
     from: String,
 }
 
+fn is_time(ty: &FieldType) -> bool {
+    matches!(ty, FieldType::Scalar(Scalar::Date | Scalar::DateTime))
+}
+
+/// The date of mark `mark` of the model's clock; a DateTime `abroad` is the same instant in
+/// another time zone, so that comparing the texts gives another order.
+fn date_of(ty: &FieldType, mark: i64, abroad: bool) -> String {
+    match (ty, abroad) {
+        (FieldType::Scalar(Scalar::Date), _) => format!("2026-02-{:02}", mark + 1),
+        (_, false) => format!("2026-02-{:02}T00:00:00Z", mark + 1),
+        (_, true) if mark == 0 => "2026-01-31T14:00:00.0-10:00".to_string(),
+        (_, true) => format!("2026-02-{mark:02}T14:00:00.0-10:00"),
+    }
+}
+
 /// The arguments of `f` on the rows BFS binds in `pre`; inputs as `post` holds what they
 /// write, or a stand-in where the function writes no column from one.
 fn arguments(
@@ -443,6 +465,9 @@ fn arguments(
     for (i, input) in f.inputs.iter().enumerate() {
         let value = match &input.ty {
             InputType::Rows(ty) => c.rows(pre, &list_entity(c.domain, ty)),
+            InputType::Value(ty) if f.clock() == Some(i) => {
+                json!(date_of(ty, now(ts, pre).expect("a clock"), true))
+            }
             InputType::Value(ty) => input_value(c, f, action, params, post, i)
                 .unwrap_or_else(|| sentinel(c.domain, ty, &format!("input {}", input.name))),
         };
@@ -1591,6 +1616,16 @@ fn printed_code_writes_null_to_nullable_enum_and_bool_columns() {
 fn printed_code_takes_and_compares_values_of_nullable_columns() {
     agree_on(vec![
         "crates/rdra-ish-cli/tests/fixtures/codegen/nullable_inputs.rdra".to_string(),
+    ]);
+}
+
+/// Date and DateTime columns compared with `now`: the function takes the current time, here in
+/// another time zone than the rows' DateTimes, and compares instants. A mark the model writes
+/// to such a column is an input (tests/fixtures/codegen/deadlines.rdra).
+#[test]
+fn printed_code_compares_dates_with_the_current_time() {
+    agree_on(vec![
+        "crates/rdra-ish-cli/tests/fixtures/codegen/deadlines.rdra".to_string(),
     ]);
 }
 
