@@ -79,7 +79,7 @@ const FAULTS: [(&str, &str); 6] = [
     ),
     (
         "unconditional",
-        "the service committed `Place 1 101 card s`, prepared before `Place 1 101 card s` changed a row it writes",
+        "the service committed `Pay 101 2026-01-01T00:00:00Z`, prepared before `Pay 101 2026-01-01T00:00:00Z` changed a row it writes",
     ),
     (
         "missing-not-enabled",
@@ -102,7 +102,7 @@ fn check(lang: &str, run: impl Fn(&str, bool) -> Output) {
         "{lang}: the reference adapter fails:\n{out}"
     );
     assert!(
-        out.contains("rdra-ish conformance: ok 11 traces, 21 calls, 13 refusals, 7 interleavings, 0 interleavings skipped, 34 split calls"),
+        out.contains("rdra-ish conformance: ok 11 traces, 21 calls, 11 refusals, 7 interleavings, 0 interleavings skipped, 32 split calls"),
         "{lang}: the reference adapter checked less than expected:\n{out}"
     );
     // A commit that never stores refuses every interleaved commit as it should; the calls
@@ -132,7 +132,7 @@ fn check(lang: &str, run: impl Fn(&str, bool) -> Output) {
         let out = text(&unsplit);
         assert!(unsplit.status.success(), "{lang} unsplit {fault}:\n{out}");
         assert!(
-            out.contains("rdra-ish conformance: ok 11 traces, 21 calls, 13 refusals, 0 interleavings, 7 interleavings skipped, 0 split calls"),
+            out.contains("rdra-ish conformance: ok 11 traces, 21 calls, 11 refusals, 0 interleavings, 7 interleavings skipped, 0 split calls"),
             "{lang} unsplit {fault}:\n{out}"
         );
     }

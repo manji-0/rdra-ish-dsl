@@ -208,7 +208,7 @@ fn each_fault_fails_the_run() {
         ),
         (
             "unconditional",
-            "prepared before `Place 1 101 card s` changed a row it writes",
+            "prepared before `Pay 101 2026-01-01T00:00:00Z` changed a row it writes",
         ),
     ] {
         let out = rdra(&dir, &["check", "model", "--code=run"], fault);
@@ -371,7 +371,7 @@ fn a_model_adapter_conforms_whatever_the_domain_code_became() {
     let all = text_slashed(&out);
     assert!(out.status.success(), "{all}");
     assert!(
-        all.contains("  ran: 11 traces, 21 calls, 13 refused calls, 7 interleaved commits; 34 calls made again by prepare and commit\n"),
+        all.contains("  ran: 11 traces, 21 calls, 11 refused calls, 7 interleaved commits; 32 calls made again by prepare and commit\n"),
         "{all}"
     );
     assert!(
@@ -386,7 +386,7 @@ fn a_model_adapter_conforms_whatever_the_domain_code_became() {
         ),
         (
             "unconditional",
-            "prepared before `Place 1 101 card s` changed a row it writes",
+            "prepared before `Pay 101 2026-01-01T00:00:00Z` changed a row it writes",
         ),
     ] {
         let out = rdra(&dir, &["check", "model", "--code=run"], fault);
@@ -417,7 +417,7 @@ fn a_model_adapter_conforms_whatever_the_domain_code_became() {
     let all = text_slashed(&out);
     assert!(out.status.success(), "{all}");
     assert!(
-        all.contains("  ran: 11 traces, 21 calls, 13 refused calls, 0 interleaved commits; 7 interleavings run as plain calls: the adapter has no prepare and commit, so conditional writes are not checked"),
+        all.contains("  ran: 11 traces, 21 calls, 11 refused calls, 0 interleaved commits; 7 interleavings run as plain calls: the adapter has no prepare and commit, so conditional writes are not checked"),
         "{all}"
     );
 }

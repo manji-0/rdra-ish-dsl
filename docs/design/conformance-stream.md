@@ -5,7 +5,10 @@
 <!-- constrained-by ./code-check.md#the-self-check-by-mutant-traces -->
 <!-- constrained-by ../compatibility.md#what-is-not-covered -->
 
-Status: design study, not implemented. Measured against `f9925df7` on main.
+Status: design study, not implemented. Measured against `f9925df7` on main. The traces have
+since become one walk over the patterns of each use case
+([conformance-patterns.md](./conformance-patterns.md)), which removes the large files and the
+capped samples this study starts from.
 
 ## Summary
 

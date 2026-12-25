@@ -37,7 +37,7 @@ new = "svc.New()"
 | `serde` | Rust: `true` derives `::serde::Serialize` and `::serde::Deserialize` on ids, scalars, value sets, rows, records, events and run marks, in the model's spelling; an entity with states goes over the wire as its row and comes back through `from_row`. The crate needs `serde` with `derive`. Default `false`. |
 | `root` | Where the build runs. Default: the nearest directory above `domain` with `Cargo.toml`, `go.mod`, `package.json`, or `tsconfig.json`. |
 | `build`, `run` | A command list replacing the language's default. |
-| `conformance_states` | The states the BFS behind the traces explores at most. Default `65536`. |
+| `conformance_states` | The states the BFS of each cone (the part of the model behind one or more use cases) explores at most. Default `262144`. |
 | `pbt` | Experimental: the property test `codegen --code` writes and `check --code=run` runs (`code-check.md`). TypeScript, a `.ts` file; Rust, a `.rs` file under the crate's `tests/`; Go, a `_test.go` beside `probe`. Needs `domain`, `traces`, and `service`, so not with `adapter`; in Rust also `module` and `new`; in Go also `probe`. |
 | `pbt_cases`, `pbt_seed` | The number of generated cases (default 200) and their seed (default 0). Need `pbt`. |
 | `skeletons` | Experimental: a directory for the files you write once, a store per entity and the open values per use case; the rest of the service layer is generated ([The skeletons](#the-skeletons)). |

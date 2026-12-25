@@ -19,7 +19,7 @@ crate may change in any release.
 | Command | What it does | Reference |
 |---|---|---|
 | `codegen <INPUTS> --lang ts\|rust\|go` | Prints one file of domain code: types, transition functions, dispatchers, contracts. `-o` writes it to a file. | [`codegen`](./cli-reference.md#codegen) |
-| `codegen ... --conformance <FILE>` | Also prints the conformance port and harness into the code, and writes the traces to `FILE`. `--conformance-states` sets the BFS cap of the traces. | [`codegen`](./cli-reference.md#codegen) |
+| `codegen ... --conformance <FILE>` | Also prints the conformance port and harness into the code, and writes the traces to `FILE`. `--conformance-states` caps the BFS of each use case's part of the model. | [`codegen`](./cli-reference.md#codegen) |
 | `codegen ... --adapter` | With `--conformance`: prints the model adapter in place of the domain code. | [The model adapter](./cli-reference.md#the-model-adapter) |
 | `codegen ... --lang rust --verus <DIR>` | Also writes a Verus crate to `DIR`. | [`codegen`](./cli-reference.md#codegen) |
 | `codegen <INPUTS> --format json` | Prints the contract the code is generated from, as data. | [The JSON contract](./cli-reference.md#the-json-contract) |
@@ -65,7 +65,7 @@ makes `codegen model --code` write three files:
 
 ```
 wrote svc/src/domain.rs
-wrote svc/tests/traces.txt: 4 of 4 moves in 9 traces, 7 refused calls, 5 interleaved commits
+wrote svc/tests/traces.txt: 4 patterns run and 4 refused in 9 traces, 12 calls, 6 refused calls, 5 interleaved commits
 ...
 wrote svc/tests/rdra_contract.rs
 ```
@@ -93,8 +93,8 @@ invariant(Order).when(status == paid).then(paid_at == present)
 forbidden(Order, status == pending, paid_at == present)
 ```
 
-For it, `--lang ts` prints 650 lines, `--lang rust` 1,338 and `--lang go` 1,023. With
-`--conformance`, the Rust file has 1,706 lines and the traces 57.
+For it, `--lang ts` prints 667 lines, `--lang rust` 1,351 and `--lang go` 1,027. With
+`--conformance`, the Rust file has 1,720 lines and the traces 56.
 
 ### Types
 
@@ -364,9 +364,12 @@ With `--conformance` (or `traces` in the table), the code also holds `Conformanc
 is every contract plus `seed` (empty the store, store a state) and `snapshot` (return every
 row, run mark and read raise). It also holds the harness, `conform` / `Conform`.
 
-The traces are a text file from a BFS of the whole system at `check`'s bounds. They take
-every move of a use case that has a function, and in each state try every call the model
-refuses, with the kind of error it must fail with:
+The traces are a text file of calls on the model at `check`'s bounds. They run every *pattern*
+of a use case that has a function: a call, the values it reads and writes as they were before,
+and what it leaves. They also try every pattern the model refuses, with the kind of error it must
+fail with. Two states that differ only in values the call does not touch are one pattern, so a
+large model does not need a large file ([design](./design/conformance-patterns.md)). More
+traces then vary the other rows around each call:
 
 ```
 S 2
@@ -497,12 +500,13 @@ one instance per entity, `Int 0..5`, with no state cap. `memory` under
 come from a second exploration at the same limits. The header prints these bounds. A rule `check` cannot see at those bounds
 can still fail at larger ones: run [`verify`](./formal-verification.md) for those.
 
-The traces come from a second BFS. That one stops at `--conformance-states` states
-(`conformance_states` in the table, default 65,536).
+The traces come from more BFS runs, one for each group of use cases that read the same part of
+the model (a cone). Each stops at `--conformance-states` states
+(`conformance_states` in the table, default 262,144).
 The `# bounds:` line of a traces file is `check`'s line; the cap shows in the summary
 `codegen` prints and in the `BFS:` line of a run. An entity with a key to itself
 (`relate(Task, Task, N:1).optional()`) has two rows in the traces, so that a row's parent can be
-another row; it has one when the second would take the BFS past the cap. The `bound:` line of a
+another row; it has one when the second would take a BFS past the cap. The `bound:` line of a
 run names such entities.
 
 ### What the types enforce
@@ -552,7 +556,7 @@ rules the model verified hold for runs driven through the port, with at most one
 per entity:
 
 - H1: the service answers from the tracked columns and the call alone.
-- H2: every reachable call is tried.
+- H2: what a call does depends on the cells the model has it read and write.
 - H3: `seed` and `snapshot` reach the real store.
 - H4: every write goes through the port, one call one transaction.
 - H5: the rules read tracked columns only.
@@ -571,39 +575,40 @@ of `OneTransaction`.
   between real connections are not shown.
 - **Columns the model does not track.** The harness compares only the tracked part of each
   row.
-- **Moves past the cap.** When the traces' BFS stops at `--conformance-states`, the moves past
-  it are not run, and no call on an existing row is tried as refused. A service that runs a
-  call the model refuses then passes. The run prints `warning[CodeCoverageIncomplete]` and
+- **Combinations with unrelated rows.** The traces run a call once per pattern, not once per
+  state of the whole model. They vary the rows a call does not touch, but not in every
+  combination. A service whose answer depends on a row the model does not have the call read
+  can pass.
+- **Patterns past the cap.** When the BFS of a use case stops at `--conformance-states`, its
+  patterns past the cap are not run, and none of its calls on an existing row is tried as
+  refused. A service that runs a call the model refuses then passes. The run prints
+  `warning[CodeCoverageIncomplete]` with the use cases, and
   still exits 0; `--deny-incomplete` makes it an error. The same holds for use cases the
   traces never run, refusals they leave untried (more than 64 bindings in one state), and
   calls that reached the unimplemented port (`CodeUnimplemented`).
 - **What the harness does not compare.** A counted trigger, a comparison proposition, and the
   clock where no function takes the current time. The traces' header and the run's `not compared:` line name them.
-- **Use cases with no function.** Their moves are left out of the traces; the `moves:` line
-  counts them.
+- **Use cases with no function.** They are left out of the traces; the `left out` line names
+  them.
 
-On the larger samples the cap is reached at the default. On `samples/clinic-ops`, the BFS
-stops at 65,536 states: the traces run all 308,918 moves it found, but try only the 48
-refused calls on rows that do not exist, and never run 22 of the port's use cases. On
-`samples/ec-site` the BFS completes at 54 states. Raise `conformance_states` and run
-`codegen --code` again to complete a capped suite.
+No sample reaches the cap at the default. If one of your models does, raise
+`conformance_states` and run `codegen --code` again.
 
 ### Costs
 
-Counts from `codegen --lang rust --conformance <FILE>` on rdra-ish 3.0.0:
+Counts from `codegen --lang rust --conformance <FILE>` on rdra-ish 5.4.0:
 
-| Sample | BFS | Moves | Traces | Traces file | Rust code |
+| Sample | States of the largest cone | Patterns run / refused | Traces | Traces file | Rust code |
 |---|---|---|---|---|---|
-| `samples/ec-site` | complete, 54 states | 189 | 88 | 61,766 bytes | 183 KiB |
-| `samples/clinic-ops` | stopped at 65,536 states | 308,918 | 181,111 | 236,971,795 bytes | 1.4 MiB |
+| `samples/ec-site` | 18 | 31 / 28 | 48 | 52,879 bytes | 187 KiB |
+| `samples/clinic-ops` | 6,416 | 178 / 451 | 517 | 3,660,685 bytes | 1.5 MiB |
+| `samples/oidc-auth` | 60,547 | 731 / 4,805 | 1,137 | 4,322,694 bytes | 1.1 MiB |
 
-Because a traces file can be this large, `codegen --check` and `check --code=fresh` compare
-it by hash, reading it once without holding it. The TypeScript harness reads the file as an
-`AsyncIterable` of lines, so a file past Node's longest string (about 512 MB) still runs.
+`codegen --check` and `check --code=fresh` compare a traces file by hash, reading it once
+without holding it. The TypeScript harness reads the file as an `AsyncIterable` of lines.
 
-The harness calls `new` once per trace (181,111 times on clinic-ops: 181,095 traces that walk
-the moves and 16 seeded at a reached state) and `seed` empties the store each time. Make
-`new` cheap: share one database and let `seed` clear it.
+The harness calls `new` once per trace (517 times on clinic-ops) and `seed` empties the store
+each time. Make `new` cheap: share one database and let `seed` clear it.
 
 ## Known limitations
 
