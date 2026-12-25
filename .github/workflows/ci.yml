@@ -181,6 +181,11 @@ jobs:
         run: cargo fmt --all -- --check
       - name: clippy
         run: cargo clippy --all-targets --all-features -- -D warnings
+      - name: Go standard library
+        if: needs.changes.outputs.code != 'false'
+        # On an empty Go cache the first tests that run Go compile it side by side: which ones
+        # differs from run to run, and four took 12 to 14 s, past the 10 s a test has below.
+        run: go build std
       - name: test
         if: needs.changes.outputs.code != 'false'
         # scripts/diff-test.sh holds the tests every step here skips: the comparisons with TLC

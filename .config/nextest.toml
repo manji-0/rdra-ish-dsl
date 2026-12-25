@@ -33,8 +33,8 @@ slow-timeout = "10s"
 # codegen_skeletons' three tests that fill the skeletons in run `check --code` five times each: 3
 # to 10 s here on warm caches.
 #
-# codegen_composite_key's Go test took 12.8 s where it was the first to build on the runner's cold
-# Go cache, and 2.2 s elsewhere.
+# The short Go tests are off the list because CI's check job builds Go's standard library before
+# the tests. Without that, the first of them to run paid for it: 12 to 14 s against about 1 s.
 default-filter = """
 not (
     (binary_id(rdra-ish-cli::codegen_equivalence) & test(=functions_agree_with_the_transition_system))
@@ -54,9 +54,9 @@ not (
   | (binary_id(rdra-ish-cli::codegen_adapter) & (test(=go_adapter_tells_faults_apart) | test(=rust_adapters_build) | test(=go_adapters_build) | test(=typescript_adapters_build)))
   | (binary_id(rdra-ish-cli::codegen_code_build) & (test(=the_self_check_catches_a_service_that_ignores_the_id) | test(=a_model_adapter_conforms_whatever_the_domain_code_became) | test(=serde_derives_round_trip_a_row)))
   | (binary_id(rdra-ish-cli::codegen_code_build_ts) & (test(=the_self_check_catches_a_service_that_ignores_the_id) | test(=a_model_adapter_conforms_whatever_the_domain_code_became) | test(=each_fault_fails_the_run) | test(=each_omission_is_a_named_diagnostic)))
-  | (binary_id(rdra-ish-cli::codegen_skeletons) & (test(=typescript_skeletons_fill_in) | test(=rust_skeletons_fill_in) | test(=go_skeletons_fill_in) | test(=skeletons_of_hidden_names_compile)))
+  | (binary_id(rdra-ish-cli::codegen_skeletons) & (test(=typescript_skeletons_fill_in) | test(=rust_skeletons_fill_in) | test(=go_skeletons_fill_in) | test(=skeletons_of_hidden_names_compile) | test(=skeletons_of_a_self_key_compile)))
   | (binary_id(rdra-ish-cli::codegen_async_rust) & test(=the_property_test_runs_on_an_async_service))
-  | (binary_id(rdra-ish-cli::codegen_composite_key) & test(=go_service_finds_rows_by_every_column_of_a_key))
+  | (binary_id(rdra-ish-cli::codegen_replay) & test(=the_generators_own_traces_replay_to_the_service))
   | (binary_id(rdra-ish-cli::codegen_code_check_go) & (
         test(=the_probe_of_every_sample_compiles)
       | test(=a_prepare_takes_the_caller_of_its_use_case)
