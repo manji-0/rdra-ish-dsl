@@ -203,7 +203,7 @@ fn check_names_the_files_to_write_and_to_delete() {
     let (ok, all) = rdra(&dir, &["check", "model", "--code"], "");
     assert!(ok, "{all}");
     assert!(
-        all.contains("warning[CodeSkeletonUnwritten]: [code.ts]: 8 hand-written files"),
+        all.contains("warning[CodeSkeletonUnwritten]: [code.ts]: 6 hand-written files"),
         "{all}"
     );
     assert!(all.contains("src/svc/pay.ts (the values of Pay)"), "{all}");
@@ -268,6 +268,30 @@ fn a_table_that_cannot_hold_skeletons_is_refused() {
         "names the directory of `domain` as `skeletons`",
     );
     refuse(
+        &TS,
+        "traces = \"../src/traces.txt\"",
+        "harness = \"../src/harness.ts\"",
+        "names `harness` without `domain` and `traces`",
+    );
+    refuse(
+        &TS,
+        "skeletons = \"../src/svc\"",
+        "stores = \"memory\"",
+        "names `stores` without `skeletons`",
+    );
+    refuse(
+        &RUST,
+        "skeletons = \"../src/svc\"",
+        "skeletons = \"../src/svc\"\nstores = \"postgres\"\nasync = true",
+        "names a database as `stores` with `async = true`",
+    );
+    refuse(
+        &GO,
+        "skeletons = ",
+        "harness = \"../src/harness.go\"\nskeletons = ",
+        "is a file of the package of `domain`",
+    );
+    refuse(
         &RUST,
         "skeletons = \"../src/svc\"",
         "skeletons = \"../svc\"",
@@ -303,6 +327,12 @@ fn fills_in(lang: &Language) {
         all.contains("code:  the store check fails, first at: Shipment: "),
         "{all}"
     );
+    let (ok, all) = run("taken-id");
+    assert!(!ok, "{all}");
+    assert!(
+        all.contains("code:  the store check fails, first at: Order: "),
+        "{all}"
+    );
     let (ok, all) = run("blind-write");
     assert!(!ok && all.contains("error[CodeConformance]"), "{all}");
 }
@@ -324,6 +354,70 @@ fn typescript_skeletons_fill_in() {
             assert!(out.status.success(), "filled: {filled}\n{all}");
         }
     }
+}
+
+/// `harness` moves what only tests call out of the domain code, and the project runs as before.
+fn runs_with_a_harness_file(lang: &Language, file: &str, only_there: &[&str]) {
+    if !tools(lang.tools, CODEGEN) {
+        return;
+    }
+    let dir = project("harness", lang, &format!("harness = \"../{file}\"\n"));
+    generate(&dir);
+    let read = |path: &str| std::fs::read_to_string(dir.join(path)).unwrap();
+    let domain = read(&file.replace("_harness", ""));
+    let harness = read(file);
+    for text in only_there {
+        assert!(harness.contains(text), "{text} is not in {file}");
+        assert!(!domain.contains(text), "{text} is in the domain code");
+    }
+    let (ok, all) = rdra(&dir, &["check", "model", "--code=build"], "");
+    assert!(ok, "{all}");
+    fill(&dir, lang);
+    if lang.table == "ts" {
+        let db = dir.join("src/svc/db.ts");
+        let text = std::fs::read_to_string(&db).unwrap();
+        std::fs::write(&db, text.replace("/domain.ts\"", "/domain_harness.ts\"")).unwrap();
+        // With `noUnusedLocals`: neither file names or keeps what it does not use.
+        let out = Command::new("tsc").current_dir(&dir).output().unwrap();
+        assert!(out.status.success(), "{}", text_slashed(&out));
+    }
+    let (ok, all) = rdra(&dir, &["check", "model", "--code=run"], "");
+    assert!(ok, "{all}");
+    assert!(all.contains("  stores: each tried by itself"), "{all}");
+
+    std::fs::write(dir.join(file), format!("{harness}// edited\n")).unwrap();
+    let (ok, all) = rdra(&dir, &["check", "model", "--code"], "");
+    assert!(!ok && all.contains(file), "{all}");
+}
+
+#[test]
+fn typescript_runs_with_a_harness_file() {
+    let only = [
+        "function conform(",
+        "function servicePort<",
+        "StoreSnapshot",
+    ];
+    runs_with_a_harness_file(&TS, "src/domain_harness.ts", &only);
+}
+
+#[test]
+fn rust_runs_with_a_harness_file() {
+    let only = [
+        "pub fn conform",
+        "pub struct ServicePort",
+        "struct StoreSnapshot",
+    ];
+    runs_with_a_harness_file(&RUST, "src/domain_harness.rs", &only);
+}
+
+#[test]
+fn go_runs_with_a_harness_file() {
+    let only = [
+        "func Conform(",
+        "type ServicePort struct",
+        "type StoreSnapshot",
+    ];
+    runs_with_a_harness_file(&GO, "domain/domain_harness.go", &only);
 }
 
 /// A database library may run a transaction's body again after a conflict: only the last run
@@ -375,7 +469,7 @@ console.log([pay, cancel].map((r) => (r.ok ? "ok" : r.error.kind)).join(" "));
     assert!(all.contains("NotFound NotFound"), "{all}");
 }
 
-/// Runs Place, a Cancel whose check refuses it, a Cancel whose check lets it and one with no
+/// Runs Place with no id, which the store numbers 1, a Cancel whose check refuses it, a Cancel whose check lets it and one with no
 /// check, over the filled-in store, and compares what each returned. `main` is a program's
 /// path and text.
 fn a_call_can_be_refused(lang: &Language, main: (&str, &str), run: &[&str]) {
@@ -412,7 +506,7 @@ const account = AccountId.parse(7);
 if (!id.ok || !account.ok) throw new Error("no id");
 await db.transaction((s) => s.account.insert({ id: account.value }));
 const said: string[] = [];
-const place = await executePlace(db, { parentAccount: account.value }, async () => ({ ok: true, value: { orderId: id.value } }));
+const place = await executePlace(db, { parentAccount: account.value }, async () => ({ ok: true, value: {} }));
 said.push(place.ok ? "placed" : place.error.kind);
 const cancelAs = (caller: number) =>
   executeCancel(db, { order: id.value }, async ({ order }) =>
@@ -450,7 +544,7 @@ fn main() {
     tx.insert_account(&Account { id: 7.into() }).unwrap();
     StoreTx::commit(tx).unwrap();
     let id = OrderId::from(1);
-    let place = execute_place::<_, PlaceError>(&mut db, 7.into(), |_, _| Ok(PlaceValues { order_id: id }));
+    let place = execute_place::<_, PlaceError>(&mut db, 7.into(), |_, _| Ok(PlaceValues { order_id: None }));
     let mut said = vec![if place.is_ok() { "placed" } else { "refused" }];
     for caller in [8, 7] {
         let r = execute_cancel_if(&mut db, id, |cx, _| {
@@ -509,7 +603,7 @@ func main() {
 		said = append(said, did)
 	}
 	_, err = domain.ExecutePlace(ctx, db, account, func(context.Context, domain.PlaceContext, domain.Stores) (domain.PlaceValues, error) {
-		return domain.NewPlaceValues(id), nil
+		return domain.NewPlaceValues(), nil
 	})
 	say("placed", err)
 	for _, caller := range []domain.AccountId{8, 7} {
@@ -596,4 +690,87 @@ fn compile_as_written(name: &str) {
         let out = out.unwrap();
         assert!(out.status.success(), "{}", text_slashed(&out));
     }
+}
+
+/// With `stores = "memory"` the stores and the database are written too, so the traces and the
+/// check of the stores pass with nothing filled in: on the shop, and on `fixtures/codegen/<more>`.
+fn memory_stores_pass_as_written(lang: &Language, table: &str, more: &[&str]) {
+    if !tools(lang.tools, CODEGEN) {
+        return;
+    }
+    let table = format!("stores = \"memory\"\nconformance_states = 256\n{table}");
+    let models = (more.iter()).map(|name| fixtures().join(format!("../{name}.rdra")));
+    for model in std::iter::once(fixtures().join("shop.rdra")).chain(models) {
+        let name = model.file_stem().unwrap().to_string_lossy().into_owned();
+        let dir = project(&format!("memory-{name}{}", table.len()), lang, &table);
+        std::fs::copy(&model, dir.join("model/shop.rdra")).unwrap();
+        generate(&dir);
+        let svc = dir.join("src/svc");
+        assert!(svc.join(format!("stores.{}", lang.ext)).is_file());
+        let (ok, all) = rdra(&dir, &["check", "model", "--code=run"], "");
+        assert!(ok, "{name}: {all}");
+        assert!(all.contains("  stores: each tried by itself"), "{all}");
+        assert!(!all.contains("(the store of"), "{all}");
+        assert!(!all.contains("(the database)"), "{all}");
+    }
+}
+
+const MORE: [&str; 2] = ["hidden_names", "self_key"];
+
+#[test]
+fn typescript_memory_stores_pass_as_written() {
+    memory_stores_pass_as_written(&TS, "", &MORE);
+}
+
+#[test]
+fn rust_memory_stores_pass_as_written() {
+    memory_stores_pass_as_written(&RUST, "", &MORE);
+}
+
+#[test]
+fn async_rust_memory_stores_pass_as_written() {
+    memory_stores_pass_as_written(&RUST, "async = true\n", &[]);
+}
+
+#[test]
+fn go_memory_stores_pass_as_written() {
+    memory_stores_pass_as_written(&GO, "", &MORE);
+}
+
+/// The database computes a `@derived` column, and a generated store would write it.
+#[test]
+fn a_database_store_of_a_derived_column_is_refused() {
+    let dir = project("derived", &TS, "stores = \"sqlite\"\n");
+    std::fs::copy(
+        fixtures().join("../derived.rdra"),
+        dir.join("model/shop.rdra"),
+    )
+    .unwrap();
+    let (ok, all) = rdra(&dir, &["codegen", "model", "--code"], "");
+    assert!(!ok && all.contains(" is @derived: "), "{all}");
+    assert!(all.contains("write the stores by hand"), "{all}");
+    assert!(!dir.join("src/svc").exists());
+}
+
+/// `stores` is written on every run, so it does not take the place of a hand-written file; the
+/// stores written by hand before it are left over.
+#[test]
+fn generated_stores_replace_no_hand_written_file() {
+    let dir = project("memory-over", &TS, "");
+    generate(&dir);
+    let toml = dir.join("model/rdra.toml");
+    let table = std::fs::read_to_string(&toml).unwrap() + "stores = \"memory\"\n";
+    std::fs::write(&toml, table).unwrap();
+    let svc = dir.join("src/svc");
+    std::fs::rename(svc.join("pay.ts"), svc.join("stores.ts")).unwrap();
+    let (ok, all) = rdra(&dir, &["codegen", "model", "--code"], "");
+    assert!(!ok && all.contains("a hand-written file is there"), "{all}");
+    std::fs::rename(svc.join("stores.ts"), svc.join("pay.ts")).unwrap();
+    generate(&dir);
+    let (_, all) = rdra(&dir, &["check", "model", "--code"], "");
+    let (_, left) = all.split_once("CodeSkeletonLeftOver").expect(&all);
+    assert!(
+        left.contains("order_store.ts (the store of Order)"),
+        "{all}"
+    );
 }

@@ -208,11 +208,11 @@ impl AddStudentUseCase for Service {
 }
 
 impl BookUseCase for Service {
-    fn prepare_book(&mut self, course: CourseId, no: i64, room: String) -> Result<BookOutcome, BookError> {
-        run_book(self.course(course, "Book")?, no, room)
+    fn prepare_book(&mut self, course: CourseId, no: i64, room: String) -> Result<BookResult, BookError> {
+        book(self.course(course, "Book")?, no, room)
     }
 
-    fn commit_book(&mut self, write: BookOutcome) -> Result<(), BookError> {
+    fn commit_book(&mut self, write: BookResult) -> Result<(), BookError> {
         self.commit(write)
     }
 }
@@ -228,13 +228,13 @@ impl CancelUseCase for Service {
 }
 
 impl EnrollUseCase for Service {
-    fn prepare_enroll(&mut self, student: StudentId, course: CourseId) -> Result<EnrollOutcome, EnrollError> {
+    fn prepare_enroll(&mut self, student: StudentId, course: CourseId) -> Result<EnrollResult, EnrollError> {
         let row = self.store.students.get(&student).cloned();
         let row = row.ok_or_else(|| not_found("Enroll", "Student", student))?;
-        run_enroll(row, self.course(course, "Enroll")?)
+        enroll(row, self.course(course, "Enroll")?)
     }
 
-    fn commit_enroll(&mut self, write: EnrollOutcome) -> Result<(), EnrollError> {
+    fn commit_enroll(&mut self, write: EnrollResult) -> Result<(), EnrollError> {
         self.commit(write)
     }
 }

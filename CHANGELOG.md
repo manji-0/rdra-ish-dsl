@@ -69,8 +69,18 @@
   own for a use case that leaves no value open: `allow` runs in the transaction on the rows as
   loaded, and an error it returns rolls back. In TypeScript and Go it is an optional last argument;
   Rust has `execute_<use_case>_if`.
+- A values function of the service layer that `skeletons` prints may leave out the id of a row the
+  use case creates: the entity's store numbers it (`nextId`), in the same transaction. In Go the
+  id is a pointer field that `New<UseCase>Values` does not take. A use case that leaves only ids open
+  gets a file that is complete as written.
 - The state type of an entity reads the columns every state has without telling the states apart:
   `order.account_id()` in Rust and `order.AccountId()` in Go, as TypeScript's union does.
+- `codegen <INPUTS> --init <ts|rust|go>` writes the `[code.<lang>]` table to `rdra.toml`, or a new
+  `rdra.toml` with its `[model]`, and prints the commands to run next. The service's directory is the
+  nearest one with a `package.json`, `Cargo.toml` or `go.mod`, or `--into <DIR>`.
+- `harness = "<file>"` in a `[code.<lang>]` table writes the conformance port, its harness and the
+  tests of the service layer to a file of their own, in TypeScript, Rust and Go, so the domain file
+  holds what the service runs. Without the key the output is as before.
 - `skeletons = "<dir>"` in a `[code.<lang>]` table (experimental) prints the service layer into the
   domain code, in TypeScript, Rust and Go: `execute<UseCase>` runs the transaction, loads the
   rows, calls the transition function and stores the result. `codegen --code` writes the files
@@ -78,6 +88,10 @@
   model leaves open, a store per entity, and `db`. `check --code` names the files that are missing
   (`CodeSkeletonMissing`), not written yet (`CodeSkeletonUnwritten`) or left over
   (`CodeSkeletonLeftOver`), and at `run` also tries each store by itself.
+- `stores` beside `skeletons` (experimental) generates the stores and a complete `db` in TypeScript,
+  Rust and Go: over the memory of the process with `"memory"`, which `codegen --init` sets, or over the
+  tables of `export --kind sql` with `"postgres"` or `"sqlite"`. The service passes
+  `check --code=run` as written, and only the values the model leaves open are left to you.
 - The doc comment of each contract `codegen` prints says what the model has the use case for: its
   description, its actors or the event or timer that starts it, its BUCs, steps, screens and APIs,
   and the requirements its BUCs serve. Each transition function names the use case's declaration
@@ -122,6 +136,13 @@
   The `bounds:` line no longer names the memory. To stop one large cone and keep the rest, use
   `--max-states`. With no limit, a model too large for the machine can be killed by the operating
   system with no message.
+- **Breaking for a service that calls the function of a use case by its state.** `codegen` prints one
+  function for the states of a row that the use case only takes the id of, such as the parent of the
+  row it creates: `registerCardFromActive`, `registerCardFromSuspended` and so on, which did the same,
+  are now `registerCard`, which takes a `UserAccount` in any state. Where no other row has states that
+  matter there is no `runRegisterCard` either, and the contract's result is `RegisterCardResult`.
+  `samples/personal-info` goes from 72 functions to 15. A use case of more than 16 combinations
+  that this brings to 16 or fewer now gets its functions.
 - **Breaking.** `codegen --lang ts` seals the state types by default (#461): code outside the
   module that writes a state as an object literal, or spreads one into a new state, fails with
   TS2741. Make states with `fromRow` and the transition functions, or set `seal = false` under

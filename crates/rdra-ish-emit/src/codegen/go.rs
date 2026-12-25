@@ -539,6 +539,11 @@ fn variant_of<'d>(domain: &'d DomainModel, ty: &str) -> Option<&'d VariantDecl> 
         .find(|v| v.name == ty)
 }
 
+/// Whether `ty` is an interface over states: one state, or the entity in any of them.
+fn is_state(domain: &DomainModel, ty: &str) -> bool {
+    is_variant(domain, ty) || domain.sums.iter().any(|s| s.name == ty)
+}
+
 /// Whether `ty` is the type of a state: an interface, read by its methods.
 fn is_variant(domain: &DomainModel, ty: &str) -> bool {
     variant_of(domain, ty).is_some()
@@ -552,7 +557,7 @@ fn is_sum(domain: &DomainModel, ty: &str) -> bool {
 /// How the printed functions read `field` of a value of type `ty`: a state's accessor, or a
 /// record's or row's exported field.
 fn member(domain: &DomainModel, ty: &str, field: &Field) -> String {
-    if is_variant(domain, ty) {
+    if is_state(domain, ty) {
         format!("{}()", field.domain_pascal())
     } else {
         field.pascal.clone()
@@ -1055,8 +1060,7 @@ fn error_cases(domain: &DomainModel, usecase: &str) -> (bool, bool) {
 
 /// Whether Go lets a caller pass `f` an argument the model never holds.
 fn go_invalid(domain: &DomainModel, f: &FnDecl) -> bool {
-    f.rows.iter().any(|r| is_variant(domain, &r.ty))
-        || f.inputs.iter().any(|i| checked_input(&i.ty))
+    f.rows.iter().any(|r| is_state(domain, &r.ty)) || f.inputs.iter().any(|i| checked_input(&i.ty))
 }
 
 /// Whether an input of type `ty` is checked: a value set's or a prelude scalar's text.
@@ -1411,6 +1415,20 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
                 "\tif _, ok := {}.({}); !ok {{\n{}\t}}\n",
                 local(&r.name),
                 concrete(domain, &r.ty),
+                invalid(
+                    &format!("{} is no {} this package made", r.name, r.ty),
+                    "\t"
+                )
+            ));
+        }
+        if let Some(sum) = domain.sums.iter().find(|s| s.name == r.ty) {
+            let states: Vec<String> = (sum.variants.iter())
+                .map(|v| concrete(domain, &v.name))
+                .collect();
+            out.push_str(&format!(
+                "\tswitch {}.(type) {{\n\tcase {}:\n\tdefault:\n{}\t}}\n",
+                local(&r.name),
+                states.join(", "),
                 invalid(
                     &format!("{} is no {} this package made", r.name, r.ty),
                     "\t"

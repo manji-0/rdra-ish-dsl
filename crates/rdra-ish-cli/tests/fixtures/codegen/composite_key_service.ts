@@ -177,9 +177,9 @@ function service(halfKey: boolean): d.ConformancePort {
     commitAddStudent: (w) => commit(d.AddStudentResult.writes(w)),
     prepareBook: async ({ parentCourse: id, slotNo, slotRoom }) => {
       const c = course(id, "Book");
-      return c.ok ? d.runBook({ parentCourse: c.value, slotNo, slotRoom }) : c;
+      return c.ok ? d.book({ parentCourse: c.value, slotNo, slotRoom }) : c;
     },
-    commitBook: (w) => commit(d.BookOutcome.writes(w)),
+    commitBook: (w) => commit(d.BookResult.writes(w)),
     prepareCancel: async ({ slot: id }) => {
       const s = slot(id, "Cancel");
       return s.ok ? d.cancel({ slot: s.value }) : s;
@@ -189,9 +189,9 @@ function service(halfKey: boolean): d.ConformancePort {
       const s = t.students.get(studentId);
       if (s === undefined) return notFound("Enroll", "Student", studentId);
       const c = course(courseId, "Enroll");
-      return c.ok ? d.runEnroll({ parentStudent: s, parentCourse: c.value }) : c;
+      return c.ok ? d.enroll({ parentStudent: s, parentCourse: c.value }) : c;
     },
-    commitEnroll: (w) => commit(d.EnrollOutcome.writes(w)),
+    commitEnroll: (w) => commit(d.EnrollResult.writes(w)),
     // The row, then the core, then the raise: the model's order.
     prepareGreet: async ({ enrollment: id, evEnrolled: ev, enrollmentGreeting }) => {
       const e = enrollment(id, "Greet");

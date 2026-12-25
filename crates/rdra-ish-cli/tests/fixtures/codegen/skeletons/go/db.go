@@ -60,6 +60,21 @@ func (t *table[Id, Row]) where(keep func(Row) bool) ([]Row, error) {
 	return out, nil
 }
 
+// next returns one more than the highest id, the deleted ones too: insert refuses them.
+func next[Id ~int64, Row any](t *table[Id, Row]) (Id, error) {
+	var last Id
+	for id := range t.rows {
+		last = max(last, id)
+	}
+	for id := range t.gone {
+		last = max(last, id)
+	}
+	if fault == "taken-id" {
+		return last, nil
+	}
+	return last + 1, nil
+}
+
 func (t *table[Id, Row]) insert(id Id, row Row) (bool, error) {
 	if _, taken := t.rows[id]; taken || t.gone[id] {
 		return false, nil

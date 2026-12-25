@@ -25,6 +25,7 @@ use super::ir::{
 };
 use super::{snake, type_ident, CodegenError, Names};
 
+mod alike;
 mod derived;
 mod dispatch;
 mod guards;
@@ -108,7 +109,7 @@ pub(super) fn add_functions(
                 .map(|f| model.events[f.event].id.clone())
                 .collect();
             match functions(
-                model, ts, domain, action, *uc, &declared, &raises, steps, &mut marks, site,
+                model, ts, domain, action, *uc, &declared, &raises, steps, &mut marks, names, site,
             ) {
                 Ok(list) if list.is_empty() => skipped.push(Skipped {
                     action: action.name.clone(),
@@ -295,6 +296,7 @@ fn functions(
     raises: &[String],
     steps: Option<(u8, u8)>,
     marks: &mut Vec<super::ir::MarkDecl>,
+    names: &Names,
     site: &dyn Fn(&LocatedSpan) -> Option<String>,
 ) -> Result<Vec<FnDecl>, String> {
     printable_guards(action)?;
@@ -313,14 +315,12 @@ fn functions(
     let (arms, column_choices) = transition_arms(ts, action, &tag_var)?;
     let sources = param_sources(model, ts, action, declared, &arms)?;
 
-    let combos = combinations(&sources);
-    if combos.len() > MAX_COMBINATIONS {
+    let combos = combinations(&sources).len();
+    if combos > MAX_COMBINATIONS {
         return Err(format!(
-            "{} combinations of source states (more than {MAX_COMBINATIONS})",
-            combos.len()
+            "{combos} combinations of source states (more than {MAX_COMBINATIONS})"
         ));
     }
-    let varies: Vec<bool> = sources.iter().map(|s| s.len() > 1).collect();
     let usecase = &model.use_cases[uc];
     let cx = ActionCx {
         model,
@@ -334,45 +334,99 @@ fn functions(
         steps,
         clock,
     };
-
-    let mut out = Vec::new();
-    for combo in combos {
-        let picked: Vec<&Source<'_>> = combo
-            .iter()
-            .enumerate()
-            .map(|(p, i)| &sources[p][*i])
-            .collect();
-        let base = combination_name(action, &picked, &varies);
-        let options = arm_options(&arms, &picked);
-        // The params whose tag this combination chooses a target of.
-        let tag_choices: Vec<usize> = options
-            .iter()
-            .filter(|(p, open)| open.len() > 1 && picked[*p].variant.is_some())
-            .map(|(p, _)| *p)
-            .collect();
-        for (chosen, columns) in arm_choices(&arms, &options, &picked, &column_choices)? {
-            let name = choice_name(&base, &tag_choices, &chosen, &columns);
-            match function(&cx, &picked, &chosen, &columns, &tag_choices, &name, marks) {
-                Ok(mut f) => {
-                    let at = (domain.usecases.iter())
-                        .find(|u| u.id == usecase.id)
-                        .and_then(|u| u.site.as_ref())
-                        .map_or_else(String::new, |site| format!(" at {site}"));
-                    f.doc
-                        .insert(0, format!("{} ({}){at}.", usecase.label, usecase.id));
-                    out.push(f);
-                    if out.len() > MAX_FUNCTIONS {
-                        return Err(format!(
-                            "more than {MAX_FUNCTIONS} combinations of source states it runs from"
-                        ));
-                    }
+    let build = |sources: &[Vec<Source<'_>>],
+                 varies: &[bool],
+                 marks: &mut Vec<super::ir::MarkDecl>|
+     -> Result<Vec<Built>, String> {
+        let mut out = Vec::new();
+        for combo in combinations(sources) {
+            let picked: Vec<&Source<'_>> = combo
+                .iter()
+                .enumerate()
+                .map(|(p, i)| &sources[p][*i])
+                .collect();
+            let base = combination_name(action, &picked, varies);
+            let options = arm_options(&arms, &picked);
+            // The params whose tag this combination chooses a target of.
+            let tag_choices: Vec<usize> = options
+                .iter()
+                .filter(|(p, open)| open.len() > 1 && picked[*p].variant.is_some())
+                .map(|(p, _)| *p)
+                .collect();
+            for (choice, (chosen, columns)) in
+                arm_choices(&arms, &options, &picked, &column_choices)?
+                    .into_iter()
+                    .enumerate()
+            {
+                let name = choice_name(&base, &tag_choices, &chosen, &columns);
+                match function(&cx, &picked, &chosen, &columns, &tag_choices, &name, marks) {
+                    Ok(f) => out.push(Built {
+                        combo: combo.clone(),
+                        choice,
+                        f,
+                    }),
+                    Err(Skip::Combination) => {}
+                    Err(Skip::Action(reason)) => return Err(reason),
                 }
-                Err(Skip::Combination) => {}
-                Err(Skip::Action(reason)) => return Err(reason),
             }
+        }
+        Ok(out)
+    };
+
+    let mut sources = sources;
+    let mut varies: Vec<bool> = sources.iter().map(|s| s.len() > 1).collect();
+    let mut built = build(&sources, &varies, &mut marks.clone())?;
+    let mut any_state: Vec<(usize, &SumDecl)> = Vec::new();
+    for (p, param) in action.params.iter().enumerate() {
+        let Ok(&Declared::Sum(sum)) = type_of(model, ts, declared, param.entity) else {
+            continue;
+        };
+        if sources[p].len() < 2 || !alike::in_every_state(&built, p, sum) {
+            continue;
+        }
+        let states = sources[p].split_off(1);
+        varies[p] = false;
+        let one = build(&sources, &varies, &mut marks.clone())?;
+        // Its shorter name can be a type's: the functions per state then keep theirs.
+        let is_type = |name: &str| {
+            names.0.contains_key(name) || model.events.values().any(|e| type_ident(&e.id) == name)
+        };
+        if (one.iter()).any(|b| is_type(&b.f.name) || is_type(&b.f.result)) {
+            sources[p].extend(states);
+            varies[p] = true;
+            continue;
+        }
+        built = one;
+        any_state.push((p, sum));
+    }
+    let mut out: Vec<FnDecl> = (build(&sources, &varies, marks)?.into_iter())
+        .map(|b| b.f)
+        .collect();
+    if out.len() > MAX_FUNCTIONS {
+        return Err(format!(
+            "more than {MAX_FUNCTIONS} combinations of source states it runs from"
+        ));
+    }
+    let at = (domain.usecases.iter())
+        .find(|u| u.id == usecase.id)
+        .and_then(|u| u.site.as_ref())
+        .map_or_else(String::new, |site| format!(" at {site}"));
+    for f in &mut out {
+        f.doc
+            .insert(0, format!("{} ({}){at}.", usecase.label, usecase.id));
+        for (p, sum) in &any_state {
+            alike::take_any_state(f, *p, sum);
         }
     }
     Ok(out)
+}
+
+/// A function, and what it was built from: the source of each param, and which choice among
+/// the arms of that combination it is.
+struct Built {
+    combo: Vec<usize>,
+    choice: usize,
+    f: FnDecl,
 }
 
 /// The type of the current time the action's guards read: that of the columns they compare it

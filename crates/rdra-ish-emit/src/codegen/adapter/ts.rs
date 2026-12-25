@@ -60,7 +60,7 @@ fn values(a: &Adapter, i: usize) -> String {
 }
 
 /// `obj.name`, or `obj["name"]` when the name is no identifier.
-fn access(obj: &str, name: &str) -> String {
+pub(in crate::codegen) fn access(obj: &str, name: &str) -> String {
     let p = property(name);
     if p.starts_with('"') {
         format!("{obj}[{p}]")

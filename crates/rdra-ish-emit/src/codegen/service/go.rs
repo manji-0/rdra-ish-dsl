@@ -214,6 +214,14 @@ impl Cx<'_> {
             &[("row", row.clone())],
             "bool",
         ));
+        if e.numbers {
+            out.push(Member::new(
+                "returns an id no row has and no deleted one had, for a new row the service gives none.",
+                "NextId",
+                &[],
+                id,
+            ));
+        }
         let from = e.sum.map(|sum| ("from", tag_enum(sum).to_string()));
         let with_from = |first: (&'static str, String)| -> Vec<(&'static str, String)> {
             std::iter::once(first).chain(from.clone()).collect()
@@ -422,6 +430,13 @@ impl Cx<'_> {
             .collect()
     }
 
+    /// Those of them the store numbers when the service leaves them out.
+    fn numbered_params(&self, a: &ActionPlan<'_>) -> Vec<String> {
+        (self.value_params(a).into_iter())
+            .filter(|p| (a.numbered.iter()).any(|n| local(n.input) == name_of(p)))
+            .collect()
+    }
+
     fn row_type<'s>(&'s self, a: &'s ActionPlan<'_>, r: usize) -> &'s str {
         match a.narrowed(self.domain, r).as_deref() {
             Some([one]) => &one.name,
@@ -492,9 +507,18 @@ impl Cx<'_> {
                 ],
                 "",
             ));
+            let numbered = self.numbered_params(a);
             let cells: Vec<Line> = given
                 .iter()
-                .map(|p| Line::Cells(vec![name_of(p).to_string(), type_of(p).to_string()]))
+                .map(|p| {
+                    // Exported, since the constructor does not take it.
+                    let (name, star) = if numbered.contains(p) {
+                        (type_ident(name_of(p)), "*")
+                    } else {
+                        (name_of(p).to_string(), "")
+                    };
+                    Line::Cells(vec![name, format!("{star}{}", type_of(p))])
+                })
                 .collect();
             out.push_str(&struct_decl(&values_ty, &cells));
             out.push_str(&doc(
@@ -504,15 +528,25 @@ impl Cx<'_> {
             ));
             out.push_str("//\n");
             for (p, line) in given.iter().zip(super::value_docs(a)) {
-                out.push_str(&format!("//   - {}: {line}\n", name_of(p)));
+                let set = if numbered.contains(p) {
+                    format!(" Set {} to give one.", type_ident(name_of(p)))
+                } else {
+                    String::new()
+                };
+                out.push_str(&format!("//   - {}: {line}{set}\n", name_of(p)));
             }
-            let set: Vec<String> = given
+            let required: Vec<String> = given
+                .iter()
+                .filter(|p| !numbered.contains(p))
+                .cloned()
+                .collect();
+            let set: Vec<String> = required
                 .iter()
                 .map(|p| format!("{0}: {0}", name_of(p)))
                 .collect();
             out.push_str(&format!(
                 "func {new_values}({}) {values_ty} {{\n\treturn {values_ty}{{{}}}\n}}\n\n",
-                given.join(", "),
+                required.join(", "),
                 set.join(", ")
             ));
         }
@@ -652,6 +686,13 @@ impl Cx<'_> {
                 let check = free("check", taken);
                 format!("\tfor _, {check} := range {values} {{\n\t\tif err := {check}(ctx, {context}, {stores}); err != nil {{\n\t\t\treturn none, err\n\t\t}}\n\t}}\n")
             });
+        for n in &a.numbered {
+            let id = type_ident(&local(n.input));
+            b.push_str(&format!(
+                "\tif {given}.{id} == nil {{\n\t\tid, err := {stores}.{}().NextId(ctx)\n\t\tif err != nil {{\n\t\t\t{store_failed}\n\t\t}}\n\t\t{given}.{id} = &id\n\t}}\n",
+                member(n.entity)
+            ));
+        }
         let args: Vec<String> = core
             .args
             .iter()
@@ -660,6 +701,9 @@ impl Cx<'_> {
                 CoreArg::Mark { name, decl } => format!("{}{{Id: {}}}", decl.name, local(name)),
                 CoreArg::Event(name) => local(name),
                 CoreArg::List(l) => list(*l),
+                CoreArg::Given(name) if a.numbered_by(name).is_some() => {
+                    format!("*{given}.{}", type_ident(&local(name)))
+                }
                 CoreArg::Given(name) => format!("{given}.{}", local(name)),
             })
             .collect();
@@ -825,6 +869,7 @@ impl Cx<'_> {
     /// `TestDb` and `ServicePort`: the conformance port over a database, with the values of
     /// the traces in place of the service's.
     fn print_service_port(&self, out: &mut String) {
+        out.push_str(super::TESTS);
         let port = name(self.domain, "ServicePort");
         let (test_db, stores) = (&self.test_db, &self.stores);
         out.push_str(&doc(
@@ -886,10 +931,21 @@ impl Cx<'_> {
                     format!("New{}Values", m.name),
                 ]
                 .map(|n| name(self.domain, &n));
-                let names: Vec<&str> = given.iter().map(|p| name_of(p)).collect();
+                let (numbered, required): (Vec<&str>, Vec<&str>) =
+                    (given.iter().map(|p| name_of(p)))
+                        .partition(|n| (a.numbered.iter()).any(|x| local(x.input) == *n));
+                let made = format!("{new_values}({})", required.join(", "));
+                let body = if numbered.is_empty() {
+                    format!("\t\t\treturn {made}, nil\n")
+                } else {
+                    let v = free("v", &taken);
+                    let set: String = (numbered.iter())
+                        .map(|n| format!("\t\t\t{v}.{} = &{n}\n", type_ident(n)))
+                        .collect();
+                    format!("\t\t\t{v} := {made}\n{set}\t\t\treturn {v}, nil\n")
+                };
                 format!(
-                    ", func(context.Context, {context}, {stores}) ({values_ty}, error) {{\n\t\t\treturn {new_values}({}), nil\n\t\t}}",
-                    names.join(", ")
+                    ", func(context.Context, {context}, {stores}) ({values_ty}, error) {{\n{body}\t\t}}"
                 )
             } else {
                 String::new()
@@ -1084,6 +1140,12 @@ impl Cx<'_> {
             &format!(", row {row}"),
             "Insert(ctx, row)".to_string(),
         ));
+        if let Some(f) = e.port.key.column().filter(|_| e.numbers) {
+            out.push_str(&format!(
+                "\t\tnumber: func(ctx context.Context, s {stores}, row {row}) ({row}, error) {{\n\t\t\tid, err := {at}.NextId(ctx)\n\t\t\trow.{} = id\n\t\t\treturn row, err\n\t\t}},\n",
+                f.pascal
+            ));
+        }
         let from = e
             .sum
             .map(|sum| format!(", {}(from)", tag_enum(sum)))
@@ -1144,8 +1206,8 @@ func (c *svcCheck) reset() {
 	}
 }
 
-// svcStoreCheck is what svcCheckStore needs of one entity's store: update and remove are nil where
-// no use case writes the entity so.
+// svcStoreCheck is what svcCheckStore needs of one entity's store: number, update and remove are
+// nil where no use case writes the entity so. number returns row with an id the store numbers.
 type svcStoreCheck[R any] struct {
 	entity  string
 	valid   func(row R) bool
@@ -1156,6 +1218,7 @@ type svcStoreCheck[R any] struct {
 	load    func(ctx context.Context, s @Stores, row R) (*R, error)
 	all     func(ctx context.Context, s @Stores) ([]R, error)
 	insert  func(ctx context.Context, s @Stores, row R) (bool, error)
+	number  func(ctx context.Context, s @Stores, row R) (R, error)
 	update  func(ctx context.Context, s @Stores, row R, from string) (bool, error)
 	remove  func(ctx context.Context, s @Stores, row R, from string) (bool, error)
 	finders []svcFinder[R]
@@ -1246,6 +1309,19 @@ func svcCheckStore[R any](c *svcCheck, samples []R, k svcStoreCheck[R]) {
 		insert("Insert", row, true)
 		holds("after Insert", row, row)
 		insert("Insert of the same id", row, false)
+		if k.number != nil {
+			step("Load of the next id", many(nil), func(ctx context.Context, s @Stores) (string, error) {
+				of, err := k.number(ctx, s, row)
+				if err != nil {
+					return "", err
+				}
+				found, err := k.load(ctx, s, of)
+				if found == nil {
+					return many(nil), err
+				}
+				return many([]R{*found}), err
+			})
+		}
 		next := rows[(i+1)%len(rows)]
 		if k.update != nil {
 			to := k.rekey(next, row)
@@ -1270,6 +1346,16 @@ func svcCheckStore[R any](c *svcCheck, samples []R, k svcStoreCheck[R]) {
 			holds("after Delete", row)
 			write("Delete of an absent row", k.remove, row, at, false)
 			insert("Insert of a deleted row's id", row, false)
+			if k.number != nil {
+				step("Insert of the next id after a Delete", "true", func(ctx context.Context, s @Stores) (string, error) {
+					of, err := k.number(ctx, s, row)
+					if err != nil {
+						return "", err
+					}
+					ok, err := k.insert(ctx, s, of)
+					return strconv.FormatBool(ok), err
+				})
+			}
 		}
 	}
 	if len(rows) == 0 {

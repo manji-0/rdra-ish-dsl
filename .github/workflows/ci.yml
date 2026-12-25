@@ -296,6 +296,34 @@ jobs:
       - uses: cachix/install-nix-action@v31
       - run: nix build -L && ./result/bin/rdra-ish --help >/dev/null && test -x ./result/bin/rdra-ish-lsp
 
+  sql-stores:
+    # The stores codegen writes over PostgreSQL and SQLite (`stores` in [code.<lang>]), on the
+    # real drivers and a real server: crates/rdra-ish-cli/tests/codegen_stores.rs. The drivers
+    # come from npm, crates.io and the Go module proxy, at the versions the lock files in
+    # tests/fixtures/codegen/stores/ pin, so this job alone needs the network while it tests.
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.run != 'false' && needs.changes.outputs.codegen != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/devshell
+      - uses: Swatinem/rust-cache@v2
+      - name: stores over PostgreSQL and SQLite
+        env:
+          RDRA_REQUIRE_CODEGEN_TOOLS: 1
+          RDRA_STORE_DRIVERS: 1
+          TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+        run: cargo test -p rdra-ish-cli --test codegen_stores
+
   slow-tests:
     # On main (scheduled or by hand), the tests no pull request runs, under Cargo's `citest`
     # profile: release with debug assertions. In debug, in the `check` job, they took 82 to

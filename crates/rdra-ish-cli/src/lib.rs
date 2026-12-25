@@ -4,6 +4,7 @@ mod cache_dir;
 mod cli;
 mod code_check;
 mod codegen_cmd;
+mod codegen_init;
 mod csv_cmd;
 mod diagram;
 mod exploration_cache;
@@ -333,7 +334,12 @@ where
             adapter,
             pbt,
             replay,
+            init,
+            into,
         } => {
+            if let Some(lang) = init {
+                return codegen_init::run(&inputs, lang, into.as_deref());
+            }
             if let Some(case) = replay {
                 if format == cli::CodegenFormat::Json {
                     use clap::CommandFactory;

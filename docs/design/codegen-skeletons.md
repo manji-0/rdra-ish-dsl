@@ -29,6 +29,10 @@ What does not follow from the model is small. Of the 370 use cases that write in
 An action the model decides whole has no file. The service calls `executeCancel(db, args)`, with
 `allow` where it has a rule of its own on the rows the action loads.
 
+The id of a new row is a value the values function may leave out: the entity's store then numbers
+it (`nextId`), in the same transaction. Where ids are all an action leaves open, its file is
+complete as `codegen` writes it, and is there for a refusal or an id of your own.
+
 A store has only the operations some use case calls, besides `load`, `all` and `insert`: a
 lookup by a column exists because a condition ranges over the rows linked by it. A write
 names the state the row must still be in, so a store that ignores it is a lost update, which
@@ -55,10 +59,18 @@ the interleaved traces find.
   function. A check before `execute<Action>` would read the row in another transaction. Rust has
   `execute_<action>_if` beside `execute_<action>`, since an optional closure leaves its error
   type open.
+- **The store numbers rows, not a function on `Db`.** A sequence, an identity column and a UUID are
+  each a table's own choice, and the store is typed by the entity's id. In Go the constructor
+  leaves such a field out, since it is a pointer that may stay nil. A time is not filled in the
+  same way: the model does not say which of a use case's times is the clock's.
+- **A generated store is a file like the domain code.** With `stores`, `stores.*` is written on every
+  run and `check --code` compares it, so a new column needs no edit. `db` stays yours: the driver, the
+  pool and the retries are choices of the service. Every statement passes and reads text, cast in the
+  statement itself, so the three languages share the SQL and no driver's type mapping is involved.
 - **The stores are checked by themselves.** The traces call the stores through the use cases,
   and pass a lookup that finds nothing where no trace depends on the row it lost. So the probe
-  also stores, reads, looks up, updates and deletes a few rows of each entity directly, and
-  compares.
+  also stores, reads, looks up, updates and deletes a few rows of each entity directly, compares,
+  and asks for a new id, which no row may have or have had.
 
 ## What a model change does to the files
 
@@ -93,5 +105,7 @@ the interleaved traces find.
 
 `crates/rdra-ish-cli/tests/codegen_skeletons.rs` writes the skeletons of one model, compiles them
 as written, fills them in over a store in memory in each language, and runs `check --code=run`.
-Two planted faults must fail it: an update that ignores the state its row is in, by the traces,
-and a lookup that returns nothing, by the store check alone.
+Three planted faults must fail it: an update that ignores the state its row is in, by the traces,
+and a lookup that returns nothing and a new id that a row has, by the store check alone. The stores in
+memory pass as written there. `codegen_stores.rs` does the same on PostgreSQL and SQLite with the real
+drivers, which CI's `sql-stores` job fetches, and runs calls at the same time over the exported schema.

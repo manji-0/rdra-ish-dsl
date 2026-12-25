@@ -1029,6 +1029,13 @@ fn rust_driver(d: &DomainModel) -> String {
             );
         }
     }
+    for s in &d.sums {
+        let _ = writeln!(
+            out,
+            "fn dec_{0}(j: &DrvJ) -> {0} {{ {0}::from_row(dec_{1}(j)).expect(\"driver: from_row\") }}",
+            s.name, s.row
+        );
+    }
     let mut run = String::from("fn drv_run(f: i64, a: &[DrvJ]) -> DrvJ {\n    match f {\n");
     for (k, f) in d.fns.iter().enumerate() {
         let _ = writeln!(run, "        {k} => case_{k}(a),");
@@ -1330,6 +1337,13 @@ fn go_driver(d: &DomainModel) -> String {
                 v.name, sum.name, sum.row
             );
         }
+    }
+    for s in &d.sums {
+        let _ = writeln!(
+            out,
+            "\nfunc drvDec{0}(j any) {0} {{\n\ts, err := {0}FromRow(drvDec{1}(j))\n\tif err != nil {{\n\t\tpanic(\"driver: from_row: \" + err.Error())\n\t}}\n\treturn s\n}}",
+            s.name, s.row
+        );
     }
     let mut run = String::from("\nfunc drvRun(f int64, a []any) map[string]any {\n\tswitch f {\n");
     for (k, f) in d.fns.iter().enumerate() {

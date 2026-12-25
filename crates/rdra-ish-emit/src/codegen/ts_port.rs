@@ -295,9 +295,7 @@ fn print_unimplemented(port: &PortDecl, out: &mut String) {
         return;
     }
     let ty = super::conformance::UNIMPLEMENTED_PORT;
-    out.push_str(
-        "// ── The unimplemented port: extend it to build before every member exists ──\n\n",
-    );
+    out.push_str("// ── Unfinished code: what it fails with ──\n\n");
     out.push_str(&doc(
         &[
             format!(
@@ -311,6 +309,9 @@ fn print_unimplemented(port: &PortDecl, out: &mut String) {
         "",
     ));
     out.push_str("export class Unimplemented extends globalThis.Error {\n  constructor(member: string) {\n    super(`rdra-ish: not implemented: ${member}`);\n    this.name = \"Unimplemented\";\n  }\n}\n\n");
+    out.push_str(
+        "// ── The unimplemented port: extend it to build before every member exists ──\n\n",
+    );
     out.push_str(&doc(
         &[
             format!(

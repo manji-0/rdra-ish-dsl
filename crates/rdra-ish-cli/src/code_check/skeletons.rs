@@ -29,6 +29,17 @@ pub(crate) fn bound(name: &str, target: &CodeTarget, manifest: &Manifest) -> Res
     let table = format!("[code.{name}] in {}", shown(&manifest.path));
     let at = |p: &Path| normalize(&manifest.dir().join(p));
     let (dir_at, domain_at) = (at(dir), at(target.code_file()));
+    if target.stores.is_some() {
+        let ext = if name == "rust" { "rs" } else { name };
+        let file = dir_at.join(format!("stores.{ext}"));
+        let text = std::fs::read_to_string(&file).unwrap_or_default();
+        if (text.lines().next()).is_some_and(|l| l.contains(HEADER)) {
+            bail!(
+                "{table}: `stores` writes {}, and a hand-written file is there: move it first",
+                shown(&file)
+            );
+        }
+    }
     let (service, new) = match name {
         "ts" => (
             format!("{}#Port", dir.join("db.ts").to_string_lossy()),
@@ -163,9 +174,12 @@ fn all(t: &Target<'_>) -> Vec<(PathBuf, Skeleton)> {
     };
     let dir_at = normalize(&t.path(dir));
     let domain_at = normalize(&t.path(t.target.code_file()));
+    let stores = t.generated.stores.clone();
     let binding = match t.request.lang {
         Lang::TypeScript => SkeletonBinding {
             module: super::ts::specifier(&dir_at, &domain_at),
+            harness: super::ts::specifier(&dir_at, &normalize(&t.path(t.target.harness_file()))),
+            stores,
             ..SkeletonBinding::default()
         },
         Lang::Rust => {
@@ -173,12 +187,15 @@ fn all(t: &Target<'_>) -> Vec<(PathBuf, Skeleton)> {
             let inner = module.split_once("::").map_or("", |(_, inner)| inner);
             SkeletonBinding {
                 module: format!("crate::{inner}"),
+                stores,
                 ..SkeletonBinding::default()
             }
         }
         Lang::Go => SkeletonBinding {
             module: t.target.module.clone().unwrap_or_default(),
             package: t.request.package.clone(),
+            harness: String::new(),
+            stores,
             own_package: crate::codegen_cmd::go_package_of(&dir_at, "").unwrap_or_else(|| {
                 qualifier(&dir_at.file_name().unwrap_or_default().to_string_lossy())
             }),
@@ -281,7 +298,11 @@ pub(super) fn check(t: &Target<'_>, deny_incomplete: bool) -> Result<Vec<CodeDia
         finding(
             "LeftOver",
             left_over,
-            "for a use case or an entity the model no longer has",
+            if t.target.stores.is_some() {
+                "for a use case or an entity the model no longer has, or a store that `stores` generates"
+            } else {
+                "for a use case or an entity the model no longer has"
+            },
             "move what is still needed to the file of the new name, and delete the old one",
             true,
         ),

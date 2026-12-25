@@ -1997,3 +1997,49 @@ links(Nest, Task, Task)
     assert_eq!(one.more_rows, "");
     assert!(one.text.contains(" Nest 1 1\n"), "{}", one.text);
 }
+
+const PARENT_SRC: &str = r#"
+entity Account "Account" {
+  id: Int @pk
+  status: Enum(open, frozen) @default(open)
+}
+entity Note "Note" { id: Int @pk }
+relate(Note, Account, N:1)
+usecase AddNote "Add a note"
+usecase Freeze "Freeze"
+creates(AddNote, Note)
+transitions(Freeze, Account.status, open -> frozen)
+"#;
+
+/// A parent whose state changes nothing but the parameter's type is taken in any state; one a
+/// condition reads keeps a function per state.
+#[test]
+fn a_parent_in_any_state_is_one_function() {
+    let domain = functions_of(PARENT_SRC);
+    let add: Vec<_> = (domain.fns.iter())
+        .filter(|f| f.usecase == "AddNote")
+        .collect();
+    assert_eq!(add.len(), 1, "{add:?}");
+    assert_eq!(add[0].name, "AddNote");
+    let account = add[0].rows.iter().find(|r| r.entity == "Account").unwrap();
+    assert_eq!((account.ty.as_str(), account.any_state), ("Account", true));
+    assert!(domain.dispatchers.iter().all(|d| d.usecase != "AddNote"));
+
+    let guarded = functions_of(&format!(
+        "{PARENT_SRC}condition Open \"Open\"\nholds(Open, Account.status == open)\napplies_to(Open, AddNote)\n"
+    ));
+    let add: Vec<_> = (guarded.fns.iter())
+        .filter(|f| f.usecase == "AddNote")
+        .collect();
+    let types: Vec<_> = add[0].rows.iter().map(|r| r.ty.as_str()).collect();
+    assert_eq!(types, ["AccountOpen"]);
+}
+
+/// Where the shorter name is a type's, the functions per state keep theirs.
+#[test]
+fn a_function_per_state_stays_where_the_short_name_is_taken() {
+    let domain = functions_of(&PARENT_SRC.replace("AddNote", "Note_"));
+    let names: Vec<&str> = domain.fns.iter().map(|f| f.name.as_str()).collect();
+    assert!(names.contains(&"NoteFromOpen"), "{names:?}");
+    assert!(names.contains(&"NoteFromFrozen"), "{names:?}");
+}

@@ -265,6 +265,14 @@ impl Cx<'_> {
             &[("row", format!("&{row}"))],
             "bool",
         ));
+        if e.numbers {
+            out.push(Member::new(
+                "An id no row has and no deleted one had, for a new row the service gives none.",
+                &next_id(&e.port.entity),
+                &[],
+                id,
+            ));
+        }
         if e.update {
             out.push(Member::new(
                 &format!("Stores every column of `row` over the row with its id, {still}: `false`, and nothing stored, otherwise."),
@@ -527,7 +535,13 @@ impl Cx<'_> {
                 .zip(params(m))
                 .filter(|(arg, _)| matches!(arg, PortArg::Input(_) | PortArg::Choice(_)));
             for ((_, p), line) in given.zip(super::value_docs(a)) {
-                out.push_str(&format!("    /// {line}\n    pub {p},\n"));
+                let (n, ty) = p.split_once(": ").unwrap_or((&p, ""));
+                let ty = if (a.numbered.iter()).any(|x| ident(x.input) == n) {
+                    format!("{OPTION}<{ty}>")
+                } else {
+                    ty.to_string()
+                };
+                out.push_str(&format!("    /// {line}\n    pub {n}: {ty},\n"));
             }
             out.push_str("}\n\n");
         }
@@ -721,6 +735,13 @@ impl Cx<'_> {
                 place(&ident(&e.name))
             ));
         }
+        for n in &a.numbered {
+            b.push_str(&format!(
+                "    let {0} = match given.{0} {{\n        {OPTION}::Some(id) => id,\n        {OPTION}::None => {tx}.{1}()AWAIT.map_err({failed})?,\n    }};\n",
+                ident(n.input),
+                next_id(n.entity)
+            ));
+        }
         let core = core(self.domain, a);
         let args: Vec<String> = core
             .args
@@ -741,6 +762,7 @@ impl Cx<'_> {
                 }
                 CoreArg::Event(name) => place(&ident(name)),
                 CoreArg::List(l) => format!("&{}", place(&ident(&a.lists[*l].name))),
+                CoreArg::Given(name) if a.numbered_by(name).is_some() => ident(name),
                 CoreArg::Given(name) => format!("given.{}", ident(name)),
             })
             .collect();
@@ -893,6 +915,7 @@ impl Cx<'_> {
     /// `TestDb` and `ServicePort`: the conformance port over a database, with the values of
     /// the traces in place of the service's.
     fn print_service_port(&self, out: &mut String) {
+        out.push_str(super::TESTS);
         let Names {
             db, test_db, port, ..
         } = &self.names;
@@ -939,6 +962,9 @@ impl Cx<'_> {
                 let given = if a.open() {
                     let given: Vec<String> = (m.args())
                         .filter_map(|arg| match arg {
+                            PortArg::Input(i) if a.numbered_by(&i.name).is_some() => {
+                                Some(format!("{0}: {OPTION}::Some({0})", ident(&i.name)))
+                            }
                             PortArg::Input(i) => Some(ident(&i.name)),
                             PortArg::Choice(c) => Some(ident(&c.name)),
                             _ => None,
@@ -1200,10 +1226,11 @@ impl Cx<'_> {
         let store = format!("Check{}", self.store_name(e));
         let state_param = if e.sum.is_some() { "row" } else { "_" };
         out.push_str(&format!(
-            "struct {store};\n\nimpl StoreCheck for {store} {{\n    type Row = {row};\n    const ENTITY: &'static str = {};\n    const UPDATE: bool = {};\n    const DELETE: bool = {};\n    const FINDERS: &'static [&'static str] = &[{}];\n\n    fn rekey(mut row: {row}, key: &{row}) -> {row} {{\n{rekey}        row\n    }}\n\n    fn states() -> {VEC}<&'static str> {{\n        {states}\n    }}\n\n    fn state({state_param}: &{row}) -> &'static str {{\n        {state}\n    }}\n\n",
+            "struct {store};\n\nimpl StoreCheck for {store} {{\n    type Row = {row};\n    const ENTITY: &'static str = {};\n    const UPDATE: bool = {};\n    const DELETE: bool = {};\n    const NUMBERS: bool = {};\n    const FINDERS: &'static [&'static str] = &[{}];\n\n    fn rekey(mut row: {row}, key: &{row}) -> {row} {{\n{rekey}        row\n    }}\n\n    fn states() -> {VEC}<&'static str> {{\n        {states}\n    }}\n\n    fn state({state_param}: &{row}) -> &'static str {{\n        {state}\n    }}\n\n",
             string_literal(&e.port.entity),
             e.update,
             e.delete,
+            e.numbers,
             (e.finders.iter())
                 .map(|f| string_literal(&finder(e, f)))
                 .collect::<Vec<_>>()
@@ -1251,6 +1278,21 @@ impl Cx<'_> {
             "bool",
             &format!("tx.insert_{noun}(row)AWAIT"),
         ));
+        out.push_str(&match e.port.key.column().filter(|_| e.numbers) {
+            Some(f) => method(
+                "number",
+                &row_param,
+                row,
+                &format!(
+                    "let mut row = row.clone();\n        row.{} = tx.{}()AWAIT?;\n        {RESULT}::Ok(row)",
+                    ident(&f.wire),
+                    next_id(&e.port.entity)
+                ),
+            ),
+            None => format!(
+                "    ASYNC fn number<S: {stores}>(_: &mut S, row: &{row}) -> {RESULT}<{row}, S::Error> {{\n        {RESULT}::Ok(row.clone())\n    }}\n\n"
+            ),
+        });
         for (on, name, arg) in [
             (e.update, "update", "row".to_string()),
             (e.delete, "delete", format!("&{id}")),
@@ -1305,6 +1347,11 @@ impl Cx<'_> {
     }
 }
 
+/// `next_<entity>_id`: the method that numbers a new row of `entity`.
+fn next_id(entity: &str) -> String {
+    format!("next_{}_id", noun(entity))
+}
+
 /// `load_<type>_or`: the loader of a row as `ty`.
 fn loader(ty: &str) -> String {
     format!("load_{}_or", snake(ty))
@@ -1338,6 +1385,7 @@ trait StoreCheck {
     const ENTITY: &'static str;
     const UPDATE: bool;
     const DELETE: bool;
+    const NUMBERS: bool;
     const FINDERS: &'static [&'static str];
 
     /// `row` with the key of `key`.
@@ -1349,6 +1397,8 @@ trait StoreCheck {
     ASYNC fn load<S: @Stores>(tx: &mut S, row: &Self::Row) -> @RESULT<@OPTION<Self::Row>, S::Error>;
     ASYNC fn all<S: @Stores>(tx: &mut S) -> @RESULT<@VEC<Self::Row>, S::Error>;
     ASYNC fn insert<S: @Stores>(tx: &mut S, row: &Self::Row) -> @RESULT<bool, S::Error>;
+    /// `row` with an id the store numbers.
+    ASYNC fn number<S: @Stores>(tx: &mut S, row: &Self::Row) -> @RESULT<Self::Row, S::Error>;
     ASYNC fn update<S: @Stores>(tx: &mut S, row: &Self::Row, from: &str) -> @RESULT<bool, S::Error>;
     ASYNC fn delete<S: @Stores>(tx: &mut S, row: &Self::Row, from: &str) -> @RESULT<bool, S::Error>;
     ASYNC fn find<S: @Stores>(tx: &mut S, finder: usize, row: &Self::Row) -> @RESULT<@VEC<Self::Row>, S::Error>;
@@ -1403,6 +1453,12 @@ ASYNC fn conf_check_store<D: @TestDb, C: StoreCheck>(db: @REF, wrong: &mut @VEC<
         writes!("insert", true, |tx| C::insert(&mut tx, row)AWAIT);
         holds!("after insert", @OPTION::Some(row), row);
         writes!("insert of the same id", false, |tx| C::insert(&mut tx, row)AWAIT);
+        if C::NUMBERS {
+            step!("load of the next id", "no row".to_string(), |tx| match C::number(&mut tx, row)AWAIT {
+                @RESULT::Ok(r) => C::load(&mut tx, &r)AWAIT,
+                @RESULT::Err(e) => @RESULT::Err(e),
+            }, |r: @OPTION<C::Row>| conf_rows_text(r.into_iter().collect()));
+        }
         let next = &rows[(i + 1) % rows.len()];
         if C::UPDATE {
             let to = C::rekey(next.clone(), row);
@@ -1427,6 +1483,12 @@ ASYNC fn conf_check_store<D: @TestDb, C: StoreCheck>(db: @REF, wrong: &mut @VEC<
             holds!("after delete", @OPTION::None, row);
             writes!("delete of an absent row", false, |tx| C::delete(&mut tx, row, at)AWAIT);
             writes!("insert of a deleted row's id", false, |tx| C::insert(&mut tx, row)AWAIT);
+            if C::NUMBERS {
+                writes!("insert of the next id after a delete", true, |tx| match C::number(&mut tx, row)AWAIT {
+                    @RESULT::Ok(r) => C::insert(&mut tx, &r)AWAIT,
+                    @RESULT::Err(e) => @RESULT::Err(e),
+                });
+            }
         }
     }
     let @OPTION::Some(first) = rows.first() else {

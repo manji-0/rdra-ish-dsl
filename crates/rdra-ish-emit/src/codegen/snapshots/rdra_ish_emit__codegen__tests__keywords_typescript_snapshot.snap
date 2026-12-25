@@ -1049,8 +1049,8 @@ export function class_({ func }: Readonly<{ func: FuncReturn }>): Result<ClassRe
   };
 }
 
-/** What newFromNew returns. */
-export type NewFromNewResult = Readonly<{
+/** What new_ returns. */
+export type NewResult = Readonly<{
   match: MatchNew;
   match_expected: ExpectedSource;
 }>;
@@ -1059,75 +1059,7 @@ export type NewFromNewResult = Readonly<{
  * New (New).
  * One run of the use case, from the states of the arguments' types. It requires what `New` requires and writes what it writes; the values the model leaves open are the inputs.
  */
-export function newFromNew({ parentFunction, parentFunc, parentMod, matchId, matchType, matchNew, matchFunc, matchSelf, matchCrate, matchSuper, matchKind }: Readonly<{ parentFunction: Function; parentFunc: FuncNew; parentMod: Mod; matchId: MatchId; matchType: string; matchNew: string; matchFunc: string; matchSelf: string; matchCrate: string; matchSuper: string; matchKind: Kind }>): Result<NewFromNewResult, NewError> {
-  return {
-    ok: true,
-    value: {
-      match: {
-        kind: "New",
-        id: matchId,
-        type: matchType,
-        default: 0,
-        new: matchNew,
-        func: matchFunc,
-        self: matchSelf,
-        crate: matchCrate,
-        super: matchSuper,
-        kind_: matchKind,
-        function_id: parentFunction.id,
-        func_id: parentFunc.id,
-        mod_id: parentMod.id,
-      },
-      match_expected: { kind: "absent" },
-    },
-  };
-}
-
-/** What newFromReturn returns. */
-export type NewFromReturnResult = Readonly<{
-  match: MatchNew;
-  match_expected: ExpectedSource;
-}>;
-
-/**
- * New (New).
- * One run of the use case, from the states of the arguments' types. It requires what `New` requires and writes what it writes; the values the model leaves open are the inputs.
- */
-export function newFromReturn({ parentFunction, parentFunc, parentMod, matchId, matchType, matchNew, matchFunc, matchSelf, matchCrate, matchSuper, matchKind }: Readonly<{ parentFunction: Function; parentFunc: FuncReturn; parentMod: Mod; matchId: MatchId; matchType: string; matchNew: string; matchFunc: string; matchSelf: string; matchCrate: string; matchSuper: string; matchKind: Kind }>): Result<NewFromReturnResult, NewError> {
-  return {
-    ok: true,
-    value: {
-      match: {
-        kind: "New",
-        id: matchId,
-        type: matchType,
-        default: 0,
-        new: matchNew,
-        func: matchFunc,
-        self: matchSelf,
-        crate: matchCrate,
-        super: matchSuper,
-        kind_: matchKind,
-        function_id: parentFunction.id,
-        func_id: parentFunc.id,
-        mod_id: parentMod.id,
-      },
-      match_expected: { kind: "absent" },
-    },
-  };
-}
-
-/** What newFromFunc returns. */
-export type NewFromFuncResult = Readonly<{
-  match: MatchNew;
-  match_expected: ExpectedSource;
-}>;
-
-/**
- * New (New).
- * One run of the use case, from the states of the arguments' types. It requires what `New` requires and writes what it writes; the values the model leaves open are the inputs.
- */
-export function newFromFunc({ parentFunction, parentFunc, parentMod, matchId, matchType, matchNew, matchFunc, matchSelf, matchCrate, matchSuper, matchKind }: Readonly<{ parentFunction: Function; parentFunc: FuncFunc; parentMod: Mod; matchId: MatchId; matchType: string; matchNew: string; matchFunc: string; matchSelf: string; matchCrate: string; matchSuper: string; matchKind: Kind }>): Result<NewFromFuncResult, NewError> {
+export function new_({ parentFunction, parentFunc, parentMod, matchId, matchType, matchNew, matchFunc, matchSelf, matchCrate, matchSuper, matchKind }: Readonly<{ parentFunction: Function; parentFunc: Func; parentMod: Mod; matchId: MatchId; matchType: string; matchNew: string; matchFunc: string; matchSelf: string; matchCrate: string; matchSuper: string; matchKind: Kind }>): Result<NewResult, NewError> {
   return {
     ok: true,
     value: {
@@ -1373,23 +1305,6 @@ export function runClass({ func }: Readonly<{ func: Func }>): Result<ClassOutcom
   return { ok: false, error: { kind: "NotEnabled", usecase: "Class" } };
 }
 
-/** What runNew returns when the use case runs. */
-export type NewOutcome = NewFromNewResult | NewFromReturnResult | NewFromFuncResult;
-
-/** Runs New from whatever states its rows are in: the transition function of those states, or NotEnabled. */
-export function runNew({ parentFunction, parentFunc, parentMod, matchId, matchType, matchNew, matchFunc, matchSelf, matchCrate, matchSuper, matchKind }: Readonly<{ parentFunction: Function; parentFunc: Func; parentMod: Mod; matchId: MatchId; matchType: string; matchNew: string; matchFunc: string; matchSelf: string; matchCrate: string; matchSuper: string; matchKind: Kind }>): Result<NewOutcome, NewError> {
-  if (parentFunc.kind === "New") {
-    return newFromNew({ parentFunction, parentFunc, parentMod, matchId, matchType, matchNew, matchFunc, matchSelf, matchCrate, matchSuper, matchKind });
-  }
-  if (parentFunc.kind === "Return") {
-    return newFromReturn({ parentFunction, parentFunc, parentMod, matchId, matchType, matchNew, matchFunc, matchSelf, matchCrate, matchSuper, matchKind });
-  }
-  if (parentFunc.kind === "Func") {
-    return newFromFunc({ parentFunction, parentFunc, parentMod, matchId, matchType, matchNew, matchFunc, matchSelf, matchCrate, matchSuper, matchKind });
-  }
-  return { ok: false, error: { kind: "NotEnabled", usecase: "New" } };
-}
-
 // ── Commit: what a result writes ──
 
 /** One row a commit writes, only where the row is still what `expected` names: when it is not, the commit writes nothing and the call is NotEnabled. A put stores the row (inserts it when `expected` is absent, else updates it); a delete removes it. `id` is null for an entity with no primary key. */
@@ -1483,28 +1398,10 @@ export const ClassResult = {
   },
 };
 
-/** The companion of NewFromNewResult. */
-export const NewFromNewResult = {
+/** The companion of NewResult. */
+export const NewResult = {
   /** What a commit of it stores: every row, run mark, and event it writes, in order. */
-  writes: (r: NewFromNewResult): Writes => {
-    const row0 = Match.toRow(r.match);
-    return { usecase: "New", rows: [{ kind: "put", entity: "Match", id: row0.id, row: row0, expected: r.match_expected }], marks: [], events: [] };
-  },
-};
-
-/** The companion of NewFromReturnResult. */
-export const NewFromReturnResult = {
-  /** What a commit of it stores: every row, run mark, and event it writes, in order. */
-  writes: (r: NewFromReturnResult): Writes => {
-    const row0 = Match.toRow(r.match);
-    return { usecase: "New", rows: [{ kind: "put", entity: "Match", id: row0.id, row: row0, expected: r.match_expected }], marks: [], events: [] };
-  },
-};
-
-/** The companion of NewFromFuncResult. */
-export const NewFromFuncResult = {
-  /** What a commit of it stores: every row, run mark, and event it writes, in order. */
-  writes: (r: NewFromFuncResult): Writes => {
+  writes: (r: NewResult): Writes => {
     const row0 = Match.toRow(r.match);
     return { usecase: "New", rows: [{ kind: "put", entity: "Match", id: row0.id, row: row0, expected: r.match_expected }], marks: [], events: [] };
   },
@@ -1579,15 +1476,6 @@ export const ClassOutcome = {
   writes: (r: ClassOutcome): Writes => {
     const row0 = Func.toRow(r.func);
     return { usecase: "Class", rows: [{ kind: "put", entity: "Func", id: row0.id, row: row0, expected: r.func_expected }], marks: [], events: [] };
-  },
-};
-
-/** The companion of NewOutcome. */
-export const NewOutcome = {
-  /** What a commit of it stores: every row, run mark, and event it writes, in order. */
-  writes: (r: NewOutcome): Writes => {
-    const row0 = Match.toRow(r.match);
-    return { usecase: "New", rows: [{ kind: "put", entity: "Match", id: row0.id, row: row0, expected: r.match_expected }], marks: [], events: [] };
   },
 };
 
@@ -1727,8 +1615,8 @@ export type ClassUseCase = {
  */
 export type NewUseCase = {
   /** Runs New (the action New). */
-  readonly prepareNew: (args: Readonly<{ parentFunction: FunctionId; parentFunc: FuncId; parentMod: ModId; matchId: MatchId; matchType: string; matchNew: string; matchFunc: string; matchSelf: string; matchCrate: string; matchSuper: string; matchKind: Kind }>) => Promise<Result<NewOutcome, NewError>>;
-  readonly commitNew: (write: NewOutcome) => Promise<Result<void, NewError>>;
+  readonly prepareNew: (args: Readonly<{ parentFunction: FunctionId; parentFunc: FuncId; parentMod: ModId; matchId: MatchId; matchType: string; matchNew: string; matchFunc: string; matchSelf: string; matchCrate: string; matchSuper: string; matchKind: Kind }>) => Promise<Result<NewResult, NewError>>;
+  readonly commitNew: (write: NewResult) => Promise<Result<void, NewError>>;
 };
 
 /**
@@ -1743,7 +1631,7 @@ export type StaticUseCase = {
   readonly commitStatic: (write: StaticResult) => Promise<Result<void, StaticError>>;
 };
 
-// ── The unimplemented port: extend it to build before every member exists ──
+// ── Unfinished code: what it fails with ──
 
 /**
  * What the members of `UnimplementedConformancePort` reject with: the service has not implemented the call
@@ -1756,6 +1644,8 @@ export class Unimplemented extends globalThis.Error {
     this.name = "Unimplemented";
   }
 }
+
+// ── The unimplemented port: extend it to build before every member exists ──
 
 /**
  * The `prepare*` and `commit*` members of every contract, each rejecting with `Unimplemented`.
@@ -1779,8 +1669,8 @@ export class UnimplementedConformancePort {
   commitType = (_write: TypeOutcome): Promise<Result<void, TypeError>> => Promise.reject(new Unimplemented("commitType"));
   prepareClass = (_args: Readonly<{ func: FuncId }>): Promise<Result<ClassOutcome, ClassError>> => Promise.reject(new Unimplemented("prepareClass"));
   commitClass = (_write: ClassOutcome): Promise<Result<void, ClassError>> => Promise.reject(new Unimplemented("commitClass"));
-  prepareNew = (_args: Readonly<{ parentFunction: FunctionId; parentFunc: FuncId; parentMod: ModId; matchId: MatchId; matchType: string; matchNew: string; matchFunc: string; matchSelf: string; matchCrate: string; matchSuper: string; matchKind: Kind }>): Promise<Result<NewOutcome, NewError>> => Promise.reject(new Unimplemented("prepareNew"));
-  commitNew = (_write: NewOutcome): Promise<Result<void, NewError>> => Promise.reject(new Unimplemented("commitNew"));
+  prepareNew = (_args: Readonly<{ parentFunction: FunctionId; parentFunc: FuncId; parentMod: ModId; matchId: MatchId; matchType: string; matchNew: string; matchFunc: string; matchSelf: string; matchCrate: string; matchSuper: string; matchKind: Kind }>): Promise<Result<NewResult, NewError>> => Promise.reject(new Unimplemented("prepareNew"));
+  commitNew = (_write: NewResult): Promise<Result<void, NewError>> => Promise.reject(new Unimplemented("commitNew"));
   prepareStatic = (_args: Readonly<{ function_: FunctionId; functionDefault: string }>): Promise<Result<StaticResult, StaticError>> => Promise.reject(new Unimplemented("prepareStatic"));
   commitStatic = (_write: StaticResult): Promise<Result<void, StaticError>> => Promise.reject(new Unimplemented("commitStatic"));
 }

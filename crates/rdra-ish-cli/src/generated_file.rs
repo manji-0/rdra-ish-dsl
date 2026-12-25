@@ -59,7 +59,7 @@ pub(crate) const COMMAND_LINE: &str =
 /// The settings `check --code` generates the files of `[code.<table>]` with.
 pub(crate) fn table_settings(table: &str) -> String {
     format!(
-        "the settings of [code.{table}] in rdra.toml (paths, service, module, package, new, conformance_states, seal, skeletons, async, serde)"
+        "the settings of [code.{table}] in rdra.toml (paths, service, module, package, new, conformance_states, seal, skeletons, stores, async, serde)"
     )
 }
 

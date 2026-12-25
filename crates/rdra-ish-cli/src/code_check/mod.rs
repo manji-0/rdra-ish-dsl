@@ -11,7 +11,7 @@ mod ledger;
 pub(crate) mod map;
 mod rust;
 pub(crate) mod skeletons;
-mod ts;
+pub(crate) mod ts;
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -1175,6 +1175,7 @@ pub(crate) fn run(
         }
         let extra = generated_extra(backend.as_ref(), &t);
         generated_files.push(t.path(target.code_file()));
+        generated_files.extend(target.harness.as_ref().map(|p| t.path(p)));
         generated_files.extend(target.traces.as_ref().map(|p| t.path(p)));
         generated_files.extend(extra.iter().map(|(p, _)| t.path(p)));
         let stale = fresh(&t, &extra)?;
@@ -1335,6 +1336,11 @@ fn fresh(t: &Target<'_>, extra: &[(PathBuf, String)]) -> Result<usize> {
     let mut fresh = vec![compare(&t.path(t.target.code_file()), |p| {
         check_code(p, &t.generated.code, hash, &settings)
     })?];
+    if let (Some(path), Some(text)) = (&t.target.harness, &t.generated.harness) {
+        fresh.push(compare(&t.path(path), |p| {
+            check_code(p, text, hash, &settings)
+        })?);
+    }
     if let (Some(path), Some((text, _))) = (&t.target.traces, &t.generated.traces) {
         fresh.push(compare(&t.path(path), |p| {
             check_traces(p, text, hash, &settings)

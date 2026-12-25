@@ -22,7 +22,7 @@ pub(super) fn member(entity: &str) -> String {
 }
 
 /// `by<Column>`, the lookup by `column`.
-fn finder(column: &str) -> String {
+pub(super) fn finder(column: &str) -> String {
     format!("by{}", type_ident(column))
 }
 
@@ -149,6 +149,14 @@ pub(super) fn store_members(e: &EntityStore<'_>) -> Vec<Member> {
         &[("row", row.clone())],
         "boolean",
     ));
+    if e.numbers {
+        out.push(Member::new(
+            "An id no row has and no deleted one had, for a new row the service gives none.",
+            "nextId",
+            &[],
+            id,
+        ));
+    }
     let with_from = |first: (&'static str, String)| -> Vec<(&'static str, String)> {
         std::iter::once(first).chain(from_param(e)).collect()
     };
@@ -409,7 +417,12 @@ fn print_action(
         )));
         out.push_str(&format!("export type {values_ty} = Readonly<{{\n"));
         for ((name, ty), arg) in value_args(a).iter().zip(super::value_docs(a)) {
-            out.push_str(&format!("  /** {arg} */\n  {name}: {ty};\n"));
+            let ty = if (a.numbered.iter()).any(|n| local(n.input) == *name) {
+                format!("?: {ty} | undefined")
+            } else {
+                format!(": {ty}")
+            };
+            out.push_str(&format!("  /** {arg} */\n  {name}{ty};\n"));
         }
         out.push_str("}>;\n\n");
     }
@@ -560,6 +573,15 @@ fn prepare_body(
             format!("  if (allow !== undefined) {{\n    const $allowed = await allow({context}, stores);\n    if (!$allowed.ok) {{\n      return $allowed;\n    }}\n  }}\n")
         });
 
+    for n in &a.numbered {
+        let value = local(n.input);
+        let at = format!("${value}");
+        b.push_str(&format!(
+            "  let {at} = $given.value.{value};\n  if ({at} === undefined) {{\n    const next = await stores.{}.nextId();\n    if (!next.ok) {{\n      return $storeFailed({usecase}, next.error);\n    }}\n    {at} = next.value;\n  }}\n",
+            member(n.entity)
+        ));
+    }
+
     // The core, by the names its parameters have.
     let dispatcher = (domain.dispatchers.iter()).find(|d| d.name == format!("Run{}", m.name));
     let (core, core_params) = match dispatcher {
@@ -579,6 +601,8 @@ fn prepare_body(
                     string_literal(&decl.usecase),
                     decl.step
                 )
+            } else if (a.numbered.iter()).any(|x| local(x.input) == n) {
+                format!("${n}")
             } else if given.iter().any(|(g, _)| *g == n) {
                 format!("$given.value.{n}")
             } else if m.event.as_ref().is_some_and(|e| local(&e.name) == n) {
@@ -720,6 +744,7 @@ fn print_lists(
 fn print_service_port(domain: &DomainModel, service: &Service<'_>, out: &mut String) {
     let [db, test_db, port] = ["Db", "TestDb", "ServicePort"].map(|n| name(domain, n));
     let writes_ty = writes::name(domain, "Writes");
+    out.push_str(super::TESTS);
     out.push_str(&doc1(
         "A database the tests may empty. Never give it one that holds data to keep.",
     ));
@@ -906,6 +931,13 @@ fn print_check(domain: &DomainModel, service: &Service<'_>, out: &mut String) {
             ),
             None => ("[]".to_string(), "() => \"\"".to_string(), String::new()),
         };
+        let number = match key.column().filter(|_| e.numbers) {
+            Some(f) => format!(
+                "async (s, r) => {{\n      const next = await {at}.nextId();\n      return next.ok ? {{ ok: true, value: {{ ...r, {}: next.value }} }} : next;\n    }}",
+                property(&f.wire)
+            ),
+            None => "null".to_string(),
+        };
         let from_name = if e.sum.is_some() { ", from" } else { "" };
         let update = if e.update {
             format!("(s, r{from_name}) => {at}.update(r{from})")
@@ -935,7 +967,7 @@ fn print_check(domain: &DomainModel, service: &Service<'_>, out: &mut String) {
             })
             .collect();
         out.push_str(&format!(
-            "  await $checkStore<{}, E>(db, wrong, {{\n    entity: {},\n    rows: rows.{}.filter((r) => {valid}),\n    text: (r) => JSON.stringify([{}]),\n    rekey: (r, k) => ({{ ...r, {} }}),\n    states: {states},\n    state: {state},\n    load: (s, r) => {at}.load({id}),\n    all: (s) => {at}.all(),\n    insert: (s, r) => {at}.insert(r),\n    update: {update},\n    delete: {delete},\n    finders: [{}],\n  }});\n",
+            "  await $checkStore<{}, E>(db, wrong, {{\n    entity: {},\n    rows: rows.{}.filter((r) => {valid}),\n    text: (r) => JSON.stringify([{}]),\n    rekey: (r, k) => ({{ ...r, {} }}),\n    states: {states},\n    state: {state},\n    load: (s, r) => {at}.load({id}),\n    all: (s) => {at}.all(),\n    insert: (s, r) => {at}.insert(r),\n    number: {number},\n    update: {update},\n    delete: {delete},\n    finders: [{}],\n  }});\n",
             e.port.ty,
             string_literal(&e.port.entity),
             property(&e.port.field),
@@ -960,6 +992,8 @@ type $StoreCheck<Row, E> = Readonly<{
   load: (stores: @Stores<E>, row: Row) => Promise<Result<Row | null, E>>;
   all: (stores: @Stores<E>) => Promise<Result<readonly Row[], E>>;
   insert: (stores: @Stores<E>, row: Row) => Promise<Result<boolean, E>>;
+  /** `row` with an id the store numbers. */
+  number: ((stores: @Stores<E>, row: Row) => Promise<Result<Row, E>>) | null;
   update: ((stores: @Stores<E>, row: Row, from: string) => Promise<Result<boolean, E>>) | null;
   delete: ((stores: @Stores<E>, row: Row, from: string) => Promise<Result<boolean, E>>) | null;
   finders: readonly Readonly<{ name: string; value: (row: Row) => unknown; find: (stores: @Stores<E>, row: Row) => Promise<Result<readonly Row[], E>> }>[];
@@ -996,6 +1030,15 @@ async function $checkStore<Row, E>(db: @TestDb<E>, wrong: string[], c: $StoreChe
     await step("insert", (s) => c.insert(s, row), String, "true");
     await holds("after insert", row, row);
     await step("insert of the same id", (s) => c.insert(s, row), String, "false");
+    const { number } = c;
+    /** Runs `then` on `row` with an id the store numbers. */
+    const numbered = async <T>(s: @Stores<E>, then: (row: Row) => Promise<Result<T, E>>): Promise<Result<T, E>> => {
+      const r = number === null ? ({ ok: true, value: row } as const) : await number(s, row);
+      return r.ok ? then(r.value) : r;
+    };
+    if (number !== null) {
+      await step("load of the next id", (s) => numbered(s, (r) => c.load(s, r)), one, "no row");
+    }
     const next = c.rows[(i + 1) % c.rows.length];
     if (c.update !== null && next !== undefined) {
       const update = c.update;
@@ -1022,6 +1065,9 @@ async function $checkStore<Row, E>(db: @TestDb<E>, wrong: string[], c: $StoreChe
       await holds("after delete", null, row);
       await step("delete of an absent row", (s) => remove(s, row, at), String, "false");
       await step("insert of a deleted row's id", (s) => c.insert(s, row), String, "false");
+      if (number !== null) {
+        await step("insert of the next id after a delete", (s) => numbered(s, (r) => c.insert(s, r)), String, "true");
+      }
     }
   }
   const [first] = c.rows;
