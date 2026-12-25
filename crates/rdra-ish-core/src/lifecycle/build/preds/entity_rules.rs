@@ -9,10 +9,10 @@ use crate::lifecycle::types::{
     Action, ActionOrigin, At, Birth, CmpOp, Domain, Effect, Guard, GuardWhy, InvText, Invariant,
     ModelRef, ParamRole, Pred, Premise, Rhs, Site, Term, Value, VarId, VarKind,
 };
-use crate::lifecycle::EntId;
+use crate::lifecycle::{EntId, UncheckedKind, UncheckedReason, UncheckedSet};
 use crate::model::{
-    CmpRhs, CountBound, EntityCondition, EntityKey, ForeignKey, Min, RefAction, UniqueSource,
-    UseCaseKey,
+    CmpRhs, ColumnType, CountBound, EntityCondition, EntityKey, ForeignKey, Min, RefAction,
+    UniqueSource, UseCaseKey,
 };
 
 impl Builder<'_> {
@@ -547,8 +547,18 @@ impl Builder<'_> {
     /// Two present rows of one entity that agree on every var of `vars` break it. A row whose
     /// var of a null-capable domain is null agrees with none, as SQL's NULLs are distinct.
     /// Two rows exist only above one instance per entity, which the bounds say, so at one the
-    /// rule has no premise to miss.
-    fn push_unique(&mut self, name: String, e: EntId, vars: &[VarId], text: InvText, site: Site) {
+    /// rule has no premise to miss. With a `marker`, the entity's `@soft_delete` column, a row
+    /// it marks as deleted (a `Bool` that is not `false`, another column that is not null)
+    /// agrees with none either.
+    fn push_unique(
+        &mut self,
+        name: String,
+        e: EntId,
+        vars: &[VarId],
+        marker: Option<VarId>,
+        text: InvText,
+        site: Site,
+    ) {
         let index = |b| Term::Index(At::Bound(b));
         let slot = |var, b| Term::Slot {
             var,
@@ -572,6 +582,14 @@ impl Builder<'_> {
                 })
                 .map(|&v| Pred::Cmp(slot(v, 0), CmpOp::Eq, Term::Lit(Value::NULL))),
         );
+        if let Some(marker) = marker {
+            let domain = &self.ts.vars[marker.index()].domain;
+            let live = match domain {
+                Domain::Bool | Domain::NullableBool => domain.of_bool(false),
+                _ => Value::NULL,
+            };
+            apart.extend([0, 1].map(|b| Pred::Cmp(slot(marker, b), CmpOp::Ne, Term::Lit(live))));
+        }
         let premises = match self.ts.slots(e) {
             1 => Vec::new(),
             _ => vec![premise(
@@ -610,7 +628,7 @@ impl Builder<'_> {
                 role,
             };
             let site = Site::new(ModelRef::Relation(fk.relation), &fk.site);
-            self.push_unique(name, self.ent_of[&fk.child], &[owner], text, site);
+            self.push_unique(name, self.ent_of[&fk.child], &[owner], None, text, site);
         }
     }
 
@@ -618,9 +636,11 @@ impl Builder<'_> {
     /// by value: a single `@unique` column, a `@unique(a, b)`, an N:M junction's pair of
     /// keys, and a primary key (`SemanticModel::primary_key_is_checkable`). A key column reads
     /// as its key's owner, so a set must hold every column of the key. A set with a column held
-    /// as null or present only, or with none, is the database's to check; so is a declared set
-    /// on an entity with a `@soft_delete` column, whose index covers only live rows; and a set
-    /// that is a 1:1 key already has `Unique_{child}_{role}`.
+    /// as null or present only, or with none, is the database's to check; and a set that is a
+    /// 1:1 key already has `Unique_{child}_{role}`. A declared set on an entity with a
+    /// `@soft_delete` column holds among the live rows (`SemanticModel::live_marker`), as the
+    /// partial index the SQL export makes does. Pre-existing rows no step writes the set of
+    /// stay as the database holds them, so a declared set over them gives no rule.
     ///
     /// A primary key covers the soft-deleted rows too, so it is checked there, and it gives no
     /// second rule beside a set over the same columns. It is checked only where some use case
@@ -632,7 +652,6 @@ impl Builder<'_> {
         keys.sort_by_key(|&(_, e)| e);
         for (ek, e) in keys {
             let entity = &model.entities[ek];
-            let soft_delete = entity.columns.iter().any(|c| c.is_soft_delete);
             let singles = entity
                 .columns
                 .iter()
@@ -644,14 +663,15 @@ impl Builder<'_> {
                     .into_iter()
                     .map(|u| (u.columns, Some(u.source))),
             );
-            let primary = (self.ts.entities[e.index()].birth == Birth::Created
-                && model.primary_key_is_checkable(ek))
-            .then(|| (entity.primary_key.clone(), None));
+            let created = self.ts.entities[e.index()].birth == Birth::Created;
+            let primary = (created && model.primary_key_is_checkable(ek))
+                .then(|| (entity.primary_key.clone(), None));
+            let primary_columns = primary.as_ref().map(|(columns, _)| columns.clone());
+            self.unchecked_key(ek, created);
             let mut held: Vec<Vec<VarId>> = Vec::new();
             for (columns, source) in sets.chain(primary).collect::<Vec<_>>() {
                 let site = match source {
                     Some(UniqueSource::OneToOne(_)) => continue,
-                    Some(UniqueSource::Declared) if soft_delete => continue,
                     Some(UniqueSource::Declared) | None => Site::bare(ModelRef::Column {
                         entity: ek,
                         column: columns[0].clone(),
@@ -662,6 +682,12 @@ impl Builder<'_> {
                     }
                 };
                 let Some(vars) = self.unique_set_vars(ek, e, &columns) else {
+                    let kind = match source {
+                        None => UncheckedKind::PrimaryKey,
+                        Some(_) => UncheckedKind::Unique,
+                    };
+                    let reason = self.unheld_reason(ek, &columns);
+                    self.unchecked(ek, kind, &columns, reason);
                     continue;
                 };
                 let one_to_one = |&v: &VarId| {
@@ -674,6 +700,31 @@ impl Builder<'_> {
                 {
                     continue;
                 }
+                let written = |a: &Action| {
+                    a.effects.iter().any(|eff| match eff {
+                        Effect::Assign { var, .. }
+                        | Effect::Transition { var, .. }
+                        | Effect::Choose { var, .. } => vars.contains(var),
+                        _ => false,
+                    })
+                };
+                if !created
+                    && source == Some(UniqueSource::Declared)
+                    && !self.ts.actions.iter().any(written)
+                {
+                    let reason = UncheckedReason::RowsNotCreated;
+                    self.unchecked(ek, UncheckedKind::Unique, &columns, reason);
+                    continue;
+                }
+                // A checked primary key over the same columns covers every row.
+                let keyed = primary_columns.as_ref().is_some_and(|key| {
+                    key.len() == columns.len() && key.iter().all(|c| columns.contains(c))
+                });
+                let marker = match source {
+                    Some(UniqueSource::Declared) if !keyed => model.live_marker(ek, &columns),
+                    _ => None,
+                };
+                let marker = marker.and_then(|c| self.col_var.get(&(e, c.name.clone())).copied());
                 let mut set = vars.clone();
                 set.sort_unstable();
                 if source.is_none() && held.contains(&set) {
@@ -684,9 +735,78 @@ impl Builder<'_> {
                     entity: entity.id.clone(),
                     columns: columns.join(", "),
                 };
-                self.push_unique(name, e, &vars, text, site);
+                self.push_unique(name, e, &vars, marker, text, site);
             }
         }
+    }
+
+    /// Lists the primary key of `ek` when it is not a set `unique_columns` checks: it holds a
+    /// number or a `String`, or no use case creates the rows. A 1:1 key has a rule of its own,
+    /// and a key over the columns of a `@unique` set is that set's.
+    fn unchecked_key(&mut self, ek: EntityKey, created: bool) {
+        let model = self.model;
+        let key = &model.entities[ek].primary_key;
+        let same = |set: &[String]| set.len() == key.len() && set.iter().all(|c| key.contains(c));
+        let one_to_one = model.foreign_keys().any(|(_, fk)| {
+            let columns: Vec<String> = fk.columns.iter().map(|(c, _)| c.clone()).collect();
+            fk.child == ek && fk.unique() && same(&columns)
+        });
+        if key.is_empty() || one_to_one || model.unique_keys(ek).iter().any(|u| same(&u.columns)) {
+            return;
+        }
+        let reason = match (model.primary_key_is_checkable(ek), created) {
+            (true, true) => return,
+            (true, false) => UncheckedReason::RowsNotCreated,
+            (false, _) => match self.unheld_reason(ek, key) {
+                UncheckedReason::UnreadNumber => UncheckedReason::KeyNumber,
+                reason => reason,
+            },
+        };
+        self.unchecked(ek, UncheckedKind::PrimaryKey, key, reason);
+    }
+
+    /// Why the lifecycle holds no value for `columns`: the first of a `String` column, a number
+    /// or a date, and a foreign key whose other columns the set leaves out.
+    fn unheld_reason(&self, ek: EntityKey, columns: &[String]) -> UncheckedReason {
+        let types = || {
+            let declared = self.model.entities[ek].columns.iter();
+            declared
+                .filter(|c| columns.contains(&c.name))
+                .filter(|c| self.model.column_fk(ek, &c.name).is_none())
+                .map(|c| &c.col_type)
+        };
+        let numeric = |t: &ColumnType| {
+            matches!(
+                t,
+                ColumnType::Int
+                    | ColumnType::Money
+                    | ColumnType::Decimal
+                    | ColumnType::Date
+                    | ColumnType::DateTime
+            )
+        };
+        if types().any(|t| *t == ColumnType::String) {
+            UncheckedReason::StringColumn
+        } else if types().any(numeric) {
+            UncheckedReason::UnreadNumber
+        } else {
+            UncheckedReason::PartOfKey
+        }
+    }
+
+    fn unchecked(
+        &mut self,
+        ek: EntityKey,
+        kind: UncheckedKind,
+        columns: &[String],
+        reason: UncheckedReason,
+    ) {
+        self.unchecked.push(UncheckedSet {
+            reason,
+            kind,
+            columns: columns.to_vec(),
+            entity: self.model.entities[ek].id.clone(),
+        });
     }
 
     /// The vars that hold the values of `columns`, each once, or `None` when one is not held

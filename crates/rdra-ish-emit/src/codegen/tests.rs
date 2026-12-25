@@ -1927,3 +1927,73 @@ creates(LogApi, Log)
         ["CheckoutCartMark2", "CheckoutPayMark2"]
     );
 }
+
+/// A step after the first that creates a row starts the run's mark on it: only a row an earlier
+/// step wrote has one to advance.
+#[test]
+fn a_mark_put_names_the_step_the_row_is_at() {
+    let text = generated_from(SPLIT_SRC, "split.rdra", Lang::TypeScript);
+    let step2 = text
+        .split("export const Checkout2Result")
+        .nth(1)
+        .and_then(|t| t.split("\n};\n").next())
+        .expect("the writes of step 2");
+    for mark in [
+        "entity: \"Cart\", id: r.cart_mark.id, step: 2 }, from: 1 }",
+        "entity: \"Pay\", id: r.pay_mark.id, step: 2 }, from: null }",
+    ] {
+        assert!(step2.contains(mark), "{mark}\n{step2}");
+    }
+}
+
+/// Three transactions: the cart is written, the payment created, the log created.
+const SPLIT_SRC: &str = r#"
+entity Cart "cart" {
+  id: Int @pk
+  st: Enum(open, paid) @default(open) @end(paid)
+}
+entity Pay "payment" {
+  id: Int @pk
+  st: Enum(new, ok) @default(new) @end(ok)
+}
+entity Log "log" { id: Int @pk }
+relate(Pay, Cart, N:1)
+relate(Log, Pay, N:1)
+api CartApi "cart"
+api PayApi "payment"
+api LogApi "log"
+usecase Open "open"
+creates(Open, Cart)
+usecase Checkout "check out"
+invokes(Checkout, CartApi)
+updates(CartApi, Cart)
+transitions(Checkout, Cart.st, open -> paid)
+invokes(Checkout, PayApi)
+creates(PayApi, Pay)
+invokes(Checkout, LogApi)
+creates(LogApi, Log)
+"#;
+
+/// An entity with a key to itself has two rows in the traces, so that a row's parent can be
+/// another; and one row again when the cap stops the BFS over two.
+#[test]
+fn the_traces_link_a_row_to_another_of_its_entity() {
+    let src = r#"
+entity Task "T" { id: Int @pk }
+relate(Task, Task, N:1).optional()
+usecase Add "a"
+creates(Add, Task)
+usecase Nest "n"
+links(Nest, Task, Task)
+"#;
+    let model = model_from(src);
+    let domain = build_with(&model, Some(CAPS), true, &|_| None).expect("builds");
+    let two = conformance::traces(&model, &domain, conformance::DEFAULT_STATES, &[]).unwrap();
+    assert!(two.complete);
+    assert_eq!(two.more_rows, " (Task=2)");
+    assert!(two.text.contains(" Nest 1 2\n"), "{}", two.text);
+    let one = conformance::traces(&model, &domain, two.explored - 1, &[]).unwrap();
+    assert!(one.complete);
+    assert_eq!(one.more_rows, "");
+    assert!(one.text.contains(" Nest 1 1\n"), "{}", one.text);
+}

@@ -41,6 +41,7 @@ mod trace;
 #[cfg(test)]
 mod ts_dump;
 mod types;
+mod unchecked;
 mod view;
 mod vouch;
 mod work;
@@ -71,7 +72,7 @@ pub use findings::{
 pub use guards::{GuardDeps, GuardKind, GuardSubject};
 pub use havoc::{HavocCut, HavocGroup, HavocSplit};
 pub use lasso::{Fairness, LassoReplay, Loop, Unfair};
-pub use live::{LiveRun, OnSet};
+pub use live::{LiveHolds, LiveRun, OnSet};
 pub use reduce::{
     Asks, ClassMove, ClassTable, Divergence, Fold, FoldKey, NoClassTable, QuotientCache, Reduction,
     Step, CLASS_TABLE_CAP,
@@ -97,6 +98,7 @@ pub use types::{
     ModelRef, Numbers, Param, ParamRole, Pred, Property, Reach, Rhs, Site, Start, Term, Value,
     VarDecl, VarId, VarKind,
 };
+pub use unchecked::{UncheckedKind, UncheckedReason, UncheckedSet};
 pub use view::{
     AbstractValue, AxisKind, EntityStateResult, Provenance, ReachablePattern, StateAxis,
     StatePattern,
@@ -115,6 +117,8 @@ pub struct Built {
     pub diags: Vec<Diag>,
     /// The targets the scope answers; errors it defers are here, not in `diags`.
     pub selection: Selection,
+    /// The declared unique sets and primary keys that give no rule, sorted.
+    pub unchecked: Vec<UncheckedSet>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -18,7 +18,7 @@ func (s *runStore) WriteMark(_ context.Context, w domain.MarkWrite) (bool, error
 	if i >= 0 {
 		at = s.marks[i].Step
 	}
-	if w.Delete && at != w.Mark.Step || !w.Delete && at != w.Mark.Step-1 {
+	if at != w.From {
 		return false, nil
 	}
 	if i >= 0 {

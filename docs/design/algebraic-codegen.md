@@ -913,16 +913,18 @@ each type has one case per entity, per run mark, or per event:
 | The id of a row of any entity | `enum StoredId { Order(OrderId), .. }` | `StoredId` interface, which every id type implements | in `RowWrite` |
 | A row write | `enum RowWrite { Put { id, row, expected }, Delete { id, expected } }` | `struct RowWrite { Entity, Id, Row, Delete, Expected }` | union on `kind` and `entity`: `{ kind: "put"; entity: "Order"; id: OrderId; row: OrderRow; expected } \| ..` |
 | A run mark: use case, entity, id, step | `enum RunMark { OpenSettlementClaim { id, step }, .. }` | `struct RunMark { UseCase, Entity, Id, Step }` | union `{ usecase; entity; id; step }` |
-| A mark write | `enum MarkWrite { Put(RunMark), Delete(RunMark) }` | `struct MarkWrite { Mark, Delete }` | `{ kind: "put" \| "delete"; mark: RunMark }` |
+| A mark write | `enum MarkWrite { Put { mark, from }, Delete { mark, from } }` | `struct MarkWrite { Mark, From, Delete }` | `{ kind: "put" \| "delete"; mark: RunMark; from: number \| null }` |
 | An event of any type | `enum RaisedEvent { EvShipped(EvShipped), .. }` | `RaisedEvent` interface, which every event struct implements | union of the event types |
 | What one commit stores | `struct Writes { usecase, rows, marks, events }` | `struct Writes { UseCase, Rows, Marks, Events }` | `Writes = { usecase, rows, marks, events }` |
 
 A put stores the row: it inserts the row when `expected` is `Absent`, and otherwise updates
 it where the row is still `expected`. A delete removes the row where it is still `expected`.
 An entity with no primary key has no id. Its `StoredId` case holds nothing (Go: `Id` is
-nil, TypeScript: `id: null`), because the result cannot name the row. A mark put with step 1 inserts the mark, and the row must have
-no mark of that use case (rule 3). A mark put with a later step advances the row's mark from
-the step before. A mark delete removes the mark at the step named. The run ends on that row.
+nil, TypeScript: `id: null`), because the result cannot name the row. A mark put stores the
+mark, and a mark delete removes it: the run ends on that row. Each names in `from` the step
+the row's mark must be at. A row an earlier step of the run wrote is at the step before. A row
+this step writes first has no mark of that use case (rule 3), so `from` is empty, whether this
+is step 1 or a later one.
 
 **The accessor.** Every result type and every outcome type of a dispatcher returns its
 `Writes`. Rust has the trait `IntoWrites` (`fn into_writes(self) -> Writes`). Go has the
@@ -944,7 +946,7 @@ function then writes a `Writes` in order and stops at the first conditional writ
 matches nothing:
 
 - `write_row(RowWrite) -> bool`: false when the row is not `expected`.
-- `write_mark(MarkWrite) -> bool`: false when the mark is not what the step needs.
+- `write_mark(MarkWrite) -> bool`: false when the row's mark is not at `from`.
 - `record_event(RaisedEvent)`.
 
 Each operation can fail with the store's own error. The helper is `commit_writes(store,

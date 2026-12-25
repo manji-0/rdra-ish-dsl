@@ -16,7 +16,7 @@ use rdra_ish_core::lifecycle::{Bounds, InvKind, Invariant, ModelRef, Scope, Tran
 use rdra_ish_core::model::{
     ArithExpr, ArithOperand, CheckExpr, CmpOpModel, CmpRhs, ColumnType, ComparisonProp, DefaultFn,
     DerivedExpr, EffectValue, Entity, EntityCondition, EntityKey, ForeignKey, IdGeneration,
-    ModelColumn, RefAction, RuleRef, SemanticModel, UniqueSource,
+    ModelColumn, RefAction, RuleRef, SemanticModel,
 };
 use rdra_ish_syntax::ast::ArithOp;
 
@@ -279,7 +279,7 @@ impl<'m> Script<'m> {
             lines.push(format!("PRIMARY KEY ({})", idents(&entity.primary_key)));
         }
         for unique in self.unique_sets(key, entity) {
-            if self.live_predicate(key, entity, &unique).is_none() {
+            if self.live_predicate(key, &unique).is_none() {
                 lines.push(format!("UNIQUE ({})", idents(&unique)));
             }
         }
@@ -457,7 +457,7 @@ impl<'m> Script<'m> {
         }
         let mut live = Vec::new();
         for unique in self.unique_sets(key, entity) {
-            match self.live_predicate(key, entity, &unique) {
+            match self.live_predicate(key, &unique) {
                 // A partial index does not hold every row, so it covers no foreign key.
                 Some(pred) => live.push(format!(
                     "CREATE UNIQUE INDEX {} ON {} ({}) WHERE {pred};",
@@ -505,30 +505,8 @@ impl<'m> Script<'m> {
     /// not deleted: the condition a partial unique index keeps them by. `None` for a key a
     /// relate makes (1:1, junction) or one a foreign key references, which hold over every
     /// row, and on an entity without the marker.
-    fn live_predicate(&self, key: EntityKey, entity: &Entity, set: &[String]) -> Option<String> {
-        let marker = entity.columns.iter().find(|c| c.is_soft_delete)?;
-        let made_by_relate =
-            self.model.foreign_keys().any(|(_, fk)| {
-                fk.child == key && fk.unique() && same_set(&fk_child_columns(fk), set)
-            }) || self
-                .model
-                .unique_keys(key)
-                .iter()
-                .any(|u| same_set(&u.columns, set) && u.source != UniqueSource::Declared);
-        let referenced = self.model.foreign_keys().any(|(_, fk)| {
-            fk.parent == key
-                && same_set(
-                    &fk.columns
-                        .iter()
-                        .map(|(_, p)| p.clone())
-                        .collect::<Vec<_>>(),
-                    set,
-                )
-        });
-        if made_by_relate || referenced {
-            return None;
-        }
-        live_condition(marker)
+    fn live_predicate(&self, key: EntityKey, set: &[String]) -> Option<String> {
+        self.model.live_marker(key, set).and_then(live_condition)
     }
 
     // ── Foreign keys ────────────────────────────────────────────────────────
@@ -1021,10 +999,6 @@ fn inv_text(inv: &Invariant) -> String {
             cap,
         } => format!("{event} has at most {cap} raises pending for {usecase}"),
     }
-}
-
-fn fk_child_columns(fk: &ForeignKey) -> Vec<String> {
-    fk.columns.iter().map(|(c, _)| c.clone()).collect()
 }
 
 fn join_notes(note: Option<String>, more: String) -> String {

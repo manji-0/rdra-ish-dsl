@@ -8,7 +8,7 @@ use crate::prove::{ProofRun, ProofStatus, RuleResult};
 use crate::state_findings::{Finding, Instances};
 use crate::tlc_output::Outcome;
 use rdra_ish_core::lifecycle::{
-    refined::Form, Bounds, Scope, Severity, Tally, Target, TransitionSystem,
+    refined::Form, Bounds, Scope, Severity, Tally, Target, TransitionSystem, UncheckedSet,
 };
 use rdra_ish_core::{fingerprint, ResolvedProgram, SemanticModel};
 use serde::Serialize;
@@ -31,6 +31,27 @@ pub(super) struct VerifyJsonReport {
     pub(super) checks: Vec<Check>,
     pub(super) undecided: Vec<String>,
     violations: Vec<Violation>,
+    /// The declared unique sets and primary keys the run checks no rule for; `null` in a
+    /// scoped run, which does not look.
+    pub(super) unchecked_sets: Option<Vec<UncheckedJson>>,
+}
+
+#[derive(Serialize)]
+pub(super) struct UncheckedJson {
+    #[serde(flatten)]
+    set: UncheckedSet,
+    text: &'static str,
+}
+
+impl UncheckedJson {
+    pub(super) fn list(sets: &[UncheckedSet]) -> Vec<Self> {
+        (sets.iter().cloned())
+            .map(|set| Self {
+                text: set.reason.text(),
+                set,
+            })
+            .collect()
+    }
 }
 
 #[derive(Serialize)]
@@ -215,6 +236,7 @@ impl VerifyJsonReport {
             checks: Vec::new(),
             undecided: Vec::new(),
             violations: Vec::new(),
+            unchecked_sets: None,
         }
     }
 

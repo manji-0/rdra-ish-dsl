@@ -46,6 +46,9 @@
 - The [compatibility contract](docs/compatibility.md#the-rust-and-go-types-of-codegen) covers
   the types `codegen` prints in Rust and Go: scalars, ids, value sets, state types and rows, as
   it covered them in TypeScript. The functions and contracts stay experimental.
+- `verify` lists the `@unique` sets and primary keys it does not check, with the reason, under
+  `left to the database:` and in `--format json` as `unchecked_sets`: one with a `String` column,
+  or `id: Int @pk`, used to go without a word. No verdict and no exit code changes.
 
 ### Changed
 
@@ -68,6 +71,12 @@
   parameter to each method and passes it to its store's client. The transition functions and
   dispatchers are as they were. A local name the generator derives as `ctx` or `by` is now
   `ctx_` or `by_`.
+- **Breaking for a service with a `CommitStore` and a split use case.** `MarkWrite` names in `from`
+  (Go: `From`) the step the row's run mark must be at; empty (`None`, `null`, 0) means no mark. A
+  store used to work the step out from the mark's own, as its comment said, and so refused a step
+  after the first that writes a row for the first time, such as one that creates it. `write_mark`
+  now compares the row's mark with `from`, for a put and a delete alike. In Rust the cases are
+  `Put { mark, from }` and `Delete { mark, from }`.
 - **Breaking for a model with a foreign key over several columns.** A column of such a key now
   has the type the parent's column has: where `Grade(student, course)` names `Enrollment`, whose
   own key names `Student` and `Course`, they are a `StudentId` and a `CourseId`, not a number
@@ -88,12 +97,32 @@
   guard each use case that writes the key, such as with `.none(Booking.slot == am)` on the parent
   it binds, or relate the row `1:1` when its key is its parent's. A key with a number or a
   `String` is still left to the database.
+- `verify` checks a `@unique` set on an entity with a `@soft_delete` column among the live rows,
+  as the partial index of the SQL export does, and a `@unique` variation column that no rule
+  names. Both used to be left out without a word, so a model that can hold two such rows now
+  fails; guard each use case that writes the set. A `@unique` set that no use case writes, on an
+  entity that no use case creates, gives no rule any more: it used to fail before any step.
 - `verify` checks the certificate of the symbolic engine's set of a sub-lifecycle too, before it
   reduces a cone by it, as it did of a cone's set. A set that fails, a bug of the engine, leaves
   the sub-lifecycle to explicit exploration (#873).
 
+- `verify` decides a large lifecycle once where it used to decide it twice in a row: when the
+  engine takes a cone unreduced, the entity checks and an `eventually` or `leads_to` that holds
+  now use the answer that chose it. The output is unchanged.
+
 ### Fixed
 
+- `check`, `states`, `verify` and the TLA+ export took a created row as its own parent on a key
+  from an entity to itself (`relate(Folder, Folder, N:1).optional()`), and let `links` join a row
+  only to itself. So `1..*:1` and a `1:1` self key held in every model. A created row now starts
+  unlinked, or belongs to the row an earlier step of its run wrote, `links` and `relinks` bind
+  any present row, and an update needs no row that is its own parent. On a mandatory self key no
+  use case can create the first row, which the `Runs_*` warning says: write `.optional()`.
+- `codegen` compiles for an entity whose key to itself adopts a column declared before the primary
+  key (`.key(alias_of)`). The stores took that column for the row's id.
+- The conformance traces of a model that relates an entity to itself now have two rows of that
+  entity, so they link a row to another. They had one, whose parent could only be itself, so a
+  service that wrote a row's own id as its parent passed.
 - `codegen` output compiles for a model whose names the output uses itself. In Go, a parameter
   named after an entity `Error`, `Context` or `Db` hid what the function names, and so did a column
   `row`. In TypeScript, columns `int` and `string` hid the parsers' helpers. A TypeScript type

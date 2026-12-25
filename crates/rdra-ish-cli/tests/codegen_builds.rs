@@ -44,6 +44,7 @@ fn models() -> Vec<String> {
     models
         .push("crates/rdra-ish-cli/tests/fixtures/codegen/composite_foreign_key.rdra".to_string());
     models.push("crates/rdra-ish-cli/tests/fixtures/codegen/hidden_names.rdra".to_string());
+    models.push("crates/rdra-ish-cli/tests/fixtures/codegen/self_key.rdra".to_string());
     models
 }
 

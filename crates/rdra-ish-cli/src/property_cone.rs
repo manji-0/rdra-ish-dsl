@@ -31,7 +31,7 @@
 //! (docs/formal-verification.md, "WF_vars(Next) on a reduced cone").
 
 use rdra_ish_core::lifecycle::{
-    Asks, Caps, ClassCut, Cone, LtlKind, QuotientCache, TransitionSystem,
+    Caps, ClassCut, Cone, LiveHolds, LtlKind, QuotientCache, TransitionSystem,
 };
 use rdra_ish_emit::tla::{PrintMode, TlaBundle};
 
@@ -49,6 +49,9 @@ pub struct PropertyCone {
     /// `index` again when nothing reduces.
     pub reduced: TransitionSystem,
     pub reduced_index: usize,
+    /// The symbolic engine showed that the property holds on `reduced`, under `under`'s caps:
+    /// the `Plain` run's answer.
+    pub holds: Option<LiveHolds>,
     pub kind: LtlKind,
     /// Why a counterexample of the cone may be no behavior of the whole model, when it may:
     /// an action of the cone creates an entity the cone does not count (`Why::FreesSlots`),
@@ -138,7 +141,7 @@ impl PropertyCone {
         // holds every write counts every slot and reads every mark, and the `WfNext` run's
         // `ok` needs no caveat.
         debug_assert!(!whole || inexact.is_none());
-        let reduced = ts.cone_for(&cone, Asks::Property(i), caps, quotients);
+        let (reduced, holds) = ts.property_cone_for(&cone, i, caps, quotients);
         let reduced_index = reduced
             .properties()
             .iter()
@@ -153,6 +156,7 @@ impl PropertyCone {
             lumped,
             reduced,
             reduced_index,
+            holds,
         }
     }
 
