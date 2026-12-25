@@ -1,12 +1,13 @@
-//! What a command may use in memory (`--memory`, else `memory` in `rdra.toml`, else the
-//! command's default), the caps `check` and the generators explore at, and how `verify`
-//! splits its memory between BFS and the TLC runs.
+//! What a command may use in memory: no limit, or the one `--memory` or `memory` in `rdra.toml`
+//! gives, past which it ends (`memory_watch`); the caps the generators explore at; and how
+//! `verify` splits its memory between its own process and the TLC runs.
 
 use anyhow::{bail, Result};
 use rdra_ish_core::lifecycle::{Bounds, Caps};
 use rdra_ish_core::memory::{MemoryPool, MemorySize};
 use rdra_ish_core::project::Manifest;
 
+use crate::memory_watch::watch;
 use crate::tlc_env::{xmx, Heap};
 
 const MIB: u64 = 1 << 20;
@@ -25,8 +26,8 @@ pub(crate) enum Budgeted {
 }
 
 impl Budgeted {
-    /// How to raise the limit, named in the message of a run that stops at it.
-    pub(crate) fn raise(self) -> &'static str {
+    /// How to raise the limit, named in the message of a run that passed it.
+    fn raise(self) -> &'static str {
         match self {
             Budgeted::Check => "--memory or `memory` under [check] in rdra.toml",
             Budgeted::Generators => "`memory` under [check] in rdra.toml",
@@ -35,61 +36,66 @@ impl Budgeted {
     }
 }
 
-/// `--memory`, else the manifest's `memory` for the command, else the command's default.
+/// `--memory`, else the manifest's `memory` for the command, else no limit.
 pub(crate) fn memory_limit(
     flag: Option<MemorySize>,
     manifest: Option<&Manifest>,
     command: Budgeted,
-) -> MemorySize {
+) -> Option<MemorySize> {
     let section = manifest.map(|m| match command {
         Budgeted::Check | Budgeted::Generators => &m.check,
         Budgeted::Verify => &m.verify,
     });
     flag.or(section.and_then(|s| s.memory))
-        .unwrap_or(match command {
-            Budgeted::Check | Budgeted::Generators => MemorySize::CHECK,
-            Budgeted::Verify => MemorySize::VERIFY,
-        })
 }
 
-/// `caps` with every run charged to one pool of `command`'s memory limit.
-pub(crate) fn charged(
-    caps: Caps,
-    flag: Option<MemorySize>,
-    manifest: Option<&Manifest>,
-    command: Budgeted,
-) -> Caps {
-    caps.charged_to(MemoryPool::for_command(
-        memory_limit(flag, manifest, command),
-        command.raise(),
-    ))
+/// Has the process end once it holds more than `command`'s memory limit, when it has one.
+pub(crate) fn enforce(flag: Option<MemorySize>, manifest: Option<&Manifest>, command: Budgeted) {
+    if let Some(limit) = memory_limit(flag, manifest, command) {
+        watch(limit, move |held| {
+            over_limit(limit, None, held, command.raise())
+        });
+    }
+}
+
+/// What a run that passed `limit` says before it ends, holding `held` bytes. `own` is the
+/// process's part of the limit, when TLC has the rest.
+fn over_limit(limit: MemorySize, own: Option<MemorySize>, held: u64, raise: &str) -> String {
+    let own = own.map_or(String::new(), |own| {
+        format!(" ({own} of it for this process, the rest for TLC)")
+    });
+    format!(
+        "error: memory limit {limit} reached{own}: the process holds {}MiB, so the run ended without a result; raise it with {raise}, or leave it out for no limit",
+        held.div_ceil(MIB)
+    )
 }
 
 /// What the generators explore at: the caps `check` runs at by default, at the bounds the
-/// generators run at (`Bounds::STATES`), so no state cap and the memory of `[check]`. A model
-/// `check` passes at its defaults explores the same here.
+/// generators run at (`Bounds::STATES`), so no state cap, under the memory limit of `[check]`
+/// (`enforce`). A model `check` passes at its defaults explores the same here.
 pub(crate) fn generator_caps(manifest: Option<&Manifest>) -> Caps {
-    charged(
-        Caps::for_instances(Bounds::STATES.instances.get().into()),
-        None,
-        manifest,
-        Budgeted::Generators,
-    )
+    enforce(None, manifest, Budgeted::Generators);
+    Caps::for_instances(Bounds::STATES.instances.get().into()).charged_to(MemoryPool::unlimited())
 }
+
+/// What TLC's runs share when no limit is given: a JVM's heap needs a size, and the runs that
+/// go at once are queued by theirs.
+const TLC_MEMORY: MemorySize = MemorySize::gib(20);
 
 /// The least heap a TLC run gets. TLC checks a small cone in 32 MiB; a `--memory` that
 /// leaves no BFS beside this much is refused.
 const LEAST_HEAP: u64 = 64 * MIB;
 
-/// How `verify` spends its memory. Without `--with-tlc` BFS holds all of it. With it, while
-/// BFS, the proof, and the TLC cone runs go side by side, the cone runs hold half, or
-/// `LEAST_HEAP` when half is less, and BFS the rest; the TLC whole-model runs come after BFS
-/// has let go, so they may take all of it.
+/// How `verify` spends its memory. Without `--with-tlc` its process may hold all of the limit.
+/// With it, while BFS, the proof, and the TLC cone runs go side by side, the cone runs hold
+/// half, or `LEAST_HEAP` when half is less, and the process the rest; the TLC whole-model runs
+/// come after BFS has let go, so they may take all of it. With no limit the process has none,
+/// and TLC's runs share `TLC_MEMORY` the same way.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct VerifySplit {
-    pub(crate) limit: MemorySize,
-    /// What the BFS state stores may hold at once.
-    pub(crate) bfs: MemorySize,
+    limit: Option<MemorySize>,
+    /// What this process may hold; `None` with no limit.
+    own: Option<MemorySize>,
     /// What the TLC cone runs going at once may hold: their `-Xmx` and `JVM_OVERHEAD` each.
     pub(crate) cones: u64,
     /// What the whole-model runs going at once may hold, counted the same way.
@@ -97,29 +103,44 @@ pub(crate) struct VerifySplit {
 }
 
 impl VerifySplit {
-    pub(crate) fn of(limit: MemorySize, with_tlc: bool) -> Result<Self> {
-        let bytes = limit.bytes();
+    pub(crate) fn of(limit: Option<MemorySize>, with_tlc: bool) -> Result<Self> {
         if !with_tlc {
             return Ok(VerifySplit {
                 limit,
-                bfs: limit,
+                own: limit,
                 cones: 0,
                 wholes: 0,
             });
         }
+        let bytes = limit.unwrap_or(TLC_MEMORY).bytes();
         let cones = (bytes - bytes / 2).max(LEAST_HEAP);
-        let Some(bfs) = MemorySize::from_bytes(bytes.saturating_sub(cones)) else {
+        let own = MemorySize::from_bytes(bytes.saturating_sub(cones));
+        if let (Some(limit), None) = (limit, own) {
             bail!(
                 "--memory {limit} is too small for verify: a TLC run takes {}, and BFS needs some beside it",
                 MemorySize::from_bytes(LEAST_HEAP).expect("not zero")
             );
-        };
+        }
         Ok(VerifySplit {
             limit,
-            bfs,
+            own: limit.and(own),
             cones,
             wholes: bytes,
         })
+    }
+
+    /// Has the process end once it holds more than its part of the limit, when there is one.
+    pub(crate) fn enforce(self) {
+        if let (Some(limit), Some(own)) = (self.limit, self.own) {
+            let part = (own != limit).then_some(own);
+            watch(own, move |held| {
+                let raise = Budgeted::Verify.raise();
+                format!(
+                    "{}\nresult: tool_error",
+                    over_limit(limit, part, held, raise)
+                )
+            });
+        }
     }
 }
 
@@ -201,13 +222,13 @@ impl TlcHeap {
             |bytes: u64| MemorySize::from_bytes(bytes).map_or("0B".to_string(), |s| s.to_string());
         let flag = xmx(need);
         let note = format!(
-            "not run: needs a {} heap, more than the {} TLC has of --memory",
+            "not run: needs a {} heap, more than TLC's share of {}",
             size(need),
             size(share)
         );
         let report = format!(
-            "not run: {module}.tla is {:.1} MB, and TLC needs about 512 MiB of heap per MiB of module, so {}; TLC's runs have {} of --memory\n\
-             hint: TLC would run out of memory; raise --memory (TLC's cone runs get half of it, a whole-model run all of it), or set the heap with RDRA_TLC_HEAP={flag} or JAVA_TOOL_OPTIONS=-Xmx{flag}",
+            "not run: {module}.tla is {:.1} MB, and TLC needs about 512 MiB of heap per MiB of module, so {}; TLC's runs have {}\n\
+             hint: TLC would run out of memory; raise --memory (TLC's cone runs get half of it, a whole-model run all of it; 20GiB when it is not given), or set the heap with RDRA_TLC_HEAP={flag} or JAVA_TOOL_OPTIONS=-Xmx{flag}",
             module_bytes as f64 / 1e6,
             size(need),
             size(share),
@@ -284,7 +305,7 @@ mod tests {
     }
 
     #[test]
-    fn the_flag_beats_the_manifest_which_beats_the_default() {
+    fn the_flag_beats_the_manifest_and_neither_is_no_limit() {
         let both = manifest(Some("1GiB"), Some("2GiB"));
         let neither = manifest(None, None);
         for (flag, m, command, want) in [
@@ -292,15 +313,14 @@ mod tests {
             (Some("512MiB"), Some(&both), Budgeted::Verify, "512MiB"),
             (None, Some(&both), Budgeted::Check, "1GiB"),
             (None, Some(&both), Budgeted::Verify, "2GiB"),
-            (None, Some(&neither), Budgeted::Check, "6GiB"),
-            (None, Some(&neither), Budgeted::Verify, "20GiB"),
-            (None, None, Budgeted::Check, "6GiB"),
-            (None, None, Budgeted::Verify, "20GiB"),
             (None, Some(&both), Budgeted::Generators, "1GiB"),
-            (None, None, Budgeted::Generators, "6GiB"),
+            (None, Some(&neither), Budgeted::Check, "none"),
+            (None, Some(&neither), Budgeted::Verify, "none"),
+            (None, None, Budgeted::Generators, "none"),
         ] {
             let got = memory_limit(flag.map(size), m, command);
-            assert_eq!(got.to_string(), want, "{flag:?} {command:?}");
+            let got = got.map_or("none".to_string(), |limit| limit.to_string());
+            assert_eq!(got, want, "{flag:?} {command:?}");
         }
     }
 
@@ -311,8 +331,8 @@ mod tests {
     /// gets 4 GiB.
     #[test]
     fn the_heap_follows_the_module_in_whole_gib_above_the_kind_default() {
-        let split = VerifySplit::of(MemorySize::VERIFY, true).unwrap();
-        assert_eq!(split.bfs.to_string(), "10GiB");
+        let split = VerifySplit::of(None, true).unwrap();
+        assert_eq!((split.own, split.cones), (None, 10 * GIB));
         let cone = |bytes: u64| TlcHeap::of(bytes, Heap::Cone, split.cones, None);
         assert_eq!(cone(0), TlcHeap::Sized(GIB));
         assert_eq!(cone(94 * 1024), TlcHeap::Sized(GIB));
@@ -331,12 +351,12 @@ mod tests {
     /// default does not runs at the share, as before.
     #[test]
     fn a_module_past_the_share_gets_no_run_and_a_small_share_shrinks_the_default() {
-        let split = VerifySplit::of(MemorySize::VERIFY, true).unwrap();
+        let split = VerifySplit::of(None, true).unwrap();
         assert_eq!(
             TlcHeap::of(20 * MB + 1, Heap::Cone, split.cones, None),
             TlcHeap::OverShare { need: 11 * GIB }
         );
-        let split = VerifySplit::of(size("1GiB"), true).unwrap();
+        let split = VerifySplit::of(Some(size("1GiB")), true).unwrap();
         assert_eq!(
             TlcHeap::of(50 * 1024, Heap::Cone, split.cones, None),
             TlcHeap::Sized(GIB / 2)
@@ -349,8 +369,8 @@ mod tests {
             TlcHeap::of(2 * MB, Heap::Cone, split.cones, None),
             TlcHeap::OverShare { need: GIB }
         );
-        let split = VerifySplit::of(size("80MiB"), true).unwrap();
-        assert_eq!(split.bfs.to_string(), "16MiB");
+        let split = VerifySplit::of(Some(size("80MiB")), true).unwrap();
+        assert_eq!(split.own, Some(size("16MiB")));
         assert_eq!(
             TlcHeap::of(1024, Heap::Cone, split.cones, None),
             TlcHeap::Sized(64 * MIB)
@@ -363,10 +383,10 @@ mod tests {
         let (note, report) = TlcHeap::over_share("Cone_Big", 16_800_000, 9 * GIB, 8 * GIB);
         assert_eq!(
             note,
-            "not run: needs a 9GiB heap, more than the 8GiB TLC has of --memory"
+            "not run: needs a 9GiB heap, more than TLC's share of 8GiB"
         );
         assert!(
-            report.starts_with("not run: Cone_Big.tla is 16.8 MB, and TLC needs about 512 MiB of heap per MiB of module, so 9GiB; TLC's runs have 8GiB of --memory\nhint: "),
+            report.starts_with("not run: Cone_Big.tla is 16.8 MB, and TLC needs about 512 MiB of heap per MiB of module, so 9GiB; TLC's runs have 8GiB\nhint: "),
             "{report}"
         );
         assert!(
@@ -378,7 +398,7 @@ mod tests {
     /// The heap the user names is kept whatever the module and the share, and never doubled.
     #[test]
     fn a_heap_the_user_names_is_kept_and_not_doubled() {
-        let split = VerifySplit::of(MemorySize::VERIFY, true).unwrap();
+        let split = VerifySplit::of(None, true).unwrap();
         for bytes in [1024, 7_600_000, 64 * MB] {
             let heap = TlcHeap::of(bytes, Heap::Cone, split.cones, Some(32 * GIB));
             assert_eq!(heap, TlcHeap::User(32 * GIB));
@@ -456,23 +476,19 @@ mod tests {
 
     #[test]
     fn verify_refuses_a_budget_too_small_for_one_tlc_run() {
-        let err = VerifySplit::of(size("64MiB"), true)
+        let err = VerifySplit::of(Some(size("64MiB")), true)
             .unwrap_err()
             .to_string();
         assert!(err.contains("a TLC run takes 64MiB"), "{err}");
-        assert_eq!(
-            VerifySplit::of(size("65MiB"), true)
-                .unwrap()
-                .bfs
-                .to_string(),
-            "1MiB"
-        );
+        let split = VerifySplit::of(Some(size("65MiB")), true).unwrap();
+        assert_eq!(split.own, Some(size("1MiB")));
     }
 
     /// Without `--with-tlc` no TLC run takes a share, so a budget too small for one is fine.
     #[test]
-    fn without_tlc_bfs_holds_the_whole_budget() {
-        let split = VerifySplit::of(size("64MiB"), false).unwrap();
-        assert_eq!(split.bfs.to_string(), "64MiB");
+    fn without_tlc_the_process_holds_the_whole_limit() {
+        let split = VerifySplit::of(Some(size("64MiB")), false).unwrap();
+        assert_eq!(split.own, Some(size("64MiB")));
+        assert_eq!(VerifySplit::of(None, false).unwrap().own, None);
     }
 }

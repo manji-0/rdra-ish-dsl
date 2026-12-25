@@ -15,6 +15,7 @@ use super::tlc::{clean_up, tlc_command};
 use super::tlc_tool::Tlc;
 use crate::export::Modules;
 use crate::memory::{tlc_workers, TlcHeap};
+use crate::memory_watch::Listed;
 use crate::tlc_env::{current_user_heap, Heap, Jit};
 use crate::tlc_output::{
     out_of_memory, readback_failed, Banner, InvariantScan, Outcome, READBACK_HINT,
@@ -403,6 +404,7 @@ fn scan_run(
         .stdin(Stdio::null())
         .spawn()
         .with_context(|| format!("failed to execute {}", tlc.display()))?;
+    let listed = Listed::of(&child);
     let mut stderr = child.stderr.take().expect("piped");
     let err = std::thread::spawn(move || {
         let mut text = String::new();
@@ -430,6 +432,7 @@ fn scan_run(
         tail.push_back(line);
     }
     child.wait().context("failed to wait for TLC")?;
+    drop(listed);
     let err = err.join().unwrap_or_default();
     clean_up(dir, module);
     tlc.read_banner(&banner);

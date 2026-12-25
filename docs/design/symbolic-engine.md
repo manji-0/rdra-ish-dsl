@@ -24,6 +24,14 @@ milliseconds. This note defines a symbolic engine that computes each cone's reac
 that way and decides the cone's checks from the set. It also gives the order in which to
 build the engine.
 
+> **`--memory` since 2026-12-25.** This document was written when `--memory` was the room of the
+> pool every run of a command shared. It is now a hard limit on the process that no run reads, with
+> no default ([Memory limit](../cli-reference.md#memory-limit)). Where the text routes a run by
+> what `--memory` leaves BFS, a command now takes 10 GiB of store (`fit.rs::BFS_BYTES`, half of
+> `verify`'s former default), and "at the memory limit" applies only to a pool with a limit: the
+> language server's and an escalated run's. The pool of a command's runs counts what they hold
+> and refuses nothing.
+
 ## Contents
 
 - [Why](#why)
@@ -1147,8 +1155,8 @@ no sample does, would print `not decided` where the engine certifies a decision,
 reader too wide), the cone runs explicitly again and stops as before. Under
 `RDRA_ISH_SYMBOLIC_STATS` the engine's second line carries `guard=off at=memory_limit`. Where
 the explicit run stops must not depend on the runs beside it: the entity pass runs a crowded
-cone again with its own room (`run_cones`), and the safety pass sends a cone to the engine only
-after its run alone (`Caps::alone`) stops at the limit. A `shadow` build has no twin there, as
+cone again with its own room (`run_cones`). The safety pass did so too until no command's pool
+had a limit. A `shadow` build has no twin there, as
 explicit BFS stopped (`symbolic_readers` counts it as stopped).
 `RDRA_ISH_SYMBOLIC_BFS_BYTES` sets the store the rule lets explicit BFS take, to send a
 guard-stopped cone whose store passes `--memory` down this path.

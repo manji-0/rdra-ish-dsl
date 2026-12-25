@@ -15,6 +15,7 @@ mod lifecycle_gate;
 mod list_output;
 mod load;
 mod memory;
+mod memory_watch;
 mod next;
 pub mod panic_report;
 mod paths;
@@ -36,7 +37,7 @@ use export::run_export;
 use fmt_cmd::run_fmt;
 use list_output::format_lint_issues;
 use load::{deny_deprecated, eprint_diagnostic, load_clean};
-use memory::{charged, memory_limit, Budgeted};
+use memory::{enforce, memory_limit, Budgeted};
 use rdra_ish_core::lifecycle::{FindingTally, Severity};
 use rdra_ish_core::{collect_rdra_files, load_project, Project};
 use rdra_ish_core::{lint_issues, LintSeverity, RdraError};
@@ -173,12 +174,8 @@ where
             let scope = scope.resolve(&model)?;
             // Same severity as `states` (fail-closed on caps and violated constraints).
             let bounds = bounds.bounds(&model, manifest.as_ref())?;
-            let caps = charged(
-                caps.caps(&bounds),
-                caps.memory,
-                manifest.as_ref(),
-                Budgeted::Check,
-            );
+            enforce(caps.memory, manifest.as_ref(), Budgeted::Check);
+            let caps = caps.caps(&bounds);
             let lifecycle = state_findings(&program, &model, &scope, bounds.clone(), caps);
             eprintln!("{}", lifecycle.bounds);
             for diag in rdra_ish_core::consistency_diagnostics(&model) {
@@ -546,6 +543,7 @@ where
             }
             let work = work.or(manifest.as_ref().and_then(|m| m.verify.work));
             let memory = memory::VerifySplit::of(memory, with_tlc)?;
+            memory.enforce();
             let scope = scope.resolve(&model)?;
             let bounds = export::verify_bounds(
                 (instance_count, &instances, int_range_max),

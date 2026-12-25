@@ -167,7 +167,7 @@ impl End {
         ]
     }
 
-    /// Findings a cone stopped at the state cap or the memory limit left.
+    /// Findings a cone stopped at the state cap left.
     fn capped(&self) -> usize {
         self.bfs.capped + self.explored.capped + self.safety.capped + self.temporal.capped
     }
@@ -211,12 +211,12 @@ impl End {
         // The work budget is named only when it is why a cone was left open.
         let (one_capped, many_capped) = match self.over_work() {
             true => (
-                "finding a cone stopped at the symbolic engine's work budget (--work), the state cap or the memory limit left",
-                "findings a cone stopped at the symbolic engine's work budget (--work), the state cap or the memory limit left",
+                "finding a cone stopped at the symbolic engine's work budget (--work) or the state cap left",
+                "findings a cone stopped at the symbolic engine's work budget (--work) or the state cap left",
             ),
             false => (
-                "finding a cone stopped at the state cap or the memory limit left",
-                "findings a cone stopped at the state cap or the memory limit left",
+                "finding a cone stopped at the state cap left",
+                "findings a cone stopped at the state cap left",
             ),
         };
         let open = [

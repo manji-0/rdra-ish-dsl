@@ -2007,9 +2007,9 @@ Under `--instances E=k`, `n` gives each entity's own count, not a maximum over t
 entities
 (`cli/tests/prove_cli.rs::escalation_names_each_entitys_instances_under_per_entity_bounds`).
 
-**Memory.** Each escalated run is charged to `pool.with_room(min(pool.left(), GROWTH × peak))`, and one that decides nothing there runs again in `pool.with_room(min(pool.left(), FLOOR))` when that is more (`cli/src/verify/escalate.rs::rooms`)
-(`core-root/memory.rs::MemoryPool::with_room`), with `GROWTH = 20`, `FLOOR` 16 MiB, and `peak` the store the rule's cone, or the cone that covers it, held at `β`, or, when its symbolic set decided it, the store explicit BFS would hold there as `symbolic/fit.rs::Room::explicit_store` models it;
-`verify` always gives BFS a pool (`cli/src/verify/mod.rs` charges its caps to `MemoryPool::share_of`), so the
+**Memory.** Each escalated run is charged to `pool.with_room(min(MOST, GROWTH × peak))`, and one that decides nothing there runs again in `pool.with_room(min(MOST, FLOOR))` when that is more (`cli/src/verify/escalate.rs::rooms`)
+(`core-root/memory.rs::MemoryPool::with_room`), with `MOST` 20 GiB, `GROWTH = 20`, `FLOOR` 16 MiB, and `peak` the store the rule's cone, or the cone that covers it, held at `β`, or, when its symbolic set decided it, the store explicit BFS would hold there as `symbolic/fit.rs::Room::explicit_store` models it;
+`verify` always gives BFS a pool (`cli/src/verify/mod.rs` charges its caps to `MemoryPool::unlimited`), so the
 arm without a pool (`_ => caps`) does not occur under `verify`. The bound is on the run's BFS state stores, a child pool of
 BFS's share: the reduction's run of `S` draws on the same child pool
 (`reduce/partition.rs` runs it under the caps it is given, with `without_views`, and checks it
@@ -2057,26 +2057,28 @@ size, and decides each
 `always`, `eventually` and `leads_to` there, never a state rule or `after` assertion, so
 it tests the claim for properties only. U, for safety cones:
 `cli/tests/prove_cli.rs::a_proof_leaves_an_after_assert_and_a_state_cap_undecided` (with z3)
-shows (2): a cone stopped by the memory limit and one stopped by a state cap print
+shows (2): a cone BFS cannot finish and one stopped by a state cap print
 `not decided`, though z3 proves their rules. (1) for a safety cone stopped at a cap rests on
 the code path alone; D: `cli/tests/verify_cli.rs::a_safety_cone_stops_once_every_check_on_it_has_failed` (with TLC)
 (main only) checks a counterexample from a run that stopped early, once every check on it
 failed, against TLC's whole run, which is a stop of another kind.
 
-**A26 (what the memory limit bounds).** The limit is charged by the BFS state stores, the
+**A26 (what the memory limit bounds).** The memory limit is that of a pool: the language
+server's, an escalated run's, or that of an explicit run under `symbolic/fit.rs::Room::capped`.
+Nothing in a run reads the CLI's `--memory`, past which the process ends with no result, and the pool of a command's runs refuses
+nothing (`MemoryPool::unlimited`). A pool is charged by the BFS state stores, the
 symbolic engine's structures ([native.md](./native.md#cones-decided-from-a-symbolic-set), N23),
 the quotient cache's entries and held runs of `S` (`reduce/cache.rs`),
-the predecessor lists of a plain run's deadlock check with the columns and marks it holds
-beside them, and, under `--with-tlc`, the TLC heaps. That deadlock check takes its share only when the run's pool
+and the predecessor lists of a plain run's deadlock check with the columns and marks it holds
+beside them. That deadlock check takes its share only when the run's pool
 has that much left (`findings.rs::TransitionSystem::backward_bytes`,
 `explore/graph.rs::Graph::hold`): with less left it sweeps the run's own moves from the last
 state to the first until a sweep marks no state (`findings.rs::leave_sweeping`), builds no
 list, and holds its bytes per state outside the pool. The other passes over a finished graph
 (liveness, `can_reach`, the explicit partition, and the closure check's unpacked copy
 of the stored states, `explore/closure.rs`), the lift, z3, and what N23 lists as not
-charged of the engine are not charged, so a run's resident memory can pass the limit. This
-is a statement of scope, not a guarantee, and
-formal-verification.md, "Memory, state caps, and threads", says that runs were measured past the limit.
+charged of the engine are not charged, so a run's resident memory can pass the pool's limit. This
+is a statement of scope, not a guarantee.
 Evidence: for the scope, none beyond the reading of the code named above and the guide. That the
 deadlock check finds the same deadlocks, traces and states by its sweeps as by the lists:
 `core/tests/deadlock.rs::a_full_pool_reads_the_same_deadlocks_without_the_predecessors`, and

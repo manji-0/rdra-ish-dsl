@@ -362,7 +362,7 @@ minor release.
   own for one. A lemma no cone holds and the proof leaves unproved is `not decided`, but one
   a cone holds and that only fails at two instances can pass `verify`. Do not mark a rule the
   model must keep as a lemma. With z3 found, the proof also bears on the verdict:
-  it decides a cone the memory limit stopped (`decided by proof`), and an unproved rule's
+  it decides a cone neither engine can finish (`decided by proof`), and an unproved rule's
   escalation can fail the run with a counterexample at more instances than the `bounds:`
   line prints. `--no-prove` gives the verdict of the printed bounds alone.
 - **The `certify:` line of `verify --certify`.** Its form, and the size up to which a system
@@ -376,8 +376,8 @@ minor release.
 
 <!-- constrained-by ./formal-verification.md#approximations-and-limitations -->
 Every result holds within the bounds its `bounds:` line prints: the instances per entity,
-the Int range, the state cap (none unless `--max-states` gives one), and the memory limit.
-A release may change a default bound, cap, or memory limit. That is not a breaking
+the Int range, and the state cap (none unless `--max-states` gives one).
+A release may change a default bound or cap. That is not a breaking
 change, and the changelog records it. A result that changes for a model within the same
 printed bounds is a breaking change, unless it fixes a bug that the changelog names.
 
@@ -386,10 +386,10 @@ instead of relying on the defaults: `--instance-count`, `--int-range-max`,
 `--max-patterns`, and `--max-states` for `check`, `states`, and `verify`. The default of
 `--max-patterns` follows `--instance-count` in `check` and `states`; it caps only a run that
 builds an entity view, and no run of `verify` builds one. `--max-states` has no default. The [Bounds](./state-derivation.md#bounds) table lists each
-command's defaults. The [memory limit](./cli-reference.md#memory-limit) (`--memory`) can
-leave a cone undecided as `--max-states` does, and so can the
-[work budget](./cli-reference.md#work-budget) (`--work`); the memory limit's count of a cone's bytes is the same on
-every machine, but a release may change it.
+command's defaults. The [work budget](./cli-reference.md#work-budget) (`--work`) can leave a cone
+undecided as `--max-states` does. The [memory limit](./cli-reference.md#memory-limit)
+(`--memory`, none by default) changes no result: a run that passes it ends with an error. How
+much memory a run takes may change in any release.
 [Known verification gaps](./formal-verification.md#known-verification-gaps) lists what the
 bounds leave unchecked.
 

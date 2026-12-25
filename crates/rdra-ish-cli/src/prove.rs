@@ -417,7 +417,7 @@ pub(crate) fn run_proof(
     if let (Some(why), true, true) = (&unchecked, proof.faults.is_empty(), proof.proved() > 0) {
         out!(
             text,
-            "note: {why}, so the proof decides no cone BFS left open at the memory limit"
+            "note: {why}, so the proof decides no cone BFS could not finish"
         );
     }
     for loose in &proof.loose {
