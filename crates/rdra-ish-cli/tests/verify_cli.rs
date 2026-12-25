@@ -841,6 +841,15 @@ fn verify_lists_the_unique_sets_it_does_not_check() {
     assert!(json(&scope)["unchecked_sets"].is_null());
     write("rank2: Enum(a, b) @pk", "Enum(a, b)");
     assert!(!run(&[]).contains("left to the database"));
+    // A key issued to each row is on a line of its own, outside the count.
+    write("id: Int @pk @generated(identity)", "Int");
+    let text = run(&[]);
+    assert!(
+        text.contains("\nissued by @generated, taken as unique: @pk(id) of Member\n"),
+        "{text}"
+    );
+    assert!(!text.contains("left to the database"), "{text}");
+    assert_eq!(json(&[])["unchecked_sets"][0]["reason"], "issued");
 }
 
 #[test]

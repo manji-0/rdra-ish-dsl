@@ -23,7 +23,7 @@ relation, and whether a relation crosses systems.
 
    | Annotation | Meaning |
    |---|---|
-   | `@pk`, `@pk(a, b)` | Primary key; a composite one is a valid `relate` target. One over foreign key, Enum, Bool, or variation columns is checked as a unique set (below) where a use case creates the entity |
+   | `@pk`, `@pk(a, b)` | Primary key; a composite one is a valid `relate` target. Write `id: Int @pk @generated(identity)` for a key the system issues. One over foreign key, Enum, Bool, or variation columns, or numbers each creating use case sets to a literal, is checked as a unique set (below) where a use case creates the entity |
    | `@unique`, `@unique(a, b)` | Unique set, checked as `Unique_<Entity>_<columns>` (below) |
    | `@index`, `@index(a, b)` | Index for a read shape; with a direction or over some rows, the statement `index(E, a, b.desc).where(c == v)` |
    | `@check(expr)` | Invariant `Check_<Entity>_<column>_<n>`; a created row must meet it, so give a `@default` or a creating `sets` |
@@ -32,7 +32,8 @@ relation, and whether a relation crosses systems.
    | `@end(v)` | An end state: an instance may stay there |
    | `@label("..")`, `@soft_delete`, `@history`, `@tenant` | Display name, soft delete, history, tenant |
    | `@personal`, `@secret` | Personal data; a credential such as a password hash. Not on a key or a lifecycle column; `SensitiveValueUnmarked` names an unmarked column that takes the value |
-   | `@generated(identity\|uuid\|ulid)`, `@default(now())`, `@on_update(now())`, `@version` | Storage detail; `@version` is one `Int` optimistic-lock column |
+   | `@generated(identity\|uuid\|ulid)` | A key issued to each new row; `verify` takes it as unique |
+   | `@default(now())`, `@on_update(now())`, `@version` | Storage detail; `@version` is one `Int` optimistic-lock column |
 
    Give a type the storage detail the schema needs: `String(255)`, `Decimal(10, 2)`,
    `DateTime(tz)` (`InvalidTypeArgs` otherwise); a function on a column of the wrong type is
@@ -61,7 +62,7 @@ relation, and whether a relation crosses systems.
    - `.references(cols)` names a parent unique set other than the primary key
      (`ReferencesNotUnique` when it is not one).
 4. A unique set is checked when the lifecycle holds every column (an Enum, Bool, variation,
-   compared Int, or key), and needs two instances to break. Guard the use case that writes
+   key, or an Int each creating use case sets or that has a `@default`), and needs two instances to break. Guard the use case that writes
    it, such as `holds(AmFree, Room.open == true).none(Booking.slot == am)`. A set with a
    `String` column is left to the database. On a `@soft_delete` entity it holds among live rows.
    For a set over some rows only, write `unique(Lease, person_id).where(status == running)`.

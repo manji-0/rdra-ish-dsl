@@ -9,7 +9,7 @@ variation CardBrand "Card Brand" {
 
 // ── Account ──────────────────────────────────────────────
 entity UserAccount "User Account" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   email: String @unique @personal
   status: Enum(provisioned, active, suspended, deleted) @default(provisioned)
   created_at: DateTime
@@ -18,7 +18,7 @@ entity UserAccount "User Account" {
 
 // ── Personal Information ─────────────────────────────────
 entity PersonalInfo "Personal Information" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   given_name: String @label("Given Name") @personal
   family_name: String @label("Family Name") @personal
   birth_date: Date @null @personal
@@ -27,7 +27,7 @@ entity PersonalInfo "Personal Information" {
 
 // ── Address ──────────────────────────────────────────────
 entity PostalAddress "Postal Address" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   postal_code: String @personal
   prefecture: String @personal
   city: String @personal
@@ -38,7 +38,7 @@ entity PostalAddress "Postal Address" {
 
 // ── Credit Card ──────────────────────────────────────────
 entity CreditCard "Credit Card" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   card_number_hash: String @label("Card Number Hash") @secret
   last4: String @label("Last 4 Digits") @personal
   brand: CardBrand @label("Brand")
@@ -50,7 +50,7 @@ entity CreditCard "Credit Card" {
 
 // ── Password Credential ──────────────────────────────────
 entity PasswordCredential "Password Credential" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   password_hash: String @secret
   salt: String @secret
   algorithm: String @default(argon2id)
@@ -59,7 +59,7 @@ entity PasswordCredential "Password Credential" {
 
 // ── Audit Log ────────────────────────────────────────────
 entity AuditLog "Audit Log" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   action: String @label("Action Type")
   target: String @label("Target")
   performed_at: DateTime

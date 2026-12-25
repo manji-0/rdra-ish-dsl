@@ -305,6 +305,69 @@ fn a_primary_key_with_a_string_or_a_number_is_not_checked() {
     }
 }
 
+/// A number every creating use case sets to a literal is the key the row gets, so two runs share
+/// it. A line number is told apart by its new parent. One creator that does not set it, or sets
+/// it under a condition, leaves the key unknown.
+#[test]
+fn a_primary_key_every_creator_sets_to_a_literal_is_checked() {
+    let ledger = "entity Ledger \"台帳\" { id: Int @pk  open: Bool @default(true) }\n\
+                  usecase Open \"開設\"\ncreates(Open, Ledger)\nsets(Open, Ledger.id == 1)\n";
+    let trace = violation(ledger, "Unique_Ledger_id").expect("violated");
+    assert_eq!(trace.steps.len(), 2, "two Open runs: {trace:?}");
+    // `@generated` says how a key is made where the model does not: a literal still counts.
+    let marked = ledger.replace("@pk", "@pk @generated(identity)");
+    assert!(violation(&marked, "Unique_Ledger_id").is_some());
+
+    let line = "entity Slip \"伝票\" { id: Int @pk }\n\
+                entity Line \"明細\" { slip_id: Int @pk(slip_id, no)  no: Int }\n\
+                relate(Line, Slip, N:1).key(slip_id)\nusecase File \"起票\"\n\
+                creates(File, Slip)\ncreates(File, Line)\nsets(File, Line.no == 1)\n";
+    assert_eq!(unique_rules(line), ["Unique_Line_slip_id_no"]);
+    assert!(violation(line, "Unique_Line_slip_id_no").is_none());
+    let more = format!("{line}usecase Add \"追加\"\ncreates(Add, Line)\nsets(Add, Line.no == 1)\n");
+    assert!(violation(&more, "Unique_Line_slip_id_no").is_some());
+
+    let import = "usecase Import \"取込\"\ncreates(Import, Ledger)\n";
+    assert_eq!(
+        unique_rules(&format!("{ledger}{import}")),
+        Vec::<String>::new()
+    );
+}
+
+/// A `@unique` number that a rule compares and no creating use case sets reads as 0 in every new
+/// row, which is no clash. A `@default`, or a value from each creator, is one.
+#[test]
+fn a_unique_number_no_creator_sets_is_not_checked() {
+    let ticket = |column: &str, more: &str| {
+        format!(
+            "entity Ticket \"券\" {{ id: Int @pk  code: Int {column} }}\n\
+             usecase Draw \"発券\"\ncreates(Draw, Ticket)\nforbidden(Ticket, code > 4)\n{more}"
+        )
+    };
+    assert_eq!(unique_rules(&ticket("@unique", "")), Vec::<String>::new());
+    let set = "sets(Draw, Ticket.code == 2)\n";
+    for src in [ticket("@unique @default(1)", ""), ticket("@unique", set)] {
+        assert!(violation(&src, "Unique_Ticket_code").is_some(), "{src}");
+    }
+    let second = format!("{set}usecase Import \"取込\"\ncreates(Import, Ticket)\n");
+    assert_eq!(
+        unique_rules(&ticket("@unique", &second)),
+        Vec::<String>::new()
+    );
+    // Under a filter, a step that sets the number counts too: the row may enter the filter there.
+    let filtered = "unique(Ticket, code).where(open == true)\n";
+    let column = "open: Bool @default(true)";
+    assert_eq!(
+        unique_rules(&ticket(column, filtered)),
+        Vec::<String>::new()
+    );
+    let number = format!("{filtered}usecase Number \"採番\"\nsets(Number, Ticket.code == 2)\n");
+    assert_eq!(unique_rules(&ticket(column, &number)).len(), 1);
+    // A number issued to each row is told apart whatever else the column says.
+    let issued = "@generated(identity) @default(1) @unique";
+    assert_eq!(unique_rules(&ticket(issued, "")), Vec::<String>::new());
+}
+
 /// Pre-existing rows all start at the base values, so a key over them would break with no
 /// step taken. The database holds them already, so they give no rule.
 #[test]
@@ -327,6 +390,7 @@ fn the_sets_and_keys_that_give_no_rule_are_listed_with_why() {
         entity Day \"曜日\" { day: Enum(mon, tue) @pk  tag: Enum(x, y) @unique  open: Bool }\n\
         entity Member \"会員\" { id: Int @pk  email: String @null @unique  plan: Plan @unique(plan, email)  no: Int @unique  rank: Enum(p, q) @unique }\n\
         entity Stock \"在庫\" { code: String @pk  kind: Enum(m, n) @unique(site_a, kind) }\n\
+        entity Bill \"請求\" { no: Int @generated(identity)  part: String @pk(no, part) }\n\
         entity Tag \"札\" { site_id: Enum(s, t) @pk }\n\
         relate(Stock, Site, N:1)\n\
         usecase Join \"入会\"\ncreates(Join, Member)\ncreates(Join, Stock)\ncreates(Join, Tag)\n\
@@ -355,6 +419,7 @@ fn the_sets_and_keys_that_give_no_rule_are_listed_with_why() {
             "PartOfKey @unique(site_a, kind) Stock",
             "RowsNotCreated @unique(tag) Day",
             "RowsNotCreated @pk(day) Day",
+            "Issued @pk(no, part) Bill",
         ]
     );
     assert_eq!(

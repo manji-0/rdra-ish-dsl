@@ -95,7 +95,7 @@ variation AuditSeverity "監査指摘の重大度" {
 
 // Patient master data
 entity PatientAccount "患者登録" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   medical_record_no: String @unique
   status: Enum(active "有効", inactive "アーカイブ済", merged "統合済") @default(active)
   created_at: DateTime
@@ -103,7 +103,7 @@ entity PatientAccount "患者登録" {
 }
 
 entity PatientProfile "患者基本情報" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   legal_name: String
   preferred_name: String @null
   birth_date: Date
@@ -114,7 +114,7 @@ entity PatientProfile "患者基本情報" {
 
 // 資格確認 that fails (無効, 該当資格なし) is the result of an EligibilityCheck, not a state of the policy.
 entity InsurancePolicy "保険資格" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   payer_name: String
   payer_no: String
   member_no: String
@@ -130,14 +130,14 @@ entity InsurancePolicy "保険資格" {
 // When the system cannot answer, the patient fills in a 被保険者資格申立書
 // (mhlw-2023-online-shikaku-dekinai-baai.txt:36-37), or the hospital uses the システム障害時モード (:80).
 entity EligibilityCheck "資格確認" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   checked_at: DateTime
   result: Enum(pending "照会中", valid "有効", invalid "無効", no_info "該当資格なし", declared "申立書で確認") @default(pending)
   reference_no: String @null
 }
 
 entity ConsentRecord "同意記録" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   consent_type: ConsentType @default(treatment)
   signed_at: DateTime @null
   expires_at: DateTime @null
@@ -145,7 +145,7 @@ entity ConsentRecord "同意記録" {
 }
 
 entity IntakePacket "問診票" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   status: Enum(sent "送付済", completed "回答済", expired "期限切れ") @default(sent)
   sent_at: DateTime @null
   completed_at: DateTime @null
@@ -153,7 +153,7 @@ entity IntakePacket "問診票" {
 
 // Facility and schedule
 entity Provider "医師マスタ" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   license_no: String @unique
   name: String
   specialty: String
@@ -161,20 +161,20 @@ entity Provider "医師マスタ" {
 }
 
 entity ClinicLocation "施設" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   name: String
   postal_code: String
   phone: String
 }
 
 entity Room "診察室" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   name: String
   occupancy_status: Enum(available "空き", occupied "使用中", cleaning "清掃中") @default(available)
 }
 
 entity ProviderSchedule "診療枠" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   service_date: Date
   start_at: DateTime
   end_at: DateTime
@@ -187,7 +187,7 @@ entity ProviderSchedule "診療枠" {
 // :2488). A visit waits for the calculation (awaiting_calc) and for payment (awaiting_pay),
 // is paid (settled), and completes when the 領収証 is handed over.
 entity Appointment "予約・受診" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   reason: String
   referral: ReferralCategory @default(revisit)
   status: Enum(requested "仮押さえ", scheduled "予約済", checked_in "受付済", in_consult "診察中", awaiting_calc "計算待ち", awaiting_pay "会計待ち", settled "精算済", completed "完了", cancelled "取消", no_show "未来院") @default(requested)
@@ -198,7 +198,7 @@ entity Appointment "予約・受診" {
 }
 
 entity Encounter "診療記録" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   chief_complaint: String
   status: Enum(open "記録中", documented "記載済", signed "署名済", amended "修正済") @default(open)
   opened_at: DateTime
@@ -206,7 +206,7 @@ entity Encounter "診療記録" {
 }
 
 entity VitalSign "バイタル" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   taken_at: DateTime
   height_cm: Decimal @null
   weight_kg: Decimal @null
@@ -215,7 +215,7 @@ entity VitalSign "バイタル" {
 }
 
 entity Diagnosis "診断" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   code: String
   description: String
   is_primary: Bool
@@ -223,7 +223,7 @@ entity Diagnosis "診断" {
 
 // Orders, results, and prescriptions
 entity ClinicalOrder "検査オーダ" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   order_type: OrderType @default(lab)
   status: Enum(ordered "オーダ済", collected "採取済", resulted "結果受信", reviewed "結果確認済", cancelled "取消") @default(ordered)
   // false while an order a 医師事務作業補助者 entered awaits the physician's confirmation.
@@ -234,7 +234,7 @@ entity ClinicalOrder "検査オーダ" {
 }
 
 entity LabResult "検査結果" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   result_text: String
   abnormal: Bool
   received_at: DateTime @null
@@ -242,7 +242,7 @@ entity LabResult "検査結果" {
 }
 
 entity Medication "薬剤" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   name: String
   strength: String
   route: String
@@ -254,7 +254,7 @@ entity Medication "薬剤" {
 // (mhlw-2024-hyojun-denshi-karte-gyomuflow.txt:117, :167-170). The hospital never tells the patient
 // which 保険薬局 to use (egov-ryotan-kisoku-332M50000100015.txt:49), so a 処方箋 names no pharmacy.
 entity Prescription "処方箋" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   directions: String
   status: Enum(drafted "処方入力中", issued "院外処方箋発行済", voucher_issued "引換券交付済", in_inquiry "疑義照会中", audited "調剤・監査済", counseled "服薬指導済", dispensed "交付済", expired "使用期間切れ", cancelled "取消") @default(drafted)
   issued_on: Date
@@ -271,7 +271,7 @@ entity Prescription "処方箋" {
 // (mhlw-2024-hyojun-denshi-karte-gyomuflow.txt:104), 実施内容(コスト) a test or treatment room enters
 // (:152), and 選定療養費. A charge exists once it is registered; there is no pending stage.
 entity Charge "コスト（診療行為）" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   code: String
   kind: ChargeKind @default(insured)
   origin: ChargeOrigin @default(chart)
@@ -288,7 +288,7 @@ entity Charge "コスト（診療行為）" {
 // (medicom-receipt-return.md:127, vendor article); the hospital may ask for 再審査
 // (koseikan-2024-iji-shiyousyo.txt:238, :241). 月遅れ・保留 レセプト are submitted later (:237).
 entity ClaimStatement "レセプト" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   service_month: Date
   status: Enum(drafting "作成中", inspecting "院内点検中", on_hold "保留", submitted "請求済", receipt_error "受付不能・要確認", under_review "審査中", paid "支払済", returned "返戻", assessed "査定", rereview "再審査請求中") @default(drafting)
   payer_change: PayerChange @default(nochange)
@@ -299,7 +299,7 @@ entity ClaimStatement "レセプト" {
 
 // One 収納 or its 還付. What the patient has not paid yet is the AccountBalance.
 entity PaymentTransaction "精算" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   amount: Money
   method: PaymentMethod @default(card)
   status: Enum(posted "収納済", refunded "還付済") @default(posted)
@@ -309,7 +309,7 @@ entity PaymentTransaction "精算" {
 
 // 未収金: what the patient still owes after 精算 (koseikan-2024-iji-shiyousyo.txt:214, :219).
 entity AccountBalance "未収金残高" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   balance: Money
   is_closed: Bool
   closed_at: DateTime @null
@@ -317,7 +317,7 @@ entity AccountBalance "未収金残高" {
 
 // 紹介状 received at 初診受付 and 診療情報提供書 sent to another institution.
 entity ReferralLetter "紹介状・診療情報提供書" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   direction: ReferralDirection @default(inbound)
   received_at: DateTime @null
 }
@@ -326,14 +326,14 @@ entity ReferralLetter "紹介状・診療情報提供書" {
 // and hospitals publish different amounts (7,000円 at hyogo-senteiryoyo.md:65, 7,700円 at
 // saigai-hosp-2022-senteiryoyo.txt:15). The hospital sets it here; the model holds no number.
 entity SelectedTreatmentFeeSetting "選定療養費の設定" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   first_visit_fee: Money
   return_visit_fee: Money
 }
 
 // Engagement, follow-up, and audit
 entity CarePlan "ケアプラン" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   goal: String
   status: Enum(open "作成済", monitoring "経過観察中", closed "終了") @default(open)
   opened_at: DateTime
@@ -343,7 +343,7 @@ entity CarePlan "ケアプラン" {
 // Drafts and send failures are not modelled (no primary source).
 // A one-way notice; a reply the clinic reviews is a FollowUpMessage.
 entity PatientMessage "患者連絡" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   channel: MessageChannel @default(portal)
   status: Enum(sent "送信済") @default(sent)
   sent_at: DateTime @null
@@ -352,7 +352,7 @@ entity PatientMessage "患者連絡" {
 // A care coordinator's follow-up under one care plan, and the patient's reply to it. Notices
 // (critical results, appointments, intake) are one-way PatientMessage rows instead.
 entity FollowUpMessage "フォローアップ連絡" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   channel: MessageChannel @default(portal)
   status: Enum(sent "送信済", read "既読") @default(sent)
   sent_at: DateTime @null
@@ -361,13 +361,13 @@ entity FollowUpMessage "フォローアップ連絡" {
 
 // Delivered when delivered_at is set; queueing and failure are not modelled (no primary source).
 entity Notification "通知" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   topic: String
   delivered_at: DateTime @null
 }
 
 entity AuditEvent "監査ログ" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   action: String
   actor_id: String
   occurred_at: DateTime

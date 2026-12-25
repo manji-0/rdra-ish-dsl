@@ -322,7 +322,9 @@ it. A `@pk` over the same columns as another of these sets adds no second rule.
 - **Which columns count.** An Enum or Bool column, a variation column, and an Int,
   Money, Decimal, Date, or DateTime column a rule compares. A key column reads as its owner, and
   the set must hold every column of a composite key. A set with a column that has no value
-  variable, such as a `String`, is left to the database; most `@unique`
+  variable, such as a `String`, is left to the database. So is a set with a number or a date
+  that has no `@default` and that some use case creates a row without setting: the lifecycle
+  reads it as 0 in every such row, which says nothing about the number each gets. Most `@unique`
   columns in `samples/` are `String`.
 - **Null.** A row whose column is null agrees with no row, as SQL counts NULLs as distinct.
   That covers a `@null` Int, Enum, or Bool and an unlinked `.optional()` key.
@@ -335,17 +337,23 @@ it. A `@pk` over the same columns as another of these sets adds no second rule.
 - **Some rows only.** `unique(Lease, person_id).where(status == running)` holds among the rows its
   condition holds for: a row outside it agrees with no row. The rule is
   `Unique_Lease_person_id_where_status`. The other terms of this list apply to it as to a
-  `@unique` set.
+  `@unique` set, but a number that any use case sets counts, since the row may meet the condition
+  only then.
 - **Rows no use case creates.** They all start at the base values. A `@unique` set that no use
   case writes gives no rule there: the database holds those rows already. One that a use case
   writes is checked, and fails before any step when two rows start at one value.
 - **Primary keys.** A `@pk` is checked when every column of it is a foreign key, an Enum, a Bool,
-  or a variation column. One with a number or a `String`, such as `id: Int @pk`, is left to the
+  a variation column, or a number or a date that every use case that creates the row sets to a
+  literal: `sets(Open, Ledger.id == 1)` gives two ledgers one key when `Open` runs twice. One
+  with any other number or a `String`, such as `id: Int @pk`, is left to the
   database: a created row starts at the column's base value, which says nothing about the key it
   will get. So is the key of an entity no use case creates, also when a use case writes a column
   of it: its rows all start at the base values, so they would share a key before any step.
+- **Issued values.** A set with a `@generated` column that no use case sets gives no rule: each
+  new row gets a value of its own there, so no two agree. `verify` names these on a line of their
+  own, `issued by @generated, taken as unique:`.
 
-`verify` lists the sets and keys that give no rule, by reason, under `left to the database:`
+`verify` lists the other sets and keys that give no rule, by reason, under `left to the database:`
 ([The list of unchecked sets](./cli-reference.md#the-list-of-unchecked-sets)).
 
 A use case that writes the set needs a guard that keeps it free, such as
