@@ -1,7 +1,8 @@
 //! The key facts `relate` yields. `analysis::fk` writes them once; every consumer reads them.
 
-use super::{ColumnType, EntityKey, SemanticModel};
+use super::{ColumnType, EntityKey, ModelColumn, SemanticModel};
 use crate::location::LocatedSpan;
+use std::collections::BTreeSet;
 
 /// Index into `SemanticModel::foreign_keys`. Stable for the life of the model.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -279,6 +280,25 @@ impl SemanticModel {
             }
         }
         keys
+    }
+
+    /// The `@soft_delete` column of `entity`, when the unique set `columns` holds only among
+    /// the rows it does not mark: a declared set. A key a relate makes (1:1, junction), one a
+    /// foreign key references, and every set of an entity without a marker that tells a live
+    /// row (a `Bool`, or a nullable column) hold over all rows: `None`.
+    pub fn live_marker(&self, entity: EntityKey, columns: &[String]) -> Option<&ModelColumn> {
+        let same = |set: &mut dyn Iterator<Item = &String>| {
+            set.collect::<BTreeSet<_>>() == columns.iter().collect::<BTreeSet<_>>()
+        };
+        let marker = (self.entities[entity].columns.iter()).find(|c| c.is_soft_delete)?;
+        let relate = self.foreign_keys().any(|(_, fk)| {
+            (fk.child == entity && fk.unique() && same(&mut fk.columns.iter().map(|(c, _)| c)))
+                || (fk.parent == entity && same(&mut fk.columns.iter().map(|(_, p)| p)))
+        });
+        let junction = (self.unique_keys(entity).iter())
+            .any(|u| u.source != UniqueSource::Declared && same(&mut u.columns.iter()));
+        let tells = marker.is_nullable || marker.col_type == ColumnType::Bool;
+        (tells && !relate && !junction).then_some(marker)
     }
 
     /// Whether the lifecycle can check the primary key of `entity` as a unique set: every

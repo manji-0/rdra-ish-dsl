@@ -41,6 +41,7 @@ updates(Borrow, Member)
 updates(Retag, Booking)
 updates(Retag, Room)
 sets(Retag, Booking.tag == b)
+sets(Retag, Room.tag == b)
 
 relate(Loan, Member, N:1)
 relate(Booking, Room, N:1)
