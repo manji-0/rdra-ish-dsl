@@ -1820,6 +1820,12 @@ sample's script loads into SQLite and PostgreSQL 16.
   (`.role` picks it among several), and compare the child's own columns, not `now`. Any other
   counted rule, `.exactly(1, ...)` included, stays under **Not enforced**. The database checks the index
   at each statement: to pass the one place to another row, write the row that gives it up first.
+- **Ranges that stay apart.** `no_overlap(Slot, start_at, end_at).by(provider_id)` is, in
+  PostgreSQL, `ALTER TABLE "Slot" ADD CONSTRAINT "NoOverlap_Slot_start_at_end_at" EXCLUDE USING
+  gist ("provider_id" WITH =, tstzrange("start_at", "end_at") WITH &&)`. A `.by` needs the
+  `btree_gist` extension, which the script creates first (a `Bool` column there needs PostgreSQL
+  15). PostgreSQL refuses a row whose range ends before it starts. In SQLite the rule is under
+  **Not enforced**.
 - **Rules.** Each entity-local rule is a `CHECK` named as `check` names it: `@check`
   (`Check_<E>_<column>_<n>`), `forbidden` (`Forbidden_<E>_<n>`), `invariant ... .then`
   (`Inv_<E>_<n>`), `required` (`Required_<E>_<n>`), `exclusive` (`Exclusive_<E>_<n>`). SQL reads
@@ -2034,6 +2040,10 @@ left to the database: 3 unique set(s) and primary key(s), not checked
 | `part_of_key` | Holds some but not all columns of a composite foreign key. |
 | `rows_not_created` | Is on rows no use case creates, and for a `@unique` set, no use case writes it. |
 
+A `no_overlap(...)` rule is on the list too, counted apart: `left to the database: 2 unique
+set(s) and primary key(s), 1 no_overlap rule(s), not checked`. Its `reason` is `range_overlap`, as
+`verify` compares no ranges of two rows, and its `columns` are the two ends.
+
 The list changes no verdict and no exit code. A run with a scope flag does not print it.
 
 ### Repeated runs
@@ -2079,7 +2089,7 @@ exit codes. Usage errors and models that fail to load or build have no report.
 | `checks` | Each entry has a `name`; a `kind` of `invariant`, `after_assert`, `temporal`, `order_stability`, or `can_reach`; and a `verdict` of `ok`, `violated`, `not_decided`, `transferred`, or `tool_error`. `cone`, `states`, `proof` (rule proof status), and `transferred_from` (`<check> on <model>`) are `null` when unavailable. See below for whole-model and escalated runs. |
 | `undecided` | Descriptions of undecided findings, a check's ending with `: <reason>` when the [work budget](#work-budget) is one. Scope exclusions do not trigger `--deny-undecided`. |
 | `violations` | Errors from violated checks or state-model findings. Each entry has `name`, `severity` (`error`), `message`, nullable `site`, and a `trace` array of rendered lines (empty when there is no trace). A native BFS trace also has a `steps` array. |
-| `unchecked_sets` | `null` in a scoped run. Otherwise one entry for each declared unique set and primary key [left to the database](#the-list-of-unchecked-sets): `reason`, `kind` (`unique` or `primary_key`), `columns`, `entity`, `filter` (the condition of a `unique(...).where(...)`, absent for the others), and `text`, the reason in words. |
+| `unchecked_sets` | `null` in a scoped run. Otherwise one entry for each declared unique set and primary key [left to the database](#the-list-of-unchecked-sets): `reason`, `kind` (`unique`, `primary_key`, or `no_overlap`), `columns`, `entity`, `filter` (the condition of a `unique(...)` or `no_overlap(...)`, absent without one), and `text`, the reason in words. |
 
 When a temporal check falls back to the whole model, `cone` names the whole-model module
 and `states` counts its states. A `.lemma()` neither the proof nor a cone decided is a
@@ -2994,7 +3004,7 @@ without changing them. `check` and `model_hash` still describe the whole model.
 | `events` | Each generated event type: `id` (the DSL event ID), `name`, `doc`, and `fields`, the id of each row the raise marks (`name`, `entity`, `type`). |
 | `usecases` | The selected use cases in model order: `id`, `label`, `site`, `kind` (`functions`, `unprinted`, or `read-only`), `actors` (the ids of the actors that perform it, whose capabilities its `Caller` takes; empty for one an event or a timer starts), and `actions`, each with its `functions`, `dispatcher`, and why it is `unprinted`. |
 | `functions` | Each function: `name`, `usecase`, `action`, `step`, `rows`, `marks`, `event`, `inputs`, `conditions`, `result`, `writes`, `raises`. |
-| `obligations` | Each obligation: `name`, `checked`, `text`, `site`, and what it is about: `kind` (`reference`, `unique`, `min-children`, `max-children`, `on-delete`, `on-update`, `check`, `derived`, `invariant`, `rule-checks`, `transaction`, `run-marks`, `complete-rows`, `fairness`, `timer`, or `not-met`), `entity` (or `null`), `columns` (the key, the unique set, or the column a check or a derivation is on; `[]` when none), `parent` (the entity a key names, or `null`), and `usecases` (the use cases a `fairness` or `timer` one asks the service to keep running; `[]` for the rest). |
+| `obligations` | Each obligation: `name`, `checked`, `text`, `site`, and what it is about: `kind` (`reference`, `unique`, `no-overlap`, `min-children`, `max-children`, `on-delete`, `on-update`, `check`, `derived`, `invariant`, `rule-checks`, `transaction`, `run-marks`, `complete-rows`, `fairness`, `timer`, or `not-met`), `entity` (or `null`), `columns` (the key, the unique set, or the column a check or a derivation is on; `[]` when none), `parent` (the entity a key names, or `null`), and `usecases` (the use cases a `fairness` or `timer` one asks the service to keep running; `[]` for the rest). |
 
 Keys are only added under one `format`: a reader of format 1 ignores a key it does not know.
 Both the full contract and a slice declare generated `mark`, `result`, `error`, and
