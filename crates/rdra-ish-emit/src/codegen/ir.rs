@@ -1,6 +1,13 @@
 //! The language-neutral domain model the printers print. Every choice (a name, a type, an
 //! obligation) is made here once, so the three languages agree.
 
+use rdra_ish_core::model::Sensitivity;
+
+/// The type that holds the value of a `@personal` or `@secret` column in a domain type.
+pub const SENSITIVE: &str = "Sensitive";
+/// The function that makes one, in Go.
+pub const SENSITIVE_OF: &str = "SensitiveOf";
+
 /// A column's value type before a printer names it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scalar {
@@ -139,12 +146,26 @@ pub struct Field {
     pub name: String,
     /// The column name as an exported identifier: PascalCase.
     pub pascal: String,
+    /// The type of its value, without the [`Self::wrapped`] wrapper.
     pub ty: FieldType,
     pub nullable: bool,
     pub doc: Vec<String>,
+    /// The column's `@personal` or `@secret`.
+    pub mark: Option<Sensitivity>,
+    /// Whether the type that declares it holds the value of a marked column in the redacting
+    /// wrapper [`SENSITIVE`]: a domain type does, a row or a DTO holds it as it is.
+    pub wrapped: bool,
 }
 
 impl Field {
+    /// This field as a domain type declares it: wrapped where its column has a mark.
+    pub fn domain(self) -> Self {
+        Self {
+            wrapped: self.mark.is_some(),
+            ..self
+        }
+    }
+
     /// The enum type of a field an [`Expr::EnumEq`] reads, which is always of an enum type.
     pub fn enum_ty(&self) -> &str {
         match &self.ty {
@@ -176,6 +197,26 @@ pub struct RecordDecl {
     pub id: String,
     pub kind: RecordKind,
     pub doc: Vec<String>,
+    pub fields: Vec<Field>,
+    /// The flat row type `<Entity>Row` of an entity with a marked column, which holds the
+    /// values as they are: the shape a store or the wire holds. `None` when the record is its
+    /// own row.
+    pub row: Option<RowDecl>,
+}
+
+impl RecordDecl {
+    /// The type a store holds the record as, and its fields.
+    pub fn stored(&self) -> (&String, &Vec<Field>) {
+        self.row
+            .as_ref()
+            .map_or((&self.name, &self.fields), |r| (&r.name, &r.fields))
+    }
+}
+
+/// The flat row type of a [`RecordDecl`].
+#[derive(Clone, Debug)]
+pub struct RowDecl {
+    pub name: String,
     pub fields: Vec<Field>,
 }
 
@@ -502,6 +543,9 @@ pub struct FnInput {
     pub name: String,
     pub ty: InputType,
     pub nullable: bool,
+    /// Whether it takes the value of a marked column, in the redacting wrapper
+    /// ([`Field::wrapped`]).
+    pub wrapped: bool,
     pub doc: String,
     /// The marks of the model's clock a Date or DateTime stands for in the traces: those the
     /// use case writes, or every mark for the current time. Empty for any other input.
@@ -1076,6 +1120,40 @@ pub enum UseCaseKind {
 }
 
 impl DomainModel {
+    /// Whether some column has a mark, so the output declares [`SENSITIVE`].
+    pub fn has_marks(&self) -> bool {
+        let rows = self.sums.iter().flat_map(|s| &s.row_fields);
+        (self.records.iter().flat_map(|r| &r.fields))
+            .chain(rows)
+            .any(|f| f.mark.is_some())
+    }
+
+    /// This model with every record as its own row: what a printer that writes no
+    /// [`SENSITIVE`] wrapper reads.
+    pub fn without_wrappers(&self) -> Self {
+        let mut plain = self.clone();
+        let rows: Vec<(String, String)> = (plain.records.iter_mut())
+            .filter_map(|r| Some((r.row.take()?.name, r.name.clone())))
+            .collect();
+        let inputs = (plain.fns.iter_mut().flat_map(|f| &mut f.inputs))
+            .chain(plain.dispatchers.iter_mut().flat_map(|d| &mut d.inputs));
+        for input in inputs {
+            input.wrapped = false;
+            if let InputType::Rows(ty) = &mut input.ty {
+                if let Some((_, record)) = rows.iter().find(|(row, _)| row == ty) {
+                    ty.clone_from(record);
+                }
+            }
+        }
+        plain
+    }
+
+    /// The record of `entity`, when it has a row type of its own.
+    pub fn record_with_row(&self, entity: &str) -> Option<&RecordDecl> {
+        (self.records.iter())
+            .find(|r| r.id == entity && r.kind == RecordKind::Entity && r.row.is_some())
+    }
+
     /// Whether the service layer has stores for the harness to try: some action writes.
     pub fn keeps_stores(&self) -> bool {
         (self.port.as_ref()).is_some_and(|p| p.harness && !p.methods.is_empty())
@@ -1436,6 +1514,8 @@ pub struct PortInput {
     pub name: String,
     pub ty: FieldType,
     pub nullable: bool,
+    /// [`FnInput::wrapped`].
+    pub wrapped: bool,
     /// [`FnInput::marks`] of every function of the action.
     pub marks: Vec<i64>,
     /// The current time, which the use case's conditions read as `now`.

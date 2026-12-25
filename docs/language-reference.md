@@ -1060,8 +1060,10 @@ token. An entity or DTO column takes either one. A mark records the author's jud
 not decide what a law counts as personal data. The two behave alike, and are apart so that a
 list of the personal data holds no credentials: `list --kind entity --format csv` and
 `csv --kind entity` have a `sensitivity` column with `personal`, `secret`, or nothing. The JSON
-Schema and OpenAPI exports write `x-rdra-ish-sensitivity`, and SQL and DBML a note. The
-diagrams, `states`, and `verify` do not read a mark.
+Schema and OpenAPI exports write `x-rdra-ish-sensitivity`, and SQL and DBML a note. `codegen`
+wraps the values in a type that logs do not print ([Personal data and
+secrets](./codegen.md#personal-data-and-secrets)). The diagrams, `states`, and `verify` do not
+read a mark.
 
 A key column a `relate` generates or adopts has the mark of the parent column it refers to
 (`.references(email)`).

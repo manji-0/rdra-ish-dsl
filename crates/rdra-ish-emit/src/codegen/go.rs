@@ -9,8 +9,8 @@ use rdra_ish_core::model::SetValue;
 use std::collections::BTreeSet;
 
 use super::ir::{
-    DomainModel, Field, FieldType, FnDecl, InputType, RecordKind, RowKey, Scalar, SumDecl,
-    VariantDecl,
+    DomainModel, Field, FieldType, FnDecl, FnInput, InputType, RecordDecl, RecordKind, RowDecl,
+    RowKey, Scalar, SumDecl, VariantDecl, SENSITIVE, SENSITIVE_OF,
 };
 use super::{header_lines, obligation_lines, one_line, string_literal, Options};
 
@@ -48,6 +48,9 @@ pub(super) fn print(
     if domain.port_with_contracts().is_some() {
         imports.insert("context");
     }
+    if domain.has_marks() {
+        imports.extend(["fmt", "log/slog"]);
+    }
     if domain.harness().is_some() {
         imports.extend(super::go_port::IMPORTS);
     }
@@ -67,6 +70,9 @@ pub(super) fn print(
     }
 
     print_scalars(&mut out);
+    if domain.has_marks() {
+        out.push_str(SENSITIVE_TYPE);
+    }
     let ceilings = domain.ceilings();
     if !ceilings.is_empty() {
         out.push_str("// ── Ceilings: the Int range the model was checked at; raise them to the project's own ──\n\n");
@@ -221,16 +227,59 @@ pub(super) fn field_type(ty: &FieldType) -> String {
 }
 
 /// The type of a function input: a value's, or a slice of rows.
-fn input_type(ty: &InputType) -> String {
-    match ty {
-        InputType::Value(ty) => field_type(ty),
+fn input_type(input: &FnInput) -> String {
+    let ty = match &input.ty {
+        InputType::Value(ty) => wrapped_type(field_type(ty), input.wrapped),
         InputType::Rows(name) => format!("[]{name}"),
+    };
+    pointer_if(ty, input.nullable)
+}
+
+/// The type of a field where it is declared: a pointer when it is nullable, to a wrapped value
+/// for a marked column of a domain type.
+fn typed(field: &Field) -> String {
+    pointer_if(
+        wrapped_type(field_type(&field.ty), field.wrapped),
+        field.nullable,
+    )
+}
+
+/// `ty`, or `Sensitive[ty]`.
+pub(super) fn wrapped_type(ty: String, wrapped: bool) -> String {
+    if wrapped {
+        format!("{SENSITIVE}[{ty}]")
+    } else {
+        ty
     }
 }
 
-/// The type of a column: a pointer when it is nullable.
-fn value_type(ty: &FieldType, nullable: bool) -> String {
-    pointer_if(field_type(ty), nullable)
+/// The value of the non-null `place`, out of its wrapper.
+fn value(place: &str, wrapped: bool) -> String {
+    if wrapped {
+        format!("{place}.Expose()")
+    } else {
+        place.to_string()
+    }
+}
+
+/// The value the pointer `place` points at, out of its wrapper.
+fn deref(place: &str, wrapped: bool) -> String {
+    if wrapped {
+        format!("{place}.Expose()")
+    } else {
+        format!("*{place}")
+    }
+}
+
+/// `place`, which holds a value `from` a wrapper or not, as a field `to` one or not has it.
+fn rewrap(place: String, nullable: bool, from: bool, to: bool) -> String {
+    match (from, to, nullable) {
+        (true, false, true) => format!("exposePtr({place})"),
+        (true, false, false) => value(&place, true),
+        (false, true, true) => format!("sensitivePtr({place})"),
+        (false, true, false) => format!("{SENSITIVE_OF}({place})"),
+        _ => place,
+    }
 }
 
 /// `ty`, or a pointer to it when it is nullable.
@@ -628,7 +677,7 @@ fn print_key(id: &super::ir::IdDecl, out: &mut String) {
             &mut lines,
             &field.doc,
             field.pascal.clone(),
-            value_type(&field.ty, field.nullable),
+            typed(field),
             Some(&field.wire),
         );
     }
@@ -743,13 +792,64 @@ fn print_records(domain: &DomainModel, out: &mut String) {
                     &mut lines,
                     &field.doc,
                     field.pascal.clone(),
-                    value_type(&field.ty, field.nullable),
+                    typed(field),
                     Some(&field.wire),
                 );
             }
             out.push_str(&struct_decl(&record.name, &lines));
+            match &record.row {
+                Some(row) => print_record_row(record, row, out),
+                None => {
+                    print_log_methods(
+                        &record.name,
+                        &record.name,
+                        &record.fields,
+                        |f| f.pascal.clone(),
+                        out,
+                    );
+                }
+            }
         }
     }
+}
+
+/// `<Entity>Row` of a record with a marked column, and the functions that map between them.
+fn print_record_row(record: &RecordDecl, row: &RowDecl, out: &mut String) {
+    out.push_str(&doc(
+        &row.name,
+        &[format!(
+            "holds every column of {} as a store or the wire holds it: the values of the marked columns are bare here.",
+            record.id
+        )],
+        "",
+    ));
+    let mut lines = Vec::new();
+    for f in &row.fields {
+        field_lines(&mut lines, &[], f.pascal.clone(), typed(f), Some(&f.wire));
+    }
+    out.push_str(&struct_decl(&row.name, &lines));
+    print_log_methods(&row.name, &row.name, &row.fields, |f| f.pascal.clone(), out);
+    let map = |of: &str, from: &[Field], to: &[Field]| -> String {
+        (from.iter().zip(to))
+            .map(|(f, t)| {
+                let at = format!("{of}.{}", f.pascal);
+                let v = if f.nullable && f.wrapped == t.wrapped {
+                    format!("copyOf({at})")
+                } else {
+                    rewrap(at, f.nullable, f.wrapped, t.wrapped)
+                };
+                format!("{}: {v}", t.pascal)
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    out.push_str(&format!(
+        "// {0}FromRow returns the {0} row holds.\nfunc {0}FromRow(row {1}) {0} {{\n\treturn {0}{{{2}}}\n}}\n\n// {0}ToRow returns the flat row of record.\nfunc {0}ToRow(record {0}) {1} {{\n\treturn {1}{{{3}}}\n}}\n\n",
+        record.name,
+        row.name,
+        map("row", &row.fields, &record.fields),
+        map("record", &record.fields, &row.fields),
+    ));
 }
 
 // ── States ───────────────────────────────────────────────────────────────────
@@ -826,7 +926,7 @@ fn print_sum(domain: &DomainModel, sum: &SumDecl, out: &mut String) {
         out.push_str(&doc(&variant.name, &lines, ""));
         let mut methods = format!("\t{}\n", sum.name);
         for field in &variant.fields {
-            let ty = value_type(&field.ty, field.nullable);
+            let ty = typed(field);
             let doc = if field.nullable {
                 format!(
                     "{} returns {}, nil when it is null: a copy, so the state does not change.",
@@ -851,7 +951,7 @@ fn print_sum(domain: &DomainModel, sum: &SumDecl, out: &mut String) {
                 &mut lines,
                 &field.doc,
                 state_field(field),
-                value_type(&field.ty, field.nullable),
+                typed(field),
                 None,
             );
         }
@@ -860,8 +960,9 @@ fn print_sum(domain: &DomainModel, sum: &SumDecl, out: &mut String) {
             variant.name
         ));
         out.push_str(&struct_decl(&st, &lines));
+        print_log_methods(&st, &variant.name, &variant.fields, state_field, out);
         for field in &variant.fields {
-            let ty = value_type(&field.ty, field.nullable);
+            let ty = typed(field);
             let read = if field.nullable {
                 format!("copyOf(s.{})", state_field(field))
             } else {
@@ -952,6 +1053,14 @@ fn go_invalid(domain: &DomainModel, f: &FnDecl) -> bool {
 fn checked_input(ty: &InputType) -> bool {
     matches!(ty, InputType::Value(FieldType::Enum(_)))
         || matches!(ty, InputType::Value(FieldType::Scalar(s)) if Scalar::PRELUDE.contains(s))
+}
+
+/// The name of a checked input's type.
+fn value_name(ty: &InputType) -> String {
+    match ty {
+        InputType::Value(ty) => field_type(ty),
+        InputType::Rows(name) => name.clone(),
+    }
 }
 
 /// `&<UseCase>Error{Kind: .., Err: detail}`.
@@ -1265,6 +1374,7 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
         |r: usize, field: &Field| format!("{}.{}", row(r), member(domain, &f.row(r).ty, field));
     let row_ty = |r: usize| f.row(r).ty.clone();
     let input = |i: usize| local(&f.inputs[i].name);
+    let compared_input = |i: usize| (input(i), f.inputs[i].wrapped);
     let mut params: Vec<String> = f
         .rows
         .iter()
@@ -1277,11 +1387,7 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
         params.push(format!("{} {}", local(&ev.name), ev.ty));
     }
     for i in &f.inputs {
-        params.push(format!(
-            "{} {}",
-            local(&i.name),
-            pointer_if(input_type(&i.ty), i.nullable)
-        ));
+        params.push(format!("{} {}", local(&i.name), input_type(i)));
     }
     out.push_str(&format!(
         "func {}({}) ({}, error) {{\n",
@@ -1304,15 +1410,17 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
     }
     for i in &f.inputs {
         if checked_input(&i.ty) {
+            let name = local(&i.name);
+            let valid = format!("{}.Valid()", value(&name, i.wrapped));
             let check = if i.nullable {
-                format!("{0} != nil && !{0}.Valid()", local(&i.name))
+                format!("{name} != nil && !{valid}")
             } else {
-                format!("!{}.Valid()", local(&i.name))
+                format!("!{valid}")
             };
             out.push_str(&format!(
                 "\tif {check} {{\n{}\t}}\n",
                 invalid(
-                    &format!("{} is not a value of {}", i.name, input_type(&i.ty)),
+                    &format!("{} is not a value of {}", i.name, value_name(&i.ty)),
                     "\t"
                 )
             ));
@@ -1327,11 +1435,12 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
                 parent_field,
                 message,
             } => {
-                let (c, p) = (acc(*child, child_field), acc(*parent, parent_field));
+                let c = acc(*child, child_field);
+                let p = value(&acc(*parent, parent_field), parent_field.wrapped);
                 let differs = if child_field.nullable {
-                    format!("{c} == nil || *{c} != {p}")
+                    format!("{c} == nil || {} != {p}", deref(&c, child_field.wrapped))
                 } else {
-                    format!("{c} != {p}")
+                    format!("{} != {p}", value(&c, child_field.wrapped))
                 };
                 (differs, message)
             }
@@ -1384,7 +1493,7 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
                 &row,
                 &row_ty,
                 &acc,
-                &input,
+                &compared_input,
                 1
             ),
             fail(
@@ -1416,9 +1525,12 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
                             adapt,
                         } => {
                             let read = acc(*r, field);
+                            let (from, to) = (field.wrapped, target.wrapped);
                             match adapt {
-                                Adapt::Same => read,
-                                Adapt::Wrap => format!("ptrTo({read})"),
+                                Adapt::Same => rewrap(read, field.nullable, from, to),
+                                Adapt::Wrap => {
+                                    format!("ptrTo({})", rewrap(read, false, from, to))
+                                }
                                 Adapt::Unwrap(message) => {
                                     let t = format!("v_{temps}");
                                     temps += 1;
@@ -1426,21 +1538,37 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
                                         "\t{t} := {read}\n\tif {t} == nil {{\n{}\t}}\n",
                                         invalid(message, "\t")
                                     ));
-                                    format!("*{t}")
+                                    match (from, to) {
+                                        (true, false) => value(&t, true),
+                                        _ => rewrap(format!("*{t}"), false, from, to),
+                                    }
                                 }
                                 Adapt::AbsentNull => "nil".to_string(),
                             }
                         }
-                        Assigned::Lit { lit, wrap: w } => wrap(lit_go(lit, &target.ty), *w),
-                        Assigned::Input { input: i, wrap: w } => wrap(input(*i), *w),
+                        Assigned::Lit { lit, wrap: w } => {
+                            let v = lit_go(lit, &target.ty);
+                            wrap(rewrap(v, false, false, target.wrapped), *w)
+                        }
+                        Assigned::Input { input: i, wrap: w } => {
+                            let from = &f.inputs[*i];
+                            let v = rewrap(input(*i), from.nullable, from.wrapped, target.wrapped);
+                            wrap(v, *w)
+                        }
                         Assigned::Sum { row: r, field, k } => {
-                            format!("{}{}", acc(*r, field), SetValue::offset_text(*k))
+                            let read = value(&acc(*r, field), field.wrapped);
+                            let v = format!("{read}{}", SetValue::offset_text(*k));
+                            rewrap(v, false, false, target.wrapped)
                         }
                         Assigned::ParentId {
                             row: r,
                             field,
                             wrap: w,
-                        } => wrap(acc(*r, field), *w),
+                        } => {
+                            let read = acc(*r, field);
+                            let v = rewrap(read, field.nullable, field.wrapped, target.wrapped);
+                            wrap(v, *w)
+                        }
                         Assigned::MarkId { mark, wrap: w } => {
                             wrap(format!("{}.Id", local(&f.marks_in[*mark].name)), *w)
                         }
@@ -1487,7 +1615,8 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
                         ),
                         Assigned::Null => "nil".to_string(),
                         Assigned::Derived { expr: e, wrap: w } => {
-                            wrap(expr(e, &row, &row_ty, &acc, &input, 3), *w)
+                            let v = expr(e, &row, &row_ty, &acc, &compared_input, 3);
+                            wrap(rewrap(v, false, false, target.wrapped), *w)
                         }
                     };
                     let key = if is_variant(domain, ty) {
@@ -1604,15 +1733,21 @@ fn expr(
     row: &dyn Fn(usize) -> String,
     row_ty: &dyn Fn(usize) -> String,
     acc: &dyn Fn(usize, &Field) -> String,
-    input: &dyn Fn(usize) -> String,
+    // An input's name, and whether it is wrapped.
+    input: &dyn Fn(usize) -> (String, bool),
     ind: usize,
 ) -> String {
     use super::ir::{CmpOp, Expr, TimeOperand};
+    let read = |r: usize, field: &Field| value(&acc(r, field), field.wrapped);
+    let given = |i: usize| {
+        let (name, wrapped) = input(i);
+        value(&name, wrapped)
+    };
     let sub = |x: &Expr| expr(x, row, row_ty, acc, input, ind);
     let quantified = |helper: &str, i: usize, elem: usize, body: &Expr| {
         format!(
             "{helper}({}, func({} {}) bool {{\n{}return {}\n{}}})",
-            input(i),
+            input(i).0,
             row(elem),
             row_ty(elem),
             "\t".repeat(ind + 1),
@@ -1630,12 +1765,12 @@ fn expr(
                 row: r,
                 field,
                 value,
-            } if !field.nullable => bool_is(&acc(*r, field), !value),
+            } if !field.nullable => bool_is(&read(*r, field), !value),
             Expr::InputBoolEq {
                 input: i,
                 nullable: false,
                 value,
-            } => bool_is(&input(*i), !value),
+            } => bool_is(&given(*i), !value),
             Expr::Not(x) => sub(x),
             _ => format!("!({})", sub(inner)),
         },
@@ -1658,13 +1793,14 @@ fn expr(
             value,
         } if field.nullable => {
             let a = acc(*r, field);
-            format!("{a} != nil && *{a} == {}{}", field.enum_ty(), value.ident)
+            let v = deref(&a, field.wrapped);
+            format!("{a} != nil && {v} == {}{}", field.enum_ty(), value.ident)
         }
         Expr::EnumEq {
             row: r,
             field,
             value,
-        } => format!("{} == {}{}", acc(*r, field), field.enum_ty(), value.ident),
+        } => format!("{} == {}{}", read(*r, field), field.enum_ty(), value.ident),
         // Null satisfies no comparison (#359): a nil field equals no value.
         Expr::BoolEq {
             row: r,
@@ -1672,13 +1808,16 @@ fn expr(
             value,
         } if field.nullable => {
             let a = acc(*r, field);
-            format!("{a} != nil && {}", bool_is(&format!("*{a}"), *value))
+            format!(
+                "{a} != nil && {}",
+                bool_is(&deref(&a, field.wrapped), *value)
+            )
         }
         Expr::BoolEq {
             row: r,
             field,
             value,
-        } => bool_is(&acc(*r, field), *value),
+        } => bool_is(&read(*r, field), *value),
         Expr::IntCmp {
             row: r,
             field,
@@ -1686,9 +1825,10 @@ fn expr(
             value,
         } if field.nullable => {
             let a = acc(*r, field);
+            let v = deref(&a, field.wrapped);
             match op {
-                CmpOp::Ne => format!("{a} == nil || *{a} != {value}"),
-                _ => format!("{a} != nil && *{a} {} {value}", op.symbol()),
+                CmpOp::Ne => format!("{a} == nil || {v} != {value}"),
+                _ => format!("{a} != nil && {v} {} {value}", op.symbol()),
             }
         }
         Expr::IntCmp {
@@ -1696,15 +1836,15 @@ fn expr(
             field,
             op,
             value,
-        } => format!("{} {} {value}", acc(*r, field), op.symbol()),
+        } => format!("{} {} {value}", read(*r, field), op.symbol()),
         Expr::Ceiling {
             row: r,
             field,
             k,
             ceiling,
-        } => ceiling.holds(&acc(*r, field), *k, super::Lang::Go),
+        } => ceiling.holds(&read(*r, field), *k, super::Lang::Go),
         Expr::InputCeiling { input: i, ceiling } => {
-            let x = input(*i);
+            let x = given(*i);
             format!("0 <= {x} && {x} <= {}", ceiling.name(super::Lang::Go))
         }
         Expr::TimeCmp {
@@ -1712,17 +1852,22 @@ fn expr(
             op: op_of,
             now,
         } => {
-            let now = input(*now);
-            let (time, nullable) = match left {
-                TimeOperand::Field { row: r, field } => (acc(*r, field), field.nullable),
+            let now = given(*now);
+            let (time, nullable, wrapped) = match left {
+                TimeOperand::Field { row: r, field } => {
+                    (acc(*r, field), field.nullable, field.wrapped)
+                }
                 TimeOperand::Input {
                     input: i, nullable, ..
-                } => (input(*i), *nullable),
+                } => {
+                    let (name, wrapped) = input(*i);
+                    (name, *nullable, wrapped)
+                }
             };
             let value = if nullable {
-                format!("*{time}")
+                deref(&time, wrapped)
             } else {
-                time.clone()
+                value(&time, wrapped)
             };
             let op = |op: &CmpOp| match op {
                 CmpOp::Eq => "==",
@@ -1740,18 +1885,19 @@ fn expr(
                 (true, _) => format!("{time} != nil && {holds}"),
             }
         }
-        Expr::InputIsNull { input: i } => format!("{} == nil", input(*i)),
+        Expr::InputIsNull { input: i } => format!("{} == nil", input(*i).0),
         Expr::InputEnumEq {
             input: i,
             nullable,
             enum_ty,
             value,
         } => {
-            let x = input(*i);
+            let (x, wrapped) = input(*i);
             if *nullable {
-                format!("{x} != nil && *{x} == {enum_ty}{}", value.ident)
+                let v = deref(&x, wrapped);
+                format!("{x} != nil && {v} == {enum_ty}{}", value.ident)
             } else {
-                format!("{x} == {enum_ty}{}", value.ident)
+                format!("{} == {enum_ty}{}", given(*i), value.ident)
             }
         }
         Expr::InputBoolEq {
@@ -1759,11 +1905,11 @@ fn expr(
             nullable,
             value,
         } => {
-            let x = input(*i);
+            let (x, wrapped) = input(*i);
             if *nullable {
-                format!("{x} != nil && {}", bool_is(&format!("*{x}"), *value))
+                format!("{x} != nil && {}", bool_is(&deref(&x, wrapped), *value))
             } else {
-                bool_is(&x, *value)
+                bool_is(&given(*i), *value)
             }
         }
         Expr::KeyEq {
@@ -1773,11 +1919,11 @@ fn expr(
             parent_field,
         } => {
             let c = acc(*child, child_field);
-            let p = acc(*parent, parent_field);
+            let p = read(*parent, parent_field);
             if child_field.nullable {
-                format!("{c} != nil && *{c} == {p}")
+                format!("{c} != nil && {} == {p}", deref(&c, child_field.wrapped))
             } else {
-                format!("{c} == {p}")
+                format!("{} == {p}", read(*child, child_field))
             }
         }
         Expr::Exists {
@@ -1841,7 +1987,7 @@ pub(super) fn print_validators(domain: &DomainModel, out: &mut String) {
                     &row,
                     &|_| v.ty.clone(),
                     &acc,
-                    &|_| String::new(),
+                    &|_| (String::new(), false),
                     1
                 ),
                 string_literal(&rule.name)
@@ -1849,6 +1995,110 @@ pub(super) fn print_validators(domain: &DomainModel, out: &mut String) {
         }
         out.push_str("\treturn out\n}\n\n");
     }
+}
+
+// ── Personal data and secrets ────────────────────────────────────────────────
+
+const SENSITIVE_TYPE: &str = r#"// ── Personal data and secrets ──
+
+// Sensitive holds the value of a `@personal` or `@secret` column. Printed by fmt, logged by
+// log/slog, or turned into JSON, it is [REDACTED]; Expose reads it. fmt calls no method of a
+// value in an unexported field, so a struct of your own that keeps one there prints it.
+type Sensitive[T any] struct {
+	value T
+}
+
+// SensitiveOf wraps value.
+func SensitiveOf[T any](value T) Sensitive[T] {
+	return Sensitive[T]{value: value}
+}
+
+// Expose returns the value itself.
+func (s Sensitive[T]) Expose() T {
+	return s.value
+}
+
+// Format prints [REDACTED] for every verb.
+func (s Sensitive[T]) Format(f fmt.State, _ rune) {
+	_, _ = fmt.Fprint(f, "[REDACTED]")
+}
+
+// LogValue is what log/slog logs.
+func (s Sensitive[T]) LogValue() slog.Value {
+	return slog.StringValue("[REDACTED]")
+}
+
+// MarshalJSON returns "[REDACTED]": store a row, which holds the value.
+func (s Sensitive[T]) MarshalJSON() ([]byte, error) {
+	return []byte("\"[REDACTED]\""), nil
+}
+
+"#;
+
+/// The methods [`print_log_methods`] gives a type.
+const LOG_METHODS: [&str; 2] = ["Format", "LogValue"];
+
+/// Refuses a column whose member would collide with a method of [`print_log_methods`].
+pub(super) fn check_log_methods(domain: &DomainModel) -> Result<(), super::CodegenError> {
+    let check = |owner: &str, ty: &str, fields: &[Field]| {
+        if fields.iter().all(|f| f.mark.is_none()) {
+            return Ok(());
+        }
+        let taken = (fields.iter())
+            .find_map(|f| Some((f, LOG_METHODS.into_iter().find(|m| *m == f.pascal)?)));
+        match taken {
+            Some((f, method)) => Err(super::CodegenError::LogMethod {
+                owner: owner.to_string(),
+                column: f.wire.clone(),
+                ty: ty.to_string(),
+                method,
+            }),
+            None => Ok(()),
+        }
+    };
+    for r in &domain.records {
+        let (ty, fields) = r.stored();
+        check(&r.id, ty, fields)?;
+    }
+    for s in &domain.sums {
+        check(&s.entity, &s.row, &s.row_fields)?;
+    }
+    Ok(())
+}
+
+/// `Format` and `LogValue` of `ty`, printed as `shown`, where one of `fields` has a mark: fmt
+/// and log/slog print the type with those values as [REDACTED]. `member` spells a field.
+fn print_log_methods(
+    ty: &str,
+    shown: &str,
+    fields: &[Field],
+    member: impl Fn(&Field) -> String,
+    out: &mut String,
+) {
+    if fields.iter().all(|f| f.mark.is_none()) {
+        return;
+    }
+    let format: Vec<String> = (fields.iter())
+        .map(|f| format!("{}:%v", f.domain_pascal()))
+        .collect();
+    let args: String = (fields.iter())
+        .map(|f| {
+            let place = format!("v.{}", member(f));
+            let place = rewrap(place, f.nullable, f.wrapped, f.mark.is_some());
+            if f.nullable {
+                format!(", pointed({place})")
+            } else {
+                format!(", {place}")
+            }
+        })
+        .collect();
+    out.push_str(&format!(
+        "// Format prints v with the values of its marked columns as [REDACTED].\nfunc (v {ty}) Format(f fmt.State, _ rune) {{\n\t_, _ = fmt.Fprintf(f, {}{args})\n}}\n\n",
+        string_literal(&format!("{shown}{{{}}}", format.join(" ")))
+    ));
+    out.push_str(&format!(
+        "// LogValue is what log/slog logs: the text Format prints.\nfunc (v {ty}) LogValue() slog.Value {{\n\treturn slog.StringValue(fmt.Sprint(v))\n}}\n\n"
+    ));
 }
 
 // ── Rows and dispatch ────────────────────────────────────────────────────────
@@ -1925,6 +2175,9 @@ pub(super) fn print_helpers(out: &mut String) {
     let helpers = [
         ("ptrTo", "func ptrTo[T any](v T) *T { return &v }\n\n"),
         ("copyOf", "// copyOf returns a pointer to a copy of *p, or nil: a state shares no value with a row.\nfunc copyOf[T any](p *T) *T {\n\tif p == nil {\n\t\treturn nil\n\t}\n\tv := *p\n\treturn &v\n}\n\n"),
+        ("sensitivePtr", "// sensitivePtr returns a pointer to *p wrapped, or nil.\nfunc sensitivePtr[T any](p *T) *Sensitive[T] {\n\tif p == nil {\n\t\treturn nil\n\t}\n\tv := SensitiveOf(*p)\n\treturn &v\n}\n\n"),
+        ("exposePtr", "// exposePtr returns a pointer to a copy of the value *p wraps, or nil.\nfunc exposePtr[T any](p *Sensitive[T]) *T {\n\tif p == nil {\n\t\treturn nil\n\t}\n\tv := p.Expose()\n\treturn &v\n}\n\n"),
+        ("pointed", "// pointed returns *p, or nil: fmt prints a pointer's address.\nfunc pointed[T any](p *T) any {\n\tif p == nil {\n\t\treturn nil\n\t}\n\treturn *p\n}\n\n"),
         ("anyOf", "// anyOf reports whether some row of rows makes p hold.\nfunc anyOf[T any](rows []T, p func(T) bool) bool {\n\tfor _, r := range rows {\n\t\tif p(r) {\n\t\t\treturn true\n\t\t}\n\t}\n\treturn false\n}\n\n"),
         ("allOf", "// allOf reports whether every row of rows makes p hold.\nfunc allOf[T any](rows []T, p func(T) bool) bool {\n\tfor _, r := range rows {\n\t\tif !p(r) {\n\t\t\treturn false\n\t\t}\n\t}\n\treturn true\n}\n\n"),
         ("compareDateTimes", COMPARE_DATE_TIMES),
@@ -1978,15 +2231,16 @@ pub(super) fn print_rows(domain: &DomainModel, out: &mut String) {
         ));
         let mut lines = Vec::new();
         for f in &sum.row_fields {
-            field_lines(
-                &mut lines,
-                &[],
-                f.pascal.clone(),
-                value_type(&f.ty, f.nullable),
-                Some(&f.wire),
-            );
+            field_lines(&mut lines, &[], f.pascal.clone(), typed(f), Some(&f.wire));
         }
         out.push_str(&struct_decl(&sum.row, &lines));
+        print_log_methods(
+            &sum.row,
+            &sum.row,
+            &sum.row_fields,
+            |f| f.pascal.clone(),
+            out,
+        );
         let invalid = |column: &str, reason: String| {
             format!(
                 "&InvalidRow{{Entity: {}, Column: {}, Reason: {}}}",
@@ -2034,11 +2288,19 @@ pub(super) fn print_rows(domain: &DomainModel, out: &mut String) {
                         f.pascal,
                         invalid(&f.wire, format!("present in the state {}", v.value.wire))
                     ));
-                    inits.push(format!("{}: *row.{}", state_field(f), f.pascal));
+                    let v = rewrap(format!("*row.{}", f.pascal), false, false, f.wrapped);
+                    inits.push(format!("{}: {v}", state_field(f)));
+                } else if f.nullable && f.wrapped {
+                    inits.push(format!(
+                        "{}: sensitivePtr(row.{})",
+                        state_field(f),
+                        f.pascal
+                    ));
                 } else if f.nullable {
                     inits.push(format!("{}: copyOf(row.{})", state_field(f), f.pascal));
                 } else {
-                    inits.push(format!("{}: row.{}", state_field(f), f.pascal));
+                    let v = rewrap(format!("row.{}", f.pascal), false, false, f.wrapped);
+                    inits.push(format!("{}: {v}", state_field(f)));
                 }
                 let checked = match &f.ty {
                     FieldType::Enum(e) => Some(e.clone()),
@@ -2085,11 +2347,13 @@ pub(super) fn print_rows(domain: &DomainModel, out: &mut String) {
                 } else if let Some(vf) = v.fields.iter().find(|x| x.wire == f.wire) {
                     let read = format!("s.{}", state_field(vf));
                     if f.nullable && !vf.nullable {
-                        inits.push(format!("{}: ptrTo({read})", f.pascal));
+                        inits.push(format!("{}: ptrTo({})", f.pascal, value(&read, vf.wrapped)));
+                    } else if f.nullable && vf.wrapped {
+                        inits.push(format!("{}: exposePtr({read})", f.pascal));
                     } else if f.nullable {
                         inits.push(format!("{}: copyOf({read})", f.pascal));
                     } else {
-                        inits.push(format!("{}: {read}", f.pascal));
+                        inits.push(format!("{}: {}", f.pascal, value(&read, vf.wrapped)));
                     }
                 }
             }
@@ -2130,11 +2394,7 @@ pub(super) fn print_dispatchers(domain: &DomainModel, out: &mut String) {
             params.push(format!("{} {ty}", local(n)));
         }
         for i in &d.inputs {
-            params.push(format!(
-                "{} {}",
-                local(&i.name),
-                pointer_if(input_type(&i.ty), i.nullable)
-            ));
+            params.push(format!("{} {}", local(&i.name), input_type(i)));
         }
         for (n, ty) in &d.choices {
             params.push(format!("{} {ty}", local(n)));

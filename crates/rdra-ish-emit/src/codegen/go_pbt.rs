@@ -332,7 +332,10 @@ fn print_method(domain: &DomainModel, port: &PortDecl, k: usize, m: &PortMethod,
                 ));
                 format!("pbtS{i}")
             }
-            _ => format!("pbtR{i}.({ty})"),
+            _ => match domain.record_with_row(entity).and_then(|r| r.row.as_ref()) {
+                Some(row) if ty != row.name => format!("{ty}FromRow(pbtR{i}.({}))", row.name),
+                _ => format!("pbtR{i}.({ty})"),
+            },
         };
         args.push(arg);
     }

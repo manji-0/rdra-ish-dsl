@@ -576,7 +576,7 @@ Added the same day:
     types are discriminated by `kind` in every language, and the tag column lives only in the
     row type. The shapes are in
     [Generated code style](./algebraic-codegen.md#generated-code-style). Personal data
-    (`Sensitive<T>`) is not covered: the language cannot mark a column as personal yet.
+    is `Sensitive<T>`, since a column can be marked `@personal` or `@secret` (#365).
 
 ## Spike results
 

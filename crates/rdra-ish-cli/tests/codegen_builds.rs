@@ -27,8 +27,8 @@ use tools::{tool, CODEGEN};
 /// whose functions compute derived columns, one whose Enum and Bool columns hold null, and one
 /// whose derived `in` reads a null Int, one whose use cases link, copy and choose (#335), and
 /// one whose every action is an entry point: it has no function, only use-case errors, one
-/// whose primary keys are over several columns, one with a foreign key to such a key, and one
-/// whose names the generated code uses itself.
+/// whose primary keys are over several columns, one with a foreign key to such a key, one
+/// whose names the generated code uses itself, and one with `@personal` and `@secret` columns.
 fn models() -> Vec<String> {
     let mut models = samples();
     models.push("crates/rdra-ish-cli/tests/fixtures/codegen/keywords.rdra".to_string());
@@ -44,6 +44,7 @@ fn models() -> Vec<String> {
     models
         .push("crates/rdra-ish-cli/tests/fixtures/codegen/composite_foreign_key.rdra".to_string());
     models.push("crates/rdra-ish-cli/tests/fixtures/codegen/hidden_names.rdra".to_string());
+    models.push("crates/rdra-ish-cli/tests/fixtures/codegen/personal_data.rdra".to_string());
     models.push("crates/rdra-ish-cli/tests/fixtures/codegen/self_key.rdra".to_string());
     models
 }

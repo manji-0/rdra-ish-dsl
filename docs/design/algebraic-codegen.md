@@ -506,8 +506,13 @@ The same principles, with the standard library only:
 - A doc comment on every exported item; the file starts with `// Code generated ... DO NOT
   EDIT.`, and is `gofmt` and `go vet` clean (`codegen_builds.rs` checks both on every sample).
 
-Not covered: personal data (`Sensitive<T>`, `secrecy`). The language has no annotation that
-marks a column as personal, so the generator cannot know which to wrap; tracked separately.
+Personal data: a `@personal` or `@secret` column is `Sensitive<T>` in the domain types and bare
+in the rows and DTOs ([Personal data and secrets](../codegen.md#personal-data-and-secrets),
+#365). The wrapper is generated, not `secrecy`, since the output uses no external library. In
+the IR a field keeps its value type and says apart whether it is wrapped, so the analysis never
+sees the wrapper. Go's `fmt` calls no method of a value in an unexported field, so a generated
+state struct has a `Format` of its own. The errors of a use case, the events and the run marks
+hold ids and states only, which `check` lets no one mark.
 
 ### Status of each language
 

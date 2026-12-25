@@ -140,8 +140,8 @@ pub(in crate::codegen) fn print(domain: &DomainModel, out: &mut String) {
                     let s = &m.stored[stored];
                     let local = format!("row{}", rows.len());
                     let value = format!("r.{}", type_ident(&field));
-                    let row = match s.sum {
-                        Some(sum) => format!("{}ToRow({value})", sum.name),
+                    let row = match s.domain {
+                        Some(ty) => format!("{ty}ToRow({value})"),
                         None => value,
                     };
                     lets.push_str(&format!("\t{local} := {row}\n"));

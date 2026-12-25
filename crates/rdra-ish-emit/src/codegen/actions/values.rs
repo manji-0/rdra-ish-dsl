@@ -109,6 +109,7 @@ pub(super) fn input_index(
         name,
         ty,
         nullable: false,
+        wrapped: false,
         doc,
         marks: Vec::new(),
     });
