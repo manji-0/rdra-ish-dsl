@@ -240,7 +240,7 @@ pub struct Obligation {
 /// The kind of an [`Obligation`] and the entity and columns it is about.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ObligationSubject {
-    /// `reference`, `unique`, `min-children`, `max-children`, `on-delete`, `on-update`,
+    /// `reference`, `unique`, `no-overlap`, `min-children`, `max-children`, `on-delete`, `on-update`,
     /// `check`, `derived`, `invariant`, `rule-checks`, `transaction`, `run-marks`,
     /// `complete-rows`, `fairness`, `timer`, or `not-met`.
     pub kind: &'static str,

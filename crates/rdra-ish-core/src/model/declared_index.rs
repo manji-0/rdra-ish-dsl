@@ -1,5 +1,6 @@
 //! `index(Entity, a, b.desc).where(...)` and `unique(Entity, a).where(...)`: the indexes the
-//! `@index` and `@unique` annotations have no room for.
+//! `@index` and `@unique` annotations have no room for. And `no_overlap(...)`, the one rule on
+//! two rows that an equality of columns does not say.
 
 use super::{EntityCondition, EntityKey, OrderKey, SemanticModel};
 
@@ -15,6 +16,34 @@ pub struct DeclaredIndex {
     /// `.where(...)`: the rows the index holds. Empty for every row.
     pub filter: Vec<EntityCondition>,
     pub site: Option<crate::location::LocatedSpan>,
+}
+
+/// `no_overlap(Entity, start, end).by(...).where(...)`: no two rows that agree on `by` and that
+/// `filter` holds for have ranges with a point in common. A range runs from `start` up to but
+/// not including `end`; a null `end` leaves it open.
+#[derive(Debug, Clone)]
+pub struct NoOverlap {
+    pub entity: EntityKey,
+    pub start: String,
+    pub end: String,
+    pub by: Vec<String>,
+    pub filter: Vec<EntityCondition>,
+    pub site: Option<crate::location::LocatedSpan>,
+}
+
+impl NoOverlap {
+    /// The rule in words, after the entity's name.
+    pub fn text(&self) -> String {
+        let mut text = format!("[{}, {}) of two rows never overlap", self.start, self.end);
+        if !self.by.is_empty() {
+            text.push_str(&format!(" by ({})", self.by.join(", ")));
+        }
+        if !self.filter.is_empty() {
+            let filter = EntityCondition::display_all(&self.filter);
+            text.push_str(&format!(" where {filter}"));
+        }
+        text
+    }
 }
 
 impl DeclaredIndex {
@@ -47,6 +76,25 @@ impl DeclaredIndex {
 }
 
 impl SemanticModel {
+    /// The `no_overlap(...)` rules on `entity`, each with its name,
+    /// `NoOverlap_Booking_start_at_end_at`. A second one over the same range has `_2` after it.
+    pub fn no_overlaps_of(&self, entity: EntityKey) -> impl Iterator<Item = (String, &NoOverlap)> {
+        let of_entity = move |(_, r): &(usize, &NoOverlap)| r.entity == entity;
+        (self.no_overlaps.iter().enumerate())
+            .filter(of_entity)
+            .map(move |(i, r)| {
+                let same =
+                    |o: &&NoOverlap| o.entity == entity && (&o.start, &o.end) == (&r.start, &r.end);
+                let id = &self.entities[entity].id;
+                let mut name = format!("NoOverlap_{id}_{}_{}", r.start, r.end);
+                match self.no_overlaps[..i].iter().filter(same).count() {
+                    0 => {}
+                    n => name.push_str(&format!("_{}", n + 1)),
+                }
+                (name, r)
+            })
+    }
+
     /// The `unique(...).where(...)` rules on `entity`, each with its position in
     /// `declared_indexes` and the name `check` gives it, `Unique_Member_email_where_status`. A
     /// second one over the same columns has `_2` after it.

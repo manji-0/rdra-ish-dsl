@@ -339,6 +339,8 @@ pub struct SemanticModel {
     pub queries: Vec<Query>,
     /// `index(...)` and `unique(...)` statements, in source order.
     pub declared_indexes: Vec<DeclaredIndex>,
+    /// `no_overlap(...)` statements, in source order.
+    pub no_overlaps: Vec<NoOverlap>,
     pub state_transitions: Vec<StateTransition>,
     pub column_effects: Vec<ColumnEffect>,
     /// `links(UseCase, Child, Parent)`: an existing child linked to an existing parent.
