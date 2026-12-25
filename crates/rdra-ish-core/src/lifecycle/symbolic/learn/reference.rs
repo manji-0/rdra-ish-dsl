@@ -120,6 +120,31 @@ pub(super) fn twins(
     split_twin(ts, rounds, refine, lay, got);
 }
 
+/// The `shadow` twin of the rounds `in_turns` skips: the rounds of the first of `given` under
+/// `budget` again, which must give up for `why`, as they did before the search. A pool more
+/// than half full compares nothing: whether the rounds try another order depends on its room.
+#[cfg(feature = "shadow")]
+pub(super) fn first_rounds(
+    ts: &TransitionSystem,
+    budget: super::Budget,
+    given: &[super::Order],
+    memory: Option<&'static crate::memory::MemoryPool>,
+    why: super::GaveUp,
+) {
+    use crate::shadow::Twin::FirstRounds;
+    if memory.is_some_and(|pool| pool.left() < pool.room() / 2) {
+        return crate::shadow::skipped(FirstRounds, crate::shadow::Skip::Stopped);
+    }
+    let rivals = super::Order::rivals(given, given[0]);
+    let refine = super::refinement();
+    let again = super::rounds_among(ts, budget, refine, given[0], &rivals, memory, &mut 0).err();
+    assert!(
+        again == Some(why),
+        "shadow: symbolic::in_turns: the first order gave up in its rounds for {why:?}, and again for {again:?}",
+    );
+    crate::shadow::compared(FirstRounds);
+}
+
 /// The `shadow` twin of the pass that learns as it saturates (`live.rs`): `reach` of `ts` in
 /// rounds, which the pass replaces past the cost guard, without the guard and under at most
 /// `TWIN_WORK`. Both are the least set closed under one relation, so when both finish they are

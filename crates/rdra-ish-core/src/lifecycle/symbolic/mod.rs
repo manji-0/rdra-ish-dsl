@@ -305,6 +305,9 @@ pub(crate) enum NoPartition {
     /// S runs explicitly. An S that ends without classes says the budget is why
     /// (`Classified::OverWork`).
     Work(u128),
+    /// `Work` before the engine closed the set or compared it with anything its caller reads:
+    /// every caller with this S, budget and room gets the same (`QuotientCache::unlearned`).
+    Unlearned(u128),
     /// The set holds at most the states asked for, this many: explicit BFS reads S.
     Small(u128),
     /// The set holds more states than the run's state cap, this many: an explicit run of S
@@ -337,8 +340,12 @@ impl NoPartition {
     /// The name the stats line prints.
     pub(crate) fn name(&self) -> &'static str {
         match self {
-            NoPartition::Work(n) if *n > super::explore::MOST_STATES as u128 => "past_bfs",
-            NoPartition::Limit | NoPartition::Work(_) => "limit",
+            NoPartition::Work(n) | NoPartition::Unlearned(n)
+                if *n > super::explore::MOST_STATES as u128 =>
+            {
+                "past_bfs"
+            }
+            NoPartition::Limit | NoPartition::Work(_) | NoPartition::Unlearned(_) => "limit",
             NoPartition::Small(_) => "small",
             NoPartition::OverCap(_) => "over_cap",
             NoPartition::TooLarge => "too_large",
@@ -419,10 +426,12 @@ pub(crate) fn s_partition_within(
         split: false,
         live: true,
     };
+    let read = std::cell::Cell::new(false);
     // Under a state cap the set's count comes first (`NoPartition::OverCap`).
     let rows = (most_states >= usize::MAX as u128).then_some(learn::Rows {
         cells,
         most: most_blocks,
+        read: &read,
     });
     let mut orders = Order::all(ts);
     // Why the refinement of the set closed in the last order stopped, and the set's count.
@@ -438,6 +447,9 @@ pub(crate) fn s_partition_within(
                     (GaveUp::Rows, _) => NoPartition::TooLarge,
                     (GaveUp::Memory, _) => NoPartition::Memory(seen),
                     (GaveUp::Count, _) => NoPartition::PastBfs(u128::MAX),
+                    (GaveUp::Budget | GaveUp::Nodes, _) if !read.get() => {
+                        NoPartition::Unlearned(seen)
+                    }
                     (GaveUp::Budget | GaveUp::Nodes, _) => NoPartition::Work(seen),
                     (GaveUp::Cost | GaveUp::Ids | GaveUp::States, _) if seen > most => {
                         NoPartition::PastBfs(seen)

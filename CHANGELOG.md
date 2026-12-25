@@ -100,6 +100,10 @@
   engine takes a cone unreduced, the entity checks and an `eventually` or `leads_to` that holds
   now use the answer that chose it. The output is unchanged.
 
+- `verify` no longer repeats work of the symbolic engine that ended at its work budget. It gave
+  a sub-lifecycle's first variable order the same rounds twice, and tried a sub-lifecycle again
+  for each cone that reduces by it. The output is unchanged.
+
 ### Fixed
 
 - `check`, `states`, `verify` and the TLA+ export took a created row as its own parent on a key

@@ -1,0 +1,100 @@
+// `RDRA_ISH_SYMBOLIC_PARTITION_ABOVE=0 verify --no-prove --work 5000 --instance-count 2` gives up
+// on one sub-lifecycle for two reductions (the `unlearned` and `first_rounds` twins in ci.yml's
+// shadow job). Generated: scripts/reduction-diff.py gen 5028.
+entity E0 "e0" {
+  id: Int @pk
+  status: Enum(s0, s1) @default(s0)
+}
+
+entity E1 "e1" {
+  id: Int @pk
+  status: Enum(s0, s1, s2, s3) @default(s0)
+}
+
+entity E2 "e2" {
+  id: Int @pk
+  status: Enum(s0, s1, s2) @default(s0)
+  flag: Bool @default(false)
+}
+
+relate(E1, E0, N:1)
+relate(E2, E1, N:1).optional()
+
+usecase New0 "New0"
+creates(New0, E0)
+usecase New1 "New1"
+creates(New1, E1)
+usecase New2 "New2"
+creates(New2, E2)
+usecase T0_0 "T0_0"
+updates(T0_0, E0)
+usecase T0_1 "T0_1"
+updates(T0_1, E0)
+usecase T0_2 "T0_2"
+updates(T0_2, E0)
+usecase T1_0 "T1_0"
+updates(T1_0, E1)
+usecase T2_0 "T2_0"
+updates(T2_0, E2)
+usecase T2_1 "T2_1"
+updates(T2_1, E2)
+usecase T2_2 "T2_2"
+updates(T2_2, E2)
+
+transitions(T0_0, E0.status, s1 -> s0)
+condition C0 "C0"
+holds(C0, E1.status == s2).has(E2)
+transitions(T0_1, E0.status, s0 -> s1).when(C0)
+transitions(T0_1, E0.status, s0 -> s1)
+condition C1 "C1"
+holds(C1, E0.status == s0)
+transitions(T0_2, E0.status, s1 -> s0).when(C1)
+condition C2 "C2"
+holds(C2, E0.status == s1)
+transitions(T1_0, E1.status, s0 -> s1).when(C2)
+transitions(T1_0, E1.status, s1 -> s2)
+transitions(T1_0, E1.status, s2 -> s3)
+condition C3 "C3"
+holds(C3, E1.status == s3).none(E2)
+transitions(T1_0, E1.status, s1 -> s3).when(C3)
+transitions(T1_0, E1.status, s0 -> s3)
+transitions(T2_0, E2.status, s0 -> s1)
+transitions(T2_0, E2.status, s1 -> s0)
+condition C4 "C4"
+holds(C4, E2.status in (s1, s0))
+sets(T2_0, E2.flag == true).when(C4)
+transitions(T2_1, E2.status, s1 -> s2)
+transitions(T2_1, E2.status, s2 -> s1)
+condition C5 "C5"
+holds(C5, E2.status in (s0, s2))
+sets(T2_1, E2.flag == true).when(C5)
+transitions(T2_2, E2.status, s2 -> s0)
+condition C6 "C6"
+holds(C6, E2.status == s1)
+sets(T2_2, E2.flag == true).when(C6)
+usecase S "S"
+api SA "SA"
+api SB "SB"
+invokes(S, SA)
+updates(SA, E1)
+invokes(S, SB)
+updates(SB, E0)
+transitions(S, E1.status, s0 -> s1)
+transitions(S, E0.status, s1 -> s0)
+usecase S_1 "S_1"
+updates(S_1, E1)
+transitions(S_1, E1.status, s3 -> s0)
+condition C7 "C7"
+holds(C7, E1.status in (s2, s1)).none(E2.status == s2)
+applies_to(C7, New2)
+
+forbidden(E1, E2, E1.status == s3, E2.status == s0).along(E1, E2)
+forbidden(E0, E1, E0.status == s0, E1.status == s1).along(E0, E1)
+invariant(E1).when(status == s1).none(E2.status == s2)
+after(T1_0).assert(E1.status == s2)
+after(T2_2).assert(E2.status == s1)
+property P0
+  leads_to(E2.status == s0, E2.status == s0).fair(T2_0, T2_1)
+event Ev0 "ev0"
+raises(T2_2, Ev0)
+triggers(Ev0, T1_0)
