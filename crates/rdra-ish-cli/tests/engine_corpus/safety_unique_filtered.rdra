@@ -1,0 +1,55 @@
+// trap: `unique(E, cols).where(cond)` holds among the rows the condition holds for, so a row may
+// share its columns with a row outside it. A lease is drafted, runs and ends; the guard on Start
+// keeps one running lease per tenant while drafts and ended leases pile up. A badge has no guard,
+// so two of one colour are worn at once; its null grade is inside `grade != low`, as in every
+// rule, and outside `grade in (low, high)`, and two filters over one column get two names. A
+// locker's filter reads a number and leaves out the rows its marker calls deleted.
+// expect Unique_Lease_person_id_where_status: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+// expect Unique_Badge_color_where_worn_grade: native=counterexample tlc=counterexample z3=refuted
+// expect Unique_Badge_color_where_grade: native=counterexample tlc=counterexample z3=refuted
+// expect Unique_Badge_color_where_grade_2: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+// expect Unique_Locker_side_where_fee: native=counterexample tlc=counterexample z3=refuted
+entity Person "人" { id: Int @pk  open: Bool @default(true) }
+entity Lease "賃貸" {
+  id: Int @pk
+  status: Enum(draft, running, ended) @default(draft)
+}
+relate(Lease, Person, N:1)
+unique(Lease, person_id).where(status == running)
+usecase Draft "下書き"
+usecase Start "開始"
+usecase End "終了"
+creates(Draft, Lease)
+transitions(Start, Lease.status, draft -> running)
+transitions(End, Lease.status, running -> ended)
+condition NoneRunning "空き"
+holds(NoneRunning, Person.open == true).none(Lease.status == running)
+applies_to(NoneRunning, Start)
+
+entity Badge "名札" {
+  id: Int @pk
+  color: Enum(red, blue) @default(red)
+  worn: Bool @default(false)
+  grade: Enum(low, high) @null
+}
+unique(Badge, color).where(worn == true, grade == null)
+unique(Badge, color).where(grade != low)
+unique(Badge, color).where(grade in (low, high))
+usecase Make "作る"
+usecase Wear "着ける"
+creates(Make, Badge)
+sets(Wear, Badge.worn == true)
+
+entity Locker "棚" {
+  id: Int @pk
+  side: Enum(left, right) @default(left)
+  fee: Int @default(0)
+  is_gone: Bool @default(false) @soft_delete
+}
+unique(Locker, side).where(fee > 0)
+usecase Place "置く"
+usecase Price "値付け"
+usecase Remove "外す"
+creates(Place, Locker)
+sets(Price, Locker.fee == 1)
+sets(Remove, Locker.is_gone == true)

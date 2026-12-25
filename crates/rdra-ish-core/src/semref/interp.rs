@@ -1413,7 +1413,7 @@ impl Reader<'_> {
         let deleted = |k: EntityKey| writes_as(k, Kind::Delete);
         let mut ents = Vec::new();
         for (key, e) in &m.entities {
-            if !e.unique_constraints.is_empty() {
+            if !e.unique_constraints.is_empty() || m.filtered_uniques(key).next().is_some() {
                 return out("@unique");
             }
             if created(key) && m.primary_key_is_checkable(key) {

@@ -71,6 +71,7 @@ safety_self_key
 safety_stable_across_delete
 safety_stable_frees_slots
 safety_state_model_no_deadlock_check
+safety_unique_filtered
 safety_unique_live_rows
 safety_unique_sets
 safety_vacuity

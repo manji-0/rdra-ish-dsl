@@ -25,7 +25,7 @@ relation, and whether a relation crosses systems.
    |---|---|
    | `@pk`, `@pk(a, b)` | Primary key; a composite one is a valid `relate` target. One over foreign key, Enum, Bool, or variation columns is checked as a unique set (below) where a use case creates the entity |
    | `@unique`, `@unique(a, b)` | Unique set, checked as `Unique_<Entity>_<columns>` (below) |
-   | `@index`, `@index(a, b)` | Index for a read shape |
+   | `@index`, `@index(a, b)` | Index for a read shape; with a direction or over some rows, the statement `index(E, a, b.desc).where(c == v)` |
    | `@check(expr)` | Invariant `Check_<Entity>_<column>_<n>`; a created row must meet it, so give a `@default` or a creating `sets` |
    | `@null`, `@default(v)` | Nullable; start value, one of the column's values |
    | `@derived(expr)` | Not stored; a `sets` on it is an error, and a rule that reads an arithmetic one is `DerivedColumnRead` |
@@ -64,6 +64,7 @@ relation, and whether a relation crosses systems.
    compared Int, or key), and needs two instances to break. Guard the use case that writes
    it, such as `holds(AmFree, Room.open == true).none(Booking.slot == am)`. A set with a
    `String` column is left to the database. On a `@soft_delete` entity it holds among live rows.
+   For a set over some rows only, write `unique(Lease, person_id).where(status == running)`.
 5. Declare each list or search read's shape:
    `reads(ListOrders, Order).by(customer_id, status).order(created_at.desc).page(cursor)`, or
    `.count()` / `.sum(total)`. A shape that does not fit is `InvalidQueryShape`.

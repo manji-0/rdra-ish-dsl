@@ -219,11 +219,20 @@ pub(super) fn lint_query_indexes(model: &SemanticModel, issues: &mut Vec<LintIss
         }
         let holds_filter = (suggestion.filter.iter())
             .all(|c| matches!(c, crate::model::EntityCondition::Equals { .. }));
-        let hint = if !holds_filter {
-            "take the suggested index from `export --kind sql`: `@index` has no condition"
-                .to_string()
-        } else if mixed {
-            "take the suggested index from `export --kind sql`: `@index` has no sort direction, and this sort mixes them".to_string()
+        let hint = if !holds_filter || mixed {
+            let mut keys = vec![entity.id.clone()];
+            keys.extend(suggestion.columns.iter().map(|k| match k.desc {
+                true => format!("{}.desc", k.column),
+                false => k.column.clone(),
+            }));
+            let filter = match suggestion.filter.as_slice() {
+                [] => String::new(),
+                filter => format!(
+                    ".where({})",
+                    crate::model::EntityCondition::display_all(filter)
+                ),
+            };
+            format!("declare `index({}){filter}`", keys.join(", "))
         } else {
             format!("declare `@index({})` on {}", whole.join(", "), entity.id)
         };

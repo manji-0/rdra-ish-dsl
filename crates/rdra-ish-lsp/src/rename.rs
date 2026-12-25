@@ -386,6 +386,8 @@ performs(Staff, Book)
                 ENTITY_TGT,
                 "usecase U \"u\"\nreads(U, Tgt).where(Tgt.status == x)",
             ),
+            ("index", "where") => (ENTITY_TGT, "index(Tgt, status.desc).where(Tgt.status == x)"),
+            ("unique", "where") => (ENTITY_TGT, "unique(Tgt, status).where(Tgt.status == x)"),
             ("after", "assert") => (
                 ENTITY_TGT,
                 "usecase U \"u\"\nafter(U).assert(Tgt.status == x)",

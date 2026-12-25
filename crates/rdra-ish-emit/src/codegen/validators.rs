@@ -204,7 +204,11 @@ fn text(t: &InvText) -> String {
             parent,
             role,
         } => format!("{child} unique per {parent} ({role})"),
-        InvText::UniqueSet { entity, columns } => format!("{entity} unique on ({columns})"),
+        InvText::UniqueSet {
+            entity,
+            columns,
+            filter,
+        } => format!("{entity} unique on ({columns}){filter}"),
         InvText::MinCard {
             child,
             parent,

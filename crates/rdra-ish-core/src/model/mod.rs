@@ -1,5 +1,6 @@
 mod comparison;
 mod constraints;
+mod declared_index;
 mod effects;
 mod foreign_key;
 mod instances;
@@ -11,6 +12,7 @@ mod symbol;
 
 pub use comparison::*;
 pub use constraints::*;
+pub use declared_index::*;
 pub use effects::*;
 pub use foreign_key::*;
 pub use instances::*;
@@ -335,6 +337,8 @@ pub struct SemanticModel {
     pub counted_triggers: Vec<(EventKey, UseCaseKey, u8)>,
     /// `reads(Source, Entity).by(...).order(...)`: declared query shapes, in source order.
     pub queries: Vec<Query>,
+    /// `index(...)` and `unique(...)` statements, in source order.
+    pub declared_indexes: Vec<DeclaredIndex>,
     pub state_transitions: Vec<StateTransition>,
     pub column_effects: Vec<ColumnEffect>,
     /// `links(UseCase, Child, Parent)`: an existing child linked to an existing parent.

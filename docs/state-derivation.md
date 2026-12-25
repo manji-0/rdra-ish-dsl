@@ -332,6 +332,10 @@ it. A `@pk` over the same columns as another of these sets adds no second rule.
   among the live rows, as the partial index of the SQL export does: a row whose marker is set
   (`true` for a `Bool`, not null for another column) agrees with no row. A `@pk`, a key a
   `relate` makes, and a set a foreign key references cover every row.
+- **Some rows only.** `unique(Lease, person_id).where(status == running)` holds among the rows its
+  condition holds for: a row outside it agrees with no row. The rule is
+  `Unique_Lease_person_id_where_status`. The other terms of this list apply to it as to a
+  `@unique` set.
 - **Rows no use case creates.** They all start at the base values. A `@unique` set that no use
   case writes gives no rule there: the database holds those rows already. One that a use case
   writes is checked, and fails before any step when two rows start at one value.
