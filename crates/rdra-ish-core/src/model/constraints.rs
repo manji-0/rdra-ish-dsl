@@ -16,6 +16,26 @@ pub enum EntityCondition {
 }
 
 impl EntityCondition {
+    /// The compared column.
+    pub fn column(&self) -> &str {
+        match self {
+            Self::Equals { column, .. } => column,
+            Self::Comparison(prop) => &prop.lhs_column,
+        }
+    }
+
+    /// The conditions as written, joined by commas: `status == open, total > 0`.
+    pub fn display_all(conditions: &[Self]) -> std::string::String {
+        let shown: Vec<_> = conditions
+            .iter()
+            .map(|c| match c {
+                Self::Equals { column, value } => format!("{column} == {}", value.literal()),
+                Self::Comparison(prop) => prop.display(),
+            })
+            .collect();
+        shown.join(", ")
+    }
+
     /// The `column == value` conditions of `conditions`, in order.
     pub fn equals(conditions: &[Self]) -> impl Iterator<Item = (&str, &EffectValue)> {
         conditions.iter().filter_map(|c| match c {
