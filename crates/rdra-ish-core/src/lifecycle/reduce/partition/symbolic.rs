@@ -162,9 +162,10 @@ impl Classes {
                     NoPartition::TooLarge => Ok((Classified::TooLarge, false)),
                     NoPartition::Memory(_) => explicit(seen.crowded),
                     NoPartition::Cost => Err(Fallback::Cost),
-                    NoPartition::Limit | NoPartition::Small(_) | NoPartition::Bug(_) => {
-                        explicit(false)
-                    }
+                    NoPartition::Limit
+                    | NoPartition::Small(_)
+                    | NoPartition::Uncertified(_)
+                    | NoPartition::Bug(_) => explicit(false),
                 };
             }
         };
@@ -371,6 +372,10 @@ impl Classes {
             }
             Err(NoPartition::Bug(why)) => panic!(
                 "shadow: symbolic::partition: the engine gave up on S, which explicit BFS completed ({}): {why}",
+                at()
+            ),
+            Err(NoPartition::Uncertified(why)) => panic!(
+                "shadow: symbolic::partition: the engine's set of S fails its certificate ({}): {why:?}",
                 at()
             ),
             Err(NoPartition::PastBfs(seen)) => panic!(

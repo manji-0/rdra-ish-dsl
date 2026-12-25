@@ -34,6 +34,9 @@
   cases can create two rows with one key now fails; guard each use case that writes the key,
   such as with `.none(Booking.slot == am)` on the parent it binds. A key with a column the
   lifecycle holds no value of, such as a `String`, is still left to the database.
+- `verify` checks the certificate of the symbolic engine's set of a sub-lifecycle too, before it
+  reduces a cone by it, as it did of a cone's set. A set that fails, a bug of the engine, leaves
+  the sub-lifecycle to explicit exploration (#873).
 
 ### Fixed
 

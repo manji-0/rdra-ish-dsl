@@ -323,6 +323,10 @@ pub(crate) enum NoPartition {
     /// The engine, or the refinement, passed the cost guard of `s_partition_within`: on this S
     /// explicit BFS is the cheaper route.
     Cost,
+    /// The set the engine finished fails its certificate (`certify.rs`), a bug of the engine:
+    /// the route runs S explicitly.
+    #[cfg_attr(not(any(test, feature = "shadow")), allow(dead_code))]
+    Uncertified(Failed),
     /// The engine gave up for a reason that, on a system explicit BFS completed, is a bug: the
     /// `shadow` twin panics on it, the route runs S explicitly.
     #[cfg_attr(any(test, not(feature = "shadow")), allow(dead_code))]
@@ -341,6 +345,7 @@ impl NoPartition {
             NoPartition::Memory(_) => "memory",
             NoPartition::PastBfs(_) => "past_bfs",
             NoPartition::Cost => "cost",
+            NoPartition::Uncertified(_) => "uncertified",
             NoPartition::Bug(_) => "bug",
         }
     }
@@ -460,9 +465,11 @@ pub(crate) fn s_partition_within(
         budget.work = budget.work.saturating_sub(r.work);
         let worked = usize::try_from(budget.work / S_NODE_WORK).unwrap_or(usize::MAX);
         orders.retain(|&o| o != order);
-        match partition::refine_within(r, cells, is_rise, most_blocks, guarded, worked) {
-            // A refinement past its pool or what its store's numbers name on the set closed in
-            // one order runs again on the set closed in another (`learn::Order`).
+        let refine = |r| partition::refine_within(r, cells, is_rise, most_blocks, guarded, worked);
+        match certified_for_partition(ts, &r)?.and_then(|()| refine(r)) {
+            // A certificate or a refinement past its pool, or a refinement past what its
+            // store's numbers name, on the set closed in one order runs again on the set closed
+            // in another (`learn::Order`).
             Err(stop @ (partition::Stop::Nodes | partition::Stop::Memory))
                 if !orders.is_empty() =>
             {
@@ -471,6 +478,20 @@ pub(crate) fn s_partition_within(
             got => return got.map_err(|stop| NoPartition::of(stop, count)),
         }
     }
+}
+
+/// The certificate of `reached`, the set of an S whose partition is to be read off it: whether
+/// the pool refused the certificate memory, and `NoPartition::Uncertified` when the set fails.
+fn certified_for_partition(
+    ts: &crate::lifecycle::TransitionSystem,
+    reached: &Reached,
+) -> Result<Result<(), partition::Stop>, NoPartition> {
+    let got = certified(ts, reached);
+    // A certificate the pool refused memory checked a wrong diagram: its answer says nothing.
+    if reached.meter().over() {
+        return Ok(Err(partition::Stop::Memory));
+    }
+    got.map(Ok).map_err(NoPartition::Uncertified)
 }
 
 /// The work of one node the refinement's map stores make, in the units of the work budget
