@@ -13,6 +13,7 @@ use crate::ast::{
     UseCaseMetadata,
 };
 use crate::parser::{path_ident, string_lit};
+use crate::syntax_error::SyntaxError;
 use crate::token::Token;
 
 /// A clause value and whether it was written without quotes.
@@ -23,7 +24,7 @@ pub(crate) struct MetaValue {
 }
 
 /// One quoted string or one bare token.
-pub(crate) fn metadata_value() -> impl Parser<Token, MetaValue, Error = Simple<Token>> + Clone {
+pub(crate) fn metadata_value() -> impl Parser<Token, MetaValue, Error = SyntaxError> + Clone {
     let int = select! { Token::IntLit(s) => s };
     let number =
         int.then(just(Token::Dot).ignore_then(int).or_not())
@@ -152,7 +153,7 @@ fn keyword_clause(
     word: &'static str,
     keyword: &'static str,
     slot: Slot,
-) -> impl Parser<Token, Clause, Error = Simple<Token>> + Clone {
+) -> impl Parser<Token, Clause, Error = SyntaxError> + Clone {
     just(Token::Ident(word.to_string()))
         .ignore_then(metadata_value())
         .map(move |value| Clause {
@@ -163,7 +164,7 @@ fn keyword_clause(
 }
 
 /// One metadata clause of any kind.
-pub(crate) fn metadata_clause() -> impl Parser<Token, Clause, Error = Simple<Token>> + Clone {
+pub(crate) fn metadata_clause() -> impl Parser<Token, Clause, Error = SyntaxError> + Clone {
     let keywords = choice(
         CLAUSES
             .iter()
@@ -195,7 +196,7 @@ pub(crate) fn metadata_clause() -> impl Parser<Token, Clause, Error = Simple<Tok
             } else {
                 "acceptance"
             };
-            emit(Simple::custom(
+            emit(SyntaxError::custom(
                 span,
                 format!(
                     "`{written}` is no longer supported; write `acceptance_criteria {}`",
