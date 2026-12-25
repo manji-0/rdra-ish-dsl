@@ -98,7 +98,13 @@
 - `verify` checks the certificate of the symbolic engine's set of a sub-lifecycle too, before it
   reduces a cone by it, as it did of a cone's set. A set that fails, a bug of the engine, leaves
   the sub-lifecycle to explicit exploration (#873).
-
+- Every command loads a model faster: parsing takes under a third of the CPU time. A `diagram` of
+  a sample, which mostly loads the model, takes about a quarter less time.
+- `diagram --kind state` and `export --kind tla` explore the lifecycle once for a model
+  that does not change. The next run on unchanged files reads what the run before found, kept under the user's
+  cache directory, in place of exploring again
+  ([Lifecycle errors](./docs/cli-reference.md#lifecycle-errors)). The output and the errors that
+  refuse a diagram do not change.
 - `verify` decides a large lifecycle once where it used to decide it twice in a row: when the
   engine takes a cone unreduced, the entity checks and an `eventually` or `leads_to` that holds
   now use the answer that chose it. The output is unchanged.
