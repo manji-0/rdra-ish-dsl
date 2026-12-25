@@ -107,6 +107,7 @@ pub(crate) fn process_dto_maps_predicate(
         field: field.clone(),
         entity,
         column,
+        site: Some(ctx.locate(pred.span.clone())),
     });
 }
 

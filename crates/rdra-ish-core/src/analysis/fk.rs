@@ -220,18 +220,20 @@ fn generate_key_columns(
     let parent = &model.entities[model.foreign_keys[index].parent];
     // A key column stores what the parent's key column stores, and an enum's values keep
     // their labels.
-    let copied: Vec<(TypeDetail, Vec<Option<String>>)> = pk
+    let copied: Vec<(TypeDetail, Vec<Option<String>>, Option<Sensitivity>)> = pk
         .iter()
         .map(|(pk, _)| {
             parent
                 .columns
                 .iter()
                 .find(|c| c.name == *pk)
-                .map(|c| (c.detail, c.value_labels.clone()))
+                .map(|c| (c.detail, c.value_labels.clone(), c.sensitivity))
                 .unwrap_or_default()
         })
         .collect();
-    for ((name, (_, col_type)), (detail, value_labels)) in names.iter().zip(pk).zip(copied) {
+    for ((name, (_, col_type)), (detail, value_labels, sensitivity)) in
+        names.iter().zip(pk).zip(copied)
+    {
         model.entities[child_key].columns.push(ModelColumn {
             name: name.clone(),
             col_type: col_type.clone(),
@@ -245,6 +247,7 @@ fn generate_key_columns(
             is_soft_delete: false,
             is_history: false,
             is_tenant_scope: false,
+            sensitivity,
             derived_expr: None,
             value_labels,
             end_values: Vec::new(),
@@ -316,8 +319,14 @@ fn adopt_key_columns(
         return None;
     }
 
+    let parent = &model.entities[model.foreign_keys[index].parent];
+    let marks: Vec<Option<Sensitivity>> = pk
+        .iter()
+        .map(|(pk, _)| parent.columns.iter().find(|c| c.name == *pk)?.sensitivity)
+        .collect();
     for column in model.entities[child_key].columns.iter_mut() {
-        if declared.contains(&column.name) {
+        if let Some(i) = declared.iter().position(|name| *name == column.name) {
+            column.sensitivity = column.sensitivity.or(marks[i]);
             column.is_nullable = optional;
             column.is_unique |= unique && pk.len() == 1;
         }

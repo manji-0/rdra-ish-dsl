@@ -198,6 +198,8 @@ pub struct DtoMapping {
     pub field: std::string::String,
     pub entity: EntityKey,
     pub column: std::string::String,
+    /// The `maps_field` line.
+    pub site: Option<crate::location::LocatedSpan>,
 }
 
 /// `raises(raiser, event)` の第1引数。
@@ -259,6 +261,8 @@ pub struct ModelColumn {
     pub is_soft_delete: bool,
     pub is_history: bool,
     pub is_tenant_scope: bool,
+    /// `@personal` / `@secret`: a value no log or debug output may show.
+    pub sensitivity: Option<Sensitivity>,
     pub derived_expr: Option<DerivedExpr>,
     /// For an inline `Enum`, `value_labels[i]` is the optional label of its `i`-th value.
     pub value_labels: Vec<Option<std::string::String>>,
@@ -287,6 +291,29 @@ pub struct TypeDetail {
     pub scale: Option<u32>,
     /// `DateTime(tz)` is `Some(true)`, `DateTime(local)` is `Some(false)`.
     pub time_zone: Option<bool>,
+}
+
+/// Why a column's value may not be shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sensitivity {
+    Personal,
+    Secret,
+}
+
+impl Sensitivity {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Sensitivity::Personal => "personal",
+            Sensitivity::Secret => "secret",
+        }
+    }
+
+    pub fn annotation(self) -> &'static str {
+        match self {
+            Sensitivity::Personal => "@personal",
+            Sensitivity::Secret => "@secret",
+        }
+    }
 }
 
 /// `@generated(..)`.

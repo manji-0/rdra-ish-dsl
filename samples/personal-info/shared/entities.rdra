@@ -10,7 +10,7 @@ variation CardBrand "Card Brand" {
 // ── Account ──────────────────────────────────────────────
 entity UserAccount "User Account" {
   id: Int @pk
-  email: String @unique
+  email: String @unique @personal
   status: Enum(provisioned, active, suspended, deleted) @default(provisioned)
   created_at: DateTime
   last_login_at: DateTime @null
@@ -19,40 +19,40 @@ entity UserAccount "User Account" {
 // ── Personal Information ─────────────────────────────────
 entity PersonalInfo "Personal Information" {
   id: Int @pk
-  given_name: String @label("Given Name")
-  family_name: String @label("Family Name")
-  birth_date: Date @null
-  phone: String @null
+  given_name: String @label("Given Name") @personal
+  family_name: String @label("Family Name") @personal
+  birth_date: Date @null @personal
+  phone: String @null @personal
 }
 
 // ── Address ──────────────────────────────────────────────
 entity PostalAddress "Postal Address" {
   id: Int @pk
-  postal_code: String
-  prefecture: String
-  city: String
-  street: String
-  building: String @null
+  postal_code: String @personal
+  prefecture: String @personal
+  city: String @personal
+  street: String @personal
+  building: String @null @personal
   is_primary: Bool
 }
 
 // ── Credit Card ──────────────────────────────────────────
 entity CreditCard "Credit Card" {
   id: Int @pk
-  card_number_hash: String @label("Card Number Hash")
-  last4: String @label("Last 4 Digits")
+  card_number_hash: String @label("Card Number Hash") @secret
+  last4: String @label("Last 4 Digits") @personal
   brand: CardBrand @label("Brand")
   expires_month: Int
   expires_year: Int
-  holder_name: String @label("Cardholder Name")
+  holder_name: String @label("Cardholder Name") @personal
   is_primary: Bool
 }
 
 // ── Password Credential ──────────────────────────────────
 entity PasswordCredential "Password Credential" {
   id: Int @pk
-  password_hash: String
-  salt: String
+  password_hash: String @secret
+  salt: String @secret
   algorithm: String @default(argon2id)
   updated_at: DateTime
 }
@@ -63,7 +63,7 @@ entity AuditLog "Audit Log" {
   action: String @label("Action Type")
   target: String @label("Target")
   performed_at: DateTime
-  ip_address: String @null
+  ip_address: String @null @personal
 }
 
 // ── ER relationships ─────────────────────────────────────

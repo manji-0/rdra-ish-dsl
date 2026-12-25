@@ -31,6 +31,7 @@ relation, and whether a relation crosses systems.
    | `@derived(expr)` | Not stored; a `sets` on it is an error, and a rule that reads an arithmetic one is `DerivedColumnRead` |
    | `@end(v)` | An end state: an instance may stay there |
    | `@label("..")`, `@soft_delete`, `@history`, `@tenant` | Display name, soft delete, history, tenant |
+   | `@personal`, `@secret` | Personal data; a credential such as a password hash. Not on a key or a lifecycle column; `SensitiveValueUnmarked` names an unmarked column that takes the value |
    | `@generated(identity\|uuid\|ulid)`, `@default(now())`, `@on_update(now())`, `@version` | Storage detail; `@version` is one `Int` optimistic-lock column |
 
    Give a type the storage detail the schema needs: `String(255)`, `Decimal(10, 2)`,

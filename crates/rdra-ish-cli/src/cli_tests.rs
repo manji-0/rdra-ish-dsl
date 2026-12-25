@@ -614,6 +614,7 @@ entity Order "Order" {
   discount: Money
   deleted_at: DateTime @null @soft_delete
   valid_from: DateTime @history
+  contact: String @personal
   net_total: Money @derived(total - discount)
 }
 relate(Order, Customer, N:1).optional().on_delete(set_null).on_update(cascade)
@@ -625,6 +626,9 @@ relate(Order, Customer, N:1).optional().on_delete(set_null).on_update(cascade)
 
     let csv = list_elements(&model, &ListKind::Entity, &ListFormat::Csv).unwrap();
     assert!(csv.contains("fk_optional,fk_on_delete,fk_on_update"));
+    assert!(csv.contains(
+        "contact,String,false,false,false,false,,false,,,false,,,false,false,false,,personal"
+    ));
     assert!(csv.contains("tenant_id,Int,false,false,false,false,,false,,,false,,"));
     assert!(csv.contains("total,Money,false,false,false,false,,false,,,false,,total >= 0"));
     assert!(csv.contains("deleted_at,DateTime,false,false,false,false,,false,,,true,,"));
