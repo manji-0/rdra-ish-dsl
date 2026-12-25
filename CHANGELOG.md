@@ -37,6 +37,14 @@
   TS2741. Make states with `fromRow` and the transition functions, or set `seal = false` under
   `[code.ts]` (`--no-seal` on the command line) for the output as it was. `seal` in a table with
   `adapter`, which has no state types, was ignored and is now an error.
+- **Breaking.** In TypeScript the transition functions, the `run*` dispatchers, and the
+  `prepare*` and `run*` members of the contracts take their arguments as one object, after the
+  caller (`by`) where there is one (#461): `d.runPay(order, paidAt)` is now
+  `d.runPay({ order, orderPaidAt: paidAt })`, and a service declares
+  `preparePay: async ({ order, orderPaidAt }) => ..`. The property names are the parameter
+  names of before, and `check --code=build` names each use case still to change. Positional
+  arguments of one type could be swapped with no error from tsc or the conformance run. The
+  traces, the probe and `tsconfig.rdra.json` are as they were.
 - **Breaking for a project that keeps the obligation ledger.** `codegen` lists two more kinds of
   obligation: `Fair_<Property>` for each `eventually` and `leads_to` property, whose verdict
   assumes that the use cases it names are run in the end, and `Timer_<Timer>` for each timer that

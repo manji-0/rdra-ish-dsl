@@ -391,20 +391,20 @@ fn rust_a_use_case_takes_the_capability_of_an_actor_that_performs_it() {
 /// type assertion can, as with the state brand.
 const TS_CAPABILITY_CALLS: [(&str, Option<&str>); 5] = [
     (
-        "void s.prepareDenyDevice(d.EndUserCapability.issue(), id);",
+        "void s.prepareDenyDevice(d.EndUserCapability.issue(), { deviceAuthorization: id });",
         None,
     ),
-    ("void s.prepareDenyDevice(id);", Some("TS2554")),
+    ("void s.prepareDenyDevice({ deviceAuthorization: id });", Some("TS2554")),
     (
-        "void s.prepareDenyDevice(d.RelyingPartyCapability.issue(), id);",
+        "void s.prepareDenyDevice(d.RelyingPartyCapability.issue(), { deviceAuthorization: id });",
         Some("TS2345"),
     ),
     (
-        "void s.prepareDenyDevice({ kind: \"EndUser\" }, id);",
+        "void s.prepareDenyDevice({ kind: \"EndUser\" }, { deviceAuthorization: id });",
         Some("TS2741"),
     ),
     (
-        "void s.prepareDenyDevice({ kind: \"EndUser\" } as unknown as d.EndUserCapability, id);",
+        "void s.prepareDenyDevice({ kind: \"EndUser\" } as unknown as d.EndUserCapability, { deviceAuthorization: id });",
         None,
     ),
 ];

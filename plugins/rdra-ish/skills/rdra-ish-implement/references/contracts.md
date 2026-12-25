@@ -210,10 +210,9 @@ In TypeScript:
   API's writes and reads in one shape: pass the result's states through `Order.toRow`.
 - The scalar `Date` hides the global `Date` where it is imported by name. Import it
   renamed (`import { Date as IsoDate }`) or import the module as a namespace.
-- Inputs are positional. Two of one type (`title: string, technicalField: string`) can be
-  swapped without a compile error, and the conformance run does not see the values of
-  columns the model does not track. Check such a call against the contract's parameter
-  names, and test it with distinct values.
+- The functions, the dispatchers and the contracts' `prepare*` and `run*` members take one
+  object after the caller (`by`): `d.runPay({ order, orderPaidAt })`. Destructure it in the
+  service, renaming where that reads better (`async ({ order: id, orderPaidAt }) => ..`).
 
 ## An async Rust service
 <!-- derived-from ../../../docs/cli-reference.md#an-async-rust-service -->

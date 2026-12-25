@@ -236,8 +236,8 @@ sets(Pay, Bill.paid_on == 1)
 "#;
     let code = generated_from(src, "bill.rdra", Lang::TypeScript);
     for text in [
-        "make(billId: BillId, billDueAt: DateTime)",
-        "pay(bill: Bill, billPaidOn: Date)",
+        "make({ billId, billDueAt }: Readonly<{ billId: BillId; billDueAt: DateTime }>)",
+        "pay({ bill, billPaidOn }: Readonly<{ bill: Bill; billPaidOn: Date }>)",
     ] {
         assert!(code.contains(text), "no {text:?} in\n{code}");
     }
@@ -1319,7 +1319,7 @@ transitions(ParseOrderRow, Order.status, open -> done)
         "{ts}"
     );
     assert!(
-        ts.contains("export function parseOrderRow(order: OrderOpen)"),
+        ts.contains("export function parseOrderRow({ order }: Readonly<{ order: OrderOpen }>)"),
         "{ts}"
     );
 }
@@ -1558,7 +1558,7 @@ fn earlier_rows_and_a_second_column_choice_are_printed() {
 
     let ts = generated_from(EARLIER_ROWS_SRC, "desk.rdra", Lang::TypeScript);
     for line in [
-        "export function visit2(desk: DeskRow, ticket: TicketRow, parentCounter: Counter, deskMark: VisitDeskMark1, ticketMark: VisitTicketMark1, stampId: StampId)",
+        "export function visit2({ desk, ticket, parentCounter, deskMark, ticketMark, stampId }: Readonly<{ desk: DeskRow; ticket: TicketRow; parentCounter: Counter; deskMark: VisitDeskMark1; ticketMark: VisitTicketMark1; stampId: StampId }>)",
         "if (ticket.id !== ticketMark.id) {",
         "if (!(ticket.desk_id === desk.id)) {",
         r#"verdict: ("refused"),"#,

@@ -760,6 +760,11 @@ mirrors them instead of inventing its own:
   mapped type expanded and an alias of an object type by name. A message then says
   `from type 'ShipUseCase': prepareShip, commitShip`. An entry point (#335) is
   `run<Action>`. They are async: a TypeScript store is.
+- Since v6.0.0 (#461) the contracts' `prepare*` and `run*` members, the dispatchers and the
+  transition functions take every argument after `by` as one object. Neither tsc nor the
+  conformance run catches two positional arguments of one type in the wrong order, and 27 of
+  404 `prepare*` members counted had such a pair. A Rust or Go call stays positional: neither
+  language has a literal that names the arguments of a call without a type per function.
 - `[code.ts] service` is `<file relative to rdra.toml>#<exported type>`. The probe imports the
   domain and the service as namespaces (type-only without the harness) by `.ts` specifiers,
   and has one line per use case: `export const _Ship = (it: Service): domain.ShipUseCase =>

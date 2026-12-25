@@ -105,8 +105,8 @@ fn pbt_leaves_the_domain_module_as_it_is() {
         "import * as fc from \"fast-check\";",
         "import * as d from \"./domain.ts\";",
         "export class ModelPort {",
-        "  preparePay = async (order: d.OrderId, orderPaidAt: d.DateTime): Promise<d.Result<d.PayOutcome, d.PayError>> => {",
-        "    return d.runPay($ok(d.Order.fromRow($r0 as unknown as d.OrderRow)), orderPaidAt);",
+        "  preparePay = async ({ order, orderPaidAt }: Readonly<{ order: d.OrderId; orderPaidAt: d.DateTime }>): Promise<d.Result<d.PayOutcome, d.PayError>> => {",
+        "    return d.runPay({ order: $ok(d.Order.fromRow($r0 as unknown as d.OrderRow)), orderPaidAt });",
         "    if ($out.ok && !this.raised(evShipped, [\"shipment_id\"])) return $anyRefusal(\"Send\");",
         "  \"Place\": {",
         "    args: (k) => [$id(0, k), $slots(100, k), [\"card\", \"cash\"], [\"s0\", \"s1\"]],",
@@ -142,9 +142,9 @@ fn pbt_covers_run_marks_and_lists_of_related_rows() {
         "    ship_order_runs: this.marksOf(\"Ship\", \"Order\") as unknown as d.ShipOrderRun[],",
         "    }) && this.marksHold(w.marks);",
         "    if ($out.ok && this.mark(\"Ship\", \"Order\", orderMark) !== 1) return $anyRefusal(\"Ship\");",
-        "    const $out = d.ship2({ usecase: \"Ship\", step: 1, id: orderMark } as d.ShipOrderMark1, shipmentId);",
+        "    const $out = d.ship2({ orderMark: { usecase: \"Ship\", step: 1, id: orderMark } as d.ShipOrderMark1, shipmentId });",
         "    if ($out.ok && !this.marksHold(d.Ship1Outcome.writes($out.value).marks)) return $anyRefusal(\"Ship\");",
-        "    return d.runPurge($ok(d.Order.fromRow($r0 as unknown as d.OrderRow)), [...(this.t[\"Shipment\"]?.values() ?? [])] as unknown as d.ShipmentRow[]);",
+        "    return d.runPurge({ order: $ok(d.Order.fromRow($r0 as unknown as d.OrderRow)), shipmentRows: [...(this.t[\"Shipment\"]?.values() ?? [])] as unknown as d.ShipmentRow[] });",
         "  \"Ship_2\": {",
     ] {
         assert!(test.contains(line), "no {line:?} in\n{test}");

@@ -835,7 +835,7 @@ export type ReturnResult = Readonly<{
  * Return (Return).
  * One run of the use case, from the states of the arguments' types. It requires what `Return` requires and writes what it writes; the values the model leaves open are the inputs.
  */
-export function return_(match: MatchNew): Result<ReturnResult, ReturnError> {
+export function return_({ match }: Readonly<{ match: MatchNew }>): Result<ReturnResult, ReturnError> {
   return {
     ok: true,
     value: {
@@ -870,7 +870,7 @@ export type DeleteResult = Readonly<{
  * Delete (Delete).
  * One run of the use case, from the states of the arguments' types. It requires what `Delete` requires and writes what it writes; the values the model leaves open are the inputs.
  */
-export function delete_(match: MatchReturn, switch_: Switch): Result<DeleteResult, DeleteError> {
+export function delete_({ match, switch_ }: Readonly<{ match: MatchReturn; switch_: Switch }>): Result<DeleteResult, DeleteError> {
   if (match.id !== switch_.match_id) {
     return { ok: false, error: { kind: "InvalidArgument", message: "rdra-ish: the Match row is not the row the event was raised on" } };
   }
@@ -908,7 +908,7 @@ export type SuperResult = Readonly<{
  * One run of the use case, from the states of the arguments' types. It requires what `Super` requires and writes what it writes; the values the model leaves open are the inputs.
  * Requires the condition Small (Small default); Rejected when it does not hold.
  */
-export function super_(match: MatchSelf): Result<SuperResult, SuperError> {
+export function super_({ match }: Readonly<{ match: MatchSelf }>): Result<SuperResult, SuperError> {
   if (!(match.default <= 4)) {
     return { ok: false, error: { kind: "Rejected", condition: "Small", label: "Small default", site: null } };
   }
@@ -945,7 +945,7 @@ export type CrateResult = Readonly<{
  * Crate (Crate).
  * One run of the use case, from the states of the arguments' types. It requires what `Crate` requires and writes what it writes; the values the model leaves open are the inputs.
  */
-export function crate(match: MatchSuper): Result<CrateResult, CrateError> {
+export function crate({ match }: Readonly<{ match: MatchSuper }>): Result<CrateResult, CrateError> {
   return {
     ok: true,
     value: {
@@ -979,7 +979,7 @@ export type DefaultResult = Readonly<{
  * Default (Default).
  * One run of the use case, from the states of the arguments' types. It requires what `Default` requires and writes what it writes; the values the model leaves open are the inputs.
  */
-export function default_(match: MatchCrate): Result<DefaultResult, DefaultError> {
+export function default_({ match }: Readonly<{ match: MatchCrate }>): Result<DefaultResult, DefaultError> {
   return {
     ok: true,
     value: {
@@ -1013,7 +1013,7 @@ export type TypeResult = Readonly<{
  * Type (Type).
  * One run of the use case, from the states of the arguments' types. It requires what `Type` requires and writes what it writes; the values the model leaves open are the inputs.
  */
-export function type(func: FuncNew): Result<TypeResult, TypeError> {
+export function type({ func }: Readonly<{ func: FuncNew }>): Result<TypeResult, TypeError> {
   return {
     ok: true,
     value: {
@@ -1036,7 +1036,7 @@ export type ClassResult = Readonly<{
  * Class (Class).
  * One run of the use case, from the states of the arguments' types. It requires what `Class` requires and writes what it writes; the values the model leaves open are the inputs.
  */
-export function class_(func: FuncReturn): Result<ClassResult, ClassError> {
+export function class_({ func }: Readonly<{ func: FuncReturn }>): Result<ClassResult, ClassError> {
   return {
     ok: true,
     value: {
@@ -1059,7 +1059,7 @@ export type NewFromNewResult = Readonly<{
  * New (New).
  * One run of the use case, from the states of the arguments' types. It requires what `New` requires and writes what it writes; the values the model leaves open are the inputs.
  */
-export function newFromNew(parentFunction: Function, parentFunc: FuncNew, parentMod: Mod, matchId: MatchId, matchType: string, matchNew: string, matchFunc: string, matchSelf: string, matchCrate: string, matchSuper: string, matchKind: Kind): Result<NewFromNewResult, NewError> {
+export function newFromNew({ parentFunction, parentFunc, parentMod, matchId, matchType, matchNew, matchFunc, matchSelf, matchCrate, matchSuper, matchKind }: Readonly<{ parentFunction: Function; parentFunc: FuncNew; parentMod: Mod; matchId: MatchId; matchType: string; matchNew: string; matchFunc: string; matchSelf: string; matchCrate: string; matchSuper: string; matchKind: Kind }>): Result<NewFromNewResult, NewError> {
   return {
     ok: true,
     value: {
@@ -1093,7 +1093,7 @@ export type NewFromReturnResult = Readonly<{
  * New (New).
  * One run of the use case, from the states of the arguments' types. It requires what `New` requires and writes what it writes; the values the model leaves open are the inputs.
  */
-export function newFromReturn(parentFunction: Function, parentFunc: FuncReturn, parentMod: Mod, matchId: MatchId, matchType: string, matchNew: string, matchFunc: string, matchSelf: string, matchCrate: string, matchSuper: string, matchKind: Kind): Result<NewFromReturnResult, NewError> {
+export function newFromReturn({ parentFunction, parentFunc, parentMod, matchId, matchType, matchNew, matchFunc, matchSelf, matchCrate, matchSuper, matchKind }: Readonly<{ parentFunction: Function; parentFunc: FuncReturn; parentMod: Mod; matchId: MatchId; matchType: string; matchNew: string; matchFunc: string; matchSelf: string; matchCrate: string; matchSuper: string; matchKind: Kind }>): Result<NewFromReturnResult, NewError> {
   return {
     ok: true,
     value: {
@@ -1127,7 +1127,7 @@ export type NewFromFuncResult = Readonly<{
  * New (New).
  * One run of the use case, from the states of the arguments' types. It requires what `New` requires and writes what it writes; the values the model leaves open are the inputs.
  */
-export function newFromFunc(parentFunction: Function, parentFunc: FuncFunc, parentMod: Mod, matchId: MatchId, matchType: string, matchNew: string, matchFunc: string, matchSelf: string, matchCrate: string, matchSuper: string, matchKind: Kind): Result<NewFromFuncResult, NewError> {
+export function newFromFunc({ parentFunction, parentFunc, parentMod, matchId, matchType, matchNew, matchFunc, matchSelf, matchCrate, matchSuper, matchKind }: Readonly<{ parentFunction: Function; parentFunc: FuncFunc; parentMod: Mod; matchId: MatchId; matchType: string; matchNew: string; matchFunc: string; matchSelf: string; matchCrate: string; matchSuper: string; matchKind: Kind }>): Result<NewFromFuncResult, NewError> {
   return {
     ok: true,
     value: {
@@ -1161,7 +1161,7 @@ export type StaticResult = Readonly<{
  * Static (Static).
  * One run of the use case, from the states of the arguments' types. It requires what `Static` requires and writes what it writes; the values the model leaves open are the inputs.
  */
-export function static_(function_: Function, functionDefault: string): Result<StaticResult, StaticError> {
+export function static_({ function_, functionDefault }: Readonly<{ function_: Function; functionDefault: string }>): Result<StaticResult, StaticError> {
   return {
     ok: true,
     value: {
@@ -1300,9 +1300,9 @@ export function matchRuleViolations(row: Match): readonly string[] {
 export type ReturnOutcome = ReturnResult;
 
 /** Runs Return from whatever states its rows are in: the transition function of those states, or NotEnabled. */
-export function runReturn(match: Match): Result<ReturnOutcome, ReturnError> {
+export function runReturn({ match }: Readonly<{ match: Match }>): Result<ReturnOutcome, ReturnError> {
   if (match.kind === "New") {
-    return return_(match);
+    return return_({ match });
   }
   return { ok: false, error: { kind: "NotEnabled", usecase: "Return" } };
 }
@@ -1311,9 +1311,9 @@ export function runReturn(match: Match): Result<ReturnOutcome, ReturnError> {
 export type DeleteOutcome = DeleteResult;
 
 /** Runs Delete from whatever states its rows are in: the transition function of those states, or NotEnabled. */
-export function runDelete(match: Match, switch_: Switch): Result<DeleteOutcome, DeleteError> {
+export function runDelete({ match, switch_ }: Readonly<{ match: Match; switch_: Switch }>): Result<DeleteOutcome, DeleteError> {
   if (match.kind === "Return") {
-    return delete_(match, switch_);
+    return delete_({ match, switch_ });
   }
   return { ok: false, error: { kind: "NotEnabled", usecase: "Delete" } };
 }
@@ -1322,9 +1322,9 @@ export function runDelete(match: Match, switch_: Switch): Result<DeleteOutcome, 
 export type SuperOutcome = SuperResult;
 
 /** Runs Super from whatever states its rows are in: the transition function of those states, or NotEnabled. */
-export function runSuper(match: Match): Result<SuperOutcome, SuperError> {
+export function runSuper({ match }: Readonly<{ match: Match }>): Result<SuperOutcome, SuperError> {
   if (match.kind === "Self") {
-    return super_(match);
+    return super_({ match });
   }
   return { ok: false, error: { kind: "NotEnabled", usecase: "Super" } };
 }
@@ -1333,9 +1333,9 @@ export function runSuper(match: Match): Result<SuperOutcome, SuperError> {
 export type CrateOutcome = CrateResult;
 
 /** Runs Crate from whatever states its rows are in: the transition function of those states, or NotEnabled. */
-export function runCrate(match: Match): Result<CrateOutcome, CrateError> {
+export function runCrate({ match }: Readonly<{ match: Match }>): Result<CrateOutcome, CrateError> {
   if (match.kind === "Super") {
-    return crate(match);
+    return crate({ match });
   }
   return { ok: false, error: { kind: "NotEnabled", usecase: "Crate" } };
 }
@@ -1344,9 +1344,9 @@ export function runCrate(match: Match): Result<CrateOutcome, CrateError> {
 export type DefaultOutcome = DefaultResult;
 
 /** Runs Default from whatever states its rows are in: the transition function of those states, or NotEnabled. */
-export function runDefault(match: Match): Result<DefaultOutcome, DefaultError> {
+export function runDefault({ match }: Readonly<{ match: Match }>): Result<DefaultOutcome, DefaultError> {
   if (match.kind === "Crate") {
-    return default_(match);
+    return default_({ match });
   }
   return { ok: false, error: { kind: "NotEnabled", usecase: "Default" } };
 }
@@ -1355,9 +1355,9 @@ export function runDefault(match: Match): Result<DefaultOutcome, DefaultError> {
 export type TypeOutcome = TypeResult;
 
 /** Runs Type from whatever states its rows are in: the transition function of those states, or NotEnabled. */
-export function runType(func: Func): Result<TypeOutcome, TypeError> {
+export function runType({ func }: Readonly<{ func: Func }>): Result<TypeOutcome, TypeError> {
   if (func.kind === "New") {
-    return type(func);
+    return type({ func });
   }
   return { ok: false, error: { kind: "NotEnabled", usecase: "Type" } };
 }
@@ -1366,9 +1366,9 @@ export function runType(func: Func): Result<TypeOutcome, TypeError> {
 export type ClassOutcome = ClassResult;
 
 /** Runs Class from whatever states its rows are in: the transition function of those states, or NotEnabled. */
-export function runClass(func: Func): Result<ClassOutcome, ClassError> {
+export function runClass({ func }: Readonly<{ func: Func }>): Result<ClassOutcome, ClassError> {
   if (func.kind === "Return") {
-    return class_(func);
+    return class_({ func });
   }
   return { ok: false, error: { kind: "NotEnabled", usecase: "Class" } };
 }
@@ -1377,15 +1377,15 @@ export function runClass(func: Func): Result<ClassOutcome, ClassError> {
 export type NewOutcome = NewFromNewResult | NewFromReturnResult | NewFromFuncResult;
 
 /** Runs New from whatever states its rows are in: the transition function of those states, or NotEnabled. */
-export function runNew(parentFunction: Function, parentFunc: Func, parentMod: Mod, matchId: MatchId, matchType: string, matchNew: string, matchFunc: string, matchSelf: string, matchCrate: string, matchSuper: string, matchKind: Kind): Result<NewOutcome, NewError> {
+export function runNew({ parentFunction, parentFunc, parentMod, matchId, matchType, matchNew, matchFunc, matchSelf, matchCrate, matchSuper, matchKind }: Readonly<{ parentFunction: Function; parentFunc: Func; parentMod: Mod; matchId: MatchId; matchType: string; matchNew: string; matchFunc: string; matchSelf: string; matchCrate: string; matchSuper: string; matchKind: Kind }>): Result<NewOutcome, NewError> {
   if (parentFunc.kind === "New") {
-    return newFromNew(parentFunction, parentFunc, parentMod, matchId, matchType, matchNew, matchFunc, matchSelf, matchCrate, matchSuper, matchKind);
+    return newFromNew({ parentFunction, parentFunc, parentMod, matchId, matchType, matchNew, matchFunc, matchSelf, matchCrate, matchSuper, matchKind });
   }
   if (parentFunc.kind === "Return") {
-    return newFromReturn(parentFunction, parentFunc, parentMod, matchId, matchType, matchNew, matchFunc, matchSelf, matchCrate, matchSuper, matchKind);
+    return newFromReturn({ parentFunction, parentFunc, parentMod, matchId, matchType, matchNew, matchFunc, matchSelf, matchCrate, matchSuper, matchKind });
   }
   if (parentFunc.kind === "Func") {
-    return newFromFunc(parentFunction, parentFunc, parentMod, matchId, matchType, matchNew, matchFunc, matchSelf, matchCrate, matchSuper, matchKind);
+    return newFromFunc({ parentFunction, parentFunc, parentMod, matchId, matchType, matchNew, matchFunc, matchSelf, matchCrate, matchSuper, matchKind });
   }
   return { ok: false, error: { kind: "NotEnabled", usecase: "New" } };
 }
@@ -1642,7 +1642,7 @@ export async function commitWrites<E>(store: CommitStore<E>, writes: Writes): Pr
  */
 export type ReturnUseCase = {
   /** Runs Return (the action Return). */
-  readonly prepareReturn: (match: MatchId) => Promise<Result<ReturnOutcome, ReturnError>>;
+  readonly prepareReturn: (args: Readonly<{ match: MatchId }>) => Promise<Result<ReturnOutcome, ReturnError>>;
   readonly commitReturn: (write: ReturnOutcome) => Promise<Result<void, ReturnError>>;
 };
 
@@ -1655,7 +1655,7 @@ export type ReturnUseCase = {
  */
 export type DeleteUseCase = {
   /** Runs Delete (the action Delete). */
-  readonly prepareDelete: (match: MatchId, switch_: Switch) => Promise<Result<DeleteOutcome, DeleteError>>;
+  readonly prepareDelete: (args: Readonly<{ match: MatchId; switch_: Switch }>) => Promise<Result<DeleteOutcome, DeleteError>>;
   readonly commitDelete: (write: DeleteOutcome) => Promise<Result<void, DeleteError>>;
 };
 
@@ -1667,7 +1667,7 @@ export type DeleteUseCase = {
  */
 export type SuperUseCase = {
   /** Runs Super (the action Super). */
-  readonly prepareSuper: (match: MatchId) => Promise<Result<SuperOutcome, SuperError>>;
+  readonly prepareSuper: (args: Readonly<{ match: MatchId }>) => Promise<Result<SuperOutcome, SuperError>>;
   readonly commitSuper: (write: SuperOutcome) => Promise<Result<void, SuperError>>;
 };
 
@@ -1679,7 +1679,7 @@ export type SuperUseCase = {
  */
 export type CrateUseCase = {
   /** Runs Crate (the action Crate). */
-  readonly prepareCrate: (match: MatchId) => Promise<Result<CrateOutcome, CrateError>>;
+  readonly prepareCrate: (args: Readonly<{ match: MatchId }>) => Promise<Result<CrateOutcome, CrateError>>;
   readonly commitCrate: (write: CrateOutcome) => Promise<Result<void, CrateError>>;
 };
 
@@ -1691,7 +1691,7 @@ export type CrateUseCase = {
  */
 export type DefaultUseCase = {
   /** Runs Default (the action Default). */
-  readonly prepareDefault: (match: MatchId) => Promise<Result<DefaultOutcome, DefaultError>>;
+  readonly prepareDefault: (args: Readonly<{ match: MatchId }>) => Promise<Result<DefaultOutcome, DefaultError>>;
   readonly commitDefault: (write: DefaultOutcome) => Promise<Result<void, DefaultError>>;
 };
 
@@ -1703,7 +1703,7 @@ export type DefaultUseCase = {
  */
 export type TypeUseCase = {
   /** Runs Type (the action Type). */
-  readonly prepareType: (func: FuncId) => Promise<Result<TypeOutcome, TypeError>>;
+  readonly prepareType: (args: Readonly<{ func: FuncId }>) => Promise<Result<TypeOutcome, TypeError>>;
   readonly commitType: (write: TypeOutcome) => Promise<Result<void, TypeError>>;
 };
 
@@ -1715,7 +1715,7 @@ export type TypeUseCase = {
  */
 export type ClassUseCase = {
   /** Runs Class (the action Class). */
-  readonly prepareClass: (func: FuncId) => Promise<Result<ClassOutcome, ClassError>>;
+  readonly prepareClass: (args: Readonly<{ func: FuncId }>) => Promise<Result<ClassOutcome, ClassError>>;
   readonly commitClass: (write: ClassOutcome) => Promise<Result<void, ClassError>>;
 };
 
@@ -1727,7 +1727,7 @@ export type ClassUseCase = {
  */
 export type NewUseCase = {
   /** Runs New (the action New). */
-  readonly prepareNew: (parentFunction: FunctionId, parentFunc: FuncId, parentMod: ModId, matchId: MatchId, matchType: string, matchNew: string, matchFunc: string, matchSelf: string, matchCrate: string, matchSuper: string, matchKind: Kind) => Promise<Result<NewOutcome, NewError>>;
+  readonly prepareNew: (args: Readonly<{ parentFunction: FunctionId; parentFunc: FuncId; parentMod: ModId; matchId: MatchId; matchType: string; matchNew: string; matchFunc: string; matchSelf: string; matchCrate: string; matchSuper: string; matchKind: Kind }>) => Promise<Result<NewOutcome, NewError>>;
   readonly commitNew: (write: NewOutcome) => Promise<Result<void, NewError>>;
 };
 
@@ -1739,7 +1739,7 @@ export type NewUseCase = {
  */
 export type StaticUseCase = {
   /** Runs Static (the action Static). */
-  readonly prepareStatic: (function_: FunctionId, functionDefault: string) => Promise<Result<StaticResult, StaticError>>;
+  readonly prepareStatic: (args: Readonly<{ function_: FunctionId; functionDefault: string }>) => Promise<Result<StaticResult, StaticError>>;
   readonly commitStatic: (write: StaticResult) => Promise<Result<void, StaticError>>;
 };
 
@@ -1765,22 +1765,22 @@ export class Unimplemented extends globalThis.Error {
  * writes each.
  */
 export class UnimplementedConformancePort {
-  prepareReturn = (_match: MatchId): Promise<Result<ReturnOutcome, ReturnError>> => Promise.reject(new Unimplemented("prepareReturn"));
+  prepareReturn = (_args: Readonly<{ match: MatchId }>): Promise<Result<ReturnOutcome, ReturnError>> => Promise.reject(new Unimplemented("prepareReturn"));
   commitReturn = (_write: ReturnOutcome): Promise<Result<void, ReturnError>> => Promise.reject(new Unimplemented("commitReturn"));
-  prepareDelete = (_match: MatchId, _switch_: Switch): Promise<Result<DeleteOutcome, DeleteError>> => Promise.reject(new Unimplemented("prepareDelete"));
+  prepareDelete = (_args: Readonly<{ match: MatchId; switch_: Switch }>): Promise<Result<DeleteOutcome, DeleteError>> => Promise.reject(new Unimplemented("prepareDelete"));
   commitDelete = (_write: DeleteOutcome): Promise<Result<void, DeleteError>> => Promise.reject(new Unimplemented("commitDelete"));
-  prepareSuper = (_match: MatchId): Promise<Result<SuperOutcome, SuperError>> => Promise.reject(new Unimplemented("prepareSuper"));
+  prepareSuper = (_args: Readonly<{ match: MatchId }>): Promise<Result<SuperOutcome, SuperError>> => Promise.reject(new Unimplemented("prepareSuper"));
   commitSuper = (_write: SuperOutcome): Promise<Result<void, SuperError>> => Promise.reject(new Unimplemented("commitSuper"));
-  prepareCrate = (_match: MatchId): Promise<Result<CrateOutcome, CrateError>> => Promise.reject(new Unimplemented("prepareCrate"));
+  prepareCrate = (_args: Readonly<{ match: MatchId }>): Promise<Result<CrateOutcome, CrateError>> => Promise.reject(new Unimplemented("prepareCrate"));
   commitCrate = (_write: CrateOutcome): Promise<Result<void, CrateError>> => Promise.reject(new Unimplemented("commitCrate"));
-  prepareDefault = (_match: MatchId): Promise<Result<DefaultOutcome, DefaultError>> => Promise.reject(new Unimplemented("prepareDefault"));
+  prepareDefault = (_args: Readonly<{ match: MatchId }>): Promise<Result<DefaultOutcome, DefaultError>> => Promise.reject(new Unimplemented("prepareDefault"));
   commitDefault = (_write: DefaultOutcome): Promise<Result<void, DefaultError>> => Promise.reject(new Unimplemented("commitDefault"));
-  prepareType = (_func: FuncId): Promise<Result<TypeOutcome, TypeError>> => Promise.reject(new Unimplemented("prepareType"));
+  prepareType = (_args: Readonly<{ func: FuncId }>): Promise<Result<TypeOutcome, TypeError>> => Promise.reject(new Unimplemented("prepareType"));
   commitType = (_write: TypeOutcome): Promise<Result<void, TypeError>> => Promise.reject(new Unimplemented("commitType"));
-  prepareClass = (_func: FuncId): Promise<Result<ClassOutcome, ClassError>> => Promise.reject(new Unimplemented("prepareClass"));
+  prepareClass = (_args: Readonly<{ func: FuncId }>): Promise<Result<ClassOutcome, ClassError>> => Promise.reject(new Unimplemented("prepareClass"));
   commitClass = (_write: ClassOutcome): Promise<Result<void, ClassError>> => Promise.reject(new Unimplemented("commitClass"));
-  prepareNew = (_parentFunction: FunctionId, _parentFunc: FuncId, _parentMod: ModId, _matchId: MatchId, _matchType: string, _matchNew: string, _matchFunc: string, _matchSelf: string, _matchCrate: string, _matchSuper: string, _matchKind: Kind): Promise<Result<NewOutcome, NewError>> => Promise.reject(new Unimplemented("prepareNew"));
+  prepareNew = (_args: Readonly<{ parentFunction: FunctionId; parentFunc: FuncId; parentMod: ModId; matchId: MatchId; matchType: string; matchNew: string; matchFunc: string; matchSelf: string; matchCrate: string; matchSuper: string; matchKind: Kind }>): Promise<Result<NewOutcome, NewError>> => Promise.reject(new Unimplemented("prepareNew"));
   commitNew = (_write: NewOutcome): Promise<Result<void, NewError>> => Promise.reject(new Unimplemented("commitNew"));
-  prepareStatic = (_function_: FunctionId, _functionDefault: string): Promise<Result<StaticResult, StaticError>> => Promise.reject(new Unimplemented("prepareStatic"));
+  prepareStatic = (_args: Readonly<{ function_: FunctionId; functionDefault: string }>): Promise<Result<StaticResult, StaticError>> => Promise.reject(new Unimplemented("prepareStatic"));
   commitStatic = (_write: StaticResult): Promise<Result<void, StaticError>> => Promise.reject(new Unimplemented("commitStatic"));
 }

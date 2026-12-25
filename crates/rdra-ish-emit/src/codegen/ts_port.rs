@@ -5,13 +5,15 @@
 //! service reads its store asynchronously; the Rust and Go ones are sync.
 
 use super::conformance::{id_types, TRACES_ENV, TRACES_FORMAT};
-use super::ir::{DomainModel, Field, FieldType, PortArg, PortDecl, PortMethod, Scalar, Track};
+use super::ir::{
+    ContractDecl, DomainModel, Field, FieldType, PortArg, PortDecl, PortMethod, Scalar, Track,
+};
 use super::probe::{Probe, ProbeWriter};
 use super::string_literal;
-use super::ts::{column_type, doc, doc1, local, property};
+use super::ts::{args_type, args_value, column_type, doc, doc1, local, property};
 
-/// `name: type` per argument of a method's `prepare`.
-fn params(m: &PortMethod) -> Vec<(String, String)> {
+/// `(name, type)` per argument of a method's `prepare`, after the caller.
+pub(super) fn params(m: &PortMethod) -> Vec<(String, String)> {
     m.args()
         .map(|a| match a {
             PortArg::Id(a) | PortArg::Event(a) | PortArg::Choice(a) => {
@@ -20,6 +22,13 @@ fn params(m: &PortMethod) -> Vec<(String, String)> {
             PortArg::Input(i) => (local(&i.name), column_type(&i.ty, i.nullable)),
         })
         .collect()
+}
+
+/// The parameters of a member of the contract `c`: the caller, then `args` as one object.
+fn member_params(c: &ContractDecl, args: &[(String, String)]) -> Vec<String> {
+    let by = c.caller.iter().map(|caller| format!("by: {}", caller.name));
+    let args = (!args.is_empty()).then(|| format!("args: {}", args_type(args)));
+    by.chain(args).collect()
 }
 
 /// The contract types, one per use case with printed functions.
@@ -52,13 +61,7 @@ fn print_contracts(domain: &DomainModel, port: &PortDecl, out: &mut String) {
                 "Runs {} (the action {}).",
                 m.usecase, m.action
             )));
-            let mut ps: Vec<String> = params(m)
-                .iter()
-                .map(|(n, ty)| format!("{n}: {ty}"))
-                .collect();
-            if let Some(caller) = &c.caller {
-                ps.insert(0, format!("by: {}", caller.name));
-            }
+            let ps = member_params(c, &params(m));
             let [prepare, commit] = method_names(m);
             out.push_str(&format!(
                 "  readonly {prepare}: ({}) => Promise<Result<{}, {}>>;\n",
@@ -76,14 +79,12 @@ fn print_contracts(domain: &DomainModel, port: &PortDecl, out: &mut String) {
                 "Runs the action {} of {} whole, by the ids of its rows: the generator prints no function for it, so the service writes it and keeps the obligations.",
                 e.action, c.usecase
             )));
-            let mut ps: Vec<String> = e
+            let rows: Vec<(String, String)> = e
                 .rows
                 .iter()
-                .map(|(n, ty)| format!("{}: {ty}", local(n)))
+                .map(|(n, ty)| (local(n), ty.clone()))
                 .collect();
-            if let Some(caller) = &c.caller {
-                ps.insert(0, format!("by: {}", caller.name));
-            }
+            let ps = member_params(c, &rows);
             out.push_str(&format!(
                 "  readonly {}: ({}) => Promise<Result<void, {}>>;\n",
                 entry_name(&e.name),
@@ -293,18 +294,9 @@ fn print_unimplemented(port: &PortDecl, out: &mut String) {
         )
     };
     for c in &port.contracts {
-        let by: Vec<String> = c
-            .caller
-            .iter()
-            .map(|caller| format!("by: {}", caller.name))
-            .collect();
         for m in c.methods.iter().map(|&i| &port.methods[i]) {
             let [prepare, commit] = method_names(m);
-            let ps: Vec<String> = by
-                .iter()
-                .cloned()
-                .chain(params(m).iter().map(|(n, ty)| format!("{n}: {ty}")))
-                .collect();
+            let ps = member_params(c, &params(m));
             out.push_str(&member(
                 &prepare,
                 &ps,
@@ -794,7 +786,7 @@ function $confTry<T>(f: () => Promise<Result<T, unknown>>): Promise<Result<T, un
     p.push_str("  const [action, ...values] = call;\n  switch (action) {\n");
     for (k, m) in port.methods.iter().enumerate() {
         p.push_str(&format!("    case {}: {{\n", string_literal(&m.action)));
-        let mut args = Vec::new();
+        let mut given = Vec::new();
         // The harness runs each call as the first actor that performs the use case.
         if let Some(caller) = port
             .contracts
@@ -802,7 +794,7 @@ function $confTry<T>(f: () => Promise<Result<T, unknown>>): Promise<Result<T, un
             .find(|c| c.methods.contains(&k))
             .and_then(|c| c.caller.as_ref())
         {
-            args.push(format!(
+            given.push(format!(
                 "{}.issue()",
                 domain.capabilities[caller.actors[0]].name
             ));
@@ -816,7 +808,8 @@ function $confTry<T>(f: () => Promise<Result<T, unknown>>): Promise<Result<T, un
             i += 1;
             format!("{name}.value")
         };
-        for a in m.args() {
+        let mut args = Vec::new();
+        for (a, (name, _)) in m.args().zip(params(m)) {
             let value = match a {
                 PortArg::Id(a) => arg(&mut *p, reader(domain, &FieldType::Id(a.ty.clone()), false)),
                 PortArg::Event(a) => {
@@ -837,12 +830,13 @@ function $confTry<T>(f: () => Promise<Result<T, unknown>>): Promise<Result<T, un
                     reader(domain, &FieldType::Enum(a.ty.clone()), false),
                 ),
             };
-            args.push(value);
+            args.push((name, value));
         }
+        given.extend((!args.is_empty()).then(|| args_value(&args)));
         p.push_str(&format!(
             "      const r = await $confTry(() => port.{}({}));\n      return {{ ok: true, value: r.ok ? {{ ok: true, value: {{ action: {}, write: r.value }} }} : r }};\n    }}\n",
             method_names(m)[0],
-            args.join(", "),
+            given.join(", "),
             string_literal(&m.action)
         ));
     }

@@ -215,10 +215,15 @@ It is a Rust trait, a Go interface, or a TypeScript type whose members return `P
 ```ts
 export type PayUseCase = {
   /** Runs Pay (the action Pay). */
-  readonly preparePay: (order: OrderId, orderPaidAt: DateTime) => Promise<Result<PayOutcome, PayError>>;
+  readonly preparePay: (args: Readonly<{ order: OrderId; orderPaidAt: DateTime }>) => Promise<Result<PayOutcome, PayError>>;
   readonly commitPay: (write: PayOutcome) => Promise<Result<void, PayError>>;
 };
 ```
+
+In TypeScript the functions, the dispatchers and the contracts' `prepare*` and `run*` members
+take their arguments as one object, after the caller where there is one. A call names each, so
+two of one type (`title: string`, `technicalField: string`) cannot trade places unseen:
+`d.runPay({ order, orderPaidAt: now })`. An action with no argument takes no object.
 
 The contract's doc comment holds the model's intent, so whoever writes the service reads it
 there: the use case's `description`, its actors or the event or timer that starts it, its BUCs,
@@ -283,7 +288,7 @@ column with `now`, the function and its contract take the current time as an inp
 (`current_time` where the model has another input of that name), in the column's type:
 
 ```ts
-export function use(coupon: CouponActive, now: DateTime): Result<UseResult, UseError> {
+export function use({ coupon, now }: Readonly<{ coupon: CouponActive; now: DateTime }>): Result<UseResult, UseError> {
   if (!($compareDateTimes(coupon.expires_at, now) > 0)) {
 ```
 

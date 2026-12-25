@@ -184,8 +184,8 @@ fn each_omission_is_a_named_diagnostic() {
             |p| {
                 edit(
                     p,
-                    "prepareCancel = async (id: d.OrderId)",
-                    "prepareCancel = async (id: d.OrderId & { readonly checked: true })",
+                    "Readonly<{ order: d.OrderId }>)",
+                    "Readonly<{ order: d.OrderId & { readonly checked: true } }>)",
                 )
             },
             &[
@@ -197,7 +197,7 @@ fn each_omission_is_a_named_diagnostic() {
         ),
         (
             "Place returns another state than the model's",
-            |p| edit(p, "  preparePlace = async (", "  preparePlace = async (\n    ...rest: [d.CustomerId, d.OrderId, d.Method, string]\n  ): Promise<d.Result<d.PayOutcome, d.PlaceError>> => ({ ok: false, error: { kind: \"NotEnabled\", usecase: String(rest.length) } });\n  preparePlace_ = async ("),
+            |p| edit(p, "  preparePlace = async (", "  preparePlace = async (\n    ...rest: [Readonly<{ parentCustomer: d.CustomerId }>]\n  ): Promise<d.Result<d.PayOutcome, d.PlaceError>> => ({ ok: false, error: { kind: \"NotEnabled\", usecase: String(rest.length) } });\n  preparePlace_ = async ("),
             &["error[CodeSignature_Place]", "TS2322"],
         ),
         (

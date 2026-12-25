@@ -149,49 +149,49 @@ function service(keepMarks: boolean): d.ConformancePort {
       })),
       ev_shipped: [...t.evShipped],
     }),
-    preparePlace: async (parent, orderId) => {
+    preparePlace: async ({ parentAccount: parent, orderId }) => {
       const account = t.accounts.get(parent);
-      return account === undefined ? notFound("Place", "Account", parent) : d.place(account, orderId);
+      return account === undefined ? notFound("Place", "Account", parent) : d.place({ parentAccount: account, orderId });
     },
     commitPlace: (w) => commit(d.PlaceResult.writes(w)),
-    preparePay: async (id) => {
+    preparePay: async ({ order: id }) => {
       const o = order(id, "Pay");
-      return o.ok ? d.runPay(o.value) : o;
+      return o.ok ? d.runPay({ order: o.value }) : o;
     },
     commitPay: (w) => commit(d.PayOutcome.writes(w)),
     // The rows, then the core, then the run mark: the model's order.
-    prepareShip1: async (id) => {
+    prepareShip1: async ({ order: id }) => {
       const o = order(id, "Ship");
       if (!o.ok) return o;
-      const out = d.runShip1(o.value);
+      const out = d.runShip1({ order: o.value });
       if (out.ok && t.marks.has(markKey("Ship", "Order", id))) return notEnabled("Ship");
       return out;
     },
     commitShip1: (w) => commit(d.Ship1Outcome.writes(w)),
     // The core, then the run mark it continues: the model's order.
-    prepareShip2: async (mark, shipmentId) => {
-      const out = d.ship2({ usecase: "Ship", step: 1, id: mark }, shipmentId);
+    prepareShip2: async ({ orderMark: mark, shipmentId }) => {
+      const out = d.ship2({ orderMark: { usecase: "Ship", step: 1, id: mark }, shipmentId });
       if (out.ok && t.marks.get(markKey("Ship", "Order", mark)) !== 1) return notEnabled("Ship");
       return out;
     },
     commitShip2: (w) => commit(d.Ship2Result.writes(w)),
     // The rows, then the core, then the raise: the model's order.
-    prepareSend: async (id, ev) => {
+    prepareSend: async ({ shipment: id, evShipped: ev }) => {
       const row = t.shipments.get(id);
       if (row === undefined) return notFound("Send", "Shipment", id);
-      const out = d.runSend(stored(d.Shipment.fromRow(row)), ev);
+      const out = d.runSend({ shipment: stored(d.Shipment.fromRow(row)), evShipped: ev });
       if (out.ok && !t.evShipped.some((e) => e.shipment_id === ev.shipment_id)) return notEnabled("Send");
       return out;
     },
     commitSend: (w) => commit(d.SendOutcome.writes(w)),
-    prepareCancel: async (id) => {
+    prepareCancel: async ({ order: id }) => {
       const o = order(id, "Cancel");
-      return o.ok ? d.runCancel(o.value) : o;
+      return o.ok ? d.runCancel({ order: o.value }) : o;
     },
     commitCancel: (w) => commit(d.CancelOutcome.writes(w)),
-    preparePurge: async (id) => {
+    preparePurge: async ({ order: id }) => {
       const o = order(id, "Purge");
-      return o.ok ? d.runPurge(o.value, [...t.shipments.values()]) : o;
+      return o.ok ? d.runPurge({ order: o.value, shipmentRows: [...t.shipments.values()] }) : o;
     },
     commitPurge: (w) => commit(d.PurgeOutcome.writes(w)),
   };

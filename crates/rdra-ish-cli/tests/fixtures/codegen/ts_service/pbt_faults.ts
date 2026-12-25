@@ -38,11 +38,11 @@ export class FaultyService extends OrderService {
       return out;
     };
     // A customer may hold one order: a uniqueness the model does not have.
-    this.preparePlace = async (c, id, m, n) => {
-      if (this.pbtFault === "one-order-per-customer" && [...inner.orders.values()].some((o) => o.customer_id === c)) {
+    this.preparePlace = async (args) => {
+      if (this.pbtFault === "one-order-per-customer" && [...inner.orders.values()].some((o) => o.customer_id === args.parentCustomer)) {
         return { ok: false, error: { kind: "NotEnabled", usecase: "Place" } };
       }
-      return base.place(c, id, m, n);
+      return base.place(args);
     };
     // A payment whose time another order's payment has is taken as a retry: ok, nothing written.
     this.commitPay = async (r) => {

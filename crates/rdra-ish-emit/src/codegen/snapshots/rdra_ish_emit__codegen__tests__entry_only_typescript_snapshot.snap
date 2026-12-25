@@ -290,7 +290,7 @@ export function orderRuleViolations(row: Order): readonly string[] {
  */
 export type ShipUseCase = {
   /** Runs the action Ship of Ship whole, by the ids of its rows: the generator prints no function for it, so the service writes it and keeps the obligations. */
-  readonly runShip: (order: OrderId) => Promise<Result<void, ShipError>>;
+  readonly runShip: (args: Readonly<{ order: OrderId }>) => Promise<Result<void, ShipError>>;
 };
 
 /**
@@ -301,7 +301,7 @@ export type ShipUseCase = {
  */
 export type PlaceUseCase = {
   /** Runs the action Place of Place whole, by the ids of its rows: the generator prints no function for it, so the service writes it and keeps the obligations. */
-  readonly runPlace: (order: OrderId) => Promise<Result<void, PlaceError>>;
+  readonly runPlace: (args: Readonly<{ order: OrderId }>) => Promise<Result<void, PlaceError>>;
 };
 
 // ── The unimplemented port: extend it to build before every member exists ──

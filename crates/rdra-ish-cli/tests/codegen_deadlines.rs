@@ -191,7 +191,7 @@ const cases: [string, string][] = [CASES];
 for (const [expires, at] of cases) {
   const coupon = must(d.Coupon.fromRow({ id: must(d.CouponId.parse(1)), status: "active", expires_at: must(d.DateTime.parse(expires)), paused_until: null }));
   const now = must(d.DateTime.parse(at));
-  console.log(`${expires} ${at} ${d.runUse(coupon, now).ok} ${d.runExpire(coupon, now).ok}`);
+  console.log(`${expires} ${at} ${d.runUse({ coupon, now }).ok} ${d.runExpire({ coupon, now }).ok}`);
 }
 "#;
     std::fs::write(

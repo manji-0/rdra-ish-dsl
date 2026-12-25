@@ -532,7 +532,7 @@ export type PayResult = Readonly<{
  * Pay (Pay).
  * One run of the use case, from the states of the arguments' types. It requires what `Pay` requires and writes what it writes; the values the model leaves open are the inputs.
  */
-export function pay(order: OrderPending, orderPaidAt: DateTime): Result<PayResult, PayError> {
+export function pay({ order, orderPaidAt }: Readonly<{ order: OrderPending; orderPaidAt: DateTime }>): Result<PayResult, PayError> {
   return {
     ok: true,
     value: {
@@ -561,7 +561,7 @@ export type CancelOrderResult = Readonly<{
  * Cancel (CancelOrder).
  * One run of the use case, from the states of the arguments' types. It requires what `CancelOrder` requires and writes what it writes; the values the model leaves open are the inputs.
  */
-export function cancelOrder(order: OrderPending): Result<CancelOrderResult, CancelOrderError> {
+export function cancelOrder({ order }: Readonly<{ order: OrderPending }>): Result<CancelOrderResult, CancelOrderError> {
   return {
     ok: true,
     value: {
@@ -590,7 +590,7 @@ export type PlaceResult = Readonly<{
  * Place (Place).
  * One run of the use case, from the states of the arguments' types. It requires what `Place` requires and writes what it writes; the values the model leaves open are the inputs.
  */
-export function place(parentCustomer: Customer, orderId: OrderId, orderMethod: PaymentMethod): Result<PlaceResult, PlaceError> {
+export function place({ parentCustomer, orderId, orderMethod }: Readonly<{ parentCustomer: Customer; orderId: OrderId; orderMethod: PaymentMethod }>): Result<PlaceResult, PlaceError> {
   return {
     ok: true,
     value: {
@@ -657,9 +657,9 @@ export function orderRuleViolations(row: Order): readonly string[] {
 export type PayOutcome = PayResult;
 
 /** Runs Pay from whatever states its rows are in: the transition function of those states, or NotEnabled. */
-export function runPay(order: Order, orderPaidAt: DateTime): Result<PayOutcome, PayError> {
+export function runPay({ order, orderPaidAt }: Readonly<{ order: Order; orderPaidAt: DateTime }>): Result<PayOutcome, PayError> {
   if (order.kind === "Pending") {
-    return pay(order, orderPaidAt);
+    return pay({ order, orderPaidAt });
   }
   return { ok: false, error: { kind: "NotEnabled", usecase: "Pay" } };
 }
@@ -668,9 +668,9 @@ export function runPay(order: Order, orderPaidAt: DateTime): Result<PayOutcome, 
 export type CancelOrderOutcome = CancelOrderResult;
 
 /** Runs CancelOrder from whatever states its rows are in: the transition function of those states, or NotEnabled. */
-export function runCancelOrder(order: Order): Result<CancelOrderOutcome, CancelOrderError> {
+export function runCancelOrder({ order }: Readonly<{ order: Order }>): Result<CancelOrderOutcome, CancelOrderError> {
   if (order.kind === "Pending") {
-    return cancelOrder(order);
+    return cancelOrder({ order });
   }
   return { ok: false, error: { kind: "NotEnabled", usecase: "CancelOrder" } };
 }
@@ -799,7 +799,7 @@ export async function commitWrites<E>(store: CommitStore<E>, writes: Writes): Pr
  */
 export type PayUseCase = {
   /** Runs Pay (the action Pay). */
-  readonly preparePay: (order: OrderId, orderPaidAt: DateTime) => Promise<Result<PayOutcome, PayError>>;
+  readonly preparePay: (args: Readonly<{ order: OrderId; orderPaidAt: DateTime }>) => Promise<Result<PayOutcome, PayError>>;
   readonly commitPay: (write: PayOutcome) => Promise<Result<void, PayError>>;
 };
 
@@ -811,7 +811,7 @@ export type PayUseCase = {
  */
 export type CancelOrderUseCase = {
   /** Runs CancelOrder (the action CancelOrder). */
-  readonly prepareCancelOrder: (order: OrderId) => Promise<Result<CancelOrderOutcome, CancelOrderError>>;
+  readonly prepareCancelOrder: (args: Readonly<{ order: OrderId }>) => Promise<Result<CancelOrderOutcome, CancelOrderError>>;
   readonly commitCancelOrder: (write: CancelOrderOutcome) => Promise<Result<void, CancelOrderError>>;
 };
 
@@ -823,7 +823,7 @@ export type CancelOrderUseCase = {
  */
 export type PlaceUseCase = {
   /** Runs Place (the action Place). */
-  readonly preparePlace: (parentCustomer: CustomerId, orderId: OrderId, orderMethod: PaymentMethod) => Promise<Result<PlaceResult, PlaceError>>;
+  readonly preparePlace: (args: Readonly<{ parentCustomer: CustomerId; orderId: OrderId; orderMethod: PaymentMethod }>) => Promise<Result<PlaceResult, PlaceError>>;
   readonly commitPlace: (write: PlaceResult) => Promise<Result<void, PlaceError>>;
 };
 
@@ -849,10 +849,10 @@ export class Unimplemented extends globalThis.Error {
  * writes each.
  */
 export class UnimplementedConformancePort {
-  preparePay = (_order: OrderId, _orderPaidAt: DateTime): Promise<Result<PayOutcome, PayError>> => Promise.reject(new Unimplemented("preparePay"));
+  preparePay = (_args: Readonly<{ order: OrderId; orderPaidAt: DateTime }>): Promise<Result<PayOutcome, PayError>> => Promise.reject(new Unimplemented("preparePay"));
   commitPay = (_write: PayOutcome): Promise<Result<void, PayError>> => Promise.reject(new Unimplemented("commitPay"));
-  prepareCancelOrder = (_order: OrderId): Promise<Result<CancelOrderOutcome, CancelOrderError>> => Promise.reject(new Unimplemented("prepareCancelOrder"));
+  prepareCancelOrder = (_args: Readonly<{ order: OrderId }>): Promise<Result<CancelOrderOutcome, CancelOrderError>> => Promise.reject(new Unimplemented("prepareCancelOrder"));
   commitCancelOrder = (_write: CancelOrderOutcome): Promise<Result<void, CancelOrderError>> => Promise.reject(new Unimplemented("commitCancelOrder"));
-  preparePlace = (_parentCustomer: CustomerId, _orderId: OrderId, _orderMethod: PaymentMethod): Promise<Result<PlaceResult, PlaceError>> => Promise.reject(new Unimplemented("preparePlace"));
+  preparePlace = (_args: Readonly<{ parentCustomer: CustomerId; orderId: OrderId; orderMethod: PaymentMethod }>): Promise<Result<PlaceResult, PlaceError>> => Promise.reject(new Unimplemented("preparePlace"));
   commitPlace = (_write: PlaceResult): Promise<Result<void, PlaceError>> => Promise.reject(new Unimplemented("commitPlace"));
 }
