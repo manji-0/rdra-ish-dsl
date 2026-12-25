@@ -15,6 +15,15 @@
   `ConformancePort::block_on`, which a service on tokio overrides with its runtime's. Without
   the key the output is as before.
 
+### Changed
+
+- `verify` checks that no two rows share a composite primary key: `@pk(student_id, course_id)`
+  is the rule `Unique_Enrollment_student_id_course_id`, as `@unique(student_id, course_id)`
+  already was. It used to be left out without a word (`nothing to check`). A model whose use
+  cases can create two rows with one key now fails; guard each use case that writes the key,
+  such as with `.none(Booking.slot == am)` on the parent it binds. A key with a column the
+  lifecycle holds no value of, such as a `String`, is still left to the database.
+
 ### Fixed
 
 - The TypeScript property test of `codegen --pbt` (experimental) loads and runs with fast-check 5,

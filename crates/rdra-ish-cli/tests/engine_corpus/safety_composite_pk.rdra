@@ -1,0 +1,54 @@
+// trap: a composite primary key is a unique column set like a `@unique(a, b)`, though no
+// `@unique` names it. Enrollment's key is its two owners: Enroll links any student to any
+// course, so one pair enrolls twice. Booking's `@pk(room_id, slot)` reads the owner Room
+// beside `slot`, and the guard keeps each room's slot free, so z3 proves it. Seat's key
+// covers its soft-deleted rows, which a declared set there leaves to a partial index, so two
+// rows at one place break it. At one instance per entity no rule has two rows to compare.
+// expect Unique_Enrollment_student_id_course_id: native=counterexample tlc=counterexample z3=refuted bfs=ok,counterexample,counterexample
+// expect Unique_Booking_room_id_slot: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+// expect Unique_Seat_line_side: native=counterexample tlc=counterexample z3=refuted bfs=ok,counterexample,counterexample
+entity Student "学生" {
+  id: Int @pk
+}
+
+entity Course "科目" {
+  id: Int @pk
+}
+
+entity Enrollment "履修" {
+  student_id: Int @pk(student_id, course_id)
+  course_id: Int
+}
+
+entity Room "会議室" {
+  id: Int @pk
+  open: Bool @default(true)
+}
+
+entity Booking "予約" {
+  room_id: Int @pk(room_id, slot)
+  slot: Enum(am, pm) @default(pm)
+}
+
+entity Seat "座席" {
+  line: Enum(a, b) @default(a) @pk(line, side)
+  side: Enum(left, right) @default(left)
+  deleted_at: DateTime @null @soft_delete
+}
+
+usecase Enroll "履修登録"
+usecase BookAm "午前予約"
+usecase Place "座席設置"
+
+creates(Enroll, Enrollment)
+creates(BookAm, Booking)
+sets(BookAm, Booking.slot == am)
+creates(Place, Seat)
+
+relate(Enrollment, Student, N:1).key(student_id)
+relate(Enrollment, Course, N:1).key(course_id)
+relate(Booking, Room, N:1).key(room_id)
+
+condition AmFree "午前が空いている会議室"
+holds(AmFree, Room.open == true).none(Booking.slot == am)
+applies_to(AmFree, BookAm)
