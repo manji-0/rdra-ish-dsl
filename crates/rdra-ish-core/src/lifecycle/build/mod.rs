@@ -71,6 +71,8 @@ struct Builder<'m> {
     /// Each `Entity.column` a predicate read through `read_slot` with no var for it (claim F4
     /// of docs/theory/claims.md): a fault of `naming.rs` unless the build has an error.
     unread: Vec<String>,
+    /// The declared unique sets and primary keys that give no rule.
+    unchecked: Vec<super::UncheckedSet>,
 }
 
 impl<'m> Builder<'m> {
@@ -93,6 +95,7 @@ impl<'m> Builder<'m> {
             later_reads: HashMap::new(),
             overflows: Vec::new(),
             unread: Vec::new(),
+            unchecked: Vec::new(),
         }
     }
 
@@ -137,11 +140,15 @@ impl<'m> Builder<'m> {
         let (diags, selection) = self.ts.select(scope, diags, inactive);
         let mut ts = self.ts;
         unread_columns(erred, &unread);
+        let mut unchecked = self.unchecked;
+        unchecked.sort();
+        unchecked.dedup();
         probe_reference(model, scope, &diags, &mut ts);
         Built {
             ts,
             diags,
             selection,
+            unchecked,
         }
     }
 }
