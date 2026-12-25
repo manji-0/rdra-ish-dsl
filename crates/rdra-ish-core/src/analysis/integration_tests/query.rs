@@ -203,9 +203,9 @@ transitions(Sweep, Ticket.state, held -> closed)
 transitions(Close, Ticket.state, open -> closed)
 "#;
 
-/// A use case a timer starts finds every row at the states it moves off, so it wants the
-/// tenant column and the state column; its arms on one column are one lookup. A use case
-/// an actor starts moves the row it already holds, which wants no index.
+/// A use case a timer starts finds every row at the states it moves off, in every tenant, so
+/// it wants the state column; its arms on one column are one lookup, over the states they
+/// leave. A use case an actor starts moves the row it already holds, which wants no index.
 #[test]
 fn a_timer_started_move_wants_an_index_on_its_state_column() {
     let (ast, parse_errors) = parse(SWEPT);
@@ -215,7 +215,8 @@ fn a_timer_started_move_wants_an_index_on_its_state_column() {
     let [s] = suggestions.as_slice() else {
         panic!("{suggestions:?}");
     };
-    assert_eq!(shown(&s.columns), "tenant_id, state");
+    assert_eq!(shown(&s.columns), "state");
+    assert_eq!(s.swept_states(), Some(("state", vec!["open", "held"])));
     let [Reader::Batch { column, from, .. }] = s.readers.as_slice() else {
         panic!("{:?}", s.readers);
     };
@@ -223,6 +224,17 @@ fn a_timer_started_move_wants_an_index_on_its_state_column() {
     assert_eq!(from, &["open".to_string(), "held".to_string()]);
     assert_eq!(model.reader_name(&s.readers[0]), "Sweep");
     assert!(model.reader_site(&s.readers[0]).is_some());
+}
+
+/// An index that leads with the tenant serves a sweep run tenant by tenant.
+#[test]
+fn a_tenant_led_index_serves_a_sweep() {
+    let states = "Enum(open, held, closed)";
+    let src = SWEPT.replace(states, &format!("{states} @index(tenant_id, state)"));
+    assert_ne!(src, SWEPT);
+    let (ast, parse_errors) = parse(&src);
+    assert!(parse_errors.is_empty(), "{parse_errors:?}");
+    assert!(build_model(&ast).0.index_suggestions().is_empty());
 }
 
 const QUANTIFIED: &str = r#"
@@ -341,4 +353,122 @@ fn a_guard_over_an_unjoined_entity_wants_an_index() {
 
     let both = guarded("relate(Sale, Shop, N:1)\nrelate(Sale, Notice, N:1)");
     assert!(both.index_suggestions().is_empty());
+}
+
+const FILTERED: &str = r#"
+entity Order "Order" {
+  id: Int @pk
+  status: Enum(open, held, paid)INDEX
+  note: String
+  total: Int
+  created_at: DateTime
+  paid_at: DateTime @null
+}
+usecase List "list"
+READ
+"#;
+
+fn filtered(index: &str, read: &str) -> (SemanticModel, Vec<String>) {
+    let src = FILTERED.replace("INDEX", index).replace("READ", read);
+    let (ast, parse_errors) = parse(&src);
+    assert!(parse_errors.is_empty(), "{read}: {parse_errors:?}");
+    let (model, diags) = build_model(&ast);
+    let errors = diags
+        .iter()
+        .filter(|d| !d.is_warning)
+        .map(|d| d.error.to_string())
+        .collect();
+    (model, errors)
+}
+
+/// `.where` becomes the condition of the wanted index, and `.range` follows the equality
+/// columns: before a sort it starts, in place of any other. An index of every row serves the
+/// read when it holds the compared columns too.
+#[test]
+fn a_read_with_a_condition_wants_a_partial_index() {
+    for (read, wants, filter, whole) in [
+        (
+            ".by(note).where(status == open).order(created_at.desc).page(cursor)",
+            "note, created_at desc, id desc",
+            "status == open",
+            Some("note, status, created_at, id"),
+        ),
+        (
+            ".where(status in (open, held)).order(created_at)",
+            "created_at",
+            "status in (open, held)",
+            None,
+        ),
+        (
+            ".where(status == paid).range(paid_at).sum(total)",
+            "paid_at",
+            "status == paid",
+            Some("status, paid_at"),
+        ),
+        (
+            ".where(status == paid).count()",
+            "status",
+            "status == paid",
+            Some("status"),
+        ),
+        (
+            ".range(created_at).order(created_at.desc)",
+            "created_at desc",
+            "",
+            Some("created_at"),
+        ),
+        (
+            ".by(note).range(created_at).order(total)",
+            "note, created_at",
+            "",
+            Some("note, created_at"),
+        ),
+    ] {
+        let read = format!("reads(List, Order){read}");
+        let (model, errors) = filtered("", &read);
+        assert!(errors.is_empty(), "{read}: {errors:?}");
+        let suggestions = model.index_suggestions();
+        let [s] = suggestions.as_slice() else {
+            panic!("{read}: {suggestions:?}");
+        };
+        assert_eq!(shown(&s.columns), wants, "{read}");
+        assert_eq!(EntityCondition::display_all(&s.filter), filter, "{read}");
+        if let Some(whole) = whole {
+            let (served, _) = filtered(&format!(" @index({whole})"), &read);
+            assert!(
+                served.index_suggestions().is_empty(),
+                "{read} under {whole}"
+            );
+        }
+    }
+    // The state column alone leaves the sort to do, so its index does not serve the read.
+    let (model, _) = filtered(
+        " @index",
+        "reads(List, Order).where(status == open).order(created_at)",
+    );
+    assert_eq!(model.index_suggestions().len(), 1);
+}
+
+#[test]
+fn a_malformed_condition_or_range_is_reported() {
+    for (chain, want) in [
+        (".where()", "takes a comparison"),
+        (".where(paid_at < now)", ".range(column)"),
+        (".where(status == lost)", "lost"),
+        (".where(size == 1)", "size"),
+        (".range(note)", "needs a number or a date"),
+        (".range(size)", "size"),
+        (".range(total, paid_at)", "takes one column"),
+        (
+            ".by(status).where(status == open)",
+            "already fixes `status`",
+        ),
+        (".by(total).range(total)", "already fixes `total`"),
+        (".range(total).range(paid_at)", "one `.range(...)`"),
+    ] {
+        let (model, errors) = filtered("", &format!("reads(List, Order){chain}"));
+        assert_eq!(errors.len(), 1, "{chain}: {errors:?}");
+        assert!(errors[0].contains(want), "{chain}: {errors:?}");
+        assert!(model.queries.is_empty(), "{chain}");
+    }
 }

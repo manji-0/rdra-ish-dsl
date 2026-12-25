@@ -4,6 +4,18 @@
 
 ### Added
 
+- `reads(...)` takes `.where(status == paid)`, conditions that are the same at every call, and
+  `.range(paid_at)`, a number or date column between two values of the call. `export --kind sql`
+  writes both in the `SELECT`, and suggests a partial index for a `.where`. `lint`
+  `query-index-missing` counts them.
+- `export --kind sql` writes `invariant(Parent).at_most(1, Child...)` as a unique index over the
+  child's key, partial when the rule compares columns, so the database holds the rule under
+  concurrent writes. The rule leaves the `Not enforced` list, and `verify` no longer marks it
+  `[not enforced by the SQL schema]`. The index fails to build on a table that already breaks
+  the rule.
+- `export --kind sql` limits the index it suggests for a timer's sweep to the states the sweep
+  moves off (`WHERE "status" = 'pending'`). That index and the one `lint` `query-index-missing`
+  names no longer lead with the `@tenant` column; an `@index` that does still serves the sweep.
 - `@personal` and `@secret` mark an entity or DTO column that holds personal data or a
   credential (#365). `list` and `csv` print a `sensitivity` column last for `entity` (`list`
   for `dto` too), JSON Schema and OpenAPI write `x-rdra-ish-sensitivity`, and SQL and DBML a

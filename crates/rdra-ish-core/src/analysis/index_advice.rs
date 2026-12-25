@@ -10,6 +10,17 @@ struct Want {
     equal: Vec<String>,
     order: Vec<OrderKey>,
     key: Option<Vec<String>>,
+    fixed: Fixed,
+}
+
+/// The `.where` of a read, as the advisor weighs it.
+#[derive(Default)]
+struct Fixed {
+    conditions: Vec<EntityCondition>,
+    /// The columns an index of every row can hold in place of the conditions.
+    columns: Vec<String>,
+    /// The equality columns alone pick few rows: the read names some with `.by`, or a range.
+    narrow: bool,
 }
 
 /// Whether an index over `index` (each column with its direction) serves a query that
@@ -103,6 +114,13 @@ impl SemanticModel {
                     reader: Reader::Query(i),
                     entity: q.entity,
                     equal,
+                    fixed: Fixed {
+                        conditions: q.fixed.clone(),
+                        columns: (q.fixed_columns(!order.is_empty()))
+                            .map(str::to_string)
+                            .collect(),
+                        narrow: !q.filter.is_empty() || q.range.is_some(),
+                    },
                     order,
                     key: None,
                 }
@@ -138,21 +156,13 @@ impl SemanticModel {
                 column: t.column.clone(),
                 from: vec![t.from.clone()],
             };
-            let mut equal: Vec<String> = self.entities[t.entity]
-                .columns
-                .iter()
-                .filter(|c| c.is_tenant_scope)
-                .map(|c| c.name.clone())
-                .collect();
-            if !equal.contains(&t.column) {
-                equal.push(t.column.clone());
-            }
             wants.push(Want {
                 reader,
                 entity: t.entity,
-                equal,
+                equal: vec![t.column.clone()],
                 order: Vec::new(),
                 key: None,
+                fixed: Fixed::default(),
             });
         }
         self.guard_wants(&mut wants);
@@ -197,6 +207,7 @@ impl SemanticModel {
                 equal,
                 order: Vec::new(),
                 key: Some(key),
+                fixed: Fixed::default(),
             });
         }
         wants
@@ -271,6 +282,7 @@ impl SemanticModel {
                     equal,
                     order: Vec::new(),
                     key: None,
+                    fixed: Fixed::default(),
                 });
             }
         }
@@ -294,6 +306,16 @@ impl SemanticModel {
             }
             let rows = self.entities[w.entity].rows;
             let existing = self.existing_indexes(w.entity);
+            // A sweep may also run tenant by tenant: an index that leads with the tenant
+            // serves it then.
+            let by_tenant = matches!(w.reader, Reader::Batch { .. }).then(|| {
+                let tenant = self.entities[w.entity]
+                    .columns
+                    .iter()
+                    .filter(|c| c.is_tenant_scope)
+                    .map(|c| c.name.clone());
+                tenant.chain(w.equal.iter().cloned()).collect::<Vec<_>>()
+            });
             let by_key = w.key.as_ref().is_some_and(|key| {
                 rows.is_none_or(|n| n < LARGE_TABLE_ROWS)
                     && existing.iter().any(|idx| {
@@ -301,13 +323,34 @@ impl SemanticModel {
                             && idx[..key.len()].iter().all(|k| key.contains(&k.column))
                     })
             });
-            if by_key || existing.iter().any(|idx| serves(idx, &w.equal, &w.order)) {
+            // With `.where`, an index of every row serves when it holds the compared columns
+            // too, or when the equality columns leave few rows to compare.
+            let mut with_fixed = w.equal.clone();
+            for column in &w.fixed.columns {
+                if !with_fixed.contains(column) {
+                    with_fixed.push(column.clone());
+                }
+            }
+            let narrow = w.fixed.conditions.is_empty() || w.fixed.narrow;
+            let served = |idx: &Vec<OrderKey>| {
+                (narrow && serves(idx, &w.equal, &w.order))
+                    || w.fixed.columns.len() == w.fixed.conditions.len()
+                        && serves(idx, &with_fixed, &w.order)
+                    || by_tenant
+                        .as_ref()
+                        .is_some_and(|equal| serves(idx, equal, &w.order))
+            };
+            if by_key || existing.iter().any(served) {
                 continue;
             }
-            if let Some(s) = out
-                .iter_mut()
-                .find(|s| s.entity == w.entity && serves(&s.columns, &w.equal, &w.order))
-            {
+            if let Some(s) = out.iter_mut().find(|s| {
+                s.entity == w.entity
+                    && if s.filter.is_empty() {
+                        served(&s.columns)
+                    } else {
+                        s.filter == w.fixed.conditions && serves(&s.columns, &w.equal, &w.order)
+                    }
+            }) {
                 s.readers.push(w.reader.clone());
                 continue;
             }
@@ -325,6 +368,7 @@ impl SemanticModel {
                 columns,
                 equal: w.equal.len(),
                 readers: vec![w.reader.clone()],
+                filter: w.fixed.conditions.clone(),
                 rows,
             });
         }

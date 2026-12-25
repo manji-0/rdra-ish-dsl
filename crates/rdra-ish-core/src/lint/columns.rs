@@ -210,10 +210,22 @@ pub(super) fn lint_query_indexes(model: &SemanticModel, issues: &mut Vec<LintIss
             })
             .collect();
         let mixed = suggestion.mixes_directions();
-        let hint = if mixed {
+        // An index of every row serves a read with `.where` when it holds the compared columns.
+        let mut whole: Vec<String> = columns.clone();
+        for condition in suggestion.filter.iter().rev() {
+            if !whole.iter().any(|c| c == condition.column()) {
+                whole.insert(suggestion.equal, condition.column().to_string());
+            }
+        }
+        let holds_filter = (suggestion.filter.iter())
+            .all(|c| matches!(c, crate::model::EntityCondition::Equals { .. }));
+        let hint = if !holds_filter {
+            "take the suggested index from `export --kind sql`: `@index` has no condition"
+                .to_string()
+        } else if mixed {
             "take the suggested index from `export --kind sql`: `@index` has no sort direction, and this sort mixes them".to_string()
         } else {
-            format!("declare `@index({})` on {}", columns.join(", "), entity.id)
+            format!("declare `@index({})` on {}", whole.join(", "), entity.id)
         };
         let hint = if suggestion
             .readers
@@ -230,10 +242,17 @@ pub(super) fn lint_query_indexes(model: &SemanticModel, issues: &mut Vec<LintIss
             "entity",
             &entity.id,
             format!(
-                "no index of {} serves {}: it wants ({}), so its rows are found by a full scan",
+                "no index of {} serves {}: it wants ({}){}, so its rows are found by a full scan",
                 entity.id,
                 readers.join(", "),
-                shown.join(", ")
+                shown.join(", "),
+                match suggestion.filter.as_slice() {
+                    [] => String::new(),
+                    filter => format!(
+                        " where {}",
+                        crate::model::EntityCondition::display_all(filter)
+                    ),
+                }
             ),
             hint,
         );
