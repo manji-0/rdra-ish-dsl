@@ -146,7 +146,45 @@ impl Named {
                 break;
             }
         }
+        n.unique_sets(model);
         n
+    }
+
+    /// A unique set compares the variation columns in it, row against row, when the lifecycle
+    /// holds its other columns by value too. It names no number: a number nothing else reads
+    /// has no value in the lifecycle but its base.
+    fn unique_sets(&mut self, model: &SemanticModel) {
+        for (ek, entity) in &model.entities {
+            let singles = entity.columns.iter().filter(|c| c.is_unique);
+            let sets = (singles.map(|c| vec![c.name.clone()]))
+                .chain(model.unique_keys(ek).into_iter().map(|u| u.columns))
+                .chain(
+                    model
+                        .primary_key_is_checkable(ek)
+                        .then(|| entity.primary_key.clone()),
+                );
+            for set in sets {
+                let column = |name: &String| entity.columns.iter().find(|c| c.name == *name);
+                let held = |name: &String| {
+                    model.column_fk(ek, name).is_some()
+                        || column(name).is_some_and(|c| match c.col_type {
+                            ColumnType::Enum(_) | ColumnType::Bool | ColumnType::Variation(_) => {
+                                true
+                            }
+                            ColumnType::String => false,
+                            _ => self.numeric.contains(&(ek, name.clone())),
+                        })
+                };
+                if set.iter().all(held) {
+                    for name in &set {
+                        if matches!(column(name), Some(c) if matches!(c.col_type, ColumnType::Variation(_)))
+                        {
+                            self.any.insert((ek, name.clone()));
+                        }
+                    }
+                }
+            }
+        }
     }
 
     fn check(&mut self, model: &SemanticModel, ek: EntityKey, expr: &CheckExpr) {

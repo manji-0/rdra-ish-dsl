@@ -87,6 +87,11 @@
   guard each use case that writes the key, such as with `.none(Booking.slot == am)` on the parent
   it binds, or relate the row `1:1` when its key is its parent's. A key with a number or a
   `String` is still left to the database.
+- `verify` checks a `@unique` set on an entity with a `@soft_delete` column among the live rows,
+  as the partial index of the SQL export does, and a `@unique` variation column that no rule
+  names. Both used to be left out without a word, so a model that can hold two such rows now
+  fails; guard each use case that writes the set. A `@unique` set that no use case writes, on an
+  entity that no use case creates, gives no rule any more: it used to fail before any step.
 - `verify` checks the certificate of the symbolic engine's set of a sub-lifecycle too, before it
   reduces a cone by it, as it did of a cone's set. A set that fails, a bug of the engine, leaves
   the sub-lifecycle to explicit exploration (#873).
@@ -97,6 +102,12 @@
 
 ### Fixed
 
+- `check`, `states`, `verify` and the TLA+ export took a created row as its own parent on a key
+  from an entity to itself (`relate(Folder, Folder, N:1).optional()`), and let `links` join a row
+  only to itself. So `1..*:1` and a `1:1` self key held in every model. A created row now starts
+  unlinked, or belongs to the row an earlier step of its run wrote, `links` and `relinks` bind
+  any present row, and an update needs no row that is its own parent. On a mandatory self key no
+  use case can create the first row, which the `Runs_*` warning says: write `.optional()`.
 - `codegen` output compiles for a model whose names the output uses itself. In Go, a parameter
   named after an entity `Error`, `Context` or `Db` hid what the function names, and so did a column
   `row`. In TypeScript, columns `int` and `string` hid the parsers' helpers. A TypeScript type
