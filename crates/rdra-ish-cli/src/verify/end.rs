@@ -80,13 +80,26 @@ impl End {
                 .sum()
         };
         let (tool, failed) = (count(true), count(false));
-        let open = self.capped() + undecided + self.unproved_denied() + self.unchecked_lemmas;
+        let open = self.open(undecided) + self.unproved_denied();
         match (tool, failed, open) {
             (0, 0, 0) => RunResult::Ok,
             (0, 0, _) => RunResult::NotDecided,
             (0, _, _) => RunResult::Counterexample,
             _ => RunResult::ToolError,
         }
+    }
+
+    /// What a cap, a limit, or the budget left undecided, a lemma no engine decided included.
+    fn open(&self, undecided: usize) -> usize {
+        self.capped() + undecided + self.unchecked_lemmas
+    }
+
+    /// Whether a run of the same inputs would end the same way: every check is decided and no
+    /// tool failed, whether or not a check found a violation, whose `result` hides what is
+    /// open. A rule the proof leaves unproved is settled: z3 stops at a count of its own
+    /// steps, not at a time.
+    pub(super) fn settled(&self, undecided: usize) -> bool {
+        self.open(undecided) == 0 && self.failures().iter().all(|f| !f.tool || f.count == 0)
     }
 
     /// Each count that fails the run, in the order the failure message lists them.
@@ -374,6 +387,22 @@ mod tests {
         assert_eq!(open.result(0), RunResult::NotDecided);
         open.safety.violated = 1;
         assert_eq!(open.result(0), RunResult::Counterexample);
+    }
+
+    /// A violation is a settled result; one beside something undecided, or a tool error, is
+    /// not.
+    #[test]
+    fn only_a_decided_run_is_settled() {
+        let mut run = end();
+        assert!(run.settled(0));
+        assert!(!run.settled(1));
+        run.safety.violated = 1;
+        assert!(run.settled(0));
+        run.safety.capped = 1;
+        assert!(!run.settled(0));
+        run.safety.capped = 0;
+        run.print_faults = 1;
+        assert!(!run.settled(0));
     }
 
     /// A check of the proof's own output that fails (a wrong comparison, a build outside

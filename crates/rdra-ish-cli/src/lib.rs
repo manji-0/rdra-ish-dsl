@@ -508,6 +508,7 @@ where
             // The removed `--symmetry` parses to no value, as `--backend`.
             symmetry: _,
             work,
+            no_cache,
             scope,
         } => {
             if format == VerifyFormat::Json && plan.is_some() {
@@ -578,7 +579,7 @@ where
                     workers: tlc_workers,
                     plan,
                 }),
-                (format, &inputs),
+                (format, &inputs, no_cache),
             )?;
         }
     }

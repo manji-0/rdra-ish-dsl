@@ -108,6 +108,10 @@
 - `verify` decides a large lifecycle once where it used to decide it twice in a row: when the
   engine takes a cone unreduced, the entity checks and an `eventually` or `leads_to` that holds
   now use the answer that chose it. The output is unchanged.
+- `verify` prints the result of an earlier run when the source files, the options, `rdra-ish`, and
+  z3 are those of that run, with a `note: (cached)` line on stderr; stdout and the exit code are
+  that run's. A result with anything undecided is not kept, and `--no-cache` checks again
+  ([Repeated runs](./docs/cli-reference.md#repeated-runs), #210).
 
 ### Fixed
 
