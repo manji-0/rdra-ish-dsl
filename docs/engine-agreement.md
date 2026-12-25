@@ -208,7 +208,7 @@ reads no nextest filter, so they run it on every pull request that can change a 
 
 ## Cases by trap
 
-The corpus has 107 cases with 258 `expect` lines. Each row gives the case, its trap, its `flags`, and every `expect` line of its header. A verdict
+The corpus has 108 cases with 263 `expect` lines. Each row gives the case, its trap, its `flags`, and every `expect` line of its header. A verdict
 stands for both the native checker and TLC unless it names TLC apart. `cex` is
 `counterexample` and `nd` is `not_decided`; `BFS a/b/c[/d]` is the `bfs=` list.
 
@@ -272,6 +272,7 @@ stands for both the native checker and TLC unless it names TLC apart. `cex` is
 | `safety_event_overflow` | A raise past `k` is `EventOverflow`, and the raiser never waits for it |  | `EventOverflow_Inbox_EvNoted_Read` cex, z3 refuted; `EventOverflow_Outbox_EvQueued_Send` ok, z3 proved, BFS ok/ok/ok |
 | `safety_exactly_along` | Counts along a path, and `exactly` in a guard and a rule |  | `Quantifier_Member_0` ok, z3 proved, BFS ok/ok/ok; `Quantifier_Member_1`, `Quantifier_Member_2` ok, z3 unproved, BFS ok/ok/cex; `Deadlock_Member_status_pending` cex |
 | `safety_literal_keys` | A number in a `@pk` is checked where every creating use case sets it to a literal; a `@unique` number nothing sets gives no rule |  | `Unique_Ledger_id` cex, z3 refuted, BFS ok/cex/cex; `Unique_SlipLine_slip_id_no`, `Forbidden_Ticket_0` ok, z3 proved, BFS ok/ok/ok |
+| `safety_many_rows` | `creates(UC, E).many()` creates one row or more in one call; the step that adds a row is none the system owes |  | `MultiForbidden_Order_0` cex, z3 refuted; `MultiForbidden_Parcel_1` ok, z3 proved, BFS ok/ok/ok; `AfterAssert_Open_0` ok; `Signed`, `Deadlock_Letter_status_written` cex |
 | `safety_max_card_range` | A card's high end above 1 (`0..2:1`) adds `MaxCard_Copy_Shelf` |  | `MaxCard_Copy_Shelf` ok, z3 unproved, BFS ok/ok/cex |
 | `safety_null_columns_cross` | A cross-entity comparison of two null columns |  | `MultiForbidden_Line_0` ok, z3 proved, BFS ok/ok/ok; `MultiForbidden_Line_1`, `MultiForbidden_Line_2` cex, z3 refuted |
 | `safety_null_columns_eq` | `==` on two null columns never holds, and `!=` always does |  | `Forbidden_Item_0`, `Required_Item_0`, `Forbidden_Item_2`, `Required_Item_1` ok, z3 proved, BFS ok/ok/ok; `Forbidden_Item_1` cex, z3 refuted; `LimNeverMet` ok; `ABNeverMet` cex |

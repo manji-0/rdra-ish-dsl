@@ -58,6 +58,7 @@ safety_edge_free_cone
 safety_event_overflow
 safety_exactly_along
 safety_literal_keys
+safety_many_rows
 safety_max_card_range
 safety_null_columns_cross
 safety_null_columns_eq

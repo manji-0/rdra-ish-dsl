@@ -715,7 +715,7 @@ fn memory_stores_pass_as_written(lang: &Language, table: &str, more: &[&str]) {
     }
 }
 
-const MORE: [&str; 2] = ["hidden_names", "self_key"];
+const MORE: [&str; 3] = ["hidden_names", "self_key", "many"];
 
 #[test]
 fn typescript_memory_stores_pass_as_written() {
@@ -773,4 +773,199 @@ fn generated_stores_replace_no_hand_written_file() {
         left.contains("order_store.ts (the store of Order)"),
         "{all}"
     );
+}
+
+/// `creates(..).many()`: the values list the call's further rows, which commit with it, and one
+/// that a condition refuses, or that has the key of another, undoes the whole call.
+fn a_call_takes_further_rows(lang: &Language, main: (&str, &str), run: &[&str]) {
+    if !tools(lang.tools, CODEGEN) {
+        return;
+    }
+    let dir = project("many", lang, "stores = \"memory\"\n");
+    std::fs::copy(fixtures().join("../many.rdra"), dir.join("model/shop.rdra")).unwrap();
+    generate(&dir);
+    let path = dir.join(main.0);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, main.1).unwrap();
+    let out = Command::new(run[0])
+        .current_dir(&dir)
+        .args(&run[1..])
+        .output()
+        .unwrap();
+    let all = text_slashed(&out);
+    assert!(
+        all.contains("placed 1 3 2, RowsDiffer_Line 1 3 2, Open 1 3 2, placed 2 4 3"),
+        "{all}"
+    );
+}
+
+#[test]
+fn typescript_a_call_takes_further_rows() {
+    let main = r#"import { BuyerCapability, ProductId, executePlace } from "./domain.ts";
+import { openDb } from "./svc/db.ts";
+
+const db = openDb();
+const product = (n: number): ProductId => {
+  const id = ProductId.parse(n);
+  if (!id.ok) throw new Error("no id");
+  return id.value;
+};
+await db.transaction(async (s) => {
+  for (const n of [1, 2, 3]) await s.product.insert({ id: product(n), open: true });
+  return s.product.insert({ id: product(4), open: false });
+});
+const said: string[] = [];
+const place = async (products: readonly number[], memos: readonly string[]) => {
+  const r = await executePlace(db, BuyerCapability.issue(), { parentProduct: product(1) }, async () => ({
+    ok: true,
+    value: {
+      lineQty: 1,
+      memoBody: "first",
+      moreLineRows: products.map((n) => ({ parentProduct: product(n), lineQty: n })),
+      moreMemoRows: memos.map((memoBody) => ({ memoBody })),
+    },
+  }));
+  const counts = await db.transaction(async (s) => {
+    const [order, line, memo] = [await s.order.all(), await s.line.all(), await s.memo.all()];
+    if (!order.ok || !line.ok || !memo.ok) throw new Error("no rows");
+    return { ok: true, value: [order.value.length, line.value.length, memo.value.length] } as const;
+  });
+  const how = r.ok ? "placed" : r.error.kind === "Rejected" ? r.error.condition : r.error.kind;
+  said.push(`${how} ${counts.ok ? counts.value.join(" ") : ""}`);
+};
+await place([2, 3], ["second"]);
+await place([2, 1], []);
+await place([2, 4], []);
+await place([], []);
+console.log(said.join(", "));
+"#;
+    a_call_takes_further_rows(&TS, ("src/many.ts", main), &["node", "src/many.ts"]);
+}
+
+#[test]
+fn rust_a_call_takes_further_rows() {
+    let main = r#"use my_shop::domain::*;
+use my_shop::svc::db::Database;
+
+fn place(db: &mut Database, products: &[i64], memos: &[&str]) -> String {
+    let r = execute_place::<_, PlaceError>(db, BuyerCapability::issue().into(), 1.into(), |_, _| {
+        Ok(PlaceValues {
+            line_id: None,
+            line_qty: 1,
+            memo_id: None,
+            memo_body: "first".to_string(),
+            order_id: None,
+            more_line_rows: (products.iter())
+                .map(|n| PlaceMoreLineRow {
+                    parent_product: (*n).into(),
+                    values: PlaceMoreLineValues { line_id: None, line_qty: *n },
+                })
+                .collect(),
+            more_memo_rows: (memos.iter())
+                .map(|m| PlaceMoreMemoRow {
+                    values: PlaceMoreMemoValues { memo_id: None, memo_body: (*m).to_string() },
+                })
+                .collect(),
+        })
+    });
+    let how = match r {
+        Ok(_) => "placed",
+        Err(PlaceError::Rejected(r)) => r.condition,
+        Err(_) => "another error",
+    };
+    let mut tx = db.begin().unwrap();
+    let counts = [
+        tx.all_order().unwrap().len(),
+        tx.all_line().unwrap().len(),
+        tx.all_memo().unwrap().len(),
+    ];
+    format!("{how} {} {} {}", counts[0], counts[1], counts[2])
+}
+
+fn main() {
+    let mut db = Database::default();
+    let mut tx = db.begin().unwrap();
+    for n in 1..=4 {
+        tx.insert_product(&Product { id: n.into(), open: n < 4 }).unwrap();
+    }
+    StoreTx::commit(tx).unwrap();
+    let said = [
+        place(&mut db, &[2, 3], &["second"]),
+        place(&mut db, &[2, 1], &[]),
+        place(&mut db, &[2, 4], &[]),
+        place(&mut db, &[], &[]),
+    ];
+    println!("{}", said.join(", "));
+}
+"#;
+    let run = ["cargo", "run", "--quiet", "--offline", "--bin", "many"];
+    a_call_takes_further_rows(&RUST, ("src/bin/many.rs", main), &run);
+}
+
+#[test]
+fn go_a_call_takes_further_rows() {
+    let main = r#"package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"example.com/shop/domain"
+	"example.com/shop/src/svc"
+)
+
+func main() {
+	ctx := context.Background()
+	db := svc.NewDatabase()
+	in := func(body func(s domain.Stores) error) {
+		if err := db.Transaction(ctx, func(_ context.Context, s domain.Stores) error { return body(s) }); err != nil {
+			panic(err)
+		}
+	}
+	in(func(s domain.Stores) error {
+		for n := domain.ProductId(1); n <= 4; n++ {
+			if _, err := s.Product().Insert(ctx, domain.Product{Id: n, Open: n < 4}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	var said []string
+	place := func(products []domain.ProductId, memos []string) {
+		_, err := domain.ExecutePlace(ctx, db, domain.IssueBuyerCapability(), 1, func(context.Context, domain.PlaceContext, domain.Stores) (domain.PlaceValues, error) {
+			v := domain.NewPlaceValues(1, "first")
+			for _, p := range products {
+				v.MoreLineRows = append(v.MoreLineRows, domain.PlaceMoreLineRow{ParentProduct: p, Values: domain.NewPlaceMoreLineValues(int64(p))})
+			}
+			for _, m := range memos {
+				v.MoreMemoRows = append(v.MoreMemoRows, domain.PlaceMoreMemoRow{Values: domain.NewPlaceMoreMemoValues(m)})
+			}
+			return v, nil
+		})
+		how := "placed"
+		var refused *domain.Rejected
+		if errors.As(err, &refused) {
+			how = refused.Condition
+		} else if err != nil {
+			how = err.Error()
+		}
+		in(func(s domain.Stores) error {
+			orders, err1 := s.Order().All(ctx)
+			lines, err2 := s.Line().All(ctx)
+			memos, err3 := s.Memo().All(ctx)
+			said = append(said, fmt.Sprintf("%s %d %d %d", how, len(orders), len(lines), len(memos)))
+			return errors.Join(err1, err2, err3)
+		})
+	}
+	place([]domain.ProductId{2, 3}, []string{"second"})
+	place([]domain.ProductId{2, 1}, nil)
+	place([]domain.ProductId{2, 4}, nil)
+	place(nil, nil)
+	fmt.Println(strings.Join(said, ", "))
+}
+"#;
+    let run = ["go", "run", "./cmd/many"];
+    a_call_takes_further_rows(&GO, ("cmd/many/main.go", main), &run);
 }

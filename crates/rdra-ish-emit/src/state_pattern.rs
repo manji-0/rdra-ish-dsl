@@ -236,6 +236,7 @@ violation_message(text, pattern_desc)
         | StateDiag::PropertyViolated { .. }
         | StateDiag::UnjoinedGuardRead { .. }
         | StateDiag::UnjoinedWrite { .. }
+        | StateDiag::UnsupportedMany { .. }
         | StateDiag::UnboundAfterRead { .. }
         | StateDiag::AmbiguousAfterRead { .. }
         | StateDiag::UnanchoredTrigger { .. }

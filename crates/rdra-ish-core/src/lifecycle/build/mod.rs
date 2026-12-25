@@ -5,6 +5,7 @@ use crate::lifecycle::narrow::id8;
 mod actions;
 mod events;
 mod links;
+mod many;
 mod naming;
 mod preds;
 pub(super) use preds::holds_formula;
@@ -26,12 +27,19 @@ use super::{Built, Scope, TransitionSystem};
 use crate::model::{ConditionKey, EntityKey, FkId, SemanticModel, UseCaseKey};
 use naming::Named;
 
-pub(super) fn build(model: &SemanticModel, bounds: Bounds, scope: &Scope) -> Built {
+pub(super) fn build(
+    model: &SemanticModel,
+    bounds: Bounds,
+    scope: &Scope,
+    mark_calls: bool,
+) -> Built {
     let mut b = Builder::new(model, bounds);
+    b.mark_calls = mark_calls;
     b.entities();
     b.clock();
     b.actions(scope);
     b.invariants();
+    b.rows_of_a_call_differ();
     b.overflow_rules();
     b.after_asserts();
     b.properties();
@@ -54,6 +62,10 @@ struct Builder<'m> {
     run_marks: HashMap<(UseCaseKey, EntId), VarId>,
     /// Use cases whose actions exist, each with its actions in transaction order.
     uc_actions: HashMap<UseCaseKey, Vec<super::types::ActId>>,
+    /// The steps that add a row to a call of a use case with a `.many()` line.
+    more_actions: HashMap<UseCaseKey, Vec<super::types::ActId>>,
+    /// Whether a call that may add a row marks its parent (`many.rs`).
+    mark_calls: bool,
     /// Use cases with any write in the full model (before the scope filter).
     active_ucs: HashSet<UseCaseKey>,
     /// The params of the last step, in the whole model, of each raiser of an event that the
@@ -88,6 +100,8 @@ impl<'m> Builder<'m> {
             owners: Vec::new(),
             run_marks: HashMap::new(),
             uc_actions: HashMap::new(),
+            more_actions: HashMap::new(),
+            mark_calls: true,
             active_ucs: HashSet::new(),
             left_out_last: HashMap::new(),
             diags: Vec::new(),

@@ -508,6 +508,13 @@ pub enum StateDiag {
         path: Vec<String>,
         site: Site,
     },
+    /// A `creates(UC, E).many()` whose rows no step can add (`build/many.rs`).
+    UnsupportedMany {
+        usecase: String,
+        entity: String,
+        why: String,
+        site: Site,
+    },
     /// An `after(UC).assert` atom reads an entity no step of the use case's run binds and no
     /// `.along` path of its guards reaches, so it is read on every present row.
     UnboundAfterRead {
@@ -761,6 +768,9 @@ impl StateDiag {
             StateDiag::UnjoinedWrite { usecase, a, b, .. } => {
                 format!("UnjoinedWrite_{usecase}_{a}_{b}")
             }
+            StateDiag::UnsupportedMany {
+                usecase, entity, ..
+            } => with("UnsupportedMany", &[usecase, entity]),
             StateDiag::UnboundAfterRead { anchor, .. } => with("UnboundAfterRead", &[anchor]),
             StateDiag::AmbiguousAfterRead { anchor, .. } => with("AmbiguousAfterRead", &[anchor]),
             StateDiag::UnanchoredTrigger { event, usecase, .. } => {
@@ -869,6 +879,7 @@ impl StateDiag {
             | StateDiag::DerivedColumnRead { site, .. }
             | StateDiag::UnjoinedGuardRead { site, .. }
             | StateDiag::UnjoinedWrite { site, .. }
+            | StateDiag::UnsupportedMany { site, .. }
             | StateDiag::UnboundAfterRead { site, .. }
             | StateDiag::AmbiguousAfterRead { site, .. }
             | StateDiag::UnanchoredTrigger { site, .. }
@@ -950,7 +961,8 @@ impl StateDiag {
             | StateDiag::DeleteLeavesChildren { .. }
             | StateDiag::DeleteLeavesChildKeys { .. }
             | StateDiag::DrivenComparisonColumnWritten { .. } => Severity::Warning,
-            StateDiag::ConflictingEffects { .. }
+            StateDiag::UnsupportedMany { .. }
+            | StateDiag::ConflictingEffects { .. }
             | StateDiag::DoubleModeledEnum { .. }
             | StateDiag::PatternCapReached { .. }
             | StateDiag::ContradictoryDrivenComparison { .. }
@@ -1457,6 +1469,15 @@ impl fmt::Display for StateDiag {
                     writes.join(", ")
                 )
             }
+            StateDiag::UnsupportedMany {
+                usecase,
+                entity,
+                why,
+                ..
+            } => write!(
+                f,
+                "creates({usecase}, {entity}).many() is not supported: {why}"
+            ),
             StateDiag::UnboundAfterRead { anchor, entity, .. } => write!(
                 f,
                 "after({anchor}) reads {entity}, which no step of {anchor} binds and no `.along` of its guards reaches, so every present {entity} row must satisfy it; write {entity} in {anchor} to read the run's row"

@@ -1,0 +1,71 @@
+// trap: `creates(UC, E).many()` creates one row or more in one call, which no single step of the
+// model does. An order placed with two lines ships once one of them is packed, where one line per
+// order would hold; a parcel waits until none of its items is left. A note is only created with
+// its order, so an order of one note can stay without a second for ever: a step that adds a row
+// is no step the system owes.
+// expect MultiForbidden_Order_0: native=counterexample tlc=counterexample z3=refuted
+// expect MultiForbidden_Parcel_1: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+// expect AfterAssert_Open_0: native=ok tlc=ok
+// expect Signed: native=counterexample tlc=counterexample
+// expect Deadlock_Letter_status_written: native=counterexample tlc=counterexample
+entity Order "O" {
+  id: Int @pk
+  status: Enum(pending, shipped) @default(pending)
+}
+entity Line "L" {
+  id: Int @pk
+  status: Enum(waiting, packed) @default(waiting)
+}
+relate(Line, Order, N:1)
+usecase PlaceOrder "place"
+usecase Pack "pack"
+usecase Ship "ship"
+creates(PlaceOrder, Order)
+creates(PlaceOrder, Line).many()
+transitions(Pack, Line.status, waiting -> packed)
+transitions(Ship, Order.status, pending -> shipped)
+condition Packed "packed"
+holds(Packed, Line.status == packed)
+applies_to(Packed, Ship)
+forbidden(Order, Order.status == shipped, Line.status == waiting).along(Line, Order)
+
+entity Parcel "P" {
+  id: Int @pk
+  status: Enum(open, sent) @default(open)
+}
+entity Item "I" {
+  id: Int @pk
+  status: Enum(left, inside) @default(left)
+}
+relate(Item, Parcel, N:1)
+usecase Pick "pick"
+usecase Put "put"
+usecase Send "send"
+creates(Pick, Parcel)
+creates(Pick, Item).many()
+transitions(Put, Item.status, left -> inside)
+transitions(Send, Parcel.status, open -> sent)
+condition AllInside "inside"
+holds(AllInside, Parcel.status == open).none(Item.status == left)
+applies_to(AllInside, Send)
+forbidden(Parcel, Parcel.status == sent, Item.status == left).along(Item, Parcel)
+
+entity Letter "T" {
+  id: Int @pk
+  status: Enum(written, signed) @default(written)
+}
+entity Note "N" {
+  id: Int @pk
+  kind: Enum(plain, seal) @default(plain)
+}
+relate(Note, Letter, N:1)
+usecase Open "open"
+usecase Sign "sign"
+creates(Open, Letter)
+creates(Open, Note).many()
+transitions(Sign, Letter.status, written -> signed)
+condition TwoNotes "two"
+holds(TwoNotes, Letter.status == written).at_least(2, Note.kind == plain)
+applies_to(TwoNotes, Sign)
+after(Open).assert(Note.kind == plain, Letter.status == written)
+property Signed leads_to(Letter.status == written, Letter.status == signed).fair(Sign)

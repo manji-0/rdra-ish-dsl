@@ -81,6 +81,12 @@
 - `harness = "<file>"` in a `[code.<lang>]` table writes the conformance port, its harness and the
   tests of the service layer to a file of their own, in TypeScript, Rust and Go, so the domain file
   holds what the service runs. Without the key the output is as before.
+- `creates(PlaceOrder, OrderLine).many()` says one call creates one row or more under the parent it
+  also creates. `check` and `verify` reach the states calls of several rows leave, in every
+  engine, and the service layer that `skeletons` prints takes the further rows as a list and stores
+  them in the same transaction. Two rows of one call differ on a unique set that names the
+  parent. `UnsupportedMany` says why a `.many()` cannot be read. A model without one gives the same
+  results and the same code.
 - `skeletons = "<dir>"` in a `[code.<lang>]` table (experimental) prints the service layer into the
   domain code, in TypeScript, Rust and Go: `execute<UseCase>` runs the transaction, loads the
   rows, calls the transition function and stores the result. `codegen --code` writes the files

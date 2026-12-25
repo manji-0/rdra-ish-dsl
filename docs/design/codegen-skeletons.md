@@ -63,6 +63,11 @@ the interleaved traces find.
   each a table's own choice, and the store is typed by the entity's id. In Go the constructor
   leaves such a field out, since it is a pointer that may stay nil. A time is not filled in the
   same way: the model does not say which of a use case's times is the clock's.
+- **A call of several rows is one values function.** `creates(UC, Child).many()` adds a list to the
+  values of `UC`, one entry per further row, and no second function: the caller has the whole order
+  in hand. The first row stays among the other values, so the type says a call gives at least one.
+  Each row goes through the transition function of the added step, so what the model says of one
+  row, such as that two differ, is checked for each.
 - **A generated store is a file like the domain code.** With `stores`, `stores.*` is written on every
   run and `check --code` compares it, so a new column needs no edit. `db` stays yours: the driver, the
   pool and the retries are choices of the service. Every statement passes and reads text, cast in the

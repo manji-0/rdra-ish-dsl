@@ -105,6 +105,10 @@ nothing is `UnbindableCondition`.
   the three per key (`ConflictingLinks`).
 - A use case that writes two entities joined only through a third it does not write draws
   `UnjoinedWrite`: also write the entity between, or mark a write `.apart()`.
+- One call that creates a parent and a list of children (an order and its lines) is
+  `creates(PlaceOrder, Order)` with `creates(PlaceOrder, OrderLine).many()`. Without `.many()` the model
+  has orders of one line only, and a rule that a second line breaks reads `ok`. Both `creates` go
+  in the same use case, or it is `UnsupportedMany`.
 - `drives(UC, E.col op rhs, true|false)` makes a comparison a Bool when the model does not
   track the values. Prefer Int columns and `sets(UC, E.col == N)` when the quantity matters.
 

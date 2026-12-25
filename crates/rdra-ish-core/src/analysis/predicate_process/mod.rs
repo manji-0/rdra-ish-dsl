@@ -219,12 +219,21 @@ pub(crate) fn process_predicate(
             }
         }
     }
+    if p == Creates && pred.chain.iter().any(|cc| cc.name == "many") {
+        if let [Some(from @ (NodeRef::UseCase(_) | NodeRef::Api(_))), Some(NodeRef::Entity(ek))] =
+            resolved.as_slice()
+        {
+            if !model.many_creates.contains(&(from.clone(), *ek)) {
+                model.many_creates.push((from.clone(), *ek));
+            }
+        }
+    }
     if p == Triggers {
         process_counted(model, pred, &resolved, ctx, diags);
     }
 }
 
-/// An error for each `.lemma(...)`, `.apart(...)` or `.optional(...)` of `pred` with an
+/// An error for each `.lemma(...)`, `.apart(...)`, `.many(...)` or `.optional(...)` of `pred` with an
 /// argument, where `allowed` (the predicate's chain methods) takes the call: nothing reads one,
 /// so a name in it would otherwise go unresolved.
 fn presence_arguments(
@@ -242,6 +251,7 @@ fn presence_arguments(
         let err = match cc.name.as_str() {
             "lemma" => RdraError::LemmaRequiresNoArguments { pred: name },
             "apart" => RdraError::ApartRequiresNoArguments { pred: name },
+            "many" => RdraError::ManyRequiresNoArguments,
             "optional" => RdraError::OptionalRequiresNoArguments,
             _ => continue,
         };

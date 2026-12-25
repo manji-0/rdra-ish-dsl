@@ -69,7 +69,7 @@ names the replacement.
 | `precedes` / `branches` / `excepts` / `repeats` | `(Step, Step)` | Flow order, alternative, exception, loop |
 | `covers` | `(Step, UseCase\|Api\|Event\|Timer)` | The step covers model behavior |
 | `belongs` | `(Buc, Business)` | BUC ownership; chain `.by(Medium\|"text")` |
-| `creates` / `reads` / `updates` / `deletes` | `(UseCase\|Api, Entity)` | Data touchpoint. `reads` takes `.by(cols).order(col.desc).page(cursor\|offset)` or `.count()` / `.sum(col)`; a use case's write takes `.apart()` |
+| `creates` / `reads` / `updates` / `deletes` | `(UseCase\|Api, Entity)` | Data touchpoint. `reads` takes `.by(cols).order(col.desc).page(cursor\|offset)` or `.count()` / `.sum(col)`; a use case's write takes `.apart()`, and its `creates` `.many()`: one call gives a list of rows |
 | `displays` / `shows` / `navigates` | `(UseCase, Screen)` / `(Screen, Entity)` / `(Screen, Screen)` | UI path; `navigates` takes `.via(UseCase)` |
 | `invokes` | `(UseCase, Api)` | The use case calls the API |
 | `maps_field` | `(Field\|Dto.field, Entity.column)` | The column a field carries |

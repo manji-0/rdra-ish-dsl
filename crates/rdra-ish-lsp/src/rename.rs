@@ -399,6 +399,7 @@ performs(Staff, Book)
             ),
             ("exposes", "append" | "upsert" | "caller")
             | ("creates" | "updates" | "deletes", "apart")
+            | ("creates", "many")
             | ("triggers", "counted")
             | ("overlays", "retries")
             | ("reads", "by" | "range" | "order" | "page" | "count" | "sum")

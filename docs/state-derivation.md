@@ -40,6 +40,7 @@ one value per slot.
 | A comparison proposition (`stock < selling`) | `false`, `true` | `drives(UC, E.col op rhs, bool)` drives the comparison |
 | An owner (a `relate` foreign key) | the parent's slot, or `null` for an optional relate | The entity is the child of an N:1, 1:N, or 1:1 `relate` |
 | A run mark `<E>._run_<UC>` | `none`, `1`, .., `k-1` | A use case split into k transaction groups writes the entity before its last group ([Runs](#runs)) |
+| A run mark `<Parent>._run_<UC>` | `none`, `1` | `creates(UC, Child).many()`: the call adds a row under this parent ([Calls of several rows](#several-rows)) |
 | A raised mark `<E>._raised_<Ev>` | `false`, `true` | `E` is a mark entity of a tracked event ([Triggers](#triggers)) |
 | A counter `<E>._pending_<Ev>_<UC>` | `0`, `1`, .., `k`, `over` | As for a raised mark, for `triggers(Ev, UC).counted(k)` ([Counted triggers](#counted-triggers)) |
 | `now` | `0..5` | Something compares a column to `now` |
@@ -225,6 +226,29 @@ parameter, so two keys from `Order` to `Address` (`ship_to`, `bill_to`) range in
 parent the action writes is the child's parent only on the keys it takes: the one key between
 them, or among several, each key a `.role` of the use case's `holds` guards or copies names. On
 every other key the child is bound as if the action did not write the parent.
+
+<a id="several-rows"></a>**Calls of several rows.** `creates(UC, Child).many()` is one call that
+creates one child or more under the parent it creates. The use case's own action creates the
+parent and the first child, and a second action, `<UC>_more_<Child>`, creates one more child under
+the same parent. The parent has a run mark, `<Parent>._run_<UC>`: each of the two actions sets it to
+`1` when the call adds another row and to `none` when it is done, so there is a run for every
+number of rows up to `--instance-count`.
+
+- The added action applies the child's own effects again: its `sets`, its choices, its keys. It is
+  guarded by the mark, by what the call created the parent with, and by the use case's guards that
+  read only the rows it binds.
+- A step of another use case can run between the rows, as long as it leaves the parent as it was
+  created: it could run after the call as well. A step that counts the parent's children, or asks
+  that one or none is there, ends the call: the parent it binds gets no further row. The state
+  between two rows is what a call of fewer rows gives.
+- On a unique set that names the parent and a column the caller gives, the added row differs from
+  every present one, since the call refuses a list with two equal rows. A set the caller cannot
+  vary gets no such guard, so its rule reports the second row.
+- A row whose only way out is `<UC>_more_<Child>` is stuck (`Deadlock_*`): no call has to give another
+  row.
+- A `.many()` that the build cannot read so is `UnsupportedMany`: the use case creates no parent of
+  the child, runs as several transactions, or the child is 1:1 with its parent, or each row would
+  need a row of a third entity the use case writes.
 
 **Relinking.** An action that creates the parent and updates an existing child links the child
 to the new parent. An `.optional()` key adds the guard `owner == null`, so a linked child keeps
@@ -740,6 +764,7 @@ headers of the samples list these names
 | `UnbindableCondition { condition, usecase }` | `UnbindableCondition_<E>_<condition>_<usecase>` | error | A condition body is applied to a use case that writes nothing, its `.along` cannot be bound, or a quantifier in it compares an entity the body reads no row of. |
 | `UnjoinedGuardRead { condition, usecase, entity, fix }` | `UnjoinedGuardRead_<E>_<condition>_<usecase>` | warning | A `holds` body compares an entity no key joins to a row the use case binds; `fix` names the `.along(...)` to add. |
 | `UnjoinedWrite { usecase, a, b, path }` | `UnjoinedWrite_<usecase>_<a>_<b>` | warning | One step writes rows of `a` and `b` that nothing joins, while their key path runs through entities the step does not bind, so one run may write rows of different parents. One instance per entity cannot show it; two can. Fix it by writing the entities between, or silence it with `.apart()`. |
+| `UnsupportedMany { usecase, entity, why }` | `UnsupportedMany_<usecase>_<entity>` | error | One call cannot create several rows of the entity; `why` names the reason ([Calls of several rows](#several-rows)). |
 | `GuardReadsLaterStep { condition, usecase, entity, step, apis }` | `GuardReadsLaterStep_<E>_<condition>_<usecase>` | warning | A `holds` body on a split use case compares an entity only a later group creates. The message names `applies_to(Cond, Api)` for that group's APIs. |
 | `UnboundAfterRead { anchor, entity }` | `UnboundAfterRead_<E>_<anchor>` | warning | An `after` atom reads an entity no step of the run binds and no `.along` of the use case's guards reaches. |
 | `AmbiguousAfterRead { anchor, entity, paths }` | `AmbiguousAfterRead_<E>_<anchor>` | error | An `after` atom reads an entity no step of the run binds, and two guards of the use case reach it along `.along` paths of different keys; `paths` names both. |

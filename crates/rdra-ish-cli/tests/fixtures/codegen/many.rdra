@@ -1,0 +1,36 @@
+// Fixture of tests/codegen_skeletons.rs: a call that creates several rows of two entities
+// (`creates(..).many()`). A line's key names its product, so a call refuses two lines of one
+// product; a closed product takes no line; the order's id is a string, and an actor places it.
+actor Buyer "B"
+entity Product "P" {
+  id: Int @pk
+  open: Bool @default(true)
+}
+entity Order "O" {
+  id: String @pk
+  status: Enum(pending, paid) @default(pending)
+}
+entity Line "L" {
+  id: Int @pk
+  qty: Int
+  @unique(order_id, product_id)
+}
+entity Memo "M" {
+  id: Int @pk
+  body: String
+}
+relate(Line, Order, N:1)
+relate(Line, Product, N:1)
+relate(Memo, Order, N:1)
+usecase Place "Place"
+usecase Pay "Pay"
+usecase Close "Close"
+performs(Buyer, Place)
+creates(Place, Order)
+creates(Place, Line).many()
+creates(Place, Memo).many()
+transitions(Pay, Order.status, pending -> paid)
+sets(Close, Product.open == false)
+condition Open "open"
+holds(Open, Product.open == true)
+applies_to(Open, Place)

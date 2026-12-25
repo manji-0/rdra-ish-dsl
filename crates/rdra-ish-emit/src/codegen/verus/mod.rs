@@ -28,8 +28,8 @@ pub use harness::bfs_dump;
 mod prelude;
 
 use rdra_ish_core::lifecycle::{
-    ActionOrigin, Bounds, Domain, Effect, EntId, GuardWhy, Pred, Scope, Term, TransitionSystem,
-    Value, VarId, VarKind,
+    ActionOrigin, Bounds, Domain, Effect, EntId, GuardWhy, Pred, Term, TransitionSystem, Value,
+    VarId, VarKind,
 };
 use rdra_ish_core::SemanticModel;
 
@@ -47,7 +47,7 @@ pub type Files = Vec<(String, String)>;
 /// The Verus crate for `model`, whose ordinary Rust output is `domain`; or every reason the
 /// model is outside what this version covers.
 pub fn generate(model: &SemanticModel, domain: &DomainModel) -> Result<Files, Vec<String>> {
-    let built = TransitionSystem::build(model, Bounds::STATES, &Scope::ALL);
+    let built = TransitionSystem::build_for_code(model, Bounds::STATES);
     // The crate's own types are plain: a `@personal` or `@secret` column has no wrapper there.
     let domain = &domain.without_wrappers();
     let ctx = Ctx::new(model, &built.ts, domain)?;

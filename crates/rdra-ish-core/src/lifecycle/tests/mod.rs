@@ -55,6 +55,7 @@ mod havoc;
 mod joins;
 mod lasso;
 mod liveness;
+mod many_creates;
 mod membership;
 mod names;
 mod never_runs;

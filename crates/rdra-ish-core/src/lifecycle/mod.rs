@@ -154,7 +154,14 @@ pub struct TransitionSystem {
 
 impl TransitionSystem {
     pub fn build(model: &SemanticModel, bounds: Bounds, scope: &Scope) -> Built {
-        build::build(model, bounds, scope)
+        build::build(model, bounds, scope, true)
+    }
+
+    /// The system the generated code is read off: `build` without the mark that a call of a
+    /// use case with a `.many()` line may add a row, which no row holds. The code that adds
+    /// the row runs inside the call.
+    pub fn build_for_code(model: &SemanticModel, bounds: Bounds) -> Built {
+        build::build(model, bounds, &Scope::ALL, false)
     }
 
     fn empty(bounds: Bounds) -> Self {

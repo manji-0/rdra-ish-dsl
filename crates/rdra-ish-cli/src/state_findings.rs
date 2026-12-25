@@ -497,6 +497,10 @@ fn guard_text(model: &SemanticModel, why: GuardWhy, site: &Site) -> String {
             step + 1
         ),
         (GuardWhy::Run { .. }, _) => "the bound rows are at this step of the run".to_string(),
+        (GuardWhy::AsCreated, _) => "the parent is as the call created it (many)".to_string(),
+        (GuardWhy::RowsDiffer, _) => {
+            "no row of the same parent has the key of the row the call adds (many)".to_string()
+        }
         (GuardWhy::Raised { event }, _) => format!(
             "event {} was raised on the bound row (triggers)",
             model.events[event].id
@@ -1075,6 +1079,7 @@ violation_message(text, pattern_desc)
         | StateDiag::PropertyViolated { .. }
         | StateDiag::UnjoinedGuardRead { .. }
         | StateDiag::UnjoinedWrite { .. }
+        | StateDiag::UnsupportedMany { .. }
         | StateDiag::UnboundAfterRead { .. }
         | StateDiag::AmbiguousAfterRead { .. }
         | StateDiag::UnanchoredTrigger { .. }

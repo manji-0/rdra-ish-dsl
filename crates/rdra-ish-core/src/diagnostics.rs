@@ -408,6 +408,9 @@ pub enum RdraError {
     #[error("`.apart()` on `{pred}` takes no arguments\n  hint: write `.apart()`; it says the written row need not be joined to the other rows of the use case, and nothing reads an argument to it")]
     ApartRequiresNoArguments { pred: String },
 
+    #[error("`.many()` on `creates` takes no arguments\n  hint: write `.many()`; it says one call creates one row of the entity or more, and nothing reads an argument to it")]
+    ManyRequiresNoArguments,
+
     #[error("`.optional()` on `relate` takes no arguments\n  hint: write `.optional()`; it makes the key nullable, and nothing reads an argument to it")]
     OptionalRequiresNoArguments,
 

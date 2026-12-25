@@ -905,10 +905,9 @@ pub fn build_for(
     // Transition functions and rule checks rest on the verified system: only a model `check`
     // passed gets them.
     if let Some(caps) = refine {
-        let built = rdra_ish_core::lifecycle::TransitionSystem::build(
+        let built = rdra_ish_core::lifecycle::TransitionSystem::build_for_code(
             model,
             rdra_ish_core::lifecycle::Bounds::STATES,
-            &rdra_ish_core::lifecycle::Scope::ALL,
         );
         actions::add_functions(model, &built.ts, &mut domain, &mut names, site)?;
         validators::add_validators(&built.ts, &mut domain, &mut names, site)?;

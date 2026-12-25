@@ -13,7 +13,7 @@
 use std::fmt::Write as _;
 use std::num::NonZeroU8;
 
-use rdra_ish_core::lifecycle::{Bounds, Caps, ParamRole, Scope, TransitionSystem};
+use rdra_ish_core::lifecycle::{Bounds, Caps, ParamRole, TransitionSystem};
 use rdra_ish_core::SemanticModel;
 
 use super::model::act_name;
@@ -139,7 +139,7 @@ pub fn bfs_dump(
     domain: &DomainModel,
     instances: NonZeroU8,
 ) -> Result<String, Vec<String>> {
-    let built = TransitionSystem::build(model, Bounds::uniform(instances, 5), &Scope::ALL);
+    let built = TransitionSystem::build_for_code(model, Bounds::uniform(instances, 5));
     let run = built.ts.clone().run(Caps::new(
         Caps::for_instances(u32::from(instances.get())).patterns,
         1 << 22,

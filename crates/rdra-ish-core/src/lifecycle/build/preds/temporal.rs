@@ -25,7 +25,8 @@ impl Builder<'_> {
     /// read on the row a `holds(..).along(..)` guard of the use case joins to a param
     /// ([`guard_paths`]): with one such path, under `Exists` over the rows of the path
     /// past the param, linked hop by hop; with two that differ, `AmbiguousAfterRead`. With
-    /// none it is universally bound, and `UnboundAfterRead`.
+    /// none it is universally bound, and `UnboundAfterRead`. The step that adds a row to a call
+    /// (`.many()`) is checked too, on the rows it binds.
     pub(in crate::lifecycle::build) fn after_asserts(&mut self) {
         let model = self.model;
         let applied = applied_bodies(model);
@@ -62,6 +63,13 @@ impl Builder<'_> {
                 .iter()
                 .copied()
                 .filter(|a| step_of(*a) == step_of(last))
+                .chain(
+                    self.more_actions
+                        .get(&ta.anchor)
+                        .into_iter()
+                        .flatten()
+                        .copied(),
+                )
                 .collect();
             let mut steps = Vec::new();
             for act in lasts {

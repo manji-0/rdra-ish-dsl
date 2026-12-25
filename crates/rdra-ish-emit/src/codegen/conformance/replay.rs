@@ -19,7 +19,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::num::NonZeroU8;
 
 use rdra_ish_core::lifecycle::{
-    ActId, At, Birth, Bounds, Caps, Domain, Effect, EntId, GuardWhy, ParamRole, Pred, Scope, State,
+    ActId, At, Birth, Bounds, Caps, Domain, Effect, EntId, GuardWhy, ParamRole, Pred, State,
     StateSlice, Term, TransitionSystem, Value, VarKind,
 };
 use rdra_ish_core::SemanticModel;
@@ -418,7 +418,7 @@ impl<'a> Trace<'a> {
         }
         // The bounds: the seed's rows of an entity no use case creates (the model holds them
         // all from the start), else one slot more per other id the case names.
-        let probe = TransitionSystem::build(self.model, Bounds::STATES, &Scope::ALL).ts;
+        let probe = TransitionSystem::build_for_code(self.model, Bounds::STATES).ts;
         let birth = |entity: &str| {
             probe
                 .entity_ids()
@@ -447,7 +447,7 @@ impl<'a> Trace<'a> {
             case_bounds.per_entity.insert(p.entity.clone(), nz(b));
             self.slots.push(at_case);
         }
-        let ts = TransitionSystem::build(self.model, case_bounds.clone(), &Scope::ALL).ts;
+        let ts = TransitionSystem::build_for_code(self.model, case_bounds.clone()).ts;
         let mut cx = Cx::new(self.model, &ts, self.domain);
         // The seed's ids name their own slots.
         let mut names: Names = ts.entity_ids().map(|e| vec![None; ts.slots(e)]).collect();
@@ -505,7 +505,7 @@ impl<'a> Trace<'a> {
         }
         // A seed at a reached state: find it at its own bounds, then take the same path at
         // the case's. A row the case adds is absent along it, as in the traces.
-        let small = TransitionSystem::build(self.model, seed_bounds.clone(), &Scope::ALL).ts;
+        let small = TransitionSystem::build_for_code(self.model, seed_bounds.clone()).ts;
         let run = small
             .clone()
             .run(Caps::new(Caps::for_instances(1).patterns, SEED_STATES));

@@ -192,6 +192,7 @@ mod tests {
             inputs: Vec::<PortInput>::new(),
             choices: Vec::new(),
             write: String::new(),
+            adds: None,
         }
     }
 

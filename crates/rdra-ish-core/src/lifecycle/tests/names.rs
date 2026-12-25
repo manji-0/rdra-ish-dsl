@@ -284,6 +284,12 @@ fn one_of_each() -> Vec<StateDiag> {
             path: vec!["Account".into(), "Device".into(), "Store".into()],
             site: site(),
         },
+        StateDiag::UnsupportedMany {
+            usecase: "PlaceOrder".into(),
+            entity: "OrderLine".into(),
+            why: "PlaceOrder runs as several transactions".into(),
+            site: site(),
+        },
         StateDiag::UncountedTrigger {
             event: "EvPaid".into(),
             usecase: "Post".into(),
@@ -360,6 +366,7 @@ fn one_of_each() -> Vec<StateDiag> {
             | StateDiag::DerivedColumnRead { .. }
             | StateDiag::UnjoinedGuardRead { .. }
             | StateDiag::UnjoinedWrite { .. }
+            | StateDiag::UnsupportedMany { .. }
             | StateDiag::UnboundAfterRead { .. }
             | StateDiag::AmbiguousAfterRead { .. }
             | StateDiag::UnanchoredTrigger { .. }

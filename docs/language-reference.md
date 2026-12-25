@@ -290,7 +290,7 @@ method` error (`UnknownChainMethod`), including the removed `.where(...)` and `.
 | `index`, `unique` | `.where(...)`, once |
 | `no_overlap` | `.by(...)`, `.where(...)`, each once |
 | `links`, `relinks`, `unlinks` | `.role(...)` |
-| `creates`, `updates`, `deletes` | `.apart()` on a use case's write: the row need not join the use case's other rows, so no `UnjoinedWrite` |
+| `creates`, `updates`, `deletes` | `.apart()` on a use case's write: the row need not join the use case's other rows, so no `UnjoinedWrite`. `.many()` on a use case's `creates`: one call creates [several rows](#several-rows-in-one-call-many) |
 | `triggers` | `.counted(k)`, once, from an event to a use case; see [Counting raises](#counting-raises-counted) |
 | every other predicate | none |
 
@@ -1116,6 +1116,32 @@ take the variation as its type; `@default` and `sets` values are checked against
 | `export --kind dbml` | One `Enum <Entity>_<column>` per column | One `Enum <VariationId>` shared |
 | `export --kind json-schema`, `openapi` | `enum` of the variants | `enum` of the values |
 | ER diagram, `csv` / `list --kind entity` | Type `Enum` | Type is the variation id |
+
+#### Several rows in one call: `.many()`
+
+A `creates` is one row per call. `.many()` after it says the caller gives a list, one row or more:
+
+```rdra
+relate(OrderLine, Order, N:1)
+creates(PlaceOrder, Order)
+creates(PlaceOrder, OrderLine).many()
+chooses(PlaceOrder, OrderLine.quantity)
+```
+
+- The checks also reach every state in which one call created further rows, up to
+  `--instance-count` rows ([Calls of several
+  rows](./state-derivation.md#several-rows)). At one row per entity there is no second line, so
+  check such a rule at two or more.
+- In the generated service layer, `executePlaceOrder` takes the lines as a list and stores them
+  all in one transaction ([The skeletons](./cli-reference.md#the-skeletons)).
+- The use case creates the parent of the rows too (`Order` here), in the same transaction, with
+  an N:1 key between them. Otherwise it is the error `UnsupportedMany`, which gives the reason.
+- Rows of one list differ on a `@unique` set, or a primary key, that names the parent and a value
+  the caller gives: `@unique(order_id, product_id)` makes the call refuse two lines of one
+  product.
+  A set the checks take as unique, such as one with a number `chooses` gives, is left to the
+  store: its unique constraint refuses the second row, and the whole call rolls back.
+- `.many()` takes no argument: with one it is `ManyRequiresNoArguments`.
 
 #### Choosing a value again: `chooses`
 
