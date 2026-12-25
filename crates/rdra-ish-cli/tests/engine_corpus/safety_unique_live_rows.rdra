@@ -2,7 +2,7 @@
 // A seat is opened, closed (marked) and opened again, so two rows of one floor and slot exist and only
 // one is live; the guard on Seat keeps the floor free of live rows. A desk is opened with no
 // guard. Kind is a variation column nothing but the set names.
-// expect Unique_Seat_floor_id_slot: native=ok tlc=ok z3=proved
+// expect Unique_Seat_floor_id_slot: native=ok tlc=ok z3=proved bfs=ok,ok,ok
 // expect Unique_Desk_slot: native=counterexample tlc=counterexample z3=refuted
 // expect Unique_Label_kind: native=counterexample tlc=counterexample z3=refuted
 entity Floor "階" { id: Int @pk  open: Bool @default(true) }
