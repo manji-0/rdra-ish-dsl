@@ -73,7 +73,7 @@ pub struct Options {
     /// that stops at this many states.
     pub conformance: Option<usize>,
     /// TypeScript: brand the state types with a symbol only the module can name, so only its
-    /// functions make a state (decision 9 of docs/design/code-check.md: opt-in).
+    /// functions make a state (decision 9 of docs/design/code-check.md); the default of the command.
     pub seal: bool,
     /// Rust: derive serde's `Serialize` and `Deserialize` on the data types (`[code.rust]
     /// serde`): the scalars and value sets in their wire spelling, the ids, the rows, the
@@ -568,7 +568,7 @@ pub fn build_with(
 /// model type of that name is a collision ([`build_for`]).
 pub fn reserved_names(lang: Lang) -> &'static [&'static str] {
     match lang {
-        // `Symbol`: the sealed state types need the global one (`--seal`).
+        // `Symbol`: the sealed state types need the global one.
         Lang::TypeScript => &["Result", "assertNever", "Symbol"],
         // The sentinels errors.Is matches each case of a `<UseCase>Error` with.
         Lang::Go => &[

@@ -423,7 +423,7 @@ Error: --verus does not cover this model (3 reason(s) above); the ordinary outpu
 | State type | union of `Readonly` types told apart by `kind` | enum of structs with private fields | interface per state, one unexported struct each, a visitor |
 | Errors | `Result<T, E>` values | `Result<T, E>`, each error a `std::error::Error` | `(T, error)`, `*<UseCase>Error`, `errors.Is` / `errors.As` |
 | Contracts | type of `readonly` members returning `Promise` | synchronous trait (`&mut self`) | interface |
-| Sealing a state | `--seal` (`seal = true`): a literal fails with TS2741 | always: private fields | always: unexported struct |
+| Sealing a state | a brand the module does not export: a literal fails with TS2741 (`--no-seal`, `seal = false` leave it out) | always: private fields | always: unexported struct |
 | Serialization | `parse<Entity>Row` reads a row from `unknown` | `serde = true` derives serde on the data types | `json` tags on the rows |
 
 The commands `check --code=build` and `--code=run` start per language are in
@@ -450,14 +450,13 @@ The `# bounds:` line of a traces file is `check`'s line; the cap shows in the su
   does not compile.
 - A state holds only the columns its state allows, narrowed by the model's rules.
 - Outside the generated module or package, code cannot build a state or change its fields:
-  Rust fields are private, Go structs are unexported, and TypeScript states are sealed under
-  `--seal`.
+  Rust fields are private, Go structs are unexported, and TypeScript states are sealed by a
+  brand.
 
 The types do not stop code that goes around them:
 
-- In TypeScript without `--seal`, a state can be written as an object literal, which skips
-  the transition function and its rule checks. With `--seal`, a type assertion
-  (`as unknown as`) still forges one, and also forges a caller capability.
+- In TypeScript a type assertion (`as unknown as`) forges a state, which skips the transition
+  function and its rule checks (with `--no-seal`, an object literal does too), and also forges a caller capability.
 - In Go, the zero value and a `nil` state or caller cannot be forbidden. The functions refuse
   a `nil` state with `InvalidArgument`; `Valid()` and `CallerValid(by)` report the rest.
 - Whether the code that calls `issue` authenticated the actor is not checked.

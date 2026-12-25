@@ -557,7 +557,7 @@ The owner decided these on 2026-11-25, each as the study recommended. They are f
    waiting with the harness; the owner put it in P4. Brand sealing breaks
    [compatibility](../compatibility.md) (a state type is an interface of `<tag>: "<v>"` and one
    property per column, and a required brand fails code that builds states from object
-   literals), so it is an opt-in flag; making it the default is a next-major decision.
+   literals), so it was an opt-in flag until v6.0.0, which made it the default (#461).
 10. **No tree-sitter.** It worked in the spike, but resolves no types, adds up to about 30 crates,
     and needs a C compiler to build.
 11. **No run receipts.** Nothing that can be forged counts as evidence; CI runs `--code=run`.
@@ -782,7 +782,7 @@ mirrors them instead of inventing its own:
   with TS1286 / TS1287 / TS1295 on every file, which the backend's `build_cause` turns into
   one `CodeCommonJs`; without that option, `run` fails on Node's `Cannot use import
   statement outside a module`, which `run_failure` names.
-- `--seal` / `[code.ts] seal` adds `[$sealed]: true` to each state type, keyed by a `unique
+- Unless `--no-seal` / `[code.ts] seal = false` is given, `codegen` adds `[$sealed]: true` to each state type, keyed by a `unique
   symbol` the module does not export. A literal outside the module fails with TS2741, and
   `as unknown as` still passes (`codegen_behaviour.rs`). `Symbol` is reserved for it.
 - Tests:

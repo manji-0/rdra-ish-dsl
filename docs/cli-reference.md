@@ -942,7 +942,6 @@ domain = "../web/src/domain.ts"
 traces = "../web/src/traces.txt"
 probe = "../web/src/rdra_contract.ts"
 service = "../web/src/order_service.ts#OrderService"
-seal = true
 
 [code.go]
 domain = "../shop/domain/domain.go"
@@ -968,7 +967,7 @@ Unique_Payment_Order = "../service/migrations/003_payment.sql"
 | `package` | Go: the package name of `domain` (`--package`), default `domain`. When set, the probe imports the domain package under this name, so an import path whose last element differs builds. |
 | `root` | The directory the build runs in and the ledger scans. Default: the nearest directory above `domain` with `Cargo.toml`, `go.mod`, `package.json`, or `tsconfig.json`. |
 | `build`, `run` | The command `--code=build` / `--code=run` runs in place of the default, as a list of arguments. Runs only when that level is given on the command line. |
-| `seal` | TypeScript: `true` writes `domain` as `codegen --seal` does. Default `false`; set it in a table with `domain` (an `adapter` has no state types, and ignores it). Without it, a service can build a state as an object literal and skip the transition function and its rule checks, and `run`, which compares only what is stored, passes it wherever the traces store the same rows. With it, the literal fails `build` (TS2741). A service that makes states only through `fromRow` and the transition functions builds the same either way. |
+| `seal` | TypeScript: `false` writes `domain` as `codegen --no-seal` does. Default `true`: a state built as an object literal, which skips the transition function and its rule checks, fails `build` (TS2741). Without the seal it builds, and `run`, which compares only what is stored, passes it wherever the traces store the same rows. A service that makes states only through `fromRow` and the transition functions builds the same either way. |
 | `tsconfig` | TypeScript: the tsconfig `tsconfig.rdra.json` extends. Default: `tsconfig.json` in `root` when it exists; else `tsconfig.rdra.json` sets `strict` itself. |
 | `pbt` | TypeScript, Rust and Go, experimental: the model-based property test `codegen --code` writes, a `.ts` file in the project, a `.rs` file under the crate's `tests/`, or a `_test.go` file in the directory of `probe`, which [`check --code=run`](#the-property-test---pbt) runs unless `--no-pbt` is given. Needs `domain`, `traces` and `service`, in Rust `module` and `new`, and in Go `probe`. |
 | `pbt_cases` | The number of generated cases the `pbt` test runs, at least 1; `--pbt=N` overrides it. Default 200. Needs `pbt`. |
@@ -978,7 +977,8 @@ Unique_Payment_Order = "../service/migrations/003_payment.sql"
 
 An unknown key fails every loading command, as under `[check]`. `seal` or `tsconfig` under
 `[code.rust]` or `[code.go]` makes `--code` exit 1, and so does `serde` or `async` under
-`[code.go]` or `[code.ts]`, either set to `true` in a table with `adapter`, `pbt` in a
+`[code.go]` or `[code.ts]`, either set to `true` in a table with `adapter`, `seal` in a
+table with `adapter`, `pbt` in a
 table with `adapter` or without `traces`, `pbt_cases` or `pbt_seed` without `pbt`,
 `pbt_cases = 0`, a table with neither
 `domain` nor `adapter`, one with both, or one with `adapter` and no `traces`.
@@ -2644,7 +2644,7 @@ finish.
 ```
 rdra-ish codegen <INPUTS...> --lang ts|rust|go [-o <FILE> | --check <FILE>] [--package <NAME>]
                  [--allow-failing] [--conformance <FILE> [--conformance-states <N>] [--adapter]]
-                 [--seal] [--verus <DIR>] [--pbt <FILE>]
+                 [--no-seal] [--verus <DIR>] [--pbt <FILE>]
 rdra-ish codegen <INPUTS...> --format json [-o <FILE>] [--allow-failing]
                  [--buc <ID>]... [--usecase <ID>]... [--entity <ID>]... [--event <ID>]...
 rdra-ish codegen <INPUTS...> --code
@@ -2657,7 +2657,7 @@ covers one part: the TypeScript types `--lang ts` prints for a model `check` pas
 `InvalidValue`, `InvalidRow`, the scalars, the id types, the value sets, the state types with
 `<Entity>Kind`, the `<Entity>Row` types, and the signatures of their companion objects and of
 `parse<Entity>Row`). Everything else may change in any release: the functions, rule checks,
-dispatchers, header and obligations, `--allow-failing`, `--check` and the fingerprint, `--seal`,
+dispatchers, header and obligations, `--allow-failing`, `--check` and the fingerprint, `--no-seal`,
 and the Rust and Go output. [Code Generation](./codegen.md) says what the output holds and
 guarantees. [The design](./design/algebraic-codegen.md) describes where it is
 going, and [Generated code style](./design/algebraic-codegen.md#generated-code-style) the shapes.
@@ -2677,10 +2677,10 @@ going, and [Generated code style](./design/algebraic-codegen.md#generated-code-s
 | `--allow-failing` | off | Generate when `check` fails. The state types then narrow no column, there are no functions or rule checks, and each error is an obligation `NotMet_<error>`. |
 | `--conformance <FILE>` | none | On a model `check` passes, also print the conformance port and harness, and write the traces to `FILE`. |
 | `--conformance-states <N>` | `65536` | The most states the BFS behind the traces explores. After writing the traces, `codegen` prints their coverage statement on stderr (as [`check --code=run`](#what-a-run-covers) does), and `warning: <traces>: the conformance BFS stopped at its cap ...` when it stopped there. |
-| `--seal` | off | `--lang ts` only (else exit 2): each state type gets a property keyed by an unexported `unique symbol`, so code outside the module cannot write a state as an object literal (TS2741). A type assertion still gets around it. |
+| `--no-seal` | off | `--lang ts` only (else exit 2). By default each state type has a property keyed by an unexported `unique symbol`, so code outside the module cannot write a state as an object literal (TS2741); a type assertion still gets around it. This leaves the property out. `--seal`, the option that asked for it before v6.0.0, is accepted and does nothing. |
 | `--check <FILE>` | none | Generate again and compare with `FILE` instead of printing. Not with `-o`. With `--conformance <TRACES>`, also compares the traces by hash. |
-| `--adapter` | off | Experimental, with `--conformance` only (else exit 2). Print the [model adapter](#the-model-adapter) in place of the domain code: plain data of the model's state and calls, `ModelAdapter`, and its harness. The traces are the same. Not with `--code`, `--probe`, `--seal` or `--verus`. |
-| `--pbt <FILE>` | none | Experimental, `--lang ts`, `--lang rust` or `--lang go` (else exit 2), with `--conformance` and `-o`. Also write to `FILE`, in the directory of `-o`, a model-based property test, for fast-check in TypeScript and for proptest with proptest-state-machine in Rust (a module the service declares under `#[cfg(test)]`, which reads the domain module as `super::<stem of -o>`, so the stem must name a module: an identifier, not a keyword, `mod`, `main`, `lib` or the stem of `FILE`, else exit 1): a model port built from the core, then generated cases with two rows per entity, each starting on a trace's calls and checked by `conform`; created rows take the ids the model gives them. The domain code does not change. The model port runs every action, the steps of split use cases and functions that take lists of related rows among them. For `--lang go`, `FILE` is a `_test.go` file for `pgregory.net/rapid` in any directory under the `go.mod` that names the domain package's import path (else exit 1); it is in package `<pkg>_test` (the package clause of that directory, or `--package` beside `-o`), dot-imports the domain package and checks with `Conform`; the domain package does not import rapid. Not with `--code`, `--probe`, `--check`, `--seal`, `--adapter` or `--verus`; in a project, `pbt` in `[code.ts]`, `[code.rust]` or `[code.go]` has `--code` write the test with a runner, which [`check --code=run --pbt`](#the-property-test---pbt) runs. See [the design](./design/pbt-conformance.md). |
+| `--adapter` | off | Experimental, with `--conformance` only (else exit 2). Print the [model adapter](#the-model-adapter) in place of the domain code: plain data of the model's state and calls, `ModelAdapter`, and its harness. The traces are the same. Not with `--code`, `--probe`, `--no-seal` or `--verus`. |
+| `--pbt <FILE>` | none | Experimental, `--lang ts`, `--lang rust` or `--lang go` (else exit 2), with `--conformance` and `-o`. Also write to `FILE`, in the directory of `-o`, a model-based property test, for fast-check in TypeScript and for proptest with proptest-state-machine in Rust (a module the service declares under `#[cfg(test)]`, which reads the domain module as `super::<stem of -o>`, so the stem must name a module: an identifier, not a keyword, `mod`, `main`, `lib` or the stem of `FILE`, else exit 1): a model port built from the core, then generated cases with two rows per entity, each starting on a trace's calls and checked by `conform`; created rows take the ids the model gives them. The domain code does not change. The model port runs every action, the steps of split use cases and functions that take lists of related rows among them. For `--lang go`, `FILE` is a `_test.go` file for `pgregory.net/rapid` in any directory under the `go.mod` that names the domain package's import path (else exit 1); it is in package `<pkg>_test` (the package clause of that directory, or `--package` beside `-o`), dot-imports the domain package and checks with `Conform`; the domain package does not import rapid. Not with `--code`, `--probe`, `--check`, `--no-seal`, `--adapter` or `--verus`; in a project, `pbt` in `[code.ts]`, `[code.rust]` or `[code.go]` has `--code` write the test with a runner, which [`check --code=run --pbt`](#the-property-test---pbt) runs. See [the design](./design/pbt-conformance.md). |
 | `--replay <CASE>` | none | Experimental. Replay `CASE` (`-` reads stdin), a file in the traces format such as the counterexample the `--pbt` test prints, through the model's step relation, at as many rows per entity as the case names. Each line names a trace and what the model makes of it. The last line is `verdict: service` (the model agrees with every step, so a service that fails the case is wrong; exit 0), `verdict: core` (the model disagrees with a step, so the generated core or the model port's store is wrong; exit 1), or `verdict: outside` (the model cannot hold the case; exit 1). A file that is not a case is an error, exit 1. Takes only the inputs. See [Attributing a failure](./design/pbt-conformance.md#attributing-a-failure-service-or-core). |
 | `--verus <DIR>` | none | Experimental, `--lang rust` only (else exit 2). Also write to `DIR` a Verus crate in which a modified core is checked against the verified model for any number of rows: check it with `verus DIR/main.rs`. The ordinary output does not change. Covers `Enum`, `Bool` and key columns, conditions with quantifiers and counts, creates and deletes; on another model it writes the ordinary output, prints one line per reason, and exits 1. Not with `--code`, `--probe`, `--check` or `--conformance`. See [the design](./design/verus.md). |
 

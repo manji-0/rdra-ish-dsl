@@ -98,7 +98,7 @@ pub(crate) struct CodegenArgs<'a> {
     pub package: &'a str,
     pub allow_failing: bool,
     pub conformance: Option<(&'a Path, usize)>,
-    pub seal: bool,
+    pub no_seal: bool,
     pub check_file: Option<&'a Path>,
     pub code: bool,
     pub probe: bool,
@@ -143,8 +143,8 @@ pub fn run_codegen(args: CodegenArgs<'_>) -> Result<()> {
         (None, true) => Lang::TypeScript,
         (None, false) => bail!("--lang is required, except with --code or --format json"),
     };
-    if args.seal && lang != Lang::TypeScript {
-        bail!("--seal is for --lang ts only");
+    if args.no_seal && lang != Lang::TypeScript {
+        bail!("--no-seal is for --lang ts only");
     }
     if args.verus.is_some() && (lang != Lang::Rust || args.json) {
         bail!("--verus is for --lang rust only");
@@ -156,7 +156,7 @@ pub fn run_codegen(args: CodegenArgs<'_>) -> Result<()> {
         package: args.package.to_string(),
         allow_failing: args.allow_failing,
         conformance: args.conformance.map(|(_, states)| states),
-        seal: args.seal,
+        seal: lang == Lang::TypeScript && !args.no_seal,
         serde: false,
         asynchronous: false,
         adapter: args.adapter,
@@ -668,7 +668,7 @@ pub(crate) fn configured_request(
             .traces
             .as_ref()
             .map(|_| target.conformance_states.unwrap_or(DEFAULT_STATES)),
-        seal: lang == Lang::TypeScript && target.seal.unwrap_or(false),
+        seal: lang == Lang::TypeScript && target.seal.unwrap_or(true),
         serde: lang == Lang::Rust && target.serde.unwrap_or(false),
         asynchronous: lang == Lang::Rust && target.asynchronous.unwrap_or(false),
         adapter: target.adapter.is_some(),
@@ -716,6 +716,12 @@ pub(crate) fn code_manifest(manifest: Option<&Manifest>) -> Result<&Manifest> {
                 if name != "ts" && (target.seal.is_some() || target.tsconfig.is_some()) {
                     bail!(
                         "[code.{name}] in {}: `seal` and `tsconfig` are for [code.ts] only",
+                        shown(&manifest.path)
+                    );
+                }
+                if target.seal.is_some() && target.adapter.is_some() {
+                    bail!(
+                        "[code.{name}] in {}: `seal` is about the state types of the domain code, and this table names `adapter`",
                         shown(&manifest.path)
                     );
                 }

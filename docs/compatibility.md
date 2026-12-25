@@ -145,8 +145,9 @@ suffix `2`, `3`, and so on.
   `<Entity>Kind` is the union of one string literal per value of the tag column: the
   value's type name (`"Pending"`). When a value set already has that name, it is
   `<Entity>StateKind`. Each value `v` gets a type `<Entity><V>`, including a value that no
-  use case reaches, with the property `kind: "<V>"` and one property for each column of the
-  entity other than the tag. A column named `kind` is the property `kind_` there.
+  use case reaches, with the property `kind: "<V>"`, one property for each column of the
+  entity other than the tag, and the seal `[$sealed]: true`, whose key the module does not
+  export: only `fromRow` and the transition functions make a state. A column named `kind` is the property `kind_` there.
   `<Entity>` is the union of these types. Its companion has
   `fromRow: (row: <Entity>Row) => Result<<Entity>, InvalidRow>`, which fails on a row whose
   column holds a value its state rules out, and `toRow: (state: <Entity>) => <Entity>Row`,
@@ -208,11 +209,11 @@ The contract does not cover the following:
 - the types of entities that are not state types, and of DTOs, and their parsers;
 - which models fail with a `NameCollision`: the experimental declarations share the
   namespace, so a new one can collide with a model's name. A model type named `Result`,
-  `assertNever` or `Symbol` (which `--seal` calls) fails with one, and a model name that
+  `assertNever` or `Symbol` (which the seal calls) fails with one, and a model name that
   takes a derived name (`parse<Row>`) pushes that name to a trailing `_`;
 - the contracts (`<UseCase>UseCase`), the conformance port and harness, and the probe and
   `tsconfig.rdra.json` that `codegen --code` writes;
-- the output of `--seal`;
+- the output of `--no-seal`;
 - the output of `--allow-failing`, `--package`, and `--lang rust` or `--lang go`.
 
 ### The TLA+ export

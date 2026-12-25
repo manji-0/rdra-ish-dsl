@@ -32,6 +32,11 @@
 
 ### Changed
 
+- **Breaking.** `codegen --lang ts` seals the state types by default (#461): code outside the
+  module that writes a state as an object literal, or spreads one into a new state, fails with
+  TS2741. Make states with `fromRow` and the transition functions, or set `seal = false` under
+  `[code.ts]` (`--no-seal` on the command line) for the output as it was. `seal` in a table with
+  `adapter`, which has no state types, was ignored and is now an error.
 - **Breaking for a project that keeps the obligation ledger.** `codegen` lists two more kinds of
   obligation: `Fair_<Property>` for each `eventually` and `leads_to` property, whose verdict
   assumes that the use cases it names are run in the end, and `Timer_<Timer>` for each timer that

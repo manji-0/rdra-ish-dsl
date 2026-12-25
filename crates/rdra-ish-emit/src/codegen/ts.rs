@@ -12,11 +12,11 @@ use rdra_ish_core::model::SetValue;
 /// What the printers below read of the model.
 struct Cx<'a> {
     domain: &'a DomainModel,
-    /// `--seal`: the state types carry the module's brand.
+    /// Not `--no-seal`: the state types carry the module's brand.
     seal: bool,
 }
 
-/// The property a sealed state has and only this module can write (`--seal`).
+/// The property a sealed state has and only this module can write.
 const SEAL: &str = "[$sealed]: true";
 
 impl Cx<'_> {
@@ -711,7 +711,7 @@ fn print_sums(cx: &Cx<'_>, out: &mut String) {
     if cx.seal {
         out.push_str(&doc(
             &[
-                "The brand of the state types (`--seal`): the module does not export it, so code outside".to_string(),
+                "The brand of the state types: the module does not export it, so code outside".to_string(),
                 "cannot write a state as an object literal; only `fromRow` and the transition functions".to_string(),
                 "make one. A type assertion (`as`) still gets around it.".to_string(),
             ],

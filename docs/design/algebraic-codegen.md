@@ -454,7 +454,7 @@ CHANGELOG gives the migration):
   `assertNever` for exhaustiveness, and no `as` except `as const` / `satisfies`.
 - `parse<Entity>Row(value: unknown): Result<<Entity>Row, InvalidRow>` at the boundary.
 - Function-property notation in contract types (`prepareShipOrder: (...) => ...`), so a narrower
-  parameter type does not pass. Brand sealing of state types stays opt-in (decision 9 of
+  parameter type does not pass. Brand sealing of state types is the default since v6.0.0 (decision 9 of
   [code-check.md](./code-check.md#decisions)).
 - Async contracts: each `prepare*` / `commit*` returns `Promise<Result<..>>`, since a
   TypeScript service reads and writes its store asynchronously and a synchronous contract would

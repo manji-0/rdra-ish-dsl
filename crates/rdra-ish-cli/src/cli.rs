@@ -367,9 +367,12 @@ pub(crate) enum Commands {
         /// The states the BFS behind the traces explores at most (with --conformance)
         #[arg(long, value_name = "N", default_value_t = rdra_ish_emit::codegen::conformance::DEFAULT_STATES, requires = "conformance")]
         conformance_states: usize,
-        /// --lang ts only: brand each state type with a symbol only the module can name, so code
-        /// outside it cannot build a state from an object literal
+        /// --lang ts only: leave out the brand of the state types, a symbol only the module can
+        /// name, so code outside it can build a state from an object literal
         #[arg(long, conflicts_with = "code")]
+        no_seal: bool,
+        /// The default since v6.0.0; accepted so that a command written before it runs
+        #[arg(long, hide = true, conflicts_with_all = ["code", "no_seal"])]
         seal: bool,
         /// Generate again with the same options and compare with FILE instead of printing:
         /// exit 1 with a short summary on stderr when it differs (file edited, model changed,
@@ -388,7 +391,7 @@ pub(crate) enum Commands {
         /// the domain code: plain data of the model's state and calls, the `ModelAdapter`
         /// interface a service implements over its own code, and the harness that drives it
         /// along the traces. It uses no type of the domain code
-        #[arg(long, requires = "conformance", conflicts_with_all = ["code", "probe", "verus", "seal"])]
+        #[arg(long, requires = "conformance", conflicts_with_all = ["code", "probe", "verus", "seal", "no_seal"])]
         adapter: bool,
         /// [experimental] --lang ts, rust or go with --conformance and -o: also write to FILE a
         /// model-based property test (docs/design/pbt-conformance.md), for fast-check in
@@ -399,7 +402,7 @@ pub(crate) enum Commands {
         /// traces, then generated calls with several rows per entity, each checked by the
         /// harness. For ts and rust, FILE goes
         /// in the directory of -o. The domain code does not change
-        #[arg(long, value_name = "FILE", requires_all = ["conformance", "out"], conflicts_with_all = ["code", "probe", "verus", "seal", "adapter", "check"])]
+        #[arg(long, value_name = "FILE", requires_all = ["conformance", "out"], conflicts_with_all = ["code", "probe", "verus", "seal", "no_seal", "adapter", "check"])]
         pbt: Option<PathBuf>,
         /// [experimental] Replay CASE (`-` for stdin), a case in the traces format such as the
         /// counterexample the --pbt test prints, through the model's step relation at as many
@@ -407,7 +410,7 @@ pub(crate) enum Commands {
         /// service (the model agrees with every step; exit 0), the generated core or the model
         /// port's store (the model disagrees with a step; exit 1), or neither (the case is
         /// outside the model; exit 1). The last line is `verdict: service|core|outside`
-        #[arg(long, value_name = "CASE", conflicts_with_all = ["lang", "code", "probe", "out", "check", "conformance", "seal", "verus", "adapter", "pbt", "allow_failing", "buc", "usecase", "entity", "event"])]
+        #[arg(long, value_name = "CASE", conflicts_with_all = ["lang", "code", "probe", "out", "check", "conformance", "seal", "no_seal", "verus", "adapter", "pbt", "allow_failing", "buc", "usecase", "entity", "event"])]
         replay: Option<PathBuf>,
     },
     /// Check that the model refines the model its `refines(...)` block names: every initial

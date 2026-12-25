@@ -108,7 +108,7 @@ pub struct CodeTarget {
     pub build: Option<Vec<String>>,
     /// The command `check --code=run` runs in place of the language's default, as argv.
     pub run: Option<Vec<String>>,
-    /// TypeScript: generate the state types sealed (`codegen --seal`).
+    /// TypeScript: `false` leaves the state types unsealed (`codegen --no-seal`).
     pub seal: Option<bool>,
     /// Rust: derive serde's `Serialize` and `Deserialize` on the data types of `domain`.
     pub serde: Option<bool>,
