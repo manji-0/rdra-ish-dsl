@@ -74,8 +74,8 @@ pub use havoc::{HavocCut, HavocGroup, HavocSplit};
 pub use lasso::{Fairness, LassoReplay, Loop, Unfair};
 pub use live::{LiveHolds, LiveRun, OnSet};
 pub use reduce::{
-    Asks, ClassMove, ClassTable, Divergence, Fold, FoldKey, NoClassTable, QuotientCache, Reduction,
-    Step, CLASS_TABLE_CAP,
+    ClassMove, ClassTable, Divergence, Fold, FoldKey, NoClassTable, QuotientCache, Reduction, Step,
+    CLASS_TABLE_CAP,
 };
 pub use refcheck::{Certified, CERTIFY_STATES};
 pub use screen::{
@@ -88,8 +88,8 @@ pub use states::{
     CheckVerdict, Checked, FindingTally, StatesReport,
 };
 pub use targets::{
-    guard_capped, Alone, Capped, ConeRun, Recheck, Subject, Tally, TargetExploration, Undecided,
-    UndecidedWhy,
+    guard_capped, Alone, Capped, ConeRun, Recheck, SafetyDecided, Subject, Tally,
+    TargetExploration, Undecided, UndecidedWhy,
 };
 pub use trace::{Change, Inst, Replay, ReplayError, Trace, TraceStep};
 pub use types::{

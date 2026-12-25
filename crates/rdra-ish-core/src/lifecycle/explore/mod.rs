@@ -162,7 +162,7 @@ pub struct Caps {
     /// already more than `states` (`TransitionSystem::run_capped`).
     pub(super) counted: bool,
     /// What an S may cost before its reduction gives up on it (`Classified::Costly`), so that
-    /// the cone may be decided unreduced in its place (`TransitionSystem::cone_for`); `None`
+    /// the cone may be decided unreduced in its place (`TransitionSystem::cone_within`); `None`
     /// never gives up.
     pub(super) s_costly: Option<WorkBudget>,
 }

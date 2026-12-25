@@ -383,16 +383,117 @@ pub enum Alone {
     Explicit(EngineStop),
 }
 
+/// What the engine decided of a safety cone to choose it unreduced
+/// (`TransitionSystem::safety_cone_for`).
+pub struct SafetyDecided {
+    decided: super::symbolic::Decided,
+    /// The targets it was asked for beside the checks of the cone.
+    targets: Vec<Target>,
+}
+
+impl SafetyDecided {
+    pub(in crate::lifecycle) fn new(
+        decided: super::symbolic::Decided,
+        targets: &[Target],
+    ) -> SafetyDecided {
+        SafetyDecided {
+            decided,
+            targets: targets.to_vec(),
+        }
+    }
+
+    /// The run of `sys`, the cone, under `caps` with `targets`, when this answers it: it read
+    /// the vacuity of each of them, and some check holds or `caps` run the cone to the end.
+    fn run(
+        &self,
+        whole: &TransitionSystem,
+        sys: &TransitionSystem,
+        caps: Caps,
+        targets: &[Target],
+    ) -> Option<ComponentRun> {
+        let store = match caps.stop_when_all_violated {
+            true => self.decided.early_store?,
+            false => self.decided.store,
+        };
+        let read = |t: &Target| {
+            self.targets.contains(t) || super::symbolic::check_targets(whole, sys).any(|c| c == *t)
+        };
+        targets.iter().all(read).then(|| {
+            let vacuous = (self.decided.vacuous.iter())
+                .filter(|(t, _)| !caps.stop_when_all_violated || targets.contains(t));
+            ComponentRun::from_set(
+                sys.clone(),
+                Checks::All,
+                self.decided.count,
+                store,
+                self.decided.diags.clone(),
+                vacuous.cloned().collect(),
+            )
+        })
+    }
+}
+
+/// The twin of an answer a safety cone kept (`SafetyDecided`): the engine's run of the cone
+/// again, without a pool, counts the same states and finds the same.
+#[cfg(feature = "shadow")]
+fn shadow_kept_safety(
+    whole: &TransitionSystem,
+    sys: &TransitionSystem,
+    caps: Caps,
+    targets: &[Target],
+    kept: &ComponentRun,
+) {
+    use crate::shadow::{compared, skipped, Skip, Twin};
+    let caps = Caps {
+        memory: None,
+        ..caps
+    };
+    // A run that stops early weighs its cost guard against another store.
+    let Ok(fresh) = super::symbolic::decide(whole, sys, caps, &Checks::All, targets, true) else {
+        return skipped(Twin::KeptSafety, Skip::Stopped);
+    };
+    let fresh = ComponentRun::from_set(
+        sys.clone(),
+        Checks::All,
+        fresh.count,
+        0,
+        fresh.diags,
+        fresh.vacuous,
+    );
+    assert!(
+        fresh.state_count() == kept.state_count()
+            && fresh.diags == kept.diags
+            && (targets.iter()).all(|t| whole.vacuity(*t, &fresh) == whole.vacuity(*t, kept)),
+        "shadow: SafetyDecided::run: the answer kept from choosing the cone over {:?} ({} states) is not its run's ({})",
+        sys.entities.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(),
+        kept.state_count(),
+        fresh.state_count(),
+    );
+    compared(Twin::KeptSafety);
+}
+
 impl TransitionSystem {
     /// This system, a safety cone of `whole` with `targets`, ids of `whole`, decided from the
     /// symbolic engine's set, or why the cone runs explicitly. `caps` are those of the run
     /// explicit BFS would make, which stops once every check fails unless a later pass reads it.
     /// The run is complete, evaluates every check, carries each broken check's violation with
     /// the engine's trace and the `VacuousRule` of each vacuous one of `targets`, and stores no
-    /// graph (`ComponentRun::from_set`).
-    pub fn decide_alone(&self, whole: &TransitionSystem, caps: Caps, targets: &[Target]) -> Alone {
+    /// graph (`ComponentRun::from_set`). `kept` is what the engine already decided of the
+    /// system, taken where it answers the run.
+    pub fn decide_alone(
+        &self,
+        whole: &TransitionSystem,
+        caps: Caps,
+        targets: &[Target],
+        kept: Option<&SafetyDecided>,
+    ) -> Alone {
         if !super::symbolic::enabled() {
             return Alone::Explicit(EngineStop::default());
+        }
+        if let Some(run) = kept.and_then(|k| k.run(whole, self, caps, targets)) {
+            #[cfg(feature = "shadow")]
+            shadow_kept_safety(whole, self, caps, targets, &run);
+            return Alone::Decided(Box::new(run));
         }
         match super::symbolic::decide(whole, self, caps, &Checks::All, targets, true) {
             Ok(decided) => Alone::Decided(Box::new(ComponentRun::from_set(

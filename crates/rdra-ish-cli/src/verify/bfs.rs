@@ -1270,7 +1270,10 @@ pub(super) fn bfs_cones(
                 true => engine_caps,
                 false => engine_caps.until_all_violated(),
             };
-            match me.system.decide_alone(ts, asked, &targets) {
+            match me
+                .system
+                .decide_alone(ts, asked, &targets, me.decided.as_ref())
+            {
                 Alone::Decided(run) => return Ok(on_set(at, *run)),
                 Alone::Capped(_) => {}
                 Alone::Explicit(left) => return Err(left),
@@ -1642,6 +1645,7 @@ mod tests {
             targets: vec![Target::Invariant(0)],
             names: tla::print(&ts, PrintMode::Safety, "Cone_Test").names,
             system: ts.clone(),
+            decided: None,
             lumped: false,
             steps: BTreeMap::new(),
             havoc: None,

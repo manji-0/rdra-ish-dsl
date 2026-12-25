@@ -1276,6 +1276,7 @@ mod fault_tests {
             targets: vec![Target::Invariant(0)],
             names: tla::print(&ts, PrintMode::Safety, "Cone_P").names,
             system: ts.clone(),
+            decided: None,
             lumped: false,
             steps: BTreeMap::new(),
             havoc: None,
