@@ -512,8 +512,8 @@ loop. So `--with-tlc` compares that run only through the final verdict, against
   and a run has been measured well past the limit. Unless `--no-prove`, each z3 process (one
   per `RDRA_JOBS`) takes more beside BFS's passes and TLC (29 to 63 MB each on the samples
   at their `// expect` bounds, z3 5.1.0, `RDRA_JOBS=1`), and holds one of the cores the TLC
-  runs are scheduled on. When cones stop at the limit, set `--memory` to about half the
-  memory you can spare ([Memory limit](./cli-reference.md#memory-limit)).
+  runs are scheduled on. When cones stop at the limit, set `--memory` below the memory you can
+  spare, by as much as [Memory limit](./cli-reference.md#memory-limit) says.
 - **A stopped entity cone gives back its room.** `verify` reads the findings of an entity
   cone that stopped at the limit at once, then frees what it held, so the cones after it can
   run (#361).

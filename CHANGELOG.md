@@ -105,13 +105,25 @@
 - `verify` checks the certificate of the symbolic engine's set of a sub-lifecycle too, before it
   reduces a cone by it, as it did of a cone's set. A set that fails, a bug of the engine, leaves
   the sub-lifecycle to explicit exploration (#873).
-
+- Every command loads a model faster: parsing takes under a third of the CPU time. A `diagram` of
+  a sample, which mostly loads the model, takes about a quarter less time.
+- `diagram --kind state` and `export --kind tla` explore the lifecycle once for a model
+  that does not change. The next run on unchanged files reads what the run before found, kept under the user's
+  cache directory, in place of exploring again
+  ([Lifecycle errors](./docs/cli-reference.md#lifecycle-errors)). The output and the errors that
+  refuse a diagram do not change.
 - `verify` decides a large lifecycle once where it used to decide it twice in a row: when the
   engine takes a cone unreduced, the entity checks and an `eventually` or `leads_to` that holds
   now use the answer that chose it. The output is unchanged.
 
 ### Fixed
 
+- `verify` goes past `--memory` by less (#237). Cones that ran side by side under half the limit
+  each were not held to the limit together, and the finished cones stayed in memory beside one that
+  ran again. On Linux a run whose count passes an eighth of the limit now also has its allocator
+  return freed memory after 10 ms in place of a second. Four samples that peaked at 1.5 to 1.9
+  times `256MiB` now peak at 1.1 to 1.4 times. Verdicts and counts are the same; a run near its
+  limit takes 2% to 36% more CPU time.
 - `check`, `states`, `verify` and the TLA+ export took a created row as its own parent on a key
   from an entity to itself (`relate(Folder, Folder, N:1).optional()`), and let `links` join a row
   only to itself. So `1..*:1` and a `1:1` self key held in every model. A created row now starts

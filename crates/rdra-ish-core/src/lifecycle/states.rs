@@ -203,6 +203,14 @@ impl StatesReport {
         }
     }
 
+    /// Whether no cap, limit, or deadline stopped a run the report reads, so a later run on the
+    /// same model reports the same.
+    pub fn complete(&self) -> bool {
+        let on_views = self.views.iter().flat_map(|v| &v.diagnostics);
+        let mut diags = on_views.chain(self.diags.iter().map(|d| &d.diag));
+        self.undecided.is_empty() && diags.all(|d| d.stopped_why().is_none())
+    }
+
     /// Any Error diagnostic, on a view or naming no entity.
     pub fn has_errors(&self) -> bool {
         super::has_errors(&self.diags)
