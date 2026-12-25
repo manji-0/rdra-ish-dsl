@@ -23,6 +23,7 @@ mod lasso;
 mod live;
 mod narrow;
 mod offsets;
+pub mod patterns;
 pub(crate) mod planted;
 pub mod prove;
 mod reach;
