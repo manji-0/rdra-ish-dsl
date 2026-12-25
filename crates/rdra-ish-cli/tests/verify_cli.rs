@@ -797,30 +797,22 @@ fn a_deadlock_fails_verify_while_the_checks_pass() {
 fn verify_lists_the_unique_sets_it_does_not_check() {
     let tmp = scratch("verify_cli_unchecked_sets");
     let root = tmp.join("member.rdra");
-    let write = |member: &str| {
+    let write = |member: &str, key: &str| {
         let src = format!(
             "entity Member \"会員\" {{ {member}  rank: Enum(a, b) @unique }}\n\
-             entity Card \"会員証\" {{ code: String @pk }}\nrelate(Card, Member, 1:1).key(code)\n\
+             entity Card \"会員証\" {{ code: {key} @pk }}\nrelate(Card, Member, 1:1).key(code)\n\
              usecase Join \"入会\"\ncreates(Join, Member)\n"
         );
         std::fs::write(&root, src).unwrap();
     };
     let run = |args: &[&str]| {
-        let args = [
-            &[
-                root.to_str().unwrap(),
-                "--no-prove",
-                "--instance-count",
-                "1",
-            ],
-            args,
-        ];
+        let args = [&[root.to_str().unwrap(), "--instance-count", "1"], args];
         let out = verify(&repo(), &tmp, &args.concat());
         let text = String::from_utf8_lossy(&out.stdout).to_string();
         assert_eq!(out.status.code(), Some(0), "{text}{out:?}");
         text
     };
-    write("id: String @pk  email: String @unique");
+    write("id: String @pk  email: String @unique", "String");
     let text = run(&[]);
     assert!(
         text.contains(
@@ -847,7 +839,7 @@ fn verify_lists_the_unique_sets_it_does_not_check() {
     let scope = ["--entity", "Member"];
     assert!(!run(&scope).contains("left to the database"));
     assert!(json(&scope)["unchecked_sets"].is_null());
-    write("rank2: Enum(a, b) @pk");
+    write("rank2: Enum(a, b) @pk", "Enum(a, b)");
     assert!(!run(&[]).contains("left to the database"));
 }
 
@@ -1896,7 +1888,6 @@ fn a_tlc_counterexample_that_does_not_replay_fails_the_run_as_a_tool_bug() {
         .env("PATH", path)
         .args([
             "verify",
-            "--no-prove",
             "--with-tlc",
             "--entity",
             "Order",
