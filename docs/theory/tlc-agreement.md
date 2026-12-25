@@ -624,7 +624,7 @@ compares; what the test shows when it passes is [test].
 
 `cli/tests/engine_corpus.rs` over `cli/tests/engine_corpus/*.rdra` (T7).
 
-- **Inputs.** 103 cases with 242 `expect` lines; families `cap` 2, `classes` 7, `cone` 16, `fair` 9,
+- **Inputs.** 103 cases with 243 `expect` lines; families `cap` 2, `classes` 7, `cone` 16, `fair` 9,
   `presence` 9, `safety` 27, `sym` 10, `width` 2, `z3` 19. One case (`cap_memory_limit`)
   skips TLC. 42 cases carry a `bfs=` list.
 - **Bounds.** TLC runs at the case's flags: 2 instances and Int `0..5` by default; 1 instance
@@ -1035,7 +1035,7 @@ the sections it cites, and carries the tag of the statements it rests on.
    ([print-time checks](#terms)) [runtime], so what remains of those two is a wrong
    `Reduction` and a renaming that the printer and the decoder share. A value the build wrapped past a
    byte, or a cone whose over-approximation reports a state the event order forbids as the
-   model's ([cones.md](./cones.md#safety-cones)), would be a fault of this kind. The 103 corpus cases with 242 `expect` lines, all hand-written, see these on the traps they name.
+   model's ([cones.md](./cones.md#safety-cones)), would be a fault of this kind. The 103 corpus cases with 243 `expect` lines, all hand-written, see these on the traps they name.
 
    For the builder, the reference interpreter (`crates/rdra-ish-core/src/semref/`) is a second check
    [test, runtime]. It reads a subset of the language from the `SemanticModel` without

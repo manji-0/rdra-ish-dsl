@@ -325,7 +325,7 @@ pub(crate) enum NoPartition {
     Cost,
     /// The set the engine finished fails its certificate (`certify.rs`), a bug of the engine:
     /// the route runs S explicitly.
-    #[cfg_attr(not(any(test, feature = "shadow")), allow(dead_code))]
+    #[cfg_attr(any(test, not(feature = "shadow")), allow(dead_code))]
     Uncertified(Failed),
     /// The engine gave up for a reason that, on a system explicit BFS completed, is a bug: the
     /// `shadow` twin panics on it, the route runs S explicitly.

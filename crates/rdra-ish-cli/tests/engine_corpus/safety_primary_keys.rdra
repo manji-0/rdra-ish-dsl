@@ -1,11 +1,15 @@
-// trap: a composite primary key is a unique column set like a `@unique(a, b)`, though no
+// trap: a primary key is a unique column set like a `@unique(a, b)`, though no
 // `@unique` names it. Enrollment's key is its two owners: Enroll links any student to any
 // course, so one pair enrolls twice. Booking's `@pk(room_id, slot)` reads the owner Room
 // beside `slot`, and the guard keeps each room's slot free, so z3 proves it. Seat's key
 // covers its soft-deleted rows, which a declared set there leaves to a partial index, so two
-// rows at one place break it. At one instance per entity no rule has two rows to compare.
+// rows at one place break it. Memo's one-column key is its owner Room on an N:1 key, so two
+// memos of one room share it. Weekday's Enum key is on rows no use case creates, which all
+// start at one value, so it gives no rule. At one instance per entity no rule has two rows to
+// compare.
 // expect Unique_Enrollment_student_id_course_id: native=counterexample tlc=counterexample z3=refuted bfs=ok,counterexample,counterexample
 // expect Unique_Booking_room_id_slot: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+// expect Unique_Memo_room_id: native=counterexample tlc=counterexample z3=refuted bfs=ok,counterexample,counterexample
 // expect Unique_Seat_line_side: native=counterexample tlc=counterexample z3=refuted bfs=ok,counterexample,counterexample
 entity Student "学生" {
   id: Int @pk
@@ -30,6 +34,14 @@ entity Booking "予約" {
   slot: Enum(am, pm) @default(pm)
 }
 
+entity Memo "メモ" {
+  room_id: Int @pk
+}
+
+entity Weekday "曜日" {
+  day: Enum(mon, tue) @default(mon) @pk
+}
+
 entity Seat "座席" {
   line: Enum(a, b) @default(a) @pk(line, side)
   side: Enum(left, right) @default(left)
@@ -39,15 +51,18 @@ entity Seat "座席" {
 usecase Enroll "履修登録"
 usecase BookAm "午前予約"
 usecase Place "座席設置"
+usecase Write "メモ作成"
 
 creates(Enroll, Enrollment)
 creates(BookAm, Booking)
 sets(BookAm, Booking.slot == am)
 creates(Place, Seat)
+creates(Write, Memo)
 
 relate(Enrollment, Student, N:1).key(student_id)
 relate(Enrollment, Course, N:1).key(course_id)
 relate(Booking, Room, N:1).key(room_id)
+relate(Memo, Room, N:1).key(room_id)
 
 condition AmFree "午前が空いている会議室"
 holds(AmFree, Room.open == true).none(Booking.slot == am)

@@ -28,12 +28,14 @@
 
 ### Changed
 
-- `verify` checks that no two rows share a composite primary key: `@pk(student_id, course_id)`
-  is the rule `Unique_Enrollment_student_id_course_id`, as `@unique(student_id, course_id)`
-  already was. It used to be left out without a word (`nothing to check`). A model whose use
-  cases can create two rows with one key now fails; guard each use case that writes the key,
-  such as with `.none(Booking.slot == am)` on the parent it binds. A key with a column the
-  lifecycle holds no value of, such as a `String`, is still left to the database.
+- `verify` checks that no two rows share a primary key made of foreign key, Enum, Bool, or
+  variation columns, on an entity some use case creates: `@pk(student_id, course_id)` is the rule
+  `Unique_Enrollment_student_id_course_id`, as `@unique(student_id, course_id)` already was, and
+  `order_id: Int @pk` on an `N:1` key is `Unique_Line_order_id`. It used to be left out without a
+  word (`nothing to check`). A model whose use cases can create two rows with one key now fails;
+  guard each use case that writes the key, such as with `.none(Booking.slot == am)` on the parent
+  it binds, or relate the row `1:1` when its key is its parent's. A key with a number or a
+  `String` is still left to the database.
 - `verify` checks the certificate of the symbolic engine's set of a sub-lifecycle too, before it
   reduces a cone by it, as it did of a cone's set. A set that fails, a bug of the engine, leaves
   the sub-lifecycle to explicit exploration (#873).
