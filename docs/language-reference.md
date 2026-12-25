@@ -1013,7 +1013,7 @@ scale above the precision, or a `DateTime` argument other than `tz` / `local` is
 
 | Annotation | Meaning |
 |---|---|
-| `@pk`, `@pk(a, b)` | The primary key, or a composite one over the named columns. A `relate` generates one key column per key column. |
+| `@pk`, `@pk(a, b)` | The primary key, or a composite one over the named columns. A `relate` generates one key column per key column. The lifecycle checks a composite one as `Unique_<Entity>_<columns>`, as it does a `@unique(a, b)`, also on an entity with a `@soft_delete` column. |
 | `@unique`, `@unique(a, b)` | A unique constraint, single or composite. The lifecycle checks it as `Unique_<Entity>_<columns>` when it holds every column's value; a key column such as `room_id` reads as its key's owner. A set with a column the lifecycle holds no value of (a `String`), or on an entity with a `@soft_delete` column, is left to the database ([Unique column sets](./state-derivation.md#unique-column-sets)). Two rows whose column is null do not agree. |
 | `@index`, `@index(a, b)` | An index, single or composite. |
 | `@check(expr)` | A check over the entity's own columns (`and`, `or`, `not` over comparisons), typed like a `forbidden` comparison. A missing column is `UnknownColumn`; arithmetic is `ArithNotInCheck`. Checked as `Check_<Entity>_<column>_<n>` ([Checks](./state-derivation.md#checks)). |

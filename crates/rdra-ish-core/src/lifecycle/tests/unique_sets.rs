@@ -1,5 +1,5 @@
-//! `@unique` column sets and N:M junction pairs: `Unique_<E>_<cols>`, which two present rows
-//! break by agreeing on every column of the set.
+//! `@unique` column sets, composite `@pk`s and N:M junction pairs: `Unique_<E>_<cols>`, which
+//! two present rows break by agreeing on every column of the set.
 
 use super::*;
 use crate::lifecycle::Trace;
@@ -137,4 +137,95 @@ fn a_set_on_a_soft_deleted_entity_is_not_checked() {
     let ts = system_from(src, Bounds::VERIFY);
     let names: Vec<&str> = ts.invariants().iter().map(|i| i.name.as_str()).collect();
     assert!(!names.iter().any(|n| n.starts_with("Unique_")), "{names:?}");
+}
+
+/// The names of the `Unique_*` rules of `src`.
+fn unique_rules(src: &str) -> Vec<String> {
+    let ts = system_from(src, Bounds::VERIFY);
+    let names = ts.invariants().iter().map(|i| i.name.clone());
+    names.filter(|n| n.starts_with("Unique_")).collect()
+}
+
+/// A link entity whose key is its two owners, with `extra` in its body.
+fn link_entity(extra: &str) -> String {
+    format!(
+        "entity Student \"学生\" {{ id: Int @pk }}\nentity Course \"科目\" {{ id: Int @pk }}\n\
+         entity Enrollment \"履修\" {{ student_id: Int  course_id: Int  {extra} }}\n\
+         relate(Enrollment, Student, N:1).key(student_id)\n\
+         relate(Enrollment, Course, N:1).key(course_id)\n\
+         usecase Enroll \"履修登録\"\ncreates(Enroll, Enrollment)\n"
+    )
+}
+
+#[test]
+fn two_rows_at_one_composite_primary_key_break_it() {
+    let src = link_entity("@pk(student_id, course_id)");
+    let trace = violation(&src, "Unique_Enrollment_student_id_course_id").expect("violated");
+    assert_eq!(trace.steps.len(), 2, "two Enroll runs: {trace:?}");
+    assert_eq!(unique_findings_at_one_slot(&src), Vec::<String>::new());
+}
+
+/// A guard that keeps the key free holds the rule, as it does for a `@unique` set.
+#[test]
+fn a_guard_that_keeps_a_composite_primary_key_free_holds_it() {
+    let src = COMPOSITE
+        .replace("  id: Int @pk\n", "")
+        .replace("@unique(room_id, slot)", "@pk(room_id, slot)");
+    let name = "Unique_Booking_room_id_slot";
+    assert!(violation(&src, name).is_some());
+    let guarded = format!(
+        "{src}condition AmFree \"空き\"\n\
+         holds(AmFree, Room.open == true).none(Booking.slot == am)\napplies_to(AmFree, Book)\n"
+    );
+    assert_eq!(unique_rules(&guarded), [name]);
+    assert!(violation(&guarded, name).is_none());
+}
+
+/// A primary key over the columns of another checked set gives no second rule, in any column
+/// order: a declared set, a junction pair, and a 1:1 key keep the rule and the name they have.
+#[test]
+fn a_primary_key_over_an_already_checked_set_adds_no_rule() {
+    let declared = link_entity("@unique(course_id, student_id)  @pk(student_id, course_id)");
+    assert_eq!(
+        unique_rules(&declared),
+        ["Unique_Enrollment_course_id_student_id"]
+    );
+    let junction = format!(
+        "{}relate(Student, Course, N:M).via(Enrollment)\n",
+        link_entity("@pk(student_id, course_id)")
+    );
+    assert_eq!(
+        unique_rules(&junction),
+        ["Unique_Enrollment_course_id_student_id"]
+    );
+    let one_to_one = "entity Bin \"棚\" { site: Int  shelf: Int  @pk(site, shelf) }\n\
+         entity Stock \"在庫\" { site: Int  shelf: Int  @pk(site, shelf) }\n\
+         relate(Stock, Bin, 1:1).key(site, shelf)\n\
+         usecase Put \"置く\"\ncreates(Put, Stock)\n";
+    assert_eq!(unique_rules(one_to_one), ["Unique_Stock_Bin"]);
+}
+
+/// A primary key covers the soft-deleted rows too, so it is checked where a declared set,
+/// a partial index over live rows, is not, also when both name the same columns.
+#[test]
+fn a_composite_primary_key_on_a_soft_deleted_entity_is_checked() {
+    let set = "deleted_at: DateTime @null @soft_delete  @pk(student_id, course_id)";
+    for src in [
+        link_entity(set),
+        link_entity(&format!("{set}  @unique(student_id, course_id)")),
+    ] {
+        assert!(violation(&src, "Unique_Enrollment_student_id_course_id").is_some());
+    }
+}
+
+/// A key with a column the lifecycle does not hold is the database's, and so is a one-column
+/// key.
+#[test]
+fn a_primary_key_the_lifecycle_does_not_hold_is_not_checked() {
+    let string = link_entity("room: String  @pk(student_id, room)");
+    assert_eq!(unique_rules(&string), Vec::<String>::new());
+    let single = SINGLE
+        .replace("id: Int @pk  ", "")
+        .replace("@unique", "@pk");
+    assert_eq!(unique_rules(&single), Vec::<String>::new());
 }

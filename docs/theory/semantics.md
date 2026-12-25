@@ -654,7 +654,7 @@ holds in `s` iff `φ_b(s)` holds for every binding `b` of present slots. `T` sat
 it holds in every `s ∈ Reach(T)`. A rule over an entity with no present slot holds. Every
 rule form denotes one: `forbidden` and `invariant` (local and multi-entity, where `.along`
 adds owner equalities to the body's guard), `required`, `exclusive`, quantifier rules,
-`@check`, `@unique` and N:M `.via` (`Unique_*`), 1:1 keys (`Unique_<Child>_<role>`),
+`@check`, `@unique`, a composite `@pk` and N:M `.via` (`Unique_*`), 1:1 keys (`Unique_<Child>_<role>`),
 cardinality ranges (`MinCard_*`, `MaxCard_*`), restricting keys of a deleted parent
 (`DanglingKey_*`) ([state-derivation.md, "Checks"](../state-derivation.md#checks)), and counted triggers
 (`EventOverflow_*`, D11; [state-derivation.md, "Actions"](../state-derivation.md#actions)).

@@ -78,7 +78,7 @@
 //!   literal, `null`, `present`, or another column of the entity.
 //!
 //! Out (refused): N:M keys and junctions, several keys between two entities, a key from an
-//! entity to itself, `@soft_delete`; `@unique`; `drives`;
+//! entity to itself, `@soft_delete`; `@unique`; a composite `@pk`; `drives`;
 //! `links`/`relinks`/`unlinks`; a copy from another row, or with `.when` or `.role`; `invokes` and APIs; `triggers`; published entities;
 //! `@derived`; `now` and the clock; multi-entity rules; `.along` on a rule or a quantifier,
 //! and on a `holds` body beside a quantifier, or with an entity read on a witness that is
@@ -1415,6 +1415,9 @@ impl Reader<'_> {
         for (key, e) in &m.entities {
             if !e.unique_constraints.is_empty() {
                 return out("@unique");
+            }
+            if e.primary_key.len() > 1 {
+                return out("a composite @pk");
             }
             let mut keys = Vec::new();
             let mut key_cols: HashSet<&str> = HashSet::new();
