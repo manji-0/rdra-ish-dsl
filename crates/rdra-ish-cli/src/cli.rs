@@ -318,7 +318,7 @@ pub(crate) enum Commands {
         dialect: SqlDialect,
     },
     /// Print the model's domain types as TypeScript, Rust, or Go code for an agent to finish.
-    /// The TypeScript state, row, and id types, value sets, and scalars are covered by the
+    /// The state, row, and id types, value sets, and scalars are covered by the
     /// compatibility contract; the rest is experimental and may change in any release
     Codegen {
         #[arg(required = true)]

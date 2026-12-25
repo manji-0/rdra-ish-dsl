@@ -20,7 +20,8 @@ Status (2026-11-26): accepted in scope on 2026-11-07 as an experimental extra
   on 2026-11-24 for `codegen --lang ts` (#238; see
   [The state unions before codegen](#the-state-unions-before-codegen)). Since then the
   TypeScript types are covered by
-  [compatibility](../compatibility.md#the-typescript-types-of-codegen); the rest of the
+  [compatibility](../compatibility.md#the-typescript-types-of-codegen), and since v6.0.0 the
+  [Rust and Go types](../compatibility.md#the-rust-and-go-types-of-codegen); the rest of the
   subcommand and its output stays experimental.
 
 The model already states the shape of the domain: the values an actor chooses
@@ -107,9 +108,9 @@ build depends on. The maintainer decided on 2026-11-07 that this is in scope
 Code generation is an experimental extra, outside [compatibility](../compatibility.md),
 except for the TypeScript types of `codegen --lang ts`, which
 [compatibility](../compatibility.md#the-typescript-types-of-codegen) covers since
-2026-11-24. The other flags of the subcommand may change or go away in any release. So may
-the rest of the generated code: its functions, the obligation list, the Rust and Go output,
-and the JSON form. `rdra-ish --help`, the CLI reference, and the header of every output
+2026-11-24, and the [Rust and Go types](../compatibility.md#the-rust-and-go-types-of-codegen),
+which it covers since v6.0.0. The other flags of the subcommand may change or go away in any release. So may
+the rest of the generated code: its functions, the obligation list, and the JSON form. `rdra-ish --help`, the CLI reference, and the header of every output
 say which part is covered. An agent therefore treats the output as a starting point
 to finish, not as an interface to depend on across rdra-ish upgrades. After an upgrade,
 it generates again and compares the new output with the old. Phase 1 adds the
@@ -1299,7 +1300,8 @@ The maintainer decided these on 2026-11-07:
    [Goals and non-goals](#goals-and-non-goals)). On 2026-11-24 the owner narrowed this:
    the TypeScript types (scalars, ids, value sets, state types, and row types) are covered
    by [compatibility](../compatibility.md#the-typescript-types-of-codegen), and the rest
-   stays experimental.
+   stays experimental. On 2026-12-25 the owner added the
+   [Rust and Go types](../compatibility.md#the-rust-and-go-types-of-codegen), from v6.0.0.
 2. **Use cases split into transactions.** One function per step, linked by stored run
    marks ([the decision](#split)).
 3. **Default refinement.** Declared refinement. It is sound regardless of the bounds, and

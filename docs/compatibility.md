@@ -36,8 +36,9 @@ page describes `main`, so it changes in the same change as the behavior it descr
 <!-- constrained-by ./cli-reference.md -->
 - **Subcommands and flags.** Each subcommand and flag in the
   [CLI reference](./cli-reference.md) keeps its name, its meaning, and the values it takes,
-  such as each `--kind` and `--format`. Of `codegen`, only `--lang ts` and `-o` are
-  covered, as [The TypeScript types of `codegen`](#the-typescript-types-of-codegen) states.
+  such as each `--kind` and `--format`. Of `codegen`, only `--lang` and `-o` are
+  covered, as [The TypeScript types of `codegen`](#the-typescript-types-of-codegen) and
+  [The Rust and Go types of `codegen`](#the-rust-and-go-types-of-codegen) state.
   `export --kind typescript-states` and `states --format typescript` are removed: each is a
   usage error that names `codegen <INPUTS> --lang ts -o <FILE>.ts`. `verify`'s
   `--tlc-jobs` and `--tlc-workers` are covered, and so are `RDRA_TLC_JOBS` and
@@ -94,7 +95,7 @@ not state, and the colors in a `classDef` are not covered.
 
 <!-- constrained-by ./cli-reference.md#codegen -->
 <!-- constrained-by ./design/algebraic-codegen.md#generated-code-style -->
-`codegen` is experimental except for the TypeScript types it prints. The contract covers
+`codegen` is experimental except for the types it prints. For TypeScript the contract covers
 `rdra-ish codegen <INPUTS...> --lang ts [-o <FILE>]` on a model that `check` passes.
 For such a model, the command writes one TypeScript module to stdout, or to `<FILE>`
 with `-o`, and exits 0, unless the model hits a `NameCollision` (see the list of what is
@@ -172,6 +173,7 @@ suffix `2`, `3`, and so on.
   | an inline `Enum` | `<Entity><Column>` |
   | the entity's one-column primary key | `<Entity>Id` |
   | a key column to a parent's one-column primary key | the parent's `<Parent>Id` |
+  | a column of a key to a parent's primary key over several columns | the type of the parent's column |
 
 - **Nullability.** A `@null` column is `T | null`. In a state type, a rule of the entity
   narrows the column for each state that the rule names. The column is then `T` where the
@@ -214,7 +216,48 @@ The contract does not cover the following:
 - the contracts (`<UseCase>UseCase`), the conformance port and harness, and the probe and
   `tsconfig.rdra.json` that `codegen --code` writes;
 - the output of `--no-seal`;
-- the output of `--allow-failing`, `--package`, and `--lang rust` or `--lang go`.
+- the output of `--allow-failing`.
+
+### The Rust and Go types of `codegen`
+
+<!-- constrained-by ./cli-reference.md#codegen -->
+<!-- constrained-by ./design/algebraic-codegen.md#generated-code-style -->
+Since v6.0.0 the contract covers the same types in Rust and Go: `rdra-ish codegen <INPUTS...>
+--lang rust` or `--lang go`, with or without `-o <FILE>`, on a model that `check` passes. The
+output is one Rust module or one Go file. The rules above hold for which entities get which
+types, for type names, for the type a key column takes, and for which columns a rule narrows
+in a state. `codegen_contract.rs` pins the declarations of both languages for the same model.
+
+| Part | Rust | Go |
+|---|---|---|
+| Scalars | `Money` with `FromStr`, `TryFrom<String>`, `Display` and `as_str` | `type Money string` with `ParseMoney` and `Valid` |
+| `Int`, `String`, `Bool` | `i64`, `String`, `bool` | `int64`, `string`, `bool` |
+| `@null` | `Option<T>` | `*T` |
+| Ids | `OrderId` with `From<i64>` or `From<String>`, `FromStr`, `Display` and `get` | `type OrderId int64` or `string`, with `ParseOrderId` |
+| Ids over several columns | a struct with one `pub` field per column | a comparable struct with one field per column |
+| Value sets | an enum with `ALL`, `as_str`, `FromStr` and `Display` | a string type, `<Set><Value>` constants, `<Set>Values`, `Valid` and `Parse<Set>` |
+| A state | a struct with private fields and one method per column | an interface with one method per column |
+| A state type | `enum Order` with a case per state, `kind`, and `From` of each state | `interface Order` with `Kind` and `RuleViolations`, `OrderVisitor` and `MatchOrder` |
+| The kind | `enum OrderKind` | a string type with constants |
+| Rows | `OrderRow`, `Order::from_row`, `into_row`, and the `TryFrom` and `From` they stand for | `OrderRow` with `json` tags, `OrderFromRow`, `OrderToRow` |
+| Refusals | `InvalidValue`, `InvalidRow` | `*InvalidValue`, `*InvalidRow` |
+
+- In Rust a column that is a keyword is a raw identifier (`r#type`), or takes a trailing `_`
+  where Rust allows none (`self_`). In Go a column is a field or a method in PascalCase. A
+  column named `kind` is `kind_` or `Kind_` in a state.
+- In Rust each covered type derives `Debug`, `Clone`, `PartialEq` and `Eq`; a scalar, an id and
+  a value set derive `Hash` too. A later minor may derive more.
+- A state in Rust or Go is made only by a row's conversion or a transition function: its
+  fields, and the Go methods that close an interface, are not part of the contract. A Go
+  interface of a state may gain a method in a minor release, since no code outside the package
+  can implement it.
+- The text of an error is not covered.
+
+What the contract leaves out of the TypeScript output it leaves out of these too: the
+functions, results, errors of a use case, events, dispatchers, contracts, harness and commit
+part, the records of entities that are not state types, and the header. The output of
+`--package`, and of `serde`, `async` and the other keys of `[code.rust]` and `[code.go]`, is
+not covered.
 
 ### The TLA+ export
 
@@ -299,9 +342,9 @@ minor release.
   `.retries`, the command's flags and output, and which constructs it maps may change in any
   release.
 - **The rest of `codegen`, and `check --code`.** All of `codegen` except
-  [its TypeScript types](#the-typescript-types-of-codegen) is experimental: its other flags,
-  its Rust and Go output, the parts of the TypeScript output that the section excludes, and
-  `--format json`. So are `check --code`, the `[code]` tables of `rdra.toml`, and the
+  its types in [TypeScript](#the-typescript-types-of-codegen) and in
+  [Rust and Go](#the-rust-and-go-types-of-codegen) is experimental: its other flags, the parts
+  of the output that those sections exclude, and `--format json`. So are `check --code`, the `[code]` tables of `rdra.toml`, and the
   `Code*` findings. Any of them may change or be removed in any release.
 - **The proof of `verify` and `.lemma()`.** `verify` runs the proof unless `--no-prove`;
   `--no-prove`, `--prove`, `--deny-unproved` and `--z3` keep their meaning. What the proof

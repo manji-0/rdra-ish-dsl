@@ -29,6 +29,9 @@
   description, its actors or the event or timer that starts it, its BUCs, steps, screens and APIs,
   and the requirements its BUCs serve. Each transition function names the use case's declaration
   (#339).
+- The [compatibility contract](docs/compatibility.md#the-rust-and-go-types-of-codegen) covers
+  the types `codegen` prints in Rust and Go: scalars, ids, value sets, state types and rows, as
+  it covered them in TypeScript. The functions and contracts stay experimental.
 
 ### Changed
 

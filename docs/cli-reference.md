@@ -2653,12 +2653,13 @@ rdra-ish codegen <INPUTS...> --replay <CASE>
 ```
 
 Most of `codegen` is experimental. [compatibility.md](./compatibility.md#the-typescript-types-of-codegen)
-covers one part: the TypeScript types `--lang ts` prints for a model `check` passes (`Result`,
+covers one part: the types it prints for a model `check` passes. In TypeScript they are `Result`,
 `InvalidValue`, `InvalidRow`, the scalars, the id types, the value sets, the state types with
 `<Entity>Kind`, the `<Entity>Row` types, and the signatures of their companion objects and of
-`parse<Entity>Row`). Everything else may change in any release: the functions, rule checks,
-dispatchers, header and obligations, `--allow-failing`, `--check` and the fingerprint, `--no-seal`,
-and the Rust and Go output. [Code Generation](./codegen.md) says what the output holds and
+`parse<Entity>Row`, and in [Rust and Go](./compatibility.md#the-rust-and-go-types-of-codegen)
+the same types. Everything else may change in any release: the functions, rule checks,
+dispatchers, header and obligations, `--allow-failing`, `--check` and the fingerprint, and
+`--no-seal`. [Code Generation](./codegen.md) says what the output holds and
 guarantees. [The design](./design/algebraic-codegen.md) describes where it is
 going, and [Generated code style](./design/algebraic-codegen.md#generated-code-style) the shapes.
 

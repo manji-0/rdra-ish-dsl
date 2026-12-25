@@ -10,9 +10,9 @@ does and does not show. Every flag and every finding name is in
 the tables.
 
 Most of the output is experimental. [compatibility.md](./compatibility.md#the-typescript-types-of-codegen)
-covers one part: the TypeScript types `--lang ts` prints for a model `check` passes. The
-functions, the contracts, the harness, the Rust and Go output, the model adapter, the JSON
-contract and the Verus crate may change in any release.
+covers one part: the types it prints for a model `check` passes, in TypeScript, Rust and Go. The
+functions, the contracts, the harness, the model adapter, the JSON contract and the Verus
+crate may change in any release.
 
 ## The commands
 

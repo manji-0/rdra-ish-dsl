@@ -1,5 +1,5 @@
-//! `rdra-ish codegen`: the model's domain types as code, on stdout. Only the TypeScript types
-//! are covered by docs/compatibility.md; the rest is experimental.
+//! `rdra-ish codegen`: the model's domain types as code, on stdout. Only the types are
+//! covered by docs/compatibility.md; the rest is experimental.
 //!
 //! The second line of the output is a fingerprint: a hash of the model's source text and one
 //! of the output without that line. `--check <FILE>` generates again and compares, and the
