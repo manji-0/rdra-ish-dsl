@@ -1,7 +1,7 @@
 //! The Go conformance port and harness: `StoreSnapshot`, `ConformancePort`, and `Conform`,
 //! which drives a port along the traces `conformance::traces` writes.
 
-use super::conformance::{id_types, TRACES_ENV, TRACES_FORMAT};
+use super::conformance::{id_types, STORES_REPORT, STORES_UNWRITTEN, TRACES_ENV, TRACES_FORMAT};
 use super::go::{doc, field_type, local, struct_decl, Line};
 use super::ir::{DomainModel, Field, FieldType, PortArg, PortDecl, PortMethod, Scalar, Track};
 use super::{string_literal, type_ident};
@@ -278,7 +278,11 @@ pub(super) fn probe(
     ));
     let mut imports = String::from("import (\n");
     if conformance.is_some() {
-        imports.push_str("\t\"os\"\n\t\"testing\"\n\n");
+        let (context, strings) = match &binding.stores {
+            Some(_) if domain.keeps_stores() => ("\t\"context\"\n", "\t\"strings\"\n"),
+            _ => ("", ""),
+        };
+        imports.push_str(&format!("{context}\t\"os\"\n{strings}\t\"testing\"\n\n"));
     }
     let dom_spec = (!same).then(|| (binding.module.as_str(), format!("{dom} ")));
     imports.push_str(&super::go::import_group(
@@ -304,8 +308,21 @@ pub(super) fn probe(
         w.line("");
     }
     if let Some((new, traces)) = conformance {
+        let stores = binding
+            .stores
+            .as_ref()
+            .filter(|_| domain.keeps_stores())
+            .map(|db| {
+                format!(
+                    "\n\tif path != {} {{\n\t\treturn\n\t}}\n\t// Each store by itself.\n\twrong := {dom}.{}(context.Background(), {db})\n\tfor _, w := range wrong {{\n\t\tif strings.Contains(w, {}) {{\n\t\t\treturn\n\t\t}}\n\t}}\n\tif len(wrong) > 0 {{\n\t\tt.Fatal(strings.Join(wrong, \"\\n\") + \"\\n{STORES_REPORT}\" + wrong[0])\n\t}}",
+                    string_literal(traces),
+                    super::service::check_name(domain),
+                    string_literal(STORES_UNWRITTEN)
+                )
+            })
+            .unwrap_or_default();
         w.line(&format!(
-            "// {CONFORMANCE_TEST} drives a fresh service per trace along the model's traces\n// ({traces}): `rdra-ish check --code=run` runs it.\nfunc {CONFORMANCE_TEST}(t *testing.T) {{\n\tpath := {}\n\tif substitute := os.Getenv(\"{TRACES_ENV}\"); substitute != \"\" {{\n\t\tpath = substitute\n\t}}\n\ttraces, err := os.ReadFile(path)\n\tif err != nil {{\n\t\tt.Fatal(err)\n\t}}\n\treport, err := {dom}.Conform(func() {dom}.ConformancePort {{ return {new} }}, string(traces))\n\tif err != nil {{\n\t\tt.Fatal(\"rdra-ish conformance: \" + err.Error())\n\t}}\n\tt.Logf(\"ok %d traces, %d calls, %d refusals, %d interleavings\", report.Traces, report.Calls, report.Refusals, report.Interleavings)\n\tt.Log(report.UnimplementedLine())\n}}",
+            "// {CONFORMANCE_TEST} drives a fresh service per trace along the model's traces\n// ({traces}): `rdra-ish check --code=run` runs it.\nfunc {CONFORMANCE_TEST}(t *testing.T) {{\n\tpath := {}\n\tif substitute := os.Getenv(\"{TRACES_ENV}\"); substitute != \"\" {{\n\t\tpath = substitute\n\t}}\n\ttraces, err := os.ReadFile(path)\n\tif err != nil {{\n\t\tt.Fatal(err)\n\t}}\n\treport, err := {dom}.Conform(func() {dom}.ConformancePort {{ return {new} }}, string(traces))\n\tif err != nil {{\n\t\tt.Fatal(\"rdra-ish conformance: \" + err.Error())\n\t}}\n\tt.Logf(\"ok %d traces, %d calls, %d refusals, %d interleavings\", report.Traces, report.Calls, report.Refusals, report.Interleavings)\n\tt.Log(report.UnimplementedLine()){stores}\n}}",
             string_literal(traces)
         ));
     }

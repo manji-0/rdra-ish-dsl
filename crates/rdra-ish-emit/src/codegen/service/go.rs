@@ -9,32 +9,37 @@ use super::super::go_port::{
 use super::super::ir::{DomainModel, FieldType, PortArg, Track};
 use super::super::{string_literal, type_ident, writes};
 use super::{
-    core, name, raised, sample_rows, tag_enum, ActionPlan, CoreArg, EntityStore, From, Service,
-    Source,
+    core, name, raised, sample_rows, tag_enum, ActionPlan, CoreArg, EntityStore, From, Member,
+    Service, Source,
 };
 
-struct Cx<'d> {
-    domain: &'d DomainModel,
-    service: Service<'d>,
-    db: String,
-    test_db: String,
-    stores: String,
-    runs: String,
+pub(super) struct Cx<'d> {
+    pub domain: &'d DomainModel,
+    pub service: Service<'d>,
+    pub db: String,
+    pub test_db: String,
+    pub stores: String,
+    pub runs: String,
 }
 
-pub(in crate::codegen) fn print(domain: &DomainModel, out: &mut String) {
-    let Some(service) = super::service(domain) else {
-        return;
-    };
+/// The service layer of `domain` with its names: `None` for a model with no contract to run.
+pub(super) fn cx(domain: &DomainModel) -> Option<Cx<'_>> {
+    let service = super::service(domain)?;
     let [db, test_db, stores, runs] =
         ["Db", "TestDb", "Stores", "RunStore"].map(|n| name(domain, n));
-    let cx = Cx {
+    Some(Cx {
         domain,
         service,
         db,
         test_db,
         stores,
         runs,
+    })
+}
+
+pub(in crate::codegen) fn print(domain: &DomainModel, out: &mut String) {
+    let Some(cx) = cx(domain) else {
+        return;
     };
     cx.print_stores(out);
     cx.print_helpers(out);
@@ -53,7 +58,7 @@ pub(in crate::codegen) fn print(domain: &DomainModel, out: &mut String) {
 }
 
 /// The method of `Stores` that returns the store of `entity`.
-fn member(entity: &str) -> String {
+pub(super) fn member(entity: &str) -> String {
     let name = type_ident(entity);
     // The run marks' and events' store.
     if name == "Runs" {
@@ -83,16 +88,38 @@ fn free(name: &str, taken: &[String]) -> String {
 }
 
 /// The type of `param`, `name type`.
-fn type_of(param: &str) -> &str {
+pub(super) fn type_of(param: &str) -> &str {
     param.split_once(' ').map_or(param, |(_, t)| t)
 }
 
-fn name_of(param: &str) -> &str {
+pub(super) fn name_of(param: &str) -> &str {
     param.split_once(' ').map_or(param, |(n, _)| n)
 }
 
+/// The signature of `m` after its name: `(ctx context.Context, id OrderId) (*OrderRow, error)`.
+pub(super) fn signature(m: &Member) -> String {
+    let params: String = (m.params.iter())
+        .map(|(n, ty)| format!(", {n} {ty}"))
+        .collect();
+    let returns = if m.ok.is_empty() {
+        "error".to_string()
+    } else {
+        format!("({}, error)", m.ok)
+    };
+    format!("(ctx context.Context{params}) {returns}")
+}
+
+fn print_members(ty: &str, members: &[Member], out: &mut String) {
+    out.push_str(&format!("type {ty} interface {{\n"));
+    for m in members {
+        out.push_str(&comment(&format!("{} {}", m.name, m.doc), "\t"));
+        out.push_str(&format!("\t{}{}\n", m.name, signature(m)));
+    }
+    out.push_str("}\n\n");
+}
+
 impl Cx<'_> {
-    fn store_name(&self, e: &EntityStore<'_>) -> String {
+    pub(super) fn store_name(&self, e: &EntityStore<'_>) -> String {
         name(self.domain, &format!("{}Store", type_ident(&e.port.entity)))
     }
 
@@ -100,10 +127,6 @@ impl Cx<'_> {
         (self.service.entities.iter())
             .find(|e| e.port.entity == of)
             .expect("the port names every entity of its methods")
-    }
-
-    fn keeps_runs(&self) -> bool {
-        !self.domain.marks.is_empty() || !self.domain.events.is_empty()
     }
 
     fn print_stores(&self, out: &mut String) {
@@ -128,7 +151,7 @@ impl Cx<'_> {
                 self.store_name(e)
             ));
         }
-        if self.keeps_runs() {
+        if self.domain.keeps_runs() {
             out.push_str(&format!("\tRuns() {}\n", self.runs));
         }
         out.push_str("}\n\n");
@@ -144,7 +167,6 @@ impl Cx<'_> {
     }
 
     fn print_store(&self, e: &EntityStore<'_>, out: &mut String) {
-        let (id, row) = (&e.port.key.ty, &e.port.ty);
         let ty = self.store_name(e);
         out.push_str(&doc(
             &ty,
@@ -157,84 +179,82 @@ impl Cx<'_> {
             ],
             "",
         ));
-        out.push_str(&format!("type {ty} interface {{\n"));
-        let mut method = |name: &str, line: &str, params: String, ok: String| {
-            out.push_str(&comment(&format!("{name} {line}"), "\t"));
-            out.push_str(&format!(
-                "\t{name}(ctx context.Context{params}) ({ok}, error)\n"
-            ));
-        };
-        method(
-            "Load",
+        print_members(&ty, &self.store_members(e), out);
+    }
+
+    /// The methods of the store of `e`.
+    pub(super) fn store_members(&self, e: &EntityStore<'_>) -> Vec<Member> {
+        let (id, row) = (&e.port.key.ty, &e.port.ty);
+        let mut out = vec![Member::new(
             "returns the row with this id, or nil. Hold it until the transaction ends (SELECT .. FOR UPDATE).",
-            format!(", id {id}"),
-            format!("*{row}"),
-        );
+            "Load",
+            &[("id", id.clone())],
+            &format!("*{row}"),
+        )];
         for f in &e.finders {
-            method(
-                &finder(&f.wire),
+            out.push(Member::new(
                 &format!(
                     "returns every row whose {} is the value. Hold them until the transaction ends.",
                     f.wire
                 ),
-                format!(", value {}", field_type(&f.ty)),
-                format!("[]{row}"),
-            );
+                &finder(&f.wire),
+                &[("value", field_type(&f.ty))],
+                &format!("[]{row}"),
+            ));
         }
-        method(
-            "All",
+        out.push(Member::new(
             "returns every row. The tests read it, and so does a use case whose condition ranges over all of them.",
-            String::new(),
-            format!("[]{row}"),
-        );
-        method(
-            "Insert",
+            "All",
+            &[],
+            &format!("[]{row}"),
+        ));
+        out.push(Member::new(
             "stores a new row: false, and nothing stored, when a row has its id or a deleted one had it.",
-            format!(", row {row}"),
-            "bool".to_string(),
-        );
-        let (from, still) = match e.sum {
-            Some(sum) => (
-                format!(", from {}", tag_enum(sum)),
-                format!(
-                    "where its {} is still from{}",
-                    sum.tag.wire,
-                    if e.unread {
-                        " (any, when from is empty)"
-                    } else {
-                        ""
-                    }
-                ),
+            "Insert",
+            &[("row", row.clone())],
+            "bool",
+        ));
+        let from = e.sum.map(|sum| ("from", tag_enum(sum).to_string()));
+        let with_from = |first: (&'static str, String)| -> Vec<(&'static str, String)> {
+            std::iter::once(first).chain(from.clone()).collect()
+        };
+        let still = match e.sum {
+            Some(sum) => format!(
+                "where its {} is still from{}",
+                sum.tag.wire,
+                if e.unread {
+                    " (any, when from is empty)"
+                } else {
+                    ""
+                }
             ),
-            None => (String::new(), "where there is one".to_string()),
+            None => "where there is one".to_string(),
         };
         if e.update {
-            method(
-                "Update",
+            out.push(Member::new(
                 &format!("stores every column of row over the row with its id, {still}: false, and nothing stored, otherwise."),
-                format!(", row {row}{from}"),
-                "bool".to_string(),
-            );
+                "Update",
+                &with_from(("row", row.clone())),
+                "bool",
+            ));
         }
         if e.delete {
-            method(
-                "Delete",
+            out.push(Member::new(
                 &format!(
                     "deletes the row with this id, {still}: false, and nothing deleted, otherwise."
                 ),
-                format!(", id {id}{from}"),
-                "bool".to_string(),
-            );
+                "Delete",
+                &with_from(("id", id.clone())),
+                "bool",
+            ));
         }
-        out.push_str("}\n\n");
+        out
     }
 
     fn print_runs(&self, out: &mut String) {
-        if !self.keeps_runs() {
+        if !self.domain.keeps_runs() {
             return;
         }
-        let [mark, write, event] =
-            ["RunMark", "MarkWrite", "RaisedEvent"].map(|n| writes::name(self.domain, n));
         out.push_str(&doc(
             &self.runs,
             &[
@@ -243,18 +263,49 @@ impl Cx<'_> {
             ],
             "",
         ));
-        out.push_str(&format!("type {} interface {{\n", self.runs));
+        print_members(&self.runs, &self.run_members(), out);
+    }
+
+    /// The methods of `RunStore`.
+    pub(super) fn run_members(&self) -> Vec<Member> {
+        let [mark, write, event] =
+            ["RunMark", "MarkWrite", "RaisedEvent"].map(|n| writes::name(self.domain, n));
+        let mut out = Vec::new();
         if !self.domain.marks.is_empty() {
-            out.push_str(&format!(
-                "\t// WriteMark writes the run mark of a use case on a row where it is still what the step\n\t// needs: none for a put at step 1, the step before for a later put, its own step for a\n\t// delete. False, and nothing written, otherwise.\n\tWriteMark(ctx context.Context, w {write}) (bool, error)\n\t// Marks returns every run mark. The tests read it.\n\tMarks(ctx context.Context) ([]{mark}, error)\n"
+            out.push(Member::new(
+                "writes the run mark of a use case on a row where it is still what the step needs: none for a put at step 1, the step before for a later put, its own step for a delete. False, and nothing written, otherwise.",
+                "WriteMark",
+                &[("w", write)],
+                "bool",
+            ));
+            out.push(Member::new(
+                "returns every run mark. The tests read it.",
+                "Marks",
+                &[],
+                &format!("[]{mark}"),
             ));
         }
         if !self.domain.events.is_empty() {
-            out.push_str(&format!(
-                "\t// RecordEvent records a raised event.\n\tRecordEvent(ctx context.Context, e {event}) error\n\t// HasEvent reports whether the event was raised: the use case it triggers runs on no other.\n\tHasEvent(ctx context.Context, e {event}) (bool, error)\n\t// Events returns every raised event. The tests read it.\n\tEvents(ctx context.Context) ([]{event}, error)\n"
+            out.push(Member::new(
+                "records a raised event.",
+                "RecordEvent",
+                &[("e", event.clone())],
+                "",
+            ));
+            out.push(Member::new(
+                "reports whether the event was raised: the use case it triggers runs on no other.",
+                "HasEvent",
+                &[("e", event.clone())],
+                "bool",
+            ));
+            out.push(Member::new(
+                "returns every raised event. The tests read it.",
+                "Events",
+                &[],
+                &format!("[]{event}"),
             ));
         }
-        out.push_str("}\n\n");
+        out
     }
 
     /// What every action shares: the transaction, a loader per entity, and the commit store.
@@ -349,7 +400,7 @@ impl Cx<'_> {
     }
 
     /// The parameters of `a` that name rows and the event, `name type`.
-    fn call_params(&self, a: &ActionPlan<'_>) -> Vec<String> {
+    pub(super) fn call_params(&self, a: &ActionPlan<'_>) -> Vec<String> {
         (a.method.args())
             .zip(params(a.method))
             .filter(|(arg, _)| matches!(arg, PortArg::Id(_) | PortArg::Event(_)))
@@ -358,7 +409,7 @@ impl Cx<'_> {
     }
 
     /// The values the service gives, `name type`.
-    fn value_params(&self, a: &ActionPlan<'_>) -> Vec<String> {
+    pub(super) fn value_params(&self, a: &ActionPlan<'_>) -> Vec<String> {
         (a.method.args())
             .zip(params(a.method))
             .filter(|(arg, _)| matches!(arg, PortArg::Input(_) | PortArg::Choice(_)))
@@ -1110,7 +1161,9 @@ func svcCheckStore[R any](c *svcCheck, samples []R, k svcStoreCheck[R]) {
 			got, err = run(ctx, s)
 			return err
 		})
-		if err != nil {
+		if errors.Is(err, ErrUnimplemented) {
+			got = "not implemented"
+		} else if err != nil {
 			got = fmt.Sprintf("the error %v", err)
 		}
 		if got != want {

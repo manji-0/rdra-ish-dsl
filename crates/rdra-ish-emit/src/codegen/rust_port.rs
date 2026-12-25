@@ -1,7 +1,7 @@
 //! The Rust conformance port and harness: `StoreSnapshot`, `ConformancePort`, and `conform`,
 //! which drives a port along the traces `conformance::traces` writes.
 
-use super::conformance::{TRACES_ENV, TRACES_FORMAT};
+use super::conformance::{STORES_REPORT, STORES_UNWRITTEN, TRACES_ENV, TRACES_FORMAT};
 use super::ir::{DomainModel, Field, FieldType, PortArg, PortDecl, PortMethod, Scalar, Track};
 use super::rust::{doc, field_type, ident, OPTION, STRING};
 use super::snake;
@@ -683,6 +683,28 @@ pub(super) fn probe(
         w.line("        Err(why) => panic!(\"rdra-ish conformance: {why}\"),");
         w.line("        Ok(report) => println!(\"{}\", report.unimplemented_line()),");
         w.line("    }");
+        if let Some(db) = binding.stores.as_ref().filter(|_| domain.keeps_stores()) {
+            w.line("    // Each store by itself, but not on a substitute's traces.");
+            w.line(&format!(
+                "    if std::env::var({}).map_or(true, |path| path.is_empty()) {{",
+                string_literal(TRACES_ENV)
+            ));
+            let reference = if port.asynchronous { "&" } else { "&mut " };
+            w.line(&format!(
+                "        let wrong = {module}::{}({reference}{db});",
+                super::snake(&super::service::check_name(domain))
+            ));
+            w.line(&format!(
+                "        if !wrong.is_empty() && !wrong.iter().any(|w| w.contains({})) {{",
+                string_literal(STORES_UNWRITTEN)
+            ));
+            w.line("            println!(\"{}\", wrong.join(\"\\n\"));");
+            w.line(&format!(
+                "            panic!(\"{STORES_REPORT}{{}}\", wrong[0]);"
+            ));
+            w.line("        }");
+            w.line("    }");
+        }
         w.line("}");
     }
     Some(w.finish())

@@ -8,10 +8,10 @@ use super::super::ts::{
 };
 use super::super::ts_port::{method_names, params};
 use super::super::{camel, string_literal, type_ident, writes};
-use super::{name, sample_rows, tag_enum, ActionPlan, EntityStore, From, Service, Source};
+use super::{name, sample_rows, tag_enum, ActionPlan, EntityStore, From, Member, Service, Source};
 
 /// The member of `Stores` for `entity`.
-fn member(entity: &str) -> String {
+pub(super) fn member(entity: &str) -> String {
     let name = camel(&type_ident(entity));
     // The run marks' and events' store.
     if name == "runs" {
@@ -47,13 +47,17 @@ pub(in crate::codegen) fn print(domain: &DomainModel, out: &mut String) {
             store_name(domain, e)
         ));
     }
-    if keeps_runs(domain) {
+    if domain.keeps_runs() {
         out.push_str(&format!("  runs: {runs}<E>;\n"));
     }
     out.push_str("}>;\n\n");
     out.push_str(&doc1("The database of the service. `E` is its own error."));
     out.push_str(&format!(
         "export type {db}<E> = Readonly<{{\n  /** Runs `body` in one transaction and returns what it returned: commits when that is ok, and rolls back when it is an error or `body` rejects. Rejects with what `body` rejected with, and with an error of its own when the database fails to begin or to commit. */\n  transaction: <T, F>(body: (stores: {stores}<E>) => Promise<Result<T, F>>) => Promise<Result<T, F>>;\n}}>;\n\n"
+    ));
+    out.push_str(&format!(
+        "/** Stands in for `member` of a skeleton until it is written; `given` is what it will use. */\nexport function {}(member: string, ..._given: readonly unknown[]): never {{\n  throw new Unimplemented(member);\n}}\n\n",
+        fn_name(&name(domain, "Unwritten"))
     ));
     print_helpers(domain, &service, &stores, out);
     for a in &service.actions {
@@ -65,22 +69,15 @@ pub(in crate::codegen) fn print(domain: &DomainModel, out: &mut String) {
     }
 }
 
-fn store_name(domain: &DomainModel, e: &EntityStore<'_>) -> String {
+pub(super) fn store_name(domain: &DomainModel, e: &EntityStore<'_>) -> String {
     name(domain, &format!("{}Store", type_ident(&e.port.entity)))
 }
 
-/// Whether the model has run marks or events, which `RunStore` keeps.
-fn keeps_runs(domain: &DomainModel) -> bool {
-    !domain.marks.is_empty() || !domain.events.is_empty()
-}
-
-/// The parameter that names the state a written row must still be in, `, from: <Enum>`.
-fn from_param(e: &EntityStore<'_>) -> String {
-    match e.sum {
-        Some(sum) if e.unread => format!(", from: {} | null", tag_enum(sum)),
-        Some(sum) => format!(", from: {}", tag_enum(sum)),
-        None => String::new(),
-    }
+/// The parameter that names the state a written row must still be in, `from: <Enum>`.
+fn from_param(e: &EntityStore<'_>) -> Option<(&'static str, String)> {
+    let sum = e.sum?;
+    let null = if e.unread { " | null" } else { "" };
+    Some(("from", format!("{}{null}", tag_enum(sum))))
 }
 
 /// When a write of `e` matches its row, for a member's doc.
@@ -96,95 +93,140 @@ fn while_still(e: &EntityStore<'_>) -> String {
 }
 
 fn print_store(domain: &DomainModel, e: &EntityStore<'_>, out: &mut String) {
-    let (id, row) = (&e.port.key.ty, &e.port.ty);
     out.push_str(&doc1(&format!(
         "Reads and writes the {} rows, inside the transaction it was given to.",
         e.port.entity
     )));
-    out.push_str(&format!(
-        "export type {}<E> = Readonly<{{\n",
-        store_name(domain, e)
-    ));
-    let mut member = |doc: &str, name: &str, params: &str, value: &str| {
+    print_members(&store_name(domain, e), &store_members(e), out);
+}
+
+fn print_members(ty: &str, members: &[Member], out: &mut String) {
+    out.push_str(&format!("export type {ty}<E> = Readonly<{{\n"));
+    for m in members {
+        let params: Vec<String> = (m.params.iter())
+            .map(|(n, ty)| format!("{n}: {ty}"))
+            .collect();
         out.push_str(&format!(
-            "  /** {doc} */\n  {name}: ({params}) => Promise<Result<{value}, E>>;\n"
+            "  /** {} */\n  {}: ({}) => Promise<Result<{}, E>>;\n",
+            m.doc,
+            m.name,
+            params.join(", "),
+            m.ok
         ));
-    };
-    member(
+    }
+    out.push_str("}>;\n\n");
+}
+
+/// The members of the store of `e`.
+pub(super) fn store_members(e: &EntityStore<'_>) -> Vec<Member> {
+    let (id, row) = (&e.port.key.ty, &e.port.ty);
+    let mut out = vec![Member::new(
         "The row with this id, or null. Hold it until the transaction ends (`SELECT .. FOR UPDATE`).",
         "load",
-        &format!("id: {id}"),
+        &[("id", id.clone())],
         &format!("{row} | null"),
-    );
+    )];
     for f in &e.finders {
-        member(
+        out.push(Member::new(
             &format!(
                 "Every row whose `{}` is the value. Hold them until the transaction ends.",
                 f.wire
             ),
             &finder(&f.wire),
-            &format!("value: {}", super::super::ts::field_type(&f.ty)),
+            &[("value", super::super::ts::field_type(&f.ty))],
             &format!("readonly {row}[]"),
-        );
+        ));
     }
-    member(
+    out.push(Member::new(
         "Every row. The tests read it, and so does a use case whose condition ranges over all of them.",
         "all",
-        "",
+        &[],
         &format!("readonly {row}[]"),
-    );
-    member(
+    ));
+    out.push(Member::new(
         "Stores a new row: false, and nothing stored, when a row has its id or a deleted one had it.",
         "insert",
-        &format!("row: {row}"),
+        &[("row", row.clone())],
         "boolean",
-    );
+    ));
+    let with_from = |first: (&'static str, String)| -> Vec<(&'static str, String)> {
+        std::iter::once(first).chain(from_param(e)).collect()
+    };
     if e.update {
-        member(
+        out.push(Member::new(
             &format!(
                 "Stores every column of `row` over the row with its id, {}: false, and nothing stored, otherwise.",
                 while_still(e)
             ),
             "update",
-            &format!("row: {row}{}", from_param(e)),
+            &with_from(("row", row.clone())),
             "boolean",
-        );
+        ));
     }
     if e.delete {
-        member(
+        out.push(Member::new(
             &format!(
                 "Deletes the row with this id, {}: false, and nothing deleted, otherwise.",
                 while_still(e)
             ),
             "delete",
-            &format!("id: {id}{}", from_param(e)),
+            &with_from(("id", id.clone())),
             "boolean",
-        );
+        ));
     }
-    out.push_str("}>;\n\n");
+    out
 }
 
 fn print_runs(domain: &DomainModel, runs: &str, out: &mut String) {
-    if !keeps_runs(domain) {
+    if !domain.keeps_runs() {
         return;
     }
     out.push_str(&doc1(
         "Keeps the run marks of the use cases split into transactions, and the events raised.",
     ));
-    out.push_str(&format!("export type {runs}<E> = Readonly<{{\n"));
+    print_members(runs, &run_members(domain), out);
+}
+
+/// The members of `RunStore`.
+pub(super) fn run_members(domain: &DomainModel) -> Vec<Member> {
+    let mut out = Vec::new();
     if !domain.marks.is_empty() {
         let [mark, write] = ["RunMark", "MarkWrite"].map(|n| writes::name(domain, n));
-        out.push_str(&format!(
-            "  /** Writes the run mark of a use case on a row where it is still what the step needs: none for a put at step 1, the step before for a later put, its own step for a delete. False, and nothing written, otherwise. */\n  writeMark: (write: {write}) => Promise<Result<boolean, E>>;\n  /** Every run mark. The tests read it. */\n  marks: () => Promise<Result<readonly {mark}[], E>>;\n"
+        out.push(Member::new(
+            "Writes the run mark of a use case on a row where it is still what the step needs: none for a put at step 1, the step before for a later put, its own step for a delete. False, and nothing written, otherwise.",
+            "writeMark",
+            &[("write", write)],
+            "boolean",
+        ));
+        out.push(Member::new(
+            "Every run mark. The tests read it.",
+            "marks",
+            &[],
+            &format!("readonly {mark}[]"),
         ));
     }
     if !domain.events.is_empty() {
         let event = writes::name(domain, "RaisedEvent");
-        out.push_str(&format!(
-            "  /** Records a raised event. */\n  recordEvent: (event: {event}) => Promise<Result<void, E>>;\n  /** Whether the event was raised: the use case it triggers runs on no other. */\n  hasEvent: (event: {event}) => Promise<Result<boolean, E>>;\n  /** Every raised event. The tests read it. */\n  events: () => Promise<Result<readonly {event}[], E>>;\n"
+        out.push(Member::new(
+            "Records a raised event.",
+            "recordEvent",
+            &[("event", event.clone())],
+            "void",
+        ));
+        out.push(Member::new(
+            "Whether the event was raised: the use case it triggers runs on no other.",
+            "hasEvent",
+            &[("event", event.clone())],
+            "boolean",
+        ));
+        out.push(Member::new(
+            "Every raised event. The tests read it.",
+            "events",
+            &[],
+            &format!("readonly {event}[]"),
         ));
     }
-    out.push_str("}>;\n\n");
+    out
 }
 
 /// What every action shares: the errors, a loader per entity, and the commit store.
@@ -299,7 +341,7 @@ fn row_type(a: &ActionPlan<'_>, domain: &DomainModel, r: usize) -> String {
 
 /// The arguments of `execute` for `a`, `(name, type)`: the ids and the event of the port
 /// method, without the values the service gives.
-fn call_args(a: &ActionPlan<'_>) -> Vec<(String, String)> {
+pub(super) fn call_args(a: &ActionPlan<'_>) -> Vec<(String, String)> {
     (a.method.args())
         .zip(params(a.method))
         .filter(|(arg, _)| matches!(arg, PortArg::Id(_) | PortArg::Event(_)))
@@ -308,7 +350,7 @@ fn call_args(a: &ActionPlan<'_>) -> Vec<(String, String)> {
 }
 
 /// The values the service gives, `(name, type)`.
-fn value_args(a: &ActionPlan<'_>) -> Vec<(String, String)> {
+pub(super) fn value_args(a: &ActionPlan<'_>) -> Vec<(String, String)> {
     (a.method.args())
         .zip(params(a.method))
         .filter(|(arg, _)| matches!(arg, PortArg::Input(_) | PortArg::Choice(_)))

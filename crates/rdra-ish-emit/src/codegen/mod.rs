@@ -26,6 +26,7 @@ pub mod rust_pbt;
 mod rust_port;
 mod service;
 mod slice;
+pub use service::skeleton;
 pub use slice::JsonSlice;
 mod states;
 mod ts;
@@ -300,6 +301,9 @@ pub struct ProbeBinding {
     /// Go: the name in the domain package's `package` clause (`[code.go] package`), which the
     /// probe names it by; `None` names it by the last element of `module`.
     pub package: Option<String>,
+    /// The expression that makes the test database of the skeletons, whose stores the
+    /// conformance test then tries each by itself.
+    pub stores: Option<String>,
 }
 
 /// The probe of `domain` in `lang`: one line per contract stating the service implements it,

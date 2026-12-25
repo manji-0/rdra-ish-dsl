@@ -1070,6 +1070,16 @@ pub enum UseCaseKind {
 }
 
 impl DomainModel {
+    /// Whether the service layer has stores for the harness to try: some action writes.
+    pub fn keeps_stores(&self) -> bool {
+        (self.port.as_ref()).is_some_and(|p| p.harness && !p.methods.is_empty())
+    }
+
+    /// Whether a store keeps run marks or raised events for the model.
+    pub fn keeps_runs(&self) -> bool {
+        !self.marks.is_empty() || !self.events.is_empty()
+    }
+
     /// Whether a function takes the current time.
     pub fn reads_clock(&self) -> bool {
         self.fns.iter().any(|f| f.clock().is_some())

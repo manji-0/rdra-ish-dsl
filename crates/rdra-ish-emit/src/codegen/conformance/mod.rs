@@ -471,6 +471,13 @@ pub(super) fn claim_unimplemented(
 /// The type a service embeds or extends to build before it implements every contract.
 pub(crate) const UNIMPLEMENTED_PORT: &str = "UnimplementedConformancePort";
 
+/// What the conformance test prints before the first fault of the stores.
+pub(crate) const STORES_REPORT: &str = "rdra-ish conformance: the store check fails, first at: ";
+
+/// What a store check's line holds where a store is not written yet: such a check is not one
+/// of a finished store, so it fails nothing.
+pub(crate) const STORES_UNWRITTEN: &str = "not implemented";
+
 /// What the harness prints, then the calls it stopped at, when a service returned the
 /// unimplemented port's error (`check --code=run` reads the line).
 pub const UNIMPLEMENTED_REPORT: &str = "rdra-ish conformance: unimplemented:";

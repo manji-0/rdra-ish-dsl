@@ -246,6 +246,7 @@ fn rust_probes_name_every_contract() {
             module: "svc::domain".to_string(),
             conformance: None,
             package: None,
+            stores: None,
         };
         let Some(probe) = rdra_ish_emit::codegen::probe_for(
             rdra_ish_emit::codegen::Lang::Rust,
@@ -348,6 +349,7 @@ fn typescript_probes_name_every_contract() {
             module: "./domain.ts".to_string(),
             conformance: None,
             package: None,
+            stores: None,
         };
         let Some(probe) = rdra_ish_emit::codegen::probe_for(
             rdra_ish_emit::codegen::Lang::TypeScript,

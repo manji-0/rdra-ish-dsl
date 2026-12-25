@@ -4,7 +4,7 @@
 //! `conformance::traces` writes. The contracts are async (`Promise<Result<..>>`): a TypeScript
 //! service reads its store asynchronously; the Rust and Go ones are sync.
 
-use super::conformance::{id_types, TRACES_ENV, TRACES_FORMAT};
+use super::conformance::{id_types, STORES_REPORT, STORES_UNWRITTEN, TRACES_ENV, TRACES_FORMAT};
 use super::ir::{
     ContractDecl, DomainModel, Field, FieldType, PortArg, PortDecl, PortMethod, Scalar, Track,
 };
@@ -236,11 +236,39 @@ pub(super) fn probe(domain: &DomainModel, binding: &super::ProbeBinding) -> Opti
         w.line("      process.exitCode = 1;");
         w.line("    }");
         w.line("  },");
-        w.line("  (e: unknown) => {");
-        w.line("    console.error(`rdra-ish conformance: the service threw: ${String(e)}`);");
-        w.line("    process.exitCode = 1;");
-        w.line("  },");
-        w.line(");");
+        let threw = |w: &mut ProbeWriter| {
+            w.line("  (e: unknown) => {");
+            w.line("    console.error(`rdra-ish conformance: the service threw: ${String(e)}`);");
+            w.line("    process.exitCode = 1;");
+            w.line("  },");
+        };
+        threw(&mut w);
+        match binding.stores.as_ref().filter(|_| domain.keeps_stores()) {
+            None => w.line(");"),
+            Some(db) => {
+                w.line(&format!(
+                    ").then(async () => (process.env[{}] ? [] : domain.{}({db}))).then(",
+                    string_literal(TRACES_ENV),
+                    super::ts::fn_name(&super::service::check_name(domain))
+                ));
+                w.line("  // Each store by itself, but not on a substitute's traces.");
+                w.line("  (wrong) => {");
+                w.line("    const [first] = wrong;");
+                w.line(&format!(
+                    "    if (first !== undefined && !wrong.some((w) => w.includes({}))) {{",
+                    string_literal(STORES_UNWRITTEN)
+                ));
+                w.line("      console.error(wrong.join(\"\\n\"));");
+                w.line(&format!(
+                    "      console.error(`{STORES_REPORT}${{first}}`);"
+                ));
+                w.line("      process.exitCode = 1;");
+                w.line("    }");
+                w.line("  },");
+                threw(&mut w);
+                w.line(");");
+            }
+        }
     }
     Some(w.finish())
 }

@@ -1842,6 +1842,7 @@ fn go_probe_imports_are_sorted_by_path() {
             module: "example.com/clinic/domain".to_string(),
             conformance: Some(("svc.New()".to_string(), "traces.txt".to_string())),
             package: None,
+            stores: None,
         };
         let contract = go_port::probe(&domain, &binding).expect("a contract probe");
         let adapter = adapter::probe(Lang::Go, &domain, &binding).expect("an adapter probe");

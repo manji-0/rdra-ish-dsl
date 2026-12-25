@@ -387,7 +387,7 @@ fn write_go_pbt(
 
 /// The package clause of a Go file in `dir` other than `skip`: a non-test file's first, else a
 /// test file's.
-fn go_package_of(dir: &Path, skip: &str) -> Option<String> {
+pub(crate) fn go_package_of(dir: &Path, skip: &str) -> Option<String> {
     let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
         .ok()?
         .filter_map(|e| e.ok().map(|e| e.path()))
@@ -693,6 +693,7 @@ fn write_configured(loaded: &Loaded, inputs: &[PathBuf], probe_only: bool) -> Re
     let manifest = code_manifest(loaded.manifest.as_ref())?;
     let code = manifest.code.as_ref().expect("checked");
     for (name, target) in code.targets() {
+        let target = &crate::code_check::skeletons::bound(name, target, manifest)?;
         let request = configured_request(manifest, name, target, inputs);
         let generated = generate(loaded, &request)?;
         let dir = manifest.dir();
@@ -702,10 +703,15 @@ fn write_configured(loaded: &Loaded, inputs: &[PathBuf], probe_only: bool) -> Re
                 write_traces(&dir.join(path), text, stats, unchecked(&generated))?;
             }
         }
-        for (path, text) in
-            crate::code_check::extra_files(name, target, manifest, request, generated)
-        {
-            write_file(&dir.join(path), &text)?;
+        let extra = crate::code_check::extra_files(name, target, manifest, request, generated);
+        for (path, text) in &extra.generated {
+            write_file(&dir.join(path), text)?;
+        }
+        if !probe_only {
+            // The owner's from the first time on.
+            for (path, text) in extra.once.iter().filter(|(p, _)| !dir.join(p).exists()) {
+                write_file(&dir.join(path), text)?;
+            }
         }
     }
     Ok(())

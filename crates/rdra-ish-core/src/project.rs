@@ -152,6 +152,17 @@ impl CodeTarget {
             (None, Some(_)) if self.traces.is_none() => {
                 Some("names `adapter` without `traces`: the adapter drives the traces")
             }
+            (None, Some(_)) if self.skeletons.is_some() => {
+                Some("names `adapter` and `skeletons`: the skeletons are written against the domain code")
+            }
+            (Some(domain), None)
+                if (self.skeletons.as_deref()).is_some_and(|dir| {
+                    let clean = |p: &Path| p.components().collect::<PathBuf>();
+                    clean(dir) == clean(domain.parent().unwrap_or(Path::new("")))
+                }) =>
+            {
+                Some("names the directory of `domain` as `skeletons`: the hand-written files need one of their own")
+            }
             _ => None,
         }
     }

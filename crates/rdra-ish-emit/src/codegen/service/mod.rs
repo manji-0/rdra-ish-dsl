@@ -5,6 +5,7 @@
 
 pub(super) mod go;
 pub(super) mod rust;
+pub mod skeleton;
 pub(super) mod ts;
 
 use super::ir::{
@@ -13,7 +14,7 @@ use super::ir::{
 };
 
 /// The names the service layer declares once per module, claimed after the model's names.
-const NAMES: [&str; 7] = [
+const NAMES: [&str; 8] = [
     "Db",
     "StoreTx",
     "TestDb",
@@ -21,6 +22,8 @@ const NAMES: [&str; 7] = [
     "RunStore",
     "ServicePort",
     "CheckStores",
+    // TypeScript's stand-in for a function of a skeleton nobody has written.
+    "Unwritten",
 ];
 
 /// Everything the printers print the service layer from.
@@ -52,6 +55,29 @@ impl EntityStore<'_> {
         match self.sum {
             Some(sum) if ty != self.port.ty => &sum.name,
             _ => &self.port.ty,
+        }
+    }
+}
+
+/// One method of a store, as its language prints it.
+pub(super) struct Member {
+    pub doc: String,
+    pub name: String,
+    /// Name and type.
+    pub params: Vec<(String, String)>,
+    /// What it returns when the store does not fail.
+    pub ok: String,
+}
+
+impl Member {
+    fn new(doc: &str, name: &str, params: &[(&str, String)], ok: &str) -> Self {
+        Member {
+            doc: doc.to_string(),
+            name: name.to_string(),
+            params: (params.iter())
+                .map(|(n, ty)| ((*n).to_string(), ty.clone()))
+                .collect(),
+            ok: ok.to_string(),
         }
     }
 }
@@ -231,6 +257,11 @@ pub(super) fn name(domain: &DomainModel, base: &str) -> String {
         .derived(&format!("service:{base}"))
         .unwrap_or(base)
         .to_string()
+}
+
+/// `CheckStores` as the module declares it, in PascalCase; Rust's is snake_case.
+pub(super) fn check_name(domain: &DomainModel) -> String {
+    name(domain, "CheckStores")
 }
 
 /// The service layer of `domain`: `None` for a model with no contract to run.
