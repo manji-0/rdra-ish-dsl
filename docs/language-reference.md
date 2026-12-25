@@ -232,6 +232,9 @@ Predicates connect declared instances by id (kind-qualified when ambiguous).
 - A step removes one child row per run, so at two instances an Order with two lines still
   blocks the delete, where one SQL statement could remove both.
 - A parent with a `@soft_delete` column is marked, not removed: no guard, no `DanglingKey_*`.
+  Write the guard yourself where a child must keep a live parent.
+  `samples/formal-verification/retire_room_soft_delete.rdra` breaks without it, and
+  `cancel_trial_hard_delete.rdra` breaks the other way round, on a deleted row a guard needed.
 - A pre-existing child of a created parent on a mandatory key starts naming a parent that
   does not exist (`PreExistingChildOfCreatedParent`), so its key gets no `DanglingKey_*`.
   Under `.optional()` the child starts unlinked, and the key gets the rule.
