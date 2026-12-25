@@ -469,7 +469,7 @@ impl Classes {
             }
             drop(run);
             if let Some(most) = caps.s_costly {
-                match Self::within_costly(ext, &sub, above, caps, most, &run_of) {
+                match Self::within_costly(ext, &sub, above, caps, most, &run_of, cache) {
                     symbolic::Cheap::Classified(classified, capped) => {
                         let ended = match clean && !capped {
                             true => Ended::Clean,
@@ -485,7 +485,7 @@ impl Classes {
             }
             let mut above = above;
             for guard in [true, false] {
-                match Self::symbolic(ext, &sub, above, caps, guard) {
+                match Self::symbolic(ext, &sub, above, caps, guard, cache) {
                     Ok((classified, capped)) => {
                         let ended = match clean && !capped {
                             true => Ended::Clean,

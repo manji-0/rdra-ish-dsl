@@ -37,12 +37,13 @@ impl Classes {
         caps: Caps,
         most: WorkBudget,
         run_of: &impl Fn(Caps) -> (Arc<ComponentRun>, Watched),
+        cache: &QuotientCache,
     ) -> Cheap {
         let held = Caps {
             work: Some(most),
             ..caps
         };
-        match Self::symbolic(ext, sub, above, held, true) {
+        match Self::symbolic(ext, sub, above, held, true, cache) {
             Ok((Classified::OverWork, _)) => return Cheap::Classified(Classified::Costly, false),
             Ok((classified, capped)) => return Cheap::Classified(classified, capped),
             Err(Fallback::Cost) => {}
@@ -72,19 +73,21 @@ impl Classes {
     /// same room: the engine's structures are charged to `caps.memory`. The `Err` flag says
     /// whether the pool refused the engine within its room, which others held: the classes
     /// of the explicit run then depend on what ran beside, so they are not to be cached, and
-    /// the cone runs again alone (`memory::watch`).
+    /// the cone runs again alone (`memory::watch`). An S the engine gave up on for another key
+    /// is not tried again (`QuotientCache::unlearned`).
     pub(super) fn symbolic(
         ext: &Extended,
         sub: &TransitionSystem,
         above: u128,
         caps: Caps,
         guard: bool,
+        cache: &QuotientCache,
     ) -> Result<(Classified, bool), Fallback> {
         use crate::lifecycle::symbolic::{self, NoPartition};
         let cells = key_cells(ext, sub);
         let started = std::time::Instant::now();
         let most_blocks = TLA_CELL_BUDGET / ext.obs_local.len().max(1);
-        let (got, seen) = crate::memory::watch(|| {
+        let (got, seen) = cache.unlearned(sub, caps, guard, || {
             symbolic::s_partition_within(
                 sub,
                 &cells,
@@ -123,8 +126,13 @@ impl Classes {
                 };
                 if stats {
                     let states = match why {
-                        NoPartition::Work(_) if why.name() == "limit" => String::new(),
+                        NoPartition::Work(_) | NoPartition::Unlearned(_)
+                            if why.name() == "limit" =>
+                        {
+                            String::new()
+                        }
                         NoPartition::Work(n)
+                        | NoPartition::Unlearned(n)
                         | NoPartition::Small(n)
                         | NoPartition::OverCap(n)
                         | NoPartition::PastBfs(n) => {
@@ -150,12 +158,12 @@ impl Classes {
                     // The explicit run of S stops at `MOST_STATES`, and the cone runs unreduced
                     // (`Classes::of`).
                     NoPartition::PastBfs(_) => Ok((Classified::Nothing, true)),
-                    NoPartition::Work(n)
+                    NoPartition::Work(n) | NoPartition::Unlearned(n)
                         if n > symbolic::Room::of(caps).most_states(sub, true) as u128 =>
                     {
                         Ok((Classified::OverWork, true))
                     }
-                    NoPartition::Work(_) => Err(Fallback::Explicit {
+                    NoPartition::Work(_) | NoPartition::Unlearned(_) => Err(Fallback::Explicit {
                         crowded: false,
                         work: true,
                     }),
@@ -362,6 +370,7 @@ impl Classes {
             Err(
                 NoPartition::Limit
                 | NoPartition::Work(_)
+                | NoPartition::Unlearned(_)
                 | NoPartition::Cost
                 | NoPartition::Small(_)
                 | NoPartition::OverCap(_)

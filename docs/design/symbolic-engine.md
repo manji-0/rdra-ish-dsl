@@ -1662,6 +1662,11 @@ So `verify` takes a cone's system from `TransitionSystem::cone_for`:
    can, the cone runs unreduced and prints its own count.
 3. Otherwise the cone is reduced as before, without the limit.
 
+Several cones can reduce by one S that costs too much, each with other observed vars. An S on
+which the engine spends its units before it closed the set, or compared it with what the cone
+reads, costs too much for all of them. `QuotientCache` keeps that stop for the command, so only
+the first cone pays for it (`QuotientCache::unlearned`).
+
 A cone whose S stays within `COSTLY` prints what it printed. That holds for every sample at
 the default bounds. Both limits count work, and `--work` lowers them, so the choice does not
 depend on the machine. The one exception is a memory stop, which is not cached.

@@ -28,6 +28,8 @@
 //! | a rise's source told to be its class's representative by its index in the run (`Classes::of_graph`, `reduce/partition.rs`) | `reduce/partition/reference.rs`: the source unpacked and its bytes compared with the representative's, counted as `rep_index` |
 //! | a `QuotientCache` hit (`reduce/cache.rs`, #252), a declined entry's included (#289) | `Classes::of` itself, through a cache that holds nothing |
 //! | a run of S another quotient key ran (`QuotientCache::run_of_s`, #296) | a fresh run of the sub-lifecycle |
+//! | an S the engine gave up on for another quotient key before it learned the set (`QuotientCache::unlearned`) | the engine's attempt on the S again |
+//! | the first order's rounds, not run again after the search for an order when they gave up (`in_turns`, `symbolic/learn.rs`) | the same rounds, counted as `first_rounds` |
 //! | a cone's run taken from an earlier cone with an equal plan (`run_cones` in `targets.rs`, #296) | a fresh run of the cone's own plan, without a pool, counted as `shared_cone` |
 //! | a cone's run answered by what the engine decided of the cone to choose it unreduced (`ConePlan::run` in `targets.rs`, `cone_decided` in `reduce/whole.rs`) | the engine's run of the cone's own plan, without a pool: the same count, violations and findings, counted as `decided_cone` |
 //! | the reduced step's class moves (`moves_of_into`, #252) | `reduce/reference.rs`: `moves_from` |
@@ -99,6 +101,8 @@ pub(crate) enum Twin {
     ClassMoves,
     FoldHolds,
     SharedRun,
+    Unlearned,
+    FirstRounds,
     Edges,
     StepEnds,
     Packed,
@@ -174,7 +178,7 @@ pub(crate) enum Twin {
     CompiledPred,
 }
 
-const TWINS: [(Twin, &str); 73] = [
+const TWINS: [(Twin, &str); 75] = [
     (Twin::EachEnabled, "each_enabled"),
     (Twin::EnableMask, "enable_mask"),
     (Twin::Seen, "seen"),
@@ -187,6 +191,8 @@ const TWINS: [(Twin, &str); 73] = [
     (Twin::ClassMoves, "class_moves"),
     (Twin::FoldHolds, "fold_holds"),
     (Twin::SharedRun, "shared_run"),
+    (Twin::Unlearned, "unlearned"),
+    (Twin::FirstRounds, "first_rounds"),
     (Twin::Edges, "edges"),
     (Twin::StepEnds, "step_ends"),
     (Twin::Packed, "packed"),

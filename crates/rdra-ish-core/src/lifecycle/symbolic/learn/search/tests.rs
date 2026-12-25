@@ -79,6 +79,7 @@ fn the_search_tells_too_many_rows() {
         let takes = Rows {
             cells: &cells,
             most,
+            read: &std::cell::Cell::new(false),
         };
         search(&ts, Some(takes)).expect("four slots").over
     };
