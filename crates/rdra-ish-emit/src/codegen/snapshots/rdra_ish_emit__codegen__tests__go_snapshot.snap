@@ -965,7 +965,7 @@ func (OrderId) isStoredId() {}
 type RowWrite struct {
 	// Entity is the entity of the row, as the model names it.
 	Entity string
-	// Id is the row's id: nil when the entity has no one-column key.
+	// Id is the row's id: nil when the entity has no primary key.
 	Id StoredId
 	// Row is the row to store: nil for a delete.
 	Row StoredRow

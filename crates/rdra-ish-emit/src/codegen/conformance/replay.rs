@@ -58,6 +58,11 @@ pub fn replay(model: &SemanticModel, domain: &DomainModel, text: &str) -> Result
     let port = domain
         .harness()
         .ok_or("the model has no conformance port to replay a case against")?;
+    if let Some(entity) = domain.composite_key() {
+        return Err(format!(
+            "the primary key of entity {entity} is over several columns, which --replay does not cover yet"
+        ));
+    }
     let case = parse(text)?;
     let mut lines = Vec::new();
     let mut verdict = Verdict::Service;
@@ -839,7 +844,7 @@ impl<'a> Trace<'a> {
         if let Some(ev) = &m.event {
             match &f.event_in {
                 Some(e) => out.extend(
-                    cx.event_ids(&e.ty, action, params)
+                    cx.event_ids(&e.ty, action, params, &|e, s| cx.id(e, s))
                         .into_iter()
                         .map(Pin::Exact),
                 ),
@@ -904,7 +909,7 @@ impl<'a> Trace<'a> {
                 if !matches!(assigned, Assigned::Input { input: k, .. } if *k == i) {
                     continue;
                 }
-                if target.wire == port.id.wire {
+                if target.wire == port.key.only().wire {
                     return match names[e.index()].get(slot).copied().flatten() {
                         Some(n) if action.params[o.param].role == ParamRole::New => {
                             Pin::Reserved(e, n)
@@ -978,7 +983,7 @@ impl<'a> Trace<'a> {
             if param.role != ParamRole::New {
                 continue;
             }
-            let id_wire = &cx.port_entity(&ts.entity(param.entity).id)?.id.wire;
+            let id_wire = &cx.port_entity(&ts.entity(param.entity).id)?.key.only().wire;
             let created = m.inputs.iter().position(|input| {
                 first
                     .inputs

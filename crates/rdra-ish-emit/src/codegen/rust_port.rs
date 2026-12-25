@@ -22,8 +22,8 @@ pub(super) fn print_port(domain: &DomainModel, out: &mut String) {
     print_port_trait(port, out);
     print_conform(port, out);
     print_calls(domain, port, out);
-    print_seed_rows(port, out);
-    print_abstraction(port, out);
+    print_seed_rows(domain, port, out);
+    print_abstraction(domain, port, out);
 }
 
 /// The run marks and `StoreSnapshot`: everything a store holds, as the harness reads it.
@@ -382,7 +382,7 @@ fn conf_message(payload: &(dyn ::core::any::Any + ::core::marker::Send)) -> {OPT
         }
         for a in m.args() {
             let value = match a {
-                PortArg::Id(a) => parse(&FieldType::Id(a.ty.clone()), false),
+                PortArg::Id(a) => parse(domain, &FieldType::Id(a.ty.clone()), false),
                 PortArg::Event(a) => {
                     let event = domain.events.iter().find(|e| e.name == a.ty);
                     let fields: Vec<String> = event
@@ -393,7 +393,7 @@ fn conf_message(payload: &(dyn ::core::any::Any + ::core::marker::Send)) -> {OPT
                             format!(
                                 "{}: {}",
                                 ident(&f.name),
-                                parse(&FieldType::Id(f.id_ty.clone()), false)
+                                parse(domain, &FieldType::Id(f.id_ty.clone()), false)
                             )
                         })
                         .collect();
@@ -403,8 +403,8 @@ fn conf_message(payload: &(dyn ::core::any::Any + ::core::marker::Send)) -> {OPT
                         format!("{} {{ {} }}", a.ty, fields.join(", "))
                     }
                 }
-                PortArg::Input(i) => parse(&i.ty, i.nullable),
-                PortArg::Choice(a) => parse(&FieldType::Enum(a.ty.clone()), false),
+                PortArg::Input(i) => parse(domain, &i.ty, i.nullable),
+                PortArg::Choice(a) => parse(domain, &FieldType::Enum(a.ty.clone()), false),
             };
             let v = ident(&format!("conf_{}", a.name()));
             out.push_str(&format!("            let {v} = {value};\n"));
@@ -437,7 +437,7 @@ fn conf_message(payload: &(dyn ::core::any::Any + ::core::marker::Send)) -> {OPT
 }
 
 /// `conf_seed_row`: the rows of an initial state.
-fn print_seed_rows(port: &PortDecl, out: &mut String) {
+fn print_seed_rows(domain: &DomainModel, port: &PortDecl, out: &mut String) {
     // The rows of an initial state.
     out.push_str(&format!(
         "#[allow(unused_mut)] // an entity of one column takes it without advancing\nfn conf_seed_row(seed: &mut StoreSnapshot, toks: &[&str]) -> {RESULT}<(), {STRING}> {{\n"
@@ -449,7 +449,7 @@ fn print_seed_rows(port: &PortDecl, out: &mut String) {
         let fields: Vec<String> = e
             .columns
             .iter()
-            .map(|f| format!("{}: {}", ident(&f.wire), parse(&f.ty, f.nullable)))
+            .map(|f| format!("{}: {}", ident(&f.wire), parse(domain, &f.ty, f.nullable)))
             .collect();
         out.push_str(&format!(
             "        {} => seed.{}.push({} {{ {} }}),\n",
@@ -464,8 +464,24 @@ fn print_seed_rows(port: &PortDecl, out: &mut String) {
     ));
 }
 
+/// `{}`, `row.id` as `conf_abstract` formats the id of type `id_ty` at `place`: a key over
+/// several columns has one per column.
+fn id_text(domain: &DomainModel, id_ty: &str, place: &str) -> (String, String) {
+    match domain.id_parts(id_ty) {
+        Some(parts) => (
+            vec!["{}"; parts.len()].join(","),
+            parts
+                .iter()
+                .map(|f| format!("{place}.{}", ident(&f.wire)))
+                .collect::<Vec<_>>()
+                .join(", "),
+        ),
+        None => ("{}".to_string(), place.to_string()),
+    }
+}
+
 /// `conf_abstract`: the store as the traces spell a state.
-pub(super) fn print_abstraction(port: &PortDecl, out: &mut String) {
+pub(super) fn print_abstraction(domain: &DomainModel, port: &PortDecl, out: &mut String) {
     // The abstraction.
     out.push_str(&format!(
         "/// The store as the traces spell a state: one line per row with the columns the model\n/// tracks, per pending run mark, and per raise a triggered use case reads; sorted.\n#[allow(unused_mut)]\nfn conf_abstract(s: &StoreSnapshot) -> {VEC}<{STRING}> {{\n    let mut out: {VEC}<{STRING}> = {VEC}::new();\n"
@@ -473,9 +489,15 @@ pub(super) fn print_abstraction(port: &PortDecl, out: &mut String) {
     for e in &port.entities {
         out.push_str(&format!("    for row in &s.{} {{\n", ident(&e.field)));
         out.push_str(&format!(
-            "        let mut line = format!(\"{} {{}}\", row.{});\n",
+            "        let mut line = format!(\"{} {}\", {});\n",
             e.entity,
-            ident(&e.id.wire)
+            vec!["{}"; e.key.parts.len()].join(","),
+            e.key
+                .parts
+                .iter()
+                .map(|f| format!("row.{}", ident(&f.wire)))
+                .collect::<Vec<_>>()
+                .join(", ")
         ));
         for (field, how) in &e.tracked {
             out.push_str(&format!(
@@ -487,8 +509,9 @@ pub(super) fn print_abstraction(port: &PortDecl, out: &mut String) {
         out.push_str("        out.push(line);\n    }\n");
     }
     for r in &port.runs {
+        let (holes, id) = id_text(domain, &r.id_ty, "m.id");
         out.push_str(&format!(
-            "    for m in &s.{} {{\n        out.push(format!(\"mark {} {} {{}} {{}}\", m.id, m.step));\n    }}\n",
+            "    for m in &s.{} {{\n        out.push(format!(\"mark {} {} {holes} {{}}\", {id}, m.step));\n    }}\n",
             ident(&r.field),
             r.usecase,
             r.entity
@@ -498,11 +521,11 @@ pub(super) fn print_abstraction(port: &PortDecl, out: &mut String) {
         out.push_str(&format!("    for ev in &s.{} {{\n", ident(&ev.field)));
         for (field, tracked) in &ev.ids {
             if *tracked {
+                let (holes, id) =
+                    id_text(domain, &field.id_ty, &format!("ev.{}", ident(&field.name)));
                 out.push_str(&format!(
-                    "        out.push(format!(\"raised {} {} {{}}\", ev.{}));\n",
-                    ev.ty,
-                    field.entity,
-                    ident(&field.name)
+                    "        out.push(format!(\"raised {} {} {holes}\", {id}));\n",
+                    ev.ty, field.entity
                 ));
             }
         }
@@ -782,7 +805,20 @@ pub(super) fn params(m: &super::ir::PortMethod) -> Vec<String> {
 
 /// An expression that reads the next value of `conf_args` as `ty`, through the parser of the
 /// type: the harness meets the module at its boundary as a store would.
-fn parse(ty: &FieldType, nullable: bool) -> String {
+fn parse(domain: &DomainModel, ty: &FieldType, nullable: bool) -> String {
+    // The id of a key over several columns is one value: its columns, joined by `,`.
+    if let FieldType::Id(name) = ty {
+        if let Some(parts) = domain.id_parts(name) {
+            let fields: Vec<String> = parts
+                .iter()
+                .map(|f| format!("{}: {}", ident(&f.wire), parse(domain, &f.ty, f.nullable)))
+                .collect();
+            return format!(
+                "{{ let mut conf_args = conf_next(&mut conf_args)?.split(','); {name} {{ {} }} }}",
+                fields.join(", ")
+            );
+        }
+    }
     let value = |t: &str| -> String {
         match ty {
             FieldType::Scalar(Scalar::String) => format!("{t}.to_string()"),

@@ -1392,7 +1392,7 @@ export function runNew(parentFunction: Function, parentFunc: Func, parentMod: Mo
 
 // ── Commit: what a result writes ──
 
-/** One row a commit writes, only where the row is still what `expected` names: when it is not, the commit writes nothing and the call is NotEnabled. A put stores the row (inserts it when `expected` is absent, else updates it); a delete removes it. `id` is null for an entity with no one-column key. */
+/** One row a commit writes, only where the row is still what `expected` names: when it is not, the commit writes nothing and the call is NotEnabled. A put stores the row (inserts it when `expected` is absent, else updates it); a delete removes it. `id` is null for an entity with no primary key. */
 export type RowWrite =
   | Readonly<{ kind: "put"; entity: "Function"; id: FunctionId; row: Function; expected: ExpectedSource }>
   | Readonly<{ kind: "delete"; entity: "Function"; id: FunctionId; expected: ExpectedSource }>

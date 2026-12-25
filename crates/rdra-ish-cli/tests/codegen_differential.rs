@@ -1068,14 +1068,12 @@ fn rust_driver(d: &DomainModel) -> String {
                     o.name,
                     rs_ident(&o.name)
                 )),
-                OutKind::Deleted {
-                    id: Some((ty, _)), ..
-                } => pairs.push(format!(
+                OutKind::Deleted { id: Some(key), .. } => pairs.push(format!(
                     "(\"deleted.{}\", {})",
                     o.name,
                     rs_enc(
                         d,
-                        &FieldType::Id(ty.clone()),
+                        &FieldType::Id(key.ty.clone()),
                         false,
                         &format!("(&r.{})", rs_ident(&o.name))
                     )
@@ -1327,12 +1325,15 @@ fn go_driver(d: &DomainModel) -> String {
                 OutKind::Row { ty, .. } => {
                     pairs.push(format!("\"row.{}\": drvEnc{ty}(r.{field})", o.name))
                 }
-                OutKind::Deleted {
-                    id: Some((ty, _)), ..
-                } => pairs.push(format!(
+                OutKind::Deleted { id: Some(key), .. } => pairs.push(format!(
                     "\"deleted.{}\": {}",
                     o.name,
-                    go_enc(d, &FieldType::Id(ty.clone()), false, &format!("r.{field}"))
+                    go_enc(
+                        d,
+                        &FieldType::Id(key.ty.clone()),
+                        false,
+                        &format!("r.{field}")
+                    )
                 )),
                 OutKind::Deleted { id: None, .. } => {}
             }

@@ -15,7 +15,7 @@ pub mod replay;
 
 pub use mutants::{mutants, Mutant, MutantKind, Mutants};
 
-use std::collections::{BTreeSet, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 
 use rdra_ish_core::lifecycle::{
     ActionOrigin, Bounds, Caps, Domain, EntId, ParamRole, Scope, StateSlice, TransitionSystem,
@@ -25,8 +25,8 @@ use rdra_ish_core::SemanticModel;
 
 use super::ir::{
     Arg, ArgCheck, CallerDecl, CapabilityDecl, ContractDecl, DomainModel, EntryDecl, Field,
-    FieldType, FnDecl, InputType, OutKind, PortDecl, PortEntity, PortEvent, PortInput, PortMethod,
-    PortRun, Scalar, Track,
+    FieldType, FnDecl, InputType, OutKind, PortArg, PortDecl, PortEntity, PortEvent, PortInput,
+    PortMethod, PortRun, Scalar, Track,
 };
 use super::snake;
 use super::{type_ident, CodegenError, Names};
@@ -65,21 +65,21 @@ pub(super) fn port(
     for e in ts.entity_ids() {
         let entity = &ts.entity(e).id;
         let Some(id) = domain.ids.iter().find(|i| i.entity == *entity) else {
-            return Err(unsupported(format!(
-                "entity {entity} has no one-column primary key to name its rows by"
-            )));
+            let several = model
+                .entities
+                .iter()
+                .any(|(_, x)| x.id == *entity && x.primary_key.len() > 1);
+            return Err(unsupported(if several {
+                format!("entity {entity} has its state column in its primary key")
+            } else {
+                format!("entity {entity} has no primary key to name its rows by (mark its key columns @pk)")
+            }));
         };
         if id.repr == Scalar::Bool {
             return Err(unsupported(format!(
                 "entity {entity} has a Bool primary key"
             )));
         }
-        let pk = model
-            .entities
-            .iter()
-            .find(|(_, x)| x.id == *entity)
-            .map(|(_, x)| x.primary_key[0].clone())
-            .expect("an entity with an id type has a primary key");
         let (ty, columns) = match domain.sums.iter().find(|s| s.entity == *entity) {
             Some(sum) => (sum.row.clone(), sum.row_fields.clone()),
             None => {
@@ -91,11 +91,14 @@ pub(super) fn port(
                 (record.name.clone(), record.fields.clone())
             }
         };
-        let id_field = columns
-            .iter()
-            .find(|f| f.wire == pk)
-            .cloned()
-            .expect("the primary key is a column");
+        let key = domain
+            .row_key(entity, &columns)
+            .expect("the primary key is of columns");
+        if let Some((usecase, column)) = moves_key(domain, entity, &key) {
+            return Err(unsupported(format!(
+                "{usecase} writes {entity}.{column}, a column of its primary key"
+            )));
+        }
         let mut tracked = Vec::new();
         for field in &columns {
             if let Some(var) = column_var(ts, entity, &field.wire) {
@@ -113,7 +116,7 @@ pub(super) fn port(
             entity: entity.clone(),
             field: snake(entity),
             ty,
-            id: id_field,
+            key,
             columns,
             tracked,
         });
@@ -131,7 +134,7 @@ pub(super) fn port(
                     .entities
                     .iter()
                     .find(|p| p.entity == *entity)
-                    .map(|p| field_id_type(&p.id))
+                    .map(|p| p.key.ty.clone())
                     .expect("every entity of the system is in the port");
                 port.runs.push(PortRun {
                     name,
@@ -483,10 +486,49 @@ pub(crate) fn unimplemented_contract(contract: &str) -> String {
     format!("Unimplemented{contract}")
 }
 
-fn field_id_type(field: &Field) -> String {
-    match &field.ty {
-        FieldType::Id(name) => name.clone(),
-        _ => unreachable!("a primary key with an id type is typed by it"),
+/// The first use case that changes a column of `entity`'s key over several columns, and the
+/// column: a write names the row by the id it ends with, so it would not find the row.
+fn moves_key<'d>(
+    domain: &'d DomainModel,
+    entity: &str,
+    key: &'d super::ir::RowKey,
+) -> Option<(&'d str, &'d str)> {
+    if key.column().is_some() {
+        return None;
+    }
+    domain.fns.iter().find_map(|f| {
+        f.outputs.iter().find_map(|o| {
+            let OutKind::Row { fields, .. } = &o.kind else {
+                return None;
+            };
+            let source = f
+                .rows
+                .iter()
+                .position(|r| r.param == Some(o.param) && r.entity == entity)?;
+            let part = key.parts.iter().find(|p| {
+                !fields.iter().any(|(t, a)| {
+                    t.wire == p.wire
+                        && matches!(a, super::ir::Assigned::From { row, field, .. }
+                            if *row == source && field.wire == p.wire)
+                })
+            })?;
+            Some((f.usecase.as_str(), part.wire.as_str()))
+        })
+    })
+}
+
+/// The id types a call's argument `a` holds: its own, or an event's.
+pub(super) fn id_types<'d>(domain: &'d DomainModel, a: &PortArg<'d>) -> Vec<&'d str> {
+    match a {
+        PortArg::Id(a) => vec![a.ty.as_str()],
+        PortArg::Event(a) => domain
+            .events
+            .iter()
+            .filter(|e| e.name == a.ty)
+            .flat_map(|e| &e.fields)
+            .map(|f| f.id_ty.as_str())
+            .collect(),
+        PortArg::Input(_) | PortArg::Choice(_) => Vec::new(),
     }
 }
 
@@ -662,7 +704,7 @@ pub fn traces(
             act: act.index(),
             function: f.name.clone(),
             params: params.to_vec(),
-            args: cx.args(method, f, params, post),
+            args: cx.args(method, f, params, pre, post),
         });
     }
 
@@ -722,6 +764,23 @@ pub fn traces(
     };
     // A call on a row that does not exist is refused in any state, complete run or not.
     let mut absent = cx.absent_refusals(port, &out.one_row, &out.absent_id);
+    // Nor is a row found by a part of its key: once per action, in the first state that has one.
+    let mut near: BTreeMap<u32, Vec<Refused>> = BTreeMap::new();
+    let mut unmissed = out.one_row.clone();
+    for &s in &reached {
+        if unmissed.is_empty() {
+            break;
+        }
+        let misses = cx.near_misses(
+            port,
+            &mut unmissed,
+            &run.states.at(s as usize),
+            &out.absent_id,
+        );
+        if !misses.is_empty() {
+            near.insert(s, misses);
+        }
+    }
 
     // The walk: take a move not taken yet from where the trace is; when there is none, start
     // a new trace and follow the shortest path to a state that has one.
@@ -747,7 +806,8 @@ pub fn traces(
                   used: &mut BTreeSet<u32>| {
         used.insert(s);
         if visited.insert(s) {
-            for r in refusals(s, &mut out.untried) {
+            let misses = near.get(&s).into_iter().flatten().cloned();
+            for r in refusals(s, &mut out.untried).into_iter().chain(misses) {
                 out.refusals += 1;
                 *out.kinds.entry(r.kind).or_default() += 1;
                 let row = format!("X {} {}{}", r.kind, r.action, joined(&r.args));
@@ -1013,11 +1073,7 @@ fn first_id(domain: &DomainModel, ty: &str) -> String {
     let entity = domain
         .port
         .as_ref()
-        .and_then(|p| {
-            p.entities
-                .iter()
-                .find(|x| matches!(&x.id.ty, FieldType::Id(n) if n == ty))
-        })
+        .and_then(|p| p.entities.iter().find(|x| x.key.ty == ty))
         .map(|x| x.entity.clone())
         .unwrap_or_default();
     row_id(domain, &entity, 0)
@@ -1074,6 +1130,70 @@ impl<'a> Cx<'a> {
 }
 
 impl Cx<'_> {
+    /// The text of the id of entity `e`'s row at `slot` in `state`: [`Cx::id`], or for a key
+    /// over several columns the text of each, joined by `,`.
+    fn key(&self, e: EntId, slot: usize, state: &StateSlice) -> String {
+        let port = self.port_entity(&self.ts.entity(e).id);
+        match port.map(|p| &p.key) {
+            Some(key) if key.column().is_none() => key
+                .parts
+                .iter()
+                .map(|f| self.key_part(e, slot, f, state))
+                .collect::<Vec<_>>()
+                .join(","),
+            _ => self.id(e, slot),
+        }
+    }
+
+    /// The value of `field`, a column of a key over several, in entity `e`'s row at `slot`:
+    /// what the state holds of a column the system tracks, else a value of the slot's own.
+    fn key_part(&self, e: EntId, slot: usize, field: &Field, state: &StateSlice) -> String {
+        let owner = owner_var(self.model, self.ts, e, &field.wire);
+        // A deleted row's mark or raise names it still: the traces have one parent to name.
+        if let (Some(var), false) = (owner, state.is_present(self.ts, e, slot)) {
+            if let VarKind::Owner { parent, .. } = &self.ts.var(var).kind {
+                return self.id(*parent, 0);
+            }
+        }
+        let tracked =
+            owner.is_some() || column_var(self.ts, &self.ts.entity(e).id, &field.wire).is_some();
+        match field.ty {
+            FieldType::Scalar(Scalar::Int | Scalar::String | Scalar::Money | Scalar::Decimal)
+                if !tracked =>
+            {
+                self.id(e, slot)
+            }
+            _ => self.concrete(e, slot, field, false, state),
+        }
+    }
+
+    /// A value of `field`, a column of a key over several, that no row has, `absent` being a
+    /// number none has; `None` for a type whose every value a row may have.
+    fn absent_part(field: &Field, absent: &str) -> Option<String> {
+        match field.ty {
+            FieldType::Scalar(Scalar::Int | Scalar::String | Scalar::Money | Scalar::Decimal)
+            | FieldType::Id(_) => Some(absent.to_string()),
+            _ => None,
+        }
+    }
+
+    /// The text of an id no row of entity `e` has, `absent` being a number none has.
+    fn absent_key(&self, e: EntId, absent: &str) -> String {
+        let port = self.port_entity(&self.ts.entity(e).id);
+        match port.map(|p| &p.key) {
+            Some(key) if key.column().is_none() => key
+                .parts
+                .iter()
+                .map(|f| {
+                    Self::absent_part(f, absent)
+                        .unwrap_or_else(|| default_value(self.domain, &f.ty))
+                })
+                .collect::<Vec<_>>()
+                .join(","),
+            _ => absent.to_string(),
+        }
+    }
+
     /// The text of the id of entity `e`'s row at `slot` ([`row_id`]).
     fn id(&self, e: EntId, slot: usize) -> String {
         match self.rename.get(e.index()) {
@@ -1157,7 +1277,14 @@ impl Cx<'_> {
 
     /// The call's arguments, in the port method's order: what makes the function write what
     /// the move wrote.
-    fn args(&self, m: &PortMethod, f: &FnDecl, params: &[u8], post: &StateSlice) -> Vec<String> {
+    fn args(
+        &self,
+        m: &PortMethod,
+        f: &FnDecl,
+        params: &[u8],
+        pre: &StateSlice,
+        post: &StateSlice,
+    ) -> Vec<String> {
         let ts = self.ts;
         let act = ts
             .actions()
@@ -1167,13 +1294,17 @@ impl Cx<'_> {
         let mut args = Vec::new();
         for r in &f.rows {
             let p = r.param.expect("a function row binds a param");
-            args.push(self.id(act.params[p].entity, usize::from(params[p])));
+            args.push(self.key(act.params[p].entity, usize::from(params[p]), pre));
         }
         for mk in &f.marks_in {
-            args.push(self.id(act.params[mk.param].entity, usize::from(params[mk.param])));
+            args.push(self.key(
+                act.params[mk.param].entity,
+                usize::from(params[mk.param]),
+                pre,
+            ));
         }
         if let Some(ev) = &f.event_in {
-            args.extend(self.event_ids(&ev.ty, act, params));
+            args.extend(self.event_ids(&ev.ty, act, params, &|e, s| self.key(e, s, pre)));
         }
         for input in &m.inputs {
             let value = f
@@ -1194,12 +1325,13 @@ impl Cx<'_> {
         args
     }
 
-    /// The ids of an event value: each field names the action's row of its entity.
+    /// The ids of an event value, by `key`: each field names the action's row of its entity.
     fn event_ids(
         &self,
         ty: &str,
         act: &rdra_ish_core::lifecycle::Action,
         params: &[u8],
+        key: &dyn Fn(EntId, usize) -> String,
     ) -> Vec<String> {
         let event = self
             .domain
@@ -1216,7 +1348,7 @@ impl Cx<'_> {
                     .position(|p| self.ts.entity(p.entity).id == field.entity)
                     .map_or_else(
                         || row_id(self.domain, &field.entity, 0),
-                        |p| self.id(act.params[p].entity, usize::from(params[p])),
+                        |p| key(act.params[p].entity, usize::from(params[p])),
                     )
             })
             .collect()
@@ -1244,8 +1376,11 @@ impl Cx<'_> {
                 if !matches!(assigned, super::ir::Assigned::Input { input: k, .. } if *k == i) {
                     continue;
                 }
-                if target.wire == port.id.wire {
-                    return Some(self.id(e, slot));
+                if port.key.has(&target.wire) {
+                    return Some(match port.key.column() {
+                        Some(_) => self.id(e, slot),
+                        None => self.key_part(e, slot, target, post),
+                    });
                 }
                 return Some(self.concrete(e, slot, target, input.nullable, post));
             }
@@ -1370,8 +1505,11 @@ impl Cx<'_> {
                     let required = variant.is_some_and(|v| {
                         v.fields.iter().any(|f| f.wire == field.wire && !f.nullable)
                     });
-                    let value = if field.wire == p.id.wire {
-                        self.id(e, slot)
+                    let value = if p.key.has(&field.wire) {
+                        match p.key.column() {
+                            Some(_) => self.id(e, slot),
+                            None => self.key_part(e, slot, field, state),
+                        }
                     } else {
                         let v = self.concrete(e, slot, field, field.nullable && !required, state);
                         let v = if v == "~" && required {
@@ -1415,7 +1553,7 @@ impl Cx<'_> {
                 if !state.is_present(ts, e, slot) {
                     continue;
                 }
-                let mut line = format!("{} {}", p.entity, self.id(e, slot));
+                let mut line = format!("{} {}", p.entity, self.key(e, slot, state));
                 for (field, how) in &p.tracked {
                     let value = match how {
                         Track::Presence => {
@@ -1451,7 +1589,7 @@ impl Cx<'_> {
                         "mark {} {} {} {}",
                         r.usecase,
                         r.entity,
-                        self.id(e, slot),
+                        self.key(e, slot, state),
                         v.0
                     ));
                 }
@@ -1474,7 +1612,7 @@ impl Cx<'_> {
                             "raised {} {} {}",
                             ev.ty,
                             field.entity,
-                            self.id(e, slot)
+                            self.key(e, slot, state)
                         ));
                     }
                 }
@@ -1567,6 +1705,14 @@ impl Cx<'_> {
                 let slots: Vec<u8> = match p.role {
                     ParamRole::New => (0..ts.slots(p.entity))
                         .find(|s| !state.is_present(ts, p.entity, *s))
+                        // A deleted row's slot is not taken again, so the model has no move here.
+                        // An id over several columns names a fact (this student, this course)
+                        // that may hold again, so that a service takes it is no fault.
+                        .filter(|s| {
+                            self.port_entity(&ts.entity(p.entity).id)
+                                .is_none_or(|x| x.key.column().is_some())
+                                || state.get(ts, ts.entity(p.entity).exists, *s) == Value::ABSENT
+                        })
                         .map(slot8)
                         .into_iter()
                         .collect(),
@@ -1611,7 +1757,9 @@ impl Cx<'_> {
                     kind,
                     conditions,
                     action: m.action.clone(),
-                    args: self.refused_args(m, first, action, &params),
+                    args: self.refused_args(m, first, action, &params, &|e, slot| {
+                        self.key(e, slot, state)
+                    }),
                 });
             }
         }
@@ -1637,19 +1785,8 @@ impl Cx<'_> {
             else {
                 continue;
             };
-            let present = self.id(action.params[0].entity, 0);
-            let args = self
-                .refused_args(m, first, action, &[0])
-                .into_iter()
-                .enumerate()
-                .map(|(i, a)| {
-                    if i < first.rows.len() && a == present {
-                        absent.to_string()
-                    } else {
-                        a
-                    }
-                })
-                .collect();
+            let args =
+                self.refused_args(m, first, action, &[0], &|e, _| self.absent_key(e, absent));
             out.push(Refused {
                 kind: "NotFound",
                 conditions: Vec::new(),
@@ -1660,8 +1797,69 @@ impl Cx<'_> {
         out
     }
 
+    /// The calls that name a row of `state` by all but one column of its key over several, one
+    /// per action still in `actions` and per such column, refused with `NotFound`. An action
+    /// tried here leaves `actions`, and so does one that has none to try in any state.
+    fn near_misses(
+        &self,
+        port: &PortDecl,
+        actions: &mut Vec<String>,
+        state: &StateSlice,
+        absent: &str,
+    ) -> Vec<Refused> {
+        let mut out = Vec::new();
+        actions.retain(|name| {
+            let action = self.ts.actions().iter().find(|a| a.name == *name);
+            let method = port.methods.iter().find(|m| m.action == *name);
+            let first = self
+                .domain
+                .fns
+                .iter()
+                .find(|f| f.action == *name && f.marks_in.is_empty() && f.event_in.is_none());
+            let (Some(action), Some(method), Some(first)) = (action, method, first) else {
+                return false;
+            };
+            let e = action.params[0].entity;
+            let key = match self.port_entity(&self.ts.entity(e).id) {
+                Some(p) if p.key.column().is_none() => &p.key,
+                _ => return false,
+            };
+            let Some(slot) = (0..self.ts.slots(e)).find(|s| state.is_present(self.ts, e, *s))
+            else {
+                return true;
+            };
+            for (missed, field) in key.parts.iter().enumerate() {
+                let Some(other) = Self::absent_part(field, absent) else {
+                    continue;
+                };
+                let id = key
+                    .parts
+                    .iter()
+                    .enumerate()
+                    .map(|(i, f)| {
+                        if i == missed {
+                            other.clone()
+                        } else {
+                            self.key_part(e, slot, f, state)
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join(",");
+                out.push(Refused {
+                    kind: "NotFound",
+                    conditions: Vec::new(),
+                    action: name.clone(),
+                    args: self
+                        .refused_args(method, first, action, &[slot8(slot)], &|_, _| id.clone()),
+                });
+            }
+            false
+        });
+        out
+    }
+
     /// The arguments of a refused call of `m` at `params`, laid out as `first` takes them:
-    /// the rows' ids, the event's, the id of the row it creates, and the first value of
+    /// the rows' ids (`key`), the event's, the id of the row it creates, and the first value of
     /// every other input and choice.
     fn refused_args(
         &self,
@@ -1669,20 +1867,21 @@ impl Cx<'_> {
         first: &FnDecl,
         action: &rdra_ish_core::lifecycle::Action,
         params: &[u8],
+        key: &dyn Fn(EntId, usize) -> String,
     ) -> Vec<String> {
         let mut args = Vec::new();
         for r in &first.rows {
             let p = r.param.expect("a function row binds a param");
-            args.push(self.id(action.params[p].entity, usize::from(params[p])));
+            args.push(key(action.params[p].entity, usize::from(params[p])));
         }
         for mk in &first.marks_in {
-            args.push(self.id(
+            args.push(key(
                 action.params[mk.param].entity,
                 usize::from(params[mk.param]),
             ));
         }
         if let Some(ev) = &first.event_in {
-            args.extend(self.event_ids(&ev.ty, action, params));
+            args.extend(self.event_ids(&ev.ty, action, params, key));
         }
         for input in &m.inputs {
             let created = first
@@ -1732,7 +1931,9 @@ impl Cx<'_> {
             fields
                 .iter()
                 .any(|(target, assigned)| {
-                    target.wire == port.id.wire
+                    port.key.has(&target.wire)
+                        && (port.key.column().is_some()
+                            || matches!(target.ty, FieldType::Scalar(Scalar::Int | Scalar::String)))
                         && matches!(assigned, super::ir::Assigned::Input { input: k, .. } if *k == i)
                 })
                 .then(|| self.id(action.params[o.param].entity, usize::from(params[o.param])))
@@ -1855,6 +2056,7 @@ const SEEDED: usize = 16;
 const BINDINGS: usize = 64;
 
 /// A call the model refuses, and the kind of refusal the functions give.
+#[derive(Clone)]
 struct Refused {
     kind: &'static str,
     /// For `Rejected`: the conditions that do not hold.

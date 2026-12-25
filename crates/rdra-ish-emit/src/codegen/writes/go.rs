@@ -3,7 +3,7 @@
 //! result and outcome with the interface `Committable`, and the helper `CommitWrites` over a
 //! `CommitStore`.
 
-use super::super::go::{struct_decl, Line};
+use super::super::go::{key_of, struct_decl, Line};
 use super::super::ir::{DomainModel, OutKind};
 use super::super::{string_literal, type_ident};
 use super::{items, model, name, Item};
@@ -40,7 +40,11 @@ pub(in crate::codegen) fn print(domain: &DomainModel, out: &mut String) {
     out.push_str(&format!(
         "// {stored_id} is the id of a row of any entity: its type names the entity.\ntype {stored_id} interface {{\n\tisStoredId()\n}}\n\n"
     ));
-    let mut ids: Vec<&str> = m.stored.iter().filter_map(|s| s.key.map(|k| k.0)).collect();
+    let mut ids: Vec<&str> = m
+        .stored
+        .iter()
+        .filter_map(|s| s.key.as_ref().map(|k| k.ty.as_str()))
+        .collect();
     ids.dedup();
     for id in ids {
         out.push_str(&format!("func ({id}) isStoredId() {{}}\n\n"));
@@ -54,7 +58,7 @@ pub(in crate::codegen) fn print(domain: &DomainModel, out: &mut String) {
         &[
             Line::Comment("Entity is the entity of the row, as the model names it.".into()),
             Line::Cells(vec!["Entity".into(), "string".into()]),
-            Line::Comment("Id is the row's id: nil when the entity has no one-column key.".into()),
+            Line::Comment("Id is the row's id: nil when the entity has no primary key.".into()),
             Line::Cells(vec!["Id".into(), stored_id.clone()]),
             Line::Comment("Row is the row to store: nil for a delete.".into()),
             Line::Cells(vec!["Row".into(), stored_row.clone()]),
@@ -138,7 +142,10 @@ pub(in crate::codegen) fn print(domain: &DomainModel, out: &mut String) {
                     lets.push_str(&format!("\t{local} := {row}\n"));
                     let id = s
                         .key
-                        .map(|(_, k)| format!("Id: {local}.{}, ", k.pascal))
+                        .as_ref()
+                        .map(|k| {
+                            format!("Id: {}, ", key_of(k, |f| format!("{local}.{}", f.pascal)))
+                        })
                         .unwrap_or_default();
                     rows.push(format!(
                         "{{Entity: {}, {id}Row: {local}, Expected: r.{}}}",

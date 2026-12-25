@@ -6,7 +6,7 @@
 //! `Error` shadows nothing.
 
 use super::ir::{
-    DomainModel, Field, FieldType, FnDecl, InputType, RecordKind, Scalar, UseCaseErrorDecl,
+    DomainModel, Field, FieldType, FnDecl, InputType, RecordKind, RowKey, Scalar, UseCaseErrorDecl,
 };
 use super::{header_lines, obligation_lines, one_line, string_literal, Options};
 use rdra_ish_core::model::SetValue;
@@ -63,7 +63,7 @@ pub(super) fn print(
         out.push_str("// ── Ids ──\n\n");
     }
     for id in &domain.ids {
-        print_id(id, serde, &mut out);
+        print_id(domain, id, serde, &mut out);
     }
 
     if !domain.enums.is_empty() {
@@ -268,7 +268,72 @@ impl {FMT}::Display for {name} {{
     ));
 }
 
-fn print_id(id: &super::ir::IdDecl, serde: bool, out: &mut String) {
+/// The id of a key over several columns: a struct of them.
+fn print_key(domain: &DomainModel, id: &super::ir::IdDecl, serde: bool, out: &mut String) {
+    out.push_str(&doc(
+        &[format!(
+            "The id of entity {}: the columns of its primary key.",
+            id.entity
+        )],
+        "",
+    ));
+    let copy = if is_copy(domain, &FieldType::Id(id.name.clone())) {
+        "Copy, "
+    } else {
+        ""
+    };
+    out.push_str(&derive(
+        &format!("Debug, Clone, {copy}PartialEq, Eq, Hash"),
+        serde,
+    ));
+    out.push_str(&allow_names(&id.parts));
+    out.push_str(&format!("pub struct {} {{\n", id.name));
+    for field in &id.parts {
+        out.push_str(&field_doc(field, "    "));
+        out.push_str(&serde_rename(&field.wire, serde));
+        out.push_str(&format!(
+            "    pub {}: {},\n",
+            ident(&field.wire),
+            typed(field)
+        ));
+    }
+    out.push_str("}\n\n");
+}
+
+/// The id `key` of a row whose fields `read` reads: its key column, or a literal of the key's
+/// struct.
+pub(super) fn key_of(key: &RowKey, read: impl Fn(&Field) -> String) -> String {
+    key.column().map_or_else(
+        || {
+            let parts: Vec<String> = key
+                .parts
+                .iter()
+                .map(|f| format!("{}: {}", ident(&f.wire), read(f)))
+                .collect();
+            format!("{} {{ {} }}", key.ty, parts.join(", "))
+        },
+        &read,
+    )
+}
+
+/// Whether the id `key` of the row at `place` is not the id at `id`.
+fn key_differs(key: &RowKey, place: &str, id: &str) -> String {
+    let read = |f: &Field| format!("{place}.{}", ident(&f.name));
+    match key.column() {
+        Some(f) => format!("{} != {id}", read(f)),
+        None => key
+            .parts
+            .iter()
+            .map(|f| format!("{} != {id}.{}", read(f), ident(&f.wire)))
+            .collect::<Vec<_>>()
+            .join(" || "),
+    }
+}
+
+fn print_id(domain: &DomainModel, id: &super::ir::IdDecl, serde: bool, out: &mut String) {
+    if !id.parts.is_empty() {
+        return print_key(domain, id, serde, out);
+    }
     let name = &id.name;
     let repr = scalar(id.repr);
     let copy = matches!(id.repr, Scalar::Int | Scalar::Bool);
@@ -914,12 +979,15 @@ pub(super) fn is_copy(domain: &DomainModel, ty: &FieldType) -> bool {
             .ids
             .iter()
             .find(|i| i.name == *name)
-            .is_some_and(|i| matches!(i.repr, Scalar::Int | Scalar::Bool)),
+            .is_some_and(|i| match i.parts.as_slice() {
+                [] => matches!(i.repr, Scalar::Int | Scalar::Bool),
+                parts => parts.iter().all(|f| is_copy(domain, &f.ty)),
+            }),
     }
 }
 
 /// `.clone()` after a place of type `ty` that is not `Copy`.
-fn clone_of(domain: &DomainModel, ty: &FieldType) -> &'static str {
+pub(super) fn clone_of(domain: &DomainModel, ty: &FieldType) -> &'static str {
     if is_copy(domain, ty) {
         ""
     } else {
@@ -1064,12 +1132,11 @@ fn print_result(f: &FnDecl, out: &mut String) {
                 o.name,
                 ident(&o.name)
             )),
-            OutKind::Deleted {
-                id: Some((ty, _)), ..
-            } => out.push_str(&format!(
-                "    /// The id of the row `{}` to delete.\n    pub {}: {ty},\n",
+            OutKind::Deleted { id: Some(key), .. } => out.push_str(&format!(
+                "    /// The id of the row `{}` to delete.\n    pub {}: {},\n",
                 o.name,
-                ident(&o.name)
+                ident(&o.name),
+                key.ty
             )),
             OutKind::Deleted { id: None, .. } => {}
         }
@@ -1136,7 +1203,7 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
             }
             ArgCheck::EventRow {
                 row: r,
-                field,
+                key,
                 event_field,
                 message,
             } => {
@@ -1145,26 +1212,20 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
                     .as_ref()
                     .map_or_else(String::new, |e| ident(&e.name));
                 (
-                    format!(
-                        "{}.{} != {ev}.{}",
-                        row(*r),
-                        ident(&field.name),
-                        ident(event_field)
-                    ),
+                    key_differs(key, &row(*r), &format!("{ev}.{}", ident(event_field))),
                     message,
                 )
             }
             ArgCheck::MarkRow {
                 row: r,
-                field,
+                key,
                 mark,
                 message,
             } => (
-                format!(
-                    "{}.{} != {}.id",
-                    row(*r),
-                    ident(&field.name),
-                    ident(&f.marks_in[*mark].name)
+                key_differs(
+                    key,
+                    &row(*r),
+                    &format!("{}.id", ident(&f.marks_in[*mark].name)),
                 ),
                 message,
             ),
@@ -1191,7 +1252,7 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
                 c.site.as_ref().map_or(format!("{OPTION}::None"), |s| format!("{OPTION}::Some({})", string_literal(s)))
             ));
     }
-    let source = |s: &super::ir::MarkSource| match s {
+    let part = |s: &super::ir::MarkSource| match s {
         super::ir::MarkSource::Row { row: r, field } => {
             format!(
                 "{}.{}{}",
@@ -1215,6 +1276,18 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
                 clone_of(domain, &mark_id(domain, &m.ty))
             )
         }
+        super::ir::MarkSource::Lit { lit, ty } => lit_rust(lit, ty),
+        super::ir::MarkSource::Key { .. } => unreachable!("a column of a key is no key"),
+    };
+    let source = |s: &super::ir::MarkSource| match s {
+        super::ir::MarkSource::Key { ty, parts } => {
+            let parts: Vec<String> = parts
+                .iter()
+                .map(|(f, s)| init(&ident(&f.wire), &part(s)))
+                .collect();
+            format!("{ty} {{ {} }}", parts.join(", "))
+        }
+        one => part(one),
     };
     // The marks first: the result below moves the rows' fields.
     for m in &f.marks_out {
@@ -1376,13 +1449,12 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
             }
             OutKind::Deleted {
                 row: r,
-                id: Some((_, field)),
+                id: Some(key),
             } => {
                 result.push_str(&format!(
-                    "        {}: {}.{},\n",
+                    "        {}: {},\n",
                     ident(&o.name),
-                    row(*r),
-                    ident(&field.name)
+                    key_of(key, |f| format!("{}.{}", row(*r), ident(&f.name)))
                 ));
             }
             OutKind::Deleted { id: None, .. } => {}

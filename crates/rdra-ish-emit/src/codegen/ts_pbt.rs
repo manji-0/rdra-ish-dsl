@@ -33,6 +33,9 @@ pub fn generate(domain: &DomainModel, module: &str, replay: &str) -> Result<Pbt,
             "--pbt needs the conformance harness (--conformance)".to_string()
         ]);
     };
+    if let Some(entity) = domain.composite_key() {
+        return Err(vec![composite(entity)]);
+    }
     let left_out = unsupported(domain, port);
     if port
         .methods
@@ -76,7 +79,7 @@ pub fn generate(domain: &DomainModel, module: &str, replay: &str) -> Result<Pbt,
     }
     print_model(domain, port, &skip, &mut out);
     print_actions(domain, port, &skip, &mut out);
-    print_abstract(port, &mut out);
+    print_abstract(domain, port, &mut out);
     out.push_str(RUNTIME);
     Ok(Pbt {
         text: out,
@@ -131,6 +134,12 @@ if ($report.failure === null) {{
         env = string_literal(conformance::TRACES_ENV),
         traces = string_literal(traces),
     )
+}
+
+/// Why a model with a key over several columns gets no property test: the model port names a
+/// row by one value.
+pub(super) fn composite(entity: &str) -> String {
+    format!("the primary key of entity {entity} is over several columns, which --pbt does not cover yet")
 }
 
 /// The actions the model port cannot run, with why: a list of related rows of a type no
@@ -224,7 +233,7 @@ pub(super) fn created_entity<'a>(
                 .is_some_and(|i| {
                     f.outputs.iter().any(|o| {
                         matches!(&o.kind, OutKind::Row { fields, .. }
-                        if fields.iter().any(|(t, a)| t.wire == e.id.wire
+                        if fields.iter().any(|(t, a)| t.wire == e.key.only().wire
                             && matches!(a, Assigned::Input { input: k, .. } if *k == i)))
                     })
                 })
@@ -288,7 +297,7 @@ fn print_model(
             "      {}: new Map(s.{}.map((r) => [r.{}, r as unknown as $Row])),\n",
             string_literal(&e.entity),
             super::ts::property(&e.field),
-            super::ts::property(&e.id.wire)
+            super::ts::property(&e.key.only().wire)
         ));
     }
     out.push_str("    };\n    this.ev = {\n");
@@ -738,9 +747,9 @@ pub(super) fn scalar_values(domain: &DomainModel, ty: &FieldType) -> Vec<String>
 }
 
 /// `$abstract`: the store as the traces spell a state, as `conform` abstracts it.
-fn print_abstract(port: &PortDecl, out: &mut String) {
+fn print_abstract(domain: &DomainModel, port: &PortDecl, out: &mut String) {
     let mut text = String::new();
-    super::ts_port::print_abstraction(port, &mut text);
+    super::ts_port::print_abstraction(domain, port, &mut text);
     out.push_str(&text.replace("(s: StoreSnapshot)", "(s: d.StoreSnapshot)"));
     out.push_str("function $abstract(s: d.StoreSnapshot): string[] {\n  return [...new Set($confAbstract(s))].sort();\n}\n\n");
 }

@@ -472,11 +472,11 @@ fn ent(ts: &TransitionSystem, domain: &DomainModel, eid: EntId) -> Result<Ent, V
     let id_ty = domain
         .ids
         .iter()
-        .find(|i| i.entity == d.id)
+        .find(|i| i.entity == d.id && i.parts.is_empty())
         .map(|i| i.name.clone());
     let Some(id_ty) = id_ty else {
         return Err(vec![format!(
-            "{}: an entity with no one-column id is not covered",
+            "{}: an entity with no one-column key is not covered",
             d.id
         )]);
     };

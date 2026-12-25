@@ -2,8 +2,8 @@
 //! `RaisedEvent`, `Writes`, the trait `IntoWrites` on every result and outcome, and the helper
 //! `commit_writes` over a `CommitStore`.
 
-use super::super::ir::DomainModel;
-use super::super::rust::{ident, is_copy, OPTION, RESULT};
+use super::super::ir::{DomainModel, Field};
+use super::super::rust::{clone_of, ident, key_of, OPTION, RESULT};
 use super::super::string_literal;
 use super::{items, model, name, Item};
 
@@ -61,14 +61,15 @@ fn print_part(domain: &DomainModel, out: &mut String) {
     );
     out.push_str(&format!("pub enum {stored_id} {{\n"));
     for s in &m.stored {
-        match s.key {
-            Some((ty, _)) => out.push_str(&format!(
-                "    /// An id of {}.\n    {}({ty}),\n",
+        match &s.key {
+            Some(key) => out.push_str(&format!(
+                "    /// An id of {}.\n    {}({}),\n",
                 s.entity,
-                case(s)
+                case(s),
+                key.ty
             )),
             None => out.push_str(&format!(
-                "    /// A row of {}: it has no one-column key, so no id names it.\n    {},\n",
+                "    /// A row of {}: it has no primary key, so no id names it.\n    {},\n",
                 s.entity,
                 case(s)
             )),
@@ -184,18 +185,12 @@ fn print_part(domain: &DomainModel, out: &mut String) {
                         None => value,
                     };
                     lets.push_str(&format!("        let {local} = {row};\n"));
-                    let id = match s.key {
-                        Some((_, key)) => {
-                            let clone = if is_copy(domain, &key.ty) {
-                                ""
-                            } else {
-                                ".clone()"
+                    let id = match &s.key {
+                        Some(key) => {
+                            let read = |f: &Field| {
+                                format!("{local}.{}{}", ident(&f.wire), clone_of(domain, &f.ty))
                             };
-                            format!(
-                                "{stored_id}::{}({local}.{}{clone})",
-                                case(s),
-                                ident(&key.wire)
-                            )
+                            format!("{stored_id}::{}({})", case(s), key_of(key, read))
                         }
                         None => format!("{stored_id}::{}", case(s)),
                     };
@@ -211,7 +206,7 @@ fn print_part(domain: &DomainModel, out: &mut String) {
                     stored,
                 } => {
                     let s = &m.stored[stored];
-                    let id = match (&field, s.key) {
+                    let id = match (&field, &s.key) {
                         (Some(field), Some(_)) => {
                             format!("{stored_id}::{}(self.{})", case(s), ident(field))
                         }

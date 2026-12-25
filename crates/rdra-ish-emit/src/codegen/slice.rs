@@ -6,7 +6,9 @@ use rdra_ish_core::tx::infer_usecase_transactions;
 use rdra_ish_core::{reachable_from_bucs, reachable_from_events, SemanticModel};
 use rdra_ish_syntax::ast::Kind;
 
-use super::ir::{DomainModel, FieldType, FnDecl, InputType, Obligation, OutKind, RecordKind};
+use super::ir::{
+    DomainModel, FieldType, FnDecl, InputType, Obligation, OutKind, RecordKind, RowKey,
+};
 
 /// Roots of a JSON projection. IDs are model identifiers, not generated type names.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -239,6 +241,7 @@ fn close_types<'a>(
             if entities.contains(id.entity.as_str()) || names.contains(id.name.as_str()) {
                 entities.insert(&id.entity);
                 names.insert(&id.name);
+                names.extend(id.parts.iter().filter_map(|f| reference(&f.ty)));
             }
         }
         for record in &domain.records {
@@ -279,7 +282,8 @@ pub(super) fn result_fields(f: &FnDecl) -> impl Iterator<Item = (Cow<'_, str>, &
             let ty = match &out.kind {
                 OutKind::Row { ty, .. }
                 | OutKind::Deleted {
-                    id: Some((ty, _)), ..
+                    id: Some(RowKey { ty, .. }),
+                    ..
                 } => ty.as_str(),
                 OutKind::Deleted { id: None, .. } => return None,
             };

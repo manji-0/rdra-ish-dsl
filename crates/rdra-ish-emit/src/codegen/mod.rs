@@ -699,6 +699,7 @@ pub fn build_for(
             name,
             entity: entity.id.clone(),
             repr,
+            parts: Vec::new(),
         });
     }
 
@@ -772,6 +773,46 @@ pub fn build_for(
             format!("the kind of {entity}"),
         )?;
         domain.sums.push(sum(kind));
+    }
+
+    // The ids of keys over several columns, whose parts are columns of the row type. An
+    // `<Entity>Id` the model declares itself keeps its name.
+    for (_, entity) in &model.entities {
+        if entity.primary_key.len() < 2 {
+            continue;
+        }
+        let sum = domain.sums.iter().find(|s| s.entity == entity.id);
+        // A state type holds its state column in its type, so no id could read it there.
+        if sum.is_some_and(|s| entity.primary_key.contains(&s.tag.wire)) {
+            continue;
+        }
+        let fields = sum.map(|s| &s.row_fields).or_else(|| {
+            domain
+                .records
+                .iter()
+                .find(|r| r.id == entity.id && r.kind == RecordKind::Entity)
+                .map(|r| &r.fields)
+        });
+        let Some(parts) = entity
+            .primary_key
+            .iter()
+            .map(|c| fields?.iter().find(|f| f.wire == *c).cloned())
+            .collect::<Option<Vec<_>>>()
+        else {
+            continue;
+        };
+        let base = type_ident(&entity.id);
+        let name = claim_first(
+            &mut names,
+            [format!("{base}Id"), format!("{base}Key")],
+            format!("the id of entity {}", entity.id),
+        )?;
+        domain.ids.push(IdDecl {
+            name,
+            entity: entity.id.clone(),
+            repr: Scalar::String,
+            parts,
+        });
     }
 
     domain.obligations = obligations(model, site);

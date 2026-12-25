@@ -1,0 +1,65 @@
+// Fixture of tests/codegen_composite_key.rs: entities whose primary key is over several columns.
+// Enrollment's is its two foreign keys, and it has states: events are raised on it when it is
+// created and when it is dropped, and Certify runs on it as two transactions linked by a run
+// mark. Slot's key mixes a foreign key with an Enum, an Int and a String the model does not
+// track, and it is a record.
+entity Student "Student" { id: Int @pk }
+entity Course "Course" {
+  code: String @pk
+  status: Enum(open, closed) @default(open)
+}
+entity Enrollment "Enrollment" {
+  student_id: Int
+  course_id: String
+  status: Enum(active, dropped, archived, certified) @default(active)
+  greeting: String @null
+  @pk(student_id, course_id)
+}
+entity Slot "Slot" {
+  course_id: String
+  day: Enum(mon, tue)
+  no: Int
+  room: String
+  note: String @null
+  @pk(course_id, day, no, room)
+}
+entity Certificate "Certificate" { id: Int @pk }
+relate(Enrollment, Student, N:1).key(student_id)
+relate(Enrollment, Course, N:1).key(course_id)
+relate(Slot, Course, N:1).key(course_id)
+usecase AddStudent "Add a student"
+usecase OpenCourse "Open a course"
+usecase Close "Close a course"
+usecase Enroll "Enroll a student"
+usecase Greet "Greet the student"
+usecase Drop "Drop the course"
+usecase Archive "Archive a dropped enrollment"
+usecase Certify "Certify an enrollment"
+usecase Withdraw "Withdraw"
+usecase Book "Book a slot"
+usecase Note "Note on a slot"
+usecase Cancel "Cancel a slot"
+api EnrollmentApi "enrollment API"
+api CertificateApi "certificate API"
+event EvEnrolled "enrolled"
+event EvDropped "dropped"
+creates(AddStudent, Student)
+creates(OpenCourse, Course)
+transitions(Close, Course.status, open -> closed)
+creates(Enroll, Enrollment)
+raises(Enroll, EvEnrolled)
+triggers(EvEnrolled, Greet)
+sets(Greet, Enrollment.greeting == present)
+transitions(Drop, Enrollment.status, active -> dropped)
+raises(Drop, EvDropped)
+triggers(EvDropped, Archive)
+transitions(Archive, Enrollment.status, dropped -> archived)
+invokes(Certify, EnrollmentApi)
+updates(EnrollmentApi, Enrollment)
+transitions(Certify, Enrollment.status, active -> certified)
+invokes(Certify, CertificateApi)
+creates(CertificateApi, Certificate)
+deletes(Withdraw, Enrollment)
+creates(Book, Slot)
+sets(Note, Slot.note == present)
+deletes(Cancel, Slot)

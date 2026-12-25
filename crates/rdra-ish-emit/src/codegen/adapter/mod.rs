@@ -173,6 +173,11 @@ pub(super) fn decl(domain: &DomainModel) -> Result<Adapter, CodegenError> {
             "the adapter drives the conformance traces: generate it with them".to_string(),
         )
     })?;
+    if let Some(entity) = domain.composite_key() {
+        return Err(CodegenError::Conformance(format!(
+            "the primary key of entity {entity} is over several columns, which the model adapter does not cover yet"
+        )));
+    }
     let mut names = Names::default();
     for name in FIXED {
         names.claim(name.to_string(), "the model adapter".to_string())?;
@@ -240,7 +245,7 @@ pub(super) fn decl(domain: &DomainModel) -> Result<Adapter, CodegenError> {
             .columns
             .iter()
             .map(|c| {
-                if c.wire == e.id.wire {
+                if c.wire == e.key.only().wire {
                     RowToken::Id
                 } else if let Some(i) = tracked.iter().position(|t| t.wire == c.wire) {
                     RowToken::Tracked(i)
@@ -259,8 +264,8 @@ pub(super) fn decl(domain: &DomainModel) -> Result<Adapter, CodegenError> {
                 format!("the tracked columns of {}", e.entity),
             )?,
             id: AdColumn {
-                wire: e.id.wire.clone(),
-                val: val_of(&e.id.ty, &mut names)?,
+                wire: e.key.only().wire.clone(),
+                val: val_of(&e.key.only().ty, &mut names)?,
                 presence: false,
                 nullable: false,
             },

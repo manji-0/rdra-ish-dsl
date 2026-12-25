@@ -131,7 +131,10 @@ suffix `2`, `3`, and so on.
   **Properties**, with `& { readonly __brand: "<Entity>Id" }`. For example, an `Int` key gives
   `number & { readonly __brand: "OrderId" }`. It has the companion of a scalar: `is` and
   `parse`, which takes a safe integer for an `Int` key and any string for a `String` key.
-  An entity with a key of two or more columns has no id type.
+  An entity whose primary key has two or more columns gets a `Readonly` object of them in key
+  order, each with its type from the same table. Its name is `<Entity>Id`, or `<Entity>Key`
+  when the model gives another type that name. Its companion has `key: (id) => string`, one
+  text per id. An entity whose key holds its state column has no id type.
 - **Value sets.** `<Variation>` for each variation, and `<Entity><Column>` for each inline
   `Enum` column of an entity. Each is a union of string literals, one for each value as it
   is written in the model. Its companion has `values`, every value in model order (a

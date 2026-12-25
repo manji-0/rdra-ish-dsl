@@ -677,7 +677,7 @@ export function runCancelOrder(order: Order): Result<CancelOrderOutcome, CancelO
 
 // ── Commit: what a result writes ──
 
-/** One row a commit writes, only where the row is still what `expected` names: when it is not, the commit writes nothing and the call is NotEnabled. A put stores the row (inserts it when `expected` is absent, else updates it); a delete removes it. `id` is null for an entity with no one-column key. */
+/** One row a commit writes, only where the row is still what `expected` names: when it is not, the commit writes nothing and the call is NotEnabled. A put stores the row (inserts it when `expected` is absent, else updates it); a delete removes it. `id` is null for an entity with no primary key. */
 export type RowWrite =
   | Readonly<{ kind: "put"; entity: "Customer"; id: CustomerId; row: Customer; expected: ExpectedSource }>
   | Readonly<{ kind: "delete"; entity: "Customer"; id: CustomerId; expected: ExpectedSource }>

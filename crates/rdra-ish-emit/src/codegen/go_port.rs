@@ -1,7 +1,7 @@
 //! The Go conformance port and harness: `StoreSnapshot`, `ConformancePort`, and `Conform`,
 //! which drives a port along the traces `conformance::traces` writes.
 
-use super::conformance::{TRACES_ENV, TRACES_FORMAT};
+use super::conformance::{id_types, TRACES_ENV, TRACES_FORMAT};
 use super::go::{doc, field_type, local, struct_decl, Line};
 use super::ir::{DomainModel, Field, FieldType, PortArg, PortDecl, PortMethod, Scalar, Track};
 use super::{string_literal, type_ident};
@@ -346,6 +346,15 @@ pub(super) fn print_conf_helpers(out: &mut String) {
 		a.err = err
 	}
 	return b
+}
+"#,
+        ),
+        (
+            "confA.split(",
+            r#"// split reads the next value, a key over several columns, as the values of its columns.
+func (a *confArgs) split() {
+	t := a.next()
+	a.toks = append(strings.Split(t, ","), a.toks...)
 }
 "#,
         ),
@@ -767,6 +776,11 @@ func (a *confArgs) int(t string) int64 {
 
 /// The calls: `confPrepare` reads a call's values, prepares it, and returns its commit.
 pub(super) fn print_calls(domain: &DomainModel, port: &PortDecl, out: &mut String) {
+    for a in port.methods.iter().flat_map(PortMethod::args) {
+        for id in id_types(domain, &a) {
+            print_key_reader(domain, id, out);
+        }
+    }
     // The calls: the commit, the refusal, or an error in the trace.
     out.push_str(
         "func confPrepare(confP ConformancePort, call []string) (func() error, error, error) {\n",
@@ -865,10 +879,16 @@ pub(super) fn print_abstraction(domain: &DomainModel, port: &PortDecl, out: &mut
             "\tfor _, row := range s.{} {{\n",
             type_ident(&e.entity)
         ));
+        let id: Vec<String> = e
+            .key
+            .parts
+            .iter()
+            .map(|f| text(domain, &format!("row.{}", f.pascal), &f.ty))
+            .collect();
         let mut parts = vec![format!(
             "{}+{}",
             string_literal(&format!("{} ", e.entity)),
-            text(domain, &format!("row.{}", e.id.pascal), &e.id.ty)
+            id.join("+\",\"+")
         )];
         for (field, how) in &e.tracked {
             parts.push(format!(
@@ -925,8 +945,30 @@ pub(super) fn params(m: &super::ir::PortMethod) -> Vec<String> {
         .collect()
 }
 
+/// `confKeyOf<Id>`: reads an id of a key over several columns, one value in the traces: its
+/// columns, joined by `,`. Nothing for another id, or one printed already.
+fn print_key_reader(domain: &DomainModel, id: &str, out: &mut String) {
+    let head = format!("func confKeyOf{id}(confA *confArgs) {id} {{");
+    let Some(parts) = domain.id_parts(id).filter(|_| !out.contains(&head)) else {
+        return;
+    };
+    let fields: Vec<String> = parts
+        .iter()
+        .map(|f| format!("{}: {}", f.pascal, parse(domain, &f.ty, f.nullable)))
+        .collect();
+    out.push_str(&format!(
+        "{head}\n\tconfA.split()\n\treturn {id}{{{}}}\n}}\n\n",
+        fields.join(", ")
+    ));
+}
+
 /// An expression that reads the next value of `confA` as `ty`.
 fn parse(domain: &DomainModel, ty: &FieldType, nullable: bool) -> String {
+    if let FieldType::Id(name) = ty {
+        if domain.id_parts(name).is_some() {
+            return format!("confKeyOf{name}(confA)");
+        }
+    }
     let value = |t: &str| -> String {
         match ty {
             FieldType::Scalar(s) => scalar_parse(*s, t),
@@ -959,6 +1001,15 @@ fn scalar_parse(s: Scalar, t: &str) -> String {
 
 /// The text of the value `e` of type `ty` (not null), as the traces spell it.
 pub(super) fn text(domain: &DomainModel, e: &str, ty: &FieldType) -> String {
+    if let FieldType::Id(name) = ty {
+        if let Some(parts) = domain.id_parts(name) {
+            return parts
+                .iter()
+                .map(|f| text(domain, &format!("{e}.{}", f.pascal), &f.ty))
+                .collect::<Vec<_>>()
+                .join("+\",\"+");
+        }
+    }
     match ty {
         FieldType::Scalar(Scalar::Int) => format!("strconv.FormatInt({e}, 10)"),
         FieldType::Scalar(Scalar::Bool) => format!("strconv.FormatBool({e})"),

@@ -37,7 +37,7 @@ use guards::{arm_conditions, fold_next, reads_only_created, NextRead};
 use lower::{function, ActionCx, ColumnArms, TagArms};
 pub(super) use pred::expr;
 use pred::{remap_lists, Quant};
-use values::{declared_id, enum_lit, input_index, literal, start_literal, start_value, Write};
+use values::{enum_lit, input_index, literal, start_literal, start_value, Write};
 
 /// The most functions one action gets; past it the action is skipped.
 const MAX_COMBINATIONS: usize = 16;
@@ -103,7 +103,7 @@ pub(super) fn add_functions(
                 .map(|f| model.events[f.event].id.clone())
                 .collect();
             match functions(
-                model, ts, action, *uc, &declared, &raises, steps, &mut marks, site,
+                model, ts, domain, action, *uc, &declared, &raises, steps, &mut marks, site,
             ) {
                 Ok(list) if list.is_empty() => skipped.push(Skipped {
                     action: action.name.clone(),
@@ -113,13 +113,13 @@ pub(super) fn add_functions(
                 Ok(list) => {
                     for event in &raises {
                         events.entry(event.clone()).or_insert_with(|| {
-                            event_decl(model, ts, &declared, event, type_ident(event))
+                            event_decl(model, ts, domain, event, type_ident(event))
                         });
                     }
                     for f in &list {
                         if let Some(ev) = &f.event_in {
                             events.entry(ev.event.clone()).or_insert_with(|| {
-                                event_decl(model, ts, &declared, &ev.event, ev.ty.clone())
+                                event_decl(model, ts, domain, &ev.event, ev.ty.clone())
                             });
                         }
                     }
@@ -283,6 +283,7 @@ fn declared_types(domain: &DomainModel) -> BTreeMap<String, Declared<'_>> {
 fn functions(
     model: &SemanticModel,
     ts: &TransitionSystem,
+    domain: &DomainModel,
     action: &Action,
     uc: UseCaseKey,
     declared: &BTreeMap<String, Declared<'_>>,
@@ -318,6 +319,7 @@ fn functions(
     let cx = ActionCx {
         model,
         ts,
+        domain,
         action,
         declared,
         raises,
@@ -640,7 +642,7 @@ fn combinations(sources: &[Vec<Source<'_>>]) -> Vec<Vec<usize>> {
 fn event_decl(
     model: &SemanticModel,
     ts: &TransitionSystem,
-    declared: &BTreeMap<String, Declared<'_>>,
+    domain: &DomainModel,
     id: &str,
     name: String,
 ) -> EventDecl {
@@ -653,7 +655,7 @@ fn event_decl(
             .find(|e| e.id == id)
             .map(|e| vec![e.label.clone()])
             .unwrap_or_default(),
-        fields: event_fields(ts, declared, id),
+        fields: event_fields(ts, domain, id),
     }
 }
 
@@ -661,7 +663,7 @@ fn event_decl(
 /// vars. An event no use case raise orders anything by has none.
 fn event_fields(
     ts: &TransitionSystem,
-    declared: &BTreeMap<String, Declared<'_>>,
+    domain: &DomainModel,
     event: &str,
 ) -> Vec<super::ir::EventField> {
     let mut out: Vec<super::ir::EventField> = Vec::new();
@@ -678,12 +680,12 @@ fn event_fields(
             continue;
         }
         let id = ts.entity(*entity).id.clone();
-        let fields = match declared.get(&id) {
-            Some(Declared::Record(r)) => &r.fields,
-            Some(Declared::Sum(s)) => &s.row_fields,
-            None => continue,
-        };
-        let Some((want, _)) = declared_id(&id, fields) else {
+        let Some(want) = domain
+            .ids
+            .iter()
+            .find(|i| i.entity == id)
+            .map(|i| i.name.clone())
+        else {
             continue;
         };
         let field = super::ir::EventField {

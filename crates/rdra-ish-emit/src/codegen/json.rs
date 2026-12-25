@@ -142,12 +142,17 @@ fn types(
         out.push(decl);
     }
     for id in domain.ids.iter().filter(|id| keep(&id.name)) {
-        out.push(json!({
+        let mut v = json!({
             "kind": "id",
             "name": id.name,
             "entity": id.entity,
-            "repr": id.repr.name(),
-        }));
+        });
+        if id.parts.is_empty() {
+            v["repr"] = json!(id.repr.name());
+        } else {
+            v["fields"] = json!(id.parts.iter().map(field).collect::<Vec<_>>());
+        }
+        out.push(v);
     }
     for r in domain.records.iter().filter(|r| keep(&r.name)) {
         // An entity's columns say whether they are its key and whether `@unique` holds them.
