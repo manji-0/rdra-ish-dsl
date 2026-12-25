@@ -4,6 +4,16 @@
 
 ### Added
 
+- `no_overlap(Slot, start_at, end_at).by(provider_id).where(blocked == false)` says that the
+  ranges of two rows never overlap. `export --kind sql` writes a PostgreSQL exclusion constraint,
+  and lists the rule under `Not enforced` for SQLite. `verify` does not check it and says so under
+  `left to the database:`; `codegen` lists it as an obligation of kind `no-overlap`.
+- `index(Order, customer_id, created_at.desc).where(status == pending)` declares an index with
+  sort directions, over some of the rows, or both, and `unique(Member, email).where(status ==
+  active)` a unique set among some rows. `export --kind sql` writes them, `verify` checks a
+  `unique` as `Unique_<Entity>_<columns>_where_<columns>`, and `lint` `query-index-missing` counts
+  an `index` and suggests one where `@index` cannot say it. An `unchecked_sets` entry of `verify
+  --format json` has `filter` for such a set.
 - `reads(...)` takes `.where(status == paid)`, conditions that are the same at every call, and
   `.range(paid_at)`, a number or date column between two values of the call. `export --kind sql`
   writes both in the `SELECT`, and suggests a partial index for a `.where`. `lint`
@@ -82,6 +92,15 @@
   assumption H2 is reworded. The traces format is as it was, so a harness generated before
   still reads them.
   ([docs/design/conformance-patterns.md](docs/design/conformance-patterns.md))
+- **Breaking:** `--memory`, and `memory` in `rdra.toml`, is now a hard limit on the process, and
+  there is none by default (#237). `check`, `states` and `refines` used to run within `6GiB` and
+  `verify` within `20GiB`, counted over the stored states: a cone past it stopped and left its
+  findings `not decided` (or `MemoryCapReached` in `check`) while the run went on, and the
+  process could hold up to about twice the limit. Now a run goes as if it had no limit, and once
+  the process holds more than a limit you give, it ends with an error, exit code 1 and no result.
+  The `bounds:` line no longer names the memory. To stop one large cone and keep the rest, use
+  `--max-states`. With no limit, a model too large for the machine can be killed by the operating
+  system with no message.
 - **Breaking.** `codegen --lang ts` seals the state types by default (#461): code outside the
   module that writes a state as an object literal, or spreads one into a new state, fails with
   TS2741. Make states with `fromRow` and the transition functions, or set `seal = false` under
@@ -158,12 +177,6 @@
 - `export --kind sql` no longer panics on a `.page(cursor)` read whose sort column `.by` also
   compares (`.by(status).order(status).page(cursor)`). Such a read pages by the primary key,
   and `query-index-missing` names the index with it.
-- `verify` goes past `--memory` by less (#237). Cones that ran side by side under half the limit
-  each were not held to the limit together, and the finished cones stayed in memory beside one that
-  ran again. On Linux a run whose count passes an eighth of the limit now also has its allocator
-  return freed memory after 10 ms in place of a second. Four samples that peaked at 1.5 to 1.9
-  times `256MiB` now peak at 1.1 to 1.4 times. Verdicts and counts are the same; a run near its
-  limit takes 2% to 36% more CPU time.
 - `check`, `states`, `verify` and the TLA+ export took a created row as its own parent on a key
   from an entity to itself (`relate(Folder, Folder, N:1).optional()`), and let `links` join a row
   only to itself. So `1..*:1` and a `1:1` self key held in every model. A created row now starts

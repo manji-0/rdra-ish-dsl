@@ -21,12 +21,20 @@ impl Builder<'_> {
     }
 
     fn local_conds(&mut self, ek: EntityKey, conds: &[EntityCondition], site: &Site) -> Vec<Pred> {
+        self.conds_at(ek, At::Bound(0), conds, site)
+    }
+
+    fn conds_at(
+        &mut self,
+        ek: EntityKey,
+        at: At,
+        conds: &[EntityCondition],
+        site: &Site,
+    ) -> Vec<Pred> {
         let mut out: Vec<Pred> = EntityCondition::equals(conds)
-            .map(|(c, v)| self.eq_atom(ek, At::Bound(0), c, v, site))
+            .map(|(c, v)| self.eq_atom(ek, at, c, v, site))
             .collect();
-        out.extend(
-            EntityCondition::comparisons(conds).map(|p| self.cmp_atom(ek, At::Bound(0), p, site)),
-        );
+        out.extend(EntityCondition::comparisons(conds).map(|p| self.cmp_atom(ek, at, p, site)));
         out
     }
 
@@ -549,13 +557,16 @@ impl Builder<'_> {
     /// Two rows exist only above one instance per entity, which the bounds say, so at one the
     /// rule has no premise to miss. With a `marker`, the entity's `@soft_delete` column, a row
     /// it marks as deleted (a `Bool` that is not `false`, another column that is not null)
-    /// agrees with none either.
+    /// agrees with none either. `outside` holds the predicates of a row, at either binder, that
+    /// put it outside the rows the set covers.
+    #[allow(clippy::too_many_arguments)]
     fn push_unique(
         &mut self,
         name: String,
         e: EntId,
         vars: &[VarId],
         marker: Option<VarId>,
+        outside: Vec<Pred>,
         text: InvText,
         site: Site,
     ) {
@@ -590,6 +601,7 @@ impl Builder<'_> {
             };
             apart.extend([0, 1].map(|b| Pred::Cmp(slot(marker, b), CmpOp::Ne, Term::Lit(live))));
         }
+        apart.extend(outside);
         let premises = match self.ts.slots(e) {
             1 => Vec::new(),
             _ => vec![premise(
@@ -628,7 +640,15 @@ impl Builder<'_> {
                 role,
             };
             let site = Site::new(ModelRef::Relation(fk.relation), &fk.site);
-            self.push_unique(name, self.ent_of[&fk.child], &[owner], None, text, site);
+            self.push_unique(
+                name,
+                self.ent_of[&fk.child],
+                &[owner],
+                None,
+                Vec::new(),
+                text,
+                site,
+            );
         }
     }
 
@@ -700,18 +720,7 @@ impl Builder<'_> {
                 {
                     continue;
                 }
-                let written = |a: &Action| {
-                    a.effects.iter().any(|eff| match eff {
-                        Effect::Assign { var, .. }
-                        | Effect::Transition { var, .. }
-                        | Effect::Choose { var, .. } => vars.contains(var),
-                        _ => false,
-                    })
-                };
-                if !created
-                    && source == Some(UniqueSource::Declared)
-                    && !self.ts.actions.iter().any(written)
-                {
+                if !created && source == Some(UniqueSource::Declared) && !self.writes_any(&vars) {
                     let reason = UncheckedReason::RowsNotCreated;
                     self.unchecked(ek, UncheckedKind::Unique, &columns, reason);
                     continue;
@@ -734,10 +743,75 @@ impl Builder<'_> {
                 let text = InvText::UniqueSet {
                     entity: entity.id.clone(),
                     columns: columns.join(", "),
+                    filter: String::new(),
                 };
-                self.push_unique(name, e, &vars, marker, text, site);
+                self.push_unique(name, e, &vars, marker, Vec::new(), text, site);
+            }
+            self.filtered_uniques(ek, e, created);
+            for (_, rule) in model.no_overlaps_of(ek) {
+                let filter = &rule.filter;
+                self.unchecked.push(UncheckedSet {
+                    reason: UncheckedReason::RangeOverlap,
+                    kind: UncheckedKind::NoOverlap,
+                    columns: vec![rule.start.clone(), rule.end.clone()],
+                    entity: entity.id.clone(),
+                    filter: (!filter.is_empty()).then(|| EntityCondition::display_all(filter)),
+                });
             }
         }
+    }
+
+    /// `Unique_{entity}_{columns}_where_{filter columns}` per `unique(...).where(...)`: as a
+    /// `@unique` set, among the rows the filter holds for.
+    fn filtered_uniques(&mut self, ek: EntityKey, e: EntId, created: bool) {
+        let model = self.model;
+        for (i, name, unique) in model.filtered_uniques(ek) {
+            let columns = unique.column_names();
+            let site = Site::new(ModelRef::DeclaredIndex(i), &unique.site);
+            let reason = match self.unique_set_vars(ek, e, &columns) {
+                None => self.unheld_reason(ek, &columns),
+                Some(vars) if !created && !self.writes_any(&vars) => {
+                    UncheckedReason::RowsNotCreated
+                }
+                Some(vars) => {
+                    let outside = [0, 1]
+                        .map(|b| {
+                            let conds = self.conds_at(ek, At::Bound(b), &unique.filter, &site);
+                            Pred::Not(Box::new(Pred::And(conds)))
+                        })
+                        .to_vec();
+                    let marker = model
+                        .live_marker(ek, &columns)
+                        .filter(|m| unique.filter.iter().all(|c| c.column() != m.name))
+                        .and_then(|m| self.col_var.get(&(e, m.name.clone())).copied());
+                    let text = InvText::UniqueSet {
+                        entity: model.entities[ek].id.clone(),
+                        columns: columns.join(", "),
+                        filter: unique.filter_text(),
+                    };
+                    self.push_unique(name, e, &vars, marker, outside, text, site);
+                    continue;
+                }
+            };
+            self.unchecked.push(UncheckedSet {
+                reason,
+                kind: UncheckedKind::Unique,
+                columns,
+                entity: model.entities[ek].id.clone(),
+                filter: Some(EntityCondition::display_all(&unique.filter)),
+            });
+        }
+    }
+
+    /// Whether a step writes one of `vars`.
+    fn writes_any(&self, vars: &[VarId]) -> bool {
+        let written = |eff: &Effect| match eff {
+            Effect::Assign { var, .. }
+            | Effect::Transition { var, .. }
+            | Effect::Choose { var, .. } => vars.contains(var),
+            _ => false,
+        };
+        (self.ts.actions.iter()).any(|a| a.effects.iter().any(written))
     }
 
     /// Lists the primary key of `ek` when it is not a set `unique_columns` checks: it holds a
@@ -806,6 +880,7 @@ impl Builder<'_> {
             kind,
             columns: columns.to_vec(),
             entity: self.model.entities[ek].id.clone(),
+            filter: None,
         });
     }
 

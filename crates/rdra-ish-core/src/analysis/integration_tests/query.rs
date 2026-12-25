@@ -472,3 +472,112 @@ fn a_malformed_condition_or_range_is_reported() {
         assert!(model.queries.is_empty(), "{chain}");
     }
 }
+
+#[test]
+fn a_declared_index_serves_the_reads_it_holds_the_rows_of() {
+    for (index, read) in [
+        (
+            "index(Order, status, created_at.desc)",
+            ".by(status).order(created_at)",
+        ),
+        (
+            "index(Order, status, created_at.desc, id)",
+            ".by(status).order(created_at.desc, id)",
+        ),
+        (
+            "index(Order, created_at).where(status in (open, paid))",
+            ".where(status in (open, paid)).order(created_at.desc)",
+        ),
+        (
+            "index(Order, created_at).where(status == open)",
+            ".where(status == open)",
+        ),
+        (
+            "index(Order, created_at).where(status == open)",
+            ".where(status == open, total > 5).order(created_at)",
+        ),
+    ] {
+        let (without, _) = filtered("", &format!("reads(List, Order){read}"));
+        assert_eq!(without.index_suggestions().len(), 1, "{read}");
+        let (model, errors) = filtered("", &format!("reads(List, Order){read}\n{index}"));
+        assert!(errors.is_empty(), "{index}: {errors:?}");
+        assert!(model.index_suggestions().is_empty(), "{read} under {index}");
+    }
+    // An index of fewer rows than the read wants does not serve it.
+    let (model, _) = filtered(
+        "",
+        "reads(List, Order).order(created_at)\nindex(Order, created_at).where(status == open)",
+    );
+    assert_eq!(model.index_suggestions().len(), 1);
+}
+
+#[test]
+fn a_malformed_declared_index_is_reported() {
+    for (statement, want) in [
+        (
+            "index(Order, status, total)",
+            "is `@index(status, total)` on `Order`",
+        ),
+        ("unique(Order, status)", "is `@unique(status)` on `Order`"),
+        (
+            "unique(Order, total.desc).where(status == open)",
+            "with no direction",
+        ),
+        ("index(Order, total.up)", "`column.desc`"),
+        ("index(Order, total.desc, total)", "`total` twice"),
+        ("index(Order, size.desc)", "size"),
+        ("index(Order, total).where()", "takes a comparison"),
+        ("index(Order, total).where(paid_at < now)", "`now`"),
+        (
+            "index(Order, total).where(status == open).where(status == paid)",
+            "one `.where(...)`",
+        ),
+        ("index(Order)", "at least 2"),
+    ] {
+        let (model, errors) = filtered("", statement);
+        assert_eq!(errors.len(), 1, "{statement}: {errors:?}");
+        assert!(errors[0].contains(want), "{statement}: {errors:?}");
+        assert!(model.declared_indexes.is_empty(), "{statement}");
+    }
+}
+
+#[test]
+fn a_malformed_no_overlap_is_reported() {
+    for (statement, want) in [
+        ("no_overlap(Order, paid_at, paid_at)", "both ends"),
+        (
+            "no_overlap(Order, created_at, total)",
+            "are not two numbers",
+        ),
+        ("no_overlap(Order, note, status)", "are not two numbers"),
+        ("no_overlap(Order, created_at, size)", "size"),
+        (
+            "no_overlap(Order, created_at, paid_at).by()",
+            "names a column",
+        ),
+        (
+            "no_overlap(Order, created_at, paid_at).by(created_at)",
+            "twice",
+        ),
+        (
+            "no_overlap(Order, created_at, paid_at).by(note).by(total)",
+            "one `.by(...)`",
+        ),
+        (
+            "no_overlap(Order, created_at, paid_at).where(paid_at < now)",
+            "`now`",
+        ),
+        ("no_overlap(Order, created_at)", "3 argument"),
+    ] {
+        let (model, errors) = filtered("", statement);
+        assert_eq!(errors.len(), 1, "{statement}: {errors:?}");
+        assert!(errors[0].contains(want), "{statement}: {errors:?}");
+        assert!(model.no_overlaps.is_empty(), "{statement}");
+    }
+    let (model, errors) = filtered(
+        "",
+        "no_overlap(Order, created_at, paid_at).by(note).where(status == paid)",
+    );
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(model.no_overlaps.len(), 1);
+}

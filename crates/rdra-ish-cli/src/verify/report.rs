@@ -4,7 +4,7 @@ use super::json::VerifyJsonReport;
 use super::native::{Native, Natives};
 use crate::state_findings::{Finding, TraceSource};
 use rdra_ish_core::lifecycle::{
-    BoundsLine, Scope, Selection, Target, TransitionSystem, UncheckedSet,
+    BoundsLine, Scope, Selection, Target, TransitionSystem, UncheckedKind, UncheckedSet,
 };
 use rdra_ish_core::{ResolvedProgram, SemanticModel};
 use std::time::Duration;
@@ -113,17 +113,27 @@ pub(super) fn print_unchecked(sets: &[UncheckedSet]) {
     if sets.is_empty() {
         return;
     }
-    println!(
-        "left to the database: {} unique set(s) and primary key(s), not checked",
-        sets.len()
-    );
+    let overlaps = (sets.iter())
+        .filter(|s| s.kind == UncheckedKind::NoOverlap)
+        .count();
+    let mut counts = Vec::new();
+    if sets.len() > overlaps {
+        let keys = sets.len() - overlaps;
+        counts.push(format!("{keys} unique set(s) and primary key(s)"));
+    }
+    if overlaps > 0 {
+        counts.push(format!("{overlaps} no_overlap rule(s)"));
+    }
+    println!("left to the database: {}, not checked", counts.join(", "));
     for same_reason in sets.chunk_by(|a, b| a.reason == b.reason) {
         let groups: Vec<String> = same_reason
-            .chunk_by(|a, b| (a.kind, &a.columns) == (b.kind, &b.columns))
+            .chunk_by(|a, b| (a.kind, &a.columns, &a.filter) == (b.kind, &b.columns, &b.filter))
             .map(|g| {
                 let entities: Vec<&str> = g.iter().map(|s| s.entity.as_str()).collect();
+                let filter = (g[0].filter.as_ref())
+                    .map_or(String::new(), |filter| format!(" where {filter}"));
                 format!(
-                    "{}({}) of {}",
+                    "{}({}){filter} of {}",
                     g[0].kind.annotation(),
                     g[0].columns.join(", "),
                     entities.join(", ")
@@ -140,7 +150,7 @@ pub(super) struct Temporal {
     pub(super) violated: usize,
     /// Counterexamples that failed their own check: a tool bug.
     pub(super) faults: usize,
-    /// Properties a cone run stopped at the state cap or the memory limit left undecided.
+    /// Properties a cone run stopped at the state cap or the work budget left undecided.
     pub(super) capped: usize,
     /// The symbolic engine's work budget is a reason for one of `capped`.
     pub(super) over_work: bool,

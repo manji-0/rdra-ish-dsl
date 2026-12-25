@@ -285,7 +285,7 @@ fn build_query(
 
 /// The dotted words of a bare argument: `status` → `["status"]`, `created_at.desc` →
 /// `["created_at", "desc"]`.
-fn arg_words(arg: &PredicateArg) -> Option<Vec<String>> {
+pub(super) fn arg_words(arg: &PredicateArg) -> Option<Vec<String>> {
     match arg {
         PredicateArg::Ref(q) if q.kind_qualifier.is_none() => Some(q.parts.clone()),
         PredicateArg::Lit(s) => Some(vec![s.clone()]),
@@ -300,11 +300,11 @@ fn arg_span(arg: &PredicateArg, call: &ChainCall) -> Span {
     }
 }
 
-fn has_column(entity: &Entity, column: &str) -> bool {
+pub(super) fn has_column(entity: &Entity, column: &str) -> bool {
     entity.columns.iter().any(|c| c.name == column)
 }
 
-fn unknown_column(
+pub(super) fn unknown_column(
     ctx: DiagCtxt,
     diags: &mut Vec<Diagnostic>,
     entity: &Entity,

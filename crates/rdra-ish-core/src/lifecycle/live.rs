@@ -7,7 +7,7 @@ use super::diag::{Diag, UnmetPremise};
 use super::explore::{Caps, Checks, ComponentRun, LassoFault, PropertyVerdict, ReducedVerdict};
 use super::lasso::Fairness;
 use super::symbolic::{self, LiveSet, NoSet, Stops};
-use super::targets::{met_memory_limit, Capped};
+use super::targets::Capped;
 use super::types::Pred;
 use super::work::{EngineStop, WorkBudget};
 use super::TransitionSystem;
@@ -15,8 +15,6 @@ use super::TransitionSystem;
 /// A run of a liveness property's cone.
 pub struct LiveRun {
     caps: Caps,
-    /// No run goes beside this one.
-    alone: bool,
     on: On,
 }
 
@@ -114,21 +112,19 @@ impl TransitionSystem {
     /// Runs this system, a liveness property's cone, under `caps`: on the symbolic engine's
     /// set, which `LiveRun::decide_liveness` may leave for an explicit run. A cone the
     /// engine's cost guard stops runs explicitly under `guard_capped` first, and goes to the
-    /// engine without the guard past that. A run that is `alone` and stops at the memory limit
-    /// goes to the engine too; where one beside others stops depends on them, and its caller
-    /// runs it again alone.
-    pub fn run_live(self, caps: Caps, alone: bool) -> LiveRun {
+    /// engine without the guard past that.
+    pub fn run_live(self, caps: Caps) -> LiveRun {
         if !symbolic::enabled() || caps.deadline.is_some() || caps.views {
             return LiveRun::graph(self.run(caps), caps);
         }
         match LiveSet::of(&self, caps, false) {
-            Ok(set) => return LiveRun::set(self, set, caps, alone),
+            Ok(set) => return LiveRun::set(self, set, caps),
             Err(NoSet::Stop(stop)) => return LiveRun::after_engine(self, caps, stop),
             Err(NoSet::Cost) => {}
         }
         let Capped { run, past, .. } = self.run_capped(caps, |caps| self.clone().run(caps));
         drop(self);
-        LiveRun::after_run(run, past, caps, alone)
+        LiveRun::after_run(run, past, caps)
     }
 
     /// What the engine's set decides of `properties()[i]`, an `eventually` or a `leads_to`, on
@@ -153,23 +149,23 @@ impl TransitionSystem {
     }
 
     /// The explicit run of `run_live` under the cone's own caps.
-    fn run_live_explicit(self, caps: Caps, alone: bool) -> LiveRun {
-        LiveRun::after_run(self.run(caps), false, caps, alone)
+    fn run_live_explicit(self, caps: Caps) -> LiveRun {
+        LiveRun::graph(self.run(caps), caps)
     }
 }
 
 impl LiveRun {
     /// `run`, a cone's explicit run, or the engine's set once that run stopped where explicit
-    /// BFS cannot finish the cone, which `past` tells, or `alone` at the memory limit.
-    fn after_run(mut run: ComponentRun, past: bool, caps: Caps, alone: bool) -> LiveRun {
-        if !past && !(alone && met_memory_limit(&run)) {
+    /// BFS cannot finish the cone, which `past` tells.
+    fn after_run(mut run: ComponentRun, past: bool, caps: Caps) -> LiveRun {
+        if !past {
             return LiveRun::graph(run, caps);
         }
         // The engine gets the room the stopped run held.
         run.release();
         let ts = run.system;
         match LiveSet::of(&ts, caps, true) {
-            Ok(set) => LiveRun::set(ts, set, caps, alone),
+            Ok(set) => LiveRun::set(ts, set, caps),
             Err(NoSet::Stop(stop)) => LiveRun::after_engine(ts, caps, stop.after_capped(true)),
             Err(NoSet::Cost) => unreachable!("a stopped run has no cost guard"),
         }
@@ -179,15 +175,13 @@ impl LiveRun {
     pub fn graph(run: ComponentRun, caps: Caps) -> LiveRun {
         LiveRun {
             caps,
-            alone: false,
             on: On::Graph(Box::new(run)),
         }
     }
 
-    fn set(ts: TransitionSystem, set: LiveSet, caps: Caps, alone: bool) -> LiveRun {
+    fn set(ts: TransitionSystem, set: LiveSet, caps: Caps) -> LiveRun {
         LiveRun {
             caps,
-            alone,
             on: On::Set(Box::new((ts, set))),
         }
     }
@@ -254,7 +248,7 @@ impl LiveRun {
         Result<PropertyVerdict, LassoFault>,
         Option<ReducedVerdict>,
     ) {
-        let (caps, alone) = (self.caps, self.alone);
+        let caps = self.caps;
         let (ts, mut set) = match self.on {
             On::Graph(run) => {
                 let verdict = run.decide_liveness(i, fairness);
@@ -275,7 +269,7 @@ impl LiveRun {
                 // The explicit run gets the room the set held.
                 drop(set);
                 let run = match why {
-                    _ if fits => ts.run_live_explicit(caps, alone),
+                    _ if fits => ts.run_live_explicit(caps),
                     NoSet::Stop(stop) => LiveRun::after_engine(ts, caps, stop.after_capped(true)),
                     NoSet::Cost => unreachable!("a search has no cost guard"),
                 };
@@ -287,7 +281,7 @@ impl LiveRun {
             if fits {
                 held_to_explicit(&ts, caps, i, fairness, None, None);
             }
-            let run = LiveRun::set(ts, set, caps, alone);
+            let run = LiveRun::set(ts, set, caps);
             return (run, Ok(PropertyVerdict::Holds), None);
         };
         let looping = cone.map(|_| set.lasso(&ts, i, Stops::Looping));
@@ -300,7 +294,7 @@ impl LiveRun {
         };
         if fits && cone.is_some() && matches!(reduced, None | Some(ReducedVerdict::Spurious(_))) {
             drop(set);
-            let run = ts.run_live_explicit(caps, alone);
+            let run = ts.run_live_explicit(caps);
             return run.decide(i, fairness, cone);
         }
         #[cfg(feature = "shadow")]
@@ -309,7 +303,7 @@ impl LiveRun {
         }
         let (states, actions) = lasso.path();
         let verdict = ts.certified_lasso(i, (states, &actions, lasso.tail), fairness);
-        (LiveRun::set(ts, set, caps, alone), verdict, reduced)
+        (LiveRun::set(ts, set, caps), verdict, reduced)
     }
 
     /// `TransitionSystem::property_vacuity` of `whole`'s property `i` on this run of its cone,

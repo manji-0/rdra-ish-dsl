@@ -312,6 +312,20 @@ fn dbml_indexes(model: &SemanticModel, key: EntityKey, entity: &Entity) -> Vec<S
         }
         indexes.push(format_index(columns, &["unique"]));
     }
+    // DBML has no sort direction and no condition on an index, so a note says them.
+    for d in model.declared_indexes.iter().filter(|d| d.entity == key) {
+        let desc: Vec<String> = (d.columns.iter().filter(|k| k.desc))
+            .map(|k| format!("{} desc", k.column))
+            .collect();
+        let mut note = String::new();
+        if d.unique {
+            note.push_str("unique");
+        }
+        note.push_str(&desc.join(", "));
+        note.push_str(&d.filter_text());
+        let setting = format!("note: {}", dbml_string(note.trim()));
+        indexes.push(format_index(&d.column_names(), &[&setting]));
+    }
     indexes.sort();
     indexes.dedup();
     indexes

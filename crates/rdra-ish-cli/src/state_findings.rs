@@ -5,10 +5,9 @@ use std::fmt;
 
 use rdra_ish_core::lifecycle::{
     derive_states_built, label_prefix, ActionOrigin, Birth, Blocked, Bounds, BoundsLine, Caps,
-    Change, Estimate, GuardWhy, Held, InvText, Loop, ModelRef, ParamRole, Scope, Severity, Site,
-    StateDiag, StatesReport, Trace, TraceStep, TransitionSystem, MOST_STATES,
+    Change, GuardWhy, InvText, Loop, ModelRef, ParamRole, Scope, Severity, Site, StateDiag,
+    StatesReport, Trace, TraceStep, TransitionSystem, MOST_STATES,
 };
-use rdra_ish_core::memory::MemorySize;
 use rdra_ish_core::model::{LinkKind, SetValue};
 use rdra_ish_core::{format_location, ResolvedProgram, SemanticModel};
 use serde_json::{json, Value};
@@ -961,8 +960,8 @@ fn violation_message(text: &InvText, p: &str) -> String {
 } => format!(
             "1:1 key is shared: two '{child}' rows belong to one '{parent}' through '{role}', witnessed by {p}"
         ),
-        InvText::UniqueSet { entity, columns } => format!(
-            "unique set is shared: two '{entity}' rows agree on ({columns}), witnessed by {p}; guard each use case that writes the set, such as with `.none({entity}...)` on the parent it binds"
+        InvText::UniqueSet { entity, columns, filter } => format!(
+            "unique set is shared: two '{entity}' rows agree on ({columns}){filter}, witnessed by {p}; guard each use case that writes the set, such as with `.none({entity}...)` on the parent it binds"
         ),
         InvText::MinCard {
                 child,
@@ -996,70 +995,6 @@ fn violation_message(text: &InvText, p: &str) -> String {
     }
 }
 
-/// A run stopped at the memory limit: what it held, what its layers say about the states the
-/// cone reaches, and what to give `raise` to finish. The cone's variables bound its states;
-/// that bound is named only when the layers say less and it stays under 1TiB.
-fn memory_cap_message(diag: &StateDiag, raise: &str, states: usize, held: &Held) -> String {
-    let narrow = "narrow with --entity or --buc";
-    let each = if states == 0 {
-        String::new()
-    } else {
-        format!("; held at {} B per state", held.bytes_per_state(states))
-    };
-    let estimate = held.layers.estimate();
-    let frontier = match estimate {
-        Estimate::Falling {
-            states: about,
-            peak,
-            depth,
-        } => format!(
-            "; the frontier peaked at depth {peak} and has shrunk for {} layers since, so the \
-             cone probably holds about {about} states (its falling side taken to mirror its \
-             rising side: an estimate, not a bound)",
-            depth - peak
-        ),
-        Estimate::Unsettled { peak, depth } => format!(
-            "; the frontier peaked at depth {peak}, but by depth {depth} it has not fallen far \
-             enough to estimate the states left"
-        ),
-        Estimate::Overrun { peak, .. } => format!(
-            "; the frontier peaked at depth {peak}, and the states since already outnumber its \
-             rise, so its layers give no estimate of the states left"
-        ),
-        Estimate::Rising {
-            depth,
-            last,
-            before,
-        } if before > 0 => format!(
-            "; the frontier still grows ({last} new states at depth {depth}, {:.1}x the depth \
-             before), so its layers give no estimate of the states left",
-            last as f64 / before as f64
-        ),
-        Estimate::Rising { .. } => {
-            "; the run stopped before its layers show how the frontier grows".to_string()
-        }
-    };
-    let bound = held.bound.map(|b| b.max(states as u64));
-    match (estimate.states_to_cover(), bound) {
-        (Some(cover), bound) if bound.is_none_or(|b| cover <= b) => {
-            let need = MemorySize::covering(held.bytes_for(cover));
-            format!(
-                "{diag}{each}{frontier}; with a quarter to spare, this cone alone probably needs \
-                 about {need}: try {need} or more with {raise}, or {narrow}"
-            )
-        }
-        (_, Some(bound)) if held.bytes_for(bound) <= 1 << 40 => {
-            let need = MemorySize::covering(held.bytes_for(bound));
-            format!(
-                "{diag}{each}{frontier}; the cone's variables allow at most {bound} states, so \
-                 if all are reachable this cone alone needs at least about {need}; raise it to \
-                 {need} or more with {raise}, or {narrow}"
-            )
-        }
-        _ => format!("{diag}{each}{frontier}; raise it with {raise}, or {narrow}"),
-    }
-}
-
 pub(crate) fn state_diag_message(diag: &StateDiag) -> String {
     match diag {
         StateDiag::UnreachableEnumVariant { column, variant } => format!(
@@ -1087,14 +1022,10 @@ pub(crate) fn state_diag_message(diag: &StateDiag) -> String {
         StateDiag::StateCapReached { .. } => format!(
             "{diag}; raise --max-states, or narrow with --entity or --buc"
         ),
-        StateDiag::MemoryCapReached {
-            raise,
-            states,
-            held,
-            ..
-        } => memory_cap_message(diag, raise, *states, held),
         StateDiag::TimeBudgetReached { .. } => format!("{diag}; raise --temporal-budget"),
-        StateDiag::LiftFault { .. } | StateDiag::TraceFault { .. } => diag.to_string(),
+        StateDiag::MemoryCapReached { .. }
+        | StateDiag::LiftFault { .. }
+        | StateDiag::TraceFault { .. } => diag.to_string(),
         StateDiag::ConstraintViolated {
             text,
             label,

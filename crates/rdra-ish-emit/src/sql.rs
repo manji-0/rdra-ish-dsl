@@ -14,9 +14,9 @@ use std::collections::BTreeSet;
 use crate::{EmitError, Emitter, View};
 use rdra_ish_core::lifecycle::{Bounds, InvKind, Invariant, ModelRef, Scope, TransitionSystem};
 use rdra_ish_core::model::{
-    ArithExpr, ArithOperand, CheckExpr, CmpOpModel, CmpRhs, ColumnType, ComparisonProp, DefaultFn,
-    DerivedExpr, EffectValue, Entity, EntityCondition, EntityKey, ForeignKey, IdGeneration,
-    ModelColumn, RefAction, RuleRef, SemanticModel,
+    ArithExpr, ArithOperand, CheckExpr, CmpOpModel, CmpRhs, ColumnType, ComparisonProp,
+    DeclaredIndex, DefaultFn, DerivedExpr, EffectValue, Entity, EntityCondition, EntityKey,
+    ForeignKey, IdGeneration, ModelColumn, RefAction, RuleRef, SemanticModel,
 };
 use rdra_ish_syntax::ast::ArithOp;
 
@@ -114,6 +114,7 @@ impl<'m> Script<'m> {
             .into_iter()
             .flat_map(|(key, entity)| self.entity_rules(key, entity))
             .filter(|r| r.check.is_none())
+            .chain(self.no_overlap_obligations())
             .chain(self.unindexed_obligations())
             .collect()
     }
@@ -130,6 +131,7 @@ impl<'m> Script<'m> {
              -- CHECK constraints carry the names check and verify report.\n\n",
             self.dialect.as_str()
         );
+        out.push_str(&self.no_overlap_extension());
         let types = self.enum_types();
         if !types.is_empty() {
             out.push_str(match self.dialect {
@@ -150,8 +152,9 @@ impl<'m> Script<'m> {
             let rules = self.entity_rules(key, entity);
             out.push_str(&self.table(key, entity, &rules));
             out.push('\n');
-            for index in self.indexes(key, entity) {
-                out.push_str(&index);
+            let indexes = self.indexes(key, entity).into_iter();
+            for statement in indexes.chain(self.no_overlap_constraints(key)) {
+                out.push_str(&statement);
                 out.push('\n');
             }
             out.push('\n');
@@ -473,6 +476,10 @@ impl<'m> Script<'m> {
             }
         }
         live.extend(self.at_most_one_indexes(key));
+        live.extend(self.declared_indexes(key));
+        let whole = |d: &&DeclaredIndex| d.entity == key && d.filter.is_empty();
+        covered
+            .extend((self.model.declared_indexes.iter().filter(whole)).map(|d| d.column_names()));
         let mut wanted: Vec<Vec<String>> = Vec::new();
         for columns in &entity.indexes {
             if !wanted.contains(columns) {
@@ -992,7 +999,11 @@ fn inv_text(inv: &Invariant) -> String {
             role,
             ..
         } => format!("{child} -> {parent} ({role})"),
-        InvText::UniqueSet { entity, columns } => format!("{entity} unique ({columns})"),
+        InvText::UniqueSet {
+            entity,
+            columns,
+            filter,
+        } => format!("{entity} unique ({columns}){filter}"),
         InvText::Overflow {
             event,
             usecase,
@@ -1122,6 +1133,8 @@ fn string(value: &str) -> String {
 }
 
 mod at_most_one;
+mod declared_index;
+mod no_overlap;
 mod reads;
 
 #[cfg(test)]

@@ -95,7 +95,7 @@ pub(crate) use self::tlc_tool::find_on_path;
 use self::tlc_tool::Tlc;
 use crate::cli::VerifyFormat;
 use crate::export::{checked_system, Modules};
-use crate::memory::{Budgeted, VerifySplit};
+use crate::memory::VerifySplit;
 use crate::prove::{find_z3, run_proof, Claim, Marks, ProofStatus, Z3Tool};
 use crate::state_findings::{render_violation, Finding, TraceSource};
 use crate::tlc_output::Outcome;
@@ -112,8 +112,8 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 /// Distinct states a whole-model temporal run under TLC may reach before it is stopped,
-/// unless `--max-states` replaces it. TLC's heap is not `--memory`'s pool, so it needs a bound;
-/// the native runs have none by default, and the memory limit and `--temporal-budget` stop them.
+/// unless `--max-states` replaces it. TLC's heap has a size, so it needs a bound;
+/// the native runs have none by default, and `--temporal-budget` stops them.
 const WHOLE_MODEL_STATE_CAP: usize = 1 << 21;
 
 /// What a whole-model run gets: `--temporal-budget` seconds, and a state cap.
@@ -164,7 +164,7 @@ pub struct Budget {
     pub deny_undecided: bool,
     /// z3 tries each state rule for any number of rows; `None` under `--no-prove`.
     pub prove: Option<Prove>,
-    /// `--memory`, split between BFS and the TLC runs under `--with-tlc`.
+    /// `--memory`, split between this process and the TLC runs under `--with-tlc`.
     pub memory: VerifySplit,
     /// `--work`, else `work` under `[verify]`: the symbolic engine's work budget.
     pub work: Option<WorkBudget>,
@@ -305,19 +305,12 @@ fn run_checks(
         .copied()
         .filter(|t| !matches!(t, Target::Invariant(i) if lemmas.contains(i)))
         .collect();
-    // Every BFS of the run, the ones that reduce a cone included, is charged to one pool:
-    // all of `--memory`, or BFS's half of it under `--with-tlc`.
-    let raise = if memory.bfs == memory.limit {
-        Budgeted::Verify.raise().to_string()
-    } else {
-        format!("{}; BFS has {} of it", Budgeted::Verify.raise(), memory.bfs)
-    };
-    // No `--max-states`: no state cap, and the memory limit stops a cone. No run of `verify`
-    // reads an entity view, so none gathers the patterns the pattern cap counts (#251).
+    // No `--max-states`: no state cap. No run of `verify` reads an entity view, so none gathers the patterns the pattern cap counts (#251).
     let caps = Caps::new(
         max_patterns.unwrap_or(Caps::VERIFY.patterns),
         max_states.unwrap_or(usize::MAX),
     )
+    .charged_to(MemoryPool::unlimited())
     .without_views()
     // A run that writes modules, for `-o` or TLC, reduces under the TLA+ cell budget, so TLC
     // checks the cones BFS explores; one that writes none is not bounded by it (2026-12-06).
@@ -328,12 +321,7 @@ fn run_checks(
         false => ClassCut::Every,
     })
     .with_work(work)
-    .with_capped_over_work()
-    .charged_to(MemoryPool::share_of(
-        memory.limit,
-        memory.bfs,
-        Box::leak(raise.into_boxed_str()),
-    ));
+    .with_capped_over_work();
     let budget = WholeRun {
         budget: whole_time,
         states: max_states,
@@ -443,7 +431,7 @@ fn run_checks(
     let machine = (with_tlc.as_ref()).map_or(Machine::here(None, None), |w| {
         Machine::here(w.workers, w.jobs)
     });
-    // The cone runs pick their jobs as BFS counts them (#384), on half of `--memory` until
+    // The cone runs pick their jobs as BFS counts them (#384), on half of TLC's memory until
     // BFS ends and all of it after.
     let pool = Pool::new(machine, memory.cones, jobs.len(), false);
     // `--plan` writes the launches for a caller that runs TLC itself, and starts none.
@@ -568,7 +556,7 @@ fn run_checks(
         rdra_ish_core::perf::pass("wholes");
         let wholes = native_wholes(&ts, &open, caps, budget);
         // BFS has let go of its half: the cone runs that start from here take all of it.
-        pool.bfs_ended(memory.limit.bytes());
+        pool.bfs_ended(memory.wholes);
         rdra_ish_core::perf::pass("proof");
         let proof = match proof.map(|p| p.join()) {
             Some(Ok((note, ran))) => {
@@ -614,7 +602,7 @@ fn run_checks(
         Err(_) => BTreeMap::new(),
     };
     let unchecked = lemmas::unchecked(&ts, &jobs, &not_proved);
-    // A cone BFS left open at the memory limit is decided by the rules the proof proved.
+    // A cone BFS left open, as it could not finish it, is decided by the rules the proof proved.
     if let Ok(Some(run)) = &proof {
         natives.safety = decide_by_proof(
             &ts,

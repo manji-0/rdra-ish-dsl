@@ -1701,7 +1701,7 @@ fn rule_8_fails_a_check_the_unreduced_run_leaves_undecided() {
     };
     assert!(at("Cone_P [P]: ok (9 states)\n").is_empty());
     assert_eq!(
-        at("Cone_P [P]: not decided (9 states, stopped at the state cap (--max-states) or the memory limit)\n").len(),
+        at("Cone_P [P]: not decided (9 states, stopped at the state cap (--max-states))\n").len(),
         1
     );
     assert_eq!(at("Cone_P [P]: counterexample (9 states)\n").len(), 1);

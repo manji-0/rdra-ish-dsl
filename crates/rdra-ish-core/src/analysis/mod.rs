@@ -8,6 +8,7 @@ mod column_expr;
 mod comparison;
 mod condition;
 mod constraint;
+mod declared_index;
 mod effect;
 mod fk;
 mod index_advice;
@@ -99,6 +100,7 @@ pub fn build_model_layered(
     check_key_column_sets(&model, &mut diags);
     fk::resolve_links(&mut model, &mut diags);
     query::resolve_queries(&mut model, items, &mut diags);
+    declared_index::resolve_declared_indexes(&mut model, items, &mut diags);
     sensitivity::check(&model, &mut diags);
     effect::reject_key_copies(&model, &mut diags);
     constraint::check_quantifier_paths(&mut model, &mut diags);

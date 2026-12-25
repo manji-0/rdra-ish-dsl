@@ -37,8 +37,8 @@ The first line is `bounds:`. `OK: no errors within ...` holds only inside those 
 |---|---|---|
 | `ok` | Every check decided and held | 0 |
 | `counterexample` | A check, a property, or a state model failed | 1 |
-| `not decided` | A cone stopped at the work budget, the memory limit, `--max-states`, or `--temporal-budget`, or nothing decided a `.lemma()` (`prove.md`). The open state findings are under `not checked:`, and an open check says so on its `Cone_` line, each with the reason. The last line can still read `OK:` | 0 (1 with `--deny-undecided`) |
-| `tool_error` | A bug in rdra-ish, or TLC out of heap | 1 |
+| `not decided` | A cone stopped at the work budget, `--max-states`, or `--temporal-budget`, or nothing decided a `.lemma()` (`prove.md`). The open state findings are under `not checked:`, and an open check says so on its `Cone_` line, each with the reason. The last line can still read `OK:` | 0 (1 with `--deny-undecided`) |
+| `tool_error` | A bug in rdra-ish, TLC out of heap, or a run past `--memory` | 1 |
 
 Cone lines:
 
@@ -161,7 +161,7 @@ was built from the model this run judged, compare `model.hash` with the contract
 
 ```text
 $ rdra-ish check samples/partial_scope.rdra --entity Order
-bounds: 1 instance per entity, Int 0..5; no state cap per cone, memory 6GiB; entities a check does not read are unbounded
+bounds: 1 instance per entity, Int 0..5; no state cap per cone; entities a check does not read are unbounded
 scope: --entity Order
 not checked: 1 entity view (Audit), 1 invariant (Forbidden_Audit_1), 0 after-asserts; 1 build error deferred; 1 finding not decided
   deferred error[DerivedColumnRead_Audit_score]: Audit: Audit.score is derived by arithmetic, which the lifecycle cannot evaluate; compare the columns it reads instead
@@ -174,24 +174,22 @@ OK: no errors in the selected scope, within 1 instance per entity, Int 0..5
 <!-- derived-from ../../../docs/cli-reference.md#work-budget -->
 <!-- derived-from ../../../docs/cli-reference.md#memory-limit -->
 
-- `verify` runs within `--memory`, else `memory` under `[verify]` in `rdra.toml`, else
-  `20GiB`. `check` and `states` use `[check]`, else `6GiB`. There is no state cap unless
-  `--max-states <N>` sets one.
+- There is no memory limit by default. `--memory <size>`, or `memory` under `[verify]` or
+  `[check]` in `rdra.toml`, is a hard one: once the process holds more, the run ends with an
+  error and no result. Set it a little under what the machine can spare, since a run with no
+  limit that outgrows the machine is killed with no message.
+- There is no state cap unless `--max-states <N>` sets one.
 - `verify` first counts a cone with a symbolic engine, within a work budget, and leaves the
   cones the engine does not decide to BFS, which stores every state. A cone neither decides
   leaves its findings `not decided`, and the line names the setting that stopped each.
-- Narrow the run first (`--entity`, `--buc`). Else raise the setting the line names, and
-  `--work <units>` (or `work` under `[verify]`) before `--memory` when it names both: more
-  memory helps BFS only when the cone is a little past the limit. The default budget already
+- Narrow the run first (`--entity`, `--buc`). Else raise the setting the line names, such as
+  `--work <units>` (or `work` under `[verify]`). The default budget already
   takes about 1 to 10 minutes a cone, and time and memory grow with it, so raise it in steps.
-- The memory limit counts the stored states, not the whole process, which can take up to
-  about twice it: give about half the memory you can spare. `check` reports the same stop as
-  the error `MemoryCapReached_<E>`, which estimates what finishing needs when it can.
 - `RDRA_JOBS=<n>` sets how many cones `check`, `states`, and `verify` explore at once, the
   threads of one large cone, and the z3 processes of the proof. By default cones run on the
   cores (at most 8) and a large cone takes a third of the cores (4 to 12). The result does
   not depend on it; lower it when memory is short.
-- Under `--with-tlc`, BFS takes half the limit and the TLC runs the rest. A TLC run out of
+- Under `--with-tlc`, the TLC runs take half the limit, or of `20GiB` when there is none. A TLC run out of
   heap reruns once at twice its heap, else ends `tool_error`: set `RDRA_TLC_HEAP=4g`.
 
 ## Which rules a guard protects

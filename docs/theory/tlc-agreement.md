@@ -555,11 +555,11 @@ missed or added states, or that a count was misread. Equal counts do not show eq
 each cone, property or whole-model job reports, whatever the native verdict (a safety cone's one-worker run and its reruns, or its several-worker run when that run is not run again on one worker or the count stops the one-worker run; of a property cone's runs the last, so not the cone's trace once `_Full` or `_WF` ran; a state model's run is read without its traces), and a job with one that does not replay prints
 `error[EngineDisagreement]` and ends `tool_error`.
 
-**Caps are asymmetric [read].** Native cone runs stop at `--max-states` or the memory limit,
+**Caps are asymmetric [read].** Native cone runs stop at `--max-states` or where BFS cannot finish,
 never at the time budget: the cone `Caps` that `cli/src/verify/mod.rs` builds carry no deadline, and
 the only `.until(…)` in `cli/src/verify/` is `WholeRun::caps`, which only whole-model runs use, as they alone search a stopped graph under a
 deadline (`cli/src/verify/native.rs::WholeGraph`)
-(`cli/src/verify/native.rs::Native::capped` says "stopped at the state cap (--max-states) or the memory limit"). TLC
+(`cli/src/verify/native.rs::Native::capped` says "stopped at the state cap (--max-states)"). TLC
 cone runs have no cap of their own: `cli/src/verify/tlc.rs::run_cfg` runs TLC to the end, and only
 whole-model runs (`run_whole`) are killed at the budget or the state cap. So a native cone
 run can stop where TLC's run of the same module decides. The one bound runs the other way: a
@@ -574,7 +574,7 @@ as above; when the
 count stops that rerun before it prints a violation, the several-worker run stands, its violation
 with it, and its line notes that the rerun stopped. A safety cone the native checker gives no
 count before TLC's cone runs end (one decided on its value classes, by its havoc systems, by a proof or by a covering cone, one stopped at
-`--memory`, at `--max-states` or once every check failed) has no bound,
+the caps of a cone it cannot finish, at `--max-states` or once every check failed) has no bound,
 and neither has a property cone or a `stable`, `unchanged` or `precedes` run, whatever the
 native checker counted of it: `run_cones` holds only safety cones to the limit.
 `cli/tests/verify_cli.rs::tlc_leaves_a_cone_past_its_limit_to_the_native_checker` (main only) runs a
@@ -602,7 +602,7 @@ decides and the run on unreduced cones does not decide the same way, `not decide
 `rule_8_fails_a_check_the_unreduced_run_leaves_undecided` test both on canned output. Rule 1 in the
 harness reads the printed verdicts, so it inherits the run-time comparison above.
 
-**Known disagreements [read].** The corpus has none: no case carries a `known` line (0 of 105 corpus cases).
+**Known disagreements [read].** The corpus has none: no case carries a `known` line (0 of 106 corpus cases).
 
 ## 3. Differential evidence
 
@@ -624,9 +624,8 @@ compares; what the test shows when it passes is [test].
 
 `cli/tests/engine_corpus.rs` over `cli/tests/engine_corpus/*.rdra` (T7).
 
-- **Inputs.** 105 cases with 249 `expect` lines; families `cap` 2, `classes` 7, `cone` 16, `fair` 9,
-  `presence` 9, `safety` 27, `sym` 10, `width` 2, `z3` 19. One case (`cap_memory_limit`)
-  skips TLC. 42 cases carry a `bfs=` list.
+- **Inputs.** 106 cases with 254 `expect` lines; families `cap` 2, `classes` 7, `cone` 17, `fair` 9,
+  `presence` 9, `safety` 31, `sym` 10, `width` 2, `z3` 19. 46 cases carry a `bfs=` list.
 - **Bounds.** TLC runs at the case's flags: 2 instances and Int `0..5` by default; 1 instance
   in the ten cases with `--instance-count 1`; per-entity counts above 2 in three cases
   (`presence_per_entity_slots`: Loan and Room at 3 over `--instance-count 1`;
@@ -684,8 +683,7 @@ property against TLC's run of the same module, and the cone's final verdict agai
 model's TLC verdict. It compares verdicts, not graphs. Its native `WfNext` run is always
 `Fairness::WfNext` on the unreduced cone, as TLC's is; it never calls
 `decide_liveness_reduced`, so the reduced-graph `_WF` search is compared with TLC only under
-`verify --with-tlc` (the corpus harness passes `--with-tlc` to every case but
-`cap_memory_limit`; the `cone_reduced_*` cases are written for A15). That
+`verify --with-tlc` (the corpus harness passes `--with-tlc` to every case; the `cone_reduced_*` cases are written for A15). That
 `cone_reduced_no_loop_capped` reaches `decide_liveness_reduced` is held by its header: under
 its `--max-states 300` the case is `ok` only through the reduced `_WF` run, and the corpus
 harness fails it otherwise. No test asserts that `verify` calls the function on this case;
@@ -930,7 +928,7 @@ included, so they are lower bounds on that fraction.
 
 | Source | Native fault | Printer fault | TLC fault | Common-mode fault | Bounds and inputs |
 |---|---|---|---|---|---|
-| Corpus headers | yes, on the trap | yes, on the trap | yes, on the trap | yes, on the trap | 105 corpus cases, TLC at each case's flags and at the `bfs=` counts |
+| Corpus headers | yes, on the trap | yes, on the trap | yes, on the trap | yes, on the trap | 106 corpus cases, TLC at each case's flags and at the `bfs=` counts |
 | Corpus rules 1 to 3 | where TLC differs | where native differs | where native differs | no | as above |
 | Sample graph comparison | states, edges with params, initial states, safety verdicts | same | same | no | 45 roots, 1 and 2 instances, cones under 300,000 states |
 | Temporal cone comparison | liveness and ladder verdicts | same | same | no | 23 cases, 2 instances |
@@ -1035,7 +1033,7 @@ the sections it cites, and carries the tag of the statements it rests on.
    ([print-time checks](#terms)) [runtime], so what remains of those two is a wrong
    `Reduction` and a renaming that the printer and the decoder share. A value the build wrapped past a
    byte, or a cone whose over-approximation reports a state the event order forbids as the
-   model's ([cones.md](./cones.md#safety-cones)), would be a fault of this kind. The 105 corpus cases with 243 `expect` lines, all hand-written, see these on the traps they name.
+   model's ([cones.md](./cones.md#safety-cones)), would be a fault of this kind. The 106 corpus cases with 243 `expect` lines, all hand-written, see these on the traps they name.
 
    For the builder, the reference interpreter (`crates/rdra-ish-core/src/semref/`) is a second check
    [test, runtime]. It reads a subset of the language from the `SemanticModel` without
@@ -1170,7 +1168,7 @@ the sections it cites, and carries the tag of the statements it rests on.
   modules. The decoder is the same code in the printing and in the comparison, so a
   consistent renaming is invisible (harmless) and a decoder that maps two TLC states to one
   native state would show as a count mismatch, which the comparison checks.
-- **External.** The inputs are 45 sample roots, 105 corpus cases, 23 temporal cases, the 36
+- **External.** The inputs are 45 sample roots, 106 corpus cases, 23 temporal cases, the 36
   `bfs_and_tlc_*` tests of `cli/tests/engine_equivalence.rs`, and 45 random models with TLC. The samples
   were written alongside the tools, so they exercise what the authors thought of. The random
   generator has a fixed shape (no counts, three to five entities).

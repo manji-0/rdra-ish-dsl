@@ -147,10 +147,10 @@ impl fmt::Display for BoundsLine {
         if let Some(caps) = self.caps {
             let bfs = if self.tla { "BFS " } else { "" };
             match (caps.states, caps.memory) {
-                (usize::MAX, Some(pool)) => {
+                (usize::MAX, Some(pool)) if !pool.is_unlimited() => {
                     write!(f, "; no state cap per {bfs}cone, memory {}", pool.limit())?
                 }
-                (usize::MAX, None) => write!(f, "; no state cap per {bfs}cone")?,
+                (usize::MAX, _) => write!(f, "; no state cap per {bfs}cone")?,
                 (states, _) => write!(f, "; {states} states per {bfs}cone")?,
             }
         }

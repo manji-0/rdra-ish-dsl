@@ -69,7 +69,7 @@ case, whatever the case's header says.
    whole model of every case under every state cap below 64 and at each twelfth of its size,
    and decides each
    `always`, `eventually`, and `leads_to` under both fairness readings. Under `--prove`, an
-   invariant cone the memory limit stopped prints `ok` when z3 proves every rule in it; that
+   invariant cone that BFS cannot finish prints `ok` when z3 proves every rule in it; that
    `ok` is z3's, held to rule 4.
 
 **The native checker without the reduction**, on `verify` under `RDRA_ISH_NO_REDUCE=1`:
@@ -208,14 +208,13 @@ reads no nextest filter, so they run it on every pull request that can change a 
 
 ## Cases by trap
 
-The corpus has 105 cases with 249 `expect` lines. Each row gives the case, its trap, its `flags`, and every `expect` line of its header. A verdict
+The corpus has 106 cases with 254 `expect` lines. Each row gives the case, its trap, its `flags`, and every `expect` line of its header. A verdict
 stands for both the native checker and TLC unless it names TLC apart. `cex` is
-`counterexample` and `nd` is `not_decided`; `BFS a/b/c[/d]` is the `bfs=` list. `cap_memory_limit`
-skips TLC, since `verify` refuses `--with-tlc` under `64MiB`.
+`counterexample` and `nd` is `not_decided`; `BFS a/b/c[/d]` is the `bfs=` list.
 
 | Case | Trap | Flags | Expected |
 |---|---|---|---|
-| `cap_memory_limit` | The memory limit stops a run partway, which must leave a check not decided, never ok | `--memory 2KiB` | `PaidShipsUnfair` nd, TLC none; `NoShip` cex, TLC none |
+| `cap_states_partway` | The state cap stops a run partway, which must leave a check not decided, never ok | `--max-states 5` | `PaidShipsUnfair` nd, TLC cex; `NoShip` cex |
 | `cap_temporal_budget_zero` | `--temporal-budget 0` stops the whole-model run before it decides | `--temporal-budget 0` | `PaidShipsUnfair` nd; `PaidShips` ok |
 | `classes_choice_lumped` | Value classes decide a safety cone the state cap stopped, with the cone's verdict | `--max-states 50` | `Forbidden_Request_0` ok, z3 proved, BFS ok/ok/ok |
 | `classes_copied_column` | Value classes on a column a copy reads, which a rule on literals alone would lump | `--max-states 6 --instance-count 1` | `Forbidden_Reply_0` nd, TLC cex, z3 unproved |
@@ -286,6 +285,7 @@ skips TLC, since `verify` refuses `--with-tlc` under `64MiB`.
 | `safety_stable_across_delete` | `stable` and `unchanged` across delete and create |  | `CapturedStays`, `AmountKept` ok; `PendingStays` cex |
 | `safety_stable_frees_slots` | `stable` and `unchanged` on a cone that frees slots |  | `StaysBeforeD`, `CKept` ok |
 | `safety_state_model_no_deadlock_check` | a state model with no `Deadlock_` check, which TLC counts by its witnesses run alone |  | `Witness_Doc_status_lost` cex |
+| `safety_unique_filtered` | A `unique(...).where(...)` holds among the rows its condition holds for: a guarded state, a nullable Enum on either side of the filter, a number, a `@soft_delete` marker |  | `Unique_Badge_color_where_worn_grade`, `Unique_Badge_color_where_grade`, `Unique_Locker_side_where_fee` cex, z3 refuted; `Unique_Badge_color_where_grade_2`, `Unique_Lease_person_id_where_status` ok, z3 proved, BFS ok/ok/ok |
 | `safety_unique_live_rows` | A `@unique` set beside a `@soft_delete` column holds among live rows; a variation column only the set names |  | `Unique_Desk_slot`, `Unique_Label_kind` cex, z3 refuted; `Unique_Seat_floor_id_slot` ok, z3 proved, BFS ok/ok/ok |
 | `safety_unique_sets` | A unique column set over column vars and owner vars, nulls apart |  | `Unique_Badge_color`, `Unique_Enrollment_course_id_student_id` cex, z3 refuted, BFS ok/cex/cex; `Unique_Booking_room_id_slot`, `Unique_Pass_seat`, `Forbidden_Pass_0` ok, z3 proved, BFS ok/ok/ok |
 | `safety_vacuity` | A property whose trigger never holds passes on every engine |  | `DoneOpenCloses` ok; `AlwaysDone` cex |
@@ -338,7 +338,7 @@ they ran on.
 | `WF_vars(Next)` stops read as plain stops | `avoid` in `explore/liveness.rs` | 17 of 34 cases and the capped-graph test | `LassoFault` (rule 3), the header, rule 7 |
 | A `_WF` ok is final on any cone, not only one that holds every written var | `after_wf` in `property_cone.rs` | 7 cases | the header only: both engines share the ladder |
 | A counterexample on a cone that frees slots is taken as the whole model's | `counterexample` in `property_cone.rs` | `cone_always_frees_slots` | the header only |
-| On a capped graph, every state counts as expanded | `expanded` in `explore/liveness.rs` | `cap_memory_limit` and the capped-graph test | `LassoFault`, rule 7 |
+| On a capped graph, every state counts as expanded | `expanded` in `explore/liveness.rs` | `cap_states_partway` and the capped-graph test | `LassoFault`, rule 7 |
 | `stable` and `unchanged` read only the edges back to an earlier state | `breaking_step` in `explore/properties.rs` | `safety_stable_across_delete` | the header, rule 1, `EngineDisagreement` |
 
 The third and fourth rows are why every case states its verdicts: the shared ladder moved
