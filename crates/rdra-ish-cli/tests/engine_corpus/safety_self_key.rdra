@@ -3,6 +3,9 @@
 // row as its own parent would hold the minimum of one child at every count, and would let no
 // link join two folders to one, so the 1:1 key would hold too. A child a later step creates
 // belongs to the row the earlier step updated.
+// Follow also sets a column of Page. With the link alone z3 spends its whole limit on the
+// refuted rule (it looks for a model of a function from Page to Page), which
+// proof_equivalence.rs does not allow; with the column it finds one.
 // expect MinCard_Folder_shelf: native=counterexample tlc=counterexample z3=refuted
 // expect Unique_Page_prev: native=counterexample tlc=counterexample z3=refuted
 // expect Forbidden_Task_0: native=ok tlc=ok z3=proved bfs=ok,ok,ok
@@ -11,11 +14,12 @@ relate(Folder, Folder, 1..*:1).optional().role(shelf)
 usecase AddFolder "フォルダを作る"
 creates(AddFolder, Folder)
 
-entity Page "ページ" { id: Int @pk }
+entity Page "ページ" { id: Int @pk  open: Bool @default(true) }
 relate(Page, Page, 1:1).optional().role(prev)
 usecase AddPage "ページを作る"
 creates(AddPage, Page)
 usecase Follow "前のページをつなぐ"
+sets(Follow, Page.open == false)
 links(Follow, Page, Page).role(prev)
 
 entity Task "作業" {
