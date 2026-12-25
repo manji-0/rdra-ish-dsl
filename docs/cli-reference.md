@@ -2076,6 +2076,28 @@ nothing undecided, otherwise on stderr.
 
 Usage errors exit 2.
 
+### The list of unchecked sets
+
+A `@unique` set or a `@pk` that gives no `Unique_*` rule is the database's to hold
+([Unique column sets](./state-derivation.md#unique-column-sets)). `verify` lists each one after
+the plan, one line for each reason, so an `ok` does not read as a check of them:
+
+```text
+left to the database: 3 unique set(s) and primary key(s), not checked
+  the lifecycle holds no value of a String column: @unique(email) of Member
+  the model does not say which number or date a new row's key gets: @pk(id) of Member, Order
+```
+
+| `reason` in JSON | The set or key |
+|---|---|
+| `string_column` | Has a `String` column, which has no value in the lifecycle. |
+| `key_number` | Is a `@pk` with a number or a date. A created row starts at the column's base value. |
+| `unread_number` | Is a `@unique` set with a number or a date that no rule or use case gives a value. |
+| `part_of_key` | Holds some but not all columns of a composite foreign key. |
+| `rows_not_created` | Is on rows no use case creates, and for a `@unique` set, no use case writes it. |
+
+The list changes no verdict and no exit code. A run with a scope flag does not print it.
+
 ### JSON output
 
 `--format json` writes one pretty-printed object and a newline to stdout, including when a
@@ -2095,6 +2117,7 @@ exit codes. Usage errors and models that fail to load or build have no report.
 | `checks` | Each entry has a `name`; a `kind` of `invariant`, `after_assert`, `temporal`, `order_stability`, or `can_reach`; and a `verdict` of `ok`, `violated`, `not_decided`, `transferred`, or `tool_error`. `cone`, `states`, `proof` (rule proof status), and `transferred_from` (`<check> on <model>`) are `null` when unavailable. See below for whole-model and escalated runs. |
 | `undecided` | Descriptions of undecided findings, a check's ending with `: <reason>` when the [work budget](#work-budget) is one. Scope exclusions do not trigger `--deny-undecided`. |
 | `violations` | Errors from violated checks or state-model findings. Each entry has `name`, `severity` (`error`), `message`, nullable `site`, and a `trace` array of rendered lines (empty when there is no trace). A native BFS trace also has a `steps` array. |
+| `unchecked_sets` | `null` in a scoped run. Otherwise one entry for each declared unique set and primary key [left to the database](#the-list-of-unchecked-sets): `reason`, `kind` (`unique` or `primary_key`), `columns`, `entity`, and `text`, the reason in words. |
 
 When a temporal check falls back to the whole model, `cone` names the whole-model module
 and `states` counts its states. A `.lemma()` neither the proof nor a cone decided is a

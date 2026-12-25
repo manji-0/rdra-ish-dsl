@@ -39,6 +39,9 @@
 - The [compatibility contract](docs/compatibility.md#the-rust-and-go-types-of-codegen) covers
   the types `codegen` prints in Rust and Go: scalars, ids, value sets, state types and rows, as
   it covered them in TypeScript. The functions and contracts stay experimental.
+- `verify` lists the `@unique` sets and primary keys it does not check, with the reason, under
+  `left to the database:` and in `--format json` as `unchecked_sets`: one with a `String` column,
+  or `id: Int @pk`, used to go without a word. No verdict and no exit code changes.
 
 ### Changed
 
@@ -95,7 +98,6 @@
 - `verify` checks the certificate of the symbolic engine's set of a sub-lifecycle too, before it
   reduces a cone by it, as it did of a cone's set. A set that fails, a bug of the engine, leaves
   the sub-lifecycle to explicit exploration (#873).
-
 - Every command loads a model faster: parsing takes under a third of the CPU time. A `diagram` of
   a sample, which mostly loads the model, takes about a quarter less time.
 - `diagram --kind state` and `export --kind tla` explore the lifecycle once for a model
@@ -103,6 +105,9 @@
   cache directory, in place of exploring again
   ([Lifecycle errors](./docs/cli-reference.md#lifecycle-errors)). The output and the errors that
   refuse a diagram do not change.
+- `verify` decides a large lifecycle once where it used to decide it twice in a row: when the
+  engine takes a cone unreduced, the entity checks and an `eventually` or `leads_to` that holds
+  now use the answer that chose it. The output is unchanged.
 
 ### Fixed
 
@@ -112,6 +117,11 @@
   unlinked, or belongs to the row an earlier step of its run wrote, `links` and `relinks` bind
   any present row, and an update needs no row that is its own parent. On a mandatory self key no
   use case can create the first row, which the `Runs_*` warning says: write `.optional()`.
+- `codegen` compiles for an entity whose key to itself adopts a column declared before the primary
+  key (`.key(alias_of)`). The stores took that column for the row's id.
+- The conformance traces of a model that relates an entity to itself now have two rows of that
+  entity, so they link a row to another. They had one, whose parent could only be itself, so a
+  service that wrote a row's own id as its parent passed.
 - `codegen` output compiles for a model whose names the output uses itself. In Go, a parameter
   named after an entity `Error`, `Context` or `Db` hid what the function names, and so did a column
   `row`. In TypeScript, columns `int` and `string` hid the parsers' helpers. A TypeScript type

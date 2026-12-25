@@ -600,6 +600,8 @@ pub struct Traces {
     pub explored: usize,
     /// The bound the BFS ran at: rows per entity, and the top of the Int range `0..=int_max`.
     pub instances: u8,
+    /// The entities with another count, as ` (Task=2)`, or nothing.
+    pub more_rows: String,
     pub int_max: u8,
     /// The state cap the BFS stopped at, or would have.
     pub cap: usize,
@@ -646,7 +648,21 @@ struct Call {
     args: Vec<String>,
 }
 
-/// The traces of `domain`'s port, from a BFS of `model` at `Bounds::STATES` that stops at
+/// The bounds the traces explore: `Bounds::STATES`, and two rows of an entity with a key to
+/// itself. With one row its parent is always the row itself, so a service that writes a row's
+/// own id as its parent would pass.
+pub fn trace_bounds(model: &SemanticModel) -> Bounds {
+    let mut bounds = Bounds::STATES;
+    for (_, fk) in model.foreign_keys() {
+        if fk.parent == fk.child {
+            let id = model.entities[fk.child].id.clone();
+            bounds.per_entity.insert(id, Bounds::VERIFY.instances);
+        }
+    }
+    bounds
+}
+
+/// The traces of `domain`'s port, from a BFS of `model` at [`trace_bounds`] that stops at
 /// `cap` states. `header` lines go after the format line.
 pub fn traces(
     model: &SemanticModel,
@@ -658,12 +674,20 @@ pub fn traces(
         .port
         .as_ref()
         .expect("traces are written for a model with a port");
-    let bounds = Bounds::STATES;
-    let built = TransitionSystem::build(model, bounds.clone(), &Scope::ALL);
-    let run = built
-        .ts
-        .clone()
-        .run(Caps::new(Caps::for_instances(1).patterns, cap));
+    let explore = |bounds: &Bounds| {
+        let ts = TransitionSystem::build(model, bounds.clone(), &Scope::ALL).ts;
+        ts.run(Caps::new(Caps::for_instances(1).patterns, cap))
+    };
+    let mut bounds = trace_bounds(model);
+    let mut run = explore(&bounds);
+    if !run.complete && bounds != Bounds::STATES {
+        // A second row of those entities is worth less than the refused calls, which only a
+        // complete run can name.
+        let one = explore(&Bounds::STATES);
+        if one.complete {
+            (bounds, run) = (Bounds::STATES, one);
+        }
+    }
     let ts = &run.system;
     let cx = Cx::new(model, ts, domain);
 
@@ -676,6 +700,7 @@ pub fn traces(
         complete: run.complete,
         explored: run.states.len(),
         instances: bounds.instances.get(),
+        more_rows: bounds.per_entity_note(),
         int_max: bounds.int_max,
         cap,
         ..Traces::default()

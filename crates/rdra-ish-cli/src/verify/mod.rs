@@ -54,9 +54,9 @@ use self::bfs::{
 use self::compare::{disagreements, unreplayed};
 use self::end::{End, RunResult, TlcEnd};
 use self::jobs::{cone_jobs, explored_jobs, property_jobs, Job, JobKind};
-use self::json::VerifyJsonReport;
+use self::json::{UncheckedJson, VerifyJsonReport};
 use self::native::{native_properties, native_wholes, Native, Natives};
-use self::report::{print_plan, report_properties, PrintFaults, Temporal};
+use self::report::{print_plan, print_unchecked, report_properties, PrintFaults, Temporal};
 use self::schedule::{Machine, Pool};
 use self::shared::Shared;
 use self::specs::{out_names, spec_dir, write_specs_and_index, write_whole_specs};
@@ -219,7 +219,7 @@ fn run_checks(
     mut json: Option<&mut VerifyJsonReport>,
 ) -> Result<()> {
     let text = json.is_none();
-    let (mut ts, selection) = (built.ts, built.selection);
+    let (mut ts, selection, unchecked) = (built.ts, built.selection, built.unchecked);
     #[cfg(feature = "perf")]
     ts.perf_guards_line();
     let (out, whole_name) = out_names(out);
@@ -324,6 +324,7 @@ fn run_checks(
         .with_scope(scope.line(model, &selection));
     if let Some(report) = json.as_deref_mut() {
         report.bounds.text = line.to_string();
+        report.unchecked_sets = scope.is_whole().then(|| UncheckedJson::list(&unchecked));
     } else {
         print_plan(
             &line,
@@ -332,6 +333,9 @@ fn run_checks(
             (cones, temporal, with_tlc.is_some()),
             budget.budget,
         );
+        if scope.is_whole() {
+            print_unchecked(&unchecked);
+        }
         if let Some(r) = &refined {
             r.print_plan();
         }

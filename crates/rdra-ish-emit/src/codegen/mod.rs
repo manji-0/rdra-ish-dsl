@@ -509,8 +509,8 @@ fn conformance_lines(
             t.covered, t.moves, t.states
         ),
         format!(
-            "they reach at `check`'s bounds, in {} traces of {} calls, and try {} calls the model refuses",
-            t.traces, t.calls, t.refusals
+            "they reach at `check`'s bounds{}, in {} traces of {} calls, and try {} calls the model refuses",
+            t.more_rows, t.traces, t.calls, t.refusals
         ),
         format!(
             "and {} commits after another call changed a row they write.",
@@ -738,6 +738,7 @@ pub fn build_for(
             name,
             entity: entity.id.clone(),
             repr,
+            column: Some(pk.clone()),
             parts: Vec::new(),
         });
     }
@@ -850,6 +851,7 @@ pub fn build_for(
             name,
             entity: entity.id.clone(),
             repr: Scalar::String,
+            column: None,
             parts,
         });
     }

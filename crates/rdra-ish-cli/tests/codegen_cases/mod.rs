@@ -1,16 +1,15 @@
 //! What `codegen_equivalence.rs` and `codegen_differential.rs` share: the samples `check`
-//! passes, BFS's run of each at `Bounds::STATES`, the IR built at the same caps, the
+//! passes, BFS's run of each at `trace_bounds`, the IR built at the same caps, the
 //! function of the IR each BFS edge runs, and the IR's conditions read on a BFS state.
 
 #![allow(dead_code)]
 
 use std::process::Command;
 
-use rdra_ish_core::lifecycle::{
-    Action, Bounds, Caps, ComponentRun, Scope, StateSlice, TransitionSystem,
-};
+use rdra_ish_core::lifecycle::{Action, Caps, ComponentRun, Scope, StateSlice, TransitionSystem};
 use rdra_ish_core::{load_project, SemanticModel};
 use rdra_ish_emit::codegen::build;
+use rdra_ish_emit::codegen::conformance::trace_bounds;
 use rdra_ish_emit::codegen::ir::{DomainModel, FnDecl, OutKind};
 
 #[path = "../common/samples.rs"]
@@ -33,7 +32,7 @@ pub fn explore(sample: &str) -> Explored {
     let project = load_project(&[repo().join(sample)], None).expect("loads");
     let model = project.model;
     let domain = build(&model, Some(caps()), &|_| None).expect("builds");
-    let built = TransitionSystem::build(&model, Bounds::STATES, &Scope::ALL);
+    let built = TransitionSystem::build(&model, trace_bounds(&model), &Scope::ALL);
     // The whole system, not a cone, and charged to no pool: its first 65,536 states
     // sample the moves.
     let run = built.ts.clone().run(Caps::new(caps().patterns, 1 << 16));

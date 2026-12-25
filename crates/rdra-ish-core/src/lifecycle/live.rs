@@ -3,7 +3,7 @@
 
 use std::convert::Infallible;
 
-use super::diag::Diag;
+use super::diag::{Diag, UnmetPremise};
 use super::explore::{Caps, Checks, ComponentRun, LassoFault, PropertyVerdict, ReducedVerdict};
 use super::lasso::Fairness;
 use super::symbolic::{self, LiveSet, NoSet, Stops};
@@ -31,6 +31,30 @@ pub enum OnSet {
     Decided(Result<PropertyVerdict, LassoFault>),
     /// The engine stopped first.
     Left,
+}
+
+/// What the engine's set says of a liveness property on its cone
+/// (`TransitionSystem::live_on_set`).
+pub(super) enum LiveOnSet {
+    Holds(LiveHolds),
+    /// It has a counterexample, whose trace its run finds.
+    Fails,
+}
+
+/// A liveness property that holds on its cone without `WF_vars(Next)`, as the engine's set
+/// showed while the cone was chosen (`TransitionSystem::property_cone_for`): all its run
+/// would say.
+pub struct LiveHolds {
+    /// The states of the cone.
+    pub states: u128,
+    unmet: Option<UnmetPremise>,
+}
+
+impl LiveHolds {
+    /// `LiveRun::property_vacuity` of the run, for `whole.properties()[i]`.
+    pub fn property_vacuity(&self, whole: &TransitionSystem, i: usize) -> Option<Diag> {
+        (self.unmet.clone()).map(|unmet| whole.vacuous_diag(i, unmet))
+    }
 }
 
 impl TransitionSystem {
@@ -107,13 +131,25 @@ impl TransitionSystem {
         LiveRun::after_run(run, past, caps, alone)
     }
 
-    /// Whether the engine's set decides `properties()[i]`, an `eventually` or a `leads_to`, on
+    /// What the engine's set decides of `properties()[i]`, an `eventually` or a `leads_to`, on
     /// this cone under `caps` and the cost guard, so that `run_live` and `LiveRun::decide`
-    /// need no explicit run.
-    pub(super) fn live_on_set(&self, i: usize, caps: Caps) -> bool {
-        !caps.views
-            && LiveSet::of(self, caps, false)
-                .is_ok_and(|mut set| set.lasso(self, i, Stops::Fair(Fairness::Plain)).is_ok())
+    /// need no explicit run. `None` when it does not decide it.
+    pub(super) fn live_on_set(&self, i: usize, caps: Caps) -> Option<LiveOnSet> {
+        if caps.views {
+            return None;
+        }
+        let mut set = LiveSet::of(self, caps, false).ok()?;
+        if (set.lasso(self, i, Stops::Fair(Fairness::Plain)).ok()?).is_some() {
+            return Some(LiveOnSet::Fails);
+        }
+        #[cfg(feature = "shadow")]
+        if set.fits() {
+            held_to_explicit(self, caps, i, Fairness::Plain, None, None);
+        }
+        Some(LiveOnSet::Holds(LiveHolds {
+            states: set.count(),
+            unmet: unmet_on(self, &set, i),
+        }))
     }
 
     /// The explicit run of `run_live` under the cone's own caps.
@@ -286,14 +322,16 @@ impl LiveRun {
     ) -> Option<Diag> {
         match &self.on {
             On::Graph(run) => whole.property_vacuity(i, &**run),
-            On::Set(on) => {
-                let (ts, set) = &**on;
-                let met = |pred: &Pred| Ok::<_, Infallible>(set.meets(ts, local, pred));
-                let Ok(unmet) = ts.unmet_of_property(&ts.properties()[local], met);
-                unmet.map(|unmet| whole.vacuous_diag(i, unmet))
-            }
+            On::Set(on) => unmet_on(&on.0, &on.1, local).map(|unmet| whole.vacuous_diag(i, unmet)),
         }
     }
+}
+
+/// The premise of `ts.properties()[i]` that no state of `set`, its set, meets.
+fn unmet_on(ts: &TransitionSystem, set: &LiveSet, i: usize) -> Option<UnmetPremise> {
+    let met = |pred: &Pred| Ok::<_, Infallible>(set.meets(ts, i, pred));
+    let Ok(unmet) = ts.unmet_of_property(&ts.properties()[i], met);
+    unmet
 }
 
 /// Holds what the set decided where explicit BFS can finish the cone to an explicit run: that

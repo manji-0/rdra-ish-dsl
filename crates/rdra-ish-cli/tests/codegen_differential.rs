@@ -297,9 +297,6 @@ impl Conc<'_> {
     ) -> (Json, Known) {
         let ts = self.ts;
         let tag = format!("{entity}.{}#{slot}", field.wire);
-        if field.ty == FieldType::Id(format!("{}Id", type_ident(entity))) {
-            return (self.id(entity, slot), Known::Exact);
-        }
         let e = self.entity(entity);
         let owner = ts.var_ids().find(|v| match &ts.var(*v).kind {
             VarKind::Owner { child, fk, .. } => {
@@ -324,6 +321,10 @@ impl Conc<'_> {
                 ),
                 None => (Json::Null, Known::Exact),
             };
+        }
+        // After the keys: one to its own entity has the type of the row's id too.
+        if field.ty == FieldType::Id(format!("{}Id", type_ident(entity))) {
+            return (self.id(entity, slot), Known::Exact);
         }
         let Some(var) = column_var(ts, entity, &field.wire) else {
             if field.nullable && self.always_null(state, entity, slot).contains(&field.wire) {
@@ -1661,6 +1662,15 @@ fn printed_code_adds_to_a_column() {
 fn printed_code_agrees_on_a_derived_in_over_a_null_int() {
     agree_on(vec![
         "crates/rdra-ish-cli/tests/fixtures/codegen/derived_null_in.rdra".to_string(),
+    ]);
+}
+
+/// A key of an entity to itself, with two rows: the row a function writes takes the parent it
+/// was given, not its own id (tests/fixtures/codegen/self_key.rdra).
+#[test]
+fn printed_code_links_a_row_to_another_of_its_entity() {
+    agree_on(vec![
+        "crates/rdra-ish-cli/tests/fixtures/codegen/self_key.rdra".to_string(),
     ]);
 }
 

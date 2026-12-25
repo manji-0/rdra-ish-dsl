@@ -322,7 +322,7 @@ it. A `@pk` over the same columns as another of these sets adds no second rule.
 - **Which columns count.** An Enum or Bool column, a variation column, and an Int,
   Money, Decimal, Date, or DateTime column a rule compares. A key column reads as its owner, and
   the set must hold every column of a composite key. A set with a column that has no value
-  variable, such as a `String`, is left to the database, with no finding; most `@unique`
+  variable, such as a `String`, is left to the database; most `@unique`
   columns in `samples/` are `String`.
 - **Null.** A row whose column is null agrees with no row, as SQL counts NULLs as distinct.
   That covers a `@null` Int, Enum, or Bool and an unlinked `.optional()` key.
@@ -340,6 +340,9 @@ it. A `@pk` over the same columns as another of these sets adds no second rule.
   database: a created row starts at the column's base value, which says nothing about the key it
   will get. So is the key of an entity no use case creates, also when a use case writes a column
   of it: its rows all start at the base values, so they would share a key before any step.
+
+`verify` lists the sets and keys that give no rule, by reason, under `left to the database:`
+([The list of unchecked sets](./cli-reference.md#the-list-of-unchecked-sets)).
 
 A use case that writes the set needs a guard that keeps it free, such as
 `holds(AmFree, Room.open == true).none(Booking.slot == am)`

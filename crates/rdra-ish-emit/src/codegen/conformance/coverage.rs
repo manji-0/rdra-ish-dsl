@@ -21,8 +21,8 @@ impl Traces {
         )];
         let rows = if self.instances == 1 { "row" } else { "rows" };
         lines.push(format!(
-            "  bound: {} {rows} created per entity, Int 0..{}",
-            self.instances, self.int_max
+            "  bound: {} {rows} created per entity{}, Int 0..{}",
+            self.instances, self.more_rows, self.int_max
         ));
         lines.push(if self.complete {
             format!(
