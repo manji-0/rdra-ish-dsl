@@ -74,6 +74,10 @@ exact set of error names. The repository's `scripts/verify-samples.sh` checks ev
 | `samples/one_to_one_shared.rdra` | ok | fail `Unique_Shipment_Order` | Two use cases link two Shipments to one Order; one instance cannot show it |
 | `samples/none_any_child.rdra` | ok | ok | `.none(Invoice)` on Issue says "no invoice yet" and reads the link only; `Unique_Invoice_Order` holds |
 | `samples/none_any_child_bypassed.rdra` | ok | fail `Unique_Invoice_Order` | Reissue creates a second Invoice under a closed Order without the guard |
+| `samples/retire_room_soft_delete.rdra` | fail `MultiForbidden_Booking_0` | fail, on the same names | Soft delete where the row should go: nothing makes RetireRoom wait for the confirmed bookings; the header gives the guard that does |
+| `samples/retire_room_hard_delete.rdra` | ok | ok | The same model with a hard delete, which the key holds back while a booking names the room |
+| `samples/cancel_trial_hard_delete.rdra` | ok | fail `Quantifier_Member_0` | Hard delete where the row was the only record: the cancelled trial is gone, so the member starts another and gets a second welcome credit |
+| `samples/cancel_trial_soft_delete.rdra` | ok | ok | The same model with a soft delete: `.none(Trial)` counts the marked row |
 | `samples/min_card_unmet.rdra` | fail `MinCard_OrderLine_Order` | fail, on the same names | `1..*:1`; Place creates an Order without a line |
 | `samples/min_card_met.rdra` | ok | ok | Place creates the Order and its first line in one transaction; `check` warns that AddLine never runs at one instance, `verify` runs it |
 | `samples/check_unmet.rdra` | fail `Check_CartLine_qty_0` | fail, on the same names | `@check(qty >= 1)`; ClearQty sets `qty` to 0 |

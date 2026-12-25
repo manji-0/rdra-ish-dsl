@@ -1,0 +1,46 @@
+// Soft delete where the row should have been removed. RetireRoom marks the Room, so its row
+// stays, the key of Booking still names it, and the database has no delete to reject: a room
+// is retired while a confirmed booking holds it. retire_room_hard_delete.rdra deletes the row
+// instead, and the key makes RetireRoom wait for the bookings.
+// To keep the soft delete, RetireRoom needs the guard the key gave for free. Replace
+// `applies_to(RoomInUse, RetireRoom)` with
+//   condition NoConfirmedBooking "確定予約のない会議室"
+//   holds(NoConfirmedBooking, Room.retired_at == null).none(Booking.status == confirmed)
+//   applies_to(NoConfirmedBooking, RetireRoom)
+// expect check: fail MultiForbidden_Booking_0
+// expect verify: fail MultiForbidden_Booking_0
+entity Room "会議室" {
+  id: Int @pk
+  retired_at: DateTime @null @soft_delete
+}
+
+entity Booking "予約" {
+  id: Int @pk
+  status: Enum(confirmed, cancelled) @default(confirmed)
+}
+
+usecase AddRoom "会議室登録"
+usecase Book "予約"
+usecase CancelBooking "予約取消"
+usecase RetireRoom "会議室廃止"
+
+buc BucBooking "Booking"
+contains(BucBooking, AddRoom)
+contains(BucBooking, Book)
+contains(BucBooking, CancelBooking)
+contains(BucBooking, RetireRoom)
+
+creates(AddRoom, Room)
+creates(Book, Booking)
+transitions(CancelBooking, Booking.status, confirmed -> cancelled)
+
+sets(RetireRoom, Room.retired_at == present)
+
+relate(Booking, Room, N:1)
+
+condition RoomInUse "使用中の会議室"
+holds(RoomInUse, Room.retired_at == null)
+applies_to(RoomInUse, Book)
+applies_to(RoomInUse, RetireRoom)
+
+forbidden(Booking, Room, Booking.status == confirmed, Room.retired_at == present).along(Booking, Room).label("a confirmed booking holds a room in use")
