@@ -724,7 +724,10 @@ under `L` only, so `R` is the least set that holds them and is closed under `L`;
 are `L`-reachable, and the `L` steps from `R` are steps of `C`, so `R = Reach(C)`
 (`SymCert.eq_reach_of_least`). ∎ Four steps are not derived. First, `Local` of the code's
 groups: the certificate does not check it, and the two-fill check catches a step that reads a
-cell outside its group only where the two fills tell that cell's values apart. Second,
+cell outside its group only where the two fills tell that cell's values apart. The cells come
+from the guards and effects (`TransitionSystem::step_cells`), not from the fills, and
+`symbolic/tests.rs::the_step_cells_agree` holds them to the move generator in reachable states of the small
+models' cones: no value of a cell outside them changes a move. Second,
 `hfill`: the certificate does not check it either, and it is read from the code as said above
 (the two fills of `symbolic/learn.rs`, and `GaveUp::OutOfDomain`). Third, that a projection
 the guards rule out has no move: each condition read there is one `each_bound_move` or

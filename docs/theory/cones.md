@@ -1402,7 +1402,7 @@ the next section treats it.
 
 *Hypotheses and code.* (B1)–(B3): `reduce/partition.rs::quotient_blocks`, certified by
 `reduce/partition/certificate.rs::stable` before use (below), or, on the symbolic route,
-the refinement of `symbolic/partition/`, which no certificate checks ([A30](#the-partition-read-off-the-symbolic-set));
+the refinement of `symbolic/partition/`, which no certificate checks (the set it refines has one) ([A30](#the-partition-read-off-the-symbolic-set));
 Lemma 5: `split_at`, `split_with`, certified by `reduce/lemma5.rs::split_faults` before use; Lemma 6: `Extended::build`, `reduce/fold.rs`; the checks a
 reduced cone keeps: `drop_unreadable_checks` (A14).
 
@@ -1703,8 +1703,10 @@ round separates only states that every stable partition refining the labels also
 the result is the coarsest such partition. That partition is unique, so it is the explicit
 route's, whose worklist computes the same definition (A9). The set is the one the engine learns for
 N21 ([native.md](./native.md#cones-decided-from-a-symbolic-set)). ∎ Not derived: that the code
-of a round computes `W` and `R` from the learned relations, and that the set is `X`'s reachable set:
-this route runs no certificate of it (`symbolic/certify.rs::certify` runs only on a cone's set: where the engine decides a cone, and in a `shadow` build beside a cone's explicit run). The `shadow` twin
+of a round computes `W` and `R` from the learned relations, and that saturation builds the least set
+(N21). That the set holds every reachable state of `X` is checked: before the refinement reads it, it must pass
+the certificate a cone's set passes (`symbolic/certify.rs::certify`). One that fails is a bug of the engine,
+and `X` then runs explicitly under the run's own caps (`NoPartition::Uncertified`); a `shadow` build panics. The `shadow` twin
 `symbolic_partition` runs where `Classes::of` reads the classes off an explicit run of `X` of
 at most 2,500,000 states (an `X` within the first cap, one the route gave up on, and every
 `X` with the engine off): it refines the engine's set of that `X` too, without the guard, and
@@ -1741,8 +1743,7 @@ a stop is used (`symbolic/tests.rs::the_loop_marks_stop_when_the_pool_refuses_th
 `::the_partition_stops_at_its_cost_guard` for the refinement's guard). The stability of the result is the last
 round of the refinement, which is the same code that refined, so it is not an independent
 check. The checks that read the explicit run's edges, `certificate::stable`, `rise_faults`, `loop_faults` and the
-Lean-checked partition checker, do not run on this route, and neither does the set's certificate
-(`symbolic/certify.rs::certify`) (row A30's open gap).
+Lean-checked partition checker, do not run on this route (row A30's open gap).
 
 ---
 
