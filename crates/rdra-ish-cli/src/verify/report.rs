@@ -119,11 +119,13 @@ pub(super) fn print_unchecked(sets: &[UncheckedSet]) {
     );
     for same_reason in sets.chunk_by(|a, b| a.reason == b.reason) {
         let groups: Vec<String> = same_reason
-            .chunk_by(|a, b| (a.kind, &a.columns) == (b.kind, &b.columns))
+            .chunk_by(|a, b| (a.kind, &a.columns, &a.filter) == (b.kind, &b.columns, &b.filter))
             .map(|g| {
                 let entities: Vec<&str> = g.iter().map(|s| s.entity.as_str()).collect();
+                let filter = (g[0].filter.as_ref())
+                    .map_or(String::new(), |filter| format!(" where {filter}"));
                 format!(
-                    "{}({}) of {}",
+                    "{}({}){filter} of {}",
                     g[0].kind.annotation(),
                     g[0].columns.join(", "),
                     entities.join(", ")

@@ -1435,6 +1435,24 @@ fn obligations(
                 ),
             );
         }
+        for (_, name, unique) in model.filtered_uniques(key) {
+            let columns = unique.column_names();
+            push(
+                name,
+                false,
+                format!(
+                    "no two {} rows{} share ({}).",
+                    entity.id,
+                    unique.filter_text(),
+                    columns.join(", ")
+                ),
+                unique.site.as_ref(),
+                on(
+                    "unique",
+                    &columns.iter().map(String::as_str).collect::<Vec<_>>(),
+                ),
+            );
+        }
     }
     out
 }

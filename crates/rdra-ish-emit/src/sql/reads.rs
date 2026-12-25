@@ -156,7 +156,7 @@ impl Script<'_> {
 }
 
 /// `"a", "b" DESC`
-fn sorted(keys: &[OrderKey]) -> String {
+pub(super) fn sorted(keys: &[OrderKey]) -> String {
     keys.iter()
         .map(|k| {
             if k.desc {

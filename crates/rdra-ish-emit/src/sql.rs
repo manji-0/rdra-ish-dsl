@@ -14,9 +14,9 @@ use std::collections::BTreeSet;
 use crate::{EmitError, Emitter, View};
 use rdra_ish_core::lifecycle::{Bounds, InvKind, Invariant, ModelRef, Scope, TransitionSystem};
 use rdra_ish_core::model::{
-    ArithExpr, ArithOperand, CheckExpr, CmpOpModel, CmpRhs, ColumnType, ComparisonProp, DefaultFn,
-    DerivedExpr, EffectValue, Entity, EntityCondition, EntityKey, ForeignKey, IdGeneration,
-    ModelColumn, RefAction, RuleRef, SemanticModel,
+    ArithExpr, ArithOperand, CheckExpr, CmpOpModel, CmpRhs, ColumnType, ComparisonProp,
+    DeclaredIndex, DefaultFn, DerivedExpr, EffectValue, Entity, EntityCondition, EntityKey,
+    ForeignKey, IdGeneration, ModelColumn, RefAction, RuleRef, SemanticModel,
 };
 use rdra_ish_syntax::ast::ArithOp;
 
@@ -473,6 +473,10 @@ impl<'m> Script<'m> {
             }
         }
         live.extend(self.at_most_one_indexes(key));
+        live.extend(self.declared_indexes(key));
+        let whole = |d: &&DeclaredIndex| d.entity == key && d.filter.is_empty();
+        covered
+            .extend((self.model.declared_indexes.iter().filter(whole)).map(|d| d.column_names()));
         let mut wanted: Vec<Vec<String>> = Vec::new();
         for columns in &entity.indexes {
             if !wanted.contains(columns) {
@@ -992,7 +996,11 @@ fn inv_text(inv: &Invariant) -> String {
             role,
             ..
         } => format!("{child} -> {parent} ({role})"),
-        InvText::UniqueSet { entity, columns } => format!("{entity} unique ({columns})"),
+        InvText::UniqueSet {
+            entity,
+            columns,
+            filter,
+        } => format!("{entity} unique ({columns}){filter}"),
         InvText::Overflow {
             event,
             usecase,
@@ -1122,6 +1130,7 @@ fn string(value: &str) -> String {
 }
 
 mod at_most_one;
+mod declared_index;
 mod reads;
 
 #[cfg(test)]

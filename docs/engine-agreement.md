@@ -208,7 +208,7 @@ reads no nextest filter, so they run it on every pull request that can change a 
 
 ## Cases by trap
 
-The corpus has 105 cases with 249 `expect` lines. Each row gives the case, its trap, its `flags`, and every `expect` line of its header. A verdict
+The corpus has 106 cases with 254 `expect` lines. Each row gives the case, its trap, its `flags`, and every `expect` line of its header. A verdict
 stands for both the native checker and TLC unless it names TLC apart. `cex` is
 `counterexample` and `nd` is `not_decided`; `BFS a/b/c[/d]` is the `bfs=` list. `cap_memory_limit`
 skips TLC, since `verify` refuses `--with-tlc` under `64MiB`.
@@ -286,6 +286,7 @@ skips TLC, since `verify` refuses `--with-tlc` under `64MiB`.
 | `safety_stable_across_delete` | `stable` and `unchanged` across delete and create |  | `CapturedStays`, `AmountKept` ok; `PendingStays` cex |
 | `safety_stable_frees_slots` | `stable` and `unchanged` on a cone that frees slots |  | `StaysBeforeD`, `CKept` ok |
 | `safety_state_model_no_deadlock_check` | a state model with no `Deadlock_` check, which TLC counts by its witnesses run alone |  | `Witness_Doc_status_lost` cex |
+| `safety_unique_filtered` | A `unique(...).where(...)` holds among the rows its condition holds for: a guarded state, a nullable Enum on either side of the filter, a number, a `@soft_delete` marker |  | `Unique_Badge_color_where_worn_grade`, `Unique_Badge_color_where_grade`, `Unique_Locker_side_where_fee` cex, z3 refuted; `Unique_Badge_color_where_grade_2`, `Unique_Lease_person_id_where_status` ok, z3 proved, BFS ok/ok/ok |
 | `safety_unique_live_rows` | A `@unique` set beside a `@soft_delete` column holds among live rows; a variation column only the set names |  | `Unique_Desk_slot`, `Unique_Label_kind` cex, z3 refuted; `Unique_Seat_floor_id_slot` ok, z3 proved, BFS ok/ok/ok |
 | `safety_unique_sets` | A unique column set over column vars and owner vars, nulls apart |  | `Unique_Badge_color`, `Unique_Enrollment_course_id_student_id` cex, z3 refuted, BFS ok/cex/cex; `Unique_Booking_room_id_slot`, `Unique_Pass_seat`, `Forbidden_Pass_0` ok, z3 proved, BFS ok/ok/ok |
 | `safety_vacuity` | A property whose trigger never holds passes on every engine |  | `DoneOpenCloses` ok; `AlwaysDone` cex |

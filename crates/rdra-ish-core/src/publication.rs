@@ -209,6 +209,9 @@ fn entity_uses(model: &SemanticModel) -> Vec<EntityUse> {
     for c in &model.exclusive_constraints {
         push(c.entity, Use::Read("exclusive"), &c.site);
     }
+    for d in model.declared_indexes.iter().filter(|d| d.unique) {
+        push(d.entity, Use::Read("unique"), &d.site);
+    }
     for c in &model.cross_forbidden_constraints {
         for entity in distinct(&c.scope, c.conditions.iter()) {
             push(entity, Use::Read("forbidden"), &c.site);

@@ -81,6 +81,7 @@ fn rule_stage(model: &SemanticModel, fact: &ModelRef) -> Option<StageId> {
             return Some(StageId::AdvancedRules)
         }
         ModelRef::Transition(_)
+        | ModelRef::DeclaredIndex(_)
         | ModelRef::ColumnEffect(_)
         | ModelRef::Link(_)
         | ModelRef::ColumnChoice(_)

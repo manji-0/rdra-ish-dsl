@@ -362,3 +362,40 @@ fn the_sets_and_keys_that_give_no_rule_are_listed_with_why() {
         ["Unique_Member_rank", "Unique_Tag_site_id"]
     );
 }
+
+/// `unique(...).where(...)` is broken by two rows its condition holds for, and by no row it does
+/// not. On a soft-deleted entity the deleted rows are outside too.
+#[test]
+fn a_filtered_set_holds_among_the_rows_of_its_condition() {
+    let src = |rest: &str| {
+        format!(
+            "entity Booking \"予約\" {{ id: Int @pk  slot: Enum(am, pm)  status: Enum(open, held) @default(open)  gone: Bool @default(false) @soft_delete }}\n\
+             usecase Book \"予約\"\ncreates(Book, Booking)\n\
+             unique(Booking, slot).where(status == held)\n{rest}"
+        )
+    };
+    let name = "Unique_Booking_slot_where_status";
+    assert_eq!(unique_rules(&src("")), [name]);
+    assert!(violation(&src(""), name).is_none(), "every row is open");
+    let held = "usecase Hold \"確保\"\nsets(Hold, Booking.status == held)\n";
+    let trace = violation(&src(held), name).expect("two held rows");
+    assert_eq!(trace.steps.len(), 4, "{trace:?}");
+    let gone = format!("{held}sets(Book, Booking.gone == true)\n");
+    assert!(
+        violation(&src(&gone), name).is_none(),
+        "every row is deleted"
+    );
+}
+
+/// A filtered set with a `String` is the database's, and its filter names no column for the
+/// lifecycle.
+#[test]
+fn a_filtered_set_over_a_string_is_left_to_the_database() {
+    let src = "entity Member \"会員\" { id: Int @pk  email: String  rank: Int @default(0) }\n\
+               usecase Join \"入会\"\ncreates(Join, Member)\n\
+               unique(Member, email).where(rank > 0)\n";
+    let ts = system_from(src, Bounds::VERIFY);
+    let plain = system_from(&src.replace("unique(", "// unique("), Bounds::VERIFY);
+    assert_eq!(ts.vars().len(), plain.vars().len());
+    assert!(unique_rules(src).is_empty());
+}

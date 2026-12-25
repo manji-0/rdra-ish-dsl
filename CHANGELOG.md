@@ -4,6 +4,12 @@
 
 ### Added
 
+- `index(Order, customer_id, created_at.desc).where(status == pending)` declares an index with
+  sort directions, over some of the rows, or both, and `unique(Member, email).where(status ==
+  active)` a unique set among some rows. `export --kind sql` writes them, `verify` checks a
+  `unique` as `Unique_<Entity>_<columns>_where_<columns>`, and `lint` `query-index-missing` counts
+  an `index` and suggests one where `@index` cannot say it. An `unchecked_sets` entry of `verify
+  --format json` has `filter` for such a set.
 - `reads(...)` takes `.where(status == paid)`, conditions that are the same at every call, and
   `.range(paid_at)`, a number or date column between two values of the call. `export --kind sql`
   writes both in the `SELECT`, and suggests a partial index for a `.where`. `lint`
