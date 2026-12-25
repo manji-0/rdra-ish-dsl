@@ -1218,6 +1218,7 @@ pub fn run_cancel_order(order: Order) -> ::core::result::Result<CancelOrderOutco
 
 /// A row of any entity, as a store holds it: the case names the entity.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(clippy::large_enum_variant)] // the entities' rows differ in size
 pub enum StoredRow {
     /// A row of Customer.
     Customer(Customer),
@@ -1263,6 +1264,7 @@ impl StoredId {
 /// One row a commit writes, only where the row is still what `expected` names: when it is
 /// not, the commit writes nothing and the call is `NotEnabled`.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(clippy::large_enum_variant)] // a commit makes one per row and passes it on
 pub enum RowWrite {
     /// Store the row: insert it when `expected` is `Absent`, else update it.
     Put {

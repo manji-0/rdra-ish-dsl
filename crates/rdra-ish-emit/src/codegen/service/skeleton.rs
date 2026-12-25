@@ -227,7 +227,7 @@ fn titled(a: &ActionPlan<'_>) -> String {
     format!(
         "{} {} (the action {})",
         a.method.usecase,
-        string_literal(&one_line(&a.contract.label)),
+        string_literal(&one_line(&a.contract.label)).replace("*/", "* /"),
         a.method.action
     )
 }
@@ -642,8 +642,13 @@ impl Printer for Rust<'_> {
         } else {
             ("fn", "&mut ", "", "")
         };
-        let mut params = vec![format!("db: {reference}Database")];
-        let mut pass = String::from("db");
+        let db = if names.iter().any(|n| n == "db") {
+            "db_"
+        } else {
+            "db"
+        };
+        let mut params = vec![format!("{db}: {reference}Database")];
+        let mut pass = String::from(db);
         if let Some(c) = &a.contract.caller {
             params.push(format!("by: {}", typed(&c.name)));
             pass.push_str(", by");

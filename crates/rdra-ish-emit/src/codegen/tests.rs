@@ -1888,6 +1888,46 @@ fn the_unimplemented_port_stands_in_for_no_entry_point() {
     assert!(port.contracts.iter().any(|c| !c.entries.is_empty()));
 }
 
+/// A row that step 1 wrote is at step 2 when step 3 runs: the mark step 3 takes says so.
+#[test]
+fn a_later_step_takes_each_mark_at_the_step_before() {
+    let src = r#"
+entity Cart "C" {
+  id: Int @pk
+  st: Enum(open, paid) @default(open)
+}
+entity Pay "P" { id: Int @pk }
+entity Log "L" { id: Int @pk }
+relate(Pay, Cart, 1:1)
+relate(Log, Pay, N:1)
+api CartApi "c"
+api PayApi "p"
+api LogApi "l"
+usecase Mk "m"
+creates(Mk, Cart)
+usecase Checkout "c"
+invokes(Checkout, CartApi)
+updates(CartApi, Cart)
+transitions(Checkout, Cart.st, open -> paid)
+invokes(Checkout, PayApi)
+creates(PayApi, Pay)
+invokes(Checkout, LogApi)
+creates(LogApi, Log)
+"#;
+    let model = model_from(src);
+    let domain = build(&model, Some(CAPS), &|_| None).expect("builds");
+    let taken = |name: &str| -> Vec<&str> {
+        let f = (domain.fns.iter()).find(|f| f.name == name);
+        let f = f.expect("the step has a function");
+        f.marks_in.iter().map(|m| m.ty.as_str()).collect()
+    };
+    assert_eq!(taken("Checkout2"), ["CheckoutCartMark1"]);
+    assert_eq!(
+        taken("Checkout3"),
+        ["CheckoutCartMark2", "CheckoutPayMark2"]
+    );
+}
+
 /// A step after the first that creates a row starts the run's mark on it: only a row an earlier
 /// step wrote has one to advance.
 #[test]

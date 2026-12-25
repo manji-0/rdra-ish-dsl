@@ -582,7 +582,7 @@ fn the_rust_model_port_of_a_domain_sample_passes_its_traces() {
 /// yet (reserved), a triggered use case with a condition (event-first), a later split step
 /// that moves a row the core also refuses to move (mark-first), additions up to a ceiling
 /// (offsets), numbers the caller passes for a nullable column (nullable-inputs), and the current time, which
-/// only goes on (deadlines). The model port passes its traces and generated cases, and sampled cases replay
+/// only goes on (deadlines), and three-step runs (three-steps). The model port passes its traces and generated cases, and sampled cases replay
 /// to the service.
 #[test]
 fn the_rust_model_port_passes_the_edge_fixtures() {
@@ -596,6 +596,7 @@ fn the_rust_model_port_passes_the_edge_fixtures() {
         ("offsets", "offsets.rdra"),
         ("nullable-inputs", "nullable_inputs.rdra"),
         ("deadlines", "deadlines.rdra"),
+        ("three-steps", "three_steps.rdra"),
     ] {
         let dir = scratch(&format!("edge-{name}"));
         let model = fixtures().join(model);

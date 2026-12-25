@@ -337,7 +337,10 @@ impl ActionCx<'_> {
         let mut marks_in: Vec<MarkIn> = Vec::new();
         let mut mark_of: BTreeMap<usize, usize> = BTreeMap::new();
         for (p, param) in self.action.params.iter().enumerate() {
-            if let ParamRole::Earlier { step } = param.role {
+            if let ParamRole::Earlier { step: wrote } = param.role {
+                // Every step takes the marks of the run with it: a row an earlier step wrote is
+                // at the step before this one, whichever step wrote it.
+                let step = self.steps.map_or(wrote, |(this, _)| this - 1);
                 let entity = self.entity_id(p);
                 let key = self.id_of(&entity).ok_or_else(|| {
                     unsupported("a run mark on an entity with no key to name its row by")

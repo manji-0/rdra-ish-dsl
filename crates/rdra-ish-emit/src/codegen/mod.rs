@@ -583,8 +583,21 @@ pub fn build_with(
 /// model type of that name is a collision ([`build_for`]).
 pub fn reserved_names(lang: Lang) -> &'static [&'static str] {
     match lang {
-        // `Symbol`: the sealed state types need the global one.
-        Lang::TypeScript => &["Result", "assertNever", "Symbol"],
+        // From `Symbol` on, the globals the printers write, which a type of the module would hide,
+        // and `E`, their type parameter for the store's error.
+        Lang::TypeScript => &[
+            "Result",
+            "assertNever",
+            "Symbol",
+            "Boolean",
+            "Map",
+            "Object",
+            "Promise",
+            "Readonly",
+            "Record",
+            "Set",
+            "E",
+        ],
         // The sentinels errors.Is matches each case of a `<UseCase>Error` with.
         Lang::Go => &[
             "ErrNotEnabled",
@@ -593,7 +606,8 @@ pub fn reserved_names(lang: Lang) -> &'static [&'static str] {
             "ErrInvalidArgument",
             "ErrStoreFailed",
         ],
-        Lang::Rust => &[],
+        // The type parameter for the store's error.
+        Lang::Rust => &["E"],
     }
 }
 
