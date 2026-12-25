@@ -10,6 +10,25 @@ use super::string_literal;
 const VEC: &str = "::std::vec::Vec";
 const RESULT: &str = "::core::result::Result";
 
+/// The declaration of a trait method that a service writes, up to its body: a trait states an
+/// async one as the future it returns, so that the future is `Send` for every service.
+pub(super) fn declared(asynchronous: bool, name: &str, params: &str, returns: &str) -> String {
+    if asynchronous {
+        format!("fn {name}(&self{params}) -> impl ::core::future::Future<Output = {returns}> + ::core::marker::Send")
+    } else {
+        format!("fn {name}(&mut self{params}) -> {returns}")
+    }
+}
+
+/// The head of an implementation of a method [`declared`] states.
+pub(super) fn implemented(asynchronous: bool, name: &str, params: &str, returns: &str) -> String {
+    if asynchronous {
+        format!("async fn {name}(&self{params}) -> {returns}")
+    } else {
+        format!("fn {name}(&mut self{params}) -> {returns}")
+    }
+}
+
 pub(super) fn print_port(domain: &DomainModel, out: &mut String) {
     let Some(port) = &domain.port else {
         return;
@@ -21,7 +40,7 @@ pub(super) fn print_port(domain: &DomainModel, out: &mut String) {
     print_snapshot(port, out);
     print_port_trait(port, out);
     print_conform(port, out);
-    print_calls(domain, port, out);
+    print_calls(domain, port, Callee::Port, out);
     print_seed_rows(domain, port, out);
     print_abstraction(domain, port, out);
 }
@@ -86,10 +105,22 @@ fn print_port_trait(port: &PortDecl, out: &mut String) {
     out.push_str(
         "    /// Empties the store and stores these rows: the initial state of a trace.\n",
     );
-    out.push_str("    fn seed(&mut self, rows: StoreSnapshot);\n");
+    out.push_str(&format!(
+        "    {};\n",
+        declared(port.asynchronous, "seed", ", rows: StoreSnapshot", "()")
+    ));
     out.push_str("    /// Everything the store holds now.\n");
-    out.push_str("    fn snapshot(&mut self) -> StoreSnapshot;\n");
+    out.push_str(&format!(
+        "    {};\n",
+        declared(port.asynchronous, "snapshot", "", "StoreSnapshot")
+    ));
+    if port.asynchronous {
+        out.push_str(BLOCK_ON);
+    }
     out.push_str("}\n\n");
+    if port.asynchronous {
+        out.push_str(CONF_BLOCK_ON);
+    }
 
     out.push_str("/// What `conform` checked.\n");
     out.push_str("#[derive(Debug, Clone, Default, PartialEq, Eq)]\n");
@@ -99,6 +130,39 @@ fn print_port_trait(port: &PortDecl, out: &mut String) {
         string_literal(super::conformance::UNIMPLEMENTED_REPORT)
     ));
 }
+
+/// The member of an async `ConformancePort` that runs a call.
+const BLOCK_ON: &str = "    /// Runs one call of the harness to its end. This one polls on the test's thread and starts no
+    /// runtime: a service on tokio (sqlx, tokio-postgres) overrides it with its runtime's
+    /// `block_on`.
+    fn block_on<F: ::core::future::Future>(&self, call: F) -> F::Output {
+        conf_block_on(call)
+    }
+";
+
+const CONF_BLOCK_ON: &str = r#"/// Wakes the thread that waits in `conf_block_on`.
+struct ConfWaker(::std::thread::Thread);
+
+impl ::std::task::Wake for ConfWaker {
+    fn wake(self: ::std::sync::Arc<Self>) {
+        self.0.unpark();
+    }
+}
+
+/// Polls `call` on this thread until it is ready.
+fn conf_block_on<F: ::core::future::Future>(call: F) -> F::Output {
+    let mut call = ::core::pin::pin!(call);
+    let waker = ::core::task::Waker::from(::std::sync::Arc::new(ConfWaker(::std::thread::current())));
+    let mut cx = ::core::task::Context::from_waker(&waker);
+    loop {
+        if let ::core::task::Poll::Ready(v) = call.as_mut().poll(&mut cx) {
+            return v;
+        }
+        ::std::thread::park();
+    }
+}
+
+"#;
 
 /// `conform`, which drives a fresh port per trace, and the helpers it shares with every model.
 fn print_conform(port: &PortDecl, out: &mut String) {
@@ -166,8 +230,8 @@ pub fn conform<P: ConformancePort>(mut new_port: impl FnMut() -> P, traces: &str
             "R" => conf_seed_row(&mut seed, rest).map_err(at)?,
             "G" => {{
                 let p = conf_port.as_mut().ok_or_else(|| at("seeding outside a trace".to_string()))?;
-                p.seed(::core::mem::take(&mut seed));
-                conf_compare(&conf_abstract(&p.snapshot()), &want, "after seeding the initial state").map_err(at)?;
+                {seed};
+                conf_compare(&conf_abstract(&{snapshot}), &want, "after seeding the initial state").map_err(at)?;
             }}
             "C" => {{
                 let next = state(rest.first())?;
@@ -180,7 +244,7 @@ pub fn conform<P: ConformancePort>(mut new_port: impl FnMut() -> P, traces: &str
                     }}
                     return {RESULT}::Err(at(conf_refused(call, &why)));
                 }}
-                conf_compare(&conf_abstract(&p.snapshot()), &next, &format!("after `{{}}`", call.join(" "))).map_err(at)?;
+                conf_compare(&conf_abstract(&{snapshot}), &next, &format!("after `{{}}`", call.join(" "))).map_err(at)?;
                 want = next;
                 report.calls += 1;
             }}
@@ -201,7 +265,7 @@ pub fn conform<P: ConformancePort>(mut new_port: impl FnMut() -> P, traces: &str
                     }}
                     {RESULT}::Err(_) => {{}}
                 }}
-                conf_compare(&conf_abstract(&p.snapshot()), &want, &format!("after the refused `{{}}`", rest.join(" "))).map_err(at)?;
+                conf_compare(&conf_abstract(&{snapshot}), &want, &format!("after the refused `{{}}`", rest.join(" "))).map_err(at)?;
                 report.refusals += 1;
             }}
             "I" => {{
@@ -224,7 +288,7 @@ pub fn conform<P: ConformancePort>(mut new_port: impl FnMut() -> P, traces: &str
                     }}
                     return {RESULT}::Err(at(conf_refused(second, &why)));
                 }}
-                conf_compare(&conf_abstract(&p.snapshot()), &next, &format!("after `{{}}`", second.join(" "))).map_err(at)?;
+                conf_compare(&conf_abstract(&{snapshot}), &next, &format!("after `{{}}`", second.join(" "))).map_err(at)?;
                 match conf_commit(p, early) {{
                     {RESULT}::Err(why) if why == CONF_UNIMPLEMENTED => {{
                         stopped = conf_stop(&mut report, first);
@@ -234,7 +298,7 @@ pub fn conform<P: ConformancePort>(mut new_port: impl FnMut() -> P, traces: &str
                     {RESULT}::Err(why) if why.starts_with(CONF_STORE_FAILED) => return {RESULT}::Err(at(conf_refused(first, &why))),
                     {RESULT}::Err(_) => {{}}
                 }}
-                conf_compare(&conf_abstract(&p.snapshot()), &next, &format!("after the refused commit of `{{}}`", first.join(" "))).map_err(at)?;
+                conf_compare(&conf_abstract(&{snapshot}), &next, &format!("after the refused commit of `{{}}`", first.join(" "))).map_err(at)?;
                 want = next;
                 report.interleavings += 1;
             }}
@@ -311,19 +375,44 @@ where
 
 "##,
         format = string_literal(TRACES_FORMAT),
+        seed = called(port.asynchronous, "p", "seed(::core::mem::take(&mut seed))"),
+        snapshot = called(port.asynchronous, "p", "snapshot()"),
         FMT = "::core::fmt",
     ));
 }
 
+/// A call of `method` on the port `place`, run to its end.
+fn called(asynchronous: bool, place: &str, method: &str) -> String {
+    if asynchronous {
+        format!("{place}.block_on({place}.{method})")
+    } else {
+        format!("{place}.{method}")
+    }
+}
+
+/// What `conf_prepare` and `conf_commit` call.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Callee {
+    /// Any `ConformancePort`.
+    Port,
+    /// The `ModelPort` of the property test, whose own methods are never async.
+    Model,
+}
+
 /// The calls: `conf_prepare` reads a call's values and prepares it; `conf_commit` commits it.
-pub(super) fn print_calls(domain: &DomainModel, port: &PortDecl, out: &mut String) {
+pub(super) fn print_calls(domain: &DomainModel, port: &PortDecl, callee: Callee, out: &mut String) {
+    let asynchronous = port.asynchronous && callee == Callee::Port;
+    let (generic, ty) = match callee {
+        Callee::Port => ("<P: ConformancePort>", "P"),
+        Callee::Model => ("", "ModelPort"),
+    };
     // A model whose every action is an entry point has no call: the harness names none.
     if port.methods.is_empty() {
         out.push_str(&format!(
-            "fn conf_prepare<P: ConformancePort>(_conf_port: &mut P, call: &[&str]) -> {RESULT}<{RESULT}<ConfWrite, {STRING}>, {STRING}> {{\n    let action = call.first().copied().unwrap_or_default();\n    {RESULT}::Err(format!(\"no use case {{action}} in this port\"))\n}}\n\n"
+            "fn conf_prepare{generic}(_conf_port: &mut {ty}, call: &[&str]) -> {RESULT}<{RESULT}<ConfWrite, {STRING}>, {STRING}> {{\n    let action = call.first().copied().unwrap_or_default();\n    {RESULT}::Err(format!(\"no use case {{action}} in this port\"))\n}}\n\n"
         ));
         out.push_str(&format!(
-            "fn conf_commit<P: ConformancePort>(_conf_port: &mut P, write: ConfWrite) -> {RESULT}<(), {STRING}> {{\n    match write {{}}\n}}\n\n"
+            "fn conf_commit{generic}(_conf_port: &mut {ty}, write: ConfWrite) -> {RESULT}<(), {STRING}> {{\n    match write {{}}\n}}\n\n"
         ));
         return;
     }
@@ -362,7 +451,7 @@ fn conf_message(payload: &(dyn ::core::any::Any + ::core::marker::Send)) -> {OPT
 "##
     ));
     out.push_str(&format!(
-        "#[allow(unused_mut, unused_variables)] // a model whose calls take no values reads none\nfn conf_prepare<P: ConformancePort>(conf_port: &mut P, call: &[&str]) -> {RESULT}<{RESULT}<ConfWrite, {STRING}>, {STRING}> {{\n"
+        "#[allow(unused_mut, unused_variables)] // a model whose calls take no values reads none\nfn conf_prepare{generic}(conf_port: &mut {ty}, call: &[&str]) -> {RESULT}<{RESULT}<ConfWrite, {STRING}>, {STRING}> {{\n"
     ));
     out.push_str("    let ::core::option::Option::Some((&action, values)) = call.split_first() else {\n        return ::core::result::Result::Err(\"a call names no use case\".to_string());\n    };\n");
     out.push_str("    let mut conf_args = values.iter().copied();\n");
@@ -411,9 +500,12 @@ fn conf_message(payload: &(dyn ::core::any::Any + ::core::marker::Send)) -> {OPT
             args.push(v);
         }
         out.push_str(&format!(
-            "            {RESULT}::Ok(conf_catch(|| conf_port.{}({})).and_then(|r| r.map(ConfWrite::{}).map_err(|e| conf_why(&e))))\n        }}\n",
-            method_names(m)[0],
-            args.join(", "),
+            "            {RESULT}::Ok(conf_catch(|| {}).and_then(|r| r.map(ConfWrite::{}).map_err(|e| conf_why(&e))))\n        }}\n",
+            called(
+                asynchronous,
+                "conf_port",
+                &format!("{}({})", method_names(m)[0], args.join(", "))
+            ),
             m.name
         ));
     }
@@ -421,13 +513,17 @@ fn conf_message(payload: &(dyn ::core::any::Any + ::core::marker::Send)) -> {OPT
         "        other => {RESULT}::Err(format!(\"no use case {{other}} in this port\")),\n    }}\n}}\n\n"
     ));
     out.push_str(&format!(
-        "fn conf_commit<P: ConformancePort>(conf_port: &mut P, write: ConfWrite) -> {RESULT}<(), {STRING}> {{\n    match write {{\n"
+        "fn conf_commit{generic}(conf_port: &mut {ty}, write: ConfWrite) -> {RESULT}<(), {STRING}> {{\n    match write {{\n"
     ));
     for m in &port.methods {
         out.push_str(&format!(
-            "        ConfWrite::{}(w) => conf_catch(|| conf_port.{}(w)).and_then(|r| r.map_err(|e| conf_why(&e))),\n",
+            "        ConfWrite::{}(w) => conf_catch(|| {}).and_then(|r| r.map_err(|e| conf_why(&e))),\n",
             m.name,
-            method_names(m)[1]
+            called(
+                asynchronous,
+                "conf_port",
+                &format!("{}(w)", method_names(m)[1])
+            )
         ));
     }
     out.push_str("    }\n}\n\n");
@@ -697,9 +793,13 @@ fn print_contracts(domain: &DomainModel, port: &super::ir::PortDecl, out: &mut S
             out.push_str(&super::rust::allow_arguments(params.len() + 1, "    "));
             let [prepare, commit] = method_names(m);
             out.push_str(&format!(
-                "    fn {prepare}(&mut self{}) -> {RESULT}<{}, {error}>;\n",
-                params.iter().map(|p| format!(", {p}")).collect::<String>(),
-                m.write
+                "    {};\n",
+                declared(
+                    port.asynchronous,
+                    &prepare,
+                    &params.iter().map(|p| format!(", {p}")).collect::<String>(),
+                    &format!("{RESULT}<{}, {error}>", m.write)
+                )
             ));
             out.push_str(&doc(
                 &[format!(
@@ -708,8 +808,13 @@ fn print_contracts(domain: &DomainModel, port: &super::ir::PortDecl, out: &mut S
                 "    ",
             ));
             out.push_str(&format!(
-                "    fn {commit}(&mut self, write: {}) -> {RESULT}<(), {error}>;\n",
-                m.write
+                "    {};\n",
+                declared(
+                    port.asynchronous,
+                    &commit,
+                    &format!(", write: {}", m.write),
+                    &format!("{RESULT}<(), {error}>")
+                )
             ));
         }
         for e in &c.entries {
@@ -730,10 +835,13 @@ fn print_contracts(domain: &DomainModel, port: &super::ir::PortDecl, out: &mut S
             }
             out.push_str(&super::rust::allow_arguments(params.len() + 1, "    "));
             out.push_str(&format!(
-                "    fn {}(&mut self{}) -> {RESULT}<(), {}>;\n",
-                entry_name(&e.name),
-                params.concat(),
-                c.error
+                "    {};\n",
+                declared(
+                    port.asynchronous,
+                    &entry_name(&e.name),
+                    &params.concat(),
+                    &format!("{RESULT}<(), {}>", c.error)
+                )
             ));
         }
         out.push_str("}\n\n");
@@ -760,7 +868,13 @@ fn print_unimplemented(port: &PortDecl, c: &super::ir::ContractDecl, out: &mut S
         "",
     ));
     out.push_str(&format!("pub trait {marker} {{}}\n\n"));
-    out.push_str(&format!("impl<T: {marker}> {} for T {{\n", c.name));
+    // The future of an async method holds `&self`, so it is `Send` for a `Sync` service.
+    let sync = if port.asynchronous {
+        " + ::core::marker::Sync"
+    } else {
+        ""
+    };
+    out.push_str(&format!("impl<T: {marker}{sync}> {} for T {{\n", c.name));
     let error = &c.error;
     let blank = |p: &String| format!(", _: {}", p.split_once(": ").map_or(p.as_str(), |(_, t)| t));
     for &i in &c.methods {
@@ -772,13 +886,22 @@ fn print_unimplemented(port: &PortDecl, c: &super::ir::ContractDecl, out: &mut S
         let [prepare, commit] = method_names(m);
         out.push_str(&super::rust::allow_arguments(params.len() + 1, "    "));
         out.push_str(&format!(
-            "    fn {prepare}(&mut self{}) -> {RESULT}<{}, {error}> {{\n        unimplemented!(\"rdra-ish unimplemented port\")\n    }}\n",
-            params.iter().map(blank).collect::<String>(),
-            m.write
+            "    {} {{\n        unimplemented!(\"rdra-ish unimplemented port\")\n    }}\n",
+            implemented(
+                port.asynchronous,
+                &prepare,
+                &params.iter().map(blank).collect::<String>(),
+                &format!("{RESULT}<{}, {error}>", m.write)
+            )
         ));
         out.push_str(&format!(
-            "    fn {commit}(&mut self, _: {}) -> {RESULT}<(), {error}> {{\n        unimplemented!(\"rdra-ish unimplemented port\")\n    }}\n",
-            m.write
+            "    {} {{\n        unimplemented!(\"rdra-ish unimplemented port\")\n    }}\n",
+            implemented(
+                port.asynchronous,
+                &commit,
+                &format!(", _: {}", m.write),
+                &format!("{RESULT}<(), {error}>")
+            )
         ));
     }
     out.push_str("}\n\n");

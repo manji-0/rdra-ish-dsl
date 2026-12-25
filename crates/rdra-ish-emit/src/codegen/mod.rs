@@ -77,6 +77,8 @@ pub struct Options {
     /// serde`): the scalars and value sets in their wire spelling, the ids, the rows, the
     /// entities with states through their rows, the records, events, and run marks.
     pub serde: bool,
+    /// Rust: the contracts, `ConformancePort` and `CommitStore` are async (`[code.rust] async`).
+    pub asynchronous: bool,
     /// `[code.ceilings]` of `rdra.toml`: the ceilings of the columns use cases add to.
     pub ceilings: Ceilings,
 }
@@ -198,7 +200,10 @@ pub fn generate_all(
             "`check` rejects the model, so there are no transition functions to drive".to_string(),
         ));
     }
-    let domain = domain_of(model, options, options.conformance.is_some(), site)?;
+    let mut domain = domain_of(model, options, options.conformance.is_some(), site)?;
+    if let Some(port) = &mut domain.port {
+        port.asynchronous = options.lang == Lang::Rust && options.asynchronous;
+    }
     let traces = options
         .conformance
         .map(|cap| {

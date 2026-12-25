@@ -534,8 +534,8 @@ the moves and 16 seeded at a reached state) and `seed` empties the store each ti
   names a fact that may hold again (a student enrolls, withdraws, and enrolls again).
 - Use cases outside the printed vocabulary get no function (see
   [Transition functions](#transition-functions-dispatchers-and-contracts)).
-- The Rust contracts are synchronous. An async service implements them on a small adapter
-  that calls `block_on` ([An async Rust service](./cli-reference.md#an-async-rust-service)).
+- The Rust contracts are synchronous unless `[code.rust]` sets `async = true` ([An async Rust
+  service](./cli-reference.md#an-async-rust-service)); `codegen` has no flag for it.
 - The `fresh` check records the model and the file, not the table's settings, so a changed
   path or `service` in `rdra.toml` shows as `generator changed`.
 

@@ -47,6 +47,8 @@ pub(crate) struct Request {
     pub seal: bool,
     /// Rust: derive serde on the data types (`[code.rust] serde`).
     pub serde: bool,
+    /// Rust: async contracts (`[code.rust] async`).
+    pub asynchronous: bool,
     /// The code is the model adapter (`--adapter`, `[code.<lang>] adapter`), not the domain.
     pub adapter: bool,
     /// The inputs as the header names them.
@@ -156,6 +158,7 @@ pub fn run_codegen(args: CodegenArgs<'_>) -> Result<()> {
         conformance: args.conformance.map(|(_, states)| states),
         seal: args.seal,
         serde: false,
+        asynchronous: false,
         adapter: args.adapter,
         model_path: args
             .inputs
@@ -457,6 +460,7 @@ pub(crate) fn generate(loaded: &Loaded, request: &Request) -> Result<Generated> 
         conformance: request.conformance,
         seal: request.seal,
         serde: request.serde,
+        asynchronous: request.asynchronous,
         ceilings,
     };
     // A `[code.ceilings]` error names the manifest it is in.
@@ -576,6 +580,7 @@ pub(crate) fn replay(loaded: &Loaded, text: &str) -> Result<Replayed> {
         conformance: None,
         seal: false,
         serde: false,
+        asynchronous: false,
         ceilings: ceilings_of(loaded.manifest.as_ref()),
     };
     let site = |loc: &_| format_location(&loaded.program, loc);
@@ -665,6 +670,7 @@ pub(crate) fn configured_request(
             .map(|_| target.conformance_states.unwrap_or(DEFAULT_STATES)),
         seal: lang == Lang::TypeScript && target.seal.unwrap_or(false),
         serde: lang == Lang::Rust && target.serde.unwrap_or(false),
+        asynchronous: lang == Lang::Rust && target.asynchronous.unwrap_or(false),
         adapter: target.adapter.is_some(),
         model_path: inputs
             .iter()
@@ -716,6 +722,18 @@ pub(crate) fn code_manifest(manifest: Option<&Manifest>) -> Result<&Manifest> {
                 if name != "rust" && target.serde.is_some() {
                     bail!(
                         "[code.{name}] in {}: `serde` is for [code.rust] only",
+                        shown(&manifest.path)
+                    );
+                }
+                if name != "rust" && target.asynchronous.is_some() {
+                    bail!(
+                        "[code.{name}] in {}: `async` is for [code.rust] only",
+                        shown(&manifest.path)
+                    );
+                }
+                if target.asynchronous == Some(true) && target.adapter.is_some() {
+                    bail!(
+                        "[code.{name}] in {}: `async` changes the contracts of the domain code, and this table names `adapter`",
                         shown(&manifest.path)
                     );
                 }
