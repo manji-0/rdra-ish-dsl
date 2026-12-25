@@ -437,8 +437,8 @@ pub(super) fn service(domain: &DomainModel) -> Option<Service<'_>> {
 }
 
 /// The inputs of `method` that every function writes to the id column of a row it creates. A key
-/// over several columns, and one that is another entity's id, name something the store cannot
-/// make up.
+/// over several columns, one that is another entity's id, and one the use case `chooses` name
+/// something the store cannot make up.
 fn numbered<'d>(
     domain: &DomainModel,
     port: &'d PortDecl,
@@ -483,6 +483,9 @@ fn numbered<'d>(
                 return None;
             }
             let e = (port.entities.iter()).find(|e| own(e))?;
+            if e.key_given_in.contains(&method.usecase) {
+                return None;
+            }
             fns.iter()
                 .all(|f| creates(f, &i.name, e))
                 .then_some(Numbered {

@@ -117,6 +117,11 @@ pub(super) fn port(
                 tracked.push((field.clone(), Track::Exact));
             }
         }
+        let key_given_in = (model.column_choices.iter())
+            .filter(|x| model.entities[x.entity].id == *entity)
+            .filter(|x| model.entities[x.entity].primary_key.contains(&x.column))
+            .map(|x| model.use_cases[x.origin].id.clone())
+            .collect();
         port.entities.push(PortEntity {
             entity: entity.clone(),
             field: snake(entity),
@@ -124,6 +129,7 @@ pub(super) fn port(
             key,
             columns,
             tracked,
+            key_given_in,
         });
     }
     let mut counted = BTreeSet::new();
@@ -2029,11 +2035,8 @@ impl Cx<'_> {
                 let ek = ts.entity(e).key;
                 let key = &self.model.entities[ek].primary_key;
                 key.iter().all(|c| self.model.column_fk(ek, c).is_none())
-                    && (self.model.column_choices.iter()).any(|x| {
-                        self.model.use_cases[x.origin].id == first.usecase
-                            && x.entity == ek
-                            && key.contains(&x.column)
-                    })
+                    && (self.port_entity(&ts.entity(e).id))
+                        .is_some_and(|p| p.key_given_in.contains(&first.usecase))
             };
             let given = |p: &Param| p.role == ParamRole::New && gives(p.entity);
             if !action.params.iter().any(given) {
