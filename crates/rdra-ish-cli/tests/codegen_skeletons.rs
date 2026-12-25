@@ -326,6 +326,55 @@ fn typescript_skeletons_fill_in() {
     }
 }
 
+/// A database library may run a transaction's body again after a conflict: only the last run
+/// says whether a failure was the body's or the database's.
+#[test]
+fn a_retried_typescript_transaction_fails_as_its_last_run_did() {
+    if !tools(TS.tools, CODEGEN) {
+        return;
+    }
+    let dir = project("retry", &TS, "");
+    generate(&dir);
+    std::fs::write(
+        dir.join("src/retry.ts"),
+        r#"import { type Db, type OrderId, executeCancel, executePay, OrderId as Id } from "./domain.ts";
+
+const id = Id.parse(1);
+if (!id.ok) throw new Error("no id");
+const order: OrderId = id.value;
+let run = 0;
+const stores = {
+  order: {
+    load: async () => {
+      run += 1;
+      if (run === 1) throw new Error("conflict");
+      return { ok: true, value: null };
+    },
+  },
+};
+// Runs the body, runs it again when it throws, and fails to end the transaction.
+const db = {
+  transaction: async (body: (s: unknown) => Promise<unknown>) => {
+    await body(stores).catch(() => body(stores));
+    throw new Error("rollback failed");
+  },
+} as unknown as Db<unknown>;
+const pay = await executePay(db, { order }, async () => { throw new Error("not reached"); });
+run = 0;
+const cancel = await executeCancel(db, { order });
+console.log([pay, cancel].map((r) => (r.ok ? "ok" : r.error.kind)).join(" "));
+"#,
+    )
+    .unwrap();
+    let out = Command::new("node")
+        .current_dir(&dir)
+        .arg("src/retry.ts")
+        .output()
+        .unwrap();
+    let all = text_slashed(&out);
+    assert!(all.contains("NotFound NotFound"), "{all}");
+}
+
 #[test]
 fn rust_skeletons_fill_in() {
     fills_in(&RUST);
