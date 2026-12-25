@@ -315,6 +315,34 @@ fn declared_reads_become_suggested_indexes_and_selects() {
     assert!(!sql(SHOP, Dialect::Postgres).contains("Reads the model declares"));
 }
 
+/// A sort column that `.by` compares is constant, so a cursor pages by what is left: the
+/// primary key, or nothing when `.by` names that too and the read finds one row.
+#[test]
+fn a_cursor_sorted_by_a_compared_column_pages_by_the_primary_key() {
+    let read = |by: &str| {
+        sql(
+            &format!(
+                "entity Order \"Order\" {{\n  id: Int @pk\n  status: Enum(open, paid)\n}}\nusecase List \"list\"\nreads(List, Order).by({by}).order(status.desc).page(cursor)\n"
+            ),
+            Dialect::Postgres,
+        )
+    };
+    let paged = read("status");
+    for line in [
+        "-- CREATE INDEX \"Order_status_id_idx\" ON \"Order\" (\"status\", \"id\" DESC); -- List",
+        "--   SELECT * FROM \"Order\" WHERE \"status\" = $1 AND \"id\" < $2 ORDER BY \"id\" DESC LIMIT $3;",
+    ] {
+        assert!(paged.contains(line), "missing {line}\n{paged}");
+    }
+    let one_row = read("status, id");
+    assert!(
+        one_row.contains(
+            "--   SELECT * FROM \"Order\" WHERE \"status\" = $1 AND \"id\" = $2 LIMIT $3;"
+        ),
+        "{one_row}"
+    );
+}
+
 /// A timer's sweep with no declared read still gets its index comment, and a small
 /// table says why a scan will do.
 #[test]

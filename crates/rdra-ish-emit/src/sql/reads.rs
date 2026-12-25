@@ -73,7 +73,7 @@ impl Script<'_> {
         {
             conds.push(live);
         }
-        if query.page == Some(Page::Cursor) {
+        if query.page == Some(Page::Cursor) && !order.is_empty() {
             conds.push(keyset(&order, &mut param));
         }
         let selected = query.selected(self.model);

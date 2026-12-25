@@ -140,6 +140,9 @@
 
 ### Fixed
 
+- `export --kind sql` no longer panics on a `.page(cursor)` read whose sort column `.by` also
+  compares (`.by(status).order(status).page(cursor)`). Such a read pages by the primary key,
+  and `query-index-missing` names the index with it.
 - `check`, `states`, `verify` and the TLA+ export took a created row as its own parent on a key
   from an entity to itself (`relate(Folder, Folder, N:1).optional()`), and let `links` join a row
   only to itself. So `1..*:1` and a `1:1` self key held in every model. A created row now starts
