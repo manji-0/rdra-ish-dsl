@@ -540,3 +540,44 @@ fn a_malformed_declared_index_is_reported() {
         assert!(model.declared_indexes.is_empty(), "{statement}");
     }
 }
+
+#[test]
+fn a_malformed_no_overlap_is_reported() {
+    for (statement, want) in [
+        ("no_overlap(Order, paid_at, paid_at)", "both ends"),
+        (
+            "no_overlap(Order, created_at, total)",
+            "are not two numbers",
+        ),
+        ("no_overlap(Order, note, status)", "are not two numbers"),
+        ("no_overlap(Order, created_at, size)", "size"),
+        (
+            "no_overlap(Order, created_at, paid_at).by()",
+            "names a column",
+        ),
+        (
+            "no_overlap(Order, created_at, paid_at).by(created_at)",
+            "twice",
+        ),
+        (
+            "no_overlap(Order, created_at, paid_at).by(note).by(total)",
+            "one `.by(...)`",
+        ),
+        (
+            "no_overlap(Order, created_at, paid_at).where(paid_at < now)",
+            "`now`",
+        ),
+        ("no_overlap(Order, created_at)", "3 argument"),
+    ] {
+        let (model, errors) = filtered("", statement);
+        assert_eq!(errors.len(), 1, "{statement}: {errors:?}");
+        assert!(errors[0].contains(want), "{statement}: {errors:?}");
+        assert!(model.no_overlaps.is_empty(), "{statement}");
+    }
+    let (model, errors) = filtered(
+        "",
+        "no_overlap(Order, created_at, paid_at).by(note).where(status == paid)",
+    );
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(model.no_overlaps.len(), 1);
+}

@@ -751,6 +751,16 @@ impl Builder<'_> {
                 self.push_unique(name, e, &vars, marker, Vec::new(), text, site);
             }
             self.filtered_uniques(ek, e, created);
+            for (_, rule) in model.no_overlaps_of(ek) {
+                let filter = &rule.filter;
+                self.unchecked.push(UncheckedSet {
+                    reason: UncheckedReason::RangeOverlap,
+                    kind: UncheckedKind::NoOverlap,
+                    columns: vec![rule.start.clone(), rule.end.clone()],
+                    entity: entity.id.clone(),
+                    filter: (!filter.is_empty()).then(|| EntityCondition::display_all(filter)),
+                });
+            }
         }
     }
 

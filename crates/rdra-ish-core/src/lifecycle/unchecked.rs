@@ -10,7 +10,7 @@ pub struct UncheckedSet {
     pub kind: UncheckedKind,
     pub columns: Vec<String>,
     pub entity: String,
-    /// The `.where(...)` of a `unique(...)` statement; `None` for an annotation.
+    /// The `.where(...)` of a `unique(...)` or `no_overlap(...)` statement; `None` without one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub filter: Option<String>,
 }
@@ -20,6 +20,8 @@ pub struct UncheckedSet {
 pub enum UncheckedKind {
     Unique,
     PrimaryKey,
+    /// A `no_overlap(...)` rule: `columns` are the two ends of its range.
+    NoOverlap,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -37,6 +39,8 @@ pub enum UncheckedReason {
     PartOfKey,
     /// Rows no use case creates, whose set no use case writes.
     RowsNotCreated,
+    /// A rule that ranges of two rows stay apart.
+    RangeOverlap,
     /// A `@generated` column no use case sets: each new row gets a value of its own.
     Issued,
 }
@@ -46,6 +50,7 @@ impl UncheckedKind {
         match self {
             UncheckedKind::Unique => "@unique",
             UncheckedKind::PrimaryKey => "@pk",
+            UncheckedKind::NoOverlap => "no_overlap",
         }
     }
 }
@@ -62,6 +67,7 @@ impl UncheckedReason {
             }
             UncheckedReason::PartOfKey => "the set holds only some columns of a foreign key",
             UncheckedReason::RowsNotCreated => "no use case creates the rows or writes the set",
+            UncheckedReason::RangeOverlap => "verify compares no ranges of two rows",
             UncheckedReason::Issued => "each new row is issued its own value",
         }
     }

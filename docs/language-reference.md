@@ -216,6 +216,7 @@ Predicates connect declared instances by id (kind-qualified when ambiguous).
 | `drives` | `(UseCase, Entity.column op rhs, true \| false)` | Drives a comparison's truth; see [`drives`](#driving-comparison-propositions-with-drives). |
 | `links`, `relinks`, `unlinks` | `(UseCase, Entity, Entity)` | Link, move, or unlink a child; see [Linking](#linking-moving-and-unlinking-an-existing-child-links-relinks-unlinks). |
 | `index`, `unique` | `(Entity, column, ...)` | An index with a sort direction or over some rows, a unique set over some rows; see [Indexes over some rows](#indexes-over-some-rows-index-unique). |
+| `no_overlap` | `(Entity, column, column)` | Ranges of two rows never overlap; see [Ranges that stay apart](#ranges-that-stay-apart-no_overlap). |
 | `after` | `(UseCase).assert(...)` | An assertion on the state each run of the use case leaves; see [Cross-entity constraints](#cross-entity-constraints). |
 
 ### Deleting a parent
@@ -231,6 +232,9 @@ Predicates connect declared instances by id (kind-qualified when ambiguous).
 - A step removes one child row per run, so at two instances an Order with two lines still
   blocks the delete, where one SQL statement could remove both.
 - A parent with a `@soft_delete` column is marked, not removed: no guard, no `DanglingKey_*`.
+  Write the guard yourself where a child must keep a live parent.
+  `samples/formal-verification/retire_room_soft_delete.rdra` breaks without it, and
+  `cancel_trial_hard_delete.rdra` breaks the other way round, on a deleted row a guard needed.
 - A pre-existing child of a created parent on a mandatory key starts naming a parent that
   does not exist (`PreExistingChildOfCreatedParent`), so its key gets no `DanglingKey_*`.
   Under `.optional()` the child starts unlinked, and the key gets the rule.
@@ -284,6 +288,7 @@ method` error (`UnknownChainMethod`), including the removed `.where(...)` and `.
 | `exposes` | `.append()`, `.upsert()` (an entity), `.caller(actor \| system \| any)` (a use case) |
 | `reads` | `.by(...)`, `.where(...)`, `.range(...)`, `.order(...)`, `.page(...)`, `.count()`, `.sum(...)`, each once |
 | `index`, `unique` | `.where(...)`, once |
+| `no_overlap` | `.by(...)`, `.where(...)`, each once |
 | `links`, `relinks`, `unlinks` | `.role(...)` |
 | `creates`, `updates`, `deletes` | `.apart()` on a use case's write: the row need not join the use case's other rows, so no `UnjoinedWrite` |
 | `triggers` | `.counted(k)`, once, from an event to a use case; see [Counting raises](#counting-raises-counted) |
@@ -1591,6 +1596,34 @@ columns a `relate` generates.
 | Diagnostic | When |
 |---|---|
 | `InvalidIndex` | A column twice, a direction on `unique`, a second or empty `.where`, a `.where` that reads `now`, or a statement `@index(...)` / `@unique(...)` says already. |
+| `UnknownColumn` | A column the entity does not have. |
+
+### Ranges that stay apart: `no_overlap`
+
+```rdra
+no_overlap(ProviderSchedule, start_at, end_at).by(provider_id).where(blocked == false)
+```
+
+No two rows of the entity have ranges with a point in common. The range runs from the first
+column up to but not including the second, so a slot may start when another ends. A null end
+leaves the range open.
+
+- The two columns are both `Int`, both `Money` or `Decimal`, both `Date`, or both `DateTime` with
+  the same time zone setting.
+- `.by(a, b)` compares only rows that agree on these columns. A row where one is null overlaps
+  none. Without `.by`, all rows are compared.
+- `.where` limits the rule to the rows its conditions hold for, as on
+  [`unique`](#indexes-over-some-rows-index-unique). On an entity with a `@soft_delete` column the
+  rule covers live rows only, unless `.where` compares that column.
+- `verify` does not check the rule. It lists it under
+  [`left to the database:`](./cli-reference.md#the-list-of-unchecked-sets). PostgreSQL holds it by
+  an exclusion constraint, `NoOverlap_<Entity>_<start>_<end>`, and SQLite has none, so the
+  application keeps it there ([SQL export](./cli-reference.md#sql-export)).
+- It does not say that a range starts before it ends. Declare that as `@check(start_at < end_at)`.
+
+| Diagnostic | When |
+|---|---|
+| `InvalidNoOverlap` | One column as both ends, ends of two types or of a type with no order, a column twice, a second or empty `.by` or `.where`, or a `.where` that reads `now`. |
 | `UnknownColumn` | A column the entity does not have. |
 
 ---

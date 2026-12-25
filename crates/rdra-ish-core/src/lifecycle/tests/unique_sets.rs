@@ -464,3 +464,17 @@ fn a_filtered_set_over_a_string_is_left_to_the_database() {
     assert_eq!(ts.vars().len(), plain.vars().len());
     assert!(unique_rules(src).is_empty());
 }
+
+/// `verify` lists a `no_overlap(...)` as the database's, with no rule for it.
+#[test]
+fn ranges_that_stay_apart_are_left_to_the_database() {
+    let src = "entity Slot \"枠\" { id: Int @pk  first: Int  last: Int  open: Bool }\n\
+               usecase Open \"開く\"\ncreates(Open, Slot)\n\
+               no_overlap(Slot, first, last).where(open == true)\n";
+    let built = TransitionSystem::build(&model_from(src), Bounds::VERIFY, &Scope::ALL);
+    let left: Vec<_> = (built.unchecked.iter())
+        .filter(|u| u.reason == crate::lifecycle::UncheckedReason::RangeOverlap)
+        .map(|u| (u.columns.join(", "), u.filter.clone()))
+        .collect();
+    assert_eq!(left, [("first, last".into(), Some("open == true".into()))]);
+}

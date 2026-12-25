@@ -1,0 +1,33 @@
+// retire_room_soft_delete.rdra with a RetireRoom that deletes the row. relate(Booking, Room)
+// has no `.on_delete`, so the delete waits until no Booking names the Room, and the model gets
+// the invariant DanglingKey_Booking_Room, which holds for any number of rows. A cancelled
+// booking names its room too, so it also blocks the delete.
+// expect check: ok
+// expect verify: ok
+entity Room "会議室" {
+  id: Int @pk
+}
+
+entity Booking "予約" {
+  id: Int @pk
+  status: Enum(confirmed, cancelled) @default(confirmed)
+}
+
+usecase AddRoom "会議室登録"
+usecase Book "予約"
+usecase CancelBooking "予約取消"
+usecase RetireRoom "会議室廃止"
+
+buc BucBooking "Booking"
+contains(BucBooking, AddRoom)
+contains(BucBooking, Book)
+contains(BucBooking, CancelBooking)
+contains(BucBooking, RetireRoom)
+
+creates(AddRoom, Room)
+creates(Book, Booking)
+transitions(CancelBooking, Booking.status, confirmed -> cancelled)
+
+deletes(RetireRoom, Room)
+
+relate(Booking, Room, N:1)

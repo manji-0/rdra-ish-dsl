@@ -654,7 +654,7 @@ This is the closest thing to translation validation (Pnueli, Siegel and Singerma
 the project has: per input, it checks steps 1 to 3 of T1 on the reachable fragment, rather
 than the translator once for all inputs.
 
-- **Inputs.** Every cone of every root of `samples.txt` (45 roots), at `Bounds::STATES`
+- **Inputs.** Every cone of every root of `samples.txt` (49 roots), at `Bounds::STATES`
   (1 instance) and `Bounds::VERIFY` (2 instances), with `.lemma()` rules and `can_reach`
   left out (`plan_model`).
 - **Compares** (`check_cone`). TLC's distinct-state count and its `-dump dot,actionlabels`
@@ -930,7 +930,7 @@ included, so they are lower bounds on that fraction.
 |---|---|---|---|---|---|
 | Corpus headers | yes, on the trap | yes, on the trap | yes, on the trap | yes, on the trap | 107 corpus cases, TLC at each case's flags and at the `bfs=` counts |
 | Corpus rules 1 to 3 | where TLC differs | where native differs | where native differs | no | as above |
-| Sample graph comparison | states, edges with params, initial states, safety verdicts | same | same | no | 45 roots, 1 and 2 instances, cones under 300,000 states |
+| Sample graph comparison | states, edges with params, initial states, safety verdicts | same | same | no | 49 roots, 1 and 2 instances, cones under 300,000 states |
 | Temporal cone comparison | liveness and ladder verdicts | same | same | no | 23 cases, 2 instances |
 | `verify --with-tlc` in CI | verdicts | verdicts | verdicts | no | the 6 roots of `scripts/tlc-roots.txt` and flagged header lines, header bounds |
 | Random models with TLC | verdicts | verdicts | verdicts | no | 45 fixed seeds, main only |

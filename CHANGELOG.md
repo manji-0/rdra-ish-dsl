@@ -4,6 +4,10 @@
 
 ### Added
 
+- `no_overlap(Slot, start_at, end_at).by(provider_id).where(blocked == false)` says that the
+  ranges of two rows never overlap. `export --kind sql` writes a PostgreSQL exclusion constraint,
+  and lists the rule under `Not enforced` for SQLite. `verify` does not check it and says so under
+  `left to the database:`; `codegen` lists it as an obligation of kind `no-overlap`.
 - `index(Order, customer_id, created_at.desc).where(status == pending)` declares an index with
   sort directions, over some of the rows, or both, and `unique(Member, email).where(status ==
   active)` a unique set among some rows. `export --kind sql` writes them, `verify` checks a
@@ -73,6 +77,9 @@
 - `verify` lists the `@unique` sets and primary keys it does not check, with the reason, under
   `left to the database:` and in `--format json` as `unchecked_sets`: one with a `String` column,
   or `id: Int @pk`, used to go without a word. No verdict and no exit code changes.
+- Two pairs of samples where the choice between a soft and a hard delete breaks a rule:
+  `retire_room_soft_delete` and `retire_room_hard_delete`, `cancel_trial_hard_delete` and
+  `cancel_trial_soft_delete`, in `samples/formal-verification/`.
 
 ### Changed
 

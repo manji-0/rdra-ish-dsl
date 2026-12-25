@@ -966,6 +966,10 @@ counts the state rules `verify` proves. The `// expect` header of each file stat
 | `counting_rules.rdra` | pass, pass | 2 of 2 | `relate(Loan, Member, 0..3:1)` and `.at_most(3, ..)`; vacuous at the default bounds, and the warning names `--instances Loan=4` |
 | `none_any_child.rdra` | pass, pass | 1 of 1 | `.none(Invoice)` reads the link only, so the cone leaves `Invoice.status` out |
 | `none_any_child_bypassed.rdra` | pass, fail | 0 of 1 | The same model with an unguarded Reissue |
+| `retire_room_soft_delete.rdra` | fail, fail | 0 of 1 | A soft delete skips the check the key gives a delete: a confirmed booking keeps a retired room |
+| `retire_room_hard_delete.rdra` | pass, pass | 1 of 1 | The same model with a hard delete, which waits for the bookings (`DanglingKey_Booking_Room`) |
+| `cancel_trial_hard_delete.rdra` | pass, fail | 0 of 1 | A hard delete removes the row a `.none(Trial)` guard reads, so a member gets a second welcome credit |
+| `cancel_trial_soft_delete.rdra` | pass, pass | 0 of 1 | The same model with a soft delete: the marked row still counts |
 | `min_card_unmet.rdra` | fail, fail | 0 of 1 | `relate(OrderLine, Order, 1..*:1)`; Place creates an Order without a line |
 | `min_card_met.rdra` | pass, pass | 1 of 1 | Place creates the Order and its first line in one transaction |
 | `check_unmet.rdra` | fail, fail | 0 of 1 | `@check(qty >= 1)`; ClearQty sets `qty` to 0 |

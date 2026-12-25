@@ -1,0 +1,45 @@
+// cancel_trial_hard_delete.rdra with a CancelTrial that marks the row. The Trial stays, and
+// `.none(Trial)` counts a marked row like any other, so the member never starts a second trial
+// and keeps one welcome credit. A guard of `.none(Trial.cancelled_at == null)`, which looks at
+// live rows only, would let the second one in again.
+// expect check: ok
+// expect verify: ok
+entity Member "会員" {
+  id: Int @pk
+  status: Enum(active, withdrawn) @default(active)
+}
+
+entity Trial "無料体験" {
+  id: Int @pk
+  cancelled_at: DateTime @null @soft_delete
+}
+
+entity WelcomeCredit "入会特典" {
+  id: Int @pk
+}
+
+usecase Join "入会"
+usecase Withdraw "退会"
+usecase StartTrial "無料体験開始"
+usecase CancelTrial "無料体験取消"
+
+buc BucTrial "Trial"
+contains(BucTrial, Join)
+contains(BucTrial, Withdraw)
+contains(BucTrial, StartTrial)
+contains(BucTrial, CancelTrial)
+
+creates(Join, Member)
+transitions(Withdraw, Member.status, active -> withdrawn)
+creates(StartTrial, Trial)
+creates(StartTrial, WelcomeCredit)
+sets(CancelTrial, Trial.cancelled_at == present)
+
+relate(Trial, Member, N:1)
+relate(WelcomeCredit, Member, N:1)
+
+condition NoTrialYet "無料体験を使っていない会員"
+holds(NoTrialYet, Member.status == active).none(Trial)
+applies_to(NoTrialYet, StartTrial)
+
+invariant(Member).at_most(1, WelcomeCredit).label("a member gets one welcome credit")
