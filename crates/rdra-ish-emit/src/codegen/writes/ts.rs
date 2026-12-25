@@ -60,10 +60,10 @@ pub(in crate::codegen) fn print(domain: &DomainModel, out: &mut String) {
         .collect();
     out.push_str(&union(&run_mark, &cases));
     out.push_str(&doc1(
-        "One run mark a commit writes. A put at step 1 inserts the mark, where the row holds no mark of the use case; a put at a later step advances the row's mark from the step before; a delete removes the mark at its step, and the run ends on the row.",
+        "One run mark a commit writes: a put stores it over the row's mark of the use case, and a delete removes that mark, as the run ends on the row. `from` is the step the row's mark must be at, or null where the row must have none.",
     ));
     out.push_str(&format!(
-        "export type {mark_write} = Readonly<{{ kind: \"put\" | \"delete\"; mark: {run_mark} }}>;\n\n"
+        "export type {mark_write} = Readonly<{{ kind: \"put\" | \"delete\"; mark: {run_mark}; from: number | null }}>;\n\n"
     ));
     out.push_str(&doc1("An event of any type a use case raises."));
     let cases: Vec<String> = m.events.iter().map(|e| (*e).to_string()).collect();
@@ -102,7 +102,7 @@ pub(in crate::codegen) fn print(domain: &DomainModel, out: &mut String) {
         "A store that commits a result inside the transaction of the call: `commitWrites` calls it once per write, in order. Each method writes one item only where it is still what it names; `E` is the store's own error.",
     ));
     out.push_str(&format!(
-        "export type {store}<E> = Readonly<{{\n  /** Writes the row where it is still what `expected` names: false, and nothing written, when it is not. */\n  writeRow: (write: {row_write}) => Promise<Result<boolean, E>>;\n  /** Writes the run mark where the row's mark is still what the step needs: none of the use case for a put at step 1, the step before for a later put, the mark's own step for a delete. False, and nothing written, when it is not. */\n  writeMark: (write: {mark_write}) => Promise<Result<boolean, E>>;\n  /** Records a raised event. */\n  recordEvent: (event: {raised}) => Promise<Result<void, E>>;\n}}>;\n\n"
+        "export type {store}<E> = Readonly<{{\n  /** Writes the row where it is still what `expected` names: false, and nothing written, when it is not. */\n  writeRow: (write: {row_write}) => Promise<Result<boolean, E>>;\n  /** Writes the run mark where the row's mark of the use case is still at `from`, or still absent where that is null. False, and nothing written, when it is not. */\n  writeMark: (write: {mark_write}) => Promise<Result<boolean, E>>;\n  /** Records a raised event. */\n  recordEvent: (event: {raised}) => Promise<Result<void, E>>;\n}}>;\n\n"
     ));
     out.push_str(&doc1(
         "Commits `writes` through `store`: every row, then every run mark, then every event, and stops at the first row or mark that is no longer what it names. It begins and ends no transaction: call it inside the transaction of the call, and roll back on an error. NotEnabled when a row or a run mark is no longer what the result expects; StoreFailed, with the store's error as its cause, when the store fails.",
@@ -186,15 +186,17 @@ fn companion(
                 field,
                 mark,
                 step,
+                from,
                 delete,
             } => {
                 let k = &m.marks[mark];
                 marks.push(format!(
-                    "{{ kind: \"{}\", mark: {{ usecase: {}, entity: {}, id: r.{}.id, step: {step} }} }}",
+                    "{{ kind: \"{}\", mark: {{ usecase: {}, entity: {}, id: r.{}.id, step: {step} }}, from: {} }}",
                     if delete { "delete" } else { "put" },
                     string_literal(k.usecase),
                     string_literal(k.entity),
-                    property(&field)
+                    property(&field),
+                    from.map_or("null".to_string(), |s| s.to_string())
                 ));
             }
             Item::Event { field, .. } => events.push(format!("r.{}", property(&field))),

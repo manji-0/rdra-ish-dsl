@@ -415,7 +415,7 @@ const MOST_WAYS: usize = 128;
 
 /// Every binding of params with `sizes` slots each, the last param varying fastest, as
 /// `TransitionSystem::bindings` lists them.
-fn every_binding(sizes: &[usize]) -> Vec<Vec<u8>> {
+pub(super) fn every_binding(sizes: &[usize]) -> Vec<Vec<u8>> {
     let mut out: Vec<Vec<u8>> = vec![Vec::new()];
     for &n in sizes {
         out = (out.into_iter())
