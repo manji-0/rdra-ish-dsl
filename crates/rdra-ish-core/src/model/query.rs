@@ -130,7 +130,9 @@ impl Query {
 
     /// The index this query wants: the tenant column, the `.by` columns, then the sort, and
     /// for cursor paging the primary key columns the sort does not name, so the key is
-    /// unique. Empty when the query neither filters nor sorts.
+    /// unique. A sort column that `.by` compares is constant and drops out. The sort is empty
+    /// for a cursor only when the equality columns hold the primary key: one row at most.
+    /// Both are empty when the query neither filters nor sorts.
     pub fn wanted_index(&self, model: &SemanticModel) -> (Vec<String>, Vec<OrderKey>) {
         let entity = &model.entities[self.entity];
         let mut equal: Vec<String> = Vec::new();
@@ -150,8 +152,8 @@ impl Query {
             .filter(|k| !equal.contains(&k.column))
             .cloned()
             .collect();
-        if self.page == Some(Page::Cursor) && !order.is_empty() {
-            let desc = order.last().is_some_and(|k| k.desc);
+        if self.page == Some(Page::Cursor) {
+            let desc = self.order.last().is_some_and(|k| k.desc);
             for column in &entity.primary_key {
                 if !equal.contains(column) && !order.iter().any(|k| &k.column == column) {
                     order.push(OrderKey {
@@ -170,5 +172,28 @@ impl IndexSuggestion {
     pub fn mixes_directions(&self) -> bool {
         let sort = &self.columns[self.equal..];
         sort.iter().any(|k| k.desc) && sort.iter().any(|k| !k.desc)
+    }
+
+    /// The states a partial index can keep to: every reader is a sweep on the one indexed
+    /// column, so no other row is looked up by it. In reader order, each once.
+    pub fn swept_states(&self) -> Option<(&str, Vec<&str>)> {
+        let [key] = self.columns.as_slice() else {
+            return None;
+        };
+        let mut states: Vec<&str> = Vec::new();
+        for reader in &self.readers {
+            let Reader::Batch { column, from, .. } = reader else {
+                return None;
+            };
+            if *column != key.column {
+                return None;
+            }
+            for state in from {
+                if !states.contains(&state.as_str()) {
+                    states.push(state);
+                }
+            }
+        }
+        Some((&key.column, states))
     }
 }

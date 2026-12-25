@@ -4,6 +4,14 @@
 
 ### Added
 
+- `export --kind sql` writes `invariant(Parent).at_most(1, Child...)` as a unique index over the
+  child's key, partial when the rule compares columns, so the database holds the rule under
+  concurrent writes. The rule leaves the `Not enforced` list, and `verify` no longer marks it
+  `[not enforced by the SQL schema]`. The index fails to build on a table that already breaks
+  the rule.
+- `export --kind sql` limits the index it suggests for a timer's sweep to the states the sweep
+  moves off (`WHERE "status" = 'pending'`). That index and the one `lint` `query-index-missing`
+  names no longer lead with the `@tenant` column; an `@index` that does still serves the sweep.
 - `@personal` and `@secret` mark an entity or DTO column that holds personal data or a
   credential (#365). `list` and `csv` print a `sensitivity` column last for `entity` (`list`
   for `dto` too), JSON Schema and OpenAPI write `x-rdra-ish-sensitivity`, and SQL and DBML a
@@ -142,6 +150,9 @@
 
 ### Fixed
 
+- `export --kind sql` no longer panics on a `.page(cursor)` read whose sort column `.by` also
+  compares (`.by(status).order(status).page(cursor)`). Such a read pages by the primary key,
+  and `query-index-missing` names the index with it.
 - `verify` goes past `--memory` by less (#237). Cones that ran side by side under half the limit
   each were not held to the limit together, and the finished cones stayed in memory beside one that
   ran again. On Linux a run whose count passes an eighth of the limit now also has its allocator

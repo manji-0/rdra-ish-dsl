@@ -203,9 +203,9 @@ transitions(Sweep, Ticket.state, held -> closed)
 transitions(Close, Ticket.state, open -> closed)
 "#;
 
-/// A use case a timer starts finds every row at the states it moves off, so it wants the
-/// tenant column and the state column; its arms on one column are one lookup. A use case
-/// an actor starts moves the row it already holds, which wants no index.
+/// A use case a timer starts finds every row at the states it moves off, in every tenant, so
+/// it wants the state column; its arms on one column are one lookup, over the states they
+/// leave. A use case an actor starts moves the row it already holds, which wants no index.
 #[test]
 fn a_timer_started_move_wants_an_index_on_its_state_column() {
     let (ast, parse_errors) = parse(SWEPT);
@@ -215,7 +215,8 @@ fn a_timer_started_move_wants_an_index_on_its_state_column() {
     let [s] = suggestions.as_slice() else {
         panic!("{suggestions:?}");
     };
-    assert_eq!(shown(&s.columns), "tenant_id, state");
+    assert_eq!(shown(&s.columns), "state");
+    assert_eq!(s.swept_states(), Some(("state", vec!["open", "held"])));
     let [Reader::Batch { column, from, .. }] = s.readers.as_slice() else {
         panic!("{:?}", s.readers);
     };
@@ -223,6 +224,17 @@ fn a_timer_started_move_wants_an_index_on_its_state_column() {
     assert_eq!(from, &["open".to_string(), "held".to_string()]);
     assert_eq!(model.reader_name(&s.readers[0]), "Sweep");
     assert!(model.reader_site(&s.readers[0]).is_some());
+}
+
+/// An index that leads with the tenant serves a sweep run tenant by tenant.
+#[test]
+fn a_tenant_led_index_serves_a_sweep() {
+    let states = "Enum(open, held, closed)";
+    let src = SWEPT.replace(states, &format!("{states} @index(tenant_id, state)"));
+    assert_ne!(src, SWEPT);
+    let (ast, parse_errors) = parse(&src);
+    assert!(parse_errors.is_empty(), "{parse_errors:?}");
+    assert!(build_model(&ast).0.index_suggestions().is_empty());
 }
 
 const QUANTIFIED: &str = r#"

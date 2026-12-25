@@ -1904,6 +1904,13 @@ sample's script loads into SQLite and PostgreSQL 16.
 - **Indexes.** `@index` / `@index(a, b)` is `CREATE INDEX "<Entity>_<columns>_idx"`. Each
   foreign key gets one unless the primary key, a unique set, or an `@index` starts with its
   columns.
+- **At most one child.** `invariant(Member).at_most(1, Plan.status in (trial, paid))` is
+  `CREATE UNIQUE INDEX "Quantifier_Member_<n>" ON "Plan" ("member_id") WHERE "status" IN
+  ('trial', 'paid')`, named as `check` names the rule, so two sessions that write at once cannot
+  break it. The rule must have no `.when` and no `.along`, reach the child over one key
+  (`.role` picks it among several), and compare the child's own columns, not `now`. Any other
+  counted rule, `.exactly(1, ...)` included, stays under **Not enforced**. The database checks the index
+  at each statement: to pass the one place to another row, write the row that gives it up first.
 - **Rules.** Each entity-local rule is a `CHECK` named as `check` names it: `@check`
   (`Check_<E>_<column>_<n>`), `forbidden` (`Forbidden_<E>_<n>`), `invariant ... .then`
   (`Inv_<E>_<n>`), `required` (`Required_<E>_<n>`), `exclusive` (`Exclusive_<E>_<n>`). SQL reads
@@ -1914,14 +1921,16 @@ sample's script loads into SQLite and PostgreSQL 16.
 - **Reads.** The script ends with comments: first the indexes lookups want and nothing gives,
   as `-- CREATE INDEX ... ; -- <readers>` (the `reads` [query shapes](./language-reference.md#query-shapes),
   a timer-started use case that finds rows by state, a `.has` / `.none` over 1,000,000 or more
-  `rows`, a guard over an unjoined entity), with `small table, <n> rows: a scan is cheap` under
+  `rows`, a guard over an unjoined entity). An index only timer-started use cases want keeps to
+  the states they move off (`WHERE "status" = 'pending'`); write the state as a literal in the
+  statement, since a planner cannot match a parameter to that condition. Each comes with `small table, <n> rows: a scan is cheap` under
   10,000 `rows`. Then each declared read as its `SELECT`: tenant and `.by` columns compared to
   parameters (`$1` / `?1`), live rows only under `@soft_delete`, `ORDER BY`, and the page. A
   cursor page continues after the last row (`("created_at", "id") < ($2, $3)`; one disjunct per
   key for mixed directions). `.count()` and `.sum(col)` select `count(*)` and `sum("col")`. A
   read by an API selects the columns its response DTO maps, else `*`.
 - **Not enforced.** A multi-entity rule (`MultiForbidden_*`, `MultiInv_*`), a `.has` / `.none`
-  (`Quantifier_*`), a minimum cardinality (`MinCard_*`), a rule with `.when(Condition)`, and a
+  (`Quantifier_*`, but for **At most one child**), a minimum cardinality (`MinCard_*`), a rule with `.when(Condition)`, and a
   rule that reads `now` have no `CHECK`. A closing comment lists each by name, reason, label,
   and rule, as an obligation of the application or a trigger.
 - **Layout.** `-- Types` (PostgreSQL), `-- Tables`, `-- Foreign keys` (PostgreSQL). A variation's

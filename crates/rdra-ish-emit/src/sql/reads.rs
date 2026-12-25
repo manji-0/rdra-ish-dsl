@@ -1,7 +1,7 @@
 //! The reads a model declares with `reads(...).by(...).order(...)`: the indexes they want
 //! and the `SELECT` each one is, as comments after the schema.
 
-use super::{ident, idents, live_condition, Dialect, Script};
+use super::{ident, idents, live_condition, string, Dialect, Script};
 use rdra_ish_core::model::{Aggregate, OrderKey, Page, Query};
 
 impl Script<'_> {
@@ -26,8 +26,20 @@ impl Script<'_> {
                 if let Some(n) = s.rows.filter(|_| s.is_small()) {
                     readers.push(format!("small table, {n} rows: a scan is cheap"));
                 }
+                // A sweep reads only the rows at the states it moves, which are few beside the
+                // rows that stay at an end state: a partial index holds no others.
+                let filter = match s.swept_states() {
+                    Some((column, states)) => match states.as_slice() {
+                        [one] => format!(" WHERE {} = {}", ident(column), string(one)),
+                        many => {
+                            let list: Vec<String> = many.iter().map(|v| string(v)).collect();
+                            format!(" WHERE {} IN ({})", ident(column), list.join(", "))
+                        }
+                    },
+                    None => String::new(),
+                };
                 out.push_str(&format!(
-                    "-- CREATE INDEX {} ON {} ({}); -- {}\n",
+                    "-- CREATE INDEX {} ON {} ({}){filter}; -- {}\n",
                     ident(&format!("{}_{}_idx", entity.table_name(), names.join("_"))),
                     ident(entity.table_name()),
                     sorted(&s.columns),
@@ -73,7 +85,7 @@ impl Script<'_> {
         {
             conds.push(live);
         }
-        if query.page == Some(Page::Cursor) {
+        if query.page == Some(Page::Cursor) && !order.is_empty() {
             conds.push(keyset(&order, &mut param));
         }
         let selected = query.selected(self.model);

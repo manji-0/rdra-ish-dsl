@@ -1544,8 +1544,9 @@ serves, or the index of a longer read serves, wants nothing. Three lookups want 
 `reads`:
 
 - **A timer's sweep.** A use case a timer triggers finds every row at the states its arms move
-  off: the `@tenant` and state columns (its arms on one column are one lookup). An actor's use
-  case moves a row it holds: a key lookup.
+  off: the state column (its arms on one column are one lookup). The sweep reads every tenant,
+  so the `@tenant` column does not lead, but an index of the tenant and the state serves it
+  too, for a sweep run tenant by tenant. An actor's use case moves a row it holds: a key lookup.
 - **A `.has` / `.none` over a large entity** (1,000,000 or more `rows`): the key and the columns
   it compares with `==`.
 - **A guard over an unjoined entity.** A `holds` body without `.along` that compares an entity

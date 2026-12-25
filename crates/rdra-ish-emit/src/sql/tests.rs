@@ -315,6 +315,34 @@ fn declared_reads_become_suggested_indexes_and_selects() {
     assert!(!sql(SHOP, Dialect::Postgres).contains("Reads the model declares"));
 }
 
+/// A sort column that `.by` compares is constant, so a cursor pages by what is left: the
+/// primary key, or nothing when `.by` names that too and the read finds one row.
+#[test]
+fn a_cursor_sorted_by_a_compared_column_pages_by_the_primary_key() {
+    let read = |by: &str| {
+        sql(
+            &format!(
+                "entity Order \"Order\" {{\n  id: Int @pk\n  status: Enum(open, paid)\n}}\nusecase List \"list\"\nreads(List, Order).by({by}).order(status.desc).page(cursor)\n"
+            ),
+            Dialect::Postgres,
+        )
+    };
+    let paged = read("status");
+    for line in [
+        "-- CREATE INDEX \"Order_status_id_idx\" ON \"Order\" (\"status\", \"id\" DESC); -- List",
+        "--   SELECT * FROM \"Order\" WHERE \"status\" = $1 AND \"id\" < $2 ORDER BY \"id\" DESC LIMIT $3;",
+    ] {
+        assert!(paged.contains(line), "missing {line}\n{paged}");
+    }
+    let one_row = read("status, id");
+    assert!(
+        one_row.contains(
+            "--   SELECT * FROM \"Order\" WHERE \"status\" = $1 AND \"id\" = $2 LIMIT $3;"
+        ),
+        "{one_row}"
+    );
+}
+
 /// A timer's sweep with no declared read still gets its index comment, and a small
 /// table says why a scan will do.
 #[test]
@@ -326,7 +354,7 @@ fn a_timer_sweep_suggests_an_index_and_a_small_table_says_so() {
     };
     let out = sql(&source(""), Dialect::Postgres);
     assert!(
-        out.contains("-- CREATE INDEX \"Ticket_state_idx\" ON \"Ticket\" (\"state\"); -- Sweep\n"),
+        out.contains("-- CREATE INDEX \"Ticket_state_idx\" ON \"Ticket\" (\"state\") WHERE \"state\" = 'open'; -- Sweep\n"),
         "{out}"
     );
     assert!(!out.contains("Reads the model declares"), "{out}");
@@ -408,4 +436,69 @@ fn lists_labels_and_sections_read_as_the_model_writes_them() {
         "{sqlite}"
     );
     assert!(!sqlite.contains("-- Foreign keys"), "{sqlite}");
+}
+
+/// Entities and one rule for the `.at_most(1, ...)` tests.
+fn one_live_plan(rule: &str) -> String {
+    sql(
+        &format!(
+            r#"
+entity Member "Member" {{ id: Int @pk  status: Enum(active, left) }}
+entity Plan "Plan" {{
+  id: Int @pk
+  status: Enum(trial, paid, ended) @default(trial)
+  ends_at: DateTime @null
+}}
+relate(Plan, Member, N:1)
+{rule}
+"#
+        ),
+        Dialect::Postgres,
+    )
+}
+
+/// At most one child of a parent among the rows a condition on the child holds for is a
+/// partial unique index under the rule's name, and no longer an obligation.
+#[test]
+fn at_most_one_child_is_a_partial_unique_index() {
+    let out = one_live_plan(
+        "invariant(Member).at_most(1, Plan.status in (trial, paid), Plan.ends_at == null).label(\"one live plan\")",
+    );
+    assert!(
+        out.contains(
+            "-- one live plan\nCREATE UNIQUE INDEX \"Quantifier_Member_0\" ON \"Plan\" (\"member_id\") WHERE \"ends_at\" IS NULL AND \"status\" IN ('trial', 'paid');"
+        ),
+        "{out}"
+    );
+    assert!(!out.contains("Not enforced"), "{out}");
+    // The partial index does not hold every row, so the key keeps its own.
+    assert!(out.contains("\"Plan_member_id_idx\""), "{out}");
+}
+
+/// What one index cannot say stays an obligation.
+#[test]
+fn a_count_no_index_states_stays_an_obligation() {
+    for rule in [
+        "invariant(Member).at_most(2, Plan.status == paid)",
+        "invariant(Member).exactly(1, Plan.status == paid)",
+        "invariant(Member).when(status == active).at_most(1, Plan.status == paid)",
+        "invariant(Member).at_most(1, Plan.ends_at > now)",
+        "relate(Plan, Member, N:1).optional().role(gifted_by)\ninvariant(Member).at_most(1, Plan.status == paid)",
+    ] {
+        let out = one_live_plan(rule);
+        assert!(!out.contains("CREATE UNIQUE INDEX"), "{rule}\n{out}");
+        assert!(out.contains("-- Quantifier_Member_0 (related rows)"), "{rule}\n{out}");
+    }
+}
+
+/// With several keys to the parent, `.role` picks the indexed one.
+#[test]
+fn a_role_picks_the_key_an_at_most_one_index_is_over() {
+    let out = one_live_plan(
+        "relate(Plan, Member, N:1).optional().role(gifted_by)\ninvariant(Member).at_most(1, Plan.status == paid).role(gifted_by)",
+    );
+    assert!(
+        out.contains("ON \"Plan\" (\"gifted_by_id\") WHERE \"status\" = 'paid';"),
+        "{out}"
+    );
 }
