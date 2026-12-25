@@ -15,13 +15,13 @@ use rdra_ish_core::lifecycle::{
     Rhs, Term, TransitionSystem, Value, VarId, VarKind,
 };
 use rdra_ish_core::location::LocatedSpan;
-use rdra_ish_core::model::{Raiser, UseCaseKey};
+use rdra_ish_core::model::{ColumnType, Raiser, UseCaseKey};
 use rdra_ish_core::SemanticModel;
 
 use super::ir::{
     Adapt, ArgCheck, Assigned, CmpOp, CondGuard, DispatchCase, DispatchDecl, DomainModel,
     EnumValue, EventDecl, Expr, Field, FieldType, FnDecl, FnInput, InputType, Lit, OutKind,
-    RecordDecl, RowOut, RowParam, Scalar, Skipped, SumDecl, VariantDecl,
+    RecordDecl, RowOut, RowParam, Scalar, Skipped, SumDecl, TimeOperand, VariantDecl,
 };
 use super::{snake, type_ident, CodegenError, Names};
 
@@ -36,11 +36,16 @@ use dispatch::dispatchers;
 use guards::{arm_conditions, fold_next, reads_only_created, NextRead};
 use lower::{function, ActionCx, ColumnArms, TagArms};
 pub(super) use pred::expr;
-use pred::{remap_lists, Quant};
+use pred::{remap_lists, set_clock, Quant};
 use values::{enum_lit, input_index, literal, start_literal, start_value, Write};
 
-/// The most functions one action gets; past it the action is skipped.
-const MAX_COMBINATIONS: usize = 16;
+/// The most functions one action gets, and the most choices among its arms; past it the
+/// action is skipped.
+const MAX_FUNCTIONS: usize = 16;
+
+/// The most combinations of source states tried for one action. Most get no function where a
+/// condition fixes the states, so this only bounds the generator's own time.
+const MAX_COMBINATIONS: usize = 1024;
 
 /// The type of an entity, as `build` declared it.
 enum Declared<'d> {
@@ -304,6 +309,7 @@ fn functions(
                 if *entity == e && *column == sum.tag.wire)
         })
     };
+    let clock = clock_type(model, ts, action)?;
     let (arms, column_choices) = transition_arms(ts, action, &tag_var)?;
     let sources = param_sources(model, ts, action, declared, &arms)?;
 
@@ -326,6 +332,7 @@ fn functions(
         site,
         usecase: &usecase.id,
         steps,
+        clock,
     };
 
     let mut out = Vec::new();
@@ -350,6 +357,11 @@ fn functions(
                     f.doc
                         .insert(0, format!("{} ({}).", usecase.label, usecase.id));
                     out.push(f);
+                    if out.len() > MAX_FUNCTIONS {
+                        return Err(format!(
+                            "more than {MAX_FUNCTIONS} combinations of source states it runs from"
+                        ));
+                    }
                 }
                 Err(Skip::Combination) => {}
                 Err(Skip::Action(reason)) => return Err(reason),
@@ -357,6 +369,58 @@ fn functions(
         }
     }
     Ok(out)
+}
+
+/// The type of the current time the action's guards read: that of the columns they compare it
+/// with. A Date and a DateTime do not compare without a time zone.
+fn clock_type(
+    model: &SemanticModel,
+    ts: &TransitionSystem,
+    action: &Action,
+) -> Result<Option<super::ir::Scalar>, String> {
+    fn read(p: &Pred, out: &mut Vec<VarId>) {
+        match p {
+            Pred::Cmp(Term::Slot { var, .. }, _, Term::Now)
+            | Pred::Cmp(Term::Now, _, Term::Slot { var, .. }) => out.push(*var),
+            Pred::Not(p) => read(p, out),
+            Pred::And(ps) | Pred::Or(ps) => ps.iter().for_each(|p| read(p, out)),
+            Pred::Forall { body, .. } | Pred::Exists { body, .. } | Pred::Count { body, .. } => {
+                read(body, out);
+            }
+            _ => {}
+        }
+    }
+    let mut vars = Vec::new();
+    for g in &action.guards {
+        read(&g.pred, &mut vars);
+    }
+    let mut types: Vec<_> = (vars.into_iter())
+        .filter_map(|v| time_column(model, ts, v))
+        .collect();
+    types.dedup();
+    match types.as_slice() {
+        [] => Ok(None),
+        [one] => Ok(Some(*one)),
+        _ => Err("conditions that compare `now` with a Date and with a DateTime".into()),
+    }
+}
+
+/// The type of a Date or DateTime column, by its var. Its numbers in the system are marks of
+/// the model's clock, which name no date: the code takes the date from its caller.
+fn time_column(
+    model: &SemanticModel,
+    ts: &TransitionSystem,
+    var: VarId,
+) -> Option<super::ir::Scalar> {
+    let VarKind::Column { entity, column, .. } = &ts.var(var).kind else {
+        return None;
+    };
+    let entity = &model.entities[ts.entity(*entity).key];
+    match entity.columns.iter().find(|c| c.name == *column)?.col_type {
+        ColumnType::Date => Some(super::ir::Scalar::Date),
+        ColumnType::DateTime => Some(super::ir::Scalar::DateTime),
+        _ => None,
+    }
 }
 
 /// The generated type of entity `e`.
@@ -570,9 +634,9 @@ fn arm_choices(
         }
         choices = next;
     }
-    if choices.len() > MAX_COMBINATIONS {
+    if choices.len() > MAX_FUNCTIONS {
         return Err(format!(
-            "{} choices among arms (more than {MAX_COMBINATIONS})",
+            "{} choices among arms (more than {MAX_FUNCTIONS})",
             choices.len()
         ));
     }

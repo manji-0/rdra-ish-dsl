@@ -311,9 +311,35 @@ fn print_results(out: &mut String) {
     );
 }
 
+/// The order of two DateTimes by instant: their texts have offsets and may leave out seconds.
+const COMPARE_DATE_TIMES: &str = r#"/** The order of two instants: negative when `a` is before `b`, 0 when they are the same, positive when `a` is after. */
+function $compareDateTimes(a: DateTime, b: DateTime): number {
+  const [x, xf] = $instant(a);
+  const [y, yf] = $instant(b);
+  return x - y || (xf < yf ? -1 : xf > yf ? 1 : 0);
+}
+
+/** The seconds of a date and time on one scale for every offset, and the digits of its fraction without trailing zeros. */
+function $instant(text: string): readonly [number, string] {
+  const num = (from: number, to: number): number => globalThis.Number(text.slice(from, to));
+  const floor = globalThis.Math.floor;
+  const zone = text.slice(16).search(/[Z+-]/) + 16;
+  const [second = "", fraction = ""] = text.slice(17, zone).split(".");
+  const minutes = text[zone] === "Z" ? 0 : num(zone + 1, zone + 3) * 60 + num(zone + 4, zone + 6);
+  const offset = text[zone] === "-" ? -minutes : minutes;
+  // Days on the proleptic Gregorian calendar, with a year that starts in March.
+  const month = (num(5, 7) + 9) % 12;
+  const year = num(0, 4) + 400 - (month >= 10 ? 1 : 0);
+  const days = 365 * year + floor(year / 4) - floor(year / 100) + floor(year / 400) + floor((153 * month + 2) / 5) + num(8, 10);
+  return [((days * 24 + num(11, 13)) * 60 + num(14, 16) - offset) * 60 + globalThis.Number(second), fraction.replace(/0+$/, "")];
+}
+
+"#;
+
 /// The private helpers `body` uses, so a strict `noUnusedLocals` build has none unused.
 fn helpers(body: &str) -> String {
-    const HELPERS: [(&str, &str); 7] = [
+    const HELPERS: [(&str, &str); 8] = [
+        ("$compareDateTimes", COMPARE_DATE_TIMES),
         (
             "$invalidValue",
             "function $invalidValue(type: string, reason: string): Result<never, InvalidValue> {\n  return { ok: false, error: { kind: \"InvalidValue\", type, reason } };\n}\n\n",
@@ -1441,7 +1467,7 @@ fn expr(
     row: &dyn Fn(usize) -> String,
     input: &dyn Fn(usize) -> String,
 ) -> String {
-    use super::ir::{CmpOp, Expr};
+    use super::ir::{CmpOp, Expr, TimeOperand};
     let read = |r: usize, field: &Field| format!("{}.{}", row(r), dprop(field));
     let cmp = |op: &CmpOp| match op {
         CmpOp::Eq => "===",
@@ -1480,13 +1506,47 @@ fn expr(
             field,
             op,
             value,
-        } => format!("{} {} {value}", read(*r, field), cmp(op)),
+        } => match op {
+            CmpOp::Eq | CmpOp::Ne => format!("{} {} {value}", read(*r, field), cmp(op)),
+            // JavaScript orders null as 0.
+            _ if field.nullable => {
+                let x = read(*r, field);
+                format!("{x} !== null && {x} {} {value}", cmp(op))
+            }
+            _ => format!("{} {} {value}", read(*r, field), cmp(op)),
+        },
         Expr::Ceiling {
             row: r,
             field,
             k,
             ceiling,
         } => ceiling.holds(&read(*r, field), *k, super::Lang::TypeScript),
+        Expr::InputCeiling { input: i, ceiling } => {
+            let x = input(*i);
+            format!(
+                "0 <= {x} && {x} <= {}",
+                ceiling.name(super::Lang::TypeScript)
+            )
+        }
+        Expr::TimeCmp { left, op, now } => {
+            let now = input(*now);
+            let (time, nullable) = match left {
+                TimeOperand::Field { row: r, field } => (read(*r, field), field.nullable),
+                TimeOperand::Input {
+                    input: i, nullable, ..
+                } => (input(*i), *nullable),
+            };
+            let holds = if left.is_date_time() {
+                format!("$compareDateTimes({time}, {now}) {} 0", cmp(op))
+            } else {
+                format!("{time} {} {now}", cmp(op))
+            };
+            match (nullable, op) {
+                (false, _) => holds,
+                (true, CmpOp::Ne) => format!("{time} === null || {holds}"),
+                (true, _) => format!("{time} !== null && {holds}"),
+            }
+        }
         Expr::InputIsNull { input: i } => format!("{} === null", input(*i)),
         Expr::InputEnumEq {
             input: i, value, ..

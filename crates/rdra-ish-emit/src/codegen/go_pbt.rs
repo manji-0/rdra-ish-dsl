@@ -13,7 +13,8 @@ use super::conformance::{ID_BAND, TRACES_FORMAT};
 use super::go::local;
 use super::ir::{DomainModel, FieldType, InputType, PortArg, PortDecl, PortMethod};
 use super::ts_pbt::{
-    created_entity, entity_of, list_entity, mark_decl, scalar_values, unsupported, Pbt,
+    created_entity, entity_of, input_values, list_entity, mark_decl, scalar_values, unsupported,
+    Pbt,
 };
 use super::{go_port, string_literal, type_ident};
 
@@ -458,11 +459,13 @@ fn print_actions(
     skip: &dyn Fn(&PortMethod) -> bool,
     out: &mut String,
 ) {
-    out.push_str("// pbtActions are the actions a case calls, in the port's order: per argument, the values it takes\n// at `slots` rows per entity, as the traces spell them, and whether it names a row or picks an\n// arm; the arguments that are the id of a row the action creates; and whether the action loads\n// exactly one row, whose NotFound is compared (pbtAct takes them in the order name, oneRow, keys,\n// creates, args).\nvar pbtActions = []pbtAction{\n");
+    out.push_str("// pbtActions are the actions a case calls, in the port's order: per argument, the values it takes\n// at `slots` rows per entity, as the traces spell them, and whether it names a row or picks an\n// arm; the arguments that are the id of a row the action creates; and whether the action loads\n// exactly one row, whose NotFound is compared (pbtAct takes them in the order name, oneRow, keys,\n// creates, clock, args).\nvar pbtActions = []pbtAction{\n");
     for m in port.methods.iter().filter(|m| !skip(m)) {
         let mut domains: Vec<String> = Vec::new();
         let mut keys: Vec<bool> = Vec::new();
         let mut creates: Vec<String> = Vec::new();
+        // The argument that is the current time.
+        let mut clock = "-1".to_string();
         let mut i = 0usize;
         for a in m.args() {
             match a {
@@ -497,9 +500,13 @@ fn print_actions(
                                 ids
                             }
                         }
-                        ty => string_list(&values(domain, ty, input.nullable)),
+                        _ => string_list(&values(input_values(domain, input), input.nullable)),
                     });
-                    keys.push(matches!(input.ty, FieldType::Id(_)));
+                    // Every time is tried, like an arm: a call may run at a later one only.
+                    keys.push(matches!(input.ty, FieldType::Id(_)) || input.clock);
+                    if input.clock {
+                        clock = i.to_string();
+                    }
                     if let FieldType::Id(ty) = &input.ty {
                         if let Some(e) = created_entity(domain, port, &m.action, &input.name, ty) {
                             creates.push(format!("{{{i}, {}}}", string_literal(e)));
@@ -509,7 +516,7 @@ fn print_actions(
                 }
                 PortArg::Choice(a) => {
                     let ty = FieldType::Enum(a.ty.clone());
-                    domains.push(string_list(&values(domain, &ty, false)));
+                    domains.push(string_list(&values(scalar_values(domain, &ty), false)));
                     keys.push(true);
                     i += 1;
                 }
@@ -521,7 +528,7 @@ fn print_actions(
             format!("[]pbtCreate{{{}}}", creates.join(", "))
         };
         out.push_str(&format!(
-            "\tpbtAct({}, {}, []bool{{{}}}, {creates}, func(k int) [][]string {{\n\t\treturn [][]string{{{}}}\n\t}}),\n",
+            "\tpbtAct({}, {}, []bool{{{}}}, {creates}, {clock}, func(k int) [][]string {{\n\t\treturn [][]string{{{}}}\n\t}}),\n",
             string_literal(&m.action),
             m.rows.len() == 1,
             keys.iter()
@@ -549,11 +556,12 @@ type pbtAction struct {
 	args    func(slots int) [][]string
 	keys    []bool
 	creates []pbtCreate
+	clock   int // the argument that is the current time, -1 when it takes none
 	oneRow  bool
 }
 
-func pbtAct(name string, oneRow bool, keys []bool, creates []pbtCreate, args func(slots int) [][]string) pbtAction {
-	return pbtAction{name: name, args: args, keys: keys, creates: creates, oneRow: oneRow}
+func pbtAct(name string, oneRow bool, keys []bool, creates []pbtCreate, clock int, args func(slots int) [][]string) pbtAction {
+	return pbtAction{name: name, args: args, keys: keys, creates: creates, clock: clock, oneRow: oneRow}
 }
 
 // pbtCreate is an argument that is the id of a row the action creates: its index and the row's
@@ -1001,6 +1009,46 @@ type pbtCase struct {
 	// it so, kept while it stays so. The `enabled` step prefers the newest calls.
 	since   int
 	sinceAt map[string]int
+	// The day of the last call that passed a time: no later call passes an earlier one, as the
+	// model's clock only goes on. A mark of the clock is a day, also where a call takes it as a
+	// DateTime.
+	day string
+}
+
+// pbtDay is the day of a time as the traces spell it, and what follows it.
+func pbtDay(time string) (string, string) {
+	n := min(len(time), 10)
+	return time[:n], time[n:]
+}
+
+// allows is whether call passes no time, or none before the last.
+func (c *pbtCase) allows(a *pbtAction, call []string) bool {
+	if a.clock < 0 {
+		return true
+	}
+	day, _ := pbtDay(call[a.clock+1])
+	return day >= c.day
+}
+
+// wait is calls on one day: the latest of the last one and theirs.
+func (c *pbtCase) wait(calls ...[]string) [][]string {
+	for _, call := range calls {
+		if i := pbtActionOf(call[0]).clock; i >= 0 {
+			if day, _ := pbtDay(call[i+1]); day > c.day {
+				c.day = day
+			}
+		}
+	}
+	out := make([][]string, len(calls))
+	for k, call := range calls {
+		out[k] = call
+		if i := pbtActionOf(call[0]).clock; i >= 0 {
+			_, rest := pbtDay(call[i+1])
+			out[k] = append([]string(nil), call...)
+			out[k][i+1] = c.day + rest
+		}
+	}
+	return out
 }
 
 // pbtNewCase is a case at s's seed, which the model takes through Conform itself: the harness
@@ -1048,6 +1096,7 @@ func (c *pbtCase) refused(call []string, kind string) {
 
 // run makes call in the model and writes the model's answer.
 func (c *pbtCase) run(call []string) {
+	call = c.wait(call)[0]
 	if kind := pbtRun(c.m, call); kind != "" {
 		c.refused(call, pbtRefusal(call, kind))
 	} else {
@@ -1130,7 +1179,7 @@ func (c *pbtCase) pick(t *rapid.T, every []pbtCandidate) []string {
 	}
 	var enabled []*pbtCandidate
 	for i := range every {
-		if cd := &every[i]; inOrder(cd) && pbtRuns(c.m, cd.call) {
+		if cd := &every[i]; c.allows(cd.a, cd.call) && inOrder(cd) && pbtRuns(c.m, cd.call) {
 			enabled = append(enabled, cd)
 		}
 	}
@@ -1198,7 +1247,8 @@ func (c *pbtCase) pick(t *rapid.T, every []pbtCandidate) []string {
 // other when that is what it amounts to, and as the second call alone otherwise.
 func (c *pbtCase) interleave(first, second []string) {
 	// Both in the order of the state the first call reads, as the model takes them.
-	first, second = c.ordered(first), c.ordered(second)
+	calls := c.wait(c.ordered(first), c.ordered(second))
+	first, second = calls[0], calls[1]
 	p, kind := pbtPrepare(c.m, first)
 	if kind != "" {
 		c.refused(first, pbtRefusal(first, kind))
@@ -1546,10 +1596,9 @@ func (r *pbtTB) Failed() bool {
 }
 "#;
 
-/// The values an input of `ty` other than an id takes, as the traces spell them, and `~` when it
-/// is nullable.
-fn values(domain: &DomainModel, ty: &FieldType, nullable: bool) -> Vec<String> {
-    let mut values = scalar_values(domain, ty);
+/// `values` of an input, as the traces spell them, each once in a row, and `~` when it is
+/// nullable.
+fn values(mut values: Vec<String>, nullable: bool) -> Vec<String> {
     values.dedup();
     if nullable {
         values.push("~".to_string());

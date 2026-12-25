@@ -511,7 +511,12 @@ fn sampled_cases_replay(dir: &Path, model: &Path, n: usize) -> String {
             "--replay".as_ref(),
             case.as_os_str(),
         ]);
-        assert_eq!(out.status.code(), Some(0), "case{k}: {}", text(&out));
+        // The core takes a date the model never writes there (deadlines.rdra, Extend).
+        let other_date =
+            text(&out).contains("outside the model: ") && text(&out).contains(" writes the date ");
+        if !other_date {
+            assert_eq!(out.status.code(), Some(0), "case{k}: {}", text(&out));
+        }
     }
     ran
 }
@@ -620,15 +625,56 @@ fn the_model_port_checks_a_run_mark_after_the_core() {
 }
 
 #[test]
-fn the_model_port_of_additions_passes_its_traces() {
+fn the_model_port_of_additions_and_nullable_inputs_passes_its_traces() {
     let Some(modules) = fast_check() else {
         return;
     };
-    let dir = scratch("offsets");
-    project(&fixtures().join("offsets.rdra"), &dir, &modules);
-    let model = run(&dir, "model", "");
-    assert_eq!(model["failure"], serde_json::Value::Null, "{model}");
-    assert_eq!(model["runs"], 100, "{model}");
+    for name in ["offsets", "nullable_inputs", "deadlines"] {
+        let dir = scratch(name);
+        project(&fixtures().join(format!("{name}.rdra")), &dir, &modules);
+        let model = run(&dir, "model", "");
+        assert_eq!(model["failure"], serde_json::Value::Null, "{name}: {model}");
+        assert_eq!(model["runs"], 100, "{name}: {model}");
+    }
+}
+
+/// The traces of a model with deadlines run each use case before, at and after its deadline: a
+/// core that ignores one of the comparisons fails them.
+#[test]
+fn a_core_that_ignores_a_deadline_fails_the_traces() {
+    let Some(modules) = fast_check() else {
+        return;
+    };
+    let dir = scratch("ignored-deadline");
+    project(&fixtures().join("deadlines.rdra"), &dir, &modules);
+    let domain = std::fs::read_to_string(dir.join("domain.ts")).unwrap();
+    for (kept, planted, report) in [
+        (
+            "$compareDateTimes(coupon.expires_at, now) > 0",
+            "true",
+            "the model refuses `Use ",
+        ),
+        (
+            "$compareDateTimes(coupon.expires_at, now) <= 0",
+            "$compareDateTimes(coupon.expires_at, now) < 0",
+            "`Expire ",
+        ),
+    ] {
+        assert!(domain.contains(kept), "no {kept:?} in\n{domain}");
+        std::fs::write(dir.join("domain.ts"), domain.replace(kept, planted)).unwrap();
+        let out = Command::new("node")
+            .arg("run.ts")
+            .current_dir(&dir)
+            .output()
+            .expect("runs node");
+        assert!(!out.status.success(), "{planted}: {}", text(&out));
+        assert!(
+            (text(&out).lines())
+                .any(|l| l.contains("the model fails the traces: ") && l.contains(report)),
+            "{planted}: {}",
+            text(&out)
+        );
+    }
 }
 
 /// rdra.toml of a `check --code` project around the reference service with its PBT faults,

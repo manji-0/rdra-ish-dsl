@@ -353,6 +353,14 @@ pub struct Chosen {
 }
 
 impl FnDecl {
+    /// The input the conditions read as the current time.
+    pub fn clock(&self) -> Option<usize> {
+        (self.conditions.iter())
+            .flat_map(|c| c.expr.time_cmps())
+            .map(|(_, now)| now)
+            .next()
+    }
+
     /// The dispatcher's argument that takes the choice `c`: `<row>_to` for the state tag,
     /// `<row>_<column>_to` for a second lifecycle column.
     pub fn choice_name(&self, c: &Chosen) -> String {
@@ -487,6 +495,9 @@ pub struct FnInput {
     pub ty: InputType,
     pub nullable: bool,
     pub doc: String,
+    /// The marks of the model's clock a Date or DateTime stands for in the traces: those the
+    /// use case writes, or every mark for the current time. Empty for any other input.
+    pub marks: Vec<i64>,
 }
 
 #[derive(Clone, Debug)]
@@ -557,6 +568,7 @@ pub enum Expr {
         field: Field,
         value: bool,
     },
+    /// A nullable field that is null is `!=` every number and holds no other comparison.
     IntCmp {
         row: usize,
         field: Field,
@@ -588,6 +600,19 @@ pub enum Expr {
         nullable: bool,
         value: bool,
     },
+    /// An Int input is from 0 to the ceiling of the column it is written to: what the model
+    /// was checked with.
+    InputCeiling {
+        input: usize,
+        ceiling: Ceiling,
+    },
+    /// A Date or DateTime against the current time, the input `now`: `left op now`. A null
+    /// one is `!=` every time and holds no other comparison.
+    TimeCmp {
+        left: TimeOperand,
+        op: CmpOp,
+        now: usize,
+    },
     /// The child row's key names the parent row.
     KeyEq {
         child: usize,
@@ -618,7 +643,45 @@ pub enum Expr {
     },
 }
 
+/// What [`Expr::TimeCmp`] compares with the current time.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TimeOperand {
+    Field {
+        row: usize,
+        field: Field,
+    },
+    /// A date the caller chooses.
+    Input {
+        input: usize,
+        nullable: bool,
+        ty: Scalar,
+    },
+}
+
+impl TimeOperand {
+    /// Whether it is a DateTime, whose text does not sort by time.
+    pub fn is_date_time(&self) -> bool {
+        match self {
+            TimeOperand::Field { field, .. } => field.ty == FieldType::Scalar(Scalar::DateTime),
+            TimeOperand::Input { ty, .. } => *ty == Scalar::DateTime,
+        }
+    }
+}
+
 impl Expr {
+    /// Each comparison with the current time in it.
+    pub fn time_cmps(&self) -> Vec<(&TimeOperand, usize)> {
+        match self {
+            Expr::TimeCmp { left, now, .. } => vec![(left, *now)],
+            Expr::Not(x) => x.time_cmps(),
+            Expr::And(xs) | Expr::Or(xs) => xs.iter().flat_map(Expr::time_cmps).collect(),
+            Expr::Exists { body, .. } | Expr::Forall { body, .. } | Expr::Count { body, .. } => {
+                body.time_cmps()
+            }
+            _ => Vec::new(),
+        }
+    }
+
     /// Folds the constant parts of an expression.
     pub(in crate::codegen) fn simplify(self) -> Expr {
         match self {
@@ -698,10 +761,10 @@ impl Expr {
     }
 }
 
-/// The top of an Int column that a use case adds to (`sets(UC, E.col == E.col + k)`). The
-/// model refuses an addition past the top of the Int range it was checked at, `top`; that is
-/// a bound of the check, not a rule of the model, so the module declares the ceiling as a
-/// constant, `top` unless `[code.ceilings]` in `rdra.toml` sets it (`set`).
+/// The top of an Int column that a use case adds to (`sets(UC, E.col == E.col + k)`) or takes
+/// a value for (`sets(UC, E.col == present)`). The model holds no value past the top of the
+/// Int range it was checked at, `top`; that is a bound of the check, not a rule of the model,
+/// so the module declares the ceiling as a constant, `top` unless `[code.ceilings]` in `rdra.toml` sets it (`set`).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Ceiling {
     pub entity: String,
@@ -751,7 +814,7 @@ impl Ceiling {
     /// The constant's doc comment, one line per entry: where its value comes from.
     pub fn doc(&self) -> Vec<String> {
         let first = format!(
-            "The largest value {} takes: an addition past it is Rejected (condition Ceiling_{}_{}).",
+            "The largest value {} takes: a use case that would pass it is Rejected (condition Ceiling_{}_{}).",
             self.key(),
             self.entity,
             self.column
@@ -1003,12 +1066,25 @@ pub enum UseCaseKind {
 }
 
 impl DomainModel {
+    /// Whether a function takes the current time.
+    pub fn reads_clock(&self) -> bool {
+        self.fns.iter().any(|f| f.clock().is_some())
+    }
+
+    /// Whether a function compares two DateTimes, which the module then orders by instant.
+    pub fn compares_date_times(&self) -> bool {
+        (self.fns.iter().flat_map(|f| &f.conditions))
+            .any(|c| c.expr.time_cmps().iter().any(|(l, _)| l.is_date_time()))
+    }
+
     /// The ceilings the functions' conditions read, each once, in order.
     pub fn ceilings(&self) -> Vec<Ceiling> {
         let mut out: Vec<Ceiling> = (self.fns.iter())
             .flat_map(|f| &f.conditions)
             .filter_map(|c| match &c.expr {
-                Expr::Ceiling { ceiling, .. } => Some(ceiling.clone()),
+                Expr::Ceiling { ceiling, .. } | Expr::InputCeiling { ceiling, .. } => {
+                    Some(ceiling.clone())
+                }
                 _ => None,
             })
             .collect();
@@ -1341,6 +1417,10 @@ pub struct PortInput {
     pub name: String,
     pub ty: FieldType,
     pub nullable: bool,
+    /// [`FnInput::marks`] of every function of the action.
+    pub marks: Vec<i64>,
+    /// The current time, which the use case's conditions read as `now`.
+    pub clock: bool,
 }
 
 /// A port method's argument whose type the IR names.

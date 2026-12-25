@@ -179,25 +179,27 @@ subtraction returns `Rejected` below 0 (`Floor_<E>_<col>`). The ceiling is a con
 module, one per column. By default it is the top of the Int range `check` ran at, Int `0..5`:
 
 ```rust
-/// The largest value Visit.count takes: an addition past it is Rejected (condition Ceiling_Visit_count).
+/// The largest value Visit.count takes: a use case that would pass it is Rejected (condition Ceiling_Visit_count).
 /// It is the top of the Int range the model was checked at (0..5), a bound of the check, not a business limit: set the project's own in rdra.toml, [code.ceilings] "Visit.count" = N.
 pub const CEILING_VISIT_COUNT: i64 = 5;
 ```
 
-TypeScript names it `CEILING_VISIT_COUNT` too, and Go `CeilingVisitCount`. The top of the
+TypeScript names it `CEILING_VISIT_COUNT` too, and Go `CeilingVisitCount`. A number the
+caller passes for a nullable `Int` column that the model compares (`sets(UC, E.col ==
+present)`) is `Rejected` below 0 or past the same ceiling. The top of the
 checked range is a bound of the check, not a business limit. A project sets its own in
 [`[code.ceilings]`](./cli-reference.md#ceilings) of `rdra.toml`, which every `codegen` reads, so
 generating again keeps the value and `codegen --check` passes:
 
 ```toml
 [code.ceilings]
-default = 1000000         # every column a use case adds to
+default = 1000000         # every column with a ceiling
 "Visit.count" = 99        # one column
 ```
 
 The comment then says the value comes from `rdra.toml` and that the values past the checked
 top are past what the check reached. A value below the checked top is refused: the code
-would refuse additions the model runs. On a raised column the conformance traces do not try
+would refuse values the model runs. On a raised column the conformance traces do not try
 the calls the model refuses past its checked top, which the code runs; the coverage counts
 them on a line of its own ("calls past a raised ceiling").
 
@@ -232,8 +234,10 @@ one `- <UseCase>: <reason>` line with the exact reason, and the contract gives i
 point (`run_<action>`) that the service writes whole. A use case gets no function when one of
 its actions has:
 
-- **The clock or a proposition.** It reads `now`, guards on or drives a comparison
-  proposition.
+- **The clock or a proposition.** It guards on or drives a comparison proposition, compares
+  `now` with a `Date` and with a `DateTime`, or compares a date with a number. A condition
+  that compares `now` with columns of one of the two types is printed
+  ([The current time](#the-current-time)).
 - **Events.** It raises or handles a counted event (`triggers(..).counted(k)`); two events
   order one step; an event guard has another form than an equality on a row the step takes;
   it raises an event without marking its row; or it raises an event or keeps a run mark on
@@ -244,18 +248,19 @@ its actions has:
   a key between rows an earlier step wrote
   (their marks carry ids, not keys); a link guard on a column that is not a key, on a created
   row, or with no `links` line.
-- **Writes.** A choice among some, not all, values of a column (a choice among all of them is
-  an input), or of something that is not a column; an assignment or a literal the types
+- **Writes.** A choice among some, not all, values of a column (a choice among all of them, or
+  among all but null, is an input), a passed value of a `Money` or `Decimal` column that the
+  model compares, or of something that is not a column; an assignment or a literal the types
   cannot hold; a transition on a column that is not an enum; a created row with no start
   state; a second lifecycle column on a created row, or one that is nullable; a copy from a
   row that is not an argument, between columns of different types, or from a column that
   may be null into one that may not.
 - **Conditions.** A condition on what a later step of the use case writes, or on a second
-  lifecycle column or a created row's own key after the use case; an ordering comparison on
-  a column that is not a plain (non-null) `Int`; a condition atom or a guard of a form the
+  lifecycle column or a created row's own key after the use case; an ordering comparison with
+  a number on a column that is not an `Int`; a condition atom or a guard of a form the
   generator does not print.
-- **Size.** More than 16 combinations of its rows' source states, or more than 16 choices
-  among its arms.
+- **Size.** More than 16 functions, one per combination of its rows' source states that its
+  conditions allow, or more than 16 choices among its arms.
 - **No reachable source.** The verified model never runs it from any combination of source
   states.
 
@@ -266,6 +271,29 @@ which.
 A `@derived` column the function cannot compute (for example an arithmetic expression, one
 that reads `now`, an input, or another derived column) does not stop the function: it becomes an input, and the function's
 doc says why.
+
+### The current time
+
+A function reads no clock. When a condition of the use case compares a `Date` or `DateTime`
+column with `now`, the function and its contract take the current time as an input, `now`
+(`current_time` where the model has another input of that name), in the column's type:
+
+```ts
+export function use(coupon: CouponActive, now: DateTime): Result<UseResult, UseError> {
+  if (!($compareDateTimes(coupon.expires_at, now) > 0)) {
+```
+
+Pass one reading of the clock per call. Two `DateTime`s compare as instants, whatever their
+offsets and the digits of their fractions, and two `Date`s as calendar days: the service
+chooses the time zone of today. A null column meets no comparison with `now` but `!=`.
+
+The model's clock counts marks, and a mark names no date. So a number the model writes to a
+`Date` or `DateTime` column (`sets(Issue, Coupon.expires_at == 3)`) is an input of the function,
+and the service passes the date, such as 30 days from now.
+
+In the traces, mark 0 is `2026-01-01`, each tick is one day, and a call passes the day the
+model's clock is at. The harness compares these columns by their text, so `snapshot` must return
+a `DateTime` as the traces write it: in UTC, with seconds and `Z` (`2026-01-04T00:00:00Z`).
 
 ### Obligations
 
@@ -485,7 +513,7 @@ of `OneTransaction`.
   traces never run, refusals they leave untried (more than 64 bindings in one state), and
   calls that reached the unimplemented port (`CodeUnimplemented`).
 - **What the harness does not compare.** A counted trigger, a comparison proposition, and the
-  clock. The traces' header and the run's `not compared:` line name them.
+  clock where no function takes the current time. The traces' header and the run's `not compared:` line name them.
 - **Use cases with no function.** Their moves are left out of the traces; the `moves:` line
   counts them.
 

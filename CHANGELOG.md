@@ -14,6 +14,17 @@
   implements them directly. The harness and the property test run such a service through
   `ConformancePort::block_on`, which a service on tokio overrides with its runtime's. Without
   the key the output is as before.
+- `codegen` prints a function for more use cases, in each language: one that writes `== present`
+  to a nullable `Enum`, `Bool` or compared `Int` column, which takes the value as an input that
+  may not be null (a number is `Rejected` below 0 or past the column's ceiling, which
+  `[code.ceilings]` sets); one whose condition compares a nullable `Int`, where a null meets no
+  `==` and no ordering, and every `!=`; and one whose conditions leave at most 16 combinations of
+  source states, where all the combinations used to count.
+- `codegen` prints a function for a use case whose conditions compare a `Date` or `DateTime`
+  column with `now`, such as a deadline, in each language. The function and its contract take the
+  current time as an input, `now`; `DateTime`s compare as instants, whatever their offsets. The
+  conformance traces, `--pbt` and `--replay` run such calls before, at and after the deadline.
+  These use cases used to be listed under `Use cases with no function`.
 
 ### Changed
 
@@ -26,6 +37,9 @@
 
 ### Fixed
 
+- `codegen` printed the number itself where `sets` writes a mark of the clock to a `Date` or
+  `DateTime` column (`sets(Issue, Coupon.expires_at == 3)`), and the output did not compile. The
+  function now takes the date as an input.
 - The TypeScript property test of `codegen --pbt` (experimental) loads and runs with fast-check 5,
   which `npm install fast-check` installs since 2026-12-16 (#944). It now needs fast-check 4.11 or
   later in place of any 4.x; with one before 4.10 `check --code=run` fails as

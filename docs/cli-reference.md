@@ -396,7 +396,7 @@ coverage of [code.rust]: bounded conformance to the model, not equivalence
 When there is something to list, the `moves` line ends `; <n> left out (a tick, or a use case
 with no function: <what> <n>, ...)`, counted by use case (`a tick` for the clock), and a
 `not compared:` line after the refused calls names what the harness
-does not compare (a counted trigger, a proposition, the clock).
+does not compare (a counted trigger, a proposition, a clock no function reads).
 
 - **Refused calls.** In each state the traces try every call the model refuses: each binding
   of the use case's rows to the rows there (a created row on the lowest free slot, never
@@ -986,25 +986,26 @@ table with `adapter` or without `traces`, `pbt_cases` or `pbt_seed` without `pbt
 #### Ceilings
 
 `[code.ceilings]` sets the ceiling constants of the generated code: the largest value of a
-column a use case adds to (`sets(UC, E.col == E.col + k)`), past which the function returns
-`Rejected` (`Ceiling_<Entity>_<column>`). Every `codegen` reads it, with or without `--code`,
+column a use case adds to (`sets(UC, E.col == E.col + k)`), or of a nullable `Int` column the
+model compares and the caller passes a value for (`sets(UC, E.col == present)`), past which the
+function returns `Rejected` (`Ceiling_<Entity>_<column>`). Every `codegen` reads it, with or without `--code`,
 so `codegen --check` and `check --code=fresh` compare against the code it generates. There is
 no flag for it.
 
 ```toml
 [code.ceilings]
-default = 1000000         # every column a use case adds to
+default = 1000000         # every column with a ceiling
 "Visit.count" = 99        # one column; overrides default
 ```
 
 | Key | Meaning |
 |---|---|
-| `default` | The ceiling of every column a use case adds to that no other key names. |
+| `default` | The ceiling of every such column that no other key names. |
 | `"Entity.column"` | The ceiling of that column. |
 
 Without a key, a ceiling is the top of the Int range `check` ran at (`0..5`). `codegen` exits
-1, naming `rdra.toml`, on a value below that top (the code would refuse additions the model
-runs) and on a key that names no column a generated function adds to. The constant's comment
+1, naming `rdra.toml`, on a value below that top (the code would refuse values the model
+runs) and on a key that names no such column. The constant's comment
 says whether its value comes from `rdra.toml` or from the checked range ([Code
 generation](./codegen.md#transition-functions-dispatchers-and-contracts)).
 
@@ -2752,7 +2753,9 @@ answer both with rows, or each row through `Order.fromRow` to answer both with s
 **Transition functions.** Each use case gets one function per combination of its rows'
 source states (`cancelFromPending`, `cancelFromPaid`), so a call from another state does not
 compile. It takes the rows it reads, then an input per value the model leaves open (a column
-`sets` makes `present`, a chosen variation value, a created row's column no var holds). A
+`sets` makes `present`, a chosen variation value, a created row's column no var holds, a date
+`sets` gives as a mark of the clock), then the current time when a condition compares a column
+with `now` ([The current time](./codegen.md#the-current-time)). A
 logical `@derived` column of a written row is computed from the new values; one it cannot
 compute (arithmetic, two columns, `now`, a nullable operand, an input) is an input, and the
 doc says why. It returns `<Name>Result` with the rows written or created, the id of each
@@ -2807,7 +2810,7 @@ writes (`into_writes`, `Writes()`, `<Type>.writes`), and `commit_writes` / `Comm
   literal, or the input a chosen value becomes (`caseScope === "free"`). A nullable Enum or
   Bool column compared with a value takes a present value (`== Some(..)`, `!= nil && *x ==
   ..`), so null satisfies no `==` and every `!=`.
-- **No function:** a use case outside the vocabulary above (one that reads `now`, guards on
+- **No function:** a use case outside the vocabulary above (one that guards on
   or drives a comparison proposition, or raises or handles a counted event, among others)
   gets no function; the header lists it with the reason, its contract gives it an entry
   point, and the code that finishes the output writes it. The full list of reasons is in
@@ -2877,7 +2880,7 @@ for any kind; see [What a run covers](#what-a-run-covers)), and once a call on a
 does not exist (`X NotFound <call>`). A BFS that stops at `--conformance-states` covers only
 what it reached and tries no refusal of the model's states. The header says how
 many moves are covered and what the harness does not compare (a counted trigger, a comparison
-proposition, the clock). The file opens `# rdra-ish conformance traces 5`, then a fingerprint
+proposition, the clock where no function takes the current time). The file opens `# rdra-ish conformance traces 5`, then a fingerprint
 line.
 
 **Fingerprint.** The output's second line is `// rdra-ish codegen fingerprint: model=<hash>
