@@ -44,7 +44,7 @@ use super::work::WorkBudget;
 use certify::{certify, Failed};
 use learn::{reach, Reached};
 
-pub(crate) use decide::{decide, decide_at_memory_limit, Decided, How, Left};
+pub(crate) use decide::{check_targets, decide, decide_at_memory_limit, Decided, How, Left};
 pub(crate) use fit::{bfs_states, Room};
 pub(crate) use learn::GaveUp;
 #[cfg(feature = "shadow")]
@@ -83,7 +83,7 @@ pub(crate) fn s_work_of(caps: Caps) -> u128 {
 
 /// The work past which reducing a cone costs too much to go on before the engine was tried on the
 /// cone unreduced: the units the engine may spend on an S, and the states explicit BFS may
-/// explore of it, each about a second's (`TransitionSystem::cone_for`).
+/// explore of it, each about a second's (`TransitionSystem::cone_within`).
 const COSTLY: u64 = 1_000_000;
 
 /// The work the engine may spend on a cone unreduced whose reduction passed `COSTLY`.

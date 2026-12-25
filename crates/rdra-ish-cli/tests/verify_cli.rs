@@ -3968,7 +3968,7 @@ fn tlc_leaves_a_cone_past_the_states_bfs_numbers_to_the_native_checker() {
 /// the cone runs unreduced, as it does once that explicit run stops. Oidc-auth's Interaction
 /// cone at three instances, cut to its value classes (rule Q1) before the reduction, has two
 /// such S, of more than 10^16 states each. The first is stopped on once before, under the
-/// smaller limit `cone_for` sets the reduction before it tries the cone unreduced (#938). The symbolic route is forced on them, and the state
+/// smaller limit `cone_within` sets the reduction before it tries the cone unreduced (#938). The symbolic route is forced on them, and the state
 /// cap keeps the unreduced cone short. Its output is the engine-off run's.
 #[test]
 fn an_s_past_the_states_bfs_numbers_leaves_its_cone_unreduced() {

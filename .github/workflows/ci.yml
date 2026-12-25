@@ -707,8 +707,12 @@ jobs:
           # is not begun again after the search for one (`first_rounds`).
           RDRA_ISH_SYMBOLIC_PARTITION_ABOVE=0 RDRA_ISH_SHADOW_STATS=1 target/release/rdra-ish verify --no-prove --work 5000 --instance-count 2 crates/rdra-ish-cli/tests/fixtures/symbolic/unlearned_twice.rdra 2>&1 >/dev/null \
             | grep '^shadow: compared/skipped/stopped ' >> shadow-stats.txt || true
+          # The engine decides a safety cone of kept_safety unreduced within this budget, and the
+          # answer the cone's run takes is held to a second run (`kept_safety`).
+          RDRA_ISH_SYMBOLIC_PARTITION_ABOVE=0 RDRA_ISH_SHADOW_STATS=1 target/release/rdra-ish verify --no-prove --work 10000 --instance-count 2 crates/rdra-ish-cli/tests/fixtures/symbolic/kept_safety.rdra 2>&1 >/dev/null \
+            | grep '^shadow: compared/skipped/stopped ' >> shadow-stats.txt || true
           cat shadow-stats.txt
-          test "$(wc -l < shadow-stats.txt)" -eq 19
+          test "$(wc -l < shadow-stats.txt)" -eq 20
           python3 - <<'EOF'
           import collections, re
           runs = []

@@ -1651,7 +1651,7 @@ diagram is small. At three instances insurance-claim-ops spends about 50 s on th
 one S of 52,494,080 states, where the engine decides each of its cones, of 10^11 to 10^12
 states, in about 1 s.
 
-So `verify` takes a cone's system from `TransitionSystem::cone_for`:
+So `verify` takes a cone's system from `safety_cone_for`, `cone_decided` or `property_cone_for`:
 
 1. It reduces the cone, but gives up on an S past `COSTLY` (1,000,000): the units the engine
    may spend on the set and the partition of S, or, once the cost guard stopped that, the
@@ -1673,15 +1673,17 @@ depend on the machine. The one exception is a memory stop, which is not cached.
 
 The attempt drops its set and keeps its answer. An entity cone's run takes that answer, since
 the attempt decides the cone under the run's own caps and checks (`cone_decided`), and so does
-the plain run of a liveness property that holds (`LiveHolds`). Three runs still decide their
-cone a second time: a safety cone's, an `always`'s, and that of a liveness property with a
-counterexample, whose trace the run finds. A failed attempt costs at most `WHOLE` on top of
+the plain run of a liveness property that holds (`LiveHolds`). A safety cone's run takes it too
+(`SafetyDecided`), unless every check is broken or it also asks for the vacuity of a check the
+cone does not hold. Two runs still decide their cone a second time: an `always`'s, and that of
+a liveness property with a counterexample, whose trace the run finds. A failed attempt costs at most `WHOLE` on top of
 the reduction.
 
 Three runs never take this route: one that writes modules (`Caps::cell_budget`), since TLC
 checks the cone BFS explores, one with a deadline or entity views, which the engine does not
-take, and one with the engine off. The route skips work, so no `shadow` twin holds it; an
-entity cone's kept answer has one, a second run of the engine (`decided_cone`). Rule 8
+take, and one with the engine off. The route skips work, so no `shadow` twin holds it; a
+kept answer has one, a second run of the engine (`decided_cone` for an entity cone,
+`kept_safety` for a safety cone). Rule 8
 of [the engine agreement](../engine-agreement.md) compares unreduced with reduced verdicts on
 the corpus, and the samples' output at their `// expect` flags was compared before and after.
 
