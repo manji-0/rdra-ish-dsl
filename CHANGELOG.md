@@ -1,6 +1,15 @@
 # Changelog
 
-## Unreleased
+## v5.4.0 - 2026-12-25
+
+A minor release. `verify` ends on more models at larger bounds and runs fewer instructions
+where guards use quantifiers. No model that loaded fails to load. Check these before you upgrade:
+
+- Where reducing a check's cone costs too much, `verify` prints the state count of the
+  unreduced cone, in the text and in `--format json`. That count is larger than v5.3.0's.
+- A check that ended `not decided` or ran out of time at your bounds can now end `ok` or
+  `counterexample`.
+- A counterexample can be another valid trace.
 
 ### Changed
 
