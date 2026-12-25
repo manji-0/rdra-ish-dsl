@@ -1,2 +1,7 @@
 [target.aarch64-apple-darwin]
 linker = "/usr/bin/cc"
+
+# `cargo test` and `cargo run` check afresh: the tests are of the checker, and most of their
+# models are temporary files, whose results would only fill the user's cache directory.
+[env]
+RDRA_ISH_NO_VERIFY_CACHE = "1"

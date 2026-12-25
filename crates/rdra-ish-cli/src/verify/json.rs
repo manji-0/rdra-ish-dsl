@@ -14,7 +14,6 @@ use rdra_ish_core::{fingerprint, ResolvedProgram, SemanticModel};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
-use std::io::Write;
 use std::path::PathBuf;
 
 #[derive(Serialize)]
@@ -437,9 +436,7 @@ impl VerifyJsonReport {
                 check.verdict = Verdict::Violated;
             }
         }
-        let mut stdout = std::io::stdout().lock();
-        serde_json::to_writer_pretty(&mut stdout, &self)?;
-        writeln!(stdout)?;
+        println!("{}", serde_json::to_string_pretty(&self)?);
         Ok(())
     }
 }

@@ -18,6 +18,33 @@
 //! differently is a tool bug (`disagreements`): the run fails and keeps its specs. A check
 //! one engine leaves undecided is no disagreement.
 
+/// `print!`, `println!`, and `eprintln!` of the modules below record what they print
+/// (`transcript`).
+macro_rules! print {
+    ($($args:tt)*) => {
+        $crate::verify::transcript::say(
+            $crate::verify::transcript::Stream::Out,
+            format_args!($($args)*),
+        )
+    };
+}
+macro_rules! println {
+    ($($args:tt)*) => {
+        $crate::verify::transcript::say(
+            $crate::verify::transcript::Stream::Out,
+            format_args!("{}\n", format_args!($($args)*)),
+        )
+    };
+}
+macro_rules! eprintln {
+    ($($args:tt)*) => {
+        $crate::verify::transcript::say(
+            $crate::verify::transcript::Stream::Err,
+            format_args!("{}\n", format_args!($($args)*)),
+        )
+    };
+}
+
 macro_rules! textln {
     ($text:expr, $($args:tt)*) => {
         if $text {
@@ -34,6 +61,7 @@ mod end;
 mod escalate;
 mod jobs;
 mod json;
+mod kept;
 mod lemmas;
 mod native;
 mod plan;
@@ -46,6 +74,7 @@ mod specs;
 mod state_models;
 mod tlc;
 mod tlc_tool;
+mod transcript;
 
 use self::bfs::{
     bfs_cones, decide_by_proof, explored_properties, recheck_cones, report_bfs_cones, state_models,
@@ -121,6 +150,7 @@ pub struct WithTlc {
 
 /// What `verify` spends on a check it may not finish, and whether one it leaves undecided
 /// fails the run.
+#[derive(Debug)]
 pub struct Budget {
     /// Seconds a temporal property's whole-model run gets.
     pub temporal: Duration,
@@ -150,6 +180,7 @@ pub struct Budget {
 }
 
 /// The proof `verify` runs unless `--no-prove`.
+#[derive(Debug)]
 pub struct Prove {
     /// `--z3`: the binary; else `RDRA_Z3`, else `z3` on PATH.
     pub z3: Option<PathBuf>,
@@ -167,10 +198,21 @@ pub(super) fn run(
     scope: &Scope,
     budget: Budget,
     with_tlc: Option<WithTlc>,
-    (format, inputs): (VerifyFormat, &[PathBuf]),
+    (format, inputs, no_cache): (VerifyFormat, &[PathBuf], bool),
 ) -> Result<()> {
     rdra_ish_core::perf::pass("build_ts");
     let built = checked_system(model, bounds.clone(), scope)?;
+    // A run that writes specs, or that asks for a second engine or the reference, runs.
+    let entry = match no_cache || out.is_some() || with_tlc.is_some() || budget.certify {
+        true => None,
+        false => kept::Entry::of(program, inputs, (format, &bounds, scope, &budget)),
+    };
+    if let Some(entry) = &entry {
+        if let Some(run) = entry.read() {
+            return run.replay();
+        }
+        transcript::start();
+    }
     let mut report = match format {
         VerifyFormat::Text => None,
         VerifyFormat::Json => Some(VerifyJsonReport::new(
@@ -195,7 +237,21 @@ pub(super) fn run(
     if let Some(report) = report {
         report.write()?;
     }
-    result
+    let Ended { settled, end } = result?;
+    if let (true, Some(entry)) = (settled, entry) {
+        entry.write(kept::Kept {
+            error: end.as_ref().err().map(|e| e.to_string()),
+            printed: transcript::take(),
+        });
+    }
+    end
+}
+
+/// A run that came to its `result:` line.
+struct Ended {
+    /// `End::settled`.
+    settled: bool,
+    end: Result<()>,
 }
 
 fn run_checks(
@@ -217,7 +273,7 @@ fn run_checks(
     }: Budget,
     with_tlc: Option<WithTlc>,
     mut json: Option<&mut VerifyJsonReport>,
-) -> Result<()> {
+) -> Result<Ended> {
     let text = json.is_none();
     let (mut ts, selection, unchecked) = (built.ts, built.selection, built.unchecked);
     #[cfg(feature = "perf")]
@@ -871,7 +927,10 @@ fn run_checks(
             }
         }
     }
-    end.finish(&line, &undecided, text)
+    Ok(Ended {
+        settled: end.settled(undecided.len()),
+        end: end.finish(&line, &undecided, text),
+    })
 }
 
 /// The states BFS counted of each safety and property cone job (`BfsCone::counted`,

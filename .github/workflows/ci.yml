@@ -26,6 +26,8 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Every `verify` here checks; none prints a result an earlier step kept.
+  RDRA_ISH_NO_VERIFY_CACHE: 1
 
 defaults:
   run:

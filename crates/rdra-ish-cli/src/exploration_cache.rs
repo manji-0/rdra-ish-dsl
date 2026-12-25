@@ -15,7 +15,7 @@ use rdra_ish_core::ResolvedProgram;
 use rdra_ish_emit::{Explored, StateMarks};
 use serde::{Deserialize, Serialize};
 
-use crate::cache_dir;
+use crate::cache_dir::{self, Source};
 use crate::state_findings::Finding;
 
 /// The entry of one model: its file, and the key it must hold to answer this run.
@@ -32,9 +32,7 @@ struct Key {
     tool: String,
     /// The caps, the memory limit included.
     caps: String,
-    /// Each source file in load order: its path, which findings print, whether it is the
-    /// upper model's, and its text.
-    sources: Vec<(PathBuf, bool, String)>,
+    sources: Vec<Source>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -55,25 +53,18 @@ struct StoredError {
 impl Entry {
     /// The entry of `program` explored under `caps`; `None` when the cache is off.
     pub(crate) fn of(program: &ResolvedProgram, caps: Caps) -> Option<Entry> {
-        let steered = |(name, _): (std::ffi::OsString, _)| {
-            name.to_str().is_some_and(|n| n.starts_with("RDRA_ISH_"))
-        };
-        if std::env::vars_os().any(steered) {
+        if cache_dir::steered() {
             return None;
         }
         let key = Key {
-            tool: tool()?,
+            tool: cache_dir::tool()?,
             caps: format!(
                 "{} {} {}",
                 caps.patterns,
                 caps.states,
                 caps.memory?.limit().bytes()
             ),
-            sources: (program.sources.iter().enumerate())
-                .map(|(id, (path, text, _))| {
-                    (path.clone(), program.upper.contains(&id), text.clone())
-                })
-                .collect(),
+            sources: cache_dir::sources(program),
         };
         let mut paths: Vec<&Path> = key.sources.iter().map(|(p, ..)| p.as_path()).collect();
         paths.sort_unstable();
@@ -113,21 +104,7 @@ impl Entry {
             marks: explored.marks().clone(),
         };
         if let Ok(text) = serde_json::to_string(&stored) {
-            cache_dir::write(&self.file, &text);
+            cache_dir::write_entry(&self.file, &text);
         }
     }
-}
-
-/// This executable, as [`Key::tool`] names it.
-fn tool() -> Option<String> {
-    let exe = std::env::current_exe().ok()?;
-    let meta = std::fs::metadata(&exe).ok()?;
-    let built = meta.modified().ok()?;
-    let built = built.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
-    let version = env!("CARGO_PKG_VERSION");
-    Some(format!(
-        "{version} {} {} {built}",
-        exe.display(),
-        meta.len()
-    ))
 }

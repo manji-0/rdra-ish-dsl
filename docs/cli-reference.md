@@ -111,7 +111,7 @@ cache directory, `$XDG_CACHE_HOME/rdra-ish/explorations`, never in the project, 
 run reads it when nothing it depends on changed: the text and path of every source file, the
 `memory` limit, and the `rdra-ish` executable. The file holds those in full and is compared with
 them, so an edit of any source file, a comment too, explores again. An exploration a limit
-stopped is not kept. A missing or damaged file costs only the exploration, and the output is the
+stopped is not kept, and neither are entries past the 200 newest. A missing or damaged file costs only the exploration, and the output is the
 same with or without one. `RDRA_ISH_NO_EXPLORATION_CACHE=1` turns it off, as does any other
 `RDRA_ISH_` variable that is set.
 
@@ -1933,6 +1933,7 @@ rdra-ish verify <INPUTS...> [--format text|json]
                 [--work <UNITS>]
                 [--temporal-budget <SECS>] [--deny-undecided] [--certify] [--havoc-split]
                 [--no-refines-skip] [--no-prove | [--prove] [--deny-unproved] [--z3 <PATH>]]
+                [--no-cache]
                 [--buc <ID>]... [--entity <ID>]... [--without-usecase <ID>]...
                 [--without-buc <ID>]... [--actor <ID>]...
 ```
@@ -1958,6 +1959,7 @@ rdra-ish verify <INPUTS...> [--format text|json]
 | `--prove` | off | Accepted for scripts; the proof runs anyway. With it a missing z3 is an error (exit 1), not a note. |
 | `--deny-unproved` | off | Exit 1 when a rule is unproved. A rule out of scope, or one BFS refuted (already an error), does not count. A missing z3 is an error (exit 1), as under `--prove`. |
 | `--z3 <PATH>` | `RDRA_Z3`, else `z3` on `PATH` | The z3 binary the proof runs. One that names no file is no z3: a note, or an error under `--prove` or `--deny-unproved`. |
+| `--no-cache` | off | Check again and keep no result. See [Repeated runs](#repeated-runs). |
 | `--tlc-jobs <N>` | `RDRA_TLC_JOBS`, else as many as the cores and memory allow | With `--with-tlc`: at most `N` TLC runs at once. The memory they share still bounds them. The verdicts do not change. Without `--with-tlc` it warns. |
 | `--tlc-workers <N>` | `RDRA_TLC_WORKERS`, else by the states BFS counted | With `--with-tlc`: every TLC run gets `-workers N`; a safety cone that does not pass still reruns on one worker. See [Memory limit](#memory-limit). Without `--with-tlc` it warns. |
 | `--plan <FILE>` | none | Experimental. With `--with-tlc` and `-o`: run the native checker as usual, write the specs, and write to `FILE` as JSON the TLC launches `--with-tlc` would start first, and start no TLC. Each launch gives its module, cfg, kind, checks, the cone it is checked in, BFS's verdict and states, and the heap, workers and arguments the scheduler would give it, with the runs that follow from what it prints. No `tlc:` or `tlc_result:` line prints. The format (`"version": 1`) may change in any release. |
@@ -2102,6 +2104,30 @@ left to the database: 3 unique set(s) and primary key(s), not checked
 | `rows_not_created` | Is on rows no use case creates, and for a `@unique` set, no use case writes it. |
 
 The list changes no verdict and no exit code. A run with a scope flag does not print it.
+
+### Repeated runs
+
+A run that reads nothing an earlier run did not read prints that run's result in place of
+checking again. It adds one line on stderr, `note: (cached) ...`; stdout, the rest of stderr,
+and the exit code are the earlier run's. `--no-cache` checks again.
+
+`verify` keeps results under the user's cache directory, `$XDG_CACHE_HOME/rdra-ish/verify`,
+never in the project. An entry holds in full, and a run compares in full:
+
+- the path and text of every source file, so an edit of any of them, a comment too, checks again;
+- every option, with the values `rdra.toml` sets, the inputs as given, and the working directory;
+- the `rdra-ish` executable, and the z3 of the proof: its file and its version.
+
+These runs always check, and keep nothing:
+
+- a run with `--with-tlc`, `-o`, `--certify`, or `--no-cache`;
+- a run with any `RDRA_ISH_` variable set (`RDRA_ISH_NO_VERIFY_CACHE=1` is the one to set for this).
+
+A result is kept when every check was decided, a violation included. One that a cap, the memory
+limit, or the time budget left undecided, or that ends in `tool_error`, is not. A rule reported
+`unproved`, or `not decided` on an `escalated:` line, does not count as undecided here, as it
+does not in the result line: fixed limits stop those attempts, and the next run would stop at
+them too. The directory keeps the 200 newest entries.
 
 ### JSON output
 
@@ -3062,8 +3088,9 @@ Sites are `path:line:col` relative to the working directory, or to `rdra.toml`'s
 | `JAVA_TOOL_OPTIONS` | `verify --with-tlc` | Appended after the options `verify` sets (`-Xmx`, `-Djava.io.tmpdir`, and `-XX:TieredStopAtLevel=1` on a state-model run of at most 10,000 BFS states, added only after TLC started once with it), so a value here wins. |
 | `RDRA_TLC_BATCH` | `verify --with-tlc` | `0` runs each TLC job as its own process instead of in the `tlc-batch` JVM the flake provides. |
 | `RDRA_Z3` | `verify` | The z3 binary, used as `--z3` when the flag is absent. |
-| `XDG_CACHE_HOME` | `verify` (the proof), `diagram --kind state`, `export --kind tla` | Where `rdra-ish` keeps files between runs: `$XDG_CACHE_HOME/rdra-ish`, else `~/Library/Caches/rdra-ish` on macOS and `~/.cache/rdra-ish` elsewhere. `proofs` holds the set a proof kept, for the next run to re-check first ([Proofs](#proofs)), and `explorations` what an exploration found ([Lifecycle errors](#lifecycle-errors)). |
+| `XDG_CACHE_HOME` | `verify`, `diagram --kind state`, `export --kind tla` | Where `rdra-ish` keeps files between runs: `$XDG_CACHE_HOME/rdra-ish`, else `~/Library/Caches/rdra-ish` on macOS and `~/.cache/rdra-ish` elsewhere. `proofs` holds the set a proof kept, for the next run to re-check first ([Proofs](#proofs)), and `explorations` what an exploration found ([Lifecycle errors](#lifecycle-errors)). |
 | `RDRA_ISH_NO_EXPLORATION_CACHE` | `diagram --kind state`, `export --kind tla` | Set: read and write no kept exploration; every run explores the lifecycle. The output does not change. See [Lifecycle errors](#lifecycle-errors). |
+| `RDRA_ISH_NO_VERIFY_CACHE` | `verify` | Set: read and keep no result, as `--no-cache`. See [Repeated runs](#repeated-runs). |
 | `RDRA_ISH_NO_PROOF_CACHE` | `verify` (the proof) | Set: read and write no certificate; every proof runs from the start. The output does not change. |
 | `RDRA_BIN` | `scripts/data-diff.sh` | The binary to run (default `target/release/rdra-ish`). |
 

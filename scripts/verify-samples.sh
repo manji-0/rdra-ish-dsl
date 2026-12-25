@@ -82,6 +82,9 @@ fi
 gnu_time=false
 "$timer" -v true >/dev/null 2>&1 && gnu_time=true
 
+# Every run checks; none prints the result an earlier run kept.
+export RDRA_ISH_NO_VERIFY_CACHE=1
+
 # PATH without the directories that hold `tlc` or `tlc2`, for the runs without --with-tlc.
 run_path="$PATH"
 if ! $with_tlc; then

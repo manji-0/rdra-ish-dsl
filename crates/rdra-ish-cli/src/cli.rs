@@ -594,6 +594,12 @@ pub(crate) enum Commands {
         /// reads
         #[arg(long, value_name = "UNITS")]
         work: Option<rdra_ish_core::lifecycle::WorkBudget>,
+        /// Check again, and keep no result. Without it a run whose source files, options,
+        /// rdra-ish and z3 are those of an earlier one prints that run's result, with a
+        /// `(cached)` note on stderr. A run with --with-tlc, -o or --certify always checks,
+        /// and a result with anything undecided is never kept
+        #[arg(long)]
+        no_cache: bool,
         #[command(flatten)]
         scope: ScopeArgs,
     },
@@ -841,7 +847,7 @@ pub(crate) enum StatesFormat {
     Json,
 }
 
-#[derive(ValueEnum, Clone, Copy, PartialEq, Eq)]
+#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum VerifyFormat {
     Text,
     Json,
