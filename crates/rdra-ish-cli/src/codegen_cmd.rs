@@ -49,6 +49,8 @@ pub(crate) struct Request {
     pub serde: bool,
     /// Rust: async contracts (`[code.rust] async`).
     pub asynchronous: bool,
+    /// The service layer the hand-written files are called by (`[code.<lang>] skeletons`).
+    pub skeletons: bool,
     /// The code is the model adapter (`--adapter`, `[code.<lang>] adapter`), not the domain.
     pub adapter: bool,
     /// The inputs as the header names them.
@@ -159,6 +161,7 @@ pub fn run_codegen(args: CodegenArgs<'_>) -> Result<()> {
         seal: lang == Lang::TypeScript && !args.no_seal,
         serde: false,
         asynchronous: false,
+        skeletons: false,
         adapter: args.adapter,
         model_path: args
             .inputs
@@ -461,6 +464,7 @@ pub(crate) fn generate(loaded: &Loaded, request: &Request) -> Result<Generated> 
         seal: request.seal,
         serde: request.serde,
         asynchronous: request.asynchronous,
+        skeletons: request.skeletons,
         ceilings,
     };
     // A `[code.ceilings]` error names the manifest it is in.
@@ -581,6 +585,7 @@ pub(crate) fn replay(loaded: &Loaded, text: &str) -> Result<Replayed> {
         seal: false,
         serde: false,
         asynchronous: false,
+        skeletons: false,
         ceilings: ceilings_of(loaded.manifest.as_ref()),
     };
     let site = |loc: &_| format_location(&loaded.program, loc);
@@ -671,6 +676,7 @@ pub(crate) fn configured_request(
         seal: lang == Lang::TypeScript && target.seal.unwrap_or(true),
         serde: lang == Lang::Rust && target.serde.unwrap_or(false),
         asynchronous: lang == Lang::Rust && target.asynchronous.unwrap_or(false),
+        skeletons: target.skeletons.is_some(),
         adapter: target.adapter.is_some(),
         model_path: inputs
             .iter()

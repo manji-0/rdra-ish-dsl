@@ -82,6 +82,9 @@ pub(super) fn print(
     print_dispatchers(&cx, &mut body);
     super::writes::ts::print(domain, &mut body);
     super::ts_port::print_port(domain, &mut body);
+    if options.skeletons {
+        super::service::ts::print(domain, &mut body);
+    }
     out.push_str(&helpers(&body));
     out.push_str(&body);
     while out.ends_with("\n\n") {

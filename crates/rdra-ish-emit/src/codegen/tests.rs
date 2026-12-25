@@ -73,6 +73,7 @@ fn generated_from(src: &str, path: &str, lang: Lang) -> String {
         seal: false,
         serde: false,
         asynchronous: false,
+        skeletons: false,
         ceilings: Ceilings::default(),
     };
     generate(&model, &options, &|_| None).expect("generates")
@@ -552,6 +553,7 @@ fn json_snapshot() {
         seal: false,
         serde: false,
         asynchronous: false,
+        skeletons: false,
         ceilings: Ceilings::default(),
     };
     insta::assert_snapshot!(generate_json(&model, &options, &|_| None).expect("generates"));

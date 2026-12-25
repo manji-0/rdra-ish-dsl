@@ -24,6 +24,7 @@ mod progress;
 mod rust;
 pub mod rust_pbt;
 mod rust_port;
+mod service;
 mod slice;
 pub use slice::JsonSlice;
 mod states;
@@ -81,6 +82,9 @@ pub struct Options {
     pub serde: bool,
     /// Rust: the contracts, `ConformancePort` and `CommitStore` are async (`[code.rust] async`).
     pub asynchronous: bool,
+    /// Print the service layer (docs/design/codegen-skeletons.md): the stores, and `execute`
+    /// per action, which the skeletons are written against.
+    pub skeletons: bool,
     /// `[code.ceilings]` of `rdra.toml`: the ceilings of the columns use cases add to.
     pub ceilings: Ceilings,
 }
@@ -609,6 +613,7 @@ pub fn derived_names(lang: Lang, domain: &DomainModel) -> Vec<DerivedName> {
     let mut names = lang_derived_names(lang, domain);
     // The commit part's types and helper, in every language.
     names.extend(writes::derived_names());
+    names.extend(service::derived_names(domain));
     names
 }
 

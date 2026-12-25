@@ -115,6 +115,9 @@ pub struct CodeTarget {
     /// Rust: the contracts of `domain` are async, `&self` and `Send` futures.
     #[serde(rename = "async")]
     pub asynchronous: Option<bool>,
+    /// The directory of the hand-written files of the service layer: `codegen --code` writes
+    /// the ones that are missing and changes none that is there.
+    pub skeletons: Option<PathBuf>,
     /// TypeScript: the project's tsconfig that the generated `tsconfig.rdra.json` extends.
     /// Default: `tsconfig.json` in `root`, when it exists.
     pub tsconfig: Option<PathBuf>,

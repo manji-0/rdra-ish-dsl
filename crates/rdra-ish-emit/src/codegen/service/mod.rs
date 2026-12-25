@@ -1,0 +1,542 @@
+//! What the service layer needs of a store (docs/design/codegen-skeletons.md): per entity the
+//! operations the use cases call, and per action how its rows and lists are loaded, the states
+//! it runs from, and which values the service gives. Computed once from the IR, so the three
+//! printers agree.
+
+pub(super) mod ts;
+
+use super::ir::{
+    Assigned, ContractDecl, DomainModel, Expected, Expr, Field, FieldType, FnDecl, InputType,
+    OutKind, PortDecl, PortEntity, PortMethod, SumDecl,
+};
+
+/// The names the service layer declares once per module, claimed after the model's names.
+const NAMES: [&str; 6] = [
+    "Db",
+    "TestDb",
+    "Stores",
+    "RunStore",
+    "ServicePort",
+    "CheckStores",
+];
+
+/// Everything the printers print the service layer from.
+pub(super) struct Service<'d> {
+    pub port: &'d PortDecl,
+    pub entities: Vec<EntityStore<'d>>,
+    pub actions: Vec<ActionPlan<'d>>,
+}
+
+/// The store of one entity: `load`, `insert` and `all` always (the tests call all three), the
+/// rest where a use case needs it.
+pub(super) struct EntityStore<'d> {
+    pub port: &'d PortEntity,
+    /// The states, for an entity whose writes name the state the row must still be in.
+    pub sum: Option<&'d SumDecl>,
+    /// The columns rows are looked up by.
+    pub finders: Vec<&'d Field>,
+    pub update: bool,
+    pub delete: bool,
+    /// Whether some write of a state entity names no state the row must still be in: a later
+    /// step of a split use case, which has its row's run mark alone.
+    pub unread: bool,
+}
+
+/// One action: a port method, and what comes before its transition function.
+pub(super) struct ActionPlan<'d> {
+    pub method: &'d PortMethod,
+    pub contract: &'d ContractDecl,
+    /// Its functions, one per combination of source states.
+    pub fns: Vec<&'d FnDecl>,
+    /// Per row: the state types it may run from, in the order of the functions; `None` for a
+    /// record.
+    pub sources: Vec<Option<Vec<&'d str>>>,
+    pub lists: Vec<RowList>,
+}
+
+impl ActionPlan<'_> {
+    /// Whether the service gives values: an input the model leaves open, or a choice.
+    pub fn open(&self) -> bool {
+        !self.method.inputs.is_empty() || !self.method.choices.is_empty()
+    }
+}
+
+/// A list of related rows an action's conditions range over, and where its rows come from.
+pub(super) struct RowList {
+    /// The functions' input, snake_case.
+    pub name: String,
+    pub entity: String,
+    /// The row type.
+    pub ty: String,
+    pub sources: Vec<Source>,
+}
+
+/// Rows a condition can depend on: a row outside every source of its list changes no
+/// condition, since the conditions hold or fail for it whatever it is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Source {
+    /// The row whose key the column `value` of `from` holds.
+    Key { from: From, value: Field },
+    /// The rows whose column `column` holds the column `value` of `from`.
+    Column {
+        column: String,
+        from: From,
+        value: Field,
+    },
+    /// Every row: no key links the list to a row the action loads.
+    All,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum From {
+    /// A row the action loads by id.
+    Row(usize),
+    /// Each row of an earlier list.
+    List(usize),
+}
+
+/// The derived names of the layer: the shared ones, one store per entity, and the values,
+/// context and entry of each action.
+pub(super) fn derived_names(domain: &DomainModel) -> Vec<super::DerivedName> {
+    let Some(port) = &domain.port else {
+        return Vec::new();
+    };
+    let of = |name: String, by: String| super::DerivedName {
+        key: format!("service:{name}"),
+        name,
+        by,
+    };
+    let mut names: Vec<_> = NAMES
+        .iter()
+        .map(|n| of((*n).to_string(), "the service layer".to_string()))
+        .collect();
+    for e in &port.entities {
+        names.push(of(
+            format!("{}Store", super::type_ident(&e.entity)),
+            format!("the store of {}", e.entity),
+        ));
+    }
+    for m in &port.methods {
+        for name in [
+            format!("{}Context", m.name),
+            format!("{}Values", m.name),
+            format!("Execute{}", m.name),
+        ] {
+            names.push(of(name, format!("the service layer of {}", m.action)));
+        }
+    }
+    names
+}
+
+/// The name claimed for `base`.
+pub(super) fn name(domain: &DomainModel, base: &str) -> String {
+    domain
+        .derived(&format!("service:{base}"))
+        .unwrap_or(base)
+        .to_string()
+}
+
+/// The service layer of `domain`: `None` for a model with no contract to run.
+pub(super) fn service(domain: &DomainModel) -> Option<Service<'_>> {
+    let port = domain.port.as_ref().filter(|p| !p.methods.is_empty())?;
+    let actions: Vec<ActionPlan<'_>> = port
+        .methods
+        .iter()
+        .enumerate()
+        .map(|(i, method)| {
+            let fns: Vec<&FnDecl> = (domain.fns.iter())
+                .filter(|f| f.action == method.action)
+                .collect();
+            ActionPlan {
+                method,
+                contract: (port.contracts.iter())
+                    .find(|c| c.methods.contains(&i))
+                    .expect("every method is of a contract"),
+                sources: sources(&fns),
+                lists: lists(port, &fns),
+                fns,
+            }
+        })
+        .collect();
+    let entities = port
+        .entities
+        .iter()
+        .map(|e| {
+            let mut store = EntityStore {
+                port: e,
+                sum: domain.sums.iter().find(|s| s.entity == e.entity),
+                finders: Vec::new(),
+                update: false,
+                delete: false,
+                unread: false,
+            };
+            let lists = actions.iter().flat_map(|a| &a.lists);
+            for source in lists.filter(|l| l.entity == e.entity).flat_map(|l| &l.sources) {
+                if let Source::Column { column, .. } = source {
+                    let field = column_of(e, column).expect("a finder reads a column");
+                    if !store.finders.iter().any(|f| f.wire == field.wire) {
+                        store.finders.push(field);
+                    }
+                }
+            }
+            store.finders.sort_by(|a, b| a.wire.cmp(&b.wire));
+            for (f, o) in domain.fns.iter().flat_map(|f| f.outputs.iter().map(move |o| (f, o))) {
+                let expected = f.expected(o);
+                let written = match &o.kind {
+                    OutKind::Deleted { row, .. } => f.row(*row).entity == e.entity,
+                    OutKind::Row { ty, .. } => is_of(&store, ty),
+                };
+                if !written || expected == Expected::Absent {
+                    continue;
+                }
+                match &o.kind {
+                    OutKind::Deleted { .. } => store.delete = true,
+                    OutKind::Row { .. } => store.update = true,
+                }
+                store.unread |= store.sum.is_some() && expected == Expected::Present;
+            }
+            store
+        })
+        .collect();
+    Some(Service {
+        port,
+        entities,
+        actions,
+    })
+}
+
+/// Whether `ty` is the record of the store's entity, or one of its states.
+fn is_of(store: &EntityStore<'_>, ty: &str) -> bool {
+    match store.sum {
+        Some(sum) => sum.variants.iter().any(|v| v.name == ty),
+        None => store.port.ty == ty,
+    }
+}
+
+fn column_of<'d>(entity: &'d PortEntity, wire: &str) -> Option<&'d Field> {
+    entity.columns.iter().find(|c| c.wire == wire)
+}
+
+fn sources<'d>(fns: &[&'d FnDecl]) -> Vec<Option<Vec<&'d str>>> {
+    (0..fns[0].rows.len())
+        .map(|r| {
+            let mut states: Vec<&str> = Vec::new();
+            for f in fns {
+                f.rows[r].state.as_ref()?;
+                if !states.contains(&f.rows[r].ty.as_str()) {
+                    states.push(&f.rows[r].ty);
+                }
+            }
+            Some(states)
+        })
+        .collect()
+}
+
+/// The lists the functions of one action take, each after the lists it is loaded from.
+fn lists(port: &PortDecl, fns: &[&FnDecl]) -> Vec<RowList> {
+    // By name first: a source names the list it starts from by its place here.
+    let mut found: Vec<RowList> = Vec::new();
+    for f in fns {
+        for input in &f.inputs {
+            let InputType::Rows(ty) = &input.ty else {
+                continue;
+            };
+            if found.iter().any(|l| l.name == input.name) {
+                continue;
+            }
+            let entity = (port.entities.iter())
+                .find(|e| e.ty == *ty)
+                .expect("a list holds rows of an entity of the port");
+            found.push(RowList {
+                name: input.name.clone(),
+                entity: entity.entity.clone(),
+                ty: ty.clone(),
+                sources: Vec::new(),
+            });
+        }
+    }
+    for f in fns {
+        let derived = f.outputs.iter().flat_map(|o| match &o.kind {
+            OutKind::Row { fields, .. } => fields.as_slice(),
+            OutKind::Deleted { .. } => &[],
+        });
+        let exprs = (f.conditions.iter().map(|c| &c.expr)).chain(derived.filter_map(|(_, a)| {
+            match a {
+                Assigned::Derived { expr, .. } => Some(expr),
+                _ => None,
+            }
+        }));
+        for expr in exprs {
+            quantifiers(port, f, expr, &mut Vec::new(), &mut found);
+        }
+    }
+    in_load_order(found)
+}
+
+/// Adds the source of each list `expr` ranges over; `bound` holds the enclosing quantifiers'
+/// elements, as `(row of the expression, list)`.
+fn quantifiers(
+    port: &PortDecl,
+    f: &FnDecl,
+    expr: &Expr,
+    bound: &mut Vec<(usize, usize)>,
+    found: &mut [RowList],
+) {
+    let (input, elem, body, neutral) = match expr {
+        Expr::Not(x) => return quantifiers(port, f, x, bound, found),
+        Expr::And(xs) | Expr::Or(xs) => {
+            for x in xs {
+                quantifiers(port, f, x, bound, found);
+            }
+            return;
+        }
+        Expr::Exists { input, elem, body } | Expr::Count { input, elem, body, .. } => {
+            (*input, *elem, body, false)
+        }
+        Expr::Forall { input, elem, body } => (*input, *elem, body, true),
+        _ => return,
+    };
+    let list = (found.iter())
+        .position(|l| l.name == f.inputs[input].name)
+        .expect("a quantifier ranges over a list input");
+    let source = link(port, f, elem, body, neutral, bound, &found[list].entity);
+    if !found[list].sources.contains(&source) {
+        found[list].sources.push(source);
+    }
+    bound.push((elem, list));
+    quantifiers(port, f, body, bound, found);
+    bound.pop();
+}
+
+/// The key that ties the element `elem` to a row already at hand, when an element without it
+/// leaves `body` at `neutral`, so that the quantifier does not depend on it.
+fn link(
+    port: &PortDecl,
+    f: &FnDecl,
+    elem: usize,
+    body: &Expr,
+    neutral: bool,
+    bound: &[(usize, usize)],
+    entity: &str,
+) -> Source {
+    let entity_of = |name: &str| port.entities.iter().find(|e| e.entity == name);
+    let mut keys = Vec::new();
+    key_atoms(body, &mut keys);
+    for atom in keys {
+        let Expr::KeyEq {
+            child,
+            child_field,
+            parent,
+            parent_field,
+        } = atom
+        else {
+            continue;
+        };
+        let (own, other, other_field) = if *child == elem {
+            (child_field, *parent, parent_field)
+        } else if *parent == elem {
+            (parent_field, *child, child_field)
+        } else {
+            continue;
+        };
+        let from = if other < f.rows.len() {
+            From::Row(other)
+        } else if let Some((_, list)) = bound.iter().find(|(e, _)| *e == other) {
+            From::List(*list)
+        } else {
+            continue;
+        };
+        if settled(body, atom) != Some(neutral) {
+            continue;
+        }
+        // The flat row's column: a state may narrow it or hold none.
+        let value = entity_of(&f.row(other).entity).and_then(|e| column_of(e, &other_field.wire));
+        let (Some(value), Some(own_entity)) = (value, entity_of(entity)) else {
+            continue;
+        };
+        let value = value.clone();
+        return if own_entity.key.column().is_some_and(|k| k.wire == own.wire) {
+            Source::Key { from, value }
+        } else {
+            Source::Column {
+                column: own.wire.clone(),
+                from,
+                value,
+            }
+        };
+    }
+    Source::All
+}
+
+fn key_atoms<'e>(expr: &'e Expr, out: &mut Vec<&'e Expr>) {
+    match expr {
+        Expr::KeyEq { .. } => out.push(expr),
+        Expr::Not(x) => key_atoms(x, out),
+        Expr::And(xs) | Expr::Or(xs) => xs.iter().for_each(|x| key_atoms(x, out)),
+        Expr::Exists { body, .. } | Expr::Forall { body, .. } | Expr::Count { body, .. } => {
+            key_atoms(body, out);
+        }
+        _ => {}
+    }
+}
+
+/// The value of `expr` when `atom` is false and nothing else is known; `None` when it depends
+/// on the rest. A list may be empty, so a quantifier is settled only at the value an empty
+/// list gives it.
+fn settled(expr: &Expr, atom: &Expr) -> Option<bool> {
+    match expr {
+        Expr::True => Some(true),
+        Expr::False => Some(false),
+        e if e == atom => Some(false),
+        Expr::Not(x) => settled(x, atom).map(|v| !v),
+        Expr::And(xs) => {
+            let values: Vec<_> = xs.iter().map(|x| settled(x, atom)).collect();
+            if values.contains(&Some(false)) {
+                Some(false)
+            } else {
+                values.iter().all(|v| *v == Some(true)).then_some(true)
+            }
+        }
+        Expr::Or(xs) => {
+            let values: Vec<_> = xs.iter().map(|x| settled(x, atom)).collect();
+            if values.contains(&Some(true)) {
+                Some(true)
+            } else {
+                values.iter().all(|v| *v == Some(false)).then_some(false)
+            }
+        }
+        Expr::Exists { body, .. } => (settled(body, atom) == Some(false)).then_some(false),
+        Expr::Forall { body, .. } => (settled(body, atom) == Some(true)).then_some(true),
+        Expr::Count { body, op, n, .. } => {
+            (settled(body, atom) == Some(false)).then(|| op.holds(0, i64::from(*n)))
+        }
+        _ => None,
+    }
+}
+
+/// `found` with each list after those its sources start from. Lists that need each other are
+/// loaded whole.
+fn in_load_order(mut found: Vec<RowList>) -> Vec<RowList> {
+    for l in &mut found {
+        if l.sources.contains(&Source::All) || l.sources.is_empty() {
+            l.sources = vec![Source::All];
+        }
+    }
+    let starts = |l: &RowList| -> Vec<usize> {
+        (l.sources.iter())
+            .filter_map(|s| match s {
+                Source::Key { from, .. } | Source::Column { from, .. } => Some(*from),
+                Source::All => None,
+            })
+            .filter_map(|from| match from {
+                From::List(i) => Some(i),
+                From::Row(_) => None,
+            })
+            .collect()
+    };
+    let mut order: Vec<usize> = Vec::new();
+    while order.len() < found.len() {
+        let waiting: Vec<usize> = (0..found.len()).filter(|i| !order.contains(i)).collect();
+        let ready = (waiting.iter()).find(|i| starts(&found[**i]).iter().all(|s| order.contains(s)));
+        match ready {
+            Some(i) => order.push(*i),
+            None => found[waiting[0]].sources = vec![Source::All],
+        }
+    }
+    let mut slots: Vec<Option<RowList>> = found.into_iter().map(Some).collect();
+    let mut out: Vec<RowList> = (order.iter())
+        .map(|i| slots[*i].take().expect("each list once"))
+        .collect();
+    let place = |i: usize| (order.iter().position(|o| *o == i)).expect("each list is placed");
+    for source in out.iter_mut().flat_map(|l| &mut l.sources) {
+        if let Source::Key { from, .. } | Source::Column { from, .. } = source {
+            if let From::List(i) = from {
+                *i = place(*i);
+            }
+        }
+    }
+    out
+}
+
+/// What the skeleton says of each value a values function returns: the name, its type, and the
+/// columns the functions write it to.
+pub(super) fn written_to(a: &ActionPlan<'_>, input: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for f in &a.fns {
+        let Some(at) = f.inputs.iter().position(|i| i.name == input) else {
+            continue;
+        };
+        for o in &f.outputs {
+            let OutKind::Row { fields, .. } = &o.kind else {
+                continue;
+            };
+            for (field, value) in fields {
+                let to = format!("{}.{}", o.name, field.wire);
+                if matches!(value, Assigned::Input { input, .. } if *input == at)
+                    && !out.contains(&to)
+                {
+                    out.push(to);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The tag's enum type of a state entity.
+pub(super) fn tag_enum(sum: &SumDecl) -> &str {
+    match &sum.tag.ty {
+        FieldType::Enum(name) => name,
+        other => unreachable!("a tag column is an enum, not {other:?}"),
+    }
+}
+
+/// Rows of `entity` to try its store with, in the traces' spelling, one value per column: per
+/// state two rows, one with every nullable column set and one with none. No two hold the same
+/// value in a key column. The printed check leaves out those that break a rule of the model.
+pub(super) fn sample_rows(domain: &DomainModel, entity: &EntityStore<'_>) -> Vec<Vec<String>> {
+    let states: Vec<Option<&super::ir::VariantDecl>> = match entity.sum {
+        Some(sum) => sum.variants.iter().map(Some).collect(),
+        None => vec![None],
+    };
+    let mut rows = Vec::new();
+    for state in states {
+        for set in [true, false] {
+            let k = rows.len() + 1;
+            let row = entity.port.columns.iter().map(|c| {
+                if let (Some(sum), Some(state)) = (entity.sum, state) {
+                    if c.wire == sum.tag.wire {
+                        return state.value.wire.clone();
+                    }
+                    if state.always_null.iter().any(|f| f.wire == c.wire) {
+                        return "~".to_string();
+                    }
+                    if state.fields.iter().any(|f| f.wire == c.wire && !f.nullable) {
+                        return sample(domain, &c.ty, k);
+                    }
+                }
+                if c.nullable && !set {
+                    "~".to_string()
+                } else {
+                    sample(domain, &c.ty, k)
+                }
+            });
+            rows.push(row.collect());
+        }
+    }
+    rows
+}
+
+/// The `k`-th value of `ty`, as the traces spell it.
+fn sample(domain: &DomainModel, ty: &FieldType, k: usize) -> String {
+    let FieldType::Id(id) = ty else {
+        return super::conformance::fuzzed(domain, ty, k);
+    };
+    match domain.id_parts(id) {
+        Some(parts) => (parts.iter())
+            .map(|f| sample(domain, &f.ty, k))
+            .collect::<Vec<_>>()
+            .join(","),
+        None => super::conformance::fuzzed(domain, &FieldType::Scalar(domain.id_repr(id)), k),
+    }
+}
