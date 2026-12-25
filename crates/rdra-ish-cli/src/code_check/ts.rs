@@ -235,23 +235,31 @@ impl Backend for TypeScript {
         })
     }
 
-    /// Node cannot find fast-check from the property test.
+    /// Node cannot find fast-check from the property test, or finds one before 4.11.
     fn pbt_setup_failure(&self, stdout: &str, stderr: &str) -> Option<CodeDiagnostic> {
         let all = format!("{stdout}\n{stderr}");
-        if !all.contains("Cannot find package 'fast-check'") {
-            return None;
-        }
+        let (sign, message) = [
+            (
+                "Cannot find package 'fast-check'",
+                "pbt: node cannot find fast-check, which the property test imports",
+            ),
+            (
+                "the property test needs fast-check 4.11 or later",
+                "pbt: the installed fast-check is older than 4.11, which the property test needs",
+            ),
+        ]
+        .into_iter()
+        .find(|(sign, _)| all.contains(sign))?;
         Some(CodeDiagnostic {
             name: "CodePbtLibraryMissing".to_string(),
-            message: "pbt: node cannot find fast-check, which the property test imports"
-                .to_string(),
+            message: message.to_string(),
             model: None,
             code: all
                 .lines()
-                .find(|l| l.contains("Cannot find package 'fast-check'"))
+                .find(|l| l.contains(sign))
                 .map(|l| l.trim().to_string()),
             fix: Some(
-                "install it where the property test resolves it: `npm install --save-dev fast-check@4` in the root"
+                "install it where the property test resolves it: `npm install --save-dev fast-check@5` (4.11 or later works too) in the root"
                     .to_string(),
             ),
             warning: false,
@@ -432,6 +440,19 @@ fn compiler_message(line: &str) -> Option<CompilerMessage> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fast_check_too_old_for_the_property_test_is_named() {
+        let stderr = "Error: rdra-ish pbt: fast-check reported no run; the property test needs fast-check 4.11 or later\n";
+        let found = TypeScript.pbt_setup_failure("", stderr).unwrap();
+        assert_eq!(found.name, "CodePbtLibraryMissing");
+        assert!(
+            found.message.contains("older than 4.11"),
+            "{}",
+            found.message
+        );
+        assert!(TypeScript.pbt_setup_failure("", "traces line 3").is_none());
+    }
 
     #[test]
     fn tsc_errors_are_read_with_their_continuation_lines() {

@@ -25,6 +25,13 @@
   CTI, or `z3 gave up` in place of one; on 2 of 110 generated models the search for one takes
   about 10 s longer.
 
+### Fixed
+
+- The TypeScript property test of `codegen --pbt` (experimental) loads and runs with fast-check 5,
+  which `npm install fast-check` installs since 2026-12-16 (#944). It now needs fast-check 4.11 or
+  later in place of any 4.x; with one before 4.10 `check --code=run` fails as
+  `CodePbtLibraryMissing` and names the version to install.
+
 ## v5.3.0 - 2026-12-24
 
 A minor release. `verify` is faster on most models, in the search and in the proof, and the

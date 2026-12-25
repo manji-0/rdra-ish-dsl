@@ -340,7 +340,7 @@ error[CodeObligationUnowned_Unique_Order_note]: no code owns the obligation Uniq
 | `CodePbtService` | error | `run`, the property test: a generated case failed, and the model agrees with every step of it: the service is wrong. The `code:` line is the case's first difference; the case and the command that replays it are on stderr above. |
 | `CodePbtCore` | error | `run`, the property test: a generated case failed, and the model disagrees with the model port's answer at the line the `model:` line names: the generated core or the model port is wrong, a bug of rdra-ish. |
 | `CodePbtOutside` | error | `run`, the property test: a generated case failed, and the model cannot hold it (the `model:` line says why): the generator made a case outside the model, a bug of rdra-ish; whether the service is wrong there is not known. |
-| `CodePbtLibraryMissing` | error | `run`: the property test's library is not installed where the test resolves it (TypeScript: Node's `Cannot find package 'fast-check'`; Rust: rustc's E0433 on `proptest` or `proptest_state_machine`, which the crate needs as dev-dependencies; Go: the module does not provide `pgregory.net/rapid`, or the Go toolchain is older than rapid v1.3.0 needs, 1.25). |
+| `CodePbtLibraryMissing` | error | `run`: the property test's library is not installed where the test resolves it (TypeScript: Node's `Cannot find package 'fast-check'`, or a fast-check before 4.10; Rust: rustc's E0433 on `proptest` or `proptest_state_machine`, which the crate needs as dev-dependencies; Go: the module does not provide `pgregory.net/rapid`, or the Go toolchain is older than rapid v1.3.0 needs, 1.25). |
 | `CodePbtUnavailable` | error | `run`: with `--pbt`, a `[code.ts]`, `[code.rust]` or `[code.go]` table names no `pbt` or no table has one; in Go, a `pbt` that is no `_test.go` file beside the probe; or the model is outside the property test. |
 | `CodePbtError` | error | `run`: the property test failed with no case to replay (it threw), or passed and printed no `rdra-ish pbt: ok` line. |
 | `CodeUnimplemented` | warning; error with `--deny-incomplete` | `run`: the run passed, but calls reached the [unimplemented port](#the-unimplemented-port) (the message names their use cases and calls), or the run printed no line saying whether any did. |
@@ -545,7 +545,7 @@ pbt_seed = 0      # optional, default 0
 
 A table that names no `pbt` file runs its traces alone, as before. `--no-pbt` skips every
 table's property test; `--pbt` asks for one in every table, and fails a `[code.ts]`,
-`[code.rust]` or `[code.go]` table that names none. The project needs fast-check (4.x) where the file
+`[code.rust]` or `[code.go]` table that names none. The project needs fast-check (4.11 or later, or 5) where the file
 resolves it, and Node 22.18 or later, as `run` does. `build` does not compile the file:
 `tsconfig.rdra.json` holds only the probe, and a project tsconfig that includes the file
 needs fast-check's types.
