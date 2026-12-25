@@ -21,8 +21,8 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use rdra_ish_core::lifecycle::{
-    ActId, ActionOrigin, Bounds, CallCones, CallRules, Domain, EntId, ParamRole, Scope, State,
-    StateSlice, TransitionSystem, Value, VarId, VarKind, WalkFault, WalkStep,
+    ActId, ActionOrigin, Bounds, CallCones, CallRules, Domain, EntId, Param, ParamRole, Scope,
+    State, StateSlice, TransitionSystem, Value, VarId, VarKind, WalkFault, WalkStep,
 };
 use rdra_ish_core::SemanticModel;
 
@@ -116,6 +116,11 @@ pub(super) fn port(
                 tracked.push((field.clone(), Track::Exact));
             }
         }
+        let key_given_in = (model.column_choices.iter())
+            .filter(|x| model.entities[x.entity].id == *entity)
+            .filter(|x| model.entities[x.entity].primary_key.contains(&x.column))
+            .map(|x| model.use_cases[x.origin].id.clone())
+            .collect();
         port.entities.push(PortEntity {
             entity: entity.clone(),
             field: snake(entity),
@@ -123,6 +128,7 @@ pub(super) fn port(
             key,
             columns,
             tracked,
+            key_given_in,
         });
     }
     let mut counted = BTreeSet::new();
@@ -1018,7 +1024,10 @@ fn traces_at(
     let mut absent = cx.absent_refusals(port, &writer.out.one_row, &writer.out.absent_id);
     // Nor is a row found by a part of its key: once per action, in the first state that has one.
     let mut unmissed = writer.out.one_row.clone();
-    let mut missed: HashSet<State> = HashSet::new();
+    // Nor does a create take a key its caller gives and a row has: once per action, in the first
+    // state it runs from but for that row.
+    let mut untaken: Vec<&PortMethod> = port.methods.iter().collect();
+    let mut looked: HashSet<State> = HashSet::new();
     // The first states a call reached and another left, for the traces seeded there.
     let mut seedable: Vec<(State, ActId, Box<[u8]>, State)> = Vec::new();
     let mut seen: HashSet<State> = HashSet::new();
@@ -1062,9 +1071,12 @@ fn traces_at(
                 writer.refuse(refused, &state);
             }
         }
-        if let Some(state) = here.as_ref().filter(|_| !unmissed.is_empty()) {
-            if missed.insert(state.clone()) {
-                for refused in cx.near_misses(port, &mut unmissed, state, &absent_id) {
+        let looking = !unmissed.is_empty() || !untaken.is_empty();
+        if let Some(state) = here.as_ref().filter(|_| looking) {
+            if looked.insert(state.clone()) {
+                let missed = cx.near_misses(port, &mut unmissed, state, &absent_id);
+                let taken = cx.taken_keys(&mut untaken, state);
+                for refused in missed.into_iter().chain(taken) {
                     writer.refuse(refused, state);
                 }
             }
@@ -1971,6 +1983,68 @@ impl Cx<'_> {
                     ),
                 });
             }
+            false
+        });
+        out
+    }
+
+    /// The calls that create a row under the key of a row of `state`, where the caller gives the
+    /// key (`chooses(UC, E.key)`): the functions run them, and the commit is refused, since a row
+    /// has the id. One per action still in `methods`; an action tried here leaves it, and so does
+    /// one whose caller gives no key.
+    fn taken_keys(&self, methods: &mut Vec<&PortMethod>, state: &StateSlice) -> Vec<Refused> {
+        let ts = self.ts;
+        let mut out = Vec::new();
+        methods.retain(|m| {
+            let Some(action) = ts.actions().iter().find(|a| a.name == m.action) else {
+                return false;
+            };
+            let fns: Vec<&FnDecl> = (self.domain.fns.iter())
+                .filter(|f| f.action == m.action)
+                .collect();
+            let Some(first) = fns.first() else {
+                return false;
+            };
+            // A key over a foreign key names the parent the call binds, which may be another row.
+            let gives = |e: EntId| {
+                let ek = ts.entity(e).key;
+                let key = &self.model.entities[ek].primary_key;
+                key.iter().all(|c| self.model.column_fk(ek, c).is_none())
+                    && (self.port_entity(&ts.entity(e).id))
+                        .is_some_and(|p| p.key_given_in.contains(&first.usecase))
+            };
+            let given = |p: &Param| p.role == ParamRole::New && gives(p.entity);
+            if !action.params.iter().any(given) {
+                return false;
+            }
+            // Each param on a present row, and a new row beside the given one on a free slot.
+            let mut params = Vec::new();
+            for p in &action.params {
+                let present = p.role != ParamRole::New || given(p);
+                let slot =
+                    (0..ts.slots(p.entity)).find(|s| state.is_present(ts, p.entity, *s) == present);
+                let Some(slot) = slot else {
+                    return true;
+                };
+                params.push(slot8(slot));
+            }
+            let choice = |name: &str| self.refused_choice(m, first, name);
+            if (self.refusal_kind(m, &fns, action, &params, state, &choice)).is_some() {
+                return true;
+            }
+            out.push(Refused {
+                kind: "NotEnabled",
+                conditions: Vec::new(),
+                action: m.action.clone(),
+                args: self.refused_args(
+                    m,
+                    first,
+                    action,
+                    &params,
+                    &|e, slot| self.key(e, slot, state),
+                    Some(state),
+                ),
+            });
             false
         });
         out

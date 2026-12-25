@@ -624,7 +624,7 @@ compares; what the test shows when it passes is [test].
 
 `cli/tests/engine_corpus.rs` over `cli/tests/engine_corpus/*.rdra` (T7).
 
-- **Inputs.** 107 cases with 257 `expect` lines; families `cap` 2, `classes` 7, `cone` 17, `fair` 9,
+- **Inputs.** 107 cases with 258 `expect` lines; families `cap` 2, `classes` 7, `cone` 17, `fair` 9,
   `presence` 9, `safety` 31, `sym` 10, `width` 2, `z3` 19. 46 cases carry a `bfs=` list.
 - **Bounds.** TLC runs at the case's flags: 2 instances and Int `0..5` by default; 1 instance
   in the ten cases with `--instance-count 1`; per-entity counts above 2 in three cases

@@ -1148,13 +1148,18 @@ chooses(UpdateProfile, PersonalInfo.phone)
   value in place of its default.
 - It is not `sets(.., E.col == any)`: a variation may have a value `any`, and `sets` fixes one
   value.
+- On a use case that creates the row, `chooses(Register, Product.sku)` says that the caller gives
+  the key, and that a call with the key of an existing row is refused. `@generated` says that
+  each new row is issued one. `verify` takes both as unique
+  ([Unique column sets](./state-derivation.md#unique-column-sets)), and the traces of
+  `codegen --conformance` call the use case again with a taken key.
 - To offer some values of a variation, list them, one `chooses(UC, E.col, value)` each; to offer one only in
   some states, guard it with `.when` (below).
 
 | Diagnostic | When |
 |---|---|
 | `ChoosesNotVariation` | The column is an inline `Enum` (pick the next state with several `transitions` arms), or a value is listed for a column no variation types. The hint names the form. |
-| `ChoosesKey` | The column is of the primary key, or of a foreign key (move the row with `relinks`). |
+| `ChoosesKey` | The column is of a foreign key (move the row with `relinks`), or of the primary key of a row the use case does not create. |
 | `InvalidChoosesColumnRef` | The second argument is not `Entity.column`. |
 | `UndefinedSymbol`, `UnknownColumn` | An unknown entity or column. |
 | `ChoosesAndSets` | The use case both `chooses` and `sets` the column. |

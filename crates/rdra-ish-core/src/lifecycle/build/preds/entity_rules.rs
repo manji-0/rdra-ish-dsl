@@ -702,6 +702,7 @@ impl Builder<'_> {
                     }
                 };
                 let unset = model.issues_one_of(ek, &columns)
+                    || model.creators_choose_one_of(ek, &columns)
                     || (created && !self.unset_numbers(ek, e, &columns).is_empty());
                 let vars = self.unique_set_vars(ek, e, &columns);
                 let Some(vars) = vars.filter(|_| !unset) else {
@@ -709,7 +710,7 @@ impl Builder<'_> {
                         None => UncheckedKind::PrimaryKey,
                         Some(_) => UncheckedKind::Unique,
                     };
-                    let reason = self.unheld_reason(ek, &columns);
+                    let reason = self.settled_or_unheld(ek, &columns);
                     self.unchecked(ek, kind, &columns, reason);
                     continue;
                 };
@@ -786,6 +787,12 @@ impl Builder<'_> {
             let site = Site::new(ModelRef::DeclaredIndex(i), &unique.site);
             let reason = match self.unique_set_vars(ek, e, &columns) {
                 _ if model.issues_one_of(ek, &columns) => UncheckedReason::Issued,
+                _ if model.creators_choose_one_of(ek, &columns) => {
+                    let among: Vec<String> = (unique.filter.iter())
+                        .map(|c| c.column().to_string())
+                        .collect();
+                    self.given_or_unheld(ek, &columns, &among)
+                }
                 None => self.unheld_reason(ek, &columns),
                 // A step that moves the row under the filter may set the number, so one that any
                 // step writes still counts.
@@ -857,7 +864,7 @@ impl Builder<'_> {
         let reason = match (model.primary_key_is_checkable(ek), created) {
             (true, true) => return,
             (true, false) => UncheckedReason::RowsNotCreated,
-            (false, _) => match self.unheld_reason(ek, key) {
+            (false, _) => match self.settled_or_unheld(ek, key) {
                 UncheckedReason::UnreadNumber => UncheckedReason::KeyNumber,
                 reason => reason,
             },
@@ -865,9 +872,32 @@ impl Builder<'_> {
         self.unchecked(ek, UncheckedKind::PrimaryKey, key, reason);
     }
 
-    /// Why the lifecycle holds no value for `columns`: the first of a column issued to each row,
-    /// a `String` column, a number or a date, and a foreign key whose other columns the set
-    /// leaves out.
+    /// Why `columns` give no rule when no two rows agree on them, a column being issued to each row
+    /// or given by the caller; else [`Self::unheld_reason`].
+    fn settled_or_unheld(&self, ek: EntityKey, columns: &[String]) -> UncheckedReason {
+        if self.model.issues_one_of(ek, columns) {
+            UncheckedReason::Issued
+        } else {
+            self.given_or_unheld(ek, columns, &[])
+        }
+    }
+
+    /// As [`Self::settled_or_unheld`], for a set that holds among the rows the columns `among` say.
+    fn given_or_unheld(
+        &self,
+        ek: EntityKey,
+        columns: &[String],
+        among: &[String],
+    ) -> UncheckedReason {
+        if self.model.callers_give_one_of(ek, columns, among) {
+            UncheckedReason::Given
+        } else {
+            self.unheld_reason(ek, columns)
+        }
+    }
+
+    /// Why the lifecycle holds no value for `columns`: the first of a `String` column, a number or
+    /// a date, and a foreign key whose other columns the set leaves out.
     fn unheld_reason(&self, ek: EntityKey, columns: &[String]) -> UncheckedReason {
         let types = || {
             let declared = self.model.entities[ek].columns.iter();
@@ -886,9 +916,7 @@ impl Builder<'_> {
                     | ColumnType::DateTime
             )
         };
-        if self.model.issues_one_of(ek, columns) {
-            UncheckedReason::Issued
-        } else if types().any(|t| *t == ColumnType::String) {
+        if types().any(|t| *t == ColumnType::String) {
             UncheckedReason::StringColumn
         } else if types().any(numeric) {
             UncheckedReason::UnreadNumber

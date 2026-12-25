@@ -850,6 +850,17 @@ fn verify_lists_the_unique_sets_it_does_not_check() {
     );
     assert!(!text.contains("left to the database"), "{text}");
     assert_eq!(json(&[])["unchecked_sets"][0]["reason"], "issued");
+    // So is one the caller gives.
+    write("no: Int @pk", "Int");
+    let model = std::fs::read_to_string(&root).unwrap();
+    std::fs::write(&root, format!("{model}chooses(Join, Member.no)\n")).unwrap();
+    let text = run(&[]);
+    assert!(
+        text.contains("\ngiven by the caller, refused when a row has it: @pk(no) of Member\n"),
+        "{text}"
+    );
+    assert!(!text.contains("left to the database"), "{text}");
+    assert_eq!(json(&[])["unchecked_sets"][0]["reason"], "given");
 }
 
 #[test]

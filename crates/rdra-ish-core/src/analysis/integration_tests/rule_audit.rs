@@ -228,6 +228,7 @@ const FORMS: &[(&str, Expect)] = &[
     ("chooses(Pay, Order.rush, true)", Error),
     ("chooses(Pay, Order.total, 3)", Error),
     ("chooses(Pay, Order.id)", Error),
+    ("chooses(Pay, Ticket.order_id)", Error),
     ("chooses(Pay, Order.nosuch)", Error),
     ("chooses(Pay, Nosuch.kind)", Error),
     ("chooses(Pay, kind)", Error),

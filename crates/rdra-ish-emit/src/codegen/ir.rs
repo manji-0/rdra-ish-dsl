@@ -1536,6 +1536,8 @@ pub struct PortEntity {
     pub columns: Vec<Field>,
     /// The columns the transition system tracks, in column order, and how.
     pub tracked: Vec<(Field, Track)>,
+    /// The use cases whose caller gives a column of a new row's key: `chooses(UC, E.key)`.
+    pub key_given_in: Vec<String>,
 }
 
 /// How the harness abstracts a tracked column to the value the transition system holds.
