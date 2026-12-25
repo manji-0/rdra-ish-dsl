@@ -399,6 +399,15 @@ through `Conform`, then rapid's generated cases (200 by default, as in the other
 and on a failure prints the shrunk case and its `--replay -` command. A model port's checks, steps and case shapes are those of the
 TypeScript test.
 
+### The skeletons
+
+A `[code.<lang>]` table with `skeletons` (experimental) adds the service layer to the domain
+code: `execute<UseCase>` loads the rows, runs the transition function, and stores the result in
+one transaction. What the model leaves open is yours, in files `codegen --code` writes once: a
+function per use case that returns the open values, and a store per entity. See
+[The skeletons](./cli-reference.md#the-skeletons), and
+[the design](./design/codegen-skeletons.md) for the choices and limits.
+
 ### The Verus crate
 
 `--lang rust --verus <DIR>` writes, beside the ordinary Rust output, a crate checked with
@@ -574,6 +583,8 @@ the moves and 16 seeded at a reached state) and `seed` empties the store each ti
 - The traces do not call a use case that creates a row with a key over several columns after
   a row with that key was deleted. The verified model creates no row twice, but such a key
   names a fact that may hold again (a student enrolls, withdraws, and enrolls again).
+- In the service layer of `skeletons`, a later step of a split use case answers `NotFound` where an
+  earlier step deleted a row it names.
 - Use cases outside the printed vocabulary get no function (see
   [Transition functions](#transition-functions-dispatchers-and-contracts)).
 - The Rust contracts are synchronous unless `[code.rust]` sets `async = true` ([An async Rust

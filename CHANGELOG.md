@@ -25,6 +25,13 @@
   current time as an input, `now`; `DateTime`s compare as instants, whatever their offsets. The
   conformance traces, `--pbt` and `--replay` run such calls before, at and after the deadline.
   These use cases used to be listed under `Use cases with no function`.
+- `skeletons = "<dir>"` in a `[code.<lang>]` table (experimental) prints the service layer into the
+  domain code, in TypeScript, Rust and Go: `execute<UseCase>` runs the transaction, loads the
+  rows, calls the transition function and stores the result. `codegen --code` writes the files
+  left to you once and never overwrites them: a function per use case that returns the values the
+  model leaves open, a store per entity, and `db`. `check --code` names the files that are missing
+  (`CodeSkeletonMissing`), not written yet (`CodeSkeletonUnwritten`) or left over
+  (`CodeSkeletonLeftOver`), and at `run` also tries each store by itself.
 - The doc comment of each contract `codegen` prints says what the model has the use case for: its
   description, its actors or the event or timer that starts it, its BUCs, steps, screens and APIs,
   and the requirements its BUCs serve. Each transition function names the use case's declaration

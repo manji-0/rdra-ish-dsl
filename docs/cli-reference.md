@@ -348,6 +348,9 @@ error[CodeObligationUnowned_Unique_Order_note]: no code owns the obligation Uniq
 | `CodeObligationUnowned_<name>` | error | The obligation has no owner. |
 | `CodeObligationOwnerMissing_<name>` | error | Its owner names a file that does not exist. |
 | `CodeObligationUnknown_<name>` | warning | An owner names an obligation the model does not have. |
+| `CodeSkeletonMissing` | error | A file of [`skeletons`](#the-skeletons) is not there. `codegen --code` writes it. |
+| `CodeSkeletonUnwritten` | warning | Files of `skeletons` with a function nobody has written. An error with `--deny-incomplete`. |
+| `CodeSkeletonLeftOver` | warning | A file `codegen` once wrote in `skeletons` for a use case or an entity the model no longer has. |
 
 #### What a pass does not show
 
@@ -973,12 +976,14 @@ Unique_Payment_Order = "../service/migrations/003_payment.sql"
 | `pbt_cases` | The number of generated cases the `pbt` test runs, at least 1; `--pbt=N` overrides it. Default 200. Needs `pbt`. |
 | `pbt_seed` | The seed of the `pbt` test's generated cases, `0` to `4294967295`; `--pbt-seed` overrides it. Default 0. Needs `pbt`. |
 | `serde` | Rust: `true` adds `::serde::Serialize` and `::serde::Deserialize` to the derives of the data types in `domain`, so the crate needs `serde` with its `derive` feature. Ids go over the wire as their value, and scalars and value sets in the model's spelling (`"paid"`, `"12.50"`); a scalar or value set comes back through its parser, so text the parser refuses fails to deserialize. Rows, records, DTOs, events and run marks are plain structs with each column under its model name. An entity with states goes over the wire as its `<Entity>Row` and comes back through `from_row`, so a row that fits no state fails; a state struct gets no derive, and stays made only by a transition function and `from_row`. The errors, results and dispatcher outcomes, and the conformance types, get none. Default `false`, which leaves the output as it was before the key. |
+| `skeletons` | Experimental: the directory of the files you write once, a store per entity and the open values per use case, which `codegen --code` creates and never overwrites. See [The skeletons](#the-skeletons). Needs `domain`, in another directory. |
 | `async` | Rust: `true` makes the contracts, `ConformancePort` and `CommitStore` async, on `&self` with `Send` futures. See [An async Rust service](#an-async-rust-service). Needs `domain`. Default `false`. |
 
 An unknown key fails every loading command, as under `[check]`. `seal` or `tsconfig` under
 `[code.rust]` or `[code.go]` makes `--code` exit 1, and so does `serde` or `async` under
 `[code.go]` or `[code.ts]`, either set to `true` in a table with `adapter`, `seal` in a
-table with `adapter`, `pbt` in a
+table with `adapter`, `skeletons` in a table with `adapter` or naming the directory of `domain`,
+`pbt` in a
 table with `adapter` or without `traces`, `pbt_cases` or `pbt_seed` without `pbt`,
 `pbt_cases = 0`, a table with neither
 `domain` nor `adapter`, one with both, or one with `adapter` and no `traces`.
@@ -1047,6 +1052,55 @@ keep them: write prepare and commit once as async methods of the service, and im
 contracts for the test on an adapter that calls `block_on` on those methods. Do not put the
 async service behind a mutex to call it through the synchronous contracts from a handler: that
 serialises every request.
+
+#### The skeletons
+<!-- derived-from ./design/codegen-skeletons.md -->
+
+With `skeletons`, `codegen` also prints the service layer into `domain`, and `codegen --code`
+writes the files it leaves to you, each once:
+
+```toml
+[code.ts]
+domain = "../src/domain.ts"
+traces = "../src/traces.txt"
+probe = "../src/rdra_contract.ts"
+skeletons = "../src/svc"
+```
+
+- `<use_case>`, one for each use case that leaves a value open: a function that returns the
+  values. Its comment lists them with the columns they go to. It gets the rows as loaded and the
+  stores of the transaction, and refuses the call by returning an error of your own.
+- `<entity>_store`: how the entity's rows are read and written in a transaction. Each method's
+  comment says what it does. `run_store` holds the run marks of split use cases.
+- `db`: the transaction type of your database library, `transaction`, and a test database.
+- Rust also has a `mod.rs`, which is generated on every run.
+
+The generated `execute<UseCase>` (`execute_pay` in Rust, `ExecutePay` in Go) does the rest: it
+begins the transaction, loads the rows, asks your function for the values, runs the transition
+function, stores what it wrote, and commits. A use case that leaves nothing open has no file;
+the service calls its `execute<UseCase>`.
+
+A filled-in values function, in TypeScript:
+
+```ts
+export function pay(db: Db<DbError>, args: Readonly<{ order: OrderId }>, at: DateTime): Promise<Result<PayOutcome, PayError>> {
+  return executePay(db, args, async () => ({ ok: true, value: { orderPaidAt: at } }));
+}
+```
+
+`service` defaults to `Port` of `db` in that directory, `new` to the function there that makes one
+(`testPort`, `test_port`, `NewTestPort`), and `module` to where `domain` is by `Cargo.toml` or
+`go.mod`. In Go, `probe` is then a `_test.go` in the directory of `skeletons`.
+
+`check --code` reads the files for one mark, the call a function nobody has written fails with, and
+for their first line. It reports `CodeSkeletonMissing`, `CodeSkeletonUnwritten` and
+`CodeSkeletonLeftOver` ([Findings](#check---code)). At `run`, after the traces, the probe also tries each
+store by itself: it stores, reads, looks up, updates and deletes rows of the entity in the test
+database and compares. A pass prints `stores: each tried by itself`. The traces alone pass a
+lookup that loses rows no trace depends on.
+
+A row that an earlier step of a split use case deleted cannot be loaded by a later step that
+names it, and `execute<UseCase>` answers `NotFound` there.
 
 #### The model adapter
 <!-- derived-from ./design/code-check.md#the-black-box-model-adapter -->

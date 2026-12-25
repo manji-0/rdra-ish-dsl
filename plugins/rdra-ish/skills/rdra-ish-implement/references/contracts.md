@@ -40,6 +40,7 @@ new = "svc.New()"
 | `conformance_states` | The states the BFS behind the traces explores at most. Default `65536`. |
 | `pbt` | Experimental: the property test `codegen --code` writes and `check --code=run` runs (`code-check.md`). TypeScript, a `.ts` file; Rust, a `.rs` file under the crate's `tests/`; Go, a `_test.go` beside `probe`. Needs `domain`, `traces`, and `service`, so not with `adapter`; in Rust also `module` and `new`; in Go also `probe`. |
 | `pbt_cases`, `pbt_seed` | The number of generated cases (default 200) and their seed (default 0). Need `pbt`. |
+| `skeletons` | Experimental: a directory for the files you write once, a store per entity and the open values per use case; the rest of the service layer is generated ([The skeletons](#the-skeletons)). |
 | `adapter` | In place of `domain`, with `traces`: for a project that renamed or rewrote the domain code it took, a file of plain data with the `ModelAdapter` interface the service implements over its own code. `fresh` then leaves the domain code alone. |
 
 `[code.typescript]` is another spelling of `[code.ts]`. An unknown key fails every loading
@@ -216,6 +217,24 @@ In TypeScript:
 - The functions, the dispatchers and the contracts' `prepare*` and `run*` members take one
   object after the caller (`by`): `d.runPay({ order, orderPaidAt })`. Destructure it in the
   service, renaming where that reads better (`async ({ order: id, orderPaidAt }) => ..`).
+
+## The skeletons
+
+`skeletons = "../src/svc"` in the table (experimental) saves writing the loads, checks and
+stores of the section above. The domain code then holds `execute<UseCase>` for each use case, and
+`rdra-ish codegen model --code` writes these files once, never over an existing one:
+
+- a file per use case that leaves a value open: return the values its comment lists, or an
+  error of your own to refuse the call. Take what only the caller knows as a parameter.
+- `<entity>_store`, and `run_store` for split use cases: each method's comment says what it
+  does. Write only where the row is still in the state `from`, and return `false` otherwise.
+- `db`: the transaction type, `transaction`, and a test database with `reset`.
+
+Leave out `service`, `new` and `module`: they default to the port in `db`. In Go put `probe` in
+the same directory. `skeletons` is not the directory of `domain`, and does not go with `adapter`.
+A service calls `execute<UseCase>` for a use case with no file. Do not begin a transaction or
+load the rows again in a values function: it runs inside `execute<UseCase>`, with the rows and
+the stores in its arguments.
 
 ## An async Rust service
 <!-- derived-from ../../../docs/cli-reference.md#an-async-rust-service -->
