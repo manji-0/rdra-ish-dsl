@@ -615,11 +615,13 @@ impl Builder<'_> {
     }
 
     /// `Unique_{entity}_{columns}` per unique column set whose every column the system holds
-    /// by value: a single `@unique` column, a `@unique(a, b)`, and an N:M junction's pair of
-    /// keys. A key column reads as its key's owner, so a set must hold every column of the
-    /// key. A set with a column held as null or present only, or with none, is the database's
+    /// by value: a single `@unique` column, a `@unique(a, b)`, an N:M junction's pair of
+    /// keys, and a composite `@pk(a, b)`. A key column reads as its key's owner, so a set must
+    /// hold every column of the key. A set with a column held as null or present only, or with none, is the database's
     /// to check; so is a declared set on an entity with a `@soft_delete` column, whose index
     /// covers only live rows; and a set that is a 1:1 key already has `Unique_{child}_{role}`.
+    /// A primary key covers the soft-deleted rows too, so it is checked there, and it gives no
+    /// second rule beside a set over the same columns.
     fn unique_columns(&mut self) {
         let model = self.model;
         let mut keys: Vec<(EntityKey, EntId)> = self.ent_of.iter().map(|(&k, &e)| (k, e)).collect();
@@ -631,22 +633,25 @@ impl Builder<'_> {
                 .columns
                 .iter()
                 .filter(|c| c.is_unique && entity.primary_key != [c.name.clone()])
-                .map(|c| (vec![c.name.clone()], UniqueSource::Declared));
+                .map(|c| (vec![c.name.clone()], Some(UniqueSource::Declared)));
             let sets = singles.chain(
                 model
                     .unique_keys(ek)
                     .into_iter()
-                    .map(|u| (u.columns, u.source)),
+                    .map(|u| (u.columns, Some(u.source))),
             );
-            for (columns, source) in sets.collect::<Vec<_>>() {
+            let primary =
+                (entity.primary_key.len() > 1).then(|| (entity.primary_key.clone(), None));
+            let mut held: Vec<Vec<VarId>> = Vec::new();
+            for (columns, source) in sets.chain(primary).collect::<Vec<_>>() {
                 let site = match source {
-                    UniqueSource::OneToOne(_) => continue,
-                    UniqueSource::Declared if soft_delete => continue,
-                    UniqueSource::Declared => Site::bare(ModelRef::Column {
+                    Some(UniqueSource::OneToOne(_)) => continue,
+                    Some(UniqueSource::Declared) if soft_delete => continue,
+                    Some(UniqueSource::Declared) | None => Site::bare(ModelRef::Column {
                         entity: ek,
                         column: columns[0].clone(),
                     }),
-                    UniqueSource::Junction(a, _) => {
+                    Some(UniqueSource::Junction(a, _)) => {
                         let fk = model.foreign_key(a);
                         Site::new(ModelRef::Relation(fk.relation), &fk.site)
                     }
@@ -664,6 +669,12 @@ impl Builder<'_> {
                 {
                     continue;
                 }
+                let mut set = vars.clone();
+                set.sort_unstable();
+                if source.is_none() && held.contains(&set) {
+                    continue;
+                }
+                held.push(set);
                 let text = InvText::UniqueSet {
                     entity: entity.id.clone(),
                     columns: columns.join(", "),

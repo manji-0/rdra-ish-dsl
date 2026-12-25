@@ -208,7 +208,7 @@ reads no nextest filter, so they run it on every pull request that can change a 
 
 ## Cases by trap
 
-The corpus has 102 cases with 239 `expect` lines. Each row gives the case, its trap, its `flags`, and every `expect` line of its header. A verdict
+The corpus has 103 cases with 242 `expect` lines. Each row gives the case, its trap, its `flags`, and every `expect` line of its header. A verdict
 stands for both the native checker and TLC unless it names TLC apart. `cex` is
 `counterexample` and `nd` is `not_decided`; `BFS a/b/c[/d]` is the `bfs=` list. `cap_memory_limit`
 skips TLC, since `verify` refuses `--with-tlc` under `64MiB`.
@@ -262,6 +262,7 @@ skips TLC, since `verify` refuses `--with-tlc` under `64MiB`.
 | `safety_at_least_guard` | An `at_least` guard and the rule it keeps, against a delete |  | `Quantifier_Claim_0` cex, z3 refuted, BFS ok/cex/cex; `Quantifier_Order_1` ok, z3 proved, BFS ok/ok/ok; `Deadlock_Claim_status_open`, `Deadlock_Order_status_open` cex |
 | `safety_at_most_bound` | A count bound the instance count hides: the rule needs four rows to fail |  | `Quantifier_Member_0` ok, z3 unproved, BFS ok/ok/ok/cex; `Quantifier_Shelf_1` ok, z3 proved, BFS ok/ok/ok/ok |
 | `safety_can_reach_frees_slots` | `can_reach` on a cone that would free slots |  | `OrderCanPay` cex, TLC none; `BillCanPay` ok, TLC none |
+| `safety_composite_pk` | A composite `@pk` as a unique column set, also on a soft-deleted entity |  | `Unique_Enrollment_student_id_course_id`, `Unique_Seat_line_side` cex, z3 refuted, BFS ok/cex/cex; `Unique_Booking_room_id_slot` ok, z3 proved, BFS ok/ok/ok |
 | `safety_count_guard_order` | Two count guards that point opposite ways on one row |  | `Forbidden_Shelf_0` ok, z3 proved, BFS ok/ok/ok; `Deadlock_Shelf_status_open` cex |
 | `safety_count_per_entity` | A count over an entity with its own slot count, in both directions | `--instances Loan=4 --instances Shelf=3` | `Quantifier_Member_0`, `Quantifier_Shelf_1` cex, z3 refuted |
 | `safety_counted_once_per_raise` | A counted handler runs once per raise, where the latch lets one raise drive two runs |  | `Forbidden_Box_0`, `EventOverflow_Box_EvShipped_Receive` ok, z3 proved, BFS ok/ok/ok; `Forbidden_Crate_1` cex, z3 refuted; `BoxBothIn` ok |
