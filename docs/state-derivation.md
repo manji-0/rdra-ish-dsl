@@ -291,7 +291,7 @@ per case, and the timer's use case waits with a guard such as `holds(Due, E.due 
 | Multi-entity `forbidden`, `invariant` | An invariant over every combination of present slots. `.along(A, B)` keeps the combinations the owners link. |
 | `invariant(E).when(...).has/none(R.col == v)` | An invariant over the present slots of `E` and the related slots of `R`, linked by an owner or independent without one |
 | `relate(Child, Parent, 1:1)` | `Unique_<Child>_<role>`: no two present children belong to one parent slot. Vacuous at one instance. |
-| `@unique`, `@unique(a, b)`, `@pk(a, b)`, `relate(A, B, N:M).via(J)` | `Unique_<Entity>_<columns>` ([Unique column sets](#unique-column-sets)) |
+| `@unique`, `@unique(a, b)`, `@pk`, `@pk(a, b)`, `relate(A, B, N:M).via(J)` | `Unique_<Entity>_<columns>` ([Unique column sets](#unique-column-sets)) |
 | `relate(Child, Parent, ..)` with no `.on_delete`, `restrict`, or `no_action`, whose parent a use case `deletes` | `DanglingKey_<Child>_<role>`: every present child names a present parent, or none under `.optional()`. None for a `cascade`, `set_null`, or `set_default` key, a parent with a `@soft_delete` column, or a pre-existing child of a created parent on a mandatory key (under `.optional()` it starts unlinked). |
 | `relate(Child, Parent, 0..3:1)` | `MaxCard_<Child>_<role>`: no present parent owns more than 3 present children. It needs 4 child slots to fail; below that it is `Vacuous_MaxCard_*`. |
 | `relate(Child, Parent, 1..*:1)` | `MinCard_<Child>_<role>`: every present parent has a present child, in every state. The info `MinCardNeedsCreate` names each use case that creates the parent and no child in one group; a child the action links by update counts. |
@@ -311,9 +311,9 @@ that is itself a logical `@derived` column is null wherever its expression is ne
 
 Each unique set whose every column the lifecycle holds by value becomes the invariant
 `Unique_<Entity>_<columns>`, the columns joined by `_`: a `@unique` column, a `@unique(a, b)`,
-a composite `@pk(a, b)`, or the two keys of an N:M junction
+a `@pk` or `@pk(a, b)`, or the two keys of an N:M junction
 (`Unique_Enrollment_course_id_student_id`). Two present rows that agree on every column break
-it. A composite `@pk` over the same columns as another of these sets adds no second rule.
+it. A `@pk` over the same columns as another of these sets adds no second rule.
 
 - **Which columns count.** An Enum or Bool column, a variation column a rule names, and an Int,
   Money, Decimal, Date, or DateTime column a rule compares. A key column reads as its owner, and
@@ -324,8 +324,12 @@ it. A composite `@pk` over the same columns as another of these sets adds no sec
   That covers a `@null` Int, Enum, or Bool and an unlinked `.optional()` key.
 - **Left to other rules.** A set that is a 1:1 key is `Unique_<Child>_<role>` already. A
   `@unique` set on an entity with a `@soft_delete` column is not checked, since its index covers
-  live rows only. A composite `@pk` there is checked, since a primary key covers every row.
-- **A one-column `@pk`** gives no rule, also where the column is a foreign key or an Enum.
+  live rows only. A `@pk` there is checked, since a primary key covers every row.
+- **Primary keys.** A `@pk` is checked when every column of it is a foreign key, an Enum, a Bool,
+  or a variation column. One with a number or a `String`, such as `id: Int @pk`, is left to the
+  database: a created row starts at the column's base value, which says nothing about the key it
+  will get. So is the key of an entity no use case creates, also when a use case writes a column
+  of it: its rows all start at the base values, so they would share a key before any step.
 
 A use case that writes the set needs a guard that keeps it free, such as
 `holds(AmFree, Room.open == true).none(Booking.slot == am)`

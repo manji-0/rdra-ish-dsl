@@ -47,7 +47,6 @@ presence_per_entity_slots
 safety_at_least_guard
 safety_at_most_bound
 safety_can_reach_frees_slots
-safety_composite_pk
 safety_count_guard_order
 safety_count_per_entity
 safety_counted_once_per_raise
@@ -67,6 +66,7 @@ safety_null_derived_in
 safety_null_enum_bool_columns
 safety_null_enum_bool_literals
 safety_precedes_latch
+safety_primary_keys
 safety_stable_across_delete
 safety_stable_frees_slots
 safety_state_model_no_deadlock_check

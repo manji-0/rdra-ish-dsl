@@ -1,6 +1,6 @@
 //! The key facts `relate` yields. `analysis::fk` writes them once; every consumer reads them.
 
-use super::{EntityKey, SemanticModel};
+use super::{ColumnType, EntityKey, SemanticModel};
 use crate::location::LocatedSpan;
 
 /// Index into `SemanticModel::foreign_keys`. Stable for the life of the model.
@@ -279,5 +279,31 @@ impl SemanticModel {
             }
         }
         keys
+    }
+
+    /// Whether the lifecycle can check the primary key of `entity` as a unique set: every
+    /// column is a foreign key's, an Enum, a Bool, or a variation's, and the key is no 1:1 key,
+    /// which has a rule of its own. A number or a `String` the key holds is not modelled as
+    /// fresh per row: a created row starts at the column's base value, so two rows would seem
+    /// to share it.
+    pub fn primary_key_is_checkable(&self, entity: EntityKey) -> bool {
+        let e = &self.entities[entity];
+        let held = |name: &String| {
+            self.column_fk(entity, name).is_some()
+                || e.columns.iter().any(|c| {
+                    c.name == *name
+                        && matches!(
+                            c.col_type,
+                            ColumnType::Enum(_) | ColumnType::Bool | ColumnType::Variation(_)
+                        )
+                })
+        };
+        let one_to_one = self.foreign_keys().any(|(_, fk)| {
+            fk.child == entity
+                && fk.unique()
+                && fk.columns.len() == e.primary_key.len()
+                && fk.columns.iter().all(|(c, _)| e.primary_key.contains(c))
+        });
+        !e.primary_key.is_empty() && e.primary_key.iter().all(held) && !one_to_one
     }
 }

@@ -97,7 +97,7 @@ documents arrive at them from their own side.
    with their owners, delete guards and key rules, a child and its parent written in one
    step, guards on related rows, quantifiers, `chooses` and variations, copies from a row the
    step writes or its key's parent, split use cases, `.along` guards and `after` assertions. Among
-   what it leaves out are APIs (`invokes`), triggers, `@unique`, a composite `@pk`, `@derived`, `drives`, a `.role` on a `holds` body, a quantifier, a copy, an addition or an `.along` path (a key named by `relate(...).role(...)` is in the subset), multi-entity rules, the clock, links, a
+   what it leaves out are APIs (`invokes`), triggers, `@unique`, a `@pk` checked as a unique set, `@derived`, `drives`, a `.role` on a `holds` body, a quantifier, a copy, an addition or an `.along` path (a key named by `relate(...).role(...)` is in the subset), multi-entity rules, the clock, links, a
    copy from another row, N:M keys and `@soft_delete` (the Evidence cell of row I1 has the list), and with them every large sample: of `samples/`
    only some files of `formal-verification`, the one of `formal-verification-fail`, and the first four steps of `incremental-order` are in it. On that subset every unreduced run at the whole scope holds every
    printed trace and
