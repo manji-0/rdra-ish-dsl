@@ -89,11 +89,13 @@ pub(super) enum Item {
         expected: String,
         stored: usize,
     },
-    /// The mark in `field` (of `marks[mark]`, at `step`) is stored or advanced, or deleted.
+    /// The mark in `field` (of `marks[mark]`, at `step`) is stored or deleted, where the row's
+    /// mark is at `from`, or the row has none.
     Mark {
         field: String,
         mark: usize,
         step: u8,
+        from: Option<u8>,
         delete: bool,
     },
     /// The event in `field`, of type `ty`, is raised.
@@ -112,8 +114,9 @@ pub(super) fn shape(items: &[Item]) -> Vec<String> {
                 field,
                 mark,
                 step,
+                from,
                 delete,
-            } => format!("mark {field} {mark} {step} {delete}"),
+            } => format!("mark {field} {mark} {step} {from:?} {delete}"),
             Item::Event { field, ty } => format!("event {field} {ty}"),
         })
         .collect()
@@ -218,6 +221,7 @@ pub(super) fn items(domain: &DomainModel, model: &Model<'_>, f: &FnDecl) -> Vec<
             field: m.name.clone(),
             mark,
             step: m.step,
+            from: m.from,
             delete: false,
         });
     }
@@ -227,6 +231,7 @@ pub(super) fn items(domain: &DomainModel, model: &Model<'_>, f: &FnDecl) -> Vec<
             field,
             mark,
             step,
+            from: Some(step),
             delete: true,
         });
     }

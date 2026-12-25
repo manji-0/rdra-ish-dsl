@@ -76,14 +76,10 @@ impl CommitStore for Store {
     }
 
     fn write_mark(&mut self, write: MarkWrite) -> Result<bool, String> {
-        let (mark, delete) = match write {
-            MarkWrite::Put(mark) => (mark, false),
-            MarkWrite::Delete(mark) => (mark, true),
-        };
+        let delete = matches!(write, MarkWrite::Delete { .. });
+        let (MarkWrite::Put { mark, from } | MarkWrite::Delete { mark, from }) = write;
         let RunMark::CertifyEnrollment { id, step } = mark;
-        let now = self.certifying.get(&id).copied();
-        let before = if delete { Some(step) } else { step.checked_sub(1).filter(|s| *s > 0) };
-        if now != before {
+        if self.certifying.get(&id).copied() != from {
             return Ok(false);
         }
         if delete {

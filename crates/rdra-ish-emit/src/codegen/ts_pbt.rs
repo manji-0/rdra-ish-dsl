@@ -950,12 +950,9 @@ const MARKS: &str = r#"  /** The step of `usecase`'s run mark on `entity`'s row 
     return [...this.runs.values()].filter((m) => m.usecase === usecase && m.entity === entity).map((m) => ({ id: m.id, step: m.step }));
   }
 
-  /** Whether the marks hold what each write needs: none for a put at step 1, the step before for a later put, its own step for a delete. */
+  /** Whether each row's mark is where the write needs it. */
   private marksHold(ms: readonly d.MarkWrite[]): boolean {
-    return ms.every((m) => {
-      const now = this.runs.get($markKey(m.mark))?.step;
-      return m.kind === "delete" ? now === m.mark.step : now === (m.mark.step === 1 ? undefined : m.mark.step - 1);
-    });
+    return ms.every((m) => (this.runs.get($markKey(m.mark))?.step ?? null) === m.from);
   }
 
 "#;

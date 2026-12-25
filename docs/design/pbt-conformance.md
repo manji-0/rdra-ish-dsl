@@ -253,8 +253,7 @@ now runs both.
   a refused second step (`X - Ship_2 101 201` in the commit fixture): the functions run the
   call, and the model refuses it for the mark alone. When the functions also refuse it, the
   call has their kind. The commit checks the mark writes as it checks the rows' `expected`.
-  A put at step 1 needs no mark, a later put needs the step before, and a delete needs its
-  own step. Otherwise nothing is written and the call is `NotEnabled`. An action that loads
+  Each names the step the row's mark must be at, or none. Otherwise nothing is written and the call is `NotEnabled`. An action that loads
   one row has its `NotFound` compared, whether or not it takes a mark.
 
 An action is still left out, with a warning, if its list names a type that no entity of the

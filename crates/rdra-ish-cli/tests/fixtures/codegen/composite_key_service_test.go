@@ -74,11 +74,7 @@ func (s *store) WriteRow(_ context.Context, w domain.RowWrite) (bool, error) {
 }
 
 func (s *store) WriteMark(_ context.Context, w domain.MarkWrite) (bool, error) {
-	now, before := s.certifying[w.Mark.Id], w.Mark.Step
-	if !w.Delete {
-		before--
-	}
-	if now != before {
+	if s.certifying[w.Mark.Id] != w.From {
 		return false, nil
 	}
 	if w.Delete {

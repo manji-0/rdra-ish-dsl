@@ -1927,3 +1927,49 @@ creates(LogApi, Log)
         ["CheckoutCartMark2", "CheckoutPayMark2"]
     );
 }
+
+/// A step after the first that creates a row starts the run's mark on it: only a row an earlier
+/// step wrote has one to advance.
+#[test]
+fn a_mark_put_names_the_step_the_row_is_at() {
+    let text = generated_from(SPLIT_SRC, "split.rdra", Lang::TypeScript);
+    let step2 = text
+        .split("export const Checkout2Result")
+        .nth(1)
+        .and_then(|t| t.split("\n};\n").next())
+        .expect("the writes of step 2");
+    for mark in [
+        "entity: \"Cart\", id: r.cart_mark.id, step: 2 }, from: 1 }",
+        "entity: \"Pay\", id: r.pay_mark.id, step: 2 }, from: null }",
+    ] {
+        assert!(step2.contains(mark), "{mark}\n{step2}");
+    }
+}
+
+/// Three transactions: the cart is written, the payment created, the log created.
+const SPLIT_SRC: &str = r#"
+entity Cart "cart" {
+  id: Int @pk
+  st: Enum(open, paid) @default(open) @end(paid)
+}
+entity Pay "payment" {
+  id: Int @pk
+  st: Enum(new, ok) @default(new) @end(ok)
+}
+entity Log "log" { id: Int @pk }
+relate(Pay, Cart, N:1)
+relate(Log, Pay, N:1)
+api CartApi "cart"
+api PayApi "payment"
+api LogApi "log"
+usecase Open "open"
+creates(Open, Cart)
+usecase Checkout "check out"
+invokes(Checkout, CartApi)
+updates(CartApi, Cart)
+transitions(Checkout, Cart.st, open -> paid)
+invokes(Checkout, PayApi)
+creates(PayApi, Pay)
+invokes(Checkout, LogApi)
+creates(LogApi, Log)
+"#;

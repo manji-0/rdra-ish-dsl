@@ -451,6 +451,9 @@ pub struct MarkOut {
     pub param: usize,
     /// The step it leaves the row at.
     pub step: u8,
+    /// The step the row's mark must be at: that of a row an earlier step wrote. A row this
+    /// step writes first has no mark, whatever the step's number.
+    pub from: Option<u8>,
     pub source: MarkSource,
 }
 

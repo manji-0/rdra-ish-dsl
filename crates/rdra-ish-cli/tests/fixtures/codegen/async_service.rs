@@ -96,29 +96,21 @@ impl CommitStore for Store {
 
     async fn write_mark(&mut self, write: MarkWrite) -> Result<bool, String> {
         pause().await;
-        let (mark, delete) = match write {
-            MarkWrite::Put(mark) => (mark, false),
-            MarkWrite::Delete(mark) => (mark, true),
-        };
+        let delete = matches!(write, MarkWrite::Delete { .. });
+        let (MarkWrite::Put { mark, from } | MarkWrite::Delete { mark, from }) = write;
         let id = match &mark {
             RunMark::ShipOrder { id, .. } => id.get(),
         };
         let key = (mark.usecase(), mark.entity(), id);
-        let now = self.marks.get(&key).copied();
-        let step = mark.step();
+        if self.marks.get(&key).copied() != from {
+            return Ok(false);
+        }
         if delete {
-            if now != Some(step) {
-                return Ok(false);
-            }
             if !self.keep_marks {
                 self.marks.remove(&key);
             }
         } else {
-            let before = if step == 1 { None } else { Some(step - 1) };
-            if now != before {
-                return Ok(false);
-            }
-            self.marks.insert(key, step);
+            self.marks.insert(key, mark.step());
         }
         Ok(true)
     }

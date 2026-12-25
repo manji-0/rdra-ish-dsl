@@ -61,6 +61,12 @@
   parameter to each method and passes it to its store's client. The transition functions and
   dispatchers are as they were. A local name the generator derives as `ctx` or `by` is now
   `ctx_` or `by_`.
+- **Breaking for a service with a `CommitStore` and a split use case.** `MarkWrite` names in `from`
+  (Go: `From`) the step the row's run mark must be at; empty (`None`, `null`, 0) means no mark. A
+  store used to work the step out from the mark's own, as its comment said, and so refused a step
+  after the first that writes a row for the first time, such as one that creates it. `write_mark`
+  now compares the row's mark with `from`, for a put and a delete alike. In Rust the cases are
+  `Put { mark, from }` and `Delete { mark, from }`.
 - **Breaking for a model with a foreign key over several columns.** A column of such a key now
   has the type the parent's column has: where `Grade(student, course)` names `Enrollment`, whose
   own key names `Student` and `Course`, they are a `StudentId` and a `CourseId`, not a number
