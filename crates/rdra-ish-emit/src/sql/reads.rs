@@ -2,7 +2,7 @@
 //! and the `SELECT` each one is, as comments after the schema.
 
 use super::{ident, idents, live_condition, string, Dialect, Script};
-use rdra_ish_core::model::{Aggregate, OrderKey, Page, Query};
+use rdra_ish_core::model::{Aggregate, EntityKey, OrderKey, Page, Query};
 
 impl Script<'_> {
     pub(super) fn reads_section(&self) -> String {
@@ -15,9 +15,24 @@ impl Script<'_> {
             out.push_str(
                 "\n-- Indexes the reads want and no key or @index gives (lint: query-index-missing): the declared reads, a timer's use case finding rows by their state, a .has/.none over a large entity, a guard over an entity no written row joins.\n",
             );
+            let mut taken: Vec<(EntityKey, String)> = Vec::new();
             for s in suggestions {
                 let entity = &self.model.entities[s.entity];
-                let names: Vec<String> = s.columns.iter().map(|k| k.column.clone()).collect();
+                let mut names: Vec<String> = s.columns.iter().map(|k| k.column.clone()).collect();
+                if !s.filter.is_empty() {
+                    names.push("where".to_string());
+                    names.extend(s.filter.iter().map(|c| c.column().to_string()));
+                }
+                let mut name = names.join("_");
+                // Two conditions on one column would share a name.
+                let same = taken
+                    .iter()
+                    .filter(|t| **t == (s.entity, name.clone()))
+                    .count();
+                taken.push((s.entity, name.clone()));
+                if same > 0 {
+                    name.push_str(&format!("_{}", same + 1));
+                }
                 let mut readers: Vec<String> = s
                     .readers
                     .iter()
@@ -29,6 +44,11 @@ impl Script<'_> {
                 // A sweep reads only the rows at the states it moves, which are few beside the
                 // rows that stay at an end state: a partial index holds no others.
                 let filter = match s.swept_states() {
+                    _ if !s.filter.is_empty() => {
+                        // The analysis rejects `now`, the one operand `conjuncts` cannot write.
+                        let conds = self.conjuncts(entity, &s.filter).unwrap_or_default();
+                        format!(" WHERE {}", conds.join(" AND "))
+                    }
                     Some((column, states)) => match states.as_slice() {
                         [one] => format!(" WHERE {} = {}", ident(column), string(one)),
                         many => {
@@ -40,7 +60,7 @@ impl Script<'_> {
                 };
                 out.push_str(&format!(
                     "-- CREATE INDEX {} ON {} ({}){filter}; -- {}\n",
-                    ident(&format!("{}_{}_idx", entity.table_name(), names.join("_"))),
+                    ident(&format!("{}_{}_idx", entity.table_name(), name)),
                     ident(entity.table_name()),
                     sorted(&s.columns),
                     readers.join(", ")
@@ -60,11 +80,12 @@ impl Script<'_> {
         out
     }
 
-    /// The statement a read runs: the tenant and `.by` columns compared to parameters, live
-    /// rows only on a soft-deleted entity, then the sort and the page.
+    /// The statement a read runs: the tenant and `.by` columns compared to parameters, the
+    /// `.where` conditions, the `.range` bounds, live rows only on a soft-deleted entity, then
+    /// the sort and the page.
     fn select(&self, query: &Query) -> String {
         let entity = &self.model.entities[query.entity];
-        let (equal, order) = query.wanted_index(self.model);
+        let (equal, order) = query.lookup(self.model);
         let mut n = 0;
         let mut param = || {
             n += 1;
@@ -77,14 +98,23 @@ impl Script<'_> {
             .iter()
             .map(|c| format!("{} = {}", ident(c), param()))
             .collect();
-        if let Some(live) = entity
+        // Literals, so a planner can match them to a partial index.
+        conds.extend(self.conjuncts(entity, &query.fixed).unwrap_or_default());
+        if let Some(range) = &query.range {
+            let column = ident(range);
+            conds.push(format!(
+                "{column} >= {} AND {column} < {}",
+                param(),
+                param()
+            ));
+        }
+        let live = entity
             .columns
             .iter()
             .find(|c| c.is_soft_delete)
-            .and_then(live_condition)
-        {
-            conds.push(live);
-        }
+            .and_then(live_condition);
+        // A `.where` may ask for the live rows itself.
+        conds.extend(live.filter(|l| !conds.contains(l)));
         if query.page == Some(Page::Cursor) && !order.is_empty() {
             conds.push(keyset(&order, &mut param));
         }

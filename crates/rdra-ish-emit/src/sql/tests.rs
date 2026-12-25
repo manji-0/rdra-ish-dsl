@@ -438,6 +438,39 @@ fn lists_labels_and_sections_read_as_the_model_writes_them() {
     assert!(!sqlite.contains("-- Foreign keys"), "{sqlite}");
 }
 
+/// `.where` is written as literals, which a planner can match to the partial index suggested
+/// with it, and `.range` as a half-open pair of parameters.
+#[test]
+fn a_read_with_a_condition_and_a_range_is_a_select_and_a_partial_index() {
+    let out = sql(
+        r#"
+entity Order "Order" {
+  id: Int @pk
+  shop: String
+  status: Enum(open, held, paid)
+  total: Money
+  paid_at: DateTime @null
+  gone_at: DateTime @null @soft_delete
+}
+usecase Sales "sales"
+usecase Open "open"
+usecase Held "held"
+reads(Sales, Order).by(shop).where(status == paid).range(paid_at).sum(total)
+reads(Open, Order).where(status == open, gone_at == null).order(id).page(cursor)
+reads(Held, Order).where(status == held).order(id)
+"#,
+        Dialect::Postgres,
+    );
+    for line in [
+        "-- CREATE INDEX \"Order_shop_paid_at_where_status_idx\" ON \"Order\" (\"shop\", \"paid_at\") WHERE \"status\" = 'paid'; -- Sales",
+        "-- CREATE INDEX \"Order_id_where_status_gone_at_idx\" ON \"Order\" (\"id\") WHERE \"status\" = 'open' AND \"gone_at\" IS NULL; -- Open",
+        "--   SELECT sum(\"total\") FROM \"Order\" WHERE \"shop\" = $1 AND \"status\" = 'paid' AND \"paid_at\" >= $2 AND \"paid_at\" < $3 AND \"gone_at\" IS NULL;",
+        "--   SELECT * FROM \"Order\" WHERE \"status\" = 'open' AND \"gone_at\" IS NULL AND \"id\" > $1 ORDER BY \"id\" LIMIT $2;",
+    ] {
+        assert!(out.contains(line), "missing {line}\n{out}");
+    }
+}
+
 /// Entities and one rule for the `.at_most(1, ...)` tests.
 fn one_live_plan(rule: &str) -> String {
     sql(

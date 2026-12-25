@@ -281,7 +281,7 @@ method` error (`UnknownChainMethod`), including the removed `.where(...)` and `.
 | `after` | `.assert(...)`, `.label("...")` |
 | `property` | `.along(...)`, `.role(...)`, `.global()`, `.fair(UseCase, ...)`; `.when(...)` directly after `unchanged(...)` |
 | `exposes` | `.append()`, `.upsert()` (an entity), `.caller(actor \| system \| any)` (a use case) |
-| `reads` | `.by(...)`, `.order(...)`, `.page(...)`, `.count()`, `.sum(...)`, each once |
+| `reads` | `.by(...)`, `.where(...)`, `.range(...)`, `.order(...)`, `.page(...)`, `.count()`, `.sum(...)`, each once |
 | `links`, `relinks`, `unlinks` | `.role(...)` |
 | `creates`, `updates`, `deletes` | `.apart()` on a use case's write: the row need not join the use case's other rows, so no `UnjoinedWrite` |
 | `triggers` | `.counted(k)`, once, from an event to a use case; see [Counting raises](#counting-raises-counted) |
@@ -1507,6 +1507,8 @@ no range; a child that may have no parent is `.optional()`.
 ```rdra
 reads(ListOrders, Order).by(customer_id, status).order(created_at.desc).page(cursor)
 reads(OrderTotals, Order).by(customer_id).sum(total)
+reads(OpenOrders, Order).where(status in (pending, held)).order(created_at)
+reads(DailySales, Order).where(status == paid).range(paid_at).sum(total)
 ```
 
 A `reads` can say how it finds its rows. `lint` names the index each read wants, and
@@ -1515,13 +1517,19 @@ A `reads` can say how it finds its rows. `lint` names the index each read wants,
 | Method | Meaning |
 |---|---|
 | `.by(a, b)` | Compares each column to a value: a declared column or a generated key column. |
+| `.where(a == v, b in (v, w))` | Conditions that are the same at every call, written as a rule's comparisons and all required. They read the entity's own columns, not `now`. |
+| `.range(a)` | Bounds one number or date column by two values of the call: from the first, up to but not including the second. |
 | `.order(a, b.desc)` | The sort, first key first; `.desc` descending, bare or `.asc` ascending. |
 | `.page(cursor)` | Keyset paging after the last row's sort key; needs `.order`. |
 | `.page(offset)` | `LIMIT` and `OFFSET`. |
 | `.count()`, `.sum(column)` | One row: the count, or the sum of an `Int`, `Money`, or `Decimal` column. No `.order` or `.page`. |
 
 **The index a read wants:** the entity's `@tenant` column, the `.by` columns, the sort, and for
-`.page(cursor)` the primary key columns the sort does not name. An index serves it when its
+`.page(cursor)` the primary key columns the sort does not name. A `.range` column that the sort
+does not start with takes the sort's place, as an index orders by the ranged column first. A
+`.where` is the condition of a partial index. An index of every row serves such a read when it
+also holds the columns `.where` compares with `==`, after the equality columns; without them it
+serves only a read that has a `.by` or a `.range`. An index serves it when its
 leading columns are the equality columns in any order, then the sort in its direction or all
 reversed. The primary key, unique sets, `@index`es, and foreign keys count; a read one of them
 serves, or the index of a longer read serves, wants nothing. Three lookups want an index with no
@@ -1543,8 +1551,8 @@ index `@index` cannot declare; the hint points at the one `export --kind sql` wr
 
 | Diagnostic | When |
 |---|---|
-| `InvalidQueryShape` | Wrong arguments, a method twice, or a misfit: `.page(cursor)` without `.order`, `.count()` / `.sum` with `.order` or `.page`, `.sum` on a non-number. |
-| `UnknownColumn` | `.by`, `.order`, or `.sum` names an unknown column. |
+| `InvalidQueryShape` | Wrong arguments, a method twice, or a misfit: `.page(cursor)` without `.order`, `.count()` / `.sum` with `.order` or `.page`, `.sum` on a non-number, `.range` on a column that is no number or date, `.where` that reads `now`, a `.by` column compared again by `.where` or `.range`. |
+| `UnknownColumn` | `.by`, `.where`, `.range`, `.order`, or `.sum` names an unknown column. |
 
 ---
 
