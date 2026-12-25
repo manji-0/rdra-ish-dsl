@@ -35,7 +35,7 @@ literal over `Ident` on a tie, the only tie there is (the reading `tests/lexer_t
 | Comment | `//[^\n]*`, and `/*` up to and including the first `*/` (`token.rs::block_comment`) |
 | Keywords | `module`, `import`, `as`, the 25 kind words (`actor` … `condition`), `property`, `and`, `or`, `not`, `now` |
 | Type words | `Int`, `String`, `Money`, `DateTime`, `Date`, `Bool`, `Decimal`, `Enum` |
-| Annotations | `@pk`, `@unique`, `@index`, `@check`, `@null`, `@default`, `@label`, `@soft_delete`, `@history`, `@tenant`, `@derived`, `@end`, `@generated`, `@on_update`, `@version`, `@per` |
+| Annotations | `@pk`, `@unique`, `@index`, `@check`, `@null`, `@default`, `@label`, `@soft_delete`, `@history`, `@tenant`, `@personal`, `@secret`, `@derived`, `@end`, `@generated`, `@on_update`, `@version`, `@per` |
 | Punctuation | `{` `}` `(` `)` `,` `::` `:` `..` `.` `*` `+` `-` `->` `<=` `>=` `==` `!=` `<` `>` `\/` `/\` `~` |
 | Identifier | `[A-Za-z_][A-Za-z0-9_]*`, unless it is a keyword or a type word |
 | String | `"[^"]*"`: no escapes, may span lines, the quotes are not part of its value |
@@ -85,6 +85,7 @@ typeargs     ← "(" ((INT / IDENT) ("," (INT / IDENT))*)? ")"
 annotation   ← ("@pk" / "@unique" / "@index") ("(" sep(IDENT, ",") ")")?        annotation
                / ("@check" / "@derived") "(" (STRING / colexpr) ")"
                / "@null" / "@soft_delete" / "@history" / "@tenant" / "@version"
+               / "@personal" / "@secret"
                / "@default" "(" (call / STRING / IDENT / INT) ")"
                / "@generated" "(" IDENT ")" / "@on_update" "(" call ")"
                / "@label" "(" STRING ")" / "@end" "(" sep(IDENT, ",") ")"
@@ -591,7 +592,7 @@ nesting limit of S2 whenever the parsed one was. This is a reading; the evidence
 **Evidence.** D: `tests/roundtrip_generated.rs::every_generated_ast_prints_to_text_that_parses_back_to_it`
 (main only) generates 3,000 programs from a seeded generator, prints each with `format_ast`, parses it, and
 compares the ASTs. The test asserts that the generator reached every production in the list it
-checks: every item kind, both declaration bodies, metadata clauses, `@per`, the enum and named column types, every annotation (`@soft_delete`, `@history`, `@tenant` and `@version` counted as one), both
+checks: every item kind, both declaration bodies, metadata clauses, `@per`, the enum and named column types, every annotation (`@soft_delete`, `@history`, `@tenant`, `@personal`, `@secret` and `@version` counted as one), both
 column-expression forms, every operand, every comparison operator and both memberships, `not`,
 `and` and `or`, both marks, every predicate-argument form, typed, dotted and plain references,
 chain calls with bare kind words, braces of one and of several entities ending an `.along`,

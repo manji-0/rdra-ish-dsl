@@ -672,6 +672,8 @@ fn format_annotation(annotation: &Annotation) -> String {
         Annotation::SoftDelete => "@soft_delete".to_string(),
         Annotation::History => "@history".to_string(),
         Annotation::Tenant => "@tenant".to_string(),
+        Annotation::Personal => "@personal".to_string(),
+        Annotation::Secret => "@secret".to_string(),
         Annotation::Derived(expr) => format!("@derived({})", format_column_expr(expr)),
         Annotation::End(values) => format!("@end({})", values.join(", ")),
         Annotation::DefaultCall(f) => format!("@default({f}())"),

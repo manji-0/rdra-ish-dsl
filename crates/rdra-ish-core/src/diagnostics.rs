@@ -407,6 +407,31 @@ pub enum RdraError {
     #[error("`@end` on column '{col}' of '{entity}': only an `Enum` or variation column has states to end at\n  hint: delete `@end`, or type the column as `Enum(...)`")]
     EndOnNonEnumColumn { entity: String, col: String },
 
+    #[error("column '{owner}.{column}' carries both `@personal` and `@secret`\n  hint: keep one: `@personal` for data about a person, `@secret` for a credential")]
+    SensitivityConflict { owner: String, column: String },
+
+    #[error("`{annotation}` on column '{entity}.{column}', which is {role}\n  hint: a key's value spreads to the rows, ids and messages that name the row; key the entity by a value of its own, and mark a separate column")]
+    SensitiveKeyColumn {
+        entity: String,
+        column: String,
+        annotation: String,
+        role: String,
+    },
+
+    #[error("`{annotation}` on column '{entity}.{column}', which `transitions` moves\n  hint: a state is named in diagrams, findings and generated types, so it cannot be hidden; drop `{annotation}`")]
+    SensitiveStateColumn {
+        entity: String,
+        column: String,
+        annotation: String,
+    },
+
+    #[error("SensitiveValueUnmarked: '{reader}' takes the value of '{source_column}', which is `{annotation}`, and has no mark\n  hint: add `{annotation}` to '{reader}'")]
+    SensitiveValueUnmarked {
+        source_column: String,
+        annotation: String,
+        reader: String,
+    },
+
     #[error("`@end({value})` on column '{col}' of '{entity}': '{value}' is not one of its values\n  hint: declared values are: {allowed}")]
     UnknownEndValue {
         entity: String,

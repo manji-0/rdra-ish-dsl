@@ -4,6 +4,13 @@
 
 ### Added
 
+- `@personal` and `@secret` mark an entity or DTO column that holds personal data or a
+  credential (#365). `list` and `csv` print a `sensitivity` column last for `entity` (`list`
+  for `dto` too), JSON Schema and OpenAPI write `x-rdra-ish-sensitivity`, and SQL and DBML a
+  note. `check` refuses a mark on a primary key, on a key to an unmarked column
+  (`SensitiveKeyColumn`) and on a column `transitions` moves (`SensitiveStateColumn`), and warns
+  where a marked value reaches an unmarked column (`SensitiveValueUnmarked`). `codegen` does not
+  read the marks yet. A model without one gives the same output but for the new column.
 - `codegen` covers an entity whose primary key is over several columns, as a link entity's
   `@pk(student_id, course_id)` is. It gets an id type of the key's columns (`EnrollmentId`), in
   TypeScript, Rust and Go, and the contracts, events, run marks and conformance traces name its

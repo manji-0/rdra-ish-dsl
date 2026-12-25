@@ -268,6 +268,8 @@ fn annotation() -> impl Parser<Token, Annotation, Error = Simple<Token>> + Clone
     let at_soft_delete = just(Token::AtSoftDelete).to(Annotation::SoftDelete);
     let at_history = just(Token::AtHistory).to(Annotation::History);
     let at_tenant = just(Token::AtTenant).to(Annotation::Tenant);
+    let at_personal = just(Token::AtPersonal).to(Annotation::Personal);
+    let at_secret = just(Token::AtSecret).to(Annotation::Secret);
     let at_derived = expr_annotation(Token::AtDerived, "@derived", Annotation::Derived);
     let at_version = just(Token::AtVersion).to(Annotation::Version);
 
@@ -299,6 +301,8 @@ fn annotation() -> impl Parser<Token, Annotation, Error = Simple<Token>> + Clone
         at_soft_delete,
         at_history,
         at_tenant,
+        at_personal,
+        at_secret,
         at_derived,
         at_end,
         at_generated,

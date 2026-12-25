@@ -278,6 +278,9 @@ fn insert_column_extensions(
     if column.is_tenant_scope {
         obj.insert("x-rdra-ish-tenant-scope".to_string(), json!(true));
     }
+    if let Some(kind) = column.sensitivity {
+        obj.insert("x-rdra-ish-sensitivity".to_string(), json!(kind.as_str()));
+    }
     if let Some(expr) = &column.derived_expr {
         obj.insert("x-rdra-ish-derived".to_string(), json!(expr.display()));
     }

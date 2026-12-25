@@ -245,6 +245,9 @@ fn column_note(column: &ModelColumn) -> String {
     if column.is_tenant_scope {
         notes.push("tenant scope discriminator".to_string());
     }
+    if let Some(kind) = column.sensitivity {
+        notes.push(format!("{} data", kind.as_str()));
+    }
     if let Some(expr) = &column.derived_expr {
         notes.push(format!("derived: {}", expr.display()));
     }
