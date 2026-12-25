@@ -9,14 +9,14 @@ import shared.protocol
 // token is valid. No app use case writes a protocol row.
 
 entity Post "Post" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   status: Enum(draft "Draft", published "Published", deleted "Deleted") @default(draft)
   edited_at: DateTime @null
 }
 
 // A member's like of a post; withdrawing it keeps the row, and liking again reuses it.
 entity Like "Like" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   status: Enum(active "Liked", withdrawn "Withdrawn") @default(active) @end(withdrawn)
 }
 

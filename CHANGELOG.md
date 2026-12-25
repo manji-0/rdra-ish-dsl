@@ -128,8 +128,16 @@
   `order_id: Int @pk` on an `N:1` key is `Unique_Line_order_id`. It used to be left out without a
   word (`nothing to check`). A model whose use cases can create two rows with one key now fails;
   guard each use case that writes the key, such as with `.none(Booking.slot == am)` on the parent
-  it binds, or relate the row `1:1` when its key is its parent's. A key with a number or a
-  `String` is still left to the database.
+  it binds, or relate the row `1:1` when its key is its parent's. A key with a
+  `String`, or a number other than below, is still left to the database.
+- `verify` checks a primary key with a number or a date that every use case that creates the row
+  sets to a literal, and names a set with a `@generated` column as `issued by @generated, taken as
+  unique:` (`"reason": "issued"` in `unchecked_sets`). `sets(Open, Ledger.id == 1)` used to print
+  `ok` though each run of `Open` makes a row with the key 1: such a model now fails; let the
+  database issue the key with `@generated(identity)`, or guard the use case.
+- A `@unique` number or date that has no `@default` and that some use case creates a row without
+  setting gives no rule, and is listed under `left to the database:`. When another rule read the
+  column, every new row counted as 0, and `verify` reported a clash that no guard could prevent.
 - `verify` checks a `@unique` set on an entity with a `@soft_delete` column among the live rows,
   as the partial index of the SQL export does, and a `@unique` variation column that no rule
   names. Both used to be left out without a word, so a model that can hold two such rows now

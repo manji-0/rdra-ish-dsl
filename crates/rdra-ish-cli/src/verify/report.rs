@@ -4,7 +4,7 @@ use super::json::VerifyJsonReport;
 use super::native::{Native, Natives};
 use crate::state_findings::{Finding, TraceSource};
 use rdra_ish_core::lifecycle::{
-    BoundsLine, Scope, Selection, Target, TransitionSystem, UncheckedSet,
+    BoundsLine, Scope, Selection, Target, TransitionSystem, UncheckedReason, UncheckedSet,
 };
 use rdra_ish_core::{ResolvedProgram, SemanticModel};
 use std::time::Duration;
@@ -107,9 +107,18 @@ pub(super) fn print_plan(
     }
 }
 
-/// The declared unique sets and primary keys that give no rule, one line for each reason:
+/// The declared unique sets and primary keys that give no rule: the ones whose rows are issued a
+/// value on one line, and the others under a count, one line for each reason:
 /// `  <reason>: @unique(email) of Member; @pk(id) of Member, Order`.
 pub(super) fn print_unchecked(sets: &[UncheckedSet]) {
+    let (issued, sets): (Vec<_>, Vec<_>) =
+        (sets.iter()).partition(|s| s.reason == UncheckedReason::Issued);
+    if !issued.is_empty() {
+        println!(
+            "issued by @generated, taken as unique: {}",
+            grouped(&issued)
+        );
+    }
     if sets.is_empty() {
         return;
     }
@@ -118,22 +127,31 @@ pub(super) fn print_unchecked(sets: &[UncheckedSet]) {
         sets.len()
     );
     for same_reason in sets.chunk_by(|a, b| a.reason == b.reason) {
-        let groups: Vec<String> = same_reason
-            .chunk_by(|a, b| (a.kind, &a.columns, &a.filter) == (b.kind, &b.columns, &b.filter))
-            .map(|g| {
-                let entities: Vec<&str> = g.iter().map(|s| s.entity.as_str()).collect();
-                let filter = (g[0].filter.as_ref())
-                    .map_or(String::new(), |filter| format!(" where {filter}"));
-                format!(
-                    "{}({}){filter} of {}",
-                    g[0].kind.annotation(),
-                    g[0].columns.join(", "),
-                    entities.join(", ")
-                )
-            })
-            .collect();
-        println!("  {}: {}", same_reason[0].reason.text(), groups.join("; "));
+        println!(
+            "  {}: {}",
+            same_reason[0].reason.text(),
+            grouped(same_reason)
+        );
     }
+}
+
+/// `@unique(email) of Member; @pk(id) of Member, Order`.
+fn grouped(sets: &[&UncheckedSet]) -> String {
+    let groups: Vec<String> = sets
+        .chunk_by(|a, b| (a.kind, &a.columns, &a.filter) == (b.kind, &b.columns, &b.filter))
+        .map(|g| {
+            let entities: Vec<&str> = g.iter().map(|s| s.entity.as_str()).collect();
+            let filter =
+                (g[0].filter.as_ref()).map_or(String::new(), |filter| format!(" where {filter}"));
+            format!(
+                "{}({}){filter} of {}",
+                g[0].kind.annotation(),
+                g[0].columns.join(", "),
+                entities.join(", ")
+            )
+        })
+        .collect();
+    groups.join("; ")
 }
 
 /// What the native checker decided of the `always`, `eventually`, and `leads_to` properties.

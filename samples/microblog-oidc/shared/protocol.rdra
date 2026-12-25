@@ -16,13 +16,13 @@ module shared.protocol
 // Microblog member account. The model keeps no column of it: it only joins the member's
 // session to the member's posts and likes.
 entity MemberAccount "Member account" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
 }
 
 // The RP's session for the member (Core §3.1.2.1 sends the browser away and §3.1.2.5 brings
 // it back with a code).
 entity AppSession "Microblog session" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   status: Enum(anonymous "Signed out", authorizing "Waiting for the OP", authenticated "Signed in", token_expired "Access token expired", refreshing "Refreshing the tokens", logged_out "Signed out, tokens not yet revoked") @default(anonymous) @index
 }
 
@@ -32,21 +32,21 @@ relate(AppSession, MemberAccount, 1:1)
 // token, and the refresh token hang off it (RFC 6749 §4.1.2: tokens "issued based on that
 // authorization code"). It has no column of its own.
 entity Grant "Authorization grant at the OP" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
 }
 
 relate(Grant, AppSession, 1:1)
 
 // RFC 6749 §4.1.2: short-lived and single use. A new sign-in issues a new code in the slot.
 entity AuthorizationCode "Authorization code" @per(Grant) {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   status: Enum(issued "Issued", redeemed "Redeemed", expired "Expired") @index
 }
 
 // RFC 6749 §1.4. The row is the access token most recently issued under the grant: a refresh
 // or a new sign-in replaces it with a fresh, valid one.
 entity AccessToken "Access token" @per(Grant) {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   status: Enum(valid "Valid", expired "Expired", revoked "Revoked") @index
 }
 
@@ -54,6 +54,6 @@ entity AccessToken "Access token" @per(Grant) {
 // the value the RP holds and records that an older value exists (`rotated`); an older value
 // coming back revokes the family.
 entity RefreshToken "Refresh token (rotation family)" @per(Grant) {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   status: Enum(active "Active, never rotated", rotated "Active, rotated", revoked "Revoked")
 }

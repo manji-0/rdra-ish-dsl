@@ -66,14 +66,14 @@ variation CibaDeliveryMode "CIBA token delivery mode" {
 
 // Core §2: "sub" is a locally unique identifier for the End-User at the issuer.
 entity UserAccount "End-User account" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   subject: String @unique @label("sub")
   mfa_enrolled: Bool @default(false)
 }
 
 // OpenID Connect Dynamic Client Registration 1.0 §2 client metadata.
 entity Client "Registered client" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   client_id: String @unique
   client_type: ClientType
   auth_method: ClientAuthMethod
@@ -86,7 +86,7 @@ entity Client "Registered client" {
 // OpenID Connect Discovery 1.0 §3 jwks_uri. A key is published before it signs, so RPs have
 // cached it, and stays published after it stops signing, until the ID Tokens it signed expire.
 entity SigningKey "ID Token signing key" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   kid: String @unique
   status: Enum(published "Published, not yet signing", active "Signing", retired "Retired") @default(published) @index
 }
@@ -96,7 +96,7 @@ entity SigningKey "ID Token signing key" {
 // OpenID Connect Session Management 1.0 §1: the OP's login session with the user agent.
 // Back-Channel Logout 1.0 §2.1 "sid" names it.
 entity OpSession "OP session" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   sid: String @unique
   status: Enum(authenticated "Authenticated", logged_out "Logged out", expired "Expired") @default(authenticated) @index
   // Core §2 "acr" and "amr": the model keeps whether a second factor was used.
@@ -107,14 +107,14 @@ entity OpSession "OP session" {
 
 // Core §3.1.2.4: the OP obtains the End-User's consent, and may remember it.
 entity Consent "Consent" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   status: Enum(granted "Granted", withdrawn "Withdrawn") @default(granted)
 }
 
 // Core §3.1.2.1 Authentication Request, kept from its arrival to the response: the protocol
 // parameters the response depends on.
 entity AuthorizationRequest "Authentication request" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   response_type: ResponseType
   pkce: PkceMethod
   nonce: String @null
@@ -128,7 +128,7 @@ entity AuthorizationRequest "Authentication request" {
 // authenticated. The model keeps it apart from the request so that each row has few
 // combinations to explore (README).
 entity Interaction "Login interaction" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   prompt: Prompt
   acr: AcrRequest
   // By a login page, or by the existing OP session (single sign-on).
@@ -141,7 +141,7 @@ entity Interaction "Login interaction" {
 // RFC 6749 §4.1.2 asks the OP to revoke "all tokens previously issued based on that
 // authorization code" when a code is replayed, so the tokens hang off one grant.
 entity Grant "Authorization grant" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   flow: Enum(code "Authorization Code", implicit "Implicit", hybrid "Hybrid")
   status: Enum(active "Active", revoked "Revoked") @default(active)
   last_refreshed_at: DateTime @null
@@ -149,14 +149,14 @@ entity Grant "Authorization grant" {
 
 // RFC 6749 §4.1.2: short-lived and single use.
 entity AuthorizationCode "Authorization code" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   status: Enum(issued "Issued", redeemed "Redeemed", expired "Expired", replayed "Replay detected") @default(issued) @index
 }
 
 // RFC 6749 §1.4. The row is the access token most recently issued under a grant: a refresh
 // replaces it.
 entity AccessToken "Access token" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   status: Enum(active "Active", expired "Expired", revoked "Revoked") @default(active) @index @end(expired, revoked)
 }
 
@@ -164,14 +164,14 @@ entity AccessToken "Access token" {
 // active one when an old one comes back. The row is the token family: a rotation replaces its
 // value and keeps it usable; the reuse of a replaced value revokes it.
 entity RefreshToken "Refresh token (rotation family)" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   status: Enum(active "Active, never rotated", rotated "Active, rotated", expired "Expired", revoked "Revoked") @default(active) @index
 }
 
 // Core §2 ID Token. The OP keeps a record of each one it signs, for the audit trail and for
 // id_token_hint (OpenID Connect RP-Initiated Logout 1.0 §2).
 entity IdToken "ID Token" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   nonce: String @null
   auth_time: DateTime
   acr: String @null
@@ -182,14 +182,14 @@ entity IdToken "ID Token" {
 
 // RFC 8628 §3.2: the device_code and user_code pair.
 entity DeviceAuthorization "Device authorization" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   user_code: String @unique
   status: Enum(pending "Pending", approved "Approved", denied "Denied", expired "Expired", redeemed "Redeemed") @default(pending) @index
 }
 
 // CIBA Core 1.0 §7: the backchannel authentication request and its auth_req_id.
 entity BackchannelRequest "Backchannel authentication request" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   delivery_mode: CibaDeliveryMode
   status: Enum(pending "Pending", approved "Approved", denied "Denied", expired "Expired", notified "Ping sent", redeemed "Tokens issued", pushed "Tokens pushed") @default(pending) @index
 }
@@ -198,7 +198,7 @@ entity BackchannelRequest "Backchannel authentication request" {
 
 // Back-Channel Logout 1.0 §2.5: one Logout Token per RP that the session signed in to.
 entity LogoutNotice "Backchannel logout notice" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   status: Enum(pending "Pending", delivered "Delivered", failed "Failed") @default(pending)
 }
 

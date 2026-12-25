@@ -701,7 +701,10 @@ impl Builder<'_> {
                         Site::new(ModelRef::Relation(fk.relation), &fk.site)
                     }
                 };
-                let Some(vars) = self.unique_set_vars(ek, e, &columns) else {
+                let unset = model.issues_one_of(ek, &columns)
+                    || (created && !self.unset_numbers(ek, e, &columns).is_empty());
+                let vars = self.unique_set_vars(ek, e, &columns);
+                let Some(vars) = vars.filter(|_| !unset) else {
                     let kind = match source {
                         None => UncheckedKind::PrimaryKey,
                         Some(_) => UncheckedKind::Unique,
@@ -751,6 +754,19 @@ impl Builder<'_> {
         }
     }
 
+    /// The numbers in `columns` that are the base value in a new row only because nothing says
+    /// what they are: the column has no default, and some use case that creates the row does not
+    /// set it. Two such rows agree in the lifecycle, which says nothing about the numbers they get.
+    fn unset_numbers(&self, ek: EntityKey, e: EntId, columns: &[String]) -> Vec<VarId> {
+        (self.model.entities[ek].columns.iter())
+            .filter(|c| columns.contains(&c.name) && c.default_val.is_none())
+            .filter_map(|c| Some((c, *self.col_var.get(&(e, c.name.clone()))?)))
+            .filter(|(_, v)| self.ts.vars[v.index()].domain == Domain::Int)
+            .filter(|(c, _)| !self.model.creators_write(ek, &c.name, |_| true))
+            .map(|(_, v)| v)
+            .collect()
+    }
+
     /// `Unique_{entity}_{columns}_where_{filter columns}` per `unique(...).where(...)`: as a
     /// `@unique` set, among the rows the filter holds for.
     fn filtered_uniques(&mut self, ek: EntityKey, e: EntId, created: bool) {
@@ -759,7 +775,17 @@ impl Builder<'_> {
             let columns = unique.column_names();
             let site = Site::new(ModelRef::DeclaredIndex(i), &unique.site);
             let reason = match self.unique_set_vars(ek, e, &columns) {
+                _ if model.issues_one_of(ek, &columns) => UncheckedReason::Issued,
                 None => self.unheld_reason(ek, &columns),
+                // A step that moves the row under the filter may set the number, so one that any
+                // step writes still counts.
+                Some(_)
+                    if created
+                        && (self.unset_numbers(ek, e, &columns).iter())
+                            .any(|v| !self.writes_any(&[*v])) =>
+                {
+                    self.unheld_reason(ek, &columns)
+                }
                 Some(vars) if !created && !self.writes_any(&vars) => {
                     UncheckedReason::RowsNotCreated
                 }
@@ -805,7 +831,7 @@ impl Builder<'_> {
     }
 
     /// Lists the primary key of `ek` when it is not a set `unique_columns` checks: it holds a
-    /// number or a `String`, or no use case creates the rows. A 1:1 key has a rule of its own,
+    /// number no creating use case sets or a `String`, or no use case creates the rows. A 1:1 key has a rule of its own,
     /// and a key over the columns of a `@unique` set is that set's.
     fn unchecked_key(&mut self, ek: EntityKey, created: bool) {
         let model = self.model;
@@ -829,8 +855,9 @@ impl Builder<'_> {
         self.unchecked(ek, UncheckedKind::PrimaryKey, key, reason);
     }
 
-    /// Why the lifecycle holds no value for `columns`: the first of a `String` column, a number
-    /// or a date, and a foreign key whose other columns the set leaves out.
+    /// Why the lifecycle holds no value for `columns`: the first of a column issued to each row,
+    /// a `String` column, a number or a date, and a foreign key whose other columns the set
+    /// leaves out.
     fn unheld_reason(&self, ek: EntityKey, columns: &[String]) -> UncheckedReason {
         let types = || {
             let declared = self.model.entities[ek].columns.iter();
@@ -849,7 +876,9 @@ impl Builder<'_> {
                     | ColumnType::DateTime
             )
         };
-        if types().any(|t| *t == ColumnType::String) {
+        if self.model.issues_one_of(ek, columns) {
+            UncheckedReason::Issued
+        } else if types().any(|t| *t == ColumnType::String) {
             UncheckedReason::StringColumn
         } else if types().any(numeric) {
             UncheckedReason::UnreadNumber

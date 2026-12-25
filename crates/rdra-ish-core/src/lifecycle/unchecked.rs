@@ -27,14 +27,18 @@ pub enum UncheckedKind {
 pub enum UncheckedReason {
     /// A `String` column: the lifecycle holds no value of it, or null and present alone.
     StringColumn,
-    /// A number or a date in a primary key: a created row starts at the column's base value.
+    /// A number or a date in a primary key that some creating use case sets to no literal: a
+    /// created row starts at the column's base value.
     KeyNumber,
-    /// A number or a date in a `@unique` set that nothing compares or sets.
+    /// A number or a date in a `@unique` set that nothing compares or sets, or that has no
+    /// default and some creating use case does not set.
     UnreadNumber,
     /// Some but not all columns of a composite foreign key, which the lifecycle holds whole.
     PartOfKey,
     /// Rows no use case creates, whose set no use case writes.
     RowsNotCreated,
+    /// A `@generated` column no use case sets: each new row gets a value of its own.
+    Issued,
 }
 
 impl UncheckedKind {
@@ -53,9 +57,12 @@ impl UncheckedReason {
             UncheckedReason::KeyNumber => {
                 "the model does not say which number or date a new row's key gets"
             }
-            UncheckedReason::UnreadNumber => "no rule or use case gives the number or date a value",
+            UncheckedReason::UnreadNumber => {
+                "the model does not say which number or date a new row gets"
+            }
             UncheckedReason::PartOfKey => "the set holds only some columns of a foreign key",
             UncheckedReason::RowsNotCreated => "no use case creates the rows or writes the set",
+            UncheckedReason::Issued => "each new row is issued its own value",
         }
     }
 }

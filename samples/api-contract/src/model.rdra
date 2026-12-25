@@ -32,7 +32,7 @@ dto ApiErrorResponse "API Error Response" {
 system StoreAdminSystem "Store Admin System"
 
 entity Store "Store" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   code: String @unique
   organization_id: Int
 }

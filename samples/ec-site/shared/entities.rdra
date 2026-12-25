@@ -8,13 +8,13 @@ variation PaymentMethod "Payment Method" {
 
 // ── Products / Catalog ───────────────────────────────────
 entity Category "Category" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   name: String
   slug: String @unique
 }
 
 entity Product "Product" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   sku: String @unique
   name: String
   description: String @null
@@ -25,14 +25,14 @@ entity Product "Product" {
 
 // ── Customers ────────────────────────────────────────────
 entity CustomerAccount "Customer Account" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   email: String @unique
   name: String
   created_at: DateTime
 }
 
 entity ShippingAddress "Shipping Address" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   postal_code: String
   prefecture: String
   city: String
@@ -42,18 +42,18 @@ entity ShippingAddress "Shipping Address" {
 
 // ── Cart ──────────────────────────────────────────────────
 entity Cart "Cart" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   created_at: DateTime
 }
 
 entity CartItem "Cart Item" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   qty: Int
 }
 
 // ── Orders ───────────────────────────────────────────────
 entity Order "Order" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   total: Money
   tax: Money
   status: Enum(pending, awaiting_capture, paid, shipped, delivered, cancelled) @default(pending)
@@ -62,14 +62,14 @@ entity Order "Order" {
 }
 
 entity OrderLine "Order Line" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   qty: Int
   unit_price: Decimal
 }
 
 // ── Payment ──────────────────────────────────────────────
 entity Payment "Payment" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   amount: Money
   method: PaymentMethod @default(credit_card)
   status: Enum(pending, authorized, captured, failed, refunded) @default(pending)

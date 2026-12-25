@@ -37,14 +37,14 @@ variation RewardOccasion "相当の利益の時期" {
 
 // Masters. No use case creates them.
 entity Employee "従業者" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   employee_no: String @unique
   name: String
   department: String
 }
 
 entity PatentFirm "特許事務所" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   name: String
   // 得意な技術分野、外国出願への対応の可否、所属弁理士数 are criteria for choosing a firm
   // (keiyakuwatch-chizaibu-gyomu.md:147, 〔まとめ〕).
@@ -61,7 +61,7 @@ entity PatentFirm "特許事務所" {
 // (jpo-tetuzuki-02-21-genmen.txt:103-105) and half the 特許料 of years 1-10
 // (egov-tokkyohou-shikourei-335CO0000000016.txt:209).
 entity FeeSchedule "料金表" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   filing_fee: Money
   exam_request_base: Money
   exam_request_per_claim: Money
@@ -78,7 +78,7 @@ entity FeeSchedule "料金表" {
 // (niigata-u-2023-hatsumei-flowchart.txt:129) the committee decides whether to file. Keeping an
 // invention as know-how instead of filing is the model's assumption: no source names it.
 entity InventionDisclosure "発明届出" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   title: String
   category: InventionCategory
   submitted_on: Date
@@ -91,7 +91,7 @@ entity InventionDisclosure "発明届出" {
 // 明細書の作成を特許事務所へ依頼し、納品された出願書類を評価する (keiyakuwatch-chizaibu-gyomu.md:147-148,
 // 〔まとめ〕), checking it with the inventor (:152); 明細書作成内容確認 (niigata-u-2023-hatsumei-flowchart.txt:226).
 entity DraftingOrder "出願依頼" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   requested_on: Date
   status: Enum(requested "依頼済", drafted "原稿受領", revising "修正依頼中", approved "出願承認済", filed "出願済") @default(requested)
   inventor_checked: Bool
@@ -104,7 +104,7 @@ entity DraftingOrder "出願依頼" {
 // application stays `examining` from the request to the decision, and the response states are
 // not multiplied by every fee and publication column (see README).
 entity PatentApplication "特許出願" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   application_no: String
   filed_on: Date
   claim_count: Int
@@ -123,7 +123,7 @@ entity PatentApplication "特許出願" {
 // within 一年 before (egov-tokkyohou-334AC0000000121.txt:541), as its base. The later application is
 // filed like any other and is not linked here; the base is marked by PatentApplication.priority_base.
 entity PriorityClaim "国内優先権の主張" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   claimed_on: Date
 }
 
@@ -131,14 +131,14 @@ entity PriorityClaim "国内優先権の主張" {
 // first 拒絶査定謄本 (egov-tokkyohou-334AC0000000121.txt:610, :612, :614). The new application has its
 // own 審査請求 period of 30 days (:682); the model records only the filing.
 entity DivisionalFiling "分割出願" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   filed_on: Date
 }
 
 // 拒絶理由通知 with a 相当の期間 for the 意見書 (egov-tokkyohou-334AC0000000121.txt:731). Each 最初の
 // 拒絶理由通知 is a record; a 最後の拒絶理由通知 reopens the record it follows (the model's assumption).
 entity OfficeAction "拒絶理由通知" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   dispatched_on: Date
   kind: Enum(first "最初", final "最後") @default(first)
   status: Enum(open "応答期間中", drafted "応答案作成済", overdue "期間経過（延長請求可）", answered "応答済", lapsed "応答なしで期間満了", closed "案件終了") @default(open)
@@ -153,7 +153,7 @@ entity OfficeAction "拒絶理由通知" {
 // (:1553), within 2 months and at most 1 year after the late-payment period
 // (egov-tokkyohou-shikoukisoku-335M50000400010.txt:1824-1825).
 entity Patent "特許権" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   patent_no: String
   registered_on: Date
   status: Enum(in_force "存続中", grace "追納期間中", lapsed "消滅（特許料の不納）", abandoned "放棄", expired "存続期間満了") @default(in_force)
@@ -168,7 +168,7 @@ entity Patent "特許権" {
 // 相当の利益 (egov-tokkyohou-334AC0000000121.txt:382), set by a standard reached through 協議, 開示, and
 // 意見の聴取 (:384; jlt-shokumu-hatsumei-shishin.md:39, :41, :43).
 entity InventorReward "相当の利益" {
-  id: Int @pk
+  id: Int @pk @generated(identity)
   occasion: RewardOccasion
   amount: Money
   status: Enum(decided "決定", notified "通知済", objected "意見の申出あり", paid "支払済") @default(decided)
