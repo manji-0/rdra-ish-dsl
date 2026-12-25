@@ -107,11 +107,12 @@ pub(crate) fn run(inputs: &[PathBuf], lang: CodegenLang, into: Option<&Path>) ->
         );
     }
 
-    let base = path.parent().unwrap_or(Path::new("."));
+    // Resolved as `service` is: the manifest may be named through a link or a Windows short name.
+    let base = absolute(path.parent().unwrap_or(Path::new(".")))?;
     let keys = (layout.files.iter().copied()).chain([("skeletons", layout.skeletons)]);
     let mut table = format!("[code.{}]\n", layout.table);
     for (key, file) in keys {
-        let value = quoted(&relative(base, &service.join(file)));
+        let value = quoted(&relative(&base, &service.join(file)));
         table.push_str(&format!("{key} = {value}\n"));
     }
     // The service runs from the start; the stores move to a real database later.

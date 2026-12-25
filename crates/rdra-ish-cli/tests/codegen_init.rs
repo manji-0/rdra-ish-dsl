@@ -97,6 +97,32 @@ fn init_adds_to_the_manifest_that_is_there() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The paths stay short where the model is named through a link, as on Windows through the short
+/// name of a directory (`RUNNER~1`): the manifest's directory is resolved as the service's is.
+#[cfg(unix)]
+#[test]
+fn init_resolves_a_linked_manifest_directory() {
+    let dir = project("linked", "Cargo.toml");
+    std::fs::write(dir.join("rdra.toml"), "[model]\nname = \"m\"\n").unwrap();
+    let link = dir.with_extension("link");
+    let _ = std::fs::remove_file(&link);
+    std::os::unix::fs::symlink(&dir, &link).unwrap();
+    let init = Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
+        .arg("codegen")
+        .arg(link.join("model"))
+        .args(["--init", "rust"])
+        .output()
+        .expect("runs rdra-ish");
+    assert!(init.status.success(), "{}", text(&init.stderr));
+    let manifest = std::fs::read_to_string(dir.join("rdra.toml")).unwrap();
+    assert!(
+        manifest.contains("\ndomain = \"src/domain.rs\"\n"),
+        "{manifest}"
+    );
+    let _ = std::fs::remove_file(&link);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// It writes nothing where it does not know the service's directory, or where `--code` would
 /// overwrite a file of the project's.
 #[test]
