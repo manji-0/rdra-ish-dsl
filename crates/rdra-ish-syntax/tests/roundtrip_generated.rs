@@ -481,13 +481,12 @@ impl Gen {
             15 => Annotation::End(self.names()),
             16 => Annotation::DefaultCall(self.rng.pick(&["now", "uuid"]).to_string()),
             17 => Annotation::Generated(self.rng.pick(&["identity", "uuid", "ulid"]).to_string()),
-            _ => {
-                if self.rng.coin() {
-                    Annotation::OnUpdate("now".into())
-                } else {
-                    Annotation::Version
-                }
-            }
+            _ => match self.rng.below(4) {
+                0 => Annotation::Personal,
+                1 => Annotation::Secret,
+                2 => Annotation::OnUpdate("now".into()),
+                _ => Annotation::Version,
+            },
         };
         self.cover.hit(match &a {
             Annotation::Pk | Annotation::PkComposite(_) => "ann:pk",

@@ -3221,54 +3221,54 @@ erDiagram
 
 <details><summary>エンティティの列の一覧</summary>
 
-| entity_id | entity_label | column_name | column_type | is_pk | is_unique | is_indexed | is_fk | fk_target | fk_optional | fk_on_delete | fk_on_update | is_nullable | default_val | check_constraints | is_soft_delete | is_history | is_tenant_scope | derived_expr |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Claim | 保険金請求 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| Claim | 保険金請求 | completed_on | Date | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |
-| Claim | 保険金請求 | status | Enum | false | false | true | false |  | false |  |  | false | guided |  | false | false | false |  |
-| Claim | 保険金請求 | period | Enum | false | false | true | false |  | false |  |  | false | not_started |  | false | false | false |  |
-| Claim | 保険金請求 | extension | ExtensionReason | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| Claim | 保険金請求 | grade_explained | Bool | false | false | false | false |  | false |  |  | false | false |  | false | false | false |  |
-| Claim | 保険金請求 | fraud_suspected | Bool | false | false | false | false |  | false |  |  | false | false |  | false | false | false |  |
-| Claim | 保険金請求 | senior_approved | Bool | false | false | false | false |  | false |  |  | false | false |  | false | false | false |  |
-| Claim | 保険金請求 | reason_explained | Bool | false | false | false | false |  | false |  |  | false | false |  | false | false | false |  |
-| Claim | 保険金請求 | late_interest_due | Bool | false | false | false | false |  | false |  |  | false | false |  | false | false | false |  |
-| Claim | 保険金請求 | claimcase_id | Int | false | false | false | true | ClaimCase | false |  |  | false |  |  | false | false | false |  |
-| ClaimCase | 事故案件（担保種目ごと） | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| ClaimCase | 事故案件（担保種目ごと） | accident_at | DateTime | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| ClaimCase | 事故案件（担保種目ごと） | coverage | Coverage | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| ClaimCase | 事故案件（担保種目ごと） | status | Enum | false | false | false | false |  | false |  |  | false | received |  | false | false | false |  |
-| ClaimCase | 事故案件（担保種目ごと） | liability | Enum | false | false | false | false |  | false |  |  | false | undetermined |  | false | false | false |  |
-| Complaint | 苦情・紛争 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| Complaint | 苦情・紛争 | proposal | AdrProposal | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| Complaint | 苦情・紛争 | status | Enum | false | false | false | false |  | false |  |  | false | received |  | false | false | false |  |
-| Complaint | 苦情・紛争 | adr_guided | Bool | false | false | false | false |  | false |  |  | false | false |  | false | false | false |  |
-| Complaint | 苦情・紛争 | claimcase_id | Int | false | false | false | true | ClaimCase | false |  |  | false |  |  | false | false | false |  |
-| Investigation | 損害調査 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| Investigation | 損害調査 | method | SurveyMethod | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| Investigation | 損害調査 | status | Enum | false | false | false | false |  | false |  |  | false | requested |  | false | false | false |  |
-| Investigation | 損害調査 | claimcase_id | Int | false | true | false | true | ClaimCase | false |  |  | false |  |  | false | false | false |  |
-| JibaisekiSurvey | 自賠責損害調査 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| JibaisekiSurvey | 自賠責損害調査 | status | Enum | false | false | false | false |  | false |  |  | false | sent |  | false | false | false |  |
-| JibaisekiSurvey | 自賠責損害調査 | claimcase_id | Int | false | false | false | true | ClaimCase | false |  |  | false |  |  | false | false | false |  |
-| Payment | 保険金の支払 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| Payment | 保険金の支払 | payee | Payee | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| Payment | 保険金の支払 | status | Enum | false | false | false | false |  | false |  |  | false | instructed |  | false | false | false |  |
-| Payment | 保険金の支払 | late_interest | Bool | false | false | false | false |  | false |  |  | false | false |  | false | false | false |  |
-| Payment | 保険金の支払 | claim_id | Int | false | true | false | true | Claim | false |  |  | false |  |  | false | false | false |  |
-| RepairEstimate | 修理見積 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| RepairEstimate | 修理見積 | amount | Money | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| RepairEstimate | 修理見積 | status | Enum | false | false | false | false |  | false |  |  | false | submitted |  | false | false | false |  |
-| RepairEstimate | 修理見積 | approved | Bool | false | false | false | false |  | false |  |  | false | false |  | false | false | false |  |
-| RepairEstimate | 修理見積 | claimcase_id | Int | false | false | false | true | ClaimCase | false |  |  | false |  |  | false | false | false |  |
-| Settlement | 示談（示談代行） | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| Settlement | 示談（示談代行） | status | Enum | false | false | false | false |  | false |  |  | false | consent_pending |  | false | false | false |  |
-| Settlement | 示談（示談代行） | insured_consent | Bool | false | false | false | false |  | false |  |  | false | false |  | false | false | false |  |
-| Settlement | 示談（示談代行） | victim_consent | Bool | false | false | false | false |  | false |  |  | false | false |  | false | false | false |  |
-| Settlement | 示談（示談代行） | claimcase_id | Int | false | true | false | true | ClaimCase | false |  |  | false |  |  | false | false | false |  |
-| Subrogation | 求償（請求権代位） | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| Subrogation | 求償（請求権代位） | status | Enum | false | false | true | false |  | false |  |  | false | open |  | false | false | false |  |
-| Subrogation | 求償（請求権代位） | claim_id | Int | false | true | false | true | Claim | false |  |  | false |  |  | false | false | false |  |
+| entity_id | entity_label | column_name | column_type | is_pk | is_unique | is_indexed | is_fk | fk_target | fk_optional | fk_on_delete | fk_on_update | is_nullable | default_val | check_constraints | is_soft_delete | is_history | is_tenant_scope | derived_expr | sensitivity |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Claim | 保険金請求 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| Claim | 保険金請求 | completed_on | Date | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |  |
+| Claim | 保険金請求 | status | Enum | false | false | true | false |  | false |  |  | false | guided |  | false | false | false |  |  |
+| Claim | 保険金請求 | period | Enum | false | false | true | false |  | false |  |  | false | not_started |  | false | false | false |  |  |
+| Claim | 保険金請求 | extension | ExtensionReason | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| Claim | 保険金請求 | grade_explained | Bool | false | false | false | false |  | false |  |  | false | false |  | false | false | false |  |  |
+| Claim | 保険金請求 | fraud_suspected | Bool | false | false | false | false |  | false |  |  | false | false |  | false | false | false |  |  |
+| Claim | 保険金請求 | senior_approved | Bool | false | false | false | false |  | false |  |  | false | false |  | false | false | false |  |  |
+| Claim | 保険金請求 | reason_explained | Bool | false | false | false | false |  | false |  |  | false | false |  | false | false | false |  |  |
+| Claim | 保険金請求 | late_interest_due | Bool | false | false | false | false |  | false |  |  | false | false |  | false | false | false |  |  |
+| Claim | 保険金請求 | claimcase_id | Int | false | false | false | true | ClaimCase | false |  |  | false |  |  | false | false | false |  |  |
+| ClaimCase | 事故案件（担保種目ごと） | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| ClaimCase | 事故案件（担保種目ごと） | accident_at | DateTime | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| ClaimCase | 事故案件（担保種目ごと） | coverage | Coverage | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| ClaimCase | 事故案件（担保種目ごと） | status | Enum | false | false | false | false |  | false |  |  | false | received |  | false | false | false |  |  |
+| ClaimCase | 事故案件（担保種目ごと） | liability | Enum | false | false | false | false |  | false |  |  | false | undetermined |  | false | false | false |  |  |
+| Complaint | 苦情・紛争 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| Complaint | 苦情・紛争 | proposal | AdrProposal | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| Complaint | 苦情・紛争 | status | Enum | false | false | false | false |  | false |  |  | false | received |  | false | false | false |  |  |
+| Complaint | 苦情・紛争 | adr_guided | Bool | false | false | false | false |  | false |  |  | false | false |  | false | false | false |  |  |
+| Complaint | 苦情・紛争 | claimcase_id | Int | false | false | false | true | ClaimCase | false |  |  | false |  |  | false | false | false |  |  |
+| Investigation | 損害調査 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| Investigation | 損害調査 | method | SurveyMethod | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| Investigation | 損害調査 | status | Enum | false | false | false | false |  | false |  |  | false | requested |  | false | false | false |  |  |
+| Investigation | 損害調査 | claimcase_id | Int | false | true | false | true | ClaimCase | false |  |  | false |  |  | false | false | false |  |  |
+| JibaisekiSurvey | 自賠責損害調査 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| JibaisekiSurvey | 自賠責損害調査 | status | Enum | false | false | false | false |  | false |  |  | false | sent |  | false | false | false |  |  |
+| JibaisekiSurvey | 自賠責損害調査 | claimcase_id | Int | false | false | false | true | ClaimCase | false |  |  | false |  |  | false | false | false |  |  |
+| Payment | 保険金の支払 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| Payment | 保険金の支払 | payee | Payee | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| Payment | 保険金の支払 | status | Enum | false | false | false | false |  | false |  |  | false | instructed |  | false | false | false |  |  |
+| Payment | 保険金の支払 | late_interest | Bool | false | false | false | false |  | false |  |  | false | false |  | false | false | false |  |  |
+| Payment | 保険金の支払 | claim_id | Int | false | true | false | true | Claim | false |  |  | false |  |  | false | false | false |  |  |
+| RepairEstimate | 修理見積 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| RepairEstimate | 修理見積 | amount | Money | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| RepairEstimate | 修理見積 | status | Enum | false | false | false | false |  | false |  |  | false | submitted |  | false | false | false |  |  |
+| RepairEstimate | 修理見積 | approved | Bool | false | false | false | false |  | false |  |  | false | false |  | false | false | false |  |  |
+| RepairEstimate | 修理見積 | claimcase_id | Int | false | false | false | true | ClaimCase | false |  |  | false |  |  | false | false | false |  |  |
+| Settlement | 示談（示談代行） | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| Settlement | 示談（示談代行） | status | Enum | false | false | false | false |  | false |  |  | false | consent_pending |  | false | false | false |  |  |
+| Settlement | 示談（示談代行） | insured_consent | Bool | false | false | false | false |  | false |  |  | false | false |  | false | false | false |  |  |
+| Settlement | 示談（示談代行） | victim_consent | Bool | false | false | false | false |  | false |  |  | false | false |  | false | false | false |  |  |
+| Settlement | 示談（示談代行） | claimcase_id | Int | false | true | false | true | ClaimCase | false |  |  | false |  |  | false | false | false |  |  |
+| Subrogation | 求償（請求権代位） | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| Subrogation | 求償（請求権代位） | status | Enum | false | false | true | false |  | false |  |  | false | open |  | false | false | false |  |  |
+| Subrogation | 求償（請求権代位） | claim_id | Int | false | true | false | true | Claim | false |  |  | false |  |  | false | false | false |  |  |
 
 </details>
 

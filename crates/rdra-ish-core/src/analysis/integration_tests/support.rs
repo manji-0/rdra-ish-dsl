@@ -39,6 +39,7 @@ pub(super) fn model_column(name: &str, col_type: ColumnType) -> ModelColumn {
         is_soft_delete: false,
         is_history: false,
         is_tenant_scope: false,
+        sensitivity: None,
         derived_expr: None,
         value_labels: Vec::new(),
         end_values: Vec::new(),

@@ -3237,60 +3237,60 @@ erDiagram
 
 <details><summary>エンティティの列の一覧</summary>
 
-| entity_id | entity_label | column_name | column_type | is_pk | is_unique | is_indexed | is_fk | fk_target | fk_optional | fk_on_delete | fk_on_update | is_nullable | default_val | check_constraints | is_soft_delete | is_history | is_tenant_scope | derived_expr |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| BusinessNotification | 営業届 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| BusinessNotification | 営業届 | business_type | NotifiedBusinessType | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| BusinessNotification | 営業届 | channel | SubmissionChannel | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| BusinessNotification | 営業届 | status | Enum | false | false | false | false |  | false |  |  | false | submitted |  | false | false | false |  |
-| BusinessPermit | 営業許可 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| BusinessPermit | 営業許可 | permit_no | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| BusinessPermit | 営業許可 | business_type | PermitBusinessType | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| BusinessPermit | 営業許可 | valid_until | Date | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| BusinessPermit | 営業許可 | status | Enum | false | false | true | false |  | false |  |  | false | valid |  | false | false | false |  |
-| BusinessPermit | 営業許可 | operating | Bool | false | false | false | false |  | false |  |  | false | false |  | false | false | false |  |
-| BusinessPermit | 営業許可 | certificate_issued | Bool | false | false | false | false |  | false |  |  | false | false |  | false | false | false |  |
-| BusinessPermit | 営業許可 | hygiene_manager_appointed | Bool | false | false | false | false |  | false |  |  | false | false |  | false | false | false |  |
-| BusinessPermit | 営業許可 | permitapplication_id | Int | false | true | false | true | PermitApplication | false |  |  | false |  |  | false | false | false |  |
-| ChangeNotice | 変更届 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| ChangeNotice | 変更届 | status | Enum | false | false | false | false |  | false |  |  | false | received |  | false | false | false |  |
-| ChangeNotice | 変更届 | businesspermit_id | Int | false | false | false | true | BusinessPermit | false |  |  | false |  |  | false | false | false |  |
-| Consultation | 事前相談 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| Consultation | 事前相談 | business_type | BusinessType | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| Consultation | 事前相談 | status | Enum | false | false | false | false |  | false |  |  | false | open |  | false | false | false |  |
-| Disposition | 不利益処分 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| Disposition | 不利益処分 | kind | DispositionKind | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| Disposition | 不利益処分 | procedure | OpinionProcedure | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| Disposition | 不利益処分 | status | Enum | false | false | true | false |  | false |  |  | false | proposed |  | false | false | false |  |
-| Disposition | 不利益処分 | reason_shown | Bool | false | false | false | false |  | false |  |  | false | false |  | false | false | false |  |
-| Disposition | 不利益処分 | publication | Enum | false | false | true | false |  | false |  |  | false | unpublished |  | false | false | false |  |
-| Disposition | 不利益処分 | businesspermit_id | Int | false | false | false | true | BusinessPermit | false |  |  | false |  |  | false | false | false |  |
-| FeeSchedule | 手数料表 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| FeeSchedule | 手数料表 | business_type | PermitBusinessType | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| FeeSchedule | 手数料表 | new_fee | Money | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| FeeSchedule | 手数料表 | renewal_fee | Money | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| Inspection | 施設検査 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| Inspection | 施設検査 | inspected_on | Date | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| Inspection | 施設検査 | status | Enum | false | false | false | false |  | false |  |  | false | scheduled |  | false | false | false |  |
-| Inspection | 施設検査 | permitapplication_id | Int | false | true | false | true | PermitApplication | false |  |  | false |  |  | false | false | false |  |
-| MonitoringPlan | 監視指導計画 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| MonitoringPlan | 監視指導計画 | fiscal_year | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| MonitoringPlan | 監視指導計画 | status | Enum | false | false | false | false |  | false |  |  | false | drafted |  | false | false | false |  |
-| PermitApplication | 営業許可申請 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| PermitApplication | 営業許可申請 | kind | ApplicationKind | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| PermitApplication | 営業許可申請 | channel | SubmissionChannel | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| PermitApplication | 営業許可申請 | business_type | PermitBusinessType | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| PermitApplication | 営業許可申請 | status | Enum | false | false | false | false |  | false |  |  | false | submitted |  | false | false | false |  |
-| PermitApplication | 営業許可申請 | fee_paid | Bool | false | false | false | false |  | false |  |  | false | false |  | false | false | false |  |
-| PermitApplication | 営業許可申請 | reason_shown | Bool | false | false | false | false |  | false |  |  | false | false |  | false | false | false |  |
-| PermitApplication | 営業許可申請 | renews_id | Int | false | false | false | true | BusinessPermit | true |  |  | true |  |  | false | false | false |  |
-| SiteVisit | 立入検査 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| SiteVisit | 立入検査 | status | Enum | false | false | false | false |  | false |  |  | false | planned |  | false | false | false |  |
-| SiteVisit | 立入検査 | monitoringplan_id | Int | false | false | false | true | MonitoringPlan | false |  |  | false |  |  | false | false | false |  |
-| SuccessionNotice | 地位承継届 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| SuccessionNotice | 地位承継届 | cause | SuccessionCause | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| SuccessionNotice | 地位承継届 | status | Enum | false | false | false | false |  | false |  |  | false | received |  | false | false | false |  |
-| SuccessionNotice | 地位承継届 | businesspermit_id | Int | false | false | false | true | BusinessPermit | false |  |  | false |  |  | false | false | false |  |
+| entity_id | entity_label | column_name | column_type | is_pk | is_unique | is_indexed | is_fk | fk_target | fk_optional | fk_on_delete | fk_on_update | is_nullable | default_val | check_constraints | is_soft_delete | is_history | is_tenant_scope | derived_expr | sensitivity |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| BusinessNotification | 営業届 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| BusinessNotification | 営業届 | business_type | NotifiedBusinessType | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| BusinessNotification | 営業届 | channel | SubmissionChannel | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| BusinessNotification | 営業届 | status | Enum | false | false | false | false |  | false |  |  | false | submitted |  | false | false | false |  |  |
+| BusinessPermit | 営業許可 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| BusinessPermit | 営業許可 | permit_no | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| BusinessPermit | 営業許可 | business_type | PermitBusinessType | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| BusinessPermit | 営業許可 | valid_until | Date | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| BusinessPermit | 営業許可 | status | Enum | false | false | true | false |  | false |  |  | false | valid |  | false | false | false |  |  |
+| BusinessPermit | 営業許可 | operating | Bool | false | false | false | false |  | false |  |  | false | false |  | false | false | false |  |  |
+| BusinessPermit | 営業許可 | certificate_issued | Bool | false | false | false | false |  | false |  |  | false | false |  | false | false | false |  |  |
+| BusinessPermit | 営業許可 | hygiene_manager_appointed | Bool | false | false | false | false |  | false |  |  | false | false |  | false | false | false |  |  |
+| BusinessPermit | 営業許可 | permitapplication_id | Int | false | true | false | true | PermitApplication | false |  |  | false |  |  | false | false | false |  |  |
+| ChangeNotice | 変更届 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| ChangeNotice | 変更届 | status | Enum | false | false | false | false |  | false |  |  | false | received |  | false | false | false |  |  |
+| ChangeNotice | 変更届 | businesspermit_id | Int | false | false | false | true | BusinessPermit | false |  |  | false |  |  | false | false | false |  |  |
+| Consultation | 事前相談 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| Consultation | 事前相談 | business_type | BusinessType | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| Consultation | 事前相談 | status | Enum | false | false | false | false |  | false |  |  | false | open |  | false | false | false |  |  |
+| Disposition | 不利益処分 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| Disposition | 不利益処分 | kind | DispositionKind | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| Disposition | 不利益処分 | procedure | OpinionProcedure | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| Disposition | 不利益処分 | status | Enum | false | false | true | false |  | false |  |  | false | proposed |  | false | false | false |  |  |
+| Disposition | 不利益処分 | reason_shown | Bool | false | false | false | false |  | false |  |  | false | false |  | false | false | false |  |  |
+| Disposition | 不利益処分 | publication | Enum | false | false | true | false |  | false |  |  | false | unpublished |  | false | false | false |  |  |
+| Disposition | 不利益処分 | businesspermit_id | Int | false | false | false | true | BusinessPermit | false |  |  | false |  |  | false | false | false |  |  |
+| FeeSchedule | 手数料表 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| FeeSchedule | 手数料表 | business_type | PermitBusinessType | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| FeeSchedule | 手数料表 | new_fee | Money | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| FeeSchedule | 手数料表 | renewal_fee | Money | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| Inspection | 施設検査 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| Inspection | 施設検査 | inspected_on | Date | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| Inspection | 施設検査 | status | Enum | false | false | false | false |  | false |  |  | false | scheduled |  | false | false | false |  |  |
+| Inspection | 施設検査 | permitapplication_id | Int | false | true | false | true | PermitApplication | false |  |  | false |  |  | false | false | false |  |  |
+| MonitoringPlan | 監視指導計画 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| MonitoringPlan | 監視指導計画 | fiscal_year | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| MonitoringPlan | 監視指導計画 | status | Enum | false | false | false | false |  | false |  |  | false | drafted |  | false | false | false |  |  |
+| PermitApplication | 営業許可申請 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| PermitApplication | 営業許可申請 | kind | ApplicationKind | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| PermitApplication | 営業許可申請 | channel | SubmissionChannel | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| PermitApplication | 営業許可申請 | business_type | PermitBusinessType | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| PermitApplication | 営業許可申請 | status | Enum | false | false | false | false |  | false |  |  | false | submitted |  | false | false | false |  |  |
+| PermitApplication | 営業許可申請 | fee_paid | Bool | false | false | false | false |  | false |  |  | false | false |  | false | false | false |  |  |
+| PermitApplication | 営業許可申請 | reason_shown | Bool | false | false | false | false |  | false |  |  | false | false |  | false | false | false |  |  |
+| PermitApplication | 営業許可申請 | renews_id | Int | false | false | false | true | BusinessPermit | true |  |  | true |  |  | false | false | false |  |  |
+| SiteVisit | 立入検査 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| SiteVisit | 立入検査 | status | Enum | false | false | false | false |  | false |  |  | false | planned |  | false | false | false |  |  |
+| SiteVisit | 立入検査 | monitoringplan_id | Int | false | false | false | true | MonitoringPlan | false |  |  | false |  |  | false | false | false |  |  |
+| SuccessionNotice | 地位承継届 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| SuccessionNotice | 地位承継届 | cause | SuccessionCause | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| SuccessionNotice | 地位承継届 | status | Enum | false | false | false | false |  | false |  |  | false | received |  | false | false | false |  |  |
+| SuccessionNotice | 地位承継届 | businesspermit_id | Int | false | false | false | true | BusinessPermit | false |  |  | false |  |  | false | false | false |  |  |
 
 </details>
 

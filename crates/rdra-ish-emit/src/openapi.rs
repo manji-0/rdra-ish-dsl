@@ -266,6 +266,9 @@ fn column_schema(model: &SemanticModel, col: &rdra_ish_core::model::ModelColumn)
     if let Some(label) = &col.label {
         schema["title"] = json!(label);
     }
+    if let Some(kind) = col.sensitivity {
+        schema["x-rdra-ish-sensitivity"] = json!(kind.as_str());
+    }
     schema
 }
 

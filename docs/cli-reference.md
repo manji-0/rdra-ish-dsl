@@ -1845,11 +1845,11 @@ command prints `wrote <path>`.
 
 | Kind | What it writes |
 |---|---|
-| `openapi` | OpenAPI 3.0 JSON. Only APIs with both `method` and `path` become operations. `{name}` path segments are required `in: path` string parameters. `auth` `bearer` / `api_key` map to standard schemes; another value is an `apiKey` header `X-Auth` with `x-rdra-ish-auth-scheme`. `requires_permission(Api, P)` is `x-rdra-ish-requires-permission`, not `security`. DTOs are `components.schemas`. |
+| `openapi` | OpenAPI 3.0 JSON. Only APIs with both `method` and `path` become operations. `{name}` path segments are required `in: path` string parameters. `auth` `bearer` / `api_key` map to standard schemes; another value is an `apiKey` header `X-Auth` with `x-rdra-ish-auth-scheme`. `requires_permission(Api, P)` is `x-rdra-ish-requires-permission`, not `security`. DTOs are `components.schemas`; a marked field has `x-rdra-ish-sensitivity`. |
 | `asyncapi` | AsyncAPI 3.1. Each `event` is a channel and message. `raises` and `outbox` are `send` operations; `triggers` are `receive` operations listing the triggered use cases' `transitions`. An external system that raises the event is `x-publisher`; one it triggers, `x-subscriber` (each only when non-empty). Protocols, servers, and payloads are not modeled; other facts are `x-rdra-ish-*`. |
-| `dbml` | One table per `entity`, with its Enum types (one per inline Enum column, one per variation), indexes, unique sets, and a `Ref` per key (`-` for 1:1, the composite form `Ref: Stock.(bin_site, bin_shelf) > Bin.(site, shelf)`). `@check`, `@soft_delete`, `@history`, `@tenant`, and `@derived` are column notes; a table's rules are listed in its `Note` by name, label, and text (a multi-entity rule on its first entity). |
+| `dbml` | One table per `entity`, with its Enum types (one per inline Enum column, one per variation), indexes, unique sets, and a `Ref` per key (`-` for 1:1, the composite form `Ref: Stock.(bin_site, bin_shelf) > Bin.(site, shelf)`). `@check`, `@soft_delete`, `@history`, `@tenant`, `@personal`, `@secret`, and `@derived` are column notes; a table's rules are listed in its `Note` by name, label, and text (a multi-entity rule on its first entity). |
 | `sql` | SQL DDL; see [SQL export](#sql-export). |
-| `json-schema` | Draft 2020-12 definitions under `$defs` as `Dto.<id>` and `Entity.<id>`. Keys, indexes, checks, soft delete, history, tenant, and derived expressions are `x-rdra-ish-*`: `x-rdra-ish-foreign-key`, `x-rdra-ish-fk-target`, `x-rdra-ish-fk-target-column` (composite or `.references` keys), `x-rdra-ish-fk-role` (explicit `.role`), `x-rdra-ish-fk-min-children: 1`, `x-rdra-ish-version`, `x-rdra-ish-maps-to`, `x-rdra-ish-check-constraints`, `x-rdra-ish-derived`. |
+| `json-schema` | Draft 2020-12 definitions under `$defs` as `Dto.<id>` and `Entity.<id>`. Keys, indexes, checks, soft delete, history, tenant, and derived expressions are `x-rdra-ish-*`: `x-rdra-ish-foreign-key`, `x-rdra-ish-fk-target`, `x-rdra-ish-fk-target-column` (composite or `.references` keys), `x-rdra-ish-fk-role` (explicit `.role`), `x-rdra-ish-fk-min-children: 1`, `x-rdra-ish-version`, `x-rdra-ish-maps-to`, `x-rdra-ish-check-constraints`, `x-rdra-ish-derived`, `x-rdra-ish-sensitivity`. |
 | `mermaid-er` | The text of `diagram --kind er`, without `model=` in the header. |
 | `tla` | A TLA+ module and TLC config of the lifecycle and rules. See [formal-verification.md](./formal-verification.md). |
 
@@ -1887,7 +1887,7 @@ sample's script loads into SQLite and PostgreSQL 16.
   What a dialect cannot compute (a UUID in SQLite, a ULID, `@on_update(now())`) is a comment.
 - **Columns.** No `@null` is `NOT NULL`. `@default(v)` is `DEFAULT v`. `@derived` is `GENERATED
   ALWAYS AS (...)` (`STORED` in PostgreSQL, `VIRTUAL` in SQLite). `@label`, `@soft_delete`,
-  `@history`, `@tenant`, and `@derived` are comments.
+  `@history`, `@tenant`, `@personal`, `@secret`, and `@derived` are comments.
 - **Indexes.** `@index` / `@index(a, b)` is `CREATE INDEX "<Entity>_<columns>_idx"`. Each
   foreign key gets one unless the primary key, a unique set, or an `@index` starts with its
   columns.
@@ -2503,8 +2503,8 @@ only, Markdown the header and separator, JSON `[]`. **Exit codes:** `0`; `1` on 
 | `quality`, `flow`, `step`, `system`, `variation`, `screen`, `event`, `timer` | Id and label |
 | `field` | Field metadata, `Entity.column` mappings, then `screens`; see [Links](#list-links) |
 | `api` | API contract metadata: `api_id,api_label,method,path,idempotency,mode,auth_scheme`, then `request,responses,errors,permissions`; see [Links](#list-links) |
-| `dto` | DTO fields |
-| `entity` | Each column with type, PK / unique / index / FK flags, FK optionality and actions, checks, soft-delete / history / tenant markers, derived expressions |
+| `dto` | DTO fields, with the `sensitivity` of each |
+| `entity` | Each column with type, PK / unique / index / FK flags, FK optionality and actions, checks, soft-delete / history / tenant markers, derived expressions, `sensitivity` (`personal`, `secret`, or empty) |
 | `condition` | The `holds` body, the variations and state models it combines (from the body, or `combines` when there is none), and the `applies_to` targets |
 | `rule` | Every rule and condition: `kind,label,entities,rule,applies_to,site`. `kind` is `forbidden`, `invariant`, `required`, `exclusive`, `quantifier`, `after`, or `condition`; `label` is the `.label` (empty when none); `applies_to` is the use case an `after` follows or what a condition guards; `site` is `file:line` |
 | `permission-callables` | Each permission with the use cases and APIs that require it, and `UseCase->Api` paths |

@@ -3763,80 +3763,80 @@ erDiagram
 
 <details><summary>エンティティの列の一覧</summary>
 
-| entity_id | entity_label | column_name | column_type | is_pk | is_unique | is_indexed | is_fk | fk_target | fk_optional | fk_on_delete | fk_on_update | is_nullable | default_val | check_constraints | is_soft_delete | is_history | is_tenant_scope | derived_expr |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| DivisionalFiling | 分割出願 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| DivisionalFiling | 分割出願 | filed_on | Date | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| DivisionalFiling | 分割出願 | patentapplication_id | Int | false | false | false | true | PatentApplication | false |  |  | false |  |  | false | false | false |  |
-| DraftingOrder | 出願依頼 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| DraftingOrder | 出願依頼 | requested_on | Date | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| DraftingOrder | 出願依頼 | status | Enum | false | false | false | false |  | false |  |  | false | requested |  | false | false | false |  |
-| DraftingOrder | 出願依頼 | inventor_checked | Bool | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| DraftingOrder | 出願依頼 | inventiondisclosure_id | Int | false | false | false | true | InventionDisclosure | false |  |  | false |  |  | false | false | false |  |
-| DraftingOrder | 出願依頼 | patentfirm_id | Int | false | false | false | true | PatentFirm | false |  |  | false |  |  | false | false | false |  |
-| Employee | 従業者 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| Employee | 従業者 | employee_no | String | false | true | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| Employee | 従業者 | name | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| Employee | 従業者 | department | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| FeeSchedule | 料金表 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| FeeSchedule | 料金表 | filing_fee | Money | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| FeeSchedule | 料金表 | exam_request_base | Money | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| FeeSchedule | 料金表 | exam_request_per_claim | Money | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| FeeSchedule | 料金表 | annuity_base | Money | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| FeeSchedule | 料金表 | annuity_per_claim | Money | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| FeeSchedule | 料金表 | extension_fee | Money | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| FeeSchedule | 料金表 | late_extension_fee | Money | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| FeeSchedule | 料金表 | restoration_fee | Money | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| InventionDisclosure | 発明届出 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| InventionDisclosure | 発明届出 | title | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| InventionDisclosure | 発明届出 | category | InventionCategory | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| InventionDisclosure | 発明届出 | submitted_on | Date | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| InventionDisclosure | 発明届出 | status | Enum | false | false | false | false |  | false |  |  | false | submitted |  | false | false | false |  |
-| InventionDisclosure | 発明届出 | right_acquired | Bool | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| InventionDisclosure | 発明届出 | employee_id | Int | false | false | false | true | Employee | false |  |  | false |  |  | false | false | false |  |
-| InventorReward | 相当の利益 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| InventorReward | 相当の利益 | occasion | RewardOccasion | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| InventorReward | 相当の利益 | amount | Money | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| InventorReward | 相当の利益 | status | Enum | false | false | false | false |  | false |  |  | false | decided |  | false | false | false |  |
-| InventorReward | 相当の利益 | notified_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |
-| InventorReward | 相当の利益 | inventiondisclosure_id | Int | false | false | false | true | InventionDisclosure | false |  |  | false |  |  | false | false | false |  |
-| OfficeAction | 拒絶理由通知 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| OfficeAction | 拒絶理由通知 | dispatched_on | Date | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| OfficeAction | 拒絶理由通知 | kind | Enum | false | false | false | false |  | false |  |  | false | first |  | false | false | false |  |
-| OfficeAction | 拒絶理由通知 | status | Enum | false | false | false | false |  | false |  |  | false | open |  | false | false | false |  |
-| OfficeAction | 拒絶理由通知 | extended | Bool | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| OfficeAction | 拒絶理由通知 | late_extended | Bool | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| OfficeAction | 拒絶理由通知 | amendment | AmendmentScope | false | false | false | false |  | false |  |  | false | limited |  | false | false | false |  |
-| OfficeAction | 拒絶理由通知 | patentapplication_id | Int | false | false | false | true | PatentApplication | false |  |  | false |  |  | false | false | false |  |
-| Patent | 特許権 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| Patent | 特許権 | patent_no | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| Patent | 特許権 | registered_on | Date | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| Patent | 特許権 | status | Enum | false | false | false | false |  | false |  |  | false | in_force |  | false | false | false |  |
-| Patent | 特許権 | next_year_paid | Bool | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| Patent | 特許権 | maintain | Bool | false | false | false | false |  | false |  |  | false | true |  | false | false | false |  |
-| Patent | 特許権 | last_payment | Enum | false | false | false | false |  | false |  |  | false | none |  | false | false | false |  |
-| Patent | 特許権 | annuity_amount | Money | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| Patent | 特許権 | surcharge | Money | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |
-| Patent | 特許権 | patentapplication_id | Int | false | true | false | true | PatentApplication | false |  |  | false |  |  | false | false | false |  |
-| PatentApplication | 特許出願 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| PatentApplication | 特許出願 | application_no | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| PatentApplication | 特許出願 | filed_on | Date | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| PatentApplication | 特許出願 | claim_count | Int | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| PatentApplication | 特許出願 | status | Enum | false | false | false | false |  | false |  |  | false | filed |  | false | false | false |  |
-| PatentApplication | 特許出願 | exam_requested_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |
-| PatentApplication | 特許出願 | published_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |
-| PatentApplication | 特許出願 | accelerated | Bool | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| PatentApplication | 特許出願 | accelerated_ground | AcceleratedGround | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| PatentApplication | 特許出願 | priority_base | Bool | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| PatentApplication | 特許出願 | first_fees_paid | Bool | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| PatentApplication | 特許出願 | fee_period_extended | Bool | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| PatentApplication | 特許出願 | draftingorder_id | Int | false | true | false | true | DraftingOrder | false |  |  | false |  |  | false | false | false |  |
-| PatentFirm | 特許事務所 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| PatentFirm | 特許事務所 | name | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| PatentFirm | 特許事務所 | technical_field | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| PriorityClaim | 国内優先権の主張 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| PriorityClaim | 国内優先権の主張 | claimed_on | Date | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |
-| PriorityClaim | 国内優先権の主張 | patentapplication_id | Int | false | false | false | true | PatentApplication | false |  |  | false |  |  | false | false | false |  |
+| entity_id | entity_label | column_name | column_type | is_pk | is_unique | is_indexed | is_fk | fk_target | fk_optional | fk_on_delete | fk_on_update | is_nullable | default_val | check_constraints | is_soft_delete | is_history | is_tenant_scope | derived_expr | sensitivity |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| DivisionalFiling | 分割出願 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| DivisionalFiling | 分割出願 | filed_on | Date | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| DivisionalFiling | 分割出願 | patentapplication_id | Int | false | false | false | true | PatentApplication | false |  |  | false |  |  | false | false | false |  |  |
+| DraftingOrder | 出願依頼 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| DraftingOrder | 出願依頼 | requested_on | Date | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| DraftingOrder | 出願依頼 | status | Enum | false | false | false | false |  | false |  |  | false | requested |  | false | false | false |  |  |
+| DraftingOrder | 出願依頼 | inventor_checked | Bool | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| DraftingOrder | 出願依頼 | inventiondisclosure_id | Int | false | false | false | true | InventionDisclosure | false |  |  | false |  |  | false | false | false |  |  |
+| DraftingOrder | 出願依頼 | patentfirm_id | Int | false | false | false | true | PatentFirm | false |  |  | false |  |  | false | false | false |  |  |
+| Employee | 従業者 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| Employee | 従業者 | employee_no | String | false | true | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| Employee | 従業者 | name | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| Employee | 従業者 | department | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| FeeSchedule | 料金表 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| FeeSchedule | 料金表 | filing_fee | Money | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| FeeSchedule | 料金表 | exam_request_base | Money | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| FeeSchedule | 料金表 | exam_request_per_claim | Money | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| FeeSchedule | 料金表 | annuity_base | Money | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| FeeSchedule | 料金表 | annuity_per_claim | Money | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| FeeSchedule | 料金表 | extension_fee | Money | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| FeeSchedule | 料金表 | late_extension_fee | Money | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| FeeSchedule | 料金表 | restoration_fee | Money | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| InventionDisclosure | 発明届出 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| InventionDisclosure | 発明届出 | title | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| InventionDisclosure | 発明届出 | category | InventionCategory | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| InventionDisclosure | 発明届出 | submitted_on | Date | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| InventionDisclosure | 発明届出 | status | Enum | false | false | false | false |  | false |  |  | false | submitted |  | false | false | false |  |  |
+| InventionDisclosure | 発明届出 | right_acquired | Bool | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| InventionDisclosure | 発明届出 | employee_id | Int | false | false | false | true | Employee | false |  |  | false |  |  | false | false | false |  |  |
+| InventorReward | 相当の利益 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| InventorReward | 相当の利益 | occasion | RewardOccasion | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| InventorReward | 相当の利益 | amount | Money | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| InventorReward | 相当の利益 | status | Enum | false | false | false | false |  | false |  |  | false | decided |  | false | false | false |  |  |
+| InventorReward | 相当の利益 | notified_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |  |
+| InventorReward | 相当の利益 | inventiondisclosure_id | Int | false | false | false | true | InventionDisclosure | false |  |  | false |  |  | false | false | false |  |  |
+| OfficeAction | 拒絶理由通知 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| OfficeAction | 拒絶理由通知 | dispatched_on | Date | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| OfficeAction | 拒絶理由通知 | kind | Enum | false | false | false | false |  | false |  |  | false | first |  | false | false | false |  |  |
+| OfficeAction | 拒絶理由通知 | status | Enum | false | false | false | false |  | false |  |  | false | open |  | false | false | false |  |  |
+| OfficeAction | 拒絶理由通知 | extended | Bool | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| OfficeAction | 拒絶理由通知 | late_extended | Bool | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| OfficeAction | 拒絶理由通知 | amendment | AmendmentScope | false | false | false | false |  | false |  |  | false | limited |  | false | false | false |  |  |
+| OfficeAction | 拒絶理由通知 | patentapplication_id | Int | false | false | false | true | PatentApplication | false |  |  | false |  |  | false | false | false |  |  |
+| Patent | 特許権 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| Patent | 特許権 | patent_no | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| Patent | 特許権 | registered_on | Date | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| Patent | 特許権 | status | Enum | false | false | false | false |  | false |  |  | false | in_force |  | false | false | false |  |  |
+| Patent | 特許権 | next_year_paid | Bool | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| Patent | 特許権 | maintain | Bool | false | false | false | false |  | false |  |  | false | true |  | false | false | false |  |  |
+| Patent | 特許権 | last_payment | Enum | false | false | false | false |  | false |  |  | false | none |  | false | false | false |  |  |
+| Patent | 特許権 | annuity_amount | Money | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| Patent | 特許権 | surcharge | Money | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |  |
+| Patent | 特許権 | patentapplication_id | Int | false | true | false | true | PatentApplication | false |  |  | false |  |  | false | false | false |  |  |
+| PatentApplication | 特許出願 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| PatentApplication | 特許出願 | application_no | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| PatentApplication | 特許出願 | filed_on | Date | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| PatentApplication | 特許出願 | claim_count | Int | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| PatentApplication | 特許出願 | status | Enum | false | false | false | false |  | false |  |  | false | filed |  | false | false | false |  |  |
+| PatentApplication | 特許出願 | exam_requested_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |  |
+| PatentApplication | 特許出願 | published_at | DateTime | false | false | false | false |  | false |  |  | true |  |  | false | false | false |  |  |
+| PatentApplication | 特許出願 | accelerated | Bool | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| PatentApplication | 特許出願 | accelerated_ground | AcceleratedGround | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| PatentApplication | 特許出願 | priority_base | Bool | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| PatentApplication | 特許出願 | first_fees_paid | Bool | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| PatentApplication | 特許出願 | fee_period_extended | Bool | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| PatentApplication | 特許出願 | draftingorder_id | Int | false | true | false | true | DraftingOrder | false |  |  | false |  |  | false | false | false |  |  |
+| PatentFirm | 特許事務所 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| PatentFirm | 特許事務所 | name | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| PatentFirm | 特許事務所 | technical_field | String | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| PriorityClaim | 国内優先権の主張 | id | Int | true | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| PriorityClaim | 国内優先権の主張 | claimed_on | Date | false | false | false | false |  | false |  |  | false |  |  | false | false | false |  |  |
+| PriorityClaim | 国内優先権の主張 | patentapplication_id | Int | false | false | false | true | PatentApplication | false |  |  | false |  |  | false | false | false |  |  |
 
 </details>
 
