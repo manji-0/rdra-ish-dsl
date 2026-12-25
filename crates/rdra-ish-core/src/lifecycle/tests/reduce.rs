@@ -607,7 +607,7 @@ fn shared_quotients_reduce_as_fresh_ones(models: &[(&str, SemanticModel)]) -> us
     for (sample, model) in models {
         for bounds in [Bounds::STATES, Bounds::VERIFY] {
             let ts = TransitionSystem::build(model, bounds, &Scope::ALL).ts;
-            let pool = MemoryPool::for_command(MemorySize::VERIFY, "--memory");
+            let pool = MemoryPool::for_command(MemorySize::gib(20), "--memory");
             let capped = Caps::new(usize::MAX, 200_000);
             for caps in [capped, capped.charged_to(pool)] {
                 let cones = ts.targets().into_iter().map(|t| {

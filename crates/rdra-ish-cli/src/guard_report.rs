@@ -14,7 +14,7 @@ use crate::state_findings::location;
 pub(crate) const NO_RULE: &str = "no rule depends on this guard; it is either a business rule nobody wrote as a rule, or not needed";
 
 /// The report for the selected rules of a model that passed `check`, at the same bounds,
-/// caps, and memory limit.
+/// caps.
 pub(crate) fn run(
     program: &ResolvedProgram,
     model: &SemanticModel,

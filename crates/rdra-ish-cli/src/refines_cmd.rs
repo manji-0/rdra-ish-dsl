@@ -12,12 +12,12 @@ use rdra_ish_core::lifecycle::refines::{
     LocalKind, Outcome, Pair, Problem, Transfer,
 };
 use rdra_ish_core::lifecycle::{BoundsLine, Caps, Change, FindingTally, LtlKind};
-use rdra_ish_core::memory::MemorySize;
+use rdra_ish_core::memory::{MemoryPool, MemorySize};
 use rdra_ish_core::{format_location, load_project, Project, ResolvedProgram, SemanticModel};
 
 use crate::cli::BoundsArgs;
 use crate::load::eprint_diagnostic;
-use crate::memory::{charged, Budgeted};
+use crate::memory::{enforce, Budgeted};
 use crate::state_findings::{change_row, render_violation, trace_block, TraceSource};
 
 /// How the block's `.invariant(...)` is checked: by z3 (`--z3`, `RDRA_Z3`, PATH), or at the
@@ -109,12 +109,9 @@ pub(crate) fn run(
     }
     let int_top = bounds.int_max;
     let default = Caps::for_instances(bounds.most().get().into());
-    let caps = charged(
-        Caps::new(default.patterns, max_states.unwrap_or(default.states)),
-        memory,
-        manifest.as_ref(),
-        Budgeted::Check,
-    );
+    enforce(memory, manifest.as_ref(), Budgeted::Check);
+    let caps = Caps::new(default.patterns, max_states.unwrap_or(default.states))
+        .charged_to(MemoryPool::unlimited());
     let line = BoundsLine {
         bounds: bounds.clone(),
         caps: Some(caps),
@@ -123,10 +120,9 @@ pub(crate) fn run(
     };
     eprintln!("refines: {}", high_path.display());
     let n = bounds.instances.get();
-    let cap = match (caps.states, caps.memory) {
-        (usize::MAX, Some(pool)) => format!("no state cap, memory {}", pool.limit()),
-        (usize::MAX, None) => "no state cap".to_string(),
-        (states, _) => format!("{states} states"),
+    let cap = match caps.states {
+        usize::MAX => "no state cap".to_string(),
+        states => format!("{states} states"),
     };
     eprintln!(
         "bounds: {n} instance{} per entity{}, Int 0..{}, for both models; {cap}",
@@ -168,7 +164,7 @@ pub(crate) fn run(
             None => {
                 tally.errors += 1;
                 eprintln!(
-                    "error[RefinesUndecided]: the search of this model stopped after {} states ({}), so the steps past them were not checked; raise --max-states or --memory",
+                    "error[RefinesUndecided]: the search of this model stopped after {} states ({}), so the steps past them were not checked; raise --max-states",
                     out.states,
                     out.stopped.as_deref().unwrap_or("a cap")
                 );
@@ -591,7 +587,7 @@ fn report_transfer(
             plural(t.states, "state")
         ),
         false => eprintln!(
-            "transfer: the search of the refined model stopped after {}, so a check it did not find broken is undecided there and transfers nothing at these bounds; raise --max-states or --memory",
+            "transfer: the search of the refined model stopped after {}, so a check it did not find broken is undecided there and transfers nothing at these bounds; raise --max-states",
             plural(t.states, "state")
         ),
     }

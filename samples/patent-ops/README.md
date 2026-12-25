@@ -66,7 +66,7 @@ Each figure is a cone size from `crates/rdra-ish-core/examples/lifecycle_measure
   hold), and its BFS decides whether an office action can get stuck at `open`, `drafted`,
   `overdue`, or `answered` (about 25 s and 0.8 GB in all). When `verify` had a state cap of
   2,097,152 per cone, those four checks were listed under `not checked:`; it has no state cap
-  now, and the memory limit stops a cone.
+  now.
   `engine_equivalence` compares the office action's cones with TLC at 1 instance only
   (`VERIFY_FALLBACK`). The cones of `PatentApplication` and `Patent` (293,833 and 202,569
   reduced; the filing guard's link adds the drafting order to them) are under its cap of

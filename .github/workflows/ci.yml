@@ -415,7 +415,7 @@ jobs:
         run: >-
           cargo test --release -p rdra-ish-cli --test verify_cli --
           the_symbolic_engine_asks_past_fifty_thousand_projections_within_its_cost_guard
-          a_readers_rows_are_bounded_by_the_memory_limit
+          a_readers_rows_have_no_cap_of_their_own
           the_symbolic_engine_stops_at_its_work_budget_at_any_number_of_jobs
           a_cone_past_its_cost_cap_runs_no_further_after_the_work_budget
           the_symbolic_engine_decides_a_cone_explicit_bfs_cannot_fit_in_memory_without_running_it
@@ -671,7 +671,7 @@ jobs:
           # is read by the invariant and vacuity readers per binding and held to the rule's
           # whole projection (`symbolic_invariants`, `symbolic_vacuity`); no sample's decided
           # cone reads a rule. Explicit BFS cannot end there, so the readers' twin skips it.
-          RDRA_ISH_SHADOW_STATS=1 target/release/rdra-ish verify --no-prove --memory 256MiB crates/rdra-ish-cli/tests/fixtures/symbolic/guarded16.rdra 2>&1 >/dev/null \
+          RDRA_ISH_SHADOW_STATS=1 target/release/rdra-ish verify --no-prove crates/rdra-ish-cli/tests/fixtures/symbolic/guarded16.rdra 2>&1 >/dev/null \
             | grep '^shadow: compared/skipped/stopped ' >> shadow-stats.txt || true
           # cone_reduced_loop_unreached's reduced cone has a deadlock, which the engine prints
           # with a trace it found on its set (stage 4): the trace and the exits are held to
@@ -695,8 +695,9 @@ jobs:
           RDRA_ISH_SHADOW_STATS=1 target/release/rdra-ish verify --no-prove samples/formal-verification/order.rdra 2>&1 >/dev/null \
             | grep '^shadow: compared/skipped/stopped ' >> shadow-stats.txt || true
           # The engine's first order runs out of memory on two_creates' cone of 34 columns, so it
-          # lays the cells out by the next, whose sifting is held to its twin (`symbolic_sift`).
-          RDRA_ISH_SHADOW_STATS=1 target/release/rdra-ish verify --no-prove --instance-count 4 --int-range-max 255 --memory 512KiB crates/rdra-ish-cli/tests/fixtures/wide_state/two_creates.rdra 2>&1 >/dev/null \
+          # lays the cells out by the next, whose sifting is held to its twin (`symbolic_sift`). A
+          # `shadow` build takes that limit from `RDRA_ISH_FORCE_POOL`; no command has one.
+          RDRA_ISH_FORCE_POOL=512KiB RDRA_ISH_SHADOW_STATS=1 target/release/rdra-ish verify --no-prove --instance-count 4 --int-range-max 255 crates/rdra-ish-cli/tests/fixtures/wide_state/two_creates.rdra 2>&1 >/dev/null \
             | grep '^shadow: compared/skipped/stopped ' >> shadow-stats.txt || true
           # Reducing an entity cone of decided_unreduced costs more than this budget, so the engine
           # decides it unreduced, and the answer it keeps is held to a second run (`decided_cone`).

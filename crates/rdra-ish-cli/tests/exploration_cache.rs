@@ -122,32 +122,29 @@ fn an_edited_model_is_explored_again() {
     assert_eq!(state_diagram(&model, &cache), first, "explored again");
 }
 
-/// Another memory limit is another key, and an exploration the limit stopped is not kept.
+/// A run that passed its memory limit keeps nothing, and a whole exploration answers under any
+/// limit that the run stays within: no exploration reads the limit.
 #[test]
-fn a_stopped_exploration_is_not_kept() {
+fn an_exploration_past_the_memory_limit_is_not_kept() {
     let dir = scratch("exploration_stopped");
     let (cache, model) = (dir.join("cache"), model(&dir));
-    let first = state_diagram(&model, &cache);
-    plant(&cache);
     let manifest = |memory: &str| {
         let text = format!("[model]\nname = \"m\"\n\n[check]\nmemory = \"{memory}\"\n");
         std::fs::write(dir.join("rdra.toml"), text).unwrap();
     };
-    manifest("5GiB");
-    assert_eq!(
-        state_diagram(&model, &cache),
-        first,
-        "explored at its own limit"
-    );
-    let kept = std::fs::read(&entries(&cache)[0]).unwrap();
-    manifest("1KiB");
+    manifest("1MiB");
     let (code, _, stderr) = state_diagram(&model, &cache);
     assert_eq!(code, Some(1), "{stderr}");
-    assert!(stderr.contains("MemoryCapReached"), "{stderr}");
-    assert!(
-        std::fs::read(&entries(&cache)[0]).unwrap() == kept,
-        "the entry of the whole exploration stays"
-    );
+    assert!(stderr.contains("memory limit 1MiB reached"), "{stderr}");
+    assert_eq!(entries(&cache).len(), 0);
+
+    manifest("4GiB");
+    let (code, _, stderr) = state_diagram(&model, &cache);
+    assert_eq!(code, Some(0), "{stderr}");
+    plant(&cache);
+    manifest("5GiB");
+    let (_, _, stderr) = state_diagram(&model, &cache);
+    assert!(stderr.contains("Planted"), "read, not explored\n{stderr}");
 }
 
 #[test]

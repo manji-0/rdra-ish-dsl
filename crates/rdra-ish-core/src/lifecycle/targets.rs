@@ -517,27 +517,19 @@ impl TransitionSystem {
     /// the run's `diags`, and the vacuous ones their `VacuousRule`, as a complete explicit
     /// run's would (docs/design/symbolic-engine.md, stage 4). The run is complete, evaluates
     /// every check, and stores no graph. Otherwise `Err`, and the cone runs explicitly under
-    /// its own caps.
-    ///
-    /// With `memory`, the capped run alone stopped at the memory limit of the pass's pool:
-    /// the engine decides the cone the same way (`symbolic::decide_at_memory_limit`).
     pub fn decide_past_room(
         &self,
         whole: &TransitionSystem,
         caps: Caps,
         targets: &[Target],
-        memory: bool,
     ) -> Result<ComponentRun, EngineStop> {
         let caps = Caps {
             stop_when_all_violated: false,
             ..caps
         };
         let checks = &Checks::All;
-        let decided = match memory {
-            true => super::symbolic::decide_at_memory_limit(whole, self, caps, checks, targets),
-            false => super::symbolic::decide(whole, self, caps, checks, targets, false),
-        };
-        let decided = decided.map_err(|left| EngineStop::of(left, caps))?;
+        let decided = super::symbolic::decide(whole, self, caps, checks, targets, false)
+            .map_err(|left| EngineStop::of(left, caps))?;
         Ok(ComponentRun::from_set(
             self.clone(),
             Checks::All,

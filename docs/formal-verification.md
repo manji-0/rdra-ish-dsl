@@ -194,7 +194,7 @@ error[CancelledStaysCancelled]: property CancelledStaysCancelled is violated: it
 
 A violation is a finite trace. On a cone that frees an entity's slots (see
 [What `verify` checks](#what-verify-checks)), a violation is decided again on the whole
-model. A cone stopped at `--max-states` or the memory limit is `not decided`. A scoped run
+model. A cone stopped at `--max-states`, or that neither engine can finish, is `not decided`. A scoped run
 (`--buc`, `--entity`) checks none of these properties. Under `--with-tlc`, TLC checks each on
 the same cone, module `Cone_<Property>`.
 
@@ -246,7 +246,7 @@ by BFS, side by side:
 
 ```
 $ rdra-ish verify samples/formal-verification/order.rdra
-bounds: 2 instances per entity, Int 0..5 (TLA+ InstanceCount=2, IntRange=0..5); no state cap per BFS cone, memory 20GiB; entities a check does not read are unbounded
+bounds: 2 instances per entity, Int 0..5 (TLA+ InstanceCount=2, IntRange=0..5); no state cap per BFS cone; entities a check does not read are unbounded
 cones: 1 for 2 invariant(s) and 1 after-assert(s)
 temporal properties: 2, each checked on its cone, and on the whole model only when the cone does not decide it (budget 300 s)
 left to the database: 1 unique set(s) and primary key(s), not checked
@@ -356,7 +356,7 @@ native checker decides each on the graph BFS explores:
    writes.
 3. `RdraSpec_<P>`: the whole model, for a property its cone leaves undecided. The symbolic
    engine tries first, and can decide a model BFS cannot finish. BFS stops at
-   `--temporal-budget` seconds (default 300), at the memory limit, or at `--max-states`.
+   `--temporal-budget` seconds (default 300), or at `--max-states`.
    A run that stopped is searched for a counterexample in the states it reached, for at most
    the same seconds again for each property.
    Stopped before a counterexample, the property is `not decided`: it is listed under `not
@@ -406,12 +406,12 @@ engine](./design/symbolic-engine.md#stage-5-can_reach) makes the same pass on it
 listing the states, and decides a cone BFS cannot finish. The cone must be exact, since a step the whole model lacks
 could reach the goal and hide a violation. So a `can_reach` cone keeps every action that
 writes into it, counts the slots of what they create, and is never reduced. A cone stopped at
-`--max-states` or the memory limit decides nothing: the property is listed under `not
+`--max-states` decides nothing: the property is listed under `not
 checked:` and counts toward `--deny-undecided`.
 
 ```
 $ rdra-ish verify samples/formal-verification/can_reach_unmet.rdra
-bounds: 2 instances per entity, Int 0..5 (TLA+ InstanceCount=2, IntRange=0..5); no state cap per BFS cone, memory 20GiB; entities a check does not read are unbounded
+bounds: 2 instances per entity, Int 0..5 (TLA+ InstanceCount=2, IntRange=0..5); no state cap per BFS cone; entities a check does not read are unbounded
 cones: 0 for 0 invariant(s) and 0 after-assert(s)
 temporal properties: none
 can_reach properties: 1, decided natively by BFS on each one's cone (TLC cannot check AG EF)
@@ -502,21 +502,18 @@ loop. So `--with-tlc` compares that run only through the final verdict, against
 ### Memory, state caps, and threads
 
 <!-- constrained-by ./cli-reference.md#memory-limit -->
-- **Memory.** `verify` runs within `--memory`, else `memory` under `[verify]` in
-  `rdra.toml`, else `20GiB`. BFS takes all of it, or half under `--with-tlc`. `check` and
-  `states` default to `6GiB`. A cone past the limit stops: in `verify` its findings are
-  `not decided`, in `check` it is the error `MemoryCapReached_<E>`.
-- **What the limit counts.** It counts the BFS state stores and, under `--with-tlc`, the TLC
-  heaps, not the whole process (#237). The passes over a finished cone (liveness, `can_reach`,
-  deadlocks, the reduction's partition), a growing run's spare buffers, and z3 are outside it,
-  and a run has been measured well past the limit. Unless `--no-prove`, each z3 process (one
-  per `RDRA_JOBS`) takes more beside BFS's passes and TLC (29 to 63 MB each on the samples
+- **Memory.** No command has a memory limit by default. `--memory`, else `memory` in
+  `rdra.toml`, is a hard one: once the process holds more, the run ends with an error and no
+  result. It changes no verdict of a run that stays within it. With no limit, a cone too large
+  for the machine can have the operating system kill the run. See
+  [Memory limit](./cli-reference.md#memory-limit).
+- **Beside the limit.** Under `--with-tlc` the TLC heaps take half of the limit, or of 20 GiB
+  when there is none. Unless `--no-prove`, each z3 process (one
+  per `RDRA_JOBS`) takes more, which no limit counts (29 to 63 MB each on the samples
   at their `// expect` bounds, z3 5.1.0, `RDRA_JOBS=1`), and holds one of the cores the TLC
-  runs are scheduled on. When cones stop at the limit, set `--memory` below the memory you can
-  spare, by as much as [Memory limit](./cli-reference.md#memory-limit) says.
-- **A stopped entity cone gives back its room.** `verify` reads the findings of an entity
-  cone that stopped at the limit at once, then frees what it held, so the cones after it can
-  run (#361).
+  runs are scheduled on.
+- **A stopped entity cone frees its store.** `verify` reads the findings of an entity
+  cone that stopped at `--max-states` at once, then frees what it held (#361).
 - **State caps.** `verify` has no state cap unless `--max-states <N>` gives one, which caps
   every BFS run. `--max-patterns` stops no `verify` run.
 - **Threads.** `RDRA_JOBS` sets how many cones run at once (default: the cores, at most 8) and
@@ -534,7 +531,7 @@ no selected cone reads is deferred:
 
 ```
 $ rdra-ish verify samples/formal-verification/partial_scope.rdra --entity Order
-bounds: 2 instances per entity, Int 0..5 (TLA+ InstanceCount=2, IntRange=0..5); no state cap per BFS cone, memory 20GiB; entities a check does not read are unbounded
+bounds: 2 instances per entity, Int 0..5 (TLA+ InstanceCount=2, IntRange=0..5); no state cap per BFS cone; entities a check does not read are unbounded
 scope: --entity Order
 cones: 1 for 1 invariant(s) and 0 after-assert(s)
 temporal properties: none
@@ -769,13 +766,11 @@ memory that `--memory` does not count, 29 to 63 MB on the samples at `RDRA_JOBS=
 certificate cache, and 74 s with a warm one (`RDRA_JOBS=1`); `--no-prove` saves that.
 
 **What a proof changes.** The proof reads the state rules only, not `after` assertions or
-temporal properties. An invariant cone that BFS stopped at the memory limit before a violation
+temporal properties. An invariant cone that neither the symbolic engine nor BFS can finish, stopped before a violation,
 reads `ok` when z3 proves every rule it checks, and counts as decided:
 
 ```
-$ rdra-ish verify samples/formal-verification/check_met.rdra --instance-count 4 --memory 1KiB
-...
-Cone_Forbidden_CartLine_0 [Forbidden_CartLine_0, Check_CartLine_qty_0]: ok (16 states, BFS stopped at the memory limit, decided by proof: z3 proved every check for any number of rows)
+Cone_Forbidden_CartLine_0 [Forbidden_CartLine_0, Check_CartLine_qty_0]: ok (8000000 states, BFS stopped, as it cannot finish the cone, decided by proof: z3 proved every check for any number of rows)
 ```
 
 A cone that also checks an `after` assertion, or a rule left unproved or out of scope, stays
@@ -887,17 +882,16 @@ says how to see it in a run and what to do. The
   without <Ev> having been raised`. What to do: give the handler a from-state the raiser sets,
   make the rule read something the raiser writes, or use `.counted(k)`
   ([`triggers` and event-driven BUC chaining](./language-reference.md#triggers-and-event-driven-buc-chaining)).
-- **A cone can stop at the memory limit or `--max-states`.** A stopped cone decides none of
+- **A cone can stop at `--max-states` or the work budget.** A stopped cone decides none of
   its witnesses, deadlocks, use cases that never run, arms never taken, or values never
   chosen. A counterexample it found before the stop is reported: BFS reaches only reachable
   states, so it is real (after the exact-cone check above when it runs a use case without its
   event). The cone's other invariants and `after` assertions stay `not decided`, and its line
   reads `not decided` when it found none. See it: `not checked:` on stdout and the
   `warning:` on stderr; `--deny-undecided` fails the run instead. In `check` the stop is the
-  error `MemoryCapReached_<E>` or `StateCapReached_<E>`, whose message names the variables the
-  states vary in. What to do: raise `--memory`, or narrow the cone by moving a guard that
-  reads another entity. The limit does not bound the whole process
-  ([Memory, state caps, and threads](#memory-state-caps-and-threads)).
+  error `StateCapReached_<E>`, whose message names the variables the
+  states vary in. What to do: raise the setting the line names, or narrow the cone by moving a guard that
+  reads another entity.
 - **A property its cone cannot decide runs on the whole model under a budget.** See
   [Temporal properties on a cone](#temporal-properties-on-a-cone). See it: `not decided` on the property's line and under `not checked:`, which names the cause
   and the flag to raise. What to do: add `.fair(...)` naming the use cases the property relies

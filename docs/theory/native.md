@@ -200,8 +200,7 @@ prevents. The shadow twins check the store against a reference: `Twin::Packed` c
 states (`core-root/shadow.rs` gives neither a cap); `shadow` builds run only in tests and CI.
 The bounds are pinned by tests, not by Kani:
 
-- Wide states. `cli/tests/verify_cli.rs::a_state_past_bit_65535_keeps_its_verdicts` (main
-  only) runs the fixtures `cli/tests/fixtures/wide_state/` at
+- Wide states. `cli/tests/verify_cli.rs::a_state_past_bit_65535_keeps_its_verdicts` runs the fixtures `cli/tests/fixtures/wide_state/` at
   `--instance-count 255 --int-range-max 255`: one entity `Row` with 34 `Int @default(0)`
   columns, a cone state of 255 × (34 × 8 + 2) = 69,870 bits, with cells past bit 65,535. One
   model has two creating use cases that differ only in `c32` and a `forbidden` over every
@@ -369,26 +368,12 @@ the run its own would be (twin `Twin::SharedCone`). The safety and property cone
   cache holds there is the same on any job count; the entity pass reduces side by side, but
   there a run's result is the one it has alone in its room in cone order, which a cache hit or
   an entry held beside it does not change (`reduce/cache.rs`). native-bfs-parallel.md, "The memory pool",
-  argues the same for that rerun. The CLI's safety and property passes
-  (`cli/src/verify/bfs.rs::bfs_cones`, the `crowded` flag of `Native` in
-  `cli/src/verify/native.rs`) use the other test: `cli/src/verify/bfs.rs::crowded` is
-  `met_memory_limit`, true for any `MemoryCapReached` diagnostic, crowded in the pool or
-  not. A run that met the limit beside others would stop at another point than it does alone,
-  and a safety cone with partner properties would print another state count on another job
-  count. So the first run's memory stop marks the cone, and every rerun of both passes goes
-  alone under `Caps::alone`, a child
-  pool with the room the command's pool has left (`MemoryPool::whole`), which refuses by its
-  own room whatever the parent holds. The reruns come after every run of the pass has ended,
-  and the results a pass keeps (`BfsCone`, `Plain`, `Native`, `Diag`, the entity pass's
-  `Bfs`) hold no charge, the quotient cache being dropped at the end of the entity pass; so
-  the room left is the whole room, which a debug build asserts at each rerun. A rerun's stop
-  point is then a function of the run alone (N4), the same as at one job, where every run of
-  a pass already had the pool to itself; a run that met no limit beside others meets none
-  alone, with at least as much room. Evidence:
-  `cli/tests/memory_cli.rs::safety_and_property_passes_stop_where_they_stop_one_at_a_time` (main only)
-  (1 and 8 jobs at 8 MiB),
-  `cli/tests/memory_cli.rs::cones_side_by_side_stop_where_they_stop_one_at_a_time` (main only) and
-  `::a_stopped_entity_cone_leaves_its_room_on_any_number_of_threads` (main only).
+  argues the same for that rerun. The pool of a command's runs
+  refuses nothing (`MemoryPool::unlimited`), so there no run is crowded, and none stops for
+  memory but at the room its own rule gives it (`symbolic/fit.rs::Room::capped`, an escalated
+  run's), which no other run shares. `--memory` ends the whole process instead. Evidence:
+  `cli/tests/memory_cli.rs::a_stopped_entity_cone_is_released_on_any_number_of_threads` and
+  `::shared_quotients_stop_no_cone_elsewhere_on_any_number_of_threads`, under a state cap.
 - *The table under probing* (step 3) holds only on the probe paths, which release builds
   do not take.
 

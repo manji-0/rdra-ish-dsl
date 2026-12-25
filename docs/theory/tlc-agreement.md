@@ -555,11 +555,11 @@ missed or added states, or that a count was misread. Equal counts do not show eq
 each cone, property or whole-model job reports, whatever the native verdict (a safety cone's one-worker run and its reruns, or its several-worker run when that run is not run again on one worker or the count stops the one-worker run; of a property cone's runs the last, so not the cone's trace once `_Full` or `_WF` ran; a state model's run is read without its traces), and a job with one that does not replay prints
 `error[EngineDisagreement]` and ends `tool_error`.
 
-**Caps are asymmetric [read].** Native cone runs stop at `--max-states` or the memory limit,
+**Caps are asymmetric [read].** Native cone runs stop at `--max-states` or where BFS cannot finish,
 never at the time budget: the cone `Caps` that `cli/src/verify/mod.rs` builds carry no deadline, and
 the only `.until(…)` in `cli/src/verify/` is `WholeRun::caps`, which only whole-model runs use, as they alone search a stopped graph under a
 deadline (`cli/src/verify/native.rs::WholeGraph`)
-(`cli/src/verify/native.rs::Native::capped` says "stopped at the state cap (--max-states) or the memory limit"). TLC
+(`cli/src/verify/native.rs::Native::capped` says "stopped at the state cap (--max-states)"). TLC
 cone runs have no cap of their own: `cli/src/verify/tlc.rs::run_cfg` runs TLC to the end, and only
 whole-model runs (`run_whole`) are killed at the budget or the state cap. So a native cone
 run can stop where TLC's run of the same module decides. The one bound runs the other way: a
@@ -574,7 +574,7 @@ as above; when the
 count stops that rerun before it prints a violation, the several-worker run stands, its violation
 with it, and its line notes that the rerun stopped. A safety cone the native checker gives no
 count before TLC's cone runs end (one decided on its value classes, by its havoc systems, by a proof or by a covering cone, one stopped at
-`--memory`, at `--max-states` or once every check failed) has no bound,
+the caps of a cone it cannot finish, at `--max-states` or once every check failed) has no bound,
 and neither has a property cone or a `stable`, `unchanged` or `precedes` run, whatever the
 native checker counted of it: `run_cones` holds only safety cones to the limit.
 `cli/tests/verify_cli.rs::tlc_leaves_a_cone_past_its_limit_to_the_native_checker` (main only) runs a
@@ -625,8 +625,7 @@ compares; what the test shows when it passes is [test].
 `cli/tests/engine_corpus.rs` over `cli/tests/engine_corpus/*.rdra` (T7).
 
 - **Inputs.** 105 cases with 249 `expect` lines; families `cap` 2, `classes` 7, `cone` 16, `fair` 9,
-  `presence` 9, `safety` 27, `sym` 10, `width` 2, `z3` 19. One case (`cap_memory_limit`)
-  skips TLC. 42 cases carry a `bfs=` list.
+  `presence` 9, `safety` 27, `sym` 10, `width` 2, `z3` 19. 42 cases carry a `bfs=` list.
 - **Bounds.** TLC runs at the case's flags: 2 instances and Int `0..5` by default; 1 instance
   in the ten cases with `--instance-count 1`; per-entity counts above 2 in three cases
   (`presence_per_entity_slots`: Loan and Room at 3 over `--instance-count 1`;
@@ -684,8 +683,7 @@ property against TLC's run of the same module, and the cone's final verdict agai
 model's TLC verdict. It compares verdicts, not graphs. Its native `WfNext` run is always
 `Fairness::WfNext` on the unreduced cone, as TLC's is; it never calls
 `decide_liveness_reduced`, so the reduced-graph `_WF` search is compared with TLC only under
-`verify --with-tlc` (the corpus harness passes `--with-tlc` to every case but
-`cap_memory_limit`; the `cone_reduced_*` cases are written for A15). That
+`verify --with-tlc` (the corpus harness passes `--with-tlc` to every case; the `cone_reduced_*` cases are written for A15). That
 `cone_reduced_no_loop_capped` reaches `decide_liveness_reduced` is held by its header: under
 its `--max-states 300` the case is `ok` only through the reduced `_WF` run, and the corpus
 harness fails it otherwise. No test asserts that `verify` calls the function on this case;

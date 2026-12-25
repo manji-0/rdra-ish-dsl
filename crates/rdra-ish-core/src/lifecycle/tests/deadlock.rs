@@ -135,7 +135,7 @@ fn a_full_pool_reads_the_same_deadlocks_without_the_predecessors() {
     for model in &models {
         let ts = TransitionSystem::build(model, two.clone(), &Scope::ALL).ts;
         let roomy = ts.clone().run(Caps::VERIFY);
-        let pool = MemoryPool::for_command(MemorySize::VERIFY, "--memory");
+        let pool = MemoryPool::for_command(MemorySize::gib(20), "--memory");
         let full = ts.clone().run(Caps::VERIFY.charged_to(pool));
         assert!(full.complete);
         let _rest = Charge::hold(pool, pool.left()).expect("what the pool has left");

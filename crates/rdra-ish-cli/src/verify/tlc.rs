@@ -8,6 +8,7 @@ use super::tlc_tool::Tlc;
 use super::{WholeRun, WHOLE_MODEL_STATE_CAP};
 use crate::export::Modules;
 use crate::memory::TlcHeap;
+use crate::memory_watch::Listed;
 use crate::property_cone::{AfterPlain, ConeRun, Verdict};
 use crate::state_findings::{Finding, TraceSource};
 use crate::tlc_env::{current_user_heap, heap_from_states, tlc_env_sized, xmx, Heap, Jit};
@@ -96,7 +97,6 @@ pub(super) enum Stop {
     StateCap,
     /// A native run reached `MOST_STATES`, which `--max-states` cannot raise.
     StateNumbers,
-    Memory,
 }
 
 /// One TLC run of a job, under `--with-tlc`.
@@ -510,6 +510,7 @@ fn run_cfg(
         .stdin(Stdio::null())
         .spawn()
         .with_context(|| format!("failed to execute {}", tlc.display()))?;
+    let listed = Listed::of(&child);
     // Each stream is read whole on its own thread, so the log is stdout then stderr, as
     // `output()` gives them.
     let read = |stream: Option<Box<dyn std::io::Read + Send>>| {
@@ -534,6 +535,7 @@ fn run_cfg(
         }
         std::thread::sleep(Duration::from_millis(100));
     };
+    drop(listed);
     let (out, err) = (
         out.join().unwrap_or_default(),
         err.join().unwrap_or_default(),
@@ -583,7 +585,6 @@ pub(super) fn undecided_hint(stop: Stop) -> &'static str {
         Stop::StateCap => "the model has more states than the cap; --temporal-budget does not lift it, so raise --max-states (memory and time grow with it), or name the use cases the property relies on with .fair(UseCase, ...) to decide it on its cone, or shrink the model",
         Stop::StateNumbers => "the model has more states than one run numbers; --max-states, --memory and --temporal-budget do not lift it, so narrow with --instances, or name the use cases the property relies on with .fair(UseCase, ...) to decide it on its cone, or shrink the model",
         Stop::Budget => "raise --temporal-budget, or name the use cases the property relies on with .fair(UseCase, ...) to decide it on its cone",
-        Stop::Memory => "raise --memory, or name the use cases the property relies on with .fair(UseCase, ...) to decide it on its cone",
     }
 }
 
@@ -607,6 +608,7 @@ fn run_whole(
         .stdin(Stdio::null())
         .spawn()
         .with_context(|| format!("failed to execute {}", tlc.display()))?;
+    let listed = Listed::of(&child);
     // stdout comes line by line, for the progress. stderr is read apart and joins the log at
     // the end, as in `run_cfg`: a line of it between two of a trace would cut the trace short.
     let (tx, rx) = mpsc::channel::<String>();
@@ -667,6 +669,7 @@ fn run_whole(
             std::thread::sleep(Duration::from_millis(200));
         }
     }
+    drop(listed);
     let cost = Cost::launch(start.elapsed().as_secs_f64(), heap, workers);
     if let Some(reader) = out {
         let _ = reader.join();
@@ -1085,13 +1088,6 @@ mod hint_tests {
     fn a_time_budget_hint_offers_the_budget_and_fair() {
         let hint = undecided_hint(Stop::Budget);
         assert!(hint.starts_with("raise --temporal-budget"), "{hint}");
-        assert!(hint.contains(".fair(UseCase, ...)"), "{hint}");
-    }
-
-    #[test]
-    fn a_memory_hint_offers_the_memory_limit_and_fair() {
-        let hint = undecided_hint(Stop::Memory);
-        assert!(hint.starts_with("raise --memory"), "{hint}");
         assert!(hint.contains(".fair(UseCase, ...)"), "{hint}");
     }
 }
