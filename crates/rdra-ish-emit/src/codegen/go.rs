@@ -51,6 +51,13 @@ pub(super) fn print(
     if domain.harness().is_some() {
         imports.extend(super::go_port::IMPORTS);
     }
+    let mut service = String::new();
+    if options.skeletons {
+        super::service::go::print(domain, &mut service);
+    }
+    if service.contains("strconv.") {
+        imports.insert("strconv");
+    }
     if !imports.is_empty() {
         out.push_str("import (\n");
         for i in &imports {
@@ -87,6 +94,10 @@ pub(super) fn print(
     super::writes::go::print(domain, &mut out);
     print_helpers(&mut out);
     super::go_port::print_port(domain, &mut out);
+    out.push_str(&service);
+    if domain.harness().is_some() {
+        super::go_port::print_conf_helpers(&mut out);
+    }
     // `codegen` ends the file with one newline.
     while out.ends_with('\n') {
         out.pop();
@@ -418,7 +429,7 @@ fn error_kind(domain: &DomainModel, usecase: &str) -> String {
 }
 
 /// The constant of a use case error's case.
-fn error_case(domain: &DomainModel, usecase: &str, case: &str) -> String {
+pub(super) fn error_case(domain: &DomainModel, usecase: &str, case: &str) -> String {
     derived(domain, &format!("go:errorcase:{usecase}:{case}"), || {
         format!("{}{case}", domain.error_name(usecase))
     })

@@ -3,6 +3,7 @@
 //! it runs from, and which values the service gives. Computed once from the IR, so the three
 //! printers agree.
 
+pub(super) mod go;
 pub(super) mod rust;
 pub(super) mod ts;
 
@@ -214,6 +215,8 @@ pub(super) fn derived_names(domain: &DomainModel) -> Vec<super::DerivedName> {
         for name in [
             format!("{}Context", m.name),
             format!("{}Values", m.name),
+            // Go's constructor of the values.
+            format!("New{}Values", m.name),
             format!("Execute{}", m.name),
         ] {
             names.push(of(name, format!("the service layer of {}", m.action)));

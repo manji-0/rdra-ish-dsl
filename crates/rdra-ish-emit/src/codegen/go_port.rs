@@ -144,7 +144,7 @@ fn print_contracts(domain: &DomainModel, port: &super::ir::PortDecl, out: &mut S
 
 /// The parameters a contract's `Prepare*` and `Run*` take before the call's own: the context
 /// and, where actors perform the use case, the caller.
-fn first_params(c: &super::ir::ContractDecl) -> Vec<String> {
+pub(super) fn first_params(c: &super::ir::ContractDecl) -> Vec<String> {
     let by = c.caller.iter().map(|caller| format!("by {}", caller.name));
     std::iter::once(CONTEXT.to_string()).chain(by).collect()
 }
@@ -332,7 +332,6 @@ pub(super) fn print_port(domain: &DomainModel, out: &mut String) {
     print_calls(domain, port, out);
     print_seed_rows(domain, port, out);
     print_abstraction(domain, port, out);
-    print_conf_helpers(out);
 }
 
 /// The harness's value parsers, each only where a call or a row reads one: staticcheck's U1000
@@ -1025,7 +1024,7 @@ pub(super) fn text(domain: &DomainModel, e: &str, ty: &FieldType) -> String {
 }
 
 /// The tracked column `field` of `row`, abstracted as the model holds it.
-fn abstracted(domain: &DomainModel, field: &Field, how: Track) -> String {
+pub(super) fn abstracted(domain: &DomainModel, field: &Field, how: Track) -> String {
     let place = format!("row.{}", field.pascal);
     match (how, field.nullable) {
         (Track::Presence, true) => format!("confSet({place})"),

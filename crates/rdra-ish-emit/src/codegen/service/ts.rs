@@ -53,7 +53,7 @@ pub(in crate::codegen) fn print(domain: &DomainModel, out: &mut String) {
     out.push_str("}>;\n\n");
     out.push_str(&doc1("The database of the service. `E` is its own error."));
     out.push_str(&format!(
-        "export type {db}<E> = Readonly<{{\n  /** Runs `body` in one transaction and returns what it returned: commits when that is ok, and rolls back when it is an error or `body` rejects. Rejects when the database itself fails to begin or to commit. */\n  transaction: <T, F>(body: (stores: {stores}<E>) => Promise<Result<T, F>>) => Promise<Result<T, F>>;\n}}>;\n\n"
+        "export type {db}<E> = Readonly<{{\n  /** Runs `body` in one transaction and returns what it returned: commits when that is ok, and rolls back when it is an error or `body` rejects. Rejects with what `body` rejected with, and with an error of its own when the database fails to begin or to commit. */\n  transaction: <T, F>(body: (stores: {stores}<E>) => Promise<Result<T, F>>) => Promise<Result<T, F>>;\n}}>;\n\n"
     ));
     print_helpers(domain, &service, &stores, out);
     for a in &service.actions {
@@ -192,6 +192,10 @@ fn print_helpers(domain: &DomainModel, service: &Service<'_>, stores: &str, out:
     out.push_str(
         "function $storeFailed(usecase: string, cause: unknown): Result<never, StoreFailed> {\n  return { ok: false, error: { kind: \"StoreFailed\", usecase, cause } };\n}\n\n",
     );
+    out.push_str(&format!(
+        "/** Runs `body` in one transaction. A failure of the database itself is a StoreFailed. */\nasync function $transact<E, T, F>(db: {}<E>, usecase: string, body: (stores: {stores}<E>) => Promise<Result<T, F>>): Promise<Result<T, F | StoreFailed>> {{\n  const seen: {{ failed: Result<T, F> | null; threw: boolean }} = {{ failed: null, threw: false }};\n  try {{\n    return await db.transaction(async (stores): Promise<Result<T, F>> => {{\n      try {{\n        const out = await body(stores);\n        if (!out.ok) {{\n          seen.failed = out;\n        }}\n        return out;\n      }} catch (e) {{\n        seen.threw = true;\n        throw e;\n      }}\n    }});\n  }} catch (e) {{\n    if (seen.threw) {{\n      throw e;\n    }}\n    return seen.failed ?? $storeFailed(usecase, e);\n  }}\n}}\n\n",
+        name(domain, "Db")
+    ));
     for e in &service.entities {
         // As its state, and as the flat row, where a core reads the row and does not move it.
         for ty in e.sum.map(|s| &s.name).into_iter().chain([&e.port.ty]) {
@@ -418,11 +422,12 @@ fn print_action(
     out.push_str(&doc(&lines, ""));
     let pass: String = shared.iter().map(|(n, _)| format!(", {n}")).collect();
     out.push_str(&format!(
-        "export function {}{generics}(db: {db}<E>{}): Promise<Result<{}, {error}{fail}>> {{\n  return db.transaction(async (stores): Promise<Result<{2}, {error}{fail}>> => {{\n    const out = await $prepare{}(stores{pass});\n    if (!out.ok) {{\n      return out;\n    }}\n    const written = await $commit(stores, {2}.writes(out.value));\n    return written.ok ? out : written;\n  }});\n}}\n\n",
+        "export function {}{generics}(db: {db}<E>{}): Promise<Result<{}, {error}{fail}>> {{\n  return $transact(db, {usecase}, async (stores): Promise<Result<{2}, {error}{fail}>> => {{\n    const out = await $prepare{}(stores{pass});\n    if (!out.ok) {{\n      return out;\n    }}\n    const written = await $commit(stores, {2}.writes(out.value));\n    return written.ok ? out : written;\n  }});\n}}\n\n",
         fn_name(&execute),
         typed(&shared, &[]),
         m.write,
         m.name,
+        usecase = string_literal(&m.usecase),
     ));
 }
 
