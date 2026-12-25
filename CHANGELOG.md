@@ -87,6 +87,16 @@
 
 ### Fixed
 
+- `codegen` output compiles for a model whose names the output uses itself. In Go, a parameter
+  named after an entity `Error`, `Context` or `Db` hid what the function names, and so did a column
+  `row`. In TypeScript, columns `int` and `string` hid the parsers' helpers. A TypeScript type
+  named `Map`, `Set`, `Object`, `Boolean`, `Record`, `Readonly`, `Promise` or `E`, or a Rust one
+  named `E`, is now refused by name, as `Result` is. A label with `*/` or `+build` no longer
+  ends a comment or starts a build constraint.
+- `codegen`: from the third transaction of a split use case on, the run mark a step takes names the
+  step before it (`CheckoutCartMark2`), where it named the step that wrote the row, so the step
+  deleted a mark the row no longer had.
+- `codegen --lang rust` passes clippy's `large_enum_variant` on a model with a wide entity.
 - `codegen` printed the number itself where `sets` writes a mark of the clock to a `Date` or
   `DateTime` column (`sets(Issue, Coupon.expires_at == 3)`), and the output did not compile. The
   function now takes the date as an input.

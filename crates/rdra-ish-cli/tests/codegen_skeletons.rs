@@ -401,3 +401,29 @@ fn async_rust_skeletons_compile() {
     let (ok, all) = rdra(&dir, &["check", "model", "--code=build"], "");
     assert!(ok, "{all}");
 }
+
+/// Rows named as the service layer names its own parameters and locals, and labels that hold a
+/// comment's end: the skeletons compile as written.
+#[test]
+fn skeletons_of_hidden_names_compile() {
+    let model = fixtures().join("../hidden_names.rdra");
+    for lang in [&TS, &RUST, &GO] {
+        if !tools(lang.tools, CODEGEN) {
+            continue;
+        }
+        let dir = project("hidden", lang, "conformance_states = 256\n");
+        std::fs::copy(&model, dir.join("model/shop.rdra")).unwrap();
+        generate(&dir);
+        let (ok, all) = rdra(&dir, &["check", "model", "--code=build"], "");
+        assert!(ok, "{all}");
+        // The probe builds none of the values functions.
+        let (tool, args): (&str, &[&str]) = match lang.table {
+            "ts" => ("tsc", &[]),
+            "go" => ("go", &["vet", "./..."]),
+            _ => continue,
+        };
+        let out = Command::new(tool).current_dir(&dir).args(args).output();
+        let out = out.unwrap();
+        assert!(out.status.success(), "{}", text_slashed(&out));
+    }
+}

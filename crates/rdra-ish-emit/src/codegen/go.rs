@@ -256,6 +256,10 @@ fn lower_first(text: &str) -> String {
 }
 
 pub(super) fn comment(line: &str, indent: &str) -> String {
+    // A line that starts so is a build constraint of Go 1.16 and before, which vet refuses here.
+    if line.starts_with("+build") {
+        return format!("{indent}// \"{line}\"\n");
+    }
     if line.is_empty() {
         format!("{indent}//\n")
     } else {
@@ -272,7 +276,7 @@ pub(super) fn doc(name: &str, lines: &[String], indent: &str) -> String {
         if i == 0 {
             out.push_str(&format!("{indent}// {name} {line}\n"));
         } else if !line.is_empty() {
-            out.push_str(&format!("{indent}// {line}\n"));
+            out.push_str(&comment(&line, indent));
         }
     }
     out
@@ -280,7 +284,7 @@ pub(super) fn doc(name: &str, lines: &[String], indent: &str) -> String {
 
 /// A Go identifier for a local name: camelCase, with a keyword given a trailing `_`.
 pub(super) fn local(snake_name: &str) -> String {
-    const KEYWORDS: [&str; 27] = [
+    const TAKEN: [&str; 39] = [
         "break",
         "case",
         "chan",
@@ -309,9 +313,23 @@ pub(super) fn local(snake_name: &str) -> String {
         // The parameters a contract method takes before the call's own.
         "ctx",
         "by",
+        // The database a skeleton and `Execute<Action>` take.
+        "db",
+        // What the functions name of the language and its packages, which a parameter would hide.
+        "context",
+        "error",
+        "errors",
+        "fmt",
+        "nil",
+        "true",
+        "false",
+        "string",
+        "int64",
+        "bool",
+        "append",
     ];
     let name = super::camel(&super::type_ident(snake_name));
-    if KEYWORDS.contains(&name.as_str()) {
+    if TAKEN.contains(&name.as_str()) {
         format!("{name}_")
     } else {
         name
@@ -322,6 +340,10 @@ pub(super) fn local(snake_name: &str) -> String {
 /// a local name.
 fn state_field(field: &Field) -> String {
     let name = local(field.name.trim_end_matches('_'));
+    // The method every state has.
+    if name == "row" {
+        return "row_".to_string();
+    }
     if field.name.ends_with('_') && !name.ends_with('_') {
         format!("{name}_")
     } else {
