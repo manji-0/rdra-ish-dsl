@@ -96,6 +96,10 @@
   reduces a cone by it, as it did of a cone's set. A set that fails, a bug of the engine, leaves
   the sub-lifecycle to explicit exploration (#873).
 
+- `verify` decides a large lifecycle once where it used to decide it twice in a row: when the
+  engine takes a cone unreduced, the entity checks and an `eventually` or `leads_to` that holds
+  now use the answer that chose it. The output is unchanged.
+
 ### Fixed
 
 - `check`, `states`, `verify` and the TLA+ export took a created row as its own parent on a key
