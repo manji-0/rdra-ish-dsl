@@ -629,7 +629,13 @@ fn the_model_port_of_additions_and_nullable_inputs_passes_its_traces() {
     let Some(modules) = fast_check() else {
         return;
     };
-    for name in ["offsets", "nullable_inputs", "deadlines", "three_steps"] {
+    for name in [
+        "offsets",
+        "nullable_inputs",
+        "deadlines",
+        "three_steps",
+        "self_key",
+    ] {
         let dir = scratch(name);
         project(&fixtures().join(format!("{name}.rdra")), &dir, &modules);
         let model = run(&dir, "model", "");
