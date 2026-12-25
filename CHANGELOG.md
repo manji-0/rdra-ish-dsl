@@ -93,7 +93,8 @@
   from an entity to itself (`relate(Folder, Folder, N:1).optional()`), and let `links` join a row
   only to itself. So `1..*:1` and a `1:1` self key held in every model. A created row now starts
   unlinked, or belongs to the row an earlier step of its run wrote, `links` and `relinks` bind
-  any present row, and an update needs no row that is its own parent.
+  any present row, and an update needs no row that is its own parent. On a mandatory self key no
+  use case can create the first row, which the `Runs_*` warning says: write `.optional()`.
 - `codegen` printed the number itself where `sets` writes a mark of the clock to a `Date` or
   `DateTime` column (`sets(Issue, Coupon.expires_at == 3)`), and the output did not compile. The
   function now takes the date as an input.

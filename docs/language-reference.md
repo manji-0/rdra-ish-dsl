@@ -1645,7 +1645,8 @@ the parent.
   the parent free.
 - On a key from an entity to itself (`relate(Folder, Folder, N:1).optional()`), `links` and
   `relinks` bind any present row, the child included. A created row starts unlinked, unless an
-  earlier step of the run wrote another row of the entity, which becomes its parent.
+  earlier step of the run wrote another row of the entity, which becomes its parent. Without
+  `.optional()` a created row needs a present one, so the first can never be created.
 - A child the same use case creates needs no `links`: a parent the use case writes, or a `holds`
   guard that compares one, links it.
 

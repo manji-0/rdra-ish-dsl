@@ -379,8 +379,8 @@ Two keys between one pair of entities give independent parent parameters. A pare
 action also writes is the child's parent only on the join key. On a key from an entity to
 itself the written row is the child only: the parent the step binds is another row of the step,
 an `Earlier` one, or for `links` and `relinks` the `Parent{key}` parameter, which may range over
-the child too. A created row with no such parent is unlinked under `.optional()`, and its own
-parent on a mandatory key. A step that updates a row puts no guard on its self key.
+the child too. A created row with no such parent is unlinked under `.optional()`, and takes
+a `Parent{key}` parameter on a mandatory key. A step that updates a row puts no guard on its self key.
 
 *Choice.* Taking the lowest absent slot for `New` is a canonical choice: slots are created in
 index order, and a deleted slot is never reused (`Exists` never leaves `deleted`). The z3

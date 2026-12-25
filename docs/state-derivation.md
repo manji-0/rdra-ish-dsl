@@ -211,8 +211,9 @@ instance sees the chosen value. The body's columns become variables.
 gets its parent's slot as its owner, and an updated child must belong to the parent the action
 also writes. On a key from an entity to itself the row the action writes is the child, not its
 own parent: a created row belongs to the row of the entity an earlier step of the run wrote, and
-otherwise starts a tree, unlinked under `.optional()` and as its own parent under a mandatory
-key. An updated row keeps its key. A mandatory `relate` adds the parent as a parameter when a created child needs one;
+otherwise starts unlinked under `.optional()`, or under any present row on a mandatory key. No
+use case can create the first row of a mandatory one (`Runs_<UseCase>`): write `.optional()`. An
+updated row keeps its key. A mandatory `relate` adds the parent as a parameter when a created child needs one;
 an `.optional()` one does not, so the child is created unlinked unless the action writes the
 parent or a `holds` guard compares a column of the parent through that key ([Joins](#joins)). An
 unlinked owner is not linked for `.along`, quantifiers, or owner guards, so a guard that reads

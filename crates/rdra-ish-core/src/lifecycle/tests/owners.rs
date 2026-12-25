@@ -973,8 +973,7 @@ fn a_row_with_a_self_key_is_not_its_own_parent() {
 }
 
 /// A child created in a later step of a run belongs to the row of its entity an earlier step
-/// wrote, not to itself. Under a mandatory key a row with no other to name is a root, its own
-/// parent.
+/// wrote, not to itself. Under a mandatory key a row with no such parent takes a present one.
 #[test]
 fn a_created_row_with_a_self_key_belongs_to_the_row_of_the_earlier_step() {
     let ts = system_from(
@@ -998,7 +997,10 @@ fn a_created_row_with_a_self_key_belongs_to_the_row_of_the_earlier_step() {
             _ => None,
         })
     };
-    assert_eq!(parent("Add"), Some((ParamRole::New, ParamRole::New)));
+    assert!(matches!(
+        parent("Add"),
+        Some((ParamRole::New, ParamRole::Parent { .. }))
+    ));
     assert!(matches!(
         parent("Spawn_2"),
         Some((ParamRole::New, ParamRole::Earlier { .. }))

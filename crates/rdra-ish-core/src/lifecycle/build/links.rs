@@ -57,9 +57,9 @@ impl<'m> Builder<'m> {
     /// names are `AmbiguousOwnerLink`.
     ///
     /// Self key (a tree): the written row is a child and never its own parent for being
-    /// written. A created child belongs to the row an earlier step of the run wrote, and is a
-    /// root otherwise: unlinked under an optional key, its own parent under a mandatory one,
-    /// whose first row has no other to name. An updated row keeps its key, with no guard.
+    /// written. A created child belongs to the row an earlier step of the run wrote, and
+    /// otherwise is unlinked under an optional key and under any present row on a mandatory
+    /// one, so no first row can be created there. An updated row keeps its key, with no guard.
     pub(super) fn owner_bindings(
         &mut self,
         uc: UseCaseKey,
@@ -92,8 +92,7 @@ impl<'m> Builder<'m> {
             if own && !child_is_new {
                 continue;
             }
-            let row = a.row_but(parent, c).or((own && !optional).then_some(c));
-            let written = match row {
+            let written = match a.row_but(parent, c) {
                 Some(p) => match self.written_parent_key(uc, fk) {
                     Join::Key(k) if k == fk => Some(p),
                     Join::Ambiguous(candidates) => {
