@@ -550,7 +550,8 @@ pass, `--code=run` runs `node <pbt>` in `root`, whatever `run` the table gives. 
 `--pbt-seed` override both. Each case starts on a trace's calls and goes on with up to 64
 steps at two rows per entity, and `conform` holds the service to the model port's answers, so
 a fault that needs two rows or a long run shows, which the traces at one row created per
-entity cannot show.
+entity cannot show. At the end of a case the test compares every column of every row, also
+those the traces leave out because no rule reads them, so a value stored wrong shows.
 
 ```toml
 [code.ts]
@@ -579,8 +580,12 @@ probe's `build` and `run` do not compile the file.
 A pass adds one line to the statement:
 
 ```
-  pbt: 200 cases at 2 rows per entity, up to 64 steps after the trace calls each starts with (seed 0): no difference from the model port
+  pbt: 200 cases at 2 rows per entity, up to 64 steps after the trace calls each starts with; 5 of 5 actions run, 2094 refusals, 137 interleavings (seed 0): no difference from the model port
 ```
+
+It counts the actions the cases ran, the calls the service had to refuse, and the late commits
+it had to refuse after another call changed the row. `never run: A, B` follows when no case ran
+an action: raise `pbt_cases`.
 
 A failing case is shrunk, then replayed through the model's step relation, as [`codegen
 --replay`](#codegen) does. stderr gets the case with the command that replays it from the

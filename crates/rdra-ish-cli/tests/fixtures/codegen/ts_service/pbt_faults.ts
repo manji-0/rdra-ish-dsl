@@ -5,6 +5,8 @@
 //   one-order-per-customer  Place refuses a second order of a customer
 //   idempotency-by-time     a Pay at another order's payment time is a retry: ok, nothing written
 //   long-history            every commit after the fifth fails
+//   ascii-note              Place keeps the note without its non-ASCII letters, a column no trace compares
+//   lost-update             Cancel overwrites a changed order, except the first one
 import * as d from "./domain.ts";
 import { OrderService } from "./order_service.ts";
 
@@ -28,7 +30,12 @@ export class FaultyService extends OrderService {
       return out;
     };
     // Cancel writes every order of the customer, not just the one named (WHERE customer_id = ?).
+    // Under `lost-update` it writes without a look at what the order became since it was read.
     this.commitCancel = async (r) => {
+      if (this.pbtFault === "lost-update" && r.order.id !== Math.min(...inner.orders.keys())) {
+        inner.orders.set(r.order.id, d.Order.toRow(r.order));
+        return { ok: true, value: undefined };
+      }
       const out = await base.cancel(r);
       if (out.ok && this.pbtFault === "cancel-by-customer") {
         for (const [id, o] of inner.orders) {
@@ -52,7 +59,14 @@ export class FaultyService extends OrderService {
       return count(base.pay(r)) as Promise<d.Result<void, d.PayError>>;
     };
     this.commitShip = async (r) => count(base.ship(r)) as Promise<d.Result<void, d.ShipError>>;
-    this.commitPlace = async (r) => count(base.placed(r)) as Promise<d.Result<void, d.PlaceError>>;
+    this.commitPlace = async (r) => {
+      const out = await base.placed(r);
+      if (out.ok && this.pbtFault === "ascii-note") {
+        const row = d.Order.toRow(r.order);
+        inner.orders.set(row.id, { ...row, note: row.note.replace(/[^\x00-\x7f]/g, "") });
+      }
+      return count(Promise.resolve(out)) as Promise<d.Result<void, d.PlaceError>>;
+    };
     this.commitSend = async (r) => count(base.send(r)) as Promise<d.Result<void, d.SendError>>;
   }
 }

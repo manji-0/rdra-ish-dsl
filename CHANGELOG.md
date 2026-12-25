@@ -230,6 +230,15 @@
   z3 are those of that run, with a `note: (cached)` line on stderr; stdout and the exit code are
   that run's. A result with anything undecided is not kept, and `--no-cache` checks again
   ([Repeated runs](./docs/cli-reference.md#repeated-runs), #210).
+- `codegen --pbt` (experimental) finds more faults in TypeScript, Rust and Go. A case also makes
+  calls the model refuses for a business condition, and pairs of calls where the second changes
+  what the first read, so an update lost on a second row shows. At its end every column of every
+  row is compared, also the columns the traces leave out, so a wrong name or amount shows. A free
+  text takes a value with a quote and non-ASCII letters. The `pbt:` line of `check --code=run`
+  counts the actions run, the refusals and the refused late commits, and names the actions no
+  case ran. The TypeScript test is about 3 times faster on ec-site and clinic-ops. A service that
+  passed may now fail; `PbtOptions.weights` has `refused` beside the other steps, so in Rust and Go it
+  holds four numbers.
 - `verify` no longer repeats work of the symbolic engine that ended at its work budget. It gave
   a sub-lifecycle's first variable order the same rounds twice, and tried a sub-lifecycle again
   for each cone that reduces by it. The output is unchanged.
@@ -266,6 +275,10 @@
 - `codegen` printed the number itself where `sets` writes a mark of the clock to a `Date` or
   `DateTime` column (`sets(Issue, Coupon.expires_at == 3)`), and the output did not compile. The
   function now takes the date as an input.
+- `codegen --replay` (experimental) says `service` where it said `core` for a case that creates a
+  row and rows under it in one call (each `.many()` creation), and for a call whose run mark names
+  another row than the one it loads. The first call of an interleaving with a date the model does
+  not write there is `outside`, as the same call alone is.
 - The TypeScript property test of `codegen --pbt` (experimental) loads and runs with fast-check 5,
   which `npm install fast-check` installs since 2026-12-16 (#944). It now needs fast-check 4.11 or
   later in place of any 4.x; with one before 4.10 `check --code=run` fails as

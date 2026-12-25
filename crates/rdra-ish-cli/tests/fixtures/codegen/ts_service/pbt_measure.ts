@@ -18,7 +18,7 @@ const faults: [string, string][] = [
   ["", ""],
   ["skip-core", ""], ["drop-row", ""], ["accept-disabled", ""], ["unconditional", ""],
   ["missing-not-enabled", ""], ["store-fails", ""], ["constant-observe", ""],
-  ["ignore-id", ""], ["", "cancel-by-customer"], ["", "one-order-per-customer"], ["", "idempotency-by-time"], ["", "long-history"],
+  ["ignore-id", ""], ["", "cancel-by-customer"], ["", "one-order-per-customer"], ["", "idempotency-by-time"], ["", "long-history"], ["", "ascii-note"], ["", "lost-update"],
 ];
 
 function traceLength(error: string): number | null {

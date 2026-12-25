@@ -8,12 +8,16 @@
 //	one-order-per-customer  Place refuses a second order of a customer
 //	idempotency-by-time     a Pay at another order's payment time is a retry: ok, nothing written
 //	long-history            every commit after the fifth fails
+//	ascii-note              Place keeps the note without its non-ASCII letters, a column no trace compares
+//	lost-update             Cancel overwrites a changed order, except the first one
 package svc
 
 import (
 	"context"
 	"errors"
 	"os"
+	"strings"
+	"unicode"
 
 	"example.com/shop/domain"
 )
@@ -41,18 +45,24 @@ func (f *faulty) count(err error) error {
 }
 
 // CommitCancel writes every order of the customer, not just the one named (WHERE customer_id = ?).
+// Under lost-update it writes without a look at what the order became since it was read.
 func (f *faulty) CommitCancel(ctx context.Context, out domain.CancelOutcome) error {
+	var order domain.OrderCancelled
+	switch {
+	case out.FromPending != nil:
+		order = out.FromPending.Order
+	case out.FromPaid != nil:
+		order = out.FromPaid.Order
+	}
+	if f.pbtFault == "lost-update" && order != nil && !f.first(order.Id()) {
+		f.orders[order.Id()] = domain.OrderToRow(order)
+		return nil
+	}
 	err := f.Service.CommitCancel(ctx, out)
 	if err != nil || f.pbtFault != "cancel-by-customer" {
 		return err
 	}
-	var customer domain.CustomerId
-	switch {
-	case out.FromPending != nil:
-		customer = out.FromPending.Order.CustomerId()
-	case out.FromPaid != nil:
-		customer = out.FromPaid.Order.CustomerId()
-	}
+	customer := order.CustomerId()
 	for id, o := range f.orders {
 		if o.CustomerId == customer {
 			o.Status = domain.OrderStatusCancelled
@@ -60,6 +70,16 @@ func (f *faulty) CommitCancel(ctx context.Context, out domain.CancelOutcome) err
 		}
 	}
 	return nil
+}
+
+// first says whether no order has a lower id.
+func (f *faulty) first(id domain.OrderId) bool {
+	for other := range f.orders {
+		if other < id {
+			return false
+		}
+	}
+	return true
 }
 
 // PreparePlace lets a customer hold one order: a uniqueness the model does not have.
@@ -92,7 +112,19 @@ func (f *faulty) CommitShip(ctx context.Context, out domain.ShipOutcome) error {
 }
 
 func (f *faulty) CommitPlace(ctx context.Context, r domain.PlaceResult) error {
-	return f.count(f.Service.CommitPlace(ctx, r))
+	err := f.Service.CommitPlace(ctx, r)
+	if f.pbtFault == "ascii-note" {
+		for id, o := range f.orders {
+			o.Note = strings.Map(func(c rune) rune {
+				if c > unicode.MaxASCII {
+					return -1
+				}
+				return c
+			}, o.Note)
+			f.orders[id] = o
+		}
+	}
+	return f.count(err)
 }
 
 func (f *faulty) CommitSend(ctx context.Context, out domain.SendOutcome) error {

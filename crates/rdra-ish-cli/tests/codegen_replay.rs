@@ -185,6 +185,8 @@ fn the_generators_own_traces_replay_to_the_service() {
         ("deadlines", fixtures().join("deadlines.rdra")),
         ("nullable_inputs", fixtures().join("nullable_inputs.rdra")),
         ("caller_values", fixtures().join("caller_values.rdra")),
+        ("many", fixtures().join("many.rdra")),
+        ("three_steps", fixtures().join("three_steps.rdra")),
         (
             "none_any_child",
             repo.join("samples/formal-verification/none_any_child.rdra"),
@@ -317,6 +319,34 @@ fn a_later_step_without_its_mark_is_checked_in_the_models_order() {
     );
     assert!(
         shown.contains("the model refuses it with NotFound, not NotEnabled"),
+        "{shown}"
+    );
+}
+
+/// A later step whose run mark names another row than the one it loads is `InvalidArgument`:
+/// the core checks its arguments before the conditions.
+#[test]
+fn a_mark_that_names_another_row_is_an_invalid_argument() {
+    let model = fixtures().join("three_steps.rdra");
+    let out = replay_on(&model, &fixtures().join("replay/mark-other-row.txt"));
+    assert_eq!(
+        verdict(&out),
+        ("service".to_string(), Some(0)),
+        "{}",
+        text(&out)
+    );
+}
+
+/// The first call of an interleaving with a date the model does not write there is outside the
+/// model, as the same call alone is: the core takes any date.
+#[test]
+fn an_interleaved_call_with_another_date_is_outside_the_model() {
+    let model = fixtures().join("deadlines.rdra");
+    let out = replay_on(&model, &fixtures().join("replay/date-interleave.txt"));
+    let shown = text(&out);
+    assert_eq!(verdict(&out), ("outside".to_string(), Some(1)), "{shown}");
+    assert!(
+        shown.contains("the model's Extend writes the date 2026-01-04, not 2026-01-03"),
         "{shown}"
     );
 }

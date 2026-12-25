@@ -428,7 +428,10 @@ rows per entity against a model port built from the core. The model port runs ev
 action: it keeps the run marks of a split use case, and passes a function's list of related
 rows every present row of the entity, as the model's quantifier ranges over them. A case
 starts on a trace's calls and prefers the actions it has not run yet, so it reaches states
-past the traces' cap, and it creates rows with the ids the model gives them. A refusal has
+past the traces' cap, and it creates rows with the ids the model gives them. It also makes calls
+the model refuses, of each kind, and pairs of calls where the second changes what the first
+read, whose late commit the service must refuse. At the end of a case, every column of every
+row must hold the model port's value, also the columns the traces do not compare. A refusal has
 the kind of the model's order of checks: the rows (`NotFound`), the core (`NotEnabled`,
 `InvalidArgument`, `Rejected`), then the raise of a triggered use case and the run mark a
 later step of a split use case continues, so a service that checks the raise or the mark

@@ -109,7 +109,7 @@ fn pbt_leaves_the_domain_module_as_it_is() {
         "    return d.runPay({ order: $ok(d.Order.fromRow($r0 as unknown as d.OrderRow)), orderPaidAt });",
         "    if ($out.ok && !this.raised(evShipped, [\"shipment_id\"])) return $anyRefusal(\"Send\");",
         "  \"Place\": {",
-        "    args: (k) => [$id(0, k), $slots(100, k), [\"card\", \"cash\"], [\"s0\", \"s1\"]],",
+        "    args: (k) => [$id(0, k), $slots(100, k), [\"card\", \"cash\"], [\"s0\", \"s1\", \"é'\\\"😀\"]],",
         "export async function pbt(",
     ] {
         assert!(test.contains(line), "no {line:?} in\n{test}");
@@ -330,28 +330,43 @@ fn the_property_finds_a_fault(dir: &Path, modules: &Path) {
     assert_eq!(reference["failure"], serde_json::Value::Null, "{reference}");
     assert_eq!(reference["runs"], 100, "{reference}");
 
-    // Cancel writes every order of the customer: at one order the traces cannot see it, and
-    // `check --code=run` passes it (docs/design/pbt-conformance.md, "Measurements").
-    let ignore = run(dir, "service", "pbt:cancel-by-customer");
-    let failure = ignore["failure"].as_str().unwrap_or_default();
-    assert!(
-        !failure.is_empty() && !failure.starts_with("traces:"),
-        "{ignore}"
-    );
-    let counterexample = ignore["counterexample"].as_str().unwrap_or_default();
-    assert!(
-        counterexample.starts_with("# rdra-ish conformance traces 5\n"),
-        "{ignore}"
-    );
-    assert!(
-        ignore["replay"]
-            .as_str()
-            .is_some_and(|r| r != "passed" && r.starts_with("traces line")),
-        "the counterexample does not replay: {ignore}"
-    );
+    // Cancel writes every order of the customer, or overwrites a changed one: at one order the
+    // traces cannot see it, and `check --code=run` passes it (docs/design/pbt-conformance.md,
+    // "Measurements").
+    for fault in ["cancel-by-customer", "lost-update"] {
+        let found = run(dir, "service", &format!("pbt:{fault}"));
+        let failure = found["failure"].as_str().unwrap_or_default();
+        assert!(
+            !failure.is_empty() && !failure.starts_with("traces:"),
+            "{found}"
+        );
+        let counterexample = found["counterexample"].as_str().unwrap_or_default();
+        assert!(
+            counterexample.starts_with("# rdra-ish conformance traces 5\n"),
+            "{found}"
+        );
+        assert!(
+            found["replay"]
+                .as_str()
+                .is_some_and(|r| r != "passed" && r.starts_with("traces line")),
+            "the counterexample does not replay: {found}"
+        );
+        // The model agrees with every step of the counterexample: the service is wrong.
+        let replayed = replay_command(dir, &found);
+        assert!(replayed.ends_with("\nverdict: service"), "{replayed}");
+    }
 
-    // The model agrees with every step of the counterexample: the service is wrong.
-    let replayed = replay_command(dir, &ignore);
+    // The note is in no trace, so the harness passes the case; the property compares whole
+    // rows at its end.
+    let note = run(dir, "service", "pbt:ascii-note");
+    assert!(
+        note["failure"].as_str().is_some_and(|f| f.contains(
+            "at the end of the case, the rows differ from the model's in a column the traces do not compare:"
+        ) && f.contains("é'")),
+        "{note}"
+    );
+    assert_eq!(note["replay"], "passed", "{note}");
+    let replayed = replay_command(dir, &note);
     assert!(replayed.ends_with("\nverdict: service"), "{replayed}");
 
     // A fault the traces show stops the run before any generated case.
@@ -772,7 +787,8 @@ fn check_code_run_pbt_attributes_a_fault_the_traces_miss() {
     let shown = text(&pass);
     assert!(pass.status.success(), "{shown}");
     assert!(
-        shown.contains("  pbt: 100 cases at 2 rows per entity, up to 64 steps after the trace calls each starts with (seed 7): no difference from the model port"),
+        shown.contains("  pbt: 100 cases at 2 rows per entity, up to 64 steps after the trace calls each starts with; 5 of 5 actions run, ")
+            && shown.contains(" (seed 7): no difference from the model port"),
         "{shown}"
     );
     let flags = check(
@@ -791,7 +807,8 @@ fn check_code_run_pbt_attributes_a_fault_the_traces_miss() {
     );
     assert!(flags.status.success(), "{}", text(&flags));
     assert!(
-        text(&flags).contains("  pbt: 20 cases at 2 rows per entity, up to 64 steps after the trace calls each starts with (seed 3)"),
+        text(&flags).contains("  pbt: 20 cases at 2 rows per entity, up to 64 steps after the trace calls each starts with; 5 of 5 actions run, ")
+            && text(&flags).contains(" (seed 3)"),
         "{}",
         text(&flags)
     );

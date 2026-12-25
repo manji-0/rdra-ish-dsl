@@ -11,7 +11,7 @@ use rdra_ish_core::lifecycle::Bounds;
 use super::conformance::{ID_BAND, TRACES_FORMAT};
 use super::ir::{
     Assigned, DomainModel, FieldType, InputType, MarkDecl, OutKind, PortArg, PortDecl, PortEntity,
-    PortInput, PortMethod, Scalar, SENSITIVE,
+    PortInput, PortMethod, Scalar, Track, SENSITIVE,
 };
 use super::{conformance, function_name, string_literal, writes, Lang};
 
@@ -119,7 +119,7 @@ const $runSlots = 2;
 const $runSteps = 64;
 const $report = await pbt((): d.ConformancePort => {new}, $lines, {{ skipTraces: true, slots: $runSlots, maxSteps: $runSteps }});
 if ($report.failure === null) {{
-  (globalThis as unknown as {{ console: {{ log: (line: string) => void }} }}).console.log(`rdra-ish pbt: ok ${{$report.runs}} cases at ${{$runSlots}} rows per entity, up to ${{$runSteps}} steps after the trace calls each starts with (seed ${{$report.seed}})`);
+  (globalThis as unknown as {{ console: {{ log: (line: string) => void }} }}).console.log(`rdra-ish pbt: ok ${{$report.runs}} cases at ${{$runSlots}} rows per entity, up to ${{$runSteps}} steps after the trace calls each starts with; ${{$covered($report.coverage)}} (seed ${{$report.seed}})`);
 }} else {{
   $node.exitCode = 1;
 }}
@@ -716,11 +716,15 @@ fn print_actions(
         given.extend((!args.is_empty()).then(|| super::ts::args_value(&args)));
         let one_row = m.rows.len() == 1;
         out.push_str(&format!(
-            "  {}: {{\n    args: (k) => [{}],\n    keys: [{}],\n    creates: [{}],\n    clock: {clock},\n    prepare: (m, v) => m.{prepare}({}),\n    commit: (m, w) => m.{commit}(w as d.{}),\n    oneRow: {one_row},\n  }},\n",
+            "  {}: {{\n    args: (k) => [{}],\n    keys: [{}],\n    creates: [{}],\n    clock: {clock},\n    loads: [{}],\n    prepare: (m, v) => m.{prepare}({}),\n    commit: (m, w) => m.{commit}(w as d.{}),\n    oneRow: {one_row},\n  }},\n",
             string_literal(&m.action),
             domains.join(", "),
             keys.iter().map(bool::to_string).collect::<Vec<_>>().join(", "),
             creates.join(", "),
+            (m.rows.iter())
+                .map(|a| string_literal(entity_of(domain, port, &a.ty).1))
+                .collect::<Vec<_>>()
+                .join(", "),
             given.join(", "),
             m.write
         ));
@@ -810,14 +814,37 @@ pub(super) fn scalar_values(domain: &DomainModel, ty: &FieldType) -> Vec<String>
     }
 }
 
-/// [`scalar_values`] of an input: the dates of its marks where the model's clock gives it some.
+/// Text a store can lose or a query break on: a letter past ASCII, both quotes, and a character
+/// of four bytes in UTF-8. No space, which ends a value of the traces.
+const HARD_TEXT: &str = "é'\"😀";
+
+/// [`scalar_values`] of an input: the dates of its marks where the model's clock gives it some,
+/// and [`HARD_TEXT`] beside a text's two.
 pub(super) fn input_values(domain: &DomainModel, input: &PortInput) -> Vec<String> {
     if input.marks.is_empty() {
-        return scalar_values(domain, &input.ty);
+        let mut values = scalar_values(domain, &input.ty);
+        if input.ty == FieldType::Scalar(Scalar::String) {
+            values.push(HARD_TEXT.to_string());
+        }
+        return values;
     }
     (input.marks.iter())
         .map(|n| conformance::mark_text(&input.ty, *n))
         .collect()
+}
+
+/// `port` as a harness that compares the value of every column would declare it: its abstraction
+/// spells whole rows, which the property test compares at the end of a case.
+pub(super) fn every_column(port: &PortDecl) -> PortDecl {
+    let mut port = port.clone();
+    for e in &mut port.entities {
+        let key: Vec<&str> = e.key.parts.iter().map(|f| f.wire.as_str()).collect();
+        e.tracked = (e.columns.iter())
+            .filter(|c| !key.contains(&c.wire.as_str()))
+            .map(|c| (c.clone(), Track::Exact))
+            .collect();
+    }
+    port
 }
 
 /// `$abstract`: the store as the traces spell a state, as `conform` abstracts it.
@@ -825,6 +852,17 @@ fn print_abstract(domain: &DomainModel, port: &PortDecl, out: &mut String) {
     let mut text = String::new();
     super::ts_port::print_abstraction(domain, port, &mut text);
     out.push_str(&text.replace("(s: StoreSnapshot)", "(s: d.StoreSnapshot)"));
+    let mut text = String::new();
+    super::ts_port::print_abstraction(domain, &every_column(port), &mut text);
+    out.push_str(
+        &text
+            .replace("(s: StoreSnapshot)", "(s: d.StoreSnapshot)")
+            .replace("$confAbstract", "$confRows")
+            .replace(
+                "The store as the traces spell a state: one line per row with the columns the model",
+                "The store with every column of its rows, also those the traces do not compare: as the model",
+            ),
+    );
     out.push_str("function $abstract(s: d.StoreSnapshot): string[] {\n  return [...new Set($confAbstract(s))].sort();\n}\n\n");
 }
 
@@ -880,6 +918,8 @@ type $Action = Readonly<{
   creates: readonly (readonly [number, string])[];
   /** The argument that is the current time, if it takes one. */
   clock: number | null;
+  /** The entity of each row the action loads: the first arguments are their ids. */
+  loads: readonly string[];
   prepare: (m: ModelPort, v: readonly string[]) => Promise<d.Result<unknown, unknown>>;
   commit: (m: ModelPort, w: unknown) => Promise<d.Result<void, unknown>>;
   /** Whether the action loads exactly one row: its NotFound is compared, as the rows load before the core, the run marks and the raise. */
@@ -909,10 +949,18 @@ const MODEL_STORE: &str = r#"  /** The rows deleted since the seed: as in the mo
     return this.t[entity]?.get(id);
   }
 
+  /** Whether a commit only answers, and writes nothing: how the generator asks what a call would do. */
+  dry = false;
+
+  /** Whether the store holds the row of `entity` with the id `id`, as the traces spell it. */
+  has(entity: string, id: string): boolean {
+    const table = this.t[entity];
+    return table?.has(id) === true || table?.has(Number(id)) === true;
+  }
+
   /** Whether no row of `entity` has the id `id` (as the traces spell it), or had it since the seed. */
   unused(entity: string, id: string): boolean {
-    const table = this.t[entity];
-    return !(table?.has(id) === true || table?.has(Number(id)) === true) && !this.gone.has(`${entity} ${id}`);
+    return !this.has(entity, id) && !this.gone.has(`${entity} ${id}`);
   }
 
   /** Commits `w` in one step: every row still what it expects, or nothing and NotEnabled. */
@@ -934,6 +982,9 @@ const MODEL_STORE: &str = r#"  /** The rows deleted since the seed: as in the mo
       // Creating an id deleted since the seed: the traces accept any kind there (`X -`).
       const again = w.rows.some((r) => r.expected.kind === "absent" && this.gone.has(`${r.entity} ${String(r.id)}`));
       return { ok: false, error: { kind: again ? "-" : "NotEnabled", usecase: w.usecase } as unknown as d.NotEnabled };
+    }
+    if (this.dry) {
+      return { ok: true, value: undefined };
     }
     for (const r of w.rows) {
       const table = this.t[r.entity];
@@ -1005,11 +1056,13 @@ const RAISED: &str = r#"  /** Whether the store holds a raise of `ev`'s type on 
 /// The generator, the runner and the report, the same for every model.
 const RUNTIME: &str = r#"// ── The property: the same for every model ──
 
-/** One generated step: a call; a pick among the calls the model runs in the current state; or two interleaved calls (prepare the first, run the second, commit the first). */
-export type Step =
-  | Readonly<{ kind: "call"; call: readonly string[] }>
-  | Readonly<{ kind: "enabled"; pick: number }>
-  | Readonly<{ kind: "interleave"; first: readonly string[]; second: readonly string[] }>;
+/**
+ * One generated step: a call; or a number that picks, in the state the case is in, a call the
+ * model runs (`enabled`), one it refuses on rows that exist (`refused`), or two calls it runs of
+ * which the second breaks what the first prepared (`interleave`: prepare the first, run the
+ * second, commit the first).
+ */
+export type Step = Readonly<{ kind: "call"; call: readonly string[] }> | Readonly<{ kind: "enabled" | "refused" | "interleave"; pick: number }>;
 
 /**
  * Where a case starts: a seed of the traces (its state's lines, and the rows it stores, `R`
@@ -1025,7 +1078,7 @@ const $call = (slots: number): fc.Arbitrary<readonly string[]> =>
     ),
   );
 
-/** The calls the `enabled` step picks among: per action, every combination, or past 256 the rows and arms with the other values at their first. */
+/** The calls the picking steps pick among: per action, every combination, or past 256 the rows and arms with the other values at their first. */
 function $everyCall(slots: number): readonly $Candidate[] {
   const made = $every.get(slots);
   if (made !== undefined) {
@@ -1049,15 +1102,17 @@ function $everyCall(slots: number): readonly $Candidate[] {
 
 const $every = new Map<number, readonly $Candidate[]>();
 
-/** A call the `enabled` step may pick: its action, the values each argument takes, whether the values other than rows and arms are held at their first, and whether it creates two rows of an entity. */
+/** A call a picking step may pick: its action, the values each argument takes, whether the values other than rows and arms are held at their first, and whether it creates two rows of an entity. */
 type $Candidate = Readonly<{ call: readonly string[]; a: $Action; args: readonly (readonly string[])[]; held: boolean; twice: boolean }>;
 
-/** One step at `slots` rows per entity: a call, a pick among the enabled calls, or an interleaving, by `weights` (default 4, 8, 1). */
+/** One step at `slots` rows per entity, by `weights` (default call 3, enabled 10, refused 3, interleave 2). */
 export function stepArbitrary(slots: number, weights: PbtOptions["weights"] = {}): fc.Arbitrary<Step> {
+  const pick = (kind: "enabled" | "refused" | "interleave"): fc.Arbitrary<Step> => fc.nat().map((pick): Step => ({ kind, pick }));
   return fc.oneof(
-    { weight: weights?.call ?? 4, arbitrary: $call(slots).map((call): Step => ({ kind: "call", call })) },
-    { weight: weights?.enabled ?? 8, arbitrary: fc.nat().map((pick): Step => ({ kind: "enabled", pick })) },
-    { weight: weights?.interleave ?? 1, arbitrary: fc.tuple($call(slots), $call(slots)).map(([first, second]): Step => ({ kind: "interleave", first, second })) },
+    { weight: weights?.call ?? 3, arbitrary: $call(slots).map((call): Step => ({ kind: "call", call })) },
+    { weight: weights?.enabled ?? 10, arbitrary: pick("enabled") },
+    { weight: weights?.refused ?? 3, arbitrary: pick("refused") },
+    { weight: weights?.interleave ?? 2, arbitrary: pick("interleave") },
   );
 }
 
@@ -1199,10 +1254,16 @@ async function $run(m: ModelPort, call: readonly string[]): Promise<$Ran> {
   return p.ok ? $commit(m, call, p.write) : p;
 }
 
-/** Whether the model runs `call` in `m`. A prepare only reads, so only a call the model prepares is committed, on a copy. */
-async function $runs(m: ModelPort, call: readonly string[]): Promise<boolean> {
+/** The kind of the model's refusal of `call` in `m`, or null when it runs. `m` stays as it is: a prepare only reads, and the commit is dry. */
+async function $answer(m: ModelPort, call: readonly string[]): Promise<string | null> {
   const p = await $prepare(m, call);
-  return p.ok && (await $commit(await $clone(m), call, p.write)).ok;
+  if (!p.ok) {
+    return p.kind;
+  }
+  m.dry = true;
+  const r = await $commit(m, call, p.write);
+  m.dry = false;
+  return r.ok ? null : r.kind;
 }
 
 /**
@@ -1268,18 +1329,11 @@ class $Clock {
  */
 type $Since = { step: number; readonly at: Map<string, number> };
 
-/**
- * The call an `enabled` step makes: among the calls the model runs in `m`, those of the actions
- * the case has run least (`ran`), so that a case moves on through the lifecycle, and of those
- * the calls that became enabled last (`since`), so that it follows the rows the last calls
- * wrote deeper into their lifecycle instead of spreading over every action enabled from the
- * start. The `pick`-th action of them, then by the higher digits of `pick` one of its calls,
- * so that an action with many combinations of values is not picked more often than one with
- * few. Past 256 combinations an action's calls hold its values other than rows and arms at
- * their first, and the digits of `pick` above those choose them, if the model runs that call
- * too.
- */
-async function $pick(m: ModelPort, every: readonly $Candidate[], ran: ReadonlyMap<string, number>, since: $Since, clock: $Clock, pick: number, slots: number): Promise<readonly string[] | undefined> {
+/** The calls the model runs in one state, and those it refuses on rows that exist, with the kind. */
+type $Answers = Readonly<{ runs: readonly $Candidate[]; refuses: readonly (readonly [string, $Candidate])[] }>;
+
+/** What the model answers in `m` to each call of `every` that may come next. */
+async function $answers(m: ModelPort, every: readonly $Candidate[], clock: $Clock, slots: number): Promise<$Answers> {
   // A call that creates a row with another id than the model's is the same as the one with it:
   // keep the calls whose new ids are the lowest unused (the first of the entity's slots).
   const lowest = new Map<string, string | undefined>();
@@ -1296,12 +1350,61 @@ async function $pick(m: ModelPort, every: readonly $Candidate[], ran: ReadonlyMa
           return lowest.get(entity) === id;
         })
       : $ordered(m, c.call, slots) === c.call;
-  const enabled: $Candidate[] = [];
+  const runs: $Candidate[] = [];
+  const refuses: (readonly [string, $Candidate])[] = [];
   for (const c of every) {
-    if (clock.allows(c.call) && inOrder(c) && (await $runs(m, c.call))) {
-      enabled.push(c);
+    // A call on a row that does not exist is refused for that alone: the random calls make those.
+    if (c.a.loads.every((entity, i) => m.has(entity, c.call[i + 1] ?? "")) && clock.allows(c.call) && inOrder(c)) {
+      const kind = await $answer(m, c.call);
+      if (kind === null) {
+        runs.push(c);
+      } else {
+        refuses.push([kind, c]);
+      }
     }
   }
+  return { runs, refuses };
+}
+
+/** Draws from lists by the digits of one number, so that a step stays one number, which shrinks. */
+class $Digits {
+  rest: number;
+
+  constructor(pick: number) {
+    this.rest = pick;
+  }
+
+  of<T>(xs: readonly T[]): T | undefined {
+    const x = xs[this.rest % globalThis.Math.max(1, xs.length)];
+    this.rest = globalThis.Math.floor(this.rest / globalThis.Math.max(1, xs.length));
+    return x;
+  }
+}
+
+/**
+ * One of `from`: an action first, then one of its calls, so that an action with many
+ * combinations of values is not picked more often than one with few. Past 256 combinations an
+ * action's calls hold their values other than rows and arms at their first: further digits choose
+ * them, if the model answers that call alike.
+ */
+async function $one(m: ModelPort, from: readonly $Candidate[], digits: $Digits): Promise<readonly string[] | undefined> {
+  const action = digits.of([...new Set(from.map((c) => c.call[0] ?? ""))]);
+  const chosen = digits.of(from.filter((c) => c.call[0] === action));
+  if (chosen === undefined || !chosen.held) {
+    return chosen?.call;
+  }
+  const { call, a, args } = chosen;
+  const varied = call.map((x, i) => (i === 0 || a.keys[i - 1] === true ? x : (digits.of(args[i - 1] ?? []) ?? x)));
+  return (await $answer(m, varied)) === (await $answer(m, call)) ? varied : call;
+}
+
+/**
+ * The call an `enabled` step makes: among the calls the model runs, those of the actions the
+ * case has run least (`ran`), so that a case moves on through the lifecycle, and of those the
+ * calls that became enabled last (`since`), so that it follows the rows the last calls wrote
+ * deeper into their lifecycle instead of spreading over every action enabled from the start.
+ */
+async function $pick(m: ModelPort, enabled: readonly $Candidate[], ran: ReadonlyMap<string, number>, since: $Since, digits: $Digits): Promise<readonly string[] | undefined> {
   since.step += 1;
   const key = (c: $Candidate): string => c.call.join(" ");
   const now = new Set(enabled.map(key));
@@ -1320,29 +1423,50 @@ async function $pick(m: ModelPort, every: readonly $Candidate[], ran: ReadonlyMa
   const fresh = enabled.filter((c) => times(c) === least);
   const age = (c: $Candidate): number => since.at.get(key(c)) ?? 0;
   const newest = globalThis.Math.max(...fresh.map(age));
-  const last = fresh.filter((c) => age(c) === newest);
-  const actions = [...new Set(last.map((c) => c.call[0] ?? ""))];
-  const action = actions[pick % globalThis.Math.max(1, actions.length)];
-  const of = last.filter((c) => c.call[0] === action);
-  const chosen = of[globalThis.Math.floor(pick / globalThis.Math.max(1, actions.length)) % globalThis.Math.max(1, of.length)];
-  if (chosen === undefined) {
+  return $one(m, fresh.filter((c) => age(c) === newest), digits);
+}
+
+/**
+ * The call a `refused` step makes: a kind of refusal first, so that a condition that refuses a
+ * few calls is tried as often as the states that refuse most, then one of the actions refused
+ * so least in the case (`refused`).
+ */
+async function $pickRefused(m: ModelPort, refuses: $Answers["refuses"], refused: Map<string, number>, digits: $Digits): Promise<readonly string[] | undefined> {
+  const kind = digits.of([...new Set(refuses.map(([k]) => k))].sort());
+  const of = refuses.filter(([k]) => k === kind).map(([, c]) => c);
+  const times = (c: $Candidate): number => refused.get(`${kind ?? ""} ${c.call[0] ?? ""}`) ?? 0;
+  const least = globalThis.Math.min(...of.map(times));
+  const call = await $one(m, of.filter((c) => times(c) === least), digits);
+  if (call !== undefined) {
+    const k = `${kind ?? ""} ${call[0] ?? ""}`;
+    refused.set(k, (refused.get(k) ?? 0) + 1);
+  }
+  return call;
+}
+
+/**
+ * The two calls an `interleave` step makes: a call the model runs, and one it runs that breaks
+ * what the first prepared. The same call twice is one such pair (a double submit); the others
+ * name a row the first names. When none of the calls tried breaks it, the first call twice.
+ */
+async function $pickRace(m: ModelPort, enabled: readonly $Candidate[], digits: $Digits): Promise<readonly [readonly string[], readonly string[]] | undefined> {
+  const first = await $one(m, enabled, digits);
+  if (first === undefined) {
     return undefined;
   }
-  const { call, a, args } = chosen;
-  if (!chosen.held) {
-    return call;
-  }
-  let rest = globalThis.Math.floor(pick / (actions.length * of.length));
-  const varied = call.map((x, i) => {
-    const xs = args[i - 1] ?? [];
-    if (i === 0 || a.keys[i - 1] === true || xs.length === 0) {
-      return x;
+  const p = await $prepare(m, first);
+  const near = enabled.filter((c) => c.call.some((x, i) => i > 0 && c.a.keys[i - 1] === true && first.includes(x, 1))).map((c) => c.call);
+  const calls = [first, ...near];
+  const from = digits.rest % calls.length;
+  for (let i = 0; p.ok && i < globalThis.Math.min(calls.length, 16); i++) {
+    const second = calls[(from + i) % calls.length] ?? first;
+    const after = await $clone(m);
+    await $run(after, second);
+    if (!(await $commit(after, first, p.write)).ok) {
+      return [first, second];
     }
-    const v = xs[rest % xs.length] ?? x;
-    rest = globalThis.Math.floor(rest / xs.length);
-    return v;
-  });
-  return (await $runs(m, varied)) ? varied : call;
+  }
+  return [first, first];
 }
 
 /**
@@ -1359,11 +1483,11 @@ function $refusal(call: readonly string[], kind: string): string {
 
 /**
  * One generated case as a traces file: the model's answer at every step, which `conform` holds
- * the service to. An interleaving whose late commit the model accepts is written as the two
+ * the service to, and the rows the model holds at its end. An interleaving whose late commit the model accepts is written as the two
  * calls one after the other when that is what it amounts to, and as the second call alone
  * otherwise (the traces cannot spell an accepted late commit).
  */
-export async function traces(seed: Seed, steps: readonly Step[], slots = 2): Promise<string> {
+async function $case(seed: Seed, steps: readonly Step[], slots: number): Promise<Readonly<{ text: string; rows: readonly string[] }>> {
   const m = await $seeded(seed);
   const every = $everyCall(slots);
   const ids = new Map<string, number>();
@@ -1388,73 +1512,145 @@ export async function traces(seed: Seed, steps: readonly Step[], slots = 2): Pro
     ran.set(call[0] ?? "", (ran.get(call[0] ?? "") ?? 0) + 1);
     return `C ${await state(m)} ${call.join(" ")}`;
   };
+  const refused = new Map<string, number>();
+  // What the model answers in the state it is in: asked again only after a call that ran.
+  let known: $Answers | null = null;
   const start = seed.path.map((call): Step => ({ kind: "call", call }));
   for (const s of [...start, ...steps]) {
-    let step: Step = s;
-    if (step.kind === "enabled") {
-      const call = await $pick(m, every, ran, since, clock, step.pick, slots);
-      if (call === undefined) {
-        continue;
+    let calls: readonly (readonly string[])[] | undefined;
+    if (s.kind === "call") {
+      calls = [$ordered(m, s.call, slots)];
+    } else {
+      known ??= await $answers(m, every, clock, slots);
+      const digits = new $Digits(s.pick);
+      if (s.kind === "interleave") {
+        calls = await $pickRace(m, known.runs, digits);
+      } else {
+        const call = await (s.kind === "enabled" ? $pick(m, known.runs, ran, since, digits) : $pickRefused(m, known.refuses, refused, digits));
+        calls = call === undefined ? undefined : [call];
       }
-      step = { kind: "call", call };
-    } else if (step.kind === "call") {
-      step = { kind: "call", call: $ordered(m, step.call, slots) };
-    } else {
-      // Both in the order of the state the first call reads, as the model takes them.
-      step = { kind: "interleave", first: $ordered(m, step.first, slots), second: $ordered(m, step.second, slots) };
     }
-    if (step.kind === "call") {
-      const [call = step.call] = clock.wait([step.call]);
-      step = { kind: "call", call };
-    } else {
-      const [first = step.first, second = step.second] = clock.wait([step.first, step.second]);
-      step = { kind: "interleave", first, second };
-    }
-    if (step.kind === "call") {
-      const r = await $run(m, step.call);
-      body.push(r.ok ? await ranTo(step.call) : `X ${$refusal(step.call, r.kind)} ${step.call.join(" ")}`);
+    if (calls === undefined) {
       continue;
     }
-    const p = await $prepare(m, step.first);
+    const day = clock.at;
+    const [first = [], second] = clock.wait(calls);
+    if (clock.at !== day) {
+      known = null;
+    }
+    if (second === undefined) {
+      const r = await $run(m, first);
+      if (r.ok) {
+        known = null;
+      }
+      body.push(r.ok ? await ranTo(first) : `X ${$refusal(first, r.kind)} ${first.join(" ")}`);
+      continue;
+    }
+    known = null;
+    const p = await $prepare(m, first);
     if (!p.ok) {
-      body.push(`X ${$refusal(step.first, p.kind)} ${step.first.join(" ")}`);
+      body.push(`X ${$refusal(first, p.kind)} ${first.join(" ")}`);
       continue;
     }
     // A first call the model refuses even alone (a create of an id in use passes the prepare)
     // is a refusal, not an interleaving: an `I` line says the model runs it here.
-    const solo = await $run(await $clone(m), step.first);
+    const solo = await $run(await $clone(m), first);
     if (!solo.ok) {
-      body.push(`X ${$refusal(step.first, solo.kind)} ${step.first.join(" ")}`);
+      body.push(`X ${$refusal(first, solo.kind)} ${first.join(" ")}`);
       continue;
     }
     const before = await $clone(m);
-    const r = await $run(m, step.second);
+    const r = await $run(m, second);
     if (!r.ok) {
       // Nothing changed between the prepare and the commit: the first call runs as it would alone.
-      body.push(`X ${$refusal(step.second, r.kind)} ${step.second.join(" ")}`);
-      const late = await $commit(m, step.first, p.write);
-      body.push(late.ok ? await ranTo(step.first) : `X ${late.kind} ${step.first.join(" ")}`);
+      body.push(`X ${$refusal(second, r.kind)} ${second.join(" ")}`);
+      const late = await $commit(m, first, p.write);
+      body.push(late.ok ? await ranTo(first) : `X ${late.kind} ${first.join(" ")}`);
       continue;
     }
     const between = await state(m);
     const alone = await $clone(m);
-    const seq = await $run(alone, step.first);
-    const late = await $commit(m, step.first, p.write);
+    const seq = await $run(alone, first);
+    const late = await $commit(m, first, p.write);
     if (!late.ok) {
-      body.push(`I ${between} ${step.first.join(" ")} | ${step.second.join(" ")}`);
-      ran.set(step.second[0] ?? "", (ran.get(step.second[0] ?? "") ?? 0) + 1);
+      body.push(`I ${between} ${first.join(" ")} | ${second.join(" ")}`);
+      ran.set(second[0] ?? "", (ran.get(second[0] ?? "") ?? 0) + 1);
     } else if (seq.ok && $abstract(await alone.snapshot()).join("\n") === $abstract(await m.snapshot()).join("\n")) {
-      body.push(`C ${between} ${step.second.join(" ")}`, await ranTo(step.first));
-      ran.set(step.second[0] ?? "", (ran.get(step.second[0] ?? "") ?? 0) + 1);
+      body.push(`C ${between} ${second.join(" ")}`, await ranTo(first));
+      ran.set(second[0] ?? "", (ran.get(second[0] ?? "") ?? 0) + 1);
     } else {
       const back = await $clone(before);
-      await $run(back, step.second);
+      await $run(back, second);
       await $restore(m, back);
-      body.push(`C ${between} ${step.second.join(" ")}`);
-      ran.set(step.second[0] ?? "", (ran.get(step.second[0] ?? "") ?? 0) + 1);
+      body.push(`C ${between} ${second.join(" ")}`);
+      ran.set(second[0] ?? "", (ran.get(second[0] ?? "") ?? 0) + 1);
     }
   }
-  return [FORMAT, ...defs, ...body, ""].join("\n");
+  return { text: [FORMAT, ...defs, ...body, ""].join("\n"), rows: $rows(await m.snapshot()) };
+}
+
+/** A generated case as a traces file: the model's answer at every step. */
+export async function traces(seed: Seed, steps: readonly Step[], slots = 2): Promise<string> {
+  return (await $case(seed, steps, slots)).text;
+}
+
+/** Every column of every row `s` holds, one line a row. Two spellings of one number or one time are one. */
+function $rows(s: d.StoreSnapshot): readonly string[] {
+  const canonical = (line: string): string =>
+    line
+      .replace(/=(-?\d+\.\d+)(?= |$)/g, (_, n: string) => `=${n.replace(/\.?0+$/, "")}`)
+      .replace(/=(\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:\d\d))(?= |$)/g, (_, t: string) => `=${new globalThis.Date(t).toISOString()}`);
+  return [...new Set($confRows(s).map(canonical))].sort();
+}
+
+/** What the generated cases made the service do. */
+export type PbtCoverage = {
+  /** The use cases' actions that ran in some case, those that never did, and the calls refused and the late commits refused. */
+  ran: string[];
+  never: string[];
+  refusals: number;
+  interleavings: number;
+};
+
+/**
+ * Runs one case on a port of `newPort`: `conform` holds each answer and each state to the
+ * model's, on the columns the model tracks; then the rows the service ends with must hold the
+ * model's value in every column, as each value comes from a call or a row of the case. The
+ * second part is left out for a service that leaves a call unimplemented.
+ */
+async function $check(newPort: () => d.ConformancePort, seed: Seed, steps: readonly Step[], slots: number, ran: Set<string>, coverage: PbtCoverage): Promise<string | null> {
+  const { text, rows } = await $case(seed, steps, slots);
+  const ports: d.ConformancePort[] = [];
+  const r = await d.conform(() => {
+    const port = newPort();
+    ports.push(port);
+    return port;
+  }, text);
+  if (!r.ok) {
+    return r.error;
+  }
+  for (const line of text.split("\n")) {
+    if (line.startsWith("C ")) {
+      ran.add(line.split(" ")[2] ?? "");
+    }
+  }
+  coverage.refusals += r.value.refusals;
+  coverage.interleavings += r.value.interleavings;
+  const port = ports[0];
+  if (port === undefined || globalThis.Object.keys(r.value.unimplemented).length > 0) {
+    return null;
+  }
+  const got = $rows(await port.snapshot());
+  const only = (a: readonly string[], b: readonly string[], who: string): string =>
+    a.filter((l) => !b.includes(l)).map((l) => `\n  ${who} only: ${l}`).join("");
+  const diff = only(rows, got, "model") + only(got, rows, "store");
+  return diff === "" ? null : `at the end of the case, the rows differ from the model's in a column the traces do not compare:${diff}`;
+}
+
+/** `c` in words: `88 of 90 actions run, 512 refusals, 40 interleavings; never run: A, B`. */
+export function $covered(c: PbtCoverage): string {
+  const never = c.never.length === 0 ? "" : `; never run: ${c.never.join(", ")}`;
+  return `${c.ran.length} of ${c.ran.length + c.never.length} actions run, ${c.refusals} refusals, ${c.interleavings} interleavings${never}`;
 }
 
 export type PbtOptions = Readonly<{
@@ -1466,8 +1662,8 @@ export type PbtOptions = Readonly<{
   maxSteps?: number;
   /** Rows per entity a call may name. Default 2. */
   slots?: number;
-  /** Weights of the three kinds of step. Default call 4, enabled 8, interleave 1. */
-  weights?: Readonly<{ call?: number; enabled?: number; interleave?: number }>;
+  /** Weights of the kinds of step. Default call 3, enabled 10, refused 3, interleave 2. */
+  weights?: Readonly<{ call?: number; enabled?: number; refused?: number; interleave?: number }>;
   /** Skip the exhaustive traces through the service (the model still runs them). */
   skipTraces?: boolean;
 }>;
@@ -1478,6 +1674,8 @@ export type PbtReport = Readonly<{
   /** The generated cases run, and the seeds they started at. */
   runs: number;
   seeds: number;
+  /** What the generated cases made the service do. */
+  coverage: PbtCoverage;
   /** The first difference, or null. */
   failure: string | null;
   /** The shrunk failing case as a traces file `conform` replays, or null. */
@@ -1505,17 +1703,19 @@ export async function pbt(newPort: () => d.ConformancePort, lines: readonly stri
     throw new globalThis.Error(`rdra-ish pbt: the model fails the traces: ${self.error}`);
   }
   const all = seeds(lines);
+  const ran = new Set<string>();
+  const coverage: PbtCoverage = { ran: [], never: [], refusals: 0, interleavings: 0 };
   const envSeed = process.env["RDRA_PBT_SEED"];
   const seed = opts.seed ?? (envSeed === undefined || envSeed === "" ? globalThis.Date.now() ^ (globalThis.Math.random() * 0x100000000) : Number(envSeed));
   const exhaustive = opts.skipTraces === true ? self : await d.conform(newPort, text);
   if (!exhaustive.ok) {
-    return { traces: self.value, runs: 0, seeds: all.length, failure: `traces: ${exhaustive.error}`, counterexample: null, replay: null, shrinks: 0, seed };
+    return { traces: self.value, runs: 0, seeds: all.length, coverage, failure: `traces: ${exhaustive.error}`, counterexample: null, replay: null, shrinks: 0, seed };
   }
   const slots = opts.slots ?? 2;
   const prop = fc.asyncProperty(caseArbitrary(lines, opts), async ([start, steps]) => {
-    const r = await d.conform(newPort, await traces(start, steps, slots));
-    if (!r.ok) {
-      throw new globalThis.Error(r.error);
+    const failure = await $check(newPort, start, steps, slots, ran, coverage);
+    if (failure !== null) {
+      throw new globalThis.Error(failure);
     }
   });
   const runs = opts.numRuns ?? Number(process.env["RDRA_PBT_RUNS"] ?? "200");
@@ -1532,18 +1732,21 @@ export async function pbt(newPort: () => d.ConformancePort, lines: readonly stri
   } catch (e) {
     thrown = e;
   }
+  const actions = globalThis.Object.keys(ACTIONS);
+  coverage.ran = actions.filter((a) => ran.has(a));
+  coverage.never = actions.filter((a) => !ran.has(a));
   const out = reports[0];
   if (out === undefined) {
     throw new globalThis.Error("rdra-ish pbt: fast-check reported no run; the property test needs fast-check 4.11 or later", { cause: thrown });
   }
   if (!out.failed || out.counterexample === null) {
-    return { traces: exhaustive.value, runs: out.numRuns, seeds: all.length, failure: null, counterexample: null, replay: null, shrinks: 0, seed };
+    return { traces: exhaustive.value, runs: out.numRuns, seeds: all.length, coverage, failure: null, counterexample: null, replay: null, shrinks: 0, seed };
   }
   const [[start, steps]] = out.counterexample;
   const counterexample = await traces(start, steps, slots);
   const replay = `${REPLAY} <<'RDRA_CASE'\n${counterexample}RDRA_CASE`;
   const failure = out.errorInstance instanceof globalThis.Error ? out.errorInstance.message : String(out.errorInstance);
   $stderr(`rdra-ish pbt: a generated case fails (seed ${seed}): ${failure}\nTo see whether the service or the generated core is wrong, replay it through the model:\n${replay}`);
-  return { traces: exhaustive.value, runs: out.numRuns, seeds: all.length, failure, counterexample, replay, shrinks: out.numShrinks, seed };
+  return { traces: exhaustive.value, runs: out.numRuns, seeds: all.length, coverage, failure, counterexample, replay, shrinks: out.numShrinks, seed };
 }
 "#;

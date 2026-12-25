@@ -27,7 +27,7 @@ use rdra_ish_core::SemanticModel;
 use super::eval::{self, column_var};
 use super::{mark_text, owner_var, Cx, ID_BAND, TRACES_FORMAT};
 use crate::codegen::ir::{
-    Assigned, DomainModel, Expr, FieldType, FnDecl, OutKind, PortArg, PortDecl, PortMethod,
+    Assigned, DomainModel, Expr, FieldType, FnDecl, OutKind, PortArg, PortDecl, PortMethod, RowOut,
     TimeOperand,
 };
 
@@ -628,7 +628,9 @@ impl<'a> Trace<'a> {
                             )));
                         }
                         Err(CallFault::Outside(why)) => return Err(outside(why)),
-                        Err(CallFault::NoMove | CallFault::Elsewhere(_)) => {}
+                        Err(
+                            CallFault::NoMove | CallFault::Elsewhere(_) | CallFault::OtherDate(_),
+                        ) => {}
                     }
                     if let Some(want) = self.refusal(ts, cx, &names, &here, call) {
                         if kind != "-" && !want.contains(&kind.as_str()) {
@@ -648,7 +650,7 @@ impl<'a> Trace<'a> {
                     let (_, read, _) = self
                         .call(ts, cx, &names, &here, first, None)
                         .map_err(|e| match e {
-                            CallFault::Outside(why) => outside(why),
+                            CallFault::OtherDate(why) | CallFault::Outside(why) => outside(why),
                             _ => fault(
                                 "the model does not run the first call in this state, which the case prepares"
                                     .to_string(),
@@ -837,8 +839,8 @@ impl<'a> Trace<'a> {
                 "a row of the seed refers to {row}, which does not exist; the model creates that row first, and the case creates another"
             )));
         }
-        if let Some(date) = date.filter(|_| target.is_some() && elsewhere.is_none()) {
-            return Err(CallFault::Outside(format!(
+        if let Some(date) = date.filter(|_| elsewhere.is_none()) {
+            return Err(CallFault::OtherDate(format!(
                 "the model's {} writes the date {date}",
                 m.action
             )));
@@ -973,7 +975,18 @@ impl<'a> Trace<'a> {
         if f.clock() == Some(i) {
             return cx.clock_text(&input.ty, post).map_or(Pin::Free, Pin::Exact);
         }
-        for o in &f.outputs {
+        // The id of a row the call creates may also be written to a row under it, which may
+        // come first: only the row itself binds the id, so it is looked at first.
+        let id_wire = |o: &RowOut| {
+            let e = action.params[o.param].entity;
+            cx.port_entity(&ts.entity(e).id)
+                .map(|port| port.key.only().wire.as_str())
+        };
+        let (created, rest): (Vec<&RowOut>, Vec<&RowOut>) = f
+            .outputs
+            .iter()
+            .partition(|o| id_wire(o).is_some_and(|id| creates(f, i, o.param, id)));
+        for o in created.into_iter().chain(rest) {
             let OutKind::Row { fields, .. } = &o.kind else {
                 continue;
             };
@@ -1099,9 +1112,12 @@ impl<'a> Trace<'a> {
         let kind = cx
             .refusal_kind(m, &fns, action, &params, here, &choice)
             .map(|(kind, _)| kind);
-        // The core checks that the event names the rows it was raised on after the rows'
-        // states and before the conditions, as an argument check.
-        if kind != Some("NotEnabled") && !self.event_names_its_rows(ts, m, first, action, args) {
+        // The core checks that the event and the run's marks name the rows the call loads after
+        // the rows' states and before the conditions, as an argument check.
+        if kind != Some("NotEnabled")
+            && !(self.event_names_its_rows(ts, m, first, action, args)
+                && marks_name_their_rows(m, first, args))
+        {
             return Some(vec!["InvalidArgument"]);
         }
         Some(vec![kind?])
@@ -1151,6 +1167,17 @@ impl<'a> Trace<'a> {
     }
 }
 
+/// Whether each run mark of `args` (a call of `m`) is of the row `first` loads for it.
+fn marks_name_their_rows(m: &PortMethod, first: &FnDecl, args: &[String]) -> bool {
+    first.marks_in.iter().enumerate().all(|(k, mark)| {
+        first
+            .rows
+            .iter()
+            .position(|row| row.param == Some(mark.param))
+            .is_none_or(|r| args.get(m.rows.len() + k) == args.get(r))
+    })
+}
+
 /// Whether input `i` of `f` is the id (the column `id_wire`) of the row it writes for action
 /// param `p`.
 fn creates(f: &FnDecl, i: usize, p: usize, id_wire: &str) -> bool {
@@ -1168,6 +1195,8 @@ enum CallFault {
     NoMove,
     /// A move takes them, and reaches these lines, not the case's.
     Elsewhere(Vec<String>),
+    /// A move takes them but for a date, where the model writes its own.
+    OtherDate(String),
     Outside(String),
 }
 
@@ -1185,7 +1214,7 @@ impl CallFault {
                 "the model's move with these arguments reaches:\n{}",
                 lines.join("\n")
             )),
-            CallFault::Outside(why) => outside(why),
+            CallFault::OtherDate(why) | CallFault::Outside(why) => outside(why),
         }
     }
 }

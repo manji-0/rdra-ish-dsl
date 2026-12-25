@@ -13,8 +13,8 @@ use super::conformance::{ID_BAND, TRACES_FORMAT};
 use super::go::local;
 use super::ir::{DomainModel, FieldType, InputType, PortArg, PortDecl, PortMethod};
 use super::ts_pbt::{
-    created_entity, entity_of, input_values, list_entity, mark_decl, scalar_values, unsupported,
-    Pbt,
+    created_entity, entity_of, every_column, input_values, list_entity, mark_decl, scalar_values,
+    unsupported, Pbt,
 };
 use super::{go_port, string_literal, type_ident, writes};
 
@@ -153,6 +153,16 @@ fn print(
     );
     go_port::print_calls(domain, port, &mut harness);
     go_port::print_abstraction(domain, port, &mut harness);
+    let mut rows = String::new();
+    go_port::print_abstraction(domain, &every_column(port), &mut rows);
+    harness.push_str(
+        &rows
+            .replace("func confAbstract(", "func confRows(")
+            .replace(
+                "// confAbstract spells the store as the traces spell a state: one line per row with the columns\n// the model tracks, per",
+                "// confRows spells the store with every column of its rows, also those the traces do not compare:\n// one line per row, per",
+            ),
+    );
     harness.push_str(go_port::CONF_ARGS);
     go_port::print_conf_helpers(&mut harness);
     out.push_str(&harness);
@@ -190,7 +200,7 @@ fn print_model(
     out.push_str("// ModelPort is the model: the generated core over an in-memory store, a reference\n// implementation of the port. Its calls are the core's functions; only the store is this file's.\n// A method of an action the test leaves out is the embedded port's, which returns ErrUnimplemented.\n");
     out.push_str(&commit_types(
         domain,
-        "type ModelPort struct {\n\tUnimplementedConformancePort\n\tt    map[string]map[any]StoredRow\n\tgone map[string]bool\n\tev   []any\n\truns map[pbtMarkKey]int\n\tlast Committable\n}\n\n",
+        "type ModelPort struct {\n\tUnimplementedConformancePort\n\tt    map[string]map[any]StoredRow\n\tgone map[string]bool\n\tev   []any\n\truns map[pbtMarkKey]int\n\tlast Committable\n\t// dry is whether a commit only answers, and writes nothing: how the generator asks what a call\n\t// would do.\n\tdry bool\n}\n\n",
     ));
     out.push_str("// NewModelPort returns the model with an empty store.\nfunc NewModelPort() *ModelPort {\n\tpbtM := &ModelPort{}\n\tpbtM.reset()\n\treturn pbtM\n}\n\n");
     let stored_row = writes::name(domain, "StoredRow");
@@ -469,7 +479,7 @@ fn print_actions(
     skip: &dyn Fn(&PortMethod) -> bool,
     out: &mut String,
 ) {
-    out.push_str("// pbtActions are the actions a case calls, in the port's order: per argument, the values it takes\n// at `slots` rows per entity, as the traces spell them, and whether it names a row or picks an\n// arm; the arguments that are the id of a row the action creates; and whether the action loads\n// exactly one row, whose NotFound is compared (pbtAct takes them in the order name, oneRow, keys,\n// creates, clock, args).\nvar pbtActions = []pbtAction{\n");
+    out.push_str("// pbtActions are the actions a case calls, in the port's order: per argument, the values it takes\n// at `slots` rows per entity, as the traces spell them, and whether it names a row or picks an\n// arm; the arguments that are the id of a row the action creates; and whether the action loads\n// exactly one row, whose NotFound is compared (pbtAct takes them in the order name, oneRow, keys,\n// creates, clock, loads, args).\nvar pbtActions = []pbtAction{\n");
     for m in port.methods.iter().filter(|m| !skip(m)) {
         let mut domains: Vec<String> = Vec::new();
         let mut keys: Vec<bool> = Vec::new();
@@ -537,8 +547,16 @@ fn print_actions(
         } else {
             format!("[]pbtCreate{{{}}}", creates.join(", "))
         };
+        let loads = if m.rows.is_empty() {
+            "nil".to_string()
+        } else {
+            let entities: Vec<String> = (m.rows.iter())
+                .map(|a| entity_of(domain, port, &a.ty).1.to_string())
+                .collect();
+            string_list(&entities)
+        };
         out.push_str(&format!(
-            "\tpbtAct({}, {}, []bool{{{}}}, {creates}, {clock}, func(k int) [][]string {{\n\t\treturn [][]string{{{}}}\n\t}}),\n",
+            "\tpbtAct({}, {}, []bool{{{}}}, {creates}, {clock}, {loads}, func(k int) [][]string {{\n\t\treturn [][]string{{{}}}\n\t}}),\n",
             string_literal(&m.action),
             m.rows.len() == 1,
             keys.iter()
@@ -588,12 +606,13 @@ type pbtAction struct {
 	args    func(slots int) [][]string
 	keys    []bool
 	creates []pbtCreate
-	clock   int // the argument that is the current time, -1 when it takes none
+	clock   int      // the argument that is the current time, -1 when it takes none
+	loads   []string // the entity of each row the action loads: the first arguments are their ids
 	oneRow  bool
 }
 
-func pbtAct(name string, oneRow bool, keys []bool, creates []pbtCreate, clock int, args func(slots int) [][]string) pbtAction {
-	return pbtAction{name: name, args: args, keys: keys, creates: creates, clock: clock, oneRow: oneRow}
+func pbtAct(name string, oneRow bool, keys []bool, creates []pbtCreate, clock int, loads []string, args func(slots int) [][]string) pbtAction {
+	return pbtAction{name: name, args: args, keys: keys, creates: creates, clock: clock, loads: loads, oneRow: oneRow}
 }
 
 // pbtCreate is an argument that is the id of a row the action creates: its index and the row's
@@ -737,6 +756,9 @@ func (pbtM *ModelPort) commit(w Writes) error {
 		}
 		return &NotEnabled{UseCase: w.UseCase}
 	}
+	if pbtM.dry {
+		return nil
+	}
 	for _, r := range w.Rows {
 		rows := pbtM.t[r.Entity]
 		if rows == nil {
@@ -860,11 +882,16 @@ func pbtRun(m *ModelPort, call []string) string {
 	return pbtCommit(m, w)
 }
 
-// pbtRuns reports whether the model runs call in m. A prepare only reads, so only a call the
-// model prepares is committed, on a copy.
-func pbtRuns(m *ModelPort, call []string) bool {
+// pbtAnswer is the kind of the model's refusal of call in m, or "" when it runs. m stays as it is: a
+// prepare only reads, and the commit is dry.
+func pbtAnswer(m *ModelPort, call []string) string {
 	w, kind := pbtPrepare(m, call)
-	return kind == "" && pbtCommit(m.clone(), w) == ""
+	if kind != "" {
+		return kind
+	}
+	m.dry = true
+	defer func() { m.dry = false }()
+	return pbtCommit(m, w)
 }
 
 // pbtRefusal is the kind a refusal must have: `-` (any) for a missing row of an action that loads
@@ -976,7 +1003,7 @@ lines:
 	return s
 }
 
-// pbtCandidate is a call the enabled step may pick: its action, the values each argument takes,
+// pbtCandidate is a call a picking step may pick: its action, the values each argument takes,
 // whether the values other than rows and arms are held at their first, and whether it creates two
 // rows of an entity.
 type pbtCandidate struct {
@@ -987,7 +1014,7 @@ type pbtCandidate struct {
 	twice bool
 }
 
-// pbtEveryCall is the calls the enabled step picks among: per action, every combination, or past
+// pbtEveryCall is the calls the picking steps pick among: per action, every combination, or past
 // 256 the rows and arms with the other values at their first.
 func pbtEveryCall(slots int) []pbtCandidate {
 	var out []pbtCandidate
@@ -1036,6 +1063,11 @@ type pbtCase struct {
 	// it so, kept while it stays so. The `enabled` step prefers the newest calls.
 	since   int
 	sinceAt map[string]int
+	// How often each action was refused with each kind by a `refused` step.
+	refusals map[string]int
+	// What the model answers in the state it is in: asked again only after a call that ran, or a
+	// new day.
+	known *pbtAnswers
 	// The day of the last call that passed a time: no later call passes an earlier one, as the
 	// model's clock only goes on. A mark of the clock is a day, also where a call takes it as a
 	// DateTime.
@@ -1062,7 +1094,7 @@ func (c *pbtCase) wait(calls ...[]string) [][]string {
 	for _, call := range calls {
 		if i := pbtActionOf(call[0]).clock; i >= 0 {
 			if day, _ := pbtDay(call[i+1]); day > c.day {
-				c.day = day
+				c.day, c.known = day, nil
 			}
 		}
 	}
@@ -1090,7 +1122,7 @@ func pbtNewCase(s pbtStart, slots int) *pbtCase {
 	if _, err := Conform(func() ConformancePort { return m }, strings.Join(text, "\n")); err != nil {
 		panic("rdra-ish pbt: the model does not take the seed: " + err.Error())
 	}
-	c := &pbtCase{m: m, slots: slots, ids: map[string]int{}, ran: map[string]int{}, sinceAt: map[string]int{}}
+	c := &pbtCase{m: m, slots: slots, ids: map[string]int{}, ran: map[string]int{}, sinceAt: map[string]int{}, refusals: map[string]int{}}
 	c.body = append(append([]string{"T " + strconv.Itoa(c.state(m))}, s.rows...), "G")
 	return c
 }
@@ -1127,6 +1159,7 @@ func (c *pbtCase) run(call []string) {
 	if kind := pbtRun(c.m, call); kind != "" {
 		c.refused(call, pbtRefusal(call, kind))
 	} else {
+		c.known = nil
 		c.body = append(c.body, c.ranTo(call))
 	}
 }
@@ -1168,14 +1201,18 @@ func (c *pbtCase) ordered(call []string) []string {
 	return out
 }
 
-// pick is the call an enabled step makes: among the calls the model runs, those of the actions the
-// case has run least, so that a case moves on through the lifecycle, and of those the calls that
-// became enabled last, so that it follows the rows the last calls wrote deeper into their
-// lifecycle. It draws an action, then one of its calls, so that an action with many combinations
-// of values is not picked more often than one with few. Past 256 combinations an action's calls
-// hold their values other than rows and arms at their first, and the step draws those values
-// too, if the model runs that call as well. Nil when the model runs no call.
-func (c *pbtCase) pick(t *rapid.T, every []pbtCandidate) []string {
+// pbtAnswers is the calls the model runs in one state, and those it refuses on rows that exist, by
+// the kind of the refusal.
+type pbtAnswers struct {
+	runs    []*pbtCandidate
+	refuses map[string][]*pbtCandidate
+}
+
+// answers is what the model answers to each call of every that may come next.
+func (c *pbtCase) answers(every []pbtCandidate) *pbtAnswers {
+	if c.known != nil {
+		return c.known
+	}
 	// A call that creates a row with another id than the model's is the same as the one with it:
 	// keep the calls whose new ids are the lowest unused (the first of the entity's slots).
 	lowest := map[string]string{}
@@ -1204,48 +1241,45 @@ func (c *pbtCase) pick(t *rapid.T, every []pbtCandidate) []string {
 		}
 		return true
 	}
-	var enabled []*pbtCandidate
+	present := map[string]bool{}
+	for entity, rows := range c.m.t {
+		for id := range rows {
+			present[pbtKey(entity, id)] = true
+		}
+	}
+	// A call on a row that does not exist is refused for that alone: the random calls make those.
+	loaded := func(cd *pbtCandidate) bool {
+		for i, entity := range cd.a.loads {
+			if !present[entity+" "+cd.call[i+1]] {
+				return false
+			}
+		}
+		return true
+	}
+	out := &pbtAnswers{refuses: map[string][]*pbtCandidate{}}
 	for i := range every {
-		if cd := &every[i]; c.allows(cd.a, cd.call) && inOrder(cd) && pbtRuns(c.m, cd.call) {
-			enabled = append(enabled, cd)
-		}
-	}
-	c.since++
-	now := map[string]bool{}
-	for _, cd := range enabled {
-		now[strings.Join(cd.call, " ")] = true
-	}
-	for k := range c.sinceAt {
-		if !now[k] {
-			delete(c.sinceAt, k)
-		}
-	}
-	for k := range now {
-		if _, ok := c.sinceAt[k]; !ok {
-			c.sinceAt[k] = c.since
-		}
-	}
-	if len(enabled) == 0 {
-		return nil
-	}
-	least := -1
-	for _, cd := range enabled {
-		if n := c.ran[cd.a.name]; least < 0 || n < least {
-			least = n
-		}
-	}
-	newest := 0
-	for _, cd := range enabled {
-		if at := c.sinceAt[strings.Join(cd.call, " ")]; c.ran[cd.a.name] == least && at > newest {
-			newest = at
-		}
-	}
-	var actions []string
-	byAction := map[string][]*pbtCandidate{}
-	for _, cd := range enabled {
-		if c.ran[cd.a.name] != least || c.sinceAt[strings.Join(cd.call, " ")] != newest {
+		cd := &every[i]
+		if !loaded(cd) || !c.allows(cd.a, cd.call) || !inOrder(cd) {
 			continue
 		}
+		if kind := pbtAnswer(c.m, cd.call); kind != "" {
+			out.refuses[kind] = append(out.refuses[kind], cd)
+		} else {
+			out.runs = append(out.runs, cd)
+		}
+	}
+	c.known = out
+	return out
+}
+
+// one draws one of from, which is not empty: an action first, then one of its calls, so that an
+// action with many combinations of values is not picked more often than one with few. Past 256
+// combinations an action's calls hold their values other than rows and arms at their first, and
+// the step draws those values too, if the model answers that call alike.
+func (c *pbtCase) one(t *rapid.T, from []*pbtCandidate) []string {
+	var actions []string
+	byAction := map[string][]*pbtCandidate{}
+	for _, cd := range from {
 		if _, ok := byAction[cd.a.name]; !ok {
 			actions = append(actions, cd.a.name)
 		}
@@ -1263,10 +1297,108 @@ func (c *pbtCase) pick(t *rapid.T, every []pbtCandidate) []string {
 		}
 		varied[j+1] = xs[rapid.IntRange(0, len(xs)-1).Draw(t, "value")]
 	}
-	if pbtRuns(c.m, varied) {
+	if pbtAnswer(c.m, varied) == pbtAnswer(c.m, chosen.call) {
 		return varied
 	}
 	return chosen.call
+}
+
+// pick is the call an enabled step makes: among the calls the model runs, those of the actions the
+// case has run least, so that a case moves on through the lifecycle, and of those the calls that
+// became enabled last, so that it follows the rows the last calls wrote deeper into their
+// lifecycle. Nil when the model runs no call.
+func (c *pbtCase) pick(t *rapid.T, enabled []*pbtCandidate) []string {
+	c.since++
+	now := map[string]bool{}
+	for _, cd := range enabled {
+		now[strings.Join(cd.call, " ")] = true
+	}
+	for k := range c.sinceAt {
+		if !now[k] {
+			delete(c.sinceAt, k)
+		}
+	}
+	for k := range now {
+		if _, ok := c.sinceAt[k]; !ok {
+			c.sinceAt[k] = c.since
+		}
+	}
+	least := pbtLeast(enabled, func(cd *pbtCandidate) int { return c.ran[cd.a.name] })
+	last := pbtLeast(least, func(cd *pbtCandidate) int { return -c.sinceAt[strings.Join(cd.call, " ")] })
+	if len(last) == 0 {
+		return nil
+	}
+	return c.one(t, last)
+}
+
+// pickRefused is the call a refused step makes: a kind of refusal first, so that a condition that
+// refuses a few calls is tried as often as the states that refuse most, then one of the actions
+// refused so least in the case. Nil when the model refuses no call on rows that exist.
+func (c *pbtCase) pickRefused(t *rapid.T, refuses map[string][]*pbtCandidate) []string {
+	if len(refuses) == 0 {
+		return nil
+	}
+	kinds := make([]string, 0, len(refuses))
+	for kind := range refuses {
+		kinds = append(kinds, kind)
+	}
+	sort.Strings(kinds)
+	kind := kinds[rapid.IntRange(0, len(kinds)-1).Draw(t, "kind")]
+	call := c.one(t, pbtLeast(refuses[kind], func(cd *pbtCandidate) int { return c.refusals[kind+" "+cd.a.name] }))
+	c.refusals[kind+" "+call[0]]++
+	return call
+}
+
+// pbtLeast is the calls of from for which n is least.
+func pbtLeast(from []*pbtCandidate, n func(*pbtCandidate) int) []*pbtCandidate {
+	var out []*pbtCandidate
+	for _, cd := range from {
+		if len(out) > 0 && n(cd) < n(out[0]) {
+			out = nil
+		}
+		if len(out) == 0 || n(cd) == n(out[0]) {
+			out = append(out, cd)
+		}
+	}
+	return out
+}
+
+// pickRace is the two calls an interleave step makes: a call the model runs, and one it runs that
+// breaks what the first prepared. The same call twice is one such pair (a double submit); the
+// others name a row the first names. When none of the calls tried breaks it, the first call twice.
+func (c *pbtCase) pickRace(t *rapid.T, enabled []*pbtCandidate) ([]string, []string) {
+	first := c.one(t, enabled)
+	calls := [][]string{first}
+	for _, cd := range enabled {
+		if cd.shares(first) {
+			calls = append(calls, cd.call)
+		}
+	}
+	from := rapid.IntRange(0, len(calls)-1).Draw(t, "second")
+	for i := 0; i < min(len(calls), 16); i++ {
+		second := calls[(from+i)%len(calls)]
+		after := c.m.clone()
+		pbtRun(after, second)
+		if w, kind := pbtPrepare(c.m, first); kind == "" && pbtCommit(after, w) != "" {
+			return first, second
+		}
+	}
+	return first, first
+}
+
+// shares reports whether the call names a row or an arm that is also an argument of call.
+func (cd *pbtCandidate) shares(call []string) bool {
+	for i, x := range cd.call[1:] {
+		if !cd.a.keys[i] {
+			continue
+		}
+		for _, y := range call[1:] {
+			if x == y {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // interleave writes two interleaved calls: prepare the first, run the second, commit the first.
@@ -1289,6 +1421,7 @@ func (c *pbtCase) interleave(first, second []string) {
 	}
 	before := c.m.clone()
 	if kind := pbtRun(c.m, second); kind != "" {
+		c.known = nil
 		// Nothing changed between the prepare and the commit: the first call runs as it would alone.
 		c.refused(second, pbtRefusal(second, kind))
 		if late := pbtCommit(c.m, p); late != "" {
@@ -1298,6 +1431,7 @@ func (c *pbtCase) interleave(first, second []string) {
 		}
 		return
 	}
+	c.known = nil
 	between := strconv.Itoa(c.state(c.m))
 	alone := c.m.clone()
 	seq := pbtRun(alone, first)
@@ -1332,24 +1466,31 @@ func pbtDrawCall(t *rapid.T, slots int) []string {
 	return call
 }
 
-// step is one step of the state machine, by the weights of its kinds: a call; a pick among the
-// calls the model runs in the current state; or two interleaved calls.
+// step is one step of the state machine, by the weights of its kinds: a call; or, picked in the
+// state the case is in, a call the model runs, one it refuses on rows that exist, or two
+// interleaved calls.
 func (c *pbtCase) step(t *rapid.T, every []pbtCandidate, o pbtOptions) {
 	if c.steps >= o.maxSteps {
 		return
 	}
 	c.steps++
-	k := rapid.IntRange(0, o.weights[0]+o.weights[1]+o.weights[2]-1).Draw(t, "step")
-	switch {
-	case k < o.weights[0]:
+	k := rapid.IntRange(0, o.weights[0]+o.weights[1]+o.weights[2]+o.weights[3]-1).Draw(t, "step")
+	if k < o.weights[0] {
 		c.run(c.ordered(pbtDrawCall(t, c.slots)))
-	case k < o.weights[0]+o.weights[1]:
-		if call := c.pick(t, every); call != nil {
-			c.run(call)
-		}
-	default:
-		first := pbtDrawCall(t, c.slots)
-		c.interleave(first, pbtDrawCall(t, c.slots))
+		return
+	}
+	known := c.answers(every)
+	var call []string
+	switch k -= o.weights[0]; {
+	case k < o.weights[1]:
+		call = c.pick(t, known.runs)
+	case k < o.weights[1]+o.weights[2]:
+		call = c.pickRefused(t, known.refuses)
+	case len(known.runs) > 0:
+		c.interleave(c.pickRace(t, known.runs))
+	}
+	if call != nil {
+		c.run(call)
 	}
 }
 
@@ -1372,9 +1513,9 @@ type PbtOptions struct {
 	MaxSteps int
 	// Slots is the number of rows per entity a call may name: 2.
 	Slots int
-	// Weights are the weights of the three kinds of step, a call, a pick among the enabled calls,
-	// and an interleaving: 4, 8 and 1.
-	Weights [3]int
+	// Weights are the weights of the kinds of step, a call, a pick among the enabled calls, one
+	// among the refused calls, and an interleaving: 3, 10, 3 and 2.
+	Weights [4]int
 	// SkipTraces skips the exhaustive traces through the service (the model still runs them).
 	SkipTraces bool
 }
@@ -1382,7 +1523,7 @@ type PbtOptions struct {
 type pbtOptions struct {
 	slots    int
 	maxSteps int
-	weights  [3]int
+	weights  [4]int
 }
 
 func (o PbtOptions) normal() pbtOptions {
@@ -1393,15 +1534,15 @@ func (o PbtOptions) normal() pbtOptions {
 	if n.maxSteps <= 0 {
 		n.maxSteps = 64
 	}
-	if n.weights == [3]int{} {
-		n.weights = [3]int{4, 8, 1}
+	if n.weights == [4]int{} {
+		n.weights = [4]int{3, 10, 3, 2}
 	}
 	return n
 }
 
 // pbtDraw draws a case: a trace of the file and how many of its calls the case makes first, then
 // rapid's state machine of steps over the model.
-func pbtDraw(t *rapid.T, x *pbtIndex, every []pbtCandidate, o pbtOptions) string {
+func pbtDraw(t *rapid.T, x *pbtIndex, every []pbtCandidate, o pbtOptions) pbtMade {
 	trace := rapid.IntRange(0, len(x.starts)-1).Draw(t, "trace")
 	cut := rapid.IntRange(0, x.longest).Draw(t, "calls")
 	s := x.start(trace, cut)
@@ -1412,19 +1553,123 @@ func pbtDraw(t *rapid.T, x *pbtIndex, every []pbtCandidate, o pbtOptions) string
 	t.Repeat(map[string]func(*rapid.T){
 		"step": func(t *rapid.T) { c.step(t, every, o) },
 	})
-	return c.text()
+	snap, _ := c.m.Snapshot(context.Background())
+	return pbtMade{text: c.text(), rows: pbtSpell(snap)}
+}
+
+// pbtMade is a generated case: the traces file, and the rows the model holds at its end.
+type pbtMade struct {
+	text string
+	rows []string
+}
+
+// pbtSpell is every column of every row s holds, one line a row. Two spellings of one number or one
+// time are one.
+func pbtSpell(s StoreSnapshot) []string {
+	rows := confRows(s)
+	for i, line := range rows {
+		words := strings.Split(line, " ")
+		for j, word := range words {
+			if column, value, ok := strings.Cut(word, "="); ok {
+				words[j] = column + "=" + pbtCanonical(value)
+			}
+		}
+		rows[i] = strings.Join(words, " ")
+	}
+	sort.Strings(rows)
+	return rows
+}
+
+// pbtCanonical is value as one spelling of the number or the time it spells; any other text as it is.
+func pbtCanonical(value string) string {
+	for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04Z07:00"} {
+		if at, err := time.Parse(layout, value); err == nil {
+			return at.UTC().Format(time.RFC3339Nano)
+		}
+	}
+	whole, part, ok := strings.Cut(strings.TrimPrefix(value, "-"), ".")
+	if ok && whole != "" && part != "" && strings.Trim(whole+part, "0123456789") == "" {
+		return strings.TrimSuffix(strings.TrimRight(value, "0"), ".")
+	}
+	return value
+}
+
+// PbtCoverage is what the generated cases made the service do: the use cases' actions that ran in
+// some case, those that never did, the calls refused, and the late commits refused.
+type PbtCoverage struct {
+	Ran           []string
+	Never         []string
+	Refusals      int
+	Interleavings int
+}
+
+// String is the coverage in words: `88 of 90 actions run, 512 refusals, 40 interleavings; never run: A, B`.
+func (c PbtCoverage) String() string {
+	out := fmt.Sprintf("%d of %d actions run, %d refusals, %d interleavings", len(c.Ran), len(c.Ran)+len(c.Never), c.Refusals, c.Interleavings)
+	if len(c.Never) > 0 {
+		out += "; never run: " + strings.Join(c.Never, ", ")
+	}
+	return out
+}
+
+// pbtCheck runs made on a port of newPort: Conform holds each answer and each state to the model's,
+// on the columns the model tracks; then the rows the service ends with must hold the model's value
+// in every column, as each value comes from a call or a row of the case. The second part is left
+// out for a service that leaves a call unimplemented.
+func pbtCheck(newPort func() ConformancePort, made pbtMade) (ConformanceReport, error) {
+	var port ConformancePort
+	r, err := Conform(func() ConformancePort {
+		port = newPort()
+		return port
+	}, made.text)
+	if err != nil || port == nil || len(r.Unimplemented) > 0 {
+		return r, err
+	}
+	snap, err := port.Snapshot(context.Background())
+	if err != nil {
+		return r, fmt.Errorf("the service failed on Snapshot: %w", err)
+	}
+	got := pbtSpell(snap)
+	diff := pbtOnly(made.rows, got, "model") + pbtOnly(got, made.rows, "store")
+	if diff != "" {
+		return r, errors.New("at the end of the case, the rows differ from the model's in a column the traces do not compare:" + diff)
+	}
+	return r, nil
+}
+
+// pbtOnly is the lines of a that b lacks, as who's.
+func pbtOnly(a, b []string, who string) string {
+	in := map[string]bool{}
+	for _, l := range b {
+		in[l] = true
+	}
+	out := ""
+	for _, l := range a {
+		if !in[l] {
+			out += "\n  " + who + " only: " + l
+		}
+	}
+	return out
 }
 
 // PbtCases generates cases as PbtRun does, each the model's answers as a traces file that Conform
 // replays: to sample them (Example), or for a property of the project's own.
 func PbtCases(traces string, opts PbtOptions) (*rapid.Generator[string], error) {
+	cases, err := pbtCases(traces, opts)
+	if err != nil {
+		return nil, err
+	}
+	return rapid.Map(cases, func(made pbtMade) string { return made.text }), nil
+}
+
+func pbtCases(traces string, opts PbtOptions) (*rapid.Generator[pbtMade], error) {
 	x, err := pbtIndexOf(traces)
 	if err != nil {
 		return nil, err
 	}
 	o := opts.normal()
 	every := pbtEveryCall(o.slots)
-	return rapid.Custom(func(t *rapid.T) string { return pbtDraw(t, x, every, o) }), nil
+	return rapid.Custom(func(t *rapid.T) pbtMade { return pbtDraw(t, x, every, o) }), nil
 }
 
 // PbtReport is what PbtRun checked, and the first difference.
@@ -1435,6 +1680,8 @@ type PbtReport struct {
 	Runs int
 	// Seeds is the number of seeds of the traces file.
 	Seeds int
+	// Coverage is what the generated cases made the service do.
+	Coverage PbtCoverage
 	// Failure is the first difference, or "": `traces: ...` when the traces show it.
 	Failure string
 	// Counterexample is the shrunk failing case as a traces file Conform replays, or "".
@@ -1487,7 +1734,7 @@ func PbtRun(newPort func() ConformancePort, traces string, opts PbtOptions) (Pbt
 		}
 		report.Traces = exhaustive
 	}
-	cases, err := PbtCases(traces, opts)
+	cases, err := pbtCases(traces, opts)
 	if err != nil {
 		return report, err
 	}
@@ -1503,19 +1750,35 @@ func PbtRun(newPort func() ConformancePort, traces string, opts PbtOptions) (Pbt
 	defer pbtFlags(set)()
 	failed := false
 	tb := &pbtTB{}
+	ran := map[string]bool{}
 	rapid.Check(tb, func(t *rapid.T) {
-		text := cases.Draw(t, "case")
+		made := cases.Draw(t, "case")
 		if failed {
 			report.Shrinks++
 		} else {
 			report.Runs++
 		}
-		if _, err := Conform(newPort, text); err != nil {
+		r, err := pbtCheck(newPort, made)
+		if err != nil {
 			failed = true
-			report.Failure, report.Counterexample = err.Error(), text
+			report.Failure, report.Counterexample = err.Error(), made.text
 			t.Fatal(err.Error())
 		}
+		for _, line := range strings.Split(made.text, "\n") {
+			if f := strings.Fields(line); len(f) > 2 && f[0] == "C" {
+				ran[f[2]] = true
+			}
+		}
+		report.Coverage.Refusals += r.Refusals
+		report.Coverage.Interleavings += r.Interleavings
 	})
+	for _, a := range pbtActions {
+		if ran[a.name] {
+			report.Coverage.Ran = append(report.Coverage.Ran, a.name)
+		} else {
+			report.Coverage.Never = append(report.Coverage.Never, a.name)
+		}
+	}
 	if tb.failed && report.Failure == "" {
 		report.Failure = strings.Join(tb.log, "\n")
 	}
@@ -1539,7 +1802,7 @@ func Pbt(t *testing.T, newPort func() ConformancePort, traces string, opts PbtOp
 	}
 	o := opts.normal()
 	// The line `check --code=run --pbt` reads (PBT_REPORT in conformance/mod.rs).
-	fmt.Printf("rdra-ish pbt: ok %d cases at %d rows per entity, up to %d steps after the trace calls each starts with (seed %d)\n", r.Runs, o.slots, o.maxSteps, r.Seed)
+	fmt.Printf("rdra-ish pbt: ok %d cases at %d rows per entity, up to %d steps after the trace calls each starts with; %s (seed %d)\n", r.Runs, o.slots, o.maxSteps, r.Coverage, r.Seed)
 	t.Logf("rdra-ish pbt: the traces: bounded conformance (%d traces, %d calls, %d refusals, %d interleavings); then %d generated cases at %d rows per entity and up to %d steps after the trace calls each starts with, seed %d: no difference from the model port", r.Traces.Traces, r.Traces.Calls, r.Traces.Refusals, r.Traces.Interleavings, r.Runs, o.slots, o.maxSteps, r.Seed)
 	return r
 }

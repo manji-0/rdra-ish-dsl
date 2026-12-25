@@ -113,7 +113,7 @@ fn rust_pbt_leaves_the_domain_module_as_it_is() {
         "        let pbt_out = run_pay(pbt_ok(Order::from_row(pbt_r0)), order_paid_at)?;",
         "        let pbt_raised = self.ev_ev_shipped.iter().any(|x| true && x.shipment_id == ev_shipped.shipment_id);",
         "            name: \"Place\",",
-        "            args: ::std::vec![pbt_id(0, slots), pbt_slots(100, slots), pbt_values(&[\"card\", \"cash\"]), pbt_values(&[\"s0\", \"s1\"])],",
+        "            args: ::std::vec![pbt_id(0, slots), pbt_slots(100, slots), pbt_values(&[\"card\", \"cash\"]), pbt_values(&[\"s0\", \"s1\", \"é'\\\"😀\"])],",
         "            creates: ::std::vec![(1, \"Order\")],",
         "fn conf_prepare(conf_port: &mut ModelPort, call: &[&str])",
         "fn conf_abstract(s: &StoreSnapshot)",
@@ -432,11 +432,13 @@ fn replay_command(dir: &Path, report: &serde_json::Value) -> String {
 /// The faults `check --code=run` passes, on the TypeScript service and on this one
 /// (docs/design/pbt-conformance.md, "Measurements"): the traces pass them, and the
 /// property finds each.
-const FAULTS: [&str; 4] = [
+const FAULTS: [&str; 6] = [
     "cancel-by-customer",
     "one-order-per-customer",
     "idempotency-by-time",
     "long-history",
+    "ascii-note",
+    "lost-update",
 ];
 
 #[test]
@@ -476,14 +478,20 @@ fn the_rust_property_finds_the_faults_check_code_run_passes() {
                 .is_some_and(|c| c.starts_with("# rdra-ish conformance traces 5\n")),
             "{fault}: {found}"
         );
-        // The shrunk case still fails the service.
+        // The shrunk case still fails the service; the harness passes one that differs only
+        // in a column the traces do not compare.
+        let untraced = failure
+            .contains("the rows differ from the model's in a column the traces do not compare:");
+        assert_eq!(untraced, fault == "ascii-note", "{fault}: {found}");
         assert!(
-            found["replay"]
-                .as_str()
-                .is_some_and(|r| r.starts_with("traces line")),
+            found["replay"].as_str().is_some_and(|r| if untraced {
+                r == "passed"
+            } else {
+                r.starts_with("traces line")
+            }),
             "{fault}: the counterexample does not fail the service: {found}"
         );
-        if fault == "cancel-by-customer" {
+        if ["cancel-by-customer", "ascii-note", "lost-update"].contains(&fault) {
             // The model agrees with every step of the counterexample: the service is wrong.
             let replayed = replay_command(&dir, &found);
             assert!(replayed.ends_with("\nverdict: service"), "{replayed}");
@@ -743,7 +751,8 @@ fn rust_check_code_run_pbt_attributes_a_fault_the_traces_miss() {
     let shown = text(&pass);
     assert!(pass.status.success(), "{shown}");
     assert!(
-        shown.contains("  pbt: 100 cases at 2 rows per entity, up to 64 steps after the trace calls each starts with (seed 7): no difference from the model port"),
+        shown.contains("  pbt: 100 cases at 2 rows per entity, up to 64 steps after the trace calls each starts with; 5 of 5 actions run, ")
+            && shown.contains(" (seed 7): no difference from the model port"),
         "{shown}"
     );
 

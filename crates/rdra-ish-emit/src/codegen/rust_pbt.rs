@@ -11,7 +11,8 @@ use super::conformance::{ID_BAND, TRACES_FORMAT};
 use super::ir::{DomainModel, FieldType, InputType, PortArg, PortDecl, PortMethod};
 use super::rust::{allow_arguments, field_type, ident, is_copy};
 use super::ts_pbt::{
-    created_entity, entity_of, input_values, list_entity, mark_decl, scalar_values, unsupported,
+    created_entity, entity_of, every_column, input_values, list_entity, mark_decl, scalar_values,
+    unsupported,
 };
 use super::{function_name, string_literal, Lang};
 
@@ -73,8 +74,15 @@ pub fn generate(
     out.push_str(CONF_HELPERS);
     super::rust_port::print_calls(domain, port, super::rust_port::Callee::Model, &mut out);
     super::rust_port::print_abstraction(domain, port, &mut out);
+    let mut rows = String::new();
+    super::rust_port::print_abstraction(domain, &every_column(port), &mut rows);
+    out.push_str(&rows.replace("fn conf_abstract(", "fn conf_rows(").replace(
+        "The store as the traces spell a state: one line per row with the columns the model\n/// tracks,",
+        "The store with every column of its rows, also those the traces do not compare: one line per row,\n///",
+    ));
     print_model(domain, port, &skip, &mut out);
     print_pbt_port(port, &mut out);
+    print_watched(port, &mut out);
     print_actions(domain, port, &skip, &mut out);
     out.push_str(RUNTIME);
     Ok(super::ts_pbt::Pbt {
@@ -133,8 +141,8 @@ fn rdra_pbt() {{
         panic!("rdra-ish pbt: the generated case above fails");
     }}
     println!(
-        "rdra-ish pbt: ok {{}} cases at {{}} rows per entity, up to {{}} steps after the trace calls each starts with (seed {{}})",
-        report.runs, opts.slots, opts.max_steps, report.seed
+        "rdra-ish pbt: ok {{}} cases at {{}} rows per entity, up to {{}} steps after the trace calls each starts with; {{}} (seed {{}})",
+        report.runs, opts.slots, opts.max_steps, report.coverage, report.seed
     );
 }}
 "#,
@@ -201,6 +209,7 @@ fn print_model(
     out.push_str("    /// Run marks, by `<use case> <entity> <id>`: the step of the run that last wrote the row.\n    runs: ::std::collections::BTreeMap<::std::string::String, u8>,\n");
     out.push_str("    /// The rows deleted since the seed, as `<entity> <id>`: as in the model, an id is created at most once.\n    pub gone: ::std::collections::BTreeSet<::std::string::String>,\n");
     out.push_str("    /// Whether the last call refused for a run mark, a raise or a deleted id, which the model's functions do not give: the traces take any kind (`X -`).\n    any: bool,\n");
+    out.push_str("    /// Whether a commit only answers, and writes nothing: how the generator asks what a call would do.\n    dry: bool,\n");
     out.push_str("    /// Where `seed` leaves the rows it takes: how a model is seeded through `conform`.\n    caught: ::core::option::Option<::std::sync::Arc<::std::sync::Mutex<::core::option::Option<StoreSnapshot>>>>,\n");
     out.push_str("}\n\n");
 
@@ -230,6 +239,15 @@ fn print_model(
     }
 
     out.push_str("impl ModelPort {\n");
+    // present
+    out.push_str("    /// The rows the store holds, as `<entity> <id>`.\n    fn present(&self) -> ::std::collections::BTreeSet<::std::string::String> {\n        let mut out = ::std::collections::BTreeSet::new();\n");
+    for e in &port.entities {
+        out.push_str(&format!(
+            "        out.extend(self.t_{}.keys().map(|k| format!(\"{} {{k}}\")));\n",
+            e.field, e.entity
+        ));
+    }
+    out.push_str("        out\n    }\n\n");
     // unused
     out.push_str("    /// Whether no row of `entity` has the id `id` (as the traces spell it), or had it since the seed.\n    fn unused(&self, entity: &str, id: &str) -> bool {\n        let held = match entity {\n");
     for e in &port.entities {
@@ -309,7 +327,7 @@ fn print_model(
         " && self.pbt_marks_hold(&w.marks)"
     };
     out.push_str(&format!(
-        "    /// Commits `w` in one step: every row still what it expects, or nothing and NotEnabled.\n    fn pbt_commit(&mut self, w: {writes}) -> ::core::result::Result<(), NotEnabled> {{\n        self.any = false;\n        let holds = w.rows.iter().all(|r| match r {{\n            {row_write}::Put {{ id, expected, .. }} | {row_write}::Delete {{ id, expected }} => self.pbt_holds(id, *expected),\n        }}){marks_check};\n        if !holds {{\n            // Creating an id deleted since the seed: the traces accept any kind there (`X -`).\n            self.any = w.rows.iter().any(|r| matches!(r, {row_write}::Put {{ id, expected: ExpectedSource::Absent, .. }} if self.gone.contains(&pbt_key(id))));\n            return ::core::result::Result::Err(NotEnabled {{ usecase: w.usecase }});\n        }}\n        for r in w.rows {{\n            match r {{\n                {row_write}::Put {{ row, .. }} => self.pbt_put(row),\n                {row_write}::Delete {{ id, .. }} => {{\n                    self.pbt_delete(&id);\n                    self.gone.insert(pbt_key(&id));\n                }}\n            }}\n        }}\n"
+        "    /// Commits `w` in one step: every row still what it expects, or nothing and NotEnabled.\n    fn pbt_commit(&mut self, w: {writes}) -> ::core::result::Result<(), NotEnabled> {{\n        self.any = false;\n        let holds = w.rows.iter().all(|r| match r {{\n            {row_write}::Put {{ id, expected, .. }} | {row_write}::Delete {{ id, expected }} => self.pbt_holds(id, *expected),\n        }}){marks_check};\n        if !holds {{\n            // Creating an id deleted since the seed: the traces accept any kind there (`X -`).\n            self.any = w.rows.iter().any(|r| matches!(r, {row_write}::Put {{ id, expected: ExpectedSource::Absent, .. }} if self.gone.contains(&pbt_key(id))));\n            return ::core::result::Result::Err(NotEnabled {{ usecase: w.usecase }});\n        }}\n        if self.dry {{\n            return ::core::result::Result::Ok(());\n        }}\n        for r in w.rows {{\n            match r {{\n                {row_write}::Put {{ row, .. }} => self.pbt_put(row),\n                {row_write}::Delete {{ id, .. }} => {{\n                    self.pbt_delete(&id);\n                    self.gone.insert(pbt_key(&id));\n                }}\n            }}\n        }}\n"
     ));
     if !port.runs.is_empty() {
         out.push_str(&format!(
@@ -431,22 +449,78 @@ fn print_pbt_port(port: &PortDecl, out: &mut String) {
     }
     out.push_str("/// The model as `conform` takes it: an async port, each of whose calls is ready at once.\npub struct AsyncModelPort(::std::sync::Mutex<ModelPort>);\n\nfn pbt_port(m: ModelPort) -> AsyncModelPort {\n    AsyncModelPort(::std::sync::Mutex::new(m))\n}\n\n");
     let delegate = |name: &str, params: &[String], returns: &str| {
-        let named: String = (params.iter().enumerate())
-            .map(|(i, ty)| format!(", a{i}: {ty}"))
-            .collect();
-        let args: Vec<String> = (0..params.len()).map(|i| format!("a{i}")).collect();
         format!(
             "    {} {{\n        self.0.lock().unwrap().{name}({})\n    }}\n",
-            super::rust_port::implemented(true, name, &named, returns),
-            args.join(", ")
+            super::rust_port::implemented(true, name, &named(params), returns),
+            passed(params)
         )
     };
-    out.push_str("impl ConformancePort for AsyncModelPort {\n");
+    print_delegates(port, "", "AsyncModelPort", "", &delegate, out);
+}
+
+/// `params` as the parameters `a0`, `a1`, ... after `self`.
+fn named(params: &[String]) -> String {
+    (params.iter().enumerate())
+        .map(|(i, ty)| format!(", a{i}: {ty}"))
+        .collect()
+}
+
+/// The arguments [`named`] names.
+fn passed(params: &[String]) -> String {
+    let args: Vec<String> = (0..params.len()).map(|i| format!("a{i}")).collect();
+    args.join(", ")
+}
+
+/// `PbtWatched`: a service as `conform` drives it, every call its own, which keeps what the
+/// service held when `conform` last read it.
+fn print_watched(port: &PortDecl, out: &mut String) {
+    out.push_str("/// A service as `conform` drives it, which keeps the store as `conform` last read it.\nstruct PbtWatched<P> {\n    port: P,\n    last: ::std::sync::Arc<::std::sync::Mutex<::core::option::Option<StoreSnapshot>>>,\n}\n\n");
+    let asynchronous = port.asynchronous;
+    let delegate = |name: &str, params: &[String], returns: &str| {
+        let body = match (name, asynchronous) {
+            ("snapshot", false) => "let now = self.port.snapshot();\n        *self.last.lock().unwrap() = ::core::option::Option::Some(now.clone());\n        now".to_string(),
+            ("snapshot", true) => "let (read, last) = (self.port.snapshot(), self.last.clone());\n        async move {\n            let now = read.await;\n            *last.lock().unwrap() = ::core::option::Option::Some(now.clone());\n            now\n        }".to_string(),
+            _ => format!("self.port.{name}({})", passed(params)),
+        };
+        format!(
+            "    {} {{\n        {body}\n    }}\n",
+            super::rust_port::declared(asynchronous, name, &named(params), returns)
+        )
+    };
+    // A service on a runtime runs the harness's calls on it.
+    let block_on = if asynchronous {
+        "    fn block_on<F: ::core::future::Future>(&self, call: F) -> F::Output {\n        self.port.block_on(call)\n    }\n"
+    } else {
+        ""
+    };
+    print_delegates(
+        port,
+        "<P: ConformancePort>",
+        "PbtWatched<P>",
+        block_on,
+        &delegate,
+        out,
+    );
+}
+
+/// The implementations of `ConformancePort` and of every contract for `ty`, each method printed
+/// by `delegate` from its name, its parameters' types and what it returns.
+fn print_delegates(
+    port: &PortDecl,
+    generics: &str,
+    ty: &str,
+    extra: &str,
+    delegate: &dyn Fn(&str, &[String], &str) -> String,
+    out: &mut String,
+) {
+    let of = "ConformancePort";
+    out.push_str(&format!("impl{generics} {of} for {ty} {{\n"));
     out.push_str(&delegate("seed", &["StoreSnapshot".to_string()], "()"));
     out.push_str(&delegate("snapshot", &[], "StoreSnapshot"));
+    out.push_str(extra);
     out.push_str("}\n\n");
     for c in &port.contracts {
-        out.push_str(&format!("impl {} for AsyncModelPort {{\n", c.name));
+        out.push_str(&format!("impl{generics} {} for {ty} {{\n", c.name));
         for &k in &c.methods {
             let m = &port.methods[k];
             let [prepare, commit] = super::rust_port::method_names(m);
@@ -760,11 +834,15 @@ fn print_actions(
             }
         }
         out.push_str(&format!(
-            "        PbtAction {{\n            name: {},\n            args: ::std::vec![{}],\n            keys: ::std::vec![{}],\n            creates: ::std::vec![{}],\n            clock: {clock},\n            one_row: {},\n        }},\n",
+            "        PbtAction {{\n            name: {},\n            args: ::std::vec![{}],\n            keys: ::std::vec![{}],\n            creates: ::std::vec![{}],\n            clock: {clock},\n            loads: ::std::vec![{}],\n            one_row: {},\n        }},\n",
             string_literal(&m.action),
             domains.join(", "),
             keys.iter().map(bool::to_string).collect::<Vec<_>>().join(", "),
             creates.join(", "),
+            (m.rows.iter())
+                .map(|a| string_literal(entity_of(domain, port, &a.ty).1))
+                .collect::<Vec<_>>()
+                .join(", "),
             m.rows.len() == 1
         ));
     }
@@ -831,12 +909,16 @@ where
 /// The generator, the runner and the report, the same for every model.
 const RUNTIME: &str = r##"// ── The property: the same for every model ──
 
-/// One generated step: a call; a pick among the calls the model runs in the current state; or two interleaved calls (prepare the first, run the second, commit the first).
+/// One generated step: a call; or a number that picks, in the state the case is in, a call the
+/// model runs (`Enabled`), one it refuses on rows that exist (`Refused`), or two calls it runs of
+/// which the second breaks what the first prepared (`Interleave`: prepare the first, run the
+/// second, commit the first).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PbtStep {
     Call(::std::vec::Vec<::std::string::String>),
     Enabled(usize),
-    Interleave(::std::vec::Vec<::std::string::String>, ::std::vec::Vec<::std::string::String>),
+    Refused(usize),
+    Interleave(usize),
 }
 
 /// Where a case starts: a seed of the traces (its state's lines, and the rows it stores, `R`
@@ -861,6 +943,8 @@ struct PbtAction {
     creates: ::std::vec::Vec<(usize, &'static str)>,
     /// The argument that is the current time, if it takes one.
     clock: ::core::option::Option<usize>,
+    /// The entity of each row the action loads: the first arguments are their ids.
+    loads: ::std::vec::Vec<&'static str>,
     /// Whether the action loads exactly one row: its NotFound is compared, as the rows load before the core, the run marks and the raise.
     one_row: bool,
 }
@@ -886,7 +970,7 @@ fn pbt_nullable(mut values: ::std::vec::Vec<::std::string::String>) -> ::std::ve
     values
 }
 
-/// A call the `enabled` step may pick: its action, whether the values other than rows and arms are held at their first, and whether it creates two rows of an entity.
+/// A call a picking step may pick: its action, whether the values other than rows and arms are held at their first, and whether it creates two rows of an entity.
 #[derive(Debug, Clone)]
 struct PbtCandidate {
     call: ::std::vec::Vec<::std::string::String>,
@@ -895,7 +979,7 @@ struct PbtCandidate {
     twice: bool,
 }
 
-/// The generator's tables at `slots` rows per entity: the actions, and the calls the `enabled` step picks among.
+/// The generator's tables at `slots` rows per entity: the actions, and the calls the picking steps pick among.
 #[derive(Debug, Clone)]
 pub struct PbtGen {
     slots: usize,
@@ -957,19 +1041,16 @@ impl PbtGen {
         ::proptest::strategy::Union::new(arms).sboxed()
     }
 
-    /// One step: a call, a pick among the enabled calls, or an interleaving, by `weights` (call, enabled, interleave; default 4, 8, 1).
-    pub fn step_strategy(&self, weights: (u32, u32, u32)) -> ::proptest::strategy::SBoxedStrategy<PbtStep> {
-        let call = self.call_strategy();
-        let mut arms: ::std::vec::Vec<(u32, ::proptest::strategy::SBoxedStrategy<PbtStep>)> = ::std::vec::Vec::new();
-        if weights.0 > 0 {
-            arms.push((weights.0, call.clone().prop_map(PbtStep::Call).sboxed()));
-        }
-        if weights.1 > 0 {
-            arms.push((weights.1, (0usize..(1 << 31)).prop_map(PbtStep::Enabled).sboxed()));
-        }
-        if weights.2 > 0 {
-            arms.push((weights.2, (call.clone(), call).prop_map(|(first, second)| PbtStep::Interleave(first, second)).sboxed()));
-        }
+    /// One step, by `weights` (call, enabled, refused, interleave; default 3, 10, 3, 2).
+    pub fn step_strategy(&self, weights: (u32, u32, u32, u32)) -> ::proptest::strategy::SBoxedStrategy<PbtStep> {
+        let pick = 0usize..(1 << 31);
+        let mut arms: ::std::vec::Vec<(u32, ::proptest::strategy::SBoxedStrategy<PbtStep>)> = ::std::vec![
+            (weights.0, self.call_strategy().prop_map(PbtStep::Call).sboxed()),
+            (weights.1, pick.clone().prop_map(PbtStep::Enabled).sboxed()),
+            (weights.2, pick.clone().prop_map(PbtStep::Refused).sboxed()),
+            (weights.3, pick.prop_map(PbtStep::Interleave).sboxed()),
+        ];
+        arms.retain(|(weight, _)| *weight > 0);
         ::proptest::strategy::Union::new_weighted(arms).sboxed()
     }
 }
@@ -1130,12 +1211,16 @@ fn pbt_run(m: &mut ModelPort, call: &[::std::string::String]) -> ::core::result:
     pbt_commit(m, w)
 }
 
-/// Whether the model runs `call` in `m`. A prepare only reads, so only a call the model prepares is committed, on a copy.
-fn pbt_runs(m: &mut ModelPort, call: &[::std::string::String]) -> bool {
-    match pbt_prepare(m, call) {
-        ::core::result::Result::Ok(w) => pbt_commit(&mut m.clone(), w).is_ok(),
-        ::core::result::Result::Err(_) => false,
-    }
+/// The kind of the model's refusal of `call` in `m`, or `None` when it runs. `m` stays as it is: a prepare only reads, and the commit is dry.
+fn pbt_answer(m: &mut ModelPort, call: &[::std::string::String]) -> ::core::option::Option<::std::string::String> {
+    let w = match pbt_prepare(m, call) {
+        ::core::result::Result::Ok(w) => w,
+        ::core::result::Result::Err(kind) => return ::core::option::Option::Some(kind),
+    };
+    m.dry = true;
+    let r = pbt_commit(m, w);
+    m.dry = false;
+    r.err()
 }
 
 /// `call` with the ids of the rows it creates in the model's order: an id no row of the entity
@@ -1202,25 +1287,28 @@ impl PbtClock {
 #[derive(Default)]
 struct PbtSince {
     step: usize,
-    at: ::std::collections::BTreeMap<::std::string::String, usize>,
+    at: ::std::collections::BTreeMap<usize, usize>,
 }
 
-/// The call an `enabled` step makes: among the calls the model runs in `m`, those of the actions
-/// the case has run least (`ran`), so that a case moves on through the lifecycle, and of those
-/// the calls that became enabled last (`since`), so that it follows the rows the last calls
-/// wrote deeper into their lifecycle instead of spreading over every action enabled from the
-/// start. The `pick`-th action of them, then by the higher digits of `pick` one of its calls,
-/// so that an action with many combinations of values is not picked more often than one with
-/// few. Past 256 combinations an action's calls hold its values other than rows and arms at
-/// their first, and the digits of `pick` above those choose them, if the model runs that call
-/// too.
-fn pbt_pick(g: &PbtGen, m: &mut ModelPort, ran: &::std::collections::BTreeMap<::std::string::String, usize>, since: &mut PbtSince, clock: &PbtClock, pick: usize) -> ::core::option::Option<::std::vec::Vec<::std::string::String>> {
+/// The calls the model runs in one state, and those it refuses on rows that exist, with the kind: places in `PbtGen::every`.
+struct PbtAnswers {
+    runs: ::std::vec::Vec<usize>,
+    refuses: ::std::vec::Vec<(::std::string::String, usize)>,
+}
+
+/// What the model answers in `m` to each call of `g` that may come next.
+fn pbt_answers(g: &PbtGen, m: &mut ModelPort, clock: &PbtClock) -> PbtAnswers {
     // A call that creates a row with another id than the model's is the same as the one with it:
     // keep the calls whose new ids are the lowest unused (the first of the entity's slots).
     let mut lowest: ::std::collections::BTreeMap<&str, ::core::option::Option<::std::string::String>> = ::std::collections::BTreeMap::new();
-    let mut enabled: ::std::vec::Vec<&PbtCandidate> = ::std::vec::Vec::new();
-    for c in &g.every {
+    let present = m.present();
+    let mut out = PbtAnswers { runs: ::std::vec::Vec::new(), refuses: ::std::vec::Vec::new() };
+    for (at, c) in g.every.iter().enumerate() {
         let a = &g.actions[c.action];
+        // A call on a row that does not exist is refused for that alone: the random calls make those.
+        if !clock.allows(a, &c.call) || !a.loads.iter().zip(&c.call[1..]).all(|(entity, id)| present.contains(&format!("{entity} {id}"))) {
+            continue;
+        }
         let in_order = if c.twice {
             pbt_ordered(g, m, &c.call) == c.call
         } else {
@@ -1235,54 +1323,118 @@ fn pbt_pick(g: &PbtGen, m: &mut ModelPort, ran: &::std::collections::BTreeMap<::
                 low.as_deref() == ::core::option::Option::Some(id)
             })
         };
-        if clock.allows(a, &c.call) && in_order && pbt_runs(m, &c.call) {
-            enabled.push(c);
+        if in_order {
+            match pbt_answer(m, &c.call) {
+                ::core::option::Option::None => out.runs.push(at),
+                ::core::option::Option::Some(kind) => out.refuses.push((kind, at)),
+            }
         }
     }
+    out
+}
+
+/// Draws from lists by the digits of one number, so that a step stays one number, which shrinks.
+struct PbtDigits(usize);
+
+impl PbtDigits {
+    /// A place in a list of `n`, which is not empty.
+    fn of(&mut self, n: usize) -> usize {
+        let at = self.0 % n;
+        self.0 /= n;
+        at
+    }
+}
+
+/// One of `from`: an action first, then one of its calls, so that an action with many
+/// combinations of values is not picked more often than one with few. Past 256 combinations an
+/// action's calls hold their values other than rows and arms at their first: further digits choose
+/// them, if the model answers that call alike.
+fn pbt_one(g: &PbtGen, m: &mut ModelPort, from: &[usize], digits: &mut PbtDigits) -> ::core::option::Option<::std::vec::Vec<::std::string::String>> {
+    let mut actions: ::std::vec::Vec<usize> = ::std::vec::Vec::new();
+    for &at in from {
+        if !actions.contains(&g.every[at].action) {
+            actions.push(g.every[at].action);
+        }
+    }
+    if actions.is_empty() {
+        return ::core::option::Option::None;
+    }
+    let action = actions[digits.of(actions.len())];
+    let of: ::std::vec::Vec<usize> = from.iter().copied().filter(|&at| g.every[at].action == action).collect();
+    let chosen = &g.every[of[digits.of(of.len())]];
+    if !chosen.held {
+        return ::core::option::Option::Some(chosen.call.clone());
+    }
+    let a = &g.actions[action];
+    let mut varied = chosen.call.clone();
+    for (i, xs) in a.args.iter().enumerate() {
+        if !a.keys[i] && !xs.is_empty() {
+            varied[i + 1] = xs[digits.of(xs.len())].clone();
+        }
+    }
+    ::core::option::Option::Some(if pbt_answer(m, &varied) == pbt_answer(m, &chosen.call) { varied } else { chosen.call.clone() })
+}
+
+/// The call an `enabled` step makes: among the calls the model runs, those of the actions the
+/// case has run least (`ran`), so that a case moves on through the lifecycle, and of those the
+/// calls that became enabled last (`since`), so that it follows the rows the last calls wrote
+/// deeper into their lifecycle instead of spreading over every action enabled from the start.
+fn pbt_pick(g: &PbtGen, m: &mut ModelPort, enabled: &[usize], ran: &::std::collections::BTreeMap<::std::string::String, usize>, since: &mut PbtSince, digits: &mut PbtDigits) -> ::core::option::Option<::std::vec::Vec<::std::string::String>> {
     since.step += 1;
-    let now: ::std::collections::BTreeSet<::std::string::String> = enabled.iter().map(|c| c.call.join(" ")).collect();
+    let now: ::std::collections::BTreeSet<usize> = enabled.iter().copied().collect();
     since.at.retain(|k, _| now.contains(k));
     for k in now {
         since.at.entry(k).or_insert(since.step);
     }
-    let times = |c: &PbtCandidate| ran.get(&c.call[0]).copied().unwrap_or(0);
-    let least = enabled.iter().map(|c| times(c)).min()?;
-    let fresh: ::std::vec::Vec<&PbtCandidate> = enabled.into_iter().filter(|c| times(c) == least).collect();
-    let age = |c: &PbtCandidate| since.at.get(&c.call.join(" ")).copied().unwrap_or(0);
-    let newest = fresh.iter().map(|c| age(c)).max()?;
-    let last: ::std::vec::Vec<&PbtCandidate> = fresh.into_iter().filter(|c| age(c) == newest).collect();
-    let mut actions: ::std::vec::Vec<&str> = ::std::vec::Vec::new();
-    for c in &last {
-        if !actions.contains(&c.call[0].as_str()) {
-            actions.push(&c.call[0]);
+    let times = |at: usize| ran.get(&g.every[at].call[0]).copied().unwrap_or(0);
+    let least = enabled.iter().map(|&at| times(at)).min()?;
+    let fresh: ::std::vec::Vec<usize> = enabled.iter().copied().filter(|&at| times(at) == least).collect();
+    let newest = fresh.iter().map(|at| since.at[at]).max()?;
+    let last: ::std::vec::Vec<usize> = fresh.into_iter().filter(|at| since.at[at] == newest).collect();
+    pbt_one(g, m, &last, digits)
+}
+
+/// The call a `refused` step makes: a kind of refusal first, so that a condition that refuses a
+/// few calls is tried as often as the states that refuse most, then one of the actions refused
+/// so least in the case (`refused`).
+fn pbt_pick_refused(g: &PbtGen, m: &mut ModelPort, refuses: &[(::std::string::String, usize)], refused: &mut ::std::collections::BTreeMap<::std::string::String, usize>, digits: &mut PbtDigits) -> ::core::option::Option<::std::vec::Vec<::std::string::String>> {
+    let kinds: ::std::collections::BTreeSet<&str> = refuses.iter().map(|(k, _)| k.as_str()).collect();
+    if kinds.is_empty() {
+        return ::core::option::Option::None;
+    }
+    let kind = *kinds.iter().nth(digits.of(kinds.len()))?;
+    let key = |name: &str| format!("{kind} {name}");
+    let times = |at: usize| refused.get(&key(&g.every[at].call[0])).copied().unwrap_or(0);
+    let of: ::std::vec::Vec<usize> = refuses.iter().filter(|(k, _)| k == kind).map(|(_, at)| *at).collect();
+    let least = of.iter().map(|&at| times(at)).min()?;
+    let of: ::std::vec::Vec<usize> = of.into_iter().filter(|&at| times(at) == least).collect();
+    let call = pbt_one(g, m, &of, digits)?;
+    *refused.entry(key(&call[0])).or_insert(0) += 1;
+    ::core::option::Option::Some(call)
+}
+
+/// The two calls an `interleave` step makes: a call the model runs, and one it runs that breaks
+/// what the first prepared. The same call twice is one such pair (a double submit); the others
+/// name a row the first names. When none of the calls tried breaks it, the first call twice.
+fn pbt_pick_race(g: &PbtGen, m: &mut ModelPort, enabled: &[usize], digits: &mut PbtDigits) -> ::core::option::Option<[::std::vec::Vec<::std::string::String>; 2]> {
+    let first = pbt_one(g, m, enabled, digits)?;
+    let near = enabled.iter().map(|&at| &g.every[at]).filter(|c| {
+        let a = &g.actions[c.action];
+        c.call[1..].iter().zip(&a.keys).any(|(x, key)| *key && first[1..].contains(x))
+    });
+    let calls: ::std::vec::Vec<&::std::vec::Vec<::std::string::String>> = ::core::iter::once(&first).chain(near.map(|c| &c.call)).collect();
+    let from = digits.of(calls.len());
+    for i in 0..calls.len().min(16) {
+        let second = calls[(from + i) % calls.len()];
+        let mut after = m.clone();
+        let _ = pbt_run(&mut after, second);
+        if let ::core::result::Result::Ok(w) = pbt_prepare(m, &first) {
+            if pbt_commit(&mut after, w).is_err() {
+                return ::core::option::Option::Some([first.clone(), second.clone()]);
+            }
         }
     }
-    let action = actions[pick % actions.len()];
-    let of: ::std::vec::Vec<&PbtCandidate> = last.iter().copied().filter(|c| c.call[0] == action).collect();
-    let chosen = of[(pick / actions.len()) % of.len()];
-    if !chosen.held {
-        return ::core::option::Option::Some(chosen.call.clone());
-    }
-    let a = &g.actions[chosen.action];
-    let mut rest = pick / (actions.len() * of.len());
-    let varied: ::std::vec::Vec<::std::string::String> = chosen
-        .call
-        .iter()
-        .enumerate()
-        .map(|(i, x)| {
-            if i == 0 {
-                return x.clone();
-            }
-            let xs = &a.args[i - 1];
-            if a.keys[i - 1] || xs.is_empty() {
-                return x.clone();
-            }
-            let v = xs[rest % xs.len()].clone();
-            rest /= xs.len();
-            v
-        })
-        .collect();
-    ::core::option::Option::Some(if pbt_runs(m, &varied) { varied } else { chosen.call.clone() })
+    ::core::option::Option::Some([first.clone(), first])
 }
 
 /// The kind a refusal must have: `-` (any) for a missing row of an action that loads several,
@@ -1325,10 +1477,10 @@ fn pbt_bump(ran: &mut ::std::collections::BTreeMap<::std::string::String, usize>
 }
 
 /// One generated case as a traces file: the model's answer at every step, which `conform` holds
-/// the service to. An interleaving whose late commit the model accepts is written as the two
+/// the service to, and the rows the model holds at its end. An interleaving whose late commit the model accepts is written as the two
 /// calls one after the other when that is what it amounts to, and as the second call alone
 /// otherwise (the traces cannot spell an accepted late commit).
-pub fn traces(g: &PbtGen, seed: &PbtSeed, steps: &[PbtStep]) -> ::std::string::String {
+fn pbt_case(g: &PbtGen, seed: &PbtSeed, steps: &[PbtStep]) -> (::std::string::String, ::std::vec::Vec<::std::string::String>) {
     let mut m = pbt_seeded(seed);
     let mut states = PbtStates::default();
     let mut body: ::std::vec::Vec<::std::string::String> = ::std::vec![format!("T {}", states.id(&mut m))];
@@ -1338,36 +1490,46 @@ pub fn traces(g: &PbtGen, seed: &PbtSeed, steps: &[PbtStep]) -> ::std::string::S
     let mut ran: ::std::collections::BTreeMap<::std::string::String, usize> = ::std::collections::BTreeMap::new();
     let mut since = PbtSince::default();
     let mut clock = PbtClock::default();
+    let mut refused: ::std::collections::BTreeMap<::std::string::String, usize> = ::std::collections::BTreeMap::new();
+    // What the model answers in the state it is in: asked again only after a call that ran.
+    let mut known: ::core::option::Option<PbtAnswers> = ::core::option::Option::None;
     let start: ::std::vec::Vec<PbtStep> = seed.path.iter().cloned().map(PbtStep::Call).collect();
     for s in start.iter().chain(steps) {
-        let mut step = match s {
-            PbtStep::Enabled(pick) => match pbt_pick(g, &mut m, &ran, &mut since, &clock, *pick) {
-                ::core::option::Option::None => continue,
-                ::core::option::Option::Some(call) => PbtStep::Call(call),
-            },
-            PbtStep::Call(call) => PbtStep::Call(pbt_ordered(g, &m, call)),
-            // Both in the order of the state the first call reads, as the model takes them.
-            PbtStep::Interleave(first, second) => PbtStep::Interleave(pbt_ordered(g, &m, first), pbt_ordered(g, &m, second)),
-        };
-        match &mut step {
-            PbtStep::Call(call) => clock.wait(g, &mut [call]),
-            PbtStep::Interleave(first, second) => clock.wait(g, &mut [first, second]),
-            PbtStep::Enabled(_) => {}
-        }
-        let (first, second) = match step {
-            PbtStep::Call(call) => {
-                match pbt_run(&mut m, &call) {
-                    ::core::result::Result::Ok(()) => {
-                        pbt_bump(&mut ran, &call);
-                        body.push(format!("C {} {}", states.id(&mut m), call.join(" ")));
-                    }
-                    ::core::result::Result::Err(kind) => body.push(format!("X {} {}", pbt_refusal(g, &call, &kind), call.join(" "))),
+        let picked = match s {
+            PbtStep::Call(call) => ::core::option::Option::Some((pbt_ordered(g, &m, call), ::core::option::Option::None)),
+            PbtStep::Enabled(pick) | PbtStep::Refused(pick) | PbtStep::Interleave(pick) => {
+                let answers = known.get_or_insert_with(|| pbt_answers(g, &mut m, &clock));
+                let mut digits = PbtDigits(*pick);
+                match s {
+                    PbtStep::Enabled(_) => pbt_pick(g, &mut m, &answers.runs, &ran, &mut since, &mut digits).map(|call| (call, ::core::option::Option::None)),
+                    PbtStep::Refused(_) => pbt_pick_refused(g, &mut m, &answers.refuses, &mut refused, &mut digits).map(|call| (call, ::core::option::Option::None)),
+                    _ => pbt_pick_race(g, &mut m, &answers.runs, &mut digits).map(|[first, second]| (first, ::core::option::Option::Some(second))),
                 }
-                continue;
             }
-            PbtStep::Interleave(first, second) => (first, second),
-            PbtStep::Enabled(_) => continue,
         };
+        let ::core::option::Option::Some((mut first, mut second)) = picked else {
+            continue;
+        };
+        let day = clock.0.clone();
+        match &mut second {
+            ::core::option::Option::None => clock.wait(g, &mut [&mut first]),
+            ::core::option::Option::Some(second) => clock.wait(g, &mut [&mut first, second]),
+        }
+        if clock.0 != day {
+            known = ::core::option::Option::None;
+        }
+        let ::core::option::Option::Some(second) = second else {
+            match pbt_run(&mut m, &first) {
+                ::core::result::Result::Ok(()) => {
+                    known = ::core::option::Option::None;
+                    pbt_bump(&mut ran, &first);
+                    body.push(format!("C {} {}", states.id(&mut m), first.join(" ")));
+                }
+                ::core::result::Result::Err(kind) => body.push(format!("X {} {}", pbt_refusal(g, &first, &kind), first.join(" "))),
+            }
+            continue;
+        };
+        known = ::core::option::Option::None;
         let p = match pbt_prepare(&mut m, &first) {
             ::core::result::Result::Ok(w) => w,
             ::core::result::Result::Err(kind) => {
@@ -1418,7 +1580,123 @@ pub fn traces(g: &PbtGen, seed: &PbtSeed, steps: &[PbtStep]) -> ::std::string::S
     out.extend(states.defs);
     out.extend(body);
     out.push(::std::string::String::new());
-    out.join("\n")
+    (out.join("\n"), pbt_rows(&m.snapshot()))
+}
+
+/// A generated case as a traces file: the model's answer at every step.
+pub fn traces(g: &PbtGen, seed: &PbtSeed, steps: &[PbtStep]) -> ::std::string::String {
+    pbt_case(g, seed, steps).0
+}
+
+/// Every column of every row `s` holds, one line a row. Two spellings of one number or one time are one.
+fn pbt_rows(s: &StoreSnapshot) -> ::std::vec::Vec<::std::string::String> {
+    let canonical = |line: &::std::string::String| -> ::std::string::String {
+        let words: ::std::vec::Vec<::std::string::String> = line
+            .split(' ')
+            .map(|word| match word.split_once('=') {
+                ::core::option::Option::Some((column, value)) => format!("{column}={}", pbt_canonical(value)),
+                ::core::option::Option::None => word.to_string(),
+            })
+            .collect();
+        words.join(" ")
+    };
+    let mut rows: ::std::vec::Vec<::std::string::String> = conf_rows(s).iter().map(canonical).collect();
+    rows.sort();
+    rows
+}
+
+/// `value` as one spelling of the number or the time it spells; any other text as it is.
+fn pbt_canonical(value: &str) -> ::std::string::String {
+    let digits = value.strip_prefix('-').unwrap_or(value);
+    if let ::core::option::Option::Some((whole, part)) = digits.split_once('.') {
+        if !whole.is_empty() && !part.is_empty() && whole.bytes().chain(part.bytes()).all(|b| b.is_ascii_digit()) {
+            return value.trim_end_matches('0').trim_end_matches('.').to_string();
+        }
+    }
+    pbt_instant(value).unwrap_or_else(|| value.to_string())
+}
+
+/// The instant an ISO 8601 date and time with an offset spells, as minutes since 1970 and seconds.
+fn pbt_instant(value: &str) -> ::core::option::Option<::std::string::String> {
+    let number = |from: usize, to: usize| value.get(from..to).and_then(|t| t.parse::<i64>().ok());
+    if value.get(10..11) != ::core::option::Option::Some("T") {
+        return ::core::option::Option::None;
+    }
+    let (year, month, day) = (number(0, 4)?, number(5, 7)?, number(8, 10)?);
+    let (hour, minute) = (number(11, 13)?, number(14, 16)?);
+    let rest = value.get(16..)?;
+    let zone = rest.find(['Z', '+', '-'])?;
+    let seconds = rest[..zone].trim_start_matches(':');
+    let seconds = if seconds.contains('.') { seconds.trim_end_matches('0').trim_end_matches('.') } else { seconds };
+    let seconds = if seconds.is_empty() { "00" } else { seconds };
+    let offset = match rest[zone..].split_once(':') {
+        ::core::option::Option::Some((hours, minutes)) => {
+            let sign = if hours.starts_with('-') { -1 } else { 1 };
+            sign * (hours.get(1..)?.parse::<i64>().ok()? * 60 + minutes.parse::<i64>().ok()?)
+        }
+        ::core::option::Option::None => 0,
+    };
+    // The days since 1970 of a civil date, with the year starting in March.
+    let (y, m) = if month <= 2 { (year - 1, month + 9) } else { (year, month - 3) };
+    let days = y * 365 + y.div_euclid(4) - y.div_euclid(100) + y.div_euclid(400) + (m * 153 + 2) / 5 + day - 719_469;
+    ::core::option::Option::Some(format!("{}m{seconds}", days * 1440 + hour * 60 + minute - offset))
+}
+
+/// What the generated cases made the service do.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PbtCoverage {
+    /// The use cases' actions that ran in some case, and those that never did.
+    pub ran: ::std::vec::Vec<::std::string::String>,
+    pub never: ::std::vec::Vec<::std::string::String>,
+    /// The calls refused, and the late commits refused.
+    pub refusals: usize,
+    pub interleavings: usize,
+}
+
+impl ::core::fmt::Display for PbtCoverage {
+    /// `88 of 90 actions run, 512 refusals, 40 interleavings; never run: A, B`.
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        write!(f, "{} of {} actions run, {} refusals, {} interleavings", self.ran.len(), self.ran.len() + self.never.len(), self.refusals, self.interleavings)?;
+        if !self.never.is_empty() {
+            write!(f, "; never run: {}", self.never.join(", "))?;
+        }
+        ::core::result::Result::Ok(())
+    }
+}
+
+/// Runs one case on a port of `new_port`: `conform` holds each answer and each state to the
+/// model's, on the columns the model tracks; then the rows the service ends with must hold the
+/// model's value in every column, as each value comes from a call or a row of the case. The
+/// second part is left out for a service that leaves a call unimplemented.
+fn pbt_check<P: ConformancePort>(new_port: &impl Fn() -> P, g: &PbtGen, start: &PbtSeed, steps: &[PbtStep], coverage: &mut PbtCoverage) -> ::core::result::Result<(), ::std::string::String> {
+    let (text, rows) = pbt_case(g, start, steps);
+    let last = ::std::sync::Arc::new(::std::sync::Mutex::new(::core::option::Option::None));
+    let r = conform(|| PbtWatched { port: new_port(), last: last.clone() }, &text)?;
+    for line in text.lines().filter(|l| l.starts_with("C ")) {
+        let action = line.split(' ').nth(2).unwrap_or("");
+        if !coverage.ran.iter().any(|a| a == action) {
+            coverage.ran.push(action.to_string());
+        }
+    }
+    coverage.refusals += r.refusals;
+    coverage.interleavings += r.interleavings;
+    let held = last.lock().unwrap().take();
+    let (::core::option::Option::Some(held), true) = (held, r.unimplemented.is_empty()) else {
+        return ::core::result::Result::Ok(());
+    };
+    let got = pbt_rows(&held);
+    let mut diff = ::std::string::String::new();
+    for line in rows.iter().filter(|l| !got.contains(l)) {
+        diff.push_str(&format!("\n  model only: {line}"));
+    }
+    for line in got.iter().filter(|l| !rows.contains(l)) {
+        diff.push_str(&format!("\n  store only: {line}"));
+    }
+    if diff.is_empty() {
+        ::core::result::Result::Ok(())
+    } else {
+        ::core::result::Result::Err(format!("at the end of the case, the rows differ from the model's in a column the traces do not compare:{diff}"))
+    }
 }
 
 /// The cases: where each starts, and its steps, shrunk by proptest-state-machine (steps dropped
@@ -1474,15 +1752,15 @@ pub struct PbtOptions {
     pub max_steps: usize,
     /// Rows per entity a call may name. Default 2.
     pub slots: usize,
-    /// Weights of the three kinds of step: call, enabled, interleave. Default 4, 8, 1.
-    pub weights: (u32, u32, u32),
+    /// Weights of the kinds of step: call, enabled, refused, interleave. Default 3, 10, 3, 2.
+    pub weights: (u32, u32, u32, u32),
     /// Skip the exhaustive traces through the service (the model still runs them).
     pub skip_traces: bool,
 }
 
 impl Default for PbtOptions {
     fn default() -> Self {
-        Self { runs: ::core::option::Option::None, seed: ::core::option::Option::None, max_steps: 64, slots: 2, weights: (4, 8, 1), skip_traces: false }
+        Self { runs: ::core::option::Option::None, seed: ::core::option::Option::None, max_steps: 64, slots: 2, weights: (3, 10, 3, 2), skip_traces: false }
     }
 }
 
@@ -1494,6 +1772,8 @@ pub struct PbtReport {
     /// The generated cases run until the first failure, and the seeds they started at.
     pub runs: usize,
     pub seeds: usize,
+    /// What the generated cases made the service do.
+    pub coverage: PbtCoverage,
     /// The first difference, or `None`.
     pub failure: ::core::option::Option<::std::string::String>,
     /// The shrunk failing case as a traces file `conform` replays, or `None`.
@@ -1525,7 +1805,7 @@ pub fn pbt<P: ConformancePort>(new_port: impl Fn() -> P, traces_text: &str, opts
         match conform(|| new_port(), traces_text) {
             ::core::result::Result::Ok(r) => r,
             ::core::result::Result::Err(why) => {
-                return PbtReport { traces: self_check, runs: 0, seeds: all, failure: ::core::option::Option::Some(format!("traces: {why}")), counterexample: ::core::option::Option::None, replay: ::core::option::Option::None, shrinks: 0, seed };
+                return PbtReport { traces: self_check, runs: 0, seeds: all, coverage: PbtCoverage::default(), failure: ::core::option::Option::Some(format!("traces: {why}")), counterexample: ::core::option::Option::None, replay: ::core::option::Option::None, shrinks: 0, seed };
             }
         }
     };
@@ -1537,14 +1817,15 @@ pub fn pbt<P: ConformancePort>(new_port: impl Fn() -> P, traces_text: &str, opts
     let made = ::std::cell::Cell::new(0usize);
     let first = ::std::cell::Cell::new(::core::option::Option::<usize>::None);
     let gen = g.clone();
+    let covered = ::std::cell::RefCell::new(PbtCoverage::default());
     let out = runner.run(&strategy, |(start, steps, seen)| {
         made.set(made.get() + 1);
         // The case runs every step before `conform` compares: all of them are seen.
         if let ::core::option::Option::Some(seen) = &seen {
             seen.store(steps.len(), ::std::sync::atomic::Ordering::SeqCst);
         }
-        match conform(|| new_port(), &traces(&gen, &start, &steps)) {
-            ::core::result::Result::Ok(_) => ::core::result::Result::Ok(()),
+        match pbt_check(&new_port, &gen, &start, &steps, &mut covered.borrow_mut()) {
+            ::core::result::Result::Ok(()) => ::core::result::Result::Ok(()),
             ::core::result::Result::Err(why) => {
                 if first.get().is_none() {
                     first.set(::core::option::Option::Some(made.get()));
@@ -1553,16 +1834,20 @@ pub fn pbt<P: ConformancePort>(new_port: impl Fn() -> P, traces_text: &str, opts
             }
         }
     });
+    let mut coverage = covered.into_inner();
+    let (ran, never): (::std::vec::Vec<&str>, ::std::vec::Vec<&str>) = g.actions.iter().map(|a| a.name).partition(|a| coverage.ran.iter().any(|r| r == a));
+    coverage.ran = pbt_values(&ran);
+    coverage.never = pbt_values(&never);
     let runs_made = first.get().unwrap_or(made.get());
     let shrinks = made.get() - runs_made;
     match out {
-        ::core::result::Result::Ok(()) => PbtReport { traces: exhaustive, runs: runs_made, seeds: all, failure: ::core::option::Option::None, counterexample: ::core::option::Option::None, replay: ::core::option::Option::None, shrinks: 0, seed },
+        ::core::result::Result::Ok(()) => PbtReport { traces: exhaustive, runs: runs_made, seeds: all, coverage, failure: ::core::option::Option::None, counterexample: ::core::option::Option::None, replay: ::core::option::Option::None, shrinks: 0, seed },
         ::core::result::Result::Err(::proptest::test_runner::TestError::Fail(why, (start, steps, _))) => {
             let counterexample = traces(&g, &start, &steps);
             let replay = format!("{PBT_REPLAY} <<'RDRA_CASE'\n{counterexample}RDRA_CASE");
             let failure = why.message().to_string();
             eprintln!("rdra-ish pbt: a generated case fails (seed {seed}): {failure}\nTo see whether the service or the generated core is wrong, replay it through the model:\n{replay}");
-            PbtReport { traces: exhaustive, runs: runs_made, seeds: all, failure: ::core::option::Option::Some(failure), counterexample: ::core::option::Option::Some(counterexample), replay: ::core::option::Option::Some(replay), shrinks, seed }
+            PbtReport { traces: exhaustive, runs: runs_made, seeds: all, coverage, failure: ::core::option::Option::Some(failure), counterexample: ::core::option::Option::Some(counterexample), replay: ::core::option::Option::Some(replay), shrinks, seed }
         }
         ::core::result::Result::Err(::proptest::test_runner::TestError::Abort(why)) => {
             panic!("rdra-ish pbt: proptest stopped the run: {why}");
