@@ -2043,3 +2043,23 @@ fn a_function_per_state_stays_where_the_short_name_is_taken() {
     assert!(names.contains(&"NoteFromOpen"), "{names:?}");
     assert!(names.contains(&"NoteFromFrozen"), "{names:?}");
 }
+
+/// The store numbers a new row whose id the service leaves out, and makes up none for a use case
+/// whose caller gives the key.
+#[test]
+fn a_store_numbers_no_key_the_caller_gives() {
+    let src =
+        "entity Product \"P\" { sku: String @pk  status: Enum(open, closed) @default(open) }\n\
+               usecase Register \"R\"\ncreates(Register, Product)\n\
+               usecase Import \"I\"\ncreates(Import, Product)\n\
+               usecase Close \"C\"\ntransitions(Close, Product.status, open -> closed)\n";
+    let numbering = |src: &str| -> Vec<String> {
+        let domain = build_with(&model_from(src), Some(CAPS), true, &|_| None).expect("builds");
+        let service = super::service::service(&domain).expect("a service");
+        let numbers = service.actions.iter().filter(|a| !a.numbered.is_empty());
+        numbers.map(|a| a.method.usecase.clone()).collect()
+    };
+    assert_eq!(numbering(src), ["Import", "Register"]);
+    let given = format!("{src}chooses(Register, Product.sku)\n");
+    assert_eq!(numbering(&given), ["Import"]);
+}

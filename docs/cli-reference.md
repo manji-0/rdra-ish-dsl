@@ -1096,7 +1096,8 @@ skeletons = "../src/svc"
 - `<use_case>`, one for each use case that leaves a value open: a function that returns the
   values. Its comment lists them with the columns they go to. It gets the rows as loaded and the
   stores of the transaction, and refuses the call by returning an error of your own.
-  The id of a new row may be left out: the store numbers it. Where ids are all that is left open,
+  The id of a new row may be left out: the store numbers it, unless the use case
+  [`chooses`](./language-reference.md#choosing-a-value-again-chooses) it. Where ids are all that is left open,
   the file is complete as written.
   An update takes a value from its caller where the model says
   [`chooses`](./language-reference.md#choosing-a-value-again-chooses).
