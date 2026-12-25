@@ -193,7 +193,7 @@ pub(super) fn run_members(domain: &DomainModel) -> Vec<Member> {
     if !domain.marks.is_empty() {
         let [mark, write] = ["RunMark", "MarkWrite"].map(|n| writes::name(domain, n));
         out.push(Member::new(
-            "Writes the run mark of a use case on a row where it is still what the step needs: none for a put at step 1, the step before for a later put, its own step for a delete. False, and nothing written, otherwise.",
+            "Writes the run mark of a use case on a row where the row's mark is still at `write.from`, or still absent where that is null. False, and nothing written, otherwise.",
             "writeMark",
             &[("write", write)],
             "boolean",
@@ -726,7 +726,7 @@ fn print_service_port(domain: &DomainModel, service: &Service<'_>, out: &mut Str
     }
     for r in &service.port.runs {
         out.push_str(&format!(
-            "        for (const mark of rows.{}) {{\n          for (let step = 1; step <= mark.step; step++) {{\n            const r = await stores.runs.writeMark({{ kind: \"put\", mark: {{ usecase: {}, entity: {}, id: mark.id, step }} }});\n            if (!r.ok || !r.value) {{\n              return {{ ok: false, error: r.ok ? \"writeMark refused a mark in an empty store\" : r.error }};\n            }}\n          }}\n        }}\n",
+            "        for (const mark of rows.{}) {{\n          const r = await stores.runs.writeMark({{ kind: \"put\", mark: {{ usecase: {}, entity: {}, id: mark.id, step: mark.step }}, from: null }});\n          if (!r.ok || !r.value) {{\n            return {{ ok: false, error: r.ok ? \"writeMark refused a mark in an empty store\" : r.error }};\n          }}\n        }}\n",
             property(&r.field),
             string_literal(&r.usecase),
             string_literal(&r.entity)

@@ -85,13 +85,18 @@ pub(in crate::codegen) fn print(domain: &DomainModel, out: &mut String) {
         ],
     ));
     out.push_str(&format!(
-        "// {mark_write} is one run mark a commit writes. A put at step 1 inserts the mark, where the\n// row holds no mark of the use case; a put at a later step advances the row's mark from the\n// step before; a delete removes the mark at its step, and the run ends on the row.\n"
+        "// {mark_write} is one run mark a commit writes: it stores the mark over the row's mark of the\n// use case, or deletes that mark, as the run ends on the row.\n"
     ));
     out.push_str(&struct_decl(
         &mark_write,
         &[
             Line::Comment("Mark is the mark.".into()),
             Line::Cells(vec!["Mark".into(), run_mark.clone()]),
+            Line::Comment(
+                "From is the step the row's mark must be at, or 0 where the row must have none."
+                    .into(),
+            ),
+            Line::Cells(vec!["From".into(), "int".into()]),
             Line::Comment("Delete says the mark is deleted.".into()),
             Line::Cells(vec!["Delete".into(), "bool".into()]),
         ],
@@ -172,12 +177,14 @@ pub(in crate::codegen) fn print(domain: &DomainModel, out: &mut String) {
                     field,
                     mark,
                     step,
+                    from,
                     delete,
                 } => {
                     let k = &m.marks[mark];
+                    let from = from.map_or(String::new(), |s| format!(", From: {s}"));
                     let delete = if delete { ", Delete: true" } else { "" };
                     marks.push(format!(
-                        "{{Mark: {run_mark}{{UseCase: {}, Entity: {}, Id: r.{}.Id, Step: {step}}}{delete}}}",
+                        "{{Mark: {run_mark}{{UseCase: {}, Entity: {}, Id: r.{}.Id, Step: {step}}}{from}{delete}}}",
                         string_literal(k.usecase),
                         string_literal(k.entity),
                         type_ident(&field)
@@ -220,7 +227,7 @@ pub(in crate::codegen) fn print(domain: &DomainModel, out: &mut String) {
     }
 
     out.push_str(&format!(
-        "// {store} is a store that commits a result inside the transaction of the call: {commit} calls\n// it once per write, in order. Each method writes one item only where it is still what it names.\ntype {store} interface {{\n\t// WriteRow writes the row where it is still what w.Expected names: false, and nothing\n\t// written, when it is not. Its error is the store's own.\n\tWriteRow(ctx context.Context, w {row_write}) (bool, error)\n\t// WriteMark writes the run mark where the row's mark is still what the step needs: none of\n\t// the use case for a put at step 1, the step before for a later put, the mark's own step\n\t// for a delete. False, and nothing written, when it is not. Its error is the store's own.\n\tWriteMark(ctx context.Context, w {mark_write}) (bool, error)\n\t// RecordEvent records a raised event. Its error is the store's own.\n\tRecordEvent(ctx context.Context, e {raised}) error\n}}\n\n"
+        "// {store} is a store that commits a result inside the transaction of the call: {commit} calls\n// it once per write, in order. Each method writes one item only where it is still what it names.\ntype {store} interface {{\n\t// WriteRow writes the row where it is still what w.Expected names: false, and nothing\n\t// written, when it is not. Its error is the store's own.\n\tWriteRow(ctx context.Context, w {row_write}) (bool, error)\n\t// WriteMark writes the run mark where the row's mark of the use case is still at\n\t// w.From, or still absent where that is 0. False, and nothing written, when it is not. Its\n\t// error is the store's own.\n\tWriteMark(ctx context.Context, w {mark_write}) (bool, error)\n\t// RecordEvent records a raised event. Its error is the store's own.\n\tRecordEvent(ctx context.Context, e {raised}) error\n}}\n\n"
     ));
     out.push_str(&format!(
         "// {commit} commits what w writes through store: every row, then every run mark, then every\n// event, and stops at the first row or mark that is no longer what it names. It begins and\n// ends no transaction: call it inside the transaction of the call, and roll back on an error.\n// Its error is a *NotEnabled when a row or a run mark is no longer what the result expects,\n// or a *StoreFailed whose Cause is the store's error when the store fails.\nfunc {commit}(ctx context.Context, store {store}, w {committable}) error {{\n\twrites := w.{method}()\n\tfor _, row := range writes.Rows {{\n\t\tok, err := store.WriteRow(ctx, row)\n\t\tif err != nil {{\n\t\t\treturn &StoreFailed{{UseCase: writes.UseCase, Cause: err}}\n\t\t}}\n\t\tif !ok {{\n\t\t\treturn &NotEnabled{{UseCase: writes.UseCase}}\n\t\t}}\n\t}}\n\tfor _, mark := range writes.Marks {{\n\t\tok, err := store.WriteMark(ctx, mark)\n\t\tif err != nil {{\n\t\t\treturn &StoreFailed{{UseCase: writes.UseCase, Cause: err}}\n\t\t}}\n\t\tif !ok {{\n\t\t\treturn &NotEnabled{{UseCase: writes.UseCase}}\n\t\t}}\n\t}}\n\tfor _, event := range writes.Events {{\n\t\tif err := store.RecordEvent(ctx, event); err != nil {{\n\t\t\treturn &StoreFailed{{UseCase: writes.UseCase, Cause: err}}\n\t\t}}\n\t}}\n\treturn nil\n}}\n\n"

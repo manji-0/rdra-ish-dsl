@@ -1406,8 +1406,8 @@ export type RowWrite =
 /** A run mark of a use case split into transactions, on one row: `step` is the step of the run that last wrote the row. */
 export type RunMark = never;
 
-/** One run mark a commit writes. A put at step 1 inserts the mark, where the row holds no mark of the use case; a put at a later step advances the row's mark from the step before; a delete removes the mark at its step, and the run ends on the row. */
-export type MarkWrite = Readonly<{ kind: "put" | "delete"; mark: RunMark }>;
+/** One run mark a commit writes: a put stores it over the row's mark of the use case, and a delete removes that mark, as the run ends on the row. `from` is the step the row's mark must be at, or null where the row must have none. */
+export type MarkWrite = Readonly<{ kind: "put" | "delete"; mark: RunMark; from: number | null }>;
 
 /** An event of any type a use case raises. */
 export type RaisedEvent = Switch;
@@ -1595,7 +1595,7 @@ export const NewOutcome = {
 export type CommitStore<E> = Readonly<{
   /** Writes the row where it is still what `expected` names: false, and nothing written, when it is not. */
   writeRow: (write: RowWrite) => Promise<Result<boolean, E>>;
-  /** Writes the run mark where the row's mark is still what the step needs: none of the use case for a put at step 1, the step before for a later put, the mark's own step for a delete. False, and nothing written, when it is not. */
+  /** Writes the run mark where the row's mark of the use case is still at `from`, or still absent where that is null. False, and nothing written, when it is not. */
   writeMark: (write: MarkWrite) => Promise<Result<boolean, E>>;
   /** Records a raised event. */
   recordEvent: (event: RaisedEvent) => Promise<Result<void, E>>;

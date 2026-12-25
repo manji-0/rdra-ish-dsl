@@ -97,10 +97,9 @@ const store = (t: Tables): d.CommitStore<string> => ({
     if (w.entity === "Slot") t.slots.set(d.SlotId.key(w.row), w.row);
     return ok(true);
   },
-  writeMark: async ({ kind, mark: { id, step } }) => {
+  writeMark: async ({ kind, mark: { id, step }, from }) => {
     const key = d.EnrollmentId.key(id);
-    const now = t.certifying.get(key)?.step ?? 0;
-    if (now !== (kind === "delete" ? step : step - 1)) return ok(false);
+    if ((t.certifying.get(key)?.step ?? null) !== from) return ok(false);
     if (kind === "delete") t.certifying.delete(key);
     else t.certifying.set(key, { id, step });
     return ok(true);

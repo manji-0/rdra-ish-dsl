@@ -1307,14 +1307,24 @@ impl RunMark {
     }
 }
 
-/// One run mark a commit writes.
+/// One run mark a commit writes, where the row's mark of the use case is at the step
+/// `from`, or absent where that is `None`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MarkWrite {
-    /// Store the mark: insert it at step 1, where the row holds no mark of the use case;
-    /// at a later step, advance the row's mark from the step before.
-    Put(RunMark),
-    /// Delete the mark, which is at the step it names: the run ends on the row.
-    Delete(RunMark),
+    /// Store the mark over the row's.
+    Put {
+        /// The mark.
+        mark: RunMark,
+        /// The step the row's mark must be at.
+        from: ::core::option::Option<u8>,
+    },
+    /// Delete the mark: the run ends on the row.
+    Delete {
+        /// The mark.
+        mark: RunMark,
+        /// The step the row's mark must be at.
+        from: ::core::option::Option<u8>,
+    },
 }
 
 /// An event of any type a use case raises: the case names the event.
@@ -1412,9 +1422,8 @@ pub trait CommitStore {
     /// The store's error when the store fails.
     fn write_row(&mut self, write: RowWrite) -> ::core::result::Result<bool, Self::Error>;
 
-    /// Writes the run mark where the row's mark is still what the step needs: none of the
-    /// use case for a put at step 1, the step before for a later put, the mark's own step for
-    /// a delete. `Ok(false)`, and nothing written, when it is not.
+    /// Writes the run mark where the row's mark of the use case is still at `from`, or still
+    /// absent where that is `None`. `Ok(false)`, and nothing written, when it is not.
     ///
     /// # Errors
     ///
