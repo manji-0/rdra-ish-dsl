@@ -26,6 +26,7 @@ expression: "generated_from(ENTRY_ONLY_SRC, \"entry_only.rdra\", Lang::Go)"
 package domain
 
 import (
+	"context"
 	"errors"
 )
 
@@ -489,7 +490,7 @@ func isDateTimeText(s string) bool {
 type ShipUseCase interface {
 	// RunShip runs the action Ship of Ship whole, by the ids of its rows: the generator prints no
 	// function for it, so the service writes it and keeps the obligations.
-	RunShip(order OrderId) error
+	RunShip(ctx context.Context, order OrderId) error
 }
 
 // PlaceUseCase is the use case Place: Place.
@@ -497,7 +498,7 @@ type ShipUseCase interface {
 type PlaceUseCase interface {
 	// RunPlace runs the action Place of Place whole, by the ids of its rows: the generator prints no
 	// function for it, so the service writes it and keeps the obligations.
-	RunPlace(order OrderId) error
+	RunPlace(ctx context.Context, order OrderId) error
 }
 
 // ── The unimplemented port: embed it to build before every method exists ──

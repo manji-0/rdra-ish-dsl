@@ -691,7 +691,10 @@ fn a_key_over_several_columns_is_an_id_of_them() {
     );
     assert!(rust.contains("fn prepare_close(&mut self, line: LineId)"));
     let go = generated_from(src, "line.rdra", Lang::Go);
-    assert!(go.contains("PrepareClose(line LineId)"), "{go}");
+    assert!(
+        go.contains("PrepareClose(ctx context.Context, line LineId)"),
+        "{go}"
+    );
     let ts = generated_from(src, "line.rdra", Lang::TypeScript);
     assert!(
         ts.contains("key: (id: LineId): string => JSON.stringify([id.order_id, id.no]),"),

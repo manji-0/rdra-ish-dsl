@@ -949,7 +949,7 @@ matches nothing:
 Each operation can fail with the store's own error. The helper is `commit_writes(store,
 result)` in Rust (trait `CommitStore` with an associated `Error`, result
 `Result<(), CommitFailed>`, where `CommitFailed` is `NotEnabled` or `StoreFailed`),
-`CommitWrites(store, result) error` in Go (`*NotEnabled`, or `*StoreFailed` wrapping the
+`CommitWrites(ctx, store, result) error` in Go (`*NotEnabled`, or `*StoreFailed` wrapping the
 store's error), and `commitWrites(store, writes)` in TypeScript (async, generic in the
 store's error, `Result<void, NotEnabled | StoreFailed>`). The helper does not begin or end
 the transaction. The caller runs it inside the transaction of the call and rolls back on an
@@ -958,6 +958,12 @@ cases are cases of every `<UseCase>Error` ([Not found and store
 failures](#not-found-and-store-failures)): Rust converts `CommitFailed` with `From`, Go
 wraps the detail, and TypeScript returns it as it is. (Before that change the helper
 returned the store's error itself: `CommitFailed::Store(E)` in Rust.)
+
+**The context in Go.** Every Go method that reaches the store takes a `context.Context` first,
+since v6.0.0: a database client needs it for the deadline and the cancellation of the request,
+and a service could pass it only by keeping it in a struct. The core reads no store and takes
+none. There is no option without it: a store in memory ignores the parameter (`_`), which
+costs less than two forms of each contract.
 
 **Names.** Each new type and helper name is claimed after the model's names. A model type
 with the same name gets the trailing `_`, as the other derived names do. In Go a result field

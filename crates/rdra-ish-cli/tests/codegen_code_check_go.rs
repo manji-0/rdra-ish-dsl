@@ -135,8 +135,8 @@ fn each_planted_omission_is_named() {
         (
             "signature",
             &[(
-                "PreparePay(id domain.OrderId, paidAt domain.DateTime)",
-                "PreparePay(id domain.OrderId, paidAt domain.DateTime, extra int)",
+                "PreparePay(_ context.Context, id domain.OrderId, paidAt domain.DateTime)",
+                "PreparePay(_ context.Context, id domain.OrderId, paidAt domain.DateTime, extra int)",
             )],
             "CodeSignature_Pay",
             "wrong type for method PreparePay",
@@ -208,10 +208,10 @@ fn a_prepare_takes_the_caller_of_its_use_case() {
         conformance()
     );
     let service = std::fs::read_to_string(fixtures().join("go_service/service.go")).unwrap();
-    let pay = "PreparePay(id domain.OrderId, paidAt domain.DateTime)";
-    let ship = "PrepareShip(id domain.OrderId, shipmentID domain.ShipmentId)";
+    let pay = "PreparePay(_ context.Context, id domain.OrderId, paidAt domain.DateTime)";
+    let ship = "PrepareShip(_ context.Context, id domain.OrderId, shipmentID domain.ShipmentId)";
     let ship_by =
-        "PrepareShip(_ domain.ShipCaller, id domain.OrderId, shipmentID domain.ShipmentId)";
+        "PrepareShip(_ context.Context, _ domain.ShipCaller, id domain.OrderId, shipmentID domain.ShipmentId)";
     for (name, by, says) in [
         ("caller", "_ domain.PayCaller, ", None),
         ("no-caller", "", Some("wrong type for method PreparePay")),
@@ -222,7 +222,7 @@ fn a_prepare_takes_the_caller_of_its_use_case() {
         ),
     ] {
         let service = service
-            .replacen(pay, &pay.replacen('(', &format!("({by}"), 1), 1)
+            .replacen(pay, &pay.replacen("id ", &format!("{by}id "), 1), 1)
             .replacen(ship, ship_by, 1);
         let dir = project(name, &model, MANIFEST, &service);
         let (code, _, stderr) = outcome(&rdra(&dir, &["check", "model", "--code=build"], None));

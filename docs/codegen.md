@@ -225,6 +225,11 @@ take their arguments as one object, after the caller where there is one. A call 
 two of one type (`title: string`, `technicalField: string`) cannot trade places unseen:
 `d.runPay({ order, orderPaidAt: now })`. An action with no argument takes no object.
 
+In Go every method that reaches the store takes a `context.Context` first, before the caller:
+`Prepare*`, `Commit*` and `Run*` of the contracts, the methods of `CommitStore`, `CommitWrites`,
+and `Seed` and `Snapshot` of the conformance port. Pass the request's context to the store's
+client. The functions and dispatchers read no store and take none.
+
 The contract's doc comment holds the model's intent, so whoever writes the service reads it
 there: the use case's `description`, its actors or the event or timer that starts it, its BUCs,
 steps, screens and APIs, and the requirements its BUCs serve, each with its id and label.

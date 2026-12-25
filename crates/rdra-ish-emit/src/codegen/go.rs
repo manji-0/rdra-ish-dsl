@@ -45,6 +45,9 @@ pub(super) fn print(
     if !domain.fns.is_empty() || !domain.sums.is_empty() {
         imports.insert("errors");
     }
+    if domain.port_with_contracts().is_some() {
+        imports.insert("context");
+    }
     if domain.harness().is_some() {
         imports.extend(super::go_port::IMPORTS);
     }
@@ -266,7 +269,7 @@ pub(super) fn doc(name: &str, lines: &[String], indent: &str) -> String {
 
 /// A Go identifier for a local name: camelCase, with a keyword given a trailing `_`.
 pub(super) fn local(snake_name: &str) -> String {
-    const KEYWORDS: [&str; 25] = [
+    const KEYWORDS: [&str; 27] = [
         "break",
         "case",
         "chan",
@@ -292,6 +295,9 @@ pub(super) fn local(snake_name: &str) -> String {
         "switch",
         "type",
         "var",
+        // The parameters a contract method takes before the call's own.
+        "ctx",
+        "by",
     ];
     let name = super::camel(&super::type_ident(snake_name));
     if KEYWORDS.contains(&name.as_str()) {

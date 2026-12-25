@@ -6,6 +6,10 @@ use super::go::{doc, field_type, local, struct_decl, Line};
 use super::ir::{DomainModel, Field, FieldType, PortArg, PortDecl, PortMethod, Scalar, Track};
 use super::{string_literal, type_ident};
 
+/// The first parameter of every method that reaches the store: a caller's deadline and
+/// cancellation get to the store's client through it.
+const CONTEXT: &str = "ctx context.Context";
+
 /// The packages the harness imports.
 pub(super) const IMPORTS: [&str; 5] = ["errors", "fmt", "sort", "strconv", "strings"];
 
@@ -109,11 +113,7 @@ fn print_contracts(domain: &DomainModel, port: &super::ir::PortDecl, out: &mut S
         lines.extend(c.intent.iter().cloned());
         out.push_str(&doc(&c.name, &lines, ""));
         out.push_str(&format!("type {} interface {{\n", c.name));
-        let by: Vec<String> = c
-            .caller
-            .iter()
-            .map(|caller| format!("by {}", caller.name))
-            .collect();
+        let first = first_params(c);
         for &i in &c.methods {
             let m = &port.methods[i];
             let [prepare, commit] = method_names(m);
@@ -121,11 +121,11 @@ fn print_contracts(domain: &DomainModel, port: &super::ir::PortDecl, out: &mut S
                 "\t// {prepare} loads the rows of {} (the action {}) and runs it, writing nothing.\n\t{prepare}({}) ({}, error)\n",
                 m.usecase,
                 m.action,
-                by.iter().cloned().chain(params(m)).collect::<Vec<_>>().join(", "),
+                first.iter().cloned().chain(params(m)).collect::<Vec<_>>().join(", "),
                 m.write
             ));
             out.push_str(&format!(
-                "\t// {commit} stores what {prepare} returned in one transaction.\n\t{commit}(write {}) error\n",
+                "\t// {commit} stores what {prepare} returned in one transaction.\n\t{commit}({CONTEXT}, write {}) error\n",
                 m.write
             ));
         }
@@ -135,11 +135,18 @@ fn print_contracts(domain: &DomainModel, port: &super::ir::PortDecl, out: &mut S
                 entry_name(&e.name),
                 e.action,
                 c.usecase,
-                by.iter().cloned().chain(entry_params(e)).collect::<Vec<_>>().join(", ")
+                first.iter().cloned().chain(entry_params(e)).collect::<Vec<_>>().join(", ")
             ));
         }
         out.push_str("}\n\n");
     }
+}
+
+/// The parameters a contract's `Prepare*` and `Run*` take before the call's own: the context
+/// and, where actors perform the use case, the caller.
+fn first_params(c: &super::ir::ContractDecl) -> Vec<String> {
+    let by = c.caller.iter().map(|caller| format!("by {}", caller.name));
+    std::iter::once(CONTEXT.to_string()).chain(by).collect()
 }
 
 /// `ErrUnimplemented` and `UnimplementedConformancePort` (docs/design/algebraic-codegen.md,
@@ -172,28 +179,24 @@ fn print_unimplemented(port: &PortDecl, out: &mut String) {
             .join(", ")
     };
     for c in &port.contracts {
-        let by: Vec<String> = c
-            .caller
-            .iter()
-            .map(|caller| format!("by {}", caller.name))
-            .collect();
+        let first = first_params(c);
         for &i in &c.methods {
             let m = &port.methods[i];
             let [prepare, commit] = method_names(m);
             out.push_str(&format!(
                 "// {prepare} returns ErrUnimplemented.\nfunc ({ty}) {prepare}({}) (w {}, err error) {{\n\treturn w, ErrUnimplemented\n}}\n\n",
-                types(by.iter().cloned().chain(params(m)).collect()),
+                types(first.iter().cloned().chain(params(m)).collect()),
                 m.write
             ));
             out.push_str(&format!(
-                "// {commit} returns ErrUnimplemented.\nfunc ({ty}) {commit}({}) error {{\n\treturn ErrUnimplemented\n}}\n\n",
+                "// {commit} returns ErrUnimplemented.\nfunc ({ty}) {commit}(context.Context, {}) error {{\n\treturn ErrUnimplemented\n}}\n\n",
                 m.write
             ));
         }
     }
     if port.harness {
         out.push_str(&format!(
-            "// Seed returns ErrUnimplemented.\nfunc ({ty}) Seed(StoreSnapshot) error {{\n\treturn ErrUnimplemented\n}}\n\n// Snapshot returns ErrUnimplemented.\nfunc ({ty}) Snapshot() (s StoreSnapshot, err error) {{\n\treturn s, ErrUnimplemented\n}}\n\n"
+            "// Seed returns ErrUnimplemented.\nfunc ({ty}) Seed(context.Context, StoreSnapshot) error {{\n\treturn ErrUnimplemented\n}}\n\n// Snapshot returns ErrUnimplemented.\nfunc ({ty}) Snapshot(context.Context) (s StoreSnapshot, err error) {{\n\treturn s, ErrUnimplemented\n}}\n\n"
         ));
     }
 }
@@ -456,11 +459,11 @@ fn print_port_trait(port: &PortDecl, out: &mut String) {
     out.push_str(
         "\t// Seed empties the store and stores these rows: the initial state of a trace. An error\n\t// (the store failed) stops Conform, which reports it.\n",
     );
-    out.push_str("\tSeed(rows StoreSnapshot) error\n");
+    out.push_str(&format!("\tSeed({CONTEXT}, rows StoreSnapshot) error\n"));
     out.push_str(
         "\t// Snapshot returns everything the store holds now, or why the store could not be read.\n",
     );
-    out.push_str("\tSnapshot() (StoreSnapshot, error)\n");
+    out.push_str(&format!("\tSnapshot({CONTEXT}) (StoreSnapshot, error)\n"));
     out.push_str("}\n\n");
 
     out.push_str("// ConformanceReport is what Conform checked, and the calls that returned ErrUnimplemented, by\n// action, with the number of traces stopped at one (a refused call does not stop its trace).\ntype ConformanceReport struct {\n\tTraces        int\n\tCalls         int\n\tRefusals      int\n\tInterleavings int\n\tUnimplemented map[string]int\n\tStopped       int\n}\n\n");
@@ -548,7 +551,7 @@ func Conform(newPort func() ConformancePort, traces string) (ConformanceReport, 
 			if port == nil {{
 				return report, at(errors.New("seeding outside a trace"))
 			}}
-			if err := port.Seed(seed); err != nil {{
+			if err := port.Seed(context.Background(), seed); err != nil {{
 				return report, at(fmt.Errorf("the service's Seed failed: %w", err))
 			}}
 			seed = StoreSnapshot{{}}
@@ -702,7 +705,7 @@ func confRun(confP ConformancePort, call []string) (error, error) {{
 
 // confObserve reads the store through port and compares it with the model's state want.
 func confObserve(port ConformancePort, want []string, when string) error {{
-	snapshot, err := port.Snapshot()
+	snapshot, err := port.Snapshot(context.Background())
 	if err != nil {{
 		return fmt.Errorf("%s, the service's Snapshot failed: %w", when, err)
 	}}
@@ -797,6 +800,7 @@ pub(super) fn print_calls(domain: &DomainModel, port: &PortDecl, out: &mut Strin
             .iter()
             .find(|c| c.methods.contains(&k))
             .and_then(|c| c.caller.as_ref());
+        args.push("context.Background()".to_string());
         if let Some(caller) = caller {
             args.push(format!(
                 "{}()",
@@ -834,7 +838,7 @@ pub(super) fn print_calls(domain: &DomainModel, port: &PortDecl, out: &mut Strin
         out.push_str("\t\tif confA.err != nil {\n\t\t\treturn nil, nil, confA.err\n\t\t}\n");
         let [prepare, commit] = method_names(m);
         out.push_str(&format!(
-            "\t\tw, refused := confP.{prepare}({})\n\t\treturn func() error {{ return confP.{commit}(w) }}, refused, nil\n",
+            "\t\tw, refused := confP.{prepare}({})\n\t\treturn func() error {{\n\t\t\treturn confP.{commit}(context.Background(), w)\n\t\t}}, refused, nil\n",
             args.join(", ")
         ));
     }

@@ -455,15 +455,15 @@ fn typescript_a_use_case_takes_the_capability_of_an_actor_that_performs_it() {
 /// `DenyDeviceCaller`, which only `EndUserCapability` implements.
 const GO_CAPABILITY_CALLS: [(&str, Option<&str>); 3] = [
     (
-        "_, _ = s.PrepareDenyDevice(domain.IssueEndUserCapability(), d)",
+        "_, _ = s.PrepareDenyDevice(context.Background(), domain.IssueEndUserCapability(), d)",
         None,
     ),
     (
-        "_, _ = s.PrepareDenyDevice(d)",
+        "_, _ = s.PrepareDenyDevice(context.Background(), d)",
         Some("not enough arguments in call to s.PrepareDenyDevice"),
     ),
     (
-        "_, _ = s.PrepareDenyDevice(domain.IssueRelyingPartyCapability(), d)",
+        "_, _ = s.PrepareDenyDevice(context.Background(), domain.IssueRelyingPartyCapability(), d)",
         Some("domain.RelyingPartyCapability does not implement domain.DenyDeviceCaller (missing method isDenyDeviceCaller)"),
     ),
 ];
@@ -493,7 +493,7 @@ fn go_a_use_case_takes_the_capability_of_an_actor_that_performs_it() {
     let call = |decl: &str, body: &str| {
         std::fs::write(
             dir.join("call_test.go"),
-            format!("package domain_test\n\nimport (\n\t\"testing\"\n\n\t\"example.com/domain\"\n)\n\n{decl}\n\nfunc TestCall(t *testing.T) {{\n{body}\n}}\n"),
+            format!("package domain_test\n\nimport (\n\t\"context\"\n\t\"testing\"\n\n\t\"example.com/domain\"\n)\n\nvar _ context.Context\n\n{decl}\n\nfunc TestCall(t *testing.T) {{\n{body}\n}}\n"),
         )
         .unwrap();
     };

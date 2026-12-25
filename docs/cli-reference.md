@@ -2863,7 +2863,8 @@ a commit after another call changed a row it writes. It returns the first differ
 the traces line and the rows only one side holds. It checks what is stored, not how. In Go,
 `Seed` returns an `error` and `Snapshot` a `(StoreSnapshot, error)`: a store that fails ends
 the run with `the service's Seed failed: <error>` (or `Snapshot`) on the traces line, instead
-of a panic.
+of a panic. Its methods take a `context.Context` first, and `Conform` gives each
+`context.Background()`.
 
 A seeded state is the model's state as `check` reached it, row by row, and it can hold a child
 whose parent row does not exist: an entity no use case creates starts present while its parent

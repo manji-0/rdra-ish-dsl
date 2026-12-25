@@ -195,7 +195,7 @@ inside the call's transaction, which rolls back on an error:
 
 | Rust | TypeScript | Go |
 |---|---|---|
-| `commit_writes(&mut store, write)` | `commitWrites(store, PayOutcome.writes(write))` | `CommitWrites(store, write)` |
+| `commit_writes(&mut store, write)` | `commitWrites(store, PayOutcome.writes(write))` | `CommitWrites(ctx, store, write)` |
 
 The helper stops with `NotEnabled` at the first row or mark that is no longer what the result
 names, and with `StoreFailed` (the store's error as its cause) when the store fails. In Rust
@@ -203,6 +203,9 @@ its `CommitFailed` converts into every `<UseCase>Error`, so `commit_writes(..)?`
 use case's own error; the store's `Error` must convert into
 `Box<dyn Error + Send + Sync>`. The last step of a split use case returns the marks it ends (`ended_<row>_mark`), and
 the helper deletes them.
+
+In Go every contract method, `CommitWrites` and the `CommitStore` methods take a
+`context.Context` first (then the caller, where there is one): hand it to the store's client.
 
 In TypeScript:
 

@@ -45,6 +45,12 @@
   names of before, and `check --code=build` names each use case still to change. Positional
   arguments of one type could be swapped with no error from tsc or the conformance run. The
   traces, the probe and `tsconfig.rdra.json` are as they were.
+- **Breaking.** In Go every generated method that reaches the store takes a `context.Context`
+  first: `Prepare*`, `Commit*` and `Run*` of the contracts, `CommitWrites` and the methods of
+  `CommitStore`, and `Seed` and `Snapshot` of the conformance port. A service adds the
+  parameter to each method and passes it to its store's client. The transition functions and
+  dispatchers are as they were. A local name the generator derives as `ctx` or `by` is now
+  `ctx_` or `by_`.
 - **Breaking for a project that keeps the obligation ledger.** `codegen` lists two more kinds of
   obligation: `Fair_<Property>` for each `eventually` and `leads_to` property, whose verdict
   assumes that the use cases it names are run in the end, and `Timer_<Timer>` for each timer that
