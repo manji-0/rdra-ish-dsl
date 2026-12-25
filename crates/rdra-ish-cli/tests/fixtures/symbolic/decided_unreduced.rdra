@@ -1,0 +1,76 @@
+// `verify --no-prove --work 200000` decides an entity cone unreduced and keeps the answer
+// (the `decided_cone` twin in ci.yml's shadow job). Generated: scripts/reduction-diff.py gen 5017.
+entity E0 "e0" {
+  id: Int @pk
+  status: Enum(s0, s1) @default(s0)
+  flag: Bool @default(false)
+}
+
+entity E1 "e1" {
+  id: Int @pk
+  status: Enum(s0, s1) @default(s0)
+  flag: Bool @default(false)
+}
+
+entity E2 "e2" {
+  id: Int @pk
+  status: Enum(s0, s1) @default(s0)
+}
+
+relate(E1, E0, N:1)
+relate(E2, E0, N:1).optional()
+
+usecase New0 "New0"
+creates(New0, E0)
+usecase New1 "New1"
+creates(New1, E1)
+usecase New2 "New2"
+creates(New2, E2)
+usecase T0_0 "T0_0"
+updates(T0_0, E0)
+usecase T0_1 "T0_1"
+updates(T0_1, E0)
+usecase T1_0 "T1_0"
+updates(T1_0, E1)
+usecase T1_1 "T1_1"
+updates(T1_1, E1)
+usecase T1_2 "T1_2"
+updates(T1_2, E1)
+usecase T2_0 "T2_0"
+updates(T2_0, E2)
+
+transitions(T0_0, E0.status, s0 -> s1)
+sets(T0_0, E0.flag == true)
+condition C0 "C0"
+holds(C0, E2.status == s1)
+applies_to(C0, T0_0)
+condition C1 "C1"
+holds(C1, E1.status == s0)
+transitions(T0_1, E0.status, s0 -> s1).when(C1)
+sets(T0_1, E0.flag == true)
+condition C2 "C2"
+holds(C2, E1.status == s0)
+applies_to(C2, T0_1)
+transitions(T1_0, E1.status, s0 -> s1)
+transitions(T1_1, E1.status, s0 -> s1)
+transitions(T1_2, E1.status, s0 -> s1)
+transitions(T1_2, E1.status, s1 -> s0)
+condition C3 "C3"
+holds(C3, E1.status == s1)
+sets(T1_2, E1.flag == true).when(C3)
+condition C4 "C4"
+holds(C4, E0.status == s1)
+applies_to(C4, T1_2)
+transitions(T2_0, E2.status, s0 -> s1)
+condition C5 "C5"
+holds(C5, E0.status == s0)
+applies_to(C5, New1)
+condition C6 "C6"
+holds(C6, E0.status == s0)
+applies_to(C6, New2)
+
+forbidden(E0, status == s1, flag == true)
+forbidden(E1, status == s1)
+event Ev0 "ev0"
+raises(T1_0, Ev0)
+triggers(Ev0, T0_0)
