@@ -626,6 +626,8 @@ mod certificate {
     use rdra_ish_core::lifecycle::prove::Certificate;
     use rdra_ish_core::lifecycle::TransitionSystem;
 
+    use crate::cache_dir;
+
     const HEADER: &str = "rdra-ish proof certificate 1";
 
     /// `$XDG_CACHE_HOME/rdra-ish/proofs`, else the platform's cache directory, with a file
@@ -635,15 +637,6 @@ mod certificate {
         if std::env::var_os("RDRA_ISH_NO_PROOF_CACHE").is_some() {
             return None;
         }
-        let xdg = std::env::var_os("XDG_CACHE_HOME")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute());
-        let home = || std::env::var_os("HOME").map(PathBuf::from);
-        let root = match xdg {
-            Some(dir) => dir,
-            None if cfg!(target_os = "macos") => home()?.join("Library/Caches"),
-            None => home()?.join(".cache"),
-        };
         let mut key = String::new();
         for inv in ts.invariants() {
             key.push_str(&inv.name);
@@ -653,7 +646,7 @@ mod certificate {
             key.push_str(&format!("{i} "));
         }
         let name = format!("{}.txt", fingerprint::hash(key.as_bytes()));
-        Some(root.join("rdra-ish").join("proofs").join(name))
+        Some(cache_dir::root()?.join("proofs").join(name))
     }
 
     /// The certificate in `file`, when it is whole and from this z3.
@@ -685,13 +678,6 @@ mod certificate {
         let kept: String = cert.kept.iter().map(|k| format!(" {k}")).collect();
         let body = format!("{HEADER}\nz3 {z3}\ndigest {}\nkept{kept}\n", cert.digest);
         let text = format!("{body}check {}\n", fingerprint::hash(body.as_bytes()));
-        let Some(dir) = file.parent() else { return };
-        let tmp = file.with_extension(format!("{}.tmp", std::process::id()));
-        let written = std::fs::create_dir_all(dir)
-            .and_then(|()| std::fs::write(&tmp, text))
-            .and_then(|()| std::fs::rename(&tmp, file));
-        if written.is_err() {
-            let _ = std::fs::remove_file(&tmp);
-        }
+        cache_dir::write(file, &text);
     }
 }

@@ -42,6 +42,19 @@ impl Finding {
         }
     }
 
+    /// An error read back from `exploration_cache`: its text, as the gates print it.
+    pub(crate) fn stored_error(name: String, message: String, is_deadlock: bool) -> Self {
+        Finding {
+            severity: Severity::Error,
+            name,
+            message,
+            is_deadlock,
+            site: None,
+            steps: None,
+            trace_start: None,
+        }
+    }
+
     pub(crate) fn rendered(
         program: &ResolvedProgram,
         model: &SemanticModel,

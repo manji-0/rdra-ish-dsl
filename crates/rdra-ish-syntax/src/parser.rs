@@ -1,14 +1,14 @@
-// chumsky の select! マクロが生成する Simple<Token> クロージャは型サイズが大きく
+// chumsky の select! マクロが生成する SyntaxError クロージャは型サイズが大きく
 // result_large_err が出るが、サードパーティ型のため制御不能。
 #![allow(clippy::result_large_err)]
 
 use chumsky::prelude::*;
-use chumsky::Stream;
 use logos::Logos;
 
 use crate::ast::*;
 use crate::metadata::{metadata_clause, metadata_value, Metadata};
 use crate::removed::{legacy_predicate, migration_hint, removed_when};
+use crate::syntax_error::{parse_recovery, SyntaxError};
 use crate::token::Token;
 
 // ── Lexer bridge ─────────────────────────────────────────────────────────────
@@ -48,12 +48,12 @@ pub fn lex(src: &str) -> Lexed {
 // ── Parser helpers ────────────────────────────────────────────────────────────
 
 /// Match a single `Token::Ident` and return the inner string.
-fn ident() -> impl Parser<Token, String, Error = Simple<Token>> + Clone {
+fn ident() -> impl Parser<Token, String, Error = SyntaxError> + Clone {
     select! { Token::Ident(s) => s }
 }
 
 /// Match a single `Token::StringLit` and return the inner string (quotes stripped).
-pub(crate) fn string_lit() -> impl Parser<Token, String, Error = Simple<Token>> + Clone {
+pub(crate) fn string_lit() -> impl Parser<Token, String, Error = SyntaxError> + Clone {
     select! { Token::StringLit(s) => s }
 }
 
@@ -62,7 +62,7 @@ pub(crate) fn string_lit() -> impl Parser<Token, String, Error = Simple<Token>> 
 /// Path segments are namespace labels, so keyword-like names such as
 /// `buc.purchase` must remain valid even though `buc` is a declaration keyword
 /// elsewhere in the grammar.
-pub(crate) fn path_ident() -> impl Parser<Token, String, Error = Simple<Token>> + Clone {
+pub(crate) fn path_ident() -> impl Parser<Token, String, Error = SyntaxError> + Clone {
     select! {
         Token::Ident(s) => s,
         Token::Actor => "actor".to_string(),
@@ -97,7 +97,7 @@ pub(crate) fn path_ident() -> impl Parser<Token, String, Error = Simple<Token>> 
 // ── Dotted name ───────────────────────────────────────────────────────────────
 
 /// `foo.bar.baz`
-fn dotted_name() -> impl Parser<Token, DottedName, Error = Simple<Token>> + Clone {
+fn dotted_name() -> impl Parser<Token, DottedName, Error = SyntaxError> + Clone {
     path_ident()
         .then(just(Token::Dot).ignore_then(path_ident()).repeated())
         .map(|(head, tail)| {
@@ -110,7 +110,7 @@ fn dotted_name() -> impl Parser<Token, DottedName, Error = Simple<Token>> + Clon
 // ── Import ────────────────────────────────────────────────────────────────────
 
 /// `Customer` or `Customer as C`
-fn select_item() -> impl Parser<Token, SelectItem, Error = Simple<Token>> + Clone {
+fn select_item() -> impl Parser<Token, SelectItem, Error = SyntaxError> + Clone {
     ident()
         .map_with_span(|name, span| (name, span))
         .then(just(Token::As).ignore_then(ident()).or_not())
@@ -128,7 +128,7 @@ fn select_item() -> impl Parser<Token, SelectItem, Error = Simple<Token>> + Clon
 /// import like `shared.actors.{Customer}` needs the path built without the final
 /// dot, and the brace suffix is matched after. We handle this by matching the
 /// path directly as ident segments and then dispatching on the suffix.
-fn import_decl() -> impl Parser<Token, ImportDecl, Error = Simple<Token>> + Clone {
+fn import_decl() -> impl Parser<Token, ImportDecl, Error = SyntaxError> + Clone {
     // One ident segment (not inside braces).
     let path_segment = path_ident();
 
@@ -174,12 +174,12 @@ fn import_decl() -> impl Parser<Token, ImportDecl, Error = Simple<Token>> + Clon
 // ── Column annotations ────────────────────────────────────────────────────────
 
 /// An ident, string-lit, or int-lit used as an annotation argument value.
-fn ann_value() -> impl Parser<Token, String, Error = Simple<Token>> + Clone {
+fn ann_value() -> impl Parser<Token, String, Error = SyntaxError> + Clone {
     let int_lit = select! { Token::IntLit(s) => s };
     ident().or(string_lit()).or(int_lit)
 }
 
-fn annotation() -> impl Parser<Token, Annotation, Error = Simple<Token>> + Clone {
+fn annotation() -> impl Parser<Token, Annotation, Error = SyntaxError> + Clone {
     let annotation_args = || {
         just(Token::LParen)
             .ignore_then(ident().separated_by(just(Token::Comma)).allow_trailing())
@@ -280,7 +280,7 @@ fn annotation() -> impl Parser<Token, Annotation, Error = Simple<Token>> + Clone
         // instead of the column backtracking and the next token being reported unexpected.
         .validate(|values: Vec<String>, span, emit| {
             if values.is_empty() {
-                emit(Simple::custom(
+                emit(SyntaxError::custom(
                     span,
                     "`@end` takes at least one value: `@end(value)`",
                 ));
@@ -313,7 +313,7 @@ fn expr_annotation(
     token: Token,
     name: &'static str,
     wrap: fn(ColumnExpr) -> Annotation,
-) -> impl Parser<Token, Annotation, Error = Simple<Token>> + Clone {
+) -> impl Parser<Token, Annotation, Error = SyntaxError> + Clone {
     just(token)
         .ignore_then(just(Token::LParen))
         .ignore_then(string_lit().map(Err).or(column_expr().map(Ok)))
@@ -324,7 +324,7 @@ fn expr_annotation(
         .validate(move |expr, span: Span, emit| match expr {
             Ok(expr) => wrap(expr),
             Err(quoted) => {
-                emit(Simple::custom(
+                emit(SyntaxError::custom(
                     span.clone(),
                     format!("`{name}` takes an unquoted expression; write `{name}({quoted})`"),
                 ));
@@ -339,7 +339,7 @@ fn expr_annotation(
 }
 
 /// `operand (+|-|*) operand` over a column or an integer, or a logical expression.
-fn column_expr() -> impl Parser<Token, ColumnExpr, Error = Simple<Token>> + Clone {
+fn column_expr() -> impl Parser<Token, ColumnExpr, Error = SyntaxError> + Clone {
     let arith_operand =
         select! { Token::IntLit(s) => Operand::IntLit(s) }.or(column_name().map(Operand::Column));
     let arith_op = select! {
@@ -357,7 +357,7 @@ fn column_expr() -> impl Parser<Token, ColumnExpr, Error = Simple<Token>> + Clon
 
 // ── Column type ───────────────────────────────────────────────────────────────
 
-fn col_type() -> impl Parser<Token, ColType, Error = Simple<Token>> + Clone {
+fn col_type() -> impl Parser<Token, ColType, Error = SyntaxError> + Clone {
     let simple = select! {
         Token::TInt      => ColType::Int,
         Token::TString   => ColType::String,
@@ -378,7 +378,10 @@ fn col_type() -> impl Parser<Token, ColType, Error = Simple<Token>> + Clone {
         .then_ignore(just(Token::RParen))
         .validate(|variants: Vec<EnumValue>, span, emit| {
             if variants.is_empty() {
-                emit(Simple::custom(span, "Enum() requires at least one variant"));
+                emit(SyntaxError::custom(
+                    span,
+                    "Enum() requires at least one variant",
+                ));
             }
             ColType::Enum(variants)
         });
@@ -394,19 +397,19 @@ fn col_type() -> impl Parser<Token, ColType, Error = Simple<Token>> + Clone {
 ///
 /// Columns and values never share a position with a declaration, so a word such as
 /// `goal` or `field` is unambiguous where a column or a value is expected.
-fn column_name() -> impl Parser<Token, String, Error = Simple<Token>> + Clone {
+fn column_name() -> impl Parser<Token, String, Error = SyntaxError> + Clone {
     path_ident()
 }
 
 /// `cash "Cash"` or `adjustment` (label optional)
-fn variation_value() -> impl Parser<Token, VariationValue, Error = Simple<Token>> + Clone {
+fn variation_value() -> impl Parser<Token, VariationValue, Error = SyntaxError> + Clone {
     path_ident()
         .then(string_lit().or_not())
         .map_with_span(|(value, label), span| VariationValue { value, label, span })
 }
 
 /// `name: Type @ann1 @ann2 ...`
-fn column() -> impl Parser<Token, Column, Error = Simple<Token>> + Clone {
+fn column() -> impl Parser<Token, Column, Error = SyntaxError> + Clone {
     let type_arg = select! { Token::IntLit(s) => TypeArg::Int(s) }.or(ident().map(TypeArg::Ident));
     let type_args = just(Token::LParen)
         .ignore_then(type_arg.separated_by(just(Token::Comma)))
@@ -431,7 +434,7 @@ fn column() -> impl Parser<Token, Column, Error = Simple<Token>> + Clone {
 
 // ── Instance declaration ──────────────────────────────────────────────────────
 
-fn kind_token() -> impl Parser<Token, Kind, Error = Simple<Token>> + Clone {
+fn kind_token() -> impl Parser<Token, Kind, Error = SyntaxError> + Clone {
     select! {
         Token::Actor       => Kind::Actor,
         Token::ExtSystem   => Kind::ExtSystem,
@@ -461,7 +464,7 @@ fn kind_token() -> impl Parser<Token, Kind, Error = Simple<Token>> + Clone {
     }
 }
 
-fn instance_decl() -> impl Parser<Token, InstanceDecl, Error = Simple<Token>> + Clone {
+fn instance_decl() -> impl Parser<Token, InstanceDecl, Error = SyntaxError> + Clone {
     let body = just(Token::LBrace).ignore_then(
         column()
             .repeated()
@@ -492,7 +495,7 @@ fn instance_decl() -> impl Parser<Token, InstanceDecl, Error = Simple<Token>> + 
         .try_map(
             |((((((kind, id), label), description), clauses), per), body), span| {
                 if per.is_some() && kind != Kind::Entity {
-                    return Err(Simple::custom(
+                    return Err(SyntaxError::custom(
                         span,
                         format!(
                             "only an `entity` takes `@per(Parent)`; `{}` does not",
@@ -508,7 +511,7 @@ fn instance_decl() -> impl Parser<Token, InstanceDecl, Error = Simple<Token>> + 
                 if kind == Kind::Variation {
                     check_variation_values(&variation_values, &span)?;
                 } else if !variation_values.is_empty() {
-                    return Err(Simple::custom(
+                    return Err(SyntaxError::custom(
                         span,
                         format!(
                             "only `variation` declarations list values; `{}` takes columns",
@@ -517,7 +520,7 @@ fn instance_decl() -> impl Parser<Token, InstanceDecl, Error = Simple<Token>> + 
                     ));
                 }
                 if kind == Kind::Variation && !columns.is_empty() {
-                    return Err(Simple::custom(
+                    return Err(SyntaxError::custom(
                         span,
                         "a `variation` lists values (`cash \"Cash\"`), not columns",
                     ));
@@ -554,7 +557,7 @@ fn instance_decl() -> impl Parser<Token, InstanceDecl, Error = Simple<Token>> + 
         )
 }
 
-fn check_goal_metadata(kind: &Kind, meta: &NfrMetadata, span: &Span) -> Result<(), Simple<Token>> {
+fn check_goal_metadata(kind: &Kind, meta: &NfrMetadata, span: &Span) -> Result<(), SyntaxError> {
     if *kind == Kind::Goal {
         let extra = meta.slo.is_some()
             || meta.availability.is_some()
@@ -564,13 +567,13 @@ fn check_goal_metadata(kind: &Kind, meta: &NfrMetadata, span: &Span) -> Result<(
             || meta.retention.is_some()
             || meta.privacy.is_some();
         if extra {
-            return Err(Simple::custom(
+            return Err(SyntaxError::custom(
                 span.clone(),
                 "a `goal` takes only `metric`, `baseline`, `target` and `window`",
             ));
         }
     } else if meta.baseline.is_some() {
-        return Err(Simple::custom(
+        return Err(SyntaxError::custom(
             span.clone(),
             format!("`baseline` is only for `goal`, not `{}`", kind.name()),
         ));
@@ -578,12 +581,9 @@ fn check_goal_metadata(kind: &Kind, meta: &NfrMetadata, span: &Span) -> Result<(
     Ok(())
 }
 
-fn check_variation_values(
-    values: &[VariationValue],
-    decl_span: &Span,
-) -> Result<(), Simple<Token>> {
+fn check_variation_values(values: &[VariationValue], decl_span: &Span) -> Result<(), SyntaxError> {
     if values.is_empty() {
-        return Err(Simple::custom(
+        return Err(SyntaxError::custom(
             decl_span.clone(),
             "a `variation` needs a body listing at least one value",
         ));
@@ -591,7 +591,7 @@ fn check_variation_values(
     let mut seen = std::collections::HashSet::new();
     for value in values {
         if !seen.insert(value.value.as_str()) {
-            return Err(Simple::custom(
+            return Err(SyntaxError::custom(
                 value.span.clone(),
                 format!("duplicate variation value `{}`", value.value),
             ));
@@ -613,7 +613,7 @@ enum DeclBody {
 ///   `usecase::Browse`       — kind-qualified (resolves unambiguously when
 ///                             the same identifier is used for multiple kinds)
 ///   `Foo` or `a.Foo`        — plain or namespace-qualified (existing syntax)
-fn qref() -> impl Parser<Token, QRef, Error = Simple<Token>> + Clone {
+fn qref() -> impl Parser<Token, QRef, Error = SyntaxError> + Clone {
     // Typed form: `<kind_keyword> :: <ident>`
     let typed = kind_token()
         .then_ignore(just(Token::ColonColon))
@@ -643,7 +643,7 @@ fn qref() -> impl Parser<Token, QRef, Error = Simple<Token>> + Clone {
 // ── Predicate call ────────────────────────────────────────────────────────────
 
 /// リテラルまたは修飾参照。
-fn predicate_atom() -> impl Parser<Token, PredicateArg, Error = Simple<Token>> + Clone {
+fn predicate_atom() -> impl Parser<Token, PredicateArg, Error = SyntaxError> + Clone {
     let lit = string_lit().map(PredicateArg::Lit);
     let r = qref().map(PredicateArg::Ref);
     lit.or(r)
@@ -651,7 +651,7 @@ fn predicate_atom() -> impl Parser<Token, PredicateArg, Error = Simple<Token>> +
 
 /// `N:1` / `1:N` / `1:1` / `N:M` カーディナリティ（非クォート）。A side may be a range
 /// `lo..hi` (`1..*:1`); the analysis checks its bounds and which side carries it.
-fn card_arg() -> impl Parser<Token, PredicateArg, Error = Simple<Token>> + Clone {
+fn card_arg() -> impl Parser<Token, PredicateArg, Error = SyntaxError> + Clone {
     let int = select! { Token::IntLit(s) => s };
     let range = int
         .then_ignore(just(Token::DotDot))
@@ -669,7 +669,7 @@ fn card_arg() -> impl Parser<Token, PredicateArg, Error = Simple<Token>> + Clone
 }
 
 /// `pending -> paid` 遷移端点, or `(pending, held) -> paid`: one arm per listed source.
-fn transition_arg() -> impl Parser<Token, PredicateArg, Error = Simple<Token>> + Clone {
+fn transition_arg() -> impl Parser<Token, PredicateArg, Error = SyntaxError> + Clone {
     let one = ident().map(|from| vec![from]);
     let many = ident()
         .separated_by(just(Token::Comma))
@@ -683,7 +683,7 @@ fn transition_arg() -> impl Parser<Token, PredicateArg, Error = Simple<Token>> +
 
 /// 比較式の被演算子（Operand）:
 /// 裸ident（カラム参照）、`Entity.column`、整数リテラル、または `now`。
-fn operand() -> impl Parser<Token, Operand, Error = Simple<Token>> + Clone {
+fn operand() -> impl Parser<Token, Operand, Error = SyntaxError> + Clone {
     let now = just(Token::Now).map(|_| Operand::Now);
     let int_lit = select! { Token::IntLit(s) => Operand::IntLit(s) };
     let qualified_col = ident()
@@ -712,7 +712,7 @@ fn operand() -> impl Parser<Token, Operand, Error = Simple<Token>> + Clone {
 }
 
 /// 比較演算子トークン → `CmpOp`
-fn cmp_op() -> impl Parser<Token, CmpOp, Error = Simple<Token>> + Clone {
+fn cmp_op() -> impl Parser<Token, CmpOp, Error = SyntaxError> + Clone {
     select! {
         Token::Le  => CmpOp::Le,
         Token::Ge  => CmpOp::Ge,
@@ -785,7 +785,7 @@ fn chained_exprs(prop: &PropertyDecl) -> impl Iterator<Item = &Expr> {
 
 /// `in (a, b)` / `not in (a, b)` after a comparison's left operand. `in` is no keyword: it is
 /// read as one only here, so a column may still be named `in`.
-fn membership() -> impl Parser<Token, (CmpOp, Operand), Error = Simple<Token>> + Clone {
+fn membership() -> impl Parser<Token, (CmpOp, Operand), Error = SyntaxError> + Clone {
     let in_word = select! { Token::Ident(s) if s == "in" => () };
     let value = select! {
         Token::Ident(s) => s,
@@ -812,7 +812,7 @@ fn membership() -> impl Parser<Token, (CmpOp, Operand), Error = Simple<Token>> +
 
 /// 比較式: `operand cmp_op operand`（例: `stock < selling`, `expired_at < now`）, or
 /// `operand in (v, ...)` / `operand not in (v, ...)`.
-fn comparison() -> impl Parser<Token, Expr, Error = Simple<Token>> + Clone {
+fn comparison() -> impl Parser<Token, Expr, Error = SyntaxError> + Clone {
     let offset_op = select! {
         Token::Plus => ArithOp::Add,
         Token::Minus => ArithOp::Sub,
@@ -887,7 +887,7 @@ fn misplaced_offsets(items: &[Item]) -> Vec<Span> {
 
 /// A row's mark: `Entity.in_run(UseCase)`, `Entity.in_run(UseCase, k)`, or
 /// `Entity.raised(Event)`. The `(` after the method tells it from a column named so.
-fn mark_call() -> impl Parser<Token, MarkCall, Error = Simple<Token>> + Clone {
+fn mark_call() -> impl Parser<Token, MarkCall, Error = SyntaxError> + Clone {
     let entity = ident().map_with_span(|name, span| QRef {
         kind_qualifier: None,
         parts: vec![name],
@@ -944,7 +944,7 @@ impl Nesting {
 
     /// Reports the error for `span` once, the first time `depth` or `parens` would pass the
     /// limit; an enclosing part does not report it again.
-    fn refuse(mut self, span: &Span, emit: &mut dyn FnMut(Simple<Token>)) -> Nesting {
+    fn refuse(mut self, span: &Span, emit: &mut dyn FnMut(SyntaxError)) -> Nesting {
         if !self.refused {
             emit(too_deep(span.clone()));
             self.refused = true;
@@ -954,8 +954,8 @@ impl Nesting {
 }
 
 /// The error for an expression nested past [`MAX_EXPR_DEPTH`].
-fn too_deep(span: Span) -> Simple<Token> {
-    Simple::custom(
+fn too_deep(span: Span) -> SyntaxError {
+    SyntaxError::custom(
         span,
         format!(
             "this expression nests more than {MAX_EXPR_DEPTH} levels deep (an `and`, `or` or \
@@ -999,7 +999,7 @@ fn fold_chain(
     (first, rest): ((Expr, Nesting), Vec<(Expr, Nesting)>),
     node: fn(Box<Expr>, Box<Expr>) -> Expr,
     span: Span,
-    emit: &mut dyn FnMut(Simple<Token>),
+    emit: &mut dyn FnMut(SyntaxError),
 ) -> (Expr, Nesting) {
     let (mut acc, mut nesting) = first;
     for (next, next_nesting) in rest {
@@ -1016,14 +1016,14 @@ fn fold_chain(
 }
 
 /// Logical expression for temporal properties: `and`/`or`/`not` (TLA `/\` `\/` `~` are aliases).
-fn logical_expr() -> impl Parser<Token, Expr, Error = Simple<Token>> + Clone {
+fn logical_expr() -> impl Parser<Token, Expr, Error = SyntaxError> + Clone {
     nested_expr().map(|(expr, _)| expr)
 }
 
 /// [`logical_expr`] with the nesting of what it read. Every value it builds is checked
 /// against [`MAX_EXPR_DEPTH`] as it is built. The checks are `validate`, not `try_map`: the
 /// expression still parses, so the error is the one reported, not a later token's.
-fn nested_expr() -> impl Parser<Token, (Expr, Nesting), Error = Simple<Token>> + Clone {
+fn nested_expr() -> impl Parser<Token, (Expr, Nesting), Error = SyntaxError> + Clone {
     recursive(|expr| {
         let parens = just(Token::LParen)
             .ignore_then(expr.clone())
@@ -1072,7 +1072,7 @@ fn nested_expr() -> impl Parser<Token, (Expr, Nesting), Error = Simple<Token>> +
     })
 }
 
-fn property_decl() -> impl Parser<Token, PropertyDecl, Error = Simple<Token>> + Clone {
+fn property_decl() -> impl Parser<Token, PropertyDecl, Error = SyntaxError> + Clone {
     let always = just(Token::Ident("always".to_string()))
         .ignore_then(just(Token::LParen))
         .ignore_then(logical_expr())
@@ -1157,7 +1157,7 @@ fn property_decl() -> impl Parser<Token, PropertyDecl, Error = Simple<Token>> + 
 /// - `transitions(UseCase, E.col, a -> b)` の第3引数 → `PredicateArg::Transition`
 /// - `relate(A, B, N:1)` の第3引数 → `PredicateArg::Card`
 /// - `performs(A, B)` → `PredicateArg::Ref`
-fn predicate_arg() -> impl Parser<Token, PredicateArg, Error = Simple<Token>> + Clone {
+fn predicate_arg() -> impl Parser<Token, PredicateArg, Error = SyntaxError> + Clone {
     let expr = mark_call()
         .map(Expr::Mark)
         .or(comparison())
@@ -1169,7 +1169,7 @@ fn predicate_arg() -> impl Parser<Token, PredicateArg, Error = Simple<Token>> + 
         .or(int)
 }
 
-fn kind_word_arg() -> impl Parser<Token, PredicateArg, Error = Simple<Token>> + Clone {
+fn kind_word_arg() -> impl Parser<Token, PredicateArg, Error = SyntaxError> + Clone {
     select! {
         Token::Actor => "actor".to_string(),
         Token::System => "system".to_string(),
@@ -1184,7 +1184,7 @@ fn kind_word_arg() -> impl Parser<Token, PredicateArg, Error = Simple<Token>> + 
 }
 
 /// `{A, B}`: the sibling entities that end an `.along(..)` path.
-fn branch_arg() -> impl Parser<Token, PredicateArg, Error = Simple<Token>> + Clone {
+fn branch_arg() -> impl Parser<Token, PredicateArg, Error = SyntaxError> + Clone {
     qref()
         .separated_by(just(Token::Comma))
         .at_least(1)
@@ -1194,7 +1194,7 @@ fn branch_arg() -> impl Parser<Token, PredicateArg, Error = Simple<Token>> + Clo
 
 /// `.method(args...)` のチェーン呼び出し1件。`.caller(...)` alone also takes the kind keywords
 /// `actor` and `system` as bare words, and `.along(...)` alone a brace as its last argument.
-fn chain_call() -> impl Parser<Token, ChainCall, Error = Simple<Token>> + Clone {
+fn chain_call() -> impl Parser<Token, ChainCall, Error = SyntaxError> + Clone {
     just(Token::Dot)
         .ignore_then(ident())
         .then_ignore(just(Token::LParen))
@@ -1211,7 +1211,7 @@ fn chain_call() -> impl Parser<Token, ChainCall, Error = Simple<Token>> + Clone 
         // of the chain backtracking and its `.` being reported unexpected.
         .validate(|(name, args): (String, Vec<(PredicateArg, bool)>), span, emit| {
             if name != "caller" && args.iter().any(|(_, bare)| *bare) {
-                emit(Simple::custom(
+                emit(SyntaxError::custom(
                     span.clone(),
                     "`actor` and `system` are bare words only in `.caller(...)`",
                 ));
@@ -1220,18 +1220,18 @@ fn chain_call() -> impl Parser<Token, ChainCall, Error = Simple<Token>> + Clone 
             // A bare integer is the `k` of `.counted(k)`, the `n` of `.retries(n)`, or the count of a counted quantifier.
             let takes_int = matches!(name.as_str(), "counted" | "retries" | "at_most" | "at_least" | "exactly");
             if !takes_int && args.iter().any(int) {
-                emit(Simple::custom(
+                emit(SyntaxError::custom(
                     span.clone(),
                     "a bare number is an argument only of `.counted(k)`, `.retries(n)`, `.at_most(n, ..)`, `.at_least(n, ..)`, and `.exactly(n, ..)`",
                 ));
             }
             let branch = |(arg, _): &(PredicateArg, bool)| matches!(arg, PredicateArg::Branches(_));
             match args.iter().position(branch) {
-                Some(_) if name != "along" => emit(Simple::custom(
+                Some(_) if name != "along" => emit(SyntaxError::custom(
                     span.clone(),
                     "a brace `{A, B}` is an argument only of `.along(...)`",
                 )),
-                Some(at) if at + 1 != args.len() => emit(Simple::custom(
+                Some(at) if at + 1 != args.len() => emit(SyntaxError::custom(
                     span.clone(),
                     "a brace `{A, B}` ends an `.along(...)` path; put it last",
                 )),
@@ -1242,7 +1242,7 @@ fn chain_call() -> impl Parser<Token, ChainCall, Error = Simple<Token>> + Clone 
         })
 }
 
-fn predicate_call() -> impl Parser<Token, PredicateCall, Error = Simple<Token>> + Clone {
+fn predicate_call() -> impl Parser<Token, PredicateCall, Error = SyntaxError> + Clone {
     select! { Token::Ident(s) if migration_hint(&s).is_none() => s }
         .then_ignore(just(Token::LParen))
         .then(
@@ -1262,7 +1262,7 @@ fn predicate_call() -> impl Parser<Token, PredicateCall, Error = Simple<Token>> 
 
 // ── Module declaration ────────────────────────────────────────────────────────
 
-fn module_decl() -> impl Parser<Token, Item, Error = Simple<Token>> + Clone {
+fn module_decl() -> impl Parser<Token, Item, Error = SyntaxError> + Clone {
     just(Token::Module)
         .ignore_then(dotted_name())
         .map_with_span(Item::Module)
@@ -1270,14 +1270,14 @@ fn module_decl() -> impl Parser<Token, Item, Error = Simple<Token>> + Clone {
 
 // ── Top-level item ────────────────────────────────────────────────────────────
 
-fn item() -> impl Parser<Token, Item, Error = Simple<Token>> + Clone {
+fn item() -> impl Parser<Token, Item, Error = SyntaxError> + Clone {
     let import = import_decl().map(Item::Import);
     let instance = instance_decl().map(Item::Instance);
     let property = property_decl().map(Item::Property);
     let predicate = predicate_call().map(Item::Predicate);
     let removed =
         select! { Token::Ident(s) if migration_hint(&s).is_some() => s }.try_map(|word, span| {
-            Err::<Item, _>(Simple::custom(
+            Err::<Item, _>(SyntaxError::custom(
                 span,
                 migration_hint(&word).unwrap_or_default(),
             ))
@@ -1296,7 +1296,7 @@ fn item() -> impl Parser<Token, Item, Error = Simple<Token>> + Clone {
 
 // ── Root parser ───────────────────────────────────────────────────────────────
 
-fn root_parser() -> impl Parser<Token, Vec<Item>, Error = Simple<Token>> {
+fn root_parser() -> impl Parser<Token, Vec<Item>, Error = SyntaxError> {
     item()
         .recover_with(skip_then_retry_until([]))
         .repeated()
@@ -1306,7 +1306,7 @@ fn root_parser() -> impl Parser<Token, Vec<Item>, Error = Simple<Token>> {
 /// The items of an input whose last item is unfinished, which `root_parser` does not get past:
 /// its recovery retries an item a token later, and at the end of the input no item follows.
 /// Here that last item is dropped and the items before it are kept.
-fn salvage_parser() -> impl Parser<Token, Vec<Item>, Error = Simple<Token>> {
+fn salvage_parser() -> impl Parser<Token, Vec<Item>, Error = SyntaxError> {
     item()
         .map(Some)
         .recover_with(skip_then_retry_until([]))
@@ -1353,15 +1353,12 @@ pub fn parse_with_deprecations(src: &str) -> Parsed {
     let len = src.len();
     let cut = cut_deep_parens(&mut tokens);
 
-    let stream = Stream::from_iter(len..len + 1, tokens.clone().into_iter());
-    let (items, mut errors) = root_parser().parse_recovery(stream);
-    errors.extend(cut.map(too_deep));
+    let (items, mut errors) = parse_recovery(root_parser(), len, &tokens);
+    errors.extend(cut.map(too_deep).map(Simple::from));
     // An unfinished last item, as while it is typed, leaves no AST: keep the items before
     // it, with the errors above, so the file's other declarations stay visible.
     let mut items = items.unwrap_or_else(|| {
-        let stream = Stream::from_iter(len..len + 1, tokens.into_iter());
-        salvage_parser()
-            .parse_recovery(stream)
+        parse_recovery(salvage_parser(), len, &tokens)
             .0
             .unwrap_or_default()
     });
