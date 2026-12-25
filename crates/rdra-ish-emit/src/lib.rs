@@ -64,7 +64,7 @@ pub enum Filter {
 
 /// What the lifecycle check found about the states of a state diagram, keyed by
 /// `(entity id, column, value)`. The emitter stays pure: the caller derives these.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct StateMarks {
     /// `UnreachableEnumVariant`: a declared value no reachable state holds.
     pub unreachable: std::collections::BTreeSet<(String, String, String)>,
@@ -215,6 +215,11 @@ impl Explored {
         Self {
             marks: StateMarks::from_report(report),
         }
+    }
+
+    /// The marks of a report an earlier run read, for a caller that kept them.
+    pub fn from_marks(marks: StateMarks) -> Self {
+        Self { marks }
     }
 
     pub fn marks(&self) -> &StateMarks {

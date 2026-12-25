@@ -37,6 +37,14 @@
   it binds, or relate the row `1:1` when its key is its parent's. A key with a number or a
   `String` is still left to the database.
 
+- Every command loads a model faster: parsing takes under a third of the CPU time. A `diagram` of
+  a sample, which mostly loads the model, takes about a quarter less time.
+- `diagram --kind state` and `export --kind tla` explore the lifecycle once for a model
+  that does not change. The next run on unchanged files reads what the run before found, kept under the user's
+  cache directory, in place of exploring again
+  ([Lifecycle errors](./docs/cli-reference.md#lifecycle-errors)). The output and the errors that
+  refuse a diagram do not change.
+
 ### Fixed
 
 - `codegen` printed the number itself where `sets` writes a mark of the clock to a `Date` or
