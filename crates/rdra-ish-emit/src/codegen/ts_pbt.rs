@@ -13,7 +13,7 @@ use super::ir::{
     Assigned, DomainModel, FieldType, InputType, MarkDecl, OutKind, PortArg, PortDecl, PortEntity,
     PortInput, PortMethod, Scalar, SENSITIVE,
 };
-use super::{conformance, function_name, string_literal, Lang};
+use super::{conformance, function_name, string_literal, writes, Lang};
 
 /// The property test of `domain`'s port, importing the domain module as `module` (a specifier
 /// relative to the test file, such as `./domain.ts`).
@@ -350,10 +350,10 @@ fn print_model(
     }
     out.push_str("  });\n\n");
     if port.runs.is_empty() {
-        out.push_str(MODEL_STORE);
+        out.push_str(&commit_types(domain, MODEL_STORE));
     } else {
         out.push_str(
-            &MODEL_STORE
+            &commit_types(domain, MODEL_STORE)
                 .replace(
                     "    });\n    if (!holds) {",
                     "    }) && this.marksHold(w.marks);\n    if (!holds) {",
@@ -363,7 +363,7 @@ fn print_model(
                     "    for (const m of w.marks) {\n      if (m.kind === \"put\") {\n        this.putMark(m.mark);\n      } else {\n        this.runs.delete($markKey(m.mark));\n      }\n    }\n    for (const e of w.events",
                 ),
         );
-        out.push_str(MARKS);
+        out.push_str(&commit_types(domain, MARKS));
     }
     if port.methods.iter().any(|m| m.event.is_some() && !skip(m)) {
         out.push_str(RAISED);
@@ -889,6 +889,19 @@ type $Action = Readonly<{
 "#;
 
 /// The store of `ModelPort`, the same for every model.
+/// `text` with the commit types under the names the domain module gives them, which a model's own
+/// `Writes` or `MarkWrite` moves.
+fn commit_types(domain: &DomainModel, text: &str) -> String {
+    text.replace(
+        "(w: d.Writes)",
+        &format!("(w: d.{})", writes::name(domain, "Writes")),
+    )
+    .replace(
+        "readonly d.MarkWrite[]",
+        &format!("readonly d.{}[]", writes::name(domain, "MarkWrite")),
+    )
+}
+
 const MODEL_STORE: &str = r#"  /** The rows deleted since the seed: as in the model, an id is created at most once. */
   gone = new Set<string>();
 

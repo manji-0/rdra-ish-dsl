@@ -636,6 +636,7 @@ fn the_model_port_of_additions_and_nullable_inputs_passes_its_traces() {
         "three_steps",
         "personal_data",
         "self_key",
+        "commit_type_entities",
     ] {
         let dir = scratch(name);
         project(&fixtures().join(format!("{name}.rdra")), &dir, &modules);

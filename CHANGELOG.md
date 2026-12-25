@@ -143,6 +143,9 @@
   unlinked, or belongs to the row an earlier step of its run wrote, `links` and `relinks` bind
   any present row, and an update needs no row that is its own parent. On a mandatory self key no
   use case can create the first row, which the `Runs_*` warning says: write `.optional()`.
+- `codegen --pbt` compiles in TypeScript and Go for a model with an entity named as a generated
+  commit type is (`Writes`, `MarkWrite`, `StoredRow`, `Committable`). The domain code already gave
+  its own type another name (`Writes_`), and the property test still used the first one.
 - `codegen` compiles for an entity whose key to itself adopts a column declared before the primary
   key (`.key(alias_of)`). The stores took that column for the row's id.
 - The conformance traces of a model that relates an entity to itself now have two rows of that

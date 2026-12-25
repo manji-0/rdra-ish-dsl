@@ -1,0 +1,46 @@
+// Entities named as the generated commit types are: the domain code gives its own types other
+// names, and the property tests (codegen_pbt*.rs) have to use those.
+entity Writes "Writes" {
+  id: Int @pk
+  status: Enum(open, closed) @default(open) @end(closed)
+}
+
+entity MarkWrite "Mark write" {
+  id: Int @pk
+  status: Enum(waiting, done) @default(waiting) @end(done)
+}
+
+entity StoredRow "Stored row" {
+  id: Int @pk
+  status: Enum(kept, dropped) @default(kept) @end(dropped)
+}
+
+entity Committable "Committable" {
+  id: Int @pk
+  status: Enum(ready, sent) @default(ready) @end(sent)
+}
+
+relate(MarkWrite, Writes, N:1)
+
+actor Clerk "Clerk"
+buc BucWrites "Writes"
+performs(Clerk, BucWrites)
+
+usecase Open "Open"
+usecase Close "Close"
+usecase Store "Store"
+api CloseApi "Close"
+api MarkApi "Mark"
+
+contains(BucWrites, Open)
+contains(BucWrites, Close)
+contains(BucWrites, Store)
+
+creates(Open, Writes)
+invokes(Close, CloseApi)
+updates(CloseApi, Writes)
+transitions(Close, Writes.status, open -> closed)
+invokes(Close, MarkApi)
+creates(MarkApi, MarkWrite)
+creates(Store, StoredRow)
+creates(Store, Committable)
