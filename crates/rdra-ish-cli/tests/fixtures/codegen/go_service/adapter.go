@@ -8,6 +8,7 @@ package svc
 // SplitAdapter, so the harness runs the interleaved rows as plain calls.
 
 import (
+	"context"
 	"errors"
 	"os"
 
@@ -59,27 +60,27 @@ func outcome(err error) modeladapter.Outcome {
 
 // prepare runs the prepare of c and returns the commit of what it read.
 func (a *Adapter) prepare(c modeladapter.Call) (func() error, error) {
-	s := a.svc
+	ctx, s := context.Background(), a.svc
 	switch c := c.(type) {
 	case modeladapter.PlaceCall:
-		r, err := s.PreparePlace(domain.CustomerId(c.ParentCustomer), domain.OrderId(c.OrderId), domain.Method(c.OrderMethod), c.OrderNote)
-		return func() error { return s.CommitPlace(r) }, err
+		r, err := s.PreparePlace(ctx, domain.CustomerId(c.ParentCustomer), domain.OrderId(c.OrderId), domain.Method(c.OrderMethod), c.OrderNote)
+		return func() error { return s.CommitPlace(ctx, r) }, err
 	case modeladapter.PayCall:
 		at, err := domain.ParseDateTime(c.OrderPaidAt)
 		if err != nil {
 			return nil, err
 		}
-		r, err := s.PreparePay(domain.OrderId(c.Order), at)
-		return func() error { return s.CommitPay(r) }, err
+		r, err := s.PreparePay(ctx, domain.OrderId(c.Order), at)
+		return func() error { return s.CommitPay(ctx, r) }, err
 	case modeladapter.ShipCall:
-		r, err := s.PrepareShip(domain.OrderId(c.Order), domain.ShipmentId(c.ShipmentId))
-		return func() error { return s.CommitShip(r) }, err
+		r, err := s.PrepareShip(ctx, domain.OrderId(c.Order), domain.ShipmentId(c.ShipmentId))
+		return func() error { return s.CommitShip(ctx, r) }, err
 	case modeladapter.SendCall:
-		r, err := s.PrepareSend(domain.ShipmentId(c.Shipment), domain.EvShipped{ShipmentId: domain.ShipmentId(c.EvShipped.ShipmentId)})
-		return func() error { return s.CommitSend(r) }, err
+		r, err := s.PrepareSend(ctx, domain.ShipmentId(c.Shipment), domain.EvShipped{ShipmentId: domain.ShipmentId(c.EvShipped.ShipmentId)})
+		return func() error { return s.CommitSend(ctx, r) }, err
 	case modeladapter.CancelCall:
-		r, err := s.PrepareCancel(domain.OrderId(c.Order))
-		return func() error { return s.CommitCancel(r) }, err
+		r, err := s.PrepareCancel(ctx, domain.OrderId(c.Order))
+		return func() error { return s.CommitCancel(ctx, r) }, err
 	}
 	return nil, &domain.NotEnabled{UseCase: c.Action()}
 }
@@ -110,14 +111,14 @@ func (a *Adapter) Seed(s modeladapter.ModelState) {
 	for _, e := range s.EvShipped {
 		snap.EvShipped = append(snap.EvShipped, domain.EvShipped{ShipmentId: domain.ShipmentId(e.ShipmentId)})
 	}
-	if err := a.svc.Seed(snap); err != nil {
+	if err := a.svc.Seed(context.Background(), snap); err != nil {
 		panic(err)
 	}
 }
 
 // Observe reads the store as the model sees it.
 func (a *Adapter) Observe() modeladapter.ModelState {
-	snap, err := a.svc.Snapshot()
+	snap, err := a.svc.Snapshot(context.Background())
 	if err != nil {
 		panic(err)
 	}

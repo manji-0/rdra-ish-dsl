@@ -14,7 +14,6 @@ domain = "../web/src/domain.ts"
 traces = "../web/src/traces.txt"
 probe = "../web/src/rdra_contract.ts"
 service = "../web/src/order_service.ts#OrderService"
-seal = true
 
 [code.go]
 domain = "../shop/domain/domain.go"
@@ -33,7 +32,7 @@ new = "svc.New()"
 | `module` | Rust: the generated module's path (`svc::domain`). Go: `domain`'s import path. |
 | `new` | An expression making a fresh service, for the conformance test. Required in Rust. |
 | `package` | Go: the package name of `domain`. Default `domain`. |
-| `seal` | TypeScript: write `domain` as `codegen --seal` does. Set it with `domain`: a state built as an object literal, skipping the transition function, then fails `build` (TS2741) instead of passing `run`. |
+| `seal` | TypeScript: `false` writes `domain` as `codegen --no-seal` does. Leave it out: by default a state built as an object literal, skipping the transition function, fails `build` (TS2741) instead of passing `run`. |
 | `tsconfig` | TypeScript: the tsconfig the probe's `tsconfig.rdra.json` extends. |
 | `serde` | Rust: `true` derives `::serde::Serialize` and `::serde::Deserialize` on ids, scalars, value sets, rows, records, events and run marks, in the model's spelling; an entity with states goes over the wire as its row and comes back through `from_row`. The crate needs `serde` with `derive`. Default `false`. |
 | `root` | Where the build runs. Default: the nearest directory above `domain` with `Cargo.toml`, `go.mod`, `package.json`, or `tsconfig.json`. |
@@ -41,6 +40,7 @@ new = "svc.New()"
 | `conformance_states` | The states the BFS behind the traces explores at most. Default `65536`. |
 | `pbt` | Experimental: the property test `codegen --code` writes and `check --code=run` runs (`code-check.md`). TypeScript, a `.ts` file; Rust, a `.rs` file under the crate's `tests/`; Go, a `_test.go` beside `probe`. Needs `domain`, `traces`, and `service`, so not with `adapter`; in Rust also `module` and `new`; in Go also `probe`. |
 | `pbt_cases`, `pbt_seed` | The number of generated cases (default 200) and their seed (default 0). Need `pbt`. |
+| `skeletons` | Experimental: a directory for the files you write once, a store per entity and the open values per use case; the rest of the service layer is generated ([The skeletons](#the-skeletons)). |
 | `adapter` | In place of `domain`, with `traces`: for a project that renamed or rewrote the domain code it took, a file of plain data with the `ModelAdapter` interface the service implements over its own code. `fresh` then leaves the domain code alone. |
 
 `[code.typescript]` is another spelling of `[code.ts]`. An unknown key fails every loading
@@ -114,6 +114,10 @@ checked range is an error.
   service stores. An event a use case raises is a value the triggered use case takes.
 - A use case outside the vocabulary the generator prints gets no function; the header says
   why, and the service writes it through its entry point (`run_<action>`).
+
+- The doc comment of a contract says what the use case is for (its description), who performs
+  it or what starts it, its screens and APIs, and the requirements its BUCs serve. Read it
+  before you write the service's methods.
 
 ## A use case in the service
 
@@ -192,7 +196,7 @@ inside the call's transaction, which rolls back on an error:
 
 | Rust | TypeScript | Go |
 |---|---|---|
-| `commit_writes(&mut store, write)` | `commitWrites(store, PayOutcome.writes(write))` | `CommitWrites(store, write)` |
+| `commit_writes(&mut store, write)` | `commitWrites(store, PayOutcome.writes(write))` | `CommitWrites(ctx, store, write)` |
 
 The helper stops with `NotEnabled` at the first row or mark that is no longer what the result
 names, and with `StoreFailed` (the store's error as its cause) when the store fails. In Rust
@@ -201,16 +205,36 @@ use case's own error; the store's `Error` must convert into
 `Box<dyn Error + Send + Sync>`. The last step of a split use case returns the marks it ends (`ended_<row>_mark`), and
 the helper deletes them.
 
+In Go every contract method, `CommitWrites` and the `CommitStore` methods take a
+`context.Context` first (then the caller, where there is one): hand it to the store's client.
+
 In TypeScript:
 
 - A result holds states (`kind: "Paid"`), the store rows (`status: "paid"`). Answer an
   API's writes and reads in one shape: pass the result's states through `Order.toRow`.
 - The scalar `Date` hides the global `Date` where it is imported by name. Import it
   renamed (`import { Date as IsoDate }`) or import the module as a namespace.
-- Inputs are positional. Two of one type (`title: string, technicalField: string`) can be
-  swapped without a compile error, and the conformance run does not see the values of
-  columns the model does not track. Check such a call against the contract's parameter
-  names, and test it with distinct values.
+- The functions, the dispatchers and the contracts' `prepare*` and `run*` members take one
+  object after the caller (`by`): `d.runPay({ order, orderPaidAt })`. Destructure it in the
+  service, renaming where that reads better (`async ({ order: id, orderPaidAt }) => ..`).
+
+## The skeletons
+
+`skeletons = "../src/svc"` in the table (experimental) saves writing the loads, checks and
+stores of the section above. The domain code then holds `execute<UseCase>` for each use case, and
+`rdra-ish codegen model --code` writes these files once, never over an existing one:
+
+- a file per use case that leaves a value open: return the values its comment lists, or an
+  error of your own to refuse the call. Take what only the caller knows as a parameter.
+- `<entity>_store`, and `run_store` for split use cases: each method's comment says what it
+  does. Write only where the row is still in the state `from`, and return `false` otherwise.
+- `db`: the transaction type, `transaction`, and a test database with `reset`.
+
+Leave out `service`, `new` and `module`: they default to the port in `db`. In Go put `probe` in
+the same directory. `skeletons` is not the directory of `domain`, and does not go with `adapter`.
+A service calls `execute<UseCase>` for a use case with no file. Do not begin a transaction or
+load the rows again in a values function: it runs inside `execute<UseCase>`, with the rows and
+the stores in its arguments.
 
 ## An async Rust service
 <!-- derived-from ../../../docs/cli-reference.md#an-async-rust-service -->

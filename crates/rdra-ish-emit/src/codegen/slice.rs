@@ -206,6 +206,7 @@ impl<'a> Projection<'a> {
             .iter()
             .chain(&subject.parent)
             .any(|e| self.entities.contains(e.as_str()))
+            || (subject.usecases.iter()).any(|uc| self.usecases.contains(uc.as_str()))
             || (subject.kind == "run-marks"
                 && o.name
                     .strip_prefix("RunMarks_")

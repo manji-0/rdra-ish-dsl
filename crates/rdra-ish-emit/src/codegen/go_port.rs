@@ -1,10 +1,16 @@
 //! The Go conformance port and harness: `StoreSnapshot`, `ConformancePort`, and `Conform`,
 //! which drives a port along the traces `conformance::traces` writes.
 
-use super::conformance::{id_types, TRACES_ENV, TRACES_FORMAT};
+use super::conformance::{
+    id_types, STORES_OK, STORES_REPORT, STORES_UNWRITTEN, TRACES_ENV, TRACES_FORMAT,
+};
 use super::go::{doc, field_type, local, struct_decl, Line};
 use super::ir::{DomainModel, Field, FieldType, PortArg, PortDecl, PortMethod, Scalar, Track};
 use super::{string_literal, type_ident};
+
+/// The first parameter of every method that reaches the store: a caller's deadline and
+/// cancellation get to the store's client through it.
+const CONTEXT: &str = "ctx context.Context";
 
 /// The packages the harness imports.
 pub(super) const IMPORTS: [&str; 5] = ["errors", "fmt", "sort", "strconv", "strings"];
@@ -102,20 +108,14 @@ fn print_contracts(domain: &DomainModel, port: &super::ir::PortDecl, out: &mut S
             .as_ref()
             .map(|s| format!(" ({s})"))
             .unwrap_or_default();
-        out.push_str(&doc(
-            &c.name,
-            &[
+        let mut lines = vec![
                 format!("is the use case {}{at}: {}.", c.usecase, super::one_line(&c.label)),
                 format!("Each action is two calls: Prepare* loads its rows by id and calls the dispatcher or transition function, writing nothing; the matching Commit* stores the rows, marks, and events the result holds in one transaction, each row only where it still is what the result's <Row>Expected names. Either returns an error, a *{} where the use case does not run, and changes nothing then.", c.error),
-            ],
-            "",
-        ));
+            ];
+        lines.extend(c.intent.iter().cloned());
+        out.push_str(&doc(&c.name, &lines, ""));
         out.push_str(&format!("type {} interface {{\n", c.name));
-        let by: Vec<String> = c
-            .caller
-            .iter()
-            .map(|caller| format!("by {}", caller.name))
-            .collect();
+        let first = first_params(c);
         for &i in &c.methods {
             let m = &port.methods[i];
             let [prepare, commit] = method_names(m);
@@ -123,11 +123,11 @@ fn print_contracts(domain: &DomainModel, port: &super::ir::PortDecl, out: &mut S
                 "\t// {prepare} loads the rows of {} (the action {}) and runs it, writing nothing.\n\t{prepare}({}) ({}, error)\n",
                 m.usecase,
                 m.action,
-                by.iter().cloned().chain(params(m)).collect::<Vec<_>>().join(", "),
+                first.iter().cloned().chain(params(m)).collect::<Vec<_>>().join(", "),
                 m.write
             ));
             out.push_str(&format!(
-                "\t// {commit} stores what {prepare} returned in one transaction.\n\t{commit}(write {}) error\n",
+                "\t// {commit} stores what {prepare} returned in one transaction.\n\t{commit}({CONTEXT}, write {}) error\n",
                 m.write
             ));
         }
@@ -137,11 +137,18 @@ fn print_contracts(domain: &DomainModel, port: &super::ir::PortDecl, out: &mut S
                 entry_name(&e.name),
                 e.action,
                 c.usecase,
-                by.iter().cloned().chain(entry_params(e)).collect::<Vec<_>>().join(", ")
+                first.iter().cloned().chain(entry_params(e)).collect::<Vec<_>>().join(", ")
             ));
         }
         out.push_str("}\n\n");
     }
+}
+
+/// The parameters a contract's `Prepare*` and `Run*` take before the call's own: the context
+/// and, where actors perform the use case, the caller.
+pub(super) fn first_params(c: &super::ir::ContractDecl) -> Vec<String> {
+    let by = c.caller.iter().map(|caller| format!("by {}", caller.name));
+    std::iter::once(CONTEXT.to_string()).chain(by).collect()
 }
 
 /// `ErrUnimplemented` and `UnimplementedConformancePort` (docs/design/algebraic-codegen.md,
@@ -174,28 +181,24 @@ fn print_unimplemented(port: &PortDecl, out: &mut String) {
             .join(", ")
     };
     for c in &port.contracts {
-        let by: Vec<String> = c
-            .caller
-            .iter()
-            .map(|caller| format!("by {}", caller.name))
-            .collect();
+        let first = first_params(c);
         for &i in &c.methods {
             let m = &port.methods[i];
             let [prepare, commit] = method_names(m);
             out.push_str(&format!(
                 "// {prepare} returns ErrUnimplemented.\nfunc ({ty}) {prepare}({}) (w {}, err error) {{\n\treturn w, ErrUnimplemented\n}}\n\n",
-                types(by.iter().cloned().chain(params(m)).collect()),
+                types(first.iter().cloned().chain(params(m)).collect()),
                 m.write
             ));
             out.push_str(&format!(
-                "// {commit} returns ErrUnimplemented.\nfunc ({ty}) {commit}({}) error {{\n\treturn ErrUnimplemented\n}}\n\n",
+                "// {commit} returns ErrUnimplemented.\nfunc ({ty}) {commit}(context.Context, {}) error {{\n\treturn ErrUnimplemented\n}}\n\n",
                 m.write
             ));
         }
     }
     if port.harness {
         out.push_str(&format!(
-            "// Seed returns ErrUnimplemented.\nfunc ({ty}) Seed(StoreSnapshot) error {{\n\treturn ErrUnimplemented\n}}\n\n// Snapshot returns ErrUnimplemented.\nfunc ({ty}) Snapshot() (s StoreSnapshot, err error) {{\n\treturn s, ErrUnimplemented\n}}\n\n"
+            "// Seed returns ErrUnimplemented.\nfunc ({ty}) Seed(context.Context, StoreSnapshot) error {{\n\treturn ErrUnimplemented\n}}\n\n// Snapshot returns ErrUnimplemented.\nfunc ({ty}) Snapshot(context.Context) (s StoreSnapshot, err error) {{\n\treturn s, ErrUnimplemented\n}}\n\n"
         ));
     }
 }
@@ -277,7 +280,11 @@ pub(super) fn probe(
     ));
     let mut imports = String::from("import (\n");
     if conformance.is_some() {
-        imports.push_str("\t\"os\"\n\t\"testing\"\n\n");
+        let (context, strings) = match &binding.stores {
+            Some(_) if domain.keeps_stores() => ("\t\"context\"\n", "\t\"strings\"\n"),
+            _ => ("", ""),
+        };
+        imports.push_str(&format!("{context}\t\"os\"\n{strings}\t\"testing\"\n\n"));
     }
     let dom_spec = (!same).then(|| (binding.module.as_str(), format!("{dom} ")));
     imports.push_str(&super::go::import_group(
@@ -303,8 +310,21 @@ pub(super) fn probe(
         w.line("");
     }
     if let Some((new, traces)) = conformance {
+        let stores = binding
+            .stores
+            .as_ref()
+            .filter(|_| domain.keeps_stores())
+            .map(|db| {
+                format!(
+                    "\n\tif path != {} {{\n\t\treturn\n\t}}\n\t// Each store by itself.\n\twrong := {dom}.{}(context.Background(), {db})\n\tfor _, w := range wrong {{\n\t\tif strings.Contains(w, {}) {{\n\t\t\treturn\n\t\t}}\n\t}}\n\tif len(wrong) > 0 {{\n\t\tt.Fatal(strings.Join(wrong, \"\\n\") + \"\\n{STORES_REPORT}\" + wrong[0])\n\t}}\n\tt.Log(\"{STORES_OK}\")",
+                    string_literal(traces),
+                    super::service::check_name(domain),
+                    string_literal(STORES_UNWRITTEN)
+                )
+            })
+            .unwrap_or_default();
         w.line(&format!(
-            "// {CONFORMANCE_TEST} drives a fresh service per trace along the model's traces\n// ({traces}): `rdra-ish check --code=run` runs it.\nfunc {CONFORMANCE_TEST}(t *testing.T) {{\n\tpath := {}\n\tif substitute := os.Getenv(\"{TRACES_ENV}\"); substitute != \"\" {{\n\t\tpath = substitute\n\t}}\n\ttraces, err := os.ReadFile(path)\n\tif err != nil {{\n\t\tt.Fatal(err)\n\t}}\n\treport, err := {dom}.Conform(func() {dom}.ConformancePort {{ return {new} }}, string(traces))\n\tif err != nil {{\n\t\tt.Fatal(\"rdra-ish conformance: \" + err.Error())\n\t}}\n\tt.Logf(\"ok %d traces, %d calls, %d refusals, %d interleavings\", report.Traces, report.Calls, report.Refusals, report.Interleavings)\n\tt.Log(report.UnimplementedLine())\n}}",
+            "// {CONFORMANCE_TEST} drives a fresh service per trace along the model's traces\n// ({traces}): `rdra-ish check --code=run` runs it.\nfunc {CONFORMANCE_TEST}(t *testing.T) {{\n\tpath := {}\n\tif substitute := os.Getenv(\"{TRACES_ENV}\"); substitute != \"\" {{\n\t\tpath = substitute\n\t}}\n\ttraces, err := os.ReadFile(path)\n\tif err != nil {{\n\t\tt.Fatal(err)\n\t}}\n\treport, err := {dom}.Conform(func() {dom}.ConformancePort {{ return {new} }}, string(traces))\n\tif err != nil {{\n\t\tt.Fatal(\"rdra-ish conformance: \" + err.Error())\n\t}}\n\tt.Logf(\"ok %d traces, %d calls, %d refusals, %d interleavings\", report.Traces, report.Calls, report.Refusals, report.Interleavings)\n\tt.Log(report.UnimplementedLine()){stores}\n}}",
             string_literal(traces)
         ));
     }
@@ -331,7 +351,6 @@ pub(super) fn print_port(domain: &DomainModel, out: &mut String) {
     print_calls(domain, port, out);
     print_seed_rows(domain, port, out);
     print_abstraction(domain, port, out);
-    print_conf_helpers(out);
 }
 
 /// The harness's value parsers, each only where a call or a row reads one: staticcheck's U1000
@@ -458,11 +477,11 @@ fn print_port_trait(port: &PortDecl, out: &mut String) {
     out.push_str(
         "\t// Seed empties the store and stores these rows: the initial state of a trace. An error\n\t// (the store failed) stops Conform, which reports it.\n",
     );
-    out.push_str("\tSeed(rows StoreSnapshot) error\n");
+    out.push_str(&format!("\tSeed({CONTEXT}, rows StoreSnapshot) error\n"));
     out.push_str(
         "\t// Snapshot returns everything the store holds now, or why the store could not be read.\n",
     );
-    out.push_str("\tSnapshot() (StoreSnapshot, error)\n");
+    out.push_str(&format!("\tSnapshot({CONTEXT}) (StoreSnapshot, error)\n"));
     out.push_str("}\n\n");
 
     out.push_str("// ConformanceReport is what Conform checked, and the calls that returned ErrUnimplemented, by\n// action, with the number of traces stopped at one (a refused call does not stop its trace).\ntype ConformanceReport struct {\n\tTraces        int\n\tCalls         int\n\tRefusals      int\n\tInterleavings int\n\tUnimplemented map[string]int\n\tStopped       int\n}\n\n");
@@ -550,7 +569,7 @@ func Conform(newPort func() ConformancePort, traces string) (ConformanceReport, 
 			if port == nil {{
 				return report, at(errors.New("seeding outside a trace"))
 			}}
-			if err := port.Seed(seed); err != nil {{
+			if err := port.Seed(context.Background(), seed); err != nil {{
 				return report, at(fmt.Errorf("the service's Seed failed: %w", err))
 			}}
 			seed = StoreSnapshot{{}}
@@ -704,7 +723,7 @@ func confRun(confP ConformancePort, call []string) (error, error) {{
 
 // confObserve reads the store through port and compares it with the model's state want.
 func confObserve(port ConformancePort, want []string, when string) error {{
-	snapshot, err := port.Snapshot()
+	snapshot, err := port.Snapshot(context.Background())
 	if err != nil {{
 		return fmt.Errorf("%s, the service's Snapshot failed: %w", when, err)
 	}}
@@ -799,6 +818,7 @@ pub(super) fn print_calls(domain: &DomainModel, port: &PortDecl, out: &mut Strin
             .iter()
             .find(|c| c.methods.contains(&k))
             .and_then(|c| c.caller.as_ref());
+        args.push("context.Background()".to_string());
         if let Some(caller) = caller {
             args.push(format!(
                 "{}()",
@@ -836,7 +856,7 @@ pub(super) fn print_calls(domain: &DomainModel, port: &PortDecl, out: &mut Strin
         out.push_str("\t\tif confA.err != nil {\n\t\t\treturn nil, nil, confA.err\n\t\t}\n");
         let [prepare, commit] = method_names(m);
         out.push_str(&format!(
-            "\t\tw, refused := confP.{prepare}({})\n\t\treturn func() error {{ return confP.{commit}(w) }}, refused, nil\n",
+            "\t\tw, refused := confP.{prepare}({})\n\t\treturn func() error {{\n\t\t\treturn confP.{commit}(context.Background(), w)\n\t\t}}, refused, nil\n",
             args.join(", ")
         ));
     }
@@ -1023,7 +1043,7 @@ pub(super) fn text(domain: &DomainModel, e: &str, ty: &FieldType) -> String {
 }
 
 /// The tracked column `field` of `row`, abstracted as the model holds it.
-fn abstracted(domain: &DomainModel, field: &Field, how: Track) -> String {
+pub(super) fn abstracted(domain: &DomainModel, field: &Field, how: Track) -> String {
     let place = format!("row.{}", field.pascal);
     match (how, field.nullable) {
         (Track::Presence, true) => format!("confSet({place})"),

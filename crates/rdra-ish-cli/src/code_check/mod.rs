@@ -10,6 +10,7 @@ mod go;
 mod ledger;
 pub(crate) mod map;
 mod rust;
+pub(crate) mod skeletons;
 mod ts;
 
 use std::fmt;
@@ -21,8 +22,8 @@ use rdra_ish_core::project::{CodeTarget, Manifest};
 use rdra_ish_emit::codegen::adapter::{Ran, REPORT};
 use rdra_ish_emit::codegen::conformance::replay::{Replayed, Verdict};
 use rdra_ish_emit::codegen::conformance::{
-    mutants, Mutant, MutantKind, PBT_CASE_END, PBT_REPORT, PBT_RUNS_ENV, PBT_SEED_ENV, TRACES_ENV,
-    UNIMPLEMENTED_REPORT,
+    mutants, Mutant, MutantKind, PBT_CASE_END, PBT_REPORT, PBT_RUNS_ENV, PBT_SEED_ENV, STORES_OK,
+    TRACES_ENV, UNIMPLEMENTED_REPORT,
 };
 use rdra_ish_emit::codegen::ir::{ContractDecl, PortMethod};
 use rdra_ish_emit::codegen::probe::{ContractIndex, Probe};
@@ -410,6 +411,13 @@ fn run_step(backend: &dyn Backend, t: &Target<'_>) -> Option<Result<Stepped>> {
                 let (more, findings) = Unimplemented::statement(t, &format!("{stdout}\n{stderr}"));
                 lines.extend(more);
                 found.extend(findings);
+                if t.target.skeletons.is_some() {
+                    lines.push(if format!("{stdout}\n{stderr}").contains(STORES_OK) {
+                        "  stores: each tried by itself (columns, lookups, writes to a changed row, rollback)".to_string()
+                    } else {
+                        "  stores: not tried by themselves: the run printed no result of it".to_string()
+                    });
+                }
             }
             return Ok((found, lines));
         }
@@ -658,15 +666,22 @@ fn rebase_site(t: &Target<'_>, site: &str) -> String {
     format!("{}:{line}:{col}", shown(&t.path(Path::new(path))))
 }
 
-/// The generated files beyond the code and the traces of one `[code.<lang>]` table, for
-/// `codegen --code` to write.
+/// The files beyond the code and the traces of one `[code.<lang>]` table, as `codegen --code`
+/// writes them: `(path relative to rdra.toml, text)`.
+pub(crate) struct Extra {
+    /// Written on every run.
+    pub generated: Vec<(PathBuf, String)>,
+    /// The skeletons: written where there is no file, and their owner's after that.
+    pub once: Vec<(PathBuf, String)>,
+}
+
 pub(crate) fn extra_files(
     name: &'static str,
     target: &CodeTarget,
     manifest: &Manifest,
     request: Request,
     generated: Generated,
-) -> Vec<(PathBuf, String)> {
+) -> Extra {
     let t = Target {
         name,
         target,
@@ -674,7 +689,20 @@ pub(crate) fn extra_files(
         request,
         generated,
     };
-    backend(name).extra_files(&t)
+    Extra {
+        generated: generated_extra(backend(name).as_ref(), &t),
+        once: skeletons::once(&t)
+            .into_iter()
+            .map(|(path, s)| (path, s.text.trim_end().to_string()))
+            .collect(),
+    }
+}
+
+/// The backend's extra files, and the one of the skeletons' directory that is generated.
+fn generated_extra(backend: &dyn Backend, t: &Target<'_>) -> Vec<(PathBuf, String)> {
+    let mut extra = backend.extra_files(t);
+    extra.extend(skeletons::generated(t));
+    extra
 }
 
 /// A level past `fresh`: [`build`] or [`run_step`].
@@ -1119,6 +1147,7 @@ pub(crate) fn run(
     let mut roots: Vec<PathBuf> = Vec::new();
     let mut generated_files: Vec<PathBuf> = Vec::new();
     for (name, target) in code.targets() {
+        let target = &skeletons::bound(name, target, manifest)?;
         let request = configured_request(manifest, name, target, inputs);
         let generated = generate(&loaded, &request)?;
         let t = Target {
@@ -1144,7 +1173,7 @@ pub(crate) fn run(
         if !roots.contains(&root) {
             roots.push(root);
         }
-        let extra = backend.extra_files(&t);
+        let extra = generated_extra(backend.as_ref(), &t);
         generated_files.push(t.path(target.code_file()));
         generated_files.extend(target.traces.as_ref().map(|p| t.path(p)));
         generated_files.extend(extra.iter().map(|(p, _)| t.path(p)));
@@ -1159,6 +1188,13 @@ pub(crate) fn run(
                     .collect::<Vec<_>>()
                     .join(" ")
             );
+            continue;
+        }
+        let found = skeletons::check(&t, deny_incomplete)?;
+        let errors = found.iter().filter(|d| !d.warning).count();
+        findings.extend(found);
+        if errors > 0 {
+            failed += errors;
             continue;
         }
         let steps: [(CodeLevel, &str, Step); 2] = [

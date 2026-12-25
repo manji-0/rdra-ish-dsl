@@ -1,0 +1,43 @@
+// Fixture of tests/codegen_builds.rs: foreign keys over several columns, to a parent whose
+// primary key is. Grade's names Enrollment, whose own key names Student and Course, so its
+// columns are a StudentId and a CourseId. Creating a row under such a
+// key has no function: its use case is an entry point.
+entity Student "Student" { id: Int @pk }
+entity Course "Course" { code: String @pk }
+entity Enrollment "Enrollment" {
+  student_id: Int
+  course_id: String
+  status: Enum(active, dropped) @default(active)
+  @pk(student_id, course_id)
+}
+entity Grade "Grade" {
+  id: Int @pk
+  student: Int
+  course: String
+  status: Enum(draft, final) @default(draft)
+}
+entity Appeal "Appeal" {
+  id: Int @pk
+  grade_id: Int
+  status: Enum(open, closed) @default(open)
+}
+relate(Enrollment, Student, N:1).key(student_id)
+relate(Enrollment, Course, N:1).key(course_id)
+relate(Grade, Enrollment, N:1).key(student, course)
+relate(Appeal, Grade, N:1).key(grade_id)
+usecase AddStudent "Add a student"
+usecase OpenCourse "Open a course"
+usecase Enroll "Enroll a student"
+usecase Drop "Drop the course"
+usecase Mark "Mark the work"
+usecase Publish "Publish the grade"
+usecase Appeal_ "Appeal"
+usecase Settle "Settle the appeal"
+creates(AddStudent, Student)
+creates(OpenCourse, Course)
+creates(Enroll, Enrollment)
+transitions(Drop, Enrollment.status, active -> dropped)
+creates(Mark, Grade)
+transitions(Publish, Grade.status, draft -> final)
+creates(Appeal_, Appeal)
+transitions(Settle, Appeal.status, open -> closed)

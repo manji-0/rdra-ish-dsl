@@ -108,13 +108,16 @@ pub struct CodeTarget {
     pub build: Option<Vec<String>>,
     /// The command `check --code=run` runs in place of the language's default, as argv.
     pub run: Option<Vec<String>>,
-    /// TypeScript: generate the state types sealed (`codegen --seal`).
+    /// TypeScript: `false` leaves the state types unsealed (`codegen --no-seal`).
     pub seal: Option<bool>,
     /// Rust: derive serde's `Serialize` and `Deserialize` on the data types of `domain`.
     pub serde: Option<bool>,
     /// Rust: the contracts of `domain` are async, `&self` and `Send` futures.
     #[serde(rename = "async")]
     pub asynchronous: Option<bool>,
+    /// The directory of the hand-written files of the service layer: `codegen --code` writes
+    /// the ones that are missing and changes none that is there.
+    pub skeletons: Option<PathBuf>,
     /// TypeScript: the project's tsconfig that the generated `tsconfig.rdra.json` extends.
     /// Default: `tsconfig.json` in `root`, when it exists.
     pub tsconfig: Option<PathBuf>,
@@ -148,6 +151,17 @@ impl CodeTarget {
             }
             (None, Some(_)) if self.traces.is_none() => {
                 Some("names `adapter` without `traces`: the adapter drives the traces")
+            }
+            (None, Some(_)) if self.skeletons.is_some() => {
+                Some("names `adapter` and `skeletons`: the skeletons are written against the domain code")
+            }
+            (Some(domain), None)
+                if (self.skeletons.as_deref()).is_some_and(|dir| {
+                    let clean = |p: &Path| p.components().collect::<PathBuf>();
+                    clean(dir) == clean(domain.parent().unwrap_or(Path::new("")))
+                }) =>
+            {
+                Some("names the directory of `domain` as `skeletons`: the hand-written files need one of their own")
             }
             _ => None,
         }
