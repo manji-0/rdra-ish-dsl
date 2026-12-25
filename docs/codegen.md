@@ -461,7 +461,10 @@ can still fail at larger ones: run [`verify`](./formal-verification.md) for thos
 The traces come from a second BFS. That one stops at `--conformance-states` states
 (`conformance_states` in the table, default 65,536) and is not charged to the memory limit.
 The `# bounds:` line of a traces file is `check`'s line; the cap shows in the summary
-`codegen` prints and in the `BFS:` line of a run.
+`codegen` prints and in the `BFS:` line of a run. An entity with a key to itself
+(`relate(Task, Task, N:1).optional()`) has two rows in the traces, so that a row's parent can be
+another row; it has one when the second would take the BFS past the cap. The `bound:` line of a
+run names such entities.
 
 ### What the types enforce
 

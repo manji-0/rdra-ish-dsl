@@ -406,12 +406,24 @@ fn async_rust_skeletons_compile() {
 /// comment's end: the skeletons compile as written.
 #[test]
 fn skeletons_of_hidden_names_compile() {
-    let model = fixtures().join("../hidden_names.rdra");
+    compile_as_written("hidden_names");
+}
+
+/// A key to its own entity stands before the primary key and has its id type: the skeletons
+/// load and store a row by the primary key.
+#[test]
+fn skeletons_of_a_self_key_compile() {
+    compile_as_written("self_key");
+}
+
+/// The skeletons of `fixtures/codegen/<name>.rdra` compile as written, in each language.
+fn compile_as_written(name: &str) {
+    let model = fixtures().join(format!("../{name}.rdra"));
     for lang in [&TS, &RUST, &GO] {
         if !tools(lang.tools, CODEGEN) {
             continue;
         }
-        let dir = project("hidden", lang, "conformance_states = 256\n");
+        let dir = project(name, lang, "conformance_states = 256\n");
         std::fs::copy(&model, dir.join("model/shop.rdra")).unwrap();
         generate(&dir);
         let (ok, all) = rdra(&dir, &["check", "model", "--code=build"], "");
