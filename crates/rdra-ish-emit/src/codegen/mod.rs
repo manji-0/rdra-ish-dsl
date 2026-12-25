@@ -35,7 +35,7 @@ pub mod verus;
 mod writes;
 
 use rdra_ish_syntax::ast::Kind;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use rdra_ish_core::lifecycle::{ActionOrigin, Caps};
 use rdra_ish_core::location::LocatedSpan;
@@ -1010,20 +1010,8 @@ fn column_type(
     names: &mut Names,
     domain: &mut DomainModel,
 ) -> Result<FieldType, CodegenError> {
-    // The entity's own one-column primary key.
-    if entity.primary_key.len() == 1 && entity.primary_key[0] == column.name {
-        if let Some(id) = id_of.get(&key) {
-            return Ok(FieldType::Id(id.clone()));
-        }
-    }
-    // A one-column key to a parent's id (not a `.references` to another unique column).
-    if let Some((_, fk)) = model.column_fk(key, &column.name) {
-        let parent_pk = &model.entities[fk.parent].primary_key;
-        if matches!(fk.columns.as_slice(), [(_, p)] if parent_pk.as_slice() == [p.clone()]) {
-            if let Some(id) = id_of.get(&fk.parent) {
-                return Ok(FieldType::Id(id.clone()));
-            }
-        }
+    if let Some(id) = key_column_id(model, key, &column.name, id_of, &mut BTreeSet::new()) {
+        return Ok(FieldType::Id(id));
     }
     Ok(match &column.col_type {
         ColumnType::Enum(values) => inline_enum_type(
@@ -1036,6 +1024,40 @@ fn column_type(
         )?,
         other => value_type(model, other),
     })
+}
+
+/// The id type a key column holds: its entity's own when it is the whole primary key; that of
+/// the parent whose one-column primary key it names; or, in a key over several columns to a
+/// primary key, the one the parent's column holds. `None` for a `.references` to another
+/// unique column, and where the parent's column holds a plain value.
+fn key_column_id(
+    model: &SemanticModel,
+    entity: EntityKey,
+    column: &str,
+    id_of: &BTreeMap<EntityKey, String>,
+    seen: &mut BTreeSet<(EntityKey, String)>,
+) -> Option<String> {
+    if !seen.insert((entity, column.to_string())) {
+        return None;
+    }
+    if model.entities[entity].primary_key.as_slice() == [column] {
+        return id_of.get(&entity).cloned();
+    }
+    let mut keys: Vec<_> = model
+        .foreign_keys()
+        .filter(|(_, fk)| fk.child == entity)
+        .filter_map(|(_, fk)| {
+            let (_, held) = fk.columns.iter().find(|(child, _)| child == column)?;
+            let named = &model.entities[fk.parent].primary_key;
+            let whole = named.len() == fk.columns.len()
+                && fk.columns.iter().all(|(_, p)| named.contains(p));
+            whole.then_some((fk, held))
+        })
+        .collect();
+    // A key of its own says more of the column than a part of another.
+    keys.sort_by_key(|(fk, _)| fk.columns.len());
+    keys.into_iter()
+        .find_map(|(fk, held)| key_column_id(model, fk.parent, held, id_of, seen))
 }
 
 fn value_type(model: &SemanticModel, col_type: &ColumnType) -> FieldType {

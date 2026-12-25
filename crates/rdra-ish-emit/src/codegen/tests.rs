@@ -679,6 +679,68 @@ fn a_model_with_no_port_says_why_it_has_no_contracts() {
     assert!(!generated(Lang::Rust).contains("No contracts:"));
 }
 
+/// A column of a foreign key over several columns has the type the parent's column has: the id
+/// of the entity the parent's own key names, through any number of such keys, or a plain value.
+#[test]
+fn a_column_of_a_key_over_several_columns_has_the_type_of_the_parents() {
+    let src = r#"
+entity Student "Student" { id: Int @pk }
+entity Course "Course" { code: String @pk }
+entity Enrollment "Enrollment" {
+  student_id: Int
+  course_id: String
+  term: Int
+  @pk(student_id, course_id, term)
+}
+entity Grade "Grade" {
+  student: Int
+  course: String
+  term: Int
+  no: Int
+  @pk(student, course, term, no)
+}
+entity Appeal "Appeal" { id: Int @pk  s: Int  c: String  t: Int  n: Int }
+relate(Enrollment, Student, N:1).key(student_id)
+relate(Enrollment, Course, N:1).key(course_id)
+relate(Grade, Enrollment, N:1).key(student, course, term)
+relate(Appeal, Grade, N:1).key(s, c, t, n)
+usecase Enter "Enter"
+creates(Enter, Student)
+"#;
+    let ts = generated_from(src, "grades.rdra", Lang::TypeScript);
+    let go = generated_from(src, "grades.rdra", Lang::Go);
+    let row = |code: &str, from: &str, end: &str| {
+        let at = code
+            .find(from)
+            .unwrap_or_else(|| panic!("no {from}\n{code}"));
+        let lines = &code[at..at + code[at..].find(end).unwrap()];
+        lines.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    let grade = row(&ts, "export type Grade = ", "}>;");
+    for field in [
+        "student: StudentId;",
+        "course: CourseId;",
+        "term: number;",
+        "no: number;",
+    ] {
+        assert!(grade.contains(field), "no {field} in {grade}");
+    }
+    let appeal = row(&ts, "export type Appeal = ", "}>;");
+    for field in [
+        "id: AppealId;",
+        "s: StudentId;",
+        "c: CourseId;",
+        "t: number;",
+        "n: number;",
+    ] {
+        assert!(appeal.contains(field), "no {field} in {appeal}");
+    }
+    let appeal = row(&go, "type Appeal struct", "\n}");
+    for field in ["S StudentId", "C CourseId", "T int64", "N int64"] {
+        assert!(appeal.contains(field), "no {field} in {appeal}");
+    }
+}
+
 /// The id of a key over several columns is a type of them, taken by the contracts, unless the
 /// model declares its name; a column of it that is its parent's key has the parent's id type.
 #[test]

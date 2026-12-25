@@ -51,6 +51,11 @@
   parameter to each method and passes it to its store's client. The transition functions and
   dispatchers are as they were. A local name the generator derives as `ctx` or `by` is now
   `ctx_` or `by_`.
+- **Breaking for a model with a foreign key over several columns.** A column of such a key now
+  has the type the parent's column has: where `Grade(student, course)` names `Enrollment`, whose
+  own key names `Student` and `Course`, they are a `StudentId` and a `CourseId`, not a number
+  and a string, in the three languages. A column two keys share has the id of its own parent,
+  whichever `relate` comes first.
 - **Breaking for a project that keeps the obligation ledger.** `codegen` lists two more kinds of
   obligation: `Fair_<Property>` for each `eventually` and `leads_to` property, whose verdict
   assumes that the use cases it names are run in the end, and `Timer_<Timer>` for each timer that
