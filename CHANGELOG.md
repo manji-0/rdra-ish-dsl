@@ -131,6 +131,9 @@
 
 ### Fixed
 
+- `export --kind sql` no longer panics on a `.page(cursor)` read whose sort column `.by` also
+  compares (`.by(status).order(status).page(cursor)`). Such a read pages by the primary key,
+  and `query-index-missing` names the index with it.
 - `verify` goes past `--memory` by less (#237). Cones that ran side by side under half the limit
   each were not held to the limit together, and the finished cones stayed in memory beside one that
   ran again. On Linux a run whose count passes an eighth of the limit now also has its allocator
