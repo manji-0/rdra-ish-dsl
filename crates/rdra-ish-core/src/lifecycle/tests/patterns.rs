@@ -89,20 +89,23 @@ fn agree(name: &str, ts: &TransitionSystem) -> bool {
     true
 }
 
-shards!(cones_hold_the_patterns, of 4:
-    the_cones_hold_the_patterns_of_the_whole_system_shard_0 = 0,
-    the_cones_hold_the_patterns_of_the_whole_system_shard_1 = 1,
-    the_cones_hold_the_patterns_of_the_whole_system_shard_2 = 2,
-    the_cones_hold_the_patterns_of_the_whole_system_shard_3 = 3,
-);
+/// The domain samples whose whole system has more than [`WHOLE`] states, which nothing here can
+/// compare; rdra-ish-cli's codegen tests walk them.
+const TOO_LARGE: [&str; 4] = [
+    "samples/clinic-ops",
+    "samples/food-permit-ops",
+    "samples/insurance-claim-ops",
+    "samples/patent-ops",
+];
 
-fn cones_hold_the_patterns(shard: usize, of: usize) {
+#[test]
+fn the_cones_hold_the_patterns_of_the_whole_system() {
     let mut compared = 0;
-    for (name, model) in walked_models_in(|name| in_shard(name, shard, of)) {
+    for (name, model) in walked_models_in(|name| !TOO_LARGE.contains(&name)) {
         let ts = TransitionSystem::build(&model, Bounds::STATES, &Scope::ALL).ts;
         compared += usize::from(agree(&name, &ts));
     }
-    assert!(compared > 0, "shard {shard} of {of} compared no system");
+    assert!(compared > 50, "compared {compared} systems only");
 }
 
 fn order() -> TransitionSystem {
