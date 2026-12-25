@@ -56,7 +56,7 @@ pub fn generate(domain: &DomainModel, module: &str, replay: &str) -> Result<Pbt,
     for (a, r) in &left_out {
         out.push_str(&format!("// Left out: {a}: {r}.\n"));
     }
-    out.push_str("import fc from \"fast-check\";\n");
+    out.push_str("import * as fc from \"fast-check\";\n");
     out.push_str(&format!(
         "import * as d from {};\n\n",
         string_literal(module)
@@ -1387,7 +1387,23 @@ export async function pbt(newPort: () => d.ConformancePort, lines: readonly stri
     }
   });
   const runs = opts.numRuns ?? Number(process.env["RDRA_PBT_RUNS"] ?? "200");
-  const out = await fc.check(prop, { numRuns: runs, seed });
+  // fast-check 5 has no `fc.check`: a plugin, which 4.11 and later take, is given the same details.
+  const reports: fc.RunDetails<[[Seed, Step[]]]>[] = [];
+  let thrown: unknown;
+  try {
+    await fc.assert(prop, {
+      numRuns: runs,
+      seed,
+      noDefaultPlugins: true, // the default plugins throw on a failure
+      plugins: [() => ({ onAllRunsComplete: (details) => void reports.push(details) })],
+    });
+  } catch (e) {
+    thrown = e;
+  }
+  const out = reports[0];
+  if (out === undefined) {
+    throw new globalThis.Error("rdra-ish pbt: fast-check reported no run; the property test needs fast-check 4.11 or later", { cause: thrown });
+  }
   if (!out.failed || out.counterexample === null) {
     return { traces: exhaustive.value, runs: out.numRuns, seeds: all.length, failure: null, counterexample: null, replay: null, shrinks: 0, seed };
   }

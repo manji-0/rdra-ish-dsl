@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- The TypeScript property test of `codegen --pbt` (experimental) loads and runs with fast-check 5,
+  which `npm install fast-check` installs since 2026-12-16 (#944). It now needs fast-check 4.11 or
+  later in place of any 4.x; with one before 4.10 `check --code=run` fails as
+  `CodePbtLibraryMissing` and names the version to install.
+
 ## v5.4.0 - 2026-12-25
 
 A minor release. `verify` ends on more models at larger bounds and runs fewer instructions

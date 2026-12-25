@@ -931,9 +931,10 @@ fault the traces miss, one they catch, and the ec-site model port) runs only whe
 `RDRA_FAST_CHECK` names a `node_modules` holding fast-check. Otherwise it prints
 `skipped:`, and `RDRA_REQUIRE_FAST_CHECK=1` turns the skip into a failure.
 
-The flake fetches the two npm tarballs (fast-check 4.11.0 and pure-rand 8.4.2, its only
-dependency, which has none) with `fetchurl` and a hash, unpacks them into one
-`node_modules` in the store, and the dev shell exports it as `RDRA_FAST_CHECK`. CI's test
+The flake fetches the npm tarballs of fast-check 4.11.0, the oldest version the file takes,
+and 5.0.1, each with pure-rand 8.4.2 (its only dependency, which has none), with `fetchurl`
+and a hash. It unpacks each into a `node_modules` in the store, and the dev shell exports them
+as `RDRA_FAST_CHECK` and `RDRA_FAST_CHECK_5`. The fault test runs on both. CI's test
 steps set `RDRA_REQUIRE_FAST_CHECK=1`. Nothing is vendored in the repository, and no
 `npm install` runs.
 

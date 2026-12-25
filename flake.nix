@@ -120,23 +120,25 @@
             done
           '';
       # fast-check for the experimental `codegen --pbt` test (tests/codegen_pbt.rs,
-      # docs/design/pbt-conformance.md): a node_modules of the two npm tarballs, pinned by
-      # hash, so the devShell has it offline with no `npm install`. pure-rand is fast-check's
-      # only dependency and has none. The directory is named node_modules: Node resolves the
+      # docs/design/pbt-conformance.md), one per major the generated file supports: a
+      # node_modules of the two npm tarballs, pinned by hash, so the devShell has it offline
+      # with no `npm install`. pure-rand is fast-check's only dependency and has none. The
+      # directory is named node_modules: Node resolves the
       # test's link to the store path and finds pure-rand by walking up to a node_modules.
       fastCheckFor =
         pkgs:
+        { version, hash }:
         let
           fastCheck = pkgs.fetchurl {
-            url = "https://registry.npmjs.org/fast-check/-/fast-check-4.11.0.tgz";
-            hash = "sha256-v1ch7eX9aTaCpE6/XjTHSzPeXKi7VYbcVXt9nHbp1bw=";
+            url = "https://registry.npmjs.org/fast-check/-/fast-check-${version}.tgz";
+            inherit hash;
           };
           pureRand = pkgs.fetchurl {
             url = "https://registry.npmjs.org/pure-rand/-/pure-rand-8.4.2.tgz";
             hash = "sha256-PORJx1jLLqDbf/MKGzeNOB2edGgazsdOHiWR6mqjgco=";
           };
         in
-        pkgs.runCommand "fast-check-4.11.0-node-modules" { } ''
+        pkgs.runCommand "fast-check-${version}-node-modules" { } ''
           mkdir -p $out/node_modules/fast-check $out/node_modules/pure-rand
           tar -xzf ${fastCheck} -C $out/node_modules/fast-check --strip-components=1
           tar -xzf ${pureRand} -C $out/node_modules/pure-rand --strip-components=1
@@ -257,7 +259,19 @@
           JAVA_HOME = "${pkgs.jdk25_headless}";
 
           # The node_modules tests/codegen_pbt.rs links into its TypeScript project.
-          RDRA_FAST_CHECK = "${fastCheckFor pkgs}/node_modules";
+          # 4.11.0 is the oldest version the generated test takes.
+          RDRA_FAST_CHECK = "${
+            fastCheckFor pkgs {
+              version = "4.11.0";
+              hash = "sha256-v1ch7eX9aTaCpE6/XjTHSzPeXKi7VYbcVXt9nHbp1bw=";
+            }
+          }/node_modules";
+          RDRA_FAST_CHECK_5 = "${
+            fastCheckFor pkgs {
+              version = "5.0.1";
+              hash = "sha256-v/TV/hk7RJ3w+kHcNuc8QgZyRPu7yAo64KjxaKEnzZY=";
+            }
+          }/node_modules";
 
           # The vendored crates tests/codegen_pbt_rust.rs builds its proptest crate from.
           RDRA_PROPTEST = "${proptestFor pkgs}";

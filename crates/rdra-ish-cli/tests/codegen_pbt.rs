@@ -102,7 +102,7 @@ fn pbt_leaves_the_domain_module_as_it_is() {
     assert_eq!(a, b, "--pbt changed the domain module");
     let test = std::fs::read_to_string(with.join("pbt.ts")).unwrap();
     for line in [
-        "import fc from \"fast-check\";",
+        "import * as fc from \"fast-check\";",
         "import * as d from \"./domain.ts\";",
         "export class ModelPort {",
         "  preparePay = async (order: d.OrderId, orderPaidAt: d.DateTime): Promise<d.Result<d.PayOutcome, d.PayError>> => {",
@@ -220,6 +220,23 @@ fn fast_check() -> Option<PathBuf> {
     dir
 }
 
+/// The `node_modules` directories of every fast-check major the generated test supports:
+/// `RDRA_FAST_CHECK` (4.x), then `RDRA_FAST_CHECK_5`. Empty (and a skip) without the first.
+fn every_fast_check() -> Vec<PathBuf> {
+    let Some(four) = fast_check() else {
+        return Vec::new();
+    };
+    let five = std::env::var_os("RDRA_FAST_CHECK_5")
+        .map(PathBuf::from)
+        .filter(|d| d.join("fast-check/package.json").is_file());
+    found_or_skip(
+        five.is_some(),
+        "RDRA_FAST_CHECK_5 names no node_modules holding fast-check 5",
+        REQUIRE,
+    );
+    std::iter::once(four).chain(five).collect()
+}
+
 /// What `run.ts` prints: one JSON line per service it runs.
 const RUNNER: &str = r#"import { readFileSync } from "node:fs";
 import * as d from "./domain.ts";
@@ -290,30 +307,32 @@ fn run(dir: &Path, service: &str, fault: &str) -> serde_json::Value {
 
 #[test]
 fn the_property_finds_a_fault_check_code_run_passes() {
-    let Some(modules) = fast_check() else {
-        return;
-    };
-    let dir = scratch("conformance");
-    project(&fixtures().join("conformance.rdra"), &dir, &modules);
+    for (i, modules) in every_fast_check().iter().enumerate() {
+        the_property_finds_a_fault(&scratch(&format!("conformance-{i}")), modules);
+    }
+}
+
+fn the_property_finds_a_fault(dir: &Path, modules: &Path) {
+    project(&fixtures().join("conformance.rdra"), dir, modules);
     for file in ["order_service.ts", "pbt_faults.ts"] {
         std::fs::copy(fixtures().join("ts_service").join(file), dir.join(file)).unwrap();
     }
     let tsc = Command::new("tsc")
         .args(["-p", "tsconfig.json"])
-        .current_dir(&dir)
+        .current_dir(dir)
         .output()
         .expect("runs tsc");
     assert!(tsc.status.success(), "{}", text(&tsc));
 
-    let model = run(&dir, "model", "");
+    let model = run(dir, "model", "");
     assert_eq!(model["failure"], serde_json::Value::Null, "{model}");
-    let reference = run(&dir, "service", "");
+    let reference = run(dir, "service", "");
     assert_eq!(reference["failure"], serde_json::Value::Null, "{reference}");
     assert_eq!(reference["runs"], 100, "{reference}");
 
     // Cancel writes every order of the customer: at one order the traces cannot see it, and
     // `check --code=run` passes it (docs/design/pbt-conformance.md, "Measurements").
-    let ignore = run(&dir, "service", "pbt:cancel-by-customer");
+    let ignore = run(dir, "service", "pbt:cancel-by-customer");
     let failure = ignore["failure"].as_str().unwrap_or_default();
     assert!(
         !failure.is_empty() && !failure.starts_with("traces:"),
@@ -332,11 +351,11 @@ fn the_property_finds_a_fault_check_code_run_passes() {
     );
 
     // The model agrees with every step of the counterexample: the service is wrong.
-    let replayed = replay_command(&dir, &ignore);
+    let replayed = replay_command(dir, &ignore);
     assert!(replayed.ends_with("\nverdict: service"), "{replayed}");
 
     // A fault the traces show stops the run before any generated case.
-    let skip = run(&dir, "service", "skip-core");
+    let skip = run(dir, "service", "skip-core");
     assert!(
         skip["failure"]
             .as_str()
@@ -461,7 +480,7 @@ fn the_model_port_keeps_run_marks_and_loads_related_rows() {
 /// Writes `case<k>.txt` for `k < argv[2]`: cases the property's own arbitrary generates at a
 /// pinned seed, each the model port's answers as a traces file.
 const SAMPLER: &str = r#"import { readFileSync, writeFileSync } from "node:fs";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { caseArbitrary, traces } from "./pbt.ts";
 
 declare const process: { argv: string[] };
