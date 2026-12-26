@@ -655,24 +655,33 @@ impl ActionCx<'_> {
                     at: At::Next(c),
                 },
                 TsCmp::Eq,
-                Term::Slot {
-                    var: source,
-                    at: At::Param(s),
-                },
+                Term::Slot { var: source, at },
             ) = &guard.pred
             else {
-                return Err(unsupported(
-                    "a copy between a column that holds null and one that does not",
-                ));
+                return Err(unsupported(match guard.pred {
+                    // `slots_eq` enumerates the common Bool or Enum values.
+                    Pred::Or(_) => "a copy between a column that holds null and one that does not",
+                    _ => "a copy that is not an equality between columns",
+                }));
             };
             let (VarKind::Column { column: to, .. }, VarKind::Column { column: from, .. }) =
                 (&ts.var(*target).kind, &ts.var(*source).kind)
             else {
                 return Err(unsupported("a copy of a var that is not a column"));
             };
+            let s = match at {
+                At::Param(s) => *s,
+                At::Next(s) => {
+                    let entity = self.entity_id(usize::from(*s));
+                    return Err(Skip::Action(format!(
+                        "a copy from {entity}.{from} on a row created in the same step"
+                    )));
+                }
+                At::Bound(_) => return Err(unsupported("a copy from a quantified row")),
+            };
             writes.insert(
                 (usize::from(*c), to.clone()),
-                Write::Copy(usize::from(*s), from.clone()),
+                Write::Copy(usize::from(s), from.clone()),
             );
         }
         Ok(Effects {

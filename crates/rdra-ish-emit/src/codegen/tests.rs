@@ -1563,6 +1563,43 @@ transitions(ParseOrderRow, Order.status, open -> done)
     );
 }
 
+#[test]
+fn copying_from_a_created_row_is_not_a_nullability_mismatch() {
+    let domain = functions_of(
+        r#"
+entity Parent "Parent" { id: Int @pk  version: Int @default(1) }
+entity ChangeLog "Log" { id: Int @pk  version: Int }
+relate(ChangeLog, Parent, N:1)
+usecase Make "Make"
+creates(Make, Parent)
+usecase Change "Change"
+updates(Change, Parent)
+creates(Change, ChangeLog)
+chooses(Change, ChangeLog.version)
+sets(Change, Parent.version == ChangeLog.version)
+"#,
+    );
+    let reason = |domain: &DomainModel, action: &str| {
+        domain
+            .skipped
+            .iter()
+            .find(|s| s.action == action)
+            .unwrap_or_else(|| panic!("{action}: {:?}", domain.skipped))
+            .reason
+            .clone()
+    };
+    assert_eq!(
+        reason(&domain, "Change"),
+        "a copy from ChangeLog.version on a row created in the same step"
+    );
+    let nullable =
+        functions_of(&VOCAB_SRC.replace("flag: Bool @default(false)", "flag: Bool @null"));
+    assert_eq!(
+        reason(&nullable, "Annotate"),
+        "a copy between a column that holds null and one that does not"
+    );
+}
+
 /// The use case vocabulary #335 prints: a created row's optional key left null, a `.when`
 /// on a chosen value read from the input, a `links` as the condition `Links_<Child>_<role>`,
 /// a copy from the parent row, and a condition on the key of the created row, which folds
