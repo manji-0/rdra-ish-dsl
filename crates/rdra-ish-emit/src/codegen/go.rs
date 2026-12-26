@@ -2239,6 +2239,64 @@ fn print_log_methods(
 
 // ── Rows and dispatch ────────────────────────────────────────────────────────
 
+/// The checks of a Date's and a DateTime's text.
+const DATE_TEXTS: &str = r#"// isUpTo reports whether s is a number of as many digits as most has, and not above it.
+func isUpTo(s, most string) bool {
+	return len(s) == len(most) && isDigits(s) && s <= most
+}
+
+// isDateText reports whether s is YYYY-MM-DD, of a day the calendar has.
+func isDateText(s string) bool {
+	if len(s) != 10 || !isDigits(s[0:4]) || s[4] != '-' || !isUpTo(s[5:7], "12") || s[7] != '-' {
+		return false
+	}
+	days := "31"
+	switch s[5:7] {
+	case "00":
+		return false
+	case "02":
+		year := 0
+		for i := 0; i < 4; i++ {
+			year = year*10 + int(s[i]-'0')
+		}
+		days = "28"
+		if year%4 == 0 && (year%100 != 0 || year%400 == 0) {
+			days = "29"
+		}
+	case "04", "06", "09", "11":
+		days = "30"
+	}
+	return isUpTo(s[8:10], days) && s[8:10] != "00"
+}
+
+// isDateTimeText reports whether s is YYYY-MM-DDTHH:MM, then :SS and a fraction if given,
+// then Z or an offset ±HH:MM.
+func isDateTimeText(s string) bool {
+	if len(s) < 17 || !isDateText(s[:10]) || s[10] != 'T' || !isUpTo(s[11:13], "23") || s[13] != ':' || !isUpTo(s[14:16], "59") {
+		return false
+	}
+	rest := s[16:]
+	if len(rest) >= 3 && rest[0] == ':' && isUpTo(rest[1:3], "59") {
+		rest = rest[3:]
+		if len(rest) > 1 && rest[0] == '.' {
+			i := 1
+			for i < len(rest) && rest[i] >= '0' && rest[i] <= '9' {
+				i++
+			}
+			if i == 1 {
+				return false
+			}
+			rest = rest[i:]
+		}
+	}
+	if rest == "Z" {
+		return true
+	}
+	return len(rest) == 6 && (rest[0] == '+' || rest[0] == '-') && isUpTo(rest[1:3], "23") && rest[3] == ':' && isUpTo(rest[4:6], "59")
+}
+
+"#;
+
 /// The order of two DateTimes by instant: their texts have offsets and may leave out seconds.
 const COMPARE_DATE_TIMES: &str = r#"// compareDateTimes returns a negative number when a is before b, 0 when they are the same
 // instant, and a positive number when a is after b.
@@ -2353,8 +2411,7 @@ pub(super) fn print_helpers(out: &mut String) {
     out.push_str("// ── Helpers ──\n\n");
     out.push_str("func isDigits(s string) bool {\n\tif s == \"\" {\n\t\treturn false\n\t}\n\tfor i := 0; i < len(s); i++ {\n\t\tif s[i] < '0' || s[i] > '9' {\n\t\t\treturn false\n\t\t}\n\t}\n\treturn true\n}\n\n");
     out.push_str("// isDecimalText reports whether s is -?[0-9]+(.[0-9]+)?.\nfunc isDecimalText(s string) bool {\n\tif len(s) > 0 && s[0] == '-' {\n\t\ts = s[1:]\n\t}\n\tfor i := 0; i < len(s); i++ {\n\t\tif s[i] == '.' {\n\t\t\treturn isDigits(s[:i]) && isDigits(s[i+1:])\n\t\t}\n\t}\n\treturn isDigits(s)\n}\n\n");
-    out.push_str("// isDateText reports whether s is YYYY-MM-DD.\nfunc isDateText(s string) bool {\n\treturn len(s) == 10 && isDigits(s[0:4]) && s[4] == '-' && isDigits(s[5:7]) && s[7] == '-' && isDigits(s[8:10])\n}\n\n");
-    out.push_str("// isDateTimeText reports whether s is YYYY-MM-DDTHH:MM, then :SS and a fraction if given,\n// then Z or an offset ±HH:MM.\nfunc isDateTimeText(s string) bool {\n\tif len(s) < 17 || !isDateText(s[:10]) || s[10] != 'T' || !isDigits(s[11:13]) || s[13] != ':' || !isDigits(s[14:16]) {\n\t\treturn false\n\t}\n\trest := s[16:]\n\tif len(rest) >= 3 && rest[0] == ':' && isDigits(rest[1:3]) {\n\t\trest = rest[3:]\n\t\tif len(rest) > 1 && rest[0] == '.' {\n\t\t\ti := 1\n\t\t\tfor i < len(rest) && rest[i] >= '0' && rest[i] <= '9' {\n\t\t\t\ti++\n\t\t\t}\n\t\t\tif i == 1 {\n\t\t\t\treturn false\n\t\t\t}\n\t\t\trest = rest[i:]\n\t\t}\n\t}\n\tif rest == \"Z\" {\n\t\treturn true\n\t}\n\treturn len(rest) == 6 && (rest[0] == '+' || rest[0] == '-') && isDigits(rest[1:3]) && rest[3] == ':' && isDigits(rest[4:6])\n}\n\n");
+    out.push_str(DATE_TEXTS);
     // The generic helpers, each only where the code above calls it: staticcheck's U1000 names
     // an unused one.
     let helpers = [

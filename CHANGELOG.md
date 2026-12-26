@@ -123,6 +123,9 @@
 - The traces of `codegen --conformance` call a use case with a taken key with values that pass its
   conditions. They gave two times the same value under `Lease.from < Lease.until`, so a correct
   service answered `Rejected` where the traces expect `NotEnabled`. Write the traces again.
+- The generated parsers of `Date` and `DateTime` (`Date.parse`, `TryFrom<String>`, `ParseDate`)
+  refuse a day the calendar lacks, such as `2026-02-29` or `2026-13-45`, and a time or an offset
+  of 24:00 or more. They took any digits in the shape of a date.
 
 ## v6.0.0 - 2026-12-26
 
