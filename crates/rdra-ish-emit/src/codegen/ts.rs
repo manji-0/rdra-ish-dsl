@@ -590,8 +590,10 @@ fn helpers(body: &str) -> String {
     ];
     let mut out = String::new();
     for (name, text) in HELPERS {
-        // `$invalidValue` is also used by the helpers that read a column.
+        // `$isDate` is also used by `$isDateTime`, and `$invalidValue` by the helpers that read
+        // a column.
         let used = names(body, name)
+            || (name == "$isDate" && names(body, "$isDateTime"))
             || (name == "$invalidValue"
                 && ["$int", "$string", "$boolean"]
                     .iter()

@@ -2277,3 +2277,23 @@ chooses(Issue, Lease.spare)
     // No value passes, so no call reaches the commit.
     assert!(taken(&["Lease.from < Lease.until", "Lease.until < Lease.from"]).is_empty());
 }
+
+/// A model with `DateTime` and no `Date` still emits `$isDate`, which `$isDateTime` calls.
+#[test]
+fn typescript_emits_is_date_for_date_time_without_date() {
+    let ts = generated_from(
+        r#"
+entity Lease "Lease" {
+  id: Int @pk
+  until: DateTime
+}
+usecase Issue "Issue"
+creates(Issue, Lease)
+chooses(Issue, Lease.until)
+"#,
+        "lease.rdra",
+        Lang::TypeScript,
+    );
+    assert!(ts.contains("function $isDateTime("), "{ts}");
+    assert!(ts.contains("function $isDate("), "{ts}");
+}
