@@ -1,7 +1,9 @@
 // Service of tests/codegen_composite_key.rs: an in-memory store around the Rust that `codegen`
 // prints for composite_key.rdra, whose maps are keyed by the generated ids. Every commit is one
-// call of the generated `commit_writes`. FAULT=half-key plants one bug: an enrollment is found
-// by its student alone, and a slot by its course.
+// call of the generated `commit_writes`. FAULT plants one bug: with half-key an enrollment is
+// found by its student alone, and a slot by its course; with withdraw-by-student Withdraw deletes
+// every enrollment of the student, which takes two courses to show. tests/codegen_pbt_rust.rs
+// runs it too.
 #[path = "domain.rs"]
 #[allow(dead_code)] // the service uses part of the module
 mod domain;
@@ -102,7 +104,11 @@ impl CommitStore for Store {
 #[derive(Default)]
 struct Service {
     store: Store,
-    half_key: bool,
+}
+
+/// Whether the bug `name` is planted.
+fn fault(name: &str) -> bool {
+    std::env::var("FAULT").is_ok_and(|f| f == name)
 }
 
 fn not_found(usecase: &'static str, entity: &'static str, id: impl std::fmt::Debug) -> NotFound {
@@ -125,7 +131,7 @@ impl Service {
     }
 
     fn enrollment(&self, id: EnrollmentId, usecase: &'static str) -> Result<Enrollment, NotFound> {
-        let row = if self.half_key {
+        let row = if fault("half-key") {
             self.store.enrollments.values().find(|r| r.student_id == id.student_id)
         } else {
             self.store.enrollments.get(&id)
@@ -135,7 +141,7 @@ impl Service {
     }
 
     fn slot(&self, id: SlotId, usecase: &'static str) -> Result<Slot, NotFound> {
-        let row = if self.half_key {
+        let row = if fault("half-key") {
             self.store.slots.values().find(|r| r.course_id == id.course_id)
         } else {
             self.store.slots.get(&id)
@@ -312,15 +318,21 @@ impl WithdrawUseCase for Service {
     }
 
     fn commit_withdraw(&mut self, write: WithdrawOutcome) -> Result<(), WithdrawError> {
-        self.commit(write)
+        let before = self.store.enrollments.clone();
+        self.commit::<WithdrawError>(write)?;
+        if fault("withdraw-by-student") {
+            let kept = &self.store.enrollments;
+            let gone = before.keys().find(|id| !kept.contains_key(id)).map(|id| id.student_id);
+            self.store.enrollments.retain(|id, _| Some(id.student_id) != gone);
+        }
+        Ok(())
     }
 }
 
 fn main() {
     let path = std::env::args().nth(1).expect("the traces file");
     let traces = std::fs::read_to_string(path).expect("reads the traces");
-    let half_key = std::env::var("FAULT").is_ok_and(|f| f == "half-key");
-    match conform(|| Service { half_key, ..Service::default() }, &traces) {
+    match conform(Service::default, &traces) {
         Ok(r) => println!("ok {} traces, {} calls, {} refusals", r.traces, r.calls, r.refusals),
         Err(why) => {
             println!("FAIL {why}");

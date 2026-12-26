@@ -1320,8 +1320,7 @@ impl DomainModel {
     }
 
     /// The first entity of the port whose key is over several columns: what the model
-    /// adapter, the property tests and `--replay`, which name a row by one value, do not
-    /// cover yet.
+    /// adapter, which names a row by one value, does not cover yet.
     pub fn composite_key(&self) -> Option<&str> {
         self.port
             .iter()

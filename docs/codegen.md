@@ -776,11 +776,13 @@ each time. Make `new` cheap: share one database and let `seed` clear it.
   case writes a column of one. For another model the code has no contracts, its header says
   `No contracts: <why>`, and `--conformance` fails with `no conformance harness for this
   model`.
-- The model adapter (`--adapter`), the property tests (`--pbt`) and `--replay` name a row by
-  one value. They refuse a model with a primary key over several columns and name the entity.
-- The traces do not call a use case that creates a row with a key over several columns after
-  a row with that key was deleted. The verified model creates no row twice, but such a key
-  names a fact that may hold again (a student enrolls, withdraws, and enrolls again).
+- The model adapter (`--adapter`) names a row by one value. It refuses a model with a primary
+  key over several columns and names the entity.
+- Where the traces hold one row of an entity, they do not create a row with a key over several
+  columns after a row with that key was deleted. The model creates no row twice, but such a key
+  names a fact that may hold again (a student enrolls, withdraws, and enrolls again). The
+  generated cases of `--pbt` do create it again, unless a run mark or a raise still names the
+  deleted row.
 - In the service layer of `skeletons`, a later step of a split use case answers `NotFound` where an
   earlier step deleted a row it names.
 - Use cases outside the printed vocabulary get no function (see
@@ -815,7 +817,9 @@ that `check` and `verify` explore:
   generated cases replay to the service, also where a seed row refers to a row not created
   yet. On a fixture whose triggered use case has a condition, the model port passes its
   traces, and generated refusals of that use case have the model's kind; the same holds on
-  a fixture whose later split step moves a row the core also refuses to move. Through
+  a fixture whose later split step moves a row the core also refuses to move. On two fixtures
+  with keys over several columns, a service that deletes by half a key passes the traces and
+  fails a generated case. Through
   `check --code=run` on a table with `pbt`, `pbt_cases` and `pbt_seed`, the reference
   service passes at the table's count and seed, and at the flags' when given; the fault the
   traces miss passes with `--no-pbt` and fails without it as `CodePbtService`, with a

@@ -146,7 +146,8 @@ fn rust_pbt_covers_run_marks_and_lists_of_related_rows() {
         "            self.runs.insert(format!(\"Ship Order {}\", m.id), m.step);",
         "            ship_order_runs: self.runs.iter().filter_map(|(k, step)| k.strip_prefix(\"Ship Order \").map(|id| ShipOrderRun { id: pbt_parse(id), step: *step })).collect(),",
         "        let pbt_out = ship2(ShipOrderMark1 { id: order_mark }, shipment_id)?;",
-        "        if self.runs.get(&format!(\"Ship Order {}\", order_mark)).copied() != ::core::option::Option::Some(1) {",
+        "        let pbt_marked0 = self.runs.get(&format!(\"Ship Order {}\", order_mark)).copied() == ::core::option::Option::Some(1);",
+        "        if !pbt_marked0 {",
         "        if !self.pbt_marks_hold(&pbt_out.clone().into_writes().marks) {",
         "        let pbt_out = run_purge(pbt_ok(Order::from_row(pbt_r0)), &self.t_shipment.values().cloned().collect::<::std::vec::Vec<_>>())?;",
         "            name: \"Ship_2\",",
@@ -584,6 +585,80 @@ fn the_rust_model_port_of_a_domain_sample_passes_its_traces() {
     assert_eq!(ported["failure"], serde_json::Value::Null, "{ported}");
     assert_eq!(ported["runs"], 100, "{ported}");
     sampled_cases_replay(&exe, &dir, &model, 12);
+}
+
+/// Whether a case of `ran` books a slot, cancels it and books it again.
+fn books_again(ran: &str) -> bool {
+    let mut canceled: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    ran.lines().any(|l| {
+        let words: Vec<&str> = l.split(' ').collect();
+        match words[..] {
+            ["T", ..] => canceled.clear(),
+            ["C", _, "Cancel", id] => {
+                canceled.insert(id.to_string());
+            }
+            ["C", _, "Book", course, no, room] => {
+                return canceled.contains(&format!("{course},mon,{no},{room}"));
+            }
+            _ => {}
+        }
+        false
+    })
+}
+
+/// Keys over several columns, on composite_key.rdra. The reference service passes the traces and
+/// generated cases, which book a slot again after it is canceled. A withdrawal that deletes by
+/// the student alone, half the key, takes two enrollments to show: the traces pass it, and a
+/// generated case fails, whose counterexample replays to the service. On composite_key_many.rdra,
+/// whose traces delete one of two rows of a junction table and create it again, and whose use
+/// cases write parts of a key as literals, the model port passes the traces and generated cases.
+/// Sampled cases of both replay to the service.
+#[test]
+fn the_rust_property_covers_keys_over_several_columns() {
+    let Some(vendor) = proptest() else {
+        return;
+    };
+    let dir = scratch("composite-key");
+    let model = fixtures().join("composite_key.rdra");
+    let service = (
+        "composite_key_service.rs",
+        "report(Service::default, &traces)",
+    );
+    let exe = project(
+        &model,
+        &dir,
+        &vendor,
+        "pbt-composite-key",
+        Some(service),
+        &[],
+    );
+    let ported = run(&exe, &dir, "model", "");
+    assert_eq!(ported["failure"], serde_json::Value::Null, "{ported}");
+    assert_eq!(ported["runs"], 100, "{ported}");
+    let reference = run(&exe, &dir, "service", "");
+    assert_eq!(reference["failure"], serde_json::Value::Null, "{reference}");
+    assert_eq!(reference["runs"], 100, "{reference}");
+    let found = run(&exe, &dir, "service", "withdraw-by-student");
+    let failure = found["failure"].as_str().unwrap_or_default();
+    assert!(
+        !failure.is_empty() && !failure.starts_with("traces:"),
+        "the traces see the fault, or nothing fails: {found}"
+    );
+    let replayed = replay_command(&dir, &found);
+    assert!(replayed.ends_with("\nverdict: service"), "{replayed}");
+    let ran = sampled_cases_replay(&exe, &dir, &model, 24);
+    assert!(
+        books_again(&ran),
+        "no generated case creates a deleted key again"
+    );
+
+    let dir = scratch("composite-key-many");
+    let model = fixtures().join("composite_key_many.rdra");
+    let exe = project(&model, &dir, &vendor, "pbt-composite-many", None, &[]);
+    let ported = run(&exe, &dir, "model", "");
+    assert_eq!(ported["failure"], serde_json::Value::Null, "{ported}");
+    assert_eq!(ported["runs"], 100, "{ported}");
+    sampled_cases_replay(&exe, &dir, &model, 24);
 }
 
 /// The fixtures of codegen_pbt.rs's edge cases: a seed row that refers to a row not created
