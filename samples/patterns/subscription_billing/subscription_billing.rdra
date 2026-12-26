@@ -75,3 +75,7 @@ transitions(EndPeriod, Subscription.status, active -> canceled)
 condition PeriodOver "Over"
 holds(PeriodOver, Subscription.cancel_at_period_end == true, Subscription.renews_at <= now)
 applies_to(PeriodOver, EndPeriod)
+
+// Every invoiced period is below the next one, which makes "one invoice for each period" provable
+// for any number of rows.
+forbidden(Invoice, Subscription, Invoice.period_no >= Subscription.next_period).along(Invoice, Subscription)

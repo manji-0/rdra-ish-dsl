@@ -77,3 +77,7 @@ holds(HasNext, StreamEvent.seq == AccountView.next_seq).along(AccountView, Strea
 applies_to(HasNext, ProjectNext)
 
 forbidden(AccountView, Stream, AccountView.next_seq > Stream.next_seq).along(AccountView, Stream)
+
+// Every stored number is below the next one. This makes "no number twice" and "the projection never
+// passes the stream" provable for any number of rows.
+forbidden(StreamEvent, Stream, StreamEvent.seq >= Stream.next_seq).along(StreamEvent, Stream)
