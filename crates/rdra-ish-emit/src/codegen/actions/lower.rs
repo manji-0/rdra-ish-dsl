@@ -1766,6 +1766,9 @@ impl Frame<'_> {
                         ));
                     }
                 }
+                // A raise or a run mark another call would have left on the parent: no row type holds
+                // one, and `execute` adds the rows in the transaction that creates the parent.
+                GuardWhy::AsCreated if reads_a_mark(cx.ts, &guard.pred) => {}
                 GuardWhy::AsCreated => {
                     if let Some(e) = self.lower_guard(&guard.pred, targets, &mut quant)? {
                         let parent = &cx.ts.entity(cx.action.params[1].entity).id;

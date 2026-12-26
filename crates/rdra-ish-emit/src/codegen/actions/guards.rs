@@ -150,6 +150,17 @@ pub(super) fn arm_conditions(
     (ids.join(" or "), labels.join(" / "))
 }
 
+/// Whether `pred` reads a raise or a run mark, which no column holds.
+pub(in crate::codegen) fn reads_a_mark(ts: &TransitionSystem, pred: &Pred) -> bool {
+    pred.terms().any(|t| match t {
+        Term::Slot { var, .. } => {
+            let kind = &ts.var(*var).kind;
+            matches!(kind, VarKind::Raised { .. } | VarKind::Run { .. })
+        }
+        _ => false,
+    })
+}
+
 /// Whether every slot `pred` reads is a param the action creates.
 pub(super) fn reads_only_created(pred: &Pred, action: &Action) -> bool {
     let created = |t: &Term| match t {
