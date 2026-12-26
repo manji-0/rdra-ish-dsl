@@ -29,9 +29,9 @@ use rdra_ish_core::SemanticModel;
 
 use super::actions::reads_a_mark;
 use super::ir::{
-    AddedRow, Arg, ArgCheck, CallerDecl, CapabilityDecl, ContractDecl, DomainModel, EntryDecl,
-    Field, FieldType, FnDecl, InputType, OutKind, PortArg, PortDecl, PortEntity, PortEvent,
-    PortInput, PortMethod, PortRun, Scalar, Track,
+    AddedRow, Amount, Arg, ArgCheck, CallerDecl, CapabilityDecl, Ceiling, ContractDecl,
+    DomainModel, EntryDecl, Expr, Field, FieldType, FnDecl, InputType, OutKind, PortArg, PortDecl,
+    PortEntity, PortEvent, PortInput, PortMethod, PortRun, Scalar, Track,
 };
 use super::snake;
 use super::{type_ident, CodegenError, Names};
@@ -1083,6 +1083,9 @@ fn traces_at(
     // Nor does a create take a key its caller gives and a row has: once per action, in the first
     // state it runs from but for that row.
     let mut untaken: Vec<&PortMethod> = port.methods.iter().collect();
+    // Nor does a sum take an amount past the range from its caller (`sum_misses`): once per
+    // action, in the first state it runs from.
+    let mut unsummed = untaken.clone();
     let mut looked: HashSet<State> = HashSet::new();
     // The first states a call reached and another left, for the traces seeded there.
     let mut seedable: Vec<(State, ActId, Box<[u8]>, State)> = Vec::new();
@@ -1127,12 +1130,13 @@ fn traces_at(
                 writer.refuse(refused, &state);
             }
         }
-        let looking = !unmissed.is_empty() || !untaken.is_empty();
+        let looking = !(unmissed.is_empty() && untaken.is_empty() && unsummed.is_empty());
         if let Some(state) = here.as_ref().filter(|_| looking) {
             if looked.insert(state.clone()) {
                 let missed = cx.near_misses(port, &mut unmissed, state, &absent_id);
                 let taken = cx.taken_keys(&mut untaken, state);
-                for refused in missed.into_iter().chain(taken) {
+                let summed = cx.sum_misses(&mut unsummed, state);
+                for refused in missed.into_iter().chain(taken).chain(summed) {
                     writer.refuse(refused, state);
                 }
             }
@@ -1840,8 +1844,30 @@ impl<'a> Cx<'a> {
             return false;
         }
         (action.guards.iter())
-            .filter(|g| g.why == GuardWhy::Room)
+            .filter(|g| matches!(g.why, GuardWhy::Room | GuardWhy::Sum { minus: false }))
             .any(|g| match &g.pred {
+                Pred::Or(_) => g.sum().is_some_and(|sum| {
+                    let read = |t: &Term| match t {
+                        Term::Slot {
+                            var,
+                            at: At::Param(p),
+                        } => {
+                            let slot = usize::from(params[usize::from(*p)]);
+                            ts.var(*var).domain.number(state.get(ts, *var, slot))
+                        }
+                        // A value the call gives: some value of it, 0, passes.
+                        _ => None,
+                    };
+                    let Term::Slot { var, .. } = sum.before else {
+                        return false;
+                    };
+                    let VarKind::Column { entity, column, .. } = &ts.var(var).kind else {
+                        return false;
+                    };
+                    let past = (read(&sum.before).zip(read(&sum.amount)))
+                        .is_some_and(|(own, by)| own + by > i64::from(ts.bounds.int_max));
+                    past && raised.contains(&format!("{}.{column}", ts.entity(*entity).id))
+                }),
                 Pred::Cmp(
                     Term::Slot {
                         var,
@@ -2167,6 +2193,111 @@ impl<'a> Cx<'a> {
         out
     }
 
+    /// The calls whose amount takes a column out of its range where the caller gives the amount
+    /// (`sets(UC, E.col == E.col - New.amount)`): one more than the row holds, or than its
+    /// ceiling leaves, refused with `Rejected`. The model picks the amount, so it counts the
+    /// call as one that runs. One per action still in `methods` and per such sum; an action
+    /// tried here leaves it, and so does one that has none to try in any state.
+    fn sum_misses(&self, methods: &mut Vec<&PortMethod>, state: &StateSlice) -> Vec<Refused> {
+        let ts = self.ts;
+        let mut out = Vec::new();
+        methods.retain(|m| {
+            let Some(action) = ts.actions().iter().find(|a| a.name == m.action) else {
+                return false;
+            };
+            let fns: Vec<&FnDecl> = (self.domain.fns.iter())
+                .filter(|f| f.action == m.action)
+                .collect();
+            let given = |f: &FnDecl| f.conditions.iter().any(|c| given_amount(&c.expr).is_some());
+            if !fns.iter().any(|f| given(f))
+                || (fns.iter()).any(|f| !f.marks_in.is_empty() || f.event_in.is_some())
+            {
+                return false;
+            }
+            let slots: Option<Vec<Vec<u8>>> = (action.params.iter())
+                .map(|p| {
+                    let new = p.role == ParamRole::New;
+                    let fit = (0..ts.slots(p.entity))
+                        .filter(|s| state.is_present(ts, p.entity, *s) != new)
+                        .map(slot8);
+                    let fit: Vec<u8> = fit.take(if new { 1 } else { usize::MAX }).collect();
+                    (!fit.is_empty()).then_some(fit)
+                })
+                .collect();
+            let Some(slots) = slots else {
+                return true;
+            };
+            let bindings: usize = slots.iter().map(Vec::len).product();
+            for k in 0..bindings.min(BINDINGS) {
+                let mut rest = k;
+                let params: Vec<u8> = (slots.iter())
+                    .map(|fit| {
+                        let slot = fit[rest % fit.len()];
+                        rest /= fit.len();
+                        slot
+                    })
+                    .collect();
+                let refused = self.sum_misses_at(m, &fns, action, &params, state);
+                if !refused.is_empty() {
+                    out.extend(refused);
+                    return false;
+                }
+            }
+            true
+        });
+        out
+    }
+
+    /// [`Self::sum_misses`] of `m` at `params`: none where the call is refused whatever the
+    /// amount, or where the rows leave more than one function.
+    fn sum_misses_at(
+        &self,
+        m: &PortMethod,
+        fns: &[&FnDecl],
+        action: &rdra_ish_core::lifecycle::Action,
+        params: &[u8],
+        state: &StateSlice,
+    ) -> Vec<Refused> {
+        let ts = self.ts;
+        let first = fns[0];
+        let choice = |name: &str| self.refused_choice(m, first, name);
+        let runs: Vec<&&FnDecl> = (fns.iter())
+            .filter(|f| {
+                let kind = self.refusal_kind(m, &[**f], action, params, state, &choice);
+                (f.chosen.iter()).all(|c| choice(&f.choice_name(c)) == c.value.wire)
+                    && kind.is_none()
+            })
+            .collect();
+        let [f] = runs.as_slice() else {
+            return Vec::new();
+        };
+        let key = |e: EntId, slot: usize| self.key(e, slot, state);
+        let args = self.refused_args(m, first, action, params, &key, Some(state));
+        (f.conditions.iter())
+            .filter_map(|c| {
+                let (row, field, input, ceiling) = given_amount(&c.expr)?;
+                let p = f.rows[row].param?;
+                let var = column_var(ts, &ts.entity(action.params[p].entity).id, &field.wire)?;
+                let own = state.get(ts, var, usize::from(params[p]));
+                let own = ts.var(var).domain.number(own)?;
+                let over = match ceiling {
+                    None => own + 1,
+                    Some(c) => c.value().checked_sub(own)?.checked_add(1)?,
+                };
+                let name = &f.inputs[input].name;
+                let at = m.inputs.iter().position(|i| i.name == *name)?;
+                let mut args = args.clone();
+                args[f.rows.len() + at] = over.to_string();
+                Some(Refused {
+                    kind: "Rejected",
+                    conditions: vec![c.id.clone()],
+                    action: m.action.clone(),
+                    args,
+                })
+            })
+            .collect()
+    }
+
     /// The arguments of a refused call of `m` at `params`, laid out as `first` takes them:
     /// the rows' ids (`key`), the event's, the id of the row it creates, and the first value of
     /// every other input and choice.
@@ -2360,6 +2491,19 @@ impl<'a> Cx<'a> {
                 .slot(state.get(ts, var, usize::from(params[cp])))
                 == Some(params[pp])
         })
+    }
+}
+
+/// The row, the field, the input and the ceiling of a sum whose amount the caller gives.
+fn given_amount(expr: &Expr) -> Option<(usize, &Field, usize, Option<&Ceiling>)> {
+    match expr {
+        Expr::Amount {
+            row,
+            field,
+            amount: Amount::Input(input),
+            ceiling,
+        } => Some((*row, field, *input, ceiling.as_ref())),
+        _ => None,
     }
 }
 

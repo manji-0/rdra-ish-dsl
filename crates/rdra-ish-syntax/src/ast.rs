@@ -424,18 +424,20 @@ pub struct Comparison {
     pub lhs: Operand,
     pub op: CmpOp,
     pub rhs: Operand,
-    /// `+ k` or `- k` after the right operand: `Counter.n == Counter.n + 1`. The parser
+    /// `+ k` or `- k` after the right operand: `Counter.n == Counter.n + 1`, or
+    /// `Product.stock == Product.stock - Line.qty`. The parser
     /// keeps it only in the second argument of `sets` and reports it anywhere else.
-    pub offset: Option<Offset>,
+    pub offset: Option<Box<Offset>>,
     pub span: Span,
 }
 
-/// `+ k` / `- k` after a comparison's right operand, `k` an integer literal as written.
+/// `+ k` / `- k` after a comparison's right operand.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Offset {
     /// `ArithOp::Add` or `ArithOp::Sub`; the parser admits nothing else.
     pub op: ArithOp,
-    pub amount: std::string::String,
+    /// `Operand::IntLit` or `Operand::QualifiedColumn`; the parser admits nothing else.
+    pub amount: Operand,
     pub span: Span,
 }
 

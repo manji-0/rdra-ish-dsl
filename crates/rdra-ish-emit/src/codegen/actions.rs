@@ -19,7 +19,7 @@ use rdra_ish_core::model::{ColumnType, Raiser, UseCaseKey};
 use rdra_ish_core::SemanticModel;
 
 use super::ir::{
-    Adapt, ArgCheck, Assigned, CmpOp, CondGuard, DispatchCase, DispatchDecl, DomainModel,
+    Adapt, Amount, ArgCheck, Assigned, CmpOp, CondGuard, DispatchCase, DispatchDecl, DomainModel,
     EnumValue, EventDecl, Expr, Field, FieldType, FnDecl, FnInput, InputType, Lit, OutKind,
     RecordDecl, RowOut, RowParam, Scalar, Skipped, SumDecl, TimeOperand, VariantDecl,
 };
@@ -507,7 +507,7 @@ fn printable_guards(action: &Action) -> Result<(), String> {
             GuardWhy::Raised { .. } => {}
             GuardWhy::Clock => return Err("reads `now`".into()),
             GuardWhy::Copy => {}
-            GuardWhy::Room | GuardWhy::Floor => {}
+            GuardWhy::Room | GuardWhy::Floor | GuardWhy::Sum { .. } => {}
             GuardWhy::ArmCondition { .. } => {}
             GuardWhy::Run { .. }
             | GuardWhy::Restrict { .. }

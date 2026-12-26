@@ -689,8 +689,18 @@ fn transition_arg() -> impl Parser<Token, PredicateArg, Error = SyntaxError> + C
 /// 裸ident（カラム参照）、`Entity.column`、整数リテラル、または `now`。
 fn operand() -> impl Parser<Token, Operand, Error = SyntaxError> + Clone {
     let now = just(Token::Now).map(|_| Operand::Now);
-    let int_lit = select! { Token::IntLit(s) => Operand::IntLit(s) };
-    let qualified_col = ident()
+    let col = column_name().map(Operand::Column);
+    // `now` must come before generic ident because logos lexes it as Token::Now
+    now.or(int_lit()).or(qualified_column()).or(col)
+}
+
+fn int_lit() -> impl Parser<Token, Operand, Error = SyntaxError> + Clone {
+    select! { Token::IntLit(s) => Operand::IntLit(s) }
+}
+
+/// `Entity.column`.
+fn qualified_column() -> impl Parser<Token, Operand, Error = SyntaxError> + Clone {
+    ident()
         .map_with_span(|entity, span| {
             (
                 entity.clone(),
@@ -709,10 +719,7 @@ fn operand() -> impl Parser<Token, Operand, Error = SyntaxError> + Clone {
                 column,
                 span,
             })
-        });
-    let col = column_name().map(Operand::Column);
-    // `now` must come before generic ident because logos lexes it as Token::Now
-    now.or(int_lit).or(qualified_col).or(col)
+        })
 }
 
 /// 比較演算子トークン → `CmpOp`
@@ -822,8 +829,8 @@ fn comparison() -> impl Parser<Token, Expr, Error = SyntaxError> + Clone {
         Token::Minus => ArithOp::Sub,
     };
     let offset = offset_op
-        .then(select! { Token::IntLit(s) => s })
-        .map_with_span(|(op, amount), span| Offset { op, amount, span });
+        .then(int_lit().or(qualified_column()))
+        .map_with_span(|(op, amount), span| Box::new(Offset { op, amount, span }));
     let compared = cmp_op().then(operand()).then(offset.or_not());
     let listed = membership().map(|pair| (pair, None));
     operand()
@@ -840,7 +847,7 @@ fn comparison() -> impl Parser<Token, Expr, Error = SyntaxError> + Clone {
 }
 
 /// The span of each `+ k` / `- k` after a comparison outside the second argument of `sets`,
-/// the one place a step leaves a column at its own value plus or minus a constant.
+/// the one place a step leaves a column at its own value plus or minus an amount.
 fn misplaced_offsets(items: &[Item]) -> Vec<Span> {
     fn expr(e: &Expr, out: &mut Vec<Span>) {
         match e {
@@ -1407,7 +1414,7 @@ pub fn parse_with_deprecations(src: &str) -> Parsed {
     for span in misplaced_offsets(&items) {
         errors.push(Simple::custom(
             span,
-            "`+ k` / `- k` after a comparison is only `sets(UC, E.col == E.col + k)`: a step that leaves a column at its own value plus or minus a constant",
+            "`+ k` / `- k` after a comparison is only `sets(UC, E.col == E.col + k)`: a step that leaves a column at its own value plus or minus a constant or an `Int` column",
         ));
     }
 

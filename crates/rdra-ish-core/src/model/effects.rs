@@ -86,6 +86,13 @@ pub enum SetValue {
     /// step plus `k`, on the row the step updates. A step whose result leaves the model's
     /// Int range does not run.
     Add(i64),
+    /// `column == E.column - F.amount` (or `+`): the column's own value before the step less
+    /// (or plus) what `F.amount` holds in the row the step binds for `F`, read as a copy reads
+    /// its source.
+    AddColumn {
+        amount: super::QualifiedModelColumnRef,
+        minus: bool,
+    },
 }
 
 impl SetValue {
@@ -97,11 +104,42 @@ impl SetValue {
         }
     }
 
+    /// The column of another row the value is read from.
+    pub fn source(&self) -> Option<&super::QualifiedModelColumnRef> {
+        match self {
+            SetValue::Copy(source) | SetValue::AddColumn { amount: source, .. } => Some(source),
+            SetValue::Value(_) | SetValue::Add(_) => None,
+        }
+    }
+
+    /// What the effect on `entity.column` writes after `column == `, as the DSL has it.
+    pub fn text(
+        &self,
+        model: &super::SemanticModel,
+        entity: EntityKey,
+        column: &str,
+    ) -> std::string::String {
+        let id = |e: EntityKey| &model.entities[e].id;
+        let own = || format!("{}.{column}", id(entity));
+        match self {
+            SetValue::Value(v) => v.literal(),
+            SetValue::Copy(source) => format!("{}.{}", id(source.entity), source.column),
+            SetValue::Add(k) => format!("{}{}", own(), SetValue::offset_text(*k)),
+            SetValue::AddColumn { amount, minus } => format!(
+                "{} {} {}.{}",
+                own(),
+                if *minus { '-' } else { '+' },
+                id(amount.entity),
+                amount.column
+            ),
+        }
+    }
+
     /// The literal, or `None` for a copy or an addition.
     pub fn literal(&self) -> Option<&EffectValue> {
         match self {
             SetValue::Value(v) => Some(v),
-            SetValue::Copy(_) | SetValue::Add(_) => None,
+            SetValue::Copy(_) | SetValue::Add(_) | SetValue::AddColumn { .. } => None,
         }
     }
 }

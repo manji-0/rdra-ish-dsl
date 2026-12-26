@@ -92,6 +92,14 @@ fn write_label(
                         e.column,
                         SetValue::offset_text(*k).replace(' ', "")
                     ),
+                    SetValue::AddColumn { amount, minus } => format!(
+                        "{}={}{}{}.{}",
+                        e.column,
+                        e.column,
+                        if *minus { '-' } else { '+' },
+                        model.entities[amount.entity].id,
+                        amount.column
+                    ),
                 };
                 // A `sets(..).when(Cond)` value, with its guard as a `chooses` value shows it.
                 match e.guard {

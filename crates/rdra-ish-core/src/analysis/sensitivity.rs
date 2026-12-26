@@ -42,7 +42,7 @@ pub(super) fn check(model: &SemanticModel, diags: &mut Vec<Diagnostic>) {
     }
 
     for effect in &model.column_effects {
-        let SetValue::Copy(source) = &effect.value else {
+        let Some(source) = effect.value.source() else {
             continue;
         };
         if mark_of(model, effect.entity, &effect.column).is_none() {

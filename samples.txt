@@ -31,6 +31,7 @@ samples/formal-verification/quantifier_guard.rdra
 samples/formal-verification/split_run_order.rdra
 samples/formal-verification/temporal_fair.rdra
 samples/formal-verification/temporal_along.rdra
+samples/formal-verification/order_stock.rdra
 samples/formal-verification/order_stability.rdra
 samples/formal-verification/temporal_unmet.rdra
 samples/formal-verification/untriggered_sets.rdra

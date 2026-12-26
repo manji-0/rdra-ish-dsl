@@ -477,6 +477,12 @@ fn guard_text(model: &SemanticModel, why: GuardWhy, site: &Site) -> String {
         },
         (GuardWhy::Link, _) => "the child is linked as the link form needs".to_string(),
         (GuardWhy::Copy, _) => "the column takes the value it copies (sets)".to_string(),
+        (GuardWhy::Sum { minus: true }, _) => {
+            "the column stays at 0 or more after the amount is taken from it (sets)".to_string()
+        }
+        (GuardWhy::Sum { minus: false }, _) => {
+            "the column has room for the amount in the Int range (sets)".to_string()
+        }
         (GuardWhy::Clock, _) => "now has room to tick".to_string(),
         (GuardWhy::Room, _) => {
             "the column has room for the addition in the Int range (sets)".to_string()

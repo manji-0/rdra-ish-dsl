@@ -74,10 +74,12 @@ pub(super) fn function(
     let mut checks: Vec<ArgCheck> = Vec::new();
     f.mark_row_checks(&mut checks)?;
     let mut doc = cx.doc();
-    let outputs = f.outputs(&effects, &mut inputs, &mut checks, &mut doc)?;
+    let mut outputs = f.outputs(&effects, &mut inputs, &mut checks, &mut doc)?;
+    f.resolve_amounts(&mut outputs)?;
     let targets = cx.targets(&outputs);
     let (mut conditions, elems) = f.conditions(&targets, &mut inputs, &mut checks)?;
     conditions.extend(cx.number_ceilings(&effects.numbers, &inputs, &outputs)?);
+    conditions.extend(f.sum_conditions(&outputs));
     f.raised_on_checks(&mut checks)?;
     let raised = f.raised(&effects.raised_at, &inputs, &outputs)?;
     let marks_out = f.marks_out(&effects.runs, &inputs, &outputs, marks)?;
@@ -620,6 +622,28 @@ impl ActionCx<'_> {
         // `sets(UC, E.column == F.source)`: the column takes the source row's value, in place
         // of the choice the effect forks.
         for guard in &self.action.guards {
+            if let Some(sum) = guard.sum() {
+                let ends = (&sum.after, &sum.amount);
+                let (Term::Slot { var, at }, Term::Slot { var: by, at: from }) = ends else {
+                    return Err(unsupported("a sum of a term that is not a column"));
+                };
+                let kinds = (&ts.var(*var).kind, &ts.var(*by).kind);
+                let (VarKind::Column { column: to, .. }, VarKind::Column { column, .. }) = kinds
+                else {
+                    return Err(unsupported("a sum of a var that is not a column"));
+                };
+                let (At::Next(p), At::Param(q) | At::Next(q)) = (at, from) else {
+                    return Err(unsupported("a sum over rows the step does not bind"));
+                };
+                // `Written` names the row either way until `assign` finds the argument.
+                let amount = Amount::Written {
+                    param: usize::from(*q),
+                    column: column.clone(),
+                };
+                let write = Write::AddOf(amount, sum.minus);
+                writes.insert((usize::from(*p), to.clone()), write);
+                continue;
+            }
             if guard.why != GuardWhy::Copy {
                 continue;
             }
@@ -1248,6 +1272,159 @@ impl Frame<'_> {
         }
     }
 
+    /// The argument row and field an addition to the column `target` of row `p` reads.
+    fn added_to(&self, p: usize, target: &Field) -> Result<(usize, Field), Skip> {
+        let r = *self
+            .row_of
+            .get(&p)
+            .ok_or_else(|| unsupported("an addition to a row that is not an argument"))?;
+        let source = self
+            .field(r, &target.wire)
+            .cloned()
+            .ok_or_else(|| unsupported("an addition to a column with no field"))?;
+        if source.ty != FieldType::Scalar(Scalar::Int) || source.nullable || target.nullable {
+            return Err(unsupported(
+                "an addition to a column that is not an Int without @null (Money and Decimal are decimal text)",
+            ));
+        }
+        Ok((r, source))
+    }
+
+    /// Says where each sum's amount comes from: the argument row's field, or for a row the step
+    /// creates what the function writes to the column, a literal among them.
+    fn resolve_amounts(&self, outputs: &mut [RowOut]) -> Result<(), Skip> {
+        let params = &self.cx.action.params;
+        let written: Vec<(usize, Field, Assigned)> = (outputs.iter())
+            .flat_map(|o| {
+                match &o.kind {
+                    OutKind::Row { fields, .. } => fields.as_slice(),
+                    OutKind::Deleted { .. } => &[],
+                }
+                .iter()
+                .map(|(f, a)| (o.param, f.clone(), a.clone()))
+            })
+            .collect();
+        for (_, assigned) in outputs.iter_mut().flat_map(|o| match &mut o.kind {
+            OutKind::Row { fields, .. } => fields.as_mut_slice(),
+            OutKind::Deleted { .. } => &mut [],
+        }) {
+            let Assigned::SumOf {
+                row,
+                field,
+                amount,
+                minus,
+            } = assigned
+            else {
+                continue;
+            };
+            let Amount::Written { param, column } = &*amount else {
+                continue;
+            };
+            let found = if params[*param].role == ParamRole::New {
+                (written.iter())
+                    .find(|(p, f, _)| p == param && f.wire == *column)
+                    .map(|(_, _, a)| a.clone())
+            } else {
+                self.row_of.get(param).and_then(|r| {
+                    Some(Assigned::From {
+                        row: *r,
+                        field: self.field(*r, column)?.clone(),
+                        adapt: Adapt::Same,
+                    })
+                })
+            };
+            let resolved = match found {
+                Some(Assigned::Input { input, .. }) => Amount::Input(input),
+                Some(Assigned::From { row, field, .. }) if !field.nullable => {
+                    Amount::Field { row, field }
+                }
+                Some(Assigned::Lit {
+                    lit: Lit::Int(n), ..
+                }) => {
+                    *assigned = Assigned::Sum {
+                        row: *row,
+                        field: field.clone(),
+                        k: if *minus { -n } else { n },
+                    };
+                    continue;
+                }
+                _ => return Err(unsupported("a sum whose amount the function does not hold")),
+            };
+            *amount = resolved;
+        }
+        Ok(())
+    }
+
+    /// The range each sum of two columns keeps its column in, as a condition on the amount.
+    fn sum_conditions(&self, outputs: &[RowOut]) -> Vec<CondGuard> {
+        let cx = self.cx;
+        let mut out = Vec::new();
+        for guard in &cx.action.guards {
+            let Some(sum) = guard.sum() else { continue };
+            let Term::Slot {
+                var,
+                at: At::Next(p),
+            } = sum.after
+            else {
+                continue;
+            };
+            let VarKind::Column { column, .. } = &cx.ts.var(var).kind else {
+                continue;
+            };
+            let assigned = outputs.iter().find_map(|o| match &o.kind {
+                OutKind::Row { fields, .. } if o.param == usize::from(p) => fields
+                    .iter()
+                    .find(|(f, _)| f.wire == *column)
+                    .map(|(_, a)| a.clone()),
+                _ => None,
+            });
+            let entity = cx.entity_id(usize::from(p));
+            let ceiling = (!sum.minus).then(|| Ceiling {
+                entity: entity.clone(),
+                column: column.clone(),
+                top: i64::from(cx.ts.bounds.int_max),
+                set: None,
+            });
+            let expr = match (assigned, ceiling) {
+                (
+                    Some(Assigned::SumOf {
+                        row, field, amount, ..
+                    }),
+                    ceiling,
+                ) => Expr::Amount {
+                    row,
+                    field,
+                    amount,
+                    ceiling,
+                },
+                (Some(Assigned::Sum { row, field, k }), Some(ceiling)) => Expr::Ceiling {
+                    row,
+                    field,
+                    k,
+                    ceiling,
+                },
+                (Some(Assigned::Sum { row, field, k }), None) => Expr::IntCmp {
+                    row,
+                    field,
+                    op: CmpOp::Ge,
+                    value: -k,
+                },
+                _ => continue,
+            };
+            let (id, label) = match sum.minus {
+                true => ("Floor", "at 0 or more after the subtraction"),
+                false => ("Ceiling", "at or below its ceiling after the addition"),
+            };
+            out.push(self.condition(
+                guard,
+                format!("{id}_{entity}_{column}"),
+                format!("{entity}.{column} stays {label}"),
+                expr,
+            ));
+        }
+        out
+    }
+
     /// What row `p` of `entity` holds in `target` after the action; may add an input.
     fn assign(
         &self,
@@ -1314,24 +1491,16 @@ impl Frame<'_> {
                 }
             }
             Some(Write::Add(k)) => {
-                let r = *self
-                    .row_of
-                    .get(&p)
-                    .ok_or_else(|| unsupported("an addition to a row that is not an argument"))?;
-                let source = self
-                    .field(r, &target.wire)
-                    .cloned()
-                    .ok_or_else(|| unsupported("an addition to a column with no field"))?;
-                if source.ty != FieldType::Scalar(Scalar::Int) || source.nullable || target.nullable
-                {
-                    return Err(unsupported(
-                        "an addition to a column that is not an Int without @null (Money and Decimal are decimal text)",
-                    ));
-                }
-                Assigned::Sum {
-                    row: r,
-                    field: source,
-                    k: *k,
+                let (row, field) = self.added_to(p, target)?;
+                Assigned::Sum { row, field, k: *k }
+            }
+            Some(Write::AddOf(amount, minus)) => {
+                let (row, field) = self.added_to(p, target)?;
+                Assigned::SumOf {
+                    row,
+                    field,
+                    amount: amount.clone(),
+                    minus: *minus,
                 }
             }
             Some(Write::Copy(s, from)) => {
@@ -1568,6 +1737,8 @@ impl Frame<'_> {
                 GuardWhy::Run { .. } | GuardWhy::Raised { .. } => {}
                 // A copy is a write (`effects`), not a condition.
                 GuardWhy::Copy => {}
+                // `sum_conditions` reads the amount off the outputs.
+                GuardWhy::Sum { .. } => {}
                 // The top of the model's Int range: the sum stays at or below the column's
                 // ceiling, a constant of the module the project raises to its own limit.
                 GuardWhy::Room => {
