@@ -1031,67 +1031,72 @@ forbidden(Item, kind == b)
     }
 }
 
-/// A use case that directly both creates and deletes one entity writes `Exists` of one
-/// parameter twice (D7 gives both lines one parameter, D8 writes `Exists[p]` from each), so
-/// the build fails the model rather than keep one of the two lines.
-#[test]
-fn a_use_case_that_creates_and_deletes_one_entity_conflicts() {
-    let built = built_from(
+/// The `ConflictingEffects` of `Mk` on the existence of `A`, each by the number of its sites,
+/// where `lines` write `A`.
+fn existence_conflicts(lines: &str) -> Vec<usize> {
+    let src = format!(
         r#"
-entity A "A" {
+entity A "A" {{
   id: Int @pk
   s: Enum(x, y) @default(x)
-}
+}}
 usecase Mk "Mk"
-creates(Mk, A)
-deletes(Mk, A)
+{lines}
+usecase Seed "Seed"
+creates(Seed, A)
 usecase Go "Go"
 transitions(Go, A.s, x -> y)
 forbidden(A, s == y)
-"#,
-        Bounds::VERIFY,
+"#
     );
-    assert!(
-        built.diags.iter().any(|d| matches!(
-            &d.diag,
-            StateDiag::ConflictingEffects { usecase, column, sites }
-                if usecase == "Mk" && column == "A._exists" && sites.len() == 2
-        )),
-        "{:?}",
-        built.diags
-    );
+    (built_from(&src, Bounds::VERIFY).diags.iter())
+        .filter_map(|d| match &d.diag {
+            StateDiag::ConflictingEffects {
+                usecase,
+                column,
+                sites,
+            } if usecase == "Mk" && column == "A._exists" => Some(sites.len()),
+            _ => None,
+        })
+        .collect()
 }
 
-/// An API that both creates and deletes one entity writes `Exists` of one parameter twice in
-/// the step of every use case that invokes it, as a direct pair does.
+/// Two of `creates`, `updates` and `deletes` on one entity act on one parameter (D7), which is
+/// not a new row and an existing one, or a row kept and deleted. The build kept the strongest
+/// line and dropped the other, so it fails the model: for the lines of a use case, and for
+/// those of one API it invokes.
 #[test]
-fn an_api_that_creates_and_deletes_one_entity_conflicts() {
-    let built = built_from(
-        r#"
-entity A "A" {
-  id: Int @pk
-  s: Enum(x, y) @default(x)
+fn two_kinds_of_write_of_one_entity_conflict() {
+    for (kinds, sites) in [
+        (&["creates", "deletes"][..], 2),
+        (&["creates", "updates"], 2),
+        (&["updates", "creates"], 2),
+        (&["updates", "deletes"], 2),
+        (&["creates", "updates", "deletes"], 3),
+    ] {
+        let lines = |origin: &str| -> String {
+            (kinds.iter())
+                .map(|k| format!("{k}({origin}, A)\n"))
+                .collect()
+        };
+        assert_eq!(existence_conflicts(&lines("Mk")), [sites], "{kinds:?}");
+        let api = format!("api Svc \"Svc\"\ninvokes(Mk, Svc)\n{}", lines("Svc"));
+        assert_eq!(existence_conflicts(&api), [sites], "{kinds:?} by an API");
+    }
 }
-api Svc "Svc"
-usecase Mk "Mk"
-invokes(Mk, Svc)
-creates(Svc, A)
-deletes(Svc, A)
-usecase Go "Go"
-transitions(Go, A.s, x -> y)
-forbidden(A, s == y)
-"#,
-        Bounds::VERIFY,
-    );
-    assert!(
-        built.diags.iter().any(|d| matches!(
-            &d.diag,
-            StateDiag::ConflictingEffects { usecase, column, sites }
-                if usecase == "Mk" && column == "A._exists" && sites.len() == 2
-        )),
-        "{:?}",
-        built.diags
-    );
+
+/// A `sets` or a `transitions` arm beside `creates` or `updates` writes the row that line names:
+/// it is no second kind.
+#[test]
+fn a_column_write_beside_one_kind_of_write_does_not_conflict() {
+    for lines in [
+        "creates(Mk, A)\nsets(Mk, A.s == y)",
+        "updates(Mk, A)\nsets(Mk, A.s == y)",
+        "updates(Mk, A)\ntransitions(Mk, A.s, x -> y)",
+        "updates(Mk, A)\nupdates(Mk, A)",
+    ] {
+        assert_eq!(existence_conflicts(lines), Vec::<usize>::new(), "{lines}");
+    }
 }
 
 /// A delete beside a write of another row is a step: only the deleted row's columns

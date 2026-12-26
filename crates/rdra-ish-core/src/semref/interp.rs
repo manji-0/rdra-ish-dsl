@@ -1833,6 +1833,13 @@ impl Reader<'_> {
                 _ => return out("a create/update/delete not from a use case to an entity"),
             }
         }
+        // The build refuses it (`ConflictingEffects`).
+        if crud
+            .values()
+            .any(|ws| (ws.iter()).any(|(e, k)| ws.iter().any(|(other, l)| other == e && l != k)))
+        {
+            return out("a use case that writes one entity by two of creates, updates and deletes");
+        }
         for ce in &m.column_effects {
             crud.entry(ce.origin)
                 .or_default()
@@ -1858,8 +1865,7 @@ impl Reader<'_> {
                 let creates = ws.contains(&(*e, Kind::Create));
                 let deletes = ws.contains(&(*e, Kind::Delete));
                 per.push(match (creates, deletes) {
-                    (true, true) => return out("a use case that creates and deletes a row"),
-                    (true, false) => (*e, Kind::Create),
+                    (true, _) => (*e, Kind::Create),
                     (false, true) => (*e, Kind::Delete),
                     (false, false) => (*e, Kind::Update),
                 });

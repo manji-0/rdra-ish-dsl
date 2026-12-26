@@ -168,8 +168,9 @@ handler that raises the event itself, or on a raiser that binds a mark entity tw
 whose raiser or handler the run's scope leaves out is not checked in that run.
 
 **Parameters and effects.** An action takes one parameter per entity it writes. A `creates`
-takes the lowest `absent` slot; an `updates` or `deletes` takes any `present` slot. The effects
-apply together to the pre-state:
+takes the lowest `absent` slot; an `updates` or `deletes` takes any `present` slot. Two of the
+three on one entity, by the use case or by one API it invokes, are `ConflictingEffects`: they
+would act on one row. The effects apply together to the pre-state:
 
 | Source | Effect and guard |
 |---|---|
@@ -766,7 +767,7 @@ headers of the samples list these names
 | `CountAboveBound { rule, guard, entity, n, slots }` | `CountAboveBound_<E>_<rule>` | warning | An `.at_least(n, ..)` or `.exactly(n, ..)` counts more rows than the entity has slots, in a rule or in a condition a use case is under. The message names the `--instances` that gives it `n`. |
 | `PreExistingChildOfCreatedParent { parent }` | `PreExistingChildOfCreatedParent_<E>_<parent>` | warning | No use case creates the entity, but one creates the parent of its mandatory `relate`. |
 | `IdentityStartSlots { parent }` | `IdentityStartSlots_<E>_<parent>` | error | The entity starts linked one-to-one to its parent's slots, but the bounds (`--instances`) give the two a different slot count. |
-| `ConflictingEffects { usecase, column }` | `ConflictingEffects_<E>_<usecase>_<column>` | error | One use case assigns two values to one column. |
+| `ConflictingEffects { usecase, column }` | `ConflictingEffects_<E>_<usecase>_<column>` | error | One use case assigns two values to one column, or writes one entity by two of `creates`, `updates` and `deletes` (`column` is then `<E>._exists`). |
 | `DoubleModeledEnum { column, usecase }` | `DoubleModeledEnum_<E>_<usecase>_<column>` | error | A use case that does not create the entity `sets` a lifecycle column that `transitions` drive. |
 | `ContradictoryDrivenComparison { usecase, proposition, driven }` | `ContradictoryDrivenComparison_<E>_<usecase>_<proposition>` | error | A use case drives a comparison to one truth while its own Int `sets` make it the other. |
 | `DrivenComparisonColumnWritten { usecase, column, proposition, drivers }` | `DrivenComparisonColumnWritten_<E>_<usecase>_<column>` | warning | A use case `sets` a column a driven comparison reads without driving the comparison. |

@@ -436,7 +436,11 @@ another addition, or a `chooses` beside a `sets` of one column is an error
 for a copy): a delete leaves every column of its row at base. An unguarded `chooses` of a
 column nothing reads is not flagged; the column has no variable (D2), so the line writes
 nothing. A column some `transitions` line writes takes no copy, and no
-`sets` value on a row the step does not create (`DoubleModeledEnum`, an error).
+`sets` value on a row the step does not create (`DoubleModeledEnum`, an error). Two of
+`creates(UC, E)`, `updates(UC, E)` and `deletes(UC, E)` on one `E`, or two such lines of one
+API the use case invokes, are `ConflictingEffects`
+(`build/actions.rs::Builder::conflicting_writes`): D7 gives `E` one parameter, which cannot be
+a new row and an existing one, or a row kept and deleted.
 
 An addition reads the value the row holds before the step, so it has no meaning on a row the
 step creates (`OffsetOnCreatedRow`, an error). Every form but the row's own column plus or

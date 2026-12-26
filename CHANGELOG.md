@@ -104,6 +104,12 @@
   column missed the rows where it is null. A created row that leaves the column unset, and a row
   that exists from the start, may now hold null too: a rule that breaks on it is a new finding.
   Set the column in the use case that creates the row, or drop `@null`.
+- A use case that `creates` and `updates` one entity, or `updates` and `deletes` it, is the error
+  `ConflictingEffects`, as one that creates and deletes it already was; so is an API with two such
+  lines. `check` and `verify` kept the create, or the delete, and dropped the update without a
+  word, so a use case meant to end one row and open another never touched the first. Drop the
+  `updates` where the lines mean one row (a `sets` on a created row needs none), or split the use
+  case where they mean two.
 - The ER diagram marks a column that is both a primary key and a foreign key, as a junction table's
   are, `PK, FK`. It showed `PK` alone.
 - Rust and TypeScript code that writes a number to a primary key (`sets(Open, Ledger.id == 1)`)

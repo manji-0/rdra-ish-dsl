@@ -186,7 +186,7 @@ Predicates connect declared instances by id (kind-qualified when ambiguous).
 | `constrains` | `(Constraint, UseCase \| Api \| System \| Entity \| Dto)` | The constraint applies to the target. |
 | `reads` | `(UseCase \| Api, Entity)` | Reads the entity. Chain methods give the [query shape](#query-shapes). |
 | `creates` | `(UseCase \| Api, Entity)` | Creates a row. |
-| `updates` | `(UseCase \| Api, Entity)` | Updates a row. |
+| `updates` | `(UseCase \| Api, Entity)` | Updates a row. Beside `creates` or `deletes` of the same entity it is `ConflictingEffects`: a use case acts on one row of an entity. |
 | `deletes` | `(UseCase \| Api, Entity)` | Deletes one row; see [Deleting a parent](#deleting-a-parent). |
 | `displays` | `(UseCase, Screen)` | The use case displays the screen. |
 | `shows` | `(Screen, Entity)` | The screen shows the entity's information. |
