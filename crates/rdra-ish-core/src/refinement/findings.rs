@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use super::facts::BucFacts;
 use super::stages::Rule;
 use super::{FindingRef, StageId};
-use crate::lifecycle::{derive_states, ActionOrigin, Caps, ModelRef, Scope, StateDiag};
+use crate::lifecycle::{ActionOrigin, CheckRun, ModelRef, StateDiag};
 use crate::model::{EntityKey, SemanticModel};
 
 pub(super) fn owning_stage(model: &SemanticModel, diag: &StateDiag) -> StageId {
@@ -104,8 +104,8 @@ pub(super) struct Attributed {
     pub unowned: Vec<FindingRef>,
 }
 
-pub(super) fn attribute(model: &SemanticModel, facts: &[BucFacts], caps: Caps) -> Attributed {
-    let report = derive_states(model, &Scope::ALL, caps);
+pub(super) fn attribute(model: &SemanticModel, facts: &[BucFacts], run: &CheckRun) -> Attributed {
+    let report = run.derive(model);
     let entity_key = |id: &str| {
         model
             .entities

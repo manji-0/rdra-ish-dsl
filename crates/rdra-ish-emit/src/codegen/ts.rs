@@ -357,7 +357,7 @@ fn column_var(wire: &str) -> String {
         "boolean",
         "nullable",
         "column",
-        "wholeAmount",
+        "written",
     ];
     if HELPERS.contains(&wire) {
         format!("${wire}_")
@@ -509,22 +509,29 @@ function $decimal(text: string): readonly [number, string, string] {
 
 "#;
 
-/// A whole number the model writes to a Money or Decimal column. The type predicate gives the
-/// brand, so there is no type assertion, and `0` ends the other branch, so there is no throw.
-const WHOLE_AMOUNT: &str = r#"/** A whole number of the model as an amount. `type.is` holds for the text of every one. */
-function $wholeAmount<T>(type: Readonly<{ is: (value: unknown) => value is T }>, whole: number): T {
-  const text: unknown = whole.toString();
-  return type.is(text) ? text : $wholeAmount(type, 0);
+/// A number the model writes to an id, or to a Money or Decimal column. The type predicate gives
+/// the brand, so there is no type assertion, and 0 ends the other branch, so there is no throw.
+const WRITTEN: &str = r#"/** A number the model writes, as a value of its type. `type.is` holds for every one. */
+function $written<T>(type: Readonly<{ is: (value: unknown) => value is T }>, value: unknown): T {
+  return type.is(value) ? value : $written(type, typeof value === "number" ? 0 : "0");
 }
 
 "#;
+
+/// Whether `body` has the identifier `name`: not only a longer one, as `$interest` has `$int`.
+fn names(body: &str, name: &str) -> bool {
+    body.match_indices(name).any(|(at, _)| {
+        let next = body[at + name.len()..].chars().next();
+        !next.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '$')
+    })
+}
 
 /// The private helpers `body` uses, so a strict `noUnusedLocals` build has none unused.
 fn helpers(body: &str) -> String {
     const HELPERS: [(&str, &str); 10] = [
         ("$compareDateTimes", COMPARE_DATE_TIMES),
         ("$compareDecimals", COMPARE_DECIMALS),
-        ("$wholeAmount", WHOLE_AMOUNT),
+        ("$written", WRITTEN),
         (
             "$invalidValue",
             "function $invalidValue(type: string, reason: string): Result<never, InvalidValue> {\n  return { ok: false, error: { kind: \"InvalidValue\", type, reason } };\n}\n\n",
@@ -557,11 +564,11 @@ fn helpers(body: &str) -> String {
     let mut out = String::new();
     for (name, text) in HELPERS {
         // `$invalidValue` is also used by the helpers that read a column.
-        let used = body.contains(name)
+        let used = names(body, name)
             || (name == "$invalidValue"
                 && ["$int", "$string", "$boolean"]
                     .iter()
-                    .any(|h| body.contains(h)));
+                    .any(|h| names(body, h)));
         if used {
             out.push_str(text);
         }
@@ -1748,8 +1755,9 @@ fn lit_ts(lit: &super::ir::Lit, ty: &FieldType) -> String {
         (super::ir::Lit::Enum { value, .. }, _) => string_literal(&value.wire),
         (super::ir::Lit::Bool(b), _) => b.to_string(),
         (super::ir::Lit::Int(n), FieldType::Scalar(s @ (Scalar::Money | Scalar::Decimal))) => {
-            format!("$wholeAmount({}, {n})", s.name())
+            format!("$written({}, \"{n}\")", s.name())
         }
+        (super::ir::Lit::Int(n), FieldType::Id(id)) => format!("$written({id}, {n})"),
         (super::ir::Lit::Int(n), _) => n.to_string(),
     }
 }
@@ -1894,10 +1902,10 @@ fn expr(
             };
             let ((l, l_value), (r, r_value)) = (at(left), at(right));
             let holds = match left.scalar() {
-                Scalar::DateTime => {
+                Some(Scalar::DateTime) => {
                     format!("$compareDateTimes({l_value}, {r_value}) {} 0", cmp(op))
                 }
-                Scalar::Money | Scalar::Decimal => {
+                Some(Scalar::Money | Scalar::Decimal) => {
                     format!("$compareDecimals({l_value}, {r_value}) {} 0", cmp(op))
                 }
                 _ => format!("{l_value} {} {r_value}", cmp(op)),

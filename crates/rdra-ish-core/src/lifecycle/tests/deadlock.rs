@@ -545,3 +545,147 @@ transitions(Delete, Account.status, (registered, allocated) -> deleted)
     let declared = derive_src(&src("status: Enum(free, used) @default(free) @end(free)"));
     assert!(deadlocks(&declared.diags).is_empty());
 }
+
+/// Each Acquire takes the next token, so a Lock is stuck at `free` only where the token
+/// reached the top of the Int range: a number the bound lacks, not a missing way out.
+const LOCK: &str = r#"
+entity Lock "ロック" { id: Int @pk  state: Enum(free, held) @default(free)  token: Int @default(0) }
+usecase Open "開設"
+usecase Acquire "取得"
+usecase Release "解放"
+creates(Open, Lock)
+updates(Acquire, Lock)
+updates(Release, Lock)
+transitions(Acquire, Lock.state, free -> held)
+transitions(Release, Lock.state, held -> free)
+sets(Acquire, Lock.token == Lock.token + 1)
+"#;
+
+/// Expire waits until the time is past `until`, and the clock stops at the top of the range.
+const LEASE: &str = r#"
+entity Lease "リース" { id: Int @pk  state: Enum(live, expired) @default(live)  until: DateTime }
+usecase Grant "付与"
+usecase Expire "失効"
+creates(Grant, Lease)
+chooses(Grant, Lease.until)
+transitions(Expire, Lease.state, live -> expired)
+condition Past "期限切れ"
+holds(Past, Lease.until < now)
+applies_to(Past, Expire)
+"#;
+
+/// Expire waits for the fixed grace of 3 to end, which the range holds, on a lease the caller
+/// opened as blocked: no later time or larger number opens it.
+const BLOCKED_LEASE: &str = r#"
+entity Lease "リース" { id: Int @pk  state: Enum(live, expired) @default(live)  until: DateTime  held: Bool @default(true) }
+usecase Grant "付与"
+usecase Expire "失効"
+creates(Grant, Lease)
+chooses(Grant, Lease.until)
+transitions(Expire, Lease.state, live -> expired)
+condition Past "期限切れ"
+holds(Past, Lease.until < now, Lease.held == false)
+applies_to(Past, Expire)
+"#;
+
+fn deadlocks_at_one_row(src: &str) -> Vec<(Severity, String)> {
+    let report = super::super::derive_states(&model_from(src), &Scope::ALL, Caps::for_instances(1));
+    (deadlocks(&report.diags).into_iter())
+        .map(|d| (d.severity(), d.to_string()))
+        .collect()
+}
+
+/// Credit adds the amount to a balance that may be at the top of the range already.
+const CREDIT: &str = r#"
+entity Account "口座" { id: Int @pk  balance: Int }
+entity Transfer "振込" { id: Int @pk  state: Enum(sent, posted) @default(sent)  amount: Int }
+relate(Transfer, Account, N:1)
+usecase Open "開設"
+usecase Send "送金"
+usecase Credit "入金"
+creates(Open, Account)
+chooses(Open, Account.balance)
+creates(Send, Transfer)
+chooses(Send, Transfer.amount)
+updates(Credit, Account)
+transitions(Credit, Transfer.state, sent -> posted)
+sets(Credit, Account.balance == Account.balance + Transfer.amount)
+"#;
+
+#[test]
+fn a_way_out_blocked_only_by_the_int_range_is_a_warning() {
+    for (src, stuck) in [
+        (CREDIT, "Transfer#1 stays at state = sent forever; Credit"),
+        (LOCK, "Lock#1 stays at state = free forever; Acquire"),
+        (LEASE, "Lease#1 stays at state = live forever; Expire"),
+    ] {
+        let text = format!(
+            "deadlock at the bound: {stuck} needs a number above 5, the top of the Int bound"
+        );
+        assert_eq!(deadlocks_at_one_row(src), [(Severity::Warning, text)]);
+    }
+}
+
+#[test]
+fn a_way_out_no_larger_number_opens_stays_an_error() {
+    let found = deadlocks_at_one_row(BLOCKED_LEASE);
+    assert!(matches!(&found[..], [(Severity::Error, _)]), "{found:?}");
+}
+
+#[test]
+fn both_engines_find_the_int_range_deadlock_at_the_same_severity() {
+    let bounds = Bounds::uniform(std::num::NonZeroU8::MIN, 2);
+    let lock =
+        (LOCK.replace("Lock", "Order")).replace("@default(free)", "@default(free) @end(held)");
+    check_open(&lock, bounds.clone(), Severity::Warning, "Release");
+    let credit = CREDIT.replace("Transfer", "Order");
+    check_open(&credit, bounds, Severity::Warning, "Send");
+}
+
+/// Another reviewer than the author approves, and at one Reviewer row the author is the only
+/// one: Hire would bring another, had it a slot.
+const FOUR_EYES: &str = r#"
+entity Reviewer "査読者" { id: Int @pk }
+entity Order "稟議" { id: Int @pk  status: Enum(open, passed) @default(open)  author_id: Int }
+relate(Order, Reviewer, N:1).role(author).key(author_id)
+relate(Order, Reviewer, N:1).optional().role(approver)
+usecase Hire "採用"
+usecase Draft "起案"
+usecase Pass "承認"
+creates(Hire, Reviewer)
+creates(Draft, Order)
+transitions(Pass, Order.status, open -> passed)
+links(Pass, Order, Reviewer).role(approver)
+condition Another "起案者以外"
+holds(Another, Reviewer.id != Order.author_id)
+applies_to(Another, Pass)
+"#;
+
+#[test]
+fn a_way_out_that_needs_one_more_row_is_at_the_bound() {
+    let text = "deadlock at the bound: Order#1 stays at status = open forever; Pass needs another Reviewer, and Hire needs a free Reviewer slot within the instance bound";
+    assert_eq!(
+        deadlocks_at_one_row(FOUR_EYES),
+        [(Severity::Warning, text.to_string())]
+    );
+    // The MDD reader leaves a cone where a use case never runs to the BFS, so an order with no
+    // author gives Pass a state to run in.
+    let src = (FOUR_EYES.replace("author_id: Int }", "author_id: Int @null }"))
+        .replace("N:1).role(author)", "N:1).optional().role(author)")
+        .replace(
+            "creates(Draft, Order)",
+            "creates(Draft, Order)\nlinks(Draft, Order, Reviewer).role(author)\nusecase Import \"取込\"\ncreates(Import, Order)",
+        );
+    let one = Bounds::uniform(std::num::NonZeroU8::MIN, 5);
+    check_open(&src, one, Severity::Warning, "Draft");
+}
+
+/// With no use case that creates a Reviewer, no bound brings another one.
+#[test]
+fn a_way_out_that_needs_a_row_nothing_creates_stays_an_error() {
+    let src = FOUR_EYES
+        .replace("usecase Hire \"採用\"\n", "")
+        .replace("creates(Hire, Reviewer)\n", "");
+    let found = deadlocks_at_one_row(&src);
+    assert!(matches!(&found[..], [(Severity::Error, _)]), "{found:?}");
+}

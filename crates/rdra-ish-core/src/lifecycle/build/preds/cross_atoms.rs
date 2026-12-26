@@ -88,6 +88,11 @@ impl Builder<'_> {
                 };
                 self.eq_atom(column.entity, at, &column.column, value, site)
             }
+            // The body binds the row; nothing more is asked of it.
+            CrossEntityCondition::Row { entity } => match at_of(binding, *entity) {
+                Some(_) => Pred::True,
+                None => Pred::False,
+            },
             CrossEntityCondition::Mark { entity, mark } => {
                 let Some(at) = at_of(binding, *entity) else {
                     return Pred::False;
@@ -120,6 +125,10 @@ impl Builder<'_> {
                         let Some(rat) = at_of(binding, rc.entity) else {
                             return Pred::False;
                         };
+                        let lhs = (prop.lhs.entity, prop.lhs.column.as_str(), lat);
+                        if let Some(keys) = self.keys_cmp(lhs, op, (rc.entity, &rc.column, rat)) {
+                            return keys;
+                        }
                         let l = self.read_slot(prop.lhs.entity, &prop.lhs.column, lat, site);
                         let r = self.read_slot(rc.entity, &rc.column, rat, site);
                         match (l, r) {

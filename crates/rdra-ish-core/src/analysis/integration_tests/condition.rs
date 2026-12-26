@@ -1,6 +1,6 @@
 use crate::analysis::{condition_body_display, condition_edges};
 use crate::diagnostics::RdraError;
-use crate::model::{CombinesTarget, NodeRef, RelKind, SemanticModel};
+use crate::model::{CombinesTarget, CrossEntityCondition, NodeRef, RelKind, SemanticModel};
 use rdra_ish_syntax::parse;
 
 fn build(src: &str) -> (SemanticModel, Vec<crate::Diagnostic>) {
@@ -293,8 +293,24 @@ fn body_values_are_checked_against_the_column() {
     );
 }
 
+/// A bare entity stands for its row, for the `.none` and `.has` that hang off it.
 #[test]
-fn holds_needs_a_comparison_after_the_condition() {
+fn a_bare_entity_in_a_holds_body_reads_its_row() {
+    let (model, diags) = with("condition C \"C\"\nholds(C, Appointment).none(Payment)\n");
+    assert!(errors(&diags).is_empty(), "{diags:?}");
+    let (_, c) = (model.conditions.iter())
+        .find(|(_, c)| c.id == "C")
+        .expect("C");
+    let body = c.body.as_ref().expect("a body");
+    assert!(
+        matches!(&body.conds[..], [CrossEntityCondition::Row { entity }] if model.entities[*entity].id == "Appointment"),
+        "{body:?}"
+    );
+    assert_eq!(body.quantifiers.len(), 1);
+}
+
+#[test]
+fn holds_needs_a_comparison_or_an_entity_after_the_condition() {
     let (_, diags) = with("condition C \"C\"\nholds(C)\n");
     assert!(
         errors(&diags)
@@ -313,7 +329,7 @@ fn holds_needs_a_comparison_after_the_condition() {
             && arity.contains("an entity the guarded use case writes"),
         "a body of only `.none` says a comparison comes first: {arity}"
     );
-    let (_, diags) = with("condition C \"C\"\nholds(C, Payment)\n");
+    let (_, diags) = with("condition C \"C\"\nusecase Other \"別\"\nholds(C, Other)\n");
     assert!(
         errors(&diags)
             .iter()

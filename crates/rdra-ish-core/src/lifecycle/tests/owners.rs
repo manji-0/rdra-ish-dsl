@@ -946,6 +946,60 @@ fn a_property_reads_a_key_columns_null() {
     assert!(!unsupported_key(&d), "{:?}", d.diags);
 }
 
+/// `Order.first_id` is mandatory and `second_id` optional, both keys to User, so the two owner
+/// vars number a User differently. `Take` links the second user under `rule`.
+fn two_keys(rule: &str, rest: &str) -> Derived {
+    derive_scoped(
+        &model_from(&format!(
+            r#"
+entity User "利用者" {{ id: Int @pk }}
+entity Order "注文" {{ id: Int @pk  first_id: Int  second_id: Int @null }}
+relate(Order, User, N:1).role(first).key(first_id)
+relate(Order, User, N:1).optional().role(second).key(second_id)
+usecase Join "登録"
+usecase Place "注文する"
+usecase Take "担当"
+creates(Join, User)
+creates(Place, Order)
+links(Take, Order, User).role(second)
+condition Rule "条件"
+holds(Rule, {rule})
+applies_to(Rule, Take)
+{rest}
+"#
+        )),
+        Bounds::VERIFY,
+        &Scope::ALL,
+    )
+}
+
+#[test]
+fn two_keys_to_one_parent_compare_by_the_row_they_name() {
+    let rules = "forbidden(Order, Order.second_id == Order.first_id)\n\
+                 forbidden(Order, Order.first_id != Order.second_id, Order.second_id != null)";
+    for (guard, same, other) in [
+        ("User.id != Order.first_id", false, true),
+        ("Order.first_id == User.id", true, false),
+    ] {
+        let d = two_keys(guard, rules);
+        assert_eq!(violated_rule(&d, "Forbidden_Order_0"), same, "{guard}");
+        assert_eq!(violated_rule(&d, "Forbidden_Order_1"), other, "{guard}");
+    }
+}
+
+/// An unlinked key is null: it equals no key, and so differs from every one.
+#[test]
+fn an_unlinked_key_differs_from_every_key() {
+    let never = "Order.first_id == User.id, Order.first_id != User.id";
+    let d = two_keys(
+        never,
+        "forbidden(Order, Order.second_id == Order.first_id)\n\
+         forbidden(Order, Order.second_id != Order.first_id)",
+    );
+    assert!(!violated_rule(&d, "Forbidden_Order_0"), "{:?}", d.diags);
+    assert!(violated_rule(&d, "Forbidden_Order_1"), "{:?}", d.diags);
+}
+
 /// A tree: a key from an entity to itself. A created row is a root and an update keeps the
 /// row's key, so a row is no parent of its own for being written: the minimum of one child
 /// fails, and a flag may be set on a root. `links` binds any present row.

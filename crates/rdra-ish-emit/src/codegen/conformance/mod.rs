@@ -18,7 +18,7 @@ pub mod replay;
 pub use mutants::{mutants, Mutant, MutantKind, Mutants};
 
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use rdra_ish_core::lifecycle::{
     ActId, ActionOrigin, Bounds, CallCones, CallRules, Domain, EntId, Param, ParamRole, State,
@@ -31,7 +31,7 @@ use super::actions::reads_a_mark;
 use super::ir::{
     AddedRow, Amount, Arg, ArgCheck, CallerDecl, CapabilityDecl, Ceiling, ContractDecl,
     DomainModel, EntryDecl, Expr, Field, FieldType, FnDecl, InputType, OutKind, PortArg, PortDecl,
-    PortEntity, PortEvent, PortInput, PortMethod, PortRun, Scalar, Track,
+    PortEntity, PortEvent, PortInput, PortMethod, PortRun, RowIds, Scalar, Track,
 };
 use super::snake;
 use super::{type_ident, CodegenError, Names};
@@ -123,6 +123,11 @@ pub(super) fn port(
             .filter(|x| model.entities[x.entity].primary_key.contains(&x.column))
             .map(|x| model.use_cases[x.origin].id.clone())
             .collect();
+        let first = port.entities.len() * ID_BAND + 1;
+        let ids = match written_id(domain, entity, &key) {
+            Ok(Some(n)) => RowIds::Written(n),
+            _ => RowIds::From(first as i64),
+        };
         port.entities.push(PortEntity {
             entity: entity.clone(),
             field: snake(entity),
@@ -131,6 +136,7 @@ pub(super) fn port(
             columns,
             tracked,
             key_given_in,
+            ids,
         });
     }
     let mut counted = BTreeSet::new();
@@ -561,6 +567,56 @@ fn moves_key<'d>(
     })
 }
 
+/// The number every use case that creates a row of `entity` writes to its one-column `key`, as in
+/// `sets(Open, Ledger.id == 1)`; why the traces cannot name the rows when they do not all write
+/// the same one.
+fn written_id(
+    domain: &DomainModel,
+    entity: &str,
+    key: &super::ir::RowKey,
+) -> Result<Option<i64>, String> {
+    let Some(column) = key.column() else {
+        return Ok(None);
+    };
+    let mut given: BTreeMap<Option<i64>, &str> = BTreeMap::new();
+    for f in &domain.fns {
+        for o in &f.outputs {
+            let OutKind::Row { fields, .. } = &o.kind else {
+                continue;
+            };
+            let id = fields
+                .iter()
+                .find(|(t, _)| t.wire == column.wire && t.ty == column.ty);
+            match id.map(|(_, a)| a) {
+                Some(super::ir::Assigned::Lit {
+                    lit: super::ir::Lit::Int(n),
+                    ..
+                }) => given.insert(Some(*n), &f.usecase),
+                Some(super::ir::Assigned::Input { .. }) => given.insert(None, &f.usecase),
+                _ => None,
+            };
+        }
+    }
+    let mut each = given.iter();
+    match (each.next(), each.next()) {
+        (Some((id, _)), None) => Ok(*id),
+        (Some((_, a)), Some((_, b))) => Err(format!(
+            "{a} and {b} give {entity}.{} differently: a use case that writes a number to a key needs every other one that creates the entity to write the same number",
+            column.wire
+        )),
+        (None, _) => Ok(None),
+    }
+}
+
+/// Refuses the harness for a model with an entity whose rows the traces cannot name
+/// ([`written_id`]).
+pub(super) fn names_every_row(domain: &DomainModel, port: &PortDecl) -> Result<(), CodegenError> {
+    for e in &port.entities {
+        written_id(domain, &e.entity, &e.key).map_err(CodegenError::Conformance)?;
+    }
+    Ok(())
+}
+
 /// The id types a call's argument `a` holds: its own, or an event's.
 pub(super) fn id_types<'d>(domain: &'d DomainModel, a: &PortArg<'d>) -> Vec<&'d str> {
     match a {
@@ -664,17 +720,21 @@ pub struct Guarded {
     pub row: String,
 }
 
-/// The bounds the traces explore: `Bounds::STATES`, and two rows of an entity with a key to
+/// The bounds the traces explore: those of the `check` run, and at least two rows of an entity with a key to
 /// itself. With one row its parent is always the row itself, so a service that writes a row's
 /// own id as its parent would pass. Two rows also of an entity a call creates several rows of
 /// (`creates(..).many()`), and of its other parents, which the rows may
 /// have to differ on.
-pub fn trace_bounds(model: &SemanticModel) -> Bounds {
-    let mut bounds = Bounds::STATES;
+pub fn trace_bounds(model: &SemanticModel, checked: &Bounds) -> Bounds {
+    let mut bounds = checked.clone();
+    let mut two = |id: &str| {
+        let slots = checked.per_entity.get(id).unwrap_or(&checked.instances);
+        let slots = Bounds::VERIFY.instances.max(*slots);
+        bounds.per_entity.insert(id.to_string(), slots);
+    };
     for (_, fk) in model.foreign_keys() {
         if fk.parent == fk.child {
-            let id = model.entities[fk.child].id.clone();
-            bounds.per_entity.insert(id, Bounds::VERIFY.instances);
+            two(&model.entities[fk.child].id);
         }
         for (from, _) in model.many_creates.iter().filter(|(_, c)| *c == fk.child) {
             // The parent the call creates may stay one row: it has the rows of the one call.
@@ -683,8 +743,7 @@ pub fn trace_bounds(model: &SemanticModel) -> Bounds {
             });
             for entity in [Some(fk.child), (!created).then_some(fk.parent)] {
                 let Some(entity) = entity else { continue };
-                let id = model.entities[entity].id.clone();
-                bounds.per_entity.insert(id, Bounds::VERIFY.instances);
+                two(&model.entities[entity].id);
             }
         }
     }
@@ -969,21 +1028,22 @@ fn walk_fault(fault: WalkFault) -> CodegenError {
     CodegenError::Conformance(format!("{fault} (a bug in rdra-ish)"))
 }
 
-/// The traces of `domain`'s port at [`trace_bounds`]: the patterns of each printed use case,
+/// The traces of `domain`'s port at the [`trace_bounds`] of `checked`: the patterns of each printed use case,
 /// from a BFS of its cone that stops at `cap` states, along a walk of the whole system.
 /// `header` lines go after the format line.
 pub fn traces(
     model: &SemanticModel,
     domain: &DomainModel,
+    checked: &Bounds,
     cap: usize,
     header: &[String],
 ) -> Result<Traces, CodegenError> {
-    let bounds = trace_bounds(model);
+    let bounds = trace_bounds(model, checked);
     let out = traces_at(model, domain, cap, header, &bounds)?;
-    if !out.complete && bounds != Bounds::STATES {
+    if !out.complete && bounds != *checked {
         // A second row of those entities is worth less than the refused calls, which only a
         // complete run can name.
-        let one = traces_at(model, domain, cap, header, &Bounds::STATES)?;
+        let one = traces_at(model, domain, cap, header, checked)?;
         if one.complete {
             return Ok(one);
         }
@@ -1221,15 +1281,11 @@ fn joined(args: &[String]) -> String {
 /// names a row that does not exist.
 pub(super) const ID_BAND: usize = 100;
 
-/// The text of the id of `entity`'s row at `slot`: `k * ID_BAND + slot + 1` for the port's
-/// entity `k`, in every id type the harness parses.
-fn row_id(domain: &DomainModel, entity: &str, slot: usize) -> String {
-    let k = domain
-        .port
-        .as_ref()
-        .and_then(|p| p.entities.iter().position(|x| x.entity == entity))
-        .unwrap_or(0);
-    (k * ID_BAND + slot + 1).to_string()
+/// The ids the traces give the rows of `entity`, in every id type the harness parses.
+fn row_ids(domain: &DomainModel, entity: &str) -> RowIds {
+    (domain.port.iter().flat_map(|p| &p.entities))
+        .find(|x| x.entity == entity)
+        .map_or(RowIds::From(1), |x| x.ids)
 }
 
 /// The text of the id of the first row of the entity whose id type is `ty`.
@@ -1240,20 +1296,20 @@ fn first_id(domain: &DomainModel, ty: &str) -> String {
         .and_then(|p| p.entities.iter().find(|x| x.key.ty == ty))
         .map(|x| x.entity.clone())
         .unwrap_or_default();
-    row_id(domain, &entity, 0)
+    row_ids(domain, &entity).at(0).to_string()
 }
 
 struct Cx<'a> {
     model: &'a SemanticModel,
     ts: &'a TransitionSystem,
     domain: &'a DomainModel,
-    /// Per entity of the system, the id of its first row ([`row_id`]).
-    bands: Vec<usize>,
+    /// Per entity of the system, the ids of its rows.
+    ids: Vec<RowIds>,
     /// Per column of a port entity, `(entity, column)`: whether the system tracks its value,
     /// and whether it tracks whether it is null.
     tracked: std::collections::HashMap<(String, String), (bool, bool)>,
     /// Per entity of the system, the text of each slot's id, for a case whose ids are not
-    /// the slots' ([`replay`]); empty for the traces, whose ids are [`row_id`]'s.
+    /// the slots' ([`replay`]); empty for the traces, whose ids are [`Cx::ids`]'.
     rename: Vec<Vec<Option<String>>>,
     /// The key each deleted row of the trace being written had: a state keeps no column of a
     /// deleted row, and a run mark or a raise may name it still.
@@ -1262,14 +1318,7 @@ struct Cx<'a> {
 
 impl<'a> Cx<'a> {
     fn new(model: &'a SemanticModel, ts: &'a TransitionSystem, domain: &'a DomainModel) -> Self {
-        let bands = ts
-            .entity_ids()
-            .map(|e| {
-                row_id(domain, &ts.entity(e).id, 0)
-                    .parse::<usize>()
-                    .expect("an id is a number")
-            })
-            .collect();
+        let ids = (ts.entity_ids().map(|e| row_ids(domain, &ts.entity(e).id))).collect();
         let mut tracked = std::collections::HashMap::new();
         for p in domain.port.iter().flat_map(|p| &p.entities) {
             let Some(e) = ts.entity_ids().find(|e| ts.entity(*e).id == p.entity) else {
@@ -1289,7 +1338,7 @@ impl<'a> Cx<'a> {
             model,
             ts,
             domain,
-            bands,
+            ids,
             tracked,
             rename: Vec::new(),
             deleted: RefCell::default(),
@@ -1338,7 +1387,7 @@ impl<'a> Cx<'a> {
             FieldType::Scalar(Scalar::Int | Scalar::String | Scalar::Money | Scalar::Decimal)
                 if !tracked =>
             {
-                (self.bands[e.index()] + slot).to_string()
+                self.ids[e.index()].at(slot).to_string()
             }
             _ => self.concrete(e, slot, field, false, state),
         }
@@ -1371,10 +1420,10 @@ impl<'a> Cx<'a> {
         }
     }
 
-    /// The text of the id of entity `e`'s row at `slot` ([`row_id`]).
+    /// The text of the id of entity `e`'s row at `slot`.
     fn id(&self, e: EntId, slot: usize) -> String {
         match self.rename.get(e.index()) {
-            None => (self.bands[e.index()] + slot).to_string(),
+            None => self.ids[e.index()].at(slot).to_string(),
             Some(names) => names
                 .get(slot)
                 .cloned()
@@ -1524,7 +1573,7 @@ impl<'a> Cx<'a> {
                     .iter()
                     .position(|p| self.ts.entity(p.entity).id == field.entity)
                     .map_or_else(
-                        || row_id(self.domain, &field.entity, 0),
+                        || row_ids(self.domain, &field.entity).at(0).to_string(),
                         |p| key(act.params[p].entity, usize::from(params[p])),
                     )
             })

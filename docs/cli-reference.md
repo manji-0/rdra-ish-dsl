@@ -101,7 +101,8 @@ kind to this table.
 reports every other finding itself.
 
 The generators that explore the lifecycle (`codegen`, `next`, `diagram --kind state`,
-`export --kind tla`) explore it at `check`'s default caps. With `memory` under `[check]`, one that passes
+`export --kind tla`) explore it as `check` with no flag does: with `instances` under `[check]`, and at
+`check`'s default caps. With `memory` under `[check]`, one that passes
 that [limit](#memory-limit) ends with an error and writes nothing.
 
 `diagram --kind state` and `export --kind tla` keep what the exploration found under the user's
@@ -241,8 +242,8 @@ error[Deadlock_Order_status_paid]: deadlock: Order#1 stays at status = paid fore
   says the guards never hold together.
 - `Deadlock_*` (error): an instance at a state with a way out that no path takes. It lists
   each way out with what blocks it, and a shortest path into the state. When a way out lacks
-  only a free slot of an entity it creates, the bound blocks it, not the model: it is the
-  warning `deadlock at the bound`.
+  only a free slot of an entity it creates, or a number past the top of the Int range, the
+  bound blocks it, not the model: it is the warning `deadlock at the bound`.
 
 A cone stopped at a cap leaves these undecided. Each is listed under `not checked:`
 (`state E.col = v is not decided: ...`, `whether Pay_2 can run is not decided: ...`, `whether
@@ -1278,11 +1279,12 @@ rdra-ish verify model/ --instance-count 1 --instances Loan=3 --instances Room=3
 ```
 
 - `check`, `states`, `verify`, and `export --kind tla` take the flag. `instances` under
-  `[check]` sets it for `check` and `states`; under `[verify]`, for `verify` and `export --kind
+  `[check]` sets it for `check`, `states` and the generators; under `[verify]`, for `verify` and `export --kind
   tla`. A flag replaces the table's count of its entity and keeps the others. An id that names
   no entity is an error that lists the entity ids.
-- The generators (`codegen`, `next`, and the lifecycle gate of the outputs) run at one slot
-  per entity and read neither table.
+- The generators (`codegen`, `next`, and the lifecycle gate of the outputs) take no flag. They
+  run as `check` with no flag does, so a model that needs two rows of an entity, such as an
+  approval by two people, needs the table under `[check]`. So does the language server.
 - The `bounds:` and final lines name each count: `OK: no errors within 2 instances per entity
   (Loan=4), Int 0..5`. The TLA+ module's header names them, and the entity's id set is
   `Loan_Ids == 1..4`. The largest count sets the default `--max-patterns`.
@@ -3233,11 +3235,12 @@ rename, completion, hover, signature help, document and workspace symbols, forma
   the table's line of `rdra.toml` (a comment-only edit shows it too; `check --code` decides).
 - A key's role is a symbol: see [Which key a join follows](./language-reference.md#which-key-a-join-follows).
 - After each analysis of a model that loads, it runs the lifecycle exploration of `check` in
-  the background, at one instance per entity, one cone at a time on one thread, within a
+  the background, at one instance per entity and `instances` under `[check]`, one cone at a time on one thread, within a
   time budget and a memory limit. Each finding is a diagnostic at the declaration it is
   about: a violated rule or a `Vacuous_` warning at the rule, a use case that never runs at
   the use case, and a deadlock or an unreachable state at the entity. Its source is
-  `rdra-ish check (1 instance)` and its code is the name `check` prints. A cone that stopped
+  `rdra-ish check (1 instance)`, with the table's counts when there is one (`1 instance,
+  Approval=2`), and its code is the name `check` prints. A cone that stopped
   at the budget or the limit, and each finding it left undecided, is information. Each
   invariant, `forbidden`, and `after(..).assert` gets a code lens: `check: ok (1 instance)`,
   `check: violated (1 instance)`, or `check: not decided (1 instance)`. `verify` explores two

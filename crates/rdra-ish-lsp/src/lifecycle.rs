@@ -7,7 +7,7 @@
 //! its outcome. A cone the budget or the limit stopped is information, not an error.
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -26,9 +26,15 @@ use tower_lsp::lsp_types::{
 
 use crate::convert::span_to_range;
 
-/// Where the findings come from, as the editor shows it: they hold at one instance per entity,
-/// which `verify` (two instances) may not confirm.
-pub const SOURCE: &str = "rdra-ish check (1 instance)";
+/// The rows the findings hold for, as the editor shows them: one of each entity, which `verify`
+/// (two) may not confirm, and the counts of `instances` under `[check]`.
+fn rows(bounds: &Bounds) -> String {
+    let mut out = "1 instance".to_string();
+    for (entity, n) in &bounds.per_entity {
+        out.push_str(&format!(", {entity}={n}"));
+    }
+    out
+}
 
 /// `lifecycleCheck` in the initialization options or in the `rdra-ish` settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,10 +91,10 @@ impl Settings {
         value.get("rdra-ish").unwrap_or(value).get("lifecycleCheck")
     }
 
-    /// The caps of a run that starts now: `check`'s defaults at one instance, charged to one
+    /// The caps of a run that starts now: `check`'s defaults at `bounds`, charged to one
     /// pool of `memory` for the server's life, and stopped at the budget.
-    fn caps(&self) -> Caps {
-        Caps::for_instances(1)
+    fn caps(&self, bounds: &Bounds) -> Caps {
+        Caps::for_instances(bounds.most().get().into())
             .charged_to(pool(self.memory))
             .until(Instant::now() + self.budget)
     }
@@ -115,6 +121,8 @@ fn pool(limit: MemorySize) -> &'static MemoryPool {
 pub struct Findings {
     pub diagnostics: BTreeMap<PathBuf, Vec<Diagnostic>>,
     pub lenses: BTreeMap<PathBuf, Vec<RuleLens>>,
+    /// The rows the run had ([`rows`]).
+    rows: String,
 }
 
 /// The outcome of the checks declared on one line.
@@ -124,8 +132,16 @@ pub struct RuleLens {
     pub outcome: CheckOutcome,
 }
 
+impl Findings {
+    /// The code lenses of `source`.
+    pub fn code_lenses(&self, source: &Path) -> impl Iterator<Item = CodeLens> + '_ {
+        let lenses = self.lenses.get(source).into_iter().flatten();
+        lenses.map(|l| l.to_code_lens(&self.rows))
+    }
+}
+
 impl RuleLens {
-    pub fn to_code_lens(&self) -> CodeLens {
+    fn to_code_lens(&self, rows: &str) -> CodeLens {
         let word = match self.outcome {
             CheckOutcome::Holds => "ok",
             CheckOutcome::Violated => "violated",
@@ -134,7 +150,7 @@ impl RuleLens {
         CodeLens {
             range: self.range,
             command: Some(Command {
-                title: format!("check: {word} (1 instance)"),
+                title: format!("check: {word} ({rows})"),
                 command: String::new(),
                 arguments: None,
             }),
@@ -143,16 +159,21 @@ impl RuleLens {
     }
 }
 
-/// Runs `check`'s exploration of `analysis` under `settings` and places what it finds.
-pub fn check(analysis: &WorkspaceAnalysis, settings: &Settings) -> Findings {
-    let caps = settings.caps();
+/// Runs `check`'s exploration of `analysis` at `bounds` under `settings` and places what it
+/// finds.
+pub fn check(analysis: &WorkspaceAnalysis, bounds: &Bounds, settings: &Settings) -> Findings {
+    let caps = settings.caps(bounds);
     let checked =
-        one_at_a_time(|| derive_states_checked(&analysis.model, &Scope::ALL, Bounds::STATES, caps));
+        one_at_a_time(|| derive_states_checked(&analysis.model, &Scope::ALL, bounds.clone(), caps));
+    let source = format!("rdra-ish check ({})", rows(bounds));
     let place = Placer {
         analysis,
         ts: &checked.ts,
     };
-    let mut findings = Findings::default();
+    let mut findings = Findings {
+        rows: rows(bounds),
+        ..Findings::default()
+    };
 
     // Each finding once: the report holds those of the build and the verdicts, each view those
     // that name its entity, and a finding on two entities is on two views. A finding that
@@ -203,7 +224,7 @@ pub fn check(analysis: &WorkspaceAnalysis, settings: &Settings) -> Findings {
                 range,
                 severity: Some(severity),
                 code: Some(NumberOrString::String(name)),
-                source: Some(SOURCE.to_string()),
+                source: Some(source.clone()),
                 message,
                 ..Default::default()
             },
@@ -218,7 +239,7 @@ pub fn check(analysis: &WorkspaceAnalysis, settings: &Settings) -> Findings {
             Diagnostic {
                 range,
                 severity: Some(DiagnosticSeverity::INFORMATION),
-                source: Some(SOURCE.to_string()),
+                source: Some(source.clone()),
                 message: undecided.to_string(),
                 ..Default::default()
             },

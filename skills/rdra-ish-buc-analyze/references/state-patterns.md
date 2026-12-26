@@ -146,7 +146,7 @@ line per use case step with the rows it binds, and the values it changed.
 |---|---|---|
 | `error[Witness_<E>_<col>_<v>]` | No sequence of use cases reaches the state | Add the `creates`, arm, or condition that enters it, or drop the state |
 | `error[Deadlock_<E>_<col>_<v>]` | An instance reaches a state with a way out and never leaves | Read `leaves` and `guard:`; fix the guard or add the use case. If staying is right, `@end(<v>)` on the column |
-| `warning[Deadlock_...]: deadlock at the bound` | The way out needs a free slot of an entity it creates | Check at two instances with `verify` |
+| `warning[Deadlock_...]: deadlock at the bound` | The way out needs a free slot of an entity it creates, or a number above the Int range | A free slot: check at two instances with `verify`. A number (a counter or `now` at the top): nothing to fix |
 | `warning[Runs_<UC>]` | The use case never runs; `needs:` or `guard:` says why | Fix the guard or the missing row, or remove the use case |
 | `warning[Vacuous_<rule>]` | The rule, `after`, or property holds and says nothing: no reachable state meets its premise | Fix a typo or a state no use case enters |
 | `error[<rule>]` with a counterexample | A reachable state breaks the rule | Follow the steps: add the missing `sets` or arm, or fix the rule |

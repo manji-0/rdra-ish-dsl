@@ -787,6 +787,12 @@ pub(crate) enum Scan {
     /// In some state every pre-guard holds and every param but these `New` ones finds a slot:
     /// the instance bound leaves them none there.
     Crowded(Vec<usize>),
+    /// In some state only the Int range closes a deadlock's way out: a sum passes its top, or
+    /// no larger number, or later time, is left for a comparison.
+    OutOfRange,
+    /// In some state a deadlock's way out runs once this action creates one more row, and the
+    /// instance bound leaves these `New` params of it no slot.
+    CrowdedBefore(ActId, Vec<usize>),
 }
 
 /// The checks with a reported violation, as a bit per check name. Checks are numbered

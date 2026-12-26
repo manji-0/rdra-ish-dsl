@@ -377,6 +377,18 @@ pub(crate) fn compare(lhs: &Operand, op: CmpOp, rhs: &Operand) -> bool {
             _ => false,
         };
     }
+    // Two owners: the rows they name, since an optional one numbers its rows one higher.
+    if let (
+        Operand::Value(a, Some(l @ Domain::Instance { .. })),
+        Operand::Value(b, Some(r @ Domain::Instance { .. })),
+    ) = (lhs, rhs)
+    {
+        return match op {
+            CmpOp::Eq => l.slot(*a) == r.slot(*b),
+            CmpOp::Ne => l.slot(*a) != r.slot(*b),
+            _ => false,
+        };
+    }
     fn numeric_domain<'d>(o: &Operand<'d>) -> Option<&'d Domain> {
         match o {
             Operand::Value(_, d) => d.filter(|d| d.is_numeric()),

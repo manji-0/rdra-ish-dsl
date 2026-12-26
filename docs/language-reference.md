@@ -1342,6 +1342,15 @@ applies_to(CanRefresh, StartRefresh)
 - An `after(UC).assert` atom on a braced entity reads the row the guard joins, through the
   entity before the brace.
 
+**Bare entities.** An entity in place of a comparison reads its row and asks nothing of its
+columns, for a body that is about the related rows alone:
+
+```rdra
+condition Free "予約のない席"
+holds(Free, Seat).none(Reservation.status == held)
+applies_to(Free, Reserve)
+```
+
 **Quantified bodies.** A body may end in `.has(Related.col == v)` or `.none(Related.col == v)`:
 some, or no, related row matches. A bare entity, `.has(Related)` / `.none(Related)`, reads only
 the link. The rows are the present rows of the related entity that a relate links to each
@@ -1457,10 +1466,12 @@ cardinality drives the ER notation and the key graph that transaction inference 
   parent key column in order, of the same type. They keep their names, take the key's
   nullability and (single-column `1:1`) uniqueness, and are the key in every output; in the
   lifecycle they are the owner, not a state column. A rule, a condition or a property reads an
-  adopted column as null or present only: null exactly where an optional key is unlinked, and
-  never on a mandatory one. A comparison of it with a value, another
-  column or an Int is `UnsupportedComparison`; `unchanged` of it reads the owner, so a relink
-  changes it.
+  adopted column as null or present, where null is an unlinked optional key, and compares it
+  with `==` or `!=` with a key to the same parent or with the parent column it names
+  ([Comparing keys](#comparing-keys)). A comparison of it with a value, another column or an
+  Int is `UnsupportedComparison`; `unchanged` of it reads the owner, so a relink changes it.
+  A key column that `relate` generates is no column of the entity to a rule
+  (`unknown column`): declare it and adopt it.
 - **`.references(col, ...)`** makes the key refer to parent columns other than the primary key:
   `.references(sku)` gives `product_sku`, typed as `sku`. They must be a unique set of the
   parent (its `@pk`, a `@unique(...)`, or one `@unique` column). `.key(...)` then adopts one
@@ -1480,6 +1491,30 @@ cardinality drives the ER notation and the key graph that transaction inference 
 | `ReferencesNotUnique` | `.references(...)` names columns that are not the primary key or a unique set. |
 | `OptionalRequiresNoArguments` | `.optional(...)` with arguments. |
 | `RelateOptionArguments` | `.role`, `.on_delete` or `.on_update` without exactly one name, or `.key` or `.references` without one or more: a second argument, an expression (`X.s == b`), a dotted name or an empty call. |
+
+#### Comparing keys
+
+`==` and `!=` between two single-column keys to one parent column, or between such a key and that
+parent column, compare the rows they name. That states who may act on what:
+
+```rdra
+entity User "利用者" { id: Int @pk  tenant_id: Int }
+entity Request "申請" { id: Int @pk  tenant_id: Int  requester_id: Int  approver_id: Int @null }
+relate(User, Tenant, N:1).key(tenant_id)
+relate(Request, Tenant, N:1).key(tenant_id)
+relate(Request, User, N:1).role(requester).key(requester_id)
+relate(Request, User, N:1).optional().role(approver).key(approver_id)
+
+links(Approve, Request, User).role(approver)
+condition OthersRequest "同じテナントの、本人以外の申請"
+holds(OthersRequest, User.id != Request.requester_id, User.tenant_id == Request.tenant_id)
+applies_to(OthersRequest, Approve)
+forbidden(Request, Request.approver_id == Request.requester_id)
+```
+
+An unlinked key is null, so it equals no key and differs from every one ([Null](#null)). The other
+operators are `UnsupportedComparison`, and so are a column of a key over several columns and
+keys to different parents.
 
 #### Which key a join follows
 
@@ -2323,7 +2358,8 @@ has one spelling:
 - `.at_most(n)` can fail only with `n + 1` rows, so it needs `n + 1` slots. With fewer it is
   `Vacuous_<rule>`, naming `--instances Entity=k` ([Per-entity instance counts](./cli-reference.md#per-entity-instance-counts)).
 - `.at_least(n)` and `.exactly(n)` with fewer than `n` slots fail wherever they apply, an
-  artifact of the bound: the warning `CountAboveBound` names the same flag.
+  artifact of the bound: the warning `CountAboveBound` names the same flag. In a `holds` body
+  they hold nowhere, with the same warning, so the use case never runs.
 - TLC counts with `Cardinality` (the module extends `FiniteSets`). The proof of `verify` unrolls up to 8
   rows: `.at_least(8, ..)`, and `.at_most(7, ..)` and `.exactly(7, ..)`, are the largest it
   proves. See

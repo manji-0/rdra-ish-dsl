@@ -1,0 +1,38 @@
+// Values a use case writes from the model itself (codegen_builds.rs, codegen_differential.rs):
+// a primary key given as a number, and columns copied from a row the same step updates, so the
+// generated function reads them twice. The name of `interest` starts as the helper `$int` does.
+entity Message "Message" {
+  id: Int @pk
+  title: String
+  sent_at: DateTime
+  status: Enum(received, handled) @default(received)
+}
+
+entity Feed "Feed" {
+  id: Int @pk
+  title: String @null
+  read_at: DateTime @null
+  interest: String
+}
+
+relate(Message, Feed, N:1)
+
+usecase Open "Open"
+usecase Receive "Receive"
+usecase Handle "Handle"
+usecase Reset "Read again from the start"
+creates(Open, Feed)
+sets(Open, Feed.id == 3)
+creates(Receive, Message)
+chooses(Receive, Message.sent_at)
+transitions(Handle, Message.status, received -> handled)
+sets(Handle, Feed.title == Message.title)
+sets(Handle, Feed.read_at == Message.sent_at)
+sets(Reset, Feed.read_at == null)
+
+condition Newer "Newer than the last one handled"
+holds(Newer, Message.sent_at != Feed.read_at)
+applies_to(Newer, Handle)
+condition HasRead "Has handled a message"
+holds(HasRead, Feed.read_at != null)
+applies_to(HasRead, Reset)

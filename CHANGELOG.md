@@ -33,11 +33,31 @@
   `Rejected`, as for an `Int`.
 - The rule checks (`rule_violations`) cover the rules that compare a `Money` or `Decimal` column
   with a number, such as `@check(total >= 0)`.
+- A rule, a condition and a property compare two keys to one parent, or a key with the parent
+  column it names: `Request.approver_id == Request.requester_id`, `User.id !=
+  Request.requester_id`. It was `UnsupportedComparison`, so a model could not say that a
+  requester does not approve their own request, or that a user acts in their own tenant.
+  `check`, `verify`, TLC, the proof and the generated code read it.
+- `holds(Free, Seat).none(Reservation)`: a bare entity in a condition reads its row without a
+  comparison. A model had to compare some column of it before.
 - `check --code=run` names the hand-written values functions (`skeletons`) that its traces do
   not run. A wrong one passes, so the service has to test them.
 
 ### Changed
 
+- `codegen`, `next`, the language server and the lifecycle gate of the other outputs read `instances`
+  under `[check]` in `rdra.toml`, as `check` does. They always ran at one row per entity, so
+  `codegen` refused a model that needs two, such as an approval by two people. A project with
+  the table generates again: its traces run at those counts.
+- A deadlock whose way out only the Int range closes is a `deadlock at the bound` warning, as one
+  that lacks only a free slot is. A counter such as `sets(Acquire, Lock.token == Lock.token + 1)`,
+  or a comparison with `now`, failed `check` and `verify` once it reached the top of `0..5`.
+  So is a deadlock that one more row would clear, which a use case creates and has no slot
+  for: a request whose only user of the tenant is the requester waits for `SignUp`.
+- The warning `UnwrittenConstrainedVar` on a primary key says how to write a condition on the row
+  alone (`holds(C, Seat)`), which `Seat.id >= 0` stood in for.
+- `check` warns (`CountAboveBound_*`) of a condition that counts more rows of an entity than the
+  bounds give (`.at_least(2, ..)` at one row). Its use case only showed as one that never runs.
 - The generated PostgreSQL stores (`stores = "postgres"`) keep the model's conditions at
   `READ COMMITTED`, and a new `db` begins its transactions so instead of `SERIALIZABLE`. Calls on the same
   rows wait for each other and no longer fail with `40001`. The stores lock rows `FOR NO KEY UPDATE`
@@ -56,6 +76,16 @@
 
 ### Fixed
 
+- Rust and TypeScript code that writes a number to a primary key (`sets(Open, Ledger.id == 1)`)
+  compiles. It wrote the number itself where the type is the entity's id.
+- The conformance run and `--pbt` name a row by the number the model writes to its primary key.
+  They called it by a number of their own, so a correct service failed unless the two were equal.
+  `codegen --conformance` refuses a model whose use cases give one key differently, and names two
+  of them.
+- TypeScript code of a model with a column whose name starts as a helper of the module does
+  (`interest`, `string_id`) compiles under `noUnusedLocals`. It printed a helper nothing used.
+- Rust code of a use case that copies a column from a row it also updates compiles. The function
+  moved the value twice when its type is not `Copy`, such as a `DateTime`.
 - TypeScript and Go code that writes a number to a `Money` or `Decimal` column (`@default(0)`,
   `sets(UC, E.total == 0)`) compiles. It wrote the number itself where the type is text.
 - The traces of `codegen --conformance` no longer ask a service to refuse a commit that creates a

@@ -201,9 +201,11 @@ pub enum StateDiag {
     },
     /// A count that needs `n` rows (`.at_least(n, ..)`, `.exactly(n, ..)`) of an entity the
     /// bounds give fewer slots: every state where the rule applies breaks it, and its
-    /// counterexample is the bound's, not the model's.
+    /// counterexample is the bound's, not the model's. With `guard`, `rule` is a condition,
+    /// which holds in no state.
     CountAboveBound {
         rule: String,
+        guard: bool,
         entity: String,
         n: u8,
         slots: u8,
@@ -470,7 +472,13 @@ pub enum StateDiag {
         sites: Vec<Site>,
     },
     /// A constraint or a condition guard reads a column that no action writes.
-    UnwrittenConstrainedVar { column: String, site: Site },
+    UnwrittenConstrainedVar {
+        column: String,
+        /// The entity, when the column is its primary key: the condition is then likely about
+        /// the row, which a bare entity in `holds` reads.
+        row: Option<String>,
+        site: Site,
+    },
     /// A comparison the bounded domains cannot evaluate (non-numeric operands).
     UnsupportedComparison {
         comparison: String,
@@ -932,10 +940,10 @@ impl StateDiag {
         matches!(self.place(), Place::ItsEntity)
     }
 
-    /// A deadlock is an error unless a reachable step takes an exit with just extra slots.
+    /// A deadlock is an error unless a reachable step takes an exit with just wider bounds.
     pub fn severity(&self) -> Severity {
         match self {
-            StateDiag::Deadlock { exits, .. } if exits.iter().any(|x| x.why.only_free_slots()) => {
+            StateDiag::Deadlock { exits, .. } if exits.iter().any(|x| x.why.only_the_bound()) => {
                 Severity::Warning
             }
             StateDiag::NoCreationPath
@@ -1028,6 +1036,12 @@ pub struct Need {
     pub via_api: Option<String>,
 }
 
+/// The entities of `needs`, joined with `and`.
+fn entities(needs: &[Need]) -> String {
+    let ids: Vec<&str> = needs.iter().map(|n| n.entity.as_str()).collect();
+    ids.join(" and ")
+}
+
 /// `; <who> creates <Entity> via api '<Api>'` for each need created through an API, joined
 /// with `and`; empty when none is. It says why a use case with no `creates` of its own needs
 /// a free slot.
@@ -1059,13 +1073,23 @@ pub enum Blocked {
     /// In some reachable state its guards hold and every other instance is there, but these
     /// instances it creates have no free slot within the instance bound.
     Crowded(Vec<Need>),
+    /// A deadlock's way out that a step takes in some state once the Int range holds larger
+    /// numbers: a sum passes `int_max`, or no larger number, or later time, is left.
+    OutOfRange { int_max: u8 },
+    /// A deadlock's way out that a step takes in some state once `action` has created one more
+    /// row: the instances it creates have no free slot within the instance bound.
+    CrowdedBefore { action: String, needs: Vec<Need> },
 }
 
 impl Blocked {
-    /// For a deadlock exit, `Crowded` requires a step witness. `NoInstance` alone
-    /// says nothing about whether the guards of such a step can hold.
-    pub fn only_free_slots(&self) -> bool {
-        matches!(self, Blocked::Crowded(_))
+    /// Whether the bounds alone close a deadlock's way out: each has a step at a wider bound
+    /// as witness. `NoInstance` alone says nothing about whether the guards of such a step
+    /// can hold.
+    pub fn only_the_bound(&self) -> bool {
+        matches!(
+            self,
+            Blocked::Crowded(_) | Blocked::OutOfRange { .. } | Blocked::CrowdedBefore { .. }
+        )
     }
 }
 
@@ -1108,14 +1132,19 @@ impl fmt::Display for StateDiag {
             ),
             StateDiag::CountAboveBound {
                 rule,
+                guard,
                 entity,
                 n,
                 slots,
                 ..
             } => write!(
                 f,
-                "{rule} needs {n} rows of {entity}, but the bounds give {entity} {slots} slot{}, so every state where it applies breaks it; --instances {entity}={n} lets a state have them",
-                if *slots == 1 { "" } else { "s" }
+                "{rule} needs {n} rows of {entity}, but the bounds give {entity} {slots} slot{}, so {}; --instances {entity}={n}, or `instances` under [check] in rdra.toml, lets a state have them",
+                if *slots == 1 { "" } else { "s" },
+                match guard {
+                    true => "it holds in no state",
+                    false => "every state where it applies breaks it",
+                }
             ),
             StateDiag::MinCardOfPreExistingParent { child, .. } => write!(
                 f,
@@ -1292,6 +1321,16 @@ impl fmt::Display for StateDiag {
                         "whenever its guards hold, the instance bound leaves no free slot for an instance it creates{}",
                         created_via_apis("it", needs)
                     ),
+                    Blocked::CrowdedBefore { action, needs } => {
+                        let (entities, slots) = (entities(needs), created_via_apis(action, needs));
+                        write!(
+                            f,
+                            "it needs another {entities}, and the instance bound leaves {action} no free slot for one{slots}"
+                        )
+                    }
+                    Blocked::OutOfRange { int_max } => {
+                        write!(f, "it needs a number above {int_max}, the top of the Int bound")
+                    }
                 }
             }
             StateDiag::ArmNeverTaken {
@@ -1325,19 +1364,29 @@ impl fmt::Display for StateDiag {
                 ..
             } => {
                 let bound = exits.iter().find_map(|x| match &x.why {
-                    Blocked::Crowded(needs) => Some((&x.action, needs)),
+                    Blocked::Crowded(needs) => Some(format!(
+                        "{} needs a free {} slot within the instance bound{}",
+                        x.action,
+                        entities(needs),
+                        created_via_apis(&x.action, needs)
+                    )),
+                    Blocked::CrowdedBefore { action, needs } => Some(format!(
+                        "{} needs another {entities}, and {action} needs a free {entities} slot within the instance bound{}",
+                        x.action,
+                        created_via_apis(action, needs),
+                        entities = entities(needs),
+                    )),
+                    Blocked::OutOfRange { int_max } => Some(format!(
+                        "{} needs a number above {int_max}, the top of the Int bound",
+                        x.action
+                    )),
                     _ => None,
                 });
                 match bound {
-                    Some((action, needs)) => {
-                        let slots: Vec<&str> = needs.iter().map(|n| n.entity.as_str()).collect();
-                        write!(
-                            f,
-                            "deadlock at the bound: {at} stays at {column} = {value} forever; {action} needs a free {} slot within the instance bound{}",
-                            slots.join(" and "),
-                            created_via_apis(action, needs)
-                        )
-                    }
+                    Some(needs) => write!(
+                        f,
+                        "deadlock at the bound: {at} stays at {column} = {value} forever; {needs}"
+                    ),
                     None => write!(
                         f,
                         "deadlock: {at} stays at {column} = {value} forever, and {value} is not an end state"
@@ -1432,8 +1481,12 @@ impl fmt::Display for StateDiag {
                 "{usecase} drives {proposition} to {driven}, but its own Int values make it {}",
                 !driven
             ),
-            StateDiag::UnwrittenConstrainedVar { column, .. } => {
-                write!(f, "{column} is constrained but no use case writes it")
+            StateDiag::UnwrittenConstrainedVar { column, row, .. } => {
+                write!(f, "{column} is constrained but no use case writes it")?;
+                match row {
+                    Some(row) => write!(f, ", so every {row} holds one value there; for a condition on the row alone write `holds(Condition, {row})`, and for a key the caller gives `chooses(UseCase, {row}.{column})`"),
+                    None => Ok(()),
+                }
             }
             StateDiag::UnsupportedComparison {
                 comparison, reason, ..

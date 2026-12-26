@@ -49,7 +49,8 @@ impl Builder<'_> {
                 let ek = match cond {
                     CrossEntityCondition::Equals { column, .. } => column.entity,
                     CrossEntityCondition::Comparison(p) => p.lhs.entity,
-                    CrossEntityCondition::Mark { entity, .. } => *entity,
+                    CrossEntityCondition::Mark { entity, .. }
+                    | CrossEntityCondition::Row { entity } => *entity,
                 };
                 if !entities.contains(&ek) {
                     entities.push(ek);
@@ -480,6 +481,10 @@ impl Builder<'_> {
                     TemporalRhs::Column { entity: rk, column } => {
                         let rk = *rk;
                         let rat = Self::bind(binding, rk);
+                        let lhs = (ek, atom.column.as_str(), at);
+                        if let Some(keys) = self.keys_cmp(lhs, op, (rk, column, rat)) {
+                            return keys;
+                        }
                         let ordered = !matches!(op, CmpOp::Eq | CmpOp::Ne);
                         match (
                             self.read_slot(ek, &atom.column, at, site),
@@ -561,9 +566,12 @@ impl Builder<'_> {
             let column = self.ts.var_name(var);
             let site = decl.site.clone();
             let ek = self.ts.entities[entity.index()].key;
+            let model = &self.model.entities[ek];
+            let key = matches!(&decl.kind, VarKind::Column { column, .. } if model.primary_key == [column.clone()]);
+            let row = key.then(|| model.id.clone());
             self.diag(
                 vec![ek],
-                StateDiag::UnwrittenConstrainedVar { column, site },
+                StateDiag::UnwrittenConstrainedVar { column, row, site },
             );
         }
     }

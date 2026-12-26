@@ -40,7 +40,7 @@ mod writes;
 use rdra_ish_syntax::ast::Kind;
 use std::collections::{BTreeMap, BTreeSet};
 
-use rdra_ish_core::lifecycle::{ActionOrigin, Caps};
+use rdra_ish_core::lifecycle::{ActionOrigin, CheckRun};
 use rdra_ish_core::location::LocatedSpan;
 use rdra_ish_core::model::{ColumnType, Entity, EntityKey, Max, Min, ModelColumn, RefAction};
 use rdra_ish_core::SemanticModel;
@@ -159,9 +159,9 @@ impl Ceilings {
 /// The result of the `check` the generator ran before printing.
 #[derive(Clone, Debug)]
 pub enum CheckStatus {
-    /// `check` reported no error, within these bounds (its `bounds:` line), exploring at
-    /// `caps`. The state refinements explore the model again at the same caps.
-    Passed { bounds: String, caps: Caps },
+    /// `check` reported no error, within these bounds (its `bounds:` line). The functions, the
+    /// state refinements and the traces explore the model again as `run` did.
+    Passed { bounds: String, run: CheckRun },
     /// `check` reported these errors (`name: message`), and the caller asked for the code
     /// anyway: the state sums refine nothing, and each error is an unmet obligation.
     Failed { errors: Vec<String> },
@@ -212,27 +212,30 @@ pub fn generate_all(
     options: &Options,
     site: &dyn Fn(&LocatedSpan) -> Option<String>,
 ) -> Result<Generated, CodegenError> {
-    let refine = match options.check {
-        CheckStatus::Passed { caps, .. } => Some(caps),
+    let refine = match &options.check {
+        CheckStatus::Passed { run, .. } => Some(run),
         CheckStatus::Failed { .. } => None,
     };
-    if options.conformance.is_some() && refine.is_none() {
-        return Err(CodegenError::Conformance(
-            "`check` rejects the model, so there are no transition functions to drive".to_string(),
-        ));
-    }
+    let run = match (options.conformance, refine) {
+        (Some(_), None) => {
+            return Err(CodegenError::Conformance(
+                "`check` rejects the model, so there are no transition functions to drive"
+                    .to_string(),
+            ))
+        }
+        (cap, run) => cap.zip(run),
+    };
     let mut domain = domain_of(model, options, options.conformance.is_some(), site)?;
     if let Some(port) = &mut domain.port {
         port.asynchronous = options.lang == Lang::Rust && options.asynchronous;
     }
-    let traces = options
-        .conformance
-        .map(|cap| {
+    let traces = run
+        .map(|(cap, run)| {
             let mut header = vec![format!("model: {}", options.model_path)];
             if let CheckStatus::Passed { bounds, .. } = &options.check {
                 header.push(format!("bounds: {bounds}"));
             }
-            conformance::traces(model, &domain, cap, &header)
+            conformance::traces(model, &domain, &run.bounds, cap, &header)
         })
         .transpose()?;
     let code = match options.lang {
@@ -364,8 +367,8 @@ fn domain_of(
     port: bool,
     site: &dyn Fn(&LocatedSpan) -> Option<String>,
 ) -> Result<DomainModel, CodegenError> {
-    let refine = match options.check {
-        CheckStatus::Passed { caps, .. } => Some(caps),
+    let refine = match &options.check {
+        CheckStatus::Passed { run, .. } => Some(run),
         CheckStatus::Failed { .. } => None,
     };
     let mut domain = build_for(model, refine, port, Some(options.lang), site)?;
@@ -577,12 +580,12 @@ fn obligations_only(domain: &DomainModel) -> Vec<String> {
     lines
 }
 
-/// Builds the domain model of the data layer. `refine` is the caps of the `check` the model
-/// passed: with them the state types narrow by the rules and the reachable states, explored
-/// at those caps; with `None` they narrow nothing.
+/// Builds the domain model of the data layer. `refine` is the `check` run the model
+/// passed: with it the state types narrow by the rules and the reachable states, explored
+/// as it did; with `None` they narrow nothing.
 pub fn build(
     model: &SemanticModel,
-    refine: Option<Caps>,
+    refine: Option<&CheckRun>,
     site: &dyn Fn(&LocatedSpan) -> Option<String>,
 ) -> Result<DomainModel, CodegenError> {
     build_with(model, refine, false, site)
@@ -591,7 +594,7 @@ pub fn build(
 /// [`build`], with the conformance port when `port` asks for it.
 pub fn build_with(
     model: &SemanticModel,
-    refine: Option<Caps>,
+    refine: Option<&CheckRun>,
     port: bool,
     site: &dyn Fn(&LocatedSpan) -> Option<String>,
 ) -> Result<DomainModel, CodegenError> {
@@ -683,7 +686,7 @@ fn lang_derived_names(lang: Lang, domain: &DomainModel) -> Vec<DerivedName> {
 /// each as it is or with `_` appended, into [`DomainModel::derived`].
 pub fn build_for(
     model: &SemanticModel,
-    refine: Option<Caps>,
+    refine: Option<&CheckRun>,
     port: bool,
     lang: Option<Lang>,
     site: &dyn Fn(&LocatedSpan) -> Option<String>,
@@ -908,20 +911,21 @@ pub fn build_for(
 
     // Transition functions and rule checks rest on the verified system: only a model `check`
     // passed gets them.
-    if let Some(caps) = refine {
-        let built = rdra_ish_core::lifecycle::TransitionSystem::build_for_code(
-            model,
-            rdra_ish_core::lifecycle::Bounds::STATES,
-        );
+    if let Some(run) = refine {
+        let built =
+            rdra_ish_core::lifecycle::TransitionSystem::build_for_code(model, run.bounds.clone());
         actions::add_functions(model, &built.ts, &mut domain, &mut names, site)?;
         validators::add_validators(&built.ts, &mut domain, &mut names, site)?;
-        domain.candidates = states::candidates(model, &domain.sums, caps);
+        domain.candidates = states::candidates(model, &domain.sums, run);
         // The port's contracts are printed with or without the harness, so the probe has
         // them; a model the harness cannot name the rows of has none, and is an error only
         // when the harness is asked for.
         let mut trial = names.clone();
         match conformance::port(model, &built.ts, &domain, &mut trial) {
             Ok(mut decl) => {
+                if port {
+                    conformance::names_every_row(&domain, &decl)?;
+                }
                 names = trial;
                 decl.harness = port;
                 domain.port = Some(decl);

@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 use rdra_ish_core::fingerprint;
-use rdra_ish_core::lifecycle::{Bounds, Scope, Severity};
+use rdra_ish_core::lifecycle::{Scope, Severity};
 use rdra_ish_core::project::{CodeTarget, Manifest, StoreKind};
 use rdra_ish_core::{format_location, ResolvedProgram, SemanticModel};
 use rdra_ish_emit::codegen::conformance::replay::{Replayed, Verdict};
@@ -31,7 +31,7 @@ use rdra_ish_syntax::ast::Kind;
 use crate::cli::CodegenLang;
 use crate::generated_file::{check_code, check_traces, stamp, stamp_traces, COMMAND_LINE};
 use crate::load::load_clean;
-use crate::memory::generator_caps;
+use crate::memory::generator_run;
 use crate::paths::{label, shown};
 use crate::state_findings::state_findings;
 
@@ -533,7 +533,7 @@ pub(crate) fn generate(loaded: &Loaded, request: &Request) -> Result<Generated> 
 }
 
 /// What `check` says of the model: the state types rest on the rules it verifies, so the
-/// generator runs it first, at the caps `check` runs at by default. A model it rejects is an
+/// generator runs it first, as `check` with no flag does. A model it rejects is an
 /// error unless `allow_failing`.
 fn check_status(
     program: &ResolvedProgram,
@@ -541,8 +541,8 @@ fn check_status(
     manifest: Option<&Manifest>,
     allow_failing: bool,
 ) -> Result<CheckStatus> {
-    let caps = generator_caps(manifest);
-    let found = state_findings(program, model, &Scope::ALL, Bounds::STATES, caps);
+    let run = generator_run(model, manifest)?;
+    let found = state_findings(program, model, &Scope::ALL, run.bounds.clone(), run.caps);
     let errors: Vec<String> = found
         .findings
         .iter()
@@ -553,7 +553,7 @@ fn check_status(
         let line = found.bounds.to_string();
         return Ok(CheckStatus::Passed {
             bounds: line.strip_prefix("bounds: ").unwrap_or(&line).to_string(),
-            caps,
+            run,
         });
     }
     if allow_failing {

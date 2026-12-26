@@ -1,0 +1,5 @@
+[model]
+name = "quorum"
+
+[check]
+instances = { Employee = 2, Approval = 2 }

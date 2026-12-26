@@ -271,3 +271,28 @@ fn a_spent_budget_leaves_the_rules_not_decided_and_reports_no_error() {
         "check: not decided (1 instance)"
     );
 }
+
+/// `instances` under `[check]` in `rdra.toml` gives the background check the rows `check` runs
+/// at: with one row of Approval no request is ever approved. The lens names the counts.
+#[test]
+fn the_check_runs_at_the_counts_of_the_manifest() {
+    let root = common::workspace("rdra_lsp_lifecycle_instances");
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../rdra-ish-cli/tests/fixtures/codegen/quorum");
+    for file in ["quorum.rdra", "rdra.toml"] {
+        std::fs::copy(fixture.join(file), root.join(file)).unwrap();
+    }
+    let model = root.join("quorum.rdra");
+    let text = std::fs::read_to_string(&model).unwrap();
+    let mut client = client(&root);
+    client.open(&model, &text);
+    let source = "rdra-ish check (1 instance, Approval=2, Employee=2)";
+    let found = client.wait_for_diagnostics(&uri(&model), "the check", |d| {
+        d.iter().any(|d| d["source"] == source)
+    });
+    assert!(found.iter().all(|d| d["severity"] != 1), "{found:?}");
+    assert_eq!(
+        lens_at(&mut client, &model, line_of(&text, "invariant(Request)")),
+        "check: ok (1 instance, Approval=2, Employee=2)"
+    );
+}

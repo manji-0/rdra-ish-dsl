@@ -154,7 +154,9 @@ arithmetic `@derived` column is `DerivedColumnRead`. A rule (`forbidden`, `invar
 from one is `UnboundCopySource`. A
 foreign-key column is read through its relate's owner instead: a comparison of it with `null`
 or `present` reads whether the owner links it (null exactly where an optional owner is
-unlinked), a comparison with a value is `UnsupportedComparison`, and `unchanged` of it reads
+unlinked), `==` and `!=` between two keys to one parent column, or a key and that column of the
+parent, compare the slots they name (an unlinked key equals none), any other comparison is
+`UnsupportedComparison`, and `unchanged` of it reads
 the owner, so a relink changes it; a key to a parent with no lifecycle state is
 `UnsupportedComparison` in all three. `unchanged` of a String or Int-like column with no
 variable holds, since no step writes it, except where a `drives` comparison reads the column,
@@ -276,6 +278,8 @@ or a `.has`/`.none`/`.at_least`/`.at_most`/`.exactly` quantifier over related ro
 with `not`, `and`, and `or`. It is evaluated in two-valued logic: every predicate is true or
 false in every state, and `not`, `and`, and `or` are Boolean.
 
+- An entity alone in a `holds` body is true: it binds a row of the entity, as a comparison of a
+  column would, and the step binds only present rows.
 - A quantifier over entity `E` ranges over the slots of `E` that are `present`. A count
   compares `|{i ∈ [n_E] : Exists(E)[i] = present ∧ φ(i)}|` with its bound.
 - **Numbers and null.** When either side of a comparison is numeric (a column read as a

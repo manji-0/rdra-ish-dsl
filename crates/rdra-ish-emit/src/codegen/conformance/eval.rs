@@ -8,7 +8,7 @@ use std::cell::RefCell;
 use rdra_ish_core::lifecycle::{Domain, StateSlice, TransitionSystem, Value, VarId, VarKind};
 use rdra_ish_core::SemanticModel;
 
-use crate::codegen::ir::{Amount, ArgCheck, CmpOp, Expr, FnDecl, Operand, TimeOperand};
+use crate::codegen::ir::{Amount, ArgCheck, CmpOp, Expr, FieldType, FnDecl, Operand, TimeOperand};
 
 /// The var of `entity.column` in `ts`.
 pub fn column_var(ts: &TransitionSystem, entity: &str, column: &str) -> Option<VarId> {
@@ -147,24 +147,8 @@ impl<'a> Rows<'a> {
                 parent,
                 ..
             } => {
-                let (centity, cslot) = self.at(*child);
+                let (owner, cslot) = self.owner(*child, &child_field.wire)?;
                 let (_, pslot) = self.at(*parent);
-                let e = self
-                    .ts
-                    .entity_ids()
-                    .find(|e| self.ts.entity(*e).id == centity)?;
-                let owner = self.ts.var_ids().find(|v| match &self.ts.var(*v).kind {
-                    VarKind::Owner { child, fk, .. } => {
-                        *child == e
-                            && self
-                                .model
-                                .foreign_key(*fk)
-                                .columns
-                                .iter()
-                                .any(|(c, _)| *c == child_field.wire)
-                    }
-                    _ => false,
-                })?;
                 self.ts
                     .var(owner)
                     .domain
@@ -203,6 +187,15 @@ impl<'a> Rows<'a> {
             }
             Expr::Compare { left, op, right } => {
                 let number = |o: &Operand| match o {
+                    Operand::Field { row, field } if matches!(field.ty, FieldType::Id(_)) => {
+                        let (owner, slot) = self.owner(*row, &field.wire)?;
+                        let parent = self
+                            .ts
+                            .var(owner)
+                            .domain
+                            .slot(self.state.get(self.ts, owner, slot));
+                        Some(parent.map(i64::from))
+                    }
                     Operand::Field { row, field } => {
                         let (var, v) = self.get(*row, &field.wire)?;
                         Some(self.ts.var(var).domain.number(v))
@@ -249,6 +242,20 @@ impl<'a> Rows<'a> {
                 self.ts.var(var).domain.number(v)? <= ceiling.top - k
             }
         })
+    }
+
+    /// The owner var of the key column `wire` of function row `row`, and the row's slot.
+    fn owner(&self, row: usize, wire: &str) -> Option<(VarId, usize)> {
+        let (entity, slot) = self.at(row);
+        let e = (self.ts.entity_ids()).find(|e| self.ts.entity(*e).id == entity)?;
+        let owner = self.ts.var_ids().find(|v| match &self.ts.var(*v).kind {
+            VarKind::Owner { child, fk, .. } => {
+                let columns = &self.model.foreign_key(*fk).columns;
+                *child == e && columns.iter().any(|(c, _)| c == wire)
+            }
+            _ => false,
+        })?;
+        Some((owner, slot))
     }
 
     /// Whether the function's argument checks pass on these rows.

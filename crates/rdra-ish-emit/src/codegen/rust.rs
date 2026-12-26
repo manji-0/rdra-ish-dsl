@@ -5,6 +5,8 @@
 //! panics. Standard types are written by path, so a model type named `String`, `Option` or
 //! `Error` shadows nothing.
 
+use std::collections::BTreeMap;
+
 use super::ir::{
     Amount, DomainModel, Field, FieldType, FnDecl, FnInput, InputType, RecordDecl, RecordKind,
     RowDecl, RowKey, Scalar, UseCaseErrorDecl, SENSITIVE,
@@ -1674,15 +1676,21 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
             }
         }
     }
-    // How many fields of the result still take each input: the last one moves it.
+    // How many fields of the result still take each input and each row's field: the last one
+    // moves it.
     let mut uses = vec![0_usize; f.inputs.len()];
+    let mut field_uses: BTreeMap<(usize, String), usize> = BTreeMap::new();
     for o in &f.outputs {
         let OutKind::Row { fields, .. } = &o.kind else {
             continue;
         };
         for (_, assigned) in fields {
-            if let Assigned::Input { input, .. } = assigned {
-                uses[*input] += 1;
+            match assigned {
+                Assigned::Input { input, .. } => uses[*input] += 1,
+                Assigned::From { row, field, .. } | Assigned::ParentId { row, field, .. } => {
+                    *field_uses.entry((*row, field.wire.clone())).or_default() += 1;
+                }
+                _ => {}
             }
         }
     }
@@ -1692,6 +1700,13 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
             OutKind::Row { ty, fields, .. } => {
                 result.push_str(&format!("        {}: {ty} {{\n", ident(&o.name)));
                 for (target, assigned) in fields {
+                    let mut last_use = |row: usize, field: &Field| {
+                        let left = field_uses.get_mut(&(row, field.wire.clone()));
+                        left.is_none_or(|left| {
+                            *left -= 1;
+                            *left == 0
+                        })
+                    };
                     let wrap = |v: String, w: bool| {
                         if w {
                             format!("{OPTION}::Some({v})")
@@ -1705,7 +1720,11 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
                             field,
                             adapt,
                         } => {
-                            let read = format!("{}.{}", row(*r), ident(&field.name));
+                            let clone = match last_use(*r, field) {
+                                true => "",
+                                false => clone_of(domain, &field.ty),
+                            };
+                            let read = format!("{}.{}{clone}", row(*r), ident(&field.name));
                             let (from, to) = (field.wrapped, target.wrapped);
                             match adapt {
                                 Adapt::Same => rewrap(read, field.nullable, from, to),
@@ -1767,6 +1786,7 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
                             field,
                             wrap: w,
                         } => {
+                            last_use(*r, field);
                             let v = rewrap(
                                 copied(*r, field),
                                 field.nullable,
@@ -1991,6 +2011,7 @@ fn lit_rust(lit: &super::ir::Lit, ty: &FieldType) -> String {
         (super::ir::Lit::Int(n), FieldType::Scalar(s @ (Scalar::Money | Scalar::Decimal))) => {
             format!("{}({STRING}::from(\"{n}\"))", s.name())
         }
+        (super::ir::Lit::Int(n), FieldType::Id(id)) => format!("{id}({n})"),
         (super::ir::Lit::Int(n), _) => n.to_string(),
     }
 }

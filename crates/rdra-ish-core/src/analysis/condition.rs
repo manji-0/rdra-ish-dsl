@@ -12,7 +12,7 @@ use rdra_ish_syntax::ast::*;
 
 use super::arg_resolve::{resolve_arg, resolve_entity_name, resolve_namespaced_variation};
 use super::constraint::{
-    add_condition_entities_to_scope, along_scope, resolve_cross_condition,
+    add_condition_entities_to_scope, along_scope, resolve_cross_condition, resolve_entity_qref,
     resolve_related_quantifier, selectors,
 };
 use super::predicate_process::predicate_arg_display;
@@ -21,7 +21,7 @@ use super::qref_util::qref_display;
 fn body_columns(condition: &CrossEntityCondition) -> Vec<&QualifiedModelColumnRef> {
     match condition {
         CrossEntityCondition::Equals { column, .. } => vec![column],
-        CrossEntityCondition::Mark { .. } => Vec::new(),
+        CrossEntityCondition::Mark { .. } | CrossEntityCondition::Row { .. } => Vec::new(),
         CrossEntityCondition::Comparison(prop) => {
             let mut columns = vec![&prop.lhs];
             if let CrossCmpRhs::Column(rhs) = &prop.rhs {
@@ -135,6 +135,7 @@ pub(crate) fn body_condition_display(
 ) -> std::string::String {
     match condition {
         CrossEntityCondition::Mark { entity, mark } => mark.display(model, *entity),
+        CrossEntityCondition::Row { entity } => model.entities[*entity].id.clone(),
         CrossEntityCondition::Equals { column, value } => {
             format!(
                 "{} == {}",
@@ -466,6 +467,12 @@ pub(crate) fn process_holds_predicate(
 
     let mut body = Vec::new();
     for (index, arg) in pred.args.iter().enumerate().skip(1) {
+        if let PredicateArg::Ref(qref) = arg {
+            if let Some(entity) = resolve_entity_qref(model, "holds", qref, ctx, diags) {
+                body.push(CrossEntityCondition::Row { entity });
+            }
+            continue;
+        }
         if !matches!(arg, PredicateArg::Expr(Expr::Cmp(_))) {
             push_error_arg(
                 ctx,
@@ -476,7 +483,8 @@ pub(crate) fn process_holds_predicate(
                     pred: "holds".to_string(),
                     id: predicate_arg_display(arg),
                     actual: "argument".to_string(),
-                    expected: "comparison such as `Entity.column == value`".to_string(),
+                    expected: "comparison such as `Entity.column == value`, or an entity"
+                        .to_string(),
                 },
             );
             continue;

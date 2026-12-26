@@ -98,6 +98,7 @@ pub(super) fn cross_displays(
                 cross_rhs_display(model, &p.rhs)
             ),
             CrossEntityCondition::Mark { entity, mark } => mark.display(model, *entity),
+            CrossEntityCondition::Row { entity } => model.entities[*entity].id.clone(),
         })
         .collect()
 }

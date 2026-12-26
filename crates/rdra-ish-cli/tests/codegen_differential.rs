@@ -31,7 +31,7 @@ use std::process::{Command, Stdio};
 use std::time::Instant;
 
 use codegen_cases::{
-    caps, check_passes, column_var, enum_name, explore, matching, pick, samples, Explored, Rows,
+    check_passes, column_var, enum_name, explore, matching, pick, samples, Explored, Rows,
 };
 use rdra_ish_core::lifecycle::{
     Action, ActionOrigin, Domain, GuardWhy, ParamRole, StateSlice, TransitionSystem, Value, VarKind,
@@ -147,6 +147,11 @@ fn id_repr(domain: &DomainModel, id_ty: &str) -> Scalar {
         .find(|i| i.name == id_ty)
         .unwrap_or_else(|| panic!("no id type {id_ty}"))
         .repr
+}
+
+/// The columns of an id over several columns; empty for a one-column id.
+fn id_parts<'d>(domain: &'d DomainModel, id_ty: &str) -> &'d [Field] {
+    (domain.ids.iter().find(|i| i.name == id_ty)).map_or(&[], |i| i.parts.as_slice())
 }
 
 // ── Concrete values ──────────────────────────────────────────────────────────
@@ -570,12 +575,17 @@ fn expected(
         let entity = entity_of(o.param);
         let slot = slot_of(o.param);
         match &o.kind {
-            OutKind::Deleted { id: Some(_), .. } => {
-                out.push((
-                    format!("deleted.{}", o.name),
-                    c.id(&entity, slot),
-                    Known::Exact,
-                ));
+            OutKind::Deleted { id: Some(key), .. } => {
+                let parts = id_parts(c.domain, &key.ty);
+                let id = if parts.is_empty() {
+                    c.id(&entity, slot)
+                } else {
+                    let row = (f.rows.iter().position(|r| r.param == Some(o.param)))
+                        .expect("the function takes the row it deletes");
+                    let column = |p: &Field| (p.wire.clone(), row_arg(row, &p.wire));
+                    Json::Object(parts.iter().map(column).collect())
+                };
+                out.push((format!("deleted.{}", o.name), id, Known::Exact));
             }
             OutKind::Deleted { id: None, .. } => {}
             OutKind::Row { fields, .. } => {
@@ -602,7 +612,22 @@ fn expected(
                         continue;
                     }
                     let path = format!("row.{}.{}", o.name, field.wire);
-                    let (bfs, known) = c.column(post, &entity, slot, field);
+                    let (mut bfs, known) = c.column(post, &entity, slot, field);
+                    // BFS names a row by its slot, and the function writes the model's number.
+                    if let (
+                        FieldType::Id(_),
+                        Some(Assigned::Lit {
+                            lit: Lit::Int(n), ..
+                        }),
+                    ) = (
+                        &field.ty,
+                        fields
+                            .iter()
+                            .find(|(t, _)| t.wire == field.wire)
+                            .map(|(_, a)| a),
+                    ) {
+                        bfs = json!(n);
+                    }
                     match known {
                         Known::Exact => {
                             out.push((path, bfs, known));
@@ -793,7 +818,9 @@ fn derived(
 /// Every case of a sample: a move of each BFS edge, and a refusal on each row in a
 /// function's source state BFS makes no move of it from.
 fn cases(sample: &str, x: &Explored) -> (Vec<Case>, Vec<String>) {
-    let Explored { model, domain, run } = x;
+    let Explored {
+        model, domain, run, ..
+    } = x;
     let ts = &run.system;
     let c = Conc { ts, model, domain };
     let index: BTreeMap<&str, usize> = domain
@@ -983,6 +1010,13 @@ fn rs_enc(d: &DomainModel, ty: &FieldType, nullable: bool, r: &str) -> String {
     match ty {
         FieldType::Scalar(s) => rs_scalar_enc(*s, r),
         FieldType::Enum(_) => format!("DrvJ::Str({r}.as_str().to_string())"),
+        FieldType::Id(name) if !id_parts(d, name).is_empty() => {
+            let parts = id_parts(d, name).iter().map(|p| {
+                let part = rs_enc(d, &p.ty, false, &format!("(&{r}.{})", rs_ident(&p.wire)));
+                format!("(\"{}\", {part})", p.wire)
+            });
+            format!("drv_obj(vec![{}])", parts.collect::<Vec<_>>().join(", "))
+        }
         FieldType::Id(name) => match id_repr(d, name) {
             Scalar::Int => format!("DrvJ::Num({r}.get())"),
             Scalar::Bool => format!("DrvJ::Bool({r}.get())"),
@@ -1299,6 +1333,13 @@ fn go_enc(d: &DomainModel, ty: &FieldType, nullable: bool, v: &str) -> String {
     match ty {
         FieldType::Scalar(s) => go_scalar_enc(*s, v),
         FieldType::Enum(_) => format!("string({v})"),
+        FieldType::Id(name) if !id_parts(d, name).is_empty() => {
+            let parts = id_parts(d, name).iter().map(|p| {
+                let part = go_enc(d, &p.ty, false, &format!("{v}.{}", p.pascal));
+                format!("\"{}\": {part}", p.wire)
+            });
+            format!("map[string]any{{{}}}", parts.collect::<Vec<_>>().join(", "))
+        }
         FieldType::Id(name) => go_scalar_enc(id_repr(d, name), v),
     }
 }
@@ -1517,7 +1558,7 @@ fn scratch(lang: &str, sample: &str) -> PathBuf {
     dir
 }
 
-fn printed(model: &SemanticModel, lang: Lang, package: &str) -> String {
+fn printed(x: &Explored, lang: Lang, package: &str) -> String {
     let options = Options {
         lang,
         package: package.to_string(),
@@ -1533,10 +1574,10 @@ fn printed(model: &SemanticModel, lang: Lang, package: &str) -> String {
         ceilings: Default::default(),
         check: CheckStatus::Passed {
             bounds: "test".to_string(),
-            caps: caps(),
+            run: x.check.clone(),
         },
     };
-    generate(model, &options, &|_| None).expect("generates")
+    generate(&x.model, &options, &|_| None).expect("generates")
 }
 
 fn must(cmd: &mut Command, what: &str) {
@@ -1740,6 +1781,33 @@ fn printed_code_compares_columns_and_amounts() {
     ]);
 }
 
+/// A use case that runs only with two rows of an entity, which `instances` under `[check]`
+/// gives (tests/fixtures/codegen/quorum).
+#[test]
+fn printed_code_takes_the_second_row_a_condition_counts() {
+    agree_on(vec![
+        "crates/rdra-ish-cli/tests/fixtures/codegen/quorum".to_string()
+    ]);
+}
+
+/// Conditions that compare a key with a key or with the row it names, and one that reads a row
+/// for its related rows alone (tests/fixtures/codegen/compare_keys).
+#[test]
+fn printed_code_compares_keys() {
+    agree_on(vec![
+        "crates/rdra-ish-cli/tests/fixtures/codegen/compare_keys".to_string(),
+    ]);
+}
+
+/// A primary key the model writes as a number, and columns copied from a row the same step
+/// updates (tests/fixtures/codegen/written_values.rdra).
+#[test]
+fn printed_code_writes_the_values_the_model_gives() {
+    agree_on(vec![
+        "crates/rdra-ish-cli/tests/fixtures/codegen/written_values.rdra".to_string(),
+    ]);
+}
+
 /// The use case vocabulary #335 prints: a created row's optional key left null, `links`,
 /// `relinks` and `unlinks`, a `.when` on a chosen value and on a value chosen present or
 /// null, a copy from the parent row, a condition on the key of the created row, a later step
@@ -1827,11 +1895,7 @@ fn agree_on(samples: Vec<String>) {
         let explored = start.elapsed();
 
         let dir = scratch("rust", &sample);
-        std::fs::write(
-            dir.join("domain.rs"),
-            printed(&x.model, Lang::Rust, "domain"),
-        )
-        .unwrap();
+        std::fs::write(dir.join("domain.rs"), printed(&x, Lang::Rust, "domain")).unwrap();
         std::fs::write(dir.join("driver.rs"), rust_driver(d)).unwrap();
         let exe = dir.join(format!("driver{}", std::env::consts::EXE_SUFFIX));
         must(
@@ -1847,7 +1911,7 @@ fn agree_on(samples: Vec<String>) {
 
         if go {
             let dir = scratch("go", &sample);
-            std::fs::write(dir.join("domain.go"), printed(&x.model, Lang::Go, "main")).unwrap();
+            std::fs::write(dir.join("domain.go"), printed(&x, Lang::Go, "main")).unwrap();
             std::fs::write(dir.join("driver.go"), go_driver(d)).unwrap();
             std::fs::write(dir.join("go.mod"), "module example.com/driver\n\ngo 1.21\n").unwrap();
             let exe = dir.join(format!("driver{}", std::env::consts::EXE_SUFFIX));

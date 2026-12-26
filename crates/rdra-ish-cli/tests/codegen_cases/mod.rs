@@ -6,8 +6,10 @@
 
 use std::process::Command;
 
-use rdra_ish_core::lifecycle::{Action, Caps, ComponentRun, Scope, StateSlice, TransitionSystem};
-use rdra_ish_core::{load_project, SemanticModel};
+use rdra_ish_core::lifecycle::{
+    Action, Caps, CheckRun, ComponentRun, Scope, StateSlice, TransitionSystem,
+};
+use rdra_ish_core::{load_project, Project, SemanticModel};
 use rdra_ish_emit::codegen::build;
 use rdra_ish_emit::codegen::conformance::trace_bounds;
 use rdra_ish_emit::codegen::ir::{DomainModel, FnDecl, OutKind};
@@ -16,9 +18,15 @@ use rdra_ish_emit::codegen::ir::{DomainModel, FnDecl, OutKind};
 mod samples;
 pub use samples::{repo, samples};
 
-/// The caps the IR is built at, and the printed code generated at.
-pub fn caps() -> Caps {
-    Caps::for_instances(1)
+/// The `check` run of a project: its bounds with `instances` under `[check]`, as the generator
+/// reads them.
+pub fn check_run(project: &Project) -> CheckRun {
+    let mut run = CheckRun::DEFAULT;
+    if let Some(manifest) = &project.manifest {
+        run.bounds.per_entity = manifest.check.instances.clone();
+    }
+    run.caps = Caps::for_instances(run.bounds.most().get().into());
+    run
 }
 
 /// A sample `check` passes: its model, the IR, and BFS's run of the whole system.
@@ -26,17 +34,29 @@ pub struct Explored {
     pub model: SemanticModel,
     pub domain: DomainModel,
     pub run: ComponentRun,
+    /// The `check` run the IR is built from, and the printed code generated from.
+    pub check: CheckRun,
 }
 
 pub fn explore(sample: &str) -> Explored {
     let project = load_project(&[repo().join(sample)], None).expect("loads");
+    let check = check_run(&project);
     let model = project.model;
-    let domain = build(&model, Some(caps()), &|_| None).expect("builds");
-    let built = TransitionSystem::build(&model, trace_bounds(&model), &Scope::ALL);
+    let domain = build(&model, Some(&check), &|_| None).expect("builds");
+    let bounds = trace_bounds(&model, &check.bounds);
+    let built = TransitionSystem::build(&model, bounds, &Scope::ALL);
     // The whole system, not a cone, and charged to no pool: its first 65,536 states
     // sample the moves.
-    let run = built.ts.clone().run(Caps::new(caps().patterns, 1 << 16));
-    Explored { model, domain, run }
+    let run = built
+        .ts
+        .clone()
+        .run(Caps::new(check.caps.patterns, 1 << 16));
+    Explored {
+        model,
+        domain,
+        run,
+        check,
+    }
 }
 
 /// The `(entity id, slot)` of each row of `f`, as the edge's params bind them.

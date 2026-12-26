@@ -8,7 +8,6 @@
 // reached state keeps it, so it is mined as a ∀∃ lemma over the two entities, and z3 proves
 // the rule with it (#428).
 // expect Quantifier_Gate_0: native=ok tlc=ok z3=proved bfs=ok,ok,ok
-// expect Deadlock_Gate_state_shut: native=counterexample tlc=counterexample
 // expect Deadlock_Guard_state_on: native=counterexample tlc=counterexample
 entity Gate "門" { id: Int @pk  state: Enum(shut, ajar, open) @default(shut) }
 entity Guard "警備員" { id: Int @pk  state: Enum(on, off) @default(on) }

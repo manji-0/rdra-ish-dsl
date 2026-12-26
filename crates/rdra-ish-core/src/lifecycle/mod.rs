@@ -86,7 +86,7 @@ pub use screen::{
 };
 pub use select::{NotChecked, Scope, Selection, UnknownId, Without};
 pub use states::{
-    derive_states, derive_states_built, derive_states_checked, BoundsLine, CheckOutcome,
+    derive_states, derive_states_built, derive_states_checked, BoundsLine, CheckOutcome, CheckRun,
     CheckVerdict, Checked, FindingTally, StatesReport,
 };
 pub use targets::{

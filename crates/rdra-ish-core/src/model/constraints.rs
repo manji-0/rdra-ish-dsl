@@ -140,6 +140,9 @@ pub enum CrossEntityCondition {
     /// A row's run or raised mark (`Door.in_run(Open)`, `Claim.raised(EvPaid)`), which only a
     /// `.lemma()` rule reads.
     Mark { entity: EntityKey, mark: RowMark },
+    /// A bare entity in a `holds` body (`holds(Free, Seat).none(..)`): the body reads a row of
+    /// it and says nothing of the row's columns.
+    Row { entity: EntityKey },
 }
 
 impl CrossEntityCondition {

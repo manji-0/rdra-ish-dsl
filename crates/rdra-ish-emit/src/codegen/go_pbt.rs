@@ -9,11 +9,11 @@
 //! service to the case. rapid is a test-only dependency: the domain package imports nothing
 //! new, and is the same with and without `--pbt`.
 
-use super::conformance::{ID_BAND, TRACES_FORMAT};
+use super::conformance::TRACES_FORMAT;
 use super::go::{key_of, local};
 use super::ir::{DomainModel, FieldType, InputType, PortArg, PortDecl, PortMethod};
 use super::ts_pbt::{
-    absent_id, absent_key, composite_entities, created_entity, entity_of, every_column,
+    absent_id, absent_key, band, composite_entities, created_entity, entity_of, every_column,
     input_values, key_input, key_parts, list_entity, mark_decl, scalar_values, unsupported,
     PartValues, Pbt,
 };
@@ -601,7 +601,7 @@ fn print_actions(
 /// and with `absent` one no row has.
 fn id_domain(domain: &DomainModel, port: &PortDecl, id_ty: &str, absent: bool) -> String {
     let Some(parts) = key_parts(domain, port, id_ty) else {
-        let band = entity_of(domain, port, id_ty).0 * ID_BAND;
+        let band = band(domain, port, id_ty);
         return format!("pbtIds({band}, k, {absent})");
     };
     let none = absent_key(port, &parts)

@@ -1,0 +1,60 @@
+// Conditions that compare foreign keys: a user of the request's tenant who is not its
+// requester approves it, a user has one pending request at a time, and a request closes with
+// an approver other than its requester.
+entity Tenant "テナント" {
+  id: Int @pk @generated(identity)
+}
+entity User "利用者" {
+  id: Int @pk @generated(identity)
+  tenant_id: Int
+}
+entity Request "申請" {
+  id: Int @pk @generated(identity)
+  tenant_id: Int
+  requester_id: Int
+  approver_id: Int @null
+  status: Enum(pending, approved, closed) @default(pending) @end(closed)
+  noted: Bool @default(false)
+}
+relate(User, Tenant, N:1).key(tenant_id)
+relate(Request, Tenant, N:1).key(tenant_id)
+relate(Request, User, N:1).role(requester).key(requester_id)
+relate(Request, User, N:1).optional().role(approver).key(approver_id)
+
+usecase OpenTenant "テナント開設"
+usecase SignUp "利用者登録"
+usecase Submit "申請"
+usecase Approve "承認"
+usecase TakeBack "承認取消"
+usecase Close "完了"
+usecase Note "承認者の記録"
+creates(OpenTenant, Tenant)
+creates(SignUp, User)
+creates(Submit, Request)
+updates(Approve, Request)
+updates(TakeBack, Request)
+updates(Close, Request)
+sets(Note, Request.noted == true)
+transitions(Approve, Request.status, pending -> approved)
+transitions(TakeBack, Request.status, approved -> pending)
+transitions(Close, Request.status, approved -> closed)
+links(Approve, Request, User).role(approver)
+unlinks(TakeBack, Request, User).role(approver)
+
+condition OwnTenant "同じテナント"
+holds(OwnTenant, User.tenant_id == Request.tenant_id).role(requester)
+applies_to(OwnTenant, Submit)
+condition NonePending "審査中の申請がない"
+holds(NonePending, User).none(Request.status == pending).role(requester)
+applies_to(NonePending, Submit)
+condition OthersRequest "本人の申請でない"
+holds(OthersRequest, User.id != Request.requester_id, User.tenant_id == Request.tenant_id)
+applies_to(OthersRequest, Approve)
+condition ApprovedByOther "本人以外が承認済み"
+holds(ApprovedByOther, Request.approver_id != Request.requester_id, Request.approver_id != null)
+applies_to(ApprovedByOther, Close)
+applies_to(ApprovedByOther, Note)
+
+forbidden(Request, Request.approver_id == Request.requester_id)
+forbidden(User, Request, User.tenant_id != Request.tenant_id).along(User, Request).role(requester)
+forbidden(User, Request, User.tenant_id != Request.tenant_id).along(User, Request).role(approver)

@@ -12,7 +12,7 @@ use std::num::NonZeroU8;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use rdra_ish_core::lifecycle::Caps;
+use rdra_ish_core::lifecycle::CheckRun;
 use rdra_ish_core::load_project;
 use rdra_ish_emit::codegen::{build, verus::bfs_dump};
 
@@ -307,7 +307,7 @@ fn the_verified_port_moves_as_bfs_does() {
         let o = verus(&krate, &["--compile", "-o", "harness"]);
         assert!(o.status.success(), "{model}:\n{}", text(&o));
         let project = load_project(&[repo().join(model)], None).expect("loads");
-        let domain = build(&project.model, Some(Caps::for_instances(1)), &|_| None).unwrap();
+        let domain = build(&project.model, Some(&CheckRun::DEFAULT), &|_| None).unwrap();
         let dump = bfs_dump(&project.model, &domain, NonZeroU8::new(2).unwrap())
             .unwrap_or_else(|w| panic!("{model}: {w:?}"));
         std::fs::write(krate.join("bfs.txt"), dump).unwrap();

@@ -3,9 +3,10 @@
 //! `verify` splits its memory between its own process and the TLC runs.
 
 use anyhow::{bail, Result};
-use rdra_ish_core::lifecycle::{Bounds, Caps};
+use rdra_ish_core::lifecycle::{Bounds, Caps, CheckRun};
 use rdra_ish_core::memory::{MemoryPool, MemorySize};
 use rdra_ish_core::project::Manifest;
+use rdra_ish_core::SemanticModel;
 
 use crate::memory_watch::watch;
 use crate::tlc_env::{xmx, Heap};
@@ -70,12 +71,17 @@ fn over_limit(limit: MemorySize, own: Option<MemorySize>, held: u64, raise: &str
     )
 }
 
-/// What the generators explore at: the caps `check` runs at by default, at the bounds the
-/// generators run at (`Bounds::STATES`), so no state cap, under the memory limit of `[check]`
-/// (`enforce`). A model `check` passes at its defaults explores the same here.
-pub(crate) fn generator_caps(manifest: Option<&Manifest>) -> Caps {
+/// What the generators explore: what `check` with no flag does, which reads `instances` and
+/// `memory` under `[check]` (`enforce`), and has no state cap.
+pub(crate) fn generator_run(
+    model: &SemanticModel,
+    manifest: Option<&Manifest>,
+) -> anyhow::Result<CheckRun> {
     enforce(None, manifest, Budgeted::Generators);
-    Caps::for_instances(Bounds::STATES.instances.get().into()).charged_to(MemoryPool::unlimited())
+    let table = manifest.map(|m| &m.check.instances);
+    let bounds = crate::export::model_bounds(Bounds::STATES, table, "check", model)?;
+    let caps = Caps::for_instances(bounds.most().get().into()).charged_to(MemoryPool::unlimited());
+    Ok(CheckRun { bounds, caps })
 }
 
 /// What TLC's runs share when no limit is given: a JVM's heap needs a size, and the runs that

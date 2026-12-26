@@ -208,7 +208,7 @@ reads no nextest filter, so they run it on every pull request that can change a 
 
 ## Cases by trap
 
-The corpus has 109 cases with 267 `expect` lines. Each row gives the case, its trap, its `flags`, and every `expect` line of its header. A verdict
+The corpus has 110 cases with 269 `expect` lines. Each row gives the case, its trap, its `flags`, and every `expect` line of its header. A verdict
 stands for both the native checker and TLC unless it names TLC apart. `cex` is
 `counterexample` and `nd` is `not_decided`; `BFS a/b/c[/d]` is the `bfs=` list.
 
@@ -272,6 +272,7 @@ stands for both the native checker and TLC unless it names TLC apart. `cex` is
 | `safety_event_overflow` | A raise past `k` is `EventOverflow`, and the raiser never waits for it |  | `EventOverflow_Inbox_EvNoted_Read` cex, z3 refuted; `EventOverflow_Outbox_EvQueued_Send` ok, z3 proved, BFS ok/ok/ok |
 | `safety_column_sums` | `sets(UC, E.n == E.n - F.n)` reads the amount off another row, also one the step creates and one per line of a `.many()` call; the explorer reads the sum as cases at the run's range, z3 as one equation |  | `Forbidden_Product_0` ok, z3 proved, BFS ok/ok/ok; `Forbidden_Product_1`, `Forbidden_Bin_2` cex, z3 refuted; `Forbidden_Bin_3` ok, z3 unproved |
 | `safety_exactly_along` | Counts along a path, and `exactly` in a guard and a rule |  | `Quantifier_Member_0` ok, z3 proved, BFS ok/ok/ok; `Quantifier_Member_1`, `Quantifier_Member_2` ok, z3 unproved, BFS ok/ok/cex; `Deadlock_Member_status_pending` cex |
+| `safety_keys_compared` | Two keys to one parent compared, one optional and so numbered one higher, and an unlinked key that differs from every row |  | `Forbidden_Request_0` ok, z3 proved, BFS ok/ok/ok; `Forbidden_Note_1`, `Forbidden_Note_2` cex, z3 refuted, BFS cex/cex/cex |
 | `safety_literal_keys` | A number in a `@pk` is checked where every creating use case sets it to a literal; a `@unique` number nothing sets gives no rule |  | `Unique_Ledger_id` cex, z3 refuted, BFS ok/cex/cex; `Unique_SlipLine_slip_id_no`, `Forbidden_Ticket_0` ok, z3 proved, BFS ok/ok/ok |
 | `safety_many_rows` | `creates(UC, E).many()` creates one row or more in one call; the step that adds a row is none the system owes |  | `MultiForbidden_Order_0` cex, z3 refuted; `MultiForbidden_Parcel_1` ok, z3 proved, BFS ok/ok/ok; `AfterAssert_Open_0` ok; `Signed`, `Deadlock_Letter_status_written` cex |
 | `safety_max_card_range` | A card's high end above 1 (`0..2:1`) adds `MaxCard_Copy_Shelf` |  | `MaxCard_Copy_Shelf` ok, z3 unproved, BFS ok/ok/cex |
@@ -318,7 +319,7 @@ stands for both the native checker and TLC unless it names TLC apart. `cex` is
 | `z3_lemma_run_mark` | A `.lemma()` that reads a run mark (`Door.in_run(Open)`) supplies the fact a CTI needs, and the rule is proved |  | `MultiForbidden_Light_0` ok, z3 proved, BFS ok/ok/ok; `MultiForbidden_Light_1` (the lemma, which no `verify` cone holds) none, z3 proved, BFS ok/none/none; `Deadlock_Light_state_on`, `Deadlock_Sign_state_dark` cex |
 | `z3_needs_count` | A true rule whose proof needs two count lemmas ("a closed shelf has at most two copies", "a crowded one at least three") past what BFS reaches at 2 instances, mined from the guards' bounds |  | `Forbidden_Shelf_0` ok, z3 proved, BFS ok/ok/ok |
 | `z3_needs_exists` | A true rule whose proof needs a ∀∃ lemma over a key ("every ready order has a sent shipment"), mined as a count of at least one from Prepare's guard |  | `Quantifier_Order_0` ok, z3 proved, BFS ok/ok/ok; `Deadlock_Order_status_open` cex |
-| `z3_needs_exists_global` | A true rule whose proof needs a ∀∃ lemma over rows no key links ("while a gate is ajar, some guard is on duty"), mined from what every reached state shows |  | `Quantifier_Gate_0` ok, z3 proved, BFS ok/ok/ok; `Deadlock_Gate_state_shut`, `Deadlock_Guard_state_on` cex |
+| `z3_needs_exists_global` | A true rule whose proof needs a ∀∃ lemma over rows no key links ("while a gate is ajar, some guard is on duty"), mined from what every reached state shows |  | `Quantifier_Gate_0` ok, z3 proved, BFS ok/ok/ok; `Deadlock_Guard_state_on` cex |
 | `z3_needs_run_mark` | A true rule whose proof needs a lemma that reads a run mark and relates rows no key links, which no mined lemma states; `z3_lemma_run_mark` adds it as a `.lemma()` |  | `MultiForbidden_Light_0` ok, z3 unproved, BFS ok/ok/ok; `Deadlock_Light_state_on`, `Deadlock_Sign_state_dark` cex |
 | `z3_now_past_the_top` | The `now` rule of `z3_int_and_now_boundary` with one more value of range | `--int-range-max 6` | `Forbidden_Coupon_0` cex, z3 refuted, BFS cex/cex/cex |
 | `z3_offset_at_the_top` | A step that adds to a column (`sets(UC, E.col == E.col + k)`) runs only while the sum stays in the range; z3 reads `n + k` with no top, so a rule only the top keeps is unproved, and one the floor of `- 1` keeps is proved |  | `Forbidden_Counter_0` cex, z3 refuted, BFS cex/cex/cex; `Forbidden_Counter_1`, `Forbidden_Counter_2`, `Forbidden_Counter_3` ok, z3 unproved, BFS ok/ok/ok; `Forbidden_Counter_4` ok, z3 proved, BFS ok/ok/ok |

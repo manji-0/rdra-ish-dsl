@@ -291,7 +291,7 @@ pub enum RdraError {
         count: usize,
     },
 
-    #[error("unknown column: entity '{entity}' has no column '{col}'\n  hint: check the column name in the entity definition")]
+    #[error("unknown column: entity '{entity}' has no column '{col}'\n  hint: check the column name in the entity definition{}", generated_key_hint(.col))]
     UnknownColumn { entity: String, col: String },
 
     #[error("`@check` on '{entity}.{column}' is arithmetic, not a condition\n  hint: write a comparison such as `@check({column} >= 0)`; put arithmetic in `@derived`")]
@@ -962,9 +962,20 @@ pub struct Diagnostic {
 
 /// Hint for `TypeMismatch`: an event passed where `transitions`, `sets`, or `drives` now takes a use case
 /// names the migration; every other mismatch keeps the generic hint.
+/// For an unknown column that has a key's name: a relate's generated columns are for the SQL
+/// schema, so a rule reads a key only once the entity declares it.
+fn generated_key_hint(col: &str) -> String {
+    match col.ends_with("_id") {
+        true => format!(
+            "; a rule reads a key that `relate` makes once the entity declares it and the relate adopts it with `.key({col})`"
+        ),
+        false => String::new(),
+    }
+}
+
 fn arity_hint(name: &str) -> &'static str {
     match name {
-        "holds" => "holds(C, ...) needs a comparison after the condition, on an entity the guarded use case writes; `.none(...)` and `.has(...)` count the rows linked to that entity's row, so they cannot stand alone: write `holds(C, Order.status == pending).none(Line)`",
+        "holds" => "holds(C, ...) needs a comparison or an entity after the condition, on an entity the guarded use case writes; `.none(...)` and `.has(...)` count the rows linked to that entity's row, so they cannot stand alone: write `holds(C, Order).none(Line)`",
         _ => "check the predicate signature in the language reference",
     }
 }

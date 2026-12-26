@@ -61,7 +61,12 @@ nothing is `UnbindableCondition`.
 - A body that reads a related entity follows the `relate`; name one of two keys with
   `.role(r)` after the body. "No related row" is `.none(Related)`.
   A quantifier counts the rows linked to the rows its own body compares, or its `.along` path
-  names, not to every row the use case binds: compare a column of the row you mean.
+  names, not to every row the use case binds: name the row you mean, alone when no column
+  matters: `holds(Free, Seat).none(Hold.status == held)`.
+- Compare keys to say who may act: `holds(NotOwn, Employee.id != Request.requester_id)`, with
+  `requester_id` a declared column the relate adopts with `.key(requester_id)`. The same
+  comparison in a quantifier finds the row of a pair:
+  `holds(NotLiked, Person, Post).none(Like.post_id == Post.id)`.
 - An entity two hops away needs the path:
   `holds(SettlementSigned, Settlement.status == agreed).along(Claim, ClaimCase, Settlement)`.
   Without it the guard reads any row, and `check` warns `UnjoinedGuardRead`.

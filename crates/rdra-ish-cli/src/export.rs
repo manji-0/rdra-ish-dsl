@@ -24,7 +24,7 @@ use rdra_ish_emit::{
 use crate::cli::{ExportKind, SqlDialect};
 use crate::lifecycle_gate::{gate, Lifecycle, Output, Reads};
 use crate::load::load_clean;
-use crate::memory::generator_caps;
+use crate::memory::generator_run;
 use crate::state_findings::Finding;
 
 /// What an export kind writes: an artifact its emitter prints, or the TLA+ bundle, which is
@@ -65,13 +65,13 @@ pub(crate) fn run_export(
     dialect: SqlDialect,
 ) -> Result<()> {
     let (program, model, manifest) = load_clean(inputs)?;
-    let caps = generator_caps(manifest.as_ref());
+    let run = generator_run(&model, manifest.as_ref())?;
     // An artifact gates by what its emitter reads. The TLA+ export gates after `tla_export`,
     // whose build errors stop it first.
     match export_output(kind, dialect) {
         Export::Artifact(output, ext) => {
             let content = output
-                .gate(&Lifecycle::new(&program, &model, caps))?
+                .gate(&Lifecycle::new(&program, &model, run))?
                 .emit(&model, &View::whole())?;
             let out_path = if out.extension().is_some() {
                 out.to_path_buf()
@@ -95,7 +95,7 @@ pub(crate) fn run_export(
                 whole: bundle,
                 state_models,
             } = tla_export(&model, bounds, &module_name)?;
-            gate(&Lifecycle::new(&program, &model, caps), Reads::System)?;
+            gate(&Lifecycle::new(&program, &model, run), Reads::System)?;
             write_tla(out, bundle, state_models)
         }
     }
