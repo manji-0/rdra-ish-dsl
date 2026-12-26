@@ -42,7 +42,7 @@ use crate::lifecycle::types::ActId;
 
 use super::{ComponentRun, Moves};
 use crate::lifecycle::TransitionSystem;
-use crate::parallel::{in_parallel, Helpers};
+use crate::parallel::with_helpers;
 
 #[cfg(feature = "shadow")]
 mod reference;
@@ -54,7 +54,7 @@ mod reference;
 pub const CLOSURE_STATES: usize = 1 << 20;
 
 /// The most moves a run may have read for `verify` to check its closure: the check computes
-/// each again, on the helpers the run's budget has left.
+/// each again, on the helpers the run's budget has left or gets back.
 pub const CLOSURE_MOVES: u64 = 1 << 24;
 
 /// The clause of the closure check a run fails.
@@ -169,13 +169,13 @@ impl ComponentRun {
                 });
             }
         }
-        // The states in chunks, on the helpers the process-wide budget has left; each chunk's
-        // first fault per clause, kept in chunk order, is the first in state order.
-        let helpers = Helpers::take();
+        // The states in chunks, on the helpers the process-wide budget has left at the start or
+        // gets back while chunks are left; each chunk's first fault per clause, kept in chunk
+        // order, is the first in state order.
         let chunks: Vec<std::ops::Range<usize>> = (0..n.div_ceil(CHUNK))
             .map(|c| c * CHUNK..((c + 1) * CHUNK).min(n))
             .collect();
-        let found = in_parallel(chunks, helpers.count() + 1, |range| {
+        let found = with_helpers(chunks, |range| {
             let mut first: Firsts = Default::default();
             let mut read = 0u64;
             // The moves of one state at a time, in buffers kept for the next.
@@ -190,7 +190,6 @@ impl ComponentRun {
             }
             (first, read)
         });
-        drop(helpers);
         let mut read = 0u64;
         for (chunk, moves) in found {
             read += moves;

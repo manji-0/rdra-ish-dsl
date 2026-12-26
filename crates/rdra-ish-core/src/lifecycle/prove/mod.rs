@@ -18,6 +18,7 @@ mod encode;
 #[cfg(not(kani))]
 mod explored;
 mod mine;
+mod parts;
 #[cfg(not(kani))]
 mod refine;
 mod smt;
@@ -41,6 +42,7 @@ use crate::lifecycle::types::{ActId, CmpOp, Domain, EntId, Pred, Term, VarId, Va
 use crate::lifecycle::TransitionSystem;
 use consecution::{groups, Implied, Unbroken};
 use encode::{Enc, Formula, Frame, Unsupported};
+use parts::Part;
 use smt::{Command, Expr, Opt, Script, Sort};
 use solver::Sexp;
 
@@ -310,6 +312,7 @@ enum Origin {
     Lemma(String),
 }
 
+#[derive(Clone)]
 struct Candidate {
     origin: Origin,
     formula: Formula,
@@ -473,7 +476,7 @@ fn prove_kept<S: Solver + Send>(
     helpers_only: bool,
 ) -> Result<(Certified, Vec<(String, Formula)>), SolverError> {
     assert!(!solvers.is_empty(), "a proof needs a solver");
-    if let Some(why) = premise(&mut solvers[0], &Enc { ts }, options.rlimit)? {
+    if let Some(why) = premise(&mut solvers[0], &Enc::of(ts), options.rlimit)? {
         return Ok((unfounded(ts, rules, refuted, why), Vec::new()));
     }
     let (mined, reached) = mine::mine(ts, twin, rules);
@@ -777,7 +780,7 @@ fn unfounded(
     refuted: &BTreeSet<usize>,
     why: String,
 ) -> Certified {
-    let enc = Enc { ts };
+    let enc = Enc::of(ts);
     let rules = rules
         .iter()
         .map(|&i| {
@@ -837,7 +840,7 @@ fn prove_round<S: Solver + Send>(
     mined: &[(Origin, Formula, u8)],
     extra: &[(String, Formula)],
 ) -> Result<Round, SolverError> {
-    let enc = Enc { ts };
+    let enc = Enc::of(ts);
     let mut verdicts: BTreeMap<usize, Verdict> = BTreeMap::new();
     let mut cands = Vec::new();
     for &i in rules.iter().filter(|i| refuted.contains(i)) {
@@ -904,228 +907,63 @@ fn prove_round<S: Solver + Send>(
     let breaks = |a: usize, c: &Candidate| c.reads.iter().any(|v| writes[a].contains(v));
     let mut loose: Vec<String> = steps.iter().flat_map(|s| s.loose.clone()).collect();
     loose.dedup();
-
-    // The Houdini rounds run without model-based quantifier instantiation (MBQI). Without
-    // it z3 proves an `unsat` check as before, far faster, but answers `unknown` where it
-    // would find a model: the candidate falls either way. The CTI stage turns MBQI back on
-    // to find the step that breaks each rule. On every sample on one solver: 150 s with MBQI
-    // to 68 s without, and the same `Proof` (rules proved, CTIs, lemmas kept) on each.
-    let declarations = enc.declarations();
-    let restart = |mbqi: bool| {
-        // The rounds read unsat cores (`Asked::Under`); the option outlives a reset.
-        let mut s = Script::from([
-            Command::Reset,
-            Command::SetOption(Opt::Mbqi(mbqi)),
-            Command::SetOption(Opt::UnsatCores(!mbqi)),
-        ]);
-        s.append(&declarations);
-        s
-    };
-    // The literals of the lemmas that wait are declared and asserted only when they join: a
-    // proof that never needs them sends z3 the same commands whatever of them the model
-    // offers, so a new kind of them changes no other proof's checks.
-    let last = wait.iter().copied().max().unwrap_or(0);
-    let members = |t: u8| -> Vec<usize> { (0..cands.len()).filter(|k| wait[*k] == t).collect() };
-    let mut houdini = restart(false);
-    for k in members(0) {
-        houdini.append(&cands[k].activation);
-    }
-    // Per wait from 1: the commands that declare and assert its lemmas' literals.
-    let joining: Vec<Script> = (1..=last)
-        .map(|t| {
-            let mut s = Script::default();
-            for k in members(t) {
-                s.append(&cands[k].activation);
-            }
-            s
-        })
-        .collect();
-    run_each(solvers, houdini.text())?;
-
     let initial = enc.initial();
     let digest = digest(
         &enc,
         &cands,
         &wait,
-        &declarations,
+        &enc.declarations(),
         &initial,
         &steps,
         options,
     );
-    let implied = Implied::of(
-        &cands
-            .iter()
-            .map(|c| matches!(c.origin, Origin::Lemma(_)).then_some(&c.formula))
-            .collect::<Vec<_>>(),
-    );
-    let offered = match (offer, &initial) {
-        (Some(offer), Ok(init)) if offer.digest == digest => {
-            // A certificate that keeps a lemma that waits needs its literal.
-            for (t, script) in (1..=last).zip(&joining) {
-                if offer.kept.iter().any(|k| wait.get(*k) == Some(&t)) {
-                    run_each(solvers, script.text())?;
-                }
-            }
-            reusable(
-                solvers, &enc, &cands, offer, init, &steps, &breaks, &implied,
-            )?
-        }
-        _ => None,
-    };
-    let reused = offered.is_some();
-    if offer.is_some() && !reused {
-        // The proof runs as without a certificate, on solvers as they were.
-        run_each(solvers, houdini.text())?;
-    }
-    let mut unbroken = Unbroken::default();
-    let mut set = Set {
-        fell: offered.unwrap_or_else(|| vec![None; cands.len()]),
-        wait: &wait,
-        joined: if reused { last } else { 0 },
-    };
-    if !reused {
-        // Houdini's special cases, each kept for a reason:
-        // - Initiation is checked once per candidate, before the rounds it joins: no round adds
-        //   a candidate the initial states have not been checked against.
-        // - The mined lemmas that wait stay outside the set, and join (`Set::joined`) only when a
-        //   rule fell after initiation: most models prove every rule without them, and they are
-        //   many, so most proofs never check them. Until then z3 sees nothing of them, neither
-        //   their literals nor their initiation checks. The fine ones join first; the ∀∃ ones
-        //   only when a rule falls with the fine ones in.
-        // - When some join, the rules that fell after initiation come back: the set that broke
-        //   them lacked those lemmas, so its counterexamples may no longer stand.
-        // - A step is checked only against the candidates that read what it writes (`breaks`):
-        //   a step that writes none of a candidate's vars cannot break it.
-        // - Every candidate a step may break is checked under the set as it stood when the step
-        //   came up; one that falls still stands for that step's other checks, so the answers
-        //   do not depend on the order of the checks or on how many solvers share them.
-        // - A lemma another member implies is neither asserted nor checked while that member
-        //   stands (`consecution::Implied`). It stays in the set, and is checked once every
-        //   member that implies it has fallen.
-        // - A check z3 answered `unsat` is not made again while the members its unsat core names
-        //   are in the set (`consecution::Unbroken`): most falls touch no other check.
-        // - Each candidate is asserted once per solver behind an activation literal, and a check
-        //   assumes the literals of the set (`Asked::Under`), so its core names members: the
-        //   same `Proof` on every sample as asserting the candidates in each step, with about
-        //   a seventh of the text. The CTI stage starts over without the literals, and asserts
-        //   the set itself.
-        // - `unknown` counts as a fall: the kept set stays inductive, and a rule z3 gave up on is
-        //   never proved. Without MBQI every `sat` is `unknown` (see above).
-        // - The CTIs come from a solver that starts over, with MBQI on: the model z3 gives
-        //   depends on what the solver checked before.
-        // - Rules and lemmas have their own rlimits (`ProveOptions`): a lemma that gives up only
-        //   costs proofs, so its limit is lower.
-        //
-        // Initiation: every candidate but the lemmas that wait holds in every initial state.
-        initiation(solvers, &enc, &cands, &members(0), &initial, &mut set.fell)?;
+    let offer = offer.filter(|o| o.digest == digest && o.kept.iter().all(|k| *k < cands.len()));
 
-        // The lemmas that wait: most models prove every rule without them, and they are many.
-        let at_start: BTreeSet<usize> = (0..cands.len())
-            .filter(|k| set.fell[*k].is_some())
-            .collect();
-        // Consecution, until a round removes nothing: the kept set is then inductive. When a rule
-        // fell after initiation, the next lemmas that wait join, the rules that fell come back
-        // (the set that broke one lacked them), and it runs once more.
-        loop {
-            loop {
-                let before = set.fallen();
-                for (a, step) in steps.iter().enumerate() {
-                    let member = |k: usize| set.contains(k);
-                    let asserted: Vec<usize> = (0..cands.len())
-                        .filter(|k| member(*k) && !implied.covers(*k, member))
-                        .collect();
-                    let hit: Vec<usize> = (asserted.iter().copied())
-                        .filter(|k| breaks(a, &cands[*k]) && !unbroken.stands(a, *k, member))
-                        .collect();
-                    if hit.is_empty() {
-                        continue;
-                    }
-                    // Every check of the step is asked under the set as it stands here, so a
-                    // candidate that falls still stands for the step's other checks, on one
-                    // solver or on several.
-                    let answers = violated_each(
-                        solvers,
-                        &enc,
-                        &cands,
-                        &hit,
-                        &step.commands,
-                        Asked::Under(&asserted),
-                        Frame::Post,
-                    )?;
-                    for (k, (sat, core)) in hit.into_iter().zip(answers) {
-                        let fall = match sat {
-                            Sat::Unsat => {
-                                unbroken.record(a, k, core);
-                                continue;
-                            }
-                            Sat::Sat => Fall::Step(ActId::at_index(a)),
-                            Sat::Unknown => Fall::GaveUp(Some(ActId::at_index(a))),
-                        };
-                        set.fell[k] = Some(fall);
-                    }
-                }
-                if set.fallen() == before {
-                    break;
-                }
-            }
-            let open = cands.iter().enumerate().any(|(k, c)| {
-                matches!(c.origin, Origin::Rule(_))
-                    && set.fell[k].is_some()
-                    && !at_start.contains(&k)
-            });
-            // The next wait with a lemma that holds initially joins; none left ends the proof.
-            let mut joins = false;
-            while open && !joins && set.joined < last {
-                set.joined += 1;
-                let these = members(set.joined);
-                if these.is_empty() {
-                    continue;
-                }
-                run_each(solvers, joining[usize::from(set.joined) - 1].text())?;
-                initiation(solvers, &enc, &cands, &these, &initial, &mut set.fell)?;
-                joins = these.iter().any(|k| set.fell[*k].is_none());
-            }
-            if !joins {
-                break;
-            }
-            for (k, c) in cands.iter().enumerate() {
-                if matches!(c.origin, Origin::Rule(_)) && !at_start.contains(&k) {
-                    set.fell[k] = None;
-                }
-            }
-        }
-        #[cfg(all(feature = "shadow", not(kani)))]
-        consecution::reference::check(
+    // The set, a part at a time.
+    let parts = parts::split(ts, &cands, &wait);
+    let settled: Vec<Settled> = (parts.iter())
+        .map(|part| settle(solvers, ts, part, &breaks, offer))
+        .collect::<Result<_, _>>()?;
+    let reused = offer.is_some() && settled.iter().all(|s| s.reused);
+    #[cfg(all(feature = "shadow", not(kani)))]
+    if parts.len() > 1 && !reused {
+        parts::reference::check(
             solvers,
-            &houdini,
-            &consecution::reference::Rounds {
-                enc: &enc,
-                cands: &cands,
-                wait: &wait,
-                initial: &initial,
-                steps: &steps,
-                joining: &joining,
-                breaks: &breaks,
-            },
-            &set,
+            (&enc, &steps, &initial),
+            (&cands, &wait),
+            &breaks,
+            &parts,
+            &settled,
         )?;
     }
+    let mut fell: Vec<Option<Fall>> = vec![None; cands.len()];
+    let mut kept: Vec<usize> = Vec::new();
+    for (part, s) in parts.iter().zip(settled) {
+        kept.extend(s.kept.iter().map(|k| part.ids[*k]));
+        for (k, fall) in part.ids.iter().zip(s.fell) {
+            fell[*k] = fall;
+        }
+    }
+    kept.sort_unstable();
 
     // Each rule that fell: its step again from the kept set plus the rule, for the CTI. The
     // model z3 gives depends on what the solver has checked before, so the solver starts over
     // for each rule, with MBQI on, and the CTIs are the same however many solvers share the
-    // rules. A rule z3 gave up on in the initial states is asked about them again.
+    // rules. A rule z3 gave up on in the initial states is asked about them again. It is told
+    // of the whole system, not of the rule's part: a model is harder to find than a refutation,
+    // and on the part alone z3 spent its limit where the other entities led it to one
+    // (engine_corpus/safety_self_key.rdra).
     let with_writes: Vec<(Script, VarSet)> = steps
         .iter()
         .zip(&writes)
         .map(|(s, w)| (s.commands.clone(), w.clone()))
         .collect();
-    let mut fresh = restart(true);
+    let mut fresh = restart(&enc, true);
     // `deal` closes a scope after a solver's last rule.
     fresh.push(Command::Push);
     let fallen: Vec<(usize, usize)> = (cands.iter().enumerate())
         .filter_map(|(k, c)| match c.origin {
-            Origin::Rule(i) if set.fell[k].is_some() => Some((k, i)),
+            Origin::Rule(i) if fell[k].is_some() => Some((k, i)),
             Origin::Rule(i) => {
                 verdicts.insert(i, Verdict::Proved);
                 None
@@ -1136,10 +974,10 @@ fn prove_round<S: Solver + Send>(
     let explain = |solver: &mut S, &(k, i): &(usize, usize)| {
         let c = &cands[k];
         let mut found: Vec<(String, Formula)> = Vec::new();
-        if matches!(set.fell[k], Some(Fall::Step(_) | Fall::GaveUp(_))) {
+        if matches!(fell[k], Some(Fall::Step(_) | Fall::GaveUp(_))) {
             solver.run(fresh.text())?;
         }
-        let verdict = match &set.fell[k] {
+        let verdict = match &fell[k] {
             None => unreachable!("only the rules that fell are asked about"),
             Some(Fall::Initial) => Verdict::Unproved(Unproved::Initial),
             Some(Fall::Unknown(action)) => Verdict::Unproved(Unproved::Unknown {
@@ -1167,7 +1005,7 @@ fn prove_round<S: Solver + Send>(
                 for a in order.filter(|a| breaks(*a, c)) {
                     let mut s = Script::from([Command::Push]);
                     s.append(&steps[a].commands);
-                    s.append(&assume(&cands, &set));
+                    s.append(&assume(&cands, &kept));
                     s.append(&c.pre);
                     s.push(Command::Push);
                     s.append(&violation(&enc, c, Frame::Post));
@@ -1183,7 +1021,7 @@ fn prove_round<S: Solver + Send>(
                     }
                     solver.run(Script::from([Command::Pop, Command::Pop]).line())?;
                     if let (Some((binders, lits)), Ok(init)) = (seen, &initial) {
-                        let mut hyps = assume(&cands, &set);
+                        let mut hyps = assume(&cands, &kept);
                         hyps.append(&c.pre);
                         let frame = strengthen::Frame0 {
                             hyps: &hyps,
@@ -1223,7 +1061,6 @@ fn prove_round<S: Solver + Send>(
         found.extend(seen);
     }
 
-    let kept: Vec<usize> = (0..cands.len()).filter(|k| set.contains(*k)).collect();
     let kept_formulas: Vec<(String, Formula)> = kept
         .iter()
         .filter_map(|k| match &cands[*k].origin {
@@ -1254,6 +1091,248 @@ fn prove_round<S: Solver + Send>(
         found,
         kept_formulas,
     ))
+}
+
+/// What `settle` decides of one part, each candidate by its place in the part.
+struct Settled {
+    fell: Vec<Option<Fall>>,
+    /// The candidates in the set: the lemmas that still wait have not fallen, but are not.
+    kept: Vec<usize>,
+    /// Whether the offered certificate stood for the part.
+    reused: bool,
+    /// The candidates that were in the set at some time.
+    #[cfg(all(feature = "shadow", not(kani)))]
+    tried: Vec<usize>,
+}
+
+/// Houdini over the candidates of one part, on solvers that start over. z3 is told of the part's
+/// entities and actions alone; what it is not told of shares no name with the part, so no
+/// `unsat` turns on it (docs/theory/z3.md, "Parts").
+fn settle<S: Solver + Send>(
+    solvers: &mut [S],
+    ts: &TransitionSystem,
+    part: &Part,
+    breaks: &dyn Fn(usize, &Candidate) -> bool,
+    offer: Option<&Certificate>,
+) -> Result<Settled, SolverError> {
+    let Part {
+        nodes,
+        ids,
+        cands,
+        wait,
+    } = part;
+    let enc = Enc::within(ts, nodes);
+    let steps = part.steps(&enc);
+    let offer: Option<Vec<usize>> = offer.map(|o| {
+        (0..ids.len())
+            .filter(|k| o.kept.contains(&ids[*k]))
+            .collect()
+    });
+    // The Houdini rounds run without model-based quantifier instantiation (MBQI). Without
+    // it z3 proves an `unsat` check as before, far faster, but answers `unknown` where it
+    // would find a model: the candidate falls either way. The CTI stage turns MBQI back on
+    // to find the step that breaks each rule. On every sample on one solver: 150 s with MBQI
+    // to 68 s without, and the same `Proof` (rules proved, CTIs, lemmas kept) on each.
+    // The literals of the lemmas that wait are declared and asserted only when they join: a
+    // proof that never needs them sends z3 the same commands whatever of them the model
+    // offers, so a new kind of them changes no other proof's checks.
+    let last = wait.iter().copied().max().unwrap_or(0);
+    let members = |t: u8| -> Vec<usize> { (0..cands.len()).filter(|k| wait[*k] == t).collect() };
+    let mut houdini = restart(&enc, false);
+    for k in members(0) {
+        houdini.append(&cands[k].activation);
+    }
+    // Per wait from 1: the commands that declare and assert its lemmas' literals.
+    let joining: Vec<Script> = (1..=last)
+        .map(|t| {
+            let mut s = Script::default();
+            for k in members(t) {
+                s.append(&cands[k].activation);
+            }
+            s
+        })
+        .collect();
+    run_each(solvers, houdini.text())?;
+
+    let initial = enc.initial();
+    let implied = Implied::of(
+        &cands
+            .iter()
+            .map(|c| matches!(c.origin, Origin::Lemma(_)).then_some(&c.formula))
+            .collect::<Vec<_>>(),
+    );
+    let offered = match (&offer, &initial) {
+        (Some(offer), Ok(init)) => {
+            // A certificate that keeps a lemma that waits needs its literal.
+            for (t, script) in (1..=last).zip(&joining) {
+                if offer.iter().any(|k| wait.get(*k) == Some(&t)) {
+                    run_each(solvers, script.text())?;
+                }
+            }
+            reusable(solvers, &enc, cands, offer, init, &steps, breaks, &implied)?
+        }
+        _ => None,
+    };
+    let reused = offered.is_some();
+    if offer.is_some() && !reused {
+        // The proof runs as without a certificate, on solvers as they were.
+        run_each(solvers, houdini.text())?;
+    }
+    let mut unbroken = Unbroken::default();
+    let mut set = Set {
+        fell: offered.unwrap_or_else(|| vec![None; cands.len()]),
+        wait,
+        joined: if reused { last } else { 0 },
+    };
+    if !reused {
+        // Houdini's special cases, each kept for a reason:
+        // - Initiation is checked once per candidate, before the rounds it joins: no round adds
+        //   a candidate the initial states have not been checked against.
+        // - The mined lemmas that wait stay outside the set, and join (`Set::joined`) only when a
+        //   rule fell after initiation: most models prove every rule without them, and they are
+        //   many, so most proofs never check them. Until then z3 sees nothing of them, neither
+        //   their literals nor their initiation checks. The fine ones join first; the ∀∃ ones
+        //   only when a rule falls with the fine ones in.
+        // - When some join, the rules that fell after initiation come back: the set that broke
+        //   them lacked those lemmas, so its counterexamples may no longer stand.
+        // - A step is checked only against the candidates that read what it writes (`breaks`):
+        //   a step that writes none of a candidate's vars cannot break it.
+        // - Every candidate a step may break is checked under the set as it stood when the step
+        //   came up; one that falls still stands for that step's other checks, so the answers
+        //   do not depend on the order of the checks or on how many solvers share them.
+        // - A lemma another member implies is neither asserted nor checked while that member
+        //   stands (`consecution::Implied`). It stays in the set, and is checked once every
+        //   member that implies it has fallen.
+        // - A check z3 answered `unsat` is not made again while the members its unsat core names
+        //   are in the set (`consecution::Unbroken`): most falls touch no other check.
+        // - Each candidate is asserted once per solver behind an activation literal, and a check
+        //   assumes the literals of the set (`Asked::Under`), so its core names members: the
+        //   same `Proof` on every sample as asserting the candidates in each step, with about
+        //   a seventh of the text. The CTI stage starts over without the literals, and asserts
+        //   the set itself.
+        // - `unknown` counts as a fall: the kept set stays inductive, and a rule z3 gave up on is
+        //   never proved. Without MBQI every `sat` is `unknown` (see above).
+        // - The CTIs come from a solver that starts over, with MBQI on: the model z3 gives
+        //   depends on what the solver checked before.
+        // - Rules and lemmas have their own rlimits (`ProveOptions`): a lemma that gives up only
+        //   costs proofs, so its limit is lower.
+        //
+        // Initiation: every candidate but the lemmas that wait holds in every initial state.
+        initiation(solvers, &enc, cands, &members(0), &initial, &mut set.fell)?;
+
+        // The lemmas that wait: most models prove every rule without them, and they are many.
+        let at_start: BTreeSet<usize> = (0..cands.len())
+            .filter(|k| set.fell[*k].is_some())
+            .collect();
+        // Consecution, until a round removes nothing: the kept set is then inductive. When a rule
+        // fell after initiation, the next lemmas that wait join, the rules that fell come back
+        // (the set that broke one lacked them), and it runs once more.
+        loop {
+            loop {
+                let before = set.fallen();
+                for (a, step) in steps.iter().enumerate() {
+                    let member = |k: usize| set.contains(k);
+                    let asserted: Vec<usize> = (0..cands.len())
+                        .filter(|k| member(*k) && !implied.covers(*k, member))
+                        .collect();
+                    let hit: Vec<usize> = (asserted.iter().copied())
+                        .filter(|k| breaks(a, &cands[*k]) && !unbroken.stands(a, *k, member))
+                        .collect();
+                    if hit.is_empty() {
+                        continue;
+                    }
+                    // Every check of the step is asked under the set as it stands here, so a
+                    // candidate that falls still stands for the step's other checks, on one
+                    // solver or on several.
+                    let answers = violated_each(
+                        solvers,
+                        &enc,
+                        cands,
+                        &hit,
+                        step,
+                        Asked::Under(&asserted),
+                        Frame::Post,
+                    )?;
+                    for (k, (sat, core)) in hit.into_iter().zip(answers) {
+                        let fall = match sat {
+                            Sat::Unsat => {
+                                unbroken.record(a, k, core);
+                                continue;
+                            }
+                            Sat::Sat => Fall::Step(ActId::at_index(a)),
+                            Sat::Unknown => Fall::GaveUp(Some(ActId::at_index(a))),
+                        };
+                        set.fell[k] = Some(fall);
+                    }
+                }
+                if set.fallen() == before {
+                    break;
+                }
+            }
+            let open = cands.iter().enumerate().any(|(k, c)| {
+                matches!(c.origin, Origin::Rule(_))
+                    && set.fell[k].is_some()
+                    && !at_start.contains(&k)
+            });
+            // The next wait with a lemma that holds initially joins; none left ends the proof.
+            let mut joins = false;
+            while open && !joins && set.joined < last {
+                set.joined += 1;
+                let these = members(set.joined);
+                if these.is_empty() {
+                    continue;
+                }
+                run_each(solvers, joining[usize::from(set.joined) - 1].text())?;
+                initiation(solvers, &enc, cands, &these, &initial, &mut set.fell)?;
+                joins = these.iter().any(|k| set.fell[*k].is_none());
+            }
+            if !joins {
+                break;
+            }
+            for (k, c) in cands.iter().enumerate() {
+                if matches!(c.origin, Origin::Rule(_)) && !at_start.contains(&k) {
+                    set.fell[k] = None;
+                }
+            }
+        }
+        #[cfg(all(feature = "shadow", not(kani)))]
+        consecution::reference::check(
+            solvers,
+            &houdini,
+            &consecution::reference::Rounds {
+                enc: &enc,
+                cands,
+                wait,
+                initial: &initial,
+                steps: &steps,
+                joining: &joining,
+                breaks,
+            },
+            &set,
+        )?;
+    }
+
+    Ok(Settled {
+        kept: (0..cands.len()).filter(|k| set.contains(*k)).collect(),
+        #[cfg(all(feature = "shadow", not(kani)))]
+        tried: (0..cands.len())
+            .filter(|k| wait[*k] <= set.joined)
+            .collect(),
+        fell: set.fell,
+        reused,
+    })
+}
+
+/// The commands a solver starts over with: the options and the declarations of `enc`.
+fn restart(enc: &Enc, mbqi: bool) -> Script {
+    // The rounds read unsat cores (`Asked::Under`); the option outlives a reset.
+    let mut s = Script::from([
+        Command::Reset,
+        Command::SetOption(Opt::Mbqi(mbqi)),
+        Command::SetOption(Opt::UnsatCores(!mbqi)),
+    ]);
+    s.append(&enc.declarations());
+    s
 }
 
 /// The rows a CTI shows: the action's params, then the rule's binders.
@@ -1293,7 +1372,7 @@ fn digest(
     // Bump the tag with any change to which set the rounds keep that the text hashed here
     // does not show (the order of the checks, how a fall is decided): a certificate of the
     // older rounds then misses instead of standing for a set they no longer keep.
-    add("rdra-ish proof certificate 4");
+    add("rdra-ish proof certificate 5");
     add(env!("CARGO_PKG_VERSION"));
     add(&format!("{options:?}"));
     add(declarations.text());
@@ -1353,16 +1432,16 @@ fn reusable<S: Solver + Send>(
     solvers: &mut [S],
     enc: &Enc,
     cands: &[Candidate],
-    offer: &Certificate,
+    offer: &[usize],
     initial: &Script,
-    steps: &[encode::Step],
+    steps: &[Script],
     breaks: &dyn Fn(usize, &Candidate) -> bool,
     implied: &Implied,
 ) -> Result<Option<Vec<Option<Fall>>>, SolverError> {
-    let kept: BTreeSet<usize> = offer.kept.iter().copied().collect();
+    let kept: BTreeSet<usize> = offer.iter().copied().collect();
     let holds_every_rule = (cands.iter().enumerate())
         .all(|(k, c)| !matches!(c.origin, Origin::Rule(_)) || kept.contains(&k));
-    if kept.iter().any(|k| *k >= cands.len()) || !holds_every_rule {
+    if !holds_every_rule {
         return Ok(None);
     }
     // A candidate outside the certificate is out of the set. None of them is a rule, so the
@@ -1385,7 +1464,7 @@ fn reusable<S: Solver + Send>(
         if hit.is_empty() {
             continue;
         }
-        let mut scope = step.commands.clone();
+        let mut scope = step.clone();
         scope.append(&activate(cands, &all));
         if !none_violated(
             solvers,
@@ -1422,11 +1501,11 @@ enum Asked<'a> {
     Under(&'a [usize]),
 }
 
-/// Asserts every candidate still in the set over the pre-state.
-fn assume(cands: &[Candidate], set: &Set) -> Script {
+/// Asserts the candidates `kept` over the pre-state.
+fn assume(cands: &[Candidate], kept: &[usize]) -> Script {
     let mut s = Script::default();
-    for (_, c) in cands.iter().enumerate().filter(|(k, _)| set.contains(*k)) {
-        s.append(&c.pre);
+    for k in kept {
+        s.append(&cands[*k].pre);
     }
     s
 }
@@ -1703,7 +1782,7 @@ fn read_cti(
             .enumerate()
             .map(|(i, e)| (encode::bound(i, *e), *e)),
     );
-    let enc = Enc { ts };
+    let enc = Enc::of(ts);
     let mut marks_read = VarSet::new();
     for g in &action.guards {
         ts.pred_reads(&g.pred, &mut marks_read);

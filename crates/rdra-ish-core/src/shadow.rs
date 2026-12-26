@@ -53,6 +53,7 @@
 //! | the closure check's moves from a stored state written into buffers it keeps from one state to the next (`moves_from`, `explore/closure.rs`) | `explore/closure/reference.rs`: the same moves each in a `Move` of its own, compared in order, counted as `closure_moves` |
 //! | the miner's sets, each run recorded on its own thread and the parts merged in cone order (`Seen::merge`, `prove/mine.rs`) | `prove/mine/reference.rs`: every run recorded into one set per system, run after run, counted as `mined_seen` |
 //! | the Houdini rounds' checks left out: a lemma another member implies, and a check whose unsat core still stands (`Implied`, `Unbroken`, `prove/consecution.rs`) | `prove/consecution/reference.rs`: the rounds with every check of every pass, the kept sets equal, counted as `consecution` |
+//! | a proof taken a part of the system at a time, the parts sharing no entity, each in a z3 context of its own (`prove/parts.rs`, #992) | `prove/parts/reference.rs`: the rounds over the whole system in one context, the kept sets equal, counted as `proof_parts` |
 //! | the reachable set and count of a cone, plain or reduced, computed by MDD saturation, its relations learned from the move generator on `Plan::reads`, and for a reduced cone from the reduced move function on the class key too (`lifecycle/symbolic/`, unless `RDRA_ISH_SYMBOLIC=0`, docs/design/symbolic-engine.md stages 1.1 and 1.3) | the cone's explicit BFS run itself: the count equals its states and the set holds each, counted as `symbolic_set`; a give-up other than at a limit (budget, nodes, count) on a cone the run completed fails too. Not a second run: the engine runs beside the explicit run, which decides the cone |
 //! | the engine's set learned with an action split into one group per binding, each reading its binding's `step_cells`, and each binding into one group per way its guards hold, each reading its way's cells (`symbolic/learn.rs`, `symbolic/lift.rs`, `Refine::Asked`, docs/design/symbolic-engine.md#groups-per-binding and #witnesses-and-disjuncts) | `symbolic/learn/reference.rs`: the set learned on one group per action (`Refine::Never`), the count equal and the diagram the same, held to the set the engine learned when it split a group, counted as `symbolic_groups`; a give-up of the split side other than at a limit, where the reference finished, fails too. `RDRA_ISH_FORCE_SPLIT` splits every action from the start (`Refine::Always`), so the readers and the certificate of every cone read groups per binding and per way beside their twins. Each way's moves are also held to be among its binding's (`each_lifted_move`, in a debug or `shadow` build) |
 //! | the engine's diagram collected between rounds of saturation: the nodes no kept set reaches dropped, the rest numbered anew (`Mdd::collect`, `lifecycle/symbolic/mdd.rs`) | the diagram before the call: each kept set's nodes match the old ones child for child, and the unique table finds every node, counted as `symbolic_collect` |
@@ -131,6 +132,8 @@ pub(crate) enum Twin {
     MinedSeen,
     /// The checks of the Houdini rounds left out (`prove/consecution.rs`).
     Consecution,
+    /// A proof taken a part of the system at a time (`prove/parts.rs`).
+    ProofParts,
     /// The walk of S under a lifted trace (`reduce/walk.rs`).
     LiftWalk,
     /// The bindings of a liveness property searched side by side (`explore/liveness.rs`).
@@ -180,7 +183,7 @@ pub(crate) enum Twin {
     CompiledPred,
 }
 
-const TWINS: [(Twin, &str); 76] = [
+const TWINS: [(Twin, &str); 77] = [
     (Twin::EachEnabled, "each_enabled"),
     (Twin::EnableMask, "enable_mask"),
     (Twin::Seen, "seen"),
@@ -221,6 +224,7 @@ const TWINS: [(Twin, &str); 76] = [
     (Twin::StepCache, "step_cache"),
     (Twin::MinedSeen, "mined_seen"),
     (Twin::Consecution, "consecution"),
+    (Twin::ProofParts, "proof_parts"),
     (Twin::LiftWalk, "lift_walk"),
     (Twin::LiveBindings, "live_bindings"),
     (Twin::SharedAdjacency, "shared_adjacency"),

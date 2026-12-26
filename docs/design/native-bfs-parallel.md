@@ -456,7 +456,8 @@ waiting, and the run holds them until it ends. On clinic-ops at 8 jobs, the 2.24
 run held 7 helpers and used about one. The 2.15 M-state run beside it got none, and
 whichever run asks first changes from run to run (bimodal wall time, measured). Before 3.1
 this costs little, because no run can use more than one helper. After 3.1 a run can use 5
-or 6, so the order of asking would decide the wall time.
+or 6, so the order of asking would decide the wall time. The closure check no longer asks only
+once: it takes helpers one by one as they come free (`parallel::with_helpers`, #993).
 
 **Design.**
 

@@ -184,7 +184,7 @@ fn numbered(name: &str, prefix: &str) -> Option<usize> {
 /// entity it is read from; the params `p<i>` as `params[i]` and the fresh constants `c<k>` as
 /// `fresh[k]`.
 fn lift(spec: &Spec, e: &Expr, params: &[Expr], fresh: &[Expr]) -> Expr {
-    let low = Enc { ts: spec.low };
+    let low = Enc::of(spec.low);
     let sort = lift_sort(spec.entity_of);
     let sym = |head: &str, args: &[Expr]| -> Option<Expr> {
         if let [row] = args {
@@ -216,10 +216,10 @@ fn lift(spec: &Spec, e: &Expr, params: &[Expr], fresh: &[Expr]) -> Expr {
 /// action `a` of `L`, for every binding of `b`'s params to `a`'s: one formula per binding.
 fn matches(spec: &Spec, a: ActId, b: ActId) -> Result<Vec<Expr>, Unsupported> {
     let (l, h) = (spec.low, spec.high);
-    let low = Enc { ts: l };
+    let low = Enc::of(l);
     let la = &l.actions()[a.index()];
     let hb = &h.actions()[b.index()];
-    let terms = Enc { ts: h }.step_terms(hb);
+    let terms = Enc::of(h).step_terms(hb);
     // Per param of `b`: the params of `a` of the entity it maps from.
     let cands: Vec<Vec<usize>> = (hb.params.iter())
         .map(|p| {
@@ -324,7 +324,7 @@ fn matches(spec: &Spec, a: ActId, b: ActId) -> Result<Vec<Expr>, Unsupported> {
 
 /// `π(t) = π(s)`: every var of `L` that `π` reads keeps its value on every row.
 fn image_kept(spec: &Spec) -> Expr {
-    let low = Enc { ts: spec.low };
+    let low = Enc::of(spec.low);
     let read: BTreeSet<VarId> = spec.source.iter().copied().collect();
     let parts: Vec<Expr> = read
         .into_iter()
@@ -345,7 +345,7 @@ fn image_kept(spec: &Spec) -> Expr {
 
 /// `H`'s initial-state facts, lifted.
 fn initial_high(spec: &Spec) -> Result<Expr, Unsupported> {
-    let terms = Enc { ts: spec.high }.initial_terms()?;
+    let terms = Enc::of(spec.high).initial_terms()?;
     let parts: Vec<Expr> = (terms.iter())
         .filter_map(|c| match c {
             Command::Assert(e) => Some(lift(spec, e, &[], &[])),
@@ -402,7 +402,7 @@ pub fn prove_refinement<S: Solver + Send>(
     )?;
     let proof = certified.proof;
     let mut faults = proof.faults.clone();
-    let enc = Enc { ts: l };
+    let enc = Enc::of(l);
     let goals = goals(spec);
     let init_goal = initial_high(spec);
     let mut out = Refinement {

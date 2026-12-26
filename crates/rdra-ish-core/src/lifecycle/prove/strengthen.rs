@@ -39,7 +39,7 @@ pub(super) fn diagram(
     ts: &TransitionSystem,
     rows: &[(Expr, EntId)],
 ) -> Result<Option<Diagram>, SolverError> {
-    let enc = Enc { ts };
+    let enc = Enc::of(ts);
     let mut terms: Vec<Expr> = Vec::new();
     let vars_of = |e: EntId| -> Vec<VarId> {
         ts.var_ids()
@@ -171,7 +171,7 @@ fn inductive(
     frame: &Frame0,
     f: &Formula,
 ) -> Result<bool, SolverError> {
-    let enc = Enc { ts };
+    let enc = Enc::of(ts);
     let (Ok(pre), Ok(post), Ok(at_init)) = (
         enc.holds(f, Frame::Pre),
         enc.violation(f, Frame::Post),

@@ -52,7 +52,7 @@ pub(in crate::lifecycle::prove) fn compare_faults(
         let mut bound = p.bound.to_vec();
         collect(ts, p.pred, p.params, &mut bound, &mut shapes);
     }
-    let enc = Enc { ts };
+    let enc = Enc::of(ts);
     shapes
         .iter()
         .filter_map(|shape| check(&enc, shape, encoded).err())
@@ -319,7 +319,7 @@ mod tests {
     #[test]
     fn the_encoding_agrees_with_the_native_comparison_on_every_shape() {
         let ts = system();
-        let enc = Enc { ts: &ts };
+        let enc = Enc::of(&ts);
         let shapes = every_shape(&ts);
         let checked = shapes
             .iter()
@@ -338,7 +338,7 @@ mod tests {
     #[test]
     fn a_planted_wrong_compare_is_caught() {
         let ts = system();
-        let enc = Enc { ts: &ts };
+        let enc = Enc::of(&ts);
         let shapes = every_shape(&ts);
         let caught = |encode: Encoder| {
             shapes
