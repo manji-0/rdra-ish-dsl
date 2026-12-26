@@ -510,6 +510,54 @@ fn keys_and_obligations() {
     assert!(names.contains(&"MinCard_OrderLine_Order"), "{names:?}");
 }
 
+#[test]
+fn shared_primary_keys_alias_the_root_but_keep_their_own_store_names() {
+    let src = r#"
+entity Detail "D" { account_id: String @pk }
+entity Account "A" { id: String @pk }
+entity Org "O" { id: String @pk }
+entity Note "N" { id: String @pk }
+relate(Detail, Account, 1:1).key(account_id)
+relate(Account, Org, 1:1).key(id)
+relate(Note, Org, N:1)
+usecase Open "Open"
+creates(Open, Org)
+usecase Register "Register"
+creates(Register, Account)
+usecase Describe "Describe"
+creates(Describe, Detail)
+"#;
+    let domain = build(&model_from(src), Some(&CheckRun::DEFAULT), &|_| None).unwrap();
+    for id in &domain.ids {
+        let shared = matches!(id.entity.as_str(), "Detail" | "Account");
+        assert_eq!(id.alias.as_deref(), shared.then_some("OrgId"));
+        let row = domain.records.iter().find(|r| r.id == id.entity).unwrap();
+        assert_eq!(domain.row_key(&row.id, &row.fields).unwrap().ty, id.name);
+    }
+    for (lang, alias) in [
+        (Lang::TypeScript, "export type DetailId = OrgId;"),
+        (Lang::Rust, "pub use self::OrgId as DetailId;"),
+        (Lang::Go, "type DetailId = OrgId"),
+    ] {
+        assert!(generated_from(src, "shared.rdra", lang).contains(alias));
+    }
+    let go = generated_from(src, "shared.rdra", Lang::Go);
+    assert!(go.contains("func (OrgId) isStoredId()"));
+    assert!(!go.contains("func (DetailId) isStoredId()"));
+    let mut opts = options("shared.rdra", Lang::TypeScript);
+    opts.slice = Some(JsonSlice {
+        entities: vec!["Detail".into()],
+        ..JsonSlice::default()
+    });
+    let json = generate_json(&model_from(src), &opts, &|_| None).unwrap();
+    let doc: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let types = doc["types"].as_array().unwrap();
+    assert!(types
+        .iter()
+        .any(|t| t["name"] == "DetailId" && t["alias"] == "OrgId"));
+    assert!(types.iter().any(|t| t["name"] == "OrgId"));
+}
+
 /// A column `kind` of a state type is `kind_` in its states, since `kind` is the
 /// discriminant, and keeps its name in the row; a record keeps `kind` as it is.
 #[test]

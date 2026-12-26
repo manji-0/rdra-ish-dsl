@@ -686,11 +686,15 @@ fn print_scalars(domain: &DomainModel, out: &mut String) {
             continue;
         }
         out.push_str(&doc1(&format!("The id of entity {}.", id.entity)));
-        out.push_str(&format!(
-            "export type {0} = {1} & {{ readonly __brand: \"{0}\" }};\n",
-            id.name,
-            scalar(id.repr)
-        ));
+        if let Some(parent) = &id.alias {
+            out.push_str(&format!("export type {} = {parent};\n", id.name));
+        } else {
+            out.push_str(&format!(
+                "export type {0} = {1} & {{ readonly __brand: \"{0}\" }};\n",
+                id.name,
+                scalar(id.repr)
+            ));
+        }
         let reason = match id.repr {
             Scalar::Int => "not an integer".to_string(),
             Scalar::String => "not a string".to_string(),

@@ -151,6 +151,9 @@ fn types(
         });
         if id.parts.is_empty() {
             v["repr"] = json!(id.repr.name());
+            if let Some(parent) = &id.alias {
+                v["alias"] = json!(parent);
+            }
         } else {
             v["fields"] = json!(id.parts.iter().map(field).collect::<Vec<_>>());
         }

@@ -94,6 +94,8 @@ pub struct EnumDecl {
 pub struct IdDecl {
     pub name: String,
     pub entity: String,
+    /// A shared primary key keeps its entity-specific name but aliases this id type.
+    pub alias: Option<String>,
     /// What a one-column key holds; `String` for a key over several columns, whose id is
     /// `parts`.
     pub repr: Scalar,
