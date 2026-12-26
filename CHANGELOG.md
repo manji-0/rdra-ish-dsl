@@ -126,6 +126,10 @@
 - The generated parsers of `Date` and `DateTime` (`Date.parse`, `TryFrom<String>`, `ParseDate`)
   refuse a day the calendar lacks, such as `2026-02-29` or `2026-13-45`, and a time or an offset
   of 24:00 or more. They took any digits in the shape of a date.
+- `check --code=build` and `--code=run` type-check every file of `skeletons` in TypeScript.
+  `tsconfig.rdra.json` held only the probe, so a `<use case>.ts` written for an older model
+  passed although its call of the generated code no longer compiles. Run `codegen --code` once
+  to write the file again.
 
 ## v6.0.0 - 2026-12-26
 

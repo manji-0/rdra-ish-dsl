@@ -629,7 +629,7 @@ self-check passed.
 - **The run.** `node <file>` in the table's root, as the default `run` runs the probe, with
   `RDRA_PBT_RUNS` and `RDRA_PBT_SEED` set from the flags or the keys. A `run` command in the table does
   not change it. `build` does not type-check the file: `tsconfig.rdra.json` holds only the
-  probe. A project tsconfig that includes it needs fast-check's types.
+  probe and the skeletons. A project tsconfig that includes it needs fast-check's types.
 - **A failing case.** The runner prints the case and the shrunk counterexample's first
   difference. `check` replays the case through the model's step relation in the same
   process, with the code `codegen --replay` runs, and prints on stderr the case with the
