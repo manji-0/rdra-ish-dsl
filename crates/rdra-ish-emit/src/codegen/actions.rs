@@ -31,6 +31,7 @@ mod dispatch;
 mod guards;
 mod lower;
 mod pred;
+mod unstated;
 mod values;
 
 use dispatch::dispatchers;
@@ -220,6 +221,7 @@ pub(super) fn add_functions(
     domain.marks = marks;
     domain.events = events.into_values().collect();
     domain.fns = fns;
+    domain.unstated = unstated::unstated_columns(model, ts, domain);
     domain.skipped = skipped;
     // One error type per use case with functions: what its functions, its dispatcher, and the
     // commit of its result can fail with.

@@ -925,6 +925,50 @@ fn functions_of(src: &str) -> DomainModel {
     build(&model, Some(CAPS), &|_| None).unwrap()
 }
 
+/// A column that no line of the model gives a value holds the same in every row, and is named
+/// with the use cases that create the rows: neither one a later use case writes nor one with a
+/// declared value is.
+#[test]
+fn a_column_no_line_gives_a_value_is_named() {
+    let src = r#"
+entity Shop "Shop" { id: Int @pk }
+entity Item "Item" {
+  id: Int @pk
+  gift: Bool
+  hidden: Bool @default(false)
+  sold: Bool
+  note: String @null
+  sold_at: DateTime @null
+  size: Int
+  color: String
+}
+relate(Item, Shop, N:1).optional()
+usecase Make "Make"
+usecase Import "Import"
+usecase Sell "Sell"
+creates(Make, Item)
+creates(Import, Item)
+sets(Sell, Item.sold == true)
+sets(Sell, Item.sold_at == present)
+"#;
+    let unstated = |src: &str| -> Vec<String> {
+        (functions_of(src).unstated.iter())
+            .map(|c| {
+                let by: Vec<&str> = c.usecases.iter().map(String::as_str).collect();
+                format!("{}.{} {:?} {}", c.entity, c.column, c.value, by.join("+"))
+            })
+            .collect()
+    };
+    let note = "Item.note None Import+Make";
+    assert_eq!(
+        unstated(src),
+        ["Item.gift Some(Bool(false)) Import+Make", note]
+    );
+    // One use case whose caller gives it is enough: the other's rows start without one.
+    let given = format!("{src}chooses(Make, Item.gift)\n");
+    assert_eq!(unstated(&given), [note]);
+}
+
 /// A logical `@derived` column is computed from what the function writes: folded from a
 /// literal, read from the argument row it copies the operand from, and left an input, with
 /// the reason in the doc, where the function cannot compute it.

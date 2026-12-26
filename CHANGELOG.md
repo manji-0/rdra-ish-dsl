@@ -8,6 +8,12 @@
   columns, as a junction table's, in TypeScript, Rust and Go. They refused the model before. The
   generated cases name such a row by every column of its key, and create a key again after its row
   is deleted. The model adapter (`--adapter`) still refuses the model.
+- `codegen --lang go` and `--lang ts`: `Compare` on `Money`, `Decimal` and `DateTime`, and
+  `compare` on their TypeScript companions. The operators of both languages compare the text.
+- `codegen` warns of a column that holds one value in every row because no use case writes it,
+  such as a `Bool` without `@default` that is always false.
+- `check --code=run` names the hand-written values functions (`skeletons`) that its traces do
+  not run. A wrong one passes, so the service has to test them.
 
 ### Fixed
 
@@ -20,6 +26,11 @@
   correct service failed the harness.
 - `codegen --replay` no longer puts a case on the core when its seed is a state in which the only
   row of an entity was deleted, and the case creates another.
+- `codegen --lang rust`: `<`, `==`, sorting and hashing of `Money`, `Decimal` and `DateTime` go
+  by value. They went by text, so 9 was more than 10, `1.0` differed from `1.00`, and two
+  offsets of one instant differed. The text a value prints is unchanged. Code that relied on
+  the text compares `as_str()`
+  ([Comparing amounts and times](docs/codegen.md#comparing-amounts-and-times)).
 
 ## v6.0.0 - 2026-12-26
 

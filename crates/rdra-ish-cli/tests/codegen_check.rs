@@ -156,3 +156,31 @@ fn check_and_out_are_exclusive() {
     assert_eq!(out.status.code(), Some(2));
     assert!(!dir.join("a.rs").exists());
 }
+
+/// A column no use case writes is named on stderr with the use cases that create the rows and
+/// the lines that would give it a value.
+#[test]
+fn a_column_no_use_case_writes_is_warned_of() {
+    let dir = scratch("unstated");
+    std::fs::write(
+        dir.join("order.rdra"),
+        r#"entity Item "Item" {
+  id: Int @pk
+  gift: Bool
+  note: String @null
+}
+usecase Make "Make"
+creates(Make, Item)
+"#,
+    )
+    .unwrap();
+    let out = codegen(&dir, &["--lang", "rust"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    for line in [
+        "warning: `Item.gift` is false in every row, since no use case writes it (created by `Make`): write `chooses(<UseCase>, Item.gift)` where the caller gives the value, or `@default(false)` on the column if that is meant\n",
+        "warning: `Item.note` is null in every row, since no use case writes it (created by `Make`): write `chooses(<UseCase>, Item.note)` where the caller gives the value\n",
+    ] {
+        assert!(stderr.contains(line), "{stderr}");
+    }
+}

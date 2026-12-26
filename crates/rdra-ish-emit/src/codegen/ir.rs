@@ -335,6 +335,8 @@ pub struct DomainModel {
     pub sums: Vec<SumDecl>,
     pub events: Vec<EventDecl>,
     pub fns: Vec<FnDecl>,
+    /// The columns creating functions fill and no line of the model gives a value.
+    pub unstated: Vec<UnstatedColumn>,
     pub skipped: Vec<Skipped>,
     pub validators: Vec<ValidatorDecl>,
     pub dispatchers: Vec<DispatchDecl>,
@@ -358,6 +360,17 @@ pub struct DomainModel {
     /// Why there is no port, and so no contract, when `check` passed and it could not be
     /// built.
     pub no_port: Option<String>,
+}
+
+/// A column that holds the same in every row, since no line of the model gives it a value.
+#[derive(Clone, Debug)]
+pub struct UnstatedColumn {
+    pub entity: String,
+    pub column: String,
+    /// What it holds; null when none.
+    pub value: Option<Lit>,
+    /// The use cases that create the rows.
+    pub usecases: std::collections::BTreeSet<String>,
 }
 
 // ── Transition functions ─────────────────────────────────────────────────────
@@ -1253,12 +1266,6 @@ impl DomainModel {
     /// Whether a function takes the current time.
     pub fn reads_clock(&self) -> bool {
         self.fns.iter().any(|f| f.clock().is_some())
-    }
-
-    /// Whether a function compares two DateTimes, which the module then orders by instant.
-    pub fn compares_date_times(&self) -> bool {
-        (self.fns.iter().flat_map(|f| &f.conditions))
-            .any(|c| c.expr.time_cmps().iter().any(|(l, _)| l.is_date_time()))
     }
 
     /// The ceilings the functions' conditions read, each once, in order.
