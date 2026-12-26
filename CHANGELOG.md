@@ -2,13 +2,12 @@
 
 ## Unreleased
 
-### Fixed
+### Added
 
-- `codegen` prints the function of a `.many()` row, and `execute<UseCase>` stores it, where a use case
-  raises an event on the parent or runs on it in several transactions. It used to list the action
-  under "Use cases with no function" (`a condition on a comparison proposition`), so an order that
-  raises `OrderPlaced` could not store its lines. The traces no longer try a further row on a parent
-  that only an event or a run mark shows to be older than the call.
+- `codegen --pbt` and `codegen --replay` cover a model whose entity has a primary key over several
+  columns, as a junction table's, in TypeScript, Rust and Go. They refused the model before. The
+  generated cases name such a row by every column of its key, and create a key again after its row
+  is deleted. The model adapter (`--adapter`) still refuses the model.
 
 ### Changed
 
@@ -21,6 +20,23 @@
 - The store of an entity that some use case only reads may have a method `read` (`read_<entity>`,
   `Read`), which loads the row without the lock of a write. A store written by hand needs no change:
   without it, `load` runs.
+
+### Fixed
+
+- The traces of `codegen --conformance` no longer ask a service to refuse a commit that creates a
+  row because another call created a row with a different key over several columns. A correct
+  service failed the harness there, for example when one use case adds a regular line and another
+  a gift line with the kind in the key. Write the traces again.
+- In the traces of a model with `.many()`, a raise or a run mark on a deleted row with a key over
+  several columns keeps the key the row had. The traces named the row of another parent, and a
+  correct service failed the harness.
+- `codegen --replay` no longer puts a case on the core when its seed is a state in which the only
+  row of an entity was deleted, and the case creates another.
+- `codegen` prints the function of a `.many()` row, and `execute<UseCase>` stores it, where a use case
+  raises an event on the parent or runs on it in several transactions. It used to list the action
+  under "Use cases with no function" (`a condition on a comparison proposition`), so an order that
+  raises `OrderPlaced` could not store its lines. The traces no longer try a further row on a parent
+  that only an event or a run mark shows to be older than the call.
 
 ## v6.0.0 - 2026-12-26
 

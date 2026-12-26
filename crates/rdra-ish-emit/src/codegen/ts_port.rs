@@ -923,7 +923,7 @@ fn print_seed_rows(domain: &DomainModel, port: &PortDecl, p: &mut String) {
 
 /// The id of type `id_ty` at `place`, in a template literal: a key over several columns is its
 /// columns, joined by `,`.
-fn id_text(domain: &DomainModel, id_ty: &str, place: &str) -> String {
+pub(super) fn id_text(domain: &DomainModel, id_ty: &str, place: &str) -> String {
     match domain.id_parts(id_ty) {
         Some(parts) => parts
             .iter()

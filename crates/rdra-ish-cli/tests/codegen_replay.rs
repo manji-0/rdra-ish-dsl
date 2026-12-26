@@ -187,6 +187,7 @@ fn the_generators_own_traces_replay_to_the_service() {
         ("caller_values", fixtures().join("caller_values.rdra")),
         ("many", fixtures().join("many.rdra")),
         ("three_steps", fixtures().join("three_steps.rdra")),
+        ("composite_key", fixtures().join("composite_key.rdra")),
         (
             "none_any_child",
             repo.join("samples/formal-verification/none_any_child.rdra"),
@@ -243,6 +244,23 @@ fn a_created_row_the_seed_refers_to_keeps_its_id() {
         assert_eq!(verdict(&out), (word.to_string(), Some(1)), "{case}: {shown}");
         assert!(shown.contains(why), "{case}: {shown}");
     }
+}
+
+/// A seed whose path deleted the one row of an entity it holds none of: the model has another row
+/// for the one the case creates.
+#[test]
+fn a_seed_with_a_deleted_row_leaves_room_for_a_new_one() {
+    let dir = fixtures().join("replay");
+    let out = replay_on(
+        &dir.join("deleted-seed.rdra"),
+        &dir.join("deleted-seed.txt"),
+    );
+    assert_eq!(
+        verdict(&out),
+        ("service".to_string(), Some(0)),
+        "{}",
+        text(&out)
+    );
 }
 
 /// A call whose event no raise names, and whose functions refuse it for a condition, has the

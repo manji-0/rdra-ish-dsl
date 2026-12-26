@@ -8,11 +8,12 @@
 //! module names `proptest` and `proptest_state_machine`, as dev-dependencies of the service.
 
 use super::conformance::{ID_BAND, TRACES_FORMAT};
-use super::ir::{DomainModel, FieldType, InputType, PortArg, PortDecl, PortMethod};
-use super::rust::{allow_arguments, field_type, ident, is_copy};
+use super::ir::{DomainModel, FieldType, InputType, PortArg, PortDecl, PortEntity, PortMethod};
+use super::rust::{allow_arguments, ident};
 use super::ts_pbt::{
-    created_entity, entity_of, every_column, input_values, list_entity, mark_decl, scalar_values,
-    unsupported,
+    absent_id, absent_key, composite_entities, created_entity, entity_of, every_column,
+    input_values, key_input, key_parts, list_entity, mark_decl, scalar_values, unsupported,
+    PartValues,
 };
 use super::{function_name, string_literal, Lang};
 
@@ -29,9 +30,6 @@ pub fn generate(
             "--pbt needs the conformance harness (--conformance)".to_string()
         ]);
     };
-    if let Some(entity) = domain.composite_key() {
-        return Err(vec![super::ts_pbt::composite(entity)]);
-    }
     let left_out = unsupported(domain, port);
     if port
         .methods
@@ -62,7 +60,7 @@ pub fn generate(
     out.push_str(&format!(
         "/// The traces format this module writes.\npub const PBT_FORMAT: &str = {};\n\n/// An id no row has: past the last entity's band.\nconst PBT_ABSENT: usize = {};\n\n/// The command that replays a counterexample on stdin through the model, to tell a wrong service from a wrong core.\npub const PBT_REPLAY: &str = {};\n\n",
         string_literal(TRACES_FORMAT),
-        port.entities.len() * ID_BAND + 1,
+        absent_id(port),
         string_literal(replay)
     ));
     // The harness's own reading of a call: the domain module keeps it private.
@@ -79,6 +77,14 @@ pub fn generate(
     out.push_str(&rows.replace("fn conf_abstract(", "fn conf_rows(").replace(
         "The store as the traces spell a state: one line per row with the columns the model\n/// tracks,",
         "The store with every column of its rows, also those the traces do not compare: one line per row,\n///",
+    ));
+    let composite: Vec<String> = composite_entities(port)
+        .into_iter()
+        .map(string_literal)
+        .collect();
+    out.push_str(&format!(
+        "/// The entities whose primary key is over several columns. Such a key names a fact, which may hold again after its row is deleted.\nconst PBT_COMPOSITE: &[&str] = &[{}];\n\n",
+        composite.join(", ")
     ));
     print_model(domain, port, &skip, &mut out);
     print_pbt_port(port, &mut out);
@@ -168,13 +174,27 @@ fn stored_case(domain: &DomainModel, entity: &str, ty: &str) -> String {
         .map_or_else(|| ty.to_string(), String::clone)
 }
 
-/// `.clone()` where the id type is not `Copy`, nothing where it is.
-fn clone_id(domain: &DomainModel, ty: &FieldType, place: &str) -> String {
-    if is_copy(domain, ty) {
-        place.to_string()
-    } else {
-        format!("{place}.clone()")
-    }
+/// The id of type `id_ty` at `place` as the traces spell it, after `prefix`: a `format!`.
+fn id_text(domain: &DomainModel, id_ty: &str, prefix: &str, place: &str) -> String {
+    let (text, args) = super::rust_port::id_text(domain, id_ty, place);
+    format!("format!(\"{prefix}{text}\", {args})")
+}
+
+/// The id of the row `r` of the port entity `e` as the traces spell it: a `format!`.
+fn row_id_text(domain: &DomainModel, e: &PortEntity) -> String {
+    // A row holds the columns of its id, so it is one over several columns.
+    let place = e
+        .key
+        .column()
+        .map_or_else(|| "r".to_string(), |f| format!("r.{}", ident(&f.wire)));
+    id_text(domain, &e.key.ty, "", &place)
+}
+
+/// The id type of the port's entity `entity`.
+fn id_type<'a>(port: &'a PortDecl, entity: &str) -> &'a str {
+    (port.entities.iter())
+        .find(|e| e.entity == entity)
+        .map_or("", |e| e.key.ty.as_str())
 }
 
 /// `ModelPort`: every member of the port over an in-memory store, each call the core's.
@@ -197,10 +217,8 @@ fn print_model(
     out.push_str("#[derive(Clone, Default)]\npub struct ModelPort {\n");
     for e in &port.entities {
         out.push_str(&format!(
-            "    t_{}: ::std::collections::BTreeMap<{}, {}>,\n",
-            e.field,
-            field_type(&e.key.only().ty),
-            e.ty
+            "    /// The rows of {}, by id as the traces spell it.\n    t_{}: ::std::collections::BTreeMap<::std::string::String, {}>,\n",
+            e.entity, e.field, e.ty
         ));
     }
     for e in &port.events {
@@ -208,7 +226,8 @@ fn print_model(
     }
     out.push_str("    /// Run marks, by `<use case> <entity> <id>`: the step of the run that last wrote the row.\n    runs: ::std::collections::BTreeMap<::std::string::String, u8>,\n");
     out.push_str("    /// The rows deleted since the seed, as `<entity> <id>`: as in the model, an id is created at most once.\n    pub gone: ::std::collections::BTreeSet<::std::string::String>,\n");
-    out.push_str("    /// Whether the last call refused for a run mark, a raise or a deleted id, which the model's functions do not give: the traces take any kind (`X -`).\n    any: bool,\n");
+    out.push_str("    /// The rows with a key over several columns a run mark or a raise names, as `<entity> <id>`, which a case sets as it goes (`PBT_OPEN`).\n    open: ::std::collections::BTreeSet<::std::string::String>,\n");
+    out.push_str("    /// The kind of the last refusal where the model's functions do not give it: `-` for a run mark, a raise or a deleted id, as the traces take any kind there (`X -`), or `PBT_OPEN`.\n    kind: ::core::option::Option<&'static str>,\n");
     out.push_str("    /// Whether a commit only answers, and writes nothing: how the generator asks what a call would do.\n    dry: bool,\n");
     out.push_str("    /// Where `seed` leaves the rows it takes: how a model is seeded through `conform`.\n    caught: ::core::option::Option<::std::sync::Arc<::std::sync::Mutex<::core::option::Option<StoreSnapshot>>>>,\n");
     out.push_str("}\n\n");
@@ -219,9 +238,9 @@ fn print_model(
     ));
     for e in &port.entities {
         out.push_str(&format!(
-            "        {stored_id}::{}(id) => format!(\"{} {{id}}\"),\n",
+            "        {stored_id}::{}(id) => {},\n",
             stored_case(domain, &e.entity, &e.ty),
-            e.entity
+            id_text(domain, &e.key.ty, &format!("{} ", e.entity), "id")
         ));
     }
     out.push_str("        _ => ::std::string::String::new(),\n    }\n}\n\n");
@@ -231,8 +250,14 @@ fn print_model(
         ));
         for k in &marks {
             out.push_str(&format!(
-                "        {run_mark}::{} {{ id, .. }} => format!(\"{} {} {{id}}\"),\n",
-                k.case, k.usecase, k.entity
+                "        {run_mark}::{} {{ id, .. }} => {},\n",
+                k.case,
+                id_text(
+                    domain,
+                    id_type(port, k.entity),
+                    &format!("{} {} ", k.usecase, k.entity),
+                    "id"
+                )
             ));
         }
         out.push_str("    }\n}\n\n");
@@ -252,7 +277,7 @@ fn print_model(
     out.push_str("    /// Whether no row of `entity` has the id `id` (as the traces spell it), or had it since the seed.\n    fn unused(&self, entity: &str, id: &str) -> bool {\n        let held = match entity {\n");
     for e in &port.entities {
         out.push_str(&format!(
-            "            {} => self.t_{}.keys().any(|k| k.to_string() == id),\n",
+            "            {} => self.t_{}.contains_key(id),\n",
             string_literal(&e.entity),
             e.field
         ));
@@ -277,16 +302,17 @@ fn print_model(
             })
             .collect();
         out.push_str(&format!(
-            "            {stored_id}::{}(id) => self.t_{}.get(id).map(|r| match column {{ {columns}_ => ::core::option::Option::None }}),\n",
+            "            {stored_id}::{}(id) => self.t_{}.get(&{}).map(|r| match column {{ {columns}_ => ::core::option::Option::None }}),\n",
             stored_case(domain, &e.entity, &e.ty),
-            e.field
+            e.field,
+            id_text(domain, &e.key.ty, "", "id")
         ));
     }
     out.push_str("            _ => ::core::option::Option::None,\n        }\n    }\n\n");
     // holds
     out.push_str("    /// Whether the row `id` names is still what `expected` names.\n");
     out.push_str(&format!(
-        "    fn pbt_holds(&self, id: &{stored_id}, expected: ExpectedSource) -> bool {{\n        match expected {{\n            ExpectedSource::Absent => self.pbt_column(id, \"\").is_none() && !self.gone.contains(&pbt_key(id)),\n            ExpectedSource::Present => self.pbt_column(id, \"\").is_some(),\n            ExpectedSource::In {{ column, value }} => self.pbt_column(id, column) == ::core::option::Option::Some(::core::option::Option::Some(value.to_string())),\n        }}\n    }}\n\n"
+        "    fn pbt_holds(&self, id: &{stored_id}, expected: ExpectedSource) -> bool {{\n        match expected {{\n            ExpectedSource::Absent => self.pbt_column(id, \"\").is_none() && !self.gone.contains(&pbt_key(id)) && !self.open.contains(&pbt_key(id)),\n            ExpectedSource::Present => self.pbt_column(id, \"\").is_some(),\n            ExpectedSource::In {{ column, value }} => self.pbt_column(id, column) == ::core::option::Option::Some(::core::option::Option::Some(value.to_string())),\n        }}\n    }}\n\n"
     ));
     // put / delete
     out.push_str(&format!(
@@ -297,7 +323,7 @@ fn print_model(
             "            {stored_row}::{}(r) => {{\n                self.t_{}.insert({}, r);\n            }}\n",
             stored_case(domain, &e.entity, &e.ty),
             e.field,
-            clone_id(domain, &e.key.only().ty, &format!("r.{}", ident(&e.key.only().wire)))
+            row_id_text(domain, e)
         ));
     }
     out.push_str("            _ => {}\n        }\n    }\n\n");
@@ -306,9 +332,10 @@ fn print_model(
     ));
     for e in &port.entities {
         out.push_str(&format!(
-            "            {stored_id}::{}(id) => {{\n                self.t_{}.remove(id);\n            }}\n",
+            "            {stored_id}::{}(id) => {{\n                self.t_{}.remove(&{});\n            }}\n",
             stored_case(domain, &e.entity, &e.ty),
-            e.field
+            e.field,
+            id_text(domain, &e.key.ty, "", "id")
         ));
     }
     out.push_str("            _ => {}\n        }\n    }\n\n");
@@ -319,7 +346,7 @@ fn print_model(
         ));
     }
     // any
-    out.push_str("    /// A refusal the model makes that its functions do not give: any kind.\n    fn pbt_any(&mut self, usecase: &'static str) -> NotEnabled {\n        self.any = true;\n        NotEnabled { usecase }\n    }\n\n");
+    out.push_str("    /// A refusal the model makes that its functions do not give: any kind.\n    fn pbt_any(&mut self, usecase: &'static str) -> NotEnabled {\n        self.kind = ::core::option::Option::Some(\"-\");\n        NotEnabled { usecase }\n    }\n\n");
     // commit
     let marks_check = if port.runs.is_empty() {
         ""
@@ -327,7 +354,7 @@ fn print_model(
         " && self.pbt_marks_hold(&w.marks)"
     };
     out.push_str(&format!(
-        "    /// Commits `w` in one step: every row still what it expects, or nothing and NotEnabled.\n    fn pbt_commit(&mut self, w: {writes}) -> ::core::result::Result<(), NotEnabled> {{\n        self.any = false;\n        let holds = w.rows.iter().all(|r| match r {{\n            {row_write}::Put {{ id, expected, .. }} | {row_write}::Delete {{ id, expected }} => self.pbt_holds(id, *expected),\n        }}){marks_check};\n        if !holds {{\n            // Creating an id deleted since the seed: the traces accept any kind there (`X -`).\n            self.any = w.rows.iter().any(|r| matches!(r, {row_write}::Put {{ id, expected: ExpectedSource::Absent, .. }} if self.gone.contains(&pbt_key(id))));\n            return ::core::result::Result::Err(NotEnabled {{ usecase: w.usecase }});\n        }}\n        if self.dry {{\n            return ::core::result::Result::Ok(());\n        }}\n        for r in w.rows {{\n            match r {{\n                {row_write}::Put {{ row, .. }} => self.pbt_put(row),\n                {row_write}::Delete {{ id, .. }} => {{\n                    self.pbt_delete(&id);\n                    self.gone.insert(pbt_key(&id));\n                }}\n            }}\n        }}\n"
+        "    /// Commits `w` in one step: every row still what it expects, or nothing and NotEnabled.\n    fn pbt_commit(&mut self, w: {writes}) -> ::core::result::Result<(), NotEnabled> {{\n        self.kind = ::core::option::Option::None;\n        let created: ::std::vec::Vec<::std::string::String> = w.rows.iter().filter_map(|r| match r {{\n            {row_write}::Put {{ id, expected: ExpectedSource::Absent, .. }} if self.pbt_column(id, \"\").is_none() => ::core::option::Option::Some(pbt_key(id)),\n            _ => ::core::option::Option::None,\n        }}).collect();\n        let twice = (1..created.len()).any(|i| created[..i].contains(&created[i]));\n        let holds = !twice && w.rows.iter().all(|r| match r {{\n            {row_write}::Put {{ id, expected, .. }} | {row_write}::Delete {{ id, expected }} => self.pbt_holds(id, *expected),\n        }}){marks_check};\n        if !holds {{\n            // Creating an id deleted since the seed: the traces accept any kind there (`X -`).\n            if created.iter().any(|k| self.open.contains(k)) {{\n                self.kind = ::core::option::Option::Some(PBT_OPEN);\n            }} else if created.iter().any(|k| self.gone.contains(k)) {{\n                self.kind = ::core::option::Option::Some(\"-\");\n            }}\n            return ::core::result::Result::Err(NotEnabled {{ usecase: w.usecase }});\n        }}\n        if self.dry {{\n            return ::core::result::Result::Ok(());\n        }}\n        for r in w.rows {{\n            match r {{\n                {row_write}::Put {{ row, .. }} => self.pbt_put(row),\n                {row_write}::Delete {{ id, .. }} => {{\n                    self.pbt_delete(&id);\n                    let key = pbt_key(&id);\n                    if !pbt_composite(&key) {{\n                        self.gone.insert(key);\n                    }}\n                }}\n            }}\n        }}\n"
     ));
     if !port.runs.is_empty() {
         out.push_str(&format!(
@@ -362,11 +389,7 @@ fn print_model(
             "        for r in rows.{} {{\n            self.t_{}.insert({}, r);\n        }}\n",
             ident(&e.field),
             e.field,
-            clone_id(
-                domain,
-                &e.key.only().ty,
-                &format!("r.{}", ident(&e.key.only().wire))
-            )
+            row_id_text(domain, e)
         ));
     }
     for e in &port.events {
@@ -378,10 +401,14 @@ fn print_model(
     }
     for r in &port.runs {
         out.push_str(&format!(
-            "        for m in rows.{} {{\n            self.runs.insert(format!(\"{} {} {{}}\", m.id), m.step);\n        }}\n",
+            "        for m in rows.{} {{\n            self.runs.insert({}, m.step);\n        }}\n",
             ident(&r.field),
-            r.usecase,
-            r.entity
+            id_text(
+                domain,
+                &r.id_ty,
+                &format!("{} {} ", r.usecase, r.entity),
+                "m.id"
+            )
         ));
     }
     out.push_str(
@@ -395,8 +422,17 @@ fn print_model(
         ));
     }
     for r in &port.runs {
+        let id = if domain.id_parts(&r.id_ty).is_some() {
+            format!(
+                "pbt_ok((|| -> ::core::result::Result<{}, ::std::string::String> {{ let mut conf_args = ::core::iter::once(id); ::core::result::Result::Ok({}) }})())",
+                r.id_ty,
+                super::rust_port::parse(domain, &FieldType::Id(r.id_ty.clone()), false)
+            )
+        } else {
+            "pbt_parse(id)".to_string()
+        };
         out.push_str(&format!(
-            "            {}: self.runs.iter().filter_map(|(k, step)| k.strip_prefix(\"{} {} \").map(|id| {} {{ id: pbt_parse(id), step: *step }})).collect(),\n",
+            "            {}: self.runs.iter().filter_map(|(k, step)| k.strip_prefix(\"{} {} \").map(|id| {} {{ id: {id}, step: *step }})).collect(),\n",
             ident(&r.field),
             r.usecase,
             r.entity,
@@ -611,14 +647,15 @@ fn print_method(
         .iter()
         .find(|x| x.name == format!("Run{}", m.name));
     let u = string_literal(&m.usecase);
-    let mut body = String::from("        self.any = false;\n");
+    let mut body = String::from("        self.kind = ::core::option::Option::None;\n");
     let mut args: Vec<String> = Vec::new();
     for (i, a) in m.rows.iter().enumerate() {
         let name = ident(&a.name);
         let (k, entity) = entity_of(domain, port, &a.ty);
         let field = port.entities.get(k).map_or("", |e| e.field.as_str());
         body.push_str(&format!(
-            "        let pbt_r{i} = self.t_{field}.get(&{name}).cloned().ok_or_else(|| NotFound {{ usecase: {u}, entity: {}, id: {name}.to_string() }})?;\n",
+            "        let pbt_id{i} = {};\n        let pbt_r{i} = self.t_{field}.get(&pbt_id{i}).cloned().ok_or(NotFound {{ usecase: {u}, entity: {}, id: pbt_id{i} }})?;\n",
+            id_text(domain, &a.ty, "", &name),
             string_literal(entity)
         ));
         let ty = dispatched
@@ -666,15 +703,23 @@ fn print_method(
             .unwrap_or_default(),
     };
     let mut after: Vec<String> = Vec::new();
-    for (a, ty) in m.marks.iter().zip(&mark_types) {
+    for (i, (a, ty)) in m.marks.iter().zip(&mark_types).enumerate() {
         let Some(decl) = mark_decl(domain, ty) else {
             continue;
         };
         let name = ident(&a.name);
-        after.push(format!(
-            "self.runs.get(&format!(\"{} {} {{}}\", {name})).copied() != ::core::option::Option::Some({})",
-            decl.usecase, decl.entity, decl.step
+        // Read before the core takes the id, which may not be `Copy`.
+        body.push_str(&format!(
+            "        let pbt_marked{i} = self.runs.get(&{}).copied() == ::core::option::Option::Some({});\n",
+            id_text(
+                domain,
+                &a.ty,
+                &format!("{} {} ", decl.usecase, decl.entity),
+                &name
+            ),
+            decl.step
         ));
+        after.push(format!("!pbt_marked{i}"));
         args.push(format!("{ty} {{ id: {name} }}"));
     }
     // The raise, after the core: the store must hold a raise of the event on the rows it names.
@@ -780,8 +825,7 @@ fn print_actions(
         for a in m.args() {
             match a {
                 PortArg::Id(a) => {
-                    let (e, _) = entity_of(domain, port, &a.ty);
-                    domains.push(format!("pbt_id({}, slots)", e * ID_BAND));
+                    domains.push(id_domain(domain, port, &a.ty, true));
                     keys.push(true);
                     i += 1;
                 }
@@ -793,22 +837,26 @@ fn print_actions(
                         .map(|e| e.fields.clone())
                         .unwrap_or_default();
                     for f in fields {
-                        let (e, _) = entity_of(domain, port, &f.id_ty);
-                        domains.push(format!("pbt_slots({}, slots)", e * ID_BAND));
+                        domains.push(id_domain(domain, port, &f.id_ty, false));
                         keys.push(true);
                         i += 1;
                     }
                 }
                 PortArg::Input(input) => {
-                    domains.push(value_domain(
-                        domain,
-                        port,
-                        &input.ty,
-                        input.nullable,
-                        input_values(domain, input),
-                    ));
-                    // Every time is tried, like an arm: a call may run at a later one only.
-                    keys.push(matches!(input.ty, FieldType::Id(_)) || input.clock);
+                    let key = key_input(domain, port, &m.action, &input.name);
+                    // Every time is tried, like an arm: a call may run at a later one only. So is
+                    // every value of a key: a call with a key in use is refused.
+                    keys.push(matches!(input.ty, FieldType::Id(_)) || input.clock || key.is_some());
+                    domains.push(match key {
+                        Some(values) => part_domain(&values),
+                        None => value_domain(
+                            domain,
+                            port,
+                            &input.ty,
+                            input.nullable,
+                            input_values(domain, input),
+                        ),
+                    });
                     if input.clock {
                         clock = format!("::core::option::Option::Some({i})");
                     }
@@ -849,6 +897,36 @@ fn print_actions(
     out.push_str("    ]\n}\n\n");
 }
 
+/// The ids of type `id_ty` a call can name, as the traces spell them: every row's at the slots,
+/// and with `absent` one no row has.
+fn id_domain(domain: &DomainModel, port: &PortDecl, id_ty: &str, absent: bool) -> String {
+    let Some(parts) = key_parts(domain, port, id_ty) else {
+        let band = entity_of(domain, port, id_ty).0 * ID_BAND;
+        let list = if absent { "pbt_id" } else { "pbt_slots" };
+        return format!("{list}({band}, slots)");
+    };
+    let columns: Vec<String> = parts.iter().map(part_domain).collect();
+    let none = absent_key(port, &parts)
+        .filter(|_| absent)
+        .map(|id| string_literal(&id));
+    format!(
+        "pbt_ids(&[{}], &[{}])",
+        columns.join(", "),
+        none.unwrap_or_default()
+    )
+}
+
+/// The values of one column of a key over several.
+fn part_domain(values: &PartValues) -> String {
+    match values {
+        PartValues::Slots(band) => format!("pbt_slots({band}, slots)"),
+        PartValues::Values(values) => {
+            let quoted: Vec<String> = values.iter().map(|v| string_literal(v)).collect();
+            format!("pbt_values(&[{}])", quoted.join(", "))
+        }
+    }
+}
+
 /// The values an input of `ty` takes, as the traces spell them: ids at the slots, or `values`.
 fn value_domain(
     domain: &DomainModel,
@@ -858,10 +936,7 @@ fn value_domain(
     mut values: Vec<String>,
 ) -> String {
     let list = match ty {
-        FieldType::Id(name) => {
-            let (e, _) = entity_of(domain, port, name);
-            format!("pbt_slots({}, slots)", e * ID_BAND)
-        }
+        FieldType::Id(name) => id_domain(domain, port, name, false),
         _ => {
             values.dedup();
             let quoted: Vec<String> = values.iter().map(|v| string_literal(v)).collect();
@@ -931,6 +1006,16 @@ pub struct PbtSeed {
     pub path: ::std::vec::Vec<::std::vec::Vec<::std::string::String>>,
 }
 
+/// What the model port answers a call that creates a row under a key over several columns that a
+/// deleted row had, while a run mark or a raise still names that row. For the model they are the deleted
+/// row's, and a store that knows a row by its key takes them for the new one's: a case makes no such call.
+const PBT_OPEN: &str = "?";
+
+/// Whether the entity of `key` (`<entity> <id>`) has a key over several columns.
+fn pbt_composite(key: &str) -> bool {
+    key.split(' ').next().is_some_and(|entity| PBT_COMPOSITE.contains(&entity))
+}
+
 /// An action the generator calls.
 #[derive(Debug, Clone)]
 struct PbtAction {
@@ -958,6 +1043,20 @@ fn pbt_slots(band: usize, slots: usize) -> ::std::vec::Vec<::std::string::String
 fn pbt_id(band: usize, slots: usize) -> ::std::vec::Vec<::std::string::String> {
     let mut ids = pbt_slots(band, slots);
     ids.push(PBT_ABSENT.to_string());
+    ids
+}
+
+/// The ids of a key over several columns: every combination of its columns' values, and `absent`, which no row has.
+fn pbt_ids(columns: &[::std::vec::Vec<::std::string::String>], absent: &[&str]) -> ::std::vec::Vec<::std::string::String> {
+    let mut ids: ::std::vec::Vec<::std::string::String> = ::std::vec::Vec::new();
+    for (i, values) in columns.iter().enumerate() {
+        ids = if i == 0 {
+            values.clone()
+        } else {
+            ids.iter().flat_map(|id| values.iter().map(move |v| format!("{id},{v}"))).collect()
+        };
+    }
+    ids.extend(pbt_values(absent));
     ids
 }
 
@@ -1184,13 +1283,9 @@ fn pbt_seeded(seed: &PbtSeed) -> ModelPort {
     m
 }
 
-/// The kind of the model's refusal `why` (`<Kind>: ...`): `-` (any) for one its functions do not give.
+/// The kind of the model's refusal `why` (`<Kind>: ...`), or the model port's own where its functions do not give one.
 fn pbt_kind(m: &ModelPort, why: &str) -> ::std::string::String {
-    if m.any {
-        "-".to_string()
-    } else {
-        why.split(": ").next().unwrap_or(why).to_string()
-    }
+    m.kind.unwrap_or_else(|| why.split(": ").next().unwrap_or(why)).to_string()
 }
 
 fn pbt_prepare(m: &mut ModelPort, call: &[::std::string::String]) -> ::core::result::Result<ConfWrite, ::std::string::String> {
@@ -1326,6 +1421,7 @@ fn pbt_answers(g: &PbtGen, m: &mut ModelPort, clock: &PbtClock) -> PbtAnswers {
         if in_order {
             match pbt_answer(m, &c.call) {
                 ::core::option::Option::None => out.runs.push(at),
+                ::core::option::Option::Some(kind) if kind == PBT_OPEN => {}
                 ::core::option::Option::Some(kind) => out.refuses.push((kind, at)),
             }
         }
@@ -1460,6 +1556,14 @@ struct PbtStates {
 impl PbtStates {
     fn id(&mut self, port: &mut ModelPort) -> usize {
         let lines = conf_abstract(&port.snapshot());
+        port.open = lines
+            .iter()
+            .filter_map(|l| match pbt_words(l)[..] {
+                ["mark" | "raised", _, entity, id, ..] => ::core::option::Option::Some(format!("{entity} {id}")),
+                _ => ::core::option::Option::None,
+            })
+            .filter(|key| pbt_composite(key))
+            .collect();
         let key = lines.join("\n");
         if let ::core::option::Option::Some(&id) = self.ids.get(&key) {
             return id;
@@ -1469,6 +1573,13 @@ impl PbtStates {
         self.defs.push(format!("S {id}"));
         self.defs.extend(lines.iter().map(|l| format!("A {l}")));
         id
+    }
+}
+
+/// Writes the refusal of `call` with `kind`, unless the model leaves the call open.
+fn pbt_refused(g: &PbtGen, body: &mut ::std::vec::Vec<::std::string::String>, call: &[::std::string::String], kind: &str) {
+    if kind != PBT_OPEN {
+        body.push(format!("X {} {}", pbt_refusal(g, call, kind), call.join(" ")));
     }
 }
 
@@ -1525,7 +1636,7 @@ fn pbt_case(g: &PbtGen, seed: &PbtSeed, steps: &[PbtStep]) -> (::std::string::St
                     pbt_bump(&mut ran, &first);
                     body.push(format!("C {} {}", states.id(&mut m), first.join(" ")));
                 }
-                ::core::result::Result::Err(kind) => body.push(format!("X {} {}", pbt_refusal(g, &first, &kind), first.join(" "))),
+                ::core::result::Result::Err(kind) => pbt_refused(g, &mut body, &first, &kind),
             }
             continue;
         };
@@ -1533,20 +1644,20 @@ fn pbt_case(g: &PbtGen, seed: &PbtSeed, steps: &[PbtStep]) -> (::std::string::St
         let p = match pbt_prepare(&mut m, &first) {
             ::core::result::Result::Ok(w) => w,
             ::core::result::Result::Err(kind) => {
-                body.push(format!("X {} {}", pbt_refusal(g, &first, &kind), first.join(" ")));
+                pbt_refused(g, &mut body, &first, &kind);
                 continue;
             }
         };
         // A first call the model refuses even alone (a create of an id in use passes the prepare)
         // is a refusal, not an interleaving: an `I` line says the model runs it here.
         if let ::core::result::Result::Err(kind) = pbt_run(&mut m.clone(), &first) {
-            body.push(format!("X {} {}", pbt_refusal(g, &first, &kind), first.join(" ")));
+            pbt_refused(g, &mut body, &first, &kind);
             continue;
         }
         let before = m.clone();
         if let ::core::result::Result::Err(kind) = pbt_run(&mut m, &second) {
             // Nothing changed between the prepare and the commit: the first call runs as it would alone.
-            body.push(format!("X {} {}", pbt_refusal(g, &second, &kind), second.join(" ")));
+            pbt_refused(g, &mut body, &second, &kind);
             match pbt_commit(&mut m, p) {
                 ::core::result::Result::Ok(()) => {
                     pbt_bump(&mut ran, &first);
@@ -1572,7 +1683,7 @@ fn pbt_case(g: &PbtGen, seed: &PbtSeed, steps: &[PbtStep]) -> (::std::string::St
             let mut back = before.clone();
             let _ = pbt_run(&mut back, &second);
             m = back;
-            body.push(format!("C {between} {}", second.join(" ")));
+            body.push(format!("C {} {}", states.id(&mut m), second.join(" ")));
             pbt_bump(&mut ran, &second);
         }
     }

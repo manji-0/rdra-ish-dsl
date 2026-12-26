@@ -1,7 +1,8 @@
 // Service of tests/codegen_composite_key.rs: an in-memory store around the Go that `codegen`
 // prints for composite_key.rdra, whose maps are keyed by the generated ids. Every commit is one
-// call of the generated CommitWrites. FAULT=half-key plants one bug: an enrollment is found by
-// its student alone, and a slot by its course.
+// call of the generated CommitWrites. FAULT plants one bug: with half-key an enrollment is found
+// by its student alone, and a slot by its course; with withdraw-by-student Withdraw deletes every
+// enrollment of the student, which takes two courses to show. tests/codegen_pbt_go.rs runs it too.
 package domain_test
 
 import (
@@ -91,9 +92,11 @@ func (s *store) RecordEvent(_ context.Context, e domain.RaisedEvent) error {
 }
 
 type service struct {
-	s       *store
-	halfKey bool
+	s *store
 }
+
+// fault reports whether the bug name is planted.
+func fault(name string) bool { return os.Getenv("FAULT") == name }
 
 func (sv *service) commit(ctx context.Context, w domain.Committable) error {
 	saved := sv.s.clone()
@@ -118,7 +121,7 @@ func (sv *service) course(id domain.CourseId, usecase string) (domain.Course, er
 
 func (sv *service) enrollment(id domain.EnrollmentId, usecase string) (domain.Enrollment, error) {
 	row, ok := sv.s.rows[id].(domain.EnrollmentRow)
-	if sv.halfKey {
+	if fault("half-key") {
 		for k, r := range sv.s.rows {
 			if k, is := k.(domain.EnrollmentId); is && k.StudentId == id.StudentId {
 				row, ok = r.(domain.EnrollmentRow)
@@ -133,7 +136,7 @@ func (sv *service) enrollment(id domain.EnrollmentId, usecase string) (domain.En
 
 func (sv *service) slot(id domain.SlotId, usecase string) (domain.Slot, error) {
 	row, ok := sv.s.rows[id].(domain.Slot)
-	if sv.halfKey {
+	if fault("half-key") {
 		for k, r := range sv.s.rows {
 			if k, is := k.(domain.SlotId); is && k.CourseId == id.CourseId {
 				row, ok = r.(domain.Slot)
@@ -361,7 +364,24 @@ func (sv *service) CommitOpenCourse(ctx context.Context, w domain.OpenCourseResu
 	return sv.commit(ctx, w)
 }
 func (sv *service) CommitWithdraw(ctx context.Context, w domain.WithdrawOutcome) error {
-	return sv.commit(ctx, w)
+	before := sv.s.clone()
+	if err := sv.commit(ctx, w); err != nil {
+		return err
+	}
+	if fault("withdraw-by-student") {
+		for gone := range before.rows {
+			gone, is := gone.(domain.EnrollmentId)
+			if _, kept := sv.s.rows[gone]; !is || kept {
+				continue
+			}
+			for k := range sv.s.rows {
+				if k, is := k.(domain.EnrollmentId); is && k.StudentId == gone.StudentId {
+					delete(sv.s.rows, k)
+				}
+			}
+		}
+	}
+	return nil
 }
 
 func TestConformance(t *testing.T) {
@@ -369,8 +389,7 @@ func TestConformance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	halfKey := os.Getenv("FAULT") == "half-key"
-	report, err := domain.Conform(func() domain.ConformancePort { return &service{newStore(), halfKey} }, string(traces))
+	report, err := domain.Conform(func() domain.ConformancePort { return &service{newStore()} }, string(traces))
 	if err != nil {
 		t.Fatalf("FAIL %v", err)
 	}

@@ -3,8 +3,9 @@
 //! `tests/fixtures/codegen/composite_key.rdra` a service per language, whose store is keyed by
 //! the generated ids, passes the harness, and with `FAULT=half-key`, which finds a row by the
 //! first column of its key, fails: the traces name rows that differ from a stored one in each
-//! column of the key. What names a row by one value (the model adapter, `--pbt`, `--replay`)
-//! says that it does not cover the model.
+//! column of the key. The model adapter, which names a row by one value, says that it does not
+//! cover the model. The property tests of `--pbt` on this fixture, and `--replay` on their cases,
+//! are in tests/codegen_pbt.rs, tests/codegen_pbt_rust.rs and tests/codegen_pbt_go.rs.
 //!
 //! A compiler missing from PATH skips its language, except under
 //! `RDRA_REQUIRE_CODEGEN_TOOLS=1`, which CI sets in the dev shell.
@@ -155,46 +156,83 @@ fn typescript_service_finds_rows_by_every_column_of_a_key() {
     });
 }
 
-/// The commands that do not cover a key over several columns say which entity has one.
+/// The model adapter does not cover a key over several columns, and says which entity has one.
 #[test]
-fn what_names_a_row_by_one_value_refuses_the_model() {
+fn the_adapter_refuses_the_model() {
     let dir = scratch("refused");
-    let file = |name: &str| dir.join(name).to_str().unwrap().to_string();
-    let traces = file("traces.txt");
-    generate("rust", &dir, "domain.rs");
-    for args in [
-        vec![
-            "--lang",
-            "rust",
-            "--conformance",
-            &traces,
-            "--pbt",
-            &file("pbt.rs"),
-            "-o",
-            &file("domain.rs"),
-        ],
-        vec![
-            "--lang",
-            "rust",
-            "--conformance",
-            &traces,
-            "--adapter",
-            "-o",
-            &file("adapter.rs"),
-        ],
-        vec!["--replay", &traces],
-    ] {
-        let out = Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
-            .arg("codegen")
-            .args(&args)
-            .arg(fixture().join("composite_key.rdra"))
-            .output()
-            .expect("runs rdra-ish");
-        let said = text(&out);
-        assert!(!out.status.success(), "{args:?}:\n{said}");
+    let out = Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
+        .args(["codegen", "--lang", "rust", "--adapter", "-o"])
+        .arg(dir.join("adapter.rs"))
+        .arg("--conformance")
+        .arg(dir.join("traces.txt"))
+        .arg(fixture().join("composite_key.rdra"))
+        .output()
+        .expect("runs rdra-ish");
+    let said = text(&out);
+    assert!(!out.status.success(), "{said}");
+    assert!(
+        said.contains("the primary key of entity Enrollment is over several columns"),
+        "{said}"
+    );
+}
+
+/// The traces' own claims hold of a store that knows a row by its key: two use cases that create
+/// rows with different keys do not race for a row, though the model creates each in the same slot;
+/// a raise on a deleted row keeps the key the row had.
+#[test]
+fn the_traces_name_a_row_by_its_key_alone() {
+    let dir = scratch("many");
+    let traces = dir.join("traces.txt");
+    let out = Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
+        .args(["codegen", "--lang", "ts", "-o"])
+        .arg(dir.join("domain.ts"))
+        .arg("--conformance")
+        .arg(&traces)
+        .arg(fixture().join("composite_key_many.rdra"))
+        .output()
+        .expect("runs rdra-ish");
+    assert!(out.status.success(), "{}", text(&out));
+    let traces = std::fs::read_to_string(traces).unwrap();
+    let races: Vec<&str> = traces.lines().filter(|l| l.starts_with("I ")).collect();
+    for action in ["AddFront", "AddVip"] {
+        let twice = |l: &&&str| l.matches(action).count() == 2;
         assert!(
-            said.contains("the primary key of entity Enrollment is over several columns"),
-            "{args:?}:\n{said}"
+            races.iter().any(|l| twice(&l)),
+            "no race of {action} with itself"
         );
     }
+    let apart = |l: &&&str| l.contains("AddFront") && l.contains("AddVip");
+    assert_eq!(races.iter().find(|l| apart(l)), None);
+
+    // The model takes back no raise, so a trace's states only add to them.
+    let mut states: std::collections::HashMap<&str, std::collections::BTreeSet<&str>> =
+        std::collections::HashMap::new();
+    let mut state = "";
+    let mut held: Option<&str> = None;
+    let mut kept = 0;
+    for l in traces.lines() {
+        let words: Vec<&str> = l.split(' ').collect();
+        match words[..] {
+            ["S", id] => state = id,
+            ["A", "raised", _, _, id] => {
+                states.entry(state).or_default().insert(id);
+            }
+            ["T", id] => held = Some(id),
+            ["C", id, action, ..] => {
+                let before = held
+                    .and_then(|h| states.get(h))
+                    .cloned()
+                    .unwrap_or_default();
+                let after = states.get(id).cloned().unwrap_or_default();
+                assert!(
+                    before.is_subset(&after),
+                    "`{l}` renames a raise: {before:?} to {after:?}"
+                );
+                kept += usize::from(action == "Remove" && before.len() == 2);
+                held = Some(id);
+            }
+            _ => {}
+        }
+    }
+    assert!(kept > 0, "no trace removes an item where two were raised");
 }

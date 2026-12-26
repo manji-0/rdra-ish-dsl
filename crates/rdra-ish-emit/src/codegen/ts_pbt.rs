@@ -10,8 +10,8 @@ use rdra_ish_core::lifecycle::Bounds;
 
 use super::conformance::{ID_BAND, TRACES_FORMAT};
 use super::ir::{
-    Assigned, DomainModel, FieldType, InputType, MarkDecl, OutKind, PortArg, PortDecl, PortEntity,
-    PortInput, PortMethod, Scalar, Track, SENSITIVE,
+    Assigned, DomainModel, Field, FieldType, InputType, MarkDecl, OutKind, PortArg, PortDecl,
+    PortEntity, PortInput, PortMethod, Scalar, Track, SENSITIVE,
 };
 use super::{conformance, function_name, string_literal, writes, Lang};
 
@@ -33,9 +33,6 @@ pub fn generate(domain: &DomainModel, module: &str, replay: &str) -> Result<Pbt,
             "--pbt needs the conformance harness (--conformance)".to_string()
         ]);
     };
-    if let Some(entity) = domain.composite_key() {
-        return Err(vec![composite(entity)]);
-    }
     let left_out = unsupported(domain, port);
     if port
         .methods
@@ -67,7 +64,7 @@ pub fn generate(domain: &DomainModel, module: &str, replay: &str) -> Result<Pbt,
     out.push_str(&format!(
         "const FORMAT = {};\n\n/** An id no row has: past the last entity's band. */\nconst ABSENT = {};\n\n/** The command that replays a counterexample on stdin through the model, to tell a wrong service from a wrong core. */\nconst REPLAY = {};\n\n",
         string_literal(TRACES_FORMAT),
-        port.entities.len() * ID_BAND + 1,
+        absent_id(port),
         string_literal(replay)
     ));
     out.push_str(PRELUDE);
@@ -77,6 +74,7 @@ pub fn generate(domain: &DomainModel, module: &str, replay: &str) -> Result<Pbt,
     if !port.runs.is_empty() || port.methods.iter().any(|m| m.event.is_some() && !skip(m)) {
         out.push_str(ANY_REFUSAL);
     }
+    print_ids(domain, port, &mut out);
     print_model(domain, port, &skip, &mut out);
     print_actions(domain, port, &skip, &mut out);
     print_abstract(domain, port, &mut out);
@@ -136,10 +134,117 @@ if ($report.failure === null) {{
     )
 }
 
-/// Why a model with a key over several columns gets no property test: the model port names a
-/// row by one value.
-pub(super) fn composite(entity: &str) -> String {
-    format!("the primary key of entity {entity} is over several columns, which --pbt does not cover yet")
+/// The values a column of a key over several takes in generated calls.
+pub(super) enum PartValues {
+    /// The numbers of the slots of the entity at this band ([`ID_BAND`]): the ids of its rows, or,
+    /// for a number or a text the model does not track, the value the traces give a row's slot.
+    Slots(usize),
+    /// Every value of the column, as the traces spell them.
+    Values(Vec<String>),
+}
+
+/// The values of each column of the key `id_ty`; `None` for the id of a one-column key.
+pub(super) fn key_parts(
+    domain: &DomainModel,
+    port: &PortDecl,
+    id_ty: &str,
+) -> Option<Vec<PartValues>> {
+    let (k, _) = entity_of(domain, port, id_ty);
+    let parts = domain.id_parts(id_ty)?;
+    Some(
+        parts
+            .iter()
+            .map(|f| part_values(domain, port, k, f))
+            .collect(),
+    )
+}
+
+/// The values of `field`, a column of the key over several of the port's entity `k`: what the
+/// traces write there (`Cx::key_part`), so that a call names the rows the seeds hold.
+fn part_values(domain: &DomainModel, port: &PortDecl, k: usize, field: &Field) -> PartValues {
+    let tracked = port.entities[k]
+        .tracked
+        .iter()
+        .any(|(c, _)| c.wire == field.wire);
+    match &field.ty {
+        FieldType::Id(name) => PartValues::Slots(entity_of(domain, port, name).0 * ID_BAND),
+        FieldType::Scalar(Scalar::Int | Scalar::String | Scalar::Money | Scalar::Decimal)
+            if !tracked =>
+        {
+            PartValues::Slots(k * ID_BAND)
+        }
+        ty => PartValues::Values(scalar_values(domain, ty)),
+    }
+}
+
+/// An id no row has under a key whose columns take `parts`: a number no row has in each column
+/// that takes one, or `None` where none does.
+pub(super) fn absent_key(port: &PortDecl, parts: &[PartValues]) -> Option<String> {
+    if !parts.iter().any(|p| matches!(p, PartValues::Slots(_))) {
+        return None;
+    }
+    let texts: Vec<String> = parts
+        .iter()
+        .map(|p| match p {
+            PartValues::Slots(_) => absent_id(port).to_string(),
+            PartValues::Values(values) => values.first().cloned().unwrap_or_default(),
+        })
+        .collect();
+    Some(texts.join(","))
+}
+
+/// The number of an id no row has: past the last entity's band.
+pub(super) fn absent_id(port: &PortDecl) -> usize {
+    port.entities.len() * ID_BAND + 1
+}
+
+/// The values of the input `input` of `action` that gives a column of a created row's key over
+/// several columns: the values the calls name the row by. `None` for any other input.
+pub(super) fn key_input(
+    domain: &DomainModel,
+    port: &PortDecl,
+    action: &str,
+    input: &str,
+) -> Option<PartValues> {
+    for f in domain.fns.iter().filter(|f| f.action == action) {
+        let Some(i) = f.inputs.iter().position(|x| x.name == input) else {
+            continue;
+        };
+        for o in &f.outputs {
+            let OutKind::Row { ty, fields, .. } = &o.kind else {
+                continue;
+            };
+            let written = fields
+                .iter()
+                .find(|(_, a)| matches!(a, Assigned::Input { input: k, .. } if *k == i));
+            let entity = (port.entities.iter()).position(|e| is_type_of(domain, e, ty));
+            if let (Some((field, _)), Some(k)) = (written, entity) {
+                let key = &port.entities[k].key;
+                if key.column().is_none() && key.has(&field.wire) {
+                    return Some(part_values(domain, port, k, field));
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Whether `ty`, the type of a row a function outputs, is one of the entity `e`: a state of
+/// it, its record, or its row.
+fn is_type_of(domain: &DomainModel, e: &PortEntity, ty: &str) -> bool {
+    e.ty == ty
+        || (domain.record_with_row(&e.entity)).is_some_and(|r| r.name == ty)
+        || (domain.sums.iter())
+            .filter(|s| s.entity == e.entity)
+            .any(|s| s.variants.iter().any(|v| v.name == ty))
+}
+
+/// The entities of `port` whose key is over several columns.
+pub(super) fn composite_entities(port: &PortDecl) -> Vec<&str> {
+    (port.entities.iter())
+        .filter(|e| e.key.column().is_none())
+        .map(|e| e.entity.as_str())
+        .collect()
 }
 
 /// The actions the model port cannot run, with why: a list of related rows of a type no
@@ -212,7 +317,8 @@ pub(super) fn entity_of<'a>(
 
 /// The entity whose row `action` creates with the input `input` (of id type `id_ty`) as its
 /// id, or `None` for an id input that names a row another way. The same test as the replay's:
-/// a function of the action writes the input to the id column of a row it outputs.
+/// a function of the action writes the input to the id column of a row it outputs. `None` too
+/// for an entity whose key is over several columns: its rows are not numbered.
 pub(super) fn created_entity<'a>(
     domain: &DomainModel,
     port: &'a PortDecl,
@@ -222,6 +328,7 @@ pub(super) fn created_entity<'a>(
 ) -> Option<&'a str> {
     let (k, entity) = entity_of(domain, port, id_ty);
     let e = port.entities.get(k).filter(|e| e.entity == entity)?;
+    let id = e.key.column()?;
     domain
         .fns
         .iter()
@@ -233,7 +340,7 @@ pub(super) fn created_entity<'a>(
                 .is_some_and(|i| {
                     f.outputs.iter().any(|o| {
                         matches!(&o.kind, OutKind::Row { fields, .. }
-                        if fields.iter().any(|(t, a)| t.wire == e.key.only().wire
+                        if fields.iter().any(|(t, a)| t.wire == id.wire
                             && matches!(a, Assigned::Input { input: k, .. } if *k == i)))
                     })
                 })
@@ -258,6 +365,36 @@ fn ts_type(input: &PortInput) -> String {
     super::ts::or_null(base, input.nullable)
 }
 
+/// `$COMPOSITE` and `$idText`: the entities whose key is over several columns, and the text of a
+/// row's id.
+fn print_ids(domain: &DomainModel, port: &PortDecl, out: &mut String) {
+    let names: Vec<String> = composite_entities(port)
+        .into_iter()
+        .map(string_literal)
+        .collect();
+    out.push_str(&format!(
+        "/** The entities whose primary key is over several columns. Such a key names a fact, which may hold again after its row is deleted. */\nconst $COMPOSITE: readonly string[] = [{}];\n\n",
+        names.join(", ")
+    ));
+    out.push_str("/** The id of a row of `entity`, as the traces spell it: a key over several columns is its columns, joined by `,`. */\n");
+    if names.is_empty() {
+        out.push_str(
+            "function $idText(_entity: string, id: unknown): string {\n  return String(id);\n}\n\n",
+        );
+        return;
+    }
+    out.push_str("function $idText(entity: string, id: unknown): string {\n  switch (entity) {\n");
+    for e in port.entities.iter().filter(|e| e.key.column().is_none()) {
+        out.push_str(&format!(
+            "    case {}: {{\n      const key = id as d.{};\n      return `{}`;\n    }}\n",
+            string_literal(&e.entity),
+            e.key.ty,
+            super::ts_port::id_text(domain, &e.key.ty, "key")
+        ));
+    }
+    out.push_str("    default:\n      return String(id);\n  }\n}\n\n");
+}
+
 /// `ModelPort`: every member of the port over an in-memory store, each call the core's.
 fn print_model(
     domain: &DomainModel,
@@ -273,7 +410,7 @@ fn print_model(
         .map(|e| format!("{}: new Map()", string_literal(&e.entity)))
         .collect();
     out.push_str(&format!(
-        "  private t: Record<string, Map<unknown, $Row>> = {{ {} }};\n",
+        "  /** The rows by entity and id, the id as the traces spell it. */\n  private t: Record<string, Map<string, $Row>> = {{ {} }};\n",
         tables.join(", ")
     ));
     let events: Vec<String> = port
@@ -294,11 +431,16 @@ fn print_model(
     // seed and snapshot.
     out.push_str("  seed = async (s: d.StoreSnapshot): Promise<void> => {\n    this.gone = new Set();\n    this.t = {\n");
     for e in &port.entities {
+        // A row holds the columns of its id, so it is one over several columns.
+        let id = e.key.column().map_or_else(
+            || "r".to_string(),
+            |f| format!("r.{}", super::ts::property(&f.wire)),
+        );
         out.push_str(&format!(
-            "      {}: new Map(s.{}.map((r) => [r.{}, r as unknown as $Row])),\n",
+            "      {}: new Map(s.{}.map((r) => [$idText({}, {id}), r as unknown as $Row])),\n",
             string_literal(&e.entity),
             super::ts::property(&e.field),
-            super::ts::property(&e.key.only().wire)
+            string_literal(&e.entity),
         ));
     }
     out.push_str("    };\n    this.ev = {\n");
@@ -420,7 +562,13 @@ fn print_method(domain: &DomainModel, port: &PortDecl, k: usize, m: &PortMethod,
                 p.ids
                     .iter()
                     .filter(|(_, tracked)| *tracked)
-                    .map(|(f, _)| string_literal(&f.name))
+                    .map(|(f, _)| {
+                        format!(
+                            "[{}, {}]",
+                            string_literal(&f.name),
+                            string_literal(&f.entity)
+                        )
+                    })
                     .collect()
             })
             .unwrap_or_default();
@@ -639,10 +787,9 @@ fn print_actions(
         for a in m.args() {
             match a {
                 PortArg::Id(a) => {
-                    let (e, _) = entity_of(domain, port, &a.ty);
-                    domains.push(format!("$id({}, k)", e * ID_BAND));
+                    domains.push(id_domain(domain, port, &a.ty, true));
                     keys.push(true);
-                    values.push(id_value(domain, &a.ty, i));
+                    values.push(id_value(domain, &a.ty, &argument(i)));
                     i += 1;
                 }
                 PortArg::Event(a) => {
@@ -654,28 +801,32 @@ fn print_actions(
                         .unwrap_or_default();
                     let mut parts = vec![format!("kind: {}", string_literal(&a.ty))];
                     for f in fields {
-                        let (e, _) = entity_of(domain, port, &f.id_ty);
-                        domains.push(format!("$slots({}, k)", e * ID_BAND));
+                        domains.push(id_domain(domain, port, &f.id_ty, false));
                         keys.push(true);
                         parts.push(format!(
                             "{}: {}",
                             super::ts::property(&f.name),
-                            id_value(domain, &f.id_ty, i)
+                            id_value(domain, &f.id_ty, &argument(i))
                         ));
                         i += 1;
                     }
                     values.push(format!("{{ {} }}", parts.join(", ")));
                 }
                 PortArg::Input(input) => {
-                    domains.push(value_domain(
-                        domain,
-                        port,
-                        &input.ty,
-                        input.nullable,
-                        input_values(domain, input),
-                    ));
-                    // Every time is tried, like an arm: a call may run at a later one only.
-                    keys.push(matches!(input.ty, FieldType::Id(_)) || input.clock);
+                    let key = key_input(domain, port, &m.action, &input.name);
+                    // Every time is tried, like an arm: a call may run at a later one only. So is
+                    // every value of a key: a call with a key in use is refused.
+                    keys.push(matches!(input.ty, FieldType::Id(_)) || input.clock || key.is_some());
+                    domains.push(match key {
+                        Some(values) => part_domain(&values),
+                        None => value_domain(
+                            domain,
+                            port,
+                            &input.ty,
+                            input.nullable,
+                            input_values(domain, input),
+                        ),
+                    });
                     if input.clock {
                         clock = i.to_string();
                     }
@@ -684,7 +835,7 @@ fn print_actions(
                         &input.ty,
                         input.nullable,
                         input.wrapped,
-                        i,
+                        &argument(i),
                     ));
                     if let FieldType::Id(ty) = &input.ty {
                         if let Some(e) = created_entity(domain, port, &m.action, &input.name, ty) {
@@ -703,7 +854,7 @@ fn print_actions(
                         scalar_values(domain, &ty),
                     ));
                     keys.push(true);
-                    values.push(input_value(domain, &ty, false, false, i));
+                    values.push(input_value(domain, &ty, false, false, &argument(i)));
                     i += 1;
                 }
             }
@@ -732,30 +883,49 @@ fn print_actions(
     out.push_str("};\n\n");
 }
 
-/// The expression reading the id of type `id_ty` at argument `i`.
-fn id_value(domain: &DomainModel, id_ty: &str, i: usize) -> String {
+/// The text of argument `i` of a call.
+fn argument(i: usize) -> String {
+    format!("$v(v, {i})")
+}
+
+/// The expression reading the id of type `id_ty` the traces spell as `text`.
+fn id_value(domain: &DomainModel, id_ty: &str, text: &str) -> String {
+    if let Some(parts) = domain.id_parts(id_ty) {
+        let parts: Vec<String> = parts
+            .iter()
+            .enumerate()
+            .map(|(i, f)| {
+                format!(
+                    "{}: {}",
+                    super::ts::property(&f.wire),
+                    input_value(domain, &f.ty, false, false, &format!("$part({text}, {i})"))
+                )
+            })
+            .collect();
+        return format!("{{ {} }}", parts.join(", "));
+    }
     if domain.id_repr(id_ty) == Scalar::Int {
-        format!("$ok(d.{id_ty}.parse(Number($v(v, {i}))))")
+        format!("$ok(d.{id_ty}.parse(Number({text})))")
     } else {
-        format!("$ok(d.{id_ty}.parse($v(v, {i})))")
+        format!("$ok(d.{id_ty}.parse({text}))")
     }
 }
 
-/// The expression reading an input of `ty` at argument `i`.
+/// The expression reading an input of `ty` the traces spell as `text`.
 fn input_value(
     domain: &DomainModel,
     ty: &FieldType,
     nullable: bool,
     wrapped: bool,
-    i: usize,
+    text: &str,
 ) -> String {
     let read = match ty {
-        FieldType::Scalar(Scalar::Int) => format!("Number($v(v, {i}))"),
-        FieldType::Scalar(Scalar::Bool) => format!("$v(v, {i}) === \"true\""),
-        FieldType::Scalar(Scalar::String) => format!("$v(v, {i})"),
-        FieldType::Scalar(s) => format!("$ok(d.{}.parse($v(v, {i})))", s.name()),
-        FieldType::Enum(name) => format!("$ok(d.{name}.parse($v(v, {i})))"),
-        FieldType::Id(name) => id_value(domain, name, i),
+        FieldType::Scalar(Scalar::Int) => format!("Number({text})"),
+        FieldType::Scalar(Scalar::Bool) => format!("{text} === \"true\""),
+        FieldType::Scalar(Scalar::String) => text.to_string(),
+        FieldType::Scalar(s) => format!("$ok(d.{}.parse({text}))", s.name()),
+        FieldType::Enum(name) => format!("$ok(d.{name}.parse({text}))"),
+        FieldType::Id(name) => id_value(domain, name, text),
     };
     let read = if wrapped {
         format!("d.{SENSITIVE}.of({read})")
@@ -763,9 +933,40 @@ fn input_value(
         read
     };
     if nullable {
-        format!("($v(v, {i}) === \"~\" ? null : {read})")
+        format!("({text} === \"~\" ? null : {read})")
     } else {
         read
+    }
+}
+
+/// The ids of type `id_ty` a call can name, as the traces spell them: every row's at the slots,
+/// and with `absent` one no row has.
+fn id_domain(domain: &DomainModel, port: &PortDecl, id_ty: &str, absent: bool) -> String {
+    let Some(parts) = key_parts(domain, port, id_ty) else {
+        let band = entity_of(domain, port, id_ty).0 * ID_BAND;
+        let list = if absent { "$id" } else { "$slots" };
+        return format!("{list}({band}, k)");
+    };
+    let mut args: Vec<String> = vec![format!(
+        "[{}]",
+        parts.iter().map(part_domain).collect::<Vec<_>>().join(", ")
+    )];
+    args.extend(
+        absent_key(port, &parts)
+            .filter(|_| absent)
+            .map(|id| string_literal(&id)),
+    );
+    format!("$keys({})", args.join(", "))
+}
+
+/// The values of one column of a key over several.
+fn part_domain(values: &PartValues) -> String {
+    match values {
+        PartValues::Slots(band) => format!("$slots({band}, k)"),
+        PartValues::Values(values) => {
+            let quoted: Vec<String> = values.iter().map(|v| string_literal(v)).collect();
+            format!("[{}]", quoted.join(", "))
+        }
     }
 }
 
@@ -779,8 +980,7 @@ fn value_domain(
 ) -> String {
     let mut values: Vec<String> = match ty {
         FieldType::Id(name) => {
-            let (e, _) = entity_of(domain, port, name);
-            let list = format!("$slots({}, k)", e * ID_BAND);
+            let list = id_domain(domain, port, name, false);
             return if nullable {
                 format!("[...{list}, \"~\"]")
             } else {
@@ -880,7 +1080,7 @@ function $ok<T>(r: d.Result<T, unknown>): T {
 }
 
 function $notFound(usecase: string, entity: string, id: unknown): d.Result<never, d.NotFound> {
-  return { ok: false, error: { kind: "NotFound", usecase, entity, id: String(id) } };
+  return { ok: false, error: { kind: "NotFound", usecase, entity, id: $idText(entity, id) } };
 }
 
 /** Writes `text` to stderr where the runtime has a console. */
@@ -891,11 +1091,21 @@ function $stderr(text: string): void {
 /** The argument at `i` of a call, as the traces spell it. */
 const $v = (v: readonly string[], i: number): string => v[i] ?? "";
 
+/** The column at `i` of an id over several columns, as the traces spell it. */
+export const $part = (id: string, i: number): string => id.split(",")[i] ?? "";
+
 /** The ids of the rows of the entity at `band` in `slots` slots: `band + 1 ..`. */
 const $slots = (band: number, slots: number): readonly string[] => $memo(`s ${band} ${slots}`, () => globalThis.Array.from({ length: slots }, (_, i) => String(band + i + 1)));
 
 /** The ids a call can name for a row it loads: the slots, and one no row has. */
 const $id = (band: number, slots: number): readonly string[] => $memo(`i ${band} ${slots}`, () => [...$slots(band, slots), String(ABSENT)]);
+
+/** The ids of a key over several columns: every combination of its columns' values, and `absent`, which no row has. */
+export const $keys = (parts: readonly (readonly string[])[], ...absent: readonly string[]): readonly string[] =>
+  $memo(`k ${parts.map((xs) => xs.join(" ")).join(",")} ${absent.join(" ")}`, () => [
+    ...parts.reduce<readonly string[]>((ids, xs) => (ids.length === 0 ? xs : ids.flatMap((id) => xs.map((x) => `${id},${x}`))), []),
+    ...absent,
+  ]);
 
 const $memos = new Map<string, readonly string[]>();
 
@@ -908,6 +1118,13 @@ function $memo(key: string, make: () => readonly string[]): readonly string[] {
   }
   return ids;
 }
+
+/**
+ * What the model port answers a call that creates a row under a key over several columns that a
+ * deleted row had, while a run mark or a raise still names that row. For the model they are the deleted
+ * row's, and a store that knows a row by its key takes them for the new one's: a case makes no such call.
+ */
+const $OPEN = "?";
 
 type $Action = Readonly<{
   /** Per argument, the values it takes at `slots` slots per entity, as the traces spell them. */
@@ -945,8 +1162,11 @@ fn commit_types(domain: &DomainModel, text: &str) -> String {
 const MODEL_STORE: &str = r#"  /** The rows deleted since the seed: as in the model, an id is created at most once. */
   gone = new Set<string>();
 
+  /** The rows with a key over several columns a run mark or a raise names, which a case sets as it goes (`$OPEN`). */
+  open: ReadonlySet<string> = new Set();
+
   private row(entity: string, id: unknown): $Row | undefined {
-    return this.t[entity]?.get(id);
+    return this.t[entity]?.get($idText(entity, id));
   }
 
   /** Whether a commit only answers, and writes nothing: how the generator asks what a call would do. */
@@ -954,8 +1174,7 @@ const MODEL_STORE: &str = r#"  /** The rows deleted since the seed: as in the mo
 
   /** Whether the store holds the row of `entity` with the id `id`, as the traces spell it. */
   has(entity: string, id: string): boolean {
-    const table = this.t[entity];
-    return table?.has(id) === true || table?.has(Number(id)) === true;
+    return this.t[entity]?.has(id) === true;
   }
 
   /** Whether no row of `entity` has the id `id` (as the traces spell it), or had it since the seed. */
@@ -965,11 +1184,13 @@ const MODEL_STORE: &str = r#"  /** The rows deleted since the seed: as in the mo
 
   /** Commits `w` in one step: every row still what it expects, or nothing and NotEnabled. */
   private commit(w: d.Writes): d.Result<void, d.NotEnabled> {
-    const holds = w.rows.every((r) => {
+    const key = (r: Readonly<{ entity: string; id: unknown }>): string => `${r.entity} ${$idText(r.entity, r.id)}`;
+    const created = w.rows.filter((r) => r.expected.kind === "absent" && this.row(r.entity, r.id) === undefined).map(key);
+    const holds = new Set(created).size === created.length && w.rows.every((r) => {
       const now = this.row(r.entity, r.id);
       switch (r.expected.kind) {
         case "absent":
-          return now === undefined && !this.gone.has(`${r.entity} ${String(r.id)}`);
+          return now === undefined && !this.gone.has(key(r)) && !this.open.has(key(r));
         case "present":
           return now !== undefined;
         case "in":
@@ -980,8 +1201,8 @@ const MODEL_STORE: &str = r#"  /** The rows deleted since the seed: as in the mo
     });
     if (!holds) {
       // Creating an id deleted since the seed: the traces accept any kind there (`X -`).
-      const again = w.rows.some((r) => r.expected.kind === "absent" && this.gone.has(`${r.entity} ${String(r.id)}`));
-      return { ok: false, error: { kind: again ? "-" : "NotEnabled", usecase: w.usecase } as unknown as d.NotEnabled };
+      const kind = created.some((k) => this.open.has(k)) ? $OPEN : created.some((k) => this.gone.has(k)) ? "-" : "NotEnabled";
+      return { ok: false, error: { kind, usecase: w.usecase } as unknown as d.NotEnabled };
     }
     if (this.dry) {
       return { ok: true, value: undefined };
@@ -992,10 +1213,12 @@ const MODEL_STORE: &str = r#"  /** The rows deleted since the seed: as in the mo
         continue;
       }
       if (r.kind === "put") {
-        table.set(r.id, r.row as unknown as $Row);
+        table.set($idText(r.entity, r.id), r.row as unknown as $Row);
       } else {
-        table.delete(r.id);
-        this.gone.add(`${r.entity} ${String(r.id)}`);
+        table.delete($idText(r.entity, r.id));
+        if (!$COMPOSITE.includes(r.entity)) {
+          this.gone.add(key(r));
+        }
       }
     }
     for (const e of w.events as readonly unknown[]) {
@@ -1019,7 +1242,7 @@ function $anyRefusal(usecase: string): d.Result<never, never> {
 const MARKS_PRELUDE: &str = r#"/** A run mark the model port holds: the step of the run that last wrote the row. */
 type $Mark = Readonly<{ usecase: string; entity: string; id: unknown; step: number }>;
 
-const $markKey = (m: Readonly<{ usecase: string; entity: string; id: unknown }>): string => `${m.usecase} ${m.entity} ${String(m.id)}`;
+const $markKey = (m: Readonly<{ usecase: string; entity: string; id: unknown }>): string => `${m.usecase} ${m.entity} ${$idText(m.entity, m.id)}`;
 
 "#;
 
@@ -1045,10 +1268,10 @@ const MARKS: &str = r#"  /** The step of `usecase`'s run mark on `entity`'s row 
 "#;
 
 /// `raised`, for a model whose actions take an event.
-const RAISED: &str = r#"  /** Whether the store holds a raise of `ev`'s type on the rows `fields` name. */
-  private raised(ev: unknown, fields: readonly string[]): boolean {
+const RAISED: &str = r#"  /** Whether the store holds a raise of `ev`'s type on the rows `fields` name, each with its row's entity. */
+  private raised(ev: unknown, fields: readonly (readonly [string, string])[]): boolean {
     const e = ev as $Row;
-    return (this.ev[String(e["kind"])] ?? []).some((x) => fields.every((f) => x[f] === e[f]));
+    return (this.ev[String(e["kind"])] ?? []).some((x) => fields.every(([f, entity]) => $idText(entity, x[f]) === $idText(entity, e[f])));
   }
 
 "#;
@@ -1218,6 +1441,7 @@ async function $seeded(seed: Seed): Promise<ModelPort> {
 async function $restore(to: ModelPort, from: ModelPort): Promise<ModelPort> {
   await to.seed(await from.snapshot());
   to.gone = new Set(from.gone);
+  to.open = from.open;
   return to;
 }
 
@@ -1358,7 +1582,7 @@ async function $answers(m: ModelPort, every: readonly $Candidate[], clock: $Cloc
       const kind = await $answer(m, c.call);
       if (kind === null) {
         runs.push(c);
-      } else {
+      } else if (kind !== $OPEN) {
         refuses.push([kind, c]);
       }
     }
@@ -1494,6 +1718,12 @@ async function $case(seed: Seed, steps: readonly Step[], slots: number): Promise
   const defs: string[] = [];
   const state = async (port: ModelPort): Promise<number> => {
     const lines = $abstract(await port.snapshot());
+    port.open = new Set(
+      lines
+        .map((l) => l.split(" "))
+        .filter(([kind, , entity = ""]) => (kind === "mark" || kind === "raised") && $COMPOSITE.includes(entity))
+        .map(([, , entity, id]) => `${entity} ${id}`),
+    );
     const key = lines.join("\n");
     let id = ids.get(key);
     if (id === undefined) {
@@ -1511,6 +1741,11 @@ async function $case(seed: Seed, steps: readonly Step[], slots: number): Promise
   const ranTo = async (call: readonly string[]): Promise<string> => {
     ran.set(call[0] ?? "", (ran.get(call[0] ?? "") ?? 0) + 1);
     return `C ${await state(m)} ${call.join(" ")}`;
+  };
+  const refusedAs = (call: readonly string[], kind: string): void => {
+    if (kind !== $OPEN) {
+      body.push(`X ${$refusal(call, kind)} ${call.join(" ")}`);
+    }
   };
   const refused = new Map<string, number>();
   // What the model answers in the state it is in: asked again only after a call that ran.
@@ -1542,28 +1777,30 @@ async function $case(seed: Seed, steps: readonly Step[], slots: number): Promise
       const r = await $run(m, first);
       if (r.ok) {
         known = null;
+        body.push(await ranTo(first));
+      } else {
+        refusedAs(first, r.kind);
       }
-      body.push(r.ok ? await ranTo(first) : `X ${$refusal(first, r.kind)} ${first.join(" ")}`);
       continue;
     }
     known = null;
     const p = await $prepare(m, first);
     if (!p.ok) {
-      body.push(`X ${$refusal(first, p.kind)} ${first.join(" ")}`);
+      refusedAs(first, p.kind);
       continue;
     }
     // A first call the model refuses even alone (a create of an id in use passes the prepare)
     // is a refusal, not an interleaving: an `I` line says the model runs it here.
     const solo = await $run(await $clone(m), first);
     if (!solo.ok) {
-      body.push(`X ${$refusal(first, solo.kind)} ${first.join(" ")}`);
+      refusedAs(first, solo.kind);
       continue;
     }
     const before = await $clone(m);
     const r = await $run(m, second);
     if (!r.ok) {
       // Nothing changed between the prepare and the commit: the first call runs as it would alone.
-      body.push(`X ${$refusal(second, r.kind)} ${second.join(" ")}`);
+      refusedAs(second, r.kind);
       const late = await $commit(m, first, p.write);
       body.push(late.ok ? await ranTo(first) : `X ${late.kind} ${first.join(" ")}`);
       continue;
@@ -1582,7 +1819,7 @@ async function $case(seed: Seed, steps: readonly Step[], slots: number): Promise
       const back = await $clone(before);
       await $run(back, second);
       await $restore(m, back);
-      body.push(`C ${between} ${second.join(" ")}`);
+      body.push(`C ${await state(m)} ${second.join(" ")}`);
       ran.set(second[0] ?? "", (ran.get(second[0] ?? "") ?? 0) + 1);
     }
   }

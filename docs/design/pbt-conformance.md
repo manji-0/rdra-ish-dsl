@@ -199,6 +199,11 @@ spell these values the same way.
 - **Ids of rows the call loads:** the ids of `slots` rows of that entity (`k·100 + 1 ..`,
   the traces' banding) plus one id no row has. `slots` is 2 by default.
 - **Ids of created rows, and event payload ids:** the `slots` ids.
+- **Ids over several columns:** every combination of the values its columns take. A column that
+  refers to a parent takes the parent's ids. A number or a text the model does not track takes
+  the `slots` numbers of the entity's own band, as the traces spell it. An `Enum`, a `Bool` and a
+  tracked `Int` take their values. A row the call loads also takes one id no row has. An input that
+  gives a column of a created row's key takes that column's values.
 - **Enums and choices:** every value.
 - **`Int`:** `0..=5`, `check`'s domain.
 - **`Bool`:** both values.
@@ -256,6 +261,17 @@ later create of it is refused with any kind (`-`), as the traces write it. Witho
 the snapshot. A seed at a reached state therefore forgets earlier deletes, and there the
 model port is more permissive than the model (see [the trust gap](#the-trust-gap)). A case
 that starts on a trace's calls runs them through the model port, which keeps the set.
+
+A key over several columns is an exception. Such a key names a fact, and the fact may hold again
+after its row is deleted: a student enrolls, withdraws, and enrolls again. The model holds the
+second row in another slot, so its answers are those of a new row, and the model port keeps no
+deleted id of such an entity. It refuses only a key that a row has, and two rows with one key in
+one commit.
+
+One case stays open. A run mark or a raise may name the deleted row when the key is used again.
+In the model it belongs to the deleted row. A store that knows a row by its key takes it for the
+new row's. Both are right, so a generated case leaves out a call that creates such a row, and
+`--replay` puts one outside the model.
 
 ### Ids in the model's order
 
@@ -479,7 +495,8 @@ path it took to `replay` at the end. For each trace of the case:
    seed's rows, plus one slot per other id of that entity's band that a call or a state
    names. An entity no use case creates keeps the seed's rows, since the model holds all its
    slots from the start. Arguments are read by their port type, so an `Int` value is never
-   taken for an id of the first band.
+   taken for an id of the first band. For a key over several columns, each time a row appears
+   under the key in the case's states counts as one slot, since the key may be used again.
 2. **The seed.** It is matched against the initial states at those bounds, by its abstract
    lines. A seed at a reached state is looked for in a BFS at the seed's own bounds (one row
    per entity for a `--pbt` case), capped at 65,536 states. The path the BFS found is then
@@ -491,7 +508,10 @@ path it took to `replay` at the end. For each trace of the case:
    in, and every state is compared through that binding. A slot that a seed row refers to
    (an owner) keeps the id the traces gave it. Generated cases create ids in the model's
    order ([Ids in the model's order](#ids-in-the-models-order)), so for them the binding
-   is the traces' own numbering. It matters for a case written by hand.
+   is the traces' own numbering. It matters for a case written by hand. A key over several
+   columns is bound by its text. The command reads the key of a created row from the call's
+   arguments, the rows it loads and the literals its function writes. A move that creates a row
+   under a key in use is not the call, since the store refuses it.
 4. **One step check per call.** For `C`, the command takes the move of the action whose
    arguments are the call's and which reaches the case's state. The arguments are the
    ones the move determines: the rows, the created id, the arms, and the inputs that set a
