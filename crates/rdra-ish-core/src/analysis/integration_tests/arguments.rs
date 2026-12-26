@@ -85,6 +85,36 @@ relate(Order, Address, N:1).optional().role(bill_to)
 usecase Ship "Ship"
 "#;
 
+/// `.same(..)` takes the names of columns, follows a quantifier, and compares with a row of the
+/// counted entity that the body names.
+#[test]
+fn same_takes_columns_of_a_row_the_body_reads() {
+    let mut wrong = Vec::new();
+    for (body, same) in [
+        ("holds(C, Order).none(Order).same()", true),
+        ("holds(C, Order).none(Order).same(Order.status)", true),
+        ("holds(C, Order).same(status)", true),
+        ("holds(C, Order).along(Order, Address).same(status)", true),
+        ("holds(C, Address).none(Order).same(status)", true),
+        ("holds(C, Order).none(Order).same(nope)", false),
+    ] {
+        let (_, errors) = build(&format!("{ONE_ADDRESS}\ncondition C \"c\"\n{body}\n"));
+        let found = match errors.as_slice() {
+            [RdraError::SameColumns { .. }] => same,
+            [RdraError::UnknownColumn { col, .. }] => !same && col == "nope",
+            _ => false,
+        };
+        if !found {
+            wrong.push(format!("{body}: {errors:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    let (_, errors) = build(&format!(
+        "{ONE_ADDRESS}\ncondition C \"c\"\nholds(C, Order).none(Order).same(status)\n"
+    ));
+    assert!(errors.is_empty(), "{errors:?}");
+}
+
 /// A `.role(..)` that picks a key takes the names of keys: an expression, a dotted name or no
 /// argument is `RoleArguments`, on a rule, a condition, a link and a property alike. The bad
 /// forms are written where one key joins, so no ambiguity joins the error.

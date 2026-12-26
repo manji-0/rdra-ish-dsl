@@ -296,7 +296,9 @@ action:
   value guards only the step that writes its column. No step re-reads an earlier step's guard.
 - `.has(...)` and `.none(...)` quantify over the related instances present in the pre-state,
   linked through the key [Joins](#joins) picks. `.has(Related)` and `.none(Related)` read the
-  owner and the existence only.
+  owner and the existence only. `.same(col, ..)` adds that the counted row is not the body's row
+  of that entity and equals it in each column, a key column by its owner; no key of the entity
+  to itself links the two.
 - `applies_to(Condition, System)` adds no guard, and a condition with no body is a trace link.
   A body applied to a use case that writes nothing is `UnbindableCondition`.
 

@@ -281,7 +281,7 @@ method` error (`UnknownChainMethod`), including the removed `.where(...)` and `.
 | `forbidden` | `.when(Condition)`, `.along(...)`, `.role(...)`, `.label("...")`, `.global()`, `.lemma()` |
 | `invariant` | `.when(...)`, `.then(...)`, `.has(...)`, `.none(...)`, `.at_most(n, ...)`, `.at_least(n, ...)`, `.exactly(n, ...)`, `.along(...)`, `.role(...)`, `.label("...")`, `.global()`, `.lemma()` |
 | `required`, `exclusive` | `.label("...")` |
-| `holds` | `.has(...)`, `.none(...)`, `.at_most(n, ...)`, `.at_least(n, ...)`, `.exactly(n, ...)`, `.along(...)`, `.role(...)` |
+| `holds` | `.has(...)`, `.none(...)`, `.at_most(n, ...)`, `.at_least(n, ...)`, `.exactly(n, ...)`, `.same(col, ...)`, `.along(...)`, `.role(...)` |
 | `sets` | `.role(...)` on a copy; `.when(Condition)`, once, on a literal value |
 | `after` | `.assert(...)`, `.label("...")` |
 | `property` | `.along(...)`, `.role(...)`, `.global()`, `.fair(UseCase, ...)`; `.when(...)` directly after `unchanged(...)` |
@@ -1375,6 +1375,20 @@ Without the guard on `Revoke`, the invariant fails
   same rows and compare with `n`, 1 to 255; each row counts once
   ([Counted quantifiers](#counted-quantifiers)):
   `holds(ShelfUnderLimit, Shelf.open == true).at_most(2, Copy.status == open)`.
+- `.same(col, ...)` after one of these calls counts only the other rows that hold the same
+  values in these columns as the row of that entity the body reads:
+
+  ```rdra
+  // One follow for each pair of users: the columns of `@unique(follower_id, followee_id)`.
+  holds(NotFollowing, Follow).none(Follow).same(follower_id, followee_id)
+  applies_to(NotFollowing, FollowUser)
+  ```
+
+  The body names the counted entity beside its other conditions. On a row the use case creates,
+  that is the new row as it is stored; on a row it updates, the row itself is not counted. A
+  key column compares the row the key names, and a key over several columns is listed whole. A
+  null equals nothing, as in `@unique`. A `String` column has no value in `verify`, so naming one
+  is `UnsupportedComparison`.
 - A `.has` / `.none` whose entity a `.along` path names, and the body does not compare, counts
   along the path: the rows of that entity, and of every path entity back to the nearest bound or
   compared one, that the hops' keys chain to. `.none` holds when no chain reaches a matching row
@@ -1568,6 +1582,7 @@ forbidden(BusinessPermit, PermitApplication, BusinessPermit.business_type != Per
 | Diagnostic | When |
 |---|---|
 | `AmbiguousOwnerLink` | Several keys join two entities and no `.role` names one. The lifecycle reports it for a guard, quantifier, copy, or written parent and child (per guarded use case); the analysis for `.along`. |
+| `SameColumns` | `.same(...)` after no `.has`, `.none` or count, with no column name, or on an entity the body does not name. |
 | `UnknownOwnerRole` | `.role(role)` names no key on the path, of the counted entity, of a compared entity, between a copy's target and source, or between a link's child and parent. |
 | `UnjoinedGuardRead` (warning) | See [Conditions](#conditions). |
 | `UnjoinedWrite` (warning) | A use case writes two entities related only through entities it does not write or bind. `check` at one instance cannot show it; `verify` at two can. |

@@ -283,7 +283,7 @@ impl Predicate {
             ],
             Required | Exclusive => &["label"],
             Holds => &[
-                "has", "none", "at_most", "at_least", "exactly", "along", "role",
+                "has", "none", "at_most", "at_least", "exactly", "same", "along", "role",
             ],
             Sets => &["role", "when"],
             Links | Relinks | Unlinks => &["role"],

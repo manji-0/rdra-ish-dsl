@@ -72,6 +72,7 @@ pub(in crate::lifecycle) fn holds_formula(
         for role in &q.by {
             formula.push_str(&format!(".role({role})"));
         }
+        formula.push_str(&crate::rules::same_display(&q.same));
     }
     formula
 }
