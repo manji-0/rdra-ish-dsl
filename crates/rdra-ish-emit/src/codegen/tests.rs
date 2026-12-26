@@ -378,9 +378,10 @@ property Known "a bill has a state"
     );
 }
 
-/// A Money column that a condition compares gets no input: its text is not a number to bound.
+/// An amount the caller gives for a Money column that a condition compares is from 0 to the
+/// column's ceiling, as a number for an Int column is.
 #[test]
-fn a_compared_money_column_takes_no_input() {
+fn a_compared_money_column_takes_an_input_up_to_its_ceiling() {
     let src = r#"
 entity Bill "Bill" { id: Int @pk  total: Money @null }
 usecase Make "Make"
@@ -392,7 +393,9 @@ holds(Unpriced, Bill.total != 3)
 applies_to(Unpriced, Price)
 "#;
     let code = generated_from(src, "bill.rdra", Lang::Rust);
-    assert!(code.contains("// - Price: "), "{code}");
+    assert!(!code.contains("// - Price: "), "{code}");
+    assert!(code.contains("CEILING_BILL_TOTAL"), "{code}");
+    assert!(code.contains("condition: \"Ceiling_Bill_total\""), "{code}");
 }
 
 /// The limit on an action's functions counts those it gets, not the states its conditions rule

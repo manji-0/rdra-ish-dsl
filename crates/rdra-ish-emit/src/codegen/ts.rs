@@ -347,7 +347,7 @@ pub(super) fn binding(name: String) -> String {
 /// What a parser holds the column `wire` by: `$` and the name, with a trailing `_` where a
 /// helper of the module has the name.
 fn column_var(wire: &str) -> String {
-    const HELPERS: [&str; 9] = [
+    const HELPERS: [&str; 10] = [
         "compareDateTimes",
         "compareDecimals",
         "invalidValue",
@@ -357,6 +357,7 @@ fn column_var(wire: &str) -> String {
         "boolean",
         "nullable",
         "column",
+        "wholeAmount",
     ];
     if HELPERS.contains(&wire) {
         format!("${wire}_")
@@ -508,11 +509,22 @@ function $decimal(text: string): readonly [number, string, string] {
 
 "#;
 
+/// A whole number the model writes to a Money or Decimal column. The type predicate gives the
+/// brand, so there is no type assertion, and `0` ends the other branch, so there is no throw.
+const WHOLE_AMOUNT: &str = r#"/** A whole number of the model as an amount. `type.is` holds for the text of every one. */
+function $wholeAmount<T>(type: Readonly<{ is: (value: unknown) => value is T }>, whole: number): T {
+  const text: unknown = whole.toString();
+  return type.is(text) ? text : $wholeAmount(type, 0);
+}
+
+"#;
+
 /// The private helpers `body` uses, so a strict `noUnusedLocals` build has none unused.
 fn helpers(body: &str) -> String {
-    const HELPERS: [(&str, &str); 9] = [
+    const HELPERS: [(&str, &str); 10] = [
         ("$compareDateTimes", COMPARE_DATE_TIMES),
         ("$compareDecimals", COMPARE_DECIMALS),
+        ("$wholeAmount", WHOLE_AMOUNT),
         (
             "$invalidValue",
             "function $invalidValue(type: string, reason: string): Result<never, InvalidValue> {\n  return { ok: false, error: { kind: \"InvalidValue\", type, reason } };\n}\n\n",
@@ -1559,7 +1571,7 @@ fn print_function(cx: &Cx<'_>, f: &FnDecl, out: &mut String) {
                             Adapt::AbsentNull => "null".to_string(),
                         },
                         Assigned::Lit { lit, .. } => {
-                            rewrap(lit_ts(lit), false, false, target.wrapped)
+                            rewrap(lit_ts(lit, &target.ty), false, false, target.wrapped)
                         }
                         Assigned::Input { input: i, .. } => rewrap(
                             input(*i),
@@ -1668,7 +1680,7 @@ fn print_function(cx: &Cx<'_>, f: &FnDecl, out: &mut String) {
         super::ir::MarkSource::Row { row: r, field } => read(*r, field),
         super::ir::MarkSource::Input(i) => input(*i),
         super::ir::MarkSource::Mark(k) => format!("{}.id", local(&f.marks_in[*k].name)),
-        super::ir::MarkSource::Lit { lit, .. } => lit_ts(lit),
+        super::ir::MarkSource::Lit { lit, ty } => lit_ts(lit, ty),
         super::ir::MarkSource::Key { .. } => unreachable!("a column of a key is no key"),
     };
     let source = |s: &super::ir::MarkSource| match s {
@@ -1731,11 +1743,14 @@ fn mentions(code: &str, name: &str) -> bool {
     })
 }
 
-fn lit_ts(lit: &super::ir::Lit) -> String {
-    match lit {
-        super::ir::Lit::Enum { value, .. } => string_literal(&value.wire),
-        super::ir::Lit::Bool(b) => b.to_string(),
-        super::ir::Lit::Int(n) => n.to_string(),
+fn lit_ts(lit: &super::ir::Lit, ty: &FieldType) -> String {
+    match (lit, ty) {
+        (super::ir::Lit::Enum { value, .. }, _) => string_literal(&value.wire),
+        (super::ir::Lit::Bool(b), _) => b.to_string(),
+        (super::ir::Lit::Int(n), FieldType::Scalar(s @ (Scalar::Money | Scalar::Decimal))) => {
+            format!("$wholeAmount({}, {n})", s.name())
+        }
+        (super::ir::Lit::Int(n), _) => n.to_string(),
     }
 }
 
@@ -1746,7 +1761,7 @@ fn expr(
     row: &dyn Fn(usize) -> String,
     input: &dyn Fn(usize) -> (String, bool),
 ) -> String {
-    use super::ir::{CmpOp, Expr, TimeOperand};
+    use super::ir::{CmpOp, Expr, Operand, TimeOperand};
     let place = |r: usize, field: &Field| format!("{}.{}", row(r), dprop(field));
     let read = |r: usize, field: &Field| value(&place(r, field), field.nullable, field.wrapped);
     let given = |i: usize, nullable: bool| {
@@ -1820,16 +1835,23 @@ fn expr(
         }
         Expr::InputCeiling {
             input: i,
+            ty,
             nullable,
             ceiling,
         } => {
             // Only the test for null narrows the input, so no `?.` reads it after one.
             let x = given(*i, false);
             let top = ceiling.name(super::Lang::TypeScript);
+            let within = match ty {
+                Scalar::Int => format!("0 <= {x} && {x} <= {top}"),
+                _ => format!(
+                    "$compareDecimals({x}, \"0\") >= 0 && $compareDecimals({x}, `${{{top}}}`) <= 0"
+                ),
+            };
             if *nullable {
-                format!("{} === null || (0 <= {x} && {x} <= {top})", input(*i).0)
+                format!("{} === null || ({within})", input(*i).0)
             } else {
-                format!("0 <= {x} && {x} <= {top}")
+                within
             }
         }
         Expr::TimeCmp { left, op, now } => {
@@ -1852,6 +1874,43 @@ fn expr(
                 (true, CmpOp::Ne) => format!("{at} === null || {holds}"),
                 (true, _) => format!("{at} !== null && {holds}"),
             }
+        }
+        Expr::Compare { left, op, right } => {
+            // The name to test for null, and the value once it is not.
+            let at = |o: &Operand| match o {
+                Operand::Field { row: r, field } => {
+                    let at = place(*r, field);
+                    let read = value(&at, false, field.wrapped);
+                    (at, read)
+                }
+                Operand::Input { input: i, .. } => (input(*i).0, given(*i, false)),
+                Operand::Number { n, ty } => {
+                    let text = match ty {
+                        Scalar::Int => n.to_string(),
+                        _ => format!("\"{n}\""),
+                    };
+                    (text.clone(), text)
+                }
+            };
+            let ((l, l_value), (r, r_value)) = (at(left), at(right));
+            let holds = match left.scalar() {
+                Scalar::DateTime => {
+                    format!("$compareDateTimes({l_value}, {r_value}) {} 0", cmp(op))
+                }
+                Scalar::Money | Scalar::Decimal => {
+                    format!("$compareDecimals({l_value}, {r_value}) {} 0", cmp(op))
+                }
+                _ => format!("{l_value} {} {r_value}", cmp(op)),
+            };
+            let nulls = [(left, l), (right, r)];
+            let mut parts: Vec<String> = (nulls.iter().filter(|(o, _)| o.nullable()))
+                .map(|(_, at)| match op {
+                    CmpOp::Ne => format!("{at} === null"),
+                    _ => format!("{at} !== null"),
+                })
+                .collect();
+            parts.push(holds);
+            parts.join(if *op == CmpOp::Ne { " || " } else { " && " })
         }
         Expr::InputIsNull { input: i } => format!("{} === null", input(*i).0),
         Expr::InputEnumEq {
