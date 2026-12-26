@@ -655,24 +655,33 @@ impl ActionCx<'_> {
                     at: At::Next(c),
                 },
                 TsCmp::Eq,
-                Term::Slot {
-                    var: source,
-                    at: At::Param(s),
-                },
+                Term::Slot { var: source, at },
             ) = &guard.pred
             else {
-                return Err(unsupported(
-                    "a copy between a column that holds null and one that does not",
-                ));
+                return Err(unsupported(match guard.pred {
+                    // `slots_eq` enumerates the common Bool or Enum values.
+                    Pred::Or(_) => "a copy between a column that holds null and one that does not",
+                    _ => "a copy that is not an equality between columns",
+                }));
             };
             let (VarKind::Column { column: to, .. }, VarKind::Column { column: from, .. }) =
                 (&ts.var(*target).kind, &ts.var(*source).kind)
             else {
                 return Err(unsupported("a copy of a var that is not a column"));
             };
+            let s = match at {
+                At::Param(s) => *s,
+                At::Next(s) => {
+                    let entity = self.entity_id(usize::from(*s));
+                    return Err(Skip::Action(format!(
+                        "a copy from {entity}.{from} on a row created in the same step"
+                    )));
+                }
+                At::Bound(_) => return Err(unsupported("a copy from a quantified row")),
+            };
             writes.insert(
                 (usize::from(*c), to.clone()),
-                Write::Copy(usize::from(*s), from.clone()),
+                Write::Copy(usize::from(s), from.clone()),
             );
         }
         Ok(Effects {
@@ -1478,17 +1487,18 @@ impl Frame<'_> {
                 // Null is the caller's to pass only where the target state lets the column be
                 // null; a state that keeps it present takes a present value.
                 let or_null = matches!(write, Write::InputOrNull) && target.nullable;
-                let marks = cx.marks_written(p, &target.wire);
-                inputs.push(FnInput {
-                    name: input_name(entity, &target.wire),
-                    ty: InputType::Value(target.ty.clone()),
-                    nullable: or_null,
-                    wrapped: target.wrapped,
-                    doc: format!("The value the use case writes to {entity}.{}.", target.wire),
-                    marks,
-                });
+                // A child written first may already take its created parent's chosen key.
+                let input = input_index(
+                    inputs,
+                    input_name(entity, &target.wire),
+                    InputType::Value(target.ty.clone()),
+                    format!("The value the use case writes to {entity}.{}.", target.wire),
+                );
+                inputs[input].nullable = or_null;
+                inputs[input].wrapped = target.wrapped;
+                inputs[input].marks = cx.marks_written(p, &target.wire);
                 Assigned::Input {
-                    input: inputs.len() - 1,
+                    input,
                     wrap: target.nullable && !or_null,
                 }
             }

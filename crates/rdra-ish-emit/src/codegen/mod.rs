@@ -768,11 +768,13 @@ pub fn build_for(
         domain.ids.push(IdDecl {
             name,
             entity: entity.id.clone(),
+            alias: None,
             repr,
             column: Some(pk.clone()),
             parts: Vec::new(),
         });
     }
+    share_primary_keys(model, &id_of, &mut domain.ids);
 
     // Each state type waits for its discriminant's name: (type name, entity, the rest).
     let mut sums = Vec::new();
@@ -896,6 +898,7 @@ pub fn build_for(
         domain.ids.push(IdDecl {
             name,
             entity: entity.id.clone(),
+            alias: None,
             repr: Scalar::String,
             column: None,
             parts,
@@ -1108,8 +1111,46 @@ fn column_type(
     })
 }
 
-/// The id type a key column holds: its entity's own when it is the whole primary key; that of
-/// the parent whose one-column primary key it names; or, in a key over several columns to a
+/// A foreign key that is the whole primary key at both ends unifies their id types.
+/// Link roots, not individual ids, so chains and cycles never produce circular aliases.
+/// Keep the names distinct: the port and replay use them to identify the entity.
+fn share_primary_keys(
+    model: &SemanticModel,
+    id_of: &BTreeMap<EntityKey, String>,
+    ids: &mut [IdDecl],
+) {
+    fn root<'a>(links: &BTreeMap<&'a str, &'a str>, mut id: &'a str) -> &'a str {
+        while let Some(parent) = links.get(id) {
+            id = parent;
+        }
+        id
+    }
+    let mut links = BTreeMap::new();
+    for (_, fk) in model.foreign_keys() {
+        let [(child, parent)] = fk.columns.as_slice() else {
+            continue;
+        };
+        if model.entities[fk.child].primary_key.as_slice() != [child.as_str()]
+            || model.entities[fk.parent].primary_key.as_slice() != [parent.as_str()]
+        {
+            continue;
+        }
+        if let (Some(c), Some(p)) = (id_of.get(&fk.child), id_of.get(&fk.parent)) {
+            let (c, p) = (root(&links, c), root(&links, p));
+            if c != p {
+                links.insert(c, p);
+            }
+        }
+    }
+    for id in ids {
+        if let Some(parent) = links.get(id.name.as_str()) {
+            id.alias = Some(root(&links, parent).to_string());
+        }
+    }
+}
+
+/// The id type a key column holds: its entity's own (possibly an alias) when it is the
+/// whole primary key; the parent's when it names that key; or, in a composite key to a
 /// primary key, the one the parent's column holds. `None` for a `.references` to another
 /// unique column, and where the parent's column holds a plain value.
 fn key_column_id(

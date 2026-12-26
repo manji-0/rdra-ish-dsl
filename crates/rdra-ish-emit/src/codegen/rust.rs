@@ -470,6 +470,11 @@ fn print_id(domain: &DomainModel, id: &super::ir::IdDecl, serde: bool, out: &mut
         return print_key(domain, id, serde, out);
     }
     let name = &id.name;
+    if let Some(parent) = &id.alias {
+        // Re-export the tuple constructor as well as the type.
+        out.push_str(&format!("pub use self::{parent} as {name};\n\n"));
+        return;
+    }
     let repr = scalar(id.repr);
     let copy = matches!(id.repr, Scalar::Int | Scalar::Bool);
     out.push_str(&doc(
