@@ -1323,7 +1323,7 @@ pub struct UseCaseDecl {
 pub enum UseCaseKind {
     /// Every action has functions.
     Functions,
-    /// Some action has no function (it uses vocabulary the generator does not print).
+    /// Some action has no function, or the use case only raises events.
     Unprinted,
     /// It writes nothing: no action, no function, no entry point (decision 13 of
     /// docs/design/code-check.md).
@@ -1528,10 +1528,10 @@ impl DomainModel {
 
     /// What the code offers for the use case `uc`.
     pub fn usecase_kind(&self, uc: &UseCaseDecl) -> UseCaseKind {
-        if uc.actions.is_empty() {
-            UseCaseKind::ReadOnly
-        } else if self.skipped.iter().any(|s| s.usecase == uc.id) {
+        if self.skipped.iter().any(|s| s.usecase == uc.id) {
             UseCaseKind::Unprinted
+        } else if uc.actions.is_empty() {
+            UseCaseKind::ReadOnly
         } else {
             UseCaseKind::Functions
         }

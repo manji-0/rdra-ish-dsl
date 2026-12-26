@@ -610,6 +610,42 @@ fn json_snapshot() {
     insta::assert_snapshot!(generate_json(&model, &options, &|_| None).expect("generates"));
 }
 
+#[test]
+fn an_event_only_use_case_is_unprinted_not_read_only() {
+    let src = r#"
+entity Flow "Flow" { id: Int @pk }
+usecase Start "start"
+creates(Start, Flow)
+usecase Inspect "inspect"
+reads(Inspect, Flow)
+usecase Report "report"
+reads(Report, Flow)
+event Failed "failed"
+raises(Report, Failed)
+outbox(Failed)
+"#;
+    let domain = functions_of(src);
+    let [skip] = domain.skipped.as_slice() else {
+        panic!("{:?}", domain.skipped);
+    };
+    assert_eq!(skip.usecase, "Report");
+    assert_eq!(skip.reason, "raises Failed without writing an entity");
+    for lang in [Lang::TypeScript, Lang::Rust, Lang::Go] {
+        let code = generated_from(src, "event.rdra", lang);
+        assert!(code.contains("Use cases with no function"));
+        assert!(code.contains("- Report: raises Failed without writing an entity"));
+    }
+    let opts = options("event.rdra", Lang::TypeScript);
+    let json = generate_json(&model_from(src), &opts, &|_| None).unwrap();
+    let doc: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let cases = doc["usecases"].as_array().unwrap();
+    let case = |id: &str| cases.iter().find(|u| u["id"] == id).unwrap();
+    assert_eq!(case("Start")["kind"], "functions");
+    assert_eq!(case("Inspect")["kind"], "read-only");
+    assert_eq!(case("Report")["kind"], "unprinted");
+    assert_eq!(case("Report")["actions"][0]["unprinted"], skip.reason);
+}
+
 /// Every obligation has a name of its own, built from model identifiers: a declaration added
 /// to the model, ahead of the others and with keys and rules of its own, moves none of the
 /// names the model had, nor what each names.

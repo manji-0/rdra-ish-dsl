@@ -83,8 +83,8 @@ pub fn print(
                 UseCaseKind::Unprinted => "unprinted",
                 UseCaseKind::ReadOnly => "read-only",
             },
-            "actions": uc.actions.iter().map(|a| {
-                let skipped = domain.skipped.iter().find(|s| s.action == *a);
+            "actions": reported_actions(domain, uc).iter().map(|a| {
+                let skipped = domain.skipped.iter().find(|s| s.usecase == uc.id && s.action == *a);
                 json!({
                     "name": a,
                     "functions": domain.fns.iter().filter(|f| f.action == *a).map(|f| f.name.clone()).collect::<Vec<_>>(),
@@ -110,6 +110,16 @@ pub fn print(
         value["model_hash"] = json!(hash);
     }
     serde_json::to_string_pretty(&value).expect("a JSON value prints")
+}
+
+/// Report an event-only use case under its own name, without inventing a transition
+/// in the model used for verification and timer obligations.
+fn reported_actions<'a>(domain: &DomainModel, uc: &'a super::ir::UseCaseDecl) -> &'a [String] {
+    if uc.actions.is_empty() && domain.usecase_kind(uc) == UseCaseKind::Unprinted {
+        std::slice::from_ref(&uc.id)
+    } else {
+        &uc.actions
+    }
 }
 
 /// The ids of the actors that perform use case `id`, as the `Caller` of its contract takes

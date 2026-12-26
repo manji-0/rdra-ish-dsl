@@ -81,6 +81,12 @@ pub(super) fn add_functions(
     site: &dyn Fn(&LocatedSpan) -> Option<String>,
 ) -> Result<(), CodegenError> {
     let flows = collect_event_flows(model);
+    let raises_of = |uc| {
+        flows
+            .iter()
+            .filter(move |f| f.raised_by.contains(&Raiser::UseCase(uc)))
+            .map(|f| model.events[f.event].id.clone())
+    };
     let mut events: BTreeMap<String, EventDecl> = BTreeMap::new();
     let mut fns = Vec::new();
     let mut skipped = Vec::new();
@@ -104,11 +110,8 @@ pub(super) fn add_functions(
             };
             let steps = step.map(|i| (i, steps_of[&model.use_cases[*uc].id]));
             // A split use case raises its events at its last step.
-            let raises: Vec<String> = flows
-                .iter()
-                .filter(|f| f.raised_by.contains(&Raiser::UseCase(*uc)))
+            let raises: Vec<String> = raises_of(*uc)
                 .filter(|_| steps.is_none_or(|(i, k)| i == k))
-                .map(|f| model.events[f.event].id.clone())
                 .collect();
             match functions(
                 model, ts, domain, action, *uc, &declared, &raises, steps, &mut marks, names, site,
@@ -270,6 +273,25 @@ pub(super) fn add_functions(
         });
     }
     domain.errors = errors;
+    // Event-only use cases have no transition to lower, hence no entry point or error
+    // type. They still have an effect that the service must implement.
+    for (key, uc) in &model.use_cases {
+        if ts
+            .actions()
+            .iter()
+            .any(|a| matches!(a.origin, ActionOrigin::UseCase { uc, .. } if uc == key))
+        {
+            continue;
+        }
+        let events: Vec<_> = raises_of(key).collect();
+        if !events.is_empty() {
+            domain.skipped.push(Skipped {
+                action: uc.id.clone(),
+                usecase: uc.id.clone(),
+                reason: format!("raises {} without writing an entity", events.join(", ")),
+            });
+        }
+    }
     Ok(())
 }
 
