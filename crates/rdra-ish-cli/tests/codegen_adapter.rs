@@ -294,7 +294,8 @@ fn models() -> Vec<String> {
 }
 
 /// The adapter of `sample` in `lang`, in `dir/file`; `None` for a model `check` rejects, which
-/// has no transition functions and so no traces.
+/// has no transition functions and so no traces, and for one with a primary key over several
+/// columns, which `--adapter` refuses (docs/codegen.md, Known limitations).
 fn adapter_of(sample: &str, lang: &str, dir: &Path, file: &str, extra: &[&str]) -> Option<PathBuf> {
     std::fs::create_dir_all(dir).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
@@ -313,7 +314,11 @@ fn adapter_of(sample: &str, lang: &str, dir: &Path, file: &str, extra: &[&str]) 
         .args(extra)
         .output()
         .expect("runs rdra-ish");
-    if !out.status.success() && text(&out).contains("refusing to generate code") {
+    let refused = |why: &str| text(&out).contains(why);
+    if !out.status.success()
+        && (refused("refusing to generate code")
+            || refused("is over several columns, which the model adapter does not cover"))
+    {
         return None;
     }
     assert!(
