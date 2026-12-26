@@ -4,6 +4,14 @@
 
 ### Added
 
+- `holds(NotFollowing, Follow).none(Follow).same(follower_id, followee_id)`: no other row of the
+  entity holds the same values in these columns. It is the guard of `@unique(follower_id,
+  followee_id)`, which no condition could state when both keys name one entity. `.has` and the
+  counts take `.same` too ([Conditions](docs/language-reference.md#conditions)). The sample
+  `samples/patterns/follow_graph.rdra` shows it.
+- `codegen` prints a function for a use case that creates a row and `links` it to a parent, and
+  for a condition that says two rows of one entity differ. It left these use cases to the service
+  before.
 - `sets(PlaceOrder, Product.stock == Product.stock - OrderLine.qty)`: the amount added to a column,
   or taken from it, can be an `Int` column of another row, also one the use case creates. `verify`,
   TLA+, z3 and the generated TypeScript, Rust and Go read it. The use case does not run where the
@@ -42,7 +50,7 @@
   comparison. A model had to compare some column of it before.
 - `check --code=run` names the hand-written values functions (`skeletons`) that its traces do
   not run. A wrong one passes, so the service has to test them.
-- `samples/patterns`: a small verified model for each of 21 service patterns, such as a saga, an
+- `samples/patterns`: a small verified model for each of 22 service patterns, such as a saga, an
   outbox, an idempotency key and a job queue, with the construct that keeps each right
   ([list](samples/patterns/README.md)).
 

@@ -93,7 +93,7 @@ names the replacement.
 | `has_permission` / `requires_permission` / `requires_medium` | `(Actor, Permission)` / `(UseCase\|Api, Permission\|Medium)` | Access |
 | `applies_to` | `(Nfr\|Condition, UseCase\|Api\|System)` | NFR scope; a condition with a body guards the use case |
 | `qualifies` / `constrains` | `(Nfr\|Constraint, Quality)` / `(Constraint, UseCase\|Api\|System\|Entity\|Dto)` | Quality category; guardrail scope |
-| `combines` / `holds` | `(Condition, Variation\|Entity.column)` / `(Condition, Entity.col == value, ...)` | Trace link; condition body (implicit AND) |
+| `combines` / `holds` | `(Condition, Variation\|Entity.column)` / `(Condition, Entity.col == value, ...)` | Trace link; condition body (implicit AND). `.none(E).same(col, ..)`: no other row of `E` holds the same values, the guard of an `@unique(col, ..)` |
 | `motivates` / `achieves` / `decides` | `(Requirement, Buc)` / `(Requirement, Goal)` / `(Adr, target)` | Traceability; a non-goal is a requirement with `status "out-of-scope"` and a `rationale` |
 
 End every rule (`forbidden`, `invariant`, `required`, `exclusive`, `after(...).assert`) with

@@ -19,6 +19,7 @@ rdra-ish codegen samples/patterns/saga.rdra --lang rust
 | [Document revisions](./document_versions.rdra) | `unique(Revision, document_id).where(status == published)`, and a condition that finds no published revision |
 | [Event sourcing with a projection](./event_sourcing.rdra) | `next_seq` on the stream numbers the events, and `next_seq` on the projection applies them in order |
 | [Fan-out and fan-in](./fan_in.rdra) | `creates(StartImport, Chunk).many()`, and an end that waits until no chunk is waiting |
+| [Follow graph](./follow_graph.rdra) | `.none(Follow).same(follower_id, followee_id)`: one follow for each pair; and no `Block` with the two users the other way round |
 | [Idempotency key](./idempotency_key.rdra) | A unique key stored before the work, and the answer stored with it in one step |
 | [Job queue](./job_queue.rdra) | A lease with a time limit, `attempts < max_attempts`, and a state for jobs that failed for good |
 | [Ledger transfer](./ledger.rdra) | A step for each account, a state that says which is done, and `balance - amount`, which has no value below 0 |
@@ -42,5 +43,3 @@ rdra-ish codegen samples/patterns/saga.rdra --lang rust
   (`event_sourcing.rdra`, `subscription_billing/subscription_billing.rdra`).
 - **Two rows of one entity in one step.** A step writes one row of an entity, or one for each line
   of a `.many()`. Give each row a step of its own and a state between them (`ledger.rdra`).
-- **One row for each pair of the same entity**, such as "A follows B" once. A condition cannot name
-  both rows of `User` in one `.none(..)`, so `verify` reports the rule `Unique_Follow_*`.

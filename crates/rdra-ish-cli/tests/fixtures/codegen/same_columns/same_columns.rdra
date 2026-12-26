@@ -1,0 +1,56 @@
+// Conditions with `.same(..)`: a created row under two keys to one parent (Follow), a row that is
+// moved back and must not find itself (Booking), and a created row under its own entity (Folder).
+entity User "User" { id: Int @pk }
+entity Follow "Follow" {
+  id: Int @pk
+  follower_id: Int
+  followee_id: Int @unique(follower_id, followee_id)
+}
+entity Booking "Booking" {
+  id: Int @pk
+  user_id: Int
+  slot: Int
+  status: Enum(held, cancelled) @default(held)
+}
+entity Folder "Folder" {
+  id: Int @pk
+  parent_id: Int
+  place: Int @unique(parent_id, place)
+}
+relate(Follow, User, N:1).role(follower).key(follower_id)
+relate(Follow, User, N:1).role(followee).key(followee_id)
+relate(Booking, User, N:1).key(user_id)
+relate(Folder, Folder, N:1).optional().role(parent).key(parent_id)
+usecase SignUp "Sign up"
+usecase FollowUser "Follow"
+usecase Unfollow "Unfollow"
+usecase Book "Book"
+usecase Cancel "Cancel"
+usecase Revive "Take the cancellation back"
+usecase AddRoot "Add a folder at the top"
+usecase AddFolder "Add a folder in a folder"
+creates(SignUp, User)
+creates(FollowUser, Follow)
+deletes(Unfollow, Follow)
+condition NotFollowing "not followed yet"
+holds(NotFollowing, Follow).none(Follow).same(follower_id, followee_id)
+applies_to(NotFollowing, FollowUser)
+condition NotSelf "another user"
+holds(NotSelf, Follow.follower_id != Follow.followee_id)
+applies_to(NotSelf, FollowUser)
+creates(Book, Booking)
+chooses(Book, Booking.slot)
+transitions(Cancel, Booking.status, held -> cancelled)
+transitions(Revive, Booking.status, cancelled -> held)
+condition Free "no other booking of the user holds the slot"
+holds(Free, Booking).none(Booking.status == held).same(user_id, slot)
+applies_to(Free, Book)
+applies_to(Free, Revive)
+creates(AddRoot, Folder)
+chooses(AddRoot, Folder.place)
+creates(AddFolder, Folder)
+chooses(AddFolder, Folder.place)
+links(AddFolder, Folder, Folder)
+condition FreePlace "no other folder has the place in the parent"
+holds(FreePlace, Folder).none(Folder).same(parent_id, place)
+applies_to(FreePlace, AddFolder)

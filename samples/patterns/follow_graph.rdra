@@ -1,0 +1,64 @@
+// A follow graph: one follow for each pair of users, never of oneself, and none of a user who has
+// blocked the follower. `.same` compares the new follow with the follows there are.
+// expect check: ok
+// expect verify: ok
+
+entity User "User" { id: Int @pk @generated(identity)  name: String }
+
+entity Follow "Follow" {
+  id: Int @pk @generated(identity)
+  follower_id: Int
+  followee_id: Int @unique(follower_id, followee_id)
+}
+
+entity Block "Block" {
+  id: Int @pk @generated(identity)
+  blocker_id: Int
+  blocked_id: Int @unique(blocker_id, blocked_id)
+}
+
+relate(Follow, User, N:1).role(follower).key(follower_id)
+relate(Follow, User, N:1).role(followee).key(followee_id)
+relate(Block, User, N:1).role(blocker).key(blocker_id)
+relate(Block, User, N:1).role(blocked).key(blocked_id)
+
+buc BucFollow "Follow"
+actor Member "Member"
+usecase SignUp "Sign up"
+usecase FollowUser "Follow"
+usecase Unfollow "Unfollow"
+usecase BlockUser "Block"
+usecase Unblock "Unblock"
+contains(BucFollow, SignUp)
+contains(BucFollow, FollowUser)
+contains(BucFollow, Unfollow)
+contains(BucFollow, BlockUser)
+contains(BucFollow, Unblock)
+performs(Member, BucFollow)
+
+creates(SignUp, User)
+creates(FollowUser, Follow)
+
+condition NotFollowing "Not followed yet"
+holds(NotFollowing, Follow).none(Follow).same(follower_id, followee_id)
+applies_to(NotFollowing, FollowUser)
+
+condition NotSelf "Another user"
+holds(NotSelf, Follow.follower_id != Follow.followee_id)
+applies_to(NotSelf, FollowUser)
+
+condition NotBlocked "Not blocked by the other"
+holds(NotBlocked, Follow).none(Block.blocker_id == Follow.followee_id, Block.blocked_id == Follow.follower_id)
+applies_to(NotBlocked, FollowUser)
+
+deletes(Unfollow, Follow)
+
+creates(BlockUser, Block)
+
+condition NotBlockedYet "Not blocked yet"
+holds(NotBlockedYet, Block).none(Block).same(blocker_id, blocked_id)
+applies_to(NotBlockedYet, BlockUser)
+
+deletes(Unblock, Block)
+
+forbidden(Follow, Follow.follower_id == Follow.followee_id).label("Nobody follows themselves")

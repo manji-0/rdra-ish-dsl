@@ -313,6 +313,7 @@ performs(Staff, Book)
             ),
             (_, "label") => return None,
             ("forbidden" | "invariant", "role") => return None,
+            ("holds", "same") => return None,
             // `.role(Tgt)` names the key by its parent id when the key has no role.
             ("holds", "role") => (
                 ENTITY_TGT,

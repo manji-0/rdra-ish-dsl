@@ -48,6 +48,10 @@ pub(super) fn fold_next(pred: &Pred, next: &dyn Fn(&Term) -> Option<NextRead>) -
                 (Term::Lit(x), TsCmp::Ne, Term::Lit(y)) => truth(x != y),
                 (Term::Lit(_), _, Term::Lit(_)) => return None,
                 (Term::Index(x), TsCmp::Eq, Term::Index(y)) if x == y => Pred::True,
+                (Term::Index(x), TsCmp::Ne, Term::Index(y)) if x == y => Pred::False,
+                // A key the step links names a row, so it is not null.
+                (Term::Index(_), TsCmp::Eq, Term::Lit(v)) if *v == Value::NULL => Pred::False,
+                (Term::Index(_), TsCmp::Ne, Term::Lit(v)) if *v == Value::NULL => Pred::True,
                 // The slot first, as the atoms read it.
                 (Term::Lit(_), TsCmp::Eq | TsCmp::Ne, Term::Slot { .. }) => {
                     Pred::Cmp(b.clone(), *op, a.clone())

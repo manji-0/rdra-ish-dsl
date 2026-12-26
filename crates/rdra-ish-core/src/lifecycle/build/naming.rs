@@ -95,6 +95,16 @@ impl Named {
         for cond in cross {
             n.cross(model, cond);
         }
+        // `.same(col, ..)` compares a column of two rows; a key column is read off its owner.
+        let bodies = (applied_bodies(model).into_iter().map(|b| b.body))
+            .chain(when_guards(model).filter_map(|ck| model.conditions[ck].body.as_ref()));
+        for q in bodies.flat_map(|body| &body.quantifiers) {
+            for column in &q.same {
+                if model.column_fk(q.related, column).is_none() {
+                    n.typed(model, q.related, column);
+                }
+            }
+        }
         // A guarded `chooses` value is read by its guard on the successor.
         for choice in &model.column_choices {
             if choice.values.iter().any(|v| v.guard.is_some()) {

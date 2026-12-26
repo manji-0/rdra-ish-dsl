@@ -54,6 +54,7 @@ samples/patterns/circuit_breaker.rdra
 samples/patterns/document_versions.rdra
 samples/patterns/event_sourcing.rdra
 samples/patterns/fan_in.rdra
+samples/patterns/follow_graph.rdra
 samples/patterns/idempotency_key.rdra
 samples/patterns/job_queue.rdra
 samples/patterns/ledger.rdra

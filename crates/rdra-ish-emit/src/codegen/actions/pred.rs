@@ -186,7 +186,7 @@ pub(super) fn atom(
         });
     }
     // The same row: two rows of one entity whose primary keys agree.
-    if let (Term::Index(a), TsCmp::Eq, Term::Index(b)) = (lhs, op, rhs) {
+    if let (Term::Index(a), TsCmp::Eq | TsCmp::Ne, Term::Index(b)) = (lhs, op, rhs) {
         let q = quant.as_deref().ok_or_else(unsupported)?;
         let quant_ref: &Option<&mut Quant<'_>> = quant;
         let (ra, _, rowa) = resolve(*a, rows, bind, quant_ref).ok_or_else(unsupported)?;
@@ -204,11 +204,15 @@ pub(super) fn atom(
         let (Some(fa), Some(fb)) = (field(&rowa), field(&rowb)) else {
             return Err("a key on a column with no field".into());
         };
-        return Ok(Expr::KeyEq {
+        let same = Expr::KeyEq {
             child: ra,
             child_field: fa,
             parent: rb,
             parent_field: fb,
+        };
+        return Ok(match op {
+            TsCmp::Ne => Expr::Not(Box::new(same)),
+            _ => same,
         });
     }
     if let Some(e) = compare_atom(ts, lhs, op, rhs, rows, bind, quant)? {

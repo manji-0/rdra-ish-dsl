@@ -4,6 +4,8 @@
 //! (#75) bind a parent row each, and a parent the use case writes takes only the key its `.role`
 //! names (#76).
 
+use std::num::NonZeroU8;
+
 use super::*;
 use crate::lifecycle::types::{Effect, GuardWhy, ParamRole, Pred, Rhs, Term, VarKind};
 
@@ -505,4 +507,90 @@ fn a_written_parent_on_one_key_keeps_the_cone_exact() {
     let model = model_from(&written_parent(".role(bill_to)"));
     let (exact, _) = super::cone::assert_cones_exact("written_parent", &model, Bounds::VERIFY);
     assert!(exact > 0);
+}
+
+const FOLLOWS: &str = r#"
+entity User "u" { id: Int @pk }
+entity Follow "f" {
+  id: Int @pk
+  follower_id: Int
+  followee_id: Int @unique(follower_id, followee_id)
+  status: Enum(on, off) @default(on)
+}
+relate(Follow, User, N:1).role(follower).key(follower_id)
+relate(Follow, User, N:1).role(followee).key(followee_id)
+usecase SignUp "s"
+usecase Start "f"
+creates(SignUp, User)
+creates(Start, Follow)
+condition NotYet "n"
+applies_to(NotYet, Start)
+"#;
+
+fn breaks_uniqueness(d: &Derived) -> bool {
+    d.diags.iter().any(|x| {
+        matches!(&x.diag, StateDiag::ConstraintViolated { name, .. } if name.starts_with("Unique_Follow"))
+    })
+}
+
+/// `.same` over both keys to one entity guards the pair; over one key it guards more than the
+/// pair, and a guard that reads the follower alone leaves the pair open.
+#[test]
+fn same_guards_one_row_for_each_pair_of_one_entity() {
+    let derived = |body: &str| at_verify(&format!("{FOLLOWS}holds(NotYet, Follow){body}\n"));
+    let pair = derived(".none(Follow).same(follower_id, followee_id)");
+    assert!(!breaks_uniqueness(&pair), "{:?}", pair.diags);
+    assert!(!never_runs(&pair, "Start"));
+    let two = derived(".at_most(1, Follow).same(follower_id, followee_id)");
+    assert!(breaks_uniqueness(&two), "{:?}", two.diags);
+    let off = derived(".none(Follow.status == off).same(follower_id, followee_id)");
+    assert!(breaks_uniqueness(&off), "{:?}", off.diags);
+}
+
+/// The row a step updates is not its own peer, so it does not refuse itself.
+#[test]
+fn same_does_not_count_the_row_the_step_updates() {
+    let d = at_verify(&format!(
+        "{FOLLOWS}holds(NotYet, Follow).none(Follow).same(follower_id, followee_id)\n\
+         usecase Mute \"m\"\ntransitions(Mute, Follow.status, on -> off)\napplies_to(NotYet, Mute)\n"
+    ));
+    assert!(!never_runs(&d, "Mute"), "{:?}", d.diags);
+}
+
+/// A key of the entity to itself does not join the two rows `.same` compares: the children of
+/// one parent are peers.
+#[test]
+fn same_compares_the_children_of_one_parent_in_a_tree() {
+    // A parent and two children.
+    let bounds = Bounds::uniform(NonZeroU8::new(3).unwrap(), 5);
+    let tree = |body: &str| {
+        let src = format!(
+            r#"
+entity Folder "f" {{ id: Int @pk  parent_id: Int  kind: Enum(a, b) @unique(parent_id, kind) }}
+relate(Folder, Folder, N:1).optional().role(parent).key(parent_id)
+usecase AddRoot "r"
+usecase Add "a"
+creates(AddRoot, Folder)
+creates(Add, Folder)
+links(Add, Folder, Folder)
+condition Free "n"
+holds(Free, Folder){body}
+applies_to(Free, Add)
+"#
+        );
+        derive_scoped(&model_from(&src), bounds.clone(), &Scope::ALL)
+    };
+    let broken = |d: &Derived| {
+        d.diags.iter().any(|x| {
+            matches!(&x.diag, StateDiag::ConstraintViolated { name, .. } if name.starts_with("Unique_Folder"))
+        })
+    };
+    let free = tree(".none(Folder).same(parent_id, kind)");
+    assert!(
+        !broken(&free) && !never_runs(&free, "Add"),
+        "{:?}",
+        free.diags
+    );
+    let open = tree("");
+    assert!(broken(&open), "{:?}", open.diags);
 }

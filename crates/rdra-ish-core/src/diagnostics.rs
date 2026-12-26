@@ -424,6 +424,9 @@ pub enum RdraError {
     #[error("`.role(...)` on `{pred}` takes the names of keys\n  hint: write `.role(ship_to)`: a key's role, or its parent id when it has none; an expression, a dotted name or an empty `.role()` names no key")]
     RoleArguments { pred: String },
 
+    #[error("`.same(...)`: {reason}\n  hint: write `holds(Cond, Follow).none(Follow).same(follower_id, followee_id)`: no other Follow row holds the values of the body's row in these columns")]
+    SameColumns { reason: String },
+
     #[error("`@end` on column '{col}' of '{entity}': only an `Enum` or variation column has states to end at\n  hint: delete `@end`, or type the column as `Enum(...)`")]
     EndOnNonEnumColumn { entity: String, col: String },
 

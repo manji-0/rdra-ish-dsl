@@ -726,6 +726,26 @@ pub fn ambiguous_owner_link(
     }
 }
 
+/// Each column a `.same(..)` names is a column of the counted entity or a key column a relate
+/// generates on it; another name is `UnknownColumn`.
+pub(crate) fn check_same_columns(model: &SemanticModel, diags: &mut Vec<Diagnostic>) {
+    let bodies = model.conditions.values().filter_map(|c| c.body.as_ref());
+    for q in bodies.flat_map(|b| &b.quantifiers) {
+        let entity = &model.entities[q.related];
+        for column in &q.same {
+            let known = entity.columns.iter().any(|c| c.name == *column)
+                || model.column_fk(q.related, column).is_some();
+            if !known {
+                let err = RdraError::UnknownColumn {
+                    entity: entity.id.clone(),
+                    col: column.clone(),
+                };
+                diags.push(Diagnostic::error_at_opt(err, q.site.clone()));
+            }
+        }
+    }
+}
+
 /// Whether `columns` is the primary key of `entity`, one of its `@unique(..)` sets, or one
 /// `@unique` column: a key a foreign key may refer to.
 fn is_unique_set(entity: &Entity, columns: &[String]) -> bool {

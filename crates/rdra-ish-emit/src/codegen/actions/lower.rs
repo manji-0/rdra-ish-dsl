@@ -1869,6 +1869,10 @@ impl Frame<'_> {
                 GuardWhy::Owner => checks.push(self.link_check(guard)?),
                 // `links` / `relinks` / `unlinks`: whether the child's key is set, a condition
                 // `<Kind>_<Child>_<role>` of the step that writes the child.
+                // A `links` on the row the step creates: a new row names no parent yet.
+                GuardWhy::Link
+                    if matches!(guard.pred, Pred::Cmp(_, TsCmp::Eq, Term::Lit(Value::NULL)))
+                        && reads_only_created(&guard.pred, cx.action) => {}
                 GuardWhy::Link => {
                     if let Some(e) = self.lower_guard(&guard.pred, targets, &mut quant)? {
                         let ModelRef::Link(i) = guard.site.fact else {
