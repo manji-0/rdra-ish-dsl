@@ -42,6 +42,9 @@
   comparison. A model had to compare some column of it before.
 - `check --code=run` names the hand-written values functions (`skeletons`) that its traces do
   not run. A wrong one passes, so the service has to test them.
+- `samples/patterns`: a small verified model for each of 21 service patterns, such as a saga, an
+  outbox, an idempotency key and a job queue, with the construct that keeps each right
+  ([list](samples/patterns/README.md)).
 
 ### Changed
 
@@ -84,6 +87,8 @@
 
 ### Fixed
 
+- The ER diagram marks a column that is both a primary key and a foreign key, as a junction table's
+  are, `PK, FK`. It showed `PK` alone.
 - Rust and TypeScript code that writes a number to a primary key (`sets(Open, Ledger.id == 1)`)
   compiles. It wrote the number itself where the type is the entity's id.
 - The conformance run and `--pbt` name a row by the number the model writes to its primary key.

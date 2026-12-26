@@ -354,6 +354,7 @@ fn assert_er(sample: &str, mermaid: &str, facts: &[Key]) {
         } else if trimmed == "}" {
             current = None;
         } else if let (Some(entity), Some(rest)) = (current, trimmed.strip_suffix(" FK")) {
+            let rest = rest.strip_suffix(" PK,").unwrap_or(rest);
             let column = rest.rsplit(' ').next().unwrap();
             markers.push((entity.to_string(), column.to_string()));
         }

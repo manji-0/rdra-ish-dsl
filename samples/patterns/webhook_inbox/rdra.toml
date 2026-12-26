@@ -1,0 +1,6 @@
+[model]
+name = "webhook_inbox"
+
+# The model needs more than one row of these entities.
+[check]
+instances = { InboxMessage = 2 }

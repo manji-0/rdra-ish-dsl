@@ -1,0 +1,70 @@
+// A limited number of seats with a waitlist: a counter on the event keeps `taken <= capacity`, and
+// a cancellation lets the next one in line move up.
+// expect check: ok
+// expect verify: ok
+
+entity Event "Event" {
+  id: Int @pk @generated(identity)
+  capacity: Int
+  taken: Int @default(0)
+}
+
+entity Member "Member" {
+  id: Int @pk @generated(identity)
+  name: String
+}
+
+entity Registration "Registration" {
+  id: Int @pk @generated(identity)
+  status: Enum(confirmed, waiting, cancelled) @end(confirmed, waiting, cancelled)
+  queued_no: Int @null
+}
+
+relate(Registration, Event, N:1)
+relate(Registration, Member, N:1)
+
+buc BucEvent "Event"
+actor Person "Person"
+usecase OpenEvent "Open"
+usecase Join "Join"
+usecase Register "Register"
+usecase JoinWaitlist "Wait"
+usecase CancelConfirmed "Cancel"
+usecase CancelWaiting "Leave the queue"
+usecase PromoteWaiting "Promote"
+
+contains(BucEvent, OpenEvent)
+contains(BucEvent, Join)
+contains(BucEvent, Register)
+contains(BucEvent, JoinWaitlist)
+contains(BucEvent, CancelConfirmed)
+contains(BucEvent, CancelWaiting)
+contains(BucEvent, PromoteWaiting)
+performs(Person, BucEvent)
+
+creates(OpenEvent, Event)
+chooses(OpenEvent, Event.capacity)
+creates(Join, Member)
+creates(Register, Registration)
+sets(Register, Registration.status == confirmed)
+updates(Register, Event)
+sets(Register, Event.taken == Event.taken + 1)
+condition SeatLeft "A seat is left"
+holds(SeatLeft, Event.taken < Event.capacity)
+applies_to(SeatLeft, Register)
+creates(JoinWaitlist, Registration)
+sets(JoinWaitlist, Registration.status == waiting)
+sets(JoinWaitlist, Registration.queued_no == present)
+condition Full "Full"
+holds(Full, Event.taken >= Event.capacity)
+applies_to(Full, JoinWaitlist)
+transitions(CancelConfirmed, Registration.status, confirmed -> cancelled)
+updates(CancelConfirmed, Event)
+sets(CancelConfirmed, Event.taken == Event.taken - 1)
+transitions(CancelWaiting, Registration.status, waiting -> cancelled)
+transitions(PromoteWaiting, Registration.status, waiting -> confirmed)
+updates(PromoteWaiting, Event)
+sets(PromoteWaiting, Event.taken == Event.taken + 1)
+applies_to(SeatLeft, PromoteWaiting)
+
+forbidden(Event, taken > capacity).label("Never oversold")

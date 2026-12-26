@@ -1,0 +1,84 @@
+// An orchestrated saga: a flight, then a hotel, then the charge; when a step fails, compensations undo
+// the bookings in reverse, and a failed trip keeps none of them.
+// expect check: ok
+// expect verify: ok
+
+entity Trip "Trip saga" {
+  id: Int @pk @generated(identity)
+  status: Enum(started, flight_booked, hotel_booked, completed, compensating, failed) @default(started) @end(completed, failed)
+  reason: String @null
+}
+
+entity FlightBooking "Flight booking" {
+  id: Int @pk
+  status: Enum(booked, cancelled) @default(booked) @end(booked, cancelled)
+}
+
+entity HotelBooking "Hotel booking" {
+  id: Int @pk
+  status: Enum(booked, cancelled) @default(booked) @end(booked, cancelled)
+}
+
+relate(FlightBooking, Trip, 1:1)
+relate(HotelBooking, Trip, 1:1)
+
+buc BucTrip "Trip"
+actor Traveller "Traveller"
+timer SagaTick "Saga orchestrator poll"
+usecase StartTrip "Start"
+usecase BookFlight "Book flight"
+usecase BookHotel "Book hotel"
+usecase ChargeTrip "Charge"
+usecase AbortTrip "A step failed"
+usecase CancelHotel "Compensate hotel"
+usecase CancelFlight "Compensate flight"
+usecase FinishAbort "All undone"
+
+contains(BucTrip, StartTrip)
+contains(BucTrip, BookFlight)
+contains(BucTrip, BookHotel)
+contains(BucTrip, ChargeTrip)
+contains(BucTrip, AbortTrip)
+contains(BucTrip, CancelHotel)
+contains(BucTrip, CancelFlight)
+contains(BucTrip, FinishAbort)
+performs(Traveller, StartTrip)
+triggers(SagaTick, BookFlight)
+triggers(SagaTick, BookHotel)
+triggers(SagaTick, ChargeTrip)
+triggers(SagaTick, AbortTrip)
+triggers(SagaTick, CancelHotel)
+triggers(SagaTick, CancelFlight)
+triggers(SagaTick, FinishAbort)
+
+creates(StartTrip, Trip)
+transitions(BookFlight, Trip.status, started -> flight_booked)
+creates(BookFlight, FlightBooking)
+transitions(BookHotel, Trip.status, flight_booked -> hotel_booked)
+creates(BookHotel, HotelBooking)
+transitions(ChargeTrip, Trip.status, hotel_booked -> completed)
+transitions(AbortTrip, Trip.status, (started, flight_booked, hotel_booked) -> compensating)
+sets(AbortTrip, Trip.reason == present)
+transitions(CancelHotel, HotelBooking.status, booked -> cancelled)
+transitions(CancelFlight, FlightBooking.status, booked -> cancelled)
+condition HotelFirst "Compensating, and the hotel is already undone"
+holds(HotelFirst, Trip.status == compensating).none(HotelBooking.status == booked)
+applies_to(HotelFirst, CancelFlight)
+condition Compensating "Compensating"
+holds(Compensating, Trip.status == compensating)
+applies_to(Compensating, CancelHotel)
+transitions(FinishAbort, Trip.status, compensating -> failed)
+condition NothingBooked "Nothing is left booked"
+holds(NothingBooked, Trip.status == compensating).none(FlightBooking.status == booked)
+applies_to(NothingBooked, FinishAbort)
+condition NoHotel "No hotel is left booked"
+holds(NoHotel, Trip.status == compensating).none(HotelBooking.status == booked)
+applies_to(NoHotel, FinishAbort)
+
+compensates(CancelHotel, BookHotel)
+compensates(CancelFlight, BookFlight)
+invariant(Trip).when(status == failed).none(FlightBooking.status == booked).label("A failed trip keeps no flight")
+invariant(Trip).when(status == failed).none(HotelBooking.status == booked).label("A failed trip keeps no hotel")
+
+property TripEnds "every trip ends"
+  leads_to(Trip.status == started, Trip.status in (completed, failed)).fair(BookFlight, BookHotel, ChargeTrip, CancelHotel, CancelFlight, FinishAbort)

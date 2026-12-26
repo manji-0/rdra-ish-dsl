@@ -1,0 +1,48 @@
+// A quota for each API key: a counter for each time window, compared with the limit of its key.
+// expect check: ok
+// expect verify: ok
+
+entity ApiKey "API key" {
+  id: Int @pk @generated(identity)
+  key_hash: String @unique @secret
+  status: Enum(active, revoked) @default(active) @end(revoked)
+  quota: Int
+}
+
+entity UsageWindow "Usage window" {
+  id: Int @pk @generated(identity)
+  window_start: DateTime @unique(apikey_id, window_start)
+  used: Int @default(0)
+}
+
+relate(UsageWindow, ApiKey, N:1)
+
+buc BucQuota "Quota"
+actor Dev "Developer"
+usecase IssueKey "Issue"
+usecase RevokeKey "Revoke"
+usecase OpenWindow "First call of a window"
+usecase Consume "Call"
+
+contains(BucQuota, IssueKey)
+contains(BucQuota, RevokeKey)
+contains(BucQuota, OpenWindow)
+contains(BucQuota, Consume)
+performs(Dev, BucQuota)
+
+creates(IssueKey, ApiKey)
+chooses(IssueKey, ApiKey.quota)
+transitions(RevokeKey, ApiKey.status, active -> revoked)
+creates(OpenWindow, UsageWindow)
+chooses(OpenWindow, UsageWindow.window_start)
+condition Active "Active"
+holds(Active, ApiKey.status == active)
+applies_to(Active, OpenWindow)
+applies_to(Active, Consume)
+updates(Consume, UsageWindow)
+sets(Consume, UsageWindow.used == UsageWindow.used + 1)
+condition UnderQuota "Under the quota"
+holds(UnderQuota, UsageWindow.used < ApiKey.quota)
+applies_to(UnderQuota, Consume)
+
+forbidden(UsageWindow, ApiKey, UsageWindow.used > ApiKey.quota).along(UsageWindow, ApiKey)

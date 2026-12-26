@@ -1,0 +1,55 @@
+// A seat held for a limited time: one live hold for each seat, a purchase only before the hold runs
+// out, and a sweep that ends the others.
+// expect check: ok
+// expect verify: ok
+
+entity Seat "Seat" {
+  id: Int @pk @generated(identity)
+  code: String @unique
+}
+
+entity Hold "Hold" {
+  id: Int @pk @generated(identity)
+  status: Enum(held, purchased, expired, released) @default(held) @end(purchased, expired, released)
+  expires_at: DateTime
+}
+
+relate(Hold, Seat, N:1)
+
+buc BucSeat "Seat"
+actor Guest "Guest"
+timer Sweep "Sweep"
+usecase AddSeat "Add"
+usecase HoldSeat "Hold"
+usecase Purchase "Purchase"
+usecase Release "Release"
+usecase ExpireHold "Expire"
+
+contains(BucSeat, AddSeat)
+contains(BucSeat, HoldSeat)
+contains(BucSeat, Purchase)
+contains(BucSeat, Release)
+contains(BucSeat, ExpireHold)
+performs(Guest, AddSeat)
+performs(Guest, HoldSeat)
+performs(Guest, Purchase)
+performs(Guest, Release)
+triggers(Sweep, ExpireHold)
+
+creates(AddSeat, Seat)
+creates(HoldSeat, Hold)
+chooses(HoldSeat, Hold.expires_at)
+condition Free "No live hold on the seat"
+holds(Free, Seat).none(Hold.status in (held, purchased))
+applies_to(Free, HoldSeat)
+transitions(Purchase, Hold.status, held -> purchased)
+condition InTime "The hold has not run out"
+holds(InTime, Hold.expires_at >= now)
+applies_to(InTime, Purchase)
+transitions(Release, Hold.status, held -> released)
+transitions(ExpireHold, Hold.status, held -> expired)
+condition Late "The hold has run out"
+holds(Late, Hold.expires_at < now)
+applies_to(Late, ExpireHold)
+
+invariant(Seat).at_most(1, Hold.status in (held, purchased)).label("A seat has at most one live hold")

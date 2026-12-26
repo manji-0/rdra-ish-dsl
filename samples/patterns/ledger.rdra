@@ -1,0 +1,55 @@
+// A transfer between two accounts, each moved in a step of its own: one step writes one row of an
+// entity. The transfer says which side is done, so a crash between the two leaves a row to go on
+// from, and the subtraction refuses an amount the account does not cover.
+// expect check: ok
+// expect verify: ok
+
+entity Account "Account" {
+  id: Int @pk @generated(identity)
+  balance: Int @default(0)
+}
+
+entity Transfer "Transfer" {
+  id: Int @pk @generated(identity)
+  amount: Int
+  status: Enum(requested, debited, posted, refused) @default(requested) @end(posted, refused)
+}
+
+relate(Transfer, Account, N:1).role(debit)
+relate(Transfer, Account, N:1).role(credit)
+
+buc BucLedger "Ledger"
+actor Holder "Holder"
+usecase OpenAccount "Open"
+usecase RequestTransfer "Request"
+usecase DebitTransfer "Debit"
+usecase CreditTransfer "Credit"
+usecase RefuseTransfer "Refuse"
+
+contains(BucLedger, OpenAccount)
+contains(BucLedger, RequestTransfer)
+contains(BucLedger, DebitTransfer)
+contains(BucLedger, CreditTransfer)
+contains(BucLedger, RefuseTransfer)
+performs(Holder, BucLedger)
+
+creates(OpenAccount, Account)
+chooses(OpenAccount, Account.balance)
+creates(RequestTransfer, Transfer)
+chooses(RequestTransfer, Transfer.amount)
+transitions(DebitTransfer, Transfer.status, requested -> debited)
+updates(DebitTransfer, Account)
+sets(DebitTransfer, Account.balance == Account.balance - Transfer.amount)
+condition FromAccount "The debit account"
+holds(FromAccount, Account).role(debit)
+applies_to(FromAccount, DebitTransfer)
+condition ToAccount "The credit account"
+holds(ToAccount, Account).role(credit)
+applies_to(ToAccount, CreditTransfer)
+condition Short "The debit account does not cover the amount"
+holds(Short, Account.balance < Transfer.amount).role(debit)
+applies_to(Short, RefuseTransfer)
+transitions(RefuseTransfer, Transfer.status, requested -> refused)
+transitions(CreditTransfer, Transfer.status, debited -> posted)
+updates(CreditTransfer, Account)
+sets(CreditTransfer, Account.balance == Account.balance + Transfer.amount)

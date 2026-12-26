@@ -1,0 +1,90 @@
+// An inbox for a provider's webhooks: an event is stored once by its id and handled later, and one
+// older than the last applied is skipped.
+// expect check: ok
+// expect verify: ok
+
+entity Subscription "Subscription" {
+  id: Int @pk @generated(identity)
+  external_id: String @unique
+  status: Enum(trialing, active, past_due, canceled) @default(trialing) @end(trialing, active, past_due, canceled)
+  last_event_at: DateTime @null
+}
+
+variation WebhookType "Webhook type" {
+  invoice_paid
+  invoice_failed
+  subscription_deleted
+}
+
+entity InboxMessage "Inbox message" {
+  id: Int @pk @generated(identity)
+  provider_event_id: String @unique
+  type: WebhookType
+  occurred_at: DateTime
+  status: Enum(received, processed, skipped) @default(received) @end(processed, skipped)
+}
+
+relate(InboxMessage, Subscription, N:1)
+
+extsystem Billing "Billing provider"
+event EvWebhook "Webhook delivered"
+raises(Billing, EvWebhook)
+
+triggers(EvWebhook, Receive)
+
+timer Worker "Inbox worker"
+buc BucBilling "Billing"
+usecase Subscribe "Subscribe"
+usecase Receive "Receive"
+usecase ApplyPaid "Apply paid"
+usecase ApplyFailed "Apply failed"
+usecase ApplyDeleted "Apply deleted"
+usecase SkipStale "Skip"
+actor Customer "Customer"
+
+performs(Customer, Subscribe)
+contains(BucBilling, Subscribe)
+contains(BucBilling, Receive)
+contains(BucBilling, ApplyPaid)
+contains(BucBilling, ApplyFailed)
+contains(BucBilling, ApplyDeleted)
+contains(BucBilling, SkipStale)
+triggers(Worker, ApplyPaid)
+triggers(Worker, ApplyFailed)
+triggers(Worker, ApplyDeleted)
+triggers(Worker, SkipStale)
+
+creates(Subscribe, Subscription)
+creates(Receive, InboxMessage)
+chooses(Receive, InboxMessage.occurred_at)
+chooses(Receive, InboxMessage.provider_event_id)
+condition First "Nothing applied yet"
+holds(First, Subscription.last_event_at == null)
+transitions(ApplyPaid, InboxMessage.status, received -> processed).when(First)
+transitions(ApplyPaid, InboxMessage.status, received -> processed).when(Newer)
+transitions(ApplyPaid, Subscription.status, (trialing, active, past_due) -> active)
+sets(ApplyPaid, Subscription.last_event_at == InboxMessage.occurred_at)
+condition Paid "Paid"
+holds(Paid, InboxMessage.type == invoice_paid)
+applies_to(Paid, ApplyPaid)
+condition Newer "Newer than the last applied"
+holds(Newer, InboxMessage.occurred_at > Subscription.last_event_at)
+transitions(ApplyFailed, InboxMessage.status, received -> processed).when(First)
+transitions(ApplyFailed, InboxMessage.status, received -> processed).when(Newer)
+transitions(ApplyFailed, Subscription.status, (trialing, active, past_due) -> past_due)
+sets(ApplyFailed, Subscription.last_event_at == InboxMessage.occurred_at)
+condition Failed "Failed"
+holds(Failed, InboxMessage.type == invoice_failed)
+applies_to(Failed, ApplyFailed)
+transitions(ApplyDeleted, InboxMessage.status, received -> processed)
+sets(ApplyDeleted, Subscription.last_event_at == InboxMessage.occurred_at)
+transitions(ApplyDeleted, Subscription.status, (trialing, active, past_due) -> canceled)
+condition Deleted "Deleted"
+holds(Deleted, InboxMessage.type == subscription_deleted)
+applies_to(Deleted, ApplyDeleted)
+transitions(SkipStale, InboxMessage.status, received -> skipped).when(Stale)
+transitions(SkipStale, InboxMessage.status, received -> skipped).when(Ended)
+condition Stale "Not newer than the last applied"
+holds(Stale, InboxMessage.occurred_at <= Subscription.last_event_at)
+condition Ended "The subscription has ended"
+holds(Ended, Subscription.status == canceled)

@@ -1,0 +1,57 @@
+// Drafts and published revisions: a document keeps its history, and a condition on the absence of a
+// published revision keeps at most one of them public.
+// expect check: ok
+// expect verify: ok
+
+entity Document "Document" {
+  id: Int @pk @generated(identity)
+  title: String
+  latest_no: Int @default(0)
+}
+
+entity Revision "Revision" {
+  id: Int @pk @generated(identity)
+  no: Int @unique(document_id, no)
+  status: Enum(draft, published, archived) @default(draft) @end(archived)
+  body: String
+  published_at: DateTime @null
+}
+
+relate(Revision, Document, N:1)
+relate(Revision, Revision, N:1).role(based_on).optional()
+unique(Revision, document_id).where(status == published)
+
+buc BucDoc "Doc"
+actor Author "Author"
+usecase CreateDocument "Create"
+usecase NewDraft "New draft"
+usecase EditDraft "Edit"
+usecase Publish "Publish"
+usecase TakeDown "Take down"
+
+contains(BucDoc, CreateDocument)
+contains(BucDoc, NewDraft)
+contains(BucDoc, EditDraft)
+contains(BucDoc, Publish)
+contains(BucDoc, TakeDown)
+performs(Author, BucDoc)
+
+creates(CreateDocument, Document)
+creates(NewDraft, Revision)
+updates(NewDraft, Document)
+sets(NewDraft, Document.latest_no == Document.latest_no + 1)
+updates(EditDraft, Revision)
+chooses(EditDraft, Revision.body)
+condition IsDraft "Draft"
+holds(IsDraft, Revision.status == draft)
+applies_to(IsDraft, EditDraft)
+transitions(Publish, Revision.status, draft -> published)
+sets(Publish, Revision.published_at == present)
+updates(Publish, Document)
+condition NonePublished "Nothing is published"
+holds(NonePublished, Document).none(Revision.status == published)
+applies_to(NonePublished, Publish)
+transitions(TakeDown, Revision.status, published -> archived)
+
+invariant(Document).at_most(1, Revision.status == published)
+invariant(Revision).when(status == published).then(published_at == present)

@@ -1,0 +1,87 @@
+// A multi-tenant workspace: memberships with roles, an invitation by token, and a last owner who
+// cannot leave.
+// expect check: ok
+// expect verify: ok
+
+entity Tenant "Workspace" {
+  id: Int @pk @generated(identity)
+  slug: String @unique
+}
+
+entity User "User" {
+  id: Int @pk @generated(identity)
+  email: String @unique @personal
+}
+
+entity Membership "Membership" {
+  tenant_id: Int @tenant
+  user_id: Int
+  role: Enum(owner, admin, member) @pk(tenant_id, user_id)
+}
+
+relate(Membership, Tenant, N:1).key(tenant_id)
+relate(Membership, User, N:1).key(user_id)
+
+entity Invitation "Invitation" {
+  id: Int @pk @generated(identity)
+  tenant_id: Int @tenant
+  token_hash: String @unique @secret
+  status: Enum(pending, accepted, revoked) @default(pending) @end(pending, accepted, revoked)
+  expires_at: DateTime
+}
+
+relate(Invitation, Tenant, N:1).key(tenant_id)
+
+buc BucTenant "Tenant"
+actor Admin "Admin"
+actor Visitor "Visitor"
+usecase SignUp "Sign up"
+usecase CreateTenant "Create workspace"
+usecase Invite "Invite"
+usecase Accept "Accept"
+usecase Revoke "Revoke"
+usecase Promote "Make owner"
+usecase Leave "Leave"
+usecase MakeAdmin "Make admin"
+
+contains(BucTenant, SignUp)
+contains(BucTenant, CreateTenant)
+contains(BucTenant, Invite)
+contains(BucTenant, Accept)
+contains(BucTenant, Revoke)
+contains(BucTenant, Promote)
+contains(BucTenant, Leave)
+contains(BucTenant, MakeAdmin)
+performs(Visitor, SignUp)
+performs(Visitor, CreateTenant)
+performs(Visitor, Accept)
+performs(Admin, Invite)
+performs(Admin, Revoke)
+performs(Admin, Promote)
+performs(Admin, MakeAdmin)
+performs(Visitor, Leave)
+
+creates(SignUp, User)
+creates(CreateTenant, Tenant)
+creates(CreateTenant, Membership)
+sets(CreateTenant, Membership.role == owner)
+creates(Invite, Invitation)
+chooses(Invite, Invitation.expires_at)
+transitions(Accept, Invitation.status, pending -> accepted)
+creates(Accept, Membership)
+sets(Accept, Membership.role == member)
+condition TokenLive "The token is live"
+holds(TokenLive, Invitation.expires_at >= now)
+applies_to(TokenLive, Accept)
+condition NotMember "The user is not in the workspace"
+holds(NotMember, User).none(Membership)
+applies_to(NotMember, Accept)
+transitions(Revoke, Invitation.status, pending -> revoked)
+transitions(Promote, Membership.role, (member, admin) -> owner)
+transitions(MakeAdmin, Membership.role, member -> admin)
+deletes(Leave, Membership)
+condition OtherOwner "Another owner stays"
+holds(OtherOwner, Tenant).at_least(2, Membership.role == owner)
+applies_to(OtherOwner, Leave)
+
+invariant(Tenant).has(Membership.role == owner).label("A workspace always has an owner")

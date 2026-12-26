@@ -1,0 +1,59 @@
+// Password reset by a one-time token: one live token for each user, a time limit, and a reset that uses
+// the token and ends the user's session in one step.
+// expect check: ok
+// expect verify: ok
+
+entity User "User" {
+  id: Int @pk @generated(identity)
+  email: String @unique @personal
+  password_hash: String @secret
+}
+
+entity ResetToken "Reset token" {
+  id: Int @pk @generated(identity)
+  token_hash: String @unique @secret
+  status: Enum(live, used, superseded) @default(live) @end(live, used, superseded)
+  expires_at: DateTime
+}
+
+relate(ResetToken, User, N:1)
+
+entity Session "Session" {
+  id: Int @pk @generated(identity)
+  status: Enum(active, revoked) @default(active) @end(active, revoked)
+}
+
+relate(Session, User, N:1)
+
+buc BucReset "Reset"
+actor Visitor "Visitor"
+usecase SignUp "Sign up"
+usecase SignIn "Sign in"
+usecase AskReset "Ask"
+usecase AskAgain "Ask again"
+usecase ResetPassword "Reset"
+
+contains(BucReset, SignUp)
+contains(BucReset, SignIn)
+contains(BucReset, AskReset)
+contains(BucReset, AskAgain)
+contains(BucReset, ResetPassword)
+performs(Visitor, BucReset)
+
+creates(SignUp, User)
+creates(SignIn, Session)
+creates(AskReset, ResetToken)
+chooses(AskReset, ResetToken.expires_at)
+condition NoLive "No live token"
+holds(NoLive, User).none(ResetToken.status == live)
+applies_to(NoLive, AskReset)
+transitions(AskAgain, ResetToken.status, live -> superseded)
+transitions(ResetPassword, ResetToken.status, live -> used)
+condition InTime "In time"
+holds(InTime, ResetToken.expires_at > now)
+applies_to(InTime, ResetPassword)
+updates(ResetPassword, User)
+chooses(ResetPassword, User.password_hash)
+transitions(ResetPassword, Session.status, active -> revoked)
+
+invariant(User).at_most(1, ResetToken.status == live)

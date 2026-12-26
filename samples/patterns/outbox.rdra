@@ -1,0 +1,61 @@
+// Transactional outbox: the order and its message are written in one step, a relay sends the
+// message at least once, and the consumer takes a message once by its inbox row.
+// expect check: ok
+// expect verify: ok
+
+entity Order "Order" {
+  id: Int @pk @generated(identity)
+  status: Enum(placed, confirmed) @default(placed) @end(confirmed)
+}
+
+entity OutboxMessage "Outbox message" {
+  id: Int @pk @generated(identity)
+  status: Enum(pending, sent) @default(pending) @end(sent)
+  attempts: Int @default(0)
+}
+
+relate(OutboxMessage, Order, 1:1)
+
+entity InboxEntry "Message the consumer has handled" {
+  id: Int @pk @generated(identity)
+}
+
+relate(InboxEntry, OutboxMessage, 1:1)
+
+buc BucOrder "Order"
+actor Customer "Customer"
+timer Relay "Outbox relay"
+timer Consumer "Consumer"
+usecase PlaceOrder "Place an order"
+usecase SendMessage "Send"
+usecase SendFailed "Sending failed"
+usecase HandleMessage "Handle a message"
+
+contains(BucOrder, PlaceOrder)
+contains(BucOrder, SendMessage)
+contains(BucOrder, SendFailed)
+contains(BucOrder, HandleMessage)
+performs(Customer, PlaceOrder)
+triggers(Relay, SendMessage)
+triggers(Relay, SendFailed)
+triggers(Consumer, HandleMessage)
+
+creates(PlaceOrder, Order)
+creates(PlaceOrder, OutboxMessage)
+transitions(SendMessage, OutboxMessage.status, pending -> sent)
+updates(SendFailed, OutboxMessage)
+sets(SendFailed, OutboxMessage.attempts == OutboxMessage.attempts + 1)
+condition StillPending "Not sent yet"
+holds(StillPending, OutboxMessage.status == pending)
+applies_to(StillPending, SendFailed)
+creates(HandleMessage, InboxEntry)
+transitions(HandleMessage, Order.status, placed -> confirmed)
+condition FirstDelivery "Sent, and not handled before"
+holds(FirstDelivery, OutboxMessage.status == sent).none(InboxEntry)
+applies_to(FirstDelivery, HandleMessage)
+
+invariant(Order).has(OutboxMessage).label("Every order has its message")
+invariant(OutboxMessage).at_most(1, InboxEntry).label("A message is handled once")
+
+property OrderConfirmed "every order is confirmed"
+  leads_to(Order.status == placed, Order.status == confirmed).fair(SendMessage, HandleMessage)

@@ -1,0 +1,79 @@
+// Event sourcing with a projection: the stream holds the number of its next event, each append takes
+// it and moves it on, and the projection applies events in that order and never passes the stream.
+// expect check: ok
+// expect verify: ok
+
+variation AccountEventType "Event type" {
+  opened "Opened"
+  deposited "Deposited"
+  withdrawn "Withdrawn"
+  closed "Closed"
+}
+
+entity Stream "Event stream (aggregate)" {
+  id: Int @pk @generated(identity)
+  next_seq: Int @default(1)
+  status: Enum(open, closed) @default(open)
+}
+
+entity StreamEvent "Stored event" {
+  id: Int @pk @generated(identity)
+  seq: Int @unique(stream_id, seq)
+  type: AccountEventType
+  payload: String
+  recorded_at: DateTime @default(now())
+}
+
+relate(StreamEvent, Stream, N:1)
+
+entity AccountView "Projection: balance" {
+  id: Int @pk @generated(identity)
+  balance: Money
+  next_seq: Int @default(1)
+}
+
+relate(AccountView, Stream, 1:1)
+
+buc BucAccount "Account"
+actor Owner "Owner"
+timer Projector "Projector poll"
+usecase OpenStream "Open"
+usecase Deposit "Append a deposit"
+usecase CloseStream "Close"
+usecase ProjectNext "Apply the next event"
+
+contains(BucAccount, OpenStream)
+contains(BucAccount, Deposit)
+contains(BucAccount, CloseStream)
+contains(BucAccount, ProjectNext)
+performs(Owner, OpenStream)
+performs(Owner, Deposit)
+performs(Owner, CloseStream)
+triggers(Projector, ProjectNext)
+
+creates(OpenStream, Stream)
+creates(OpenStream, StreamEvent)
+sets(OpenStream, StreamEvent.type == opened)
+sets(OpenStream, StreamEvent.seq == 1)
+sets(OpenStream, Stream.next_seq == 2)
+creates(OpenStream, AccountView)
+updates(Deposit, Stream)
+creates(Deposit, StreamEvent)
+sets(Deposit, StreamEvent.type == deposited)
+sets(Deposit, StreamEvent.seq == Stream.next_seq)
+sets(Deposit, Stream.next_seq == Stream.next_seq + 1)
+condition StreamOpen "The stream is open"
+holds(StreamOpen, Stream.status == open)
+applies_to(StreamOpen, Deposit)
+transitions(CloseStream, Stream.status, open -> closed)
+creates(CloseStream, StreamEvent)
+sets(CloseStream, StreamEvent.type == closed)
+sets(CloseStream, StreamEvent.seq == Stream.next_seq)
+sets(CloseStream, Stream.next_seq == Stream.next_seq + 1)
+updates(ProjectNext, AccountView)
+sets(ProjectNext, AccountView.next_seq == AccountView.next_seq + 1)
+condition HasNext "There is an event after the last applied one"
+holds(HasNext, StreamEvent.seq == AccountView.next_seq).along(AccountView, Stream, StreamEvent)
+applies_to(HasNext, ProjectNext)
+
+forbidden(AccountView, Stream, AccountView.next_seq > Stream.next_seq).along(AccountView, Stream)

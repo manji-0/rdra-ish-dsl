@@ -180,6 +180,21 @@ performs(Customer, Browse)
     assert!(result.contains("    %% desc usecase__Browse: Finds products\n"));
     assert!(!result.contains("_description"), "{result}");
 }
+/// A junction table's columns are its primary key and foreign keys at once.
+#[test]
+fn an_er_column_that_is_both_keys_shows_both() {
+    let src = r#"
+entity User "User" { id: Int @pk }
+entity Team "Team" { id: Int @pk }
+entity Member "Member" { user_id: Int  team_id: Int  role: String @pk(user_id, team_id) }
+relate(Member, User, N:1).key(user_id)
+relate(Member, Team, N:1).key(team_id)
+"#;
+    let result = (ErMermaidEmitter.emit(&model_from(src), &View::er())).unwrap();
+    assert!(result.contains("Int user_id PK, FK\n"), "{result}");
+    assert!(result.contains("Int team_id PK, FK\n"), "{result}");
+}
+
 #[test]
 fn test_er_mermaid_emit() {
     let src = r#"

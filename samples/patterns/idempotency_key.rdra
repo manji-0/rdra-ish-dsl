@@ -1,0 +1,45 @@
+// Idempotency key: the first call stores the key with the payment, a repeat of it replays the stored
+// answer, and a crash between the two leaves a key in progress that the caller tries again.
+// expect check: ok
+// expect verify: ok
+
+entity IdempotencyKey "Idempotency key" {
+  id: Int @pk @generated(identity)
+  client_key: String @unique
+  request_hash: String
+  status: Enum(in_progress, answered) @default(in_progress) @end(answered)
+  response: String @null
+}
+
+entity Payment "Payment" {
+  id: Int @pk @generated(identity)
+  amount: Money
+  status: Enum(captured, refunded) @default(captured) @end(captured, refunded)
+}
+
+relate(Payment, IdempotencyKey, 1:1)
+
+buc BucPay "Pay"
+actor Client "Client"
+usecase Begin "First call with a key"
+usecase Capture "Take the payment and store the answer"
+usecase Replay "Repeat of an answered call"
+usecase Refund "Refund"
+
+contains(BucPay, Begin)
+contains(BucPay, Capture)
+contains(BucPay, Replay)
+contains(BucPay, Refund)
+performs(Client, BucPay)
+
+creates(Begin, IdempotencyKey)
+chooses(Begin, IdempotencyKey.client_key)
+transitions(Capture, IdempotencyKey.status, in_progress -> answered)
+sets(Capture, IdempotencyKey.response == present)
+creates(Capture, Payment)
+chooses(Capture, Payment.amount)
+reads(Replay, IdempotencyKey)
+transitions(Refund, Payment.status, captured -> refunded)
+
+invariant(IdempotencyKey).when(status == answered).has(Payment).label("An answered key has its payment")
+invariant(IdempotencyKey).when(status == answered).then(response == present).label("An answered key has an answer to replay")
