@@ -78,6 +78,25 @@ fn failure(a: &ActionPlan<'_>) -> String {
     format!("svcFail{}", a.contract.error)
 }
 
+/// `svcLoad<Type>`, or `svcRead<Type>` for a row its use case leaves as it is.
+fn loader(ty: &str, writes: bool) -> String {
+    format!("svc{}{ty}", if writes { "Load" } else { "Read" })
+}
+
+/// The function that loads a row of `e` its use case leaves as it is, as the store holds it.
+fn reader(e: &EntityStore<'_>) -> String {
+    format!("svcReadStored{}", type_ident(&e.port.entity))
+}
+
+/// The call that loads the row with the id `at` of the store at `store`.
+fn load_call(e: &EntityStore<'_>, store: &str, at: &str, writes: bool) -> String {
+    if writes {
+        format!("{store}.Load(ctx, {at})")
+    } else {
+        format!("{}(ctx, {store}, {at})", reader(e))
+    }
+}
+
 /// `name`, or `name_` when a parameter of the model has it.
 fn free(name: &str, taken: &[String]) -> String {
     let mut name = name.to_string();
@@ -176,10 +195,32 @@ impl Cx<'_> {
                     e.port.entity
                 ),
                 "Each method's error is the store's own, when the store fails.".to_string(),
-            ],
+            ]
+            .into_iter()
+            .chain(e.read.then(|| {
+                let m = self.read_member(e);
+                format!(
+                    "A store may also have {}{}. {}",
+                    m.name,
+                    signature(&m),
+                    m.doc
+                )
+            }))
+            .collect::<Vec<_>>(),
             "",
         ));
         print_members(&ty, &self.store_members(e), out);
+    }
+
+    /// The method a store of `e` may have besides those: it loads a row its use case leaves as
+    /// it is.
+    pub(super) fn read_member(&self, e: &EntityStore<'_>) -> Member {
+        Member::new(
+            &super::read_doc("nil", "Load").replace('`', ""),
+            "Read",
+            &[("id", e.port.key.ty.clone())],
+            &format!("*{}", e.port.ty),
+        )
     }
 
     /// The methods of the store of `e`.
@@ -323,11 +364,20 @@ impl Cx<'_> {
             "// svcRun runs body in one transaction. An error of the database itself is a *StoreFailed.\nfunc svcRun[T any](ctx context.Context, db {db}, usecase string, fail func(error) error, body func(ctx context.Context, stores {stores}) (T, error)) (T, error) {{\n\tvar out, none T\n\tvar failed error\n\terr := db.Transaction(ctx, func(ctx context.Context, stores {stores}) error {{\n\t\tout, failed = body(ctx, stores)\n\t\treturn failed\n\t}})\n\tif failed != nil {{\n\t\treturn none, failed\n\t}}\n\tif err != nil {{\n\t\treturn none, fail(&StoreFailed{{UseCase: usecase, Cause: err}})\n\t}}\n\treturn out, nil\n}}\n\n"
         ));
         for e in &self.service.entities {
-            for ty in (e.domain_type().into_iter()).chain([&e.port.ty]) {
-                let loaded = (self.service.actions.iter())
-                    .flat_map(|a| &a.fns[0].rows)
-                    .any(|r| r.entity == e.port.entity && e.loaded_as(&r.ty) == ty);
-                if !loaded {
+            if e.read {
+                let sig = signature(&self.read_member(e));
+                out.push_str(&format!(
+                    "// {0} loads a row its use case leaves as it is.\nfunc {0}(ctx context.Context, store {1}, id {2}) (*{3}, error) {{\n\tif r, ok := store.(interface {{\n\t\tRead{sig}\n\t}}); ok {{\n\t\treturn r.Read(ctx, id)\n\t}}\n\treturn store.Load(ctx, id)\n}}\n\n",
+                    reader(e),
+                    self.store_name(e),
+                    e.port.key.ty,
+                    e.port.ty
+                ));
+            }
+            let types = || (e.domain_type().into_iter()).chain([&e.port.ty]);
+            let loaders = types().flat_map(|ty| [(ty, true), (ty, false)]);
+            for (ty, writes) in loaders {
+                if !self.service.loaded(e, ty, writes) {
                     continue;
                 }
                 let id = &e.port.key.ty;
@@ -343,8 +393,9 @@ impl Cx<'_> {
                     (format!("{ty}{{}}"), "\treturn *row, nil\n".to_string())
                 };
                 out.push_str(&format!(
-                    "func svcLoad{ty}(ctx context.Context, stores {stores}, id {id}, usecase string) ({ty}, error) {{\n\trow, err := stores.{}().Load(ctx, id)\n\tif err != nil {{\n\t\treturn {none}, &StoreFailed{{UseCase: usecase, Cause: err}}\n\t}}\n\tif row == nil {{\n\t\treturn {none}, &NotFound{{UseCase: usecase, Entity: {}, Id: {}}}\n\t}}\n{row}}}\n\n",
-                    member(&e.port.entity),
+                    "func {}(ctx context.Context, stores {stores}, id {id}, usecase string) ({ty}, error) {{\n\trow, err := {}\n\tif err != nil {{\n\t\treturn {none}, &StoreFailed{{UseCase: usecase, Cause: err}}\n\t}}\n\tif row == nil {{\n\t\treturn {none}, &NotFound{{UseCase: usecase, Entity: {}, Id: {}}}\n\t}}\n{row}}}\n\n",
+                    loader(ty, writes),
+                    load_call(e, &format!("stores.{}()", member(&e.port.entity)), "id", writes),
                     string_literal(&e.port.entity),
                     // gofmt spaces an operator here, and not in the argument of a call.
                     text(self.domain, "id", &FieldType::Id(id.clone()))
@@ -750,10 +801,12 @@ impl Cx<'_> {
         let row = |r: usize| free(&format!("row{}", r + 1), taken);
         let list = |l: usize| free(&format!("list{}", l + 1), taken);
         let core = core(self.domain, a);
-        for (r, decl) in first.rows.iter().enumerate() {
-            let ty = self.entity(&decl.entity).loaded_as(&decl.ty);
+        for r in a.load_order(&self.service) {
+            let decl = &first.rows[r];
+            let e = self.entity(&decl.entity);
+            let load = loader(e.loaded_as(&decl.ty), a.writes(&self.service, e));
             b.push_str(&format!(
-                "\t{}, err := svcLoad{ty}(ctx, {stores}, {}, {usecase})\n\tif err != nil {{\n\t\treturn none, {fail}(err)\n\t}}\n",
+                "\t{}, err := {load}(ctx, {stores}, {}, {usecase})\n\tif err != nil {{\n\t\treturn none, {fail}(err)\n\t}}\n",
                 row(r),
                 local(&m.rows[r].name)
             ));
@@ -909,12 +962,12 @@ impl Cx<'_> {
             }
             for source in &l.sources {
                 let (from, value, call) = match source {
-                    Source::Key { from, value } => (from, value, "Load".to_string()),
+                    Source::Key { from, value } => (from, value, None),
                     Source::Column {
                         column,
                         from,
                         value,
-                    } => (from, value, finder(column)),
+                    } => (from, value, Some(finder(column))),
                     Source::All => unreachable!("a list loaded whole has no other source"),
                 };
                 let mut lines: Vec<String> = Vec::new();
@@ -938,8 +991,12 @@ impl Cx<'_> {
                     depth += 1;
                 }
                 let tab = "\t".repeat(depth);
+                let call = match call {
+                    Some(finder) => format!("{store}.{finder}(ctx, {value_at})"),
+                    None => load_call(e, &store, &value_at, a.writes(&self.service, e)),
+                };
                 lines.push(format!(
-                    "{tab}found, err := {store}.{call}(ctx, {value_at})\n{tab}if err != nil {{\n{tab}\t{store_failed}\n{tab}}}"
+                    "{tab}found, err := {call}\n{tab}if err != nil {{\n{tab}\t{store_failed}\n{tab}}}"
                 ));
                 let by_key = matches!(source, Source::Key { .. });
                 let (row, id_of) = if by_key {

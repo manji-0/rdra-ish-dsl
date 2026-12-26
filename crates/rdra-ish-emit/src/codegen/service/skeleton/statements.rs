@@ -24,6 +24,8 @@ pub(super) struct Statement {
 /// The statements of one entity's store.
 pub(super) struct Statements {
     pub load: Statement,
+    /// Loads a row its use case leaves as it is: `None` where `load` holds nothing more.
+    pub read: Option<Statement>,
     /// One per finder.
     pub finders: Vec<Statement>,
     pub all: Statement,
@@ -205,6 +207,24 @@ fn text(dialect: Dialect, i: usize) -> String {
     }
 }
 
+/// The lock of a row the use case only reads, the weakest there is: it stops a delete alone. The
+/// transaction is serializable, so it sees no change of the row.
+fn for_read(dialect: Dialect) -> &'static str {
+    match dialect {
+        Dialect::Postgres => " FOR KEY SHARE",
+        Dialect::Sqlite => "",
+    }
+}
+
+/// The lock of a row the use case may write: not `FOR UPDATE`, which also stops every insert of a
+/// row that refers to it.
+fn for_write(dialect: Dialect) -> &'static str {
+    match dialect {
+        Dialect::Postgres => " FOR NO KEY UPDATE",
+        Dialect::Sqlite => "",
+    }
+}
+
 fn for_update(dialect: Dialect) -> &'static str {
     match dialect {
         Dialect::Postgres => " FOR UPDATE",
@@ -282,7 +302,12 @@ pub(super) fn statements(
 
     let mut b = new();
     let at = by_id(&mut b);
-    let load = b.done(format!("{select} WHERE {at}{}", for_update(dialect)));
+    let load = b.done(format!("{select} WHERE {at}{}", for_write(dialect)));
+    let read = (e.read && dialect == Dialect::Postgres).then(|| {
+        let mut b = new();
+        let at = by_id(&mut b);
+        b.done(format!("{select} WHERE {at}{}", for_read(dialect)))
+    });
     let finders = (e.finders.iter())
         .map(|f| {
             let mut b = new();
@@ -291,7 +316,7 @@ pub(super) fn statements(
             b.done(format!(
                 "{select} WHERE {} = {at}{ordered}{}",
                 c.name,
-                for_update(dialect)
+                for_read(dialect)
             ))
         })
         .collect();
@@ -384,6 +409,7 @@ pub(super) fn statements(
 
     Statements {
         load,
+        read,
         finders,
         all: new().done(format!("{select}{ordered}")),
         insert,

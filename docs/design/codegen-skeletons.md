@@ -34,12 +34,18 @@ it (`nextId`), in the same transaction. Where ids are all an action leaves open,
 complete as `codegen` writes it, and is there for a refusal or an id of your own.
 
 A store has only the operations some use case calls, besides `load`, `all` and `insert`: a
-lookup by a column exists because a condition ranges over the rows linked by it. A write
+lookup by a column exists because a condition ranges over the rows linked by it. `read` loads a row
+the use case neither writes, deletes nor marks, so that a store can hold it by a weaker lock than
+`load` does. A store may leave it out, and `load` runs instead: a default method in Rust, an optional
+member in TypeScript, an optional method the generated code looks for in Go. A write
 names the state the row must still be in, so a store that ignores it is a lost update, which
 the interleaved traces find.
 
 ## The choices
 
+- **Every action loads its rows in one order**, that of the entities in the module, whatever order its
+  function takes them in. Two calls that lock the same rows then wait for each other in turn, and
+  do not deadlock over them.
 - **Skeletons are files you own, one per action or entity.** `codegen --code` writes a file
   where there is none and never touches one that is there. The alternative, marked regions
   inside a generated file, makes every regeneration a merge.

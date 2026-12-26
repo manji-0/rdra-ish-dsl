@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- `codegen` prints the function of a `.many()` row, and `execute<UseCase>` stores it, where a use case
+  raises an event on the parent or runs on it in several transactions. It used to list the action
+  under "Use cases with no function" (`a condition on a comparison proposition`), so an order that
+  raises `OrderPlaced` could not store its lines. The traces no longer try a further row on a parent
+  that only an event or a run mark shows to be older than the call.
+
+### Changed
+
+- The generated PostgreSQL stores (`stores = "postgres"`) lock rows `FOR NO KEY UPDATE` where the use
+  case may write them, and `FOR KEY SHARE` where it only reads them, instead of `FOR UPDATE` for
+  both. Calls that read the same parent, such as orders of one product, no longer wait for each
+  other. The transaction stays `SERIALIZABLE`; if you lowered the isolation level in `db`, restore it.
+- `execute<UseCase>` loads its rows in the same order in every use case, so two that lock the same rows
+  do not deadlock over them.
+- The store of an entity that some use case only reads may have a method `read` (`read_<entity>`,
+  `Read`), which loads the row without the lock of a write. A store written by hand needs no change:
+  without it, `load` runs.
+
 ## v6.0.0 - 2026-12-26
 
 This is a major release. It completes domain code generation in TypeScript, Rust and Go. The

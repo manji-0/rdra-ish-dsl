@@ -99,24 +99,55 @@ fn print_store(domain: &DomainModel, e: &EntityStore<'_>, out: &mut String) {
         "Reads and writes the {} rows, inside the transaction it was given to.",
         e.port.entity
     )));
-    print_members(&store_name(domain, e), &store_members(e), out);
+    let ty = store_name(domain, e);
+    let read = e.read.then(|| {
+        let m = read_member(e);
+        format!("  /** {} */\n  {}\n", m.doc, signature(&m, "?"))
+    });
+    print_members(&ty, &store_members(e), read.as_deref(), out);
 }
 
-fn print_members(ty: &str, members: &[Member], out: &mut String) {
+/// A member of a store type; `mark` is `?` for one a store may leave out.
+fn signature(m: &Member, mark: &str) -> String {
+    let params: Vec<String> = (m.params.iter())
+        .map(|(n, ty)| format!("{n}: {ty}"))
+        .collect();
+    format!(
+        "{}{mark}: ({}) => Promise<Result<{}, E>>;",
+        m.name,
+        params.join(", "),
+        m.ok
+    )
+}
+
+/// `optional`: a member printed already, after the others.
+fn print_members(ty: &str, members: &[Member], optional: Option<&str>, out: &mut String) {
     out.push_str(&format!("export type {ty}<E> = Readonly<{{\n"));
     for m in members {
-        let params: Vec<String> = (m.params.iter())
-            .map(|(n, ty)| format!("{n}: {ty}"))
-            .collect();
-        out.push_str(&format!(
-            "  /** {} */\n  {}: ({}) => Promise<Result<{}, E>>;\n",
-            m.doc,
-            m.name,
-            params.join(", "),
-            m.ok
-        ));
+        out.push_str(&format!("  /** {} */\n  {}\n", m.doc, signature(m, "")));
     }
+    out.push_str(optional.unwrap_or_default());
     out.push_str("}>;\n\n");
+}
+
+/// The member of the store of `e` that loads a row its use case leaves as it is. A store may
+/// leave it out.
+pub(super) fn read_member(e: &EntityStore<'_>) -> Member {
+    Member::new(
+        &super::read_doc("null", "`load`"),
+        "read",
+        &[("id", e.port.key.ty.clone())],
+        &format!("{} | null", e.port.ty),
+    )
+}
+
+/// The call that loads the row with the id `at` of the store at `store`.
+fn load_call(store: &str, at: &str, writes: bool) -> String {
+    if writes {
+        format!("{store}.load({at})")
+    } else {
+        format!("({store}.read?.({at}) ?? {store}.load({at}))")
+    }
 }
 
 /// The members of the store of `e`.
@@ -194,7 +225,7 @@ fn print_runs(domain: &DomainModel, runs: &str, out: &mut String) {
     out.push_str(&doc1(
         "Keeps the run marks of the use cases split into transactions, and the events raised.",
     ));
-    print_members(runs, &run_members(domain), out);
+    print_members(runs, &run_members(domain), None, out);
 }
 
 /// The members of `RunStore`.
@@ -251,11 +282,10 @@ fn print_helpers(domain: &DomainModel, service: &Service<'_>, stores: &str, out:
     for e in &service.entities {
         // As its state, and as the flat row, where a core reads the row and does not move it.
         for ty in e.domain_type().into_iter().chain([&e.port.ty]) {
-            let loaded = (service.actions.iter())
-                .flat_map(|a| &a.fns[0].rows)
-                .any(|r| r.entity == e.port.entity && e.loaded_as(&r.ty) == ty);
-            if loaded {
-                print_loader(e, ty, stores, out);
+            for writes in [true, false] {
+                if service.loaded(e, ty, writes) {
+                    print_loader(e, ty, writes, stores, out);
+                }
             }
         }
     }
@@ -312,8 +342,13 @@ fn print_helpers(domain: &DomainModel, service: &Service<'_>, stores: &str, out:
     }
 }
 
-/// `$load<Type>`: a row of `e` as a value of `ty`, its state type or its flat row.
-fn print_loader(e: &EntityStore<'_>, ty: &str, stores: &str, out: &mut String) {
+/// `$load<Type>`, or `$read<Type>` for a row its use case leaves as it is.
+fn loader(ty: &str, writes: bool) -> String {
+    format!("${}{ty}", if writes { "load" } else { "read" })
+}
+
+/// [`loader`]: a row of `e` as a value of `ty`, its state type or its flat row.
+fn print_loader(e: &EntityStore<'_>, ty: &str, writes: bool, stores: &str, out: &mut String) {
     let (id, entity) = (&e.port.key.ty, &e.port.entity);
     let text = if e.port.key.column().is_some() {
         "String(id)".to_string()
@@ -328,8 +363,9 @@ fn print_loader(e: &EntityStore<'_>, ty: &str, stores: &str, out: &mut String) {
         "  return { ok: true, value: row.value };\n".to_string()
     };
     out.push_str(&format!(
-        "async function $load{ty}<E>(stores: {stores}<E>, id: {id}, usecase: string): Promise<Result<{ty}, NotFound | StoreFailed>> {{\n  const row = await stores.{}.load(id);\n  if (!row.ok) {{\n    return $storeFailed(usecase, row.error);\n  }}\n  if (row.value === null) {{\n    return {{ ok: false, error: {{ kind: \"NotFound\", usecase, entity: {}, id: {text} }} }};\n  }}\n{value}}}\n\n",
-        member(entity),
+        "async function {}<E>(stores: {stores}<E>, id: {id}, usecase: string): Promise<Result<{ty}, NotFound | StoreFailed>> {{\n  const row = await {};\n  if (!row.ok) {{\n    return $storeFailed(usecase, row.error);\n  }}\n  if (row.value === null) {{\n    return {{ ok: false, error: {{ kind: \"NotFound\", usecase, entity: {}, id: {text} }} }};\n  }}\n{value}}}\n\n",
+        loader(ty, writes),
+        load_call(&format!("stores.{}", member(entity)), "id", writes),
         string_literal(entity),
     ));
 }
@@ -635,10 +671,12 @@ fn prepare_body(
             .find(|e| e.port.entity == of)
             .expect("the port names every entity of its methods")
     };
-    for ((r, name), arg) in first.rows.iter().zip(&rows).zip(&names) {
+    for i in a.load_order(service) {
+        let (r, name, arg) = (&first.rows[i], &rows[i], &names[i]);
+        let e = entity(&r.entity);
         b.push_str(&format!(
-            "  const ${name} = await $load{}(stores, args.{arg}, {usecase});\n  if (!${name}.ok) {{\n    return ${name};\n  }}\n  const {name} = ${name}.value;\n",
-            entity(&r.entity).loaded_as(&r.ty)
+            "  const ${name} = await {}(stores, args.{arg}, {usecase});\n  if (!${name}.ok) {{\n    return ${name};\n  }}\n  const {name} = ${name}.value;\n",
+            loader(e.loaded_as(&r.ty), a.writes(service, e))
         ));
     }
     for (r, states) in a.sources.iter().enumerate() {
@@ -802,12 +840,12 @@ fn print_lists(
         ));
         for source in &l.sources {
             let (from, value, call) = match source {
-                Source::Key { from, value } => (from, value, "load".to_string()),
+                Source::Key { from, value } => (from, value, None),
                 Source::Column {
                     column,
                     from,
                     value,
-                } => (from, value, finder(column)),
+                } => (from, value, Some(finder(column))),
                 Source::All => unreachable!("a list loaded whole has no other source"),
             };
             let (place, mut indent) = match from {
@@ -826,8 +864,12 @@ fn print_lists(
                 b.push_str(&format!("{indent}{{\n"));
             }
             indent.push_str("  ");
+            let call = match call {
+                Some(finder) => format!("{at}.{finder}({value_at})"),
+                None => load_call(&at, &value_at, a.writes(service, entity)),
+            };
             b.push_str(&format!(
-                "{indent}const found = await {at}.{call}({value_at});\n{indent}if (!found.ok) {{\n{indent}  return $storeFailed({usecase}, found.error);\n{indent}}}\n"
+                "{indent}const found = await {call};\n{indent}if (!found.ok) {{\n{indent}  return $storeFailed({usecase}, found.error);\n{indent}}}\n"
             ));
             if matches!(source, Source::Key { .. }) {
                 b.push_str(&format!(
