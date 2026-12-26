@@ -28,15 +28,21 @@
 
 ### Changed
 
-- The generated PostgreSQL stores (`stores = "postgres"`) lock rows `FOR NO KEY UPDATE` where the use
-  case may write them, and `FOR KEY SHARE` where it only reads them, instead of `FOR UPDATE` for
-  both. Calls that read the same parent, such as orders of one product, no longer wait for each
-  other. The transaction stays `SERIALIZABLE`; if you lowered the isolation level in `db`, restore it.
+- The generated PostgreSQL stores (`stores = "postgres"`) keep the model's conditions at
+  `READ COMMITTED`, and a new `db` begins its transactions so instead of `SERIALIZABLE`. Calls on the same
+  rows wait for each other and no longer fail with `40001`. The stores lock rows `FOR NO KEY UPDATE`
+  where the use case may write them, `FOR SHARE` where it only reads them, and `FOR UPDATE` where a
+  condition says that a row has no such child, or at most so many. Calls that only read the same parent
+  no longer wait for each other. A `db` you have is yours and stays `SERIALIZABLE`, which is still
+  right. To move it, run `codegen --code` first and then change the level in it.
 - `execute<UseCase>` loads its rows in the same order in every use case, so two that lock the same rows
   do not deadlock over them.
 - The store of an entity that some use case only reads may have a method `read` (`read_<entity>`,
   `Read`), which loads the row without the lock of a write. A store written by hand needs no change:
   without it, `load` runs.
+- The store of an entity may have a method `hold` (`hold_<entity>`, `Hold`), which keeps rows from
+  being added below a row while a condition counts on their number. A store written by hand needs it
+  only where its transactions run below `SERIALIZABLE`.
 
 ### Fixed
 

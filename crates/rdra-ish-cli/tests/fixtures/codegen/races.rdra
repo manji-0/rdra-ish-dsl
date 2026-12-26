@@ -1,0 +1,26 @@
+// Fixture of tests/codegen_stores.rs: calls that each pass alone and must not both pass. One
+// condition reads a column of a row its use case leaves as it is, and one says that a room has no
+// booking yet, which no lock on the bookings found can keep true.
+entity Room "R" {
+  id: Int @pk
+  open: Bool @default(true)
+}
+entity Booking "B" {
+  id: Int @pk
+  status: Enum(held, dropped) @default(held)
+}
+relate(Booking, Room, N:1)
+usecase Book "Book"
+usecase Shut "Shut"
+usecase Drop "Drop"
+usecase Purge "Purge"
+creates(Book, Booking)
+sets(Shut, Room.open == false)
+transitions(Drop, Booking.status, held -> dropped)
+deletes(Purge, Booking)
+condition Free "an open room nobody holds"
+holds(Free, Room.open == true).none(Booking.status == held)
+applies_to(Free, Book)
+condition Dropped "dropped"
+holds(Dropped, Booking.status == dropped)
+applies_to(Dropped, Purge)

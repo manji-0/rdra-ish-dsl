@@ -747,8 +747,8 @@ fn go_memory_stores_pass_as_written() {
     memory_stores_pass_as_written(&GO, "", &MORE);
 }
 
-/// The PostgreSQL stores hold a row a use case writes against other writes, and a row it only
-/// reads against a delete alone.
+/// The PostgreSQL stores hold a row a use case writes against every other use of it, and a row it
+/// only reads against a change alone.
 #[test]
 fn postgres_stores_lock_a_read_row_less_than_a_written_one() {
     for lang in [&TS, &RUST, &GO] {
@@ -766,10 +766,44 @@ fn postgres_stores_lock_a_read_row_less_than_a_written_one() {
         // Place reads the product and Stop writes it; Mail reads the order and Close writes it.
         for table in ["Product", "Order"] {
             assert_eq!(locks(table, " FOR NO KEY UPDATE"), 1, "{table}: {stores}");
-            assert_eq!(locks(table, " FOR KEY SHARE"), 1, "{table}: {stores}");
+            assert_eq!(locks(table, " FOR SHARE"), 1, "{table}: {stores}");
         }
         // No use case loads a note but to write it.
-        assert_eq!(locks("Note", " FOR KEY SHARE"), 0, "{stores}");
+        assert_eq!(locks("Note", " FOR SHARE"), 0, "{stores}");
+    }
+}
+
+/// Where a condition says that a room has no booking yet, the PostgreSQL stores hold the room, and
+/// `db` needs no isolation level above `READ COMMITTED`.
+#[test]
+fn postgres_stores_hold_the_parent_of_rows_a_condition_finds_absent() {
+    for (lang, hold) in [
+        (&TS, "room.hold?."),
+        (&RUST, "hold_room("),
+        (&GO, "svcHoldRoom("),
+    ] {
+        let dir = project("holds", lang, "stores = \"postgres\"\n");
+        std::fs::copy(
+            fixtures().join("../races.rdra"),
+            dir.join("model/shop.rdra"),
+        )
+        .unwrap();
+        generate(&dir);
+        let read = |file: &str| {
+            let path = dir.join(format!("src/svc/{file}.{}", lang.ext));
+            std::fs::read_to_string(path).unwrap()
+        };
+        let stores = read("stores");
+        let held: Vec<&str> = stores
+            .lines()
+            .filter(|l| l.contains(" FOR UPDATE"))
+            .collect();
+        assert_eq!(held.len(), 1, "{stores}");
+        assert!(held[0].contains(r#"FROM "Room" WHERE "id" = "#), "{stores}");
+        let path = lang.paths.split('"').nth(1).unwrap();
+        let domain = std::fs::read_to_string(dir.join("model").join(path)).unwrap();
+        assert!(domain.contains(hold), "{domain}");
+        assert!(!read("db").to_lowercase().contains("serializable"));
     }
 }
 

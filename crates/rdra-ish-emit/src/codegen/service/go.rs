@@ -88,6 +88,17 @@ fn reader(e: &EntityStore<'_>) -> String {
     format!("svcReadStored{}", type_ident(&e.port.entity))
 }
 
+/// The function that keeps rows from being added below a row of `e`.
+fn holder(e: &EntityStore<'_>) -> String {
+    format!("svcHold{}", type_ident(&e.port.entity))
+}
+
+/// The lines that hold the row with the id `at` of the store at `store`.
+fn hold_call(e: &EntityStore<'_>, store: &str, at: &str, failed: &str, tab: &str) -> String {
+    let hold = holder(e);
+    format!("{tab}if err := {hold}(ctx, {store}, {at}); err != nil {{\n{tab}\t{failed}\n{tab}}}")
+}
+
 /// The call that loads the row with the id `at` of the store at `store`.
 fn load_call(e: &EntityStore<'_>, store: &str, at: &str, writes: bool) -> String {
     if writes {
@@ -197,12 +208,11 @@ impl Cx<'_> {
                 "Each method's error is the store's own, when the store fails.".to_string(),
             ]
             .into_iter()
-            .chain(e.read.then(|| {
-                let m = self.read_member(e);
+            .chain(self.locking_members(e).iter().map(|m| {
                 format!(
                     "A store may also have {}{}. {}",
                     m.name,
-                    signature(&m),
+                    signature(m),
                     m.doc
                 )
             }))
@@ -212,9 +222,21 @@ impl Cx<'_> {
         print_members(&ty, &self.store_members(e), out);
     }
 
-    /// The method a store of `e` may have besides those: it loads a row its use case leaves as
-    /// it is.
-    pub(super) fn read_member(&self, e: &EntityStore<'_>) -> Member {
+    /// The methods a store of `e` may have besides [`Self::store_members`].
+    pub(super) fn locking_members(&self, e: &EntityStore<'_>) -> Vec<Member> {
+        let read = e.read.then(|| self.read_member(e));
+        let hold = e.hold.then(|| self.hold_member(e));
+        read.into_iter().chain(hold).collect()
+    }
+
+    /// It keeps rows from being added below a row.
+    fn hold_member(&self, e: &EntityStore<'_>) -> Member {
+        let id = [("id", e.port.key.ty.clone())];
+        Member::new(&super::HOLD_DOC.replace('`', ""), "Hold", &id, "")
+    }
+
+    /// It loads a row its use case leaves as it is.
+    fn read_member(&self, e: &EntityStore<'_>) -> Member {
         Member::new(
             &super::read_doc("nil", "Load").replace('`', ""),
             "Read",
@@ -372,6 +394,15 @@ impl Cx<'_> {
                     self.store_name(e),
                     e.port.key.ty,
                     e.port.ty
+                ));
+            }
+            if e.hold {
+                let sig = signature(&self.hold_member(e));
+                out.push_str(&format!(
+                    "// {0} keeps rows from being added below a row.\nfunc {0}(ctx context.Context, store {1}, id {2}) error {{\n\tif h, ok := store.(interface {{\n\t\tHold{sig}\n\t}}); ok {{\n\t\treturn h.Hold(ctx, id)\n\t}}\n\treturn nil\n}}\n\n",
+                    holder(e),
+                    self.store_name(e),
+                    e.port.key.ty
                 ));
             }
             let types = || (e.domain_type().into_iter()).chain([&e.port.ty]);
@@ -801,9 +832,16 @@ impl Cx<'_> {
         let row = |r: usize| free(&format!("row{}", r + 1), taken);
         let list = |l: usize| free(&format!("list{}", l + 1), taken);
         let core = core(self.domain, a);
+        let holds = a.holds(&self.service);
         for r in a.load_order(&self.service) {
             let decl = &first.rows[r];
             let e = self.entity(&decl.entity);
+            if holds.rows[r] {
+                let store = format!("{stores}.{}()", member(&decl.entity));
+                let id = local(&m.rows[r].name);
+                b.push_str(&hold_call(e, &store, &id, &store_failed, "\t"));
+                b.push('\n');
+            }
             let load = loader(e.loaded_as(&decl.ty), a.writes(&self.service, e));
             b.push_str(&format!(
                 "\t{}, err := {load}(ctx, {stores}, {}, {usecase})\n\tif err != nil {{\n\t\treturn none, {fail}(err)\n\t}}\n",
@@ -833,7 +871,16 @@ impl Cx<'_> {
                 }
             }
         }
-        self.print_lists(a, stores, &at, &list, taken, &store_failed, &mut b);
+        self.print_lists(
+            a,
+            &holds.lists,
+            stores,
+            &at,
+            &list,
+            taken,
+            &store_failed,
+            &mut b,
+        );
 
         let given = free("given", taken);
         let mut fields: Vec<String> = Vec::new();
@@ -900,6 +947,7 @@ impl Cx<'_> {
     fn print_lists(
         &self,
         a: &ActionPlan<'_>,
+        holds: &[bool],
         stores: &str,
         at: &[String],
         list: &dyn Fn(usize) -> String,
@@ -943,6 +991,11 @@ impl Cx<'_> {
                 b.push_str(&format!(
                     "\t{name}, err := {store}.All(ctx)\n\tif err != nil {{\n\t\t{store_failed}\n\t}}\n"
                 ));
+                if holds[i] {
+                    let id = format!("row.{}", e.held_by().pascal);
+                    let hold = hold_call(e, &store, &id, store_failed, "\t\t");
+                    b.push_str(&format!("\tfor _, row := range {name} {{\n{hold}\n\t}}\n"));
+                }
                 continue;
             }
             let once = matches!(
@@ -995,10 +1048,20 @@ impl Cx<'_> {
                     Some(finder) => format!("{store}.{finder}(ctx, {value_at})"),
                     None => load_call(e, &store, &value_at, a.writes(&self.service, e)),
                 };
+                let by_key = matches!(source, Source::Key { .. });
+                if holds[i] && by_key {
+                    lines.push(hold_call(e, &store, &value_at, store_failed, &tab));
+                }
                 lines.push(format!(
                     "{tab}found, err := {call}\n{tab}if err != nil {{\n{tab}\t{store_failed}\n{tab}}}"
                 ));
-                let by_key = matches!(source, Source::Key { .. });
+                if holds[i] && !by_key {
+                    let id = format!("row.{}", e.held_by().pascal);
+                    let hold = hold_call(e, &store, &id, store_failed, &format!("{tab}\t"));
+                    lines.push(format!(
+                        "{tab}for _, row := range found {{\n{hold}\n{tab}}}"
+                    ));
+                }
                 let (row, id_of) = if by_key {
                     ("*found", "found")
                 } else {

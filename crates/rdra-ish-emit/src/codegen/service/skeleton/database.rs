@@ -237,18 +237,35 @@ impl TypeScript<'_> {
                 given(read_only, None)
             ));
         }
-        for (f, s) in e.finders.iter().zip(&sql.finders) {
+        if let Some(hold) = &sql.hold {
             out.push_str(&format!(
-                "  {}: (value) => run(tx, {}, (rows) => rows.map({read})),\n",
-                super::super::ts::finder(&f.wire),
-                given(s, Some(f))
+                "  hold: (id) => run(tx, {}, () => undefined),\n",
+                given(hold, None)
             ));
         }
-        out.push_str(&format!(
-            "  all: () => run(tx, {}, (rows) => rows.map({read})),\n  insert: (row) => run(tx, {}, wrote),\n",
-            given(&sql.all, None),
-            given(&sql.insert, None)
-        ));
+        let every = |name: &str, param: &str, s: &Statement, value: Option<&Field>| {
+            let found = format!("run(tx, {}, (rows) => rows.map({read}))", given(s, value));
+            match &s.before {
+                None => format!("  {name}: ({param}) => {found},\n"),
+                Some(lock) => format!(
+                    "  {name}: async ({param}) => {{\n    const locked = await run(tx, {}, [], () => undefined);\n    return locked.ok ? {found} : locked;\n  }},\n",
+                    ts_sql(lock)
+                ),
+            }
+        };
+        for (f, s) in e.finders.iter().zip(&sql.finders) {
+            let name = super::super::ts::finder(&f.wire);
+            out.push_str(&every(&name, "value", s, Some(f)));
+        }
+        out.push_str(&every("all", "", &sql.all, None));
+        out.push_str(&match &sql.reused {
+            None => format!("  insert: (row) => run(tx, {}, wrote),\n", given(&sql.insert, None)),
+            Some(reused) => format!(
+                "  insert: async (row) => {{\n    const inserted = await run(tx, {}, wrote);\n    if (!inserted.ok || !inserted.value) {{\n      return inserted;\n    }}\n    // The insert may have waited for a call that deleted the row of this id.\n    const reused = await run(tx, {}, wrote);\n    return reused.ok ? {{ ok: true, value: !reused.value }} : reused;\n  }},\n",
+                given(&sql.insert, None),
+                given(reused, None)
+            ),
+        });
         if e.numbers {
             let id = FieldType::Id(e.port.key.ty.clone());
             out.push_str(&format!(
@@ -459,7 +476,8 @@ const conflict = (error: unknown): boolean =>
   typeof error === "object" && error !== null && "code" in error && (error.code === "40001" || error.code === "40P01");
 
 const over = (pool: Pool): @Db<DbError> => ({
-  // `body` runs again, up to seven times, when its transaction conflicts with another.
+  // The stores lock what a condition reads, so READ COMMITTED is enough. `body` runs again, up to
+  // seven times, when its transaction and another wait for each other's rows.
   transaction: async (body) => {
     for (let run = 1; ; run++) {
       const client = await pool.connect();
@@ -475,7 +493,7 @@ const over = (pool: Pool): @Db<DbError> => ({
         },
       };
       try {
-        await client.query("BEGIN ISOLATION LEVEL SERIALIZABLE");
+        await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");
         const out = await body(stores(tx));
         if (out.ok) {
           if (failed !== undefined) {
@@ -720,9 +738,9 @@ impl Rust<'_> {
             ));
             let bodies = self.database_store(e, tables, &own, &format!("{read}_of"));
             let mut members = cx.store_members(e);
-            if bodies.len() > members.len() {
-                members.push(cx.read_member(e));
-            }
+            members.extend(cx.locking_members(e));
+            // SQLite has no lock of a row, so its stores leave those out.
+            members.truncate(bodies.len());
             out.push_str(&self.implemented(&d(&cx.store_name(e)), &members, &bodies));
         }
         if self.domain.keeps_runs() {
@@ -767,14 +785,25 @@ impl Rust<'_> {
                 .collect();
             Self::query(&s.sql, &cells)
         };
-        let rows = |s: &Statement| format!("        let rows = {};\n", given(s));
+        let rows = |s: &Statement| {
+            let lock = s.before.as_ref().map(|lock| Self::query(lock, &[]));
+            let lock = lock.map_or(String::new(), |lock| format!("        {lock};\n"));
+            format!("{lock}        let rows = {};\n", given(s))
+        };
         let one = |s: &Statement| format!("{}        Ok(read(rows, {read})?.pop())\n", rows(s));
         let mut out = vec![one(&sql.load)];
         for s in sql.finders.iter().chain([&sql.all]) {
             out.push(format!("{}        read(rows, {read})\n", rows(s)));
         }
         let wrote = "        Ok(!rows.is_empty())\n";
-        out.push(format!("{}{wrote}", rows(&sql.insert)));
+        out.push(match &sql.reused {
+            None => format!("{}{wrote}", rows(&sql.insert)),
+            Some(reused) => format!(
+                "{}        if rows.is_empty() {{\n            return Ok(false);\n        }}\n        // The insert may have waited for a call that deleted the row of this id.\n{}        Ok(rows.is_empty())\n",
+                rows(&sql.insert),
+                rows(reused)
+            ),
+        });
         if e.numbers {
             out.push(format!(
                 "        let rows = {};\n        Ok(read(rows, Cells::value)?.remove(0))\n",
@@ -792,6 +821,8 @@ impl Rust<'_> {
             ));
         }
         out.extend(sql.read.iter().map(one));
+        let hold = sql.hold.iter().map(given);
+        out.extend(hold.map(|held| format!("        {held};\n        Ok(())\n")));
         out
     }
 
@@ -947,8 +978,8 @@ fn read<T>(
 const RS_POSTGRES_USE: &str =
     "use postgres::types::ToSql;\nuse postgres::{Client, IsolationLevel, NoTls, Transaction};\n";
 
-const RS_POSTGRES: &str = r#"/// What the database fails with. A `postgres::Error` whose `code` is `T_R_SERIALIZATION_FAILURE` or
-/// `T_R_DEADLOCK_DETECTED` says that another transaction was in the way: run the call again.
+const RS_POSTGRES: &str = r#"/// What the database fails with. A `postgres::Error` whose `code` is `T_R_DEADLOCK_DETECTED` says
+/// that the transaction and another waited for each other's rows: run the call again.
 pub type DbError = Box<dyn std::error::Error + Send + Sync>;
 
 /// A transaction. Dropping it rolls it back.
@@ -994,9 +1025,10 @@ impl Database {
 impl @Db for Database {
     type Tx<'t> = Tx<'t>;
 
+    /// The stores lock what a condition reads, so `READ COMMITTED` is enough.
     fn begin(&mut self) -> Result<Tx<'_>, DbError> {
         let tx = self.0.build_transaction();
-        Ok(Tx(tx.isolation_level(IsolationLevel::Serializable).start()?))
+        Ok(Tx(tx.isolation_level(IsolationLevel::ReadCommitted).start()?))
     }
 }
 "#;
@@ -1297,7 +1329,7 @@ impl Go<'_> {
             out.push_str(
                 &(cx.store_members(e)
                     .iter()
-                    .chain([&cx.read_member(e)])
+                    .chain(&cx.locking_members(e))
                     .zip(&bodies))
                 .map(|(m, body)| method(&ty, m, body))
                 .collect::<String>(),
@@ -1360,15 +1392,28 @@ impl Go<'_> {
             )
         };
         let mut out = vec![one(&sql.load)];
+        let every = |s: &Statement, value: Option<&Field>| {
+            let lock = s.before.as_ref().map_or(String::new(), |lock| {
+                format!(
+                    "\tif _, err := {}; err != nil {{\n\t\treturn nil, err\n\t}}\n",
+                    Self::query(lock, &[])
+                )
+            });
+            format!("{lock}\treturn read({read})({})\n", given(s, value))
+        };
         for (f, s) in e.finders.iter().zip(&sql.finders) {
-            out.push(format!("\treturn read({read})({})\n", given(s, Some(f))));
+            out.push(every(s, Some(f)));
         }
-        out.push(format!(
-            "\treturn read({read})({})\n",
-            given(&sql.all, None)
-        ));
+        out.push(every(&sql.all, None));
         let wrote = |s: &Statement| format!("\treturn wrote({})\n", given(s, None));
-        out.push(wrote(&sql.insert));
+        out.push(match &sql.reused {
+            None => wrote(&sql.insert),
+            Some(reused) => format!(
+                "\tinserted, err := wrote({})\n\tif err != nil || !inserted {{\n\t\treturn false, err\n\t}}\n\t// The insert may have waited for a call that deleted the row of this id.\n\treused, err := wrote({})\n\treturn err == nil && !reused, err\n",
+                given(&sql.insert, None),
+                given(reused, None)
+            ),
+        });
         if e.numbers {
             let id = d(&e.port.key.ty);
             out.push(format!(
@@ -1393,6 +1438,8 @@ impl Go<'_> {
             ));
         }
         out.extend(sql.read.iter().map(one));
+        let hold = sql.hold.iter().map(|s| given(s, None));
+        out.extend(hold.map(|held| format!("\t_, err := {held}\n\treturn err\n")));
         out
     }
 
@@ -1650,8 +1697,9 @@ func Open(url string) (Database, error) {
 }
 
 // Transaction runs body in one transaction: commits when it returns nil, and rolls back when it
-// returns an error, which it returns, or panics. It runs body again, up to seven times,
-// when PostgreSQL ends the transaction for a conflict with another or a deadlock.
+// returns an error, which it returns, or panics. The stores lock what a condition reads, so READ
+// COMMITTED is enough. It runs body again, up to seven times, when the transaction and another wait
+// for each other's rows.
 func (d Database) Transaction(ctx context.Context, body func(ctx context.Context, stores @Stores) error) error {
 	for run := 1; ; run++ {
 		err := d.once(ctx, body)
@@ -1664,7 +1712,7 @@ func (d Database) Transaction(ctx context.Context, body func(ctx context.Context
 }
 
 func (d Database) once(ctx context.Context, body func(ctx context.Context, stores @Stores) error) error {
-	tx, err := d.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+	tx, err := d.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return err
 	}

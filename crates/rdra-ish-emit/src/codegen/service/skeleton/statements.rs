@@ -17,6 +17,8 @@ pub(super) enum Param {
 }
 
 pub(super) struct Statement {
+    /// One that runs first and takes no parameter.
+    pub before: Option<String>,
     pub sql: String,
     pub params: Vec<Param>,
 }
@@ -26,10 +28,15 @@ pub(super) struct Statements {
     pub load: Statement,
     /// Loads a row its use case leaves as it is: `None` where `load` holds nothing more.
     pub read: Option<Statement>,
+    /// Keeps rows from being added below a row: `None` where nothing needs it.
+    pub hold: Option<Statement>,
     /// One per finder.
     pub finders: Vec<Statement>,
     pub all: Statement,
     pub insert: Statement,
+    /// Finds the id of the row just inserted among the deleted ones. `insert` waits for a call that
+    /// is deleting its row, and saw the deleted ids as they were before.
+    pub reused: Option<Statement>,
     /// Of the ids the store numbers: the next one, as text.
     pub next_id: String,
     pub update: Statement,
@@ -207,13 +214,20 @@ fn text(dialect: Dialect, i: usize) -> String {
     }
 }
 
-/// The lock of a row the use case only reads, the weakest there is: it stops a delete alone. The
-/// transaction is serializable, so it sees no change of the row.
+/// The lock of a row the use case only reads: it stops a change of the row, so that what the use
+/// case read of it holds when it commits, and no other reader.
 fn for_read(dialect: Dialect) -> &'static str {
     match dialect {
-        Dialect::Postgres => " FOR KEY SHARE",
+        Dialect::Postgres => " FOR SHARE",
         Dialect::Sqlite => "",
     }
+}
+
+/// Stops every other transaction that writes `table` or locks it so, but none that locks rows of
+/// it to read them. PostgreSQL alone needs it: SQLite's transactions run one at a time.
+fn lock_table(dialect: Dialect, table: &str) -> Option<String> {
+    (dialect == Dialect::Postgres)
+        .then(|| format!("LOCK TABLE {table} IN SHARE ROW EXCLUSIVE MODE"))
 }
 
 /// The lock of a row the use case may write: not `FOR UPDATE`, which also stops every insert of a
@@ -249,6 +263,7 @@ impl Builder {
 
     fn done(self, sql: String) -> Statement {
         Statement {
+            before: None,
             sql,
             params: self.params,
         }
@@ -308,16 +323,29 @@ pub(super) fn statements(
         let at = by_id(&mut b);
         b.done(format!("{select} WHERE {at}{}", for_read(dialect)))
     });
+    let hold = (e.hold && dialect == Dialect::Postgres).then(|| {
+        let mut b = new();
+        let at = by_id(&mut b);
+        b.done(format!(
+            "SELECT '1' FROM {name} WHERE {at}{}",
+            for_update(dialect)
+        ))
+    });
     let finders = (e.finders.iter())
         .map(|f| {
             let mut b = new();
             let c = of(&f.wire);
             let at = b.bind(Param::Value, &c.write);
-            b.done(format!(
+            let found = b.done(format!(
                 "{select} WHERE {} = {at}{ordered}{}",
                 c.name,
                 for_read(dialect)
-            ))
+            ));
+            let guarded = e.guarded.contains(&f.wire);
+            Statement {
+                before: guarded.then(|| lock_table(dialect, name)).flatten(),
+                ..found
+            }
         })
         .collect();
 
@@ -328,8 +356,8 @@ pub(super) fn statements(
         .collect();
     let values = values.join(", ");
     let entity = literal(&e.port.entity);
-    let source = if e.delete {
-        let buried: Vec<String> = (own_ids(own, key.len()).into_iter().enumerate())
+    let buried = |b: &mut Builder| -> String {
+        let same: Vec<String> = (own_ids(own, key.len()).into_iter().enumerate())
             .map(|(i, column)| match key.get(i) {
                 Some(k) => {
                     let write = text_of(dialect);
@@ -342,9 +370,18 @@ pub(super) fn statements(
             })
             .collect();
         format!(
-            "SELECT {values} WHERE NOT EXISTS (SELECT 1 FROM rdra_deleted WHERE entity = {entity} AND {})",
-            buried.join(" AND ")
+            "FROM rdra_deleted WHERE entity = {entity} AND {}",
+            same.join(" AND ")
         )
+    };
+    let reused = (e.delete && dialect == Dialect::Postgres).then(|| {
+        let mut b = new();
+        let buried = buried(&mut b);
+        b.done(format!("SELECT '1' {buried}"))
+    });
+    let source = if e.delete {
+        let buried = buried(&mut b);
+        format!("SELECT {values} WHERE NOT EXISTS (SELECT 1 {buried})")
     } else {
         format!("VALUES ({values})")
     };
@@ -410,9 +447,14 @@ pub(super) fn statements(
     Statements {
         load,
         read,
+        hold,
         finders,
-        all: new().done(format!("{select}{ordered}")),
+        all: Statement {
+            before: e.whole.then(|| lock_table(dialect, name)).flatten(),
+            ..new().done(format!("{select}{ordered}"))
+        },
         insert,
+        reused,
         next_id: next_id(domain, dialect, name, of(&key[0].wire), sequence, e),
         update,
         delete,

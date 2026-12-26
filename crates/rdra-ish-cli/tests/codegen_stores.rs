@@ -18,7 +18,7 @@ use output::text_slashed;
 mod tools;
 use tools::{found_or_skip, tools, CODEGEN};
 
-const MODELS: [&str; 7] = [
+const MODELS: [&str; 8] = [
     "skeletons/shop",
     "composite_key",
     "nullable_enum_bool",
@@ -26,6 +26,7 @@ const MODELS: [&str; 7] = [
     "three_steps",
     "many",
     "many_events",
+    "races",
 ];
 
 const TS: &str = r#"
@@ -88,7 +89,11 @@ fn project(model: &str, stores: &str, languages: &[&str]) -> PathBuf {
     ] {
         for file in std::fs::read_dir(from).unwrap().map(|f| f.unwrap().path()) {
             let name = file.file_name().unwrap().to_str().unwrap();
-            if file.is_file() && !name.starts_with("main.") && !name.starts_with("raw.") {
+            if file.is_file()
+                && !name.starts_with("main.")
+                && !name.starts_with("raw.")
+                && name != "races.go"
+            {
                 std::fs::copy(&file, dir.join(name)).unwrap();
             }
         }
@@ -183,6 +188,9 @@ fn pass_as_written(stores: &str) {
         if i == 0 {
             runs_over_the_exported_schema(&dir, stores);
         }
+        if *model == "races" && stores == "postgres" {
+            calls_side_by_side_keep_the_conditions(&dir);
+        }
     }
 }
 
@@ -203,20 +211,7 @@ fn runs_over_the_exported_schema(dir: &Path, stores: &str) {
     copy("stores/main.go", "src/go/cmd/main.go");
     copy(&format!("stores/{stores}/raw.ts"), "src/ts/raw.ts");
     copy(&format!("stores/{stores}/raw.rs"), "src/bin/shop/raw.rs");
-    run(
-        dir,
-        env!("CARGO_BIN_EXE_rdra-ish"),
-        &[
-            "export",
-            "--kind",
-            "sql",
-            "--dialect",
-            stores,
-            "model",
-            "-o",
-            "schema.sql",
-        ],
-    );
+    export_schema(dir, stores);
     run(dir, "tsc", &[]);
 
     let expected = "placed 1 2 3 4 5 6 7 8 9 10 11 12\n\
@@ -234,6 +229,27 @@ fn runs_over_the_exported_schema(dir: &Path, stores: &str) {
         let args = [args, &[url.as_str(), before.as_str()]].concat();
         assert_eq!(run(dir, program, &args), expected, "{lang}");
     }
+}
+
+/// PostgreSQL runs the calls at `READ COMMITTED`: the locks of the stores alone keep what a
+/// condition read true until its call commits.
+fn calls_side_by_side_keep_the_conditions(dir: &Path) {
+    let main = dir.join("src/go/cmd/main.go");
+    std::fs::create_dir_all(main.parent().unwrap()).unwrap();
+    std::fs::copy(fixtures().join("stores/postgres/races.go"), main).unwrap();
+    export_schema(dir, "postgres");
+    let (url, before) = database(dir, "postgres", "races");
+    let said = run(dir, "go", &["run", "./src/go/cmd", "pgx", &url, &before]);
+    let expected = "first ok, second ok\n\
+                    first ok, second Rejected\n\
+                    first ok, second ok inserted false\n";
+    assert_eq!(said, expected);
+}
+
+fn export_schema(dir: &Path, stores: &str) {
+    let args = ["export", "--kind", "sql", "--dialect", stores, "model"];
+    let args = [&args[..], &["-o", "schema.sql"]].concat();
+    run(dir, env!("CARGO_BIN_EXE_rdra-ish"), &args);
 }
 
 /// An empty database for the program in `lang`, and the statement to run there first: a file, or
