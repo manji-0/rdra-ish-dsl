@@ -3,7 +3,10 @@
 // expect check: ok
 // expect verify: ok
 
-entity User "User" { id: Int @pk @generated(identity)  name: String }
+entity User "User" {
+  id: Int @pk @generated(identity)
+  name: String
+}
 
 entity Follow "Follow" {
   id: Int @pk @generated(identity)
