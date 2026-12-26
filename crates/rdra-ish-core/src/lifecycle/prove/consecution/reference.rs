@@ -5,7 +5,7 @@
 
 use std::collections::BTreeSet;
 
-use super::super::encode::{self, Enc, Frame, Unsupported};
+use super::super::encode::{Enc, Frame, Unsupported};
 use super::super::smt::Script;
 use super::super::{activate, initiation, run_each, violated_each, Asked};
 use super::super::{Candidate, Fall, Origin, Sat, Set, Solver, SolverError};
@@ -17,7 +17,7 @@ pub(in super::super) struct Rounds<'a> {
     pub cands: &'a [Candidate],
     pub wait: &'a [u8],
     pub initial: &'a Result<Script, Unsupported>,
-    pub steps: &'a [encode::Step],
+    pub steps: &'a [Script],
     pub joining: &'a [Script],
     pub breaks: &'a dyn Fn(usize, &Candidate) -> bool,
 }
@@ -52,7 +52,8 @@ pub(in super::super) fn check<S: Solver + Send>(
     Ok(())
 }
 
-fn houdini<'a, S: Solver + Send>(
+/// The rounds with nothing left out, on solvers that were just sent the preamble.
+pub(in super::super) fn houdini<'a, S: Solver + Send>(
     solvers: &mut [S],
     rounds: &Rounds<'a>,
 ) -> Result<Set<'a>, SolverError> {
@@ -93,7 +94,7 @@ fn houdini<'a, S: Solver + Send>(
                 }
                 // The set is asserted once for the step, so a candidate that falls here
                 // still stands for the step's other checks, on one solver or on several.
-                let mut scope = step.commands.clone();
+                let mut scope = step.clone();
                 let all: Vec<usize> = (0..cands.len()).filter(|k| set.contains(*k)).collect();
                 scope.append(&activate(cands, &all));
                 let answers =

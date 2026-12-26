@@ -153,7 +153,7 @@ pub(in crate::lifecycle::prove) fn step_faults(
     if twin.reduction().is_some() || start_choices(twin) > cap {
         return out;
     }
-    let enc = Enc { ts };
+    let enc = Enc::of(ts);
     let mut terms = Vec::with_capacity(kept.len());
     for (name, f) in kept {
         match enc.holds(f, Frame::Pre) {
@@ -261,7 +261,7 @@ pub(in crate::lifecycle::prove) fn step_faults(
 
 /// Each action of `ts` as the proof sent it, read against `twin` (`Prepared`).
 pub(super) fn prepared(ts: &TransitionSystem, twin: &TransitionSystem) -> Vec<Prepared> {
-    let enc = Enc { ts };
+    let enc = Enc::of(ts);
     ts.actions()
         .iter()
         .enumerate()
@@ -765,7 +765,7 @@ applies_to(Small, Drop)
             },
         });
         ts.plans = Default::default();
-        let terms = Enc { ts: &ts }.step_terms(&ts.actions()[pick]);
+        let terms = Enc::of(&ts).step_terms(&ts.actions()[pick]);
         assert!(!terms.loose.is_empty(), "the write is not encoded");
         let check = step_faults(&ts, &ts, MOVE_CAP, &[]);
         assert!(check.faults.is_empty(), "{:?}", check.faults);

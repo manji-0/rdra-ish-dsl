@@ -74,6 +74,14 @@
   being added below a row while a condition counts on their number. A store written by hand needs it
   only where its transactions run below `SERIALIZABLE`.
 
+- `verify` proves the parts of a model that share no entity in separate z3 contexts. Five samples
+  copied side by side into one model take about 20 s of CPU instead of 33 s, with the same output.
+  The verdicts do not change. A model of several parts may print fewer `lemma:` lines, because the
+  lemmas held back until a rule needs them now join only for that rule's part. The first run
+  proves each model again, since older stored proofs do not match (#992).
+- The closure check in `verify` picks up threads that other runs give back while it works. It used
+  to stay on the threads it found when it started (#993).
+
 ### Fixed
 
 - Rust and TypeScript code that writes a number to a primary key (`sets(Open, Ledger.id == 1)`)
