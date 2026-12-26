@@ -234,9 +234,10 @@ fn record_sets_effect(
             push_error(ctx, diags, pred.span.clone(), err);
             return true;
         }
-        Ok(Some((column, k))) => {
-            crate::analysis::constraint::report_leading_by(&pred.chain, ctx, diags);
-            let value = SetValue::Add(k);
+        Ok(Some((column, value))) => {
+            if value.source().is_none() {
+                crate::analysis::constraint::report_leading_by(&pred.chain, ctx, diags);
+            }
             push_column_effect(model, pred, origin, entity_key, column, value, guard, ctx);
             return true;
         }
@@ -278,7 +279,7 @@ fn record_sets_effect(
             );
             return true;
         }
-        SetValue::Copy(_) | SetValue::Add(_) => {}
+        SetValue::Copy(_) | SetValue::Add(_) | SetValue::AddColumn { .. } => {}
     }
     push_column_effect(model, pred, origin, entity_key, column, value, guard, ctx);
     true

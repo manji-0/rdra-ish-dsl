@@ -4,6 +4,17 @@
 
 ### Added
 
+- `sets(PlaceOrder, Product.stock == Product.stock - OrderLine.qty)`: the amount added to a column,
+  or taken from it, can be an `Int` column of another row, also one the use case creates. `verify`,
+  TLA+, z3 and the generated TypeScript, Rust and Go read it. The use case does not run where the
+  result leaves the Int range, and the generated function returns `Rejected`
+  ([Adding to a column](docs/language-reference.md#adding-to-a-column)).
+- `creates(PlaceOrder, OrderLine).many()` beside `updates(PlaceOrder, Product)`: each line updates
+  the product it has a key to. It was the error `UnsupportedMany`. A line that is refused, such as
+  one the stock does not cover, refuses the whole call. In `verify` another use case can write the
+  product between two lines, so a finding can be a state no call in one transaction gives; no
+  state is missed ([Calls of several rows](docs/state-derivation.md#several-rows)). The sample
+  `samples/formal-verification/order_stock.rdra` shows both.
 - `codegen --pbt` and `codegen --replay` cover a model whose entity has a primary key over several
   columns, as a junction table's, in TypeScript, Rust and Go. They refused the model before. The
   generated cases name such a row by every column of its key, and create a key again after its row
@@ -27,15 +38,21 @@
 
 ### Changed
 
-- The generated PostgreSQL stores (`stores = "postgres"`) lock rows `FOR NO KEY UPDATE` where the use
-  case may write them, and `FOR KEY SHARE` where it only reads them, instead of `FOR UPDATE` for
-  both. Calls that read the same parent, such as orders of one product, no longer wait for each
-  other. The transaction stays `SERIALIZABLE`; if you lowered the isolation level in `db`, restore it.
+- The generated PostgreSQL stores (`stores = "postgres"`) keep the model's conditions at
+  `READ COMMITTED`, and a new `db` begins its transactions so instead of `SERIALIZABLE`. Calls on the same
+  rows wait for each other and no longer fail with `40001`. The stores lock rows `FOR NO KEY UPDATE`
+  where the use case may write them, `FOR SHARE` where it only reads them, and `FOR UPDATE` where a
+  condition says that a row has no such child, or at most so many. Calls that only read the same parent
+  no longer wait for each other. A `db` you have is yours and stays `SERIALIZABLE`, which is still
+  right. To move it, run `codegen --code` first and then change the level in it.
 - `execute<UseCase>` loads its rows in the same order in every use case, so two that lock the same rows
   do not deadlock over them.
 - The store of an entity that some use case only reads may have a method `read` (`read_<entity>`,
   `Read`), which loads the row without the lock of a write. A store written by hand needs no change:
   without it, `load` runs.
+- The store of an entity may have a method `hold` (`hold_<entity>`, `Hold`), which keeps rows from
+  being added below a row while a condition counts on their number. A store written by hand needs it
+  only where its transactions run below `SERIALIZABLE`.
 
 ### Fixed
 

@@ -2143,6 +2143,47 @@ fn an_action_tells_the_rows_it_writes_from_those_it_reads() {
     for a in &service.actions {
         let of = |r: usize| a.fns[0].rows[r].entity.as_str();
         let loaded: Vec<&str> = a.load_order(&service).into_iter().map(of).collect();
-        assert!(loaded.is_sorted(), "{loaded:?}");
+        let place = |of: &str| ["Shelf", "Box", "Label"].iter().position(|e| *e == of);
+        assert!(loaded.is_sorted_by_key(|e| place(e)), "{loaded:?}");
     }
+}
+
+/// The rows whose children a condition needs to stay as many as they were: the parent of a list
+/// that may hold no such row, up to the row the action loads, and none for a list that has to hold
+/// one.
+#[test]
+fn an_action_holds_the_parents_of_rows_a_condition_finds_absent() {
+    let src = |condition: &str| {
+        format!(
+            "entity Room \"R\" {{ id: Int @pk  open: Bool @default(true) }}\n\
+             entity Booking \"B\" {{ id: Int @pk  status: Enum(held, dropped) @default(held) }}\n\
+             relate(Booking, Room, N:1)\n\
+             usecase Book \"B\"\ncreates(Book, Booking)\n\
+             usecase Drop \"D\"\ntransitions(Drop, Booking.status, held -> dropped)\n\
+             usecase Shut \"S\"\nsets(Shut, Room.open == false)\n\
+             condition Free \"F\"\nholds(Free, Room.open == true).{condition}\n\
+             applies_to(Free, Book)\n"
+        )
+    };
+    let held = |src: &str| -> Vec<String> {
+        let domain = build_with(&model_from(src), Some(CAPS), true, &|_| None).expect("builds");
+        let service = super::service::service(&domain).expect("a service");
+        let held = service.entities.iter().filter(|e| e.hold);
+        held.map(|e| e.port.entity.clone()).collect()
+    };
+    assert_eq!(held(&src("none(Booking.status == held)")), ["Room"]);
+    assert!(held(&src("has(Booking.status == held)")).is_empty());
+    // The client is not among the rows of the call: its key is a column of one.
+    let along = "entity Client \"C\" { id: Int @pk }\n\
+                 entity Ask \"A\" { id: Int @pk  status: Enum(new, refused) @default(new) }\n\
+                 entity Grant \"G\" { id: Int @pk  status: Enum(given, ended) @default(given) }\n\
+                 relate(Ask, Client, N:1)\nrelate(Grant, Client, N:1)\n\
+                 usecase Start \"S\"\ncreates(Start, Ask)\n\
+                 usecase Give \"G\"\ncreates(Give, Grant)\n\
+                 usecase End \"E\"\ntransitions(End, Grant.status, given -> ended)\n\
+                 usecase Refuse \"R\"\ntransitions(Refuse, Ask.status, new -> refused)\n\
+                 condition Ungranted \"U\"\n\
+                 holds(Ungranted, Ask.status == new).along(Ask, Client, Grant).none(Grant.status == given)\n\
+                 applies_to(Ungranted, Refuse)\n";
+    assert_eq!(held(along), ["Client"]);
 }

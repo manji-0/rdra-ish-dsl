@@ -2,9 +2,7 @@
 
 use anyhow::Result;
 use rdra_ish_core::analysis::condition_body_display;
-use rdra_ish_core::model::{
-    ConditionKey, EntityKey, LinkKind, NodeRef, RelKind, SetValue, UseCaseKey,
-};
+use rdra_ish_core::model::{ConditionKey, EntityKey, LinkKind, NodeRef, RelKind, UseCaseKey};
 use rdra_ish_core::rules::by_display;
 use rdra_ish_core::{LocatedSpan, ResolvedProgram, SemanticModel};
 
@@ -93,20 +91,10 @@ pub(crate) fn format_effects(
     }
 
     for e in &model.column_effects {
-        let to = match &e.value {
-            SetValue::Value(value) => value.literal(),
-            SetValue::Copy(source) => format!(
-                "{}.{}{}",
-                model.entities[source.entity].id,
-                source.column,
-                by_display(&e.by)
-            ),
-            SetValue::Add(k) => format!(
-                "{}.{}{}",
-                model.entities[e.entity].id,
-                e.column,
-                SetValue::offset_text(*k)
-            ),
+        let value = e.value.text(model, e.entity, &e.column);
+        let to = match e.value.source() {
+            Some(_) => format!("{value}{}", by_display(&e.by)),
+            None => value,
         };
         effects.push(Effect {
             column: e.column.clone(),

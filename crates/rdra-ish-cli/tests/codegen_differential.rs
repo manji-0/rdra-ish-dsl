@@ -40,8 +40,8 @@ use rdra_ish_core::model::{CheckExpr, CmpOpModel, CmpRhs, DerivedExpr, EffectVal
 use rdra_ish_core::SemanticModel;
 use rdra_ish_emit::codegen::conformance::eval::now;
 use rdra_ish_emit::codegen::ir::{
-    Adapt, Assigned, DomainModel, Field, FieldType, FnDecl, FnInput, InputType, Lit, MarkSource,
-    OutKind, Scalar,
+    Adapt, Amount, Assigned, DomainModel, Field, FieldType, FnDecl, FnInput, InputType, Lit,
+    MarkSource, OutKind, Scalar,
 };
 use rdra_ish_emit::codegen::{generate, CheckStatus, Lang, Options};
 use serde_json::{json, Map, Value as Json};
@@ -629,6 +629,26 @@ fn expected(
                             Assigned::Sum { row, field, k } => row_arg(*row, &field.wire)
                                 .as_i64()
                                 .map_or(Json::Null, |n| json!(n + k)),
+                            Assigned::SumOf {
+                                row,
+                                field,
+                                amount,
+                                minus,
+                            } => {
+                                let by = match amount {
+                                    Amount::Field { row, field } => row_arg(*row, &field.wire),
+                                    Amount::Input(i) => input_arg(*i).clone(),
+                                    Amount::Written { .. } => {
+                                        panic!("{}: lowering replaces it", f.name)
+                                    }
+                                };
+                                let before = row_arg(*row, &field.wire).as_i64();
+                                match (before, by.as_i64()) {
+                                    (Some(n), Some(by)) if *minus => json!(n - by),
+                                    (Some(n), Some(by)) => json!(n + by),
+                                    _ => Json::Null,
+                                }
+                            }
                             Assigned::Switch {
                                 row, field, arms, ..
                             } => {
@@ -1735,11 +1755,15 @@ fn printed_code_agrees_on_the_use_case_vocabulary() {
 /// Additions to an Int column, `sets(UC, E.col == E.col + k)` and `- k`: the functions write the
 /// row's value plus the constant, a subtraction is refused below 0 and an addition past the
 /// column's ceiling
-/// (tests/fixtures/codegen/offsets.rdra).
+/// (tests/fixtures/codegen/offsets.rdra). Additions of another row's column,
+/// `sets(UC, E.col == E.col - F.n)`: the amount is a value the caller gives a created row, for
+/// each row of a call with several, or one a loaded row holds
+/// (tests/fixtures/codegen/many_stock.rdra).
 #[test]
 fn printed_code_adds_to_a_column() {
     agree_on(vec![
         "crates/rdra-ish-cli/tests/fixtures/codegen/offsets.rdra".to_string(),
+        "crates/rdra-ish-cli/tests/fixtures/codegen/many_stock.rdra".to_string(),
     ]);
 }
 

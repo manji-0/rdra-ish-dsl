@@ -620,14 +620,40 @@ pub struct Guard {
 }
 
 impl Guard {
-    /// The clock's guard or an addition's `Room`: it reads the Int range's top, which the
+    /// The clock's guard, an addition's `Room` or a `Sum`: it reads the Int range's top, which the
     /// prover's encoding does not have, so the prover drops it.
     pub fn reads_bound(&self) -> bool {
-        matches!(self.why, GuardWhy::Clock | GuardWhy::Room)
+        matches!(
+            self.why,
+            GuardWhy::Clock | GuardWhy::Room | GuardWhy::Sum { .. }
+        )
     }
 
     pub fn reads_successor(&self) -> bool {
         self.pred.reads_next()
+    }
+
+    /// The terms of a `GuardWhy::Sum` guard, which `Sum::pred` built.
+    pub fn sum(&self) -> Option<Sum> {
+        let GuardWhy::Sum { minus } = self.why else {
+            return None;
+        };
+        let Pred::Or(cases) = &self.pred else {
+            return None;
+        };
+        let Some(Pred::And(case)) = cases.first() else {
+            return None;
+        };
+        let term = |i: usize| match case.get(i) {
+            Some(Pred::Cmp(t, CmpOp::Eq, Term::Lit(_))) => Some(t.clone()),
+            _ => None,
+        };
+        Some(Sum {
+            before: term(0)?,
+            amount: term(1)?,
+            after: term(2)?,
+            minus,
+        })
     }
 
     /// The var a `GuardWhy::Copy` guard pins in the successor. The guard constrains nothing
@@ -645,6 +671,42 @@ impl Guard {
             }) => Some(*var),
             _ => None,
         }
+    }
+}
+
+/// `after = before - amount` (`+` unless `minus`) over Int slots.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sum {
+    pub before: Term,
+    pub amount: Term,
+    pub after: Term,
+    pub minus: bool,
+}
+
+impl Sum {
+    /// The sum as a predicate over the Int range up to `int_max`: one case for each value of
+    /// `before` and `amount` whose sum the range holds. Written in cases, it needs no
+    /// arithmetic of its readers. `Guard::sum` reads the terms back.
+    pub fn pred(&self, bounds: &Bounds) -> Pred {
+        let top = i64::from(bounds.int_max);
+        let is = |t: &Term, n: i64| {
+            let v = Domain::Int.of_number(n, bounds).expect("in the range");
+            Pred::Cmp(t.clone(), CmpOp::Eq, Term::Lit(v))
+        };
+        let mut cases = Vec::new();
+        for before in 0..=top {
+            for amount in 0..=top {
+                let after = before + if self.minus { -amount } else { amount };
+                if (0..=top).contains(&after) {
+                    cases.push(Pred::And(vec![
+                        is(&self.before, before),
+                        is(&self.amount, amount),
+                        is(&self.after, after),
+                    ]));
+                }
+            }
+        }
+        Pred::Or(cases)
     }
 }
 
@@ -759,6 +821,9 @@ pub enum GuardWhy {
     /// `sets(UC, E.col == E.col - k)`, `k > 0`: the difference stays in the Int range,
     /// `col >= k`.
     Floor,
+    /// `sets(UC, E.col == E.col - F.amount)` (`+` unless `minus`): the successor's column holds
+    /// the sum, which stays in the Int range. `Guard::sum` gives its terms. It reads the bound.
+    Sum { minus: bool },
     /// The run mark of the bound row is `step`: `0` on a row step 1 takes (in no run), `i`
     /// on an `Earlier` row step `i + 1` continues.
     Run { step: u8 },

@@ -2,7 +2,7 @@
 //! numeric when either side is Int-typed, `null` equal only to `null` and never ordered, and
 //! an owner compared with a bound entity's slot.
 
-use rdra_ish_core::lifecycle::{At, CmpOp, Domain, Pred, Term, TransitionSystem};
+use rdra_ish_core::lifecycle::{At, CmpOp, Domain, Pred, Sum, Term, TransitionSystem};
 
 use super::{render_value, TlaNames, NULL_INT};
 
@@ -36,6 +36,14 @@ impl Ctx<'_> {
     pub fn present(&self, e: rdra_ish_core::lifecycle::EntId, x: &str) -> String {
         let exists = self.names.var(self.ts.entity(e).exists);
         format!("{exists}{}[{x}] = \"present\"", self.prime())
+    }
+
+    /// `after = before - amount`, the equation a sum's guard writes out in cases.
+    pub fn sum(&self, sum: &Sum) -> String {
+        let slot = |t| self.slot(t).map(|(s, _)| s).unwrap_or_default();
+        let op = if sum.minus { '-' } else { '+' };
+        let (before, amount, after) = (&sum.before, &sum.amount, &sum.after);
+        format!("{} = {} {op} {}", slot(after), slot(before), slot(amount))
     }
 
     pub fn pred(&mut self, p: &Pred) -> String {

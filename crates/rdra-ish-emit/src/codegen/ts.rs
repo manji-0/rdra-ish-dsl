@@ -4,8 +4,8 @@
 //! a self-contained `Result`, errors as values, and no `as` but `as const`.
 
 use super::ir::{
-    DomainModel, Field, FieldType, FnDecl, FnInput, InputType, RecordDecl, RecordKind, RowKey,
-    Scalar, SumDecl, SENSITIVE,
+    Amount, DomainModel, Field, FieldType, FnDecl, FnInput, InputType, RecordDecl, RecordKind,
+    RowKey, Scalar, SumDecl, SENSITIVE,
 };
 use super::{header_lines, obligation_lines, one_line, string_literal, Options};
 use rdra_ish_core::model::SetValue;
@@ -347,7 +347,7 @@ pub(super) fn binding(name: String) -> String {
 /// What a parser holds the column `wire` by: `$` and the name, with a trailing `_` where a
 /// helper of the module has the name.
 fn column_var(wire: &str) -> String {
-    const HELPERS: [&str; 9] = [
+    const HELPERS: [&str; 10] = [
         "compareDateTimes",
         "compareDecimals",
         "invalidValue",
@@ -357,6 +357,7 @@ fn column_var(wire: &str) -> String {
         "boolean",
         "nullable",
         "column",
+        "wholeAmount",
     ];
     if HELPERS.contains(&wire) {
         format!("${wire}_")
@@ -508,11 +509,22 @@ function $decimal(text: string): readonly [number, string, string] {
 
 "#;
 
+/// A whole number the model writes to a Money or Decimal column. The type predicate gives the
+/// brand, so there is no type assertion, and `0` ends the other branch, so there is no throw.
+const WHOLE_AMOUNT: &str = r#"/** A whole number of the model as an amount. `type.is` holds for the text of every one. */
+function $wholeAmount<T>(type: Readonly<{ is: (value: unknown) => value is T }>, whole: number): T {
+  const text: unknown = whole.toString();
+  return type.is(text) ? text : $wholeAmount(type, 0);
+}
+
+"#;
+
 /// The private helpers `body` uses, so a strict `noUnusedLocals` build has none unused.
 fn helpers(body: &str) -> String {
-    const HELPERS: [(&str, &str); 9] = [
+    const HELPERS: [(&str, &str); 10] = [
         ("$compareDateTimes", COMPARE_DATE_TIMES),
         ("$compareDecimals", COMPARE_DECIMALS),
+        ("$wholeAmount", WHOLE_AMOUNT),
         (
             "$invalidValue",
             "function $invalidValue(type: string, reason: string): Result<never, InvalidValue> {\n  return { ok: false, error: { kind: \"InvalidValue\", type, reason } };\n}\n\n",
@@ -1579,6 +1591,21 @@ fn print_function(cx: &Cx<'_>, f: &FnDecl, out: &mut String) {
                             false,
                             target.wrapped,
                         ),
+                        Assigned::SumOf {
+                            row: r,
+                            field,
+                            amount,
+                            minus,
+                        } => {
+                            let by = match amount {
+                                Amount::Field { row, field } => compared(*row, field),
+                                Amount::Input(i) => value(&input(*i), false, f.inputs[*i].wrapped),
+                                Amount::Written { .. } => unreachable!("lowering resolves it"),
+                            };
+                            let op = if *minus { '-' } else { '+' };
+                            let v = format!("{} {op} {by}", compared(*r, field));
+                            rewrap(v, false, false, target.wrapped)
+                        }
                         Assigned::Switch {
                             row: r,
                             field,
@@ -1720,9 +1747,8 @@ fn lit_ts(lit: &super::ir::Lit, ty: &FieldType) -> String {
     match (lit, ty) {
         (super::ir::Lit::Enum { value, .. }, _) => string_literal(&value.wire),
         (super::ir::Lit::Bool(b), _) => b.to_string(),
-        // A number written to a text scalar: the module makes it directly, as its parser would.
         (super::ir::Lit::Int(n), FieldType::Scalar(s @ (Scalar::Money | Scalar::Decimal))) => {
-            format!("\"{n}\" as {}", s.name())
+            format!("$wholeAmount({}, {n})", s.name())
         }
         (super::ir::Lit::Int(n), _) => n.to_string(),
     }
@@ -1794,6 +1820,19 @@ fn expr(
             k,
             ceiling,
         } => ceiling.holds(&read(*r, field), *k, super::Lang::TypeScript),
+        Expr::Amount {
+            row: r,
+            field,
+            amount,
+            ceiling,
+        } => {
+            let by = match amount {
+                Amount::Field { row, field } => read(*row, field),
+                Amount::Input(i) => given(*i, false),
+                Amount::Written { .. } => unreachable!("lowering resolves it"),
+            };
+            super::ir::amount_fits(&by, &read(*r, field), ceiling, super::Lang::TypeScript)
+        }
         Expr::InputCeiling {
             input: i,
             ty,

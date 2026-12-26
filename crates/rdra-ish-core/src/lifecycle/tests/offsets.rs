@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::diagnostics::RdraError;
-use crate::lifecycle::types::{Effect, GuardWhy, Value};
+use crate::lifecycle::types::{Effect, GuardWhy, Pred, Value};
 
 const COUNTER: &str = r#"
 entity Counter "カウンタ" {
@@ -175,6 +175,14 @@ fn an_unsupported_addition_names_the_supported_form() {
             "condition Low \"少\"\nholds(Low, Counter.n < 3)\nsets(Visit, Counter.n == Counter.n + 1).when(Low)",
             "`.when` guards a literal value",
         ),
+        (
+            "entity Other \"他\" {\n  id: Int @pk\n  k: Money\n}\nsets(Visit, Counter.n == Counter.n - Other.k)",
+            "the amount `Other.k` is Money, not an `Int` without `@null`",
+        ),
+        (
+            "entity Other \"他\" {\n  id: Int @pk\n  k: Int @null\n}\nsets(Visit, Counter.n == Counter.n - Other.k)",
+            "the amount `Other.k` is Int @null, not an `Int` without `@null`",
+        ),
     ];
     for (extra, reason) in cases {
         let reasons = offset_reasons(&format!("{COUNTER}\n{extra}\n"));
@@ -223,4 +231,103 @@ fn money_and_decimal_columns_take_an_addition() {
             visit.effects
         );
     }
+}
+
+const SHELF: &str = r#"
+entity Bin "B" { id: Int @pk  held: Int @default(3) }
+entity Pick "P" { id: Int @pk  qty: Int @default(1) }
+entity Delivery "D" { id: Int @pk  qty: Int @default(2)  status: Enum(sent, received) @default(sent) }
+relate(Pick, Bin, N:1)
+relate(Delivery, Bin, N:1)
+usecase Take "take"
+usecase Send "send"
+usecase Receive "receive"
+creates(Take, Pick)
+updates(Take, Bin)
+chooses(Take, Pick.qty)
+sets(Take, Bin.held == Bin.held - Pick.qty)
+creates(Send, Delivery)
+updates(Receive, Bin)
+transitions(Receive, Delivery.status, sent -> received)
+sets(Receive, Bin.held == Bin.held + Delivery.qty)
+"#;
+
+fn violated(src: &str) -> Vec<String> {
+    let mut names: Vec<String> = (derive_src(src).diags.into_iter())
+        .filter_map(|x| match x.diag {
+            StateDiag::ConstraintViolated { name, .. } => Some(name),
+            _ => None,
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+/// The amount is what the step gives the row it creates, or what the row it finds holds. A
+/// step takes no more than there is, and none past the top of the range.
+#[test]
+fn a_sum_reads_its_amount_off_another_row() {
+    let rules = "forbidden(Bin, held == 0)\nforbidden(Bin, held == 5)\nforbidden(Bin, held > 5)\n";
+    assert_eq!(
+        violated(&format!("{SHELF}{rules}")),
+        ["Forbidden_Bin_0", "Forbidden_Bin_1"]
+    );
+}
+
+/// The builder's steps are those of the semantic reference, which adds the numbers.
+#[test]
+fn a_sum_steps_as_the_reference_does() {
+    let ts = system_from(SHELF, Bounds::VERIFY);
+    assert!(
+        ts.reference().is_some(),
+        "the model is in the reference's subset"
+    );
+    assert_eq!(ts.probe_faults(), Vec::<String>::new());
+}
+
+/// `Guard::sum` reads back the terms the cases were written from, and two builds at two
+/// ranges are one system to the prover.
+#[test]
+fn a_sum_is_one_equation_at_every_range() {
+    let at = |top| system_from(SHELF, Bounds::uniform(std::num::NonZeroU8::MIN, top));
+    let (a, mut b) = (at(4), at(7));
+    let sums = (a.actions.iter().flat_map(|x| &x.guards))
+        .filter_map(|g| Some((g.sum()?, g.pred.clone())))
+        .collect::<Vec<_>>();
+    assert_eq!(sums.len(), 2);
+    for (sum, pred) in sums {
+        assert_eq!(sum.pred(&a.bounds), pred);
+    }
+    crate::lifecycle::prove::same_up_to_bound(&a, &b).unwrap();
+    for g in b.actions.iter_mut().flat_map(|x| &mut x.guards) {
+        if g.sum().is_some() {
+            let Pred::Or(cases) = &mut g.pred else {
+                unreachable!()
+            };
+            cases.pop();
+        }
+    }
+    crate::lifecycle::prove::same_up_to_bound(&a, &b).expect_err("a case is missing");
+}
+
+/// A row the step creates has nothing to take from, and one amount per column.
+#[test]
+fn a_sum_on_a_created_row_or_beside_another_write_is_refused() {
+    let on_created = SHELF.replace(
+        "sets(Take, Bin.held == Bin.held - Pick.qty)",
+        "sets(Take, Pick.qty == Pick.qty - Bin.held)",
+    );
+    let on_created = on_created.replace("chooses(Take, Pick.qty)\n", "");
+    let diags = build_diags(&on_created);
+    assert!(
+        diags.iter().any(|d| matches!(d,
+            StateDiag::OffsetOnCreatedRow { column, .. } if column == "Pick.qty")),
+        "{diags:?}"
+    );
+    let diags = build_diags(&format!("{SHELF}sets(Take, Bin.held == Bin.held - 1)\n"));
+    assert!(
+        diags.iter().any(|d| matches!(d,
+            StateDiag::ConflictingEffects { usecase, .. } if usecase == "Take")),
+        "{diags:?}"
+    );
 }

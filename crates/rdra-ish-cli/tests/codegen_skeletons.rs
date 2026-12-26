@@ -719,7 +719,13 @@ fn memory_stores_pass_as_written(lang: &Language, table: &str, more: &[&str]) {
     }
 }
 
-const MORE: [&str; 4] = ["hidden_names", "self_key", "many", "many_events"];
+const MORE: [&str; 5] = [
+    "hidden_names",
+    "self_key",
+    "many",
+    "many_events",
+    "many_stock",
+];
 
 #[test]
 fn typescript_memory_stores_pass_as_written() {
@@ -741,8 +747,8 @@ fn go_memory_stores_pass_as_written() {
     memory_stores_pass_as_written(&GO, "", &MORE);
 }
 
-/// The PostgreSQL stores hold a row a use case writes against other writes, and a row it only
-/// reads against a delete alone.
+/// The PostgreSQL stores hold a row a use case writes against every other use of it, and a row it
+/// only reads against a change alone.
 #[test]
 fn postgres_stores_lock_a_read_row_less_than_a_written_one() {
     for lang in [&TS, &RUST, &GO] {
@@ -760,10 +766,44 @@ fn postgres_stores_lock_a_read_row_less_than_a_written_one() {
         // Place reads the product and Stop writes it; Mail reads the order and Close writes it.
         for table in ["Product", "Order"] {
             assert_eq!(locks(table, " FOR NO KEY UPDATE"), 1, "{table}: {stores}");
-            assert_eq!(locks(table, " FOR KEY SHARE"), 1, "{table}: {stores}");
+            assert_eq!(locks(table, " FOR SHARE"), 1, "{table}: {stores}");
         }
         // No use case loads a note but to write it.
-        assert_eq!(locks("Note", " FOR KEY SHARE"), 0, "{stores}");
+        assert_eq!(locks("Note", " FOR SHARE"), 0, "{stores}");
+    }
+}
+
+/// Where a condition says that a room has no booking yet, the PostgreSQL stores hold the room, and
+/// `db` needs no isolation level above `READ COMMITTED`.
+#[test]
+fn postgres_stores_hold_the_parent_of_rows_a_condition_finds_absent() {
+    for (lang, hold) in [
+        (&TS, "room.hold?."),
+        (&RUST, "hold_room("),
+        (&GO, "svcHoldRoom("),
+    ] {
+        let dir = project("holds", lang, "stores = \"postgres\"\n");
+        std::fs::copy(
+            fixtures().join("../races.rdra"),
+            dir.join("model/shop.rdra"),
+        )
+        .unwrap();
+        generate(&dir);
+        let read = |file: &str| {
+            let path = dir.join(format!("src/svc/{file}.{}", lang.ext));
+            std::fs::read_to_string(path).unwrap()
+        };
+        let stores = read("stores");
+        let held: Vec<&str> = stores
+            .lines()
+            .filter(|l| l.contains(" FOR UPDATE"))
+            .collect();
+        assert_eq!(held.len(), 1, "{stores}");
+        assert!(held[0].contains(r#"FROM "Room" WHERE "id" = "#), "{stores}");
+        let path = lang.paths.split('"').nth(1).unwrap();
+        let domain = std::fs::read_to_string(dir.join("model").join(path)).unwrap();
+        assert!(domain.contains(hold), "{domain}");
+        assert!(!read("db").to_lowercase().contains("serializable"));
     }
 }
 
@@ -808,11 +848,19 @@ fn generated_stores_replace_no_hand_written_file() {
 /// `creates(..).many()`: the values list the call's further rows, which commit with it, and one
 /// that a condition refuses, or that has the key of another, undoes the whole call.
 fn a_call_takes_further_rows(lang: &Language, main: (&str, &str), run: &[&str]) {
+    let said = "placed 1 3 2, RowsDiffer_Line 1 3 2, Open 1 3 2, placed 2 4 3";
+    many_calls("many", lang, main, run, said);
+}
+
+/// The project of the fixture `name` over generated memory stores, with the program `main` in
+/// it, prints `said`.
+fn many_calls(name: &str, lang: &Language, main: (&str, &str), run: &[&str], said: &str) {
     if !tools(lang.tools, CODEGEN) {
         return;
     }
-    let dir = project("many", lang, "stores = \"memory\"\n");
-    std::fs::copy(fixtures().join("../many.rdra"), dir.join("model/shop.rdra")).unwrap();
+    let dir = project(name, lang, "stores = \"memory\"\n");
+    let model = fixtures().join(format!("../{name}.rdra"));
+    std::fs::copy(model, dir.join("model/shop.rdra")).unwrap();
     generate(&dir);
     let path = dir.join(main.0);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -823,10 +871,7 @@ fn a_call_takes_further_rows(lang: &Language, main: (&str, &str), run: &[&str]) 
         .output()
         .unwrap();
     let all = text_slashed(&out);
-    assert!(
-        all.contains("placed 1 3 2, RowsDiffer_Line 1 3 2, Open 1 3 2, placed 2 4 3"),
-        "{all}"
-    );
+    assert!(all.contains(said), "{all}");
 }
 
 #[test]
@@ -998,4 +1043,174 @@ func main() {
 "#;
     let run = ["go", "run", "./cmd/many"];
     a_call_takes_further_rows(&GO, ("cmd/many/main.go", main), &run);
+}
+
+/// Each line takes its quantity from the stock of its own product, the second line of a product
+/// from what the first left, and a line the stock does not cover undoes the whole call: the
+/// stock of the two products and the number of orders after each call.
+const STOCKS: &str = "placed 5 8 1, Floor_Product_stock 5 8 1, placed 0 8 2";
+
+#[test]
+fn typescript_each_line_takes_from_its_own_product() {
+    let main = r#"import { ProductId, executePlace } from "./domain.ts";
+import { openDb } from "./svc/db.ts";
+
+const db = openDb();
+const product = (n: number): ProductId => {
+  const id = ProductId.parse(n);
+  if (!id.ok) throw new Error("no id");
+  return id.value;
+};
+await db.transaction(async (s) => {
+  await s.product.insert({ id: product(1), stock: 10 });
+  return s.product.insert({ id: product(2), stock: 10 });
+});
+const said: string[] = [];
+const place = async (first: readonly [number, number], more: readonly (readonly [number, number])[]) => {
+  const r = await executePlace(db, { product: product(first[0]) }, async () => ({
+    ok: true,
+    value: {
+      lineQty: first[1],
+      moreLineRows: more.map(([n, lineQty]) => ({ product: product(n), lineQty })),
+    },
+  }));
+  const now = await db.transaction(async (s) => {
+    const [a, b, orders] = [await s.product.load(product(1)), await s.product.load(product(2)), await s.order.all()];
+    if (!a.ok || !b.ok || !orders.ok) throw new Error("no rows");
+    return { ok: true, value: `${a.value?.stock} ${b.value?.stock} ${orders.value.length}` } as const;
+  });
+  const how = r.ok ? "placed" : r.error.kind === "Rejected" ? r.error.condition : r.error.kind;
+  said.push(`${how} ${now.ok ? now.value : ""}`);
+};
+await place([1, 3], [[2, 2], [1, 2]]);
+await place([2, 1], [[1, 3], [1, 3]]);
+await place([1, 5], []);
+console.log(said.join(", "));
+"#;
+    let run = ["node", "src/stock.ts"];
+    many_calls("many_stock", &TS, ("src/stock.ts", main), &run, STOCKS);
+}
+
+#[test]
+fn rust_each_line_takes_from_its_own_product() {
+    let main = r#"use my_shop::domain::*;
+use my_shop::svc::db::Database;
+
+fn place(db: &mut Database, first: (i64, i64), more: &[(i64, i64)]) -> String {
+    let r = execute_place::<_, PlaceError>(db, first.0.into(), |_, _| {
+        Ok(PlaceValues {
+            line_id: None,
+            line_qty: first.1,
+            order_id: None,
+            more_line_rows: (more.iter())
+                .map(|(n, qty)| PlaceMoreLineRow {
+                    product: (*n).into(),
+                    values: PlaceMoreLineValues { line_id: None, line_qty: *qty },
+                })
+                .collect(),
+        })
+    });
+    let how = match r {
+        Ok(_) => "placed",
+        Err(PlaceError::Rejected(r)) => r.condition,
+        Err(_) => "another error",
+    };
+    let mut tx = db.begin().unwrap();
+    let mut stock = |n: i64| tx.load_product(&n.into()).unwrap().unwrap().stock;
+    let stocks = [stock(1), stock(2)];
+    format!("{how} {} {} {}", stocks[0], stocks[1], tx.all_order().unwrap().len())
+}
+
+fn main() {
+    let mut db = Database::default();
+    let mut tx = db.begin().unwrap();
+    for n in [1, 2] {
+        tx.insert_product(&Product { id: n.into(), stock: 10 }).unwrap();
+    }
+    StoreTx::commit(tx).unwrap();
+    let said = [
+        place(&mut db, (1, 3), &[(2, 2), (1, 2)]),
+        place(&mut db, (2, 1), &[(1, 3), (1, 3)]),
+        place(&mut db, (1, 5), &[]),
+    ];
+    println!("{}", said.join(", "));
+}
+"#;
+    let run = ["cargo", "run", "--quiet", "--offline", "--bin", "stock"];
+    many_calls(
+        "many_stock",
+        &RUST,
+        ("src/bin/stock.rs", main),
+        &run,
+        STOCKS,
+    );
+}
+
+#[test]
+fn go_each_line_takes_from_its_own_product() {
+    let main = r#"package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"example.com/shop/domain"
+	"example.com/shop/src/svc"
+)
+
+type line struct {
+	product domain.ProductId
+	qty     int64
+}
+
+func main() {
+	ctx := context.Background()
+	db := svc.NewDatabase()
+	in := func(body func(s domain.Stores) error) {
+		if err := db.Transaction(ctx, func(_ context.Context, s domain.Stores) error { return body(s) }); err != nil {
+			panic(err)
+		}
+	}
+	in(func(s domain.Stores) error {
+		_, err1 := s.Product().Insert(ctx, domain.Product{Id: 1, Stock: 10})
+		_, err2 := s.Product().Insert(ctx, domain.Product{Id: 2, Stock: 10})
+		return errors.Join(err1, err2)
+	})
+	var said []string
+	place := func(first line, more ...line) {
+		_, err := domain.ExecutePlace(ctx, db, first.product, func(context.Context, domain.PlaceContext, domain.Stores) (domain.PlaceValues, error) {
+			v := domain.NewPlaceValues(first.qty)
+			for _, l := range more {
+				v.MoreLineRows = append(v.MoreLineRows, domain.PlaceMoreLineRow{Product: l.product, Values: domain.NewPlaceMoreLineValues(l.qty)})
+			}
+			return v, nil
+		})
+		how := "placed"
+		var refused *domain.Rejected
+		if errors.As(err, &refused) {
+			how = refused.Condition
+		} else if err != nil {
+			how = err.Error()
+		}
+		in(func(s domain.Stores) error {
+			a, err1 := s.Product().Load(ctx, 1)
+			b, err2 := s.Product().Load(ctx, 2)
+			orders, err3 := s.Order().All(ctx)
+			if err := errors.Join(err1, err2, err3); err != nil {
+				return err
+			}
+			said = append(said, fmt.Sprintf("%s %d %d %d", how, a.Stock, b.Stock, len(orders)))
+			return nil
+		})
+	}
+	place(line{1, 3}, line{2, 2}, line{1, 2})
+	place(line{2, 1}, line{1, 3}, line{1, 3})
+	place(line{1, 5})
+	fmt.Println(strings.Join(said, ", "))
+}
+"#;
+    let run = ["go", "run", "./cmd/stock"];
+    many_calls("many_stock", &GO, ("cmd/stock/main.go", main), &run, STOCKS);
 }

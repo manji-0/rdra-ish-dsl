@@ -9,8 +9,8 @@ use rdra_ish_core::model::SetValue;
 use std::collections::BTreeSet;
 
 use super::ir::{
-    DomainModel, Field, FieldType, FnDecl, FnInput, InputType, RecordDecl, RecordKind, RowDecl,
-    RowKey, Scalar, SumDecl, VariantDecl, SENSITIVE, SENSITIVE_OF,
+    Amount, DomainModel, Field, FieldType, FnDecl, FnInput, InputType, RecordDecl, RecordKind,
+    RowDecl, RowKey, Scalar, SumDecl, VariantDecl, SENSITIVE, SENSITIVE_OF,
 };
 use super::{header_lines, obligation_lines, one_line, string_literal, Options};
 
@@ -1604,6 +1604,23 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
                             let v = format!("{read}{}", SetValue::offset_text(*k));
                             rewrap(v, false, false, target.wrapped)
                         }
+                        Assigned::SumOf {
+                            row: r,
+                            field,
+                            amount,
+                            minus,
+                        } => {
+                            let read = value(&acc(*r, field), field.wrapped);
+                            let by = match amount {
+                                Amount::Field { row, field } => {
+                                    value(&acc(*row, field), field.wrapped)
+                                }
+                                Amount::Input(i) => value(&input(*i), f.inputs[*i].wrapped),
+                                Amount::Written { .. } => unreachable!("lowering resolves it"),
+                            };
+                            let op = if *minus { '-' } else { '+' };
+                            rewrap(format!("{read} {op} {by}"), false, false, target.wrapped)
+                        }
                         Assigned::ParentId {
                             row: r,
                             field,
@@ -1890,6 +1907,19 @@ fn expr(
             k,
             ceiling,
         } => ceiling.holds(&read(*r, field), *k, super::Lang::Go),
+        Expr::Amount {
+            row: r,
+            field,
+            amount,
+            ceiling,
+        } => {
+            let by = match amount {
+                Amount::Field { row, field } => read(*row, field),
+                Amount::Input(i) => given(*i),
+                Amount::Written { .. } => unreachable!("lowering resolves it"),
+            };
+            super::ir::amount_fits(&by, &read(*r, field), ceiling, super::Lang::Go)
+        }
         Expr::InputCeiling {
             input: i,
             ty,

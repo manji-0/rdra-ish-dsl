@@ -640,7 +640,7 @@ pub(crate) fn check_join_selectors(model: &SemanticModel, diags: &mut Vec<Diagno
         sites.extend(body.quantifiers.iter().map(quantifier));
     }
     for ce in &model.column_effects {
-        if let SetValue::Copy(source) = &ce.value {
+        if let Some(source) = ce.value.source() {
             let on = format!(
                 "that joins {} to {}",
                 model.entities[ce.entity].id, model.entities[source.entity].id

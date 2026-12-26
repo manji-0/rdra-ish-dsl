@@ -3,8 +3,7 @@
 use std::collections::BTreeMap;
 
 use crate::model::{
-    ColumnType, EntityKey, Exposed, ModelColumn, NodeRef, RelKind, SemanticModel, SetValue,
-    UseCaseKey,
+    ColumnType, EntityKey, Exposed, ModelColumn, NodeRef, RelKind, SemanticModel, UseCaseKey,
 };
 use crate::tx::infer_usecase_transactions;
 
@@ -177,19 +176,9 @@ fn effects_text(model: &SemanticModel, usecase: UseCaseKey, entity: EntityKey) -
         .column_effects
         .iter()
         .filter(|e| e.origin == usecase && e.entity == entity)
-        .map(|e| match &e.value {
-            SetValue::Value(v) => format!("{} == {}", e.column, v.literal()),
-            SetValue::Copy(source) => format!(
-                "{} == {}.{}",
-                e.column, model.entities[source.entity].id, source.column
-            ),
-            SetValue::Add(k) => format!(
-                "{} == {}.{}{}",
-                e.column,
-                model.entities[e.entity].id,
-                e.column,
-                SetValue::offset_text(*k)
-            ),
+        .map(|e| {
+            let value = e.value.text(model, e.entity, &e.column);
+            format!("{} == {value}", e.column)
         });
     let choices = model
         .column_choices

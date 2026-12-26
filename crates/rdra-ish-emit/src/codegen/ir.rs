@@ -666,6 +666,14 @@ pub enum Expr {
         k: i64,
         ceiling: Ceiling,
     },
+    /// The amount a step takes from the field, or with a `ceiling` adds to it, leaves the
+    /// column in its range: `amount <= field`, or `amount <= CEILING - field`.
+    Amount {
+        row: usize,
+        field: Field,
+        amount: Amount,
+        ceiling: Option<Ceiling>,
+    },
     /// A nullable input is null: a condition on a value the caller chooses.
     InputIsNull {
         input: usize,
@@ -811,6 +819,19 @@ impl TimeOperand {
 }
 
 impl Expr {
+    /// The ceiling the condition reads.
+    pub fn ceiling(&self) -> Option<&Ceiling> {
+        match self {
+            Expr::Ceiling { ceiling, .. }
+            | Expr::InputCeiling { ceiling, .. }
+            | Expr::Amount {
+                ceiling: Some(ceiling),
+                ..
+            } => Some(ceiling),
+            _ => None,
+        }
+    }
+
     /// Each comparison with the current time in it.
     pub fn time_cmps(&self) -> Vec<(&TimeOperand, usize)> {
         match self {
@@ -842,6 +863,7 @@ impl Expr {
                 ..
             } => *row == r,
             Expr::Compare { left, right, .. } => left.reads_row(r) || right.reads_row(r),
+            Expr::Amount { row, amount, .. } => *row == r || amount.reads_row(r),
             Expr::KeyEq { child, parent, .. } => *child == r || *parent == r,
             Expr::True
             | Expr::False
@@ -1036,6 +1058,21 @@ impl Ceiling {
     }
 }
 
+/// `Expr::Amount` as text: `amount <= own`, or `amount <= CEILING - own`.
+pub fn amount_fits(
+    amount: &str,
+    own: &str,
+    ceiling: &Option<Ceiling>,
+    lang: super::Lang,
+) -> String {
+    match (ceiling, lang) {
+        (None, _) => format!("{amount} <= {own}"),
+        // gofmt binds the subtraction tighter than the comparison.
+        (Some(c), super::Lang::Go) => format!("{amount} <= {}-{own}", c.name(lang)),
+        (Some(c), _) => format!("{amount} <= {} - {own}", c.name(lang)),
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CmpOp {
     Eq,
@@ -1102,6 +1139,24 @@ pub enum OutKind {
     Deleted { row: usize, id: Option<RowKey> },
 }
 
+/// The amount of a sum of two columns (`sets(UC, E.col == E.col - F.amount)`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Amount {
+    /// A field of an argument row.
+    Field { row: usize, field: Field },
+    /// A value the caller passes, which the step also writes.
+    Input(usize),
+    /// The column of the row the step writes for action param `param`. Lowering replaces it by
+    /// what the row's field holds, so no printer meets it.
+    Written { param: usize, column: String },
+}
+
+impl Amount {
+    pub fn reads_row(&self, r: usize) -> bool {
+        matches!(self, Amount::Field { row, .. } if *row == r)
+    }
+}
+
 /// What a field of an output row holds.
 #[derive(Clone, Debug)]
 pub enum Assigned {
@@ -1131,6 +1186,13 @@ pub enum Assigned {
         row: usize,
         field: Field,
         k: i64,
+    },
+    /// The source row's Int field less `amount`, or plus it.
+    SumOf {
+        row: usize,
+        field: Field,
+        amount: Amount,
+        minus: bool,
     },
     /// A second lifecycle column: the `to` of the arm whose `from` the row holds.
     Switch {
@@ -1355,12 +1417,7 @@ impl DomainModel {
     pub fn ceilings(&self) -> Vec<Ceiling> {
         let mut out: Vec<Ceiling> = (self.fns.iter())
             .flat_map(|f| &f.conditions)
-            .filter_map(|c| match &c.expr {
-                Expr::Ceiling { ceiling, .. } | Expr::InputCeiling { ceiling, .. } => {
-                    Some(ceiling.clone())
-                }
-                _ => None,
-            })
+            .filter_map(|c| c.expr.ceiling().cloned())
             .collect();
         out.sort();
         out.dedup();

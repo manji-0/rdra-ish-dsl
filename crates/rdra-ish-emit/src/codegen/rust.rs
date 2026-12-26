@@ -6,8 +6,8 @@
 //! `Error` shadows nothing.
 
 use super::ir::{
-    DomainModel, Field, FieldType, FnDecl, FnInput, InputType, RecordDecl, RecordKind, RowDecl,
-    RowKey, Scalar, UseCaseErrorDecl, SENSITIVE,
+    Amount, DomainModel, Field, FieldType, FnDecl, FnInput, InputType, RecordDecl, RecordKind,
+    RowDecl, RowKey, Scalar, UseCaseErrorDecl, SENSITIVE,
 };
 use super::{header_lines, obligation_lines, one_line, string_literal, Options};
 use rdra_ish_core::model::SetValue;
@@ -1743,6 +1743,25 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
                             );
                             rewrap(v, false, false, target.wrapped)
                         }
+                        Assigned::SumOf {
+                            row: r,
+                            field,
+                            amount,
+                            minus,
+                        } => {
+                            let read = |r: usize, field: &Field| {
+                                let place = format!("{}.{}", row(r), ident(&field.name));
+                                value(&place, field.wrapped)
+                            };
+                            let by = match amount {
+                                Amount::Field { row, field } => read(*row, field),
+                                Amount::Input(i) => value(&input(*i), f.inputs[*i].wrapped),
+                                Amount::Written { .. } => unreachable!("lowering resolves it"),
+                            };
+                            let op = if *minus { '-' } else { '+' };
+                            let v = format!("{} {op} {by}", read(*r, field));
+                            rewrap(v, false, false, target.wrapped)
+                        }
                         Assigned::ParentId {
                             row: r,
                             field,
@@ -2072,6 +2091,19 @@ fn expr(
             k,
             ceiling,
         } => ceiling.holds(&read(r, field), *k, super::Lang::Rust),
+        Expr::Amount {
+            row: r,
+            field,
+            amount,
+            ceiling,
+        } => {
+            let by = match amount {
+                Amount::Field { row, field } => read(row, field),
+                Amount::Input(i) => given(i),
+                Amount::Written { .. } => unreachable!("lowering resolves it"),
+            };
+            super::ir::amount_fits(&by, &read(r, field), ceiling, super::Lang::Rust)
+        }
         Expr::InputCeiling {
             input: i,
             ty: ty @ (Scalar::Money | Scalar::Decimal),

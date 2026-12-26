@@ -103,6 +103,12 @@ function $decimal(text: string): readonly [number, string, string] {
   return [whole === "" && fraction === "" ? 0 : text.startsWith("-") ? -1 : 1, whole, fraction];
 }
 
+/** A whole number of the model as an amount. `type.is` holds for the text of every one. */
+function $wholeAmount<T>(type: Readonly<{ is: (value: unknown) => value is T }>, whole: number): T {
+  const text: unknown = whole.toString();
+  return type.is(text) ? text : $wholeAmount(type, 0);
+}
+
 function $invalidValue(type: string, reason: string): Result<never, InvalidValue> {
   return { ok: false, error: { kind: "InvalidValue", type, reason } };
 }
@@ -642,7 +648,7 @@ export function place({ parentCustomer, orderId, orderMethod }: Readonly<{ paren
       order: {
         kind: "Pending",
         id: orderId,
-        total: "0" as Money,
+        total: $wholeAmount(Money, 0),
         method: orderMethod,
         delivered_at: null,
         type: null,

@@ -3,13 +3,15 @@
 //! it runs from, and which values the service gives. Computed once from the IR, so the three
 //! printers agree.
 
+use std::collections::BTreeSet;
+
 pub(super) mod go;
 pub(super) mod rust;
 pub mod skeleton;
 pub(super) mod ts;
 
 use super::ir::{
-    AddedRow, Assigned, ContractDecl, DomainModel, Expected, Expr, Field, FieldType, FnDecl,
+    AddedRow, Assigned, CmpOp, ContractDecl, DomainModel, Expected, Expr, Field, FieldType, FnDecl,
     InputType, OutKind, PortDecl, PortEntity, PortMethod, RecordDecl, Scalar, SumDecl, VariantDecl,
 };
 
@@ -44,6 +46,37 @@ impl Service<'_> {
             .flat_map(|a| &a.fns[0].rows)
             .any(|r| r.entity == e.port.entity && e.loaded_as(&r.ty) == ty)
     }
+
+    fn entity(&self, name: &str) -> &EntityStore<'_> {
+        (self.entities.iter())
+            .find(|e| e.port.entity == name)
+            .expect("the port names every entity of its methods")
+    }
+
+    /// Whether `field` is the whole key of `entity`.
+    fn is_key(&self, entity: &str, field: &Field) -> bool {
+        let key = self.entity(entity).port.key.column();
+        key.is_some_and(|k| k.wire == field.wire)
+    }
+
+    /// The place of each entity in the order rows are locked: a parent before its children, since
+    /// a call that holds a parent goes on to its children. Those of a cycle keep their order.
+    fn ranks(&self) -> Vec<usize> {
+        let below = |child: &EntityStore<'_>, parent: &EntityStore<'_>| {
+            child.port.entity != parent.port.entity
+                && (child.port.columns.iter())
+                    .any(|c| matches!(&c.ty, FieldType::Id(ty) if *ty == parent.port.key.ty))
+        };
+        let mut ranks: Vec<Option<usize>> = vec![None; self.entities.len()];
+        for rank in 0..ranks.len() {
+            let waiting = || (0..ranks.len()).filter(|e| ranks[*e].is_none());
+            let free = waiting()
+                .find(|e| !waiting().any(|p| below(&self.entities[*e], &self.entities[p])));
+            let next = free.or_else(|| waiting().next()).expect("an entity waits");
+            ranks[next] = Some(rank);
+        }
+        ranks.into_iter().flatten().collect()
+    }
 }
 
 /// The store of one entity: `load`, `insert` and `all` always (the tests call all three), the
@@ -56,6 +89,13 @@ pub(super) struct EntityStore<'d> {
     pub record: Option<&'d RecordDecl>,
     /// The columns rows are looked up by.
     pub finders: Vec<&'d Field>,
+    /// The finders, by column, whose condition no row held by [`ActionPlan::holds`] guards against
+    /// a row that joins: the store locks the table.
+    pub guarded: BTreeSet<String>,
+    /// Whether some action reads every row for a condition.
+    pub whole: bool,
+    /// Whether some action keeps rows from being added below a row of it ([`ActionPlan::holds`]).
+    pub hold: bool,
     pub update: bool,
     pub delete: bool,
     /// Whether some action loads a row by its id and leaves it as it is ([`ActionPlan::writes`]).
@@ -68,6 +108,14 @@ pub(super) struct EntityStore<'d> {
 }
 
 impl EntityStore<'_> {
+    /// The key a row is held by: the lists hold rows by a key of one column alone.
+    pub fn held_by(&self) -> &Field {
+        self.port
+            .key
+            .column()
+            .expect("a held row has one key column")
+    }
+
     /// The type a row that a core takes as `ty` is loaded as: a state's type is one variant of
     /// the state type.
     pub fn loaded_as(&self, ty: &str) -> &String {
@@ -86,8 +134,11 @@ impl EntityStore<'_> {
 /// The doc of the method that loads a row its use case leaves as it is: what it returns when
 /// there is no row, and the method that stands in for it.
 fn read_doc(none: &str, load: &str) -> String {
-    format!("The row with this id, or {none}, for a use case that leaves the row as it is. Keep it from being deleted until the transaction ends (`SELECT .. FOR KEY SHARE` when the transaction is serializable, `FOR SHARE` when it is not). A store without it runs {load}.")
+    format!("The row with this id, or {none}, for a use case that leaves the row as it is. Keep it from being changed or deleted until the transaction ends (`SELECT .. FOR SHARE`). A store without it runs {load}.")
 }
+
+/// The doc of the method that keeps rows from being added below a row.
+const HOLD_DOC: &str = "Keeps every other transaction from adding a row that refers to the row with this id, until the transaction ends (`SELECT .. FOR UPDATE`, where a foreign key refers to it): a condition reads all of them. A store may leave it out where transactions are serializable or run one at a time.";
 
 /// One method of a store, as its language prints it.
 pub(super) struct Member {
@@ -165,10 +216,31 @@ impl MoreRows {
     }
 
     pub fn doc(&self, service: &Service<'_>) -> String {
-        format!(
+        let doc = format!(
             "The {} rows of the call after its first, each stored in the same transaction.",
             self.row(service).child
+        );
+        let written = self.written(service);
+        if written.is_empty() {
+            return doc;
+        }
+        format!(
+            "{doc} Give the first and these in the order of their {} ids: two calls that lock the same rows in different orders can deadlock.",
+            written.join(" and ")
         )
+    }
+
+    /// The entities of the given rows the step writes.
+    fn written(&self, service: &Service<'_>) -> Vec<String> {
+        let f = self.step(service).fns[0];
+        (self.given_rows(service).into_iter())
+            .filter(|r| {
+                f.outputs.iter().any(|o| {
+                    matches!(o.kind, OutKind::Row { .. }) && Some(o.param) == f.rows[*r].param
+                })
+            })
+            .map(|r| f.rows[r].entity.clone())
+            .collect()
     }
 }
 
@@ -226,16 +298,56 @@ impl<'d> ActionPlan<'d> {
                 .any(|s| matches!(s, Source::Key { .. }))
     }
 
-    /// Its rows in the order it loads them: that of the entities, the same in every action, so
-    /// two calls that lock the same rows do not wait for each other.
+    /// Its rows in the order it loads them: that of [`Service::ranks`], the same in every action,
+    /// so two calls that lock the same rows do not wait for each other.
     pub fn load_order(&self, service: &Service<'d>) -> Vec<usize> {
         let rows = &self.fns[0].rows;
+        let ranks = service.ranks();
         let mut order: Vec<usize> = (0..rows.len()).collect();
         order.sort_by_key(|r| {
             let of = |e: &EntityStore<'_>| e.port.entity == rows[*r].entity;
-            service.entities.iter().position(of)
+            service.entities.iter().position(of).map(|e| ranks[e])
         });
         order
+    }
+
+    /// Whose rows keep the lists' rows from changing in number until the call commits.
+    ///
+    /// A lock on the rows found says nothing of a row another call adds. Every row of a list
+    /// refers to the row it was looked up by, so holding that one is enough. A list whose entity the
+    /// call writes too is held for another reason: two calls on rows of one parent would each lock
+    /// their own and then wait for the other's.
+    pub fn holds(&self, service: &Service<'d>) -> Holds {
+        let mut holds = Holds {
+            rows: vec![false; self.fns[0].rows.len()],
+            lists: vec![false; self.lists.len()],
+        };
+        // Each list stands after those it is loaded from.
+        for (i, l) in self.lists.iter().enumerate().rev() {
+            let store = service.entity(&l.entity);
+            if !(l.closed || holds.lists[i] || self.writes(service, store)) {
+                continue;
+            }
+            for source in &l.sources {
+                if let Source::Column { from, value, .. } = source {
+                    if !service.is_key(self.entity_of(*from), value) {
+                        continue;
+                    }
+                    match from {
+                        From::Row(r) => holds.rows[*r] = true,
+                        From::List(l) => holds.lists[*l] = true,
+                    }
+                }
+            }
+        }
+        holds
+    }
+
+    fn entity_of(&self, from: From) -> &str {
+        match from {
+            From::Row(r) => &self.fns[0].rows[r].entity,
+            From::List(l) => &self.lists[l].entity,
+        }
     }
 
     /// The states row `r` may be in, when they are not all its entity has.
@@ -263,6 +375,15 @@ pub(super) struct RowList {
     /// The row type.
     pub ty: String,
     pub sources: Vec<Source>,
+    /// Whether a row that joins the list can turn a condition that held, or change a value.
+    pub closed: bool,
+}
+
+/// The rows an action holds ([`ActionPlan::holds`]): by its loaded rows, and by its lists, whose
+/// every row is held.
+pub(super) struct Holds {
+    pub rows: Vec<bool>,
+    pub lists: Vec<bool>,
 }
 
 /// Rows a condition can depend on: a row outside every source of its list changes no
@@ -448,6 +569,9 @@ pub(super) fn service(domain: &DomainModel) -> Option<Service<'_>> {
                 sum: domain.sums.iter().find(|s| s.entity == e.entity),
                 record: domain.record_with_row(&e.entity),
                 finders: Vec::new(),
+                guarded: BTreeSet::new(),
+                whole: false,
+                hold: false,
                 update: false,
                 delete: false,
                 read: false,
@@ -504,7 +628,51 @@ pub(super) fn service(domain: &DomainModel) -> Option<Service<'_>> {
     for (e, read) in service.entities.iter_mut().zip(read) {
         e.read = read;
     }
+    guard_lists(&mut service);
     Some(service)
+}
+
+/// Marks what the stores need to keep the lists' rows from changing in number.
+fn guard_lists(service: &mut Service<'_>) {
+    let mut hold = BTreeSet::new();
+    let mut whole = BTreeSet::new();
+    let mut guarded = BTreeSet::new();
+    for a in &service.actions {
+        let holds = a.holds(service);
+        let rows = holds.rows.iter().enumerate();
+        hold.extend(
+            (rows.filter(|(_, held)| **held)).map(|(r, _)| a.entity_of(From::Row(r)).to_string()),
+        );
+        for (l, held) in a.lists.iter().zip(&holds.lists) {
+            if *held {
+                hold.insert(l.entity.clone());
+            }
+            for source in &l.sources {
+                match source {
+                    Source::All => {
+                        whole.insert(l.entity.clone());
+                    }
+                    Source::Column {
+                        column,
+                        from,
+                        value,
+                    } if l.closed && !service.is_key(a.entity_of(*from), value) => {
+                        guarded.insert((l.entity.clone(), column.clone()));
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    for e in &mut service.entities {
+        let entity = &e.port.entity;
+        e.hold = hold.contains(entity);
+        e.whole = whole.contains(entity);
+        e.guarded = (guarded.iter())
+            .filter(|(of, _)| of == entity)
+            .map(|(_, column)| column.clone())
+            .collect();
+    }
 }
 
 /// The inputs of `method` that every function writes to the id column of a row it creates. A key
@@ -614,6 +782,7 @@ fn lists(port: &PortDecl, fns: &[&FnDecl]) -> Vec<RowList> {
                 entity: entity.entity.clone(),
                 ty: ty.clone(),
                 sources: Vec::new(),
+                closed: false,
             });
         }
     }
@@ -622,32 +791,34 @@ fn lists(port: &PortDecl, fns: &[&FnDecl]) -> Vec<RowList> {
             OutKind::Row { fields, .. } => fields.as_slice(),
             OutKind::Deleted { .. } => &[],
         });
-        let exprs =
-            (f.conditions.iter().map(|c| &c.expr)).chain(derived.filter_map(|(_, a)| match a {
-                Assigned::Derived { expr, .. } => Some(expr),
-                _ => None,
-            }));
-        for expr in exprs {
-            quantifiers(port, f, expr, &mut Vec::new(), &mut found);
+        for c in &f.conditions {
+            quantifiers(port, f, &c.expr, Some(true), &mut Vec::new(), &mut found);
+        }
+        for (_, value) in derived {
+            if let Assigned::Derived { expr, .. } = value {
+                quantifiers(port, f, expr, None, &mut Vec::new(), &mut found);
+            }
         }
     }
     in_load_order(found)
 }
 
 /// Adds the source of each list `expr` ranges over; `bound` holds the enclosing quantifiers'
-/// elements, as `(row of the expression, list)`.
+/// elements, as `(row of the expression, list)`. `must` is what `expr` has to be for the call to
+/// go on, `None` when either value counts.
 fn quantifiers(
     port: &PortDecl,
     f: &FnDecl,
     expr: &Expr,
+    must: Option<bool>,
     bound: &mut Vec<(usize, usize)>,
     found: &mut [RowList],
 ) {
     let (input, elem, body, neutral) = match expr {
-        Expr::Not(x) => return quantifiers(port, f, x, bound, found),
+        Expr::Not(x) => return quantifiers(port, f, x, must.map(|m| !m), bound, found),
         Expr::And(xs) | Expr::Or(xs) => {
             for x in xs {
-                quantifiers(port, f, x, bound, found);
+                quantifiers(port, f, x, must, bound, found);
             }
             return;
         }
@@ -658,6 +829,20 @@ fn quantifiers(
         Expr::Forall { input, elem, body } => (*input, *elem, body, true),
         _ => return,
     };
+    // What one more element whose body holds, or for `forall` does not, can make the whole be.
+    let (joins, of_body) = match expr {
+        Expr::Exists { .. } => (Some(true), must),
+        Expr::Forall { .. } => (Some(false), must),
+        Expr::Count {
+            op: CmpOp::Gt | CmpOp::Ge,
+            ..
+        } => (Some(true), must),
+        Expr::Count {
+            op: CmpOp::Lt | CmpOp::Le,
+            ..
+        } => (Some(false), must.map(|m| !m)),
+        _ => (None, None),
+    };
     let list = (found.iter())
         .position(|l| l.name == f.inputs[input].name)
         .expect("a quantifier ranges over a list input");
@@ -665,8 +850,9 @@ fn quantifiers(
     if !found[list].sources.contains(&source) {
         found[list].sources.push(source);
     }
+    found[list].closed |= joins.is_none() || must != joins;
     bound.push((elem, list));
-    quantifiers(port, f, body, bound, found);
+    quantifiers(port, f, body, of_body, bound, found);
     bound.pop();
 }
 

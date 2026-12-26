@@ -55,6 +55,7 @@ exact set of error names. The repository's `scripts/verify-samples.sh` checks ev
 |---|---|---|---|
 | `samples/order.rdra` | ok | ok | Lifecycle + `after.assert` + `leads_to` / `eventually` |
 | `samples/int_stock.rdra` | ok | ok | Int arithmetic invariant / property |
+| `samples/order_stock.rdra` | ok | ok | `creates(..).many()`, each line taking its quantity from the stock of its own product |
 | `samples/now_coupon.rdra` | fail `Forbidden_Coupon_0` | fail, on the same names | `now` and `Tick`; no action pins `expired_at` |
 | `samples/cross_order_payment.rdra` | ok | ok | Multi-instance + `.along` (Pay is one atomic action; Cancel deletes the pending Payment) |
 | `samples/cross_order_payment_split.rdra` | fail `MultiForbidden_Order_0` | fail, on the same names | Pay through two APIs is two actions in `invokes` order, the capture first, so Cancel runs between them |

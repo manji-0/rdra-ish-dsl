@@ -100,6 +100,7 @@ fn reads_shared_keys(f: &FnDecl, p: usize, sum: &SumDecl) -> bool {
             Assigned::From { row, .. }
             | Assigned::Sum { row, .. }
             | Assigned::Switch { row, .. } => *row != at,
+            Assigned::SumOf { row, amount, .. } => *row != at && !amount.reads_row(at),
             Assigned::Derived { expr, .. } => !expr.reads_row(at),
             Assigned::Lit { .. }
             | Assigned::Input { .. }

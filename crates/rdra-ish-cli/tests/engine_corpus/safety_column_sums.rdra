@@ -1,0 +1,48 @@
+// trap: `sets(UC, E.n == E.n - F.n)` reads the amount off another row: the one the step creates,
+// whose value is the caller's, or one it finds. Each line of a `.many()` call takes its own
+// amount from its own product. A step whose sum leaves the Int range does not run, and the
+// explorer reads the sum as cases at the run's range, the prover as one equation at every range.
+// expect Forbidden_Product_0: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+// expect Forbidden_Product_1: native=counterexample tlc=counterexample z3=refuted
+// expect Forbidden_Bin_2: native=counterexample tlc=counterexample z3=refuted
+// expect Forbidden_Bin_3: native=ok tlc=ok z3=unproved
+entity Product "P" {
+  id: Int @pk
+  stock: Int @default(3)
+}
+entity Order "O" {
+  id: Int @pk
+}
+entity Line "L" {
+  id: Int @pk
+  qty: Int @default(1)
+}
+relate(Line, Order, N:1)
+relate(Line, Product, N:1)
+usecase Place "place"
+creates(Place, Order)
+creates(Place, Line).many()
+updates(Place, Product)
+chooses(Place, Line.qty)
+sets(Place, Product.stock == Product.stock - Line.qty)
+forbidden(Product, stock > 3)
+forbidden(Product, stock == 0)
+
+entity Bin "B" {
+  id: Int @pk
+  held: Int @default(0)
+}
+entity Delivery "D" {
+  id: Int @pk
+  qty: Int @default(2)
+  status: Enum(sent, received) @default(sent)
+}
+relate(Delivery, Bin, N:1)
+usecase Send "send"
+usecase Receive "receive"
+creates(Send, Delivery)
+transitions(Receive, Delivery.status, sent -> received)
+updates(Receive, Bin)
+sets(Receive, Bin.held == Bin.held + Delivery.qty)
+forbidden(Bin, held == 4)
+forbidden(Bin, held == 3)

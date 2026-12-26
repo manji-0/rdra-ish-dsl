@@ -116,7 +116,7 @@ andexpr      ← notexpr (("and" / "/\") notexpr)*
 notexpr      ← ("not" / "~") atom / atom
 atom         ← comparison / "(" logical ")"
 comparison   ← operand ( cmpop operand offset? / membership )    comparison
-offset       ← ("+" / "-") INT
+offset       ← ("+" / "-") ( INT / IDENT "." PATHWORD )
 membership   ← "not"? 'in' "(" ((IDENT / INT) ("," (IDENT / INT))*)? ")"   membership
 cmpop        ← "<=" / ">=" / "==" / "!=" / "<" / ">"
 operand      ← "now" / INT / IDENT "." PATHWORD / PATHWORD       operand

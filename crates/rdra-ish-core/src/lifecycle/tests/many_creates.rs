@@ -2,7 +2,7 @@
 //! creates. The corpus case `safety_many_rows` holds what the engines decide of it.
 
 use super::*;
-use crate::lifecycle::types::{GuardWhy, ParamRole};
+use crate::lifecycle::types::{Effect, GuardWhy, ParamRole};
 
 const ORDER: &str = r#"
 variation Kind "k" { gift "g" plain "p" }
@@ -127,4 +127,42 @@ applies_to(OneLine, Give)
     // The orders of two lines are there: a call of two.
     let two = broken("invariant(Order).at_most(1, Line)");
     assert!(two.iter().any(|n| n.starts_with("Quantifier_")), "{two:?}");
+}
+
+/// Each line of a call takes one from its own product, in the added step as in the first. A
+/// product the order has a key to as well is one for the call, and so is one it creates.
+#[test]
+fn each_row_updates_its_own_other_parent() {
+    let lines = r#"
+entity Product "P" { id: Int @pk  stock: Int @default(0) }
+relate(Line, Product, N:1)
+usecase Add "add"
+creates(Add, Product)
+chooses(Add, Product.stock)
+creates(Place, Order)
+creates(Place, Line).many()
+chooses(Place, Line.kind)
+"#;
+    let takes = format!(
+        "{lines}updates(Place, Product)\nsets(Place, Product.stock == Product.stock - 1)\n"
+    );
+    let ts = TransitionSystem::build(&model(&takes), Bounds::VERIFY, &Scope::ALL).ts;
+    let product = ent(&ts, "Product");
+    for name in ["Place", "Place_more_Line"] {
+        let a = ts.actions.iter().find(|a| a.name == name).expect(name);
+        let p = (a.params.iter())
+            .position(|p| (p.entity, p.role) == (product, ParamRole::Existing))
+            .expect("the step binds a product");
+        assert!(a.effects.iter().any(|eff| matches!(eff,
+            Effect::Transition { param, offset: Some(-1), .. } if usize::from(*param) == p)));
+        assert!(a.guards.iter().any(|g| g.why == GuardWhy::Floor), "{name}");
+    }
+    assert_eq!(findings(&model(&takes)), Vec::<String>::new());
+    for (more, says) in [
+        ("relate(Order, Product, N:1)", "links to the row it creates"),
+        ("deletes(Place, Product)", "deletes"),
+    ] {
+        let why = refusal(&format!("{takes}{more}\n")).unwrap_or_else(|| panic!("{more}"));
+        assert!(why.contains(says), "{why}");
+    }
 }
