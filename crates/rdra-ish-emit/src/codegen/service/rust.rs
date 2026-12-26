@@ -111,6 +111,16 @@ impl Cx<'_> {
             .expect("the port names every entity of its methods")
     }
 
+    /// The method that loads a row of `e` by its id for `a`.
+    fn load(&self, a: &ActionPlan<'_>, e: &EntityStore<'_>) -> String {
+        let noun = noun(&e.port.entity);
+        if a.writes(&self.service, e) {
+            format!("load_{noun}")
+        } else {
+            read(e)
+        }
+    }
+
     /// A method of a store: `&mut self` in both forms, since it is part of a transaction.
     fn method(&self, name: &str, params: &str, ok: &str) -> String {
         let returns = format!("{RESULT}<{ok}, Self::Error>");
@@ -193,10 +203,33 @@ impl Cx<'_> {
             )],
             "",
         ));
-        self.print_members(&self.store_name(e), &self.store_members(e), out);
+        let read = e.read.then(|| {
+            let m = self.read_member(e);
+            let params = format!(", id: {}", m.params[0].1);
+            let head = self.method(&m.name, &params, &m.ok);
+            format!(
+                "{}    {} {{\n        self.load_{}(id)\n    }}\n",
+                doc(std::slice::from_ref(&m.doc), "    "),
+                head.trim_end_matches(';'),
+                noun(&e.port.entity)
+            )
+        });
+        self.print_members(
+            &self.store_name(e),
+            &self.store_members(e),
+            read.as_deref(),
+            out,
+        );
     }
 
-    fn print_members(&self, ty: &str, members: &[Member], out: &mut String) {
+    /// `provided`: a method with a body, printed already, after the others.
+    fn print_members(
+        &self,
+        ty: &str,
+        members: &[Member],
+        provided: Option<&str>,
+        out: &mut String,
+    ) {
         out.push_str(&format!(
             "#[allow(clippy::missing_errors_doc)] // said once above\npub trait {ty}: {} {{\n",
             self.names.tx
@@ -208,7 +241,20 @@ impl Cx<'_> {
             out.push_str(&doc(std::slice::from_ref(&m.doc), "    "));
             out.push_str(&format!("    {}\n", self.method(&m.name, &params, &m.ok)));
         }
+        out.push_str(provided.unwrap_or_default());
         out.push_str("}\n\n");
+    }
+
+    /// The method of the store of `e` that loads a row its use case leaves as it is. Its body
+    /// runs `load_..`, so a store may leave it out.
+    pub(super) fn read_member(&self, e: &EntityStore<'_>) -> Member {
+        let load = format!("`load_{}`", noun(&e.port.entity));
+        Member::new(
+            &super::read_doc("`None`", &load),
+            &read(e),
+            &[("id", format!("&{}", e.port.key.ty))],
+            &format!("{OPTION}<{}>", e.port.ty),
+        )
     }
 
     /// The methods of the store of `e`.
@@ -294,7 +340,7 @@ impl Cx<'_> {
 
     fn print_runs(&self, out: &mut String) {
         out.push_str("/// Keeps the run marks of the use cases split into transactions, and the events raised. Each\n/// method returns the store's error when the store fails.\n");
-        self.print_members(&self.names.runs, &self.run_members(), out);
+        self.print_members(&self.names.runs, &self.run_members(), None, out);
     }
 
     /// The methods of `RunStore`.
@@ -343,11 +389,10 @@ impl Cx<'_> {
     fn print_helpers(&self, out: &mut String) {
         let Names { stores, .. } = &self.names;
         for e in &self.service.entities {
-            for ty in (e.domain_type().into_iter()).chain([&e.port.ty]) {
-                let loaded = (self.service.actions.iter())
-                    .flat_map(|a| &a.fns[0].rows)
-                    .any(|r| r.entity == e.port.entity && e.loaded_as(&r.ty) == ty);
-                if !loaded {
+            let types = || (e.domain_type().into_iter()).chain([&e.port.ty]);
+            let loaders = types().flat_map(|ty| [(ty, true), (ty, false)]);
+            for (ty, writes) in loaders {
+                if !self.service.loaded(e, ty, writes) {
                     continue;
                 }
                 let id = &e.port.key.ty;
@@ -364,9 +409,13 @@ impl Cx<'_> {
                     format!("{RESULT}::Ok({OPTION}::Some(row)) => {RESULT}::Ok(row)")
                 };
                 out.push_str(&format!(
-                    "ASYNC fn {}<S: {stores}, E: ::core::convert::From<NotFound> + ::core::convert::From<StoreFailed>>(tx: &mut S, id: &{id}, usecase: &'static str) -> {RESULT}<{ty}, E> {{\n    match tx.load_{}(id)AWAIT {{\n        {RESULT}::Err(e) => {RESULT}::Err(StoreFailed::new(usecase, e).into()),\n        {RESULT}::Ok({OPTION}::None) => {RESULT}::Err(NotFound {{ usecase, entity: {}, id: format!({}, {args}) }}.into()),\n        {row},\n    }}\n}}\n\n",
-                    loader(ty),
-                    noun(&e.port.entity),
+                    "ASYNC fn {}<S: {stores}, E: ::core::convert::From<NotFound> + ::core::convert::From<StoreFailed>>(tx: &mut S, id: &{id}, usecase: &'static str) -> {RESULT}<{ty}, E> {{\n    match tx.{}(id)AWAIT {{\n        {RESULT}::Err(e) => {RESULT}::Err(StoreFailed::new(usecase, e).into()),\n        {RESULT}::Ok({OPTION}::None) => {RESULT}::Err(NotFound {{ usecase, entity: {}, id: format!({}, {args}) }}.into()),\n        {row},\n    }}\n}}\n\n",
+                    loader(ty, writes),
+                    if writes {
+                        format!("load_{}", noun(&e.port.entity))
+                    } else {
+                        read(e)
+                    },
                     string_literal(&e.port.entity),
                     string_literal(&format),
                 ));
@@ -795,11 +844,13 @@ impl Cx<'_> {
         let failed = format!("|e| {error}::from(StoreFailed::new({usecase}, e))");
         let mut b = String::new();
         let rows: Vec<String> = m.rows.iter().map(|r| ident(&r.name)).collect();
-        for (r, name) in first.rows.iter().zip(&rows) {
-            let ty = self.entity(&r.entity).loaded_as(&r.ty);
+        for r in a.load_order(&self.service) {
+            let (r, name) = (&first.rows[r], &rows[r]);
+            let e = self.entity(&r.entity);
+            let ty = e.loaded_as(&r.ty);
             b.push_str(&format!(
                 "    let {name} = {}::<_, {error}>({tx}, &{name}, {usecase})AWAIT?;\n",
-                loader(ty)
+                loader(ty, a.writes(&self.service, e))
             ));
         }
         // The row as the core takes it, from the narrowed type the context holds.
@@ -973,7 +1024,7 @@ impl Cx<'_> {
             }
             for source in &l.sources {
                 let (from, value, call) = match source {
-                    Source::Key { from, value } => (from, value, format!("load_{noun}")),
+                    Source::Key { from, value } => (from, value, self.load(a, e)),
                     Source::Column {
                         column,
                         from,
@@ -1476,8 +1527,13 @@ fn next_id(entity: &str) -> String {
 }
 
 /// `load_<type>_or`: the loader of a row as `ty`.
-fn loader(ty: &str) -> String {
-    format!("load_{}_or", snake(ty))
+fn loader(ty: &str, writes: bool) -> String {
+    format!("{}_{}_or", if writes { "load" } else { "read" }, snake(ty))
+}
+
+/// `read_<entity>`, the lookup of a row its use case leaves as it is.
+fn read(e: &EntityStore<'_>) -> String {
+    format!("read_{}", noun(&e.port.entity))
 }
 
 /// `<entity>_by_<column>`, the lookup by a column.

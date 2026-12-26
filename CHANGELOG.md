@@ -15,6 +15,18 @@
 - `check --code=run` names the hand-written values functions (`skeletons`) that its traces do
   not run. A wrong one passes, so the service has to test them.
 
+### Changed
+
+- The generated PostgreSQL stores (`stores = "postgres"`) lock rows `FOR NO KEY UPDATE` where the use
+  case may write them, and `FOR KEY SHARE` where it only reads them, instead of `FOR UPDATE` for
+  both. Calls that read the same parent, such as orders of one product, no longer wait for each
+  other. The transaction stays `SERIALIZABLE`; if you lowered the isolation level in `db`, restore it.
+- `execute<UseCase>` loads its rows in the same order in every use case, so two that lock the same rows
+  do not deadlock over them.
+- The store of an entity that some use case only reads may have a method `read` (`read_<entity>`,
+  `Read`), which loads the row without the lock of a write. A store written by hand needs no change:
+  without it, `load` runs.
+
 ### Fixed
 
 - The traces of `codegen --conformance` no longer ask a service to refuse a commit that creates a
@@ -26,6 +38,11 @@
   correct service failed the harness.
 - `codegen --replay` no longer puts a case on the core when its seed is a state in which the only
   row of an entity was deleted, and the case creates another.
+- `codegen` prints the function of a `.many()` row, and `execute<UseCase>` stores it, where a use case
+  raises an event on the parent or runs on it in several transactions. It used to list the action
+  under "Use cases with no function" (`a condition on a comparison proposition`), so an order that
+  raises `OrderPlaced` could not store its lines. The traces no longer try a further row on a parent
+  that only an event or a run mark shows to be older than the call.
 - `codegen --lang rust`: `<`, `==`, sorting and hashing of `Money`, `Decimal` and `DateTime` go
   by value. They went by text, so 9 was more than 10, `1.0` differed from `1.00`, and two
   offsets of one instant differed. The text a value prints is unchanged. Code that relied on

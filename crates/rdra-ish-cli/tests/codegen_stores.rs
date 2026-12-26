@@ -18,13 +18,14 @@ use output::text_slashed;
 mod tools;
 use tools::{found_or_skip, tools, CODEGEN};
 
-const MODELS: [&str; 6] = [
+const MODELS: [&str; 7] = [
     "skeletons/shop",
     "composite_key",
     "nullable_enum_bool",
     "self_key",
     "three_steps",
     "many",
+    "many_events",
 ];
 
 const TS: &str = r#"

@@ -500,7 +500,8 @@ open values are left to write ([Generated stores](./cli-reference.md#generated-s
 `executePlaceOrder` stores the order and its first line, then each further one, and commits once; a
 row the model refuses rolls the whole call back. The added row has a transition function of its
 own (`placeOrderMoreOrderLine`) and a method on the conformance port, which the traces call, and
-no `execute` of its own.
+no `execute` of its own. That function reads no event or run mark of the parent: no other call can
+raise or start one before the call that creates the parent commits.
 
 ### The Verus crate
 

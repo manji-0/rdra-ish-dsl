@@ -35,6 +35,7 @@ mod unstated;
 mod values;
 
 use dispatch::dispatchers;
+pub(super) use guards::reads_a_mark;
 use guards::{arm_conditions, fold_next, reads_only_created, NextRead};
 use lower::{function, ActionCx, ColumnArms, TagArms};
 pub(super) use pred::expr;
