@@ -221,7 +221,7 @@ pub(in crate::lifecycle::prove) fn inductive_faults(
     {
         return out;
     }
-    let enc = Enc { ts };
+    let enc = Enc::of(ts);
     let mut terms = Vec::with_capacity(kept.len());
     let mut parts = Vec::new();
     let mut part_reads = Vec::new();

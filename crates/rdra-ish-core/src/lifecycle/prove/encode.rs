@@ -16,7 +16,7 @@
 //! only adds steps. Every state and step the explorer reaches, at any slot count and any Int
 //! range, is then a model of the encoding, so a property proved here holds at every bound.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::smt::{self, and, eq, not, or, Command, Expr, Fun, Rel, Script, Sort};
 use crate::lifecycle::types::{
@@ -94,7 +94,12 @@ pub(super) struct StepTerms {
 
 pub(super) struct Enc<'a> {
     pub ts: &'a TransitionSystem,
+    /// The part of the system it declares, starts and steps; `None` for all of it.
+    part: Option<&'a Nodes>,
 }
+
+/// The entities of a part of the system (`super::parts`), with `None` for the clock.
+pub(super) type Nodes = BTreeSet<Option<EntId>>;
 
 enum Op {
     /// A var read: its SMT term and domain.
@@ -161,7 +166,31 @@ pub(super) fn bound(b: usize, e: EntId) -> Expr {
     Expr::sym(format!("b{b}"), Sort::Ent(e))
 }
 
-impl Enc<'_> {
+impl<'a> Enc<'a> {
+    pub(super) fn of(ts: &'a TransitionSystem) -> Enc<'a> {
+        Enc { ts, part: None }
+    }
+
+    /// The encoding of one part: `declarations`, `initial` and `step` speak of its entities
+    /// and their vars alone. A formula or an action that reads another part's names what the
+    /// part never declares, which z3 answers with an error, not a verdict.
+    pub(super) fn within(ts: &'a TransitionSystem, part: &'a Nodes) -> Enc<'a> {
+        let part = Some(part);
+        Enc { ts, part }
+    }
+
+    /// The entities it declares.
+    fn entities(&self) -> impl Iterator<Item = EntId> + '_ {
+        let within = |e: &EntId| self.part.is_none_or(|p| p.contains(&Some(*e)));
+        self.ts.entity_ids().filter(within)
+    }
+
+    /// The vars it declares.
+    fn vars(&self) -> impl Iterator<Item = VarId> + '_ {
+        let within = |v: &VarId| self.part.is_none_or(|p| p.contains(&self.owner(*v)));
+        self.ts.var_ids().filter(within)
+    }
+
     /// `term` lies in `var`'s domain: `0..size` for a finite domain, any non-negative number
     /// for an Int domain.
     fn in_domain(&self, var: VarId, term: &Expr) -> Expr {
@@ -254,13 +283,13 @@ impl Enc<'_> {
     pub(super) fn declaration_terms(&self) -> Vec<Command> {
         let ts = self.ts;
         let mut out = Vec::new();
-        for e in ts.entity_ids() {
+        for e in self.entities() {
             out.push(Command::DeclareSort(e));
             out.push(Command::DeclareConst(nil(e)));
             out.push(Command::DeclareConst(zero(e)));
             out.push(Command::Assert(smt::distinct(vec![nil(e), zero(e)])));
         }
-        for v in ts.var_ids() {
+        for v in self.vars() {
             let decl = ts.var(v);
             if let VarKind::Now = decl.kind {
                 let now = now(Frame::Pre);
@@ -283,7 +312,7 @@ impl Enc<'_> {
                 Some((_, true)) => {}
             }
         }
-        for e in ts.entity_ids() {
+        for e in self.entities() {
             let absent = eq(self.exists(e, Frame::Pre, &nil(e)), Expr::int(0));
             out.push(Command::Assert(absent));
         }
@@ -300,7 +329,7 @@ impl Enc<'_> {
     pub(super) fn initial_terms(&self) -> R<Vec<Command>> {
         let ts = self.ts;
         let mut out = Vec::new();
-        for v in ts.var_ids() {
+        for v in self.vars() {
             let decl = ts.var(v);
             let base = self.value(v, decl.base)?;
             let Some(e) = self.owner(v) else {
@@ -611,7 +640,7 @@ impl Enc<'_> {
             }
         }
 
-        for v in ts.var_ids() {
+        for v in self.vars() {
             if self.owner(v).is_none() {
                 let f = Fun {
                     name: "now_n".to_string(),
@@ -979,7 +1008,7 @@ mod tests {
     #[test]
     fn a_key_against_a_nullable_number_is_unsupported() {
         let ts = TransitionSystem::empty(Bounds::VERIFY);
-        let enc = Enc { ts: &ts };
+        let enc = Enc::of(&ts);
         let parent = EntId::at(0);
         let key = Op::Var(
             Expr::sym("k", Sort::Ent(parent)),
@@ -1015,7 +1044,7 @@ mod tests {
         let Pred::Count { entity, body, .. } = &inv.body else {
             unreachable!()
         };
-        let enc = Enc { ts: &ts };
+        let enc = Enc::of(&ts);
         let scope = Scope {
             frame: Frame::Pre,
             params: &[],
