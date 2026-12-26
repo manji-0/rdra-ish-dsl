@@ -120,6 +120,9 @@
   offsets of one instant differed. The text a value prints is unchanged. Code that relied on
   the text compares `as_str()`
   ([Comparing amounts and times](docs/codegen.md#comparing-amounts-and-times)).
+- The traces of `codegen --conformance` call a use case with a taken key with values that pass its
+  conditions. They gave two times the same value under `Lease.from < Lease.until`, so a correct
+  service answered `Rejected` where the traces expect `NotEnabled`. Write the traces again.
 
 ## v6.0.0 - 2026-12-26
 

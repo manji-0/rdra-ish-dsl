@@ -1586,7 +1586,7 @@ fn referenced(ts: &TransitionSystem, names: &Names, s: &StateSlice, ids: &[RowId
 }
 
 /// Whether `e` reads input `i` of its function.
-fn reads_input(e: &Expr, i: usize) -> bool {
+pub(super) fn reads_input(e: &Expr, i: usize) -> bool {
     match e {
         Expr::InputIsNull { input } => *input == i,
         Expr::InputEnumEq { input, .. }

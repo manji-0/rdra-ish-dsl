@@ -30,12 +30,12 @@ use rdra_ish_core::SemanticModel;
 use super::actions::reads_a_mark;
 use super::ir::{
     AddedRow, Amount, Arg, ArgCheck, CallerDecl, CapabilityDecl, Ceiling, ContractDecl,
-    DomainModel, EntryDecl, Expr, Field, FieldType, FnDecl, InputType, OutKind, PortArg, PortDecl,
-    PortEntity, PortEvent, PortInput, PortMethod, PortRun, RowIds, Scalar, Track,
+    DomainModel, EntryDecl, Expr, Field, FieldType, FnDecl, FnInput, InputType, OutKind, PortArg,
+    PortDecl, PortEntity, PortEvent, PortInput, PortMethod, PortRun, RowIds, Scalar, Track,
 };
 use super::snake;
 use super::{type_ident, CodegenError, Names};
-use eval::{column_var, enum_name, matching, Rows};
+use eval::{column_var, enum_name, matching, Given, Rows};
 
 /// The format line every traces file starts with; the harness refuses another.
 pub const TRACES_FORMAT: &str = "# rdra-ish conformance traces 5";
@@ -2182,8 +2182,9 @@ impl<'a> Cx<'a> {
 
     /// The calls that create a row under the key of a row of `state`, where the caller gives the
     /// key (`chooses(UC, E.key)`): the functions run them, and the commit is refused, since a row
-    /// has the id. One per action still in `methods`; an action tried here leaves it, and so does
-    /// one whose caller gives no key.
+    /// has the id. The call gives values that pass the function's conditions, or `Rejected` would
+    /// come before the commit. One per action still in `methods`; an action tried here leaves it,
+    /// and so does one whose caller gives no key.
     fn taken_keys(&self, methods: &mut Vec<&PortMethod>, state: &StateSlice) -> Vec<Refused> {
         let ts = self.ts;
         let mut out = Vec::new();
@@ -2220,22 +2221,26 @@ impl<'a> Cx<'a> {
                 };
                 params.push(slot8(slot));
             }
-            let choice = |name: &str| self.refused_choice(m, first, name);
-            if (self.refusal_kind(m, &fns, action, &params, state, &choice)).is_some() {
+            let Some(f) = self.runs(m, &fns, action, &params, state) else {
                 return true;
+            };
+            let Some(given) = self.passing_inputs(f, action, &params, state) else {
+                return true;
+            };
+            let key = |e: EntId, slot: usize| self.key(e, slot, state);
+            let mut args = self.refused_args(m, first, action, &params, &key, Some(state));
+            let inputs = args.len() - m.choices.len() - m.inputs.len();
+            for (i, value) in given {
+                let input = &f.inputs[i];
+                let at = (m.inputs.iter().position(|x| x.name == input.name))
+                    .expect("the method takes the inputs of its functions");
+                args[inputs + at] = given_text(&m.inputs[at].ty, &value);
             }
             out.push(Refused {
                 kind: "NotEnabled",
                 conditions: Vec::new(),
                 action: m.action.clone(),
-                args: self.refused_args(
-                    m,
-                    first,
-                    action,
-                    &params,
-                    &|e, slot| self.key(e, slot, state),
-                    Some(state),
-                ),
+                args,
             });
             false
         });
@@ -2309,15 +2314,7 @@ impl<'a> Cx<'a> {
     ) -> Vec<Refused> {
         let ts = self.ts;
         let first = fns[0];
-        let choice = |name: &str| self.refused_choice(m, first, name);
-        let runs: Vec<&&FnDecl> = (fns.iter())
-            .filter(|f| {
-                let kind = self.refusal_kind(m, &[**f], action, params, state, &choice);
-                (f.chosen.iter()).all(|c| choice(&f.choice_name(c)) == c.value.wire)
-                    && kind.is_none()
-            })
-            .collect();
-        let [f] = runs.as_slice() else {
+        let Some(f) = self.runs(m, fns, action, params, state) else {
             return Vec::new();
         };
         let key = |e: EntId, slot: usize| self.key(e, slot, state);
@@ -2345,6 +2342,103 @@ impl<'a> Cx<'a> {
                 })
             })
             .collect()
+    }
+
+    /// The function a call of `m` at `params` with the choices of [`Self::refused_choice`] runs,
+    /// unless a condition refuses a value the call gives; `None` where the call is refused
+    /// whatever it gives, or where the rows leave more than one function.
+    fn runs<'f>(
+        &self,
+        m: &PortMethod,
+        fns: &[&'f FnDecl],
+        action: &rdra_ish_core::lifecycle::Action,
+        params: &[u8],
+        state: &StateSlice,
+    ) -> Option<&'f FnDecl> {
+        let choice = |name: &str| self.refused_choice(m, fns[0], name);
+        let mut runs = (fns.iter()).filter(|f| {
+            let kind = self.refusal_kind(m, &[**f], action, params, state, &choice);
+            (f.chosen.iter()).all(|c| choice(&f.choice_name(c)) == c.value.wire) && kind.is_none()
+        });
+        match (runs.next(), runs.next()) {
+            (Some(f), None) => Some(f),
+            _ => None,
+        }
+    }
+
+    /// The values a call of `f` at `params` in `state` gives the inputs its conditions read,
+    /// each by its number in `f`, so that no condition refuses the call: the values the traces
+    /// give by default where those pass. `None` when [`GIVEN`] tries find none.
+    fn passing_inputs(
+        &self,
+        f: &FnDecl,
+        action: &rdra_ish_core::lifecycle::Action,
+        params: &[u8],
+        state: &StateSlice,
+    ) -> Option<Vec<(usize, Given)>> {
+        let mut read = Vec::new();
+        for (i, input) in f.inputs.iter().enumerate() {
+            // The time and a created row's id are the state's, not the caller's to pick.
+            if f.clock() == Some(i)
+                || self.created_by(f, i, action, params).is_some()
+                || !(f.conditions.iter()).any(|c| replay::reads_input(&c.expr, i))
+            {
+                continue;
+            }
+            read.push((i, self.given_values(input)?));
+        }
+        let mut rows = self.rows(f, action, params, state);
+        let mut picked = Vec::new();
+        let mut tries = GIVEN;
+        pick_passing(f, &mut rows, &read, &mut picked, &mut tries).then_some(picked)
+    }
+
+    /// The values the traces may give `input`, that of [`default_input`] first; `None` for an
+    /// input that is no value.
+    fn given_values(&self, input: &FnInput) -> Option<Vec<Given>> {
+        let InputType::Value(ty) = &input.ty else {
+            return None;
+        };
+        let null = input.nullable.then_some(Given::Null);
+        let values: Vec<Given> = match ty {
+            _ if !input.marks.is_empty() => {
+                let marks = input.marks.iter().copied().map(Given::Number);
+                return Some(marks.chain(null).collect());
+            }
+            FieldType::Scalar(
+                Scalar::Int | Scalar::Money | Scalar::Decimal | Scalar::Date | Scalar::DateTime,
+            ) => (0..=i64::from(self.ts.bounds.int_max))
+                .map(Given::Number)
+                .collect(),
+            FieldType::Scalar(Scalar::Bool) => [false, true].map(Given::Bool).to_vec(),
+            FieldType::Enum(name) => (self.domain.enums.iter())
+                .find(|e| e.name == *name)?
+                .values
+                .iter()
+                .map(|v| Given::Text(v.wire.clone()))
+                .collect(),
+            FieldType::Scalar(Scalar::String) | FieldType::Id(_) => {
+                vec![Given::Text(default_value(self.domain, ty))]
+            }
+        };
+        Some(null.into_iter().chain(values).collect())
+    }
+
+    /// The rows `f` takes at `params` in `state`, as its conditions read them.
+    fn rows<'s>(
+        &'s self,
+        f: &FnDecl,
+        action: &rdra_ish_core::lifecycle::Action,
+        params: &[u8],
+        state: &'s StateSlice,
+    ) -> Rows<'s> {
+        let bound = (f.rows.iter()).map(|r| {
+            let p = r.param.expect("a function row binds a param");
+            let entity = self.ts.entity(action.params[p].entity).id.clone();
+            (entity, usize::from(params[p]))
+        });
+        let elems = f.elems.iter().map(|x| x.entity.clone()).collect();
+        Rows::new(self.ts, self.model, state, bound.collect(), elems)
     }
 
     /// The arguments of a refused call of `m` at `params`, laid out as `first` takes them:
@@ -2449,20 +2543,7 @@ impl<'a> Cx<'a> {
         state: &StateSlice,
         choice: &dyn Fn(&str) -> String,
     ) -> Option<(&'static str, Vec<String>)> {
-        let ts = self.ts;
-        let rows_of = |f: &FnDecl| -> Vec<(String, usize)> {
-            f.rows
-                .iter()
-                .map(|r| {
-                    let p = r.param.expect("a function row binds a param");
-                    (
-                        ts.entity(action.params[p].entity).id.clone(),
-                        usize::from(params[p]),
-                    )
-                })
-                .collect()
-        };
-        let rows = Rows::new(ts, self.model, state, rows_of(fns[0]), Vec::new());
+        let rows = self.rows(fns[0], action, params, state);
         let from_states: Vec<&FnDecl> = fns
             .iter()
             .copied()
@@ -2479,13 +2560,7 @@ impl<'a> Cx<'a> {
         });
         let kinds: BTreeSet<Option<(&'static str, Vec<String>)>> = picked
             .map(|f| {
-                let rows = Rows::new(
-                    ts,
-                    self.model,
-                    state,
-                    rows_of(f),
-                    f.elems.iter().map(|x| x.entity.clone()).collect(),
-                );
+                let rows = self.rows(f, action, params, state);
                 if !self.links_hold(f, action, params, state) || !rows.checks_pass(f) {
                     Some(("InvalidArgument", Vec::new()))
                 } else if !rows.allows(f) {
@@ -2543,6 +2618,48 @@ impl<'a> Cx<'a> {
     }
 }
 
+/// Gives the inputs of `read` past `picked` the first values no condition of `f` refuses on
+/// `rows`, trying at most `tries` values: whether there are some.
+fn pick_passing(
+    f: &FnDecl,
+    rows: &mut Rows<'_>,
+    read: &[(usize, Vec<Given>)],
+    picked: &mut Vec<(usize, Given)>,
+    tries: &mut usize,
+) -> bool {
+    let Some((i, values)) = read.get(picked.len()) else {
+        return true;
+    };
+    for value in values {
+        if *tries == 0 {
+            break;
+        }
+        *tries -= 1;
+        rows.give(*i, Some(value.clone()));
+        // A condition that also reads an input not given yet refuses nothing so far.
+        if rows.allows(f) {
+            picked.push((*i, value.clone()));
+            if pick_passing(f, rows, read, picked, tries) {
+                return true;
+            }
+            picked.pop();
+        }
+    }
+    rows.give(*i, None);
+    false
+}
+
+/// `value` of a type `ty`, as the traces spell it.
+fn given_text(ty: &FieldType, value: &Given) -> String {
+    match value {
+        Given::Null => "~".to_string(),
+        Given::Number(n) if is_time(ty) => mark_text(ty, *n),
+        Given::Number(n) => n.to_string(),
+        Given::Bool(b) => b.to_string(),
+        Given::Text(text) => text.clone(),
+    }
+}
+
 /// The row, the field, the input and the ceiling of a sum whose amount the caller gives.
 fn given_amount(expr: &Expr) -> Option<(usize, &Field, usize, Option<&Ceiling>)> {
     match expr {
@@ -2561,6 +2678,9 @@ const SEEDED: usize = 16;
 
 /// The most bindings of one method a state's refusals try.
 const BINDINGS: usize = 64;
+
+/// The most values tried for the inputs of one call ([`Cx::passing_inputs`]).
+const GIVEN: usize = 4096;
 
 /// A call the model refuses, and the kind of refusal the functions give.
 #[derive(Clone)]
