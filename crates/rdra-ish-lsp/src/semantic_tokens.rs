@@ -123,6 +123,9 @@ fn tokenize_expr(source: &str, raw: &mut Vec<RawToken>, expr: &Expr) {
         Expr::Cmp(cmp) => {
             visit_operand(source, raw, &cmp.lhs);
             visit_operand(source, raw, &cmp.rhs);
+            if let Some(offset) = &cmp.offset {
+                visit_operand(source, raw, &offset.amount);
+            }
         }
         Expr::Mark(mark) => {
             tokenize_qref(source, raw, &mark.entity);

@@ -220,7 +220,9 @@ through a `CommitStore` the service implements.
 
 An addition, `sets(UC, E.col == E.col + k)`, writes the row's value plus `k` and returns
 `Rejected` when the sum would pass the column's ceiling (condition `Ceiling_<E>_<col>`). A
-subtraction returns `Rejected` below 0 (`Floor_<E>_<col>`). The ceiling is a constant of the
+subtraction returns `Rejected` below 0 (`Floor_<E>_<col>`). An addition of a column,
+`sets(UC, E.col == E.col - F.n)`, does the same with the value of `F.n`: the one the row holds, or
+the one the caller gives the row it creates. The ceiling is a constant of the
 module, one per column. By default it is the top of the Int range `check` ran at, Int `0..5`:
 
 ```rust
@@ -502,6 +504,12 @@ row the model refuses rolls the whole call back. The added row has a transition 
 own (`placeOrderMoreOrderLine`) and a method on the conformance port, which the traces call, and
 no `execute` of its own. That function reads no event or run mark of the parent: no other call can
 raise or start one before the call that creates the parent commits.
+
+Where each line updates a row of its own, such as the stock of its product, give the lines in the
+order of the ids of those rows, the first line included. `executePlaceOrder` loads and locks them
+line by line, so two orders that name the same two products in opposite orders deadlock in
+PostgreSQL. The database ends one of them with `40P01` after its `deadlock_timeout`, 1 s by default,
+and the order has to run again.
 
 ### The Verus crate
 

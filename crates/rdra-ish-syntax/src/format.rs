@@ -752,7 +752,7 @@ fn format_expr(expr: &Expr) -> String {
             cmp.offset.as_ref().map_or(String::new(), |o| format!(
                 " {} {}",
                 o.op.as_str(),
-                o.amount
+                format_operand(&o.amount)
             ))
         ),
         Expr::Not(inner) => format!("not ({})", format_expr(inner)),

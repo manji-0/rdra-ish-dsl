@@ -1426,10 +1426,20 @@ fn sets_reads_an_offset_after_its_right_operand() {
             ArithOp::Sub,
             "12",
         ),
+        (
+            "sets(Order, Product.stock == Product.stock - Line.qty)",
+            ArithOp::Sub,
+            "Line.qty",
+        ),
     ] {
         let cmp = first_cmp(src);
         let offset = cmp.offset.expect("an offset");
-        assert_eq!((offset.op, offset.amount.as_str()), (op, amount), "{src}");
+        let written = match &offset.amount {
+            Operand::QualifiedColumn(q) => format!("{}.{}", q.entity.parts.join("."), q.column),
+            Operand::IntLit(n) => n.clone(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!((offset.op, written.as_str()), (op, amount), "{src}");
         let formatted = crate::format::format_source(src).unwrap();
         assert_eq!(formatted.trim(), src, "fmt keeps the offset");
     }
@@ -1442,6 +1452,7 @@ fn an_offset_outside_sets_is_an_error() {
         "forbidden(E, n == n + 1)",
         "drives(U, E.n == E.n + 1, true)",
         "holds(C, E.n < E.m - 1)",
+        "holds(C, E.n < E.m - F.k)",
         "invariant(E).when(n == m + 1).then(x == y)",
         "sets(U, E.n == 1).when(E.n == E.m + 1)",
         "property P always(E.n == E.m + 1)",

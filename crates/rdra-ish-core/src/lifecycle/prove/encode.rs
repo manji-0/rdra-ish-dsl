@@ -20,8 +20,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::smt::{self, and, eq, not, or, Command, Expr, Fun, Rel, Script, Sort};
 use crate::lifecycle::types::{
-    Action, At, Birth, CmpOp, Domain, Effect, EntId, Numbers, ParamRole, Pred, Rhs, Start, Term,
-    Value, VarId, VarKind,
+    Action, At, Birth, CmpOp, Domain, Effect, EntId, Guard, Numbers, ParamRole, Pred, Rhs, Start,
+    Term, Value, VarId, VarKind,
 };
 use crate::lifecycle::TransitionSystem;
 
@@ -662,6 +662,22 @@ impl<'a> Enc<'a> {
             params: &entities,
             bound: Vec::new(),
         };
+        // A sum of two columns holds in every Int range, so its equation stands for its cases.
+        for sum in action.guards.iter().filter_map(Guard::sum) {
+            let read = |t: &Term| match t {
+                Term::Slot { var, at } => {
+                    let (row, _, frame) = self.row(*at, &scope);
+                    self.read(*var, frame, &row)
+                }
+                _ => unreachable!("a sum reads slots"),
+            };
+            let (before, amount, after) = (read(&sum.before), read(&sum.amount), read(&sum.after));
+            let (whole, part) = match sum.minus {
+                true => (before, after),
+                false => (after, before),
+            };
+            cmds.push(Command::Assert(eq(whole, smt::add(part, amount))));
+        }
         // The clock's guard and an addition's `Room` read the bound's top; without a top, `Tick`
         // and the addition always run.
         for g in action.guards.iter().filter(|g| !g.reads_bound()) {

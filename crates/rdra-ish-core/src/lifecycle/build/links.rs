@@ -8,7 +8,7 @@ use crate::lifecycle::types::{
     Action, At, CmpOp, Domain, Effect, Guard, GuardWhy, ModelRef, ParamRole, Pred, Rhs, Site, Term,
     Value, VarId, VarKind,
 };
-use crate::model::{CrossConstraintScope, EntityKey, FkId, Join, LinkKind, SetValue, UseCaseKey};
+use crate::model::{CrossConstraintScope, EntityKey, FkId, Join, LinkKind, UseCaseKey};
 use rdra_ish_syntax::ast::Kind;
 
 impl<'m> Builder<'m> {
@@ -267,7 +267,7 @@ impl<'m> Builder<'m> {
         let copies = model
             .column_effects
             .iter()
-            .filter(|ce| ce.origin == uc && matches!(ce.value, SetValue::Copy(_)))
+            .filter(|ce| ce.origin == uc && ce.value.source().is_some())
             .flat_map(|ce| ce.by.iter());
         let named: Vec<FkId> = guards
             .chain(copies)
@@ -315,18 +315,15 @@ impl<'m> Builder<'m> {
             .iter()
             .enumerate()
             .find_map(|(idx, ce)| {
-                let SetValue::Copy(source) = &ce.value else {
-                    return None;
-                };
+                let source = ce.value.source()?;
                 (ce.origin == uc && ce.entity == child && source.entity == parent).then(|| {
                     (
                         format!(
-                            "sets({}, {}.{} == {}.{})",
+                            "sets({}, {}.{} == {})",
                             model.use_cases[uc].id,
                             model.entities[child].id,
                             ce.column,
-                            model.entities[parent].id,
-                            source.column
+                            ce.value.text(model, child, &ce.column)
                         ),
                         Site::new(ModelRef::ColumnEffect(idx), &ce.site),
                     )

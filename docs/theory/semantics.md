@@ -403,6 +403,7 @@ parameter `p`, applied to the pre-state `s`:
 | `sets(UC, E.c == present)`, `c` a nullable Enum, Bool, or number column | — | one successor per non-null value of `c`'s domain, which for a number column is `[m+1]` (a choice) |
 | `sets(UC, E.c == vᵢ).when(Cᵢ)`, one or more lines for `c` | the step has some successor | one successor per line whose body `Cᵢ` holds, with `c[p] := vᵢ`; the body is read on the post-state for a created row and on the pre-state for an updated row |
 | `sets(UC, E.c == E.c + k)`, `- k` (an addition; `k` an integer literal, so `k ≥ 0`; `c` an Int, Money, or Decimal column with no `@null`, on a row the step does not create; the line takes no `.when`) | `c[p] + k ≤ m` for `+ k`, `c[p] ≥ k` for `- k` | `c[p] := c[p] + k` (or `c[p] - k`); where the result would leave `[m+1]` the guard fails and the step has no successor, never a wrapped or a saturated value |
+| `sets(UC, E.c == E.c + F.d)`, `- F.d` (an addition of a column; both columns Int with no `@null`, `c` on a row the step does not create) | `F`'s row `q` is found as a copy's; `c[p] + d[q] ≤ m` for `+`, `d[q] ≤ c[p]` for `-` | `c[p] := c[p] + d[q]` (or `c[p] - d[q]`), with `c[p]` read before the step and `d[q]` read as a copy reads it |
 | `sets(UC, E.c == F.d)` (copy) | `F`'s row `q` is a parameter of the step, an `Earlier` row, or `p`'s parent on the join key | `c[p] := d[q]`, with `d[q]` read before the step for an updated or earlier row and after it for a row the step creates |
 | `drives(UC, E.c op r, b)` | — | the proposition of `c op r` on `p` becomes `b` |
 | a created child under a parent the step binds | — | `owner[p] := q` |
@@ -435,7 +436,7 @@ nothing. A column some `transitions` line writes takes no copy, and no
 
 An addition reads the value the row holds before the step, so it has no meaning on a row the
 step creates (`OffsetOnCreatedRow`, an error). Every form but the row's own column plus or
-minus a literal is an error of the model (`SetsOffsetUnsupported`): a `@null` or `@derived`
+minus a literal or an Int column is an error of the model (`SetsOffsetUnsupported`): a `@null` or `@derived`
 column, a column that is not Int, Money, or Decimal (a Date or DateTime among them), another
 column or another row as the base, an operator other than `==`, a `k` too large to hold, or a
 `.when` on the line. Its column is read as a number (D2). The
@@ -450,7 +451,9 @@ same column in one step. Such a step is an error, so the question does not arise
 `build/transitions.rs`, `build/actions.rs`, and `explore/moves.rs::each_successor`. An
 addition is a `Transition` whose arms are `v -> v + k` over the values of `[m+1]` whose sum
 stays in it, with `k` kept beside them (`offset`), behind the guard `Room` (`+ k`) or `Floor`
-(`- k`) (`build/sets.rs::Builder::add_effects`; `tests/offsets.rs`).
+(`- k`) (`build/sets.rs::Builder::add_effects`; `tests/offsets.rs`). An addition of a column is a
+`Choose` of every number whose successor the guard `GuardWhy::Sum` pins, as a copy's
+(`build/sets.rs::Builder::copy_effects`, `types.rs::Sum::pred`).
 
 <a id="d9"></a>**D9 (Delete guards).** For each `relate` whose child is `Child` and whose parent is `E`, with `.on_delete`
 unset, `restrict`, or `no_action`, a `deletes(UC, E)` is guarded by: no present child names
@@ -492,7 +495,8 @@ D10 where two API groups write one entity, and the reference does not read that 
 <a id="d10a"></a>**D10a (Calls of several rows).** `creates(UC, C).many()`, on a use case with one
 transaction group that creates a parent `P` of `C` under an N:1 key `κ`, adds the action
 `UC_more_C`. It binds a `New` row `c` of `C` and an `Existing` row `p` of `P`, and a `Parent` row for each
-other key of `C` that `UC` binds one for. Its effects on `c` are those of `UC` on its row of `C`,
+other key of `C` that `UC` binds one for. Where `UC` updates that row (`U`) and the row of `P` has no key
+to it, the row is `Existing` and `UC_more_C` applies the updates of `UC` to it. Its effects on `c` are those of `UC` on its row of `C`,
 with `p` for the row of `P` that `UC` creates. Both actions also choose the mark of their row of
 `P` from `{none, 1}`. The guards of `UC_more_C` are:
 
@@ -511,9 +515,10 @@ runs after the call.
 created together. `UC` and `k - 1` runs of `UC_more_C` in a row reach every state `call_k` reaches, so
 a rule that holds has no exception. For the other direction, a step of another use case between
 two of them leaves `p` alone and binds no quantifier over `C` with `p`, so it can run after `call_k`
-instead and reach the same state. Two readings escape that: a step that quantifies over `C` and
-reaches `P` without binding it, and one that moves a present child off a value the added row then
-takes on a unique set. There the run can report a state a real call does not reach, never miss one.
+instead and reach the same state. Three readings escape that: a step that quantifies over `C` and
+reaches `P` without binding it, one that moves a present child off a value the added row then
+takes on a unique set, and one that writes a row `UC_more_C` updates, such as stock that arrives
+between two lines. There the run can report a state a real call does not reach, never miss one.
 
 *Implemented by* `build/many.rs`. The reference interpreter leaves `.many()` out, so claim I1 has no
 independent evidence for it; `engine_corpus/safety_many_rows` states the verdicts by hand.

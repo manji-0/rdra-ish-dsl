@@ -100,11 +100,10 @@ fn print_store(domain: &DomainModel, e: &EntityStore<'_>, out: &mut String) {
         e.port.entity
     )));
     let ty = store_name(domain, e);
-    let read = e.read.then(|| {
-        let m = read_member(e);
-        format!("  /** {} */\n  {}\n", m.doc, signature(&m, "?"))
-    });
-    print_members(&ty, &store_members(e), read.as_deref(), out);
+    let optional: String = (optional_members(e).iter())
+        .map(|m| format!("  /** {} */\n  {}\n", m.doc, signature(m, "?")))
+        .collect();
+    print_members(&ty, &store_members(e), &optional, out);
 }
 
 /// A member of a store type; `mark` is `?` for one a store may leave out.
@@ -120,24 +119,31 @@ fn signature(m: &Member, mark: &str) -> String {
     )
 }
 
-/// `optional`: a member printed already, after the others.
-fn print_members(ty: &str, members: &[Member], optional: Option<&str>, out: &mut String) {
+/// `optional`: members printed already, after the others.
+fn print_members(ty: &str, members: &[Member], optional: &str, out: &mut String) {
     out.push_str(&format!("export type {ty}<E> = Readonly<{{\n"));
     for m in members {
         out.push_str(&format!("  /** {} */\n  {}\n", m.doc, signature(m, "")));
     }
-    out.push_str(optional.unwrap_or_default());
+    out.push_str(optional);
     out.push_str("}>;\n\n");
 }
 
-/// The member of the store of `e` that loads a row its use case leaves as it is. A store may
-/// leave it out.
-pub(super) fn read_member(e: &EntityStore<'_>) -> Member {
-    Member::new(
-        &super::read_doc("null", "`load`"),
-        "read",
-        &[("id", e.port.key.ty.clone())],
-        &format!("{} | null", e.port.ty),
+/// The members of the store of `e` that a store may leave out.
+fn optional_members(e: &EntityStore<'_>) -> Vec<Member> {
+    let id = [("id", e.port.key.ty.clone())];
+    let read = e.read.then(|| {
+        let row = format!("{} | null", e.port.ty);
+        Member::new(&super::read_doc("null", "`load`"), "read", &id, &row)
+    });
+    let hold = (e.hold).then(|| Member::new(super::HOLD_DOC, "hold", &id, "void"));
+    read.into_iter().chain(hold).collect()
+}
+
+/// The lines that hold the row with the id `at` of the store at `store`, in a block of their own.
+fn hold_call(store: &str, at: &str, usecase: &str, indent: &str) -> String {
+    format!(
+        "{indent}{{\n{indent}  const held = await {store}.hold?.({at});\n{indent}  if (held?.ok === false) {{\n{indent}    return $storeFailed({usecase}, held.error);\n{indent}  }}\n{indent}}}\n"
     )
 }
 
@@ -225,7 +231,7 @@ fn print_runs(domain: &DomainModel, runs: &str, out: &mut String) {
     out.push_str(&doc1(
         "Keeps the run marks of the use cases split into transactions, and the events raised.",
     ));
-    print_members(runs, &run_members(domain), None, out);
+    print_members(runs, &run_members(domain), "", out);
 }
 
 /// The members of `RunStore`.
@@ -671,9 +677,14 @@ fn prepare_body(
             .find(|e| e.port.entity == of)
             .expect("the port names every entity of its methods")
     };
+    let holds = a.holds(service);
     for i in a.load_order(service) {
         let (r, name, arg) = (&first.rows[i], &rows[i], &names[i]);
         let e = entity(&r.entity);
+        if holds.rows[i] {
+            let store = format!("stores.{}", member(&r.entity));
+            b.push_str(&hold_call(&store, &format!("args.{arg}"), &usecase, "  "));
+        }
         b.push_str(&format!(
             "  const ${name} = await {}(stores, args.{arg}, {usecase});\n  if (!${name}.ok) {{\n    return ${name};\n  }}\n  const {name} = ${name}.value;\n",
             loader(e.loaded_as(&r.ty), a.writes(service, e))
@@ -696,7 +707,7 @@ fn prepare_body(
             tests.join(" && ")
         ));
     }
-    print_lists(service, a, &rows, &usecase, &mut b);
+    print_lists(service, a, &holds.lists, &rows, &usecase, &mut b);
 
     let mut fields: Vec<String> = Vec::new();
     if by {
@@ -784,6 +795,7 @@ fn tracked_event<'e>(service: &Service<'_>, event: Option<&'e EventIn>) -> Optio
 fn print_lists(
     service: &Service<'_>,
     a: &ActionPlan<'_>,
+    holds: &[bool],
     rows: &[String],
     usecase: &str,
     b: &mut String,
@@ -824,6 +836,11 @@ fn print_lists(
             b.push_str(&format!(
                 "  const ${name} = await {at}.all();\n  if (!${name}.ok) {{\n    return $storeFailed({usecase}, ${name}.error);\n  }}\n  const {name} = ${name}.value;\n"
             ));
+            if holds[n] {
+                let id = format!("row.{}", property(&entity.held_by().wire));
+                let hold = hold_call(&at, &id, usecase, "    ");
+                b.push_str(&format!("  for (const row of {name}) {{\n{hold}  }}\n"));
+            }
             continue;
         }
         let key = |row: &str| match entity.port.key.column() {
@@ -868,17 +885,27 @@ fn print_lists(
                 Some(finder) => format!("{at}.{finder}({value_at})"),
                 None => load_call(&at, &value_at, a.writes(service, entity)),
             };
+            let by_key = matches!(source, Source::Key { .. });
+            if holds[n] && by_key {
+                b.push_str(&hold_call(&at, &value_at, usecase, &indent));
+            }
             b.push_str(&format!(
                 "{indent}const found = await {call};\n{indent}if (!found.ok) {{\n{indent}  return $storeFailed({usecase}, found.error);\n{indent}}}\n"
             ));
-            if matches!(source, Source::Key { .. }) {
+            if by_key {
                 b.push_str(&format!(
                     "{indent}if (found.value !== null) {{\n{indent}  ${name}.set({}, found.value);\n{indent}}}\n",
                     key("found.value")
                 ));
             } else {
+                let hold = if holds[n] {
+                    let id = format!("row.{}", property(&entity.held_by().wire));
+                    hold_call(&at, &id, usecase, &format!("{indent}  "))
+                } else {
+                    String::new()
+                };
                 b.push_str(&format!(
-                    "{indent}for (const row of found.value) {{\n{indent}  ${name}.set({}, row);\n{indent}}}\n",
+                    "{indent}for (const row of found.value) {{\n{hold}{indent}  ${name}.set({}, row);\n{indent}}}\n",
                     key("row")
                 ));
             }

@@ -37,15 +37,29 @@ A store has only the operations some use case calls, besides `load`, `all` and `
 lookup by a column exists because a condition ranges over the rows linked by it. `read` loads a row
 the use case neither writes, deletes nor marks, so that a store can hold it by a weaker lock than
 `load` does. A store may leave it out, and `load` runs instead: a default method in Rust, an optional
-member in TypeScript, an optional method the generated code looks for in Go. A write
+member in TypeScript, an optional method the generated code looks for in Go. `hold` keeps rows from
+being added below a row, and is optional in the same way: without it nothing runs, which is right where
+transactions are serializable or run one at a time. A write
 names the state the row must still be in, so a store that ignores it is a lost update, which
 the interleaved traces find.
 
 ## The choices
 
-- **Every action loads its rows in one order**, that of the entities in the module, whatever order its
+- **Every action loads its rows in one order**, a parent before its children, whatever order its
   function takes them in. Two calls that lock the same rows then wait for each other in turn, and
   do not deadlock over them.
+- **Locks keep the conditions, not the isolation level.** The generated PostgreSQL stores run at
+  `READ COMMITTED`, the server's default. `SERIALIZABLE` protects only transactions that all run at it,
+  and needs every caller to retry: 480 orders of 3 products from 8 connections took about 650
+  retries, and none with locks. The model says which rows a condition reads, so the stores can lock
+  them. A lock on the rows found does not stop a new one, so an action also holds the parent of a list
+  that a new row could make a condition false for: `.none`, `.all`, an upper bound, a derived value.
+  `.has` needs no more than the row it found. An action that writes a row of such a list holds the parent
+  as well, since two of them would otherwise lock a row each and wait for the other's. Every list
+  of the samples is found by its parent's key; a list that is not locks its table.
+- **An inserted id is looked up among the deleted ones twice.** The insert waits for a call that is
+  deleting the row of its id, and at `READ COMMITTED` still sees the deleted ids as they were before the
+  wait. The second look, a statement of its own, sees the new one.
 - **Skeletons are files you own, one per action or entity.** `codegen --code` writes a file
   where there is none and never touches one that is there. The alternative, marked regions
   inside a generated file, makes every regeneration a merge.
@@ -120,3 +134,6 @@ Three planted faults must fail it: an update that ignores the state its row is i
 and a lookup that returns nothing and a new id that a row has, by the store check alone. The stores in
 memory pass as written there. `codegen_stores.rs` does the same on PostgreSQL and SQLite with the real
 drivers, which CI's `sql-stores` job fetches, and runs calls at the same time over the exported schema.
+On PostgreSQL it also begins one call while another holds its transaction open (`races.rdra`): one that
+changes a row the first only read, one that adds a row the first found absent, and one that takes the
+id of a row the first deletes. With the locks before this design at `READ COMMITTED`, all three got through.

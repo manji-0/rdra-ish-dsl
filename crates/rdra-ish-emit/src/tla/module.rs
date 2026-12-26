@@ -699,7 +699,10 @@ fn action(ts: &TransitionSystem, names: &TlaNames, id: ActId, latches: &[Latch],
             primed: false,
             depth: 0,
         };
-        ctx.pred(&g.pred)
+        match g.sum() {
+            Some(sum) => ctx.sum(&sum),
+            None => ctx.pred(&g.pred),
+        }
     };
     // TLC reads a primed var only after the conjunct that binds it, and a guard on the
     // successor may read a var the action leaves unchanged: every assign and the UNCHANGED

@@ -100,6 +100,9 @@ nothing is `UnbindableCondition`.
   use case updates. The step runs only while the result stays in the Int range; z3 has no
   top, so a rule only the top keeps true stays unproved. Generated code keeps the same top
   until `[code.ceilings]` raises it (skill `rdra-ish-implement`).
+- Add or take the value of another row's column:
+  `sets(PlaceOrder, Product.stock == Product.stock - OrderLine.qty)`. Both columns are an `Int`
+  without `@null`; the row is found as a copy's source. A stock too low refuses the use case.
 - Give an existing row a parent with `links(Assign, Case, Handler)` (the key must be
   `.optional()`), move it with `relinks`, drop it with `unlinks`. A use case states one of
   the three per key (`ConflictingLinks`).
@@ -108,7 +111,8 @@ nothing is `UnbindableCondition`.
 - One call that creates a parent and a list of children (an order and its lines) is
   `creates(PlaceOrder, Order)` with `creates(PlaceOrder, OrderLine).many()`. Without `.many()` the model
   has orders of one line only, and a rule that a second line breaks reads `ok`. Both `creates` go
-  in the same use case, or it is `UnsupportedMany`.
+  in the same use case, or it is `UnsupportedMany`. `updates(PlaceOrder, Product)` beside it updates
+  the product of each line.
 - `drives(UC, E.col op rhs, true|false)` makes a comparison a Bool when the model does not
   track the values. Prefer Int columns and `sets(UC, E.col == N)` when the quantity matters.
 

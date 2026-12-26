@@ -211,10 +211,12 @@ pub(crate) fn resolve_copy(
     )))
 }
 
-/// `sets(UC, E.column == E.column + k)` or `- k`: the column and `k`, negative for `- k`, or
-/// `None` when the comparison has no offset. `Err` after reporting an unknown column, or any
-/// other form (`SetsOffsetUnsupported`): another operator, another column or row as the base,
-/// a column that is not an `Int`, `Money` or `Decimal`, or one marked `@null` or `@derived`.
+/// `sets(UC, E.column == E.column + k)` or `- k`: the column and the addition (`k` negative for
+/// `- k`; a column of another row stands for `k` too), or `None` when the comparison has no
+/// offset. `Err` after reporting an unknown column, or any other form
+/// (`SetsOffsetUnsupported`): another operator, another column or row as the base, a column
+/// that is not an `Int`, `Money` or `Decimal`, one marked `@null` or `@derived`, or an amount
+/// column where either of the two is not an `Int`.
 pub(crate) fn resolve_offset(
     model: &SemanticModel,
     entity: EntityKey,
@@ -222,7 +224,7 @@ pub(crate) fn resolve_offset(
     cmp: &Comparison,
     ctx: DiagCtxt,
     diags: &mut Vec<Diagnostic>,
-) -> Result<Option<(String, i64)>, ()> {
+) -> Result<Option<(String, SetValue)>, ()> {
     let Some(offset) = &cmp.offset else {
         return Ok(None);
     };
@@ -257,12 +259,39 @@ pub(crate) fn resolve_offset(
             "the base is not `{entity_id}.{column}` itself; adding to another column or another row is not supported"
         ));
     }
-    let Ok(k) = offset.amount.parse::<i64>() else {
-        return refuse(diags, format!("`{}` is too large", offset.amount));
-    };
-    let k = match offset.op {
-        ArithOp::Sub => -k,
-        _ => k,
+    let minus = offset.op == ArithOp::Sub;
+    let value = match &offset.amount {
+        Operand::QualifiedColumn(q) => {
+            let Some(source) = resolve_entity_qref(model, "sets", &q.entity, ctx, diags) else {
+                return Err(());
+            };
+            let found = find_entity_column(model, source, &q.column, q.span.clone(), ctx, diags);
+            let Some(amount) = found else {
+                return Err(());
+            };
+            let text = format!("{}.{}", model.entities[source].id, q.column);
+            if amount.col_type != ColumnType::Int || amount.is_nullable {
+                let ty = type_text(model, &amount);
+                let reason = format!("the amount `{text}` is {ty}, not an `Int` without `@null`");
+                return refuse(diags, reason);
+            }
+            if amount.derived_expr.is_some() {
+                let reason = format!("the amount `{text}` is `@derived`, which no step holds");
+                return refuse(diags, reason);
+            }
+            SetValue::AddColumn {
+                amount: QualifiedModelColumnRef {
+                    entity: source,
+                    column: q.column.clone(),
+                },
+                minus,
+            }
+        }
+        Operand::IntLit(text) => match text.parse::<i64>() {
+            Ok(k) => SetValue::Add(if minus { -k } else { k }),
+            Err(_) => return refuse(diags, format!("`{text}` is too large")),
+        },
+        _ => unreachable!("the parser admits no other amount"),
     };
     let Some(target) = find_entity_column(model, entity, &column, cmp.span.clone(), ctx, diags)
     else {
@@ -271,13 +300,20 @@ pub(crate) fn resolve_offset(
     if !matches!(
         target.col_type,
         ColumnType::Int | ColumnType::Money | ColumnType::Decimal
-    ) {
+    ) || (matches!(value, SetValue::AddColumn { .. }) && target.col_type != ColumnType::Int)
+    {
         return refuse(
             diags,
-            format!(
-                "`{column}` is {}, not an `Int`, `Money` or `Decimal`",
-                type_text(model, &target)
-            ),
+            match value {
+                SetValue::AddColumn { .. } => format!(
+                    "`{column}` is {}, and an amount read from a column goes to an `Int`",
+                    type_text(model, &target)
+                ),
+                _ => format!(
+                    "`{column}` is {}, not an `Int`, `Money` or `Decimal`",
+                    type_text(model, &target)
+                ),
+            },
         );
     }
     if target.is_nullable {
@@ -291,14 +327,14 @@ pub(crate) fn resolve_offset(
             format!("`{column}` is `@derived`, which no step writes"),
         );
     }
-    Ok(Some((column, k)))
+    Ok(Some((column, value)))
 }
 
 /// After the foreign keys resolve: a copy from or into a relate's foreign key column, which
 /// is the relate's owner rather than a state column, is `EffectOnNonStateColumn`.
 pub(super) fn reject_key_copies(model: &SemanticModel, diags: &mut Vec<Diagnostic>) {
     for ce in &model.column_effects {
-        let SetValue::Copy(source) = &ce.value else {
+        let Some(source) = ce.value.source() else {
             continue;
         };
         let key = [(ce.entity, &ce.column), (source.entity, &source.column)]

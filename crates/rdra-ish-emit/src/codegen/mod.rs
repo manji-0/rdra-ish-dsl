@@ -119,8 +119,12 @@ impl Ceilings {
         let mut used = std::collections::BTreeSet::new();
         for f in &mut domain.fns {
             for c in &mut f.conditions {
-                let (ir::Expr::Ceiling { ceiling, .. } | ir::Expr::InputCeiling { ceiling, .. }) =
-                    &mut c.expr
+                let (ir::Expr::Ceiling { ceiling, .. }
+                | ir::Expr::InputCeiling { ceiling, .. }
+                | ir::Expr::Amount {
+                    ceiling: Some(ceiling),
+                    ..
+                }) = &mut c.expr
                 else {
                     continue;
                 };

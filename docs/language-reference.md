@@ -1136,6 +1136,13 @@ chooses(PlaceOrder, OrderLine.quantity)
   all in one transaction ([The skeletons](./cli-reference.md#the-skeletons)).
 - The use case creates the parent of the rows too (`Order` here), in the same transaction, with
   an N:1 key between them. Otherwise it is the error `UnsupportedMany`, which gives the reason.
+- A row the use case updates and each line has a key to is one per line. With `relate(OrderLine,
+  Product, N:1)`, `updates(PlaceOrder, Product)` updates the product of each line, and
+  `sets(PlaceOrder, Product.stock == Product.stock - OrderLine.quantity)` takes the line's quantity
+  from it ([Adding to a column](#adding-to-a-column)). Two lines of one product both take from it,
+  and a line the stock does not cover refuses the whole call. An order that is cancelled gives its
+  stock back in a use case of its own, one line per call
+  (`samples/formal-verification/order_stock.rdra`).
 - Rows of one list differ on a `@unique` set, or a primary key, that names the parent and a value
   the caller gives: `@unique(order_id, product_id)` makes the call refuse two lines of one
   product.
@@ -1841,6 +1848,7 @@ sets(usecase::Login, UserAccount.last_login_at == present) // @null: present
 sets(usecase::Logout, Session.token == null)               // @null: null
 sets(RegisterPermit, BusinessPermit.business_type == PermitApplication.business_type)  // a copy
 sets(Visit, Counter.n == Counter.n + 1)                    // Int, Money, Decimal: its own value plus k
+sets(PlaceOrder, Product.stock == Product.stock - OrderLine.qty)  // Int: its own value less another column
 ```
 
 `sets(UseCase, Entity.column == value)` says which value a use case leaves, not how it is
@@ -1855,6 +1863,7 @@ stored. The origin is a use case; an event is `TypeMismatch`, naming `scripts/mi
 | `present` / `null` | `@null` | Non-null, or null. |
 | `Entity.column` | A column of the same type | A copy (below). |
 | `Entity.column + k`, `Entity.column - k` | The same column, `Int`, `Money`, `Decimal` | Its own value plus or minus `k` ([below](#adding-to-a-column)). |
+| `Entity.column + Other.n`, `Entity.column - Other.n` | The same column, `Int` | Its own value plus or minus an `Int` column ([below](#adding-to-a-column)). |
 
 - A storage type name (`timestamptz`) is no value: write `present` for a nullable column the
   use case fills (`PgTypeNameInSets`).
@@ -1910,6 +1919,18 @@ sets(Leave, Counter.n == Counter.n - 1)
 `k`; `- k` takes `k` away. `k` is a non-negative integer literal. The column is an `Int`,
 `Money` or `Decimal` column without `@null`, and the base is the same column of the same row.
 
+The amount can be a column too:
+
+```rdra
+chooses(PlaceOrder, OrderLine.qty)
+sets(PlaceOrder, Product.stock == Product.stock - OrderLine.qty)
+```
+
+Both columns are then an `Int` without `@null`, and the row of the amount is found as a
+[copy](#copying-a-value-from-another-row)'s source: a row the use case writes, or the parent of the row it adds to.
+An amount on a row the use case creates is the value the row gets, such as the quantity the caller
+gives.
+
 - **The range.** The column takes values in the Int range of the run (`0..5` by default,
   `--int-range-max`). A step whose result would leave the range is not enabled: `+ k` runs while
   `E.col <= max - k`, and `- k` while `E.col >= k`. The value never wraps and never saturates.
@@ -1929,10 +1950,10 @@ sets(Leave, Counter.n == Counter.n - 1)
 
 | Diagnostic | When |
 |---|---|
-| `SetsOffsetUnsupported` | The base is another column or another row, the operator is not `==`, the column is not an `Int`, `Money` or `Decimal`, it is `@null` or `@derived`, or the line has `.when` (guard the use case with `applies_to` instead). |
+| `SetsOffsetUnsupported` | The base is another column or another row, the operator is not `==`, the amount is a column and one of the two is not an `Int` without `@null`, the column is not an `Int`, `Money` or `Decimal`, it is `@null` or `@derived`, or the line has `.when` (guard the use case with `applies_to` instead). |
 | `OffsetOnCreatedRow` (error) | The use case creates the row: the column has no value before the step. Give the created row a value with `@default` or a literal `sets`. |
 | `ConflictingEffects` | An addition beside a literal, a copy or another addition of the same column. |
-| A parse error | `+ k` or `- k` anywhere but the second argument of `sets`. |
+| A parse error | `+` or `-` anywhere but the second argument of `sets`. |
 
 ### A value that follows a condition: `.when`
 

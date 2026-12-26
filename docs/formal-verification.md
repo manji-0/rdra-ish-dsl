@@ -947,6 +947,7 @@ counts the state rules `verify` proves. The `// expect` header of each file stat
 |---|---|---|---|
 | `order.rdra` | pass, pass | 2 of 2 | Invariants, `after` assertion, `leads_to` and `eventually` under `WF_vars(Next)` |
 | `int_stock.rdra` | pass, pass | 1 of 1 | Int columns, arithmetic `forbidden`, an Int temporal property |
+| `order_stock.rdra` | pass, pass | 1 of 1 | An order of several lines (`.many()`): each line takes its quantity from the stock of its own product |
 | `now_coupon.rdra` | fail, fail | 0 of 1 | `now` and `Tick`: the invariant finds `expired_at < now` |
 | `cross_order_payment.rdra` | pass, pass | 1 of 1 | Multi-instance `.along`; `Pay` is one atomic step, so `Cancel` cannot interleave |
 | `cross_order_payment_split.rdra` | fail, fail | 0 of 1 | `Pay` through two APIs: `Cancel` runs between `Pay_1` and `Pay_2` |

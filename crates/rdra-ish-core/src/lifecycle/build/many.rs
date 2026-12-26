@@ -10,6 +10,11 @@
 //! the parent alone could as well have run after the call, and one that reads which rows the
 //! parent has ends the call. So every state a call of `k` rows
 //! gives is a state of the system, and a rule that holds in all of them holds after every call.
+//!
+//! A row the call updates and the child has a key to (`updates(PlaceOrder, Product)`) is one for
+//! each child: the added step binds its own and applies the updates to it. A step of another use
+//! case that writes that row between two children may let the next one run where a call in one
+//! transaction is refused, so the system can have states no such call gives. It misses none.
 
 use std::collections::HashMap;
 
@@ -219,6 +224,8 @@ impl Builder<'_> {
             None => ParamRole::Parent { key: fk },
         };
         kept.insert(parent, added.param(parent_entity, role));
+        // The rows the call updates once for each child: the child's other parents.
+        let mut updated: Vec<u8> = Vec::new();
         for eff in &whole.effects {
             if effect_param(eff) != Some(row) {
                 continue;
@@ -230,12 +237,32 @@ impl Builder<'_> {
                 if !kept.contains_key(q) {
                     let p = whole.params[usize::from(*q)];
                     if !matches!(p.role, ParamRole::Parent { .. }) {
-                        return Err(format!(
-                            "its {} row is one {id} writes, and each {child_id} row would need its own",
-                            self.ts.entities[p.entity.index()].id
-                        ));
+                        if let Some(why) = one_per_call(&whole, parent, *q) {
+                            return Err(format!(
+                                "its {} row is one {id} {why}, and each {child_id} row would need its own",
+                                self.ts.entities[p.entity.index()].id
+                            ));
+                        }
+                        updated.push(*q);
                     }
                     kept.insert(*q, added.param(p.entity, p.role));
+                }
+            }
+            added.effects.push(rebind_effect(eff, &kept));
+        }
+        for eff in &whole.effects {
+            if !effect_param(eff).is_some_and(|p| updated.contains(&p)) {
+                continue;
+            }
+            if let Effect::Assign {
+                rhs: Rhs::Param(q), ..
+            } = eff
+            {
+                if !kept.contains_key(q) {
+                    return Err(format!(
+                        "a row {id} updates for each {child_id} is linked to a {} row of the call",
+                        self.ts.entities[whole.params[usize::from(*q)].entity.index()].id
+                    ));
                 }
             }
             added.effects.push(rebind_effect(eff, &kept));
@@ -443,6 +470,22 @@ fn open_or_done(var: VarId, param: u8, site: &Site) -> Effect {
             .to_vec(),
         numbers: None,
     }
+}
+
+/// Why the row `q`, which `whole` writes beside the row `parent` it creates, is one for the
+/// whole call and not one for each child: `None` when it only updates the row and gives no row
+/// but the child a key to it.
+fn one_per_call(whole: &Action, parent: u8, q: u8) -> Option<&'static str> {
+    if whole.params[usize::from(q)].role != ParamRole::Existing {
+        return Some("creates");
+    }
+    if whole.effects.contains(&Effect::Delete { param: q }) {
+        return Some("deletes");
+    }
+    let of_parent = whole.effects.iter().any(|eff| {
+        matches!(eff, Effect::Assign { param, rhs: Rhs::Param(to), .. } if (*param, *to) == (parent, q))
+    });
+    of_parent.then_some("links to the row it creates")
 }
 
 fn effect_param(eff: &Effect) -> Option<u8> {

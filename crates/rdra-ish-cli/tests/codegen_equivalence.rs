@@ -32,7 +32,7 @@ use codegen_cases::{
 use rdra_ish_core::lifecycle::{
     ActId, ActionOrigin, Domain, GuardWhy, ParamRole, StateSlice, Value, VarKind,
 };
-use rdra_ish_emit::codegen::ir::{Adapt, Assigned, Lit, OutKind};
+use rdra_ish_emit::codegen::ir::{Adapt, Amount, Assigned, Lit, OutKind};
 
 /// Whether two vars hold the same value, read through their domains: a copy writes a column
 /// of another var, which may hold null where the source does not.
@@ -286,6 +286,44 @@ fn functions_agree_with_the_transition_system() {
                                         let before =
                                             ts.var(v).domain.number(pre.get(ts, v, *source_slot));
                                         before.map(|n| n + k) == d.number(got)
+                                    })
+                                }
+                                // The source row's number in the pre-state, plus or less a
+                                // row's number there, or the value the step gives a new row.
+                                Assigned::SumOf {
+                                    row: r,
+                                    field,
+                                    amount,
+                                    minus,
+                                } => {
+                                    let read = |entity: &str, column: &str, s, state| {
+                                        let v = column_var(ts, entity, column)?;
+                                        let state: &StateSlice = state;
+                                        ts.var(v).domain.number(state.get(ts, v, s))
+                                    };
+                                    let (source, source_slot) = &slots[*r];
+                                    let before = read(source, &field.wire, *source_slot, pre);
+                                    let by = match amount {
+                                        Amount::Field { row, field } => {
+                                            let (source, source_slot) = &slots[*row];
+                                            read(source, &field.wire, *source_slot, pre)
+                                        }
+                                        Amount::Input(i) => f.outputs.iter().find_map(|o| {
+                                            let OutKind::Row { fields, .. } = &o.kind else {
+                                                return None;
+                                            };
+                                            let (to, _) = fields.iter().find(|(_, a)| {
+                                                matches!(a, Assigned::Input { input, .. } if input == i)
+                                            })?;
+                                            let e = action.params[o.param].entity;
+                                            let s = usize::from(params[o.param]);
+                                            read(&ts.entity(e).id, &to.wire, s, post)
+                                        }),
+                                        Amount::Written { .. } => None,
+                                    };
+                                    let after = ts.var(var).domain.number(got);
+                                    before.zip(by).zip(after).is_some_and(|((n, by), after)| {
+                                        after == if *minus { n - by } else { n + by }
                                     })
                                 }
                                 Assigned::Input { input, .. } => match ts.var(var).domain {

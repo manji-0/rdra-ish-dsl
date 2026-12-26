@@ -1022,7 +1022,7 @@ table with `adapter` or without `traces`, `pbt_cases` or `pbt_seed` without `pbt
 #### Ceilings
 
 `[code.ceilings]` sets the ceiling constants of the generated code: the largest value of a
-column a use case adds to (`sets(UC, E.col == E.col + k)`), or of a nullable `Int` column the
+column a use case adds to (`sets(UC, E.col == E.col + k)`, `+ F.n`), or of a nullable `Int` column the
 model compares and the caller passes a value for (`sets(UC, E.col == present)`), past which the
 function returns `Rejected` (`Ceiling_<Entity>_<column>`). Every `codegen` reads it, with or without `--code`,
 so `codegen --check` and `check --code=fresh` compare against the code it generates. There is
@@ -1108,7 +1108,8 @@ skeletons = "../src/svc"
   [`chooses`](./language-reference.md#choosing-a-value-again-chooses).
   For a [`.many()`](./language-reference.md#several-rows-in-one-call-many) line it returns the
   first row's values with the others and each further row in a list (`moreOrderLineRows`,
-  `more_order_line_rows` in Rust, `MoreOrderLineRows` in Go).
+  `more_order_line_rows` in Rust, `MoreOrderLineRows` in Go). Where each line updates a row of its
+  own, its comment asks for the order of their ids ([why](./codegen.md#the-skeletons)).
 - `<entity>_store`: how the entity's rows are read and written in a transaction. Each method's
   comment says what it does. `nextId` (`next_order_id` in Rust, `NextId` in Go) returns the id of a
   new row: a sequence's next value, or a UUID. `run_store` holds the run marks of split use cases.
@@ -1192,14 +1193,29 @@ events, run marks, the ids of deleted rows and the numbering of new ones: run th
 `storeTables` (`STORE_TABLES`, `StoreTables`) in the same migration. Each does nothing where its
 table exists.
 
-- PostgreSQL runs each transaction as `SERIALIZABLE`. In TypeScript and Go, `transaction` runs its
-  body again, up to seven times, when the server ends it for a conflict, so a values function may run
-  more than once for one call. In Rust the call returns the error `40001`, and the caller runs it
-  again; `Database` is one connection, so give each worker its own.
-- In PostgreSQL a row the use case may write is locked `FOR NO KEY UPDATE`, and one it only reads
-  `FOR KEY SHARE`, so calls that read the same parent do not wait for each other. That lock stops a
-  delete of the row and no other change, which the serializable transaction is there for: where you
-  change the isolation level in `db`, a condition on a row that is only read can pass on an old value.
+- PostgreSQL runs each transaction at `READ COMMITTED`. The stores lock every row a condition reads, so
+  what the call decided on is still true when it commits:
+
+  | Row | Lock | What waits for it |
+  |---|---|---|
+  | One the use case may write | `FOR NO KEY UPDATE` | A call that writes the row or reads it for a condition |
+  | One it only reads | `FOR SHARE` | A call that writes the row |
+  | The parent of rows a condition counts or finds absent (`.none`, at most two) | `FOR UPDATE` | The same, and a call that adds a row below it |
+
+  The last lock works through the foreign keys that `export --kind sql` writes: a table without them
+  lets a new row in. The generated stores lock the whole table (`SHARE ROW EXCLUSIVE`) where a condition
+  ranges over rows that no key links to the call's own.
+- These locks last until the transaction ends, so keep slow work, such as a call to another service, out
+  of a values function. The third one makes calls below one parent take turns, whichever rows they add.
+- Two calls that each wait for a row of the other fail with `40P01`. In TypeScript and Go, `transaction`
+  runs its body again, up to seven times, so a values function may run more than once for one call. In
+  Rust the call returns the error, and the caller runs it again; `Database` is one connection, so give
+  each worker its own.
+- The locks cover what the model's conditions read. A values function that reads more through the
+  stores holds the rows it finds, and not the absence of others. Where that is not enough, change the
+  level in `db` to `SERIALIZABLE` for the whole service: PostgreSQL finds a conflict only between
+  transactions that all run at that level. Calls then also fail with `40001`, which `transaction` treats
+  as it does `40P01`.
 - SQLite takes the write lock when a transaction begins, so transactions run one at a time.
 - A new row's id is the next value of a sequence in PostgreSQL, which leaves gaps, and one more than
   the highest id in SQLite. An id that is a `String` gets a UUID where the column has room for one.
