@@ -15,7 +15,7 @@ entity Product "Product" {
 }
 entity Order "Order" {
   id: Int @pk @generated(identity)
-  status: Enum(placed, paid, cancelled) @default(placed)
+  status: Enum(placed, cancelled) @default(placed)
 }
 entity OrderLine "Order line" {
   id: Int @pk @generated(identity)
@@ -28,13 +28,11 @@ relate(OrderLine, Product, N:1)
 usecase AddProduct "Add a product"
 usecase ReceiveStock "Receive stock"
 usecase PlaceOrder "Place an order"
-usecase Pay "Pay"
 usecase Cancel "Cancel an order"
 usecase ReturnLine "Return a line of a cancelled order to stock"
 performs(Clerk, AddProduct)
 performs(Clerk, ReceiveStock)
 performs(Customer, PlaceOrder)
-performs(Customer, Pay)
 performs(Customer, Cancel)
 performs(Clerk, ReturnLine)
 
@@ -48,7 +46,6 @@ chooses(PlaceOrder, OrderLine.qty)
 updates(PlaceOrder, Product)
 sets(PlaceOrder, Product.stock == Product.stock - OrderLine.qty)
 
-transitions(Pay, Order.status, placed -> paid)
 transitions(Cancel, Order.status, placed -> cancelled)
 
 condition OrderCancelled "The order is cancelled"
