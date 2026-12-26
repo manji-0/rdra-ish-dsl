@@ -1197,6 +1197,10 @@ table exists.
   body again, up to seven times, when the server ends it for a conflict, so a values function may run
   more than once for one call. In Rust the call returns the error `40001`, and the caller runs it
   again; `Database` is one connection, so give each worker its own.
+- In PostgreSQL a row the use case may write is locked `FOR NO KEY UPDATE`, and one it only reads
+  `FOR KEY SHARE`, so calls that read the same parent do not wait for each other. That lock stops a
+  delete of the row and no other change, which the serializable transaction is there for: where you
+  change the isolation level in `db`, a condition on a row that is only read can pass on an old value.
 - SQLite takes the write lock when a transaction begins, so transactions run one at a time.
 - A new row's id is the next value of a sequence in PostgreSQL, which leaves gaps, and one more than
   the highest id in SQLite. An id that is a `String` gets a UUID where the column has room for one.

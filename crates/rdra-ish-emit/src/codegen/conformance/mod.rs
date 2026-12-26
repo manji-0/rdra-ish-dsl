@@ -27,6 +27,7 @@ use rdra_ish_core::lifecycle::{
 use rdra_ish_core::model::{NodeRef, RelKind};
 use rdra_ish_core::SemanticModel;
 
+use super::actions::reads_a_mark;
 use super::ir::{
     AddedRow, Amount, Arg, ArgCheck, CallerDecl, CapabilityDecl, Ceiling, ContractDecl,
     DomainModel, EntryDecl, Expr, Field, FieldType, FnDecl, InputType, OutKind, PortArg, PortDecl,
@@ -1888,10 +1889,46 @@ impl<'a> Cx<'a> {
             })
     }
 
+    /// Whether `act` adds a row to a call of `creates(..).many()` that only a mark on the parent
+    /// shows to be over: another use case raised an event on it, or runs on it. The functions
+    /// read no mark, and `execute` adds the rows before any other call can see the parent.
+    fn past_its_call(&self, act: ActId, params: &[u8], state: &StateSlice) -> bool {
+        use rdra_ish_core::lifecycle::{At, CmpOp, GuardWhy, Pred, Term};
+        let ts = self.ts;
+        let action = &ts.actions()[act.index()];
+        let over = action.guards.iter().any(|g| match &g.pred {
+            Pred::Cmp(
+                Term::Slot {
+                    var,
+                    at: At::Param(p),
+                },
+                CmpOp::Eq,
+                Term::Lit(v),
+            ) if g.why == GuardWhy::AsCreated && reads_a_mark(ts, &g.pred) => {
+                state.get(ts, *var, usize::from(params[usize::from(*p)])) != *v
+            }
+            _ => false,
+        });
+        let methods = self.domain.port.iter().flat_map(|p| &p.methods);
+        let Some(m) = methods
+            .into_iter()
+            .find(|m| over && m.action == action.name)
+        else {
+            return false;
+        };
+        let fns: Vec<&FnDecl> = (self.domain.fns.iter())
+            .filter(|f| f.action == action.name)
+            .collect();
+        let choice = |name: &str| self.refused_choice(m, fns[0], name);
+        self.refusal_kind(m, &fns, action, params, state, &choice)
+            .is_none()
+    }
+
     /// The bindings of `act` the model refuses in `state`: each binding of its params to rows
     /// (a created row on the lowest free slot, as BFS binds it, and never when there is none)
     /// that no move runs (`moves`). Those the traces do not try go to `untried` instead: every
-    /// one of an action whose bindings pass `BINDINGS`, and those only a ceiling refuses.
+    /// one of an action whose bindings pass `BINDINGS`, and those only a ceiling refuses. A
+    /// further row of a call that is over is left out: no service gets that call.
     fn refused_bindings(
         &self,
         act: ActId,
@@ -1948,7 +1985,7 @@ impl<'a> Cx<'a> {
                 untried(capped, params);
                 return false;
             }
-            true
+            !self.past_its_call(act, params, state)
         });
         bindings.into_iter().map(Vec::into).collect()
     }

@@ -2107,3 +2107,39 @@ fn a_store_numbers_no_key_the_caller_gives() {
     let given = format!("{src}chooses(Register, Product.sku)\n");
     assert_eq!(numbering(&given), ["Import"]);
 }
+
+/// A row is loaded for writing where the call writes or marks it, and every action loads the
+/// rows in the same order.
+#[test]
+fn an_action_tells_the_rows_it_writes_from_those_it_reads() {
+    let src = "entity Shelf \"S\" { id: Int @pk  open: Bool @default(true) }\n\
+               entity Box \"B\" { id: Int @pk  status: Enum(empty, full) @default(empty) }\n\
+               entity Label \"L\" { id: Int @pk }\n\
+               relate(Box, Shelf, N:1)\nrelate(Label, Box, N:1)\n\
+               usecase Put \"P\"\ncreates(Put, Box)\n\
+               usecase Fill \"F\"\ntransitions(Fill, Box.status, empty -> full)\n\
+               usecase Tag \"T\"\ncreates(Tag, Label)\n\
+               usecase Shut \"X\"\nsets(Shut, Shelf.open == false)\ndeletes(Shut, Box)\n";
+    let domain = build_with(&model_from(src), Some(CAPS), true, &|_| None).expect("builds");
+    let service = super::service::service(&domain).expect("a service");
+    let written = |usecase: &str| -> Vec<&str> {
+        let mut actions = service.actions.iter();
+        let action = actions.find(|a| a.method.usecase == usecase).unwrap();
+        (service.entities.iter())
+            .filter(|e| action.writes(&service, e))
+            .map(|e| e.port.entity.as_str())
+            .collect()
+    };
+    assert!(written("Put").is_empty());
+    assert!(written("Tag").is_empty());
+    assert_eq!(written("Fill"), ["Box"]);
+    assert_eq!(written("Shut"), ["Box", "Shelf"]);
+    let read = service.entities.iter().filter(|e| e.read);
+    let read: Vec<&str> = read.map(|e| e.port.entity.as_str()).collect();
+    assert_eq!(read, ["Box", "Shelf"]);
+    for a in &service.actions {
+        let of = |r: usize| a.fns[0].rows[r].entity.as_str();
+        let loaded: Vec<&str> = a.load_order(&service).into_iter().map(of).collect();
+        assert!(loaded.is_sorted(), "{loaded:?}");
+    }
+}

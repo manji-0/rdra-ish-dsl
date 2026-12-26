@@ -719,7 +719,13 @@ fn memory_stores_pass_as_written(lang: &Language, table: &str, more: &[&str]) {
     }
 }
 
-const MORE: [&str; 4] = ["hidden_names", "self_key", "many", "many_stock"];
+const MORE: [&str; 5] = [
+    "hidden_names",
+    "self_key",
+    "many",
+    "many_events",
+    "many_stock",
+];
 
 #[test]
 fn typescript_memory_stores_pass_as_written() {
@@ -739,6 +745,32 @@ fn async_rust_memory_stores_pass_as_written() {
 #[test]
 fn go_memory_stores_pass_as_written() {
     memory_stores_pass_as_written(&GO, "", &MORE);
+}
+
+/// The PostgreSQL stores hold a row a use case writes against other writes, and a row it only
+/// reads against a delete alone.
+#[test]
+fn postgres_stores_lock_a_read_row_less_than_a_written_one() {
+    for lang in [&TS, &RUST, &GO] {
+        let dir = project("locks", lang, "stores = \"postgres\"\n");
+        let model = fixtures().join("../many_events.rdra");
+        std::fs::copy(model, dir.join("model/shop.rdra")).unwrap();
+        generate(&dir);
+        let stores = dir.join(format!("src/svc/stores.{}", lang.ext));
+        let stores = std::fs::read_to_string(stores).unwrap();
+        let locks = |table: &str, lock: &str| {
+            let from = format!("FROM \"{table}\" WHERE ");
+            let loads = stores.lines().filter(|l| l.contains(&from));
+            loads.filter(|l| l.contains(lock)).count()
+        };
+        // Place reads the product and Stop writes it; Mail reads the order and Close writes it.
+        for table in ["Product", "Order"] {
+            assert_eq!(locks(table, " FOR NO KEY UPDATE"), 1, "{table}: {stores}");
+            assert_eq!(locks(table, " FOR KEY SHARE"), 1, "{table}: {stores}");
+        }
+        // No use case loads a note but to write it.
+        assert_eq!(locks("Note", " FOR KEY SHARE"), 0, "{stores}");
+    }
 }
 
 /// The database computes a `@derived` column, and a generated store would write it.

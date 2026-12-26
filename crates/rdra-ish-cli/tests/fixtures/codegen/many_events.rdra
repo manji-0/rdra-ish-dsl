@@ -1,0 +1,49 @@
+// Fixture of tests/codegen_skeletons.rs: events raised on the parent of `creates(..).many()`,
+// one by the use case that creates it, one by a later use case that moves it, and one that leaves
+// its columns as they are. The rows of a call are
+// added before any event on its parent, and the generated function reads no event.
+actor Buyer "B"
+entity Product "P" {
+  id: Int @pk
+  open: Bool @default(true)
+}
+entity Order "O" {
+  id: Int @pk
+  status: Enum(open, closed) @default(open)
+}
+entity Line "L" {
+  id: Int @pk
+}
+entity Note "N" {
+  id: Int @pk
+}
+relate(Line, Order, N:1)
+relate(Line, Product, N:1)
+relate(Note, Order, N:1)
+usecase Place "Place"
+usecase Close "Close"
+usecase Mail "Mail"
+usecase Ask "Ask"
+usecase Answer "Answer"
+usecase Stop "Stop"
+performs(Buyer, Place)
+performs(Buyer, Close)
+performs(Buyer, Ask)
+event Placed "Placed"
+event Closed "Closed"
+event Asked "Asked"
+creates(Place, Order)
+creates(Place, Line).many()
+raises(Place, Placed)
+transitions(Close, Order.status, open -> closed)
+raises(Close, Closed)
+triggers(Closed, Mail)
+creates(Mail, Note)
+updates(Ask, Order)
+raises(Ask, Asked)
+triggers(Asked, Answer)
+creates(Answer, Note)
+sets(Stop, Product.open == false)
+condition Open "open"
+holds(Open, Product.open == true)
+applies_to(Open, Place)

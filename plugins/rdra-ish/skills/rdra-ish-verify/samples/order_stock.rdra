@@ -13,15 +13,18 @@ entity Product "Product" {
   name: String
   stock: Int @default(0)
 }
+
 entity Order "Order" {
   id: Int @pk @generated(identity)
   status: Enum(placed, cancelled) @default(placed)
 }
+
 entity OrderLine "Order line" {
   id: Int @pk @generated(identity)
   qty: Int
   returned: Bool @default(false)
 }
+
 relate(OrderLine, Order, N:1)
 relate(OrderLine, Product, N:1)
 

@@ -231,6 +231,12 @@ impl TypeScript<'_> {
             "  load: (id) => run(tx, {}, (rows) => rows.map({read})[0] ?? null),\n",
             given(&sql.load, None)
         ));
+        if let Some(read_only) = &sql.read {
+            out.push_str(&format!(
+                "  read: (id) => run(tx, {}, (rows) => rows.map({read})[0] ?? null),\n",
+                given(read_only, None)
+            ));
+        }
         for (f, s) in e.finders.iter().zip(&sql.finders) {
             out.push_str(&format!(
                 "  {}: (value) => run(tx, {}, (rows) => rows.map({read})),\n",
@@ -713,7 +719,11 @@ impl Rust<'_> {
                 "\nfn {read}_of(cells: &mut Cells) -> Result<{row}, DbError> {{\n    Ok({row} {{\n{fields}    }})\n}}\n\n"
             ));
             let bodies = self.database_store(e, tables, &own, &format!("{read}_of"));
-            out.push_str(&self.implemented(&d(&cx.store_name(e)), &cx.store_members(e), &bodies));
+            let mut members = cx.store_members(e);
+            if bodies.len() > members.len() {
+                members.push(cx.read_member(e));
+            }
+            out.push_str(&self.implemented(&d(&cx.store_name(e)), &members, &bodies));
         }
         if self.domain.keeps_runs() {
             let (helpers, bodies) = self.database_runs(tables.dialect, &own);
@@ -758,10 +768,8 @@ impl Rust<'_> {
             Self::query(&s.sql, &cells)
         };
         let rows = |s: &Statement| format!("        let rows = {};\n", given(s));
-        let mut out = vec![format!(
-            "{}        Ok(read(rows, {read})?.pop())\n",
-            rows(&sql.load)
-        )];
+        let one = |s: &Statement| format!("{}        Ok(read(rows, {read})?.pop())\n", rows(s));
+        let mut out = vec![one(&sql.load)];
         for s in sql.finders.iter().chain([&sql.all]) {
             out.push(format!("{}        read(rows, {read})\n", rows(s)));
         }
@@ -783,6 +791,7 @@ impl Rust<'_> {
                 given(&sql.bury)
             ));
         }
+        out.extend(sql.read.iter().map(one));
         out
     }
 
@@ -1286,9 +1295,12 @@ impl Go<'_> {
             ));
             let bodies = self.database_store(e, tables, &own, &read);
             out.push_str(
-                &(cx.store_members(e).iter().zip(&bodies))
-                    .map(|(m, body)| method(&ty, m, body))
-                    .collect::<String>(),
+                &(cx.store_members(e)
+                    .iter()
+                    .chain([&cx.read_member(e)])
+                    .zip(&bodies))
+                .map(|(m, body)| method(&ty, m, body))
+                .collect::<String>(),
             );
         }
         if self.domain.keeps_runs() {
@@ -1341,10 +1353,13 @@ impl Go<'_> {
                 .collect();
             Self::query(&s.sql, &cells)
         };
-        let mut out = vec![format!(
-            "\trows, err := read({read})({})\n\tif err != nil || len(rows) == 0 {{\n\t\treturn nil, err\n\t}}\n\treturn &rows[0], nil\n",
-            given(&sql.load, None)
-        )];
+        let one = |s: &Statement| {
+            format!(
+                "\trows, err := read({read})({})\n\tif err != nil || len(rows) == 0 {{\n\t\treturn nil, err\n\t}}\n\treturn &rows[0], nil\n",
+                given(s, None)
+            )
+        };
+        let mut out = vec![one(&sql.load)];
         for (f, s) in e.finders.iter().zip(&sql.finders) {
             out.push(format!("\treturn read({read})({})\n", given(s, Some(f))));
         }
@@ -1377,6 +1392,7 @@ impl Go<'_> {
                 given(&sql.bury, None)
             ));
         }
+        out.extend(sql.read.iter().map(one));
         out
     }
 

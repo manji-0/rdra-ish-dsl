@@ -36,6 +36,16 @@ pub(super) struct Service<'d> {
     pub actions: Vec<ActionPlan<'d>>,
 }
 
+impl Service<'_> {
+    /// Whether some action loads a row of `e` as a value of `ty`, and writes it or not.
+    pub fn loaded(&self, e: &EntityStore<'_>, ty: &str, writes: bool) -> bool {
+        (self.actions.iter())
+            .filter(|a| a.writes(self, e) == writes)
+            .flat_map(|a| &a.fns[0].rows)
+            .any(|r| r.entity == e.port.entity && e.loaded_as(&r.ty) == ty)
+    }
+}
+
 /// The store of one entity: `load`, `insert` and `all` always (the tests call all three), the
 /// rest where a use case needs it.
 pub(super) struct EntityStore<'d> {
@@ -48,6 +58,8 @@ pub(super) struct EntityStore<'d> {
     pub finders: Vec<&'d Field>,
     pub update: bool,
     pub delete: bool,
+    /// Whether some action loads a row by its id and leaves it as it is ([`ActionPlan::writes`]).
+    pub read: bool,
     /// Whether some action creates a row whose id the store numbers ([`ActionPlan::numbered`]).
     pub numbers: bool,
     /// Whether some write of a state entity names no state the row must still be in: a later
@@ -69,6 +81,12 @@ impl EntityStore<'_> {
     pub fn domain_type(&self) -> Option<&String> {
         (self.sum.map(|s| &s.name)).or(self.record.map(|r| &r.name))
     }
+}
+
+/// The doc of the method that loads a row its use case leaves as it is: what it returns when
+/// there is no row, and the method that stands in for it.
+fn read_doc(none: &str, load: &str) -> String {
+    format!("The row with this id, or {none}, for a use case that leaves the row as it is. Keep it from being deleted until the transaction ends (`SELECT .. FOR KEY SHARE` when the transaction is serializable, `FOR SHARE` when it is not). A store without it runs {load}.")
 }
 
 /// One method of a store, as its language prints it.
@@ -198,6 +216,47 @@ impl<'d> ActionPlan<'d> {
     /// Whether the store can give every value the model leaves open.
     pub fn all_numbered(&self) -> bool {
         self.method.choices.is_empty() && self.numbered.len() == self.method.inputs.len()
+    }
+
+    /// Whether its call may write, delete or mark a stored row of `e`. A row it creates is not
+    /// one it loads.
+    pub fn writes(&self, service: &Service<'d>, e: &EntityStore<'_>) -> bool {
+        // The further rows of a call are stored in its transaction.
+        let call = (service.actions.iter()).filter(|a| {
+            a.method.action == self.method.action
+                || (a.method.usecase == self.method.usecase && (a.added() || self.added()))
+        });
+        call.flat_map(|a| &a.fns).any(|f| {
+            let marked = (f.marks_out.iter())
+                .filter_map(|m| f.rows.iter().find(|r| r.param == Some(m.param)))
+                .any(|r| r.entity == e.port.entity);
+            marked
+                || (f.outputs.iter()).any(|o| match &o.kind {
+                    OutKind::Deleted { row, .. } => f.row(*row).entity == e.port.entity,
+                    OutKind::Row { ty, .. } => is_of(e, ty) && f.expected(o) != Expected::Absent,
+                })
+        })
+    }
+
+    /// Whether it loads rows of `e` by their ids.
+    fn loads(&self, e: &EntityStore<'_>) -> bool {
+        let of = |entity: &str| entity == e.port.entity;
+        self.fns[0].rows.iter().any(|r| of(&r.entity))
+            || (self.lists.iter().filter(|l| of(&l.entity)))
+                .flat_map(|l| &l.sources)
+                .any(|s| matches!(s, Source::Key { .. }))
+    }
+
+    /// Its rows in the order it loads them: that of the entities, the same in every action, so
+    /// two calls that lock the same rows do not wait for each other.
+    pub fn load_order(&self, service: &Service<'d>) -> Vec<usize> {
+        let rows = &self.fns[0].rows;
+        let mut order: Vec<usize> = (0..rows.len()).collect();
+        order.sort_by_key(|r| {
+            let of = |e: &EntityStore<'_>| e.port.entity == rows[*r].entity;
+            service.entities.iter().position(of)
+        });
+        order
     }
 
     /// The states row `r` may be in, when they are not all its entity has.
@@ -412,6 +471,7 @@ pub(super) fn service(domain: &DomainModel) -> Option<Service<'_>> {
                 finders: Vec::new(),
                 update: false,
                 delete: false,
+                read: false,
                 numbers: (actions.iter().flat_map(|a| &a.numbered)).any(|n| n.entity == e.entity),
                 unread: false,
             };
@@ -450,11 +510,22 @@ pub(super) fn service(domain: &DomainModel) -> Option<Service<'_>> {
             store
         })
         .collect();
-    Some(Service {
+    let mut service = Service {
         port,
         entities,
         actions,
-    })
+    };
+    let read: Vec<bool> = (service.entities.iter())
+        .map(|e| {
+            (service.actions.iter())
+                .filter(|a| !a.writes(&service, e))
+                .any(|a| a.loads(e))
+        })
+        .collect();
+    for (e, read) in service.entities.iter_mut().zip(read) {
+        e.read = read;
+    }
+    Some(service)
 }
 
 /// The inputs of `method` that every function writes to the id column of a row it creates. A key
