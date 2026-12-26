@@ -1,0 +1,47 @@
+// Fixture of the --pbt tests: keys over several columns that composite_key.rdra does not have.
+// Item is a junction table a use case creates several rows of (`.many()`), with an event on each
+// row, so the traces delete one of two rows and create it again. Seat's key has columns the use
+// cases write as literals (`row`, `vip`), so two of them create rows that differ in the key alone.
+entity Order "Order" { order_id: Int @pk }
+entity Product "Product" { product_id: Int @pk }
+entity Item "Item" {
+  order_id: Int
+  product_id: Int
+  status: Enum(ordered, picked) @default(ordered)
+  @pk(order_id, product_id)
+}
+entity Seat "Seat" {
+  product_id: Int
+  row: Int
+  vip: Bool
+  day: Date
+  no: String
+  status: Enum(free, held) @default(free)
+  @pk(product_id, row, vip, day, no)
+}
+relate(Item, Order, N:1).key(order_id)
+relate(Item, Product, N:1).key(product_id)
+relate(Seat, Product, N:1).key(product_id)
+usecase AddProduct "Add a product"
+usecase Place "Place an order"
+usecase Pick "Pick an item"
+usecase Remove "Remove an item"
+usecase AddFront "Add a front seat"
+usecase AddVip "Add a VIP seat"
+usecase Hold "Hold a seat"
+usecase Drop "Drop a seat"
+event EvAdded "item added"
+creates(AddProduct, Product)
+creates(Place, Order)
+creates(Place, Item).many()
+raises(Place, EvAdded)
+triggers(EvAdded, Pick)
+transitions(Pick, Item.status, ordered -> picked)
+deletes(Remove, Item)
+creates(AddFront, Seat)
+sets(AddFront, Seat.row == 1)
+sets(AddFront, Seat.vip == false)
+creates(AddVip, Seat)
+sets(AddVip, Seat.vip == true)
+transitions(Hold, Seat.status, free -> held)
+deletes(Drop, Seat)

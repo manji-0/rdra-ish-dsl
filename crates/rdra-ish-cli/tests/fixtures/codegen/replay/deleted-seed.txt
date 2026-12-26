@@ -1,0 +1,10 @@
+# rdra-ish conformance traces 5
+S 0
+A Tray 101 status=used
+S 1
+A Cup 2 tray_id=101
+A Tray 101 status=used
+T 0
+R Tray 101 used
+G
+C 1 More 101 2

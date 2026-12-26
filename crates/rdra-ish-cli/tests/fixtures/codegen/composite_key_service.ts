@@ -1,7 +1,9 @@
 // Service of tests/codegen_composite_key.rs: an in-memory store around the TypeScript that
 // `codegen` prints for composite_key.rdra, whose maps are keyed by the generated ids' `key`.
-// Every commit is one call of the generated `commitWrites`. FAULT=half-key plants one bug: an
-// enrollment is found by its student alone, and a slot by its course.
+// Every commit is one call of the generated `commitWrites`. FAULT plants one bug: with half-key an
+// enrollment is found by its student alone, and a slot by its course; with withdraw-by-student
+// Withdraw deletes every enrollment of the student, which takes two courses to show.
+// tests/codegen_pbt.rs runs it too.
 import * as d from "./domain";
 
 // What the service needs of Node, declared here: the repository installs no @types/node.
@@ -117,7 +119,10 @@ function stored<T, E>(r: d.Result<T, E>): T {
   return r.value;
 }
 
-function service(halfKey: boolean): d.ConformancePort {
+/** Whether the bug `name` is planted. */
+const fault = (name: string): boolean => process.env["FAULT"] === name;
+
+function service(): d.ConformancePort {
   let t = empty();
   /** Commits any result's writes in one transaction: the tables as they were come back on an error. */
   const commit = async (writes: d.Writes): Promise<d.Result<void, d.NotEnabled | d.StoreFailed>> => {
@@ -131,13 +136,13 @@ function service(halfKey: boolean): d.ConformancePort {
     return row === undefined ? notFound(usecase, "Course", id) : ok(stored(d.Course.fromRow(row)));
   };
   const enrollment = (id: d.EnrollmentId, usecase: string): d.Result<d.Enrollment, d.NotFound> => {
-    const row = halfKey
+    const row = fault("half-key")
       ? [...t.enrollments.values()].find((r) => r.student_id === id.student_id)
       : t.enrollments.get(d.EnrollmentId.key(id));
     return row === undefined ? notFound(usecase, "Enrollment", id) : ok(stored(d.Enrollment.fromRow(row)));
   };
   const slot = (id: d.SlotId, usecase: string): d.Result<d.Slot, d.NotFound> => {
-    const row = halfKey ? [...t.slots.values()].find((r) => r.course_id === id.course_id) : t.slots.get(d.SlotId.key(id));
+    const row = fault("half-key") ? [...t.slots.values()].find((r) => r.course_id === id.course_id) : t.slots.get(d.SlotId.key(id));
     return row === undefined ? notFound(usecase, "Slot", id) : ok(row);
   };
   return {
@@ -232,7 +237,15 @@ function service(halfKey: boolean): d.ConformancePort {
       const e = enrollment(id, "Withdraw");
       return e.ok ? d.runWithdraw({ enrollment: e.value }) : e;
     },
-    commitWithdraw: (w) => commit(d.WithdrawOutcome.writes(w)),
+    commitWithdraw: async (w) => {
+      const before = [...t.enrollments];
+      const r = await commit(d.WithdrawOutcome.writes(w));
+      if (r.ok && fault("withdraw-by-student")) {
+        const gone = before.find(([key]) => !t.enrollments.has(key))?.[1].student_id;
+        t.enrollments = new Map([...t.enrollments].filter(([, e]) => e.student_id !== gone));
+      }
+      return r;
+    },
   };
 }
 
@@ -240,7 +253,7 @@ async function main(): Promise<void> {
   const path = process.argv[2];
   if (path === undefined) throw new Error("the traces file");
   const traces = fs.readFileSync(path, "utf8");
-  const r = await d.conform(() => service(process.env["FAULT"] === "half-key"), traces);
+  const r = await d.conform(service, traces);
   if (r.ok) {
     console.log(`ok ${r.value.traces} traces, ${r.value.calls} calls, ${r.value.refusals} refusals`);
   } else {

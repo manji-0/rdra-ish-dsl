@@ -10,11 +10,12 @@
 //! new, and is the same with and without `--pbt`.
 
 use super::conformance::{ID_BAND, TRACES_FORMAT};
-use super::go::local;
+use super::go::{key_of, local};
 use super::ir::{DomainModel, FieldType, InputType, PortArg, PortDecl, PortMethod};
 use super::ts_pbt::{
-    created_entity, entity_of, every_column, input_values, list_entity, mark_decl, scalar_values,
-    unsupported, Pbt,
+    absent_id, absent_key, composite_entities, created_entity, entity_of, every_column,
+    input_values, key_input, key_parts, list_entity, mark_decl, scalar_values, unsupported,
+    PartValues, Pbt,
 };
 use super::{go_port, string_literal, type_ident, writes};
 
@@ -77,9 +78,6 @@ fn print(
             "--pbt needs the conformance harness (--conformance)".to_string()
         ]);
     };
-    if let Some(entity) = domain.composite_key() {
-        return Err(vec![super::ts_pbt::composite(entity)]);
-    }
     let left_out = unsupported(domain, port);
     if port
         .methods
@@ -140,7 +138,7 @@ fn print(
     out.push_str(&format!(
         "const (\n\tpbtFormat = {}\n\t// pbtAbsent is an id no row has: past the last entity's band.\n\tpbtAbsent = {}\n\t// pbtReplay is the command that replays a counterexample on stdin through the model, to tell\n\t// a wrong service from a wrong core.\n\tpbtReplay = {}\n)\n\n",
         string_literal(TRACES_FORMAT),
-        port.entities.len() * ID_BAND + 1,
+        absent_id(port),
         string_literal(replay)
     ));
     print_model(domain, port, &skip, &mut out);
@@ -200,7 +198,7 @@ fn print_model(
     out.push_str("// ModelPort is the model: the generated core over an in-memory store, a reference\n// implementation of the port. Its calls are the core's functions; only the store is this file's.\n// A method of an action the test leaves out is the embedded port's, which returns ErrUnimplemented.\n");
     out.push_str(&commit_types(
         domain,
-        "type ModelPort struct {\n\tUnimplementedConformancePort\n\tt    map[string]map[any]StoredRow\n\tgone map[string]bool\n\tev   []any\n\truns map[pbtMarkKey]int\n\tlast Committable\n\t// dry is whether a commit only answers, and writes nothing: how the generator asks what a call\n\t// would do.\n\tdry bool\n}\n\n",
+        "type ModelPort struct {\n\tUnimplementedConformancePort\n\tt    map[string]map[any]StoredRow\n\tgone map[string]bool\n\tev   []any\n\truns map[pbtMarkKey]int\n\tlast Committable\n\t// dry is whether a commit only answers, and writes nothing: how the generator asks what a call\n\t// would do.\n\tdry bool\n\t// open is the rows with a key over several columns a run mark or a raise names, which a case sets\n\t// as it goes (pbtOpen).\n\topen map[string]bool\n}\n\n",
     ));
     out.push_str("// NewModelPort returns the model with an empty store.\nfunc NewModelPort() *ModelPort {\n\tpbtM := &ModelPort{}\n\tpbtM.reset()\n\treturn pbtM\n}\n\n");
     let stored_row = writes::name(domain, "StoredRow");
@@ -218,10 +216,10 @@ fn print_model(
     out.push_str("// Seed empties the store and stores rows: the deleted ids and the run marks are the snapshot's.\nfunc (pbtM *ModelPort) Seed(_ context.Context, rows StoreSnapshot) error {\n\tpbtM.reset()\n");
     for e in &port.entities {
         out.push_str(&format!(
-            "\tfor _, r := range rows.{} {{\n\t\tpbtM.t[{}][r.{}] = r\n\t}}\n",
+            "\tfor _, r := range rows.{} {{\n\t\tpbtM.t[{}][{}] = r\n\t}}\n",
             type_ident(&e.entity),
             string_literal(&e.entity),
-            e.key.only().pascal
+            key_of(&e.key, |f| format!("r.{}", f.pascal))
         ));
     }
     for ev in &port.events {
@@ -262,6 +260,7 @@ fn print_model(
     }
     out.push_str("\treturn s, nil\n}\n\n");
 
+    print_ids(domain, port, out);
     // The column a result's Expected names, by row type.
     out.push_str(&format!("// pbtColumn is the text of a row's column, as a result's Expected names it.\nfunc pbtColumn(row {stored_row}, column string) string {{\n\tswitch r := row.(type) {{\n"));
     for e in &port.entities {
@@ -293,6 +292,35 @@ fn print_model(
             ));
         }
     }
+}
+
+/// `pbtComposite` and `pbtIDText`: the entities whose key is over several columns, and the text
+/// of a row's id.
+fn print_ids(domain: &DomainModel, port: &PortDecl, out: &mut String) {
+    let composite: Vec<String> = composite_entities(port)
+        .into_iter()
+        .map(|e| format!("{}: true", string_literal(e)))
+        .collect();
+    out.push_str(&format!(
+        "// pbtComposite is the entities whose primary key is over several columns. Such a key names a fact,\n// which may hold again after its row is deleted.\nvar pbtComposite = map[string]bool{{{}}}\n\n",
+        composite.join(", ")
+    ));
+    out.push_str("// pbtIDText is the id of a row, as the traces spell it: a key over several columns is its columns,\n// joined by `,`.\nfunc pbtIDText(id any) string {\n");
+    if !composite.is_empty() {
+        out.push_str("\tswitch key := id.(type) {\n");
+        for e in port.entities.iter().filter(|e| e.key.column().is_none()) {
+            let parts: Vec<String> = (e.key.parts.iter())
+                .map(|f| go_port::text(domain, &format!("key.{}", f.pascal), &f.ty))
+                .collect();
+            out.push_str(&format!(
+                "\tcase {}:\n\t\treturn strings.Join([]string{{{}}}, \",\")\n",
+                e.key.ty,
+                parts.join(", ")
+            ));
+        }
+        out.push_str("\t}\n");
+    }
+    out.push_str("\treturn fmt.Sprint(id)\n}\n\n");
 }
 
 /// One port method of `ModelPort`: load the rows by id, run the core, check the run marks and
@@ -490,8 +518,7 @@ fn print_actions(
         for a in m.args() {
             match a {
                 PortArg::Id(a) => {
-                    let (e, _) = entity_of(domain, port, &a.ty);
-                    domains.push(format!("pbtIds({}, k, true)", e * ID_BAND));
+                    domains.push(id_domain(domain, port, &a.ty, true));
                     keys.push(true);
                     i += 1;
                 }
@@ -503,17 +530,20 @@ fn print_actions(
                         .map(|e| e.fields.clone())
                         .unwrap_or_default();
                     for f in fields {
-                        let (e, _) = entity_of(domain, port, &f.id_ty);
-                        domains.push(format!("pbtIds({}, k, false)", e * ID_BAND));
+                        domains.push(id_domain(domain, port, &f.id_ty, false));
                         keys.push(true);
                         i += 1;
                     }
                 }
                 PortArg::Input(input) => {
-                    domains.push(match &input.ty {
-                        FieldType::Id(name) => {
-                            let (e, _) = entity_of(domain, port, name);
-                            let ids = format!("pbtIds({}, k, false)", e * ID_BAND);
+                    let key = key_input(domain, port, &m.action, &input.name);
+                    // Every time is tried, like an arm: a call may run at a later one only. So is
+                    // every value of a key: a call with a key in use is refused.
+                    keys.push(matches!(input.ty, FieldType::Id(_)) || input.clock || key.is_some());
+                    domains.push(match (&input.ty, key) {
+                        (_, Some(values)) => part_domain(&values),
+                        (FieldType::Id(name), None) => {
+                            let ids = id_domain(domain, port, name, false);
                             if input.nullable {
                                 format!("append({ids}, \"~\")")
                             } else {
@@ -522,8 +552,6 @@ fn print_actions(
                         }
                         _ => string_list(&values(input_values(domain, input), input.nullable)),
                     });
-                    // Every time is tried, like an arm: a call may run at a later one only.
-                    keys.push(matches!(input.ty, FieldType::Id(_)) || input.clock);
                     if input.clock {
                         clock = i.to_string();
                     }
@@ -567,6 +595,29 @@ fn print_actions(
         ));
     }
     out.push_str("}\n\n");
+}
+
+/// The ids of type `id_ty` a call can name, as the traces spell them: every row's at the slots,
+/// and with `absent` one no row has.
+fn id_domain(domain: &DomainModel, port: &PortDecl, id_ty: &str, absent: bool) -> String {
+    let Some(parts) = key_parts(domain, port, id_ty) else {
+        let band = entity_of(domain, port, id_ty).0 * ID_BAND;
+        return format!("pbtIds({band}, k, {absent})");
+    };
+    let none = absent_key(port, &parts)
+        .filter(|_| absent)
+        .unwrap_or_default();
+    let mut args = vec![string_literal(&none)];
+    args.extend(parts.iter().map(part_domain));
+    format!("pbtKeys({})", args.join(", "))
+}
+
+/// The values of one column of a key over several.
+fn part_domain(values: &PartValues) -> String {
+    match values {
+        PartValues::Slots(band) => format!("pbtIds({band}, k, false)"),
+        PartValues::Values(values) => string_list(values),
+    }
 }
 
 /// `values` as a Go `[]string` literal.
@@ -630,21 +681,29 @@ type pbtMarkKey struct {
 }
 
 // pbtAnyRefusal is a refusal the model makes for a run mark, a missing raise, or an id created
-// again, which its functions do not give: the traces take any kind there (`X -`).
+// again, which its functions do not give: the traces take any kind there (`X -`). Its kind is
+// `-`, or pbtOpen.
 type pbtAnyRefusal struct {
 	useCase string
+	kind    string
 }
+
+// pbtOpen is what the model port answers a call that creates a row under a key over several
+// columns that a deleted row had, while a run mark or a raise still names that row. For the model
+// they are the deleted row's, and a store that knows a row by its key takes them for the new one's:
+// a case makes no such call.
+const pbtOpen = "?"
 
 func (e *pbtAnyRefusal) Error() string {
 	return "rdra-ish pbt: the model refuses this call of " + e.useCase + " for a run mark, a raise, or an id created before"
 }
 
 func pbtAny(usecase string) error {
-	return &pbtAnyRefusal{useCase: usecase}
+	return &pbtAnyRefusal{useCase: usecase, kind: "-"}
 }
 
 func pbtNotFound(usecase, entity string, id any) error {
-	return &NotFound{UseCase: usecase, Entity: entity, Id: fmt.Sprint(id)}
+	return &NotFound{UseCase: usecase, Entity: entity, Id: pbtIDText(id)}
 }
 
 // pbtOk is the value of a result the model's own data makes: a failure is a bug of this file.
@@ -668,8 +727,31 @@ func pbtIds(band, slots int, absent bool) []string {
 	return out
 }
 
+// pbtKeys is the ids of a key over several columns: every combination of its columns' values, and
+// absent, which no row has, unless it is empty.
+func pbtKeys(absent string, columns ...[]string) []string {
+	var out []string
+	for i, values := range columns {
+		if i == 0 {
+			out = values
+			continue
+		}
+		next := make([]string, 0, len(out)*len(values)+1)
+		for _, id := range out {
+			for _, v := range values {
+				next = append(next, id+","+v)
+			}
+		}
+		out = next
+	}
+	if absent != "" {
+		out = append(out, absent)
+	}
+	return out
+}
+
 func pbtKey(entity string, id any) string {
-	return entity + " " + fmt.Sprint(id)
+	return entity + " " + pbtIDText(id)
 }
 
 // pbtSorted is the keys of rows in the order of their text: every run makes the same calls.
@@ -678,7 +760,7 @@ func pbtSorted(rows map[any]StoredRow) []any {
 	for k := range rows {
 		keys = append(keys, k)
 	}
-	sort.Slice(keys, func(i, j int) bool { return fmt.Sprint(keys[i]) < fmt.Sprint(keys[j]) })
+	sort.Slice(keys, func(i, j int) bool { return pbtIDText(keys[i]) < pbtIDText(keys[j]) })
 	return keys
 }
 
@@ -706,7 +788,7 @@ func pbtEvents[E any](m *ModelPort) []E {
 
 // clone is a copy of the model: its rows, the ids deleted since the seed, its raises and marks.
 func (pbtM *ModelPort) clone() *ModelPort {
-	c := &ModelPort{t: map[string]map[any]StoredRow{}, gone: map[string]bool{}, ev: append([]any(nil), pbtM.ev...), runs: map[pbtMarkKey]int{}}
+	c := &ModelPort{t: map[string]map[any]StoredRow{}, gone: map[string]bool{}, ev: append([]any(nil), pbtM.ev...), runs: map[pbtMarkKey]int{}, open: pbtM.open}
 	for e, rows := range pbtM.t {
 		c.t[e] = make(map[any]StoredRow, len(rows))
 		for k, r := range rows {
@@ -726,7 +808,7 @@ func (pbtM *ModelPort) clone() *ModelPort {
 // the seed: as in the model, an id is created at most once.
 func (pbtM *ModelPort) unused(entity, id string) bool {
 	for k := range pbtM.t[entity] {
-		if fmt.Sprint(k) == id {
+		if pbtIDText(k) == id {
 			return false
 		}
 	}
@@ -734,14 +816,21 @@ func (pbtM *ModelPort) unused(entity, id string) bool {
 }
 
 // commit commits w in one step: every row still what it expects and every run mark what the step
-// needs, or nothing and NotEnabled (any kind for an id created again, as the traces write it).
+// needs, or nothing and NotEnabled (any kind for an id created again, as the traces write it, and
+// pbtOpen for a row the case leaves open).
 func (pbtM *ModelPort) commit(w Writes) error {
 	holds := pbtM.marksHold(w.Marks)
+	created := map[string]bool{}
+	gone, open := false, false
 	for _, r := range w.Rows {
 		now, ok := pbtM.t[r.Entity][r.Id]
 		switch {
 		case r.Expected.Absent:
-			holds = holds && !ok && !pbtM.gone[pbtKey(r.Entity, r.Id)]
+			key := pbtKey(r.Entity, r.Id)
+			gone = gone || !ok && pbtM.gone[key]
+			open = open || !ok && pbtM.open[key]
+			holds = holds && !ok && !gone && !open && !created[key]
+			created[key] = true
 		case r.Expected.Column == "":
 			holds = holds && ok
 		default:
@@ -749,12 +838,14 @@ func (pbtM *ModelPort) commit(w Writes) error {
 		}
 	}
 	if !holds {
-		for _, r := range w.Rows {
-			if r.Expected.Absent && pbtM.gone[pbtKey(r.Entity, r.Id)] {
-				return pbtAny(w.UseCase)
-			}
+		switch {
+		case open:
+			return &pbtAnyRefusal{useCase: w.UseCase, kind: pbtOpen}
+		case gone:
+			return pbtAny(w.UseCase)
+		default:
+			return &NotEnabled{UseCase: w.UseCase}
 		}
-		return &NotEnabled{UseCase: w.UseCase}
 	}
 	if pbtM.dry {
 		return nil
@@ -766,7 +857,9 @@ func (pbtM *ModelPort) commit(w Writes) error {
 		}
 		if r.Delete {
 			delete(rows, r.Id)
-			pbtM.gone[pbtKey(r.Entity, r.Id)] = true
+			if !pbtComposite[r.Entity] {
+				pbtM.gone[pbtKey(r.Entity, r.Id)] = true
+			}
 		} else {
 			rows[r.Id] = r.Row
 		}
@@ -813,16 +906,17 @@ func (pbtM *ModelPort) marksOf(usecase, entity string) []pbtMarkKey {
 			out = append(out, k)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return fmt.Sprint(out[i].id) < fmt.Sprint(out[j].id) })
+	sort.Slice(out, func(i, j int) bool { return pbtIDText(out[i].id) < pbtIDText(out[j].id) })
 	return out
 }
 
-// pbtKind is the kind of a refusal, as the traces spell it: `-` for one the model makes with any kind.
+// pbtKind is the kind of a refusal, as the traces spell it: `-` for one the model makes with any
+// kind, and pbtOpen for a call the model leaves open.
 func pbtKind(err error) string {
 	var anyKind *pbtAnyRefusal
 	switch {
 	case errors.As(err, &anyKind):
-		return "-"
+		return anyKind.kind
 	case errors.Is(err, ErrStoreFailed):
 		return "StoreFailed"
 	case errors.Is(err, ErrNotEnabled):
@@ -1131,6 +1225,12 @@ func pbtNewCase(s pbtStart, slots int) *pbtCase {
 func (c *pbtCase) state(m *ModelPort) int {
 	snap, _ := m.Snapshot(context.Background())
 	lines := confAbstract(snap)
+	m.open = map[string]bool{}
+	for _, l := range lines {
+		if f := strings.Fields(l); len(f) > 3 && (f[0] == "mark" || f[0] == "raised") && pbtComposite[f[2]] {
+			m.open[f[2]+" "+f[3]] = true
+		}
+	}
 	key := strings.Join(lines, "\n")
 	id, ok := c.ids[key]
 	if !ok {
@@ -1149,7 +1249,11 @@ func (c *pbtCase) ranTo(call []string) string {
 	return "C " + strconv.Itoa(c.state(c.m)) + " " + strings.Join(call, " ")
 }
 
+// refused writes the refusal of call, unless the model leaves the call open.
 func (c *pbtCase) refused(call []string, kind string) {
+	if kind == pbtOpen {
+		return
+	}
 	c.body = append(c.body, "X "+kind+" "+strings.Join(call, " "))
 }
 
@@ -1262,7 +1366,9 @@ func (c *pbtCase) answers(every []pbtCandidate) *pbtAnswers {
 		if !loaded(cd) || !c.allows(cd.a, cd.call) || !inOrder(cd) {
 			continue
 		}
-		if kind := pbtAnswer(c.m, cd.call); kind != "" {
+		if kind := pbtAnswer(c.m, cd.call); kind == pbtOpen {
+			continue
+		} else if kind != "" {
 			out.refuses[kind] = append(out.refuses[kind], cd)
 		} else {
 			out.runs = append(out.runs, cd)
@@ -1446,7 +1552,7 @@ func (c *pbtCase) interleave(first, second []string) {
 		back := before.clone()
 		pbtRun(back, second)
 		c.m = back
-		c.body = append(c.body, "C "+between+" "+strings.Join(second, " "))
+		c.body = append(c.body, "C "+strconv.Itoa(c.state(c.m))+" "+strings.Join(second, " "))
 	}
 }
 

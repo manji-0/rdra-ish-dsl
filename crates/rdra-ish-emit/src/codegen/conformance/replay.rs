@@ -27,8 +27,8 @@ use rdra_ish_core::SemanticModel;
 use super::eval::{self, column_var};
 use super::{mark_text, owner_var, Cx, ID_BAND, TRACES_FORMAT};
 use crate::codegen::ir::{
-    Assigned, DomainModel, Expr, FieldType, FnDecl, OutKind, PortArg, PortDecl, PortMethod, RowOut,
-    TimeOperand,
+    Assigned, DomainModel, Expr, Field, FieldType, FnDecl, Lit, OutKind, PortArg, PortDecl,
+    PortEntity, PortMethod, RowOut, TimeOperand,
 };
 
 /// Who a failing service run of the case points at.
@@ -59,11 +59,6 @@ pub fn replay(model: &SemanticModel, domain: &DomainModel, text: &str) -> Result
     let port = domain
         .harness()
         .ok_or("the model has no conformance port to replay a case against")?;
-    if let Some(entity) = domain.composite_key() {
-        return Err(format!(
-            "the primary key of entity {entity} is over several columns, which --replay does not cover yet"
-        ));
-    }
     let case = parse(text)?;
     let mut lines = Vec::new();
     let mut verdict = Verdict::Service;
@@ -248,13 +243,15 @@ enum Pin {
     New(EntId, usize),
     /// The id of the row the move creates in a slot a row of the seed refers to: the id
     /// the traces gave that slot.
-    Reserved(EntId, usize),
+    Reserved(EntId, String),
     /// A value the model does not track.
     Free,
 }
 
-/// The binding of ids to slots: per entity of the system, the id number of each slot.
-type Names = Vec<Vec<Option<usize>>>;
+/// The binding of ids to slots: per entity of the system, the text of each slot's id. A row whose
+/// key is over several columns keeps its slot's text after it is deleted: its run marks and
+/// raises name it still.
+type Names = Vec<Vec<Option<String>>>;
 
 /// A start of the case: a state of the system at the case's bounds, and the path from an
 /// initial state that reaches it.
@@ -347,6 +344,32 @@ impl<'a> Trace<'a> {
         self.port.methods.iter().find(|m| m.action == *action)
     }
 
+    /// Whether the key of port entity `k` is over several columns: its rows are named by the
+    /// columns' values, not numbered.
+    fn composite(&self, k: usize) -> bool {
+        self.port.entities[k].key.column().is_none()
+    }
+
+    /// The ids of rows with a key over several columns that a state's lines name, by port entity:
+    /// its rows, and the deleted rows its run marks and raises are on.
+    fn composite_ids(&self, lines: &[String]) -> Vec<(usize, String)> {
+        lines
+            .iter()
+            .filter_map(|l| {
+                let mut w = l.split_whitespace();
+                let first = w.next()?;
+                // `mark <use case> <entity> <id> <step>`, `raised <event> <entity> <id>`.
+                let entity = match first {
+                    "mark" | "raised" => w.nth(1)?,
+                    entity => entity,
+                };
+                let k = self.port.entities.iter().position(|e| e.entity == entity)?;
+                self.composite(k)
+                    .then(|| Some((k, w.next()?.to_string())))?
+            })
+            .collect()
+    }
+
     /// The rows of a state's lines: `(port entity, id)` per row line.
     fn rows_of(&self, lines: &[String]) -> Vec<(usize, String)> {
         lines
@@ -367,6 +390,9 @@ impl<'a> Trace<'a> {
         // The seed's slots, and every other id the case names, per port entity.
         let mut seed: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); n];
         for (k, id) in self.rows_of(&seed_lines) {
+            if self.composite(k) {
+                continue;
+            }
             match Self::slot_of(k, &id) {
                 Some(s) => {
                     seed[k].insert(s);
@@ -379,6 +405,16 @@ impl<'a> Trace<'a> {
                 }
             }
         }
+        // For a key over several columns, the rows its text names in the seed, and how often a
+        // later state holds a row the state before did not: the key may hold again after its row
+        // is deleted, and each time is another row of the model.
+        let mut held: BTreeSet<(usize, String)> =
+            self.composite_ids(&seed_lines).into_iter().collect();
+        let mut seed_keys = vec![0; n];
+        for (k, _) in &held {
+            seed_keys[*k] += 1;
+        }
+        let mut created = vec![0; n];
         let mut named: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); n];
         for step in &self.trace.steps {
             let (calls, states): (Vec<&Vec<String>>, Vec<&String>) = match &step.kind {
@@ -398,8 +434,17 @@ impl<'a> Trace<'a> {
                     ));
                 };
                 for (k, id) in self.rows_of(lines) {
-                    named[k].extend(Self::slot_of(k, &id));
+                    if !self.composite(k) {
+                        named[k].extend(Self::slot_of(k, &id));
+                    }
                 }
+                let now: BTreeSet<(usize, String)> = (self.rows_of(lines).into_iter())
+                    .filter(|(k, _)| self.composite(*k))
+                    .collect();
+                for (k, _) in now.difference(&held) {
+                    created[*k] += 1;
+                }
+                held = now;
             }
             for call in calls {
                 let Some(kinds) = self.id_args(call) else {
@@ -410,7 +455,7 @@ impl<'a> Trace<'a> {
                     ));
                 };
                 for (k, arg) in kinds.iter().zip(call.iter().skip(1)) {
-                    if let Some(k) = k {
+                    if let Some(k) = k.as_ref().filter(|k| !self.composite(**k)) {
                         named[*k].extend(Self::slot_of(*k, arg));
                     }
                 }
@@ -425,28 +470,56 @@ impl<'a> Trace<'a> {
                 .find(|e| probe.entity(*e).id == entity)
                 .map(|e| probe.entity(e).birth)
         };
-        let mut seed_bounds = Bounds::STATES;
-        let mut case_bounds = Bounds::STATES;
-        self.slots.clear();
-        for (k, p) in self.port.entities.iter().enumerate() {
-            let rows = seed[k].iter().max().map_or(0, |s| s + 1);
-            let more = named[k].difference(&seed[k]).count();
-            let at_seed = rows.max(1);
-            let at_case = match birth(&p.entity) {
-                Some(Birth::PreExisting) => at_seed,
-                _ => (rows + more).max(1),
-            };
-            let (Ok(a), Ok(b)) = (u8::try_from(at_seed), u8::try_from(at_case)) else {
-                return Outcome::Outside(format!(
-                    "the case names {at_case} rows of {}, more than the model's 255",
-                    p.entity
-                ));
-            };
-            let nz = |x: u8| NonZeroU8::new(x).unwrap_or(NonZeroU8::MIN);
-            seed_bounds.per_entity.insert(p.entity.clone(), nz(a));
-            case_bounds.per_entity.insert(p.entity.clone(), nz(b));
-            self.slots.push(at_case);
-        }
+        let rows: Vec<usize> = (0..n)
+            .map(|k| match self.composite(k) {
+                true => seed_keys[k],
+                false => seed[k].iter().max().map_or(0, |s| s + 1),
+            })
+            .collect();
+        let bounds = |slots: &[usize]| -> Result<Bounds, Outcome> {
+            let mut out = Bounds::STATES;
+            for (p, slots) in self.port.entities.iter().zip(slots) {
+                let slots = (u8::try_from(*slots).ok())
+                    .and_then(NonZeroU8::new)
+                    .ok_or_else(|| {
+                        Outcome::Outside(format!(
+                            "the case names {slots} rows of {}, more than the model's 255",
+                            p.entity
+                        ))
+                    })?;
+                out.per_entity.insert(p.entity.clone(), slots);
+            }
+            Ok(out)
+        };
+        let at_seed: Vec<usize> = rows.iter().map(|r| (*r).max(1)).collect();
+        let seed_bounds = match bounds(&at_seed) {
+            Ok(b) => b,
+            Err(outside) => return outside,
+        };
+        // Where the seed is no initial state, its path may have deleted the one row of an entity
+        // it holds none of: that slot is used up.
+        let small = TransitionSystem::build_for_code(self.model, seed_bounds.clone()).ts;
+        let reached = {
+            let cx = Cx::new(self.model, &small, self.domain);
+            (small.starts().iter()).all(|s| cx.abstract_state(self.port, s) != seed_lines)
+        };
+        self.slots = (self.port.entities.iter().enumerate())
+            .map(|(k, p)| {
+                let more = match self.composite(k) {
+                    true => created[k],
+                    false => named[k].difference(&seed[k]).count(),
+                };
+                match birth(&p.entity) {
+                    Some(Birth::PreExisting) => at_seed[k],
+                    _ if reached && more > 0 => at_seed[k] + more,
+                    _ => (rows[k] + more).max(1),
+                }
+            })
+            .collect();
+        let case_bounds = match bounds(&self.slots) {
+            Ok(b) => b,
+            Err(outside) => return outside,
+        };
         let ts = TransitionSystem::build_for_code(self.model, case_bounds.clone()).ts;
         let mut cx = Cx::new(self.model, &ts, self.domain);
         // The seed's ids name their own slots.
@@ -456,7 +529,7 @@ impl<'a> Trace<'a> {
                 continue;
             };
             for s in slots {
-                names[e.index()][*s] = Some(k * ID_BAND + s + 1);
+                names[e.index()][*s] = Some((k * ID_BAND + s + 1).to_string());
             }
         }
         let starts = match self.starts(&ts, &mut cx, &names, &seed_lines, seed_bounds) {
@@ -492,6 +565,7 @@ impl<'a> Trace<'a> {
             let names = referenced(ts, names, &s, &cx.bands);
             cx.rename = names.clone();
             if cx.abstract_state(self.port, &s) == seed_lines {
+                let names = self.name_keys(cx, names, &s, seed_lines);
                 initial.push(Start {
                     states: vec![s],
                     actions: Vec::new(),
@@ -505,9 +579,8 @@ impl<'a> Trace<'a> {
         }
         // A seed at a reached state: find it at its own bounds, then take the same path at
         // the case's. A row the case adds is absent along it, as in the traces.
-        let small = TransitionSystem::build_for_code(self.model, seed_bounds.clone()).ts;
-        let run = small
-            .clone()
+        let run = TransitionSystem::build_for_code(self.model, seed_bounds)
+            .ts
             .run(Caps::new(Caps::for_instances(1).patterns, SEED_STATES));
         let scx = Cx::new(self.model, &run.system, self.domain);
         let found: Vec<u32> = (0..run.states.len())
@@ -569,7 +642,8 @@ impl<'a> Trace<'a> {
                 });
                 if lifted {
                     let last = start.states.last().expect("a start has a state");
-                    start.names = referenced(ts, names, last, &cx.bands);
+                    let names = referenced(ts, names, last, &cx.bands);
+                    start.names = self.name_keys(cx, names, last, seed_lines);
                     out.push(start);
                 }
             }
@@ -585,6 +659,178 @@ impl<'a> Trace<'a> {
             run.states.len()
         );
         Ok(out)
+    }
+
+    /// `names` with every row of the seed `s` whose key is over several columns, by the text the
+    /// traces give it: the present rows, and the deleted ones a run mark or a raise of
+    /// `seed_lines` names.
+    fn name_keys(
+        &self,
+        cx: &mut Cx<'_>,
+        mut names: Names,
+        s: &StateSlice,
+        seed_lines: &[String],
+    ) -> Names {
+        let ts = cx.ts;
+        let kept = self.composite_ids(seed_lines);
+        // The traces number the rows a key names by their slots.
+        cx.rename = Vec::new();
+        for (k, p) in self.port.entities.iter().enumerate() {
+            let Some(e) = cx.entity(&p.entity).filter(|_| self.composite(k)) else {
+                continue;
+            };
+            // The rows first: a key one has again names it, not the deleted row that had it.
+            let held = |slot: &usize| s.is_present(ts, e, *slot);
+            let deleted = |slot: &usize| {
+                !held(slot) && s.get(ts, ts.entity(e).exists, *slot) != Value::ABSENT
+            };
+            let slots = 0..ts.slots(e);
+            let order = (slots.clone().filter(held)).chain(slots.filter(deleted));
+            for slot in order {
+                let id = (k, cx.key(e, slot, s));
+                let of = &mut names[e.index()];
+                if kept.contains(&id) && !of.contains(&Some(id.1.clone())) {
+                    of[slot] = Some(id.1);
+                }
+            }
+        }
+        names
+    }
+
+    /// The text of `field`, a key column of the row that `f` writes for action param `p`, in a
+    /// call of `m` with `args` on the rows `params` binds in `here`; `None` when neither the call
+    /// nor the model gives it.
+    #[allow(clippy::too_many_arguments)]
+    fn created_part(
+        &self,
+        cx: &Cx<'_>,
+        m: &PortMethod,
+        f: &FnDecl,
+        (act, params, p): (ActId, &[u8], usize),
+        args: &[String],
+        here: &StateSlice,
+        field: &Field,
+    ) -> Option<String> {
+        let ts = cx.ts;
+        let assigned = f
+            .outputs
+            .iter()
+            .filter(|o| o.param == p)
+            .find_map(|o| match &o.kind {
+                OutKind::Row { fields, .. } => fields.iter().find(|(t, _)| t.wire == field.wire),
+                OutKind::Deleted { .. } => None,
+            })?;
+        match &assigned.1 {
+            Assigned::Input { input, .. } => {
+                let name = &f.inputs[*input].name;
+                let i = m.inputs.iter().position(|x| x.name == *name)?;
+                args.get(self.arity(m) - m.inputs.len() - m.choices.len() + i)
+                    .cloned()
+            }
+            Assigned::Lit { lit, .. } => Some(match lit {
+                Lit::Enum { value, .. } => value.wire.clone(),
+                Lit::Bool(b) => b.to_string(),
+                Lit::Int(n) => n.to_string(),
+            }),
+            Assigned::From { row, field, .. } | Assigned::ParentId { row, field, .. } => {
+                let source = f.rows[*row].param?;
+                let e = ts.actions()[act.index()].params[source].entity;
+                let slot = usize::from(params[source]);
+                let key = &cx.port_entity(&ts.entity(e).id)?.key;
+                if let Some(i) = key.parts.iter().position(|x| x.wire == field.wire) {
+                    let id = cx.key(e, slot, here);
+                    return match key.column() {
+                        Some(_) => Some(id),
+                        None => id.split(',').nth(i).map(str::to_string),
+                    };
+                }
+                let tracked = owner_var(self.model, ts, e, &field.wire).is_some()
+                    || column_var(ts, &ts.entity(e).id, &field.wire).is_some();
+                tracked.then(|| cx.concrete(e, slot, field, false, here))
+            }
+            _ => None,
+        }
+    }
+
+    /// The key over several columns of the row a call creates for action param `p`
+    /// ([`Self::created_part`] of each column); the column it cannot say as `Err`.
+    #[allow(clippy::too_many_arguments)]
+    fn created_key(
+        &self,
+        cx: &Cx<'_>,
+        m: &PortMethod,
+        f: &FnDecl,
+        at: (ActId, &[u8], usize),
+        args: &[String],
+        here: &StateSlice,
+        entity: &PortEntity,
+    ) -> Result<String, String> {
+        let parts: Vec<String> = (entity.key.parts.iter())
+            .map(|field| {
+                self.created_part(cx, m, f, at, args, here, field)
+                    .ok_or_else(|| format!("{}.{}", entity.entity, field.wire))
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(parts.join(","))
+    }
+
+    /// Binds the key over several columns of each row the move of `f` at `params` creates to its
+    /// slot in `names`. The model creates such a row in a free slot whatever its key is; the
+    /// store refuses a key in use.
+    #[allow(clippy::too_many_arguments)]
+    fn bind_keys(
+        &self,
+        cx: &mut Cx<'_>,
+        m: &PortMethod,
+        f: &FnDecl,
+        act: ActId,
+        params: &[u8],
+        args: &[String],
+        here: &StateSlice,
+        names: &mut Names,
+    ) -> Result<(), KeyFault> {
+        let ts = cx.ts;
+        for (p, param) in ts.actions()[act.index()].params.iter().enumerate() {
+            let entity = cx.port_entity(&ts.entity(param.entity).id);
+            let Some(entity) = entity.filter(|e| e.key.column().is_none()) else {
+                continue;
+            };
+            if param.role != ParamRole::New {
+                continue;
+            }
+            cx.rename = names.clone();
+            let key = self
+                .created_key(cx, m, f, (act, params, p), args, here, entity)
+                .map_err(|column| {
+                    KeyFault::Open(format!(
+                        "the case does not say the key column {column} of the row {} creates",
+                        m.action
+                    ))
+                })?;
+            let of = &mut names[param.entity.index()];
+            if let Some(slot) = of.iter().position(|n| n.as_ref() == Some(&key)) {
+                let deleted = here.get(ts, ts.entity(param.entity).exists, slot) != Value::ABSENT
+                    && !here.is_present(ts, param.entity, slot);
+                if !deleted {
+                    return Err(KeyFault::Taken);
+                }
+                // The key may hold again. For the model a run mark or a raise that still names it
+                // is on the deleted row, and a store that knows a row by its key takes it for the
+                // new one's.
+                let named = self.composite_ids(&cx.abstract_state(self.port, here));
+                if (named.iter())
+                    .any(|(k, id)| *id == key && self.port.entities[*k].entity == entity.entity)
+                {
+                    return Err(KeyFault::Open(format!(
+                        "the call creates the {} {key} again while a run mark or a raise names the deleted row",
+                        entity.entity
+                    )));
+                }
+                of[slot] = None;
+            }
+            of[usize::from(params[p])] = Some(key);
+        }
+        Ok(())
     }
 
     /// Follows the case's steps from `start`, then replays the path it took.
@@ -647,7 +893,7 @@ impl<'a> Trace<'a> {
                     second,
                 } => {
                     // The first call reads in this state; it must be one the model runs.
-                    let (_, read, _) = self
+                    let (_, read, prepared) = self
                         .call(ts, cx, &names, &here, first, None)
                         .map_err(|e| match e {
                             CallFault::OtherDate(why) | CallFault::Outside(why) => outside(why),
@@ -665,7 +911,15 @@ impl<'a> Trace<'a> {
                         .map_err(|e| e.into_outcome(&fault, &outside))?;
                     // The first call's write must find a row it read changed.
                     let m = self.method(first).expect("a call of the port");
-                    let breaks = self.first_breaks(ts, cx, m, &here, &read, &next);
+                    let breaks = {
+                        let taken = |e: EntId, slot: usize| {
+                            let key = &prepared[e.index()][slot];
+                            (0..ts.slots(e)).any(|other| {
+                                next.is_present(ts, e, other) && renamed[e.index()][other] == *key
+                            })
+                        };
+                        self.first_breaks(ts, cx, m, &here, &read, &next, &taken)
+                    };
                     if !breaks {
                         return Err(fault(
                             "the second call leaves every row the first call writes as it read it: the model commits the first call"
@@ -729,6 +983,7 @@ impl<'a> Trace<'a> {
 
     /// Whether, after the second call reached `after`, a row the first call's move from
     /// `here` (to `read`) writes is no longer what it read.
+    #[allow(clippy::too_many_arguments)]
     fn first_breaks(
         &self,
         ts: &TransitionSystem,
@@ -737,6 +992,7 @@ impl<'a> Trace<'a> {
         here: &StateSlice,
         read: &State,
         after: &StateSlice,
+        taken: &dyn Fn(EntId, usize) -> bool,
     ) -> bool {
         let Some(act) = ts
             .action_ids()
@@ -748,7 +1004,7 @@ impl<'a> Trace<'a> {
             next == read
                 && cx
                     .function(&m.action, params, here, next)
-                    .is_some_and(|f| cx.breaks(&m.action, &f.name, params, after))
+                    .is_some_and(|f| cx.breaks(&m.action, &f.name, params, after, taken))
         })
     }
 
@@ -783,6 +1039,7 @@ impl<'a> Trace<'a> {
         let mut reserved: Option<String> = None;
         let mut date: Option<String> = None;
         let mut unnamed = false;
+        let mut open: Option<String> = None;
         for (params, next) in ts.moves_of(here, act) {
             cx.rename = names.clone();
             let Some(f) = cx.function(&m.action, &params, here, &next) else {
@@ -790,7 +1047,7 @@ impl<'a> Trace<'a> {
                 continue;
             };
             let pins = self.pins(cx, m, f, act, &params, &next, names);
-            let Some(renamed) = bind(&pins, args, names, &cx.bands, ts, false) else {
+            let Some(mut renamed) = bind(&pins, args, names, &cx.bands, ts, false) else {
                 // The model creates a row in the lowest slot never used. When a row of the
                 // seed refers to that slot, the row created there has the id it refers to,
                 // and a case that creates another id first is no run of the model.
@@ -815,6 +1072,14 @@ impl<'a> Trace<'a> {
                 }
                 continue;
             };
+            match self.bind_keys(cx, m, f, act, &params, args, here, &mut renamed) {
+                Ok(()) => {}
+                Err(KeyFault::Taken) => continue,
+                Err(KeyFault::Open(why)) => {
+                    open = Some(why);
+                    continue;
+                }
+            }
             // A refused call whose function reads an input the model does not track: the
             // core may refuse this value where the model moves on another.
             if target.is_none() {
@@ -833,6 +1098,9 @@ impl<'a> Trace<'a> {
                 }
                 _ => return Ok((act, next, renamed)),
             }
+        }
+        if let Some(why) = open.filter(|_| elsewhere.is_none()) {
+            return Err(CallFault::Outside(why));
         }
         if let Some(row) = reserved {
             return Err(CallFault::Outside(format!(
@@ -903,7 +1171,7 @@ impl<'a> Trace<'a> {
             out.push(match f.rows.get(k).and_then(|r| r.param) {
                 Some(p) => {
                     let (e, s) = at(p);
-                    Pin::Exact(cx.id(e, s))
+                    Pin::Exact(cx.key(e, s, post))
                 }
                 None => Pin::Free,
             });
@@ -912,7 +1180,7 @@ impl<'a> Trace<'a> {
             out.push(match f.marks_in.get(k) {
                 Some(mk) => {
                     let (e, s) = at(mk.param);
-                    Pin::Exact(cx.id(e, s))
+                    Pin::Exact(cx.key(e, s, post))
                 }
                 None => Pin::Free,
             });
@@ -920,7 +1188,7 @@ impl<'a> Trace<'a> {
         if let Some(ev) = &m.event {
             match &f.event_in {
                 Some(e) => out.extend(
-                    cx.event_ids(&e.ty, action, params, &|e, s| cx.id(e, s))
+                    cx.event_ids(&e.ty, action, params, &|e, s| cx.key(e, s, post))
                         .into_iter()
                         .map(Pin::Exact),
                 ),
@@ -975,12 +1243,14 @@ impl<'a> Trace<'a> {
         if f.clock() == Some(i) {
             return cx.clock_text(&input.ty, post).map_or(Pin::Free, Pin::Exact);
         }
-        // The id of a row the call creates may also be written to a row under it, which may
+        // A column of a key over several is a value like any other: `bind_keys` reads the key off
+        // the call. The id of a row the call creates may also be written to a row under it, which may
         // come first: only the row itself binds the id, so it is looked at first.
         let id_wire = |o: &RowOut| {
             let e = action.params[o.param].entity;
             cx.port_entity(&ts.entity(e).id)
-                .map(|port| port.key.only().wire.as_str())
+                .and_then(|port| port.key.column())
+                .map(|id| id.wire.as_str())
         };
         let (created, rest): (Vec<&RowOut>, Vec<&RowOut>) = f
             .outputs
@@ -999,12 +1269,12 @@ impl<'a> Trace<'a> {
                 if !matches!(assigned, Assigned::Input { input: k, .. } if *k == i) {
                     continue;
                 }
-                if target.wire == port.key.only().wire {
-                    return match names[e.index()].get(slot).copied().flatten() {
+                if (port.key.column()).is_some_and(|id| target.wire == id.wire) {
+                    return match names[e.index()].get(slot).cloned().flatten() {
                         Some(n) if action.params[o.param].role == ParamRole::New => {
                             Pin::Reserved(e, n)
                         }
-                        Some(n) => Pin::Exact(n.to_string()),
+                        Some(n) => Pin::Exact(n),
                         None if action.params[o.param].role == ParamRole::New => Pin::New(e, slot),
                         None => Pin::Exact(cx.id(e, slot)),
                     };
@@ -1056,8 +1326,7 @@ impl<'a> Trace<'a> {
             .find(|a| ts.actions()[a.index()].name == m.action)?;
         let action = &ts.actions()[act.index()];
         let slot_of = |e: EntId, id: &str| -> Option<usize> {
-            let n: usize = id.parse().ok()?;
-            names[e.index()].iter().position(|x| *x == Some(n))
+            (names[e.index()].iter()).position(|x| x.as_deref() == Some(id))
         };
         let mut params: Vec<Option<u8>> = vec![None; action.params.len()];
         let mut missing = false;
@@ -1080,7 +1349,28 @@ impl<'a> Trace<'a> {
             if param.role != ParamRole::New {
                 continue;
             }
-            let id_wire = &cx.port_entity(&ts.entity(param.entity).id)?.key.only().wire;
+            let entity = cx.port_entity(&ts.entity(param.entity).id)?;
+            let named = |id: &String| names[param.entity.index()].contains(&Some(id.clone()));
+            let free = || {
+                (0..ts.slots(param.entity))
+                    .find(|s| here.get(ts, ts.entity(param.entity).exists, *s) == Value::ABSENT)
+                    .and_then(|s| u8::try_from(s).ok())
+            };
+            let Some(id) = entity.key.column() else {
+                let bound: Vec<u8> = params.iter().map(|x| x.unwrap_or(0)).collect();
+                cx.rename = names.clone();
+                let at = (act, bound.as_slice(), p);
+                let key = self
+                    .created_key(cx, m, first, at, args, here, entity)
+                    .ok()?;
+                // A key in use, by a row or by what a deleted one left.
+                if named(&key) {
+                    return None;
+                }
+                params[p] = Some(free()?);
+                continue;
+            };
+            let id_wire = &id.wire;
             let created = m.inputs.iter().position(|input| {
                 first
                     .inputs
@@ -1088,16 +1378,10 @@ impl<'a> Trace<'a> {
                     .position(|x| x.name == input.name)
                     .is_some_and(|i| creates(first, i, p, id_wire))
             })?;
-            let id = &args[inputs_at + created];
-            if id
-                .parse::<usize>()
-                .is_ok_and(|n| names[param.entity.index()].contains(&Some(n)))
-            {
+            if named(&args[inputs_at + created]) {
                 return None;
             }
-            let s = (0..ts.slots(param.entity))
-                .find(|s| here.get(ts, ts.entity(param.entity).exists, *s) == Value::ABSENT)?;
-            params[p] = u8::try_from(s).ok();
+            params[p] = Some(free()?);
         }
         let params: Vec<u8> = params.into_iter().collect::<Option<_>>()?;
         let choices_at = args.len() - m.choices.len();
@@ -1189,6 +1473,14 @@ fn creates(f: &FnDecl, i: usize, p: usize, id_wire: &str) -> bool {
     })
 }
 
+/// Why a move that creates a row under a key over several columns is not the call.
+enum KeyFault {
+    /// A row has the key: the store refuses the call, whatever the model does.
+    Taken,
+    /// The model does not say what the call does.
+    Open(String),
+}
+
 /// Why no move of a call fits the case.
 enum CallFault {
     /// No move takes the call's arguments: the model refuses it.
@@ -1236,23 +1528,20 @@ fn bind(
     let mut out = names.clone();
     let fresh = |out: &Names, e: EntId, arg: &str| {
         let first = bands[e.index()];
-        arg.parse::<usize>().is_ok_and(|n| {
-            n >= first && n < first + ID_BAND - 1 && !out[e.index()].contains(&Some(n))
-        })
+        (arg.parse::<usize>()).is_ok_and(|n| n >= first && n < first + ID_BAND - 1)
+            && !out[e.index()].iter().any(|x| x.as_deref() == Some(arg))
     };
     for (pin, arg) in pins.iter().zip(args) {
         match pin {
             Pin::Exact(v) | Pin::Mark(v) if v != arg => return None,
-            Pin::Reserved(_, id) if !relax && id.to_string() != *arg => return None,
-            Pin::Reserved(e, id) if relax && (id.to_string() == *arg || !fresh(&out, *e, arg)) => {
-                return None
-            }
+            Pin::Reserved(_, id) if !relax && id != arg => return None,
+            Pin::Reserved(e, id) if relax && (id == arg || !fresh(&out, *e, arg)) => return None,
             Pin::Null(null) if *null != (arg == "~") => return None,
             Pin::New(e, slot) => {
                 if !fresh(&out, *e, arg) || *slot >= ts.slots(*e) {
                     return None;
                 }
-                out[e.index()][*slot] = arg.parse().ok();
+                out[e.index()][*slot] = Some(arg.clone());
             }
             _ => {}
         }
@@ -1275,9 +1564,9 @@ fn referenced(ts: &TransitionSystem, names: &Names, s: &StateSlice, bands: &[usi
             let Some(p) = ts.var(v).domain.slot(s.get(ts, v, slot)) else {
                 continue;
             };
-            let id = bands[parent.index()] + usize::from(p);
+            let id = (bands[parent.index()] + usize::from(p)).to_string();
             let at = &mut out[parent.index()];
-            if at[usize::from(p)].is_none() && !at.contains(&Some(id)) {
+            if at[usize::from(p)].is_none() && !at.contains(&Some(id.clone())) {
                 at[usize::from(p)] = Some(id);
             }
         }

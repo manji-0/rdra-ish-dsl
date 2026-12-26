@@ -709,6 +709,64 @@ fn the_go_model_port_checks_a_run_mark_after_the_core() {
 
 /// Use cases that add to a column up to its ceiling, and a domain sample: the model port passes
 /// its traces and generated cases, and sampled cases are runs of the model.
+/// Whether a case of `ran` books a slot, cancels it and books it again.
+fn books_again(ran: &str) -> bool {
+    let mut canceled: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    ran.lines().any(|l| {
+        let words: Vec<&str> = l.split(' ').collect();
+        match words[..] {
+            ["T", ..] => canceled.clear(),
+            ["C", _, "Cancel", id] => {
+                canceled.insert(id.to_string());
+            }
+            ["C", _, "Book", course, no, room] => {
+                return canceled.contains(&format!("{course},mon,{no},{room}"));
+            }
+            _ => {}
+        }
+        false
+    })
+}
+
+/// Keys over several columns, on composite_key.rdra. The reference service passes the traces and
+/// generated cases, which book a slot again after it is canceled. A withdrawal that deletes by
+/// the student alone, half the key, takes two enrollments to show: the traces pass it, and a
+/// generated case fails, whose counterexample replays to the service. On composite_key_many.rdra,
+/// whose traces delete one of two rows of a junction table and create it again, and whose use
+/// cases write parts of a key as literals, the model port passes the traces and generated cases.
+/// Sampled cases of both replay to the service.
+#[test]
+fn the_go_property_covers_keys_over_several_columns() {
+    let Some(proxy) = rapid() else {
+        return;
+    };
+    let model = fixtures().join("composite_key.rdra");
+    let service = ("composite_key_service_test.go", "&service{newStore()}");
+    let dir = model_project("composite-key", &model, &proxy, Some(service));
+    model_passes(&dir);
+    let reference = run(&dir, "service", "");
+    assert_eq!(reference["failure"], "", "{reference}");
+    assert_eq!(reference["runs"], 100, "{reference}");
+    let found = run(&dir, "service", "withdraw-by-student");
+    let failure = found["failure"].as_str().unwrap_or_default();
+    assert!(
+        !failure.is_empty() && !failure.starts_with("traces:"),
+        "the traces see the fault, or nothing fails: {found}"
+    );
+    let replayed = replay_command(&dir, &found);
+    assert!(replayed.ends_with("\nverdict: service"), "{replayed}");
+    let ran = sampled_cases_replay(&dir, &model, 24);
+    assert!(
+        books_again(&ran),
+        "no generated case creates a deleted key again"
+    );
+
+    let model = fixtures().join("composite_key_many.rdra");
+    let dir = model_project("composite-key-many", &model, &proxy, None);
+    model_passes(&dir);
+    sampled_cases_replay(&dir, &model, 24);
+}
+
 #[test]
 fn the_go_model_port_of_additions_and_of_a_domain_sample_passes_its_traces() {
     let Some(proxy) = rapid() else {
