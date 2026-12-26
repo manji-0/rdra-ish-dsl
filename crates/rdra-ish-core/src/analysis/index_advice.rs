@@ -440,6 +440,7 @@ fn condition_entity(cond: &CrossEntityCondition) -> Option<EntityKey> {
     match cond {
         CrossEntityCondition::Equals { column, .. } => Some(column.entity),
         CrossEntityCondition::Comparison(c) => Some(c.lhs.entity),
+        CrossEntityCondition::Row { entity } => Some(*entity),
         CrossEntityCondition::Mark { .. } => None,
     }
 }

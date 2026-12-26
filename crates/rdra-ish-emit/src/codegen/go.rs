@@ -1993,7 +1993,7 @@ fn expr(
                 } else {
                     value(&at, wrapped)
                 };
-                let decimal = matches!(o.scalar(), Scalar::Money | Scalar::Decimal);
+                let decimal = matches!(o.scalar(), Some(Scalar::Money | Scalar::Decimal));
                 let read = match o {
                     Operand::Number { .. } if decimal => format!("\"{read}\""),
                     _ if decimal => format!("string({read})"),
@@ -2003,10 +2003,10 @@ fn expr(
             };
             let ((l, l_value), (r, r_value)) = (at(left), at(right));
             let holds = match left.scalar() {
-                Scalar::DateTime => {
+                Some(Scalar::DateTime) => {
                     format!("compareDateTimes({l_value}, {r_value}) {} 0", op.symbol())
                 }
-                Scalar::Money | Scalar::Decimal => {
+                Some(Scalar::Money | Scalar::Decimal) => {
                     format!("compareDecimals({l_value}, {r_value}) {} 0", op.symbol())
                 }
                 _ => format!("{l_value} {} {r_value}", op.symbol()),

@@ -277,6 +277,10 @@ impl<'m> Builder<'m> {
             .copied()
             .collect();
         for q in &body.quantifiers {
+            if let QuantifierKind::Count { bound, n } = q.kind {
+                let rule = (model.conditions[ck].id.as_str(), true);
+                self.count_above_bound(rule, q.related, bound, n, &body_site);
+            }
             let counted = path
                 .iter()
                 .position(|ek| *ek == q.related)

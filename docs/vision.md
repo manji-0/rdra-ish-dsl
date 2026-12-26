@@ -241,8 +241,8 @@ On 2026-10-29:
   state changes its column or deletes it. The literal reading, a state with no enabled
   action, misses most stuck instances, because one action that stays enabled anywhere masks
   them all.
-- A deadlock whose way out lacks only a free slot of an entity it creates is a warning
-  (`deadlock at the bound`), not an error: the bound blocks it, not the model.
+- A deadlock whose way out lacks only a free slot of an entity it creates, or a number
+  past the top of the Int range, is a warning (`deadlock at the bound`), not an error: the bound blocks it, not the model.
 - A state of a state model is a `transitions` endpoint or a value a creating use case sets.
   Such a state with no witness is an error. Every other unheld Enum variant keeps the
   `UnreachableEnumVariant` warning. A use case that never runs is a warning.

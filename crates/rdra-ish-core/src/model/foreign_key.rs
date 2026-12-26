@@ -19,6 +19,16 @@ impl FkId {
     }
 }
 
+/// How a column names a row of the parent both sides of a key comparison are about
+/// (`SemanticModel::key_comparison`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ParentRef {
+    /// The row this key links to.
+    Key(FkId),
+    /// The row that holds the column.
+    Row,
+}
+
 /// How many rows one side of a key relates to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Multiplicity {
@@ -235,6 +245,28 @@ impl SemanticModel {
 
     pub fn foreign_key(&self, id: FkId) -> &ForeignKey {
         &self.foreign_keys[id.index()]
+    }
+
+    /// How `lhs == rhs` compares two rows of one parent, when at least one side is a
+    /// single-column key and the other is a key to the same parent column, or that column
+    /// itself: `Request.approver_id == Request.requester_id`, `User.id == Request.requester_id`.
+    /// `None` for any other pair of columns, which compares by value.
+    pub fn key_comparison(
+        &self,
+        lhs: (EntityKey, &str),
+        rhs: (EntityKey, &str),
+    ) -> Option<(ParentRef, ParentRef)> {
+        // The key a column is, with the parent column its values are taken from.
+        let key = |(entity, column)| match self.column_fk(entity, column)? {
+            (id, fk) if fk.columns.len() == 1 => Some((id, (fk.parent, fk.columns[0].1.as_str()))),
+            _ => None,
+        };
+        match (key(lhs), key(rhs)) {
+            (Some((l, a)), Some((r, b))) if a == b => Some((ParentRef::Key(l), ParentRef::Key(r))),
+            (Some((l, a)), _) if a == rhs => Some((ParentRef::Key(l), ParentRef::Row)),
+            (_, Some((r, b))) if b == lhs => Some((ParentRef::Row, ParentRef::Key(r))),
+            _ => None,
+        }
     }
 
     /// The key a column of `entity` belongs to, if it is a key column.

@@ -136,9 +136,9 @@ if ($report.failure === null) {{
 
 /// The values a column of a key over several takes in generated calls.
 pub(super) enum PartValues {
-    /// The numbers of the slots of the entity at this band ([`ID_BAND`]): the ids of its rows, or,
+    /// The numbers of the slots, the first one's after this one: the ids of an entity's rows, or,
     /// for a number or a text the model does not track, the value the traces give a row's slot.
-    Slots(usize),
+    Slots(i64),
     /// Every value of the column, as the traces spell them.
     Values(Vec<String>),
 }
@@ -167,11 +167,11 @@ fn part_values(domain: &DomainModel, port: &PortDecl, k: usize, field: &Field) -
         .iter()
         .any(|(c, _)| c.wire == field.wire);
     match &field.ty {
-        FieldType::Id(name) => PartValues::Slots(entity_of(domain, port, name).0 * ID_BAND),
+        FieldType::Id(name) => PartValues::Slots(band(domain, port, name)),
         FieldType::Scalar(Scalar::Int | Scalar::String | Scalar::Money | Scalar::Decimal)
             if !tracked =>
         {
-            PartValues::Slots(k * ID_BAND)
+            PartValues::Slots(port.entities[k].ids.first() - 1)
         }
         ty => PartValues::Values(scalar_values(domain, ty)),
     }
@@ -191,6 +191,11 @@ pub(super) fn absent_key(port: &PortDecl, parts: &[PartValues]) -> Option<String
         })
         .collect();
     Some(texts.join(","))
+}
+
+/// The number before the id of the first row of the entity whose id type is `id_ty`.
+pub(super) fn band(domain: &DomainModel, port: &PortDecl, id_ty: &str) -> i64 {
+    port.entities[entity_of(domain, port, id_ty).0].ids.first() - 1
 }
 
 /// The number of an id no row has: past the last entity's band.
@@ -943,7 +948,7 @@ fn input_value(
 /// and with `absent` one no row has.
 fn id_domain(domain: &DomainModel, port: &PortDecl, id_ty: &str, absent: bool) -> String {
     let Some(parts) = key_parts(domain, port, id_ty) else {
-        let band = entity_of(domain, port, id_ty).0 * ID_BAND;
+        let band = band(domain, port, id_ty);
         let list = if absent { "$id" } else { "$slots" };
         return format!("{list}({band}, k)");
     };

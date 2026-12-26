@@ -7,21 +7,21 @@ mod findings;
 mod order;
 mod stages;
 
-use crate::lifecycle::{Caps, Severity};
+use crate::lifecycle::{CheckRun, Severity};
 use crate::model::SemanticModel;
 
 pub(crate) use facts::BucFacts;
 
 /// How much evidence `assess` gathers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub enum Depth {
     /// Model relations only: cheap enough for lint and the LSP on every edit. No stage is
     /// `Blocked`, because no finding is looked for.
     Structure,
-    /// Also runs state derivation once over the whole model at these caps, as `check` does,
+    /// Also runs state derivation once over the whole model, as this `check` run does,
     /// and attributes each finding to the BUCs that touch its entity and the stage that owns
-    /// it. What `rdra-ish next` uses, at the caps `check` runs at.
-    Lifecycle(Caps),
+    /// it. What `rdra-ish next` uses.
+    Lifecycle(CheckRun),
 }
 
 /// One stage of the incremental modeling flow. Identity only: the order is `order::ORDER`.
@@ -356,9 +356,9 @@ fn assess_with(model: &SemanticModel, depth: Depth, order: &[StageId]) -> Assess
         .keys()
         .map(|key| BucFacts::collect(model, key))
         .collect();
-    let mut findings = match depth {
+    let mut findings = match &depth {
         Depth::Structure => None,
-        Depth::Lifecycle(caps) => Some(findings::attribute(model, &facts, caps)),
+        Depth::Lifecycle(run) => Some(findings::attribute(model, &facts, run)),
     };
     let bucs = facts
         .iter()

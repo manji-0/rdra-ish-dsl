@@ -236,7 +236,7 @@ impl Builder<'_> {
             if let QuantifierKind::Count { bound, n } = q.kind {
                 premises.extend(self.count_premise(q.related, bound, n));
                 let rule = format!("Quantifier_{}_{i}", model.entities[c.anchor].id);
-                self.count_above_bound(&rule, q.related, bound, n, &site);
+                self.count_above_bound((&rule, false), q.related, bound, n, &site);
             }
             let kind = match q.kind {
                 QuantifierKind::Count { n, .. } => format!("{} {n}", q.kind.method()),
@@ -334,10 +334,11 @@ impl Builder<'_> {
     }
 
     /// `CountAboveBound` on a count that needs `n` rows (`at_least`, `exactly`) of an entity
-    /// the bounds give fewer slots: every state the rule applies in breaks it.
+    /// the bounds give fewer slots: every state the rule applies in breaks it, or the
+    /// condition (`guard`) holds in none.
     pub(super) fn count_above_bound(
         &mut self,
-        rule: &str,
+        (rule, guard): (&str, bool),
         related: EntityKey,
         bound: CountBound,
         n: u8,
@@ -352,6 +353,7 @@ impl Builder<'_> {
             vec![related],
             StateDiag::CountAboveBound {
                 rule: rule.to_string(),
+                guard,
                 entity,
                 n,
                 slots: id8(slots),

@@ -266,6 +266,26 @@ pub fn derive_states(model: &SemanticModel, scope: &Scope, caps: Caps) -> States
     derive_states_built(model, scope, Bounds::STATES, caps).0
 }
 
+/// What a `check` run explores: the size of the system, and where the search stops.
+#[derive(Clone, Debug)]
+pub struct CheckRun {
+    pub bounds: Bounds,
+    pub caps: Caps,
+}
+
+impl CheckRun {
+    /// `check` with no flag and no `[check]` in `rdra.toml`.
+    pub const DEFAULT: CheckRun = CheckRun {
+        bounds: Bounds::STATES,
+        caps: Caps::for_instances(1),
+    };
+
+    /// The states of the whole model.
+    pub fn derive(&self, model: &SemanticModel) -> StatesReport {
+        derive_states_built(model, &Scope::ALL, self.bounds.clone(), self.caps).0
+    }
+}
+
 /// `derive_states` at `bounds`, and the system it explored, which names what the scope left out.
 pub fn derive_states_built(
     model: &SemanticModel,

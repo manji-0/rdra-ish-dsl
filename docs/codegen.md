@@ -661,7 +661,10 @@ variant only past about 1 KB.
 ### What it rests on
 
 The state types and functions rest on the rules `check` verified. That `check` explores at
-one instance per entity, `Int 0..5`, with no state cap. `memory` under
+one instance per entity, `Int 0..5`, with no state cap. A use case that needs two rows of an
+entity, such as an approval by two people, never runs at one: give the entity more with
+[`instances` under `[check]`](./cli-reference.md#per-entity-instance-counts), which the functions and
+the traces use too. `memory` under
 `[check]` is its hard memory limit (none by default; `codegen` takes no `--memory`). The candidate rules in the header
 come from a second exploration at the same limits. The header prints these bounds. A rule `check` cannot see at those bounds
 can still fail at larger ones: run [`verify`](./formal-verification.md) for those.
@@ -791,6 +794,9 @@ each time. Make `new` cheap: share one database and let `seed` clear it.
   case writes a column of one. For another model the code has no contracts, its header says
   `No contracts: <why>`, and `--conformance` fails with `no conformance harness for this
   model`.
+- `--conformance` fails too when one use case writes a number to a primary key
+  (`sets(Open, Plan.id == 1)`) and another that creates the entity writes another number, or takes
+  the key from the caller.
 - The model adapter (`--adapter`) names a row by one value. It refuses a model with a primary
   key over several columns and names the entity.
 - Where the traces hold one row of an entity, they do not create a row with a key over several

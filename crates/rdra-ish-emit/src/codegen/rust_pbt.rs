@@ -7,11 +7,11 @@
 //! module's own `conform` holds the service to it. The core needs no test library; only this
 //! module names `proptest` and `proptest_state_machine`, as dev-dependencies of the service.
 
-use super::conformance::{ID_BAND, TRACES_FORMAT};
+use super::conformance::TRACES_FORMAT;
 use super::ir::{DomainModel, FieldType, InputType, PortArg, PortDecl, PortEntity, PortMethod};
 use super::rust::{allow_arguments, ident};
 use super::ts_pbt::{
-    absent_id, absent_key, composite_entities, created_entity, entity_of, every_column,
+    absent_id, absent_key, band, composite_entities, created_entity, entity_of, every_column,
     input_values, key_input, key_parts, list_entity, mark_decl, scalar_values, unsupported,
     PartValues,
 };
@@ -901,7 +901,7 @@ fn print_actions(
 /// and with `absent` one no row has.
 fn id_domain(domain: &DomainModel, port: &PortDecl, id_ty: &str, absent: bool) -> String {
     let Some(parts) = key_parts(domain, port, id_ty) else {
-        let band = entity_of(domain, port, id_ty).0 * ID_BAND;
+        let band = band(domain, port, id_ty);
         let list = if absent { "pbt_id" } else { "pbt_slots" };
         return format!("{list}({band}, slots)");
     };
@@ -1035,12 +1035,12 @@ struct PbtAction {
 }
 
 /// The ids of the rows of the entity at `band` in `slots` slots: `band + 1 ..`.
-fn pbt_slots(band: usize, slots: usize) -> ::std::vec::Vec<::std::string::String> {
-    (1..=slots).map(|i| (band + i).to_string()).collect()
+fn pbt_slots(band: i64, slots: usize) -> ::std::vec::Vec<::std::string::String> {
+    (1_i64..).take(slots).map(|i| (band + i).to_string()).collect()
 }
 
 /// The ids a call can name for a row it loads: the slots, and one no row has.
-fn pbt_id(band: usize, slots: usize) -> ::std::vec::Vec<::std::string::String> {
+fn pbt_id(band: i64, slots: usize) -> ::std::vec::Vec<::std::string::String> {
     let mut ids = pbt_slots(band, slots);
     ids.push(PBT_ABSENT.to_string());
     ids

@@ -127,3 +127,33 @@ fn a_count_outside_one_to_255_is_refused() {
         text(&out)
     );
 }
+
+/// The quorum fixture: an approval needs two rows of two entities. The generators run as `check`
+/// does, at the counts of `[check]`; at one row the condition holds nowhere, which `check`
+/// says of the condition.
+#[test]
+fn the_generators_run_at_the_counts_of_the_check_table() {
+    let dir = project("instances_cli_generators", "[model]\nname = \"quorum\"\n");
+    let fixture = repo().join("crates/rdra-ish-cli/tests/fixtures/codegen/quorum");
+    std::fs::copy(fixture.join("quorum.rdra"), dir.join("quorum.rdra")).unwrap();
+    let codegen = ["codegen", "--lang", "rust", "quorum.rdra"];
+
+    let check = text(&run(&dir, &["check", "quorum.rdra"]));
+    assert!(
+        check.contains("warning[CountAboveBound_Approval_Quorum]") && check.contains("rdra.toml"),
+        "{check}"
+    );
+    assert!(!run(&dir, &codegen).status.success());
+
+    std::fs::copy(fixture.join("rdra.toml"), dir.join("rdra.toml")).unwrap();
+    let code = run(&dir, &codegen);
+    assert!(code.status.success(), "{}", text(&code));
+    let code = text(&code);
+    assert!(
+        code.contains("1 instance per entity (Approval=2, Employee=2)"),
+        "{code}"
+    );
+    assert!(code.contains("pub fn finalize("), "{code}");
+    let next = text(&run(&dir, &["next", "quorum.rdra"]));
+    assert!(!next.contains("Finalize"), "{next}");
+}

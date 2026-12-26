@@ -1,0 +1,44 @@
+// trap: rules and conditions that compare two keys to one parent, one of them optional. An
+// optional owner numbers its rows one higher than a mandatory one, for its null, so an engine
+// that compares the two numbers takes another row for the same one. Approve links a user who
+// is not the requester, so the approver of a request never is, and z3 proves it. Endorse
+// asks nothing, so a note's endorser can be its author. An unlinked key is null and differs
+// from every row: a new note has an endorser other than its author, which the last rule
+// forbids.
+// expect Forbidden_Request_0: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+// expect Forbidden_Note_1: native=counterexample tlc=counterexample z3=refuted bfs=counterexample,counterexample,counterexample
+// expect Forbidden_Note_2: native=counterexample tlc=counterexample z3=refuted bfs=counterexample,counterexample,counterexample
+entity User "利用者" { id: Int @pk }
+entity Request "申請" {
+  id: Int @pk
+  requester_id: Int
+  approver_id: Int @null
+}
+entity Note "メモ" {
+  id: Int @pk
+  author_id: Int
+  endorser_id: Int @null
+}
+relate(Request, User, N:1).role(requester).key(requester_id)
+relate(Request, User, N:1).optional().role(approver).key(approver_id)
+relate(Note, User, N:1).role(author).key(author_id)
+relate(Note, User, N:1).optional().role(endorser).key(endorser_id)
+
+usecase SignUp "登録"
+usecase Submit "申請"
+usecase Approve "承認"
+usecase Write "メモを書く"
+usecase Endorse "メモに賛同"
+creates(SignUp, User)
+creates(Submit, Request)
+creates(Write, Note)
+links(Approve, Request, User).role(approver)
+links(Endorse, Note, User).role(endorser)
+
+condition NotRequester "申請者でない"
+holds(NotRequester, User.id != Request.requester_id)
+applies_to(NotRequester, Approve)
+
+forbidden(Request, Request.approver_id == Request.requester_id)
+forbidden(Note, Note.endorser_id == Note.author_id)
+forbidden(Note, Note.endorser_id != Note.author_id)

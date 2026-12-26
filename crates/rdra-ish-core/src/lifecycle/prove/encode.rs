@@ -959,9 +959,10 @@ impl<'a> Enc<'a> {
         };
         let (li, ri) = (id(lhs, key(rhs))?, id(rhs, key(lhs))?);
         match (li, ri) {
-            (Some((l, le, lo)), Some((r, re, ro))) => {
-                if le != re || lo != ro {
-                    return unsupported("keys of different shapes compared");
+            // An unlinked key is `nil` of its parent, whether or not the other is optional.
+            (Some((l, le, _)), Some((r, re, _))) => {
+                if le != re {
+                    return unsupported("keys to different parents compared");
                 }
                 let same = eq(l, r);
                 match op {

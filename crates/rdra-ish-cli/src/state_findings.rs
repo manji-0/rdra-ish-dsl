@@ -321,6 +321,21 @@ fn blocked_rows(
                 )
             })
             .collect(),
+        Blocked::CrowdedBefore { action, needs } => {
+            let mut rows = Vec::new();
+            for need in needs {
+                rows.push((format!("{indent}needs: another {}", need.entity), None));
+            }
+            let slots = blocked_rows(program, model, &Blocked::Crowded(needs.clone()), indent);
+            rows.extend(
+                (slots.into_iter()).map(|(text, at)| (format!("{text}, for {action}"), at)),
+            );
+            rows
+        }
+        Blocked::OutOfRange { int_max } => vec![(
+            format!("{indent}needs: a number above {int_max}, the top of the Int bound"),
+            None,
+        )],
         Blocked::Together => Vec::new(),
     }
 }

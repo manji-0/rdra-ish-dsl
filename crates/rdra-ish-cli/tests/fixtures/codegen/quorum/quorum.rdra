@@ -1,0 +1,56 @@
+// A request needs two approvals, one per employee: a state that has them needs two rows of
+// Employee and of Approval, which rdra.toml gives.
+entity Employee "Employee" {
+  id: Int @pk @generated(identity)
+  active: Bool @default(true)
+}
+entity Request "Purchase request" {
+  id: Int @pk @generated(identity)
+  status: Enum(draft, submitted, approved, rejected, withdrawn) @default(draft) @end(approved, rejected, withdrawn)
+  amount: Money
+}
+relate(Request, Employee, N:1).role(requester)
+entity Approval "Approval" {
+  id: Int @pk @generated(identity)
+  decision: Enum(yes, no) @unique(request_id, approver_id)
+}
+relate(Approval, Request, N:1)
+relate(Approval, Employee, N:1).role(approver)
+buc BucApproval "Approval"
+actor Staff "Staff"
+usecase Hire "Hire"
+usecase Draft "Draft"
+usecase Submit "Submit"
+usecase Approve "Approve"
+usecase Reject "Reject"
+usecase Finalize "Finalize"
+usecase Withdraw "Withdraw"
+contains(BucApproval, Hire)
+contains(BucApproval, Draft)
+contains(BucApproval, Submit)
+contains(BucApproval, Approve)
+contains(BucApproval, Reject)
+contains(BucApproval, Finalize)
+contains(BucApproval, Withdraw)
+performs(Staff, BucApproval)
+creates(Hire, Employee)
+creates(Draft, Request)
+transitions(Submit, Request.status, draft -> submitted)
+creates(Approve, Approval)
+sets(Approve, Approval.decision == yes)
+condition Open "The request is submitted"
+holds(Open, Request.status == submitted)
+applies_to(Open, Approve)
+condition NotVoted "The approver has not voted on the request"
+holds(NotVoted, Request.status == submitted, Employee.active == true).none(Approval)
+applies_to(NotVoted, Approve)
+transitions(Reject, Request.status, submitted -> rejected)
+creates(Reject, Approval)
+applies_to(NotVoted, Reject)
+sets(Reject, Approval.decision == no)
+transitions(Finalize, Request.status, submitted -> approved)
+condition Quorum "Two approvals"
+holds(Quorum, Request.status == submitted).at_least(2, Approval.decision == yes)
+applies_to(Quorum, Finalize)
+transitions(Withdraw, Request.status, (draft, submitted) -> withdrawn)
+invariant(Request).when(status == approved).at_least(2, Approval.decision == yes).label("An approved request has two approvals")

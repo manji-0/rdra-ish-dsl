@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use anyhow::{bail, Result};
 use clap::Parser;
-use rdra_ish_core::lifecycle::Caps;
+use rdra_ish_core::lifecycle::CheckRun;
 use rdra_ish_core::{ResolvedProgram, SemanticModel};
 
 use crate::cli::{Cli, Commands, ListFormat, ListKind};
@@ -18,15 +18,15 @@ use crate::list_output::{
     format_transitions, format_values, list_elements,
 };
 use crate::load::load_clean;
-use crate::memory::generator_caps;
+use crate::memory::generator_run;
 
 /// A loaded model, refused when it has errors as every generator refuses it.
 #[doc(hidden)]
 pub struct Session {
     pub(crate) program: ResolvedProgram,
     pub(crate) model: SemanticModel,
-    /// `memory::generator_caps`: what the lifecycle is explored at.
-    caps: Caps,
+    /// `memory::generator_run`: how the lifecycle is explored.
+    run: CheckRun,
     /// The inputs as a diagram header names them, `model=<path>[,<path>...]`.
     pub(crate) model_path: String,
     explored: Exploration,
@@ -46,17 +46,18 @@ impl Session {
     /// another directory would pass.
     pub fn load_as(inputs: &[PathBuf], model_path: String) -> Result<Self> {
         let (program, model, manifest) = load_clean(inputs)?;
+        let run = generator_run(&model, manifest.as_ref())?;
         Ok(Session {
             program,
             model,
-            caps: generator_caps(manifest.as_ref()),
+            run,
             model_path,
             explored: Exploration::new(),
         })
     }
 
     pub(crate) fn lifecycle(&self) -> Lifecycle<'_> {
-        Lifecycle::sharing(&self.program, &self.model, self.caps, &self.explored)
+        Lifecycle::sharing(&self.program, &self.model, self.run.clone(), &self.explored)
     }
 
     /// What `rdra-ish diagram <model> <args>` prints. `--out` and `--all` write files,

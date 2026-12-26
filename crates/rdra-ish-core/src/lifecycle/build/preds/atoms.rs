@@ -7,7 +7,9 @@ use crate::lifecycle::build::naming::is_driven;
 use crate::lifecycle::build::Builder;
 use crate::lifecycle::diag::StateDiag;
 use crate::lifecycle::types::{At, CmpOp, Domain, Pred, Site, Term, Value};
-use crate::model::{CmpOpModel, CmpRhs, ComparisonProp, DerivedExpr, EffectValue, EntityKey, FkId};
+use crate::model::{
+    CmpOpModel, CmpRhs, ComparisonProp, DerivedExpr, EffectValue, EntityKey, FkId, ParentRef,
+};
 
 impl<'m> Builder<'m> {
     pub(super) fn slot(&self, ek: EntityKey, column: &str, at: At) -> Option<(Term, Domain)> {
@@ -162,6 +164,43 @@ impl<'m> Builder<'m> {
         Pred::False
     }
 
+    /// `lhs == rhs` or `lhs != rhs` between two keys to one parent, or a key and the parent
+    /// column it names (`SemanticModel::key_comparison`): whether both name one row, read off
+    /// the owner vars. An unlinked key is null and equals nothing. `None` for an ordered
+    /// comparison, for other columns, and for a parent with no state.
+    pub(super) fn keys_cmp(
+        &self,
+        lhs: (EntityKey, &str, At),
+        op: CmpOp,
+        rhs: (EntityKey, &str, At),
+    ) -> Option<Pred> {
+        if !matches!(op, CmpOp::Eq | CmpOp::Ne) {
+            return None;
+        }
+        let (l, r) = (self.model).key_comparison((lhs.0, lhs.1), (rhs.0, rhs.1))?;
+        let mut same = Vec::new();
+        let mut term = |parent: ParentRef, at: At| {
+            let ParentRef::Key(fk) = parent else {
+                return Some(Term::Index(at));
+            };
+            let var = self.owner_var(fk)?;
+            let slot = Term::Slot { var, at };
+            if let Domain::Instance { optional: true, .. } = self.ts.vars[var.index()].domain {
+                same.push(Pred::Cmp(slot.clone(), CmpOp::Ne, Term::Lit(Value::NULL)));
+            }
+            Some(slot)
+        };
+        let (l, r) = (term(l, lhs.2)?, term(r, rhs.2)?);
+        if same.is_empty() {
+            return Some(Pred::Cmp(l, op, r));
+        }
+        same.push(Pred::Cmp(l, CmpOp::Eq, r));
+        Some(match op {
+            CmpOp::Eq => Pred::And(same),
+            _ => Pred::Not(Box::new(Pred::And(same))),
+        })
+    }
+
     pub(super) fn numeric_term(
         &mut self,
         ek: EntityKey,
@@ -249,6 +288,9 @@ impl<'m> Builder<'m> {
         site: &Site,
         what: String,
     ) -> Pred {
+        if let Some(keys) = self.keys_cmp((ek, lhs, at), op, (ek, rhs, at)) {
+            return keys;
+        }
         let l = self.read_slot(ek, lhs, at, site);
         let r = self.read_slot(ek, rhs, at, site);
         match (l, r) {

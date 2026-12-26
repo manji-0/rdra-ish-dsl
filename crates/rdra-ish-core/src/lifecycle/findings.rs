@@ -130,9 +130,9 @@ impl ExitArm {
         ts: &'a TransitionSystem,
         var: VarId,
     ) -> Option<impl Fn(&StateSlice, u8) -> bool + 'a> {
-        let room = ts.with_free_slots(self.act)?;
-        Some(move |s: &StateSlice, k: u8| {
-            ts.slot_exit(&room, self.act, s, (self.param, k), (var, self.to))
+        let wide = ts.wide_exit(self.act);
+        wide.is_bounded().then_some(move |s: &StateSlice, k: u8| {
+            wide.blocked_by(ts, s, (self.param, k), (var, self.to))
                 .is_some()
         })
     }
@@ -458,8 +458,8 @@ impl TransitionSystem {
     /// Per entry `(var, value, _)` of `open`, the least `(at, k)`, by state and then slot,
     /// where slot `k` of `e` is present at `value` in `states[at]` and no path changes `var` at
     /// `k` or deletes `k` (`leave`, `can_leave` of a column and slot); `None` where every such
-    /// instance leaves. The second result excludes pairs that can reach an exit with extra
-    /// slots. Each column and slot runs on its own, side by side on `threads`
+    /// instance leaves. The second result excludes pairs that can reach an exit at a wider
+    /// bound (`WideExit`). Each column and slot runs on its own, side by side on `threads`
     /// threads: on the largest cone of food-permit-ops this runs after the BFS on its own, on
     /// the run's critical path (#296 item 3.1 part 3). It reads the two cells of a column and
     /// slot of every state once, into a byte per state (`States::column`), not a cell of a
@@ -554,19 +554,20 @@ impl TransitionSystem {
     ) -> Exit {
         let action = &self.actions[x.act.index()];
         let pin = (x.param, id8(k));
-        let scan = if let Some(room) = self.with_free_slots(x.act) {
-            let missing = (held.iter())
-                .find_map(|s| self.slot_exit(&room, x.act, s.borrow(), pin, (var, x.to)));
-            match missing {
-                Some(params) => Scan::Crowded(params),
-                None => room.scan_guards(
-                    x.act,
-                    (held.iter()).map(|s| self.with_absent_rows(&room, s.borrow())),
-                    Some(pin),
-                ),
-            }
-        } else {
-            self.scan_guards(x.act, held.iter().map(|s| s.borrow()), Some(pin))
+        let wide = self.wide_exit(x.act);
+        let bound = (wide.is_bounded())
+            .then(|| {
+                (held.iter()).find_map(|s| wide.blocked_by(self, s.borrow(), pin, (var, x.to)))
+            })
+            .flatten();
+        let scan = match (bound, wide.slots()) {
+            (Some(bound), _) => bound,
+            (None, Some(room)) => room.scan_guards(
+                x.act,
+                (held.iter()).map(|s| self.with_absent_rows(room, s.borrow())),
+                Some(pin),
+            ),
+            (None, None) => self.scan_guards(x.act, held.iter().map(|s| s.borrow()), Some(pin)),
         };
         Exit {
             action: action.name.clone(),
@@ -820,7 +821,7 @@ impl TransitionSystem {
     /// A scan of `act`'s checks in model terms: entities and roles, guards with their sites.
     fn blocked(&self, act: ActId, scan: Scan) -> Blocked {
         let action = &self.actions[act.index()];
-        let need = |p: usize| {
+        let need_of = |action: &super::types::Action, p: usize| {
             let param = action.params[p];
             super::Need {
                 entity: self.entity(param.entity).id.clone(),
@@ -828,7 +829,15 @@ impl TransitionSystem {
                 via_api: param.via_api.map(|api| self.api_id(api)),
             }
         };
+        let need = |p: usize| need_of(action, p);
         match scan {
+            Scan::CrowdedBefore(before, params) => {
+                let before = &self.actions[before.index()];
+                Blocked::CrowdedBefore {
+                    action: before.name.clone(),
+                    needs: params.into_iter().map(|p| need_of(before, p)).collect(),
+                }
+            }
             Scan::Unbound(params) => Blocked::NoInstance(params.into_iter().map(need).collect()),
             Scan::Apart => Blocked::Apart((0..action.params.len()).map(need).collect()),
             Scan::NeverHeld(guards) => Blocked::Guards(
@@ -839,6 +848,9 @@ impl TransitionSystem {
             ),
             Scan::EachHeld => Blocked::Together,
             Scan::Crowded(params) => Blocked::Crowded(params.into_iter().map(need).collect()),
+            Scan::OutOfRange => Blocked::OutOfRange {
+                int_max: self.bounds.int_max,
+            },
         }
     }
 

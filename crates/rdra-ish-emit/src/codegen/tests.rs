@@ -1,9 +1,7 @@
 use super::*;
 use rdra_ish_core::analysis::build_model;
+use rdra_ish_core::lifecycle::Bounds;
 use rdra_ish_syntax::parse;
-
-/// What `check` explores at by default, less the memory pool.
-const CAPS: Caps = Caps::for_instances(1);
 
 fn model_from(src: &str) -> SemanticModel {
     let (ast, parse_errors) = parse(src);
@@ -57,8 +55,11 @@ fn generated(lang: Lang) -> String {
 }
 
 fn generated_from(src: &str, path: &str, lang: Lang) -> String {
-    let model = model_from(src);
-    let options = Options {
+    generate(&model_from(src), &options(path, lang), &|_| None).expect("generates")
+}
+
+fn options(path: &str, lang: Lang) -> Options {
+    Options {
         lang,
         package: "domain".to_string(),
         model_path: path.to_string(),
@@ -67,7 +68,7 @@ fn generated_from(src: &str, path: &str, lang: Lang) -> String {
         version: "x.y.z".to_string(),
         check: CheckStatus::Passed {
             bounds: "1 instance per entity, Int 0..5".to_string(),
-            caps: CAPS,
+            run: CheckRun::DEFAULT,
         },
         conformance: None,
         seal: false,
@@ -75,8 +76,7 @@ fn generated_from(src: &str, path: &str, lang: Lang) -> String {
         asynchronous: false,
         skeletons: false,
         ceilings: Ceilings::default(),
-    };
-    generate(&model, &options, &|_| None).expect("generates")
+    }
 }
 
 #[test]
@@ -492,7 +492,7 @@ variation PayErrorRejected "R" { a b }
 #[test]
 fn keys_and_obligations() {
     let model = model_from(SRC);
-    let domain = build(&model, Some(CAPS), &|_| None).unwrap();
+    let domain = build(&model, Some(&CheckRun::DEFAULT), &|_| None).unwrap();
     let order = domain.sums.iter().find(|r| r.name == "Order").unwrap();
     let key = order.variants[0]
         .fields
@@ -517,7 +517,7 @@ fn a_kind_column_of_a_state_type_is_escaped_in_the_domain_only() {
     let model = model_from(&format!(
         "{KEYWORDS_SRC}\nentity Note \"N\" {{\n  id: Int @pk\n  kind: Kind\n}}\n"
     ));
-    let domain = build(&model, Some(CAPS), &|_| None).unwrap();
+    let domain = build(&model, Some(&CheckRun::DEFAULT), &|_| None).unwrap();
     let matched = domain.sums.iter().find(|s| s.entity == "Match").unwrap();
     assert_eq!(matched.kind, "MatchKind");
     for v in &matched.variants {
@@ -550,7 +550,7 @@ fn json_snapshot() {
         version: "x.y.z".to_string(),
         check: CheckStatus::Passed {
             bounds: "1 instance per entity, Int 0..5".to_string(),
-            caps: CAPS,
+            run: CheckRun::DEFAULT,
         },
         conformance: None,
         seal: false,
@@ -568,7 +568,7 @@ fn json_snapshot() {
 #[test]
 fn obligation_names_do_not_move() {
     let names = |src: &str| -> Vec<(String, String)> {
-        build(&model_from(src), Some(CAPS), &|_| None)
+        build(&model_from(src), Some(&CheckRun::DEFAULT), &|_| None)
             .unwrap()
             .obligations
             .into_iter()
@@ -619,7 +619,7 @@ entity OrderStatus "Order Status" {
 }
 "#,
     );
-    let err = build(&model, Some(CAPS), &|_| None)
+    let err = build(&model, Some(&CheckRun::DEFAULT), &|_| None)
         .unwrap_err()
         .to_string();
     assert!(err.contains("OrderStatus"), "{err}");
@@ -682,6 +682,23 @@ fn a_model_with_no_port_says_why_it_has_no_contracts() {
         assert!(!out.contains("CloseUseCase"), "{lang:?}");
     }
     assert!(!generated(Lang::Rust).contains("No contracts:"));
+}
+
+/// Two numbers written to one key leave the traces no id to give the rows: the harness is refused,
+/// and the code keeps its contracts.
+#[test]
+fn a_key_written_as_two_numbers_has_contracts_and_no_harness() {
+    let src = "entity Plan \"Plan\" {\n  id: Int @pk\n  open: Bool @default(false)\n}\nusecase Free \"Free\"\nusecase Paid \"Paid\"\ncreates(Free, Plan)\nsets(Free, Plan.id == 1)\ncreates(Paid, Plan)\nsets(Paid, Plan.id == 2)\n";
+    let out = generated_from(src, "plan.rdra", Lang::Rust);
+    assert!(out.contains("trait FreeUseCase"), "{out}");
+    let options = Options {
+        conformance: Some(conformance::DEFAULT_STATES),
+        ..options("plan.rdra", Lang::Rust)
+    };
+    let err = generate(&model_from(src), &options, &|_| None)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("give Plan.id differently"), "{err}");
 }
 
 /// A column of a foreign key over several columns has the type the parent's column has: the id
@@ -801,7 +818,7 @@ fn a_use_case_that_moves_a_key_over_several_columns_leaves_no_contracts() {
 #[test]
 fn contracts_are_built_and_printed_without_the_harness() {
     let model = model_from(SRC);
-    let domain = build_with(&model, Some(CAPS), false, &|_| None).unwrap();
+    let domain = build_with(&model, Some(&CheckRun::DEFAULT), false, &|_| None).unwrap();
     assert!(domain.harness().is_none());
     let port = domain.port.as_ref().expect("a port");
     let contracts: Vec<(&str, &str, &str)> = port
@@ -843,7 +860,7 @@ fn contracts_are_built_and_printed_without_the_harness() {
 #[test]
 fn rules_refine_the_states_they_name() {
     let model = model_from(SRC);
-    let domain = build(&model, Some(CAPS), &|_| None).unwrap();
+    let domain = build(&model, Some(&CheckRun::DEFAULT), &|_| None).unwrap();
     let order = domain.sums.iter().find(|s| s.name == "Order").unwrap();
     let variant = |name: &str| order.variants.iter().find(|v| v.name == name).unwrap();
     let paid_at = |v: &ir::VariantDecl| v.fields.iter().find(|f| f.wire == "paid_at").cloned();
@@ -925,7 +942,7 @@ forbidden(Order, status == pending, paid_at == present)
 
 fn functions_of(src: &str) -> DomainModel {
     let model = model_from(src);
-    build(&model, Some(CAPS), &|_| None).unwrap()
+    build(&model, Some(&CheckRun::DEFAULT), &|_| None).unwrap()
 }
 
 /// A column that no line of the model gives a value holds the same in every row, and is named
@@ -1152,7 +1169,7 @@ transitions(Pay, Order.status, pending -> paid)
 sets(Pay, Order.paid_at == present)
 "#;
     let model = model_from(src);
-    let domain = build(&model, Some(CAPS), &|_| None).unwrap();
+    let domain = build(&model, Some(&CheckRun::DEFAULT), &|_| None).unwrap();
     let c = &domain.candidates;
     assert!(
         c.contains(&"invariant(Order).when(status == paid).then(paid_at == present)".to_string()),
@@ -1192,7 +1209,7 @@ triggers(EvShipped, Dispatch)
 creates(Dispatch, Shipment)
 "#;
     let model = model_from(src);
-    let domain = build(&model, Some(CAPS), &|_| None).unwrap();
+    let domain = build(&model, Some(&CheckRun::DEFAULT), &|_| None).unwrap();
     let event = domain
         .events
         .iter()
@@ -1284,7 +1301,7 @@ transitions(Decide, Case.status, open -> refused)
 transitions(Publish, Case.publication, hidden -> shown)
 "#;
     let model = model_from(src);
-    let domain = build(&model, Some(CAPS), &|_| None).unwrap();
+    let domain = build(&model, Some(&CheckRun::DEFAULT), &|_| None).unwrap();
     let names: Vec<&str> = domain.fns.iter().map(|f| f.name.as_str()).collect();
     assert!(names.contains(&"DecideToGranted"), "{names:?}");
     assert!(names.contains(&"DecideToRefused"), "{names:?}");
@@ -1357,7 +1374,7 @@ holds(NoActive, Cert.status == active).none(Assignment.status == active)
 applies_to(NoActive, Revoke)
 "#;
     let model = model_from(src);
-    let domain = build(&model, Some(CAPS), &|_| None).unwrap();
+    let domain = build(&model, Some(&CheckRun::DEFAULT), &|_| None).unwrap();
     let revoke = domain.fns.iter().find(|f| f.action == "Revoke").unwrap();
     let list = revoke
         .inputs
@@ -1774,7 +1791,7 @@ fn every_choice_a_function_is_named_for_is_chosen() {
         let Ok(project) = rdra_ish_core::load_project(std::slice::from_ref(root), None) else {
             continue;
         };
-        let Ok(domain) = build(&project.model, Some(CAPS), &|_| None) else {
+        let Ok(domain) = build(&project.model, Some(&CheckRun::DEFAULT), &|_| None) else {
             continue;
         };
         for f in domain.fns.iter().filter(|f| !f.chosen.is_empty()) {
@@ -1868,7 +1885,7 @@ sets(Clear, Item.g == true)
 #[test]
 fn go_probe_imports_are_sorted_by_path() {
     let model = model_from(SRC);
-    let domain = build_with(&model, Some(CAPS), true, &|_| None).unwrap();
+    let domain = build_with(&model, Some(&CheckRun::DEFAULT), true, &|_| None).unwrap();
     let group = |text: &str| -> Vec<String> {
         let block = text
             .split_once("import (\n")
@@ -1926,7 +1943,7 @@ fn the_unimplemented_port_stands_in_for_no_entry_point() {
     assert!(!class.contains("  run"), "{class}");
     let rust = generated_from(ENTRY_ONLY_SRC, "entry_only.rdra", Lang::Rust);
     let model = model_from(ENTRY_ONLY_SRC);
-    let domain = build_with(&model, Some(CAPS), false, &|_| None).unwrap();
+    let domain = build_with(&model, Some(&CheckRun::DEFAULT), false, &|_| None).unwrap();
     let port = domain.port.as_ref().expect("a port");
     for c in &port.contracts {
         let marker = format!("pub trait Unimplemented{} {{}}", c.name);
@@ -1962,7 +1979,7 @@ invokes(Checkout, LogApi)
 creates(LogApi, Log)
 "#;
     let model = model_from(src);
-    let domain = build(&model, Some(CAPS), &|_| None).expect("builds");
+    let domain = build(&model, Some(&CheckRun::DEFAULT), &|_| None).expect("builds");
     let taken = |name: &str| -> Vec<&str> {
         let f = (domain.fns.iter()).find(|f| f.name == name);
         let f = f.expect("the step has a function");
@@ -2034,12 +2051,19 @@ usecase Nest "n"
 links(Nest, Task, Task)
 "#;
     let model = model_from(src);
-    let domain = build_with(&model, Some(CAPS), true, &|_| None).expect("builds");
-    let two = conformance::traces(&model, &domain, conformance::DEFAULT_STATES, &[]).unwrap();
+    let domain = build_with(&model, Some(&CheckRun::DEFAULT), true, &|_| None).expect("builds");
+    let two = conformance::traces(
+        &model,
+        &domain,
+        &Bounds::STATES,
+        conformance::DEFAULT_STATES,
+        &[],
+    )
+    .unwrap();
     assert!(two.complete);
     assert_eq!(two.more_rows, " (Task=2)");
     assert!(two.text.contains(" Nest 1 2\n"), "{}", two.text);
-    let one = conformance::traces(&model, &domain, two.explored - 1, &[]).unwrap();
+    let one = conformance::traces(&model, &domain, &Bounds::STATES, two.explored - 1, &[]).unwrap();
     assert!(one.complete);
     assert_eq!(one.more_rows, "");
     assert!(one.text.contains(" Nest 1 1\n"), "{}", one.text);
@@ -2101,7 +2125,8 @@ fn a_store_numbers_no_key_the_caller_gives() {
                usecase Import \"I\"\ncreates(Import, Product)\n\
                usecase Close \"C\"\ntransitions(Close, Product.status, open -> closed)\n";
     let numbering = |src: &str| -> Vec<String> {
-        let domain = build_with(&model_from(src), Some(CAPS), true, &|_| None).expect("builds");
+        let domain = build_with(&model_from(src), Some(&CheckRun::DEFAULT), true, &|_| None)
+            .expect("builds");
         let service = super::service::service(&domain).expect("a service");
         let numbers = service.actions.iter().filter(|a| !a.numbered.is_empty());
         numbers.map(|a| a.method.usecase.clone()).collect()
@@ -2123,7 +2148,8 @@ fn an_action_tells_the_rows_it_writes_from_those_it_reads() {
                usecase Fill \"F\"\ntransitions(Fill, Box.status, empty -> full)\n\
                usecase Tag \"T\"\ncreates(Tag, Label)\n\
                usecase Shut \"X\"\nsets(Shut, Shelf.open == false)\ndeletes(Shut, Box)\n";
-    let domain = build_with(&model_from(src), Some(CAPS), true, &|_| None).expect("builds");
+    let domain =
+        build_with(&model_from(src), Some(&CheckRun::DEFAULT), true, &|_| None).expect("builds");
     let service = super::service::service(&domain).expect("a service");
     let written = |usecase: &str| -> Vec<&str> {
         let mut actions = service.actions.iter();
@@ -2166,7 +2192,8 @@ fn an_action_holds_the_parents_of_rows_a_condition_finds_absent() {
         )
     };
     let held = |src: &str| -> Vec<String> {
-        let domain = build_with(&model_from(src), Some(CAPS), true, &|_| None).expect("builds");
+        let domain = build_with(&model_from(src), Some(&CheckRun::DEFAULT), true, &|_| None)
+            .expect("builds");
         let service = super::service::service(&domain).expect("a service");
         let held = service.entities.iter().filter(|e| e.hold);
         held.map(|e| e.port.entity.clone()).collect()

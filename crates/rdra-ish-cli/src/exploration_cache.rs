@@ -10,7 +10,7 @@
 use std::path::{Path, PathBuf};
 
 use rdra_ish_core::fingerprint;
-use rdra_ish_core::lifecycle::{Caps, Severity};
+use rdra_ish_core::lifecycle::{CheckRun, Severity};
 use rdra_ish_core::ResolvedProgram;
 use rdra_ish_emit::{Explored, StateMarks};
 use serde::{Deserialize, Serialize};
@@ -30,8 +30,8 @@ struct Key {
     /// The executable: its version, path, size, and modification time, so a rebuilt one
     /// reads no entry of the build before it.
     tool: String,
-    /// The caps. A memory limit changes no exploration that ends.
-    caps: String,
+    /// The bounds and the caps. A memory limit changes no exploration that ends.
+    run: String,
     sources: Vec<Source>,
 }
 
@@ -51,14 +51,14 @@ struct StoredError {
 }
 
 impl Entry {
-    /// The entry of `program` explored under `caps`; `None` when the cache is off.
-    pub(crate) fn of(program: &ResolvedProgram, caps: Caps) -> Option<Entry> {
+    /// The entry of `program` explored as `run`; `None` when the cache is off.
+    pub(crate) fn of(program: &ResolvedProgram, run: &CheckRun) -> Option<Entry> {
         if cache_dir::steered() {
             return None;
         }
         let key = Key {
             tool: cache_dir::tool()?,
-            caps: format!("{} {}", caps.patterns, caps.states),
+            run: format!("{:?} {} {}", run.bounds, run.caps.patterns, run.caps.states),
             sources: cache_dir::sources(program),
         };
         let mut paths: Vec<&Path> = key.sources.iter().map(|(p, ..)| p.as_path()).collect();

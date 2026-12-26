@@ -207,7 +207,7 @@ impl Named {
                 EntityCondition::Equals { column, value } => self.value(ek, column, value),
                 EntityCondition::Comparison(prop) => {
                     if !is_driven(model, ek, prop) {
-                        self.comparison(ek, prop);
+                        self.comparison(model, ek, prop);
                     }
                 }
             }
@@ -217,7 +217,7 @@ impl Named {
     fn check(&mut self, model: &SemanticModel, ek: EntityKey, expr: &CheckExpr) {
         for prop in expr.comparisons() {
             if !is_driven(model, ek, prop) {
-                self.comparison(ek, prop);
+                self.comparison(model, ek, prop);
             }
         }
     }
@@ -260,8 +260,13 @@ impl Named {
         }
     }
 
-    fn comparison(&mut self, ek: EntityKey, prop: &ComparisonProp) {
+    fn comparison(&mut self, model: &SemanticModel, ek: EntityKey, prop: &ComparisonProp) {
         match &prop.rhs {
+            CmpRhs::Column(c)
+                if !prop.op.is_ordered() && links(model, (ek, &prop.lhs_column), (ek, c)) =>
+            {
+                return;
+            }
             CmpRhs::Value(v) => return self.value(ek, &prop.lhs_column, v),
             CmpRhs::Values(vs) => {
                 return vs.iter().for_each(|v| self.value(ek, &prop.lhs_column, v));
@@ -281,7 +286,7 @@ impl Named {
             CrossEntityCondition::Equals { column, value } => {
                 self.value(column.entity, &column.column, value)
             }
-            CrossEntityCondition::Mark { .. } => {}
+            CrossEntityCondition::Mark { .. } | CrossEntityCondition::Row { .. } => {}
             CrossEntityCondition::Comparison(prop) => {
                 let ordered = prop.op.is_ordered();
                 match &prop.rhs {
@@ -289,6 +294,12 @@ impl Named {
                         self.number(prop.lhs.entity, &prop.lhs.column);
                         self.number(c.entity, &c.column);
                     }
+                    CrossCmpRhs::Column(c)
+                        if links(
+                            model,
+                            (prop.lhs.entity, &prop.lhs.column),
+                            (c.entity, &c.column),
+                        ) => {}
                     CrossCmpRhs::Column(c) => {
                         self.typed(model, prop.lhs.entity, &prop.lhs.column);
                         self.typed(model, c.entity, &c.column);
@@ -321,7 +332,7 @@ impl Named {
                         if ordered {
                             self.number(ek, &atom.column);
                             self.number(*rk, column);
-                        } else {
+                        } else if !links(model, (ek, &atom.column), (*rk, column)) {
                             // As a rule's `==` between columns: an Int column is a number.
                             // `name` alone makes no var for one, and a comparison of a
                             // column with no var is `UnsupportedComparison`.
@@ -339,6 +350,12 @@ impl Named {
             }
         }
     }
+}
+
+/// The two columns name rows of one parent, so the comparison reads the owner vars and the
+/// rows, and neither column is a number.
+fn links(model: &SemanticModel, lhs: (EntityKey, &str), rhs: (EntityKey, &str)) -> bool {
+    model.key_comparison(lhs, rhs).is_some()
 }
 
 /// A `drives(UC, E, cmp, bool)` names this comparison, so it reads a proposition var.

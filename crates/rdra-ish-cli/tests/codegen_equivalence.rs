@@ -72,7 +72,9 @@ fn functions_agree_with_the_transition_system() {
         if !check_passes(&sample) {
             continue;
         }
-        let Explored { model, domain, run } = explore(&sample);
+        let Explored {
+            model, domain, run, ..
+        } = explore(&sample);
         let ts = &run.system;
         for edge in run.edges() {
             let (act, params) = run.step(edge);

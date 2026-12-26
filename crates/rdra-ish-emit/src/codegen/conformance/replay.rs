@@ -28,7 +28,7 @@ use super::eval::{self, column_var};
 use super::{mark_text, owner_var, Cx, ID_BAND, TRACES_FORMAT};
 use crate::codegen::ir::{
     Assigned, DomainModel, Expr, Field, FieldType, FnDecl, Lit, OutKind, PortArg, PortDecl,
-    PortEntity, PortMethod, RowOut, TimeOperand,
+    PortEntity, PortMethod, RowIds, RowOut, TimeOperand,
 };
 
 /// Who a failing service run of the case points at.
@@ -310,11 +310,9 @@ impl<'a> Trace<'a> {
         self.port.entities.iter().position(|e| e.entity == *entity)
     }
 
-    /// The slot an id names among port entity `k`'s rows, by its band.
-    fn slot_of(k: usize, id: &str) -> Option<usize> {
-        let n: usize = id.parse().ok()?;
-        let first = k * ID_BAND + 1;
-        (n >= first && n < first + ID_BAND - 1).then(|| n - first)
+    /// The slot an id names among port entity `k`'s rows.
+    fn slot_of(&self, k: usize, id: &str) -> Option<usize> {
+        self.port.entities[k].ids.slot(id, ID_BAND - 1)
     }
 
     /// The port entities of a call's arguments that name rows, by argument: `None` for an
@@ -393,7 +391,7 @@ impl<'a> Trace<'a> {
             if self.composite(k) {
                 continue;
             }
-            match Self::slot_of(k, &id) {
+            match self.slot_of(k, &id) {
                 Some(s) => {
                     seed[k].insert(s);
                 }
@@ -435,7 +433,7 @@ impl<'a> Trace<'a> {
                 };
                 for (k, id) in self.rows_of(lines) {
                     if !self.composite(k) {
-                        named[k].extend(Self::slot_of(k, &id));
+                        named[k].extend(self.slot_of(k, &id));
                     }
                 }
                 let now: BTreeSet<(usize, String)> = (self.rows_of(lines).into_iter())
@@ -456,7 +454,7 @@ impl<'a> Trace<'a> {
                 };
                 for (k, arg) in kinds.iter().zip(call.iter().skip(1)) {
                     if let Some(k) = k.as_ref().filter(|k| !self.composite(**k)) {
-                        named[*k].extend(Self::slot_of(*k, arg));
+                        named[*k].extend(self.slot_of(*k, arg));
                     }
                 }
             }
@@ -529,7 +527,7 @@ impl<'a> Trace<'a> {
                 continue;
             };
             for s in slots {
-                names[e.index()][*s] = Some((k * ID_BAND + s + 1).to_string());
+                names[e.index()][*s] = Some(self.port.entities[k].ids.at(*s).to_string());
             }
         }
         let starts = match self.starts(&ts, &mut cx, &names, &seed_lines, seed_bounds) {
@@ -562,7 +560,7 @@ impl<'a> Trace<'a> {
     ) -> Result<Vec<Start>, String> {
         let mut initial = Vec::new();
         for s in ts.starts() {
-            let names = referenced(ts, names, &s, &cx.bands);
+            let names = referenced(ts, names, &s, &cx.ids);
             cx.rename = names.clone();
             if cx.abstract_state(self.port, &s) == seed_lines {
                 let names = self.name_keys(cx, names, &s, seed_lines);
@@ -642,7 +640,7 @@ impl<'a> Trace<'a> {
                 });
                 if lifted {
                     let last = start.states.last().expect("a start has a state");
-                    let names = referenced(ts, names, last, &cx.bands);
+                    let names = referenced(ts, names, last, &cx.ids);
                     start.names = self.name_keys(cx, names, last, seed_lines);
                     out.push(start);
                 }
@@ -774,8 +772,8 @@ impl<'a> Trace<'a> {
         Ok(parts.join(","))
     }
 
-    /// Binds the key over several columns of each row the move of `f` at `params` creates to its
-    /// slot in `names`. The model creates such a row in a free slot whatever its key is; the
+    /// Binds the key of each row the move of `f` at `params` creates to its slot in `names`: a
+    /// key over several columns, or a number the model writes, which no argument gives. The model creates such a row in a free slot whatever its key is; the
     /// store refuses a key in use.
     #[allow(clippy::too_many_arguments)]
     fn bind_keys(
@@ -791,11 +789,13 @@ impl<'a> Trace<'a> {
     ) -> Result<(), KeyFault> {
         let ts = cx.ts;
         for (p, param) in ts.actions()[act.index()].params.iter().enumerate() {
-            let entity = cx.port_entity(&ts.entity(param.entity).id);
-            let Some(entity) = entity.filter(|e| e.key.column().is_none()) else {
+            let Some(entity) = cx.port_entity(&ts.entity(param.entity).id) else {
                 continue;
             };
-            if param.role != ParamRole::New {
+            let slot = usize::from(params[p]);
+            let given = entity.key.column().is_some()
+                && (names[param.entity.index()][slot].is_some() || !writes_number(f, p, entity));
+            if param.role != ParamRole::New || given {
                 continue;
             }
             cx.rename = names.clone();
@@ -828,7 +828,7 @@ impl<'a> Trace<'a> {
                 }
                 of[slot] = None;
             }
-            of[usize::from(params[p])] = Some(key);
+            of[slot] = Some(key);
         }
         Ok(())
     }
@@ -1047,11 +1047,11 @@ impl<'a> Trace<'a> {
                 continue;
             };
             let pins = self.pins(cx, m, f, act, &params, &next, names);
-            let Some(mut renamed) = bind(&pins, args, names, &cx.bands, ts, false) else {
+            let Some(mut renamed) = bind(&pins, args, names, &cx.ids, ts, false) else {
                 // The model creates a row in the lowest slot never used. When a row of the
                 // seed refers to that slot, the row created there has the id it refers to,
                 // and a case that creates another id first is no run of the model.
-                if bind(&pins, args, names, &cx.bands, ts, true).is_some() {
+                if bind(&pins, args, names, &cx.ids, ts, true).is_some() {
                     reserved = pins.iter().find_map(|p| match p {
                         Pin::Reserved(e, id) => Some(format!("{} {id}", ts.entity(*e).id)),
                         _ => None,
@@ -1064,7 +1064,7 @@ impl<'a> Trace<'a> {
                     pin => pin.clone(),
                 };
                 let any_date: Vec<Pin> = pins.iter().map(other_date).collect();
-                if bind(&any_date, args, names, &cx.bands, ts, false).is_some() {
+                if bind(&any_date, args, names, &cx.ids, ts, false).is_some() {
                     date = pins.iter().zip(args).find_map(|(p, arg)| match p {
                         Pin::Mark(v) if v != arg => Some(format!("{v}, not {arg}")),
                         _ => None,
@@ -1511,6 +1511,18 @@ impl CallFault {
     }
 }
 
+/// Whether `f` writes a number of the model to the one-column key of the row of action param `p`.
+fn writes_number(f: &FnDecl, p: usize, entity: &PortEntity) -> bool {
+    let column = |t: &Field| entity.key.column().is_some_and(|c| c.wire == t.wire);
+    f.outputs.iter().filter(|o| o.param == p).any(|o| {
+        let OutKind::Row { fields, .. } = &o.kind else {
+            return false;
+        };
+        let lit = |a: &Assigned| matches!(a, Assigned::Lit { .. });
+        fields.iter().any(|(t, a)| column(t) && lit(a))
+    })
+}
+
 /// The ids `names` binds, with each `Pin::New` bound to the id the call gives it; `None`
 /// when an argument is not what the move takes. With `relax`, a `Pin::Reserved` takes
 /// another fresh id instead of its own.
@@ -1518,7 +1530,7 @@ fn bind(
     pins: &[Pin],
     args: &[String],
     names: &Names,
-    bands: &[usize],
+    ids: &[RowIds],
     ts: &TransitionSystem,
     relax: bool,
 ) -> Option<Names> {
@@ -1527,8 +1539,7 @@ fn bind(
     }
     let mut out = names.clone();
     let fresh = |out: &Names, e: EntId, arg: &str| {
-        let first = bands[e.index()];
-        (arg.parse::<usize>()).is_ok_and(|n| n >= first && n < first + ID_BAND - 1)
+        ids[e.index()].slot(arg, ID_BAND - 1).is_some()
             && !out[e.index()].iter().any(|x| x.as_deref() == Some(arg))
     };
     for (pin, arg) in pins.iter().zip(args) {
@@ -1551,7 +1562,7 @@ fn bind(
 
 /// `names` with every slot a present row of `s` refers to (an owner) named as the traces
 /// number it, where no id names it yet.
-fn referenced(ts: &TransitionSystem, names: &Names, s: &StateSlice, bands: &[usize]) -> Names {
+fn referenced(ts: &TransitionSystem, names: &Names, s: &StateSlice, ids: &[RowIds]) -> Names {
     let mut out = names.clone();
     for v in ts.var_ids() {
         let VarKind::Owner { child, parent, .. } = ts.var(v).kind else {
@@ -1564,7 +1575,7 @@ fn referenced(ts: &TransitionSystem, names: &Names, s: &StateSlice, bands: &[usi
             let Some(p) = ts.var(v).domain.slot(s.get(ts, v, slot)) else {
                 continue;
             };
-            let id = (bands[parent.index()] + usize::from(p)).to_string();
+            let id = ids[parent.index()].at(usize::from(p)).to_string();
             let at = &mut out[parent.index()];
             if at[usize::from(p)].is_none() && !at.contains(&Some(id.clone())) {
                 at[usize::from(p)] = Some(id);

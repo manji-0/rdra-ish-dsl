@@ -2122,6 +2122,7 @@ impl Reader<'_> {
                 };
                 (e, self.cmp(ents, e, &p.lhs.column, p.op, rhs)?)
             }
+            CrossEntityCondition::Row { entity } => (self.ent_of[entity], Expr::And(Vec::new())),
             CrossEntityCondition::Mark { .. } => return out("a run or raised mark"),
         })
     }

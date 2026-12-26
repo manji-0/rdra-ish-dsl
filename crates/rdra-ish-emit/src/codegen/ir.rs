@@ -773,14 +773,15 @@ impl Operand {
         }
     }
 
-    /// The type both sides of its comparison have.
-    pub fn scalar(&self) -> Scalar {
+    /// The type both sides of its comparison have; `None` for keys to one parent.
+    pub fn scalar(&self) -> Option<Scalar> {
         match self {
             Operand::Field { field, .. } => match field.ty {
-                FieldType::Scalar(s) => s,
+                FieldType::Scalar(s) => Some(s),
+                FieldType::Id(_) => None,
                 _ => unreachable!("a comparison reads a field of type {:?}", field.ty),
             },
-            Operand::Input { ty, .. } | Operand::Number { ty, .. } => *ty,
+            Operand::Input { ty, .. } | Operand::Number { ty, .. } => Some(*ty),
         }
     }
 
@@ -1684,6 +1685,46 @@ pub struct PortEntity {
     pub tracked: Vec<(Field, Track)>,
     /// The use cases whose caller gives a column of a new row's key: `chooses(UC, E.key)`.
     pub key_given_in: Vec<String>,
+    /// The ids the traces give its rows.
+    pub ids: RowIds,
+}
+
+/// The ids the traces give the rows of one entity. For a key over several columns, the numbers
+/// of a column the transition system does not track.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowIds {
+    /// This number for the row in slot 0, and the next ones for the others.
+    From(i64),
+    /// The number the model writes to the key of each row: `sets(Open, Ledger.id == 1)`.
+    Written(i64),
+}
+
+impl RowIds {
+    /// The id of the row in slot 0.
+    pub fn first(self) -> i64 {
+        match self {
+            Self::From(n) | Self::Written(n) => n,
+        }
+    }
+
+    /// The id of the row at `slot`.
+    pub fn at(self, slot: usize) -> i64 {
+        match self {
+            Self::From(n) => n + slot as i64,
+            Self::Written(n) => n,
+        }
+    }
+
+    /// The slot `id` names, of the first `slots`.
+    pub fn slot(self, id: &str, slots: usize) -> Option<usize> {
+        let n: i64 = id.parse().ok()?;
+        let slot = usize::try_from(n - self.first()).ok()?;
+        let named = match self {
+            Self::From(_) => slot < slots,
+            Self::Written(_) => slot == 0,
+        };
+        named.then_some(slot)
+    }
 }
 
 /// How the harness abstracts a tracked column to the value the transition system holds.

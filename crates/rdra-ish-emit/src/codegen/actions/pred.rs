@@ -151,11 +151,13 @@ pub(super) fn atom(
     }
     // A key between two rows: the child's key names the parent.
     let key = match (lhs, op, rhs) {
-        (Term::Slot { var, at }, TsCmp::Eq, Term::Index(parent))
-        | (Term::Index(parent), TsCmp::Eq, Term::Slot { var, at }) => match &ts.var(*var).kind {
-            VarKind::Owner { fk, .. } => Some((*fk, *at, *parent)),
-            _ => None,
-        },
+        (Term::Slot { var, at }, TsCmp::Eq | TsCmp::Ne, Term::Index(parent))
+        | (Term::Index(parent), TsCmp::Eq | TsCmp::Ne, Term::Slot { var, at }) => {
+            match &ts.var(*var).kind {
+                VarKind::Owner { fk, .. } => Some((*fk, *at, *parent)),
+                _ => None,
+            }
+        }
         _ => None,
     };
     if let Some((fk, child_at, parent_at)) = key {
@@ -172,11 +174,15 @@ pub(super) fn atom(
         let (Some(child_field), Some(parent_field)) = (child_field, parent_field) else {
             return Err("a key on a column with no field".into());
         };
-        return Ok(Expr::KeyEq {
+        let same = Expr::KeyEq {
             child: c,
             child_field: child_field.clone(),
             parent: p,
             parent_field: parent_field.clone(),
+        };
+        return Ok(match op {
+            TsCmp::Ne => Expr::Not(Box::new(same)),
+            _ => same,
         });
     }
     // The same row: two rows of one entity whose primary keys agree.
@@ -206,6 +212,9 @@ pub(super) fn atom(
         });
     }
     if let Some(e) = compare_atom(ts, lhs, op, rhs, rows, bind, quant)? {
+        return Ok(e);
+    }
+    if let Some(e) = keys_atom(ts, lhs, op, rhs, rows, bind, quant)? {
         return Ok(e);
     }
     let Term::Slot { var, at } = lhs else {
@@ -330,6 +339,59 @@ pub(super) fn atom(
     }
 }
 
+/// `lhs == rhs` or `lhs != rhs` of two keys to one parent: a comparison of the two key
+/// fields. `None` for an atom of another form.
+fn keys_atom(
+    ts: &TransitionSystem,
+    lhs: &Term,
+    op: TsCmp,
+    rhs: &Term,
+    rows: &[RowParam],
+    bind: Bind<'_, '_>,
+    quant: &Option<&mut Quant<'_>>,
+) -> Result<Option<Expr>, String> {
+    let key = |t: &Term| match t {
+        Term::Slot { var, at } => match &ts.var(*var).kind {
+            VarKind::Owner { fk, .. } => Some((*fk, *at)),
+            _ => None,
+        },
+        _ => None,
+    };
+    let (Some(l), Some(r)) = (key(lhs), key(rhs)) else {
+        return Ok(None);
+    };
+    let unsupported = || "a comparison of keys the generator does not print".to_string();
+    let q = quant.as_deref().ok_or_else(unsupported)?;
+    // `None` for a key its row's state keeps null.
+    let side = |(fk, at)| -> Result<Option<Operand>, String> {
+        let [(column, _)] = q.model.foreign_key(fk).columns.as_slice() else {
+            return Err("a key over several columns".into());
+        };
+        let (row, _, decl) = resolve(at, rows, bind, quant).ok_or_else(unsupported)?;
+        if decl.always_null.contains(column) {
+            return Ok(None);
+        }
+        let field = decl.fields.iter().find(|f| f.wire == *column);
+        let field = field.ok_or("a key on a column with no field")?.clone();
+        Ok(Some(Operand::Field { row, field }))
+    };
+    let Some((left, right)) = side(l)?.zip(side(r)?) else {
+        return Ok(Some(match op {
+            TsCmp::Ne => Expr::True,
+            _ => Expr::False,
+        }));
+    };
+    let ty = |o: &Operand| match o {
+        Operand::Field { field, .. } => Some(field.ty.clone()),
+        _ => None,
+    };
+    if ty(&left) != ty(&right) {
+        return Err(unsupported());
+    }
+    let op = ir_op(op);
+    Ok(Some(Expr::Compare { left, op, right }))
+}
+
 /// `lhs op rhs` where a side is a column of numbers or times, or the value the caller chooses
 /// for one, and the other is such a side or a number. `None` for an atom of another form.
 fn compare_atom(
@@ -398,8 +460,9 @@ fn compare_atom(
         Ok(Some(Operand::Field { row, field }))
     };
     let literal = |n: i64, other: &Operand| match other.scalar() {
-        ty @ (Scalar::Int | Scalar::Money | Scalar::Decimal) => Ok(Operand::Number { n, ty }),
-        ty => Err(format!("a comparison of a {} with a number", ty.name())),
+        Some(ty @ (Scalar::Int | Scalar::Money | Scalar::Decimal)) => Ok(Operand::Number { n, ty }),
+        Some(ty) => Err(format!("a comparison of a {} with a number", ty.name())),
+        None => Err(unsupported()),
     };
     let sides = match (number(lhs, rhs), number(rhs, lhs)) {
         (Some(n), _) => match side(rhs)? {
@@ -429,10 +492,11 @@ fn compare_atom(
         }));
     }
     if left.scalar() != right.scalar() {
+        let name = |o: &Operand| o.scalar().map_or("key", Scalar::name);
         return Err(format!(
             "a comparison of a {} with a {}",
-            left.scalar().name(),
-            right.scalar().name()
+            name(&left),
+            name(&right)
         ));
     }
     let op = ir_op(op);

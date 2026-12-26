@@ -16,12 +16,12 @@ use std::fs;
 use crate::cli::{CsvFormat, CsvKind};
 use crate::lifecycle_gate::{gate, Lifecycle};
 use crate::load::load_clean;
-use crate::memory::generator_caps;
+use crate::memory::generator_run;
 
 pub fn run_csv(inputs: &[PathBuf], kind: CsvKind, format: CsvFormat, out: PathBuf) -> Result<()> {
     let (program, model, manifest) = load_clean(inputs)?;
     gate(
-        &Lifecycle::new(&program, &model, generator_caps(manifest.as_ref())),
+        &Lifecycle::new(&program, &model, generator_run(&model, manifest.as_ref())?),
         kind.reads(),
     )?;
 

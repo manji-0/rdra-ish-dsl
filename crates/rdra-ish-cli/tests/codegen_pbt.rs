@@ -745,6 +745,7 @@ fn the_model_port_of_additions_and_nullable_inputs_passes_its_traces() {
         "compare_columns",
         "compare_amounts",
         "compare_times",
+        "written_values",
         "three_steps",
         "personal_data",
         "self_key",

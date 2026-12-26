@@ -26,6 +26,7 @@ use crate::rename::{prepare_rename_range, workspace_rename, RenameError};
 use crate::semantic_tokens::{semantic_tokens, TOKEN_MODIFIERS, TOKEN_TYPES};
 use crate::symbols::{document_symbols, workspace_symbols};
 use crate::uri::{watched_path_is_rdra, ClientUris};
+use rdra_ish_core::lifecycle::Bounds;
 
 #[derive(Default)]
 struct ServerState {
@@ -166,7 +167,16 @@ impl Backend {
                     // `check` explores nothing when the model did not load; neither does the
                     // background check. The analysis adds its own findings after this.
                     let loaded = !project.diags.iter().any(|d| !d.is_warning);
-                    (analyze_project(project), notes, loaded)
+                    // `check` names an id of the table that no entity has; here it says nothing.
+                    let mut bounds = Bounds::STATES;
+                    if let Some(manifest) = &project.manifest {
+                        bounds.per_entity = (manifest.check.instances.iter())
+                            .filter(|(id, _)| project.model.entities.values().any(|e| e.id == **id))
+                            .map(|(id, n)| (id.clone(), *n))
+                            .collect();
+                    }
+                    let checkable = loaded.then_some(bounds);
+                    (analyze_project(project), notes, checkable)
                 })
             }
         })
@@ -177,7 +187,7 @@ impl Backend {
         if self.generation.load(Ordering::SeqCst) != generation {
             return;
         }
-        let (analysis, notes, loaded) = match analyzed {
+        let (analysis, notes, checkable) = match analyzed {
             Ok(analysis) => analysis,
             Err(ProjectError::NoRdraFiles) => {
                 // The last .rdra file left the workspace: nothing to analyze, and nothing
@@ -210,8 +220,8 @@ impl Backend {
         if had_lenses && lens_refresh {
             refresh_lenses(&self.client);
         }
-        if settings.enabled && loaded {
-            tokio::spawn(self.checker().run(generation, analysis, settings));
+        if let Some(bounds) = checkable.filter(|_| settings.enabled) {
+            tokio::spawn(self.checker().run(generation, analysis, bounds, settings));
         }
     }
 
@@ -732,8 +742,9 @@ impl LanguageServer for Backend {
         // The findings are by the path the analysis loaded the file under, which may not be
         // the path of the URI (a symlinked root).
         let source = &found.analysis.program.sources[found.doc.source_id].0;
-        let checked = (state.lifecycle.as_ref()).and_then(|f| f.lenses.get(source));
-        lenses.extend(checked.into_iter().flatten().map(|l| l.to_code_lens()));
+        if let Some(findings) = &state.lifecycle {
+            lenses.extend(findings.code_lenses(source));
+        }
         Ok(Some(lenses))
     }
 
@@ -796,7 +807,13 @@ impl Checker {
     /// moment, and publishes the findings beside the analysis diagnostics while that refresh
     /// is still the latest. A newer refresh drops the run before it starts or its result after
     /// it ends; one that started runs until it ends or its time budget stops it.
-    async fn run(self, generation: u64, analysis: Arc<WorkspaceAnalysis>, settings: Settings) {
+    async fn run(
+        self,
+        generation: u64,
+        analysis: Arc<WorkspaceAnalysis>,
+        bounds: Bounds,
+        settings: Settings,
+    ) {
         tokio::time::sleep(settings.quiet).await;
         if !self.current(generation) {
             return;
@@ -807,7 +824,8 @@ impl Checker {
         }
         // A panic in the check comes back as the task's `JoinError`.
         let checked =
-            tokio::task::spawn_blocking(move || lifecycle::check(&analysis, &settings)).await;
+            tokio::task::spawn_blocking(move || lifecycle::check(&analysis, &bounds, &settings))
+                .await;
         let Ok(findings) = checked else {
             self.client
                 .log_message(MessageType::ERROR, "the background lifecycle check failed")

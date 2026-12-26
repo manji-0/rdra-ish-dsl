@@ -1,7 +1,9 @@
 //! Scans a set of states for the guard checks that hold in none of them.
 
 use crate::lifecycle::expr::{Env, State, StateSlice};
-use crate::lifecycle::types::{ActId, Action, Guard, ParamRole, Value, VarId};
+use crate::lifecycle::types::{
+    ActId, Action, Arm, Choice, Domain, Effect, Guard, GuardWhy, ParamRole, Value, VarId,
+};
 use crate::lifecycle::TransitionSystem;
 
 use super::plan::Masks;
@@ -11,6 +13,87 @@ pub(crate) enum FailedAction<'a> {
     Unbound(Vec<usize>),
     Guards(Vec<(&'a Guard, Vec<u8>)>),
     NoSuccessor,
+}
+
+/// An action at bounds one step wider than the run's: what tells a way out that only the
+/// bounds close from one the model closes.
+pub(crate) struct WideExit {
+    act: ActId,
+    /// With one more absent row per entity the action creates; `None` when it creates none.
+    slots: Option<TransitionSystem>,
+    /// `slots`, or the run's own system, with a wider Int range; `None` when the action reads
+    /// no number.
+    ints: Option<TransitionSystem>,
+    /// The actions that create a row the action reads, each with a system that has one more
+    /// absent row for it and for the action, and the wider Int range of `ints`.
+    before: Vec<(ActId, TransitionSystem)>,
+}
+
+impl WideExit {
+    /// The bound that alone keeps the pinned row from taking this exit in state `s` of `ts`.
+    pub(crate) fn blocked_by(
+        &self,
+        ts: &TransitionSystem,
+        s: &StateSlice,
+        pin: (usize, u8),
+        to: (VarId, Option<Value>),
+    ) -> Option<Scan> {
+        if let Some(room) = &self.slots {
+            let missing = ts.missing_slots(&ts.actions[self.act.index()], s);
+            if !missing.is_empty()
+                && room.takes_exit(self.act, &ts.with_absent_rows(room, s), pin, to)
+            {
+                return Some(Scan::Crowded(missing));
+            }
+        }
+        if let Some(room) = &self.ints {
+            let mut state = ts.with_absent_rows(room, s);
+            if room.takes_exit(self.act, &state, pin, to) {
+                return Some(Scan::OutOfRange);
+            }
+            // The clock stops at the top of the range, so a way out that waits for a later
+            // time is tried one tick on.
+            if let Some(now) = room.now {
+                state.0[room.offset(now)] += 1;
+                if room.takes_exit(self.act, &state, pin, to) {
+                    return Some(Scan::OutOfRange);
+                }
+            }
+        }
+        // One more row that some action would create, if it had a slot for it.
+        self.before.iter().find_map(|(act, room)| {
+            let missing = ts.missing_slots(&ts.actions[act.index()], s);
+            if missing.is_empty() {
+                return None;
+            }
+            let state = ts.with_absent_rows(room, s);
+            let mut takes = false;
+            room.each_step(
+                *act,
+                &mut Masks::new(room.planned()),
+                &state,
+                &mut state.clone(),
+                None,
+                |_, _, next| takes = takes || room.takes_exit(self.act, next, pin, to),
+            );
+            takes.then_some(Scan::CrowdedBefore(*act, missing))
+        })
+    }
+
+    /// The system a guard scan of the way out runs on, for an action that creates rows.
+    pub(crate) fn slots(&self) -> Option<&TransitionSystem> {
+        self.slots.as_ref()
+    }
+
+    /// Whether some bound can close the way out at all.
+    pub(crate) fn is_bounded(&self) -> bool {
+        self.slots.is_some() || self.ints.is_some() || !self.before.is_empty()
+    }
+
+    /// The actions whose steps `blocked_by` runs, the way out first.
+    pub(crate) fn acts(&self) -> impl Iterator<Item = ActId> + '_ {
+        std::iter::once(self.act).chain(self.before.iter().map(|(act, _)| *act))
+    }
 }
 
 impl TransitionSystem {
@@ -144,12 +227,37 @@ impl TransitionSystem {
         }
     }
 
-    /// One extra absent row per entity created by this action. Only the raw step runs
-    /// on this layout, never a class move or a search at the larger bound.
-    pub(crate) fn with_free_slots(&self, act: ActId) -> Option<Self> {
-        let mut new = self.actions[act.index()]
-            .params
-            .iter()
+    /// The wider bounds a deadlock's way out by `act` is tried at (`WideExit`). Only the raw
+    /// step runs on these layouts, never a class move or a search at the larger bound.
+    pub(crate) fn wide_exit(&self, act: ActId) -> WideExit {
+        let slots = self.with_free_slots(&[act]);
+        let ints = slots.as_ref().unwrap_or(self).with_more_ints(act);
+        let reads = self.step_reads(&self.actions[act.index()]);
+        let before = (0..self.actions.len())
+            .map(ActId::at)
+            .filter(|b| {
+                *b != act
+                    && (self.actions[b.index()].params.iter()).any(|p| {
+                        p.role == ParamRole::New && reads.contains(&self.entity(p.entity).exists)
+                    })
+            })
+            .filter_map(|b| {
+                let room = self.with_free_slots(&[act, b])?;
+                Some((b, room.with_more_ints(act).unwrap_or(room)))
+            })
+            .collect();
+        WideExit {
+            act,
+            slots,
+            ints,
+            before,
+        }
+    }
+
+    /// One extra absent row per row these actions create.
+    fn with_free_slots(&self, acts: &[ActId]) -> Option<Self> {
+        let mut new = (acts.iter())
+            .flat_map(|act| &self.actions[act.index()].params)
             .filter(|p| p.role == ParamRole::New)
             .peekable();
         new.peek()?;
@@ -157,7 +265,7 @@ impl TransitionSystem {
         room.reduction = None;
         for p in new {
             let decl = &mut room.entities[p.entity.index()];
-            if let Some(slots) = self.entity(p.entity).slots.checked_add(1) {
+            if let Some(slots) = decl.slots.checked_add(1) {
                 decl.slots = slots;
                 room.bounds.per_entity.insert(decl.id.clone(), slots);
             }
@@ -166,6 +274,92 @@ impl TransitionSystem {
         Some(room)
     }
 
+    /// The system with an Int range wide enough for one more run of `act` from any state of
+    /// this one: by the most its `sets(.., E.col == E.col + k)` add, by the whole range where it
+    /// adds a column, and by one where it only compares numbers. `None` when its step reads no number, or a wider range passes a byte.
+    fn with_more_ints(&self, act: ActId) -> Option<Self> {
+        let numeric = |v: &VarId| self.var(*v).domain.is_numeric();
+        if !self
+            .step_reads(&self.actions[act.index()])
+            .iter()
+            .any(numeric)
+        {
+            return None;
+        }
+        let more = (self.actions[act.index()].effects.iter())
+            .filter_map(|eff| match eff {
+                Effect::Transition { offset, .. } => *offset,
+                _ => None,
+            })
+            .chain(
+                (self.actions[act.index()].guards.iter())
+                    .filter(|g| g.why == GuardWhy::Sum { minus: false })
+                    .map(|_| i64::from(self.bounds.int_max)),
+            )
+            .fold(1, i64::max);
+        let top = u8::try_from(i64::from(self.bounds.int_max) + more).ok()?;
+        if !Domain::admits(Domain::int_values(top, true)) {
+            return None;
+        }
+        let mut room = self.clone();
+        room.reduction = None;
+        room.bounds.int_max = top;
+        let action = &mut room.actions[act.index()];
+        // The range now holds every sum of the step.
+        action.guards.retain(|g| g.why != GuardWhy::Room);
+        for g in &mut action.guards {
+            if let Some(sum) = g.sum() {
+                g.pred = sum.pred(&room.bounds);
+            }
+        }
+        for eff in &mut action.effects {
+            match eff {
+                Effect::Transition {
+                    var,
+                    arms,
+                    offset: Some(k),
+                    ..
+                } if *k > 0 => {
+                    let Some(site) = arms.first().map(|a| a.site.clone()) else {
+                        continue;
+                    };
+                    let domain = &room.vars[var.index()].domain;
+                    *arms = (0..=i64::from(self.bounds.int_max))
+                        .filter_map(|n| {
+                            Some(Arm {
+                                from: domain.of_number(n, &room.bounds)?,
+                                to: domain.of_number(n + *k, &room.bounds)?,
+                                site: site.clone(),
+                                conds: Vec::new(),
+                            })
+                        })
+                        .collect();
+                }
+                Effect::Choose {
+                    var,
+                    values,
+                    numbers: Some(numbers),
+                    ..
+                } => {
+                    let domain = &room.vars[var.index()].domain;
+                    values.extend(
+                        (i64::from(self.bounds.int_max) + 1..=i64::from(top))
+                            .filter_map(|n| domain.of_number(n, &room.bounds))
+                            .map(|value| Choice {
+                                value,
+                                site: Some(numbers.site.clone()),
+                                conds: numbers.conds.clone(),
+                            }),
+                    );
+                }
+                _ => {}
+            }
+        }
+        room.layout();
+        Some(room)
+    }
+
+    /// `s` on the layout of `room`, whose extra rows are absent.
     pub(crate) fn with_absent_rows(&self, room: &Self, s: &StateSlice) -> State {
         let mut out = room.base_state();
         for v in self.var_ids() {
@@ -175,40 +369,34 @@ impl TransitionSystem {
         out
     }
 
-    /// The missing slots of a single enabled step that takes this exit on the pinned row.
+    /// Whether a single enabled step of `act` on `room` takes this exit on the pinned row.
     /// In particular the pre- and post-guards must hold together on that same step.
-    pub(crate) fn slot_exit(
+    fn takes_exit(
         &self,
-        room: &Self,
         act: ActId,
-        s: &StateSlice,
+        state: &StateSlice,
         (param, k): (usize, u8),
         (var, to): (VarId, Option<Value>),
-    ) -> Option<Vec<usize>> {
+    ) -> bool {
         let action = &self.actions[act.index()];
-        let missing = self.missing_slots(action, s);
-        if missing.is_empty() {
-            return None;
-        }
-        let state = self.with_absent_rows(room, s);
         let mut takes = false;
-        room.each_step(
+        self.each_step(
             act,
-            &mut Masks::new(room.planned()),
-            &state,
-            &mut state.clone(),
+            &mut Masks::new(self.planned()),
+            state,
+            &mut state.to_owned(),
             None,
             |_, binding, next| {
                 let slot = usize::from(k);
-                let present = next.is_present(room, action.params[param].entity, slot);
+                let present = next.is_present(self, action.params[param].entity, slot);
                 takes |= binding[param] == k
                     && match to {
-                        Some(v) => present && next.get(room, var, slot) == v,
+                        Some(v) => present && next.get(self, var, slot) == v,
                         None => !present,
                     };
             },
         );
-        takes.then_some(missing)
+        takes
     }
 
     fn missing_slots(&self, action: &Action, s: &StateSlice) -> Vec<usize> {

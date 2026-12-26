@@ -642,6 +642,12 @@ FAIL: 1 error, 1 warning within 1 instance per entity, Int 0..5
   `warning[Deadlock_Order_status_awaiting_retry]: deadlock at the bound: ...; RetryPayment needs
   a free Payment slot within the instance bound`. When an invoked API does the creating, the
   message adds `RetryPayment creates Payment via api 'PaymentApi'`.
+  The same holds of a way out that only the Int range closes, such as
+  `sets(Acquire, Lock.token == Lock.token + 1)` at `token = 5`, or a `Lease.until < now` once the
+  clock is at the top. The message says `Acquire needs a number above 5, the top of the Int
+  bound`. And of one that opens once another use case creates a row it has no slot for: `Approve
+  needs another User, and SignUp needs a free User slot within the instance bound`. A larger
+  `--int-range-max` moves such a state further away and does not remove it.
 - **Not decided.** A cone stopped at a cap, or a `--buc` run, lists each state with a way out
   under `not checked:`.
 
@@ -757,7 +763,7 @@ headers of the samples list these names
 | `DeleteLeavesChildKeys { usecase, parent, child, action }` | `DeleteLeavesChildKeys_<E>_<usecase>_<child>` | warning | A use case deletes the parent of a `.on_delete(set_null)` or `.on_delete(set_default)` key, and neither deletes the child nor moves its key, where the database nulls or resets the key. Add `unlinks(UC, Child, Parent)`. Not drawn for a `@soft_delete` parent. |
 | `DefaultOnVariationIgnored { column, value, created }` | `DefaultOnVariationIgnored_<E>_<column>` | info | A variation column has a `@default`, and some row starts at any value. |
 | `MinCardOfPreExistingParent { child }` | `MinCardOfPreExistingParent_<E>_<child>` | warning | The parent of a `1..*` key starts present and every child absent, so `MinCard_*` fails at the start. |
-| `CountAboveBound { rule, entity, n, slots }` | `CountAboveBound_<E>_<rule>` | warning | An `.at_least(n, ..)` or `.exactly(n, ..)` counts more rows than the entity has slots. The message names the `--instances` that gives it `n`. |
+| `CountAboveBound { rule, guard, entity, n, slots }` | `CountAboveBound_<E>_<rule>` | warning | An `.at_least(n, ..)` or `.exactly(n, ..)` counts more rows than the entity has slots, in a rule or in a condition a use case is under. The message names the `--instances` that gives it `n`. |
 | `PreExistingChildOfCreatedParent { parent }` | `PreExistingChildOfCreatedParent_<E>_<parent>` | warning | No use case creates the entity, but one creates the parent of its mandatory `relate`. |
 | `IdentityStartSlots { parent }` | `IdentityStartSlots_<E>_<parent>` | error | The entity starts linked one-to-one to its parent's slots, but the bounds (`--instances`) give the two a different slot count. |
 | `ConflictingEffects { usecase, column }` | `ConflictingEffects_<E>_<usecase>_<column>` | error | One use case assigns two values to one column. |

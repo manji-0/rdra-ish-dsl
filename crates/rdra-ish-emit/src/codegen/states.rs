@@ -207,10 +207,10 @@ pub(super) fn tag_column<'m>(
 pub(super) fn candidates(
     model: &SemanticModel,
     sums: &[super::ir::SumDecl],
-    caps: rdra_ish_core::lifecycle::Caps,
+    run: &rdra_ish_core::lifecycle::CheckRun,
 ) -> Vec<String> {
-    use rdra_ish_core::lifecycle::{derive_states, AbstractValue, Scope};
-    let report = derive_states(model, &Scope::ALL, caps);
+    use rdra_ish_core::lifecycle::AbstractValue;
+    let report = run.derive(model);
     let mut out = Vec::new();
     for view in report.views.iter().filter(|v| !v.truncated) {
         let Some(sum) = sums.iter().find(|s| s.entity == view.entity_id) else {

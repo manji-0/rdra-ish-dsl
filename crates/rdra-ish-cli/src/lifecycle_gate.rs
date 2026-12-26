@@ -16,7 +16,7 @@
 
 use std::sync::OnceLock;
 
-use rdra_ish_core::lifecycle::{derive_states_built, Bounds, Caps, Scope, Severity};
+use rdra_ish_core::lifecycle::{derive_states_built, CheckRun, Scope, Severity};
 use rdra_ish_core::{ResolvedProgram, SemanticModel};
 use rdra_ish_emit::{EmitError, Emitter, Explored, StatesEmitter, View};
 
@@ -36,8 +36,8 @@ pub(crate) type Exploration = OnceLock<(Vec<Finding>, Explored)>;
 pub(crate) struct Lifecycle<'a> {
     program: &'a ResolvedProgram,
     model: &'a SemanticModel,
-    /// `memory::generator_caps`: what `check` explores at by default.
-    caps: Caps,
+    /// `memory::generator_run`: what `check` with no flag explores.
+    run: CheckRun,
     explored: Held<'a>,
 }
 
@@ -49,11 +49,15 @@ enum Held<'a> {
 }
 
 impl<'a> Lifecycle<'a> {
-    pub(crate) fn new(program: &'a ResolvedProgram, model: &'a SemanticModel, caps: Caps) -> Self {
+    pub(crate) fn new(
+        program: &'a ResolvedProgram,
+        model: &'a SemanticModel,
+        run: CheckRun,
+    ) -> Self {
         Lifecycle {
             program,
             model,
-            caps,
+            run,
             explored: Held::Own(OnceLock::new()),
         }
     }
@@ -63,13 +67,13 @@ impl<'a> Lifecycle<'a> {
     pub(crate) fn sharing(
         program: &'a ResolvedProgram,
         model: &'a SemanticModel,
-        caps: Caps,
+        run: CheckRun,
         explored: &'a Exploration,
     ) -> Self {
         Lifecycle {
             program,
             model,
-            caps,
+            run,
             explored: Held::Shared(explored),
         }
     }
@@ -80,12 +84,16 @@ impl<'a> Lifecycle<'a> {
             Held::Shared(once) => once,
         };
         once.get_or_init(|| {
-            let entry = Entry::of(self.program, self.caps);
+            let entry = Entry::of(self.program, &self.run);
             if let Some(kept) = entry.as_ref().and_then(Entry::read) {
                 return kept;
             }
-            let (report, ts) =
-                derive_states_built(self.model, &Scope::ALL, Bounds::STATES, self.caps);
+            let (report, ts) = derive_states_built(
+                self.model,
+                &Scope::ALL,
+                self.run.bounds.clone(),
+                self.run.caps,
+            );
             let mut errors = findings_of(self.program, self.model, &report, &ts).findings;
             errors.retain(|f| f.severity == Severity::Error);
             let explored = Explored::from_report(&report);

@@ -44,6 +44,7 @@ fn one_of_each() -> Vec<StateDiag> {
         },
         StateDiag::CountAboveBound {
             rule: "Quantifier_Claim_0".into(),
+            guard: false,
             entity: "Estimate".into(),
             n: 3,
             slots: 2,
@@ -191,6 +192,7 @@ fn one_of_each() -> Vec<StateDiag> {
         },
         StateDiag::UnwrittenConstrainedVar {
             column: "delivered_at".into(),
+            row: None,
             site: site(),
         },
         StateDiag::UnsupportedComparison {

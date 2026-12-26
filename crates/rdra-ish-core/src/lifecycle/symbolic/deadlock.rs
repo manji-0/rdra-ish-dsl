@@ -476,10 +476,14 @@ pub(super) fn deadlocks_at(
     Ok((out, at))
 }
 
+/// The cells that say what blocks the way out `x`: those its step reads, those of each step
+/// that would create a row for it, and every entity's existence.
 fn exit_cells(ts: &TransitionSystem, x: &ExitArm) -> Vec<usize> {
     let mut cells = Vec::new();
-    for &(offset, len) in ts.plans()[x.act().index()].reads.iter() {
-        cells.extend(offset..offset + len);
+    for act in ts.wide_exit(x.act()).acts() {
+        for &(offset, len) in ts.plans()[act.index()].reads.iter() {
+            cells.extend(offset..offset + len);
+        }
     }
     for decl in ts.entities() {
         let at = ts.offset(decl.exists);
@@ -488,7 +492,7 @@ fn exit_cells(ts: &TransitionSystem, x: &ExitArm) -> Vec<usize> {
     cells
 }
 
-/// Stuck states with a direct exit given extra slots. The added rows are fixed at
+/// Stuck states with a direct exit at a wider bound (`WideExit`). The added rows are fixed at
 /// base, so the same projection as `stuck_diag` determines whether the exit works.
 fn boundary_set(
     ts: &TransitionSystem,
