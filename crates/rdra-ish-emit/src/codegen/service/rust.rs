@@ -203,33 +203,37 @@ impl Cx<'_> {
             )],
             "",
         ));
-        let read = e.read.then(|| {
-            let m = self.read_member(e);
-            let params = format!(", id: {}", m.params[0].1);
+        let provided = |m: &Member, id: &str, body: &str| {
+            let params = format!(", {id}: {}", m.params[0].1);
             let head = self.method(&m.name, &params, &m.ok);
             format!(
-                "{}    {} {{\n        self.load_{}(id)\n    }}\n",
+                "{}    {} {{\n        {body}\n    }}\n",
                 doc(std::slice::from_ref(&m.doc), "    "),
                 head.trim_end_matches(';'),
-                noun(&e.port.entity)
             )
+        };
+        let read = e.read.then(|| {
+            let body = format!("self.load_{}(id)", noun(&e.port.entity));
+            provided(&self.read_member(e), "id", &body)
+        });
+        let hold = e.hold.then(|| {
+            let body = if self.asynchronous {
+                format!("::core::future::ready({RESULT}::Ok(()))")
+            } else {
+                format!("{RESULT}::Ok(())")
+            };
+            provided(&self.hold_member(e), "_id", &body)
         });
         self.print_members(
             &self.store_name(e),
             &self.store_members(e),
-            read.as_deref(),
+            &(read.into_iter().chain(hold).collect::<String>()),
             out,
         );
     }
 
-    /// `provided`: a method with a body, printed already, after the others.
-    fn print_members(
-        &self,
-        ty: &str,
-        members: &[Member],
-        provided: Option<&str>,
-        out: &mut String,
-    ) {
+    /// `provided`: the methods with a body, printed already, after the others.
+    fn print_members(&self, ty: &str, members: &[Member], provided: &str, out: &mut String) {
         out.push_str(&format!(
             "#[allow(clippy::missing_errors_doc)] // said once above\npub trait {ty}: {} {{\n",
             self.names.tx
@@ -241,13 +245,13 @@ impl Cx<'_> {
             out.push_str(&doc(std::slice::from_ref(&m.doc), "    "));
             out.push_str(&format!("    {}\n", self.method(&m.name, &params, &m.ok)));
         }
-        out.push_str(provided.unwrap_or_default());
+        out.push_str(provided);
         out.push_str("}\n\n");
     }
 
     /// The method of the store of `e` that loads a row its use case leaves as it is. Its body
     /// runs `load_..`, so a store may leave it out.
-    pub(super) fn read_member(&self, e: &EntityStore<'_>) -> Member {
+    fn read_member(&self, e: &EntityStore<'_>) -> Member {
         let load = format!("`load_{}`", noun(&e.port.entity));
         Member::new(
             &super::read_doc("`None`", &load),
@@ -255,6 +259,20 @@ impl Cx<'_> {
             &[("id", format!("&{}", e.port.key.ty))],
             &format!("{OPTION}<{}>", e.port.ty),
         )
+    }
+
+    /// The method of the store of `e` that keeps rows from being added below a row. Its body does
+    /// nothing, so a store may leave it out.
+    fn hold_member(&self, e: &EntityStore<'_>) -> Member {
+        let id = format!("&{}", e.port.key.ty);
+        Member::new(super::HOLD_DOC, &hold(e), &[("id", id)], "()")
+    }
+
+    /// The methods a store of `e` over a database has besides [`Self::store_members`].
+    pub(super) fn locking_members(&self, e: &EntityStore<'_>) -> Vec<Member> {
+        let read = e.read.then(|| self.read_member(e));
+        let hold = e.hold.then(|| self.hold_member(e));
+        read.into_iter().chain(hold).collect()
     }
 
     /// The methods of the store of `e`.
@@ -340,7 +358,7 @@ impl Cx<'_> {
 
     fn print_runs(&self, out: &mut String) {
         out.push_str("/// Keeps the run marks of the use cases split into transactions, and the events raised. Each\n/// method returns the store's error when the store fails.\n");
-        self.print_members(&self.names.runs, &self.run_members(), None, out);
+        self.print_members(&self.names.runs, &self.run_members(), "", out);
     }
 
     /// The methods of `RunStore`.
@@ -844,9 +862,17 @@ impl Cx<'_> {
         let failed = format!("|e| {error}::from(StoreFailed::new({usecase}, e))");
         let mut b = String::new();
         let rows: Vec<String> = m.rows.iter().map(|r| ident(&r.name)).collect();
+        let holds = a.holds(&self.service);
         for r in a.load_order(&self.service) {
+            let held = holds.rows[r];
             let (r, name) = (&first.rows[r], &rows[r]);
             let e = self.entity(&r.entity);
+            if held {
+                b.push_str(&format!(
+                    "    {tx}.{}(&{name})AWAIT.map_err({failed})?;\n",
+                    hold(e)
+                ));
+            }
             let ty = e.loaded_as(&r.ty);
             b.push_str(&format!(
                 "    let {name} = {}::<_, {error}>({tx}, &{name}, {usecase})AWAIT?;\n",
@@ -882,7 +908,7 @@ impl Cx<'_> {
                 }
             }
         }
-        self.print_lists(a, tx, &rows, &single, &failed, &mut b);
+        self.print_lists(a, &holds.lists, tx, &rows, &single, &failed, &mut b);
 
         // Where a value the core takes is: in the context.
         let place = |name: &str| format!("{cx}.{name}");
@@ -949,9 +975,11 @@ impl Cx<'_> {
     }
 
     /// The related rows, each list after those it starts from, no row twice.
+    #[allow(clippy::too_many_arguments)]
     fn print_lists(
         &self,
         a: &ActionPlan<'_>,
+        holds: &[bool],
         tx: &str,
         rows: &[String],
         single: &[Option<String>],
@@ -992,7 +1020,7 @@ impl Cx<'_> {
                 b.push_str(&format!("    let {name} = {value};\n"));
             }
         }
-        for l in &a.lists {
+        for (l, held) in a.lists.iter().zip(holds) {
             let name = ident(&l.name);
             let e = self.entity(&l.entity);
             let noun = noun(&l.entity);
@@ -1000,6 +1028,14 @@ impl Cx<'_> {
                 b.push_str(&format!(
                     "    let {name} = {tx}.all_{noun}()AWAIT.map_err({failed})?;\n"
                 ));
+                if *held {
+                    let row = free("found", &taken);
+                    b.push_str(&format!(
+                        "    for {row} in &{name} {{\n        {tx}.{}(&{row}.{})AWAIT.map_err({failed})?;\n    }}\n",
+                        hold(e),
+                        key_column(e)
+                    ));
+                }
                 continue;
             }
             let once = matches!(
@@ -1039,7 +1075,11 @@ impl Cx<'_> {
                 };
                 let mut indent = "    ".to_string();
                 let mut close: Vec<String> = Vec::new();
-                let mut enter = |line: String, b: &mut String| {
+                // `before`: a statement that runs first.
+                let mut enter = |before: &str, line: String, b: &mut String| {
+                    if !before.is_empty() {
+                        b.push_str(&format!("{indent}{before}\n"));
+                    }
                     b.push_str(&format!("{indent}{line} {{\n"));
                     close.push(format!("{indent}}}\n"));
                     indent.push_str("    ");
@@ -1048,18 +1088,28 @@ impl Cx<'_> {
                     From::Row(r) => flat(*r).0,
                     From::List(i) => {
                         let start = free("start", &taken);
-                        enter(format!("for {start} in &{}", ident(&a.lists[*i].name)), b);
+                        enter(
+                            "",
+                            format!("for {start} in &{}", ident(&a.lists[*i].name)),
+                            b,
+                        );
                         start
                     }
                 };
                 let mut at = format!("&{place}.{}", ident(&value.wire));
                 if value.nullable {
                     let v = free("value", &taken);
-                    enter(format!("if let {OPTION}::Some({v}) = {at}"), b);
+                    enter("", format!("if let {OPTION}::Some({v}) = {at}"), b);
                     at = v;
                 }
+                let by_key = matches!(source, Source::Key { .. });
+                let hold_at = |id: &str| match held {
+                    true => format!("{tx}.{}({id})AWAIT.map_err({failed})?;", hold(e)),
+                    false => String::new(),
+                };
                 enter(
-                    if matches!(source, Source::Key { .. }) {
+                    &if by_key { hold_at(&at) } else { String::new() },
+                    if by_key {
                         format!("if let {OPTION}::Some({found}) = {tx}.{call}({at})AWAIT.map_err({failed})?")
                     } else {
                         format!("for {found} in {tx}.{call}({at})AWAIT.map_err({failed})?")
@@ -1071,9 +1121,14 @@ impl Cx<'_> {
                         format!("{found}.{}{}", ident(&f.wire), clone_of(self.domain, &f.ty))
                     };
                     enter(
+                        "",
                         format!("if {seen}.insert({})", key_of(&e.port.key, read)),
                         b,
                     );
+                }
+                if *held && !by_key {
+                    let id = hold_at(&format!("&{found}.{}", key_column(e)));
+                    b.push_str(&format!("{indent}{id}\n"));
                 }
                 b.push_str(&format!("{indent}{name}.push({found});\n"));
                 for line in close.iter().rev() {
@@ -1534,6 +1589,16 @@ fn loader(ty: &str, writes: bool) -> String {
 /// `read_<entity>`, the lookup of a row its use case leaves as it is.
 fn read(e: &EntityStore<'_>) -> String {
     format!("read_{}", noun(&e.port.entity))
+}
+
+/// `hold_<entity>`, which keeps rows from being added below a row.
+fn hold(e: &EntityStore<'_>) -> String {
+    format!("hold_{}", noun(&e.port.entity))
+}
+
+/// The key column of a held row, as a field.
+fn key_column(e: &EntityStore<'_>) -> String {
+    ident(&e.held_by().wire)
 }
 
 /// `<entity>_by_<column>`, the lookup by a column.
