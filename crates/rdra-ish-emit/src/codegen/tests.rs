@@ -1423,6 +1423,38 @@ transitions(Publish, Case.publication, hidden -> shown)
     }
 }
 
+#[test]
+fn two_parent_roles_compare_their_keys_for_equality_and_inequality() {
+    let src = r#"
+entity Node "node" { id: String @pk }
+entity ParentEdge "edge" { id: String @pk  child_id: String  parent_id: String }
+relate(ParentEdge, Node, N:1).role(child).key(child_id)
+relate(ParentEdge, Node, N:1).role(parent).key(parent_id)
+usecase Open "open"
+creates(Open, Node)
+usecase Attach "attach"
+creates(Attach, ParentEdge)
+condition NotSelf "not self"
+holds(NotSelf, ParentEdge.child_id != ParentEdge.parent_id)
+applies_to(NotSelf, Attach)
+"#;
+    for op in ["!=", "=="] {
+        let domain = functions_of(&src.replace("!=", op));
+        let attach = domain
+            .fns
+            .iter()
+            .find(|f| f.action == "Attach")
+            .unwrap_or_else(|| panic!("{:?}", domain.skipped));
+        let expr = &attach.conditions[0].expr;
+        let same = match expr {
+            ir::Expr::Not(inner) if op == "!=" => inner.as_ref(),
+            _ if op == "==" => expr,
+            _ => panic!("expected negated equality: {expr:?}"),
+        };
+        assert!(matches!(same, ir::Expr::KeyEq { child, parent, .. } if child != parent));
+    }
+}
+
 /// A `.none` condition ranges over a list of the related entity's rows, an input, and keeps
 /// those the key links.
 #[test]
