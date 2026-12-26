@@ -126,7 +126,8 @@ suffix `2`, `3`, and so on.
   `parse: (value: unknown) => Result<<Name>, InvalidValue>`, the only way to make one
   without a type assertion. `Money` and `Decimal` take decimal text
   (`-?[0-9]+(\.[0-9]+)?`), `Date` takes `YYYY-MM-DD`, and `DateTime` takes an ISO 8601 date
-  and time with a `Z` or an offset. The check is the shape, not the calendar.
+  and time with a `Z` or an offset. The check is the shape, not the calendar. The companions of
+  `Money`, `Decimal` and `DateTime` also have `compare: (a, b) => number`, the order by value.
 - **Id types.** `<Entity>Id` for each entity with a one-column primary key of a type other
   than `Enum` or a variation. It is the key column's type from the table under
   **Properties**, with `& { readonly __brand: "<Entity>Id" }`. For example, an `Int` key gives
@@ -236,7 +237,7 @@ in a state. `codegen_contract.rs` pins the declarations of both languages for th
 
 | Part | Rust | Go |
 |---|---|---|
-| Scalars | `Money` with `FromStr`, `TryFrom<String>`, `Display` and `as_str` | `type Money string` with `ParseMoney` and `Valid` |
+| Scalars | `Money` with `FromStr`, `TryFrom<String>`, `Display` and `as_str` | `type Money string` with `ParseMoney` and `Valid`; `Money`, `Decimal` and `DateTime` also have `Compare` |
 | `Int`, `String`, `Bool` | `i64`, `String`, `bool` | `int64`, `string`, `bool` |
 | `@null` | `Option<T>` | `*T` |
 | Ids | `OrderId` with `From<i64>` or `From<String>`, `FromStr`, `Display` and `get` | `type OrderId int64` or `string`, with `ParseOrderId` |
@@ -252,8 +253,10 @@ in a state. `codegen_contract.rs` pins the declarations of both languages for th
 - In Rust a column that is a keyword is a raw identifier (`r#type`), or takes a trailing `_`
   where Rust allows none (`self_`). In Go a column is a field or a method in PascalCase. A
   column named `kind` is `kind_` or `Kind_` in a state.
-- In Rust each covered type derives `Debug`, `Clone`, `PartialEq` and `Eq`; a scalar, an id and
-  a value set derive `Hash` too. A row with a marked column implements `Debug` instead of
+- In Rust each covered type implements `Debug`, `Clone`, `PartialEq` and `Eq`; a scalar, an id
+  and a value set implement `Hash` too. `Money`, `Decimal` and `DateTime` compare and hash by
+  value ([Comparing amounts and times](./codegen.md#comparing-amounts-and-times)); v6.0.0
+  compared their text. A row with a marked column implements `Debug` instead of
   deriving it, without the values. A later minor may derive more.
 - A state in Rust or Go is made only by a row's conversion or a transition function: its
   fields, and the Go methods that close an interface, are not part of the contract. A Go

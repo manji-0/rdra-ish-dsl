@@ -61,6 +61,47 @@ export type InvalidRow = Readonly<{ kind: "InvalidRow"; entity: string; column: 
 
 // ── Reading values from outside (private) ──
 
+/** The order of two instants: negative when `a` is before `b`, 0 when they are the same, positive when `a` is after. */
+function $compareDateTimes(a: DateTime, b: DateTime): number {
+  const [x, xf] = $instant(a);
+  const [y, yf] = $instant(b);
+  return x - y || (xf < yf ? -1 : xf > yf ? 1 : 0);
+}
+
+/** The seconds of a date and time on one scale for every offset, and the digits of its fraction without trailing zeros. */
+function $instant(text: string): readonly [number, string] {
+  const num = (from: number, to: number): number => globalThis.Number(text.slice(from, to));
+  const floor = globalThis.Math.floor;
+  const zone = text.slice(16).search(/[Z+-]/) + 16;
+  const [second = "", fraction = ""] = text.slice(17, zone).split(".");
+  const minutes = text[zone] === "Z" ? 0 : num(zone + 1, zone + 3) * 60 + num(zone + 4, zone + 6);
+  const offset = text[zone] === "-" ? -minutes : minutes;
+  // Days on the proleptic Gregorian calendar, with a year that starts in March.
+  const month = (num(5, 7) + 9) % 12;
+  const year = num(0, 4) + 400 - (month >= 10 ? 1 : 0);
+  const days = 365 * year + floor(year / 4) - floor(year / 100) + floor(year / 400) + floor((153 * month + 2) / 5) + num(8, 10);
+  return [((days * 24 + num(11, 13)) * 60 + num(14, 16) - offset) * 60 + globalThis.Number(second), fraction.replace(/0+$/, "")];
+}
+
+/** The order of two decimal texts by number: negative when `a` is less than `b`, 0 when they are equal, positive when `a` is more. */
+function $compareDecimals(a: string, b: string): number {
+  const [x, xWhole, xFraction] = $decimal(a);
+  const [y, yWhole, yFraction] = $decimal(b);
+  if (x !== y) return x - y;
+  const order = (p: string, q: string): number => (p < q ? -1 : p > q ? 1 : 0);
+  // Without leading zeros the longer whole part is the larger one.
+  const size = xWhole.length - yWhole.length || order(xWhole, yWhole) || order(xFraction, yFraction);
+  return size === 0 ? 0 : x * size;
+}
+
+/** The sign of a decimal text, and the digits of its whole part and of its fraction without the zeros that do not count. */
+function $decimal(text: string): readonly [number, string, string] {
+  const [digits = "", decimals = ""] = text.replace("-", "").split(".");
+  const whole = digits.replace(/^0+/, "");
+  const fraction = decimals.replace(/0+$/, "");
+  return [whole === "" && fraction === "" ? 0 : text.startsWith("-") ? -1 : 1, whole, fraction];
+}
+
 function $invalidValue(type: string, reason: string): Result<never, InvalidValue> {
   return { ok: false, error: { kind: "InvalidValue", type, reason } };
 }
@@ -91,20 +132,22 @@ function $column(entity: string, column: string, error: InvalidValue): Result<ne
 
 /** A monetary amount as decimal text, such as "1200.50". */
 export type Money = string & { readonly __brand: "Money" };
-/** Makes Money values: `is` tells whether a value is one, `parse` returns it or why it is not. */
+/** Makes Money values: `is` tells whether a value is one, `parse` returns it or why it is not. `compare` orders two by value, for `sort` or against 0: `<` and `===` compare the text. */
 export const Money = {
   is: (value: unknown): value is Money => typeof value === "string" && /^-?[0-9]+(\.[0-9]+)?$/.test(value),
   parse: (value: unknown): Result<Money, InvalidValue> =>
     Money.is(value) ? { ok: true, value } : $invalidValue("Money", "not decimal text such as \"1200.50\""),
+  compare: (a: Money, b: Money): number => $compareDecimals(a, b),
 } as const;
 
 /** A decimal number as text, such as "0.3". */
 export type Decimal = string & { readonly __brand: "Decimal" };
-/** Makes Decimal values: `is` tells whether a value is one, `parse` returns it or why it is not. */
+/** Makes Decimal values: `is` tells whether a value is one, `parse` returns it or why it is not. `compare` orders two by value, for `sort` or against 0: `<` and `===` compare the text. */
 export const Decimal = {
   is: (value: unknown): value is Decimal => typeof value === "string" && /^-?[0-9]+(\.[0-9]+)?$/.test(value),
   parse: (value: unknown): Result<Decimal, InvalidValue> =>
     Decimal.is(value) ? { ok: true, value } : $invalidValue("Decimal", "not decimal text such as \"1200.50\""),
+  compare: (a: Decimal, b: Decimal): number => $compareDecimals(a, b),
 } as const;
 
 /** A date in ISO 8601, such as "2026-11-07". */
@@ -118,11 +161,12 @@ export const Date = {
 
 /** A date and time in ISO 8601 with offset, such as "2026-11-07T09:00:00+09:00". */
 export type DateTime = string & { readonly __brand: "DateTime" };
-/** Makes DateTime values: `is` tells whether a value is one, `parse` returns it or why it is not. */
+/** Makes DateTime values: `is` tells whether a value is one, `parse` returns it or why it is not. `compare` orders two by value, for `sort` or against 0: `<` and `===` compare the text. */
 export const DateTime = {
   is: (value: unknown): value is DateTime => typeof value === "string" && /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(:[0-9]{2}(\.[0-9]+)?)?(Z|[+-][0-9]{2}:[0-9]{2})$/.test(value),
   parse: (value: unknown): Result<DateTime, InvalidValue> =>
     DateTime.is(value) ? { ok: true, value } : $invalidValue("DateTime", "not a date and time with an offset such as \"2026-11-07T09:00:00+09:00\""),
+  compare: (a: DateTime, b: DateTime): number => $compareDateTimes(a, b),
 } as const;
 
 // ── Ids ──

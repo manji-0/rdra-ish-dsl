@@ -53,6 +53,12 @@ func (v Money) Valid() bool {
 	return isDecimalText(string(v))
 }
 
+// Compare orders two Money values by number: negative when v comes before other, 0 when they
+// are equal, positive when v comes after. The operators < and == compare the text.
+func (v Money) Compare(other Money) int {
+	return compareDecimals(string(v), string(other))
+}
+
 // Decimal is a decimal number as text, such as "0.3".
 // ParseDecimal makes one from text and checks its shape: decimal text, -?[0-9]+(.[0-9]+)?.
 type Decimal string
@@ -68,6 +74,12 @@ func ParseDecimal(s string) (Decimal, error) {
 // Valid reports whether v has the shape ParseDecimal takes.
 func (v Decimal) Valid() bool {
 	return isDecimalText(string(v))
+}
+
+// Compare orders two Decimal values by number: negative when v comes before other, 0 when they
+// are equal, positive when v comes after. The operators < and == compare the text.
+func (v Decimal) Compare(other Decimal) int {
+	return compareDecimals(string(v), string(other))
 }
 
 // Date is a date in ISO 8601, such as "2026-11-07".
@@ -102,6 +114,12 @@ func ParseDateTime(s string) (DateTime, error) {
 // Valid reports whether v has the shape ParseDateTime takes.
 func (v DateTime) Valid() bool {
 	return isDateTimeText(string(v))
+}
+
+// Compare orders two DateTime values by instant: negative when v comes before other, 0 when they
+// are equal, positive when v comes after. The operators < and == compare the text.
+func (v DateTime) Compare(other DateTime) int {
+	return compareDateTimes(v, other)
 }
 
 // InvalidValue reports text that is no value of a type: a value set's, or a scalar's shape.
@@ -2387,6 +2405,110 @@ func isDateTimeText(s string) bool {
 }
 
 func ptrTo[T any](v T) *T { return &v }
+
+// compareDateTimes returns a negative number when a is before b, 0 when they are the same
+// instant, and a positive number when a is after b.
+func compareDateTimes(a, b DateTime) int {
+	as, af := instantOf(string(a))
+	bs, bf := instantOf(string(b))
+	switch {
+	case as < bs || (as == bs && af < bf):
+		return -1
+	case as == bs && af == bf:
+		return 0
+	}
+	return 1
+}
+
+// instantOf returns the seconds of a DateTime's text on one scale for every offset, and the
+// digits of its fraction without trailing zeros.
+func instantOf(s string) (int64, string) {
+	num := func(from, to int) int64 {
+		var n int64
+		for i := from; i < to && i < len(s); i++ {
+			n = n*10 + int64(s[i]-'0')
+		}
+		return n
+	}
+	var second int64
+	fraction := ""
+	at := 16
+	if at < len(s) && s[at] == ':' {
+		second = num(17, 19)
+		at = 19
+	}
+	if at < len(s) && s[at] == '.' {
+		end := at + 1
+		for end < len(s) && s[end] >= '0' && s[end] <= '9' {
+			end++
+		}
+		fraction = s[at+1 : end]
+		for fraction != "" && fraction[len(fraction)-1] == '0' {
+			fraction = fraction[:len(fraction)-1]
+		}
+		at = end
+	}
+	var offset int64
+	if at < len(s) && s[at] != 'Z' {
+		offset = num(at+1, at+3)*60 + num(at+4, at+6)
+		if s[at] == '-' {
+			offset = -offset
+		}
+	}
+	// Days on the proleptic Gregorian calendar, with a year that starts in March.
+	year, month := num(0, 4)+400, (num(5, 7)+9)%12
+	if month >= 10 {
+		year--
+	}
+	days := 365*year + year/4 - year/100 + year/400 + (153*month+2)/5 + num(8, 10)
+	return ((days*24+num(11, 13))*60+num(14, 16)-offset)*60 + second, fraction
+}
+
+// compareDecimals returns -1 when the number a writes is less than b's, 0 when they are equal,
+// and 1 when it is more.
+func compareDecimals(a, b string) int {
+	as, aw, af := decimalOf(a)
+	bs, bw, bf := decimalOf(b)
+	switch {
+	case as != bs:
+		if as < bs {
+			return -1
+		}
+		return 1
+	case aw == bw && af == bf:
+		return 0
+	// Without leading zeros the longer whole part is the larger one.
+	case len(aw) < len(bw) || (len(aw) == len(bw) && (aw < bw || (aw == bw && af < bf))):
+		return -as
+	}
+	return as
+}
+
+// decimalOf returns the sign of a decimal text, and the digits of its whole part and of its
+// fraction without the zeros that do not count.
+func decimalOf(s string) (int, string, string) {
+	sign := 1
+	if s != "" && s[0] == '-' {
+		sign, s = -1, s[1:]
+	}
+	whole, fraction := s, ""
+	for i := 0; i < len(s); i++ {
+		if s[i] == '.' {
+			whole, fraction = s[:i], s[i+1:]
+			break
+		}
+	}
+	for whole != "" && whole[0] == '0' {
+		whole = whole[1:]
+	}
+	for fraction != "" && fraction[len(fraction)-1] == '0' {
+		fraction = fraction[:len(fraction)-1]
+	}
+	if whole == "" && fraction == "" {
+		sign = 0
+	}
+	return sign, whole, fraction
+}
 
 // ── Contracts: one per use case, which the service implements ──
 

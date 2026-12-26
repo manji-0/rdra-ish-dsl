@@ -612,6 +612,16 @@ fn print_scalars(out: &mut String) {
             "// Valid reports whether v has the shape Parse{name} takes.\nfunc (v {name}) Valid() bool {{\n\treturn {}(string(v))\n}}\n\n",
             shape_check(s)
         ));
+        let (compare, by) = match s {
+            Scalar::Money | Scalar::Decimal => {
+                ("compareDecimals(string(v), string(other))", "number")
+            }
+            Scalar::DateTime => ("compareDateTimes(v, other)", "instant"),
+            _ => continue,
+        };
+        out.push_str(&format!(
+            "// Compare orders two {name} values by {by}: negative when v comes before other, 0 when they\n// are equal, positive when v comes after. The operators < and == compare the text.\nfunc (v {name}) Compare(other {name}) int {{\n\treturn {compare}\n}}\n\n"
+        ));
     }
     out.push_str("// InvalidValue reports text that is no value of a type: a value set's, or a scalar's shape.\n");
     out.push_str(&struct_decl(
@@ -2203,6 +2213,55 @@ func instantOf(s string) (int64, string) {
 
 "#;
 
+/// The order of two decimal texts by the number each writes.
+const COMPARE_DECIMALS: &str = r#"// compareDecimals returns -1 when the number a writes is less than b's, 0 when they are equal,
+// and 1 when it is more.
+func compareDecimals(a, b string) int {
+	as, aw, af := decimalOf(a)
+	bs, bw, bf := decimalOf(b)
+	switch {
+	case as != bs:
+		if as < bs {
+			return -1
+		}
+		return 1
+	case aw == bw && af == bf:
+		return 0
+	// Without leading zeros the longer whole part is the larger one.
+	case len(aw) < len(bw) || (len(aw) == len(bw) && (aw < bw || (aw == bw && af < bf))):
+		return -as
+	}
+	return as
+}
+
+// decimalOf returns the sign of a decimal text, and the digits of its whole part and of its
+// fraction without the zeros that do not count.
+func decimalOf(s string) (int, string, string) {
+	sign := 1
+	if s != "" && s[0] == '-' {
+		sign, s = -1, s[1:]
+	}
+	whole, fraction := s, ""
+	for i := 0; i < len(s); i++ {
+		if s[i] == '.' {
+			whole, fraction = s[:i], s[i+1:]
+			break
+		}
+	}
+	for whole != "" && whole[0] == '0' {
+		whole = whole[1:]
+	}
+	for fraction != "" && fraction[len(fraction)-1] == '0' {
+		fraction = fraction[:len(fraction)-1]
+	}
+	if whole == "" && fraction == "" {
+		sign = 0
+	}
+	return sign, whole, fraction
+}
+
+"#;
+
 pub(super) fn print_helpers(out: &mut String) {
     out.push_str("// ── Helpers ──\n\n");
     out.push_str("func isDigits(s string) bool {\n\tif s == \"\" {\n\t\treturn false\n\t}\n\tfor i := 0; i < len(s); i++ {\n\t\tif s[i] < '0' || s[i] > '9' {\n\t\t\treturn false\n\t\t}\n\t}\n\treturn true\n}\n\n");
@@ -2220,6 +2279,7 @@ pub(super) fn print_helpers(out: &mut String) {
         ("anyOf", "// anyOf reports whether some row of rows makes p hold.\nfunc anyOf[T any](rows []T, p func(T) bool) bool {\n\tfor _, r := range rows {\n\t\tif p(r) {\n\t\t\treturn true\n\t\t}\n\t}\n\treturn false\n}\n\n"),
         ("allOf", "// allOf reports whether every row of rows makes p hold.\nfunc allOf[T any](rows []T, p func(T) bool) bool {\n\tfor _, r := range rows {\n\t\tif !p(r) {\n\t\t\treturn false\n\t\t}\n\t}\n\treturn true\n}\n\n"),
         ("compareDateTimes", COMPARE_DATE_TIMES),
+        ("compareDecimals", COMPARE_DECIMALS),
         ("countOf", "// countOf counts the rows of rows that make p hold.\nfunc countOf[T any](rows []T, p func(T) bool) int {\n\tn := 0\n\tfor _, r := range rows {\n\t\tif p(r) {\n\t\t\tn++\n\t\t}\n\t}\n\treturn n\n}\n\n"),
     ];
     for (name, text) in helpers {

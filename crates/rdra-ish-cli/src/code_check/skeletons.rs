@@ -212,6 +212,26 @@ pub(super) fn once(t: &Target<'_>) -> Vec<(PathBuf, Skeleton)> {
     all(t).into_iter().filter(|(_, s)| !s.generated).collect()
 }
 
+/// The line of the coverage statement on the values functions: a trace holds the values of its
+/// calls, so a wrong function passes a run. `None` when the model leaves no value open.
+pub(super) fn not_run(t: &Target<'_>) -> Option<String> {
+    let names: Vec<String> = (once(t).into_iter())
+        .filter(|(_, s)| s.values)
+        .map(|(_, s)| s.subject)
+        .collect();
+    let (functions, one) = match names.len() {
+        0 => return None,
+        1 => ("function", "it"),
+        _ => ("functions", "one"),
+    };
+    Some(format!(
+        "  not run: {} hand-written values {functions} ({}): the traces give the values themselves, so {one} may compute a wrong value and pass; test {} in the service",
+        names.len(),
+        names.join(", "),
+        if names.len() == 1 { "it" } else { "them" }
+    ))
+}
+
 /// The files beside them that are written on every run, stamped.
 pub(super) fn generated(t: &Target<'_>) -> Vec<(PathBuf, String)> {
     all(t)

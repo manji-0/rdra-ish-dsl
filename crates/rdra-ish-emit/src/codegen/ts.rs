@@ -347,8 +347,9 @@ pub(super) fn binding(name: String) -> String {
 /// What a parser holds the column `wire` by: `$` and the name, with a trailing `_` where a
 /// helper of the module has the name.
 fn column_var(wire: &str) -> String {
-    const HELPERS: [&str; 8] = [
+    const HELPERS: [&str; 9] = [
         "compareDateTimes",
+        "compareDecimals",
         "invalidValue",
         "isObject",
         "int",
@@ -485,10 +486,33 @@ function $instant(text: string): readonly [number, string] {
 
 "#;
 
+/// The order of two decimal texts by the number each writes.
+const COMPARE_DECIMALS: &str = r#"/** The order of two decimal texts by number: negative when `a` is less than `b`, 0 when they are equal, positive when `a` is more. */
+function $compareDecimals(a: string, b: string): number {
+  const [x, xWhole, xFraction] = $decimal(a);
+  const [y, yWhole, yFraction] = $decimal(b);
+  if (x !== y) return x - y;
+  const order = (p: string, q: string): number => (p < q ? -1 : p > q ? 1 : 0);
+  // Without leading zeros the longer whole part is the larger one.
+  const size = xWhole.length - yWhole.length || order(xWhole, yWhole) || order(xFraction, yFraction);
+  return size === 0 ? 0 : x * size;
+}
+
+/** The sign of a decimal text, and the digits of its whole part and of its fraction without the zeros that do not count. */
+function $decimal(text: string): readonly [number, string, string] {
+  const [digits = "", decimals = ""] = text.replace("-", "").split(".");
+  const whole = digits.replace(/^0+/, "");
+  const fraction = decimals.replace(/0+$/, "");
+  return [whole === "" && fraction === "" ? 0 : text.startsWith("-") ? -1 : 1, whole, fraction];
+}
+
+"#;
+
 /// The private helpers `body` uses, so a strict `noUnusedLocals` build has none unused.
 fn helpers(body: &str) -> String {
-    const HELPERS: [(&str, &str); 8] = [
+    const HELPERS: [(&str, &str); 9] = [
         ("$compareDateTimes", COMPARE_DATE_TIMES),
+        ("$compareDecimals", COMPARE_DECIMALS),
         (
             "$invalidValue",
             "function $invalidValue(type: string, reason: string): Result<never, InvalidValue> {\n  return { ok: false, error: { kind: \"InvalidValue\", type, reason } };\n}\n\n",
@@ -570,9 +594,14 @@ fn is_scalar(s: Scalar, value: &str) -> String {
 }
 
 /// A companion object with `is` and `parse` for the branded type `name`.
-fn branded_companion(name: &str, test: &str, reason: &str) -> String {
+/// `compare` is the helper that orders two of them, for a type whose text orders otherwise.
+fn branded_companion(name: &str, test: &str, reason: &str, compare: Option<&str>) -> String {
     let mut out = doc1(&format!(
-        "Makes {name} values: `is` tells whether a value is one, `parse` returns it or why it is not."
+        "Makes {name} values: `is` tells whether a value is one, `parse` returns it or why it is not.{}",
+        match compare {
+            Some(_) => " `compare` orders two by value, for `sort` or against 0: `<` and `===` compare the text.",
+            None => "",
+        }
     ));
     out.push_str(&format!("export const {name} = {{\n"));
     out.push_str(&format!(
@@ -582,6 +611,11 @@ fn branded_companion(name: &str, test: &str, reason: &str) -> String {
         "  parse: (value: unknown): Result<{name}, InvalidValue> =>\n    {name}.is(value) ? {{ ok: true, value }} : $invalidValue({}, \"{reason}\"),\n",
         string_literal(name)
     ));
+    if let Some(compare) = compare {
+        out.push_str(&format!(
+            "  compare: (a: {name}, b: {name}): number => {compare}(a, b),\n"
+        ));
+    }
     out.push_str("} as const;\n\n");
     out
 }
@@ -616,6 +650,11 @@ fn print_scalars(domain: &DomainModel, out: &mut String) {
             s.name(),
             &format!("typeof value === \"string\" && {pattern}.test(value)"),
             reason,
+            match s {
+                Scalar::Money | Scalar::Decimal => Some("$compareDecimals"),
+                Scalar::DateTime => Some("$compareDateTimes"),
+                _ => None,
+            },
         ));
     }
 
@@ -643,6 +682,7 @@ fn print_scalars(domain: &DomainModel, out: &mut String) {
             &id.name,
             &is_scalar(id.repr, "value"),
             &reason,
+            None,
         ));
     }
 

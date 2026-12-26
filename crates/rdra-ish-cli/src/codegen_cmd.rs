@@ -20,7 +20,7 @@ use rdra_ish_core::project::{CodeTarget, Manifest, StoreKind};
 use rdra_ish_core::{format_location, ResolvedProgram, SemanticModel};
 use rdra_ish_emit::codegen::conformance::replay::{Replayed, Verdict};
 use rdra_ish_emit::codegen::conformance::{Traces, DEFAULT_STATES};
-use rdra_ish_emit::codegen::ir::DomainModel;
+use rdra_ish_emit::codegen::ir::{DomainModel, Lit};
 use rdra_ish_emit::codegen::skeleton::Stores;
 use rdra_ish_emit::codegen::{
     generate_all, generate_json, Ceilings, CheckStatus, CodegenError, JsonSlice, Lang, Options,
@@ -185,6 +185,7 @@ pub fn run_codegen(args: CodegenArgs<'_>) -> Result<()> {
     };
     let generated = generate(&loaded, &request)?;
     warn_unchanged(&generated);
+    warn_unstated(&generated);
     if let Some(path) = args.check_file {
         let mut same = check_code(path, &generated.code, &generated.model_hash, COMMAND_LINE)?;
         if let (Some((traces, _)), Some((tpath, _))) = (&generated.traces, args.conformance) {
@@ -742,6 +743,7 @@ fn write_configured(loaded: &Loaded, inputs: &[PathBuf], probe_only: bool) -> Re
         if nth == 0 {
             // Every language's functions write the same rows.
             warn_unchanged(&generated);
+            warn_unstated(&generated);
         }
         let dir = manifest.dir();
         if !probe_only {
@@ -871,6 +873,32 @@ fn warn_unchanged(generated: &Generated) {
     for (usecase, entity) in found.into_iter().flatten() {
         eprintln!(
             "warning: `{usecase}` updates `{entity}` but changes no column of it: write `chooses({usecase}, {entity}.<column>)` for a value the caller gives, or `sets(..)` for one the model fixes"
+        );
+    }
+}
+
+/// Says on stderr which columns no line of the model gives a value: the generated code takes no
+/// input for one, so it holds the same in every row.
+fn warn_unstated(generated: &Generated) {
+    for c in generated.domain.iter().flat_map(|d| &d.unstated) {
+        let (value, or) = match &c.value {
+            None => ("null".to_string(), String::new()),
+            Some(lit) => {
+                let value = match lit {
+                    Lit::Bool(b) => b.to_string(),
+                    Lit::Int(n) => n.to_string(),
+                    Lit::Enum { value, .. } => value.wire.clone(),
+                };
+                let or = format!(", or `@default({value})` on the column if that is meant");
+                (value, or)
+            }
+        };
+        let creators: Vec<String> = c.usecases.iter().map(|u| format!("`{u}`")).collect();
+        eprintln!(
+            "warning: `{0}.{1}` is {value} in every row, since no use case writes it (created by {2}): write `chooses(<UseCase>, {0}.{1})` where the caller gives the value{or}",
+            c.entity,
+            c.column,
+            creators.join(", ")
         );
     }
 }

@@ -51,9 +51,7 @@ pub(super) fn print(
         out.push_str(SENSITIVE_TYPE);
     }
 
-    if domain.compares_date_times() {
-        out.push_str(COMPARE_DATE_TIMES);
-    }
+    out.push_str(ORDER_OF_SCALARS);
 
     let ceilings = domain.ceilings();
     if !ceilings.is_empty() {
@@ -233,10 +231,29 @@ fn rdra_is_date_time(text: &str) -> bool {{
     ));
 }
 
-/// The order of two DateTimes by instant: their texts have offsets.
-const COMPARE_DATE_TIMES: &str = r#"/// The order of two instants: `a` is `Less` when it is before `b`.
-fn rdra_compare_date_times(a: &DateTime, b: &DateTime) -> ::core::cmp::Ordering {
-    rdra_instant(a.as_str()).cmp(&rdra_instant(b.as_str()))
+/// What `Money`, `Decimal` and `DateTime` are compared and hashed by: the value, since several
+/// texts write one value and the order of the texts is not the order of the values.
+const ORDER_OF_SCALARS: &str = r#"/// The order of two decimal texts by the number each writes.
+fn rdra_compare_decimals(a: &str, b: &str) -> ::core::cmp::Ordering {
+    let ((a_minus, a_whole, a_fraction), (b_minus, b_whole, b_fraction)) = (rdra_decimal(a), rdra_decimal(b));
+    // Without leading zeros the longer whole part is the larger one.
+    let size = ::core::cmp::Ord::cmp(&(a_whole.len(), a_whole, a_fraction), &(b_whole.len(), b_whole, b_fraction));
+    match (a_minus, b_minus) {
+        (false, false) => size,
+        (true, true) => size.reverse(),
+        (true, false) => ::core::cmp::Ordering::Less,
+        (false, true) => ::core::cmp::Ordering::Greater,
+    }
+}
+
+/// Whether a decimal is below zero, and the digits of its whole part and of its fraction
+/// without the zeros that do not count: `-0` and `0.00` are both zero.
+fn rdra_decimal(text: &str) -> (bool, &str, &str) {
+    let digits = text.trim_start_matches('-');
+    let (whole, fraction) = digits.split_once('.').unwrap_or((digits, ""));
+    let (whole, fraction) = (whole.trim_start_matches('0'), fraction.trim_end_matches('0'));
+    let zero = whole.is_empty() && fraction.is_empty();
+    (text.starts_with('-') && !zero, whole, fraction)
 }
 
 /// The seconds of a date and time on one scale for every offset, and the digits of its fraction
@@ -271,15 +288,43 @@ fn print_scalar(scalar: Scalar, serde: bool, out: &mut String) {
         ),
     };
     let name = scalar.name();
+    let compared = match scalar {
+        Scalar::Money | Scalar::Decimal => Some(
+            "Compared by the number and not by the text: `9` is less than `10`, and `1.0` equals `1.00`.",
+        ),
+        Scalar::DateTime => Some(
+            "Compared by the instant and not by the text: `09:00:00+09:00` equals `00:00:00Z` of the same day.",
+        ),
+        _ => None,
+    };
     out.push_str(&doc(
         &[
             scalar.default_doc().to_string(),
             format!("Made only by `TryFrom<String>` and `FromStr`, which take {shape} and refuse other text with [`InvalidValue`]."),
-        ],
+        ]
+        .into_iter()
+        .chain(compared.map(str::to_string))
+        .collect::<Vec<_>>(),
         "",
     ));
+    // What the type is hashed by, and its order: a date's text already orders as its days do.
+    let by_value = match scalar {
+        Scalar::Money | Scalar::Decimal => Some((
+            "rdra_decimal(&self.0)",
+            "rdra_compare_decimals(&self.0, &other.0)",
+        )),
+        Scalar::DateTime => Some((
+            "rdra_instant(&self.0)",
+            "::core::cmp::Ord::cmp(&rdra_instant(&self.0), &rdra_instant(&other.0))",
+        )),
+        _ => None,
+    };
     out.push_str(&derive(
-        "Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord",
+        if by_value.is_some() {
+            "Debug, Clone"
+        } else {
+            "Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord"
+        },
         serde,
     ));
     if serde {
@@ -324,6 +369,37 @@ impl {FMT}::Display for {name} {{
 
 "#
     ));
+    if let Some((key, order)) = by_value {
+        out.push_str(&format!(
+            r#"impl ::core::cmp::PartialEq for {name} {{
+    fn eq(&self, other: &Self) -> bool {{
+        ::core::cmp::Ord::cmp(self, other).is_eq()
+    }}
+}}
+
+impl ::core::cmp::Eq for {name} {{}}
+
+impl ::core::cmp::PartialOrd for {name} {{
+    fn partial_cmp(&self, other: &Self) -> {OPTION}<::core::cmp::Ordering> {{
+        {OPTION}::Some(::core::cmp::Ord::cmp(self, other))
+    }}
+}}
+
+impl ::core::cmp::Ord for {name} {{
+    fn cmp(&self, other: &Self) -> ::core::cmp::Ordering {{
+        {order}
+    }}
+}}
+
+impl ::core::hash::Hash for {name} {{
+    fn hash<H: ::core::hash::Hasher>(&self, state: &mut H) {{
+        ::core::hash::Hash::hash(&{key}, state);
+    }}
+}}
+
+"#
+        ));
+    }
 }
 
 /// The id of a key over several columns: a struct of them.
@@ -2037,21 +2113,8 @@ fn expr(
             let time_ref = option_ref(&time, wrapped);
             // `t` is a reference: a closure's, or what `expose()` returns.
             let holds = |t: &str, by_ref: bool| {
-                if left.is_date_time() {
-                    let borrow = if by_ref { "" } else { "&" };
-                    let is = match op {
-                        CmpOp::Eq => "is_eq",
-                        CmpOp::Ne => "is_ne",
-                        CmpOp::Lt => "is_lt",
-                        CmpOp::Le => "is_le",
-                        CmpOp::Gt => "is_gt",
-                        CmpOp::Ge => "is_ge",
-                    };
-                    format!("rdra_compare_date_times({borrow}{t}, &{now}).{is}()")
-                } else {
-                    let deref = if by_ref { "*" } else { "" };
-                    format!("{deref}{t} {} {now}", op.symbol())
-                }
+                let deref = if by_ref { "*" } else { "" };
+                format!("{deref}{t} {} {now}", op.symbol())
             };
             match (nullable, op) {
                 (false, _) if wrapped => holds(&format!("{time}.expose()"), true),

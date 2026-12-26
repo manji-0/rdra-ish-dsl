@@ -11,7 +11,7 @@ impl ::core::fmt::Display for InvalidValue {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result
 }
 impl ::std::error::Error for InvalidValue {}
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone)]
 pub struct Money(::std::string::String);
 impl Money {
     pub fn as_str(&self) -> &str
@@ -27,7 +27,20 @@ impl ::core::str::FromStr for Money {
 impl ::core::fmt::Display for Money {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result
 }
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+impl ::core::cmp::PartialEq for Money {
+    fn eq(&self, other: &Self) -> bool
+}
+impl ::core::cmp::Eq for Money {}
+impl ::core::cmp::PartialOrd for Money {
+    fn partial_cmp(&self, other: &Self) -> ::core::option::Option<::core::cmp::Ordering>
+}
+impl ::core::cmp::Ord for Money {
+    fn cmp(&self, other: &Self) -> ::core::cmp::Ordering
+}
+impl ::core::hash::Hash for Money {
+    fn hash<H: ::core::hash::Hasher>(&self, state: &mut H)
+}
+#[derive(Debug, Clone)]
 pub struct Decimal(::std::string::String);
 impl Decimal {
     pub fn as_str(&self) -> &str
@@ -42,6 +55,19 @@ impl ::core::str::FromStr for Decimal {
 }
 impl ::core::fmt::Display for Decimal {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result
+}
+impl ::core::cmp::PartialEq for Decimal {
+    fn eq(&self, other: &Self) -> bool
+}
+impl ::core::cmp::Eq for Decimal {}
+impl ::core::cmp::PartialOrd for Decimal {
+    fn partial_cmp(&self, other: &Self) -> ::core::option::Option<::core::cmp::Ordering>
+}
+impl ::core::cmp::Ord for Decimal {
+    fn cmp(&self, other: &Self) -> ::core::cmp::Ordering
+}
+impl ::core::hash::Hash for Decimal {
+    fn hash<H: ::core::hash::Hasher>(&self, state: &mut H)
 }
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Date(::std::string::String);
@@ -59,7 +85,7 @@ impl ::core::str::FromStr for Date {
 impl ::core::fmt::Display for Date {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result
 }
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone)]
 pub struct DateTime(::std::string::String);
 impl DateTime {
     pub fn as_str(&self) -> &str
@@ -74,6 +100,19 @@ impl ::core::str::FromStr for DateTime {
 }
 impl ::core::fmt::Display for DateTime {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result
+}
+impl ::core::cmp::PartialEq for DateTime {
+    fn eq(&self, other: &Self) -> bool
+}
+impl ::core::cmp::Eq for DateTime {}
+impl ::core::cmp::PartialOrd for DateTime {
+    fn partial_cmp(&self, other: &Self) -> ::core::option::Option<::core::cmp::Ordering>
+}
+impl ::core::cmp::Ord for DateTime {
+    fn cmp(&self, other: &Self) -> ::core::cmp::Ordering
+}
+impl ::core::hash::Hash for DateTime {
+    fn hash<H: ::core::hash::Hasher>(&self, state: &mut H)
 }
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct CustomerId(::std::string::String);

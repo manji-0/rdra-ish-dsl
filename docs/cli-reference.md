@@ -1150,6 +1150,14 @@ store by itself: it stores, reads, looks up, updates and deletes rows of the ent
 database and compares. A pass prints `stores: each tried by itself`. The traces alone pass a
 lookup that loses rows no trace depends on.
 
+No run calls your values functions. A trace holds the values of its calls, so a function that
+adds to the stock where it should subtract passes. The coverage statement names them after the
+stores, and the service's own tests are what checks them:
+
+```
+  not run: 2 hand-written values functions (Pay, Ship2): the traces give the values themselves, so one may compute a wrong value and pass; test them in the service
+```
+
 A row that an earlier step of a split use case deleted cannot be loaded by a later step that
 names it, and `execute<UseCase>` answers `NotFound` there.
 

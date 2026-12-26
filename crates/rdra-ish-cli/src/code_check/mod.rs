@@ -417,6 +417,7 @@ fn run_step(backend: &dyn Backend, t: &Target<'_>) -> Option<Result<Stepped>> {
                     } else {
                         "  stores: not tried by themselves: the run printed no result of it".to_string()
                     });
+                    lines.extend(skeletons::not_run(t));
                 }
             }
             return Ok((found, lines));
