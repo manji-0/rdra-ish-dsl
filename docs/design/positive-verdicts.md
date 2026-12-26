@@ -113,7 +113,7 @@ covers, and the cones `Shared::decide_on` decides.
   inclusion (fact 6), anything about a proof (facts 7 to 9), a run a cap stopped, or a run
   past its own cap.
 - **Cost and cap.** One more expansion of every stored state, run on the helpers the
-  process-wide BFS budget has left (`parallel::Helpers`). It also needs a second, unpacked
+  process-wide BFS budget has left, or gets back while the check runs (`parallel::with_helpers`). It also needs a second, unpacked
   copy of the states in a hash set, about `width + 20` bytes a state, which the memory limit
   does not count. Each recomputed move count so far equals the run's own (`moves`). The
   check is skipped past `CLOSURE_STATES` (2^20) stored states or `CLOSURE_MOVES` (2^24)

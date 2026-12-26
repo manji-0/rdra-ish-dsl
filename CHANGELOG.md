@@ -27,6 +27,9 @@
   `Read`), which loads the row without the lock of a write. A store written by hand needs no change:
   without it, `load` runs.
 
+- The closure check in `verify` picks up threads that other runs give back while it works. It used
+  to stay on the threads it found when it started (#993).
+
 ### Fixed
 
 - The traces of `codegen --conformance` no longer ask a service to refuse a commit that creates a
