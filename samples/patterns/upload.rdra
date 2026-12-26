@@ -1,0 +1,75 @@
+// Direct upload to an object store: a file is requested, confirmed, and then attached to one of two
+// kinds of parent; a sweep removes the ones nobody attached.
+// expect check: ok
+// expect verify: ok
+
+entity File "File" {
+  id: Int @pk @generated(identity)
+  object_key: String @unique
+  status: Enum(pending, uploaded, attached, swept) @default(pending) @end(attached, swept)
+  size: Int @null
+}
+
+entity Post "Post" {
+  id: Int @pk @generated(identity)
+  body: String
+}
+
+entity Message "Message" {
+  id: Int @pk @generated(identity)
+  body: String
+}
+
+entity Attachment "Attachment" {
+  id: Int @pk @generated(identity)
+  post_id: Int @null
+  message_id: Int @null
+  target: Enum(post, message) @check((((target == post) and (post_id == present)) and (message_id == null)) or (((target == message) and (message_id == present)) and (post_id == null)))
+}
+
+relate(Attachment, File, 1:1)
+relate(Attachment, Post, N:1).optional().key(post_id)
+relate(Attachment, Message, N:1).optional().key(message_id)
+
+buc BucFile "File"
+actor User "User"
+timer Sweeper "Sweeper"
+usecase WritePost "Post"
+usecase SendMessage "Message"
+usecase RequestUpload "Request"
+usecase ConfirmUpload "Confirm"
+usecase AttachToPost "Attach to a post"
+usecase AttachToMessage "Attach to a message"
+usecase SweepOrphans "Sweep"
+
+contains(BucFile, WritePost)
+contains(BucFile, SendMessage)
+contains(BucFile, RequestUpload)
+contains(BucFile, ConfirmUpload)
+contains(BucFile, AttachToPost)
+contains(BucFile, AttachToMessage)
+contains(BucFile, SweepOrphans)
+performs(User, WritePost)
+performs(User, SendMessage)
+performs(User, RequestUpload)
+performs(User, ConfirmUpload)
+performs(User, AttachToPost)
+performs(User, AttachToMessage)
+triggers(Sweeper, SweepOrphans)
+
+creates(WritePost, Post)
+creates(SendMessage, Message)
+creates(RequestUpload, File)
+transitions(ConfirmUpload, File.status, pending -> uploaded)
+sets(ConfirmUpload, File.size == present)
+transitions(AttachToPost, File.status, uploaded -> attached)
+creates(AttachToPost, Attachment)
+sets(AttachToPost, Attachment.target == post)
+updates(AttachToPost, Post)
+transitions(AttachToMessage, File.status, uploaded -> attached)
+creates(AttachToMessage, Attachment)
+sets(AttachToMessage, Attachment.target == message)
+updates(AttachToMessage, Message)
+transitions(SweepOrphans, File.status, (pending, uploaded) -> swept)
+
+invariant(File).when(status == attached).has(Attachment)

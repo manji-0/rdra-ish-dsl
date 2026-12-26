@@ -1,0 +1,57 @@
+// Fan-out and fan-in: an import creates its chunks in one call (`.many()`), workers finish them in
+// any order, and the import ends only when no chunk is waiting.
+// expect check: ok
+// expect verify: ok
+
+entity Import "Import" {
+  id: Int @pk @generated(identity)
+  status: Enum(running, succeeded, partly_failed) @default(running) @end(succeeded, partly_failed)
+}
+
+entity Chunk "Chunk" {
+  id: Int @pk @generated(identity)
+  status: Enum(waiting, ok, failed) @default(waiting) @end(ok, failed)
+}
+
+relate(Chunk, Import, N:1)
+
+buc BucImport "Import"
+actor Operator "Operator"
+timer Tick "Worker"
+usecase StartImport "Start"
+usecase PassChunk "Ok"
+usecase FailChunk "Failed"
+usecase FinishOk "Finish"
+usecase FinishFailed "Finish with failures"
+
+contains(BucImport, StartImport)
+contains(BucImport, PassChunk)
+contains(BucImport, FailChunk)
+contains(BucImport, FinishOk)
+contains(BucImport, FinishFailed)
+performs(Operator, StartImport)
+triggers(Tick, PassChunk)
+triggers(Tick, FailChunk)
+triggers(Tick, FinishOk)
+triggers(Tick, FinishFailed)
+
+creates(StartImport, Import)
+creates(StartImport, Chunk).many()
+transitions(PassChunk, Chunk.status, waiting -> ok)
+transitions(FailChunk, Chunk.status, waiting -> failed)
+transitions(FinishOk, Import.status, running -> succeeded)
+condition AllOk "All ok"
+holds(AllOk, Import.status == running).none(Chunk.status in (waiting, failed))
+applies_to(AllOk, FinishOk)
+transitions(FinishFailed, Import.status, running -> partly_failed)
+condition DoneSomeFailed "Done, some failed"
+holds(DoneSomeFailed, Import.status == running).none(Chunk.status == waiting)
+applies_to(DoneSomeFailed, FinishFailed)
+condition SomeFailed "Some failed"
+holds(SomeFailed, Import.status == running).has(Chunk.status == failed)
+applies_to(SomeFailed, FinishFailed)
+
+invariant(Import).when(status == succeeded).none(Chunk.status in (waiting, failed))
+
+property ImportEnds "ends"
+  leads_to(Import.status == running, Import.status in (succeeded, partly_failed)).fair(PassChunk, FailChunk, FinishOk, FinishFailed)

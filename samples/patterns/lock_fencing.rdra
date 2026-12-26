@@ -1,0 +1,57 @@
+// A distributed lock with a fencing token: each holder gets a larger token, and a write with a token
+// older than the last one the resource saw is refused.
+// expect check: ok
+// expect verify: ok
+
+entity Lock "Lock" {
+  id: Int @pk @generated(identity)
+  name: String @unique
+  state: Enum(free, held) @default(free)
+  token: Int @default(0)
+  expires_at: DateTime @null
+}
+
+entity Resource "Resource" {
+  id: Int @pk @generated(identity)
+  last_token: Int @default(0)
+  body: String
+}
+
+relate(Resource, Lock, 1:1)
+
+buc BucLock "Lock"
+actor Node "Node"
+usecase Register "Register"
+usecase Acquire "Acquire"
+usecase Steal "Take an expired one"
+usecase Release "Release"
+usecase Write "Write"
+
+contains(BucLock, Register)
+contains(BucLock, Acquire)
+contains(BucLock, Steal)
+contains(BucLock, Release)
+contains(BucLock, Write)
+performs(Node, BucLock)
+
+creates(Register, Lock)
+creates(Register, Resource)
+transitions(Acquire, Lock.state, free -> held)
+sets(Acquire, Lock.token == Lock.token + 1)
+sets(Acquire, Lock.expires_at == present)
+transitions(Steal, Lock.state, held -> held)
+sets(Steal, Lock.token == Lock.token + 1)
+sets(Steal, Lock.expires_at == present)
+condition Expired "Expired"
+holds(Expired, Lock.expires_at <= now)
+applies_to(Expired, Steal)
+transitions(Release, Lock.state, held -> free)
+sets(Release, Lock.expires_at == null)
+updates(Write, Resource)
+sets(Write, Resource.last_token == Lock.token)
+chooses(Write, Resource.body)
+condition Fresh "Not older"
+holds(Fresh, Lock.token >= Resource.last_token, Lock.state == held)
+applies_to(Fresh, Write)
+
+forbidden(Resource, Lock, Resource.last_token > Lock.token).along(Resource, Lock)

@@ -1,0 +1,46 @@
+// Prices by date: the periods of a product do not overlap, and a sale copies the price it was made at.
+// expect check: ok
+// expect verify: ok
+
+entity Product "Product" {
+  id: Int @pk @generated(identity)
+  sku: String @unique
+}
+
+entity Price "Price" {
+  id: Int @pk @generated(identity)
+  amount: Money
+  valid_from: DateTime @history
+  valid_to: DateTime @null @history
+}
+
+relate(Price, Product, N:1)
+no_overlap(Price, valid_from, valid_to).by(product_id)
+
+entity SaleLine "Sale line" {
+  id: Int @pk @generated(identity)
+  unit_price: Money
+  quantity: Int
+}
+
+relate(SaleLine, Product, N:1)
+relate(SaleLine, Price, N:1)
+
+buc BucPrice "Price"
+actor Clerk "Clerk"
+usecase AddProduct "Add"
+usecase ChangePrice "Change"
+usecase Sell "Sell"
+
+contains(BucPrice, AddProduct)
+contains(BucPrice, ChangePrice)
+contains(BucPrice, Sell)
+performs(Clerk, BucPrice)
+
+creates(AddProduct, Product)
+creates(AddProduct, Price)
+updates(ChangePrice, Price)
+sets(ChangePrice, Price.valid_to == present)
+creates(Sell, SaleLine)
+sets(Sell, SaleLine.unit_price == Price.amount)
+chooses(Sell, SaleLine.quantity)

@@ -1,0 +1,44 @@
+// A like, once for each person and post: the condition finds no like of the person that names the
+// post, comparing the key of the other rows with the post the use case links.
+// expect check: ok
+// expect verify: ok
+
+entity Person "Person" {
+  id: Int @pk @generated(identity)
+  name: String
+}
+
+entity Post "Post" {
+  id: Int @pk @generated(identity)
+  body: String
+}
+
+entity Like "Like" {
+  id: Int @pk @generated(identity)
+  person_id: Int
+  post_id: Int @unique(person_id, post_id)
+}
+
+relate(Like, Person, N:1).key(person_id)
+relate(Like, Post, N:1).key(post_id)
+
+buc BucLike "Like a post"
+actor Reader "Reader"
+usecase SignUp "Sign up"
+usecase WritePost "Write a post"
+usecase LikePost "Like a post"
+usecase Unlike "Take the like back"
+
+contains(BucLike, SignUp)
+contains(BucLike, WritePost)
+contains(BucLike, LikePost)
+contains(BucLike, Unlike)
+performs(Reader, BucLike)
+
+creates(SignUp, Person)
+creates(WritePost, Post)
+creates(LikePost, Like)
+condition NotLiked "The person does not like the post yet"
+holds(NotLiked, Person, Post).none(Like.post_id == Post.id)
+applies_to(NotLiked, LikePost)
+deletes(Unlike, Like)

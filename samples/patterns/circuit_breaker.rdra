@@ -1,0 +1,59 @@
+// A circuit breaker for each upstream: it opens after repeated failures, lets one probe through
+// once `retry_at` is past, and closes when the probe succeeds.
+// expect check: ok
+// expect verify: ok
+
+entity Breaker "Circuit breaker" {
+  id: Int @pk @generated(identity)
+  upstream: String @unique
+  state: Enum(closed, open, half_open) @default(closed)
+  failures: Int @default(0)
+  retry_at: DateTime @null
+}
+
+buc BucCall "Call"
+actor Service "Service"
+timer Probe "Probe"
+usecase Register "Register"
+usecase CallOk "Success"
+usecase CallFailed "Failure"
+usecase Trip "Trip"
+usecase HalfOpen "Try again"
+usecase ProbeOk "Probe ok"
+usecase ProbeFailed "Probe failed"
+
+contains(BucCall, Register)
+contains(BucCall, CallOk)
+contains(BucCall, CallFailed)
+contains(BucCall, Trip)
+contains(BucCall, HalfOpen)
+contains(BucCall, ProbeOk)
+contains(BucCall, ProbeFailed)
+performs(Service, BucCall)
+triggers(Probe, HalfOpen)
+
+creates(Register, Breaker)
+transitions(CallOk, Breaker.state, closed -> closed)
+sets(CallOk, Breaker.failures == 0)
+transitions(CallFailed, Breaker.state, closed -> closed)
+sets(CallFailed, Breaker.failures == Breaker.failures + 1)
+condition BelowThreshold "Below"
+holds(BelowThreshold, Breaker.failures < 2)
+applies_to(BelowThreshold, CallFailed)
+transitions(Trip, Breaker.state, closed -> open)
+sets(Trip, Breaker.retry_at == present)
+condition AtThreshold "At"
+holds(AtThreshold, Breaker.failures >= 2)
+applies_to(AtThreshold, Trip)
+transitions(HalfOpen, Breaker.state, open -> half_open)
+condition Cooled "Cooled"
+holds(Cooled, Breaker.retry_at <= now)
+applies_to(Cooled, HalfOpen)
+transitions(ProbeOk, Breaker.state, half_open -> closed)
+sets(ProbeOk, Breaker.failures == 0)
+sets(ProbeOk, Breaker.retry_at == null)
+transitions(ProbeFailed, Breaker.state, half_open -> open)
+sets(ProbeFailed, Breaker.retry_at == present)
+
+invariant(Breaker).when(state == open).then(retry_at == present)
+invariant(Breaker).when(state == closed).then(retry_at == null)

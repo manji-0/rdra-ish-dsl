@@ -1,0 +1,81 @@
+// Recurring billing: one invoice for each period, a past-due state, and a cancellation that waits for
+// the end of the period and for the open invoice.
+// expect check: ok
+// expect verify: ok
+
+entity Subscription "Subscription" {
+  id: Int @pk @generated(identity)
+  status: Enum(active, past_due, canceled) @default(active) @end(canceled)
+  next_period: Int @default(1)
+  renews_at: DateTime
+  cancel_at_period_end: Bool @default(false)
+}
+
+entity Invoice "Invoice" {
+  id: Int @pk @generated(identity)
+  period_no: Int @unique(subscription_id, period_no)
+  status: Enum(open, paid, uncollectible) @default(open) @end(paid, uncollectible)
+  amount: Money
+}
+
+relate(Invoice, Subscription, N:1)
+
+buc BucSub "Subscription"
+actor Customer "Customer"
+timer Renewal "Renewal"
+usecase Subscribe "Subscribe"
+usecase Renew "Renew"
+usecase PayInvoice "Pay"
+usecase MarkPastDue "Past due"
+usecase GiveUp "Give up"
+usecase ScheduleCancel "Cancel at period end"
+usecase EndPeriod "End"
+
+contains(BucSub, Subscribe)
+contains(BucSub, Renew)
+contains(BucSub, PayInvoice)
+contains(BucSub, MarkPastDue)
+contains(BucSub, GiveUp)
+contains(BucSub, ScheduleCancel)
+contains(BucSub, EndPeriod)
+performs(Customer, Subscribe)
+performs(Customer, PayInvoice)
+performs(Customer, ScheduleCancel)
+triggers(Renewal, Renew)
+triggers(Renewal, MarkPastDue)
+triggers(Renewal, GiveUp)
+triggers(Renewal, EndPeriod)
+
+creates(Subscribe, Subscription)
+creates(Subscribe, Invoice)
+sets(Subscribe, Subscription.next_period == 2)
+sets(Subscribe, Invoice.period_no == 1)
+updates(Renew, Subscription)
+sets(Renew, Subscription.next_period == Subscription.next_period + 1)
+chooses(Renew, Subscription.renews_at)
+creates(Renew, Invoice)
+sets(Renew, Invoice.period_no == Subscription.next_period)
+condition RenewDue "Due"
+holds(RenewDue, Subscription.renews_at <= now, Subscription.status == active, Subscription.cancel_at_period_end == false).none(Invoice.status == open)
+applies_to(RenewDue, Renew)
+transitions(PayInvoice, Invoice.status, open -> paid)
+transitions(PayInvoice, Subscription.status, (active, past_due) -> active)
+transitions(MarkPastDue, Subscription.status, active -> past_due)
+condition HasOpen "Open invoice"
+holds(HasOpen, Subscription.status == active).has(Invoice.status == open)
+applies_to(HasOpen, MarkPastDue)
+transitions(GiveUp, Subscription.status, past_due -> canceled)
+transitions(GiveUp, Invoice.status, open -> uncollectible)
+updates(ScheduleCancel, Subscription)
+sets(ScheduleCancel, Subscription.cancel_at_period_end == true)
+applies_to(NoOpen, EndPeriod)
+condition NoOpen "No open invoice"
+holds(NoOpen, Subscription.status == active).none(Invoice.status == open)
+transitions(EndPeriod, Subscription.status, active -> canceled)
+condition PeriodOver "Over"
+holds(PeriodOver, Subscription.cancel_at_period_end == true, Subscription.renews_at <= now)
+applies_to(PeriodOver, EndPeriod)
+
+// Every invoiced period is below the next one, which makes "one invoice for each period" provable
+// for any number of rows.
+forbidden(Invoice, Subscription, Invoice.period_no >= Subscription.next_period).along(Invoice, Subscription)

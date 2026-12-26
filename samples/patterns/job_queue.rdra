@@ -1,0 +1,77 @@
+// A work queue: a worker claims a job under a lease, a failure retries up to a limit, an expired lease
+// gives the job back, and a job out of attempts goes to a dead letter state.
+// expect check: ok
+// expect verify: ok
+
+entity Job "Job" {
+  id: Int @pk @generated(identity)
+  status: Enum(queued, running, done, dead) @default(queued) @end(done, dead) @index
+  attempts: Int @default(0)
+  max_attempts: Int @default(3)
+  lease_until: DateTime @null
+  worker: String @null
+  run_after: DateTime
+  payload: String
+  dedupe_key: String @unique
+}
+
+buc BucQueue "Queue"
+actor Producer "Producer"
+timer WorkerPoll "Worker poll"
+timer Reaper "Lease reaper"
+usecase Enqueue "Enqueue"
+usecase Claim "Claim"
+usecase Complete "Complete"
+usecase Fail "Fail and retry"
+usecase Bury "Fail for good"
+usecase ReclaimExpired "Take back an expired lease"
+usecase Requeue "Requeue by hand"
+
+contains(BucQueue, Enqueue)
+contains(BucQueue, Claim)
+contains(BucQueue, Complete)
+contains(BucQueue, Fail)
+contains(BucQueue, Bury)
+contains(BucQueue, ReclaimExpired)
+contains(BucQueue, Requeue)
+performs(Producer, Enqueue)
+performs(Producer, Requeue)
+triggers(WorkerPoll, Claim)
+triggers(WorkerPoll, Complete)
+triggers(WorkerPoll, Fail)
+triggers(WorkerPoll, Bury)
+triggers(Reaper, ReclaimExpired)
+
+creates(Enqueue, Job)
+sets(Enqueue, Job.max_attempts == 3)
+chooses(Enqueue, Job.run_after)
+transitions(Claim, Job.status, queued -> running)
+sets(Claim, Job.lease_until == present)
+sets(Claim, Job.worker == present)
+sets(Claim, Job.attempts == Job.attempts + 1)
+condition Due "It is time to run"
+holds(Due, Job.run_after <= now, Job.attempts < Job.max_attempts)
+applies_to(Due, Claim)
+transitions(Complete, Job.status, running -> done)
+sets(Complete, Job.lease_until == null)
+transitions(Fail, Job.status, running -> queued)
+sets(Fail, Job.lease_until == null)
+chooses(Fail, Job.run_after)
+condition CanRetry "Attempts are left"
+holds(CanRetry, Job.attempts < Job.max_attempts)
+applies_to(CanRetry, Fail)
+transitions(Bury, Job.status, running -> dead)
+sets(Bury, Job.lease_until == null)
+condition NoRetry "No attempt is left"
+holds(NoRetry, Job.attempts >= Job.max_attempts)
+applies_to(NoRetry, Bury)
+transitions(ReclaimExpired, Job.status, running -> queued)
+sets(ReclaimExpired, Job.lease_until == null)
+condition LeaseOver "The lease ran out"
+holds(LeaseOver, Job.lease_until <= now, Job.attempts < Job.max_attempts)
+applies_to(LeaseOver, ReclaimExpired)
+transitions(Requeue, Job.status, dead -> queued)
+sets(Requeue, Job.attempts == 0)
+
+invariant(Job).when(status == running).then(lease_until == present).label("A running job has a lease")
+forbidden(Job, attempts > max_attempts).label("No job runs more than its limit")

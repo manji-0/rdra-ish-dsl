@@ -41,13 +41,13 @@ impl Emitter for ErMermaidEmitter {
 
             for col in &ent.columns {
                 let type_str = col_type_str(model, &col.col_type);
-                if col.is_pk {
-                    out.push_str(&format!("    {} {} PK\n", type_str, col.name));
-                } else if model.column_fk(*k, &col.name).is_some() {
-                    out.push_str(&format!("    {} {} FK\n", type_str, col.name));
-                } else {
-                    out.push_str(&format!("    {} {}\n", type_str, col.name));
-                }
+                let keys = match (col.is_pk, model.column_fk(*k, &col.name).is_some()) {
+                    (true, true) => " PK, FK",
+                    (true, false) => " PK",
+                    (false, true) => " FK",
+                    (false, false) => "",
+                };
+                out.push_str(&format!("    {type_str} {}{keys}\n", col.name));
             }
 
             out.push_str("  }\n");

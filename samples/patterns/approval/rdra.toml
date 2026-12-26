@@ -1,0 +1,6 @@
+[model]
+name = "approval"
+
+# The model needs more than one row of these entities.
+[check]
+instances = { Approval = 2, Employee = 3 }

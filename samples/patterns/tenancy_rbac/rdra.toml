@@ -1,0 +1,6 @@
+[model]
+name = "tenancy_rbac"
+
+# The model needs more than one row of these entities.
+[check]
+instances = { Membership = 2, User = 2 }
