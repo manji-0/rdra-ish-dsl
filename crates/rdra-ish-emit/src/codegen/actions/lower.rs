@@ -1478,17 +1478,18 @@ impl Frame<'_> {
                 // Null is the caller's to pass only where the target state lets the column be
                 // null; a state that keeps it present takes a present value.
                 let or_null = matches!(write, Write::InputOrNull) && target.nullable;
-                let marks = cx.marks_written(p, &target.wire);
-                inputs.push(FnInput {
-                    name: input_name(entity, &target.wire),
-                    ty: InputType::Value(target.ty.clone()),
-                    nullable: or_null,
-                    wrapped: target.wrapped,
-                    doc: format!("The value the use case writes to {entity}.{}.", target.wire),
-                    marks,
-                });
+                // A child written first may already take its created parent's chosen key.
+                let input = input_index(
+                    inputs,
+                    input_name(entity, &target.wire),
+                    InputType::Value(target.ty.clone()),
+                    format!("The value the use case writes to {entity}.{}.", target.wire),
+                );
+                inputs[input].nullable = or_null;
+                inputs[input].wrapped = target.wrapped;
+                inputs[input].marks = cx.marks_written(p, &target.wire);
                 Assigned::Input {
-                    input: inputs.len() - 1,
+                    input,
                     wrap: target.nullable && !or_null,
                 }
             }

@@ -993,6 +993,34 @@ fn functions_of(src: &str) -> DomainModel {
     build(&model, Some(&CheckRun::DEFAULT), &|_| None).unwrap()
 }
 
+#[test]
+fn a_chosen_parent_key_is_one_input_shared_by_both_created_rows() {
+    let domain = functions_of(
+        r#"
+entity Rec "Record" { id: String(36) @pk }
+entity Item "Item" { id: String(36) @pk  code: String }
+relate(Item, Rec, N:1)
+usecase Open "Open"
+creates(Open, Rec)
+creates(Open, Item)
+chooses(Open, Rec.id)
+"#,
+    );
+    let open = domain.fns.iter().find(|f| f.action == "Open").unwrap();
+    let chosen = open.inputs.iter().position(|i| i.name == "rec_id").unwrap();
+    assert_eq!(open.inputs.len(), 3);
+    assert_eq!(open.outputs.len(), 2);
+    for out in &open.outputs {
+        let ir::OutKind::Row { fields, .. } = &out.kind else {
+            panic!("Open creates both rows");
+        };
+        assert!(fields.iter().any(|(field, value)| {
+            field.ty == FieldType::Id("RecId".into())
+                && matches!(value, ir::Assigned::Input { input, .. } if *input == chosen)
+        }));
+    }
+}
+
 /// A column that no line of the model gives a value holds the same in every row, and is named
 /// with the use cases that create the rows: neither one a later use case writes nor one with a
 /// declared value is.
