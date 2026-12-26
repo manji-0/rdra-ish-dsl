@@ -2087,6 +2087,10 @@ impl Reader<'_> {
             }
             Rhs0::Column(c) => {
                 let other = self.col_index(ents, e, c)?;
+                // The build refuses it (`UnsupportedComparison`).
+                if other == col {
+                    return out("a comparison of a column with itself");
+                }
                 if ents[e].cols[other].ty != *ty || *ty == Ty::Opaque {
                     return out("a comparison of two columns of different types");
                 }

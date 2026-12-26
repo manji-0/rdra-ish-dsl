@@ -110,6 +110,10 @@
   word, so a use case meant to end one row and open another never touched the first. Drop the
   `updates` where the lines mean one row (a `sets` on a created row needs none), or split the use
   case where they mean two.
+- A rule, condition or property that compares a column with itself on one row
+  (`holds(SameStructure, OrgUnit.structure_id == OrgUnit.structure_id)`) is the error
+  `UnsupportedComparison`. `==` held on every row and `!=` on none, so a condition meant to
+  compare two rows guarded nothing and `check` passed.
 - The ER diagram marks a column that is both a primary key and a foreign key, as a junction table's
   are, `PK, FK`. It showed `PK` alone.
 - Rust and TypeScript code that writes a number to a primary key (`sets(Open, Ledger.id == 1)`)

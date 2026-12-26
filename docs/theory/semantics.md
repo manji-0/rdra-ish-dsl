@@ -147,8 +147,9 @@ variation column only such lines mention is read by nothing, and has no variable
 A state is an assignment `s` of a domain value to every component. Some columns have no
 variable: a String column with no `@null`, a non-null Int-like column not read as a number, a variation column nothing names, a `@derived` column, a foreign-key column (the owner stands for it), and every column of a
 published entity. A rule, a condition or a property that compares a String or Int-like
-column with no variable is the build error `UnsupportedComparison`, and one that reads an
-arithmetic `@derived` column is `DerivedColumnRead`. A rule (`forbidden`, `invariant`,
+column with no variable is the build error `UnsupportedComparison`, as is one whose two sides
+are one column of one row (`build/preds/atoms.rs::Builder::compares_with_itself`), and one that
+reads an arithmetic `@derived` column is `DerivedColumnRead`. A rule (`forbidden`, `invariant`,
 `required`, `exclusive`), a `holds` or an `after` that reads a published entity does not load
 (`PublishedEntityReadByOwner`), a property that reads one is `UnsupportedComparison`, and a copy
 from one is `UnboundCopySource`. A

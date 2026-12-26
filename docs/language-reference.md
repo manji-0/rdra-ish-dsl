@@ -2933,6 +2933,11 @@ Read the table this way:
 - A logical `@derived` column is the one exception: it reads the comparison as SQL does, so
   it is null while an operand is null, under `not` too.
 
+A comparison of a column with itself (`OrgUnit.structure_id == OrgUnit.structure_id`), by any
+operator, is `UnsupportedComparison`: both sides are read on one row, so it never compares two
+rows, nor a value with the one before a step. To ask whether a `@null` column is set, write
+`== present`.
+
 The lint warning `negated-order-admits-null` (shown by `check`, `lint`, and the editor) flags
 a `not` over `<`, `<=`, `>`, or `>=` with a nullable column, in a `@check` or a `property`
 (the forms that take `not`), unless the same expression names the column's null (`qty ==
