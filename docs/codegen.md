@@ -230,8 +230,8 @@ pub const CEILING_VISIT_COUNT: i64 = 5;
 ```
 
 TypeScript names it `CEILING_VISIT_COUNT` too, and Go `CeilingVisitCount`. A number the
-caller passes for a nullable `Int` column that the model compares (`sets(UC, E.col ==
-present)`) is `Rejected` below 0 or past the same ceiling. The top of the
+caller passes for an `Int`, `Money` or `Decimal` column that the model compares (`chooses(UC,
+E.col)` or `sets(UC, E.col == present)`) is `Rejected` below 0 or past the same ceiling. The top of the
 checked range is a bound of the check, not a business limit. A project sets its own in
 [`[code.ceilings]`](./cli-reference.md#ceilings) of `rdra.toml`, which every `codegen` reads, so
 generating again keeps the value and `codegen --check` passes:
@@ -308,15 +308,14 @@ its actions has:
   (their marks carry ids, not keys); a link guard on a column that is not a key, on a created
   row, or with no `links` line.
 - **Writes.** A choice among some, not all, values of a column (a choice among all of them, or
-  among all but null, is an input), a passed value of a `Money` or `Decimal` column that the
-  model compares, or of something that is not a column; an assignment or a literal the types
+  among all but null, is an input), a passed value of something that is not a column; an assignment or a literal the types
   cannot hold; a transition on a column that is not an enum; a created row with no start
   state; a second lifecycle column on a created row, or one that is nullable; a copy from a
   row that is not an argument, between columns of different types, or from a column that
   may be null into one that may not.
 - **Conditions.** A condition on what a later step of the use case writes, or on a second
-  lifecycle column or a created row's own key after the use case; an ordering comparison with
-  a number on a column that is not an `Int`; a condition atom or a guard of a form the
+  lifecycle column or a created row's own key after the use case; a comparison of columns
+  of two types, such as an `Int` with a `Money`; a condition atom or a guard of a form the
   generator does not print.
 - **Size.** More than 16 functions, one per combination of the source states that make a
   difference to it and that its conditions allow, or more than 16 choices among its arms.
@@ -332,6 +331,13 @@ that reads `now`, an input, or another derived column) does not stop the functio
 doc says why.
 
 ### Comparing amounts and times
+
+A condition may compare a column with another column of its type (`Job.attempts <
+Job.max_attempts`), and a value the caller gives with a column or a number (`Transfer.amount <=
+Account.balance`). The functions compare `Money`, `Decimal` and `DateTime` by value. `check` and
+`verify` try whole numbers only. An amount with a fraction runs through the same comparisons,
+but no check has tried a value between two neighbouring numbers of the model, such as 0.5
+under a rule on 0 and on 1.
 
 A `Money`, a `Decimal` and a `DateTime` hold text, and the order of the texts is not the order
 of the values: `"9"` comes after `"10"`, and `09:00:00+09:00` is before `01:00:00Z`. Compare

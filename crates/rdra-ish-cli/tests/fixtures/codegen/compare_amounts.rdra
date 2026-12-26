@@ -1,0 +1,37 @@
+// Conditions that compare amounts by value: with a number, with another column, and with a
+// value the caller gives. Literals written to a Money column.
+entity Wallet "Wallet" {
+  id: Int @pk
+  balance: Money @default(2)
+  floor: Money @null
+}
+entity Charge "Charge" {
+  id: Int @pk
+  amount: Money
+  rate: Decimal @null
+}
+relate(Charge, Wallet, N:1)
+buc BucWallet "Wallet"
+usecase Open "Open"
+usecase TopUp "Top up"
+usecase Empty "Empty"
+usecase Pay "Pay"
+contains(BucWallet, Open)
+contains(BucWallet, TopUp)
+contains(BucWallet, Empty)
+contains(BucWallet, Pay)
+creates(Open, Wallet)
+chooses(Open, Wallet.floor)
+updates(TopUp, Wallet)
+chooses(TopUp, Wallet.balance)
+condition NotEmpty "Not empty"
+holds(NotEmpty, Wallet.balance >= 1)
+applies_to(NotEmpty, TopUp)
+updates(Empty, Wallet)
+sets(Empty, Wallet.balance == 0)
+creates(Pay, Charge)
+chooses(Pay, Charge.amount)
+chooses(Pay, Charge.rate)
+condition Covered "Covered"
+holds(Covered, Charge.amount >= 1, Charge.amount <= Wallet.balance, Charge.rate != 2, Wallet.floor != Wallet.balance)
+applies_to(Covered, Pay)

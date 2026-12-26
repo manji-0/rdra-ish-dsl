@@ -351,7 +351,7 @@ impl Conc<'_> {
                 }
             }
             Domain::Int | Domain::NullableInt => match ts.var(var).domain.number(value) {
-                Some(n) => (json!(n), Known::Exact),
+                Some(n) => (number_of(&field.ty, n), Known::Exact),
                 None => (Json::Null, Known::Exact),
             },
             Domain::Nullable if value == Value::NULL => (Json::Null, Known::Exact),
@@ -403,6 +403,14 @@ struct Case {
     expect: Expect,
     /// Where the case comes from, for a failure.
     from: String,
+}
+
+/// A number of the model as a value of the type `ty`: the text of a Money or Decimal.
+fn number_of(ty: &FieldType, n: i64) -> Json {
+    match ty {
+        FieldType::Scalar(Scalar::Money | Scalar::Decimal) => json!(n.to_string()),
+        _ => json!(n),
+    }
 }
 
 fn is_time(ty: &FieldType) -> bool {
@@ -606,7 +614,7 @@ fn expected(
                     }
                     let ir = match fields.iter().find(|(t, _)| t.wire == field.wire) {
                         None => Json::Null,
-                        Some((_, assigned)) => match assigned {
+                        Some((target, assigned)) => match assigned {
                             Assigned::From { row, field, adapt } => match adapt {
                                 Adapt::AbsentNull => Json::Null,
                                 _ => row_arg(*row, &field.wire),
@@ -614,7 +622,7 @@ fn expected(
                             Assigned::Lit { lit, .. } => match lit {
                                 Lit::Enum { value, .. } => json!(value.wire),
                                 Lit::Bool(b) => json!(b),
-                                Lit::Int(n) => json!(n),
+                                Lit::Int(n) => number_of(&target.ty, *n),
                             },
                             Assigned::Input { input, .. } => input_arg(*input).clone(),
                             Assigned::ParentId { row, field, .. } => row_arg(*row, &field.wire),
@@ -1697,6 +1705,18 @@ fn printed_code_writes_the_values_the_caller_gives() {
 fn printed_code_compares_dates_with_the_current_time() {
     agree_on(vec![
         "crates/rdra-ish-cli/tests/fixtures/codegen/deadlines.rdra".to_string(),
+    ]);
+}
+
+/// Conditions that compare columns, amounts and the values the caller gives, and numbers written
+/// to a Money column (tests/fixtures/codegen/compare_columns.rdra, compare_amounts.rdra
+/// and compare_times.rdra).
+#[test]
+fn printed_code_compares_columns_and_amounts() {
+    agree_on(vec![
+        "crates/rdra-ish-cli/tests/fixtures/codegen/compare_columns.rdra".to_string(),
+        "crates/rdra-ish-cli/tests/fixtures/codegen/compare_amounts.rdra".to_string(),
+        "crates/rdra-ish-cli/tests/fixtures/codegen/compare_times.rdra".to_string(),
     ]);
 }
 

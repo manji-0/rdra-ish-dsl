@@ -1982,7 +1982,7 @@ fn expr(
     // An input's name, and whether it is wrapped.
     input: &dyn Fn(usize) -> (String, bool),
 ) -> String {
-    use super::ir::{CmpOp, Expr, TimeOperand};
+    use super::ir::{CmpOp, Expr, Operand, TimeOperand};
     let go = |e: &Expr| expr(e, row, input);
     let place = |r: &usize, field: &Field| format!("{}.{}", row(*r), ident(&field.name));
     let read = |r: &usize, field: &Field| value(&place(r, field), field.wrapped);
@@ -2074,8 +2074,33 @@ fn expr(
         } => ceiling.holds(&read(r, field), *k, super::Lang::Rust),
         Expr::InputCeiling {
             input: i,
+            ty: ty @ (Scalar::Money | Scalar::Decimal),
+            nullable,
+            ceiling,
+        } => {
+            let ty = ty.name();
+            let top = ceiling.name(super::Lang::Rust);
+            let within = |x: &str| {
+                format!(
+                    "({ty}({STRING}::from(\"0\"))..={ty}(::std::string::ToString::to_string(&{top}))).contains({x})"
+                )
+            };
+            let (name, wrapped) = input(*i);
+            if *nullable {
+                format!(
+                    "{}.is_none_or(|n| {})",
+                    option_ref(&name, wrapped),
+                    within("n")
+                )
+            } else {
+                within(&by_ref(&value(&name, wrapped)))
+            }
+        }
+        Expr::InputCeiling {
+            input: i,
             nullable: true,
             ceiling,
+            ..
         } => {
             let (name, wrapped) = input(*i);
             let top = ceiling.name(super::Lang::Rust);
@@ -2092,6 +2117,7 @@ fn expr(
             input: i,
             nullable: false,
             ceiling,
+            ..
         } => format!(
             "(0..={}).contains({})",
             ceiling.name(super::Lang::Rust),
@@ -2124,6 +2150,45 @@ fn expr(
                     format!("{time_ref}.is_none_or(|t| {})", holds("t", true))
                 }
                 (true, _) => format!("{time_ref}.is_some_and(|t| {})", holds("t", true)),
+            }
+        }
+        // The scalars compare by value, whatever text they hold.
+        Expr::Compare { left, op, right } => {
+            let at = |o: &Operand| match o {
+                Operand::Field { row: r, field } => (place(r, field), field.wrapped),
+                Operand::Input { input: i, .. } => input(*i),
+                Operand::Number { n, ty } => (
+                    lit_rust(&super::ir::Lit::Int(*n), &FieldType::Scalar(*ty)),
+                    false,
+                ),
+            };
+            let ((l, l_wrapped), (r, r_wrapped)) = (at(left), at(right));
+            let opt = |x: &str, wrapped: bool| option_ref(x, wrapped);
+            let test = if *op == CmpOp::Ne {
+                "is_none_or"
+            } else {
+                "is_some_and"
+            };
+            let op = op.symbol();
+            match (left.nullable(), right.nullable()) {
+                (false, false) => {
+                    format!("{} {op} {}", value(&l, l_wrapped), value(&r, r_wrapped))
+                }
+                (true, false) => format!(
+                    "{}.{test}(|left| *left {op} {})",
+                    opt(&l, l_wrapped),
+                    value(&r, r_wrapped)
+                ),
+                (false, true) => format!(
+                    "{}.{test}(|right| {} {op} *right)",
+                    opt(&r, r_wrapped),
+                    value(&l, l_wrapped)
+                ),
+                (true, true) => format!(
+                    "{}.zip({}).{test}(|(left, right)| left {op} right)",
+                    opt(&l, l_wrapped),
+                    opt(&r, r_wrapped)
+                ),
             }
         }
         Expr::InputIsNull { input: i } => format!("{}.is_none()", input(*i).0),

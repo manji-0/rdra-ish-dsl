@@ -67,7 +67,7 @@ value leaves: a hash comparison, a mail, an API response. Store `<Entity>Row` (`
 
 A column a use case adds to (`sets(Again, Visit.count == Visit.count + 1)`) gets a ceiling
 constant in the generated code, and an addition past it is `Rejected`
-(`Ceiling_Visit_count`). So does a nullable `Int` column that the model compares and the caller
+(`Ceiling_Visit_count`). So does an `Int`, `Money` or `Decimal` column that the model compares and the caller
 passes a value for (`sets(Grant, Account.credit == present)`). Without a key the ceiling is the top of the Int range `check` ran
 at, 5 by default: a bound of the check, not of the business. The conformance run expects that
 refusal, so it passes with the wrong limit. Ask the user for the real one and set it:

@@ -683,10 +683,11 @@ pub enum Expr {
         nullable: bool,
         value: bool,
     },
-    /// An Int input is from 0 to the ceiling of the column it is written to: what the model
-    /// was checked with. A null input passes: the column takes it.
+    /// A number input (Int, Money or Decimal) is from 0 to the ceiling of the column it is
+    /// written to: what the model was checked with. A null input passes: the column takes it.
     InputCeiling {
         input: usize,
+        ty: Scalar,
         nullable: bool,
         ceiling: Ceiling,
     },
@@ -696,6 +697,14 @@ pub enum Expr {
         left: TimeOperand,
         op: CmpOp,
         now: usize,
+    },
+    /// Two values the model gives no name to, of one scalar type, by the value and not by its
+    /// text: a column against a column, or an input against either. A null one is `!=` every
+    /// value, null included, and holds no other comparison.
+    Compare {
+        left: Operand,
+        op: CmpOp,
+        right: Operand,
     },
     /// The child row's key names the parent row.
     KeyEq {
@@ -725,6 +734,55 @@ pub enum Expr {
         op: CmpOp,
         n: u8,
     },
+}
+
+/// A side of [`Expr::Compare`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum Operand {
+    Field {
+        row: usize,
+        field: Field,
+    },
+    /// A value the caller chooses.
+    Input {
+        input: usize,
+        nullable: bool,
+        ty: Scalar,
+    },
+    /// A number of the model, written as the type of the other side.
+    Number {
+        n: i64,
+        ty: Scalar,
+    },
+}
+
+impl Operand {
+    pub fn nullable(&self) -> bool {
+        match self {
+            Operand::Field { field, .. } => field.nullable,
+            Operand::Input { nullable, .. } => *nullable,
+            Operand::Number { .. } => false,
+        }
+    }
+
+    /// The type both sides of its comparison have.
+    pub fn scalar(&self) -> Scalar {
+        match self {
+            Operand::Field { field, .. } => match field.ty {
+                FieldType::Scalar(s) => s,
+                _ => unreachable!("a comparison reads a field of type {:?}", field.ty),
+            },
+            Operand::Input { ty, .. } | Operand::Number { ty, .. } => *ty,
+        }
+    }
+
+    fn reads_row(&self, r: usize) -> bool {
+        matches!(self, Operand::Field { row, .. } if *row == r)
+    }
+
+    pub(in crate::codegen) fn reads_input(&self, i: usize) -> bool {
+        matches!(self, Operand::Input { input, .. } if *input == i)
+    }
 }
 
 /// What [`Expr::TimeCmp`] compares with the current time.
@@ -783,6 +841,7 @@ impl Expr {
                 left: TimeOperand::Field { row, .. },
                 ..
             } => *row == r,
+            Expr::Compare { left, right, .. } => left.reads_row(r) || right.reads_row(r),
             Expr::KeyEq { child, parent, .. } => *child == r || *parent == r,
             Expr::True
             | Expr::False
@@ -795,6 +854,25 @@ impl Expr {
                 ..
             } => false,
         }
+    }
+
+    /// Whether `test` says that an operand of the comparison `self` is not null, where `self`
+    /// already holds for no null: every one but `!=`.
+    fn compares_present(&self, test: &Expr) -> bool {
+        let Expr::Compare { left, op, right } = self else {
+            return false;
+        };
+        let Expr::Not(null) = test else {
+            return false;
+        };
+        let reads = |o: &Operand| match (&**null, o) {
+            (Expr::IsNull { row, field }, Operand::Field { row: r, field: f }) => {
+                row == r && field == f
+            }
+            (Expr::InputIsNull { input }, Operand::Input { input: i, .. }) => input == i,
+            _ => false,
+        };
+        *op != CmpOp::Ne && (reads(left) || reads(right))
     }
 
     /// Folds the constant parts of an expression.
@@ -844,6 +922,11 @@ impl Expr {
                         other => kept.push(other),
                     }
                 }
+                // A comparison tests its own operands for null.
+                let tested = |x: &Expr| kept.iter().any(|e| e.compares_present(x));
+                let redundant: Vec<bool> = kept.iter().map(tested).collect();
+                let mut redundant = redundant.into_iter();
+                kept.retain(|_| !redundant.next().expect("one per item"));
                 match kept.len() {
                     0 => Expr::True,
                     1 => kept.pop().expect("one item"),

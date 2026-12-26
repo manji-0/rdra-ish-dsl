@@ -1585,6 +1585,7 @@ fn reads_input(e: &Expr, i: usize) -> bool {
             left: TimeOperand::Input { input, .. },
             ..
         } => *input == i,
+        Expr::Compare { left, right, .. } => left.reads_input(i) || right.reads_input(i),
         Expr::Not(x) => reads_input(x, i),
         Expr::And(xs) | Expr::Or(xs) => xs.iter().any(|x| reads_input(x, i)),
         Expr::Exists { body, .. } | Expr::Forall { body, .. } | Expr::Count { body, .. } => {

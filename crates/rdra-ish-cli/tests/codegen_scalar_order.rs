@@ -1,6 +1,7 @@
 //! `Money`, `Decimal` and `DateTime` of the generated code are ordered by value
 //! (docs/codegen.md, "Scalars"): the operators in Rust, `Compare` in Go and `compare` in
-//! TypeScript give one order, which is not the order of the texts.
+//! TypeScript give one order, which is not the order of the texts. The printed conditions
+//! compare by it too.
 //!
 //! A compiler missing from PATH skips its language, except under
 //! `RDRA_REQUIRE_CODEGEN_TOOLS=1`, which CI sets in the dev shell.
@@ -79,11 +80,30 @@ fn scratch(lang: &str) -> PathBuf {
     dir
 }
 
+fn fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/codegen")
+        .join(name)
+}
+
 fn generate(lang: &str, file: &Path) {
+    generate_from(&fixture("deadlines.rdra"), lang, file);
+}
+
+/// The code of compare_amounts.rdra and compare_times.rdra as one model.
+fn generate_guards(lang: &str, dir: &Path, file: &Path) {
+    let model = dir.join("guards.rdra");
+    let source = ["compare_amounts.rdra", "compare_times.rdra"]
+        .map(|name| std::fs::read_to_string(fixture(name)).unwrap());
+    std::fs::write(&model, source.concat()).unwrap();
+    generate_from(&model, lang, file);
+}
+
+fn generate_from(model: &Path, lang: &str, file: &Path) {
     let output = Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
         .args(["codegen", "--lang", lang, "-o"])
         .arg(file)
-        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/codegen/deadlines.rdra"))
+        .arg(model)
         .output()
         .expect("runs rdra-ish");
     assert!(output.status.success(), "{}", text(&output));
@@ -196,6 +216,171 @@ CASES"#;
     let (code, expected) = cases(
         "show(\"TYPE\", d.TYPE.compare, must(d.TYPE.parse(A_TEXT)), must(d.TYPE.parse(B_TEXT)));",
     );
+    std::fs::write(dir.join("main.ts"), main.replace("CASES", &code)).unwrap();
+    run(
+        Command::new("tsc")
+            .args([
+                "--strict", "--target", "es2020", "--module", "commonjs", "--outDir",
+            ])
+            .arg(dir.join("out"))
+            .arg(dir.join("main.ts")),
+        "tsc",
+    );
+    assert_eq!(
+        run(Command::new("node").arg(dir.join("out/main.js")), "node"),
+        expected
+    );
+}
+
+/// A wallet's balance, the amount of a charge, and whether `pay` of compare_amounts.rdra takes
+/// it: `amount >= 1`, `amount <= balance`, and at most the ceiling 5. The order of the texts
+/// gives another answer on most.
+const CHARGES: [(&str, &str, bool); 9] = [
+    ("12", "3", true),
+    ("3", "12", false),
+    ("03", "2", true),
+    ("2.50", "2.5", true),
+    ("2.5", "2.75", false),
+    ("12", "0.9", false),
+    ("12", "1.0", true),
+    ("12", "5.00", true),
+    ("12", "05.1", false),
+];
+
+/// When a window closes, the time of a booking, and whether `book` takes it: `at <= closes_at`.
+const BOOKINGS: [(&str, &str, bool); 4] = [
+    ("2026-01-02T00:00:00+09:00", "2026-01-01T15:00:00Z", true),
+    ("2026-01-02T00:00:00+09:00", "2026-01-01T15:00:01Z", false),
+    ("2026-01-01T23:30:00-01:00", "2026-01-02T00:00:00Z", true),
+    ("2026-01-02T00:00:00.09Z", "2026-01-02T00:00:00.1Z", false),
+];
+
+/// The calls of `pay` and `book` from two templates, and the lines they print.
+fn guarded(pay: &str, book: &str) -> (String, String) {
+    let (mut code, mut expected) = (String::new(), String::new());
+    let all = (CHARGES.iter().map(|c| (pay, c))).chain(BOOKINGS.iter().map(|c| (book, c)));
+    for (template, (row, given, ok)) in all {
+        let filled = template
+            .replace("ROW", &format!("{row:?}"))
+            .replace("GIVEN", &format!("{given:?}"));
+        code.push_str(&filled);
+        code.push('\n');
+        expected.push_str(&format!("{row} {given} {ok}\n"));
+    }
+    (code, expected)
+}
+
+#[test]
+fn rust_guards_compare_scalars_by_value() {
+    let dir = scratch("rust-guards");
+    generate_guards("rust", &dir, &dir.join("domain.rs"));
+    let main = r#"#[allow(dead_code)]
+mod domain;
+use domain::*;
+
+fn show_pay(balance: &str, amount: &str) {
+    let wallet = Wallet { id: WalletId::from(1), balance: balance.parse().unwrap(), floor: None };
+    let paid = pay(wallet, ChargeId::from(1), amount.parse().unwrap(), None);
+    println!("{balance} {amount} {}", paid.is_ok());
+}
+
+fn show_book(closes_at: &str, at: &str) {
+    let window = Window {
+        id: WindowId::from(1),
+        opens_at: None,
+        closes_at: closes_at.parse().unwrap(),
+        from_day: "2026-01-01".parse().unwrap(),
+        to_day: "2026-01-01".parse().unwrap(),
+    };
+    println!("{closes_at} {at} {}", book(window, BookingId::from(1), at.parse().unwrap()).is_ok());
+}
+
+fn main() {
+CASES}
+"#;
+    let (code, expected) = guarded("    show_pay(ROW, GIVEN);", "    show_book(ROW, GIVEN);");
+    std::fs::write(dir.join("main.rs"), main.replace("CASES", &code)).unwrap();
+    let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
+    let exe = dir.join(format!("main{}", std::env::consts::EXE_SUFFIX));
+    run(
+        Command::new(rustc)
+            .args(["--edition", "2021", "-o"])
+            .arg(&exe)
+            .arg(dir.join("main.rs")),
+        "rustc",
+    );
+    assert_eq!(run(&mut Command::new(&exe), "the program"), expected);
+}
+
+#[test]
+fn go_guards_compare_scalars_by_value() {
+    if !tool("go", CODEGEN) {
+        return;
+    }
+    let dir = scratch("go-guards");
+    std::fs::create_dir_all(dir.join("domain")).unwrap();
+    generate_guards("go", &dir, &dir.join("domain/domain.go"));
+    std::fs::write(dir.join("go.mod"), "module example.com/m\n\ngo 1.21\n").unwrap();
+    let main = r#"package main
+
+import (
+	"fmt"
+
+	"example.com/m/domain"
+)
+
+func showPay(balance, amount string) {
+	_, err := domain.Pay(domain.Wallet{Id: 1, Balance: domain.Money(balance)}, 1, domain.Money(amount), nil)
+	fmt.Println(balance, amount, err == nil)
+}
+
+func showBook(closesAt, at string) {
+	_, err := domain.Book(domain.Window{Id: 1, ClosesAt: domain.DateTime(closesAt)}, 1, domain.DateTime(at))
+	fmt.Println(closesAt, at, err == nil)
+}
+
+func main() {
+CASES}
+"#;
+    let (code, expected) = guarded("\tshowPay(ROW, GIVEN)", "\tshowBook(ROW, GIVEN)");
+    std::fs::write(dir.join("main.go"), main.replace("CASES", &code)).unwrap();
+    let mut go = Command::new("go");
+    assert_eq!(
+        run(go.args(["run", "."]).current_dir(&dir), "go run"),
+        expected
+    );
+}
+
+#[test]
+fn typescript_guards_compare_scalars_by_value() {
+    if !tools(&["tsc", "node"], CODEGEN) {
+        return;
+    }
+    let dir = scratch("ts-guards");
+    generate_guards("ts", &dir, &dir.join("domain.ts"));
+    let main = r#"import * as d from "./domain";
+
+declare const console: { log: (line: string) => void };
+
+const must = <T, E>(r: d.Result<T, E>): T => {
+  if (!r.ok) throw new Error(JSON.stringify(r.error));
+  return r.value;
+};
+const day = must(d.Date.parse("2026-01-01"));
+const showPay = (balance: string, amount: string): void => {
+  const parentWallet: d.Wallet = { id: 1 as d.WalletId, balance: must(d.Money.parse(balance)), floor: null };
+  const paid = d.pay({ parentWallet, chargeId: 1 as d.ChargeId, chargeAmount: must(d.Money.parse(amount)), chargeRate: null });
+  console.log(`${balance} ${amount} ${paid.ok}`);
+};
+const showBook = (closesAt: string, at: string): void => {
+  const parentWindow: d.Window = {
+    id: 1 as d.WindowId, opens_at: null, closes_at: must(d.DateTime.parse(closesAt)), from_day: day, to_day: day,
+  };
+  const booked = d.book({ parentWindow, bookingId: 1 as d.BookingId, bookingAt: must(d.DateTime.parse(at)) });
+  console.log(`${closesAt} ${at} ${booked.ok}`);
+};
+CASES"#;
+    let (code, expected) = guarded("showPay(ROW, GIVEN);", "showBook(ROW, GIVEN);");
     std::fs::write(dir.join("main.ts"), main.replace("CASES", &code)).unwrap();
     run(
         Command::new("tsc")
