@@ -106,8 +106,7 @@ impl<'m> Builder<'m> {
             (Domain::Int | Domain::NullableInt, EffectValue::Int(n)) => {
                 Pred::Cmp(term, CmpOp::Eq, Term::Int(*n))
             }
-            // A non-null column is always present (language reference, "Null"): a variation
-            // column, `@null` or not, has no null in its domain (D2).
+            // A non-null column is always present (language reference, "Null").
             (Domain::Int | Domain::Enum(_) | Domain::Bool, EffectValue::Present) => Pred::True,
             (Domain::NullableInt, EffectValue::Null) => lit(Value::NULL),
             (Domain::NullableInt, EffectValue::Present) => {

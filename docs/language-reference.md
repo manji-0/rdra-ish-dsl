@@ -1025,7 +1025,7 @@ scale above the precision, or a `DateTime` argument other than `tz` / `local` is
 | `@unique`, `@unique(a, b)` | A unique constraint, single or composite. The lifecycle checks it as `Unique_<Entity>_<columns>` when it holds every column's value; a key column such as `room_id` reads as its key's owner. A set with a column the lifecycle holds no value of (a `String`) is left to the database. On an entity with a `@soft_delete` column it holds among live rows ([Unique column sets](./state-derivation.md#unique-column-sets)). Two rows whose column is null do not agree. |
 | `@index`, `@index(a, b)` | An index, single or composite. One with a sort direction or over some rows is an [`index(...)`](#indexes-over-some-rows-index-unique) statement. |
 | `@check(expr)` | A check over the entity's own columns (`and`, `or`, `not` over comparisons), typed like a `forbidden` comparison. A missing column is `UnknownColumn`; arithmetic is `ArithNotInCheck`. Checked as `Check_<Entity>_<column>_<n>` ([Checks](./state-derivation.md#checks)). |
-| `@null` | Nullable: `null` is one of the column's values. A nullable `Int`, `String`, ... is an axis `{null, present}`; a nullable `Enum` or `Bool` holds `null` beside its values (see [Null](#null)). |
+| `@null` | Nullable: `null` is one of the column's values. A nullable `Int`, `String`, ... is an axis `{null, present}`; a nullable `Enum`, `Bool` or variation column holds `null` beside its values (see [Null](#null)). |
 | `@default(v)` | The start value. On an `Enum`, one of its values (else `InvalidEnumVariant`); on a `Bool`, `true` or `false` (else `InvalidBoolValue`); on a variation column, one of its values (else `InvalidVariationValue`); `@default(null)` is none of these. An integer default on a numeric or date column a rule reads lies in `0..--int-range-max` (else `IntLiteralOutOfBounds_<Entity>_<value>`). A variation column starts at any value unless the creating use case sets it; its `@default` does not pick the start (info `DefaultOnVariationIgnored`, see [Actions](./state-derivation.md#actions)). |
 | `@default(now())`, `@default(uuid())` | A database-computed default: the current date or time on a `Date` / `DateTime`, a random UUID on a `String`. The lifecycle reads such a `@null` column as present at creation. Another type is `InvalidColumnFunction`. |
 | `@on_update(now())` | Each update writes the current date or time (`Date` / `DateTime`); the SQL export leaves it to a trigger or the application. |
@@ -1152,8 +1152,9 @@ chooses(PlaceOrder, OrderLine.quantity)
 
 #### Choosing a value again: `chooses`
 
-A created row takes any value of a variation column, unless the creating use case `sets` it.
-An update keeps the value. `chooses(UseCase, Entity.column)` lets the actor pick again:
+A created row takes any value of a variation column, null too when it is `@null`, unless the
+creating use case `sets` it. An update keeps the value. `chooses(UseCase, Entity.column)` lets
+the actor pick again:
 
 ```rdra
 transitions(DraftResponse, OfficeAction.status, open -> drafted)

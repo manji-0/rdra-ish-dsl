@@ -98,6 +98,12 @@
   reported a nullable mismatch.
 - A use case that writes nothing and only raises events is listed under "Use cases with no
   function". It was left out of the output without a word.
+- A `@null` column typed by a `variation` holds null, as a `@null` `Enum` column does. `check`
+  and `verify` gave it the variation's values alone: `sets(Make, Doc.kind == null)` left the
+  first value, so `after(Make).assert(Doc.kind == null)` failed, and a rule that reads the
+  column missed the rows where it is null. A created row that leaves the column unset, and a row
+  that exists from the start, may now hold null too: a rule that breaks on it is a new finding.
+  Set the column in the use case that creates the row, or drop `@null`.
 - The ER diagram marks a column that is both a primary key and a foreign key, as a junction table's
   are, `PK, FK`. It showed `PK` alone.
 - Rust and TypeScript code that writes a number to a primary key (`sets(Open, Ledger.id == 1)`)

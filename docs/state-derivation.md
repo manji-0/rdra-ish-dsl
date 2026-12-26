@@ -36,7 +36,7 @@ one value per slot.
 | A Bool column | `false`, `true`, plus `null` for `@null` | Always |
 | A `@null` column of any other type | `null`, `present` | Always |
 | An Int, Money, Decimal, Date, or DateTime column | `0..5`, plus `null` for `@null` | A `sets`, a constraint, a `@check`, an applied condition body, a `.when` guard, a `chooses` or `sets` value, an `after` assertion, or a `property` names it |
-| A column typed by a [`variation`](./language-reference.md#variations) | the variation's values | Something names it, as for Int |
+| A column typed by a [`variation`](./language-reference.md#variations) | the variation's values; `null` first under `@null` | Something names it, as for Int |
 | A comparison proposition (`stock < selling`) | `false`, `true` | `drives(UC, E.col op rhs, bool)` drives the comparison |
 | An owner (a `relate` foreign key) | the parent's slot, or `null` for an optional relate | The entity is the child of an N:1, 1:N, or 1:1 `relate` |
 | A run mark `<E>._run_<UC>` | `none`, `1`, .., `k-1` | A use case split into k transaction groups writes the entity before its last group ([Runs](#runs)) |
@@ -186,7 +186,7 @@ apply together to the pre-state:
 | `transitions(UC, E.col, a -> b)` | Guard `col == a`, effect `col := b`. The arms of one use case on one column make one guard and one effect. Arms from one state to several (`a -> b`, `a -> c`) are a choice. |
 | `transitions(UC, E.col, (a, b) -> z)` | One arm per listed source, as if each were written on its own line; a `.when(Cond)` after the list guards each arm. |
 | `transitions(UC, E.col, a -> b).when(Cond)` | The arm is taken only when the body of `Cond` holds. The column gets one more guard, on the pre-state and the successor: `\/ (col = a /\ col' = b /\ body)` over its arms (an unguarded arm's body is `TRUE`). |
-| a variation column of a created instance | Any value of the variation, unless the creating use case sets it. `@default` never pins it; the info `DefaultOnVariationIgnored` says so. |
+| a variation column of a created instance | Any value of the variation, null included when the column is `@null`, unless the creating use case sets it. `@default` never pins it; the info `DefaultOnVariationIgnored` says so. |
 | `chooses(UC, E.col)` | Any value of the column, null included when it is `@null`: one successor per value. A column nothing reads has no variable, so the `chooses` adds no successor. |
 | `chooses(UC, E.col, v).when(Cond)` | One of the listed values; a guarded value only when the body of `Cond` holds, as a guard on the successor. |
 | `sets(UC, E.col == v).when(Cond)` | One listed value per line, read as a guarded `chooses` value. No line enabled, no successor. An unguarded `sets` or a copy of the same column is `ConflictingEffects`. |

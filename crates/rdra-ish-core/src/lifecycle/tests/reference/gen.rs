@@ -153,9 +153,6 @@ impl Gen {
 
     /// A value `sets` may write to `c`.
     fn value(&mut self, c: &Col) -> String {
-        if let Ty::Var(k) = c.ty {
-            return format!("x{}", self.rng.below(k));
-        }
         if c.null && self.rng.chance(25) {
             return "null".into();
         }
@@ -165,7 +162,7 @@ impl Gen {
             Ty::Int if c.null && self.rng.chance(30) => "present".into(),
             Ty::Int => self.rng.below(self.int_max + 1).to_string(),
             Ty::Str => "present".into(),
-            Ty::Var(_) => unreachable!("a variation value is drawn above"),
+            Ty::Var(k) => format!("x{}", self.rng.below(k)),
         }
     }
 

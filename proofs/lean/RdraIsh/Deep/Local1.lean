@@ -122,7 +122,7 @@ def ownerStartOk (M : Model) (T : TS) (i bi : Nat) (k : Key) : Bool :=
           else x.start == .any
 
 /-- The start of the var of column `c` of entity `i` (D4, clause 2): a variation column of a
-pre-existing entity starts at any value of its variation, which the var's domain encodes in
+pre-existing entity starts at any value of its domain, which the var's domain encodes in
 order; every other column at base. -/
 def varStartOk (M : Model) (T : TS) (i : Nat) (c : Col) (x : Var) : Bool :=
   match c.variationValues with

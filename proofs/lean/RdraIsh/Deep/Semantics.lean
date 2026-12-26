@@ -42,8 +42,8 @@ abbrev State := List (List Row)
 /-! ## Domains and base values -/
 
 /-- The domain of a column at integer bound `m` (D2): its declared values, `false`/`true`,
-`0..m`, or `present`, with `null` first under `@null`; a variation column's domain is its
-values, `@null` or not. -/
+`0..m`, or `present`, with `null` first under `@null`; a variation column's declared values
+are its variation's. -/
 def Col.domain (m : Nat) (c : Col) : List Val :=
   let core := match c.ty with
     | .enum vs => vs.map Val.enum
@@ -51,13 +51,11 @@ def Col.domain (m : Nat) (c : Col) : List Val :=
     | .bool => [.bool false, .bool true]
     | .int => (List.range (m + 1)).map fun (k : Nat) => Val.int (Int.ofNat k)
     | .opaque => [.present]
-  match c.ty with
-  | .variation _ => core
-  | _ => if c.nullable then .null :: core else core
+  if c.nullable then .null :: core else core
 
 /-- The base value of a column (D3): its `@default`; else `null` under `@null`; else the first
-Enum value, `false` or `0`. On a `{null, present}` column a non-null default gives `present`.
-A variation column's base is its `@default`, else its first value, `@null` or not. -/
+Enum or variation value, `false` or `0`. On a `{null, present}` column a non-null default gives
+`present`. -/
 def Col.base (c : Col) : Val :=
   match c.default with
   | some v =>
@@ -65,21 +63,18 @@ def Col.base (c : Col) : Val :=
     | .opaque => if v = .null then .null else .present
     | _ => v
   | none =>
-    match c.ty with
-    | .variation (v :: _) => .enum v
-    | .variation [] => .null
-    | _ =>
-      if c.nullable then .null
-      else match c.ty with
-        | .enum (v :: _) => .enum v
-        | .bool => .bool false
-        | .int => .int 0
-        | _ => .null
+    if c.nullable then .null
+    else match c.ty with
+      | .enum (v :: _) | .variation (v :: _) => .enum v
+      | .bool => .bool false
+      | .int => .int 0
+      | _ => .null
 
-/-- The values of a variation column, `none` for any other column. -/
+/-- The values of a variation column, `null` first under `@null`; `none` for any other
+column. -/
 def Col.variationValues (c : Col) : Option (List Val) :=
   match c.ty with
-  | .variation vs => some (vs.map Val.enum)
+  | .variation vs => some (if c.nullable then .null :: vs.map Val.enum else vs.map Val.enum)
   | _ => none
 
 /-- The values of an absent or deleted slot of `e` (D3). -/
@@ -120,7 +115,7 @@ def Model.starts (M : Model) (β : Bounds) (e i : Nat) (k : Key) : List (Option 
   else (if k.optional then [none] else []) ++ (List.range (β.slots k.parent)).map some
 
 /-- The values slot of entity `e` starts with (D4, clause 2): on a pre-existing slot, every
-variation column takes any value of its variation, chosen per slot; every other column is at
+variation column takes any value of its domain, chosen per slot; every other column is at
 base. -/
 def Model.startVals (M : Model) (ei : Nat) (e : Ent) : List (List Val) :=
   cartesian <| e.cols.map fun c =>

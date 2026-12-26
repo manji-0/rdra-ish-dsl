@@ -135,7 +135,7 @@ variation column only such lines mention is read by nothing, and has no variable
 | a column of type Int, Money, Decimal, Date, or DateTime | the column | `[m+1]`, or `[m+1]⊥` under `@null` | it is read as a number |
 | a column of such a type under `@null`, not read as a number | the column | `{⊥, present}` | always |
 | a String column under `@null` | the column | `{⊥, present}` | always |
-| a column typed by a `variation` | the column | the variation's values | it is named |
+| a column typed by a `variation` | the column | the variation's values, with `⊥` first under `@null` | it is named |
 | `drives(UC, E.c op r, b)` on a comparison `c op r` | the proposition | `{false, true}` | some `drives` names it |
 | a `relate` of shape N:1, 1:N, or 1:1 (its child is the left entity of `N:1` and `1:1` and the right of `1:N`) | the owner of the child | `[n_Parent]`, plus `⊥` under `.optional()` | always |
 | a use case split into `k ≥ 2` transaction groups (D10) | the run mark `E._run_UC` | `{none, 1, …, k-1}` | a step before the last writes `E` |
@@ -177,10 +177,10 @@ part of the semantics.
 
 <a id="d3"></a>**D3 (Base value).** Each variable has a base value `base(v)`:
 
-- for a column, its `@default`; else `⊥` under `@null`; else the first declared Enum value,
-  `false`, or `0`. On a `{⊥, present}` column, a non-null `@default` or a default function
-  (`now()`, `uuid()`) gives `present`. On a number column, a `@default` that is no integer
-  (`9.99`, a date) is schema text and gives the unset value;
+- for a column, its `@default`; else `⊥` under `@null`; else the first declared Enum or
+  variation value, `false`, or `0`. On a `{⊥, present}` column, a non-null `@default` or a
+  default function (`now()`, `uuid()`) gives `present`. On a number column, a `@default` that
+  is no integer (`9.99`, a date) is schema text and gives the unset value;
 - for `Exists`, `absent`;
 - for a run mark, a latch, and a counter: `none`, `false`, and `0`;
 - for a proposition of `drives`, `false`;
@@ -188,11 +188,10 @@ part of the semantics.
 - for an owner, `⊥` under `.optional()` and parent slot 0 otherwise. D4 overrides it on
   pre-existing children, and D8 sets it when a child is created.
 
-A slot that is `absent` or `deleted` holds the base value in every column. A variation
-column's base is its `@default`, else its first value. Only an absent or deleted slot shows
-that base: a pre-existing row starts at any value (D4), and a created row takes any value the
-use case does not set (D8). So the `@default` never pins a live row
-(`DefaultOnVariationIgnored`).
+A slot that is `absent` or `deleted` holds the base value in every column. Only an
+absent or deleted slot shows a variation column's base: a pre-existing row starts at any value
+of its domain (D4), and so does a created row whose use case does not set the column (D8). So
+the `@default` never pins a live row (`DefaultOnVariationIgnored`).
 
 *Implemented by* `VarDecl::base`.
 
@@ -207,8 +206,9 @@ writes, claim [I1](./claims.md#0-the-build), open.) `I_β(M)` is the set of stat
 base value, except that:
 
 1. every slot of a pre-existing entity is `present`;
-2. on a pre-existing slot, every variation column takes any value of its variation, chosen
-   independently per slot (a variation column is an attribute whose value an actor chooses:
+2. on a pre-existing slot, every variation column takes any value of its domain, `⊥` under
+   `@null` among them, chosen independently per slot (a variation column is an attribute whose
+   value an actor chooses:
    [vision.md](../vision.md#the-requirements-layer-conforms-to-rdra-30), and rule 1 of
    [its lifecycle rules](../vision.md#the-lifecycle-layer-has-one-semantics));
 3. the owner of a pre-existing child starts by the shape of its `relate`:
@@ -400,7 +400,7 @@ parameter `p`, applied to the pre-state `s`:
 | Construct in `M` | Guard | Effect |
 |---|---|---|
 | `creates(UC, E)` | — | `Exists[p] := present`; every column of `p` stays at base unless a line below writes it |
-| a variation column of a created row that `UC` does not write | — | one successor per value of the variation (a choice) |
+| a variation column of a created row that `UC` does not write | — | one successor per value of the column's domain, `⊥` under `@null` among them (a choice) |
 | `deletes(UC, E)` | D9 | `Exists[p] := deleted`; every column and every `drives` proposition of `p` returns to base; `p`'s own owners keep their values, and owners that name `p` keep naming it |
 | `sets(UC, E.c == v)`, `v` a value, a number, `true`, `false`, or `null` | — | `c[p] := v` (a number `k` on a nullable column is `k`, not `⊥`) |
 | `sets(UC, E.c == present)`, `c` of domain `{⊥, present}` | — | `c[p] := present` |
