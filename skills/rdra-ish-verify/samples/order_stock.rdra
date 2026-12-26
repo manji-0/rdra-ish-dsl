@@ -1,0 +1,66 @@
+// An order of several lines that takes each line's quantity from the stock of its own product.
+// `creates(PlaceOrder, OrderLine).many()` gives a call one or more lines, and `updates` beside it
+// binds the product of each. Lines run one after the other, so two lines of one product both take
+// from it, and a line the stock does not cover refuses the whole order: `stock - qty` has no
+// value below 0. A cancelled order gives its stock back one line at a time (`ReturnLine`).
+// expect check: ok
+// expect verify: ok
+actor Customer "Customer"
+actor Clerk "Clerk"
+
+entity Product "Product" {
+  id: Int @pk @generated(identity)
+  name: String
+  stock: Int @default(0)
+}
+entity Order "Order" {
+  id: Int @pk @generated(identity)
+  status: Enum(placed, paid, cancelled) @default(placed)
+}
+entity OrderLine "Order line" {
+  id: Int @pk @generated(identity)
+  qty: Int
+  returned: Bool @default(false)
+}
+relate(OrderLine, Order, N:1)
+relate(OrderLine, Product, N:1)
+
+usecase AddProduct "Add a product"
+usecase ReceiveStock "Receive stock"
+usecase PlaceOrder "Place an order"
+usecase Pay "Pay"
+usecase Cancel "Cancel an order"
+usecase ReturnLine "Return a line of a cancelled order to stock"
+performs(Clerk, AddProduct)
+performs(Clerk, ReceiveStock)
+performs(Customer, PlaceOrder)
+performs(Customer, Pay)
+performs(Customer, Cancel)
+performs(Clerk, ReturnLine)
+
+creates(AddProduct, Product)
+updates(ReceiveStock, Product)
+chooses(ReceiveStock, Product.stock)
+
+creates(PlaceOrder, Order)
+creates(PlaceOrder, OrderLine).many()
+chooses(PlaceOrder, OrderLine.qty)
+updates(PlaceOrder, Product)
+sets(PlaceOrder, Product.stock == Product.stock - OrderLine.qty)
+
+transitions(Pay, Order.status, placed -> paid)
+transitions(Cancel, Order.status, placed -> cancelled)
+
+condition OrderCancelled "The order is cancelled"
+holds(OrderCancelled, Order.status == cancelled)
+applies_to(OrderCancelled, ReturnLine)
+condition NotReturned "The line is not back in stock yet"
+holds(NotReturned, OrderLine.returned == false)
+applies_to(NotReturned, ReturnLine)
+updates(ReturnLine, OrderLine)
+sets(ReturnLine, OrderLine.returned == true)
+updates(ReturnLine, Product)
+sets(ReturnLine, Product.stock == Product.stock + OrderLine.qty)
+
+// A line is back in stock only when its order is cancelled.
+forbidden(OrderLine, Order, OrderLine.returned == true, Order.status != cancelled).along(OrderLine, Order)

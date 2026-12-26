@@ -8,7 +8,7 @@ use std::cell::RefCell;
 use rdra_ish_core::lifecycle::{Domain, StateSlice, TransitionSystem, Value, VarId, VarKind};
 use rdra_ish_core::SemanticModel;
 
-use crate::codegen::ir::{ArgCheck, CmpOp, Expr, FnDecl, TimeOperand};
+use crate::codegen::ir::{Amount, ArgCheck, CmpOp, Expr, FnDecl, TimeOperand};
 
 /// The var of `entity.column` in `ts`.
 pub fn column_var(ts: &TransitionSystem, entity: &str, column: &str) -> Option<VarId> {
@@ -199,6 +199,30 @@ impl<'a> Rows<'a> {
                 match self.ts.var(var).domain.number(v) {
                     Some(n) => op.holds(n, now(self.ts, self.state)?),
                     None => *op == CmpOp::Ne,
+                }
+            }
+            Expr::Amount {
+                row,
+                field,
+                amount,
+                ceiling,
+            } => {
+                // An amount the caller passes is not known here.
+                let Amount::Field {
+                    row: by,
+                    field: from,
+                } = amount
+                else {
+                    return None;
+                };
+                let number = |r: usize, wire: &str| {
+                    let (var, v) = self.get(r, wire)?;
+                    self.ts.var(var).domain.number(v)
+                };
+                let (own, by) = (number(*row, &field.wire)?, number(*by, &from.wire)?);
+                match ceiling {
+                    Some(c) => own + by <= c.top,
+                    None => by <= own,
                 }
             }
             Expr::Ceiling {

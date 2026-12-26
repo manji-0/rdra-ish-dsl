@@ -1,0 +1,43 @@
+// Fixture of tests/codegen_skeletons.rs: each line of an order takes its own quantity from the
+// stock of its own product (`updates` beside `creates(..).many()`), two lines of one product
+// one after the other. Receiving a delivery adds the quantity it is given, and sending it back
+// takes the quantity the row holds.
+entity Product "P" {
+  id: Int @pk
+  stock: Int @default(0)
+}
+entity Order "O" {
+  id: Int @pk
+  status: Enum(pending, paid) @default(pending)
+}
+entity Line "L" {
+  id: Int @pk
+  qty: Int
+}
+entity Delivery "D" {
+  id: Int @pk
+  qty: Int
+}
+relate(Line, Order, N:1)
+relate(Line, Product, N:1)
+relate(Delivery, Product, N:1)
+usecase AddProduct "Add a product"
+usecase Place "Place"
+usecase Pay "Pay"
+usecase Receive "Receive"
+usecase SendBack "Send back"
+creates(AddProduct, Product)
+chooses(AddProduct, Product.stock)
+creates(Place, Order)
+creates(Place, Line).many()
+chooses(Place, Line.qty)
+updates(Place, Product)
+sets(Place, Product.stock == Product.stock - Line.qty)
+transitions(Pay, Order.status, pending -> paid)
+creates(Receive, Delivery)
+chooses(Receive, Delivery.qty)
+updates(Receive, Product)
+sets(Receive, Product.stock == Product.stock + Delivery.qty)
+deletes(SendBack, Delivery)
+updates(SendBack, Product)
+sets(SendBack, Product.stock == Product.stock - Delivery.qty)

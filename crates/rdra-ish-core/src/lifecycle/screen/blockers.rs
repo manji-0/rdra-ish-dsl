@@ -136,6 +136,8 @@ fn explain_guard(
         GuardWhy::Clock => generic("the clock reached the Int bound"),
         GuardWhy::Copy => generic("no successor can hold the copied value"),
         GuardWhy::Room => generic("the addition would exceed the Int bound"),
+        GuardWhy::Sum { minus: true } => generic("the subtraction would go below zero"),
+        GuardWhy::Sum { minus: false } => generic("the addition would exceed the Int bound"),
         GuardWhy::Floor => generic("the subtraction would go below zero"),
         GuardWhy::Restrict { .. } => generic("a referencing row prevents deletion"),
         GuardWhy::AsCreated => generic("the parent changed since the call created it"),

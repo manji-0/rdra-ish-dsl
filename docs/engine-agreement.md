@@ -208,7 +208,7 @@ reads no nextest filter, so they run it on every pull request that can change a 
 
 ## Cases by trap
 
-The corpus has 108 cases with 263 `expect` lines. Each row gives the case, its trap, its `flags`, and every `expect` line of its header. A verdict
+The corpus has 109 cases with 267 `expect` lines. Each row gives the case, its trap, its `flags`, and every `expect` line of its header. A verdict
 stands for both the native checker and TLC unless it names TLC apart. `cex` is
 `counterexample` and `nd` is `not_decided`; `BFS a/b/c[/d]` is the `bfs=` list.
 
@@ -270,6 +270,7 @@ stands for both the native checker and TLC unless it names TLC apart. `cex` is
 | `safety_delete_set_null` | `.on_delete(set_null)` keeps its one-row delete, with no guard and no `DanglingKey_*` |  | `Forbidden_OrderLine_0` cex, z3 refuted |
 | `safety_edge_free_cone` | A cone of checks alone keeps no edge list |  | `AfterAssert_Deliver_0`, `AfterAssert_Refund_1` ok; `Forbidden_Ticket_0` cex, z3 refuted; `Witness_Order_status_refunded` cex |
 | `safety_event_overflow` | A raise past `k` is `EventOverflow`, and the raiser never waits for it |  | `EventOverflow_Inbox_EvNoted_Read` cex, z3 refuted; `EventOverflow_Outbox_EvQueued_Send` ok, z3 proved, BFS ok/ok/ok |
+| `safety_column_sums` | `sets(UC, E.n == E.n - F.n)` reads the amount off another row, also one the step creates and one per line of a `.many()` call; the explorer reads the sum as cases at the run's range, z3 as one equation |  | `Forbidden_Product_0` ok, z3 proved, BFS ok/ok/ok; `Forbidden_Product_1`, `Forbidden_Bin_2` cex, z3 refuted; `Forbidden_Bin_3` ok, z3 unproved |
 | `safety_exactly_along` | Counts along a path, and `exactly` in a guard and a rule |  | `Quantifier_Member_0` ok, z3 proved, BFS ok/ok/ok; `Quantifier_Member_1`, `Quantifier_Member_2` ok, z3 unproved, BFS ok/ok/cex; `Deadlock_Member_status_pending` cex |
 | `safety_literal_keys` | A number in a `@pk` is checked where every creating use case sets it to a literal; a `@unique` number nothing sets gives no rule |  | `Unique_Ledger_id` cex, z3 refuted, BFS ok/cex/cex; `Unique_SlipLine_slip_id_no`, `Forbidden_Ticket_0` ok, z3 proved, BFS ok/ok/ok |
 | `safety_many_rows` | `creates(UC, E).many()` creates one row or more in one call; the step that adds a row is none the system owes |  | `MultiForbidden_Order_0` cex, z3 refuted; `MultiForbidden_Parcel_1` ok, z3 proved, BFS ok/ok/ok; `AfterAssert_Open_0` ok; `Signed`, `Deadlock_Letter_status_written` cex |

@@ -147,10 +147,31 @@ impl MoreRows {
     }
 
     pub fn doc(&self, service: &Service<'_>) -> String {
-        format!(
+        let doc = format!(
             "The {} rows of the call after its first, each stored in the same transaction.",
             self.row(service).child
+        );
+        let written = self.written(service);
+        if written.is_empty() {
+            return doc;
+        }
+        format!(
+            "{doc} Give the first and these in the order of their {} ids: two calls that lock the same rows in different orders can deadlock.",
+            written.join(" and ")
         )
+    }
+
+    /// The entities of the given rows the step writes.
+    fn written(&self, service: &Service<'_>) -> Vec<String> {
+        let f = self.step(service).fns[0];
+        (self.given_rows(service).into_iter())
+            .filter(|r| {
+                f.outputs.iter().any(|o| {
+                    matches!(o.kind, OutKind::Row { .. }) && Some(o.param) == f.rows[*r].param
+                })
+            })
+            .map(|r| f.rows[r].entity.clone())
+            .collect()
     }
 }
 

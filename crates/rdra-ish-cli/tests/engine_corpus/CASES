@@ -47,6 +47,7 @@ presence_per_entity_slots
 safety_at_least_guard
 safety_at_most_bound
 safety_can_reach_frees_slots
+safety_column_sums
 safety_count_guard_order
 safety_count_per_entity
 safety_counted_once_per_raise

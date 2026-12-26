@@ -7,7 +7,7 @@ use crate::lifecycle::diag::StateDiag;
 use crate::lifecycle::narrow::id8;
 use crate::lifecycle::types::{
     Arm, At, Choice, CmpOp, Domain, Effect, EntId, Guard, GuardWhy, ModelRef, Numbers, Param,
-    ParamRole, Pred, Rhs, Site, Term, Value, VarId, VarKind,
+    ParamRole, Pred, Rhs, Site, Sum, Term, Value, VarId, VarKind,
 };
 use crate::model::{
     CmpOpModel, CmpRhs, ConditionKey, CrossConstraintScope, EffectValue, EntityKey, FkId, Join,
@@ -275,6 +275,10 @@ impl<'m> Builder<'m> {
     /// choice of the column's value that a successor guard pins to the source, so the explorer
     /// and the TLA+ printer read it as they read an arm guard. It runs after the owner
     /// bindings, so the parent a created child takes is already a param.
+    ///
+    /// `sets(UC, E.column == E.column - F.amount)` (or `+`) reads the row of `F` the same way:
+    /// its guard (`GuardWhy::Sum`) pins the choice to the sum, and holds for no value where the
+    /// sum leaves the Int range, so the step does not run there.
     pub(super) fn copy_effects(
         &mut self,
         uc: UseCaseKey,
@@ -283,7 +287,7 @@ impl<'m> Builder<'m> {
     ) {
         let model = self.model;
         for (idx, ce) in model.column_effects.iter().enumerate() {
-            let SetValue::Copy(source) = &ce.value else {
+            let Some(source) = ce.value.source() else {
                 continue;
             };
             if ce.origin != uc {
@@ -297,6 +301,16 @@ impl<'m> Builder<'m> {
                 continue;
             };
             let site = Site::new(ModelRef::ColumnEffect(idx), &ce.site);
+            let adds = matches!(ce.value, SetValue::AddColumn { .. });
+            if adds && a.params[usize::from(p)].role == ParamRole::New {
+                let diag = StateDiag::OffsetOnCreatedRow {
+                    usecase: model.use_cases[uc].id.clone(),
+                    column: format!("{}.{}", model.entities[ce.entity].id, ce.column),
+                    site,
+                };
+                self.diag(vec![ce.entity], diag);
+                continue;
+            }
             // A state model starts at the values its creations name, so a lifecycle column
             // takes no copied value, on a creation either.
             let lifecycle = matches!(
@@ -321,12 +335,11 @@ impl<'m> Builder<'m> {
                 Ok(at) => at,
                 Err(CopyMiss::Ambiguous(candidates)) => {
                     let statement = format!(
-                        "sets({}, {}.{} == {}.{})",
+                        "sets({}, {}.{} == {})",
                         model.use_cases[uc].id,
                         model.entities[ce.entity].id,
                         ce.column,
-                        model.entities[source.entity].id,
-                        source.column
+                        ce.value.text(model, ce.entity, &ce.column)
                     );
                     let (a, b) = (ce.entity, source.entity);
                     let diag =
@@ -356,22 +369,24 @@ impl<'m> Builder<'m> {
             else {
                 continue;
             };
-            let copy = slots_eq(
-                (
-                    Term::Slot {
-                        var,
-                        at: At::Next(p),
-                    },
-                    &self.ts.vars[var.index()].domain,
-                ),
-                (
-                    Term::Slot {
-                        var: source_var,
-                        at: source_at,
-                    },
-                    &self.ts.vars[source_var.index()].domain,
-                ),
-            );
+            let slot = |var, at| Term::Slot { var, at };
+            let (target, from) = (slot(var, At::Next(p)), slot(source_var, source_at));
+            let (copy, why) = match ce.value {
+                SetValue::AddColumn { minus, .. } => {
+                    let sum = Sum {
+                        before: slot(var, At::Param(p)),
+                        amount: from,
+                        after: target,
+                        minus,
+                    };
+                    (sum.pred(&self.bounds), GuardWhy::Sum { minus })
+                }
+                _ => {
+                    let domain = |v: VarId| &self.ts.vars[v.index()].domain;
+                    let ends = ((target, domain(var)), (from, domain(source_var)));
+                    (slots_eq(ends.0, ends.1), GuardWhy::Copy)
+                }
+            };
             if a.guards.iter().any(|g| g.pred == copy) {
                 continue;
             }
@@ -423,7 +438,7 @@ impl<'m> Builder<'m> {
             });
             a.guards.push(Guard {
                 pred: copy,
-                why: GuardWhy::Copy,
+                why,
                 site,
             });
         }

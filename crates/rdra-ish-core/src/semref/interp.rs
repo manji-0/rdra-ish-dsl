@@ -419,6 +419,10 @@ struct Choice {
     /// otherwise, or the parent `Act::parents[j]` before the step), and the step has no
     /// successor when that value is outside the column's domain (D8).
     copy: Option<(At, usize)>,
+    /// A copy that is an amount (`sets(UC, E.c == E.c - F.d)`): the column takes its own value
+    /// before the step plus `.0` times what the copy reads, and the step has no successor when
+    /// the sum is outside `0..=.1` (D8).
+    times: Option<(i64, i64)>,
 }
 
 /// A row the step writes.
@@ -1094,6 +1098,19 @@ impl RefModel {
                             s[p][read[*j]].vals[*sc].clone()
                         }
                         _ => unreachable!("the reader binds a copy's source"),
+                    };
+                    let v = match o.times {
+                        None => v,
+                        Some((times, top)) => {
+                            let (Val::Int(own), Val::Int(n)) = (&pre[*i].vals[*c], &v) else {
+                                unreachable!("the reader takes Int columns only");
+                            };
+                            let sum = own + times * n;
+                            if !(0..=top).contains(&sum) {
+                                return None;
+                            }
+                            Val::Int(sum)
+                        }
                     };
                     let col = &self.ents[act.params[*i].ent].cols[*c];
                     let fits =
@@ -2314,6 +2331,7 @@ impl Reader<'_> {
                 guard: g.clone(),
                 from: None,
                 copy: None,
+                times: None,
             }));
         }
         if sets
@@ -2352,6 +2370,7 @@ impl Reader<'_> {
                     guard: None,
                     from: Some(Val::Int(v)),
                     copy: None,
+                    times: None,
                 })
             });
             writes.insert((i, col), arms.collect());
@@ -2382,6 +2401,7 @@ impl Reader<'_> {
                 guard: g,
                 from: Some(Val::Enum(from)),
                 copy: None,
+                times: None,
             });
         }
         // D8: `chooses` forks the column over the values it lists, each under its `.when`, or
@@ -2428,6 +2448,7 @@ impl Reader<'_> {
                     guard: None,
                     from: None,
                     copy: None,
+                    times: None,
                 }));
             }
             for cv in &ch.values {
@@ -2447,6 +2468,7 @@ impl Reader<'_> {
                     guard: g,
                     from: None,
                     copy: None,
+                    times: None,
                 });
             }
             writes.insert((i, col), options);
@@ -2455,8 +2477,14 @@ impl Reader<'_> {
         // is refused rather than ordered.
         let mut copied = Vec::new();
         for ce in (m.column_effects.iter()).filter(|ce| ce.origin == uc && in_step(ce.entity)) {
-            let SetValue::Copy(src) = &ce.value else {
+            let Some(src) = ce.value.source() else {
                 continue;
+            };
+            let times = match ce.value {
+                SetValue::AddColumn { minus, .. } => {
+                    Some((if minus { -1 } else { 1 }, self.int_max))
+                }
+                _ => None,
             };
             if ce.guard.is_some() || !ce.by.is_empty() {
                 return out("a copy with .when or .role");
@@ -2465,6 +2493,9 @@ impl Reader<'_> {
             let e = params[i].ent;
             if params[i].kind == Kind::Delete {
                 return out("a copy on a deleted row");
+            }
+            if times.is_some() && params[i].kind == Kind::Create {
+                return out("an addition on a created row");
             }
             let col = self.col_index(ents, e, &ce.column)?;
             if writes.contains_key(&(i, col)) {
@@ -2502,6 +2533,7 @@ impl Reader<'_> {
                     guard: None,
                     from: None,
                     copy: Some((at, scol)),
+                    times,
                 }],
             );
         }
@@ -3089,6 +3121,10 @@ fn numbers(m: &SemanticModel) -> HashSet<(EntityKey, String)> {
             SetValue::Value(EffectValue::Int(_)) | SetValue::Add(_)
         ) {
             num(ce.entity, &ce.column);
+        }
+        if let SetValue::AddColumn { amount, .. } = &ce.value {
+            num(ce.entity, &ce.column);
+            num(amount.entity, &amount.column);
         }
     }
     let rules = (m.forbidden_constraints.iter())

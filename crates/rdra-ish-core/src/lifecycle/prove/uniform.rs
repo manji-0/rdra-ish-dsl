@@ -12,7 +12,8 @@
 //! 3. the `Tick` guard, `now < m` on one side and `now < m'` on the other;
 //! 4. an addition `sets(UC, E.col == E.col + k)`: its `Transition`'s arms, `v -> v + k` over
 //!    the values whose sum each side's range holds, and, for `k > 0`, its `Room` guard,
-//!    `col <= m - k` on one side and `col <= m' - k` on the other.
+//!    `col <= m - k` on one side and `col <= m' - k` on the other; an addition of a column
+//!    (`GuardWhy::Sum`) is one sum, written out over each side's own range.
 //!
 //! Everything else the prover reads must be equal: the entities, the vars with their domains,
 //! bases and starts, `now`, each action's name, origin, params, guards and effects, and each
@@ -95,6 +96,13 @@ fn same_action(
             (GuardWhy::Room, GuardWhy::Room) => {
                 let room = room_of(x, g, a.bounds.int_max);
                 g.site == h.site && room.is_some() && room == room_of(y, h, b.bounds.int_max)
+            }
+            (GuardWhy::Sum { .. }, GuardWhy::Sum { .. }) => {
+                let sum = g.sum();
+                g.site == h.site
+                    && sum == h.sum()
+                    && sum
+                        .is_some_and(|s| g.pred == s.pred(&a.bounds) && h.pred == s.pred(&b.bounds))
             }
             _ => g == h,
         };

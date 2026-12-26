@@ -1022,7 +1022,7 @@ table with `adapter` or without `traces`, `pbt_cases` or `pbt_seed` without `pbt
 #### Ceilings
 
 `[code.ceilings]` sets the ceiling constants of the generated code: the largest value of a
-column a use case adds to (`sets(UC, E.col == E.col + k)`), or of a nullable `Int` column the
+column a use case adds to (`sets(UC, E.col == E.col + k)`, `+ F.n`), or of a nullable `Int` column the
 model compares and the caller passes a value for (`sets(UC, E.col == present)`), past which the
 function returns `Rejected` (`Ceiling_<Entity>_<column>`). Every `codegen` reads it, with or without `--code`,
 so `codegen --check` and `check --code=fresh` compare against the code it generates. There is
@@ -1108,7 +1108,8 @@ skeletons = "../src/svc"
   [`chooses`](./language-reference.md#choosing-a-value-again-chooses).
   For a [`.many()`](./language-reference.md#several-rows-in-one-call-many) line it returns the
   first row's values with the others and each further row in a list (`moreOrderLineRows`,
-  `more_order_line_rows` in Rust, `MoreOrderLineRows` in Go).
+  `more_order_line_rows` in Rust, `MoreOrderLineRows` in Go). Where each line updates a row of its
+  own, its comment asks for the order of their ids ([why](./codegen.md#the-skeletons)).
 - `<entity>_store`: how the entity's rows are read and written in a transaction. Each method's
   comment says what it does. `nextId` (`next_order_id` in Rust, `NextId` in Go) returns the id of a
   new row: a sequence's next value, or a UUID. `run_store` holds the run marks of split use cases.

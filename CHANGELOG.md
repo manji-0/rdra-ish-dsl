@@ -4,6 +4,17 @@
 
 ### Added
 
+- `sets(PlaceOrder, Product.stock == Product.stock - OrderLine.qty)`: the amount added to a column,
+  or taken from it, can be an `Int` column of another row, also one the use case creates. `verify`,
+  TLA+, z3 and the generated TypeScript, Rust and Go read it. The use case does not run where the
+  result leaves the Int range, and the generated function returns `Rejected`
+  ([Adding to a column](docs/language-reference.md#adding-to-a-column)).
+- `creates(PlaceOrder, OrderLine).many()` beside `updates(PlaceOrder, Product)`: each line updates
+  the product it has a key to. It was the error `UnsupportedMany`. A line that is refused, such as
+  one the stock does not cover, refuses the whole call. In `verify` another use case can write the
+  product between two lines, so a finding can be a state no call in one transaction gives; no
+  state is missed ([Calls of several rows](docs/state-derivation.md#several-rows)). The sample
+  `samples/formal-verification/order_stock.rdra` shows both.
 - `codegen --pbt` and `codegen --replay` cover a model whose entity has a primary key over several
   columns, as a junction table's, in TypeScript, Rust and Go. They refused the model before. The
   generated cases name such a row by every column of its key, and create a key again after its row

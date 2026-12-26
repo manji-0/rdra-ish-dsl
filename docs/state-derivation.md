@@ -178,6 +178,7 @@ apply together to the pre-state:
 | `sets(UC, E.col == val)` | `col := val`. A `sets` counts as a write even without a CRUD edge. |
 | `sets(UC, E.col == F.src)` | `col` takes the value of `F.src` in the row of `F` the step binds (see Copies below). |
 | `sets(UC, E.col == E.col + k)`, `- k` | One arm `v -> v + k` per value `v` of the column whose sum stays in the Int range, and a guard: `col <= max - k` for `+ k` (`GuardWhy::Room`, which reads the bound), `col >= k` for `- k` (`GuardWhy::Floor`). No wrap, no saturation: past the range the use case does not run. The effect is a transition that also carries `k` (`Effect::Transition::offset`), so z3 reads `col' = col + k` with no top and keeps only the floor. On a row the use case creates it is the error `OffsetOnCreatedRow`. |
+| `sets(UC, E.col == E.col + F.n)`, `- F.n` | A choice of the column's value, pinned to the sum by a guard (`GuardWhy::Sum`) that reads `F.n` in the row a copy would read (see Copies below): the created row after the step, so an amount the use case `chooses` there counts. The use case does not run where the sum leaves the Int range. z3 reads the equation `col' = col + n` with no top. |
 | `drives(UC, E.col op rhs, bool)` | The comparison variable becomes `bool`. |
 | `links(UC, Child, Parent)` | Guard: the owner is unlinked. Effect: the owner becomes the parent row the step binds (see Relinking). Counts as a write of the child. |
 | `relinks(UC, Child, Parent)` | Guard: the owner is linked (none on a mandatory key). Effect: the owner becomes the parent row the step binds. Counts as a write of the child. |
@@ -237,6 +238,13 @@ number of rows up to `--instance-count`.
 - The added action applies the child's own effects again: its `sets`, its choices, its keys. It is
   guarded by the mark, by what the call created the parent with, and by the use case's guards that
   read only the rows it binds.
+- A row the use case updates and the child has a key to, such as the product of an order line, is
+  one for each child. Each action binds its own and applies the updates to it, so two children of
+  one row update it one after the other. When the row of one child refuses the update, no call has
+  that child.
+- Another use case can write such a row between two children, such as stock that arrives. The next
+  child may then pass where a call in one transaction is refused. So the system can have more
+  states than the calls give, never fewer: a finding can be such a state, and nothing is missed.
 - A step of another use case can run between the rows, as long as it leaves the parent as it was
   created: it could run after the call as well. A step that counts the parent's children, or asks
   that one or none is there, ends the call: the parent it binds gets no further row. The state
@@ -248,7 +256,7 @@ number of rows up to `--instance-count`.
   row.
 - A `.many()` that the build cannot read so is `UnsupportedMany`: the use case creates no parent of
   the child, runs as several transactions, or the child is 1:1 with its parent, or each row would
-  need a row of a third entity the use case writes.
+  need a row of a third entity that the use case creates, deletes, or gives the parent a key to.
 
 **Relinking.** An action that creates the parent and updates an existing child links the child
 to the new parent. An `.optional()` key adds the guard `owner == null`, so a linked child keeps
