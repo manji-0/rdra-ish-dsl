@@ -960,7 +960,7 @@ pub(super) fn params(m: &super::ir::PortMethod) -> Vec<String> {
 
 /// An expression that reads the next value of `conf_args` as `ty`, through the parser of the
 /// type: the harness meets the module at its boundary as a store would.
-fn parse(domain: &DomainModel, ty: &FieldType, nullable: bool) -> String {
+pub(super) fn parse(domain: &DomainModel, ty: &FieldType, nullable: bool) -> String {
     parse_wrapped(domain, ty, nullable, false)
 }
 

@@ -23,6 +23,9 @@
 //! second step of a split use case moves a row the functions also refuse to move, the model port
 //! checks the run mark after the core and passes its traces.
 //!
+//! On `tests/fixtures/codegen/composite_key.rdra` and `composite_key_many.rdra`, whose rows are named
+//! by keys over several columns, the property finds a withdrawal by half the key.
+//!
 //! `RDRA_FAST_CHECK` names a `node_modules` directory that holds fast-check; the flake's dev
 //! shell sets it to a pinned copy. Without it the Node part is skipped, unless
 //! `RDRA_REQUIRE_FAST_CHECK=1`, which CI sets.
@@ -107,7 +110,7 @@ fn pbt_leaves_the_domain_module_as_it_is() {
         "export class ModelPort {",
         "  preparePay = async ({ order, orderPaidAt }: Readonly<{ order: d.OrderId; orderPaidAt: d.DateTime }>): Promise<d.Result<d.PayOutcome, d.PayError>> => {",
         "    return d.runPay({ order: $ok(d.Order.fromRow($r0 as unknown as d.OrderRow)), orderPaidAt });",
-        "    if ($out.ok && !this.raised(evShipped, [\"shipment_id\"])) return $anyRefusal(\"Send\");",
+        "    if ($out.ok && !this.raised(evShipped, [[\"shipment_id\", \"Shipment\"]])) return $anyRefusal(\"Send\");",
         "  \"Place\": {",
         "    args: (k) => [$id(0, k), $slots(100, k), [\"card\", \"cash\"], [\"s0\", \"s1\", \"é'\\\"😀\"]],",
         "export async function pbt(",
@@ -640,6 +643,93 @@ fn the_model_port_checks_a_run_mark_after_the_core() {
             "no generated case refuses Ship_2 with {kind}"
         );
     }
+}
+
+/// Whether a case of `ran` books a slot, cancels it and books it again.
+fn books_again(ran: &str) -> bool {
+    let mut canceled: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    ran.lines().any(|l| {
+        let words: Vec<&str> = l.split(' ').collect();
+        match words[..] {
+            ["T", ..] => canceled.clear(),
+            ["C", _, "Cancel", id] => {
+                canceled.insert(id.to_string());
+            }
+            ["C", _, "Book", course, no, room] => {
+                return canceled.contains(&format!("{course},mon,{no},{room}"));
+            }
+            _ => {}
+        }
+        false
+    })
+}
+
+/// Keys over several columns, on composite_key.rdra. The reference service passes the traces and
+/// generated cases, which book a slot again after it is canceled. A withdrawal that deletes by
+/// the student alone, half the key, takes two enrollments to show: the traces pass it, and a
+/// generated case fails, whose counterexample replays to the service. On composite_key_many.rdra,
+/// whose traces delete one of two rows of a junction table and create it again, and whose use
+/// cases write parts of a key as literals, the model port passes the traces and generated cases.
+/// Sampled cases of both replay to the service.
+#[test]
+fn the_property_covers_keys_over_several_columns() {
+    let Some(modules) = fast_check() else {
+        return;
+    };
+    let dir = scratch("composite-key");
+    let model = fixtures().join("composite_key.rdra");
+    project(&model, &dir, &modules);
+    // The service of codegen_composite_key.rs is a CommonJS script: here it is a module.
+    let service = std::fs::read_to_string(fixtures().join("composite_key_service.ts")).unwrap();
+    let (service, _) = service
+        .split_once("\nasync function main(")
+        .expect("the service has a main");
+    let service = service
+        .replace("from \"./domain\";", "from \"./domain.ts\";")
+        .replace("const fs = require(\"node:fs\");\n", "");
+    std::fs::write(
+        dir.join("service.ts"),
+        format!("{service}\nexport {{ service }};\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("pbt_faults.ts"),
+        "import { service } from \"./service.ts\";\nexport class FaultyService {\n  constructor() {\n    return service();\n  }\n}\n",
+    )
+    .unwrap();
+    let tsc = Command::new("tsc")
+        .args(["-p", "tsconfig.json"])
+        .current_dir(&dir)
+        .output()
+        .expect("runs tsc");
+    assert!(tsc.status.success(), "{}", text(&tsc));
+    let ported = run(&dir, "model", "");
+    assert_eq!(ported["failure"], serde_json::Value::Null, "{ported}");
+    assert_eq!(ported["runs"], 100, "{ported}");
+    let reference = run(&dir, "service", "");
+    assert_eq!(reference["failure"], serde_json::Value::Null, "{reference}");
+    assert_eq!(reference["runs"], 100, "{reference}");
+    let found = run(&dir, "service", "withdraw-by-student");
+    let failure = found["failure"].as_str().unwrap_or_default();
+    assert!(
+        !failure.is_empty() && !failure.starts_with("traces:"),
+        "the traces see the fault, or nothing fails: {found}"
+    );
+    let replayed = replay_command(&dir, &found);
+    assert!(replayed.ends_with("\nverdict: service"), "{replayed}");
+    let ran = sampled_cases_replay(&dir, &model, 24);
+    assert!(
+        books_again(&ran),
+        "no generated case creates a deleted key again"
+    );
+
+    let dir = scratch("composite-key-many");
+    let model = fixtures().join("composite_key_many.rdra");
+    project(&model, &dir, &modules);
+    let ported = run(&dir, "model", "");
+    assert_eq!(ported["failure"], serde_json::Value::Null, "{ported}");
+    assert_eq!(ported["runs"], 100, "{ported}");
+    sampled_cases_replay(&dir, &model, 24);
 }
 
 #[test]

@@ -749,24 +749,41 @@ struct Writer<'a, 'c> {
     cx: &'c Cx<'a>,
     port: &'a PortDecl,
     body: String,
-    /// The number of each state a line names, in the order the traces reach them.
-    ids: HashMap<State, usize>,
-    states: Vec<State>,
+    /// The number of each state a line names, in the order the traces reach them, with the lines
+    /// that spell it: they name a deleted row a run mark or a raise is on by the key it had,
+    /// which the state does not hold.
+    ids: HashMap<(State, Vec<String>), usize>,
+    states: Vec<Vec<String>>,
     out: Traces,
 }
 
 impl Writer<'_, '_> {
     fn id(&mut self, state: &State) -> usize {
-        if let Some(id) = self.ids.get(state) {
-            return *id;
+        let lines = self.cx.abstract_state(self.port, state);
+        let next = self.states.len();
+        let id = *(self.ids.entry((state.clone(), lines.clone()))).or_insert(next);
+        if id == next {
+            self.states.push(lines);
         }
-        self.ids.insert(state.clone(), self.states.len());
-        self.states.push(state.clone());
-        self.states.len() - 1
+        id
+    }
+
+    /// Keeps the key of each row a call from `pre` to `post` deletes ([`Cx::deleted`]).
+    fn delete(&self, pre: &StateSlice, post: &StateSlice) {
+        let ts = self.cx.ts;
+        for e in ts.entity_ids() {
+            for slot in 0..ts.slots(e) {
+                if pre.is_present(ts, e, slot) && !post.is_present(ts, e, slot) {
+                    let key = self.cx.key(e, slot, pre);
+                    self.cx.deleted.borrow_mut().insert((e, slot), key);
+                }
+            }
+        }
     }
 
     /// Starts a trace: a fresh store that holds `state`.
     fn start(&mut self, state: &State) {
+        self.cx.deleted.borrow_mut().clear();
         let id = self.id(state);
         self.body.push_str(&format!("T {id}\n"));
         for line in self.cx.seed(self.port, state, self.out.traces) {
@@ -814,7 +831,9 @@ impl Writer<'_, '_> {
         pre: &State,
         post: &State,
     ) -> Result<(), CodegenError> {
-        if let Some((call, _)) = self.spelled(act, params, pre, post)? {
+        let spelled = self.spelled(act, params, pre, post)?;
+        self.delete(pre, post);
+        if let Some((call, _)) = spelled {
             let id = self.id(post);
             self.out.calls += 1;
             self.body.push_str(&format!("C {id} {call}\n"));
@@ -878,14 +897,24 @@ impl Writer<'_, '_> {
                                 function.insert(name)
                             }
                         };
-                        if tried.contains(&(name.clone(), b))
-                            || !self.cx.breaks(
-                                &ts.actions()[a.index()].name,
-                                name,
-                                a_params,
-                                &cones.whole(cone, eb.to),
-                            )
-                        {
+                        if tried.contains(&(name.clone(), b)) {
+                            continue;
+                        }
+                        let after_b = cones.whole(cone, eb.to);
+                        let taken = |e: EntId, slot: usize| {
+                            let key = self.cx.key(e, slot, &cones.whole(cone, ea.to));
+                            (0..ts.slots(e)).any(|other| {
+                                after_b.is_present(ts, e, other)
+                                    && self.cx.key(e, other, &after_b) == key
+                            })
+                        };
+                        if !self.cx.breaks(
+                            &ts.actions()[a.index()].name,
+                            name,
+                            a_params,
+                            &after_b,
+                            &taken,
+                        ) {
                             continue;
                         }
                         tried.insert((name.clone(), b));
@@ -899,6 +928,7 @@ impl Writer<'_, '_> {
                         ) else {
                             unreachable!("both are use cases");
                         };
+                        self.delete(&here, &after_b);
                         let id = self.id(&after_b);
                         self.out.interleavings += 1;
                         self.body.push_str(&format!("I {id} {first} | {second}\n"));
@@ -1142,9 +1172,9 @@ fn traces_at(
         text.push_str(&format!("# {line}\n"));
     }
     // The states first, so the harness knows each before a trace names it.
-    for (id, state) in states.iter().enumerate() {
+    for (id, lines) in states.iter().enumerate() {
         text.push_str(&format!("S {id}\n"));
-        for line in cx.abstract_state(port, state) {
+        for line in lines {
             text.push_str(&format!("A {line}\n"));
         }
     }
@@ -1217,9 +1247,12 @@ struct Cx<'a> {
     /// Per column of a port entity, `(entity, column)`: whether the system tracks its value,
     /// and whether it tracks whether it is null.
     tracked: std::collections::HashMap<(String, String), (bool, bool)>,
-    /// Per entity of the system, the id number of each slot, for a case whose ids are not
+    /// Per entity of the system, the text of each slot's id, for a case whose ids are not
     /// the slots' ([`replay`]); empty for the traces, whose ids are [`row_id`]'s.
-    rename: Vec<Vec<Option<usize>>>,
+    rename: Vec<Vec<Option<String>>>,
+    /// The key each deleted row of the trace being written had: a state keeps no column of a
+    /// deleted row, and a run mark or a raise may name it still.
+    deleted: RefCell<HashMap<(EntId, usize), String>>,
 }
 
 impl<'a> Cx<'a> {
@@ -1254,15 +1287,25 @@ impl<'a> Cx<'a> {
             bands,
             tracked,
             rename: Vec::new(),
+            deleted: RefCell::default(),
         }
     }
 }
 
-impl Cx<'_> {
+impl<'a> Cx<'a> {
     /// The text of the id of entity `e`'s row at `slot` in `state`: [`Cx::id`], or for a key
     /// over several columns the text of each, joined by `,`.
     fn key(&self, e: EntId, slot: usize, state: &StateSlice) -> String {
         let port = self.port_entity(&self.ts.entity(e).id);
+        let named = self.rename.get(e.index()).and_then(|names| names.get(slot));
+        if let Some(Some(name)) = named {
+            return name.clone();
+        }
+        if !state.is_present(self.ts, e, slot) {
+            if let Some(key) = self.deleted.borrow().get(&(e, slot)) {
+                return key.clone();
+            }
+        }
         match port.map(|p| &p.key) {
             Some(key) if key.column().is_none() => key
                 .parts
@@ -1290,7 +1333,7 @@ impl Cx<'_> {
             FieldType::Scalar(Scalar::Int | Scalar::String | Scalar::Money | Scalar::Decimal)
                 if !tracked =>
             {
-                self.id(e, slot)
+                (self.bands[e.index()] + slot).to_string()
             }
             _ => self.concrete(e, slot, field, false, state),
         }
@@ -1329,9 +1372,9 @@ impl Cx<'_> {
             None => (self.bands[e.index()] + slot).to_string(),
             Some(names) => names
                 .get(slot)
-                .copied()
+                .cloned()
                 .flatten()
-                .map_or_else(|| format!("?{slot}"), |n| n.to_string()),
+                .unwrap_or_else(|| format!("?{slot}")),
         }
     }
 
@@ -1346,7 +1389,7 @@ impl Cx<'_> {
         params: &[u8],
         pre: &StateSlice,
         post: &StateSlice,
-    ) -> Option<&FnDecl> {
+    ) -> Option<&'a FnDecl> {
         let ts = self.ts;
         let act = ts.actions().iter().find(|a| a.name == action)?;
         let first = self.domain.fns.iter().find(|f| f.action == action)?;
@@ -1530,7 +1573,16 @@ impl Cx<'_> {
 
     /// Whether, in `state`, a row the function `function` of `action` writes (at `params`) is
     /// no longer what the function read: gone, in another state, or created by someone else.
-    fn breaks(&self, action: &str, function: &str, params: &[u8], state: &StateSlice) -> bool {
+    /// `taken` says that of a row it creates under a key over several columns: the slot is the
+    /// model's, and another call may have created a row with another key in it.
+    fn breaks(
+        &self,
+        action: &str,
+        function: &str,
+        params: &[u8],
+        state: &StateSlice,
+        taken: &dyn Fn(EntId, usize) -> bool,
+    ) -> bool {
         let ts = self.ts;
         let (Some(act), Some(f)) = (
             ts.actions().iter().find(|a| a.name == action),
@@ -1542,7 +1594,10 @@ impl Cx<'_> {
             let slot = usize::from(params[p]);
             let present = state.is_present(ts, param.entity, slot);
             match param.role {
-                ParamRole::New => present,
+                ParamRole::New => match self.port_entity(&ts.entity(param.entity).id) {
+                    Some(port) if port.key.column().is_none() => taken(param.entity, slot),
+                    _ => present,
+                },
                 ParamRole::Existing => {
                     if !present {
                         return true;
@@ -1564,7 +1619,7 @@ impl Cx<'_> {
         })
     }
 
-    fn port_entity(&self, entity: &str) -> Option<&PortEntity> {
+    fn port_entity(&self, entity: &str) -> Option<&'a PortEntity> {
         self.domain
             .port
             .as_ref()?

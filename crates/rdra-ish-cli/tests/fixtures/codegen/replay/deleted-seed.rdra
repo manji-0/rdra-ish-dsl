@@ -1,0 +1,15 @@
+// Fixture of tests/codegen_replay.rs: a used tray holds no cup only after a cup on it was taken
+// (deleted), so a seed with a used tray alone is reached by a path that used up the first cup.
+entity Tray "Tray" { id: Int @pk  status: Enum(open, used) @default(open) }
+entity Cup "Cup" { id: Int @pk  tray_id: Int }
+relate(Cup, Tray, N:1).key(tray_id)
+usecase AddTray "Add tray"
+usecase Put "Put"
+usecase More "More"
+usecase Take "Take"
+creates(AddTray, Tray)
+creates(Put, Cup)
+transitions(Put, Tray.status, open -> used)
+creates(More, Cup)
+transitions(More, Tray.status, used -> used)
+deletes(Take, Cup)

@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `codegen --pbt` and `codegen --replay` cover a model whose entity has a primary key over several
+  columns, as a junction table's, in TypeScript, Rust and Go. They refused the model before. The
+  generated cases name such a row by every column of its key, and create a key again after its row
+  is deleted. The model adapter (`--adapter`) still refuses the model.
+
+### Fixed
+
+- The traces of `codegen --conformance` no longer ask a service to refuse a commit that creates a
+  row because another call created a row with a different key over several columns. A correct
+  service failed the harness there, for example when one use case adds a regular line and another
+  a gift line with the kind in the key. Write the traces again.
+- In the traces of a model with `.many()`, a raise or a run mark on a deleted row with a key over
+  several columns keeps the key the row had. The traces named the row of another parent, and a
+  correct service failed the harness.
+- `codegen --replay` no longer puts a case on the core when its seed is a state in which the only
+  row of an entity was deleted, and the case creates another.
+
 ## v6.0.0 - 2026-12-26
 
 This is a major release. It completes domain code generation in TypeScript, Rust and Go. The
