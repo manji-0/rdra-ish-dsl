@@ -23,6 +23,16 @@
   `compare` on their TypeScript companions. The operators of both languages compare the text.
 - `codegen` warns of a column that holds one value in every row because no use case writes it,
   such as a `Bool` without `@default` that is always false.
+- `codegen` prints a function for a use case whose condition compares two columns
+  (`Job.attempts < Job.max_attempts`), a value the caller gives with a column or a number
+  (`Transfer.amount <= Account.balance`), or a `Money` or `Decimal` column with a number. It left
+  these use cases to the service before (`run_<action>`): generate again, and move your code to the
+  function's `prepare`/`commit` pair. `Money`, `Decimal` and `DateTime` compare by value.
+- `codegen` prints a function for a use case that takes an amount from the caller for a `Money` or
+  `Decimal` column the model compares. An amount below 0 or past the column's ceiling is
+  `Rejected`, as for an `Int`.
+- The rule checks (`rule_violations`) cover the rules that compare a `Money` or `Decimal` column
+  with a number, such as `@check(total >= 0)`.
 - `check --code=run` names the hand-written values functions (`skeletons`) that its traces do
   not run. A wrong one passes, so the service has to test them.
 
@@ -54,6 +64,8 @@
 
 ### Fixed
 
+- TypeScript and Go code that writes a number to a `Money` or `Decimal` column (`@default(0)`,
+  `sets(UC, E.total == 0)`) compiles. It wrote the number itself where the type is text.
 - The traces of `codegen --conformance` no longer ask a service to refuse a commit that creates a
   row because another call created a row with a different key over several columns. A correct
   service failed the harness there, for example when one use case adds a regular line and another

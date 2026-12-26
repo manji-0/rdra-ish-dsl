@@ -26,6 +26,7 @@ expression: "generated(Lang::Go)"
 // Ref_OrderLine_order_id: OrderLine.order_id names a present Order.
 // MinCard_OrderLine_Order [checked]: every present Order has at least one OrderLine through OrderLine.order_id.
 // OneTransaction: each function runs in one transaction with the reads of its rows, marks, and events: `check` and `verify` explore every use case, and every step of a split one, as one atomic action, and a run of another use case between the read and the write is a state they never explored. Hold what the function read until the write commits (SELECT .. FOR UPDATE, or serializable isolation), and write each row only where it still is what the result's `<row>_expected` (`<Row>Expected` in Go) names (UPDATE .. WHERE id = ? AND <tag> = ?; INSERT a created row only where none has its id; DELETE likewise); when a write matches no row, roll the transaction back and treat the call as NotEnabled. The condition catches a row another call created, deleted, or moved to another state; it does not catch a change to another column a condition read, to a row the function reads and does not write, or to a run mark or event it consumes, which only the held reads keep.
+// RuleChecks: every row the code writes keeps its rules: its RuleViolations is empty.
 //
 // Candidate rules: every reachable row of the state agrees, and no rule says so. A rule
 // the business holds narrows the state type; one that is an accident of the model is a gap:
@@ -789,7 +790,7 @@ func Place(parentCustomer Customer, orderId OrderId, orderMethod PaymentMethod) 
 	if !orderMethod.Valid() {
 		return PlaceResult{}, &PlaceError{Kind: PlaceErrorInvalidArgument, Err: &InvalidArgument{Reason: "order_method is not a value of PaymentMethod"}}
 	}
-	return PlaceResult{Order: orderPendingState{id: orderId, total: 0, method: orderMethod, deliveredAt: nil, type_: nil, customerId: parentCustomer.Id}, OrderExpected: ExpectedSource{Absent: true}}, nil
+	return PlaceResult{Order: orderPendingState{id: orderId, total: Money("0"), method: orderMethod, deliveredAt: nil, type_: nil, customerId: parentCustomer.Id}, OrderExpected: ExpectedSource{Absent: true}}, nil
 }
 
 // ── Rule checks ──
@@ -809,18 +810,30 @@ func (row OrderLine) RuleViolations() []string {
 // RuleViolations returns the rules row breaks, by the names `check` reports: empty when it keeps them all.
 func (row orderPendingState) RuleViolations() []string {
 	var out []string
+	// total >= 0
+	if !(compareDecimals(string(row.total), "0") >= 0) {
+		out = append(out, "Check_Order_total_0")
+	}
 	return out
 }
 
 // RuleViolations returns the rules row breaks, by the names `check` reports: empty when it keeps them all.
 func (row orderPaidState) RuleViolations() []string {
 	var out []string
+	// total >= 0
+	if !(compareDecimals(string(row.total), "0") >= 0) {
+		out = append(out, "Check_Order_total_0")
+	}
 	return out
 }
 
 // RuleViolations returns the rules row breaks, by the names `check` reports: empty when it keeps them all.
 func (row orderCancelledState) RuleViolations() []string {
 	var out []string
+	// total >= 0
+	if !(compareDecimals(string(row.total), "0") >= 0) {
+		out = append(out, "Check_Order_total_0")
+	}
 	return out
 }
 

@@ -58,7 +58,13 @@ pub(super) fn print(
     if options.skeletons {
         super::service::go::print(domain, &mut service);
     }
-    if service.contains("strconv.") {
+    let text_ceiling = |c: &super::ir::CondGuard| match &c.expr {
+        super::ir::Expr::InputCeiling { ty, .. } => *ty != Scalar::Int,
+        _ => false,
+    };
+    if service.contains("strconv.")
+        || (domain.fns.iter()).any(|f| f.conditions.iter().any(text_ceiling))
+    {
         imports.insert("strconv");
     }
     if !imports.is_empty() {
@@ -1776,6 +1782,9 @@ fn lit_go(lit: &super::ir::Lit, ty: &FieldType) -> String {
         super::ir::Lit::Bool(b) => b.to_string(),
         super::ir::Lit::Int(n) => match ty {
             FieldType::Scalar(Scalar::Int) => format!("int64({n})"),
+            FieldType::Scalar(s @ (Scalar::Money | Scalar::Decimal)) => {
+                format!("{}(\"{n}\")", s.name())
+            }
             _ => n.to_string(),
         },
     }
@@ -1792,7 +1801,7 @@ fn expr(
     input: &dyn Fn(usize) -> (String, bool),
     ind: usize,
 ) -> String {
-    use super::ir::{CmpOp, Expr, TimeOperand};
+    use super::ir::{CmpOp, Expr, Operand, TimeOperand};
     let read = |r: usize, field: &Field| value(&acc(r, field), field.wrapped);
     let given = |i: usize| {
         let (name, wrapped) = input(i);
@@ -1913,17 +1922,24 @@ fn expr(
         }
         Expr::InputCeiling {
             input: i,
+            ty,
             nullable,
             ceiling,
         } => {
             let top = ceiling.name(super::Lang::Go);
+            let within = |x: &str| match ty {
+                Scalar::Int => format!("0 <= {x} && {x} <= {top}"),
+                _ => {
+                    let least = format!("compareDecimals(string({x}), \"0\") >= 0");
+                    let text = format!("strconv.FormatInt({top}, 10)");
+                    format!("{least} && compareDecimals(string({x}), {text}) <= 0")
+                }
+            };
             if *nullable {
                 let (name, wrapped) = input(*i);
-                let x = deref(&name, wrapped);
-                format!("{name} == nil || (0 <= {x} && {x} <= {top})")
+                format!("{name} == nil || ({})", within(&deref(&name, wrapped)))
             } else {
-                let x = given(*i);
-                format!("0 <= {x} && {x} <= {top}")
+                within(&given(*i))
             }
         }
         Expr::TimeCmp {
@@ -1963,6 +1979,47 @@ fn expr(
                 (true, CmpOp::Ne) => format!("{time} == nil || {holds}"),
                 (true, _) => format!("{time} != nil && {holds}"),
             }
+        }
+        Expr::Compare { left, op, right } => {
+            // The pointer to test for nil, and the value once it is not.
+            let at = |o: &Operand| {
+                let (at, wrapped) = match o {
+                    Operand::Field { row: r, field } => (acc(*r, field), field.wrapped),
+                    Operand::Input { input: i, .. } => input(*i),
+                    Operand::Number { n, .. } => (n.to_string(), false),
+                };
+                let read = if o.nullable() {
+                    deref(&at, wrapped)
+                } else {
+                    value(&at, wrapped)
+                };
+                let decimal = matches!(o.scalar(), Scalar::Money | Scalar::Decimal);
+                let read = match o {
+                    Operand::Number { .. } if decimal => format!("\"{read}\""),
+                    _ if decimal => format!("string({read})"),
+                    _ => read,
+                };
+                (at, read)
+            };
+            let ((l, l_value), (r, r_value)) = (at(left), at(right));
+            let holds = match left.scalar() {
+                Scalar::DateTime => {
+                    format!("compareDateTimes({l_value}, {r_value}) {} 0", op.symbol())
+                }
+                Scalar::Money | Scalar::Decimal => {
+                    format!("compareDecimals({l_value}, {r_value}) {} 0", op.symbol())
+                }
+                _ => format!("{l_value} {} {r_value}", op.symbol()),
+            };
+            let nulls = [(left, l), (right, r)];
+            let mut parts: Vec<String> = (nulls.iter().filter(|(o, _)| o.nullable()))
+                .map(|(_, at)| match op {
+                    CmpOp::Ne => format!("{at} == nil"),
+                    _ => format!("{at} != nil"),
+                })
+                .collect();
+            parts.push(holds);
+            parts.join(if *op == CmpOp::Ne { " || " } else { " && " })
         }
         Expr::InputIsNull { input: i } => format!("{} == nil", input(*i).0),
         Expr::InputEnumEq {

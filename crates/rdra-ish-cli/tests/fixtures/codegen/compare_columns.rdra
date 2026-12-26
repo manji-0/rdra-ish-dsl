@@ -1,0 +1,35 @@
+// Conditions that compare two Int columns, or an Int the caller gives with a column or a number.
+entity Budget "Budget" {
+  id: Int @pk
+  cap: Int @null
+  used: Int @default(0)
+  soft: Int @null
+}
+entity Spend "Spend" {
+  id: Int @pk
+  qty: Int
+  tip: Int @null
+}
+relate(Spend, Budget, N:1)
+buc BucBudget "Budget"
+usecase Plan "Plan"
+usecase Book "Book"
+usecase Tighten "Tighten"
+contains(BucBudget, Plan)
+contains(BucBudget, Book)
+contains(BucBudget, Tighten)
+creates(Plan, Budget)
+sets(Plan, Budget.cap == present)
+sets(Plan, Budget.used == 1)
+creates(Book, Spend)
+chooses(Book, Spend.qty)
+chooses(Book, Spend.tip)
+condition Fits "Fits"
+holds(Fits, Spend.qty <= Budget.cap, Spend.qty >= 1, Spend.tip != Spend.qty)
+applies_to(Fits, Book)
+updates(Tighten, Budget)
+chooses(Tighten, Budget.cap)
+chooses(Tighten, Budget.soft)
+condition Loose "Loose"
+holds(Loose, Budget.used < Budget.cap, Budget.soft != Budget.cap)
+applies_to(Loose, Tighten)

@@ -205,6 +205,9 @@ pub(super) fn atom(
             parent_field: fb,
         });
     }
+    if let Some(e) = compare_atom(ts, lhs, op, rhs, rows, bind, quant)? {
+        return Ok(e);
+    }
     let Term::Slot { var, at } = lhs else {
         return Err(unsupported());
     };
@@ -323,38 +326,117 @@ pub(super) fn atom(
             };
             negate(e)
         }
-        (Domain::Int | Domain::NullableInt, Term::Int(_) | Term::Lit(_)) if !matches!(rhs, Term::Lit(v) if domain.number(*v).is_none()) =>
-        {
-            if row.always_null.contains(column) {
-                return Ok(if op == TsCmp::Ne {
-                    Expr::True
-                } else {
-                    Expr::False
-                });
-            }
-            let field = row
-                .fields
-                .iter()
-                .find(|f| f.wire == *column)
-                .ok_or_else(unsupported)?;
-            if field.ty != FieldType::Scalar(crate::codegen::ir::Scalar::Int) {
-                return Err("a comparison on a column that is not an Int".into());
-            }
-            let value = match rhs {
-                Term::Int(n) => *n,
-                Term::Lit(v) => domain.number(*v).ok_or_else(unsupported)?,
-                _ => unreachable!(),
-            };
-            let op = ir_op(op);
-            Ok(Expr::IntCmp {
-                row: r,
-                field: field.clone(),
-                op,
-                value,
-            })
-        }
         _ => Err(unsupported()),
     }
+}
+
+/// `lhs op rhs` where a side is a column of numbers or times, or the value the caller chooses
+/// for one, and the other is such a side or a number. `None` for an atom of another form.
+fn compare_atom(
+    ts: &TransitionSystem,
+    lhs: &Term,
+    op: TsCmp,
+    rhs: &Term,
+    rows: &[RowParam],
+    bind: Bind<'_, '_>,
+    quant: &Option<&mut Quant<'_>>,
+) -> Result<Option<Expr>, String> {
+    let ordered = |d: &Domain| matches!(d, Domain::Int | Domain::NullableInt);
+    let is_ordered = |t: &Term| match t {
+        Term::Slot { var, .. } => {
+            matches!(ts.var(*var).kind, VarKind::Column { .. }) && ordered(&ts.var(*var).domain)
+        }
+        _ => false,
+    };
+    let number = |t: &Term, of: &Term| match (t, of) {
+        (Term::Int(n), _) => Some(*n),
+        (Term::Lit(v), Term::Slot { var, .. }) => ts.var(*var).domain.number(*v),
+        _ => None,
+    };
+    let fits = match (is_ordered(lhs), is_ordered(rhs)) {
+        (true, true) => true,
+        (true, false) => number(rhs, lhs).is_some(),
+        (false, true) => number(lhs, rhs).is_some(),
+        (false, false) => false,
+    };
+    if !fits {
+        return Ok(None);
+    }
+    let unsupported = || "a comparison of columns the generator does not print".to_string();
+    // `None` for a column its row's state keeps null.
+    let side = |t: &Term| -> Result<Option<Operand>, String> {
+        let Term::Slot { var, at } = t else {
+            return Err(unsupported());
+        };
+        let VarKind::Column { column, .. } = &ts.var(*var).kind else {
+            return Err(unsupported());
+        };
+        if let At::Next(_) = at {
+            let (input, decl) = quant
+                .as_deref()
+                .and_then(|q| (q.next_input)(*var))
+                .ok_or_else(unsupported)?;
+            let InputType::Value(FieldType::Scalar(ty)) = decl.ty else {
+                return Err(unsupported());
+            };
+            return Ok(Some(Operand::Input {
+                input,
+                nullable: decl.nullable,
+                ty,
+            }));
+        }
+        let (row, _, decl) = resolve(*at, rows, bind, quant).ok_or_else(unsupported)?;
+        if decl.always_null.contains(column) {
+            return Ok(None);
+        }
+        let field = (decl.fields.iter().find(|f| f.wire == *column))
+            .ok_or_else(unsupported)?
+            .clone();
+        if !matches!(field.ty, FieldType::Scalar(_)) {
+            return Err(unsupported());
+        }
+        Ok(Some(Operand::Field { row, field }))
+    };
+    let literal = |n: i64, other: &Operand| match other.scalar() {
+        ty @ (Scalar::Int | Scalar::Money | Scalar::Decimal) => Ok(Operand::Number { n, ty }),
+        ty => Err(format!("a comparison of a {} with a number", ty.name())),
+    };
+    let sides = match (number(lhs, rhs), number(rhs, lhs)) {
+        (Some(n), _) => match side(rhs)? {
+            Some(right) => Some((literal(n, &right)?, right)),
+            None => None,
+        },
+        (None, Some(n)) => match side(lhs)? {
+            Some(left) => Some((left.clone(), literal(n, &left)?)),
+            None => None,
+        },
+        (None, None) => side(lhs)?.zip(side(rhs)?),
+    };
+    let Some((left, right)) = sides else {
+        return Ok(Some(if op == TsCmp::Ne {
+            Expr::True
+        } else {
+            Expr::False
+        }));
+    };
+    if let (Operand::Field { row, field }, Operand::Number { n, ty: Scalar::Int }) = (&left, &right)
+    {
+        return Ok(Some(Expr::IntCmp {
+            row: *row,
+            field: field.clone(),
+            op: ir_op(op),
+            value: *n,
+        }));
+    }
+    if left.scalar() != right.scalar() {
+        return Err(format!(
+            "a comparison of a {} with a {}",
+            left.scalar().name(),
+            right.scalar().name()
+        ));
+    }
+    let op = ir_op(op);
+    Ok(Some(Expr::Compare { left, op, right }))
 }
 
 /// `time op now`, where `time` is a Date or DateTime column or the input written to one.

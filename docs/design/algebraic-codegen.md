@@ -464,7 +464,8 @@ CHANGELOG gives the migration):
   same in all three; the TypeScript `conform` awaits each call.
 
 As built: a brand is made without a type assertion through a type predicate, the companion's
-`is: (value: unknown) => value is OrderId`, which `parse` calls. A value set's companion has
+`is: (value: unknown) => value is OrderId`, which `parse` calls. An amount the model writes
+(`sets(Empty, Wallet.balance == 0)`) gets its brand from `is` too, in `$wholeAmount`. A value set's companion has
 `values` and `parse`. Every record and DTO gets `parse<Name>(value: unknown)` as well. The
 module's private helpers (`$int`, `$nullable`, the tag table `$orderTag`) start with `$`,
 which no model identifier can, and only the ones the module uses are printed. A parameter a

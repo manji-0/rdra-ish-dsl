@@ -1,0 +1,33 @@
+// Conditions that compare times by value: with another column, and with a value the caller
+// gives.
+entity Window "Booking window" {
+  id: Int @pk
+  opens_at: DateTime @null
+  closes_at: DateTime
+  from_day: Date
+  to_day: Date
+}
+entity Booking "Booking" {
+  id: Int @pk
+  at: DateTime
+}
+relate(Booking, Window, N:1)
+buc BucWindow "Booking window"
+usecase Plan "Plan"
+usecase Shift "Shift"
+usecase Book "Book"
+contains(BucWindow, Plan)
+contains(BucWindow, Shift)
+contains(BucWindow, Book)
+creates(Plan, Window)
+updates(Shift, Window)
+chooses(Shift, Window.opens_at)
+chooses(Shift, Window.closes_at)
+condition Ordered "Ordered"
+holds(Ordered, Window.opens_at != Window.closes_at, Window.from_day <= Window.to_day)
+applies_to(Ordered, Shift)
+creates(Book, Booking)
+chooses(Book, Booking.at)
+condition InWindow "In the window"
+holds(InWindow, Booking.at <= Window.closes_at)
+applies_to(InWindow, Book)

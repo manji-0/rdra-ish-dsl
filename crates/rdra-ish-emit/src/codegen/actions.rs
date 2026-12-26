@@ -20,8 +20,8 @@ use rdra_ish_core::SemanticModel;
 
 use super::ir::{
     Adapt, Amount, ArgCheck, Assigned, CmpOp, CondGuard, DispatchCase, DispatchDecl, DomainModel,
-    EnumValue, EventDecl, Expr, Field, FieldType, FnDecl, FnInput, InputType, Lit, OutKind,
-    RecordDecl, RowOut, RowParam, Scalar, Skipped, SumDecl, TimeOperand, VariantDecl,
+    EnumValue, EventDecl, Expr, Field, FieldType, FnDecl, FnInput, InputType, Lit, Operand,
+    OutKind, RecordDecl, RowOut, RowParam, Scalar, Skipped, SumDecl, TimeOperand, VariantDecl,
 };
 use super::{snake, type_ident, CodegenError, Names};
 

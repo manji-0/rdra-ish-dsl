@@ -281,19 +281,21 @@ impl ActionCx<'_> {
             let Some(input) = input else {
                 continue;
             };
-            // A Money or Decimal is a text the module does not order.
-            let int = FieldType::Scalar(crate::codegen::ir::Scalar::Int);
-            if inputs[input].ty != InputType::Value(int) {
+            let InputType::Value(FieldType::Scalar(
+                ty @ (Scalar::Int | Scalar::Money | Scalar::Decimal),
+            )) = inputs[input].ty
+            else {
                 return Err(unsupported(
-                    "a value of a compared column that is not an Int",
+                    "a value of a compared column that is not a number",
                 ));
-            }
+            };
             let entity = self.entity_id(*p);
             out.push(CondGuard {
                 id: format!("Ceiling_{entity}_{column}"),
                 label: format!("{entity}.{column} is from 0 to its ceiling"),
                 expr: Expr::InputCeiling {
                     input,
+                    ty,
                     nullable: inputs[input].nullable,
                     ceiling: Ceiling {
                         entity,
