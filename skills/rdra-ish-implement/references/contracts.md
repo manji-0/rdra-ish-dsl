@@ -254,6 +254,11 @@ A service calls `execute<UseCase>` for a use case with no file. Do not begin a t
 load the rows again in a values function: it runs inside `execute<UseCase>`, with the rows and
 the stores in its arguments.
 
+`check --code=run` calls no values function: a trace holds the values itself. The run names those
+functions as `not run`, and a wrong total or sign passes. Test each in the service. Compare
+amounts and times by value: the operators in Rust, `a.Compare(b)` in Go, `Money.compare(a, b)`
+in TypeScript, where `<` compares the text.
+
 ## An async Rust service
 <!-- derived-from ../../../docs/cli-reference.md#an-async-rust-service -->
 

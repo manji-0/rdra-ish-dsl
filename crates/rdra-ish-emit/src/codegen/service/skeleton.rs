@@ -58,6 +58,9 @@ pub struct Skeleton {
     pub text: String,
     /// Written again on every run (Rust's `mod.rs`), not once.
     pub generated: bool,
+    /// A values function: what a use case writes where the model leaves it open. The
+    /// conformance traces hold those values themselves, so no run calls it.
+    pub values: bool,
 }
 
 /// What a skeleton holds until its function is written, by language.
@@ -105,7 +108,7 @@ pub fn skeletons(lang: Lang, domain: &DomainModel, binding: &SkeletonBinding) ->
     if let Some(text) = generated {
         let stem = files.claim("stores");
         files.push(&stem, "Stores", "the stores".to_string(), text);
-        files.generated();
+        files.last().generated = true;
     }
     files.push(&db, "Db", about, text);
     for a in service.actions.iter().filter(|a| a.open() && !a.added()) {
@@ -113,6 +116,7 @@ pub fn skeletons(lang: Lang, domain: &DomainModel, binding: &SkeletonBinding) ->
         let about = format!("the values of {}", a.method.name);
         let text = printer.action(a, &about);
         files.push(&stem, &a.method.name, about, text);
+        files.last().values = true;
     }
     if lang == Lang::Rust {
         let mut stems: Vec<&String> = files.taken.iter().collect();
@@ -130,6 +134,7 @@ pub fn skeletons(lang: Lang, domain: &DomainModel, binding: &SkeletonBinding) ->
             about: "the modules".to_string(),
             text: text.trim_end().to_string(),
             generated: true,
+            values: false,
         });
     }
     files.out
@@ -200,12 +205,12 @@ impl Files {
             about,
             text,
             generated: false,
+            values: false,
         });
     }
 
-    /// The last file is written again on every run.
-    fn generated(&mut self) {
-        self.out.last_mut().expect("a file").generated = true;
+    fn last(&mut self) -> &mut Skeleton {
+        self.out.last_mut().expect("a file")
     }
 }
 

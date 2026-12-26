@@ -95,13 +95,14 @@ invariant(Order).when(status == paid).then(paid_at == present)
 forbidden(Order, status == pending, paid_at == present)
 ```
 
-For it, `--lang ts` prints 667 lines, `--lang rust` 1,351 and `--lang go` 1,027. With
-`--conformance`, the Rust file has 1,720 lines and the traces 56.
+For it, `--lang ts` prints 713 lines, `--lang rust` 1,483 and `--lang go` 1,151. With
+`--conformance`, the Rust file has 1,852 lines and the traces 56.
 
 ### Types
 
 - **Scalars.** `Money`, `Decimal`, `Date` and `DateTime` are opaque. They are made only by
   parsing text of the right shape; other text is `InvalidValue`. A project may replace them.
+  [How they are compared](#comparing-amounts-and-times) differs by language.
 - **Ids.** Each entity with a one-column primary key gets an id type (`OrderId`). A key
   column takes its parent's id type. A primary key over several columns gets an id type of
   them: `@pk(student_id, course_id)` on `Enrollment` gives `EnrollmentId`, a struct with
@@ -329,6 +330,22 @@ which.
 A `@derived` column the function cannot compute (for example an arithmetic expression, one
 that reads `now`, an input, or another derived column) does not stop the function: it becomes an input, and the function's
 doc says why.
+
+### Comparing amounts and times
+
+A `Money`, a `Decimal` and a `DateTime` hold text, and the order of the texts is not the order
+of the values: `"9"` comes after `"10"`, and `09:00:00+09:00` is before `01:00:00Z`. Compare
+them by value:
+
+| Language | By value | By text |
+|---|---|---|
+| Rust | `<`, `==`, `sort`, `max`, and a map key | `a.as_str() == b.as_str()` |
+| Go | `a.Compare(b) < 0`, `a.Compare(b) == 0`, `slices.SortFunc(prices, domain.Money.Compare)` | `<`, `==`, and a map key |
+| TypeScript | `Money.compare(a, b) < 0`, `prices.sort(Money.compare)` | `<`, `===`, and a `Map` key |
+
+`1.0` equals `1.00`, `-0` equals `0`, and two `DateTime`s are equal when they are one instant.
+The text stays as it was given, whatever it equals. A `Date` is compared with the operators in
+every language. The types do no arithmetic: convert the text to a decimal type of your own.
 
 ### The current time
 

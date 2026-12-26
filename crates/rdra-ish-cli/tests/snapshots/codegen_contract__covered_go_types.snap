@@ -5,15 +5,18 @@ expression: covered
 type Money string
 func ParseMoney(s string) (Money, error)
 func (v Money) Valid() bool
+func (v Money) Compare(other Money) int
 type Decimal string
 func ParseDecimal(s string) (Decimal, error)
 func (v Decimal) Valid() bool
+func (v Decimal) Compare(other Decimal) int
 type Date string
 func ParseDate(s string) (Date, error)
 func (v Date) Valid() bool
 type DateTime string
 func ParseDateTime(s string) (DateTime, error)
 func (v DateTime) Valid() bool
+func (v DateTime) Compare(other DateTime) int
 type InvalidValue struct {
 	Type  string
 	Value string

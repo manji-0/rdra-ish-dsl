@@ -1162,6 +1162,10 @@ updates(UpdateProfile, PersonalInfo)
 chooses(UpdateProfile, PersonalInfo.phone)
 ```
 
+A created row is the same: a `Bool` column with no `@default` is false and a `@null` column
+null until some use case writes it. `codegen` warns of a column that none writes, since it
+holds one value in every row.
+
 - An `Int` column takes any number of its range, a `Bool` column either value, a `@null` column
   null as well. A `sets(.., E.col == present)` takes a value that is never null. A column the
   checks do not track, such as a required `String`, changes no verdict; `codegen` still makes it

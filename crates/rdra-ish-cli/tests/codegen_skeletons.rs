@@ -320,6 +320,10 @@ fn fills_in(lang: &Language) {
     assert!(ok, "{all}");
     assert!(!all.contains("CodeSkeleton"), "{all}");
     assert!(all.contains("  stores: each tried by itself"), "{all}");
+    assert!(
+        all.contains("  not run: 3 hand-written values functions (Pay, Ship2, Place): "),
+        "{all}"
+    );
 
     let (ok, all) = run("lost-lookup");
     assert!(!ok, "{all}");

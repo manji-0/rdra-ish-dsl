@@ -13,11 +13,13 @@ export type Money = string & { readonly __brand: "Money" };
 export const Money = {
   is: (value: unknown): value is Money
   parse: (value: unknown): Result<Money, InvalidValue>
+  compare: (a: Money, b: Money): number
 } as const;
 export type Decimal = string & { readonly __brand: "Decimal" };
 export const Decimal = {
   is: (value: unknown): value is Decimal
   parse: (value: unknown): Result<Decimal, InvalidValue>
+  compare: (a: Decimal, b: Decimal): number
 } as const;
 export type Date = string & { readonly __brand: "Date" };
 export const Date = {
@@ -28,6 +30,7 @@ export type DateTime = string & { readonly __brand: "DateTime" };
 export const DateTime = {
   is: (value: unknown): value is DateTime
   parse: (value: unknown): Result<DateTime, InvalidValue>
+  compare: (a: DateTime, b: DateTime): number
 } as const;
 export type CustomerId = string & { readonly __brand: "CustomerId" };
 export const CustomerId = {

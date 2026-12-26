@@ -95,7 +95,8 @@ fn rdra_is_date_time(text: &str) -> bool {
 
 /// A monetary amount as decimal text, such as "1200.50".
 /// Made only by `TryFrom<String>` and `FromStr`, which take decimal text (an optional `-`, digits, and optionally `.` and digits) and refuse other text with [`InvalidValue`].
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+/// Compared by the number and not by the text: `9` is less than `10`, and `1.0` equals `1.00`.
+#[derive(Debug, Clone)]
 pub struct Money(::std::string::String);
 
 impl Money {
@@ -132,9 +133,36 @@ impl ::core::fmt::Display for Money {
     }
 }
 
+impl ::core::cmp::PartialEq for Money {
+    fn eq(&self, other: &Self) -> bool {
+        ::core::cmp::Ord::cmp(self, other).is_eq()
+    }
+}
+
+impl ::core::cmp::Eq for Money {}
+
+impl ::core::cmp::PartialOrd for Money {
+    fn partial_cmp(&self, other: &Self) -> ::core::option::Option<::core::cmp::Ordering> {
+        ::core::option::Option::Some(::core::cmp::Ord::cmp(self, other))
+    }
+}
+
+impl ::core::cmp::Ord for Money {
+    fn cmp(&self, other: &Self) -> ::core::cmp::Ordering {
+        rdra_compare_decimals(&self.0, &other.0)
+    }
+}
+
+impl ::core::hash::Hash for Money {
+    fn hash<H: ::core::hash::Hasher>(&self, state: &mut H) {
+        ::core::hash::Hash::hash(&rdra_decimal(&self.0), state);
+    }
+}
+
 /// A decimal number as text, such as "0.3".
 /// Made only by `TryFrom<String>` and `FromStr`, which take decimal text (an optional `-`, digits, and optionally `.` and digits) and refuse other text with [`InvalidValue`].
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+/// Compared by the number and not by the text: `9` is less than `10`, and `1.0` equals `1.00`.
+#[derive(Debug, Clone)]
 pub struct Decimal(::std::string::String);
 
 impl Decimal {
@@ -168,6 +196,32 @@ impl ::core::str::FromStr for Decimal {
 impl ::core::fmt::Display for Decimal {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
+    }
+}
+
+impl ::core::cmp::PartialEq for Decimal {
+    fn eq(&self, other: &Self) -> bool {
+        ::core::cmp::Ord::cmp(self, other).is_eq()
+    }
+}
+
+impl ::core::cmp::Eq for Decimal {}
+
+impl ::core::cmp::PartialOrd for Decimal {
+    fn partial_cmp(&self, other: &Self) -> ::core::option::Option<::core::cmp::Ordering> {
+        ::core::option::Option::Some(::core::cmp::Ord::cmp(self, other))
+    }
+}
+
+impl ::core::cmp::Ord for Decimal {
+    fn cmp(&self, other: &Self) -> ::core::cmp::Ordering {
+        rdra_compare_decimals(&self.0, &other.0)
+    }
+}
+
+impl ::core::hash::Hash for Decimal {
+    fn hash<H: ::core::hash::Hasher>(&self, state: &mut H) {
+        ::core::hash::Hash::hash(&rdra_decimal(&self.0), state);
     }
 }
 
@@ -212,7 +266,8 @@ impl ::core::fmt::Display for Date {
 
 /// A date and time in ISO 8601 with offset, such as "2026-11-07T09:00:00+09:00".
 /// Made only by `TryFrom<String>` and `FromStr`, which take an ISO 8601 date and time with `Z` or an offset and refuse other text with [`InvalidValue`].
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+/// Compared by the instant and not by the text: `09:00:00+09:00` equals `00:00:00Z` of the same day.
+#[derive(Debug, Clone)]
 pub struct DateTime(::std::string::String);
 
 impl DateTime {
@@ -247,6 +302,72 @@ impl ::core::fmt::Display for DateTime {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.write_str(&self.0)
     }
+}
+
+impl ::core::cmp::PartialEq for DateTime {
+    fn eq(&self, other: &Self) -> bool {
+        ::core::cmp::Ord::cmp(self, other).is_eq()
+    }
+}
+
+impl ::core::cmp::Eq for DateTime {}
+
+impl ::core::cmp::PartialOrd for DateTime {
+    fn partial_cmp(&self, other: &Self) -> ::core::option::Option<::core::cmp::Ordering> {
+        ::core::option::Option::Some(::core::cmp::Ord::cmp(self, other))
+    }
+}
+
+impl ::core::cmp::Ord for DateTime {
+    fn cmp(&self, other: &Self) -> ::core::cmp::Ordering {
+        ::core::cmp::Ord::cmp(&rdra_instant(&self.0), &rdra_instant(&other.0))
+    }
+}
+
+impl ::core::hash::Hash for DateTime {
+    fn hash<H: ::core::hash::Hasher>(&self, state: &mut H) {
+        ::core::hash::Hash::hash(&rdra_instant(&self.0), state);
+    }
+}
+
+/// The order of two decimal texts by the number each writes.
+fn rdra_compare_decimals(a: &str, b: &str) -> ::core::cmp::Ordering {
+    let ((a_minus, a_whole, a_fraction), (b_minus, b_whole, b_fraction)) = (rdra_decimal(a), rdra_decimal(b));
+    // Without leading zeros the longer whole part is the larger one.
+    let size = ::core::cmp::Ord::cmp(&(a_whole.len(), a_whole, a_fraction), &(b_whole.len(), b_whole, b_fraction));
+    match (a_minus, b_minus) {
+        (false, false) => size,
+        (true, true) => size.reverse(),
+        (true, false) => ::core::cmp::Ordering::Less,
+        (false, true) => ::core::cmp::Ordering::Greater,
+    }
+}
+
+/// Whether a decimal is below zero, and the digits of its whole part and of its fraction
+/// without the zeros that do not count: `-0` and `0.00` are both zero.
+fn rdra_decimal(text: &str) -> (bool, &str, &str) {
+    let digits = text.trim_start_matches('-');
+    let (whole, fraction) = digits.split_once('.').unwrap_or((digits, ""));
+    let (whole, fraction) = (whole.trim_start_matches('0'), fraction.trim_end_matches('0'));
+    let zero = whole.is_empty() && fraction.is_empty();
+    (text.starts_with('-') && !zero, whole, fraction)
+}
+
+/// The seconds of a date and time on one scale for every offset, and the digits of its fraction
+/// without trailing zeros.
+fn rdra_instant(text: &str) -> (i64, &str) {
+    let num = |from: usize, to: usize| -> i64 {
+        text.get(from..to).and_then(|t| t.parse().ok()).unwrap_or(0)
+    };
+    let zone = text.get(19..).and_then(|t| t.find(['Z', '+', '-'])).map_or(text.len(), |i| i + 19);
+    let fraction = text.get(20..zone).unwrap_or("").trim_end_matches('0');
+    let minutes = num(zone + 1, zone + 3) * 60 + num(zone + 4, zone + 6);
+    let offset = if text.get(zone..).is_some_and(|t| t.starts_with('-')) { -minutes } else { minutes };
+    // Days on the proleptic Gregorian calendar, with a year that starts in March.
+    let month = (num(5, 7) + 9) % 12;
+    let year = num(0, 4) + 400 - i64::from(month >= 10);
+    let days = 365 * year + year / 4 - year / 100 + year / 400 + (153 * month + 2) / 5 + num(8, 10);
+    (((days * 24 + num(11, 13)) * 60 + num(14, 16) - offset) * 60 + num(17, 19), fraction)
 }
 
 // ── Ids ──
