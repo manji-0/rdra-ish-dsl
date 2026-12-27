@@ -63,12 +63,19 @@ relation, and whether a relation crosses systems.
      (`ReferencesNotUnique` when it is not one).
 4. A unique set is checked when the lifecycle holds every column (an Enum, Bool, variation,
    key, or an Int each creating use case sets or that has a `@default`), and needs two instances to break. Guard the use case that writes
-   it, such as `holds(AmFree, Room.open == true).none(Booking.slot == am)`. A set with a
+   it, such as `holds(AmFree, Room.open == true).none(Booking.slot == am)`. Where both keys name one entity, as in
+   `@unique(follower_id, followee_id)`, the guard is
+   `holds(NotFollowing, Follow).none(Follow).same(follower_id, followee_id)`. A set with a
    `String` column is left to the database. On a `@soft_delete` entity it holds among live rows.
-   For a set over some rows only, write `unique(Lease, person_id).where(status == running)`.
+   For a set over some rows only, write `unique(Lease, person_id).where(status == running)`. For
+   ranges that must not overlap, write `no_overlap(Shift, start_at, end_at).by(room_id)`: the
+   database holds it, and `verify` does not check it.
 5. Declare each list or search read's shape:
    `reads(ListOrders, Order).by(customer_id, status).order(created_at.desc).page(cursor)`, or
-   `.count()` / `.sum(total)`. A shape that does not fit is `InvalidQueryShape`.
+   `.count()` / `.sum(total)`. `.where(status == paid)` is a condition of every call, and
+   `.range(paid_at)` bounds a column by two values of the call. A shape that does not fit is
+   `InvalidQueryShape`. An `sqlx` or `sqlc` service gets a typed function for each shape
+   (skill `rdra-ish-implement`), so declare every read a screen or API needs.
    `lint` `query-index-missing` names the `@index` a read, a timer's sweep by state, a
    `.has` / `.none` over a large entity, or an unjoined guard read wants. Give an entity
    `rows 5000` when its size is known; under 10,000 rows the warning is skipped.

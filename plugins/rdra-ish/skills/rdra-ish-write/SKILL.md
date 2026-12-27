@@ -21,7 +21,7 @@ decision to reviewers. `src/` stands for the model's root directory in every com
    the next stage's `asks` and `gaps`.
 2. Load the step file of that stage (table below). If the stage is unclear, read the
    previous, current, and next step files, classify, then keep one.
-3. Ask only that stage's questions, unless the code already answers them.
+3. Interview the user before you add anything ([Asking](#asking)).
 4. Edit the fewest `.rdra` files. Place each declaration as `references/layout.md` says.
    Add `nfr`, `quality`, `constraint`, `goal`, and `adr` at any stage once the source gives
    them, scoped with `applies_to`, `qualifies`, `constrains`, `achieves`, or `decides`.
@@ -31,6 +31,28 @@ decision to reviewers. `src/` stands for the model's root directory in every com
    gives that stage's facts. Otherwise stop, and list what is open as questions.
 7. In the handoff, paste the `bounds:` line and the last line of `check` exactly as printed,
    in a code block; never paraphrase them as "OK".
+
+## Asking
+
+1. Collect the questions: the `asks` and `gaps` of step 1 and the `## Ask` of the step file.
+   Drop each one that the request, the code, or the model already answers.
+2. Order them by how much of the model the answer moves. First, what adds, splits, or removes
+   a BUC, a use case, an entity, or a system. Then who or what starts a use case, how many
+   rows of one entity belong to one of another, and what one call changes together. Last,
+   what only fills in a name, a type, or a label.
+3. Ask one question in a message. Give the answer you expect and what it puts in the model,
+   so that the user can say yes or correct it:
+
+   > Can one order be paid in several payments? I expect no: one `Payment` for each `Order`
+   > (`1:1`). If yes, it is `N:1`, and the order needs a state for "partly paid".
+
+4. Read the rest of the list again after each answer, and drop what it settled. Stop when
+   what is left changes only names and labels, and ask those together.
+5. Your guess is no answer. Where the user says to decide, model the guess and list it as an
+   assumption in the handoff. Where nobody answers, leave it out of the model and list it as
+   an open question.
+
+## Stages
 
 <!-- stage-spec: skill-table -->
 | Stage | Concern | Main question | Add |
@@ -55,3 +77,6 @@ decision to reviewers. `src/` stands for the model's root directory in every com
   `references/07-rules.md`: one step file per stage (7A to 7C share `07-rules.md`).
 - `references/layout.md`: files, where each declaration goes, who performs a use case.
 - `references/syntax.md`: declarations, predicate signatures, common mistakes.
+- [Service patterns](https://github.com/manji-0/rdra-ish-dsl/tree/main/samples/patterns): a small
+  verified model for each of 22 patterns, such as a saga, an outbox, an idempotency key, a job
+  queue, and a follow graph. Start from the one that fits.

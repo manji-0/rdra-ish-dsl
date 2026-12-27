@@ -23,28 +23,30 @@ output may change in any release.
 1. Make the model pass `rdra-ish check model/`. `codegen` refuses a model `check` rejects.
    Run `rdra-ish verify model/` for rules that need two rows.
 2. Name the files in `model/rdra.toml`, paths relative to it. `rdra-ish codegen model --init rust`
-   (or `ts`, `go`) writes a table to start from, with `skeletons` (step 5). Only `domain` is required.
-   `probe` and `service` enable `build`; `traces` adds the conformance test that `run`
-   runs (in Rust it also needs `new`). Go, TypeScript, and every key are in
-   `references/contracts.md`. When a use case adds to a column
+   (or `ts`, `go`; `--into <dir>` when the service is not above the model) writes a table to
+   start from, and prints what to do next:
+
+   ```toml
+   [code.rust]
+   domain = "../src/domain.rs"
+   harness = "../src/domain_harness.rs"
+   traces = "../tests/rdra_traces.txt"
+   probe = "../tests/rdra_contract.rs"
+   skeletons = "../src/service"
+   stores = "memory"
+   ```
+
+   With `skeletons` and `stores` the service layer is generated, and only the open values are left
+   to write. For a database set `stores` to `"postgres"` or `"sqlite"`, to `"sqlx"` in async Rust,
+   or to `"sqlc"` in Go. When the model has APIs with DTOs, add `dto`. Every key, and the table of a
+   service that writes its own stores, are in `references/contracts.md`. When a use case adds to a column
    (`sets(UC, E.col == E.col + 1)`), also set its ceiling under `[code.ceilings]`: without
    one the generated code refuses to go past the checked Int range, 5 by default.
 
-   ```toml
-   [model]
-   name = "shop"
-
-   [code.rust]
-   domain = "../svc/src/domain.rs"
-   traces = "../svc/tests/traces.txt"
-   probe = "../svc/tests/rdra_contract.rs"
-   service = "svc::service::Service"
-   module = "svc::domain"
-   new = "svc::service::Service::new()"
-   ```
-
 3. Run `rdra-ish codegen model --code`. It writes every file the table names and prints
-   `wrote <path>` for each. Never edit a generated file; regenerate it.
+   `wrote <path>` for each. Never edit a generated file; regenerate it. The files of `skeletons`
+   that say `Written once` are yours. With `stores = "sqlc"`, run `sqlc generate` in that directory
+   whenever `codegen --code` asks for it.
 4. Read the generated header: the **obligations** (what `check` assumes and no type
    enforces), the **candidate rules**, and the use cases it printed no function for.
    `rdra-ish codegen model --format json` gives the same contract as data, with the
@@ -57,14 +59,17 @@ output may change in any release.
    (what raises and starts what), `flow-step` (the order of the work and its exceptions) and
    `value` (the ids behind the labels `condition` and `rule` print); `usecase` and `api` end
    with their actors, permissions and DTOs.
-5. Write the service against the contracts (`references/contracts.md`): implement each
-   `<UseCase>UseCase` and the `ConformancePort`, load rows through `fromRow`, call the
-   dispatcher, and store each row in one transaction only where it still is what the
-   result expects. In Rust, its "Ownership and sharing in Rust" says where `Arc`, `Box`,
-   `dyn` and `clone` belong. With `skeletons = "<dir>"` in the table (experimental), the
-   generated code does the loading and storing, and you fill in one store per entity and the
-   open values per use case, in files `codegen --code` writes once
-   (`references/contracts.md`).
+5. Write what the generator left open.
+   - With `skeletons` (experimental): fill in the values function of each use case that has a
+     file, and a store per entity when the table has no `stores`. Call `execute<UseCase>` for the
+     others. See "The skeletons" in `references/contracts.md`.
+   - Without: implement each `<UseCase>UseCase` and the `ConformancePort`, load rows through
+     `fromRow`, call the dispatcher, and store each row in one transaction only where it still is
+     what the result expects. See "A use case in the service" there.
+
+   In Rust, "Ownership and sharing in Rust" there says where `Arc`, `Box`, `dyn` and `clone`
+   belong. Read and write the bodies of the APIs with the DTOs of `dto`, and serve a list screen
+   from the generated reads, before you write either by hand.
 6. Give each obligation an owner: a line `// rdra: obligation <name> [file]` in the code
    that keeps it, or `<name> = "<file>"` under `[code.obligations]`.
 7. Run `rdra-ish check model --code=build`, then `rdra-ish check model --code=run`. Fix
@@ -73,7 +78,11 @@ output may change in any release.
    `FAIL: code: <n> error(s) at --code=<level>`; paste it as printed. A table with a `pbt`
    key also runs generated cases at two rows per entity after the traces (experimental,
    `references/code-check.md`).
-8. After a model change, run `rdra-ish codegen model --code` again and repeat step 7. In
+8. Start the service and call its main use cases, as "Run the service" in
+   `references/code-check.md` says. Step 7 passes a values function that computes a wrong total,
+   and runs no handler, DTO, or read. Do not report the service done before this step; when you
+   cannot start it, say so and name what stayed unchecked.
+9. After a model change, run `rdra-ish codegen model --code` again and repeat steps 7 and 8. In
    CI, `rdra-ish check model --code` (`fresh`, no compiler) fails when a generated file is
    stale. The editor's LSP flags a stale file on its table's line of `rdra.toml`, and runs
    no build.
@@ -90,6 +99,6 @@ Error: --code needs an rdra.toml with a [code.rust], [code.go] or [code.ts] tabl
 - `references/contracts.md`: the `[code.<lang>]` keys, the generated shapes per language,
   how a service implements a use case, the JSON contract and its slices, and how to join
   the JSON of `verify`, `states`, and `codegen` with `diagram --event` on one model.
-- `references/code-check.md`: the levels of `check --code`, its findings, and the
-  obligation ledger.
+- `references/code-check.md`: the levels of `check --code`, its findings, the obligation
+  ledger, and how to run the service after a pass.
 - `../rdra-ish-verify/SKILL.md`: verify the model before building on it.
