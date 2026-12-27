@@ -1,0 +1,97 @@
+// Entities named as the helpers of the generated stores and of the service layer, in a model that
+// keeps run marks and raised events.
+entity Run "Run" {
+  id: Int @pk
+  status: Enum(open, paid, sent) @default(open) @end(paid)
+  try_from: Int @null
+}
+
+entity Event "Event" {
+  id: Int @pk
+  at: DateTime
+}
+
+entity Events "Events" {
+  id: Int @pk
+  v: Int
+}
+
+entity Marks "Marks" {
+  id: Int @pk
+  v: Int
+}
+
+entity Number "Number" {
+  id: Int @pk
+  v: Int
+}
+
+entity Place "Place" {
+  id: Int @pk
+  v: String
+}
+
+entity Step "Step" {
+  id: Int @pk
+  v: Int @null
+}
+
+entity Writes "Writes" {
+  id: Int @pk
+  v: Int
+}
+
+entity BTreeMap "BTreeMap" {
+  id: Int @pk
+  v: Int
+}
+
+entity JSON "JSON" {
+  id: Int @pk
+  v: String
+}
+
+entity String_ "String_" {
+  a: Int @pk
+  b: Int @pk
+  status: Enum(open, closed) @default(open)
+}
+
+relate(Event, Run, N:1)
+
+api RunApi "Runs"
+api EventApi "Events"
+event Paid "Paid"
+
+usecase Start "Start"
+usecase Pay "Pay"
+usecase Ship "Ship"
+usecase AddEvents "Add Events"
+usecase AddMarks "Add Marks"
+usecase AddNumber "Add Number"
+usecase AddPlace "Add Place"
+usecase AddStep "Add Step"
+usecase AddWrites "Add Writes"
+usecase AddBTreeMap "Add BTreeMap"
+usecase AddJson "Add JSON"
+usecase AddString "Add String_"
+usecase CloseString "Close String_"
+creates(Start, Run)
+invokes(Pay, RunApi)
+updates(RunApi, Run)
+transitions(Pay, Run.status, open -> paid)
+invokes(Pay, EventApi)
+creates(EventApi, Event)
+raises(Pay, Paid)
+triggers(Paid, Ship)
+transitions(Ship, Run.status, paid -> sent)
+creates(AddEvents, Events)
+creates(AddMarks, Marks)
+creates(AddNumber, Number)
+creates(AddPlace, Place)
+creates(AddStep, Step)
+creates(AddWrites, Writes)
+creates(AddBTreeMap, BTreeMap)
+creates(AddJson, JSON)
+creates(AddString, String_)
+transitions(CloseString, String_.status, open -> closed)

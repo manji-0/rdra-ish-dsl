@@ -6,7 +6,7 @@
 
 use super::super::ir::{DomainModel, Field, FieldType, PortArg};
 use super::super::rust::{allow_arguments, clone_of, doc, field_type, fn_ident, ident, key_of};
-use super::super::rust::{sum_from, variant_ident, OPTION, RESULT, STRING};
+use super::super::rust::{sum_from, sum_try_from, variant_ident, OPTION, RESULT, STRING};
 use super::super::rust_port::{declared, entry_name, id_text, implemented, method_names, params};
 use super::super::{snake, string_literal, type_ident, writes};
 use super::{
@@ -102,7 +102,7 @@ fn free(name: &str, taken: &[String]) -> String {
 
 impl Cx<'_> {
     pub(super) fn store_name(&self, e: &EntityStore<'_>) -> String {
-        name(self.domain, &format!("{}Store", type_ident(&e.port.entity)))
+        super::store_name(self.domain, e)
     }
 
     fn entity(&self, of: &str) -> &EntityStore<'_> {
@@ -403,7 +403,8 @@ impl Cx<'_> {
                 let (format, args) = id_text(self.domain, id, "id");
                 let row = if e.sum.is_some_and(|s| s.name == *ty) {
                     format!(
-                        "{RESULT}::Ok({OPTION}::Some(row)) => {ty}::try_from(row).map_err(|e| StoreFailed::new(usecase, e).into())"
+                        "{RESULT}::Ok({OPTION}::Some(row)) => {}(row).map_err(|e| StoreFailed::new(usecase, e).into())",
+                        sum_try_from(self.domain, ty)
                     )
                 } else if e.record.is_some_and(|r| r.name == *ty) {
                     format!(
@@ -1380,8 +1381,8 @@ impl Cx<'_> {
         for e in &self.service.entities {
             let valid = match e.sum {
                 Some(sum) => format!(
-                    "{}::try_from(r.clone()).is_ok_and(|s| s.rule_violations().is_empty())",
-                    sum.name
+                    "{}(r.clone()).is_ok_and(|s| s.rule_violations().is_empty())",
+                    sum_try_from(self.domain, &sum.name)
                 ),
                 None => match e.record {
                     Some(record) => format!(
@@ -1623,9 +1624,16 @@ trait StoreCheck {
 }
 
 /// `rows` as one text, in no order. A row equal to one of `known` has its text: a database may
-/// give `1` back as `1.00`.
+/// give `1` back as `1.00`. One that differs from them only where `Debug` hides the value says so.
 fn conf_rows_text<R: ::core::fmt::Debug + ::core::cmp::PartialEq>(rows: @VEC<R>, known: &[R]) -> @STRING {
-    let text = |r: &R| format!("{:?}", known.iter().find(|k| *k == r).unwrap_or(r));
+    let text = |r: &R| {
+        if let @OPTION::Some(same) = known.iter().find(|k| *k == r) {
+            return format!("{same:?}");
+        }
+        let text = format!("{r:?}");
+        let hidden = known.iter().any(|k| format!("{k:?}") == text);
+        if hidden { format!("{text} with another value in a hidden column") } else { text }
+    };
     let mut rows: @VEC<@STRING> = rows.iter().map(text).collect();
     rows.sort();
     if rows.is_empty() { "no row".to_string() } else { rows.join(" ") }

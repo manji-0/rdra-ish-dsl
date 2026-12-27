@@ -29,17 +29,22 @@ impl TypeScript<'_> {
         let mut stores = String::new();
         for e in &service.entities {
             let m = member(e);
+            // Beside the run marks and the raised events of the transaction.
+            let held = match m.as_str() {
+                "marks" | "events" => format!("{m}_"),
+                _ => m.clone(),
+            };
             fields.push_str(&format!(
-                "  readonly {m}: MemoryTable<{}>;\n",
+                "  readonly {held}: MemoryTable<{}>;\n",
                 d(&e.port.ty)
             ));
-            empty.push_str(&format!("  {m}: table(),\n"));
-            let of = |held: &str| match m.strip_prefix('"') {
-                Some(_) => format!("{held}[{m}]"),
-                None => format!("{held}.{m}"),
+            empty.push_str(&format!("  {held}: table(),\n"));
+            let of = match held.strip_prefix('"') {
+                Some(_) => format!("tx[{held}]"),
+                None => format!("tx.{held}"),
             };
-            copy.push_str(&format!("  {m}: copied({}),\n", of("tx")));
-            stores.push_str(&format!("  {m}: {}({}),\n", ts_store(Some(e)), of("tx")));
+            copy.push_str(&format!("  {held}: copied({of}),\n"));
+            stores.push_str(&format!("  {m}: {}({of}),\n", ts_store(Some(e))));
         }
         if marks {
             fields.push_str(&format!(
@@ -478,7 +483,12 @@ impl Rust<'_> {
 }
 
 fn rs_field(e: &EntityStore<'_>) -> String {
-    rs::ident(&snake(&super::super::super::type_ident(&e.port.entity)))
+    let field = rs::ident(&snake(&super::super::super::type_ident(&e.port.entity)));
+    match field.as_str() {
+        // The run marks and the raised events have these.
+        "run_marks" | "raised_events" => field + "_",
+        _ => field,
+    }
 }
 
 const RS_TABLE: &str = r#"/// The rows of one entity with their ids, in the order they were stored, and the ids of the

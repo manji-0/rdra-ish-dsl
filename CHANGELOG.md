@@ -129,7 +129,12 @@
 
 - The generated stores of an entity named `Tx`, `DbError`, `Vec` or `Option`, or in Rust `Result` or
   `FromStr`, compile: `stores.*` had those names for something else. So does the Rust code of an entity
-  with states that has a column `from`.
+  with states that has a column `from` or `try_from`.
+- Generated code compiles for an entity named `Event`, `Events`, `Run` or `Marks` in a model that
+  keeps raised events or run marks, in Go for `Number`, `Writes` and a name with capitals in a row
+  (`BTreeMap`), and in TypeScript for `JSON` and `String_`.
+- The check of the stores in Rust sees a `@personal` or `@secret` column that comes back with another
+  value. It compared the rows as `Debug` prints them, which hides these values.
 - `check --code=run` no longer fails correct SQLite stores where a `Money` or `Decimal` column has a
   scale. The check of the stores compared rows as text, and SQLite gives `1` back as `1.00`.
 - `codegen` Rust output uses checked arithmetic (`i64::checked_add` / `i64::checked_sub`) in

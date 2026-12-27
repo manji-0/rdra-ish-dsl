@@ -881,7 +881,7 @@ fn print_key(id: &super::ir::IdDecl, out: &mut String) {
         .map(|f| format!("id.{}", property(&f.wire)))
         .collect();
     out.push_str(&format!(
-        "export const {0} = {{\n  /** One text per id, to key a `Map` or a `Set` by. */\n  key: (id: {0}): string => JSON.stringify([{1}]),\n}} as const;\n\n",
+        "export const {0} = {{\n  /** One text per id, to key a `Map` or a `Set` by. */\n  key: (id: {0}): string => globalThis.JSON.stringify([{1}]),\n}} as const;\n\n",
         id.name,
         parts.join(", ")
     ));

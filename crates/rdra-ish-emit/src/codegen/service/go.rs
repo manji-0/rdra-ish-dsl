@@ -150,7 +150,7 @@ fn print_members(ty: &str, members: &[Member], out: &mut String) {
 
 impl Cx<'_> {
     pub(super) fn store_name(&self, e: &EntityStore<'_>) -> String {
-        name(self.domain, &format!("{}Store", type_ident(&e.port.entity)))
+        super::store_name(self.domain, e)
     }
 
     fn entity(&self, of: &str) -> &EntityStore<'_> {
@@ -791,9 +791,10 @@ impl Cx<'_> {
                 String::new()
             };
             added.push_str(&format!(
-                "\t\tfor _, w := range out.Writes().Rows {{\n\t\t\tcreated, ok := w.Id.({id})\n\t\t\tif !ok || !w.Expected.Absent {{\n\t\t\t\tcontinue\n\t\t\t}}\n\t\t\tfor _, row := range {list} {{\n\t\t\t\tnext, err := svcPrepare{name}(ctx, {stores}{by}{args}{given})\n\t\t\t\tif err != nil {{\n\t\t\t\t\treturn out, err\n\t\t\t\t}}\n\t\t\t\tif err := {commit}(ctx, svcCommit{{{stores}}}, next); err != nil {{\n\t\t\t\t\treturn out, {fail}(err)\n\t\t\t\t}}\n\t\t\t}}\n\t\t}}\n",
+                "\t\tfor _, w := range out.{writes}().Rows {{\n\t\t\tcreated, ok := w.Id.({id})\n\t\t\tif !ok || !w.Expected.Absent {{\n\t\t\t\tcontinue\n\t\t\t}}\n\t\t\tfor _, row := range {list} {{\n\t\t\t\tnext, err := svcPrepare{name}(ctx, {stores}{by}{args}{given})\n\t\t\t\tif err != nil {{\n\t\t\t\t\treturn out, err\n\t\t\t\t}}\n\t\t\t\tif err := {commit}(ctx, svcCommit{{{stores}}}, next); err != nil {{\n\t\t\t\t\treturn out, {fail}(err)\n\t\t\t\t}}\n\t\t\t}}\n\t\t}}\n",
                 id = type_of(&ids[of.at]),
                 name = step.method.name,
+                writes = writes::go::writes_method(self.domain),
             ));
         }
         added.push_str("\t\treturn out, nil\n");
@@ -1215,7 +1216,7 @@ impl Cx<'_> {
         for e in &self.service.entities {
             out.push_str(&format!(
                 "\t\tfor _, row := range rows.{} {{\n\t\t\t{}\t\t}}\n",
-                type_ident(&e.port.field),
+                type_ident(&e.port.entity),
                 stored(
                     format!("stores.{}().Insert(ctx, row)", member(&e.port.entity)),
                     format!(
@@ -1227,8 +1228,8 @@ impl Cx<'_> {
         }
         for r in &self.service.port.runs {
             out.push_str(&format!(
-                "\t\tfor _, run := range rows.{} {{\n\t\t\tmark := {mark}{{UseCase: {}, Entity: {}, Id: run.Id, Step: run.Step}}\n\t\t\t{}\t\t}}\n",
-                type_ident(&r.field),
+                "\t\tfor _, run := range rows.{}s {{\n\t\t\tmark := {mark}{{UseCase: {}, Entity: {}, Id: run.Id, Step: run.Step}}\n\t\t\t{}\t\t}}\n",
+                r.name,
                 string_literal(&r.usecase),
                 string_literal(&r.entity),
                 stored(
@@ -1240,7 +1241,7 @@ impl Cx<'_> {
         for ev in &self.service.port.events {
             out.push_str(&format!(
                 "\t\tfor _, event := range rows.{} {{\n\t\t\tif err := stores.Runs().RecordEvent(ctx, event); err != nil {{\n\t\t\t\treturn err\n\t\t\t}}\n\t\t}}\n",
-                type_ident(&ev.field)
+                ev.ty.clone()
             ));
         }
         out.push_str(&format!(
@@ -1249,14 +1250,14 @@ impl Cx<'_> {
         for e in &self.service.entities {
             out.push_str(&format!(
                 "\t\tif rows.{}, err = stores.{}().All(ctx); err != nil {{\n\t\t\treturn err\n\t\t}}\n",
-                type_ident(&e.port.field),
+                type_ident(&e.port.entity),
                 member(&e.port.entity)
             ));
         }
         if !self.service.port.runs.is_empty() {
             out.push_str("\t\tmarks, err := stores.Runs().Marks(ctx)\n\t\tif err != nil {\n\t\t\treturn err\n\t\t}\n\t\tfor _, m := range marks {\n");
             for r in &self.service.port.runs {
-                let field = type_ident(&r.field);
+                let field = format!("{}s", r.name);
                 out.push_str(&format!(
                     "\t\t\tif id, ok := m.Id.({}); ok && m.UseCase == {} && m.Entity == {} {{\n\t\t\t\trows.{field} = append(rows.{field}, {}{{Id: id, Step: m.Step}})\n\t\t\t}}\n",
                     r.id_ty,
@@ -1270,7 +1271,7 @@ impl Cx<'_> {
         if !self.service.port.events.is_empty() {
             out.push_str("\t\tevents, err := stores.Runs().Events(ctx)\n\t\tif err != nil {\n\t\t\treturn err\n\t\t}\n\t\tfor _, e := range events {\n");
             for ev in &self.service.port.events {
-                let field = type_ident(&ev.field);
+                let field = ev.ty.clone();
                 out.push_str(&format!(
                     "\t\t\tif e, ok := e.({}); ok {{\n\t\t\t\trows.{field} = append(rows.{field}, e)\n\t\t\t}}\n",
                     ev.ty
@@ -1362,7 +1363,7 @@ impl Cx<'_> {
         // neighbouring line, since each value spans lines.
         out.push_str(&format!(
             "\tsvcCheckStore(c, rows.{}, svcStoreCheck[{row}]{{\n\t\tentity: {},\n\t\tvalid: func(row {row}) bool {{\n{valid}\t\t}},\n\t\ttext: func(row {row}) string {{\n\t\t\treturn strings.Join([]string{{{}}}, \" \")\n\t\t}},\n\t\trekey: func(row, key {row}) {row} {{\n{rekey}\t\t\treturn row\n\t\t}},\n",
-            type_ident(&e.port.field),
+            type_ident(&e.port.entity),
             string_literal(&e.port.entity),
             columns.join(", ")
         ));

@@ -245,7 +245,7 @@ pub(super) fn probe(domain: &DomainModel, binding: &super::ProbeBinding) -> Opti
         w.line("  },");
         let threw = |w: &mut ProbeWriter| {
             w.line("  (e: unknown) => {");
-            w.line("    console.error(`rdra-ish conformance: the service threw: ${String(e)}`);");
+            w.line("    console.error(`rdra-ish conformance: the service threw: ${globalThis.String(e)}`);");
             w.line("    process.exitCode = 1;");
             w.line("  },");
         };
@@ -484,7 +484,7 @@ fn print_port_trait(port: &PortDecl, p: &mut String) {
         "The line `rdra-ish check --code=run` reads for the calls that reached the unimplemented port: `none` when none did.",
     ));
     p.push_str(&format!(
-        "export function unimplementedLine(report: ConformanceReport): string {{\n  if (Object.keys(report.unimplemented).length === 0) {{\n    return `${{{0}}} none`;\n  }}\n  const calls = Object.keys(report.unimplemented).sort().map((a) => `${{a}} ${{report.unimplemented[a] ?? 0}}`);\n  return `${{{0}}} ${{report.stopped}} traces stopped; ${{calls.join(\", \")}}`;\n}}\n\n",
+        "export function unimplementedLine(report: ConformanceReport): string {{\n  if (globalThis.Object.keys(report.unimplemented).length === 0) {{\n    return `${{{0}}} none`;\n  }}\n  const calls = globalThis.Object.keys(report.unimplemented).sort().map((a) => `${{a}} ${{report.unimplemented[a] ?? 0}}`);\n  return `${{{0}}} ${{report.stopped}} traces stopped; ${{calls.join(\", \")}}`;\n}}\n\n",
         string_literal(super::conformance::UNIMPLEMENTED_REPORT)
     ));
 }

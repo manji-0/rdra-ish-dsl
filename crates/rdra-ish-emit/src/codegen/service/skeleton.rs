@@ -603,9 +603,26 @@ impl TypeScript<'_> {
     }
 }
 
+/// The function that reads a row of type `ty`, `order_row_of`: with `_` appended where a helper
+/// of the stores has the name in any language.
+fn row_reader(ty: &str, case: impl Fn(&str) -> String, of: &str) -> String {
+    const HELPERS: [&str; 9] = [
+        "Event", "Flag", "Number", "Optional", "Place", "RunMark", "Step", "Text", "Texts",
+    ];
+    let read = format!("{}{of}", case(ty));
+    let taken = |helper: &str| format!("{}{of}", case(helper)) == read;
+    if HELPERS.iter().any(|h| taken(h)) {
+        read + "_"
+    } else {
+        read
+    }
+}
+
 /// The function that makes the store of an entity (`None`: of the run marks and events).
 fn ts_store(e: Option<&EntityStore<'_>>) -> String {
     match e {
+        // The store of an entity `Run` is not the one of the run marks.
+        Some(e) if super::super::type_ident(&e.port.entity) == "Run" => "runStore_".to_string(),
         Some(e) => super::super::camel(&format!(
             "{}Store",
             super::super::type_ident(&e.port.entity)

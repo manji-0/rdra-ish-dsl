@@ -493,10 +493,12 @@ pub(super) fn derived_names(domain: &DomainModel) -> Vec<super::DerivedName> {
         .map(|n| of((*n).to_string(), "the service layer".to_string()))
         .collect();
     for e in &port.entities {
-        names.push(of(
-            format!("{}Store", super::type_ident(&e.entity)),
-            format!("the store of {}", e.entity),
-        ));
+        // By the entity: the store of an entity `Run` is not the one of the run marks.
+        names.push(super::DerivedName {
+            key: format!("service:store:{}", e.entity),
+            name: format!("{}Store", super::type_ident(&e.entity)),
+            by: format!("the store of {}", e.entity),
+        });
     }
     for m in &port.methods {
         for name in [
@@ -522,6 +524,14 @@ pub(super) fn name(domain: &DomainModel, base: &str) -> String {
         .derived(&format!("service:{base}"))
         .unwrap_or(base)
         .to_string()
+}
+
+/// The name of the store of `e`.
+fn store_name(domain: &DomainModel, e: &EntityStore<'_>) -> String {
+    match domain.derived(&format!("service:store:{}", e.port.entity)) {
+        Some(name) => name.to_string(),
+        None => format!("{}Store", super::type_ident(&e.port.entity)),
+    }
 }
 
 /// `CheckStores` as the module declares it, in PascalCase; Rust's is snake_case.

@@ -823,12 +823,13 @@ fn memory_stores_pass_as_written(lang: &Language, table: &str, more: &[&str]) {
     }
 }
 
-const MORE: [&str; 5] = [
+const MORE: [&str; 6] = [
     "hidden_names",
     "self_key",
     "many",
     "many_events",
     "many_stock",
+    "helper_names",
 ];
 
 #[test]
@@ -844,6 +845,41 @@ fn rust_memory_stores_pass_as_written() {
 #[test]
 fn async_rust_memory_stores_pass_as_written() {
     memory_stores_pass_as_written(&RUST, "async = true\n", &[]);
+}
+
+/// `Debug` hides a marked column, so the check of the stores says that its value is another one.
+#[test]
+fn a_store_that_changes_a_hidden_column_fails_its_check() {
+    if !tools(RUST.tools, CODEGEN) {
+        return;
+    }
+    let dir = project("memory-hidden", &RUST, "stores = \"memory\"\n");
+    let model = "entity Person \"Person\" {\n  id: Int @pk\n  name: String @personal\n}\n\
+                 usecase Join \"Join\"\ncreates(Join, Person)\n";
+    std::fs::write(dir.join("model/shop.rdra"), model).unwrap();
+    generate(&dir);
+    let stores = dir.join("src/svc/stores.rs");
+    let written = std::fs::read_to_string(&stores).unwrap();
+    let broken = written.replacen(
+        "Ok(rows.find(id).cloned())",
+        "Ok(rows.find(id).cloned().map(|row| PersonRow { name: \"other\".into(), ..row }))",
+        1,
+    );
+    assert_ne!(broken, written);
+    std::fs::write(&stores, broken).unwrap();
+    // `check --code` stops at a generated file that was edited, so run its probe alone.
+    let out = Command::new("cargo")
+        .current_dir(&dir)
+        .args(["test", "--quiet", "--offline", "--test", "rdra_contract"])
+        .env("CARGO_TARGET_DIR", dir.join("target"))
+        .output()
+        .expect("runs cargo");
+    let all = text_slashed(&out);
+    assert!(
+        !out.status.success() && all.contains("with another value in a hidden column"),
+        "{all}"
+    );
+    assert!(!all.contains("\"other\""), "{all}");
 }
 
 #[test]
