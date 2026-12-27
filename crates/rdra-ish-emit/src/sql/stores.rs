@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use rdra_ish_core::model::{ColumnType, Entity, IdGeneration, ModelColumn, SemanticModel};
 
-use super::{ident, string, Dialect, Script};
+use super::{ident, string, Dialect, Script, Wire};
 
 /// The tables of the model's entities, by entity id.
 #[derive(Clone, Debug)]
@@ -42,6 +42,27 @@ pub(crate) struct StoreColumn {
     pub identity: bool,
     /// The most characters a text column holds.
     pub length: Option<u32>,
+}
+
+impl StoreColumn {
+    /// The column as a statement selects it, for a result column that keeps its name or has
+    /// another.
+    pub fn selected(&self, wire: Wire) -> &str {
+        match wire {
+            Wire::Text => &self.read,
+            Wire::Sqlx if !self.plain => &self.read,
+            Wire::Native | Wire::Sqlx => &self.name,
+        }
+    }
+
+    /// The parameter at `at` as a value of the column.
+    pub fn given(&self, wire: Wire, at: &str) -> String {
+        match wire {
+            Wire::Native => at.to_string(),
+            Wire::Sqlx if self.plain => at.to_string(),
+            Wire::Text | Wire::Sqlx => self.write.replace("{}", at),
+        }
+    }
 }
 
 impl StoreTables {
@@ -83,7 +104,7 @@ impl StoreTables {
 }
 
 impl Script<'_> {
-    fn store_column(&self, entity: &Entity, column: &ModelColumn) -> StoreColumn {
+    pub(super) fn store_column(&self, entity: &Entity, column: &ModelColumn) -> StoreColumn {
         let name = ident(&column.name);
         let declared = self.column_type(entity, column);
         let pg = self.dialect == Dialect::Postgres;

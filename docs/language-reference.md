@@ -1638,7 +1638,7 @@ A `reads` can say how it finds its rows. `lint` names the index each read wants,
 | `.range(a)` | Bounds one number or date column by two values of the call: from the first, up to but not including the second. |
 | `.order(a, b.desc)` | The sort, first key first; `.desc` descending, bare or `.asc` ascending. |
 | `.page(cursor)` | Keyset paging after the last row's sort key; needs `.order`. |
-| `.page(offset)` | `LIMIT` and `OFFSET`. |
+| `.page(offset)` | `LIMIT` and `OFFSET`. The sort ends with the primary key, so that rows that sort alike keep their order from page to page. |
 | `.count()`, `.sum(column)` | One row: the count, or the sum of an `Int`, `Money`, or `Decimal` column. No `.order` or `.page`. |
 
 **The index a read wants:** the entity's `@tenant` column, the `.by` columns, the sort, and for

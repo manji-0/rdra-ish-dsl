@@ -1141,7 +1141,7 @@ mod stores;
 
 pub(crate) use query::{name_apart, QueryBuilder};
 pub use query::{Cardinality, QueryParam, ResultColumn, Source, TypedQuery, ValueType, Wire};
-pub use reads::read_queries;
+pub use reads::{declared_reads, read_queries, CursorColumn, DeclaredRead};
 pub use stores::StoreTables;
 pub(crate) use stores::{StoreColumn, StoreTable};
 

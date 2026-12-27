@@ -48,6 +48,9 @@ pub enum Source {
     Value,
     /// The state the row must still be in.
     From,
+    /// The column of a cursor, by its place in the sort: what the last row of the page before
+    /// holds there.
+    Cursor(usize),
     /// An argument of its own, under the parameter's name.
     Argument,
 }

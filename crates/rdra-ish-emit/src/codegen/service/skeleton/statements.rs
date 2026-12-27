@@ -438,26 +438,15 @@ impl EntityQueries<'_> {
 
     /// The column as the statement selects it.
     fn read(&self, c: &StoreColumn) -> String {
-        match self.wire {
-            Wire::Text => c.read.clone(),
-            Wire::Sqlx if !c.plain && c.read != c.name => format!("{} AS {}", c.read, c.name),
-            Wire::Native | Wire::Sqlx => c.name.clone(),
-        }
-    }
-
-    /// The parameter at `at` as a value of the column.
-    fn write(&self, c: &StoreColumn, at: &str) -> String {
-        match self.wire {
-            Wire::Sqlx if c.plain => at.to_string(),
-            Wire::Text | Wire::Sqlx => c.write.replace("{}", at),
-            Wire::Native => at.to_string(),
+        match (self.wire, c.selected(self.wire)) {
+            (Wire::Sqlx, read) if read != c.name => format!("{read} AS {}", c.name),
+            (_, read) => read.to_string(),
         }
     }
 
     fn value_type(&self, wire: &str) -> ValueType {
         match self.wire {
             Wire::Text => ValueType::Text,
-            Wire::Sqlx if !self.all[self.place(wire)].plain => ValueType::Text,
             Wire::Native | Wire::Sqlx => ValueType::column(&self.e.port.entity, wire),
         }
     }
@@ -471,7 +460,7 @@ impl EntityQueries<'_> {
             ty: self.value_type(&f.wire),
             nullable: f.nullable,
         });
-        self.write(self.all[i], &at)
+        self.all[i].given(self.wire, &at)
     }
 
     /// `"id" = $1`, the row `id` names.
@@ -484,7 +473,7 @@ impl EntityQueries<'_> {
                 ty: self.value_type(wire),
                 nullable: false,
             });
-            format!("{} = {}", c.name, self.write(c, &at))
+            format!("{} = {}", c.name, c.given(self.wire, &at))
         });
         same.collect::<Vec<_>>().join(" AND ")
     }
@@ -513,7 +502,7 @@ impl EntityQueries<'_> {
             nullable: false,
         });
         let c = self.all[i];
-        format!(" AND {} = {}", c.name, self.write(c, &at))
+        format!(" AND {} = {}", c.name, c.given(self.wire, &at))
     }
 
     fn place(&self, wire: &str) -> usize {
@@ -600,7 +589,7 @@ pub(super) fn statements(
             let sql = format!(
                 "{select} WHERE {} = {}{ordered}{}",
                 c.name,
-                q.write(c, &at),
+                c.given(q.wire, &at),
                 for_read(dialect)
             );
             let by = named(&format!("by_{}", f.wire));

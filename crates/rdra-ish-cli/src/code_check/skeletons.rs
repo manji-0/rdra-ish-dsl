@@ -32,8 +32,7 @@ pub(crate) fn bound(name: &str, target: &CodeTarget, manifest: &Manifest) -> Res
     if target.stores.is_some() {
         let ext = if name == "rust" { "rs" } else { name };
         let file = dir_at.join(format!("stores.{ext}"));
-        let text = std::fs::read_to_string(&file).unwrap_or_default();
-        if (text.lines().next()).is_some_and(|l| l.contains(HEADER)) {
+        if by_hand(&file) {
             bail!(
                 "{table}: `stores` writes {}, and a hand-written file is there: move it first",
                 shown(&file)
@@ -242,6 +241,12 @@ pub(super) fn sql(t: &Target<'_>) -> Vec<(PathBuf, String)> {
         .collect()
 }
 
+/// Whether `file` is one that `codegen --code` wrote once, for its owner to fill in.
+pub(crate) fn by_hand(file: &Path) -> bool {
+    let text = std::fs::read_to_string(file).unwrap_or_default();
+    (text.lines().next()).is_some_and(|l| l.contains(HEADER))
+}
+
 fn is_sql(path: &Path) -> bool {
     path.extension().is_some_and(|e| e == "sql")
 }
@@ -273,7 +278,7 @@ pub(super) fn sql_fresh(t: &Target<'_>, files: &[(PathBuf, String)]) -> Result<b
         }
         known.push(path);
     }
-    for dir in [dir.clone(), dir.join("queries")] {
+    for dir in [dir.clone(), dir.join("queries"), dir.join("reads")] {
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
         };
@@ -284,7 +289,7 @@ pub(super) fn sql_fresh(t: &Target<'_>, files: &[(PathBuf, String)]) -> Result<b
         left.sort();
         for path in left {
             eprintln!(
-                "error: {} is a generated file of a statement the stores no longer run: delete it",
+                "error: {} is a generated file of a statement the code no longer runs: delete it",
                 shown(&path)
             );
             fresh = false;

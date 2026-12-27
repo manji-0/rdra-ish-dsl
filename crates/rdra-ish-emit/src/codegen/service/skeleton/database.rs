@@ -257,7 +257,9 @@ impl TypeScript<'_> {
                     false,
                 ),
                 Source::From => "from".to_string(),
-                Source::Argument => unreachable!("a store has every value of its statements"),
+                Source::Argument | Source::Cursor(_) => {
+                    unreachable!("a store has every value of its statements")
+                }
             });
             let cells: Vec<String> = cells.collect();
             format!("{}, [{}]", ts_sql(&s.sql), cells.join(", "))
@@ -837,7 +839,9 @@ impl Rust<'_> {
                     Source::Key(i) => ids[i].clone(),
                     Source::Value => "Some(value.to_string())".to_string(),
                     Source::From => "Some(from.to_string())".to_string(),
-                    Source::Argument => unreachable!("a store has every value of its statements"),
+                    Source::Argument | Source::Cursor(_) => {
+                        unreachable!("a store has every value of its statements")
+                    }
                 })
                 .collect();
             Self::query(&s.sql, &cells)
@@ -1443,7 +1447,9 @@ impl Go<'_> {
                         false,
                     ),
                     Source::From => "textCell(from)".to_string(),
-                    Source::Argument => unreachable!("a store has every value of its statements"),
+                    Source::Argument | Source::Cursor(_) => {
+                        unreachable!("a store has every value of its statements")
+                    }
                 })
                 .collect();
             Self::query(&s.sql, &cells)

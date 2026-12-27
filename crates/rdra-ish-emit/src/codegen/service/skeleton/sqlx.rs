@@ -2,9 +2,11 @@
 //! `stores.rs` includes, a struct per entity that a row is read into, and a `db` that is complete
 //! as it is first written.
 
+mod reads;
+
 use std::collections::BTreeSet;
 
-use super::super::super::ir::{Field, FieldType, Scalar};
+use super::super::super::ir::{Field, FieldType, Scalar, SENSITIVE};
 use super::super::super::{rust as rs, string_literal, writes};
 use super::super::{EntityStore, Service};
 use super::database::{
@@ -47,6 +49,7 @@ fn included(file: &str) -> String {
     format!("include_str!(\"sql/{file}\")")
 }
 
+/// The file of a store's statement in `sql/`.
 fn file_of(q: &TypedQuery) -> String {
     format!("queries/{}.sql", q.name)
 }
@@ -76,7 +79,7 @@ fn found(name: &str, q: &TypedQuery, values: &[String]) -> String {
 }
 
 /// `name`, a clause at the top level of the statement, begins a line of its own.
-const CLAUSES: [&str; 12] = [
+const CLAUSES: [&str; 13] = [
     "FROM",
     "WHERE",
     "ORDER BY",
@@ -89,6 +92,7 @@ const CLAUSES: [&str; 12] = [
     "FOR NO KEY UPDATE",
     "FOR SHARE",
     "LIMIT",
+    "OFFSET",
 ];
 
 /// The statement with a line per clause.
@@ -133,15 +137,11 @@ fn sql_file(file: &str, about: &str, text: &str) -> Skeleton {
     }
 }
 
-fn query_file(q: &TypedQuery) -> Skeleton {
+fn query_file(file: &str, q: &TypedQuery) -> Skeleton {
     let params: String = (q.params.iter().enumerate())
         .map(|(i, p)| format!("-- {}: {}\n", i + 1, p.name))
         .collect();
-    sql_file(
-        &file_of(q),
-        &q.name,
-        &format!("{params}{};", laid_out(&q.sql)),
-    )
+    sql_file(file, &q.name, &format!("{params}{};", laid_out(&q.sql)))
 }
 
 fn script(statements: &[String]) -> String {
@@ -150,6 +150,12 @@ fn script(statements: &[String]) -> String {
 }
 
 impl Rust<'_> {
+    /// `Debug` of a struct that holds the bare value of a marked column.
+    fn redacted_debug(&self, ty: &str, columns: &[Field]) -> String {
+        let sensitive = format!("{}::new(())", d(SENSITIVE));
+        rs::redacted_debug(ty, columns).replace(&format!("{SENSITIVE}(())"), &sensitive)
+    }
+
     /// `stores.rs`, and the files of `sql/`.
     pub(super) fn sqlx_stores(
         &self,
@@ -206,38 +212,36 @@ impl Rust<'_> {
         }
 
         let mut used = UsedHelpers::default();
-        let mut taken: BTreeSet<String> = service
-            .entities
-            .iter()
-            .map(|e| e.port.ty.clone())
-            .chain(["DbError".to_string(), "Tx".to_string()])
-            .collect();
+        let mut taken = store_names(service);
         let mut body = String::new();
         for (e, sql) in stores {
-            let mut printer = SqlxStore {
+            let mut values = Values {
                 rust: self,
                 names: names(dialect),
-                e,
-                db_row: db_row(&mut taken, e),
                 used: &mut used,
             };
-            body.push_str(&format!("\n{}\n", printer.mapper()));
+            let (db_row, columns) = (db_row(&mut taken, &e.port.ty), &e.port.columns);
+            let mapper = values.mapper(&db_row, &d(&e.port.ty), columns, columns.len());
+            body.push_str(&format!("\n{mapper}\n"));
+            let mut printer = SqlxStore { values, e, db_row };
             let bodies = printer.bodies(&sql);
             let mut members = cx.store_members(e);
             members.extend(cx.locking_members(e));
             // SQLite has no lock of a row, so its stores leave those out.
             members.truncate(bodies.len());
             body.push_str(&self.implemented(&d(&cx.store_name(e)), &members, &bodies));
-            files.extend(sql.into_queries(e).iter().map(query_file));
+            let queries = sql.into_queries(e);
+            files.extend(queries.iter().map(|q| query_file(&file_of(q), q)));
         }
         if self.domain.keeps_runs() {
             let (helpers, bodies) = self.sqlx_runs(dialect, &own, &runs, &mut used);
             body.push_str(&helpers);
             body.push_str(&self.implemented(&self.name("RunStore"), &cx.run_members(), &bodies));
-            files.extend(runs.into_queries(&own).iter().map(query_file));
+            let queries = runs.into_queries(&own);
+            files.extend(queries.iter().map(|q| query_file(&file_of(q), q)));
         }
 
-        let mut uses = String::new();
+        let mut uses = used.allowed();
         let mut helpers = String::new();
         if used.parsed {
             uses.push_str("use std::str::FromStr;\n\n");
@@ -455,28 +459,51 @@ struct UsedHelpers {
     column: bool,
     parsed: bool,
     int: bool,
+    /// Whether a struct has a field in the model's spelling, which is not snake_case.
+    spelled: bool,
 }
 
-/// The struct a row of `e` is read into, under a name the file has for nothing else.
-fn db_row(taken: &mut BTreeSet<String>, e: &EntityStore<'_>) -> String {
-    let ty = &e.port.ty;
-    let mut name = format!("{}DbRow", ty.strip_suffix("Row").unwrap_or(ty));
+impl UsedHelpers {
+    /// The attribute of the file: the code `sqlx::FromRow` derives is outside the struct's own.
+    fn allowed(&self) -> String {
+        if self.spelled {
+            "#![allow(non_snake_case)] // the model's spelling of a column\n\n".to_string()
+        } else {
+            String::new()
+        }
+    }
+}
+
+/// The names `stores.rs` has before its structs.
+fn store_names(service: &Service<'_>) -> BTreeSet<String> {
+    (service.entities.iter())
+        .map(|e| e.port.ty.clone())
+        .chain(["DbError".to_string(), "Tx".to_string()])
+        .collect()
+}
+
+/// `name`, or with a `_` after it what the file has for nothing else.
+fn claimed(taken: &mut BTreeSet<String>, mut name: String) -> String {
     while !taken.insert(name.clone()) {
         name.push('_');
     }
     name
 }
 
-/// Prints the store of one entity.
-struct SqlxStore<'a> {
+/// The struct a row of the type `ty` is read into.
+fn db_row(taken: &mut BTreeSet<String>, ty: &str) -> String {
+    let name = format!("{}DbRow", ty.strip_suffix("Row").unwrap_or(ty));
+    claimed(taken, name)
+}
+
+/// Prints values as they cross between the database and the generated code.
+struct Values<'a> {
     rust: &'a Rust<'a>,
     names: Names,
-    e: &'a EntityStore<'a>,
-    db_row: String,
     used: &'a mut UsedHelpers,
 }
 
-impl SqlxStore<'_> {
+impl Values<'_> {
     fn scalar(&self, ty: &FieldType) -> Scalar {
         scalar_of(self.rust.domain, ty)
     }
@@ -499,12 +526,10 @@ impl SqlxStore<'_> {
         }
     }
 
-    /// The struct, and how it becomes a row of the generated code.
-    fn mapper(&mut self) -> String {
-        let (db_row, e) = (self.db_row.clone(), self.e);
-        let row = d(&e.port.ty);
+    /// The struct `db_row` of `columns`, and how its first `taken` become the struct `row`.
+    fn mapper(&mut self, db_row: &str, row: &str, columns: &[Field], taken: usize) -> String {
         let (mut held, mut read) = (String::new(), String::new());
-        for f in &e.port.columns {
+        for (i, f) in columns.iter().enumerate() {
             let name = rs::ident(&f.wire);
             if name.trim_start_matches("r#") != f.wire {
                 held.push_str(&format!(
@@ -517,13 +542,19 @@ impl SqlxStore<'_> {
                 f.wire,
                 self.held(f)
             ));
-            read.push_str(&format!(
-                "            {name}: {},\n",
-                self.read(&format!("row.{name}"), &f.ty, f.nullable)
-            ));
+            if i < taken {
+                read.push_str(&format!(
+                    "            {name}: {},\n",
+                    self.read(&format!("row.{name}"), &f.ty, f.nullable)
+                ));
+            }
         }
+        let marked = columns.iter().any(|f| f.mark.is_some());
+        let debug = if marked { "" } else { "Debug, " };
+        let shown = self.rust.redacted_debug(db_row, columns);
+        self.used.spelled |= !rs::allow_names(columns).is_empty();
         format!(
-            "/// A row as the database gives it.\n#[derive(Debug, Clone, sqlx::FromRow)]\npub struct {db_row} {{\n{held}}}\n\nimpl TryFrom<{db_row}> for {row} {{\n    type Error = DbError;\n\n    fn try_from(row: {db_row}) -> Result<Self, DbError> {{\n        Ok(Self {{\n{read}        }})\n    }}\n}}\n"
+            "/// A row as the database gives it.\n#[derive({debug}Clone, sqlx::FromRow)]\npub struct {db_row} {{\n{held}}}\n\n{shown}impl TryFrom<{db_row}> for {row} {{\n    type Error = DbError;\n\n    fn try_from(row: {db_row}) -> Result<Self, DbError> {{\n        Ok(Self {{\n{read}        }})\n    }}\n}}\n"
         )
     }
 
@@ -589,34 +620,45 @@ impl SqlxStore<'_> {
             }
         }
     }
+}
 
+/// Prints the store of one entity.
+struct SqlxStore<'a> {
+    values: Values<'a>,
+    e: &'a EntityStore<'a>,
+    db_row: String,
+}
+
+impl SqlxStore<'_> {
     /// The values of the statement's parameters.
     fn given(&mut self, q: &TypedQuery, found_by: Option<&Field>) -> Vec<String> {
         let e = self.e;
-        let ids = id_columns(self.rust.domain, &e.port.key.ty);
+        let ids = id_columns(self.values.rust.domain, &e.port.key.ty);
         let values = q.params.iter().map(|p| {
             let text = p.ty == ValueType::Text;
             match p.source {
                 Source::Column(i) => {
                     let f = &e.port.columns[i];
                     let at = format!("row.{}", rs::ident(&f.wire));
-                    self.write(&at, &f.ty, f.nullable, text)
+                    self.values.write(&at, &f.ty, f.nullable, text)
                 }
                 Source::Key(i) => {
                     let (ty, part) = &ids[i];
                     let at =
                         part.map_or("id".to_string(), |f| format!("id.{}", rs::ident(&f.wire)));
-                    self.write(&at, ty, false, text)
+                    self.values.write(&at, ty, false, text)
                 }
                 Source::Value => {
                     let ty = &found_by.expect("a finder's column").ty;
                     let copied = !matches!(ty, FieldType::Id(_))
-                        && matches!(self.scalar(ty), Scalar::Int | Scalar::Bool);
+                        && matches!(self.values.scalar(ty), Scalar::Int | Scalar::Bool);
                     let at = if copied { "*value" } else { "value" };
-                    self.write(at, ty, false, text)
+                    self.values.write(at, ty, false, text)
                 }
                 Source::From => "from.as_str()".to_string(),
-                Source::Argument => unreachable!("a store has every value of its statements"),
+                Source::Argument | Source::Cursor(_) => {
+                    unreachable!("a store has every value of its statements")
+                }
             }
         });
         values.collect()
@@ -662,11 +704,11 @@ impl SqlxStore<'_> {
         });
         if e.numbers {
             let ty = FieldType::Id(e.port.key.ty.clone());
-            let held = match self.scalar(&ty) {
-                Scalar::Int => self.names.int,
+            let held = match self.values.scalar(&ty) {
+                Scalar::Int => self.values.names.int,
                 _ => "String",
             };
-            let read = self.read("id", &ty, false);
+            let read = self.values.read("id", &ty, false);
             // A text is parsed, which is a `Result` already.
             let read = (read.strip_suffix('?')).map_or(format!("Ok({read})"), str::to_string);
             out.push(format!(
@@ -943,7 +985,7 @@ mod tests {
     use super::laid_out;
     use crate::codegen::skeleton::{skeletons, store_queries, SkeletonBinding, Stores};
     use crate::codegen::{build_with, Lang};
-    use crate::sql::{Dialect, StoreTables, Wire};
+    use crate::sql::{declared_reads, Dialect, StoreTables, Wire};
     use rdra_ish_core::lifecycle::CheckRun;
 
     fn model_from(src: &str) -> rdra_ish_core::SemanticModel {
@@ -961,7 +1003,7 @@ mod tests {
         let tables = StoreTables::new(&model, dialect).unwrap();
         let binding = SkeletonBinding {
             module: "crate::domain".to_string(),
-            stores: Stores::Sqlx(tables),
+            stores: Stores::Sqlx(tables, declared_reads(&model, dialect, Wire::Sqlx)),
             ..Default::default()
         };
         let files = skeletons(Lang::Rust, &domain, &binding);

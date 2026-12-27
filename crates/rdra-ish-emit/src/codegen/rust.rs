@@ -794,7 +794,7 @@ fn borrowed(field: &Field) -> String {
 }
 
 /// The type of `field` with its nullability.
-fn typed(field: &Field) -> String {
+pub(super) fn typed(field: &Field) -> String {
     let ty = wrapped_type(field_type(&field.ty), field.wrapped);
     if field.nullable {
         format!("{OPTION}<{ty}>")
@@ -892,7 +892,7 @@ impl<T> ::core::fmt::Debug for Sensitive<T> {
 
 /// The derives of the flat type `ty` over `fields`: without `Debug` where a field holds the
 /// value of a marked column, which [`redacted_debug`] writes.
-fn flat_derive(fields: &[Field], serde: bool) -> String {
+pub(super) fn flat_derive(fields: &[Field], serde: bool) -> String {
     if fields.iter().any(|f| f.mark.is_some()) {
         derive("Clone, PartialEq, Eq", serde)
     } else {
@@ -902,7 +902,7 @@ fn flat_derive(fields: &[Field], serde: bool) -> String {
 
 /// `Debug` of the flat type `ty`, with the values of its marked columns as `[REDACTED]`;
 /// nothing where no column has a mark.
-fn redacted_debug(ty: &str, fields: &[Field]) -> String {
+pub(super) fn redacted_debug(ty: &str, fields: &[Field]) -> String {
     if fields.iter().all(|f| f.mark.is_none()) {
         return String::new();
     }
@@ -993,7 +993,7 @@ fn serde_rename(wire: &str, serde: bool) -> String {
 
 /// `#[allow(non_snake_case)]` before a struct or an impl whose field names the model spells
 /// otherwise; nothing when they are all snake_case.
-fn allow_names(fields: &[Field]) -> String {
+pub(super) fn allow_names(fields: &[Field]) -> String {
     if fields.iter().all(|f| is_snake(&ident(&f.wire))) {
         String::new()
     } else {

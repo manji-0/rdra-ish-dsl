@@ -208,7 +208,7 @@ fn sqlx_postgres_stores_pass_as_written() {
 fn sqlx_passes_as_written(dialect: &str) {
     let fixtures = fixtures();
     let sqlx = fixtures.join("stores/sqlx");
-    for model in MODELS {
+    for model in MODELS.iter().copied().chain(["typed_queries", "reads"]) {
         let dir = std::env::temp_dir()
             .join(format!("rdra-ish-code-stores-{}", std::process::id()))
             .join(format!("{}-sqlx-{dialect}", model.replace('/', "-")));
@@ -238,14 +238,18 @@ fn sqlx_passes_as_written(dialect: &str) {
         .unwrap();
         let bin = env!("CARGO_BIN_EXE_rdra-ish");
         run(&dir, bin, &["codegen", "model", "--code"]);
-        let stores = std::fs::read_to_string(dir.join("src/svc/stores.rs")).unwrap();
-        std::fs::write(
-            dir.join("src/svc/stores.rs"),
-            format!("#![deny(warnings, clippy::all, missing_docs)]\n{stores}"),
-        )
-        .unwrap();
+        let files = ["src/svc/stores.rs", "src/svc/reads.rs"].map(|f| dir.join(f));
+        let texts: Vec<(&PathBuf, String)> = (files.iter())
+            .filter_map(|f| Some((f, std::fs::read_to_string(f).ok()?)))
+            .collect();
+        for (file, text) in &texts {
+            let denied = "#![deny(warnings, clippy::all, missing_docs)]";
+            std::fs::write(file, format!("{denied}\n{text}")).unwrap();
+        }
         run(&dir, "cargo", &["clippy", "--quiet"]);
-        std::fs::write(dir.join("src/svc/stores.rs"), stores).unwrap();
+        for (file, text) in texts {
+            std::fs::write(file, text).unwrap();
+        }
         check(&dir, 1);
 
         let program = match (model, dialect) {
@@ -254,13 +258,18 @@ fn sqlx_passes_as_written(dialect: &str) {
                 "main.rs"
             }
             ("races", "postgres") => "races.rs",
+            ("reads", _) => "reads.rs",
             _ => continue,
         };
         copy(sqlx.join(program), "src/bin/program.rs");
         export_schema(&dir, dialect);
         let (url, before) = database(&dir, dialect, &format!("sqlx_{}", &program[..4]));
         let args = ["run", "--quiet", "--bin", "program", "--", &url, &before];
-        let expected = if program == "main.rs" { SHOP } else { RACES };
+        let expected = match program {
+            "main.rs" => SHOP,
+            "reads.rs" => READS,
+            _ => RACES,
+        };
         assert_eq!(run(&dir, "cargo", &args), expected);
     }
 }
@@ -270,6 +279,14 @@ const SHOP: &str = "placed 1 2 3 4 5 6 7 8 9 10 11 12\n\
                     paid ok NotEnabled NotEnabled\n\
                     NotFound\n\
                     paid at 2026-12-25T00:30:00.250Z\n";
+
+/// What the program of the reads prints.
+const READS: &str = "pages of 72 72 72\n\
+                     12 visits, 9.50 10.00 10.01\n\
+                     slots 9 8 7 6 5 4 3 2 1\n\
+                     no rank: 18\n\
+                     MemberApiMemberQuery { team_id: TeamId(1), email: [REDACTED] }\n\
+                     MemberApiMemberItem { mail: [REDACTED], limit: 1, joinedOn: Date(\"2026-12-02\"), limit_2: None, paid: None }\n";
 
 /// What the programs of the races print.
 const RACES: &str = "first ok, second ok\n\
@@ -305,7 +322,7 @@ fn typed_queries_have_the_types_the_databases_infer() {
     for (stores, dialect) in [("postgres", Dialect::Postgres), ("sqlite", Dialect::Sqlite)] {
         let mut models = Vec::new();
         let mut count = 0;
-        for model in MODELS.iter().chain(&["typed_queries"]) {
+        for model in MODELS.iter().chain(&["typed_queries", "reads"]) {
             let file = fixtures().join(format!("{model}.rdra"));
             let model = rdra_ish_core::load_project(std::slice::from_ref(&file), None)
                 .unwrap()

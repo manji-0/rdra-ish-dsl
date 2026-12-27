@@ -3,20 +3,51 @@
 
 use std::collections::BTreeSet;
 
+use super::stores::StoreColumn;
 use super::{
     ident, live_condition, string, Cardinality, Dialect, QueryBuilder, QueryParam, ResultColumn,
     Script, Source, TypedQuery, ValueType, Wire,
 };
 use crate::codegen::snake;
-use rdra_ish_core::model::{Aggregate, EntityKey, OrderKey, Page, Query, SemanticModel};
+use rdra_ish_core::model::{Aggregate, Entity, EntityKey, OrderKey, Page, Query, SemanticModel};
 
 /// Every read `model` declares, in its order. A read that pages by a cursor is two statements,
 /// `<name>_first` and `<name>_after`, so that a parameter is null only where the last row holds a
 /// null in a column of the sort.
 pub fn read_queries(model: &SemanticModel, dialect: Dialect) -> Vec<TypedQuery> {
-    let script = Script::new(model, dialect);
-    let named = script.named_reads();
-    named.into_iter().flat_map(|(_, all)| all).collect()
+    let reads = declared_reads(model, dialect, Wire::Native);
+    reads.into_iter().flat_map(|r| r.statements).collect()
+}
+
+/// A `reads(...)` of the model with the statements it runs.
+#[derive(Clone, Debug)]
+pub struct DeclaredRead {
+    /// `list_orders_order`: no two reads share one.
+    pub name: String,
+    /// The use case or API that reads.
+    pub source: String,
+    pub entity: String,
+    /// One, or for a cursor the first page's and the one of a page after a row.
+    pub statements: Vec<TypedQuery>,
+    /// Whether a row has every column of the entity, and not the ones a response maps.
+    pub whole: bool,
+    /// How many of the result columns the read asks for. The ones after them are of the sort,
+    /// which the cursor of the next page needs.
+    pub asked: usize,
+    /// The columns of the cursor, in the order of the sort.
+    pub cursor: Vec<CursorColumn>,
+}
+
+#[derive(Clone, Debug)]
+pub struct CursorColumn {
+    pub column: String,
+    /// The result column that holds it.
+    pub result: String,
+}
+
+/// Every read `model` declares, in its order.
+pub fn declared_reads(model: &SemanticModel, dialect: Dialect, wire: Wire) -> Vec<DeclaredRead> {
+    Script::new(model, dialect).named_reads(wire, true)
 }
 
 impl Script<'_> {
@@ -86,69 +117,137 @@ impl Script<'_> {
             return out;
         }
         out.push_str("\n-- Reads the model declares, as SQL.\n");
-        for (query, statements) in self.named_reads() {
-            let source = self.model.node_id(&query.source).unwrap_or("?");
-            let entity = &self.model.entities[query.entity];
-            let pages: &[&str] = match statements.len() {
+        for read in self.named_reads(Wire::Native, false) {
+            let pages: &[&str] = match read.statements.len() {
                 1 => &[""],
                 _ => &[", the first page", ", the page after a row"],
             };
-            for (page, q) in pages.iter().zip(&statements) {
-                out.push_str(&format!("-- {source} reads {}{page}:\n", entity.id));
+            for (page, q) in pages.iter().zip(&read.statements) {
+                out.push_str(&format!(
+                    "-- {} reads {}{page}:\n",
+                    read.source, read.entity
+                ));
                 out.push_str(&format!("--   {};\n", q.sql));
             }
         }
         out
     }
 
-    /// The statements of each read, under names no two share: a second read of an entity by the
-    /// same source has `_2` after its name.
-    fn named_reads(&self) -> Vec<(&Query, Vec<TypedQuery>)> {
+    /// Each read under a name no two share: a second read of an entity by the same source has
+    /// `_2` after its name. `paged` selects what the cursor of the next page needs, too.
+    fn named_reads(&self, wire: Wire, paged: bool) -> Vec<DeclaredRead> {
         let mut taken: BTreeSet<String> = BTreeSet::new();
         let named = self.model.queries.iter().map(|query| {
             let source = self.model.node_id(&query.source).unwrap_or("read");
             let entity = &self.model.entities[query.entity];
             let base = format!("{}_{}", snake(source), snake(&entity.id));
-            let (_, order) = query.lookup(self.model);
-            let pages: &[(&str, bool)] = if query.page == Some(Page::Cursor) && !order.is_empty() {
+            let order = query.sort(self.model);
+            let cursor = query.page == Some(Page::Cursor) && !order.is_empty();
+            let pages: &[(&str, bool)] = if cursor {
                 &[("_first", false), ("_after", true)]
             } else {
                 &[("", false)]
             };
-            let base = std::iter::once(base.clone())
+            let name = std::iter::once(base.clone())
                 .chain((2..).map(|n| format!("{base}_{n}")))
                 .find(|base| {
-                    (pages.iter()).all(|(page, _)| !taken.contains(&format!("{base}{page}")))
+                    let mut names = pages.iter().map(|(page, _)| format!("{base}{page}"));
+                    !taken.contains(base) && names.all(|name| !taken.contains(&name))
                 })
                 .expect("some number is free");
+            taken.insert(name.clone());
+            let mut what = self.columns(query, wire);
+            let asked = what.result.len();
+            let cursor = if cursor && paged {
+                (order.iter())
+                    .map(|k| self.cursor_column(entity, &k.column, wire, &mut what))
+                    .collect()
+            } else {
+                Vec::new()
+            };
             let statements = pages.iter().map(|(page, after)| {
-                let name = format!("{base}{page}");
+                let name = format!("{name}{page}");
                 taken.insert(name.clone());
-                self.select(query, name, *after)
+                self.select(query, name, *after, wire, &what)
             });
-            let statements = statements.collect();
-            (query, statements)
+            DeclaredRead {
+                statements: statements.collect(),
+                name,
+                source: source.to_string(),
+                entity: entity.id.clone(),
+                whole: query.aggregate.is_none() && query.selected(self.model).is_empty(),
+                asked,
+                cursor,
+            }
         });
         named.collect()
+    }
+
+    /// The result column that holds `column` of the sort, which is added where there is none.
+    fn cursor_column(
+        &self,
+        entity: &Entity,
+        column: &str,
+        wire: Wire,
+        what: &mut Selection,
+    ) -> CursorColumn {
+        let ty = ValueType::column(&entity.id, column);
+        let held = what.result.iter().find(|r| r.ty == ty);
+        let result = held.map(|r| r.name.clone()).unwrap_or_else(|| {
+            what.add(
+                &format!("after_{column}"),
+                self.read_column(entity, column, wire),
+                ty,
+                self.nullable(entity, column),
+            )
+        });
+        CursorColumn {
+            column: column.to_string(),
+            result,
+        }
+    }
+
+    fn stored(&self, entity: &Entity, column: &str) -> StoreColumn {
+        let column = (entity.columns.iter())
+            .find(|c| c.name == column)
+            .expect("the analysis rejects a read of a column the entity has not");
+        self.store_column(entity, column)
+    }
+
+    /// The column as a statement selects it.
+    fn read_column(&self, entity: &Entity, column: &str, wire: Wire) -> String {
+        self.stored(entity, column).selected(wire).to_string()
     }
 
     /// The statement a read runs: the tenant and `.by` columns compared to parameters, the
     /// `.where` conditions, the `.range` bounds, live rows only on a soft-deleted entity, then
     /// the sort and the page, `after` the last row of the one before.
-    fn select(&self, query: &Query, name: String, after: bool) -> TypedQuery {
+    fn select(
+        &self,
+        query: &Query,
+        name: String,
+        after: bool,
+        wire: Wire,
+        what: &Selection,
+    ) -> TypedQuery {
         let entity = &self.model.entities[query.entity];
-        let (equal, order) = query.lookup(self.model);
-        let column = |c: &str| ValueType::column(&entity.id, c);
-        let mut b = QueryBuilder::new(self.dialect, Wire::Native);
+        let (equal, _) = query.lookup(self.model);
+        let order = query.sort(self.model);
+        let mut b = QueryBuilder::new(self.dialect, wire);
+        // The parameter `name` as a value of `column`.
+        let value = |b: &mut QueryBuilder, name: &str, column: &str| {
+            let at = b.argument(name, ValueType::column(&entity.id, column));
+            self.stored(entity, column).given(wire, &at)
+        };
         let mut conds: Vec<String> = equal
             .iter()
-            .map(|c| format!("{} = {}", ident(c), b.argument(c, column(c))))
+            .map(|c| format!("{} = {}", ident(c), value(&mut b, c, c)))
             .collect();
         // Literals, so a planner can match them to a partial index.
         conds.extend(self.conjuncts(entity, &query.fixed).unwrap_or_default());
         if let Some(range) = &query.range {
-            let from = b.argument(&format!("{range}_from"), column(range));
-            let to = b.argument(&format!("{range}_to"), column(range));
+            let from = value(&mut b, &format!("{range}_from"), range);
+            let to = value(&mut b, &format!("{range}_to"), range);
             let range = ident(range);
             conds.push(format!("{range} >= {from} AND {range} < {to}"));
         }
@@ -160,53 +259,32 @@ impl Script<'_> {
         // A `.where` may ask for the live rows itself.
         conds.extend(live.filter(|l| !conds.contains(l)));
         if after {
-            let keys: Vec<Key> = (order.iter())
-                .map(|k| {
+            let keys: Vec<Key> = (order.iter().enumerate())
+                .map(|(i, k)| {
                     let nullable = self.nullable(entity, &k.column);
+                    let at = b.bind(QueryParam {
+                        name: format!("after_{}", k.column),
+                        source: Source::Cursor(i),
+                        ty: ValueType::column(&entity.id, &k.column),
+                        nullable,
+                    });
                     Key {
                         column: ident(&k.column),
                         desc: k.desc,
                         nullable,
-                        last: b.bind(QueryParam {
-                            name: format!("after_{}", k.column),
-                            source: Source::Argument,
-                            ty: column(&k.column),
-                            nullable,
-                        }),
+                        last: self.stored(entity, &k.column).given(wire, &at),
                     }
                 })
                 .collect();
             conds.push(keyset(&keys, self.dialect));
         }
-        let (what, result) = match &query.aggregate {
-            None => self.columns(query),
-            Some(Aggregate::Count) => (
-                "count(*) AS count".to_string(),
-                vec![ResultColumn {
-                    name: "count".to_string(),
-                    ty: ValueType::Count,
-                    nullable: false,
-                }],
-            ),
-            Some(Aggregate::Sum(c)) => (
-                format!("sum({}) AS sum", ident(c)),
-                vec![ResultColumn {
-                    name: "sum".to_string(),
-                    ty: ValueType::Sum {
-                        entity: entity.id.clone(),
-                        column: c.clone(),
-                    },
-                    // Of no rows.
-                    nullable: true,
-                }],
-            ),
-        };
-        let mut sql = format!("SELECT {what} FROM {}", ident(entity.table_name()));
+        let table = ident(entity.table_name());
+        let mut sql = format!("SELECT {} FROM {table}", what.text());
         if !conds.is_empty() {
             sql.push_str(&format!(" WHERE {}", conds.join(" AND ")));
         }
         if !order.is_empty() {
-            sql.push_str(&format!(" ORDER BY {}", sorted(&order)));
+            sql.push_str(&format!(" ORDER BY {}", what.sorted(&table, &order)));
         }
         if query.page.is_some() {
             sql.push_str(&format!(" LIMIT {}", b.argument("limit", ValueType::Count)));
@@ -219,13 +297,32 @@ impl Script<'_> {
             Some(_) => Cardinality::One,
             None => Cardinality::Many,
         };
-        b.done(name, cardinality, sql, result)
+        b.done(name, cardinality, sql, what.result.clone())
     }
 
-    /// The columns a read selects: the ones its response maps, else every one, each by its name,
-    /// so that a column added to the table moves none.
-    fn columns(&self, query: &Query) -> (String, Vec<ResultColumn>) {
+    /// What a read selects: its aggregate, the columns its response maps, or else every one,
+    /// each by its name, so that a column added to the table moves none.
+    fn columns(&self, query: &Query, wire: Wire) -> Selection {
         let entity = &self.model.entities[query.entity];
+        let mut what = Selection::default();
+        match &query.aggregate {
+            None => {}
+            Some(Aggregate::Count) => {
+                what.add("count", "count(*)".to_string(), ValueType::Count, false);
+                return what;
+            }
+            Some(Aggregate::Sum(c)) => {
+                let ty = ValueType::Sum {
+                    entity: entity.id.clone(),
+                    column: c.clone(),
+                };
+                let sum = format!("sum({})", ident(c));
+                let sum = self.read_column(entity, c, wire).replace(&ident(c), &sum);
+                // Null for no rows.
+                what.add("sum", sum, ty, true);
+                return what;
+            }
+        }
         let mut selected: Vec<(String, String)> = (query.selected(self.model).into_iter())
             .map(|s| (s.column, s.field))
             .collect();
@@ -233,44 +330,91 @@ impl Script<'_> {
             let all = entity.columns.iter();
             selected.extend(all.map(|c| (c.name.clone(), c.name.clone())));
         }
-        let what: Vec<String> = (selected.iter())
-            .map(|(column, field)| {
-                if column == field {
-                    ident(column)
-                } else {
-                    format!("{} AS {}", ident(column), ident(field))
-                }
-            })
-            .collect();
-        let result = (selected.into_iter())
-            .map(|(column, name)| ResultColumn {
-                name,
-                nullable: self.nullable(entity, &column),
-                ty: ValueType::column(&entity.id, &column),
+        for (column, field) in selected {
+            what.add(
+                &field,
+                self.read_column(entity, &column, wire),
+                ValueType::column(&entity.id, &column),
+                self.nullable(entity, &column),
+            );
+        }
+        what
+    }
+}
+
+/// The columns of a `SELECT`.
+#[derive(Default)]
+struct Selection {
+    /// The expression of each, `"total"` or `"total"::text`.
+    from: Vec<String>,
+    result: Vec<ResultColumn>,
+}
+
+impl Selection {
+    /// Adds a column, and gives the name it has: two responses may have a field of one name.
+    fn add(&mut self, name: &str, from: String, ty: ValueType, nullable: bool) -> String {
+        let name = std::iter::once(name.to_string())
+            .chain((2..).map(|n| format!("{name}_{n}")))
+            .find(|name| self.result.iter().all(|r| r.name != *name))
+            .expect("some number is free");
+        self.from.push(from);
+        self.result.push(ResultColumn {
+            name: name.clone(),
+            ty,
+            nullable,
+        });
+        name
+    }
+
+    fn columns(&self) -> impl Iterator<Item = (&String, String)> {
+        let names = self.result.iter().map(|r| ident(&r.name));
+        self.from.iter().zip(names)
+    }
+
+    fn text(&self) -> String {
+        let all: Vec<String> = (self.columns().zip(&self.result))
+            .map(|((from, name), result)| match result.ty {
+                ValueType::Count | ValueType::Sum { .. } => format!("{from} AS {}", result.name),
+                _ if *from == name => name,
+                _ => format!("{from} AS {name}"),
             })
             .collect();
         // An entity may declare no column.
-        let what = if what.is_empty() {
-            "*".to_string()
-        } else {
-            what.join(", ")
+        match all.as_slice() {
+            [] => "*".to_string(),
+            all => all.join(", "),
+        }
+    }
+
+    /// The sort over the columns of `table`: `ORDER BY "total"` is the result column of that
+    /// name, which may be another column or its text.
+    fn sorted(&self, table: &str, order: &[OrderKey]) -> String {
+        let other = |k: &OrderKey| {
+            let column = ident(&k.column);
+            self.columns()
+                .any(|(from, name)| name == column && *from != column)
         };
-        (what, result)
+        if order.iter().any(other) {
+            let each = order.iter().map(|k| format!("{table}.{}", direction(k)));
+            each.collect::<Vec<_>>().join(", ")
+        } else {
+            sorted(order)
+        }
     }
 }
 
 /// `"a", "b" DESC`
 pub(super) fn sorted(keys: &[OrderKey]) -> String {
-    keys.iter()
-        .map(|k| {
-            if k.desc {
-                format!("{} DESC", ident(&k.column))
-            } else {
-                ident(&k.column)
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(", ")
+    keys.iter().map(direction).collect::<Vec<_>>().join(", ")
+}
+
+/// `"b" DESC`
+fn direction(key: &OrderKey) -> String {
+    if key.desc {
+        format!("{} DESC", ident(&key.column))
+    } else {
+        ident(&key.column)
+    }
 }
 
 /// A column of a cursor's sort.

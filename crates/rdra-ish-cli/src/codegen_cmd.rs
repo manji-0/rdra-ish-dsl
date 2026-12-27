@@ -25,7 +25,7 @@ use rdra_ish_emit::codegen::skeleton::Stores;
 use rdra_ish_emit::codegen::{
     generate_all, generate_json, Ceilings, CheckStatus, CodegenError, JsonSlice, Lang, Options,
 };
-use rdra_ish_emit::sql::{Dialect, StoreTables};
+use rdra_ish_emit::sql::{declared_reads, Dialect, StoreTables, Wire};
 use rdra_ish_syntax::ast::Kind;
 
 use crate::cli::CodegenLang;
@@ -525,7 +525,8 @@ pub(crate) fn generate(loaded: &Loaded, request: &Request) -> Result<Generated> 
                 Some(StoreDialect::Sqlite) => Dialect::Sqlite,
                 _ => Dialect::Postgres,
             };
-            StoreTables::new(model, dialect).map(Stores::Sqlx)
+            StoreTables::new(model, dialect)
+                .map(|tables| Stores::Sqlx(tables, declared_reads(model, dialect, Wire::Sqlx)))
         }
     };
     let stores =
@@ -768,6 +769,14 @@ fn write_configured(loaded: &Loaded, inputs: &[PathBuf], probe_only: bool) -> Re
         }
         let extra = crate::code_check::extra_files(name, target, manifest, request, generated);
         for (path, text) in &extra.generated {
+            // Such as the values of a use case `Reads`, before the model declared a read.
+            if crate::code_check::skeletons::by_hand(&dir.join(path)) {
+                bail!(
+                    "[code.{name}] in {}: `codegen --code` generates {}, and a hand-written file is there: move it first",
+                    shown(&manifest.path),
+                    shown(&dir.join(path))
+                );
+            }
             write_file(&dir.join(path), text)?;
         }
         write_statements(dir, &extra.sql)?;
