@@ -2479,6 +2479,70 @@ chooses(Issue, Lease.until)
     assert!(ts.contains("function $isDate("), "{ts}");
 }
 
+/// Generated TypeScript avoids redundant user-defined type guards (`$isObject`, `$written`
+/// predicate, duplicate predicates on `1:1` ID aliases) and marks generated port/harness/PBT
+/// surfaces `readonly`.
+#[test]
+fn typescript_minimizes_type_guards_and_keeps_generated_surfaces_readonly() {
+    let src = r#"
+entity Organization "Organization" {
+  id: String @pk
+}
+entity OrgAccount "OrgAccount" {
+  id: String @pk
+  balance: Money @default(0)
+}
+relate(OrgAccount, Organization, 1:1).key(id)
+usecase SyncOrg "SyncOrg"
+creates(SyncOrg, Organization)
+usecase CreateAccount "CreateAccount"
+creates(CreateAccount, OrgAccount)
+sets(CreateAccount, OrgAccount.balance == 0)
+"#;
+    let model = model_from(src);
+    let mut opts = options("readonly_guards.rdra", Lang::TypeScript);
+    opts.conformance = Some(conformance::DEFAULT_STATES);
+    let ts = generate_all(&model, &opts, &|_| None)
+        .expect("generates")
+        .code;
+    let domain = build_with(&model, Some(&CheckRun::DEFAULT), true, &|_| None).expect("builds");
+
+    assert!(!ts.contains("$isObject"), "{ts}");
+    assert!(
+        ts.contains("if (typeof value !== \"object\" || value === null)"),
+        "{ts}"
+    );
+    assert!(
+        ts.contains("\"id\" in value ? value[\"id\"] : undefined"),
+        "{ts}"
+    );
+    assert!(
+        ts.contains("function $written<T>(type: Readonly<{ parse: (value: unknown) => Result<T, InvalidValue> }>, value: unknown): T"),
+        "{ts}"
+    );
+    assert!(ts.contains("  is: OrganizationId.is,"), "{ts}");
+    assert!(!ts.contains("value is OrgAccountId"), "{ts}");
+    assert!(ts.contains("  readonly prepareSyncOrg = "), "{ts}");
+    assert!(ts.contains("  readonly seed = "), "{ts}");
+    assert!(!ts.contains("type $ConfStore"), "{ts}");
+    assert!(ts.contains("function $confEmpty(): StoreSnapshot"), "{ts}");
+    assert!(
+        ts.contains("function $confSeedRow(seed: StoreSnapshot, toks: readonly string[]): Result<StoreSnapshot, string>"),
+        "{ts}"
+    );
+
+    let pbt = ts_pbt::generate(&domain, "./domain.js", "rdra-ish")
+        .expect("pbt")
+        .text;
+    assert!(
+        pbt.contains("export type PbtCoverage = Readonly<{"),
+        "{pbt}"
+    );
+    assert!(pbt.contains("  ran: readonly string[];"), "{pbt}");
+    assert!(pbt.contains("  readonly seed = async"), "{pbt}");
+    assert!(pbt.contains("  readonly snapshot = async"), "{pbt}");
+}
+
 /// Creating a 1:1 shared-PK entity together with a child that points to it reuses the existing
 /// ancestor's id for both rows instead of asking the caller for a separate id input.
 #[test]

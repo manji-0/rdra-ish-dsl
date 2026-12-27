@@ -114,10 +114,6 @@ function $invalidValue(type: string, reason: string): Result<never, InvalidValue
   return { ok: false, error: { kind: "InvalidValue", type, reason } };
 }
 
-function $isObject(value: unknown): value is Readonly<Record<string, unknown>> {
-  return typeof value === "object" && value !== null;
-}
-
 function $column(entity: string, column: string, error: InvalidValue): Result<never, InvalidRow> {
   return { ok: false, error: { kind: "InvalidRow", entity, column, reason: `${error.type}: ${error.reason}` } };
 }
@@ -268,14 +264,14 @@ export type OrderRow = Readonly<{
 
 /** Reads a OrderRow from outside (a store, the wire): the row, or InvalidRow naming the first column that is not of its type. */
 export function parseOrderRow(value: unknown): Result<OrderRow, InvalidRow> {
-  if (!$isObject(value)) {
+  if (typeof value !== "object" || value === null) {
     return { ok: false, error: { kind: "InvalidRow", entity: "Order", column: null, reason: "not an object" } };
   }
-  const $id = OrderId.parse(value["id"]);
+  const $id = OrderId.parse("id" in value ? value["id"] : undefined);
   if (!$id.ok) {
     return $column("Order", "id", $id.error);
   }
-  const $status = OrderStatus.parse(value["status"]);
+  const $status = OrderStatus.parse("status" in value ? value["status"] : undefined);
   if (!$status.ok) {
     return $column("Order", "status", $status.error);
   }

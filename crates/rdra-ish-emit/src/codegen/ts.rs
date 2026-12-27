@@ -534,11 +534,13 @@ function $decimal(text: string): readonly [number, string, string] {
 
 "#;
 
-/// A number the model writes to an id, or to a Money or Decimal column. The type predicate gives
-/// the brand, so there is no type assertion, and 0 ends the other branch, so there is no throw.
-const WRITTEN: &str = r#"/** A number the model writes, as a value of its type. `type.is` holds for every one. */
-function $written<T>(type: Readonly<{ is: (value: unknown) => value is T }>, value: unknown): T {
-  return type.is(value) ? value : $written(type, typeof value === "number" ? 0 : "0");
+/// A number the model writes to an id, or to a Money or Decimal column. `type.parse` gives
+/// the brand, so there is no type assertion or type predicate, and 0 ends the other branch, so
+/// there is no throw.
+const WRITTEN: &str = r#"/** A number the model writes, as a value of its type. `type.parse` accepts every one. */
+function $written<T>(type: Readonly<{ parse: (value: unknown) => Result<T, InvalidValue> }>, value: unknown): T {
+  const parsed = type.parse(value);
+  return parsed.ok ? parsed.value : $written(type, typeof value === "number" ? 0 : "0");
 }
 
 "#;
@@ -553,7 +555,7 @@ fn names(body: &str, name: &str) -> bool {
 
 /// The private helpers `body` uses, so a strict `noUnusedLocals` build has none unused.
 fn helpers(body: &str) -> String {
-    const HELPERS: [(&str, &str); 12] = [
+    const HELPERS: [(&str, &str); 11] = [
         ("$isDate", IS_DATE),
         ("$isDateTime", IS_DATE_TIME),
         ("$compareDateTimes", COMPARE_DATE_TIMES),
@@ -562,10 +564,6 @@ fn helpers(body: &str) -> String {
         (
             "$invalidValue",
             "function $invalidValue(type: string, reason: string): Result<never, InvalidValue> {\n  return { ok: false, error: { kind: \"InvalidValue\", type, reason } };\n}\n\n",
-        ),
-        (
-            "$isObject",
-            "function $isObject(value: unknown): value is Readonly<Record<string, unknown>> {\n  return typeof value === \"object\" && value !== null;\n}\n\n",
         ),
         (
             "$int",
@@ -727,12 +725,24 @@ fn print_scalars(domain: &DomainModel, out: &mut String) {
             Scalar::Bool => "not a boolean".to_string(),
             other => format!("not a {}", other.name()),
         };
-        out.push_str(&branded_companion(
-            &id.name,
-            &is_scalar(id.repr, "value"),
-            &reason,
-            None,
-        ));
+        if let Some(parent) = &id.alias {
+            out.push_str(&doc1(&format!(
+                "Makes {} values: `is` tells whether a value is one, `parse` returns it or why it is not.",
+                id.name
+            )));
+            out.push_str(&format!(
+                "export const {0} = {{\n  is: {parent}.is,\n  parse: (value: unknown): Result<{0}, InvalidValue> =>\n    {parent}.is(value) ? {{ ok: true, value }} : $invalidValue({1}, \"{reason}\"),\n}} as const;\n\n",
+                id.name,
+                string_literal(&id.name),
+            ));
+        } else {
+            out.push_str(&branded_companion(
+                &id.name,
+                &is_scalar(id.repr, "value"),
+                &reason,
+                None,
+            ));
+        }
     }
 
     if !domain.enums.is_empty() {
@@ -825,7 +835,7 @@ fn row_parser(cx: &Cx<'_>, ty: &str, entity: &str, fields: &[Field]) -> String {
     out.push_str(&format!(
         "export function {name}(value: unknown): Result<{ty}, InvalidRow> {{\n"
     ));
-    out.push_str("  if (!$isObject(value)) {\n");
+    out.push_str("  if (typeof value !== \"object\" || value === null) {\n");
     out.push_str(&fail(
         "    ",
         &format!(
@@ -836,12 +846,11 @@ fn row_parser(cx: &Cx<'_>, ty: &str, entity: &str, fields: &[Field]) -> String {
     out.push_str("  }\n");
     for f in fields {
         let var = column_var(&f.wire);
+        let key = string_literal(&f.wire);
         out.push_str(&format!(
-            "  const {var} = {}(value[{}]);\n  if (!{var}.ok) {{\n    return $column({}, {}, {var}.error);\n  }}\n",
+            "  const {var} = {}({key} in value ? value[{key}] : undefined);\n  if (!{var}.ok) {{\n    return $column({}, {key}, {var}.error);\n  }}\n",
             reader(&f.ty, f.nullable),
-            string_literal(&f.wire),
             string_literal(entity),
-            string_literal(&f.wire),
         ));
     }
     out.push_str("  return {\n    ok: true,\n    value: {\n");

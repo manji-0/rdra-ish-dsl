@@ -116,10 +116,6 @@ function $invalidValue(type: string, reason: string): Result<never, InvalidValue
   return { ok: false, error: { kind: "InvalidValue", type, reason } };
 }
 
-function $isObject(value: unknown): value is Readonly<Record<string, unknown>> {
-  return typeof value === "object" && value !== null;
-}
-
 function $int(value: unknown): Result<number, InvalidValue> {
   return typeof value === "number" && globalThis.Number.isSafeInteger(value)
     ? { ok: true, value }
@@ -278,14 +274,14 @@ export type Function = Readonly<{
 
 /** Reads a Function from outside (a store, the wire): the row, or InvalidRow naming the first column that is not of its type. */
 export function parseFunction(value: unknown): Result<Function, InvalidRow> {
-  if (!$isObject(value)) {
+  if (typeof value !== "object" || value === null) {
     return { ok: false, error: { kind: "InvalidRow", entity: "Function", column: null, reason: "not an object" } };
   }
-  const $id = FunctionId.parse(value["id"]);
+  const $id = FunctionId.parse("id" in value ? value["id"] : undefined);
   if (!$id.ok) {
     return $column("Function", "id", $id.error);
   }
-  const $default = $nullable($string)(value["default"]);
+  const $default = $nullable($string)("default" in value ? value["default"] : undefined);
   if (!$default.ok) {
     return $column("Function", "default", $default.error);
   }
@@ -306,10 +302,10 @@ export type Mod = Readonly<{
 
 /** Reads a Mod from outside (a store, the wire): the row, or InvalidRow naming the first column that is not of its type. */
 export function parseMod(value: unknown): Result<Mod, InvalidRow> {
-  if (!$isObject(value)) {
+  if (typeof value !== "object" || value === null) {
     return { ok: false, error: { kind: "InvalidRow", entity: "Mod", column: null, reason: "not an object" } };
   }
-  const $id = ModId.parse(value["id"]);
+  const $id = ModId.parse("id" in value ? value["id"] : undefined);
   if (!$id.ok) {
     return $column("Mod", "id", $id.error);
   }
@@ -705,14 +701,14 @@ export type FuncRow = Readonly<{
 
 /** Reads a FuncRow from outside (a store, the wire): the row, or InvalidRow naming the first column that is not of its type. */
 export function parseFuncRow(value: unknown): Result<FuncRow, InvalidRow> {
-  if (!$isObject(value)) {
+  if (typeof value !== "object" || value === null) {
     return { ok: false, error: { kind: "InvalidRow", entity: "Func", column: null, reason: "not an object" } };
   }
-  const $id = FuncId.parse(value["id"]);
+  const $id = FuncId.parse("id" in value ? value["id"] : undefined);
   if (!$id.ok) {
     return $column("Func", "id", $id.error);
   }
-  const $type = FuncType.parse(value["type"]);
+  const $type = FuncType.parse("type" in value ? value["type"] : undefined);
   if (!$type.ok) {
     return $column("Func", "type", $type.error);
   }
@@ -744,58 +740,58 @@ export type MatchRow = Readonly<{
 
 /** Reads a MatchRow from outside (a store, the wire): the row, or InvalidRow naming the first column that is not of its type. */
 export function parseMatchRow(value: unknown): Result<MatchRow, InvalidRow> {
-  if (!$isObject(value)) {
+  if (typeof value !== "object" || value === null) {
     return { ok: false, error: { kind: "InvalidRow", entity: "Match", column: null, reason: "not an object" } };
   }
-  const $id = MatchId.parse(value["id"]);
+  const $id = MatchId.parse("id" in value ? value["id"] : undefined);
   if (!$id.ok) {
     return $column("Match", "id", $id.error);
   }
-  const $status = MatchStatus.parse(value["status"]);
+  const $status = MatchStatus.parse("status" in value ? value["status"] : undefined);
   if (!$status.ok) {
     return $column("Match", "status", $status.error);
   }
-  const $type = $string(value["type"]);
+  const $type = $string("type" in value ? value["type"] : undefined);
   if (!$type.ok) {
     return $column("Match", "type", $type.error);
   }
-  const $default = $int(value["default"]);
+  const $default = $int("default" in value ? value["default"] : undefined);
   if (!$default.ok) {
     return $column("Match", "default", $default.error);
   }
-  const $new = $string(value["new"]);
+  const $new = $string("new" in value ? value["new"] : undefined);
   if (!$new.ok) {
     return $column("Match", "new", $new.error);
   }
-  const $func = $string(value["func"]);
+  const $func = $string("func" in value ? value["func"] : undefined);
   if (!$func.ok) {
     return $column("Match", "func", $func.error);
   }
-  const $self = $string(value["self"]);
+  const $self = $string("self" in value ? value["self"] : undefined);
   if (!$self.ok) {
     return $column("Match", "self", $self.error);
   }
-  const $crate = $string(value["crate"]);
+  const $crate = $string("crate" in value ? value["crate"] : undefined);
   if (!$crate.ok) {
     return $column("Match", "crate", $crate.error);
   }
-  const $super = $string(value["super"]);
+  const $super = $string("super" in value ? value["super"] : undefined);
   if (!$super.ok) {
     return $column("Match", "super", $super.error);
   }
-  const $kind = Kind.parse(value["kind"]);
+  const $kind = Kind.parse("kind" in value ? value["kind"] : undefined);
   if (!$kind.ok) {
     return $column("Match", "kind", $kind.error);
   }
-  const $function_id = FunctionId.parse(value["function_id"]);
+  const $function_id = FunctionId.parse("function_id" in value ? value["function_id"] : undefined);
   if (!$function_id.ok) {
     return $column("Match", "function_id", $function_id.error);
   }
-  const $func_id = FuncId.parse(value["func_id"]);
+  const $func_id = FuncId.parse("func_id" in value ? value["func_id"] : undefined);
   if (!$func_id.ok) {
     return $column("Match", "func_id", $func_id.error);
   }
-  const $mod_id = ModId.parse(value["mod_id"]);
+  const $mod_id = ModId.parse("mod_id" in value ? value["mod_id"] : undefined);
   if (!$mod_id.ok) {
     return $column("Match", "mod_id", $mod_id.error);
   }
@@ -1716,22 +1712,22 @@ export class Unimplemented extends globalThis.Error {
  * writes each.
  */
 export class UnimplementedConformancePort {
-  prepareReturn = (_args: Readonly<{ match: MatchId }>): Promise<Result<ReturnOutcome, ReturnError>> => Promise.reject(new Unimplemented("prepareReturn"));
-  commitReturn = (_write: ReturnOutcome): Promise<Result<void, ReturnError>> => Promise.reject(new Unimplemented("commitReturn"));
-  prepareDelete = (_args: Readonly<{ match: MatchId; switch_: Switch }>): Promise<Result<DeleteOutcome, DeleteError>> => Promise.reject(new Unimplemented("prepareDelete"));
-  commitDelete = (_write: DeleteOutcome): Promise<Result<void, DeleteError>> => Promise.reject(new Unimplemented("commitDelete"));
-  prepareSuper = (_args: Readonly<{ match: MatchId }>): Promise<Result<SuperOutcome, SuperError>> => Promise.reject(new Unimplemented("prepareSuper"));
-  commitSuper = (_write: SuperOutcome): Promise<Result<void, SuperError>> => Promise.reject(new Unimplemented("commitSuper"));
-  prepareCrate = (_args: Readonly<{ match: MatchId }>): Promise<Result<CrateOutcome, CrateError>> => Promise.reject(new Unimplemented("prepareCrate"));
-  commitCrate = (_write: CrateOutcome): Promise<Result<void, CrateError>> => Promise.reject(new Unimplemented("commitCrate"));
-  prepareDefault = (_args: Readonly<{ match: MatchId }>): Promise<Result<DefaultOutcome, DefaultError>> => Promise.reject(new Unimplemented("prepareDefault"));
-  commitDefault = (_write: DefaultOutcome): Promise<Result<void, DefaultError>> => Promise.reject(new Unimplemented("commitDefault"));
-  prepareType = (_args: Readonly<{ func: FuncId }>): Promise<Result<TypeOutcome, TypeError>> => Promise.reject(new Unimplemented("prepareType"));
-  commitType = (_write: TypeOutcome): Promise<Result<void, TypeError>> => Promise.reject(new Unimplemented("commitType"));
-  prepareClass = (_args: Readonly<{ func: FuncId }>): Promise<Result<ClassOutcome, ClassError>> => Promise.reject(new Unimplemented("prepareClass"));
-  commitClass = (_write: ClassOutcome): Promise<Result<void, ClassError>> => Promise.reject(new Unimplemented("commitClass"));
-  prepareNew = (_args: Readonly<{ parentFunction: FunctionId; parentFunc: FuncId; parentMod: ModId; matchId: MatchId; matchType: string; matchNew: string; matchFunc: string; matchSelf: string; matchCrate: string; matchSuper: string; matchKind: Kind }>): Promise<Result<NewResult, NewError>> => Promise.reject(new Unimplemented("prepareNew"));
-  commitNew = (_write: NewResult): Promise<Result<void, NewError>> => Promise.reject(new Unimplemented("commitNew"));
-  prepareStatic = (_args: Readonly<{ function_: FunctionId; functionDefault: string }>): Promise<Result<StaticResult, StaticError>> => Promise.reject(new Unimplemented("prepareStatic"));
-  commitStatic = (_write: StaticResult): Promise<Result<void, StaticError>> => Promise.reject(new Unimplemented("commitStatic"));
+  readonly prepareReturn = (_args: Readonly<{ match: MatchId }>): Promise<Result<ReturnOutcome, ReturnError>> => Promise.reject(new Unimplemented("prepareReturn"));
+  readonly commitReturn = (_write: ReturnOutcome): Promise<Result<void, ReturnError>> => Promise.reject(new Unimplemented("commitReturn"));
+  readonly prepareDelete = (_args: Readonly<{ match: MatchId; switch_: Switch }>): Promise<Result<DeleteOutcome, DeleteError>> => Promise.reject(new Unimplemented("prepareDelete"));
+  readonly commitDelete = (_write: DeleteOutcome): Promise<Result<void, DeleteError>> => Promise.reject(new Unimplemented("commitDelete"));
+  readonly prepareSuper = (_args: Readonly<{ match: MatchId }>): Promise<Result<SuperOutcome, SuperError>> => Promise.reject(new Unimplemented("prepareSuper"));
+  readonly commitSuper = (_write: SuperOutcome): Promise<Result<void, SuperError>> => Promise.reject(new Unimplemented("commitSuper"));
+  readonly prepareCrate = (_args: Readonly<{ match: MatchId }>): Promise<Result<CrateOutcome, CrateError>> => Promise.reject(new Unimplemented("prepareCrate"));
+  readonly commitCrate = (_write: CrateOutcome): Promise<Result<void, CrateError>> => Promise.reject(new Unimplemented("commitCrate"));
+  readonly prepareDefault = (_args: Readonly<{ match: MatchId }>): Promise<Result<DefaultOutcome, DefaultError>> => Promise.reject(new Unimplemented("prepareDefault"));
+  readonly commitDefault = (_write: DefaultOutcome): Promise<Result<void, DefaultError>> => Promise.reject(new Unimplemented("commitDefault"));
+  readonly prepareType = (_args: Readonly<{ func: FuncId }>): Promise<Result<TypeOutcome, TypeError>> => Promise.reject(new Unimplemented("prepareType"));
+  readonly commitType = (_write: TypeOutcome): Promise<Result<void, TypeError>> => Promise.reject(new Unimplemented("commitType"));
+  readonly prepareClass = (_args: Readonly<{ func: FuncId }>): Promise<Result<ClassOutcome, ClassError>> => Promise.reject(new Unimplemented("prepareClass"));
+  readonly commitClass = (_write: ClassOutcome): Promise<Result<void, ClassError>> => Promise.reject(new Unimplemented("commitClass"));
+  readonly prepareNew = (_args: Readonly<{ parentFunction: FunctionId; parentFunc: FuncId; parentMod: ModId; matchId: MatchId; matchType: string; matchNew: string; matchFunc: string; matchSelf: string; matchCrate: string; matchSuper: string; matchKind: Kind }>): Promise<Result<NewResult, NewError>> => Promise.reject(new Unimplemented("prepareNew"));
+  readonly commitNew = (_write: NewResult): Promise<Result<void, NewError>> => Promise.reject(new Unimplemented("commitNew"));
+  readonly prepareStatic = (_args: Readonly<{ function_: FunctionId; functionDefault: string }>): Promise<Result<StaticResult, StaticError>> => Promise.reject(new Unimplemented("prepareStatic"));
+  readonly commitStatic = (_write: StaticResult): Promise<Result<void, StaticError>> => Promise.reject(new Unimplemented("commitStatic"));
 }
