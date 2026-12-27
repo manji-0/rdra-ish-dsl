@@ -1076,15 +1076,22 @@ fn print_check(domain: &DomainModel, service: &Service<'_>, out: &mut String) {
         "",
     ));
     out.push_str(&format!(
-        "export async function {check}<E>(db: {test_db}<E>): Promise<readonly string[]> {{\n  const wrong: string[] = [];\n  const rows = $confEmpty();\n"
+        "export async function {check}<E>(db: {test_db}<E>): Promise<readonly string[]> {{\n  const wrong: string[] = [];\n  let rows = $confEmpty();\n"
     ));
+    let mut seeded = Vec::new();
     for e in &service.entities {
         for row in sample_rows(domain, e) {
             let toks: Vec<String> = std::iter::once(e.port.entity.clone())
                 .chain(row)
                 .map(|t| string_literal(&t))
                 .collect();
-            out.push_str(&format!("  $confSeedRow(rows, [{}]);\n", toks.join(", ")));
+            seeded.push(toks.join(", "));
+        }
+    }
+    if !seeded.is_empty() {
+        out.push_str("  const addRow = (toks: readonly string[]): void => {\n    const next = $confSeedRow(rows, toks);\n    if (next.ok) {\n      rows = next.value;\n    }\n  };\n");
+        for toks in seeded {
+            out.push_str(&format!("  addRow([{toks}]);\n"));
         }
     }
     for e in &service.entities {

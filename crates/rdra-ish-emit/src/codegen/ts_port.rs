@@ -329,7 +329,7 @@ fn print_unimplemented(port: &PortDecl, out: &mut String) {
     let member = |name: &str, ps: &[String], ret: &str| -> String {
         let ps: Vec<String> = ps.iter().map(|p| format!("_{p}")).collect();
         format!(
-            "  {name} = ({}): Promise<{ret}> => Promise.reject(new Unimplemented({}));\n",
+            "  readonly {name} = ({}): Promise<{ret}> => Promise.reject(new Unimplemented({}));\n",
             ps.join(", "),
             string_literal(name)
         )
@@ -367,11 +367,11 @@ pub(super) fn probe_traces(path: &str) -> Vec<String> {
     vec![
         "declare const process: {".to_string(),
         "  exitCode: number | undefined;".to_string(),
-        "  env: { readonly [name: string]: string | undefined };".to_string(),
-        "  getBuiltinModule: ((id: \"node:fs\") => { createReadStream: (path: string) => unknown }) &".to_string(),
-        "    ((id: \"node:readline\") => { createInterface: (options: { input: unknown; crlfDelay: number }) => AsyncIterable<string> });".to_string(),
+        "  readonly env: { readonly [name: string]: string | undefined };".to_string(),
+        "  readonly getBuiltinModule: ((id: \"node:fs\") => Readonly<{ createReadStream: (path: string) => unknown }>) &".to_string(),
+        "    ((id: \"node:readline\") => Readonly<{ createInterface: (options: Readonly<{ input: unknown; crlfDelay: number }>) => AsyncIterable<string> }>);".to_string(),
         "};".to_string(),
-        "declare const console: { log: (line: string) => void; error: (line: string) => void };".to_string(),
+        "declare const console: Readonly<{ log: (line: string) => void; error: (line: string) => void }>;".to_string(),
         format!(
             "const tracesPath = process.env[{}] || {};",
             string_literal(TRACES_ENV),
@@ -509,11 +509,6 @@ fn print_conform(port: &PortDecl, fields: &[(String, String)], p: &mut String) {
         })));
         p.push('\n');
     }
-    p.push_str("type $ConfStore = {\n");
-    for (f, ty) in fields {
-        p.push_str(&format!("  {f}: {ty}[];\n"));
-    }
-    p.push_str("};\n\n");
 
     p.push_str(&format!(
         r##"/**
@@ -595,6 +590,7 @@ export async function conform(newPort: () => ConformancePort, traces: string | (
         if (!row.ok) {{
           return at(row.error);
         }}
+        seed = row.value;
         break;
       }}
       case "G": {{
@@ -735,7 +731,7 @@ export async function conform(newPort: () => ConformancePort, traces: string | (
 /** The refusal `$confTry` turns a rejection with `Unimplemented` into. */
 const $confUnimplemented: unique symbol = Symbol("rdra-ish unimplemented port");
 
-function $confEmpty(): $ConfStore {{
+function $confEmpty(): StoreSnapshot {{
   return {{ {empty} }};
 }}
 
@@ -900,7 +896,7 @@ function $confTry<T>(f: () => Promise<Result<T, unknown>>): Promise<Result<T, un
 /// `$confSeedRow`: the rows of an initial state.
 fn print_seed_rows(domain: &DomainModel, port: &PortDecl, p: &mut String) {
     // The rows of an initial state.
-    p.push_str("function $confSeedRow(seed: $ConfStore, toks: readonly string[]): Result<void, string> {\n");
+    p.push_str("function $confSeedRow(seed: StoreSnapshot, toks: readonly string[]): Result<StoreSnapshot, string> {\n");
     p.push_str("  const [entity, ...values] = toks;\n  switch (entity) {\n");
     for e in &port.entities {
         p.push_str(&format!("    case {}: {{\n", string_literal(&e.entity)));
@@ -912,9 +908,9 @@ fn print_seed_rows(domain: &DomainModel, port: &PortDecl, p: &mut String) {
             ));
             parts.push(format!("{}: $a{i}.value", property(&f.wire)));
         }
+        let field = property(&e.field);
         p.push_str(&format!(
-            "      seed.{}.push({{ {} }});\n      return {{ ok: true, value: undefined }};\n    }}\n",
-            property(&e.field),
+            "      return {{ ok: true, value: {{ ...seed, {field}: [...seed.{field}, {{ {} }}] }} }};\n    }}\n",
             parts.join(", ")
         ));
     }

@@ -465,7 +465,7 @@ CHANGELOG gives the migration):
 
 As built: a brand is made without a type assertion through a type predicate, the companion's
 `is: (value: unknown) => value is OrderId`, which `parse` calls. An amount or an
-id the model writes (`sets(Empty, Wallet.balance == 0)`) gets its brand from `is` too, in
+id the model writes (`sets(Empty, Wallet.balance == 0)`) gets its brand from `parse`, in
 `$written`. A value set's companion has
 `values` and `parse`. Every record and DTO gets `parse<Name>(value: unknown)` as well. The
 module's private helpers (`$int`, `$nullable`, the tag table `$orderTag`) start with `$`,

@@ -108,7 +108,7 @@ fn pbt_leaves_the_domain_module_as_it_is() {
         "import * as fc from \"fast-check\";",
         "import * as d from \"./domain.ts\";",
         "export class ModelPort implements d.ConformancePort {",
-        "  preparePay = async ({ order, orderPaidAt }: Readonly<{ order: d.OrderId; orderPaidAt: d.DateTime }>): Promise<d.Result<d.PayOutcome, d.PayError>> => {",
+        "  readonly preparePay = async ({ order, orderPaidAt }: Readonly<{ order: d.OrderId; orderPaidAt: d.DateTime }>): Promise<d.Result<d.PayOutcome, d.PayError>> => {",
         "    return d.runPay({ order: $ok(d.Order.fromRow($r0)), orderPaidAt });",
         "    if ($out.ok && !this.ev.EvShipped.some((x) => $idText(\"Shipment\", x.shipment_id) === $idText(\"Shipment\", evShipped.shipment_id))) return this.anyRefusal(\"Send\");",
         "  \"Place\": {",

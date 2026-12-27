@@ -473,7 +473,7 @@ fn print_model(
     out.push('\n');
 
     // seed and snapshot.
-    out.push_str("  seed = async (s: d.StoreSnapshot): Promise<void> => {\n    this.gone = new Set();\n    this.t = {\n");
+    out.push_str("  readonly seed = async (s: d.StoreSnapshot): Promise<void> => {\n    this.gone = new Set();\n    this.t = {\n");
     for e in &port.entities {
         // A row holds the columns of its id, so it is one over several columns.
         let id = e.key.column().map_or_else(
@@ -511,7 +511,7 @@ fn print_model(
         out.push_str("    };\n");
     }
     out.push_str("  };\n\n");
-    out.push_str("  snapshot = async (): Promise<d.StoreSnapshot> => ({\n");
+    out.push_str("  readonly snapshot = async (): Promise<d.StoreSnapshot> => ({\n");
     for e in &port.entities {
         out.push_str(&format!(
             "    {}: [...{}.values()],\n",
@@ -649,7 +649,7 @@ fn print_model(
         if skip(m) {
             for name in super::ts_port::method_names(m) {
                 out.push_str(&format!(
-                    "  {name} = (..._args: unknown[]): Promise<never> => Promise.reject(new d.Unimplemented({}));\n",
+                    "  readonly {name} = (..._args: unknown[]): Promise<never> => Promise.reject(new d.Unimplemented({}));\n",
                     string_literal(&name)
                 ));
             }
@@ -887,7 +887,7 @@ fn print_method(domain: &DomainModel, port: &PortDecl, k: usize, m: &PortMethod,
         format!("    const $out = {call};\n{checks}    return $out;\n")
     };
     out.push_str(&format!(
-        "  {prepare} = async ({}): Promise<d.Result<d.{w}, {error}>> => {{\n{body}{ret}  }};\n",
+        "  readonly {prepare} = async ({}): Promise<d.Result<d.{w}, {error}>> => {{\n{body}{ret}  }};\n",
         caller
             .map(|c| format!("_by: d.{}", c.name))
             .into_iter()
@@ -897,7 +897,7 @@ fn print_method(domain: &DomainModel, port: &PortDecl, k: usize, m: &PortMethod,
         w = m.write
     ));
     out.push_str(&format!(
-        "  {commit} = async (w: d.{w}): Promise<d.Result<void, {error}>> => this.commit(d.{w}.writes(w));\n\n",
+        "  readonly {commit} = async (w: d.{w}): Promise<d.Result<void, {error}>> => this.commit(d.{w}.writes(w));\n\n",
         w = m.write
     ));
 }
@@ -1950,13 +1950,13 @@ function $rows(s: d.StoreSnapshot): readonly string[] {
 }
 
 /** What the generated cases made the service do. */
-export type PbtCoverage = {
+export type PbtCoverage = Readonly<{
   /** The use cases' actions that ran in some case, those that never did, and the calls refused and the late commits refused. */
-  ran: string[];
-  never: string[];
+  ran: readonly string[];
+  never: readonly string[];
   refusals: number;
   interleavings: number;
-};
+}>;
 
 /**
  * Runs one case on a port of `newPort`: `conform` holds each answer and each state to the
@@ -1964,7 +1964,13 @@ export type PbtCoverage = {
  * model's value in every column, as each value comes from a call or a row of the case. The
  * second part is left out for a service that leaves a call unimplemented.
  */
-async function $check(newPort: () => d.ConformancePort, seed: Seed, steps: readonly Step[], slots: number, ran: Set<string>, coverage: PbtCoverage): Promise<string | null> {
+async function $check(
+  newPort: () => d.ConformancePort,
+  seed: Seed,
+  steps: readonly Step[],
+  slots: number,
+  ran: Set<string>,
+): Promise<Readonly<{ failure: string | null; refusals: number; interleavings: number }>> {
   const { text, rows } = await $case(seed, steps, slots);
   const ports: d.ConformancePort[] = [];
   const r = await d.conform(() => {
@@ -1973,24 +1979,27 @@ async function $check(newPort: () => d.ConformancePort, seed: Seed, steps: reado
     return port;
   }, text);
   if (!r.ok) {
-    return r.error;
+    return { failure: r.error, refusals: 0, interleavings: 0 };
   }
   for (const line of text.split("\n")) {
     if (line.startsWith("C ")) {
       ran.add(line.split(" ")[2] ?? "");
     }
   }
-  coverage.refusals += r.value.refusals;
-  coverage.interleavings += r.value.interleavings;
+  const { refusals, interleavings } = r.value;
   const port = ports[0];
   if (port === undefined || globalThis.Object.keys(r.value.unimplemented).length > 0) {
-    return null;
+    return { failure: null, refusals, interleavings };
   }
   const got = $rows(await port.snapshot());
   const only = (a: readonly string[], b: readonly string[], who: string): string =>
     a.filter((l) => !b.includes(l)).map((l) => `\n  ${who} only: ${l}`).join("");
   const diff = only(rows, got, "model") + only(got, rows, "store");
-  return diff === "" ? null : `at the end of the case, the rows differ from the model's in a column the traces do not compare:${diff}`;
+  return {
+    failure: diff === "" ? null : `at the end of the case, the rows differ from the model's in a column the traces do not compare:${diff}`,
+    refusals,
+    interleavings,
+  };
 }
 
 /** `c` in words: `88 of 90 actions run, 512 refusals, 40 interleavings; never run: A, B`. */
@@ -2050,18 +2059,22 @@ export async function pbt(newPort: () => d.ConformancePort, lines: readonly stri
   }
   const all = seeds(lines);
   const ran = new Set<string>();
-  const coverage: PbtCoverage = { ran: [], never: [], refusals: 0, interleavings: 0 };
+  let refusals = 0;
+  let interleavings = 0;
   const envSeed = process.env["RDRA_PBT_SEED"];
   const seed = opts.seed ?? (envSeed === undefined || envSeed === "" ? globalThis.Date.now() ^ (globalThis.Math.random() * 0x100000000) : Number(envSeed));
   const exhaustive = opts.skipTraces === true ? self : await d.conform(newPort, text);
   if (!exhaustive.ok) {
+    const coverage: PbtCoverage = { ran: [], never: [], refusals, interleavings };
     return { traces: self.value, runs: 0, seeds: all.length, coverage, failure: `traces: ${exhaustive.error}`, counterexample: null, replay: null, shrinks: 0, seed };
   }
   const slots = opts.slots ?? 2;
   const prop = fc.asyncProperty(caseArbitrary(lines, opts), async ([start, steps]) => {
-    const failure = await $check(newPort, start, steps, slots, ran, coverage);
-    if (failure !== null) {
-      throw new globalThis.Error(failure);
+    const checked = await $check(newPort, start, steps, slots, ran);
+    refusals += checked.refusals;
+    interleavings += checked.interleavings;
+    if (checked.failure !== null) {
+      throw new globalThis.Error(checked.failure);
     }
   });
   const runs = opts.numRuns ?? Number(process.env["RDRA_PBT_RUNS"] ?? "200");
@@ -2079,8 +2092,12 @@ export async function pbt(newPort: () => d.ConformancePort, lines: readonly stri
     thrown = e;
   }
   const actions = globalThis.Object.keys(ACTIONS);
-  coverage.ran = actions.filter((a) => ran.has(a));
-  coverage.never = actions.filter((a) => !ran.has(a));
+  const coverage: PbtCoverage = {
+    ran: actions.filter((a) => ran.has(a)),
+    never: actions.filter((a) => !ran.has(a)),
+    refusals,
+    interleavings,
+  };
   const out = reports[0];
   if (out === undefined) {
     throw new globalThis.Error("rdra-ish pbt: fast-check reported no run; the property test needs fast-check 4.11 or later", { cause: thrown });

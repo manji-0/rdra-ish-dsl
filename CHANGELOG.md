@@ -68,6 +68,11 @@
 
 ### Changed
 
+- Generated TypeScript (`codegen --lang ts`) reduces user-defined type guards and tightens
+  immutability without changing the v6 covered-types contract:
+  - Row parsers (`parse<Entity>Row`) use built-in TypeScript narrowing (`typeof value !== "object" || value === null` and `"col" in value ? value["col"] : undefined`) instead of a `$isObject` type-predicate helper.
+  - `$written` calls `type.parse` instead of requiring a `value is T` type predicate, and `1:1` shared-PK ID aliases reuse the parent companion's `is` (`is: ParentId.is`) instead of declaring a duplicate type guard.
+  - `UnimplementedConformancePort` and `ModelPort` declare `readonly` members, `PbtCoverage` is `Readonly<{ ran: readonly string[]; never: readonly string[]; ... }>`, and the conformance harness builds initial snapshots immutably with `StoreSnapshot` instead of a mutable `$ConfStore`.
 - Generated TypeScript (`domain.ts` with `skeletons`, memory/SQLite/PostgreSQL `stores.ts` and
   `db.ts`, and `--pbt` property tests) avoids non-`as const` type assertions: `$commit` parses
   expected state tags via `<TagEnum>.parse`, `$checkStore` is generic over its state type,

@@ -120,17 +120,14 @@ function $decimal(text: string): readonly [number, string, string] {
   return [whole === "" && fraction === "" ? 0 : text.startsWith("-") ? -1 : 1, whole, fraction];
 }
 
-/** A number the model writes, as a value of its type. `type.is` holds for every one. */
-function $written<T>(type: Readonly<{ is: (value: unknown) => value is T }>, value: unknown): T {
-  return type.is(value) ? value : $written(type, typeof value === "number" ? 0 : "0");
+/** A number the model writes, as a value of its type. `type.parse` accepts every one. */
+function $written<T>(type: Readonly<{ parse: (value: unknown) => Result<T, InvalidValue> }>, value: unknown): T {
+  const parsed = type.parse(value);
+  return parsed.ok ? parsed.value : $written(type, typeof value === "number" ? 0 : "0");
 }
 
 function $invalidValue(type: string, reason: string): Result<never, InvalidValue> {
   return { ok: false, error: { kind: "InvalidValue", type, reason } };
-}
-
-function $isObject(value: unknown): value is Readonly<Record<string, unknown>> {
-  return typeof value === "object" && value !== null;
 }
 
 function $int(value: unknown): Result<number, InvalidValue> {
@@ -261,14 +258,14 @@ export type Customer = Readonly<{
 
 /** Reads a Customer from outside (a store, the wire): the row, or InvalidRow naming the first column that is not of its type. */
 export function parseCustomer(value: unknown): Result<Customer, InvalidRow> {
-  if (!$isObject(value)) {
+  if (typeof value !== "object" || value === null) {
     return { ok: false, error: { kind: "InvalidRow", entity: "Customer", column: null, reason: "not an object" } };
   }
-  const $id = CustomerId.parse(value["id"]);
+  const $id = CustomerId.parse("id" in value ? value["id"] : undefined);
   if (!$id.ok) {
     return $column("Customer", "id", $id.error);
   }
-  const $email = $string(value["email"]);
+  const $email = $string("email" in value ? value["email"] : undefined);
   if (!$email.ok) {
     return $column("Customer", "email", $email.error);
   }
@@ -291,18 +288,18 @@ export type OrderLine = Readonly<{
 
 /** Reads a OrderLine from outside (a store, the wire): the row, or InvalidRow naming the first column that is not of its type. */
 export function parseOrderLine(value: unknown): Result<OrderLine, InvalidRow> {
-  if (!$isObject(value)) {
+  if (typeof value !== "object" || value === null) {
     return { ok: false, error: { kind: "InvalidRow", entity: "OrderLine", column: null, reason: "not an object" } };
   }
-  const $id = OrderLineId.parse(value["id"]);
+  const $id = OrderLineId.parse("id" in value ? value["id"] : undefined);
   if (!$id.ok) {
     return $column("OrderLine", "id", $id.error);
   }
-  const $qty = $int(value["qty"]);
+  const $qty = $int("qty" in value ? value["qty"] : undefined);
   if (!$qty.ok) {
     return $column("OrderLine", "qty", $qty.error);
   }
-  const $order_id = OrderId.parse(value["order_id"]);
+  const $order_id = OrderId.parse("order_id" in value ? value["order_id"] : undefined);
   if (!$order_id.ok) {
     return $column("OrderLine", "order_id", $order_id.error);
   }
@@ -326,14 +323,14 @@ export type CreateOrderRequest = Readonly<{
 
 /** Reads a CreateOrderRequest from outside (a store, the wire): the row, or InvalidRow naming the first column that is not of its type. */
 export function parseCreateOrderRequest(value: unknown): Result<CreateOrderRequest, InvalidRow> {
-  if (!$isObject(value)) {
+  if (typeof value !== "object" || value === null) {
     return { ok: false, error: { kind: "InvalidRow", entity: "CreateOrderRequest", column: null, reason: "not an object" } };
   }
-  const $customer_id = $int(value["customer_id"]);
+  const $customer_id = $int("customer_id" in value ? value["customer_id"] : undefined);
   if (!$customer_id.ok) {
     return $column("CreateOrderRequest", "customer_id", $customer_id.error);
   }
-  const $note = $nullable($string)(value["note"]);
+  const $note = $nullable($string)("note" in value ? value["note"] : undefined);
   if (!$note.ok) {
     return $column("CreateOrderRequest", "note", $note.error);
   }
@@ -500,38 +497,38 @@ export type OrderRow = Readonly<{
 
 /** Reads a OrderRow from outside (a store, the wire): the row, or InvalidRow naming the first column that is not of its type. */
 export function parseOrderRow(value: unknown): Result<OrderRow, InvalidRow> {
-  if (!$isObject(value)) {
+  if (typeof value !== "object" || value === null) {
     return { ok: false, error: { kind: "InvalidRow", entity: "Order", column: null, reason: "not an object" } };
   }
-  const $id = OrderId.parse(value["id"]);
+  const $id = OrderId.parse("id" in value ? value["id"] : undefined);
   if (!$id.ok) {
     return $column("Order", "id", $id.error);
   }
-  const $total = Money.parse(value["total"]);
+  const $total = Money.parse("total" in value ? value["total"] : undefined);
   if (!$total.ok) {
     return $column("Order", "total", $total.error);
   }
-  const $status = OrderStatus.parse(value["status"]);
+  const $status = OrderStatus.parse("status" in value ? value["status"] : undefined);
   if (!$status.ok) {
     return $column("Order", "status", $status.error);
   }
-  const $paid_at = $nullable(DateTime.parse)(value["paid_at"]);
+  const $paid_at = $nullable(DateTime.parse)("paid_at" in value ? value["paid_at"] : undefined);
   if (!$paid_at.ok) {
     return $column("Order", "paid_at", $paid_at.error);
   }
-  const $method = PaymentMethod.parse(value["method"]);
+  const $method = PaymentMethod.parse("method" in value ? value["method"] : undefined);
   if (!$method.ok) {
     return $column("Order", "method", $method.error);
   }
-  const $delivered_at = $nullable(DateTime.parse)(value["delivered_at"]);
+  const $delivered_at = $nullable(DateTime.parse)("delivered_at" in value ? value["delivered_at"] : undefined);
   if (!$delivered_at.ok) {
     return $column("Order", "delivered_at", $delivered_at.error);
   }
-  const $type = $nullable($string)(value["type"]);
+  const $type = $nullable($string)("type" in value ? value["type"] : undefined);
   if (!$type.ok) {
     return $column("Order", "type", $type.error);
   }
-  const $customer_id = CustomerId.parse(value["customer_id"]);
+  const $customer_id = CustomerId.parse("customer_id" in value ? value["customer_id"] : undefined);
   if (!$customer_id.ok) {
     return $column("Order", "customer_id", $customer_id.error);
   }
@@ -930,10 +927,10 @@ export class Unimplemented extends globalThis.Error {
  * writes each.
  */
 export class UnimplementedConformancePort {
-  preparePay = (_args: Readonly<{ order: OrderId; orderPaidAt: DateTime }>): Promise<Result<PayOutcome, PayError>> => Promise.reject(new Unimplemented("preparePay"));
-  commitPay = (_write: PayOutcome): Promise<Result<void, PayError>> => Promise.reject(new Unimplemented("commitPay"));
-  prepareCancelOrder = (_args: Readonly<{ order: OrderId }>): Promise<Result<CancelOrderOutcome, CancelOrderError>> => Promise.reject(new Unimplemented("prepareCancelOrder"));
-  commitCancelOrder = (_write: CancelOrderOutcome): Promise<Result<void, CancelOrderError>> => Promise.reject(new Unimplemented("commitCancelOrder"));
-  preparePlace = (_args: Readonly<{ parentCustomer: CustomerId; orderId: OrderId; orderMethod: PaymentMethod }>): Promise<Result<PlaceResult, PlaceError>> => Promise.reject(new Unimplemented("preparePlace"));
-  commitPlace = (_write: PlaceResult): Promise<Result<void, PlaceError>> => Promise.reject(new Unimplemented("commitPlace"));
+  readonly preparePay = (_args: Readonly<{ order: OrderId; orderPaidAt: DateTime }>): Promise<Result<PayOutcome, PayError>> => Promise.reject(new Unimplemented("preparePay"));
+  readonly commitPay = (_write: PayOutcome): Promise<Result<void, PayError>> => Promise.reject(new Unimplemented("commitPay"));
+  readonly prepareCancelOrder = (_args: Readonly<{ order: OrderId }>): Promise<Result<CancelOrderOutcome, CancelOrderError>> => Promise.reject(new Unimplemented("prepareCancelOrder"));
+  readonly commitCancelOrder = (_write: CancelOrderOutcome): Promise<Result<void, CancelOrderError>> => Promise.reject(new Unimplemented("commitCancelOrder"));
+  readonly preparePlace = (_args: Readonly<{ parentCustomer: CustomerId; orderId: OrderId; orderMethod: PaymentMethod }>): Promise<Result<PlaceResult, PlaceError>> => Promise.reject(new Unimplemented("preparePlace"));
+  readonly commitPlace = (_write: PlaceResult): Promise<Result<void, PlaceError>> => Promise.reject(new Unimplemented("commitPlace"));
 }
