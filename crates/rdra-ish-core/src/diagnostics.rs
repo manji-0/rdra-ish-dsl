@@ -455,6 +455,13 @@ pub enum RdraError {
         reader: String,
     },
 
+    #[error("DtoCheckNotRead: no generated reader checks `@check({check})` on '{field}': {why}\n  hint: check it in the use case the API invokes")]
+    DtoCheckNotRead {
+        field: String,
+        check: String,
+        why: String,
+    },
+
     #[error("`@end({value})` on column '{col}' of '{entity}': '{value}' is not one of its values\n  hint: declared values are: {allowed}")]
     UnknownEndValue {
         entity: String,

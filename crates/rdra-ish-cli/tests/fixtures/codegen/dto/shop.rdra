@@ -63,6 +63,34 @@ dto OrderResponse "Order response" {
 dto AcceptedResponse "Accepted" {
   order_id: Int
 }
+// A `@check` over every pair of types a reader compares, with and without `@null` and a mark; and
+// ones that a language's tools would warn of when written out as they are.
+dto Rules "Rules" {
+  count: Int @check(count >= 1) @check(count <= 1000000) @check(count >= 1 or count >= 1)
+  most: Int @null @check(most == null or most >= count) @check(most != null or most != count)
+  total: Decimal(8, 2) @check(total > 0) @check(deposit == null or total >= deposit)
+  deposit: Money @null @check(not (deposit == null and total < deposit))
+  units: Decimal(5, 1) @check(units != count) @check(units not in (0))
+  first_on: Date
+  last_on: Date @null @check(last_on != first_on)
+  opens: DateTime
+  closes: DateTime @check(closes > opens)
+  stamp: DateTime @check(stamp <= closes)
+  status: Enum(open, closed, held) @check(status in (open, held) or note == present) @check(status not in (closed) or note != again)
+  note: String(20) @null @personal
+  password: String @secret
+  again: String @secret @check(again == password)
+  live: Bool @check(live == true or status != open)
+  was: Bool @null @check(not (was == Rules.live))
+  customer_id: Int
+  order_id: Int @check(order_id != customer_id)
+  pin: Int @null @secret @check(pin not in (0, 1234))
+  after: Date @null @check(after > now)
+}
+maps_field(Rules.stamp, Stamp.at)
+maps_field(Rules.customer_id, Customer.id)
+maps_field(Rules.order_id, Order.id)
+request(Dto, Rules)
 // Names the generated code or its language uses itself.
 dto Names "Names" {
   string: String

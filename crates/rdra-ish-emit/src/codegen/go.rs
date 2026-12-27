@@ -2482,7 +2482,7 @@ func instantOf(s string) (int64, string) {
 "#;
 
 /// The order of two decimal texts by the number each writes.
-const COMPARE_DECIMALS: &str = r#"// compareDecimals returns -1 when the number a writes is less than b's, 0 when they are equal,
+pub(super) const COMPARE_DECIMALS: &str = r#"// compareDecimals returns -1 when the number a writes is less than b's, 0 when they are equal,
 // and 1 when it is more.
 func compareDecimals(a, b string) int {
 	as, aw, af := decimalOf(a)

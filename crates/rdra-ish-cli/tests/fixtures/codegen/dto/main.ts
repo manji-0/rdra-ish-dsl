@@ -21,6 +21,11 @@ for (const line of lines) {
   }
 }
 
+for (const line of readFileSync(process.argv[3] ?? "", "utf8").split("\n")) {
+  const read = dto.Rules.parseJson(line);
+  console.log(read.ok ? "rule ok" : `rule refused ${read.error.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`);
+}
+
 const { response, params, request, path } = dto.CreateOrderContract;
 const paid = response.parse({ order_id: 1, customer_id: 2, status: "paid" });
 const accepted = response.parseJson('{"order_id": 1.0}');
@@ -35,6 +40,15 @@ if (!paid.ok || !("status" in paid.value) || !accepted.ok || none.ok || !at.ok |
 }
 if (JSON.stringify(dto.Names.encode(names.value)) !== namesText || JSON.stringify(dto.Keys.encode(keys.value)) !== keysText) {
   throw new Error("what is read is written back");
+}
+if (dto.Names.parseJson(namesText.replace('"string":"a"', '"string":"\\u0000"')).ok) {
+  throw new Error("a NUL is in no text");
+}
+if (params.parse({ "tenant-id": "a\0", id: "7" }).ok) {
+  throw new Error("a path's parameter is text");
+}
+if (!Object.is(dto.OrderResponse.parse({ order_id: -0, customer_id: -0, status: "paid" }).value?.order_id, 0)) {
+  throw new Error("-0 is 0");
 }
 if (request !== dto.CreateOrderRequest || path !== "/tenants/{tenant-id}/orders/{id}") {
   throw new Error("the contract names its request");

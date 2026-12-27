@@ -3,8 +3,10 @@
 //! The file imports the standard library and the domain package alone. It reads with
 //! `encoding/json/v2`, so it needs [`GO_VERSION`]; the domain code does not.
 
-use super::super::api_ir::{ApiBoundaryModel, ApiDecl, DtoDecl, DtoField};
-use super::super::go::{block, doc, import_group, scalar, struct_decl, Line};
+use rdra_ish_core::model::DtoOrder;
+
+use super::super::api_ir::{ApiBoundaryModel, ApiDecl, DtoDecl, DtoField, Operand, Test};
+use super::super::go::{block, doc, import_group, scalar, struct_decl, Line, COMPARE_DECIMALS};
 use super::super::ir::{FieldType, Scalar};
 use super::super::{one_line, string_literal as quoted, type_ident, CodegenError, Names};
 use super::{called, claim, refusal, DtoBinding};
@@ -68,7 +70,12 @@ pub(super) fn print(
         claim(&mut names, &format!("api {}", op.id), taken)?;
         print_api(op, &mut apis);
     }
-    let helpers = called(&HELPERS, &format!("{dtos}{apis}"));
+    // The names of the domain package's own, with the prefix of this file's.
+    let decimals = (COMPARE_DECIMALS.replace("compareDecimals", "rdraCompareDecimals"))
+        .replace("decimalOf", "rdraDecimalOf");
+    let mut all = HELPERS.to_vec();
+    all.push(("rdraCompareDecimals)", &decimals));
+    let helpers = called(&all, &format!("{dtos}{apis}"));
 
     let mut out = header.to_string();
     out.push_str(&format!(
@@ -79,8 +86,11 @@ pub(super) fn print(
     let code: String = (helpers.lines().chain(dtos.lines()))
         .filter(|line| !line.trim_start().starts_with("//"))
         .collect();
-    let uses = |package: &str| code.contains(&format!("{package}."));
+    let segments = api.apis.iter().any(|op| !op.path_params.is_empty());
+    let uses =
+        |package: &str| code.contains(&format!("{package}.")) || (package == "errors" && segments);
     let std: Vec<(&str, String)> = [
+        ("cmp", "cmp"),
         ("encoding/json/jsontext", "jsontext"),
         ("encoding/json/v2", "json"),
         ("errors", "errors"),
@@ -144,7 +154,7 @@ type ApiContract struct {
 "#;
 
 /// The private functions of the file, each printed when it is called.
-const HELPERS: [(&str, &str); 13] = [
+const HELPERS: &[(&str, &str)] = &[
     (
         "DtoError{",
         r#"// DtoError is why a value from the wire is no value of a DTO: the field, empty for the whole
@@ -194,7 +204,7 @@ func rdraDecode(data []byte, wire any) error {
     (
         "rdraRequired(",
         r#"// rdraRequired is what parse makes of *wire. It adds to errs that there is none, or reason in
-// place of the error of parse, which can hold the value.
+// place of the error of parse, which can hold the value unless it is a DtoError.
 func rdraRequired[A, B any](errs *[]error, field string, wire *A, parse func(A) (B, error), reason string) B {
 	if value := rdraOptional(errs, field, wire, parse, reason); value != nil {
 		return *value
@@ -215,6 +225,9 @@ func rdraOptional[A, B any](errs *[]error, field string, wire *A, parse func(A) 
 	}
 	value, err := parse(*wire)
 	if err != nil {
+		if own, ok := err.(*DtoError); ok {
+			reason = own.Reason
+		}
 		*errs = append(*errs, &DtoError{Field: field, Reason: reason})
 	}
 	return &value
@@ -244,10 +257,39 @@ func rdraOptional[A, B any](errs *[]error, field string, wire *A, parse func(A) 
 "#,
     ),
     (
+        "rdraPlain",
+        r#"// rdraPlain takes text with no NUL, which PostgreSQL holds in none.
+func rdraPlain(text string) (string, error) {
+	if strings.Contains(text, "\x00") {
+		return "", &DtoError{Reason: "holds a NUL character"}
+	}
+	return text, nil
+}
+
+"#,
+    ),
+    (
+        "rdraSegment(",
+        r#"// rdraSegment is a path parameter, which a %00 or a %ff can leave no text a database holds.
+func rdraSegment(errs *[]error, name, text string) string {
+	if !utf8.ValidString(text) {
+		*errs = append(*errs, &DtoError{Field: name, Reason: "not Unicode text"})
+	} else if _, err := rdraPlain(text); err != nil {
+		*errs = append(*errs, &DtoError{Field: name, Reason: "holds a NUL character"})
+	}
+	return text
+}
+
+"#,
+    ),
+    (
         "rdraText(",
-        r#"// rdraText takes text of at most max characters.
+        r#"// rdraText takes text of at most max characters, with no NUL.
 func rdraText(max int) func(string) (string, error) {
 	return func(text string) (string, error) {
+		if _, err := rdraPlain(text); err != nil {
+			return "", err
+		}
 		if utf8.RuneCountInString(text) > max {
 			return "", errors.New("too long")
 		}
@@ -286,6 +328,80 @@ func rdraInt(number jsontext.Value) (int64, error) {
 		return 0, errors.New("not an integer")
 	}
 	return int64(value), nil
+}
+
+"#,
+    ),
+    (
+        "rdraWhole(",
+        r#"// rdraWhole returns the integer of a number that rdraInt takes, or nil for none.
+func rdraWhole(number *jsontext.Value) *int64 {
+	if number == nil {
+		return nil
+	}
+	value, _ := rdraInt(*number)
+	return &value
+}
+
+"#,
+    ),
+    (
+        "rdraDigits(",
+        r#"// rdraDigits is rdraWhole as decimal text.
+func rdraDigits(number *jsontext.Value) *string {
+	if value := rdraWhole(number); value != nil {
+		return new(strconv.FormatInt(*value, 10))
+	}
+	return nil
+}
+
+"#,
+    ),
+    (
+        "rdraCompare(",
+        r#"// rdraCompare reports whether a op b holds by the order by: a nil meets != and nothing else.
+func rdraCompare[T any](a *T, op string, b *T, by func(a, b T) int) bool {
+	if a == nil || b == nil {
+		return op == "!="
+	}
+	order := by(*a, *b)
+	switch op {
+	case "<":
+		return order < 0
+	case "<=":
+		return order <= 0
+	case ">":
+		return order > 0
+	case ">=":
+		return order >= 0
+	case "==":
+		return order == 0
+	}
+	return order != 0
+}
+
+"#,
+    ),
+    (
+        "rdraCompareBools)",
+        r#"// rdraCompareBools orders false before true.
+func rdraCompareBools(a, b bool) int {
+	switch {
+	case a == b:
+		return 0
+	case b:
+		return -1
+	}
+	return 1
+}
+
+"#,
+    ),
+    (
+        "rdraCompareTimes)",
+        r#"// rdraCompareTimes orders two texts that domain.ParseDateTime takes by their instants.
+func rdraCompareTimes(a, b string) int {
+	return domain.DateTime(a).Compare(domain.DateTime(b))
 }
 
 "#,
@@ -380,6 +496,9 @@ fn read(f: &DtoField, domain: &str) -> String {
     };
     let limit = match f.wire {
         Scalar::Int => Some("rdraInt".to_string()),
+        Scalar::String if limit.is_none() && !matches!(f.field.ty, FieldType::Enum(_)) => {
+            Some("rdraPlain".to_string())
+        }
         _ => limit,
     };
     let mut read = match (limit, parse) {
@@ -401,6 +520,59 @@ fn read(f: &DtoField, domain: &str) -> String {
         f.field.pascal,
         quoted(&refusal(f))
     )
+}
+
+/// `test` over the fields of `wire`, once each is of its type.
+fn holds(test: &Test, fields: &[DtoField]) -> String {
+    let join = |tests: &[Test], with: &str| {
+        let parts: Vec<String> = (tests.iter())
+            .map(|t| format!("({})", holds(t, fields)))
+            .collect();
+        parts.join(with)
+    };
+    let at = |i: usize| format!("wire.{}", fields[i].field.pascal);
+    match test {
+        Test::Not(inner) => match **inner {
+            Test::Null(i) => format!("{} != nil", at(i)),
+            _ => format!("!({})", holds(inner, fields)),
+        },
+        Test::And(tests) => join(tests, " && "),
+        Test::Or(tests) => join(tests, " || "),
+        Test::Null(i) => format!("{} == nil", at(*i)),
+        Test::Compare {
+            order,
+            left,
+            op,
+            right,
+        } => {
+            let field = |i: usize| match (order, fields[i].wire) {
+                (DtoOrder::Decimal, Scalar::Int) => format!("rdraDigits({})", at(i)),
+                (_, Scalar::Int) => format!("rdraWhole({})", at(i)),
+                _ => at(i),
+            };
+            let right = match right {
+                Operand::Field(i) => field(*i),
+                Operand::Literal(text) => match order {
+                    DtoOrder::Int => format!("new(int64({text}))"),
+                    DtoOrder::Bool => format!("new({text})"),
+                    DtoOrder::Decimal | DtoOrder::Text | DtoOrder::Time => {
+                        format!("new({})", quoted(text))
+                    }
+                },
+            };
+            let by = match order {
+                DtoOrder::Int | DtoOrder::Text => "cmp.Compare",
+                DtoOrder::Bool => "rdraCompareBools",
+                DtoOrder::Decimal => "rdraCompareDecimals",
+                DtoOrder::Time => "rdraCompareTimes",
+            };
+            format!(
+                "rdraCompare({}, \"{}\", {right}, {by})",
+                field(*left),
+                op.as_str()
+            )
+        }
+    }
 }
 
 /// `block`, one tab further in.
@@ -491,8 +663,21 @@ fn print_dto(dto: &DtoDecl, domain: &str, out: &mut String) {
                 ])
             })
             .collect();
+        let mut checks: String = (dto.checks.iter())
+            .map(|c| {
+                format!(
+                    "\tif {} {{\n\t\terrs = append(errs, &DtoError{{Field: {}, Reason: {}}})\n\t}}\n",
+                    holds(&c.holds.clone().negated(), &dto.fields),
+                    quoted(&c.field),
+                    quoted(&c.reason())
+                )
+            })
+            .collect();
+        if !checks.is_empty() {
+            checks.push_str("\tif len(errs) > 0 {\n\t\treturn errors.Join(errs...)\n\t}\n");
+        }
         out.push_str(&format!(
-            "{intro}\tvar wire struct {{\n{}\t}}\n\tif err := rdraDecode(data, &wire); err != nil {{\n\t\treturn err\n\t}}\n\tvar errs []error\n\tread := {n}{{\n{}\t}}\n\tif len(errs) > 0 {{\n\t\treturn errors.Join(errs...)\n\t}}\n\t*v = read\n\treturn nil\n}}\n\n",
+            "{intro}\tvar wire struct {{\n{}\t}}\n\tif err := rdraDecode(data, &wire); err != nil {{\n\t\treturn err\n\t}}\n\tvar errs []error\n\tread := {n}{{\n{}\t}}\n\tif len(errs) > 0 {{\n\t\treturn errors.Join(errs...)\n\t}}\n{checks}\t*v = read\n\treturn nil\n}}\n\n",
             nested(&wire),
             keyed(&assigned(&|f| read(f, domain)))
         ));
@@ -519,7 +704,7 @@ fn print_dto(dto: &DtoDecl, domain: &str, out: &mut String) {
         .collect();
     out.push_str(&struct_decl(&wire, &types));
     out.push_str(&format!(
-        "// Wire is what to write as JSON. It checks no length and no digits.\nfunc (v {n}) Wire() {wire} {{\n\treturn {wire}{{"
+        "// Wire is what to write as JSON. It checks nothing.\nfunc (v {n}) Wire() {wire} {{\n\treturn {wire}{{"
     ));
     if !dto.fields.is_empty() {
         let values = assigned(&|f| {
@@ -638,11 +823,14 @@ fn print_api(op: &ApiDecl, out: &mut String) {
         out.push_str(&struct_decl(&name, &types));
         let values: Vec<Line> = (fields.iter())
             .map(|(field, p)| {
-                Line::Cells(vec![format!("{field}:"), format!("value({}),", quoted(p))])
+                Line::Cells(vec![
+                    format!("{field}:"),
+                    format!("rdraSegment(&errs, {0}, value({0})),", quoted(p)),
+                ])
             })
             .collect();
         out.push_str(&format!(
-            "// Read{name} reads them with value, such as the PathValue of an *http.Request.\nfunc Read{name}(value func(name string) string) {name} {{\n\treturn {name}{{\n{}\t}}\n}}\n\n",
+            "// Read{name} reads them with value, such as the PathValue of an *http.Request.\nfunc Read{name}(value func(name string) string) ({name}, error) {{\n\tvar errs []error\n\tread := {name}{{\n{}\t}}\n\tif len(errs) > 0 {{\n\t\treturn {name}{{}}, errors.Join(errs...)\n\t}}\n\treturn read, nil\n}}\n\n",
             keyed(&values)
         ));
     }

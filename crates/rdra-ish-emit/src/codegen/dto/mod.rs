@@ -51,10 +51,19 @@ pub fn generate(
     Ok(text.trim_end().to_string())
 }
 
-/// The helpers of `all`, in order, that `body` calls or that a helper it takes calls.
+/// The helpers of `all`, in order, that `body` calls or that a helper it takes calls. A comment,
+/// which can hold any text of the model, calls none.
 fn called(all: &[(&str, &str)], body: &str) -> String {
+    let code: Vec<&str> = (body.lines())
+        .filter(|line| {
+            !["//", "/*", "*"]
+                .iter()
+                .any(|c| line.trim_start().starts_with(c))
+        })
+        .collect();
     let mut take = vec![false; all.len()];
-    let mut texts = vec![body];
+    let code = code.join("\n");
+    let mut texts = vec![code.as_str()];
     while let Some(text) = texts.pop() {
         for (i, (call, helper)) in all.iter().enumerate() {
             if !take[i] && text.contains(call) {
@@ -108,4 +117,18 @@ fn refusal(field: &DtoField) -> String {
 
 fn too_long(max: u32) -> String {
     format!("longer than {max} characters")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::called;
+
+    #[test]
+    fn a_comment_calls_no_helper() {
+        let all = [("one(", "1"), ("two(", "2 three("), ("three(", "3")];
+        assert_eq!(
+            called(&all, "  // one(\n/** one( */\n * one(\n  two()\n"),
+            "2 three(3"
+        );
+    }
 }

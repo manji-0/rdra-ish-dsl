@@ -29,12 +29,12 @@ does not change and imports nothing of it.
 ## The wire
 
 The three languages take and refuse the same JSON, but for the [limits](#limits). `crates/rdra-ish-cli/tests/codegen_dto.rs`
-gives each of them the same 57 requests.
+gives each of them the same 60 requests.
 
 | Model | JSON | Checked |
 |---|---|---|
 | `Int` | a number whose value is an integer: `7`, and also `7.0` and `-0` | TypeScript refuses one past 2^53 - 1, Rust and Go one past 64 bits |
-| `String`, `String(n)` | string, without half a surrogate pair | at most `n` characters, counted as code points, as JSON Schema and PostgreSQL count them |
+| `String`, `String(n)` | string, without a NUL character or half a surrogate pair | at most `n` characters, counted as code points, as JSON Schema and PostgreSQL count them |
 | `Bool` | boolean | |
 | `Money`, `Decimal` | decimal text, `"1200.50"`, as OpenAPI and JSON Schema say | the parser of the domain code |
 | `Decimal(p, s)` | decimal text | at most `p - s` digits before the point and `s` after it, as `numeric(p, s)` holds |
@@ -42,6 +42,7 @@ gives each of them the same 57 requests.
 | `Enum(..)`, a variation | the model's spelling | one of the values |
 | a field `maps_field` ties to a key | the key's value | read into the key's id type, `OrderId` |
 | `@null` | `null`, or left out | written as `null` |
+| `@check(..)` on a field | | once every field is right; a null operand meets no comparison but `!=`, as in a rule |
 | `@personal`, `@secret` | the bare value | read into `Sensitive` |
 | a field the DTO lacks | refused | |
 | several DTOs for one body | one of them | the first that takes the value |
@@ -103,6 +104,15 @@ JSON Schema calls `7.0` an integer, some writers print one so, and `JSON.parse` 
 refused it at first, and Rust `-0` too. Reading by value gives one answer without a scan of the text
 in TypeScript.
 
+### A NUL character is no text
+
+PostgreSQL refuses U+0000 in any text, so a request with one got past the reader and failed at the insert. SQLite stores
+it, but `length` and other functions stop there. The readers refuse it in every string field, bounded or not,
+and in a path parameter, where it comes as `%00`. Other control characters are text to both databases.
+
+OpenAPI and JSON Schema do not say so. It would take a `pattern` on every string, and some generators
+read a pattern in a dialect of their own, for a character no client means to send.
+
 ### `parseJson` in TypeScript
 
 `parse` takes a value, as frameworks give one. `parseJson` takes the text, where a field given twice still
@@ -132,6 +142,19 @@ they were.
 ### `[code.rust] serde` stays
 
 `serde = true` derives on the domain types. It is independent of `dto`, which works with or without it.
+
+### `@check` waits for the fields
+
+A `@check` compares values, so it runs once each field has its type. An error names the field the
+check is on and quotes the expression, which holds names and literals of the model and no value.
+Numbers compare by value and times by instant, with code the file holds itself: the domain package
+compares two values of one type, and a check may compare an `Int` with a `Decimal`, or two id types.
+In TypeScript and Go a function tests the nulls, not the condition itself: written out,
+`a == null or a != b` tests `a` for null twice, which `go vet` refuses, and `a == null and b > a` does
+not compile in TypeScript, where `a` has no value left to compare.
+
+A check that reads `now` has no answer in a reader. `check` warns of it, and of a
+comparison of a field with itself or of two value sets that share no value (`DtoCheckNotRead`).
 
 ## Alternatives
 

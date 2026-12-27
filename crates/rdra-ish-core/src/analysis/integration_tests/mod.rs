@@ -9,6 +9,7 @@ mod condition;
 mod constraint;
 mod copy;
 mod diagnostics;
+mod dto_check;
 mod instance;
 mod keys;
 mod membership;

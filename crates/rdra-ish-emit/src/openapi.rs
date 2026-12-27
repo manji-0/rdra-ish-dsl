@@ -278,6 +278,12 @@ fn column_schema(model: &SemanticModel, col: &rdra_ish_core::model::ModelColumn)
     if col.is_nullable {
         schema["nullable"] = json!(true);
     }
+    if let Some(length) = col.detail.length {
+        schema["maxLength"] = json!(length);
+    }
+    if !col.check_constraints.is_empty() {
+        schema["x-rdra-ish-check-constraints"] = check_texts(col);
+    }
     if let Some(label) = &col.label {
         schema["title"] = json!(label);
     }
@@ -285,6 +291,14 @@ fn column_schema(model: &SemanticModel, col: &rdra_ish_core::model::ModelColumn)
         schema["x-rdra-ish-sensitivity"] = json!(kind.as_str());
     }
     schema
+}
+
+/// The `@check`s of a column as the model writes them.
+pub(crate) fn check_texts(col: &rdra_ish_core::model::ModelColumn) -> Value {
+    col.check_constraints
+        .iter()
+        .map(|c| Value::String(c.expr.display()))
+        .collect()
 }
 
 /// The text of a `Money` or `Decimal`, `"1200.50"`, as the generated code reads and writes it: a
@@ -475,6 +489,19 @@ response(CreateOrder, AcceptedResponse)
                 .as_str()
                 .unwrap_or("")
                 .contains("oneOf")
+        );
+    }
+
+    #[test]
+    fn a_dto_field_has_its_length_and_the_text_of_its_checks() {
+        let model = model_from(
+            "dto D \"D\" {\n  code: String(8)\n  n: Int @check(n >= 1) @check(n <= 100)\n}\n",
+        );
+        let fields = &openapi_document(&model)["components"]["schemas"]["D"]["properties"];
+        assert_eq!(fields["code"]["maxLength"], json!(8));
+        assert_eq!(
+            fields["n"]["x-rdra-ish-check-constraints"],
+            json!(["n >= 1", "n <= 100"])
         );
     }
 

@@ -1,6 +1,7 @@
 mod comparison;
 mod constraints;
 mod declared_index;
+mod dto_check;
 mod effects;
 mod foreign_key;
 mod instances;
@@ -13,6 +14,7 @@ mod symbol;
 pub use comparison::*;
 pub use constraints::*;
 pub use declared_index::*;
+pub use dto_check::*;
 pub use effects::*;
 pub use foreign_key::*;
 pub use instances::*;

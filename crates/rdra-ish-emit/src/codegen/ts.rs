@@ -497,7 +497,7 @@ function $isDateTime(text: string): boolean {
 "#;
 
 /// The order of two DateTimes by instant: their texts have offsets and may leave out seconds.
-const COMPARE_DATE_TIMES: &str = r#"/** The order of two instants: negative when `a` is before `b`, 0 when they are the same, positive when `a` is after. */
+pub(super) const COMPARE_DATE_TIMES: &str = r#"/** The order of two instants: negative when `a` is before `b`, 0 when they are the same, positive when `a` is after. */
 function $compareDateTimes(a: DateTime, b: DateTime): number {
   const [x, xf] = $instant(a);
   const [y, yf] = $instant(b);
@@ -522,7 +522,7 @@ function $instant(text: string): readonly [number, string] {
 "#;
 
 /// The order of two decimal texts by the number each writes.
-const COMPARE_DECIMALS: &str = r#"/** The order of two decimal texts by number: negative when `a` is less than `b`, 0 when they are equal, positive when `a` is more. */
+pub(super) const COMPARE_DECIMALS: &str = r#"/** The order of two decimal texts by number: negative when `a` is less than `b`, 0 when they are equal, positive when `a` is more. */
 function $compareDecimals(a: string, b: string): number {
   const [x, xWhole, xFraction] = $decimal(a);
   const [y, yWhole, yFraction] = $decimal(b);
