@@ -126,8 +126,9 @@ suffix `2`, `3`, and so on.
   `parse: (value: unknown) => Result<<Name>, InvalidValue>`, the only way to make one
   without a type assertion. `Money` and `Decimal` take decimal text
   (`-?[0-9]+(\.[0-9]+)?`), `Date` takes `YYYY-MM-DD`, and `DateTime` takes an ISO 8601 date
-  and time with a `Z` or an offset. The day is one of the calendar, and the time and the
-  offset are below 24:00. The companions of `Money`, `Decimal` and `DateTime` also have
+  and time with a `Z` or an offset. The day is one of the calendar, the year is not 0000, the
+  time is below 24:00 and the offset below 16:00, as PostgreSQL takes them, and the
+  time in UTC is in the years 1 to 9999. The companions of `Money`, `Decimal` and `DateTime` also have
   `compare: (a, b) => number`, the order by value.
 - **Id types.** `<Entity>Id` for each entity with a one-column primary key of a type other
   than `Enum` or a variation. It is the key column's type from the table under
