@@ -229,7 +229,7 @@ pub fn conform<P: ConformancePort>(mut new_port: impl FnMut() -> P, traces: &str
                 stopped = false;
                 report.traces += 1;
             }}
-            "R" => conf_seed_row(&mut seed, rest).map_err(at)?,
+            "R" => seed = conf_seed_row(&seed, rest).map_err(at)?,
             "G" => {{
                 let p = conf_port.as_mut().ok_or_else(|| at("seeding outside a trace".to_string()))?;
                 {seed};
@@ -423,16 +423,28 @@ pub(super) fn print_calls(domain: &DomainModel, port: &PortDecl, callee: Callee,
         r##"/// Calls `f`: its value, or `Err(CONF_UNIMPLEMENTED)` when it panicked as an
 /// `Unimplemented<Contract>` method does. Any other panic goes on.
 fn conf_catch<T>(f: impl FnOnce() -> T) -> {RESULT}<T, {STRING}> {{
+    ::std::thread_local! {{
+        static CATCHING: ::core::cell::Cell<bool> = const {{ ::core::cell::Cell::new(false) }};
+    }}
+    struct Reset(bool);
+    impl ::core::ops::Drop for Reset {{
+        fn drop(&mut self) {{
+            CATCHING.with(|c| c.set(self.0));
+        }}
+    }}
     static QUIET: ::std::sync::Once = ::std::sync::Once::new();
     // The panic of an unimplemented method is the harness's to report, not the test's to print.
     QUIET.call_once(|| {{
         let previous = ::std::panic::take_hook();
         ::std::panic::set_hook(::std::boxed::Box::new(move |info| {{
-            if conf_message(info.payload()) != {OPTION}::Some(CONF_UNIMPLEMENTED) {{
+            let quiet = CATCHING.with(::core::cell::Cell::get)
+                && conf_message(info.payload()) == {OPTION}::Some(CONF_UNIMPLEMENTED);
+            if !quiet {{
                 previous(info);
             }}
         }}));
     }});
+    let _reset = Reset(CATCHING.with(|c| c.replace(true)));
     match ::std::panic::catch_unwind(::std::panic::AssertUnwindSafe(f)) {{
         {RESULT}::Ok(v) => {RESULT}::Ok(v),
         {RESULT}::Err(payload) if conf_message(&*payload) == {OPTION}::Some(CONF_UNIMPLEMENTED) => {{
@@ -544,10 +556,11 @@ fn conf_message(payload: &(dyn ::core::any::Any + ::core::marker::Send)) -> {OPT
 fn print_seed_rows(domain: &DomainModel, port: &PortDecl, out: &mut String) {
     // The rows of an initial state.
     out.push_str(&format!(
-        "#[allow(unused_mut)] // an entity of one column takes it without advancing\nfn conf_seed_row(seed: &mut StoreSnapshot, toks: &[&str]) -> {RESULT}<(), {STRING}> {{\n"
+        "#[allow(unused_mut)] // an entity of one column takes it without advancing\nfn conf_seed_row(seed: &StoreSnapshot, toks: &[&str]) -> {RESULT}<StoreSnapshot, {STRING}> {{\n"
     ));
     out.push_str("    let ::core::option::Option::Some((&entity, values)) = toks.split_first() else {\n        return ::core::result::Result::Err(\"a row names no entity\".to_string());\n    };\n");
     out.push_str("    let mut conf_args = values.iter().copied();\n");
+    out.push_str("    let mut next = seed.clone();\n");
     out.push_str("    match entity {\n");
     for e in &port.entities {
         let fields: Vec<String> = e
@@ -556,7 +569,7 @@ fn print_seed_rows(domain: &DomainModel, port: &PortDecl, out: &mut String) {
             .map(|f| format!("{}: {}", ident(&f.wire), parse(domain, &f.ty, f.nullable)))
             .collect();
         out.push_str(&format!(
-            "        {} => seed.{}.push({} {{ {} }}),\n",
+            "        {} => next.{}.push({} {{ {} }}),\n",
             string_literal(&e.entity),
             ident(&e.field),
             e.ty,
@@ -564,7 +577,7 @@ fn print_seed_rows(domain: &DomainModel, port: &PortDecl, out: &mut String) {
         ));
     }
     out.push_str(&format!(
-        "        other => return {RESULT}::Err(format!(\"no entity {{other}} in this port\")),\n    }}\n    {RESULT}::Ok(())\n}}\n\n"
+        "        other => return {RESULT}::Err(format!(\"no entity {{other}} in this port\")),\n    }}\n    {RESULT}::Ok(next)\n}}\n\n"
     ));
 }
 

@@ -1394,7 +1394,7 @@ impl Cx<'_> {
             }
         }
         out.push_str(&format!(
-            "    ];\n    for row in samples {{\n        if let {RESULT}::Err(e) = conf_seed_row(&mut rows, row) {{\n            wrong.push(e);\n        }}\n    }}\n"
+            "    ];\n    for row in samples {{\n        match conf_seed_row(&rows, row) {{\n            {RESULT}::Ok(next) => rows = next,\n            {RESULT}::Err(e) => wrong.push(e),\n        }}\n    }}\n"
         ));
         for e in &self.service.entities {
             let valid = match e.sum {

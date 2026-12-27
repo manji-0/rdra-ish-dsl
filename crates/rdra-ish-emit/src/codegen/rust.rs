@@ -12,7 +12,6 @@ use super::ir::{
     RowDecl, RowKey, Scalar, UseCaseErrorDecl, SENSITIVE,
 };
 use super::{header_lines, obligation_lines, one_line, string_literal, Options};
-use rdra_ish_core::model::SetValue;
 
 pub(super) const OPTION: &str = "::core::option::Option";
 pub(super) const STRING: &str = "::std::string::String";
@@ -1776,9 +1775,8 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
                         Assigned::Sum { row: r, field, k } => {
                             let read = format!("{}.{}", row(*r), ident(&field.name));
                             let v = format!(
-                                "{}{}",
-                                value(&read, field.wrapped),
-                                SetValue::offset_text(*k)
+                                "i64::saturating_add({}, {k})",
+                                value(&read, field.wrapped)
                             );
                             rewrap(v, false, false, target.wrapped)
                         }
@@ -1797,8 +1795,12 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
                                 Amount::Input(i) => value(&input(*i), f.inputs[*i].wrapped),
                                 Amount::Written { .. } => unreachable!("lowering resolves it"),
                             };
-                            let op = if *minus { '-' } else { '+' };
-                            let v = format!("{} {op} {by}", read(*r, field));
+                            let op = if *minus {
+                                "saturating_sub"
+                            } else {
+                                "saturating_add"
+                            };
+                            let v = format!("i64::{op}({}, {by})", read(*r, field));
                             rewrap(v, false, false, target.wrapped)
                         }
                         Assigned::ParentId {

@@ -1069,6 +1069,13 @@ pub fn amount_fits(
     lang: super::Lang,
 ) -> String {
     match (ceiling, lang) {
+        (None, super::Lang::Rust) => {
+            format!("{amount} >= 0 && i64::checked_sub({own}, {amount}).is_some_and(|n| n >= 0)")
+        }
+        (Some(c), super::Lang::Rust) => format!(
+            "{amount} >= 0 && i64::checked_add({own}, {amount}).is_some_and(|n| (0..={}).contains(&n))",
+            c.name(lang)
+        ),
         (None, _) => format!("{amount} <= {own}"),
         // gofmt binds the subtraction tighter than the comparison.
         (Some(c), super::Lang::Go) => format!("{amount} <= {}-{own}", c.name(lang)),
