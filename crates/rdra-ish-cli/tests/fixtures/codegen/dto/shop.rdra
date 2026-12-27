@@ -78,6 +78,10 @@ dto Names "Names" {
   a_name_far_longer_than_the_forty_characters_gofmt_aligns: Int
   last: Int @null
 }
+// Every field can be left out, and the name is one of TypeScript.
+dto ReadonlyMap "Read-only map" {
+  note: String(5) @null
+}
 // Ids that hold neither an Int nor a String.
 dto Keys "Keys" {
   day: Date
