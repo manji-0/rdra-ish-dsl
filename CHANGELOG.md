@@ -87,6 +87,17 @@
 
 ### Fixed
 
+- `codegen` code of an entity whose one-column primary key is its parent's (`1:1`) compiles under
+  `tsc --strict`: the child's id type is an alias of the parent's in TypeScript, Rust and Go. The
+  two brands did not match before.
+- `codegen` gives a created child that reads its created parent's chosen key one parameter for
+  that key. It declared the parameter twice, which TypeScript refuses (`TS2300`).
+- `codegen` prints a condition that two rows of one entity differ (`!=` between two roles). It
+  left the use case to the service although `check` accepted the model.
+- `codegen` names the real cause when a copy from a row the same step creates is left out. It
+  reported a nullable mismatch.
+- A use case that writes nothing and only raises events is listed under "Use cases with no
+  function". It was left out of the output without a word.
 - The ER diagram marks a column that is both a primary key and a foreign key, as a junction table's
   are, `PK, FK`. It showed `PK` alone.
 - Rust and TypeScript code that writes a number to a primary key (`sets(Open, Ledger.id == 1)`)
