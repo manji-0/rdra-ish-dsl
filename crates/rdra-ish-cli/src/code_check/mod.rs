@@ -11,6 +11,7 @@ mod ledger;
 pub(crate) mod map;
 mod rust;
 pub(crate) mod skeletons;
+pub(crate) mod sqlc;
 pub(crate) mod ts;
 
 use std::fmt;
@@ -1199,7 +1200,8 @@ pub(crate) fn run(
             );
             continue;
         }
-        let found = skeletons::check(&t, deny_incomplete)?;
+        let mut found = skeletons::check(&t, deny_incomplete)?;
+        found.extend(sqlc::stale(&t, &sql));
         let errors = found.iter().filter(|d| !d.warning).count();
         findings.extend(found);
         if errors > 0 {

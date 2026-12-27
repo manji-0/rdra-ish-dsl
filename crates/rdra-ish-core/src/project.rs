@@ -124,7 +124,7 @@ pub struct CodeTarget {
     /// The database `codegen --code` writes the stores for, in place of a hand-written file per
     /// entity. Needs `skeletons`.
     pub stores: Option<StoreKind>,
-    /// The database of `stores = "sqlx"`.
+    /// The database of `stores = "sqlx"` or `"sqlc"`.
     pub dialect: Option<StoreDialect>,
     /// TypeScript: the project's tsconfig that the generated `tsconfig.rdra.json` extends.
     /// Default: `tsconfig.json` in `root`, when it exists.
@@ -155,9 +155,11 @@ pub enum StoreKind {
     Sqlite,
     /// Rust: the database `dialect` names, by the `sqlx` crate, a `.sql` file per statement.
     Sqlx,
+    /// Go: the database `dialect` names, by the code `sqlc generate` makes of the statements.
+    Sqlc,
 }
 
-/// A database `stores = "sqlx"` runs on.
+/// A database `stores = "sqlx"` or `"sqlc"` runs on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum StoreDialect {
@@ -207,8 +209,13 @@ impl CodeTarget {
             _ if self.stores == Some(StoreKind::Sqlx) && self.asynchronous != Some(true) => {
                 Some("names `\"sqlx\"` as `stores` without `async = true`: it is for [code.rust], and its calls are async")
             }
-            _ if self.dialect.is_some() && self.stores != Some(StoreKind::Sqlx) => {
-                Some("names `dialect` without `stores = \"sqlx\"`: the other stores name their database")
+            _ if self.stores == Some(StoreKind::Sqlc) && self.dialect.is_none() => {
+                Some("names `\"sqlc\"` as `stores` without `dialect`: `\"postgres\"` or `\"sqlite\"`")
+            }
+            _ if self.dialect.is_some()
+                && !matches!(self.stores, Some(StoreKind::Sqlx | StoreKind::Sqlc)) =>
+            {
+                Some("names `dialect` without `stores = \"sqlx\"` or `\"sqlc\"`: the other stores name their database")
             }
             (None, Some(_)) if self.dto.is_some() => {
                 Some("names `adapter` and `dto`: the DTOs are written against the domain code")

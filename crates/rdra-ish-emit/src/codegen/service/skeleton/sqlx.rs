@@ -99,7 +99,7 @@ const CLAUSES: [&str; 13] = [
 ];
 
 /// The statement with a line per clause.
-fn laid_out(sql: &str) -> String {
+pub(super) fn laid_out(sql: &str) -> String {
     let mut out = String::new();
     let (mut depth, mut quote) = (0, None);
     for (at, c) in sql.char_indices() {

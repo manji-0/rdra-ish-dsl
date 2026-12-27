@@ -36,6 +36,8 @@ pub(crate) struct StoreColumn {
     /// The parameter `{}` rounded to the scale, where the column itself does not round what is
     /// written to it. It reads the parameter more than once.
     pub rounded: Option<String>,
+    /// The digits an amount has after the point, where the model says how many.
+    pub scale: Option<u32>,
     /// Whether every driver holds its values as they are: a number, a truth value or a text.
     pub plain: bool,
     /// Its type in the tables of the tests, without a length or a scale: the tests store values
@@ -54,14 +56,14 @@ impl StoreColumn {
         match wire {
             Wire::Text => &self.read,
             Wire::Sqlx if !self.plain => &self.read,
-            Wire::Native | Wire::Sqlx => &self.name,
+            Wire::Native | Wire::Sqlc | Wire::Sqlx => &self.name,
         }
     }
 
     /// The parameter at `at` as a value of the column.
     pub fn given(&self, wire: Wire, at: &str) -> String {
         match wire {
-            Wire::Native => at.to_string(),
+            Wire::Native | Wire::Sqlc => at.to_string(),
             Wire::Sqlx if self.plain => at.to_string(),
             Wire::Text | Wire::Sqlx => self.write.replace("{}", at),
         }
@@ -190,6 +192,7 @@ impl Script<'_> {
             read,
             write,
             rounded,
+            scale: column.detail.scale.filter(|_| amount),
             plain: matches!(
                 column.col_type,
                 ColumnType::Int | ColumnType::Bool | ColumnType::String
