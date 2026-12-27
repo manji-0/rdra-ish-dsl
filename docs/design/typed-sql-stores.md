@@ -166,9 +166,12 @@ during IR lowering:
    - *Today*: `INSERT INTO ... ON CONFLICT (...) DO NOTHING RETURNING (CASE WHEN "id" > COALESCE(pg_sequence_last_value('...'::regclass), 0) THEN setval('...', "id") END)::text`.
    - *Rewritten*: `order_insert` ends with `RETURNING 1` (or `RETURNING "id"`). When a
      PostgreSQL integer sequence backs the key and `order_insert` returns a row, the store runs
-     a second query `order_advance_seq` (`SELECT setval($1::regclass, GREATEST($2, COALESCE(pg_sequence_last_value($1::regclass), 0)))`)
-     in the same transaction. Both statements type-check cleanly in `sqlc`, `sqlx`, and TS
-     content mappers.
+     a second query `order_advance_seq` (`SELECT setval('<sequence>', $1::bigint) WHERE $1::bigint > COALESCE(pg_sequence_last_value('<sequence>'::regclass), 0)`)
+     in the same transaction. The condition stays, as in today's `CASE`: an id the sequence gave
+     is never past its last value, so an ordinary insert leaves the sequence alone. A `setval` on
+     every insert (`GREATEST(id, last)`) moves the sequence back when another call takes an id
+     between the read and the write: on PostgreSQL 16 with 8 connections it gave 255 of 16,000
+     ids twice, and the conditional form none.
 3. **Promote `Statement.before` (`LOCK TABLE`) to its own `Exec` query.**
    - *Today*: `Statement.before` attaches `LOCK TABLE "order" IN SHARE ROW EXCLUSIVE MODE` to
      `all` and guarded `finders`.
@@ -216,7 +219,10 @@ Write stores:
     validators as the Row Mapper.
   - `Aggregate::Count`: `i64` / `int64` / `number`.
   - `Aggregate::Sum(col)`: `Option<i64>` / `*int64` / `number | null` (or decimal string for
-    `Money`/`Decimal`), matching SQL `SUM` returning `NULL` on zero rows.
+    `Money`/`Decimal`), matching SQL `SUM` returning `NULL` on zero rows. For `sqlc` the query
+    says `sum(col)::numeric`: `sqlc` 1.32.0 types a bare `sum`, and `sum(col)::bigint`, as a
+    non-null `int64`, and scanning a `NULL` or a fractional amount into it fails at run time. The
+    cast gives `pgtype.Numeric`, which holds both, and the mapper turns it into the domain type.
 - **Explicit column list instead of `SELECT *`**: When `selected()` is empty, emit the entity's
   ordered column names explicitly so schema evolution never silently shifts column positions and
   static SQL checkers always verify every column against the mapper.
@@ -424,9 +430,10 @@ How `check --code` verifies each stage:
   probe (`checkReads`) that seeds rows through `TestDb`, runs each generated reader (including
   first-page and cursor-next-page boundaries, soft-delete filtering, and empty-table `SUM`
   nullability), and compares against an in-memory reference evaluator of `Query`.
-- **`sqlc` and `LOCK TABLE` / `pg_sequence_last_value`**: Exact `sqlc` parser behavior on
-  PostgreSQL 16+ `pg_sequence_last_value` and `FOR NO KEY UPDATE` must be validated in CI
-  against a pinned `sqlc` version in the Phase 2 PoC.
+- **`sqlc` and `LOCK TABLE` / `pg_sequence_last_value`**: `sqlc` 1.32.0 generates code for
+  `LOCK TABLE`, `FOR NO KEY UPDATE`, and `pg_sequence_last_value` in a query file. An uncast
+  parameter of `setval` or `GREATEST` becomes `any`, so those need a cast. CI should pin the
+  `sqlc` version, as this is not documented behavior.
 
 ## Implementation plan
 
