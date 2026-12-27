@@ -2368,9 +2368,10 @@ func isUpTo(s, most string) bool {
 	return len(s) == len(most) && isDigits(s) && s <= most
 }
 
-// isDateText reports whether s is YYYY-MM-DD, of a day the calendar has.
+// isDateText reports whether s is YYYY-MM-DD, of a day the calendar has. It has no year 0, and
+// PostgreSQL takes none.
 func isDateText(s string) bool {
-	if len(s) != 10 || !isDigits(s[0:4]) || s[4] != '-' || !isUpTo(s[5:7], "12") || s[7] != '-' {
+	if len(s) != 10 || !isDigits(s[0:4]) || s[0:4] == "0000" || s[4] != '-' || !isUpTo(s[5:7], "12") || s[7] != '-' {
 		return false
 	}
 	days := "31"
@@ -2393,7 +2394,8 @@ func isDateText(s string) bool {
 }
 
 // isDateTimeText reports whether s is YYYY-MM-DDTHH:MM, then :SS and a fraction if given,
-// then Z or an offset ±HH:MM.
+// then Z or an offset ±HH:MM under 16 hours, in the years 1 to 9999 also in UTC: a database
+// holds no other.
 func isDateTimeText(s string) bool {
 	if len(s) < 17 || !isDateText(s[:10]) || s[10] != 'T' || !isUpTo(s[11:13], "23") || s[13] != ':' || !isUpTo(s[14:16], "59") {
 		return false
@@ -2412,10 +2414,14 @@ func isDateTimeText(s string) bool {
 			rest = rest[i:]
 		}
 	}
-	if rest == "Z" {
-		return true
+	if rest != "Z" && (len(rest) != 6 || (rest[0] != '+' && rest[0] != '-') || !isUpTo(rest[1:3], "15") || rest[3] != ':' || !isUpTo(rest[4:6], "59")) {
+		return false
 	}
-	return len(rest) == 6 && (rest[0] == '+' || rest[0] == '-') && isUpTo(rest[1:3], "23") && rest[3] == ':' && isUpTo(rest[4:6], "59")
+	at, fraction := instantOf(s)
+	first, _ := instantOf("0001-01-01T00:00Z")
+	last, _ := instantOf("9999-12-31T23:59:59Z")
+	// PostgreSQL rounds a fraction to six digits.
+	return at >= first && (at < last || (at == last && fraction < "9999995"))
 }
 
 "#;

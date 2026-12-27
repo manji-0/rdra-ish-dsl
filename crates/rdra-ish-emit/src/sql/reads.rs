@@ -9,7 +9,9 @@ use super::{
     Script, Source, TypedQuery, ValueType, Wire,
 };
 use crate::codegen::snake;
-use rdra_ish_core::model::{Aggregate, Entity, EntityKey, OrderKey, Page, Query, SemanticModel};
+use rdra_ish_core::model::{
+    Aggregate, ColumnType, Entity, EntityKey, OrderKey, Page, Query, SemanticModel,
+};
 
 /// Every read `model` declares, in its order. A read that pages by a cursor is two statements,
 /// `<name>_first` and `<name>_after`, so that a parameter is null only where the last row holds a
@@ -345,7 +347,14 @@ impl Script<'_> {
                     what.add("sum", sum, ty, true);
                     return what;
                 }
-                let sum = self.read_column(entity, c, wire).replace(&ident(c), &sum);
+                let int =
+                    (entity.columns.iter()).any(|d| d.name == *c && d.col_type == ColumnType::Int);
+                let sum = if int && self.dialect == Dialect::Postgres && wire != Wire::Text {
+                    // PostgreSQL adds a `BIGINT` up as a `numeric`.
+                    format!("{sum}::bigint")
+                } else {
+                    self.read_column(entity, c, wire).replace(&ident(c), &sum)
+                };
                 // Null for no rows.
                 what.add("sum", sum, ty, true);
                 return what;

@@ -47,8 +47,9 @@ const sorted = <T>(rows: readonly T[], compare: (a: T, b: T) => number): boolean
   rows.every((row, i) => i === 0 || compare(rows[i - 1] ?? row, row) <= 0);
 
 const [, , url = "", before = ""] = process.argv;
+// One score is the largest integer of a `number`: a column of 32 bits holds no such one.
 const members = ["NULL", "'low'", "'mid'", "'top'"].flatMap((rank) =>
-  ["NULL", "1", "20"].flatMap((score) =>
+  ["NULL", "1", "9007199254740991"].flatMap((score) =>
     ["NULL", "9.50", "10.25"].flatMap((paid) => [1, 1, 2].map((team) => ({ rank, score, paid, team }))),
   ),
 );

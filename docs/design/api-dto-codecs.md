@@ -38,7 +38,7 @@ gives each of them the same 61 requests.
 | `Bool` | boolean | |
 | `Money`, `Decimal` | decimal text, `"1200.50"`, as OpenAPI and JSON Schema say | the parser of the domain code |
 | `Decimal(p, s)` | decimal text | at most `p - s` digits before the point and `s` after it, as `numeric(p, s)` holds |
-| `Date`, `DateTime` | text | the parser of the domain code, so February 30 is refused |
+| `Date`, `DateTime` | text | the parser of the domain code, so February 30, the year 0000 and the offset `+16:00` are refused |
 | `Enum(..)`, a variation | the model's spelling | one of the values |
 | a field `maps_field` ties to a key | the key's value | read into the key's id type, `OrderId` |
 | `@null` | `null`, or left out | written as `null` |
@@ -46,7 +46,8 @@ gives each of them the same 61 requests.
 | a field the DTO lacks | refused | |
 | several DTOs for one body | one of them | the first that takes the value |
 
-Only an object is a DTO. The `Deserialize` that serde derives takes an array of the values too, so the Rust
+Only an object is a DTO. In TypeScript `parse` takes any value, and refuses a `Map`, a `FormData` or a `Promise`
+nobody awaited: they have no fields of their own, and read as a DTO whose fields are all left out. The `Deserialize` that serde derives takes an array of the values too, so the Rust
 one is written out.
 
 An error holds no value of a marked field, in any language. `serde`'s own errors quote a value of
@@ -74,6 +75,24 @@ marked values. One DTO of 11 fields was written six ways and run on Node 22 (one
 All six refused the same requests. Valibot's errors held the refused value, and so did those of
 `z.enum` in Zod 3. Zod counted `.max(n)` in UTF-16 units up to 4.0.0 and in code points in 4.6.7.
 Ajv makes no domain types, and typia needs a compiler of its own.
+
+The owner asked to attack the generated reader and to move to Zod or ArkType if it did not hold. The
+three read the same 1,452 values, 121 for each field type, and the same objects and texts (2026-12-27, Zod 4.6.7,
+ArkType 3.0.11, with the types each has for this, `z.iso.date()` and `string.date.iso` among them):
+
+| | Generated | Zod | ArkType |
+|---|---|---|---|
+| `7.654` or `1000` for `Decimal(5, 2)` | refused | needs a refinement | needs a refinement |
+| a NUL, half a surrogate pair | refused | taken | taken |
+| `2026-W01-1` for a date, 2^53 for an integer | refused | refused | taken |
+| five emoji for `String(5)` | taken | taken | refused |
+| a field given twice in the text | refused by `parseJson` | taken | taken |
+| `[]`, for fields that can all be left out | refused | refused | taken |
+| a `Map` or a `Promise` for the same | refused | taken | taken |
+
+The attack found six faults in the reader, and each took a few lines to fix. With a library the digits, the NUL and
+the repeated names would still be code of ours. 200,000 random texts with nested, escaped and repeated names gave the
+answer of a second JSON reader each time. So the file stays without a library.
 
 Each DTO is a Standard Schema, an interface that needs no dependency. Hono, tRPC and oRPC took a
 validator of this form as it is, and Fastify with a small adapter. What is lost is the composition
