@@ -4,6 +4,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use rdra_ish_core::model::TypeDetail;
+
 use super::super::super::super::ir::{Field, FieldType, Scalar};
 use super::super::super::super::{rust as rs, type_ident};
 use super::super::super::Service;
@@ -151,6 +153,8 @@ impl Reads<'_> {
                     doc: Vec::new(),
                     mark: None,
                     wrapped: false,
+                    detail: TypeDetail::default(),
+                    derived: None,
                 },
             });
         }

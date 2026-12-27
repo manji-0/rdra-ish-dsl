@@ -29,7 +29,7 @@ does not change and imports nothing of it.
 ## The wire
 
 The three languages take and refuse the same JSON, but for the [limits](#limits). `crates/rdra-ish-cli/tests/codegen_dto.rs`
-gives each of them the same 60 requests.
+gives each of them the same 61 requests.
 
 | Model | JSON | Checked |
 |---|---|---|
@@ -151,8 +151,6 @@ they were.
 
 ## Limits
 
-- A `DateTime` without seconds (`2026-11-07T09:00Z`) is refused in Rust and taken in TypeScript and Go,
-  because the parsers of the domain code differ.
 - TypeScript refuses an integer past 2^53 - 1, since its `number` holds none exactly. Rust and Go
   take 64 bits: a service in them can have such ids, and refusing them would only move the loss.
 - A framework that calls `JSON.parse` itself, as those that take a Standard Schema do, hands on the last of two

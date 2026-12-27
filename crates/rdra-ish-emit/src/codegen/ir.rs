@@ -1,7 +1,7 @@
 //! The language-neutral domain model the printers print. Every choice (a name, a type, an
 //! obligation) is made here once, so the three languages agree.
 
-use rdra_ish_core::model::Sensitivity;
+use rdra_ish_core::model::{DerivedExpr, Sensitivity, TypeDetail};
 
 /// The type that holds the value of a `@personal` or `@secret` column in a domain type.
 pub const SENSITIVE: &str = "Sensitive";
@@ -28,6 +28,11 @@ impl Scalar {
         Scalar::Date,
         Scalar::DateTime,
     ];
+
+    /// Whether one value has several texts: `1` and `1.00`, or one time in two zones.
+    pub fn has_several_texts(self) -> bool {
+        matches!(self, Scalar::Money | Scalar::Decimal | Scalar::DateTime)
+    }
 
     /// The prelude type name.
     pub fn name(self) -> &'static str {
@@ -157,6 +162,10 @@ pub struct Field {
     /// Whether the type that declares it holds the value of a marked column in the redacting
     /// wrapper [`SENSITIVE`]: a domain type does, a row or a DTO holds it as it is.
     pub wrapped: bool,
+    /// The length, precision and scale the column declares.
+    pub detail: TypeDetail,
+    /// The expression of the column's `@derived`.
+    pub derived: Option<Box<DerivedExpr>>,
 }
 
 impl Field {
@@ -775,7 +784,7 @@ impl Operand {
         }
     }
 
-    /// The type both sides of its comparison have; `None` for keys to one parent.
+    /// The type of its value; `None` for a key.
     pub fn scalar(&self) -> Option<Scalar> {
         match self {
             Operand::Field { field, .. } => match field.ty {
@@ -783,6 +792,14 @@ impl Operand {
                 FieldType::Id(_) => None,
                 _ => unreachable!("a comparison reads a field of type {:?}", field.ty),
             },
+            Operand::Input { ty, .. } | Operand::Number { ty, .. } => Some(*ty),
+        }
+    }
+
+    /// The type its value is compared as: a key's too, but for a key over several columns.
+    pub fn compared(&self, domain: &DomainModel) -> Option<Scalar> {
+        match self {
+            Operand::Field { field, .. } => domain.scalar(&field.ty),
             Operand::Input { ty, .. } | Operand::Number { ty, .. } => Some(*ty),
         }
     }
@@ -1498,6 +1515,22 @@ impl DomainModel {
             .map_or(Scalar::Int, |i| i.repr)
     }
 
+    /// Whether `ty` holds a decimal number, which a database may give back with more zeros than it
+    /// was stored with: the harness compares it without them.
+    pub fn is_decimal(&self, ty: &FieldType) -> bool {
+        matches!(self.scalar(ty), Some(Scalar::Money | Scalar::Decimal))
+    }
+
+    /// The scalar a value of `ty` is, or the id holds; `None` for an enum and for an id of several
+    /// columns.
+    pub fn scalar(&self, ty: &FieldType) -> Option<Scalar> {
+        match ty {
+            FieldType::Id(id) if self.id_parts(id).is_none() => Some(self.id_repr(id)),
+            FieldType::Scalar(s) => Some(*s),
+            _ => None,
+        }
+    }
+
     /// The port, when the conformance harness is printed.
     pub fn harness(&self) -> Option<&PortDecl> {
         self.port.as_ref().filter(|p| p.harness)
@@ -1763,6 +1796,8 @@ pub struct PortRun {
     pub name: String,
     /// The snapshot field, snake_case.
     pub field: String,
+    /// The snapshot field in Go, `<name>s`.
+    pub plural: String,
     pub usecase: String,
     pub entity: String,
     pub id_ty: String,

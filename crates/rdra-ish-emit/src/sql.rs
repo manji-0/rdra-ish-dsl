@@ -9,7 +9,7 @@
 //! enforce (several entities, related rows other than `.at_most(1, ...)`, minimum
 //! cardinality, a condition guard, `now`) close the script as a comment, by name.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{EmitError, Emitter, View};
 use rdra_ish_core::lifecycle::{Bounds, InvKind, Invariant, ModelRef, Scope, TransitionSystem};
@@ -338,7 +338,7 @@ impl<'m> Script<'m> {
             self.column_type(entity, column)
         );
         if let Some(expr) = &column.derived_expr {
-            if let Some(sql) = self.derived(entity, expr) {
+            if let Some(sql) = self.computed_by(entity, column, expr) {
                 let storage = match self.dialect {
                     Dialect::Postgres => "STORED",
                     Dialect::Sqlite => "VIRTUAL",
@@ -828,19 +828,123 @@ impl<'m> Script<'m> {
                     ArithOp::Sub => "-",
                     ArithOp::Mul => "*",
                 };
+                let operand = |o: &ArithOperand| match o {
+                    ArithOperand::Column(c) => self.operand(entity, c),
+                    ArithOperand::Int(n) => n.to_string(),
+                };
                 Some(format!("{} {op} {}", operand(lhs), operand(rhs)))
             }
             DerivedExpr::Logical(expr) => self.sql_logic(entity, expr),
         }
     }
 
+    /// The expression the database computes the `@derived` column by, or `None` as
+    /// [`Self::derived`]. SQLite calculates in binary fractions, `0.09 - 0.1` as
+    /// `-0.010000000000000009`, and keeps what comes out whatever the column declares: the
+    /// expression rounds it, so two amounts that are equal compare so.
+    fn computed_by(
+        &self,
+        entity: &Entity,
+        column: &ModelColumn,
+        expr: &DerivedExpr,
+    ) -> Option<String> {
+        let sql = self.derived(entity, expr)?;
+        let DerivedExpr::Arith(a) = expr else {
+            return Some(sql);
+        };
+        // An operand as SQL, its decimal places where it declares them, and its digits before the
+        // point.
+        let operand = |o: &ArithOperand| match o {
+            ArithOperand::Int(n) => (
+                n.to_string(),
+                Some(0),
+                n.unsigned_abs().checked_ilog10().unwrap_or(0) + 1,
+            ),
+            ArithOperand::Column(name) => {
+                let column = entity.columns.iter().find(|c| c.name == *name);
+                let (places, whole) = match column.map(|c| (&c.col_type, &c.detail)) {
+                    Some((ColumnType::Int, _)) => (Some(0), 10),
+                    Some((_, d)) => {
+                        let whole = d.precision.zip(d.scale).map(|(p, s)| p.saturating_sub(s));
+                        (d.scale, whole.unwrap_or(u32::MAX))
+                    }
+                    None => (None, u32::MAX),
+                };
+                (ident(name), places, whole)
+            }
+        };
+        let ((l, l_places, l_whole), (r, r_places, r_whole)) = (operand(&a.lhs), operand(&a.rhs));
+        if self.dialect == Dialect::Postgres || (l_places, r_places) == (Some(0), Some(0)) {
+            return Some(sql);
+        }
+        let scale = match (&column.col_type, column.detail.scale) {
+            (ColumnType::Int, _) => 0,
+            (_, Some(scale)) => scale,
+            _ => return Some(format!("round({sql}, {MOST_DERIVED_DIGITS})")),
+        };
+        // Half a unit goes away from zero, as in PostgreSQL. In binary fractions it can be a little
+        // less than half, so the amounts are counted in whole units of their last places.
+        let (op, exact) = match a.op {
+            ArithOp::Mul => ("*", l_places.zip(r_places).map(|(l, r)| (l, r, l + r))),
+            ArithOp::Add => ("+", l_places.zip(r_places).map(|(l, r)| aligned(l, r))),
+            ArithOp::Sub => ("-", l_places.zip(r_places).map(|(l, r)| aligned(l, r))),
+        };
+        Some(match exact {
+            Some((_, _, places)) if places <= scale => format!("round({sql}, {scale})"),
+            Some((l_at, r_at, places))
+                if places <= MOST_INTEGER_DIGITS
+                    && l_whole.saturating_add(l_at) <= MOST_INTEGER_DIGITS
+                    && r_whole.saturating_add(r_at) <= MOST_INTEGER_DIGITS =>
+            {
+                let units = |x: &str, at: u32| match at {
+                    0 => x.to_string(),
+                    _ => format!("CAST(round({x} * 1{:0<1$}) AS INTEGER)", "", at as usize),
+                };
+                let (l, r) = (units(&l, l_at), units(&r, r_at));
+                let unit = 10u64.pow(places - scale);
+                // A product past the integers of SQLite is a binary fraction again.
+                let whole = format!(
+                    "CAST(({l} {op} {r} + sign({sql}) * {}) / {unit} AS INTEGER)",
+                    unit / 2
+                );
+                format!("round({whole} / {}.0, {scale})", 10u64.pow(scale))
+            }
+            // Any other half gets a part in 10^15 more.
+            _ if a.op == ArithOp::Mul => format!("round(({sql}) * {OVER_HALF}, {scale})"),
+            _ => format!("round(round({sql}, {MOST_DERIVED_DIGITS}) * {OVER_HALF}, {scale})"),
+        })
+    }
+
+    /// The column `name` as the expression of a generated column reads it. PostgreSQL refuses one
+    /// that reads another generated column, so that column's own expression stands in its place,
+    /// rounded as the column rounds it.
+    fn operand(&self, entity: &Entity, name: &str) -> String {
+        let column = (entity.columns.iter())
+            .filter(|_| self.dialect == Dialect::Postgres)
+            .find(|c| c.name == name && inlined_reads(entity, name) <= MOST_INLINED);
+        let derived = column.and_then(|c| {
+            let expr = c.derived_expr.as_ref()?;
+            let sql = self.derived(entity, expr)?;
+            let scaled = c.detail.scale.is_some() || c.col_type == ColumnType::Int;
+            Some(match expr {
+                DerivedExpr::Arith(_) if scaled => {
+                    format!("CAST({sql} AS {})", self.column_type(entity, c))
+                }
+                _ => format!("({sql})"),
+            })
+        });
+        derived.unwrap_or_else(|| ident(name))
+    }
+
     fn sql_logic(&self, entity: &Entity, expr: &CheckExpr) -> Option<String> {
         Some(match expr {
             CheckExpr::Cmp(p) => {
-                let col = ident(&p.lhs_column);
+                let col = self.operand(entity, &p.lhs_column);
                 match &p.rhs {
                     CmpRhs::Now => return None,
-                    CmpRhs::Column(c) => format!("{col} {} {}", sql_op(p.op), ident(c)),
+                    CmpRhs::Column(c) => {
+                        format!("{col} {} {}", sql_op(p.op), self.operand(entity, c))
+                    }
                     CmpRhs::IntLit(n) => format!("{col} {} {n}", sql_op(p.op)),
                     // `in` is the `or` of its equalities, and `null` / `present` ask `IS NULL`
                     // / `IS NOT NULL`, which `IN (.., NULL)` would read as `= NULL` (#374).
@@ -869,8 +973,9 @@ impl<'m> Script<'m> {
                         },
                         vs.iter().map(literal).collect::<Vec<_>>().join(", ")
                     ),
-                    CmpRhs::Value(EffectValue::Null) | CmpRhs::Value(EffectValue::Present) => {
-                        return self.compare(entity, &p.lhs_column, p.op, &p.rhs)
+                    CmpRhs::Value(v @ (EffectValue::Null | EffectValue::Present)) => {
+                        let null = (*v == EffectValue::Null) != (p.op == CmpOpModel::Ne);
+                        format!("{col} IS {}", if null { "NULL" } else { "NOT NULL" })
                     }
                     CmpRhs::Value(v) => format!("{col} {} {}", sql_op(p.op), literal(v)),
                 }
@@ -887,6 +992,67 @@ impl<'m> Script<'m> {
                 self.sql_logic(entity, b)?
             ),
         })
+    }
+}
+
+/// The digits after the point that SQLite keeps of a calculated amount whose column declares no
+/// scale: an amount below ten million has no error in them.
+pub(crate) const MOST_DERIVED_DIGITS: u32 = 8;
+
+/// The digits of a number that every 64-bit integer has room for.
+const MOST_INTEGER_DIGITS: u32 = 18;
+
+/// The places at which two operands of a sum with these places are added, and those of the sum.
+fn aligned(l: u32, r: u32) -> (u32, u32, u32) {
+    let places = l.max(r);
+    (places, places, places)
+}
+
+/// What puts half a unit that binary fractions make a little less over the half.
+const OVER_HALF: &str = "1.000000000000001";
+
+/// The most columns an expression may read once [`Script::operand`] has put others in it: each one
+/// that reads another twice doubles them.
+const MOST_INLINED: usize = 1000;
+
+/// The columns the expression of `name` reads once those of the derived columns stand in it.
+fn inlined_reads(entity: &Entity, name: &str) -> usize {
+    fn reads<'e>(entity: &'e Entity, name: &'e str, seen: &mut BTreeMap<&'e str, usize>) -> usize {
+        if let Some(known) = seen.get(name) {
+            return *known;
+        }
+        let column = entity.columns.iter().find(|c| c.name == name);
+        let total = match column.and_then(|c| c.derived_expr.as_ref()) {
+            Some(expr) => (columns_read(expr).into_iter())
+                .map(|c| reads(entity, c, seen))
+                .fold(0, usize::saturating_add),
+            None => 1,
+        };
+        seen.insert(name, total);
+        total
+    }
+    reads(entity, name, &mut BTreeMap::new())
+}
+
+/// The columns `expr` reads, once per place.
+pub(crate) fn columns_read(expr: &DerivedExpr) -> Vec<&str> {
+    match expr {
+        DerivedExpr::Arith(a) => ([&a.lhs, &a.rhs].into_iter())
+            .filter_map(|operand| match operand {
+                ArithOperand::Column(c) => Some(c.as_str()),
+                ArithOperand::Int(_) => None,
+            })
+            .collect(),
+        DerivedExpr::Logical(e) => (e.comparisons().into_iter())
+            .flat_map(|p| {
+                let rhs = match &p.rhs {
+                    CmpRhs::Column(c) => Some(c.as_str()),
+                    _ => None,
+                };
+                [Some(p.lhs_column.as_str()), rhs]
+            })
+            .flatten()
+            .collect(),
     }
 }
 
@@ -939,13 +1105,6 @@ fn literal(value: &EffectValue) -> String {
         EffectValue::Int(n) => n.to_string(),
         EffectValue::Null => "NULL".to_string(),
         EffectValue::Present => "NULL".to_string(),
-    }
-}
-
-fn operand(operand: &ArithOperand) -> String {
-    match operand {
-        ArithOperand::Column(c) => ident(c),
-        ArithOperand::Int(n) => n.to_string(),
     }
 }
 
@@ -1135,6 +1294,7 @@ fn string(value: &str) -> String {
 mod at_most_one;
 mod declared_index;
 mod no_overlap;
+mod nulls;
 mod query;
 mod reads;
 mod stores;

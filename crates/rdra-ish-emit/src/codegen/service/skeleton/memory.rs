@@ -2,8 +2,10 @@
 //! every store, and a `db` that is complete as it is first written. A transaction works on a
 //! copy of what is held, so one that fails leaves nothing.
 
-use super::super::super::ir::{DomainModel, Field, Scalar};
-use super::super::super::{go, rust as rs, snake, ts, writes};
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::super::super::ir::{DomainModel, EventDecl, EventField, Field, FieldType, Scalar};
+use super::super::super::{go, rust as rs, snake, string_literal, ts, type_ident, writes};
 use super::super::{name, EntityStore, Service};
 use super::{d, d_val, go_store, rs_head, ts_store, typed, Go, Rust, TypeScript};
 
@@ -15,7 +17,77 @@ fn counts(domain: &DomainModel, e: &EntityStore<'_>) -> bool {
     domain.id_repr(&e.port.key.ty) == Scalar::Int
 }
 
+/// The function of the generated file that gives every text of one value of `ty` the same text, for
+/// a type that has several.
+fn one_text(domain: &DomainModel, ty: &FieldType) -> Option<&'static str> {
+    match domain.scalar(ty)? {
+        Scalar::Money | Scalar::Decimal => Some("oneAmount"),
+        Scalar::DateTime => Some("oneInstant"),
+        _ => None,
+    }
+}
+
+/// The columns of the key `ty` that have such a function, each with it; the first is `None` for a
+/// key of one column.
+fn several_texts<'a>(domain: &'a DomainModel, ty: &str) -> Vec<(Option<&'a Field>, &'static str)> {
+    match domain.id_parts(ty) {
+        Some(parts) => (parts.iter())
+            .filter_map(|f| Some((Some(f), one_text(domain, &f.ty)?)))
+            .collect(),
+        None => (one_text(domain, &FieldType::Id(ty.to_string())).into_iter())
+            .map(|one| (None, one))
+            .collect(),
+    }
+}
+
+/// What the stores of the file call of [`one_text`].
+fn text_helpers<'t>(body: &str, helpers: [(&str, &'t str); 2]) -> Vec<&'t str> {
+    (helpers.into_iter())
+        .filter(|(name, _)| body.contains(name))
+        .map(|(_, text)| text)
+        .collect()
+}
+
+/// The entities with run marks whose key has several texts, each with its key type; and whether
+/// those are all that have marks.
+fn marked(domain: &DomainModel) -> (BTreeMap<&str, &str>, bool) {
+    let all: BTreeMap<&str, &str> = (domain.marks.iter())
+        .map(|m| (m.entity.as_str(), m.id_ty.as_str()))
+        .collect();
+    let count = all.len();
+    let several: BTreeMap<&str, &str> = (all.into_iter())
+        .filter(|(_, ty)| !several_texts(domain, ty).is_empty())
+        .collect();
+    let every = several.len() == count;
+    (several, every)
+}
+
+/// The events that hold a key with several texts.
+fn raised(domain: &DomainModel) -> Vec<&EventDecl> {
+    let several = |f: &EventField| !several_texts(domain, &f.id_ty).is_empty();
+    (domain.events.iter())
+        .filter(|e| e.fields.iter().any(several))
+        .collect()
+}
+
 impl TypeScript<'_> {
+    /// The key at `at` as the stores compare it.
+    fn memory_key(&self, ty: &str, at: &str) -> String {
+        let several = several_texts(self.domain, ty);
+        match several.as_slice() {
+            [] => at.to_string(),
+            [(None, one)] => format!("{one}({at})"),
+            parts => {
+                let parts = parts.iter().filter_map(|(f, one)| {
+                    let wire = &(*f)?.wire;
+                    let read = super::super::super::adapter::ts::access(at, wire);
+                    Some(format!("{}: {one}({read})", ts::property(wire)))
+                });
+                format!("{{ ...{at}, {} }}", parts.collect::<Vec<_>>().join(", "))
+            }
+        }
+    }
+
     pub(super) fn memory_stores(&self, service: &Service<'_>) -> String {
         let runs = self.domain.keeps_runs();
         let (marks, events) = (
@@ -83,15 +155,19 @@ impl TypeScript<'_> {
             out.push_str(&self.memory_store(e));
         }
         if runs {
+            let (mark_id, event_text) = (self.mark_id(), self.event_text());
+            out.extend(mark_id.as_deref().into_iter().chain(event_text.as_deref()));
             out.push_str(&format!(
                 "\nconst runStore = (tx: Tx): {}<never> => ({{\n",
                 self.name("RunStore")
             ));
             if marks {
-                out.push_str(TS_MARKS);
+                let id = mark_id.map_or("mark.id", |_| "markId(mark)");
+                out.push_str(&TS_MARKS.replace("@id", id));
             }
             if events {
-                out.push_str(TS_EVENTS);
+                let text = event_text.map_or("text", |_| "eventText");
+                out.push_str(&TS_EVENTS.replace("@text", text));
             }
             out.push_str("});\n");
         }
@@ -103,28 +179,109 @@ impl TypeScript<'_> {
             "\n/** An empty database in memory. Its transactions run one at a time. */\nexport const memoryDb = (): {}<never> & Readonly<{{ reset: () => Promise<void> }}> => {{\n  let held = empty();\n  let last: Promise<unknown> = Promise.resolve(); // the end of the last transaction\n  return {{\n    transaction: (body) => {{\n      const run = last.then(async () => {{\n        const tx = copy(held);\n        const out = await body(stores(tx));\n        if (out.ok) {{\n          held = tx;\n        }}\n        return out;\n      }});\n      last = run.catch(() => undefined);\n      return run;\n    }},\n    reset: async () => {{\n      last = last.then(() => {{\n        held = empty();\n      }});\n      await last;\n    }},\n  }};\n}};\n",
             self.name("Db")
         ));
+        for helper in text_helpers(
+            &out,
+            [("oneAmount(", TS_AMOUNT), ("oneInstant(", TS_INSTANT)],
+        ) {
+            out.insert_str(TS_TABLE.len(), helper);
+        }
         self.generated_file(GENERATED, &out)
+    }
+
+    /// `markId`: the id of a mark as the store compares it, where one has several texts.
+    fn mark_id(&self) -> Option<String> {
+        let (several, every) = marked(self.domain);
+        if several.is_empty() {
+            return None;
+        }
+        let cases: String = (several.iter())
+            .map(|(entity, ty)| {
+                format!(
+                    "    case {}:\n      return {};\n",
+                    string_literal(entity),
+                    self.memory_key(ty, "mark.id")
+                )
+            })
+            .collect();
+        let rest = if every {
+            ""
+        } else {
+            "    default:\n      return mark.id;\n"
+        };
+        Some(format!(
+            "\nconst markId = (mark: {}): unknown => {{\n  switch (mark.entity) {{\n{cases}{rest}  }}\n}};\n",
+            d(&writes::name(self.domain, "RunMark"))
+        ))
+    }
+
+    /// `eventText`: the text of an event as the store compares it, where an id has several.
+    fn event_text(&self) -> Option<String> {
+        let several = raised(self.domain);
+        if several.is_empty() {
+            return None;
+        }
+        let cases: String = (several.iter())
+            .map(|e| {
+                let ids: Vec<String> = (e.fields.iter())
+                    .filter(|f| !several_texts(self.domain, &f.id_ty).is_empty())
+                    .map(|f| {
+                        let at = super::super::super::adapter::ts::access("event", &f.name);
+                        format!(
+                            "{}: {}",
+                            ts::property(&f.name),
+                            self.memory_key(&f.id_ty, &at)
+                        )
+                    })
+                    .collect();
+                format!(
+                    "    case {}:\n      return text({{ ...event, {} }});\n",
+                    string_literal(&e.name),
+                    ids.join(", ")
+                )
+            })
+            .collect();
+        let rest = if several.len() == self.domain.events.len() {
+            ""
+        } else {
+            "    default:\n      return text(event);\n"
+        };
+        Some(format!(
+            "\nconst eventText = (event: {}): string => {{\n  switch (event.kind) {{\n{cases}{rest}  }}\n}};\n",
+            d(&writes::name(self.domain, "RaisedEvent"))
+        ))
     }
 
     fn memory_store(&self, e: &EntityStore<'_>) -> String {
         let row = d(&e.port.ty);
         let of = |place: &str, f: &Field| super::super::super::adapter::ts::access(place, &f.wire);
-        let key = ts::key_of(&e.port.key, |f| of("row", f));
+        let key = ts::key_of(&e.port.key, |f| {
+            let read = of("row", f);
+            one_text(self.domain, &f.ty)
+                .map_or_else(|| read.clone(), |one| format!("{one}({read})"))
+        });
+        let id = self.memory_key(&e.port.key.ty, "id");
         let key = if key.starts_with('{') {
             format!("({key})")
         } else {
             key
         };
         let mut out = format!(
-            "const {} = (t: MemoryTable<{row}>): {}<never> => ({{\n  load: async (id) => ok(t.rows.get(text(id)) ?? null),\n",
+            "const {} = (t: MemoryTable<{row}>): {}<never> => ({{\n  load: async (id) => ok(t.rows.get(text({id})) ?? null),\n",
             ts_store(Some(e)),
             d(&super::super::ts::store_name(self.domain, e))
         );
         for f in &e.finders {
+            let at = of("row", f);
+            let same = match one_text(self.domain, &f.ty) {
+                Some(one) if f.nullable => {
+                    format!("{at} !== null && {one}({at}) === {one}(value)")
+                }
+                Some(one) => format!("{one}({at}) === {one}(value)"),
+                None => format!("{at} === value"),
+            };
             out.push_str(&format!(
-                "  {}: async (value) => ok([...t.rows.values()].filter((row) => {} === value)),\n",
+                "  {}: async (value) => ok([...t.rows.values()].filter((row) => {same})),\n",
                 super::super::ts::finder(&f.wire),
-                of("row", f)
             ));
         }
         out.push_str(&format!(
@@ -155,7 +312,7 @@ impl TypeScript<'_> {
         }
         if e.delete {
             out.push_str(&format!(
-                "  delete: async (id{from}) => ok(remove(t, id, {still})),\n"
+                "  delete: async (id{from}) => ok(remove(t, {id}, {still})),\n"
             ));
         }
         out.push_str("});\n");
@@ -209,6 +366,23 @@ const insert = <Row>(t: MemoryTable<Row>, id: unknown, row: Row): boolean => {
 };
 "#;
 
+const TS_AMOUNT: &str = r#"
+/** One text for every text of a number: `1` and `1.00`. */
+const oneAmount = (value: string): string => {
+  const [, sign = "", whole = "", fraction = ""] = /^(-?)0*([0-9]*)\.?([0-9]*?)0*$/.exec(value) ?? [];
+  return whole === "" && fraction === "" ? "0" : `${sign}${whole}.${fraction}`;
+};
+"#;
+
+const TS_INSTANT: &str = r#"
+/** One text for every text of an instant, whatever its offset. */
+const oneInstant = (value: string): string => {
+  const [, minute = "", second = ":00", fraction = "", zone = ""] = /^(.{16})(:[0-9]{2})?(?:\.([0-9]*?)0*)?(Z|[+-].{5})$/.exec(value) ?? [];
+  const at = Date.parse(`${minute}${second}${zone}`);
+  return Number.isNaN(at) ? value : `${at}.${fraction}`;
+};
+"#;
+
 const TS_HIGHEST: &str = r#"
 /** The highest number that is or was an id. */
 const highest = <Row>(t: MemoryTable<Row>): number =>
@@ -245,7 +419,7 @@ const remove = <Row>(t: MemoryTable<Row>, id: unknown, still: (at: Row) => boole
 "#;
 
 const TS_MARKS: &str = r#"  writeMark: async ({ kind, mark, from }) => {
-    const key = text([mark.usecase, mark.entity, mark.id]);
+    const key = text([mark.usecase, mark.entity, @id]);
     if ((tx.marks.get(key)?.step ?? null) !== from) {
       return ok(false);
     }
@@ -263,7 +437,7 @@ const TS_EVENTS: &str = r#"  recordEvent: async (event) => {
     tx.events.push(event);
     return ok(undefined);
   },
-  hasEvent: async (event) => ok(tx.events.some((e) => text(e) === text(event))),
+  hasEvent: async (event) => ok(tx.events.some((e) => @text(e) === @text(event))),
   events: async () => ok(tx.events),
 "#;
 
@@ -320,16 +494,20 @@ impl Rust<'_> {
             let mut bodies = Vec::new();
             if marks {
                 let mark = d(&writes::name(self.domain, "RunMark"));
-                let arms: String = (writes::model(self.domain).marks.iter())
+                let cases = &writes::model(self.domain).marks;
+                let arms: String = (cases.iter())
                     .map(|m| {
-                        format!(
-                            "        {mark}::{} {{ id, .. }} => format!(\"{{id:?}}\"),\n",
-                            m.case
-                        )
+                        let of = |name: &str| format!("{mark}::{} {{ id: {name}, .. }}", m.case);
+                        format!("        ({}, {}) => a == b,\n", of("a"), of("b"))
                     })
                     .collect();
+                let rest = if cases.len() > 1 {
+                    "        _ => false,\n"
+                } else {
+                    ""
+                };
                 out.push_str(&format!(
-                    "\n/// What a mark is of: a use case has one mark on a row.\nfn place(mark: &{mark}) -> (&'static str, &'static str, String) {{\n    let id = match mark {{\n{arms}    }};\n    (mark.usecase(), mark.entity(), id)\n}}\n"
+                    "\n/// Whether the two are of one row and use case, which have one mark.\nfn same_place(a: &{mark}, b: &{mark}) -> bool {{\n    match (a, b) {{\n{arms}{rest}    }}\n}}\n"
                 ));
                 bodies.push(
                     RS_WRITE_MARK
@@ -643,11 +821,11 @@ const RS_WRITE_MARK: &str = r#"        let (put, mark, from) = match write {
             @MarkWrite::Delete { mark, from } => (false, mark, from),
         };
         let marks = &mut self.data.run_marks;
-        let at = marks.iter().find(|m| place(m) == place(mark));
+        let at = marks.iter().find(|m| same_place(m, mark));
         if at.map(@RunMark::step) != *from {
             return Ok(false);
         }
-        marks.retain(|m| place(m) != place(mark));
+        marks.retain(|m| !same_place(m, mark));
         if put {
             marks.push(mark.clone());
         }
@@ -657,6 +835,68 @@ const RS_WRITE_MARK: &str = r#"        let (put, mark, from) = match write {
 // ── Go ───────────────────────────────────────────────────────────────────────
 
 impl Go<'_> {
+    /// The key at `at` as the stores compare it.
+    fn memory_key(&self, ty: &str, at: &str) -> String {
+        let several = several_texts(self.domain, ty);
+        match (self.domain.id_parts(ty), several.as_slice()) {
+            (_, []) => at.to_string(),
+            (Some(parts), _) => {
+                let parts = parts.iter().map(|f| {
+                    let read = format!("{at}.{}", f.pascal);
+                    let one = one_text(self.domain, &f.ty);
+                    let read = one.map_or_else(|| read.clone(), |one| format!("{one}({read})"));
+                    format!("{}: {read}", f.pascal)
+                });
+                format!("{}{{{}}}", d(ty), parts.collect::<Vec<_>>().join(", "))
+            }
+            (None, [(_, one), ..]) => format!("{one}({at})"),
+        }
+    }
+
+    /// `markId` and `eventKey`, as TypeScript's `mark_id` and `event_text`.
+    fn mark_id(&self) -> Option<String> {
+        let (several, _) = marked(self.domain);
+        if several.is_empty() {
+            return None;
+        }
+        let cases: String = (several.values().collect::<BTreeSet<_>>().into_iter())
+            .map(|ty| {
+                format!(
+                    "\tcase {}:\n\t\treturn {}\n",
+                    d(ty),
+                    self.memory_key(ty, "id")
+                )
+            })
+            .collect();
+        let id = d(&writes::name(self.domain, "StoredId"));
+        Some(format!(
+            "\n// markId returns id with one text for every text of its value.\nfunc markId(id {id}) {id} {{\n\tswitch id := id.(type) {{\n{cases}\t}}\n\treturn id\n}}\n"
+        ))
+    }
+
+    fn event_key(&self) -> Option<String> {
+        let several = raised(self.domain);
+        if several.is_empty() {
+            return None;
+        }
+        let cases: String = (several.iter())
+            .map(|e| {
+                let ids: String = (e.fields.iter())
+                    .filter(|f| !several_texts(self.domain, &f.id_ty).is_empty())
+                    .map(|f| {
+                        let at = format!("e.{}", type_ident(&f.name));
+                        format!("\t\t{at} = {}\n", self.memory_key(&f.id_ty, &at))
+                    })
+                    .collect();
+                format!("\tcase {}:\n{ids}\t\treturn e\n", d(&e.name))
+            })
+            .collect();
+        let event = d(&writes::name(self.domain, "RaisedEvent"));
+        Some(format!(
+            "\n// eventKey returns e with one text for every text of an id.\nfunc eventKey(e {event}) {event} {{\n\tswitch e := e.(type) {{\n{cases}\t}}\n\treturn e\n}}\n"
+        ))
+    }
+
     pub(super) fn memory_stores(&self, service: &Service<'_>) -> String {
         let cx = super::super::go::cx(self.domain).expect("a skeleton is of a service");
         let runs = self.domain.keeps_runs();
@@ -724,6 +964,8 @@ impl Go<'_> {
         if runs {
             let mark = d(&writes::name(self.domain, "RunMark"));
             let event = d(&writes::name(self.domain, "RaisedEvent"));
+            let (mark_id, event_key) = (self.mark_id(), self.event_key());
+            out.extend(mark_id.as_deref().into_iter().chain(event_key.as_deref()));
             let mut bodies = Vec::new();
             let (mut fields, mut copied) = (String::new(), Vec::new());
             let both = !self.domain.marks.is_empty() && !self.domain.events.is_empty();
@@ -733,14 +975,25 @@ impl Go<'_> {
                     if both { " " } else { "" }
                 ));
                 copied.push("slices.Clone(r.marks)");
-                bodies.push(GO_WRITE_MARK.replace("@RunMark", &mark));
+                let same = match &mark_id {
+                    Some(_) => "markId(m.Id) == markId(w.Mark.Id)",
+                    None => "m.Id == w.Mark.Id",
+                };
+                bodies.push(
+                    GO_WRITE_MARK
+                        .replace("@RunMark", &mark)
+                        .replace("@same", same),
+                );
                 bodies.push("\treturn r.marks, nil\n".to_string());
             }
             if !self.domain.events.is_empty() {
                 fields.push_str(&format!("\tevents []{event}\n"));
                 copied.push("slices.Clone(r.events)");
                 bodies.push("\tr.events = append(r.events, e)\n\treturn nil\n".to_string());
-                bodies.push("\treturn slices.Contains(r.events, e), nil\n".to_string());
+                bodies.push(match &event_key {
+                    Some(_) => format!("\treturn slices.ContainsFunc(r.events, func(at {event}) bool {{\n\t\treturn eventKey(at) == eventKey(e)\n\t}}), nil\n"),
+                    None => "\treturn slices.Contains(r.events, e), nil\n".to_string(),
+                });
                 bodies.push("\treturn r.events, nil\n".to_string());
             }
             out.push_str(&format!(
@@ -756,13 +1009,27 @@ impl Go<'_> {
         if (service.entities.iter()).any(|e| e.numbers && !counts(self.domain, e)) {
             std.push("strconv");
         }
+        let helpers = [("oneAmount(", GO_AMOUNT), ("oneInstant(", GO_INSTANT)];
+        for helper in text_helpers(&out, helpers) {
+            std.push(if helper == GO_AMOUNT {
+                "strings"
+            } else {
+                "time"
+            });
+            out.insert_str(GO_TABLE.len(), helper);
+        }
         std.sort_unstable();
         self.file_with(GENERATED, &std, &out)
     }
 
     /// The bodies of the store of `e`, in the order of `Cx::store_members`.
     fn memory_store(&self, e: &EntityStore<'_>) -> Vec<String> {
-        let key = go::key_of(&e.port.key, |f| format!("row.{}", f.pascal));
+        let key = go::key_of(&e.port.key, |f| {
+            let read = format!("row.{}", f.pascal);
+            one_text(self.domain, &f.ty)
+                .map_or_else(|| read.clone(), |one| format!("{one}({read})"))
+        });
+        let id = self.memory_key(&e.port.key.ty, "id");
         let key = if key.contains('{') {
             d_first(&key)
         } else {
@@ -770,12 +1037,18 @@ impl Go<'_> {
         };
         let row = d(&e.port.ty);
         let any = format!("func({row}) bool {{\n\t\treturn true\n\t}}");
-        let mut out = vec!["\treturn s.rows.load(id), nil\n".to_string()];
+        let mut out = vec![format!("\treturn s.rows.load({id}), nil\n")];
         for f in &e.finders {
+            let one = |at: String| match one_text(self.domain, &f.ty) {
+                Some(one) => format!("{one}({at})"),
+                None => at,
+            };
+            let value = one("value".to_string());
             let same = if f.nullable {
-                format!("row.{0} != nil && *row.{0} == value", f.pascal)
+                let at = one(format!("*row.{}", f.pascal));
+                format!("row.{} != nil && {at} == {value}", f.pascal)
             } else {
-                format!("row.{} == value", f.pascal)
+                format!("{} == {value}", one(format!("row.{}", f.pascal)))
             };
             out.push(format!(
                 "\treturn s.rows.where(func(row {row}) bool {{\n\t\treturn {same}\n\t}}), nil\n"
@@ -814,7 +1087,7 @@ impl Go<'_> {
             ));
         }
         if e.delete {
-            out.push(format!("\treturn s.rows.delete(id, {still}), nil\n"));
+            out.push(format!("\treturn s.rows.delete({id}, {still}), nil\n"));
         }
         out
     }
@@ -977,8 +1250,39 @@ func (d Database) Reset(context.Context) error {
 }
 "#;
 
+const GO_AMOUNT: &str = r#"
+// oneAmount returns one text for every text of a number: 1 and 1.00.
+func oneAmount[T ~string](value T) T {
+	digits, negative := strings.CutPrefix(string(value), "-")
+	whole, fraction, _ := strings.Cut(digits, ".")
+	whole, fraction = strings.TrimLeft(whole, "0"), strings.TrimRight(fraction, "0")
+	switch {
+	case whole == "" && fraction == "":
+		return "0"
+	case negative:
+		return T("-" + whole + "." + fraction)
+	}
+	return T(whole + "." + fraction)
+}
+"#;
+
+const GO_INSTANT: &str = r#"
+// oneInstant returns one text for every text of an instant, whatever its offset.
+func oneInstant[T ~string](value T) T {
+	text := string(value)
+	if len(text) > 16 && text[16] != ':' {
+		text = text[:16] + ":00" + text[16:]
+	}
+	at, err := time.Parse(time.RFC3339Nano, text)
+	if err != nil {
+		return value
+	}
+	return T(at.UTC().Format(time.RFC3339Nano))
+}
+"#;
+
 const GO_WRITE_MARK: &str = r#"	at := slices.IndexFunc(r.marks, func(m @RunMark) bool {
-		return m.UseCase == w.Mark.UseCase && m.Entity == w.Mark.Entity && m.Id == w.Mark.Id
+		return m.UseCase == w.Mark.UseCase && m.Entity == w.Mark.Entity && @same
 	})
 	step := 0
 	if at >= 0 {

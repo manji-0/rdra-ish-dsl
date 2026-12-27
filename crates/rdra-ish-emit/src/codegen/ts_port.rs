@@ -369,7 +369,7 @@ pub(super) fn probe_traces(path: &str) -> Vec<String> {
         "  exitCode: number | undefined;".to_string(),
         "  readonly env: { readonly [name: string]: string | undefined };".to_string(),
         "  readonly getBuiltinModule: ((id: \"node:fs\") => Readonly<{ createReadStream: (path: string) => unknown }>) &".to_string(),
-        "    ((id: \"node:readline\") => Readonly<{ createInterface: (options: Readonly<{ input: unknown; crlfDelay: number }>) => AsyncIterable<string> }>);".to_string(),
+        "    ((id: \"node:readline\") => Readonly<{ createInterface: (options: Readonly<{ input: unknown; crlfDelay: number }>) => globalThis.AsyncIterable<string> }>);".to_string(),
         "};".to_string(),
         "declare const console: Readonly<{ log: (line: string) => void; error: (line: string) => void }>;".to_string(),
         format!(
@@ -377,7 +377,7 @@ pub(super) fn probe_traces(path: &str) -> Vec<String> {
             string_literal(TRACES_ENV),
             string_literal(path)
         ),
-        "const traces = (): AsyncIterable<string> =>".to_string(),
+        "const traces = (): globalThis.AsyncIterable<string> =>".to_string(),
         "  process.getBuiltinModule(\"node:readline\").createInterface({ input: process.getBuiltinModule(\"node:fs\").createReadStream(tracesPath), crlfDelay: Infinity });".to_string(),
     ]
 }
@@ -387,7 +387,8 @@ fn doc1_indent(line: &str) -> String {
 }
 
 /// The contracts, and with `--conformance` the port and the harness.
-pub(super) fn print_port(domain: &DomainModel, out: &mut String) {
+/// `skeletons`: with the service layer, whose check of the stores reads decimals too.
+pub(super) fn print_port(domain: &DomainModel, skeletons: bool, out: &mut String) {
     let Some(port) = &domain.port else {
         return;
     };
@@ -404,7 +405,10 @@ pub(super) fn print_port(domain: &DomainModel, out: &mut String) {
     print_seed_rows(domain, port, &mut p);
     print_abstraction(domain, port, &mut p);
 
-    // Only the readers a call or a row uses, for `noUnusedLocals`.
+    // Only what a call, a row or the check of the stores uses, for `noUnusedLocals`.
+    if p.contains("$confDecimal(") || (skeletons && super::service::checks_decimals(domain)) {
+        p.push_str(CONF_DECIMAL);
+    }
     for (name, text) in CONF_READERS {
         if p.contains(name) {
             p.push_str(text);
@@ -519,7 +523,7 @@ fn print_conform(port: &PortDecl, fields: &[(String, String)], p: &mut String) {
  * difference. `traces` is the file's text, or a function that reads its lines (a file too large
  * for one string: `readline` over `createReadStream`).
  */
-export async function conform(newPort: () => ConformancePort, traces: string | (() => AsyncIterable<string>)): Promise<Result<ConformanceReport, string>> {{
+export async function conform(newPort: () => ConformancePort, traces: string | (() => globalThis.AsyncIterable<string>)): Promise<Result<ConformanceReport, string>> {{
   const stale: Result<never, string> = {{ ok: false, error: "not a traces file of this version: generate the code and the traces again" }};
   const states = new Map<string, string[]>();
   let defining: string[] | null = null;
@@ -820,6 +824,7 @@ function $confTry<T>(f: () => Promise<Result<T, unknown>>): Promise<Result<T, un
         }
     }
     p.push_str("async function $confPrepare(port: ConformancePort, call: readonly string[]): Promise<Result<Result<$ConfWrite, unknown>, string>> {\n");
+    let from = p.len();
     p.push_str("  const [action, ...values] = call;\n  switch (action) {\n");
     for (k, m) in port.methods.iter().enumerate() {
         p.push_str(&format!("    case {}: {{\n", string_literal(&m.action)));
@@ -881,6 +886,11 @@ function $confTry<T>(f: () => Promise<Result<T, unknown>>): Promise<Result<T, un
         ));
     }
     p.push_str("    default:\n      return { ok: false, error: `no use case ${action ?? \"\"} in this port` };\n  }\n}\n\n");
+    // No use case may take a value.
+    if !p[from..].contains("(values, ") {
+        let text = p[from..].replacen("[action, ...values]", "[action]", 1);
+        p.replace_range(from.., &text);
+    }
 
     p.push_str("function $confCommit(port: ConformancePort, w: $ConfWrite): Promise<Result<void, unknown>> {\n  const action = w.action;\n  switch (action) {\n");
     for m in &port.methods {
@@ -917,18 +927,36 @@ fn print_seed_rows(domain: &DomainModel, port: &PortDecl, p: &mut String) {
     p.push_str("    default:\n      return { ok: false, error: `no entity ${entity ?? \"\"} in this port` };\n  }\n}\n\n");
 }
 
-/// The id of type `id_ty` at `place`, in a template literal: a key over several columns is its
-/// columns, joined by `,`.
-pub(super) fn id_text(domain: &DomainModel, id_ty: &str, place: &str) -> String {
+/// The id of type `id_ty` at `place`, in a template literal, as the harness compares it: a key over
+/// several columns is its columns, joined by `,`, and a decimal number has no zeros that do not count.
+fn compared_id(domain: &DomainModel, id_ty: &str, place: &str) -> String {
     match domain.id_parts(id_ty) {
         Some(parts) => parts
             .iter()
-            .map(|f| format!("${{{place}.{}}}", property(&f.wire)))
+            .map(|f| {
+                let place = format!("{place}.{}", property(&f.wire));
+                format!("${{{}}}", compared(domain, &f.ty, place))
+            })
             .collect::<Vec<_>>()
             .join(","),
-        None => format!("${{{place}}}"),
+        None => format!(
+            "${{{}}}",
+            compared(domain, &FieldType::Id(id_ty.to_string()), place.to_string())
+        ),
     }
 }
+
+/// The value at `place` as the harness compares it.
+fn compared(domain: &DomainModel, ty: &FieldType, place: String) -> String {
+    if domain.is_decimal(ty) {
+        format!("$confDecimal({place})")
+    } else {
+        place
+    }
+}
+
+/// `$confDecimal`, which the abstraction and the check of the stores read a decimal by.
+pub(super) const CONF_DECIMAL: &str = "/** The text of a number without the zeros that do not count: a database may give `1` back as `1.00`. */\nconst $confDecimal = (text: string | null): string | null => (text?.includes(\".\") ? text.replace(/\\.?0+$/, \"\") : text);\n\n";
 
 /// `$confAbstract`: the store as the traces spell a state.
 pub(super) fn print_abstraction(domain: &DomainModel, port: &PortDecl, p: &mut String) {
@@ -947,11 +975,18 @@ pub(super) fn print_abstraction(domain: &DomainModel, port: &PortDecl, p: &mut S
             .key
             .parts
             .iter()
-            .map(|f| format!("${{row.{}}}", property(&f.wire)))
+            .map(|f| {
+                let place = format!("row.{}", property(&f.wire));
+                format!("${{{}}}", compared(domain, &f.ty, place))
+            })
             .collect();
         let mut line = format!("{} {}", e.entity, id.join(","));
         for (field, how) in &e.tracked {
-            line.push_str(&format!(" {}=${{{}}}", field.wire, abstracted(field, *how)));
+            line.push_str(&format!(
+                " {}=${{{}}}",
+                field.wire,
+                abstracted(domain, field, *how)
+            ));
         }
         p.push_str(&format!(
             "  for (const row of s.{}) {{\n    out.push(`{}`);\n  }}\n",
@@ -965,7 +1000,7 @@ pub(super) fn print_abstraction(domain: &DomainModel, port: &PortDecl, p: &mut S
             property(&r.field),
             r.usecase,
             r.entity,
-            id_text(domain, &r.id_ty, "m.id")
+            compared_id(domain, &r.id_ty, "m.id")
         ));
     }
     for ev in &port.events {
@@ -982,7 +1017,7 @@ pub(super) fn print_abstraction(domain: &DomainModel, port: &PortDecl, p: &mut S
                 "    out.push(`raised {} {} {}`);\n",
                 ev.ty,
                 field.entity,
-                id_text(
+                compared_id(
                     domain,
                     &field.id_ty,
                     &format!("ev.{}", property(&field.name))
@@ -1092,12 +1127,13 @@ fn reader(domain: &DomainModel, ty: &FieldType, nullable: bool) -> String {
 }
 
 /// The tracked column `field` of `row`, abstracted as the model holds it.
-fn abstracted(field: &Field, how: Track) -> String {
+fn abstracted(domain: &DomainModel, field: &Field, how: Track) -> String {
     let place = format!("row.{}", property(&field.wire));
+    let value = compared(domain, &field.ty, place.clone());
     match (how, field.nullable) {
         (Track::Presence, true) => format!("{place} === null ? \"~\" : \"+\""),
         (Track::Presence, false) => "\"+\"".to_string(),
-        (Track::Exact, true) => format!("{place} === null ? \"~\" : {place}"),
-        (Track::Exact, false) => place,
+        (Track::Exact, true) => format!("{place} === null ? \"~\" : {value}"),
+        (Track::Exact, false) => value,
     }
 }

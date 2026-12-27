@@ -167,7 +167,7 @@ impl Rust<'_> {
     ) -> (String, Vec<Skeleton>) {
         let cx = super::super::rust::cx(self.domain).expect("a skeleton is of a service");
         let dialect = tables.dialect;
-        let own = Own::new(self.domain, service);
+        let own = Own::new(self.domain, service, tables);
         let mut stores: Vec<(&EntityStore<'_>, Statements)> = (service.entities.iter())
             .map(|e| (e, statements(self.domain, tables, &own, e, Wire::Sqlx)))
             .collect();
@@ -635,11 +635,16 @@ impl Values<'_> {
                 format!("{at}.as_deref()")
             }
             _ => {
-                let get = if id { "get" } else { "as_str" };
+                let text = match (id, self.scalar(ty)) {
+                    (false, _) => "as_str()",
+                    (true, Scalar::String) => "get()",
+                    // The id holds a date, a time or a decimal number.
+                    (true, _) => "get().as_str()",
+                };
                 if nullable {
-                    format!("{at}.as_ref().map(|v| v.{get}())")
+                    format!("{at}.as_ref().map(|v| v.{text})")
                 } else {
-                    format!("{at}.{get}()")
+                    format!("{at}.{text}")
                 }
             }
         }
@@ -795,6 +800,10 @@ const RS_UTC: &str = r#"
 /// A time as a text column holds it, so that the texts sort as the times do: in UTC, with six
 /// digits of the second's fraction.
 fn utc(text: &str) -> String {
+    // `09:00Z` leaves the seconds out.
+    let seconds = if text.get(16..17) == Some(":") { "" } else { ":00" };
+    let (minutes, rest) = text.split_at_checked(16).unwrap_or((text, ""));
+    let text = [minutes, seconds, rest].concat();
     let num = |from: usize, to: usize| -> i64 {
         text.get(from..to).and_then(|t| t.parse().ok()).unwrap_or(0)
     };

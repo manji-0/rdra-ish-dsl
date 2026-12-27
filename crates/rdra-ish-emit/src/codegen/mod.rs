@@ -656,14 +656,29 @@ pub fn derived_names(lang: Lang, domain: &DomainModel) -> Vec<DerivedName> {
     // The commit part's types and helper, in every language.
     names.extend(writes::derived_names());
     names.extend(service::derived_names(domain));
+    if lang == Lang::Rust {
+        names.extend(service::check_names(domain));
+    }
     names
 }
 
 fn lang_derived_names(lang: Lang, domain: &DomainModel) -> Vec<DerivedName> {
     match lang {
-        // Every name the Rust output declares in the module scope is a field of the IR:
-        // the Rust printer derives none.
-        Lang::Rust => Vec::new(),
+        // Every name the Rust output declares in the module scope is a field of the IR. A type
+        // parameter hides a type of the model.
+        Lang::Rust => {
+            let of = |(key, name, of): (&str, &str, &str)| DerivedName {
+                key: key.to_string(),
+                name: name.to_string(),
+                by: format!("the type parameter for the {of}"),
+            };
+            let params = [
+                (rust_port::PORT_PARAM, "P", "port"),
+                (rust_port::SERVICE_PARAM, "T", "service"),
+                (service::RUST_DB, "D", "database"),
+            ];
+            params.map(of).into()
+        }
         Lang::Go => go::derived_names(domain),
         // The boundary parser of each row type, `parse<Row>`, claimed in PascalCase as the
         // functions are (the printer writes it in camelCase).
@@ -673,12 +688,18 @@ fn lang_derived_names(lang: Lang, domain: &DomainModel) -> Vec<DerivedName> {
                 .iter()
                 .map(|r| r.stored().0.as_str())
                 .chain(domain.sums.iter().map(|s| s.row.as_str()));
-            rows.map(|row| DerivedName {
+            let parsers = rows.map(|row| DerivedName {
                 key: format!("ts:parse:{row}"),
                 name: format!("Parse{row}"),
                 by: format!("the parser of {row}"),
-            })
-            .collect()
+            });
+            // A type parameter hides a type of the model in the functions that have it.
+            let refusal = DerivedName {
+                key: service::TS_REFUSAL.to_string(),
+                name: "F".to_string(),
+                by: "the type parameter for what an `allow` refuses with".to_string(),
+            };
+            parsers.chain([refusal]).collect()
         }
     }
 }
@@ -919,7 +940,7 @@ pub fn build_for(
     if let Some(run) = refine {
         let built =
             rdra_ish_core::lifecycle::TransitionSystem::build_for_code(model, run.bounds.clone());
-        actions::add_functions(model, &built.ts, &mut domain, &mut names, site)?;
+        actions::add_functions(model, &built.ts, &mut domain, &mut names, lang, site)?;
         validators::add_validators(&built.ts, &mut domain, &mut names, site)?;
         domain.candidates = states::candidates(model, &domain.sums, run);
         // The port's contracts are printed with or without the harness, so the probe has
@@ -1292,6 +1313,8 @@ fn field(column: &ModelColumn, ty: FieldType) -> Field {
         doc,
         mark: column.sensitivity,
         wrapped: false,
+        detail: column.detail,
+        derived: column.derived_expr.clone().map(Box::new),
     }
 }
 

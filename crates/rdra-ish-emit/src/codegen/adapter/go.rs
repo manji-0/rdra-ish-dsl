@@ -188,10 +188,7 @@ fn print_state(a: &Adapter, out: &mut String) {
         ]));
     }
     for r in &a.runs {
-        lines.push(Line::Cells(vec![
-            format!("{}s", r.name),
-            format!("[]{}", r.name),
-        ]));
+        lines.push(Line::Cells(vec![r.plural.clone(), format!("[]{}", r.name)]));
     }
     for ev in &a.events {
         if ev.field.is_some() {
@@ -767,8 +764,8 @@ fn print_abstraction(ad: &Adapter, out: &mut String) {
     }
     for r in &ad.runs {
         out.push_str(&format!(
-            "\tfor _, m := range s.{}s {{\n\t\tout = append(out, fmt.Sprintf({}, m.Id, m.Step))\n\t}}\n",
-            r.name,
+            "\tfor _, m := range s.{} {{\n\t\tout = append(out, fmt.Sprintf({}, m.Id, m.Step))\n\t}}\n",
+            r.plural,
             string_literal(&format!("mark {} {} %v %d", r.usecase, r.entity))
         ));
     }
