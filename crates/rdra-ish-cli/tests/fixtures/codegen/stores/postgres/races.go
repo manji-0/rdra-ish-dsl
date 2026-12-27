@@ -1,5 +1,6 @@
 // Pairs of calls on PostgreSQL, the second begun while the first holds its transaction open: each
-// line says what the two returned, in the order they ended.
+// line says what the two returned, the second before the first where it ended while the first held
+// its transaction, so it did not wait.
 package main
 
 import (
@@ -38,21 +39,25 @@ func kind(err error) string {
 // race runs first, which calls its argument once it has loaded its rows, and then second beside
 // it. The first goes on when the second has ended, or waits for a lock.
 func race(first func(loaded func()) string, second func() string) {
-	ended := make(chan string, 2)
-	done := make(chan struct{})
-	go func() {
-		ended <- "first " + first(func() {
-			go func() {
-				ended <- "second " + second()
-				close(done)
-			}()
-			select {
-			case <-done:
-			case <-time.After(500 * time.Millisecond):
-			}
-		})
-	}()
-	fmt.Printf("%s, %s\n", <-ended, <-ended)
+	ended := make(chan string, 1)
+	overtaken := false
+	said := "first " + first(func() {
+		done := make(chan struct{})
+		go func() {
+			ended <- "second " + second()
+			close(done)
+		}()
+		select {
+		case <-done:
+			overtaken = true
+		case <-time.After(500 * time.Millisecond):
+		}
+	})
+	if overtaken {
+		fmt.Printf("%s, %s\n", <-ended, said)
+	} else {
+		fmt.Printf("%s, %s\n", said, <-ended)
+	}
 }
 
 func main() {

@@ -372,7 +372,7 @@ fn print_ids(domain: &DomainModel, port: &PortDecl, out: &mut String) {
     out.push_str("/** The id of a row of `entity`, as the traces spell it: a key over several columns is its columns, joined by `,`. */\n");
     if names.is_empty() {
         out.push_str(
-            "function $idText(_entity: string, id: unknown): string {\n  return String(id);\n}\n\n",
+            "function $idText(_entity: string, id: unknown): string {\n  return globalThis.String(id);\n}\n\n",
         );
         return;
     }
@@ -385,17 +385,17 @@ fn print_ids(domain: &DomainModel, port: &PortDecl, out: &mut String) {
                 .collect();
             let fields: Vec<String> = parts
                 .iter()
-                .map(|f| format!("${{String(id[{}])}}", string_literal(&f.wire)))
+                .map(|f| format!("${{globalThis.String(id[{}])}}", string_literal(&f.wire)))
                 .collect();
             out.push_str(&format!(
-                "    case {}:\n      if (typeof id === \"object\" && id !== null && {}) {{\n        return `{}`;\n      }}\n      return String(id);\n",
+                "    case {}:\n      if (typeof id === \"object\" && id !== null && {}) {{\n        return `{}`;\n      }}\n      return globalThis.String(id);\n",
                 string_literal(&e.entity),
                 checks.join(" && "),
                 fields.join(","),
             ));
         }
     }
-    out.push_str("    default:\n      return String(id);\n  }\n}\n\n");
+    out.push_str("    default:\n      return globalThis.String(id);\n  }\n}\n\n");
 }
 
 /// `ModelPort`: every member of the port over an in-memory store, each call the core's.
@@ -1057,7 +1057,7 @@ fn id_value(domain: &DomainModel, id_ty: &str, text: &str) -> String {
         return format!("{{ {} }}", parts.join(", "));
     }
     if domain.id_repr(id_ty) == Scalar::Int {
-        format!("$ok(d.{id_ty}.parse(Number({text})))")
+        format!("$ok(d.{id_ty}.parse(globalThis.Number({text})))")
     } else {
         format!("$ok(d.{id_ty}.parse({text}))")
     }
@@ -1072,7 +1072,7 @@ fn input_value(
     text: &str,
 ) -> String {
     let read = match ty {
-        FieldType::Scalar(Scalar::Int) => format!("Number({text})"),
+        FieldType::Scalar(Scalar::Int) => format!("globalThis.Number({text})"),
         FieldType::Scalar(Scalar::Bool) => format!("{text} === \"true\""),
         FieldType::Scalar(Scalar::String) => text.to_string(),
         FieldType::Scalar(s) => format!("$ok(d.{}.parse({text}))", s.name()),
@@ -1260,10 +1260,10 @@ const $v = (v: readonly string[], i: number): string => v[i] ?? "";
 export const $part = (id: string, i: number): string => id.split(",")[i] ?? "";
 
 /** The ids of the rows of the entity at `band` in `slots` slots: `band + 1 ..`. */
-const $slots = (band: number, slots: number): readonly string[] => $memo(`s ${band} ${slots}`, () => globalThis.Array.from({ length: slots }, (_, i) => String(band + i + 1)));
+const $slots = (band: number, slots: number): readonly string[] => $memo(`s ${band} ${slots}`, () => globalThis.Array.from({ length: slots }, (_, i) => globalThis.String(band + i + 1)));
 
 /** The ids a call can name for a row it loads: the slots, and one no row has. */
-const $id = (band: number, slots: number): readonly string[] => $memo(`i ${band} ${slots}`, () => [...$slots(band, slots), String(ABSENT)]);
+const $id = (band: number, slots: number): readonly string[] => $memo(`i ${band} ${slots}`, () => [...$slots(band, slots), globalThis.String(ABSENT)]);
 
 /** The ids of a key over several columns: every combination of its columns' values, and `absent`, which no row has. */
 export const $keys = (parts: readonly (readonly string[])[], ...absent: readonly string[]): readonly string[] =>
@@ -2062,7 +2062,7 @@ export async function pbt(newPort: () => d.ConformancePort, lines: readonly stri
   let refusals = 0;
   let interleavings = 0;
   const envSeed = process.env["RDRA_PBT_SEED"];
-  const seed = opts.seed ?? (envSeed === undefined || envSeed === "" ? globalThis.Date.now() ^ (globalThis.Math.random() * 0x100000000) : Number(envSeed));
+  const seed = opts.seed ?? (envSeed === undefined || envSeed === "" ? globalThis.Date.now() ^ (globalThis.Math.random() * 0x100000000) : globalThis.Number(envSeed));
   const exhaustive = opts.skipTraces === true ? self : await d.conform(newPort, text);
   if (!exhaustive.ok) {
     const coverage: PbtCoverage = { ran: [], never: [], refusals, interleavings };
@@ -2077,7 +2077,7 @@ export async function pbt(newPort: () => d.ConformancePort, lines: readonly stri
       throw new globalThis.Error(checked.failure);
     }
   });
-  const runs = opts.numRuns ?? Number(process.env["RDRA_PBT_RUNS"] ?? "200");
+  const runs = opts.numRuns ?? globalThis.Number(process.env["RDRA_PBT_RUNS"] ?? "200");
   // fast-check 5 has no `fc.check`: a plugin, which 4.11 and later take, is given the same details.
   const reports: fc.RunDetails<[[Seed, Step[]]]>[] = [];
   let thrown: unknown;
@@ -2108,7 +2108,7 @@ export async function pbt(newPort: () => d.ConformancePort, lines: readonly stri
   const [[start, steps]] = out.counterexample;
   const counterexample = await traces(start, steps, slots);
   const replay = `${REPLAY} <<'RDRA_CASE'\n${counterexample}RDRA_CASE`;
-  const failure = out.errorInstance instanceof globalThis.Error ? out.errorInstance.message : String(out.errorInstance);
+  const failure = out.errorInstance instanceof globalThis.Error ? out.errorInstance.message : globalThis.String(out.errorInstance);
   $stderr(`rdra-ish pbt: a generated case fails (seed ${seed}): ${failure}\nTo see whether the service or the generated core is wrong, replay it through the model:\n${replay}`);
   return { traces: exhaustive.value, runs: out.numRuns, seeds: all.length, coverage, failure, counterexample, replay, shrinks: out.numShrinks, seed };
 }

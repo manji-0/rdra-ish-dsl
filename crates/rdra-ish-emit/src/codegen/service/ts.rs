@@ -9,7 +9,8 @@ use super::super::ts::{
 use super::super::ts_port::{method_names, params};
 use super::super::{camel, string_literal, type_ident, writes};
 use super::{
-    name, sample_rows, tag_enum, ActionPlan, EntityStore, From, Member, MoreRows, Service, Source,
+    checks_decimals, is_decimal, name, sample_rows, tag_enum, ActionPlan, EntityStore, From,
+    Member, MoreRows, Service, Source,
 };
 
 /// The member of `Stores` for `entity`.
@@ -72,7 +73,7 @@ pub(in crate::codegen) fn print(domain: &DomainModel, out: &mut String) {
 }
 
 pub(super) fn store_name(domain: &DomainModel, e: &EntityStore<'_>) -> String {
-    name(domain, &format!("{}Store", type_ident(&e.port.entity)))
+    super::store_name(domain, e)
 }
 
 /// The parameter that names the state a written row must still be in, `from: <Enum>`.
@@ -355,7 +356,7 @@ fn loader(ty: &str, writes: bool) -> String {
 fn print_loader(e: &EntityStore<'_>, ty: &str, writes: bool, stores: &str, out: &mut String) {
     let (id, entity) = (&e.port.key.ty, &e.port.entity);
     let text = if e.port.key.column().is_some() {
-        "String(id)".to_string()
+        "globalThis.String(id)".to_string()
     } else {
         format!("{id}.key(id)")
     };
@@ -1050,6 +1051,9 @@ fn print_check(domain: &DomainModel, service: &Service<'_>, out: &mut String) {
             .replace("@Stores", &stores)
             .replace("@check", &check),
     );
+    if checks_decimals(domain, service) {
+        out.push_str("/** The text of a number without the zeros that do not count: a database may give `1` back as `1.00`. */\nconst $checkedDecimal = (text: string | null): string | null => (text?.includes(\".\") ? text.replace(/\\.?0+$/, \"\") : text);\n\n");
+    }
     out.push_str(&doc(
         &[
             "Tries every store by itself on an emptied `db`: each column comes back as it was stored,".to_string(),
@@ -1082,7 +1086,14 @@ fn print_check(domain: &DomainModel, service: &Service<'_>, out: &mut String) {
         let at = format!("s.{}", member(&e.port.entity));
         let key = &e.port.key;
         let columns: Vec<String> = (e.port.columns.iter())
-            .map(|c| format!("r.{}", property(&c.wire)))
+            .map(|c| {
+                let at = format!("r.{}", property(&c.wire));
+                if is_decimal(domain, c) {
+                    format!("$checkedDecimal({at})")
+                } else {
+                    at
+                }
+            })
             .collect();
         let rekey: Vec<String> = (key.parts.iter())
             .map(|f| format!("{0}: k.{0}", property(&f.wire)))
@@ -1164,7 +1175,7 @@ fn print_check(domain: &DomainModel, service: &Service<'_>, out: &mut String) {
             })
             .collect();
         out.push_str(&format!(
-            "  await $checkStore<{}, {}, E>(db, wrong, {{\n    entity: {},\n    rows: rows.{}.filter((r) => {valid}),\n    text: (r) => JSON.stringify([{}]),\n    rekey: (r, k) => ({{ ...r, {} }}),\n    states: {states},\n    state: {state},\n    load: (s, r) => {at}.load({id}),\n    all: (s) => {at}.all(),\n    insert: (s, r) => {at}.insert(r),\n    number: {number},\n    update: {update},\n    delete: {delete},\n    finders: [{}],\n  }});\n",
+            "  await $checkStore<{}, {}, E>(db, wrong, {{\n    entity: {},\n    rows: rows.{}.filter((r) => {valid}),\n    text: (r) => globalThis.JSON.stringify([{}]),\n    rekey: (r, k) => ({{ ...r, {} }}),\n    states: {states},\n    state: {state},\n    load: (s, r) => {at}.load({id}),\n    all: (s) => {at}.all(),\n    insert: (s, r) => {at}.insert(r),\n    number: {number},\n    update: {update},\n    delete: {delete},\n    finders: [{}],\n  }});\n",
             e.port.ty,
             state_ty,
             string_literal(&e.port.entity),
@@ -1225,9 +1236,9 @@ async function $checkStore<Row, State, E>(db: @TestDb<E>, wrong: string[], c: $S
     const other = c.states.find((s) => s !== at);
     await db.reset();
     await holds("in an empty store", null, row);
-    await step("insert", (s) => c.insert(s, row), String, "true");
+    await step("insert", (s) => c.insert(s, row), globalThis.String, "true");
     await holds("after insert", row, row);
-    await step("insert of the same id", (s) => c.insert(s, row), String, "false");
+    await step("insert of the same id", (s) => c.insert(s, row), globalThis.String, "false");
     const { number } = c;
     /** Runs `then` on `row` with an id the store numbers. */
     const numbered = async <T>(s: @Stores<E>, then: (row: Row) => Promise<Result<T, E>>): Promise<Result<T, E>> => {
@@ -1242,29 +1253,29 @@ async function $checkStore<Row, State, E>(db: @TestDb<E>, wrong: string[], c: $S
       const update = c.update;
       const to = c.rekey(next, row);
       if (other !== undefined) {
-        await step("update from a state the row is not in", (s) => update(s, to, other), String, "false");
+        await step("update from a state the row is not in", (s) => update(s, to, other), globalThis.String, "false");
         await holds("after an update from a state the row is not in", row, row);
       }
-      await step("update", (s) => update(s, to, at), String, "true");
+      await step("update", (s) => update(s, to, at), globalThis.String, "true");
       await holds("after update", to, row);
-      await step("update back", (s) => update(s, row, c.state(to)), String, "true");
+      await step("update back", (s) => update(s, row, c.state(to)), globalThis.String, "true");
       if (next !== row) {
-        await step("update of an absent row", (s) => update(s, next, c.state(next)), String, "false");
+        await step("update of an absent row", (s) => update(s, next, c.state(next)), globalThis.String, "false");
         await holds("after the update of an absent row", row, row);
       }
     }
     if (c.delete !== null) {
       const remove = c.delete;
       if (other !== undefined) {
-        await step("delete from a state the row is not in", (s) => remove(s, row, other), String, "false");
+        await step("delete from a state the row is not in", (s) => remove(s, row, other), globalThis.String, "false");
         await holds("after a delete from a state the row is not in", row, row);
       }
-      await step("delete", (s) => remove(s, row, at), String, "true");
+      await step("delete", (s) => remove(s, row, at), globalThis.String, "true");
       await holds("after delete", null, row);
-      await step("delete of an absent row", (s) => remove(s, row, at), String, "false");
-      await step("insert of a deleted row's id", (s) => c.insert(s, row), String, "false");
+      await step("delete of an absent row", (s) => remove(s, row, at), globalThis.String, "false");
+      await step("insert of a deleted row's id", (s) => c.insert(s, row), globalThis.String, "false");
       if (number !== null) {
-        await step("insert of the next id after a delete", (s) => numbered(s, (r) => c.insert(s, r)), String, "true");
+        await step("insert of the next id after a delete", (s) => numbered(s, (r) => c.insert(s, r)), globalThis.String, "true");
       }
     }
   }
@@ -1293,7 +1304,7 @@ async function $checkStore<Row, State, E>(db: @TestDb<E>, wrong: string[], c: $S
   }
   await db.reset();
   for (const row of c.rows) {
-    await step("insert", (s) => c.insert(s, row), String, "true");
+    await step("insert", (s) => c.insert(s, row), globalThis.String, "true");
   }
   for (const f of c.finders) {
     for (const row of c.rows) {

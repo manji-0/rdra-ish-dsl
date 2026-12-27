@@ -865,7 +865,9 @@ fn a_key_over_several_columns_is_an_id_of_them() {
     );
     let ts = generated_from(src, "line.rdra", Lang::TypeScript);
     assert!(
-        ts.contains("key: (id: LineId): string => JSON.stringify([id.order_id, id.no]),"),
+        ts.contains(
+            "key: (id: LineId): string => globalThis.JSON.stringify([id.order_id, id.no]),"
+        ),
         "{ts}"
     );
 

@@ -1,0 +1,17 @@
+// Amounts with a scale, which SQLite gives back with every digit of it: 1 as 1.00.
+entity Quote "Quote" {
+  id: Int @pk
+  status: Enum(open, closed) @default(open)
+  total: Money(12, 2)
+  discount: Decimal(6, 3) @null
+  plain: Money
+  salary: Money(12, 2) @personal
+  bonus: Money(12, 2) @null @personal
+}
+
+usecase Ask "Ask for a quote"
+usecase Close "Close a quote"
+usecase Drop "Drop a quote"
+creates(Ask, Quote)
+transitions(Close, Quote.status, open -> closed)
+deletes(Drop, Quote)
