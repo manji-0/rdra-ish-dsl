@@ -17,6 +17,12 @@
 
 ### Added
 
+- `dto = "<file>"` in `[code.ts]`, `[code.rust]` and `[code.go]` generates what reads and writes the
+  DTOs of the model's APIs as JSON, and each operation's method, path and DTOs
+  ([The DTOs of an API](docs/codegen.md#the-dtos-of-an-api)). A value read has passed `String(n)`,
+  `Decimal(p, s)`, dates and value sets, has the id types `maps_field` gives, and wraps its marked
+  fields. TypeScript needs no library and is a Standard Schema, Rust needs `serde`, and Go needs
+  1.27 for `encoding/json/v2`. Experimental.
 - `stores = "sqlx"` with `dialect = "postgres"` or `"sqlite"` in `[code.rust]` generates the stores of an
   `async = true` service over a database, which `stores` had only in memory. Each statement is a file in
   `sql/queries`, and a row is read into a struct that is checked before it becomes the row of `domain`

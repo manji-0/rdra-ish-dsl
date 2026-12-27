@@ -170,7 +170,8 @@ A store and the wire need the value, so `<Entity>Row` holds it bare. An entity w
 that has a marked column gets a row type too, and `fromRow` / `toRow` (`from_row` / `into_row`,
 `MemoFromRow` / `MemoToRow`), which cannot fail. Store the row, never the record or the state:
 their JSON holds `[REDACTED]` in TypeScript and Go. In Rust with `serde`, both go over the wire
-as their row, with the values. A DTO holds its values bare, since it is what an API sends.
+as their row, with the values. A DTO of `domain` holds its values bare, since it is what an API sends; one of the
+[`dto` file](#the-dtos-of-an-api) wraps them until it is written.
 
 In Rust and Go a row and a DTO still print `[REDACTED]` for their marked columns. Some
 things the wrapper does not hide:
@@ -178,6 +179,8 @@ things the wrapper does not hide:
 - In TypeScript a row and a DTO are plain objects, so `console.log(row)` prints the values.
 - `JSON.stringify(row)`, and serializing a row in Rust or Go, gives the values: that is what it
   is for.
+- Go's `log/slog` writes a row inside a slice, a map or a struct with `encoding/json`, so its JSON
+  handler logs the values. So it does with what `Wire()` of a DTO gives. Log the row or the DTO itself.
 - Go calls no method of a value in an unexported field, so `fmt` prints the value of a
   `Sensitive` kept in an unexported field of a struct of your own. The generated types print it
   redacted.
@@ -189,6 +192,33 @@ things the wrapper does not hide:
 A primary key and a state are never marked (`check` refuses it), so the other errors,
 the events and the run marks hold no marked value. The conformance traces and the property tests
 spell the values they make up. The Verus crate keeps plain types. A model with no mark gets no `Sensitive`.
+
+### The DTOs of an API
+
+<!-- derived-from ./design/api-dto-codecs.md -->
+
+`[code.<lang>] dto` in `rdra.toml` names a file for the DTOs of the model's APIs, which
+`codegen --code` writes and `check --code` keeps fresh. `check --code=build` builds it, also in a
+table with no `probe`. It is experimental. A DTO read from JSON has passed
+what the model says of each field: `String(n)` and `Decimal(p, s)`, the calendar of a date, the
+values of an `Enum`. A field the DTO lacks is refused. A field that `maps_field` ties to a key has the id type of
+the key, and a `@personal` or `@secret` field is `Sensitive`. No error holds the value of a marked field.
+
+| | TypeScript | Rust | Go |
+|---|---|---|---|
+| Read | `CreateOrderRequest.parseJson(text)`, `CreateOrderRequest.parse(json)` | `serde_json::from_str::<CreateOrderRequest>(text)` | `json.Unmarshal(data, &request)` |
+| Write | `CreateOrderRequest.encode(value)` | `serde_json::to_string(&value)` | `json.Marshal(value.Wire())` |
+| An operation | `CreateOrderContract` | `create_order::{METHOD, PATH, Request, ..}` | `CreateOrderContract` |
+| Path parameters | `CreateOrderPathParams.parse(params)` | `create_order::PathParams` | `ReadCreateOrderPathParams(r.PathValue)` |
+| One of several bodies | `CreateOrderContract.response.parse(json)` | the enum `create_order::Response` | `ParseCreateOrderResponseBody(data)` |
+| Needs | `allowImportingTsExtensions` in the tsconfig | `serde` with `derive` | Go 1.27, for `encoding/json/v2` |
+
+In TypeScript each DTO is a [Standard Schema](https://standardschema.dev), so a framework that takes one
+(Hono, tRPC) takes the DTO itself. `encode` and its Rust and Go counterparts check no length and no digits. Prefer `parseJson`: it
+refuses a field given twice, of which `JSON.parse` keeps the last.
+
+In Go write `value.Wire()`, never the DTO itself: its marked fields marshal as `"[REDACTED]"`, so that a log of
+a list of DTOs shows no value.
 
 ### Transition functions, dispatchers and contracts
 
