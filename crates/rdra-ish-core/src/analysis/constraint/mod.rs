@@ -65,6 +65,53 @@ pub(crate) fn selectors(chain: &[ChainCall], owner: Option<usize>) -> Vec<String
         .collect()
 }
 
+/// The columns the `.same(col, ..)` calls directly after the `.has`/`.none`/counting call at
+/// `at` of a `holds` body name (`.role(..)` may stand between). A `.same` after nothing that
+/// counts, with no column, or with an argument that is not a plain name is `SameColumns`.
+pub(crate) fn same_columns(
+    chain: &[ChainCall],
+    at: usize,
+    ctx: DiagCtxt,
+    diags: &mut Vec<Diagnostic>,
+) -> Vec<String> {
+    let mut columns = Vec::new();
+    for (_, cc) in chain
+        .iter()
+        .enumerate()
+        .filter(|(i, cc)| cc.name == "same" && by_owner(chain, *i) == Some(at))
+    {
+        let names: Vec<String> = cc.args.iter().filter_map(arg_as_str).collect();
+        if names.is_empty() || names.len() != cc.args.len() {
+            let reason = "it takes the names of columns".to_string();
+            push_error(
+                ctx,
+                diags,
+                cc.span.clone(),
+                RdraError::SameColumns { reason },
+            );
+            continue;
+        }
+        columns.extend(names);
+    }
+    columns
+}
+
+/// `SameColumns` for each `.same(..)` that follows no `.has`, `.none` or counting call.
+pub(crate) fn report_leading_same(chain: &[ChainCall], ctx: DiagCtxt, diags: &mut Vec<Diagnostic>) {
+    for (at, cc) in chain.iter().enumerate().filter(|(_, cc)| cc.name == "same") {
+        let counts = by_owner(chain, at).is_some_and(|i| chain[i].name != "along");
+        if !counts {
+            let reason = "it follows no `.none(...)`, `.has(...)` or count".to_string();
+            push_error(
+                ctx,
+                diags,
+                cc.span.clone(),
+                RdraError::SameColumns { reason },
+            );
+        }
+    }
+}
+
 /// `RoleArguments` for each `.role(..)` of `chain` that picks a key (on any statement but a
 /// `relate`) with no argument or one that is not a name: [`selectors`] reads names alone, so
 /// a name inside an expression would otherwise go unresolved.

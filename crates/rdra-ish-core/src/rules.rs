@@ -71,6 +71,14 @@ pub fn by_display(by: &[String]) -> String {
     by.iter().map(|role| format!(".role({role})")).collect()
 }
 
+/// `.same(a, b)` after a quantifier, empty without columns.
+pub fn same_display(columns: &[String]) -> String {
+    if columns.is_empty() {
+        return String::new();
+    }
+    format!(".same({})", columns.join(", "))
+}
+
 /// `.along(A, B).role(r)` for a statement's path with its hop selectors, empty without one.
 pub fn along_display(model: &SemanticModel, scope: &CrossConstraintScope) -> String {
     let CrossConstraintScope::RelationPath {

@@ -1806,6 +1806,7 @@ fn printed_code_takes_the_second_row_a_condition_counts() {
 fn printed_code_compares_keys() {
     agree_on(vec![
         "crates/rdra-ish-cli/tests/fixtures/codegen/compare_keys".to_string(),
+        "crates/rdra-ish-cli/tests/fixtures/codegen/same_columns".to_string(),
     ]);
 }
 
