@@ -35,6 +35,7 @@ new = "svc.New()"
 | `seal` | TypeScript: `false` writes `domain` as `codegen --no-seal` does. Leave it out: by default a state built as an object literal, skipping the transition function, fails `build` (TS2741) instead of passing `run`. |
 | `tsconfig` | TypeScript: the tsconfig the probe's `tsconfig.rdra.json` extends. |
 | `serde` | Rust: `true` derives `::serde::Serialize` and `::serde::Deserialize` on ids, scalars, value sets, rows, records, events and run marks, in the model's spelling; an entity with states goes over the wire as its row and comes back through `from_row`. The crate needs `serde` with `derive`. Default `false`. |
+| `dto` | Experimental: a file for the DTOs of the model's APIs ([The DTOs of an API](#the-dtos-of-an-api)). Rust: a module of the same crate, which needs `serde` with `derive`. Go: in another directory than `domain`, with Go 1.27 or later in `go.mod`. |
 | `root` | Where the build runs. Default: the nearest directory above `domain` with `Cargo.toml`, `go.mod`, `package.json`, or `tsconfig.json`. |
 | `build`, `run` | A command list replacing the language's default. |
 | `conformance_states` | The states the BFS of each cone (the part of the model behind one or more use cases) explores at most. Default `262144`. |
@@ -50,6 +51,21 @@ command with the line. TypeScript `run` needs Node 22.18 or later, the service's
 name the `.ts` files, and the `package.json` sets `"type": "module"` (npm 11's `npm init -y`
 writes `"commonjs"`: `build` then fails with `CodeCommonJs`, or `run` with a
 `CodeConformance` that says so).
+
+### The DTOs of an API
+
+<!-- derived-from ../../../docs/codegen.md#the-dtos-of-an-api -->
+
+With `dto` in the table, do not write a validator, a wire type or a schema for a request or response
+body: read and write the DTO of the generated file. A value read has passed every check of the model,
+its ids have their types, and its marked fields are wrapped.
+
+- TypeScript: `CreateOrderRequest.parse(body)`, and `CreateOrderRequest.encode(value)` for the JSON.
+  `CreateOrderRequest` itself is a Standard Schema, so give it to a framework that takes one.
+- Rust: `create_order::Request` and the DTOs implement `Deserialize` and `Serialize`.
+- Go: `json.Unmarshal` into the DTO checks it. No `Validate` call is needed.
+
+Take the method and path from `CreateOrderContract` (Rust `create_order::PATH`), not from a string.
 
 ### Personal data and secrets
 

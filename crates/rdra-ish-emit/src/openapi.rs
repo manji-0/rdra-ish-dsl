@@ -170,30 +170,41 @@ fn dto_content_schema(model: &SemanticModel, dtos: &[DtoKey]) -> Option<Value> {
     }
 }
 
-/// Extract `{param}` segments from an OpenAPI-style path template.
+/// The `{param}` segments of an OpenAPI-style path template as required string parameters.
 fn path_parameters(path: &str) -> Vec<Value> {
-    let mut params: Vec<Value> = Vec::new();
-    let mut rest = path;
-    while let Some(start) = rest.find('{') {
-        let after = &rest[start + 1..];
-        let Some(end) = after.find('}') else {
-            break;
-        };
-        let name = &after[..end];
-        if !name.is_empty() && !params.iter().any(|p: &Value| p["name"] == name) {
-            params.push(json!({
+    path_param_names(path)
+        .into_iter()
+        .map(|name| {
+            json!({
                 "name": name,
                 "in": "path",
                 "required": true,
                 "schema": { "type": "string" }
-            }));
-        }
-        rest = &after[end + 1..];
-    }
-    params
+            })
+        })
+        .collect()
 }
 
-fn required_permissions(model: &SemanticModel, api: rdra_ish_core::model::ApiKey) -> Vec<String> {
+/// The names of the `{param}` segments of `path`, in order, each once.
+pub(crate) fn path_param_names(path: &str) -> Vec<&str> {
+    let mut names: Vec<&str> = Vec::new();
+    let mut rest = path;
+    while let Some((_, after)) = rest.split_once('{') {
+        let Some((name, tail)) = after.split_once('}') else {
+            break;
+        };
+        if !name.is_empty() && !names.contains(&name) {
+            names.push(name);
+        }
+        rest = tail;
+    }
+    names
+}
+
+pub(crate) fn required_permissions(
+    model: &SemanticModel,
+    api: rdra_ish_core::model::ApiKey,
+) -> Vec<String> {
     let mut ids: Vec<String> = model
         .relations
         .iter()
@@ -214,7 +225,7 @@ fn required_permissions(model: &SemanticModel, api: rdra_ish_core::model::ApiKey
     ids
 }
 
-fn related_dtos(model: &SemanticModel, api: NodeRef, kind: RelKind) -> Vec<DtoKey> {
+pub(crate) fn related_dtos(model: &SemanticModel, api: NodeRef, kind: RelKind) -> Vec<DtoKey> {
     let mut dtos: Vec<DtoKey> = model
         .relations
         .iter()
@@ -252,7 +263,11 @@ fn column_schema(model: &SemanticModel, col: &rdra_ish_core::model::ModelColumn)
     let mut schema = match &col.col_type {
         ColumnType::Int => json!({ "type": "integer", "format": "int64" }),
         ColumnType::String => json!({ "type": "string" }),
-        ColumnType::Money | ColumnType::Decimal => json!({ "type": "number", "format": "double" }),
+        ColumnType::Money | ColumnType::Decimal => json!({
+            "type": "string",
+            "format": "decimal",
+            "pattern": decimal_pattern(col)
+        }),
         ColumnType::DateTime => json!({ "type": "string", "format": "date-time" }),
         ColumnType::Date => json!({ "type": "string", "format": "date" }),
         ColumnType::Bool => json!({ "type": "boolean" }),
@@ -270,6 +285,24 @@ fn column_schema(model: &SemanticModel, col: &rdra_ish_core::model::ModelColumn)
         schema["x-rdra-ish-sensitivity"] = json!(kind.as_str());
     }
     schema
+}
+
+/// The text of a `Money` or `Decimal`, `"1200.50"`, as the generated code reads and writes it: a
+/// JSON number is a binary float to most readers. `Decimal(p, s)` leaves `p - s` digits before
+/// the point and `s` after it.
+pub(crate) fn decimal_pattern(col: &rdra_ish_core::model::ModelColumn) -> String {
+    let (Some(p), Some(s)) = (col.detail.precision, col.detail.scale) else {
+        return r"^-?\d+(\.\d+)?$".to_string();
+    };
+    let whole = match p.saturating_sub(s) {
+        0 => "0+".to_string(),
+        whole => format!(r"0*\d{{1,{whole}}}"),
+    };
+    let fraction = match s {
+        0 => String::new(),
+        s => format!(r"(\.\d{{1,{s}}})?"),
+    };
+    format!("^-?{whole}{fraction}$")
 }
 
 fn schema_ref(name: &str) -> Value {

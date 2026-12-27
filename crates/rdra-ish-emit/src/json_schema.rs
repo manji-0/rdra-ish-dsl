@@ -1,6 +1,6 @@
 use crate::{EmitError, Emitter, View};
 use rdra_ish_core::model::{ColumnType, EntityKey, ForeignKey, Min, ModelColumn, SemanticModel};
-use serde_json::{json, Map, Number, Value};
+use serde_json::{json, Map, Value};
 
 pub struct JsonSchemaEmitter;
 
@@ -124,9 +124,11 @@ fn column_schema(model: &SemanticModel, fk: Option<&ForeignKey>, column: &ModelC
     let mut schema = match &column.col_type {
         ColumnType::Int => json!({ "type": json_type("integer", column.is_nullable) }),
         ColumnType::String => json!({ "type": json_type("string", column.is_nullable) }),
-        ColumnType::Money | ColumnType::Decimal => {
-            json!({ "type": json_type("number", column.is_nullable) })
-        }
+        ColumnType::Money | ColumnType::Decimal => json!({
+            "type": json_type("string", column.is_nullable),
+            "format": "decimal",
+            "pattern": crate::openapi::decimal_pattern(column)
+        }),
         ColumnType::DateTime => json!({
             "type": json_type("string", column.is_nullable),
             "format": "date-time"
@@ -303,12 +305,6 @@ fn default_value(value: &str, col_type: &ColumnType) -> Value {
             .parse::<i64>()
             .map(|number| Value::Number(number.into()))
             .unwrap_or_else(|_| Value::String(value.to_string())),
-        ColumnType::Money | ColumnType::Decimal => value
-            .parse::<f64>()
-            .ok()
-            .and_then(Number::from_f64)
-            .map(Value::Number)
-            .unwrap_or_else(|| Value::String(value.to_string())),
         ColumnType::Bool => value
             .parse::<bool>()
             .map(Value::Bool)
@@ -384,6 +380,27 @@ entity Order "Order" description "Logical order" {
             doc["$defs"]["Entity.Order"]["x-rdra-ish-unique-constraints"],
             json!([["status", "store_id"]])
         );
+    }
+
+    #[test]
+    fn an_amount_is_decimal_text() {
+        let model = model_from(
+            "entity Rate \"R\" {\n  id: Int @pk\n  a: Money @default(1)\n  b: Decimal(8, 2) @null\n  c: Decimal(4, 4)\n  d: Decimal(5, 0)\n}\n",
+        );
+        let doc = json_schema_document(&model);
+        let props = &doc["$defs"]["Entity.Rate"]["properties"];
+        assert_eq!(props["a"]["type"], "string");
+        assert_eq!(props["a"]["format"], "decimal");
+        assert_eq!(props["a"]["default"], "1");
+        assert_eq!(props["b"]["type"], json!(["string", "null"]));
+        for (column, pattern) in [
+            ("a", r"^-?\d+(\.\d+)?$"),
+            ("b", r"^-?0*\d{1,6}(\.\d{1,2})?$"),
+            ("c", r"^-?0+(\.\d{1,4})?$"),
+            ("d", r"^-?0*\d{1,5}$"),
+        ] {
+            assert_eq!(props[column]["pattern"], pattern, "{column}");
+        }
     }
 
     #[test]

@@ -10,7 +10,9 @@
 
 mod actions;
 pub mod adapter;
+pub mod api_ir;
 pub mod conformance;
+pub mod dto;
 mod go;
 pub mod go_pbt;
 mod go_port;

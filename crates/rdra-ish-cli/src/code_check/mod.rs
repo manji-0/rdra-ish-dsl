@@ -702,9 +702,11 @@ pub(crate) fn extra_files(
     }
 }
 
-/// The backend's extra files, and the one of the skeletons' directory that is generated.
+/// The backend's extra files, the DTOs, and the one of the skeletons' directory that is
+/// generated.
 fn generated_extra(backend: &dyn Backend, t: &Target<'_>) -> Vec<(PathBuf, String)> {
     let mut extra = backend.extra_files(t);
+    extra.extend(t.target.dto.clone().zip(t.generated.dto.clone()));
     extra.extend(skeletons::generated(t));
     extra
 }
@@ -1152,7 +1154,7 @@ pub(crate) fn run(
     let mut generated_files: Vec<PathBuf> = Vec::new();
     for (name, target) in code.targets() {
         let target = &skeletons::bound(name, target, manifest)?;
-        let request = configured_request(manifest, name, target, inputs);
+        let request = configured_request(manifest, name, target, inputs)?;
         let generated = generate(&loaded, &request)?;
         let t = Target {
             name,
