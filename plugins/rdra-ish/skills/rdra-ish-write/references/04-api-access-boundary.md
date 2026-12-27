@@ -26,7 +26,9 @@ contract, and which actors hold each permission.
 3. Put `method`, `path`, `idempotency`, `mode`, and `auth` on the `api`. Link payloads with
    `request`, `response`, and `error_response`. Map a response field to its column with
    `maps_field(PlaceOrderResponse.order_id, Order.id)`; mapping one field twice is
-   `DuplicateFieldMapping`.
+   `DuplicateFieldMapping`. The mapping also gives the field its id type and its `@personal` or
+   `@secret` mark in the generated DTOs. A `Money` or `Decimal(p, s)` field is
+   decimal text (`"1200.50"`) in the exports and on the wire.
 4. Group each API in its system with `contains(System, Api)`. A system's entities derive
    from its APIs' CRUD.
 5. Put `requires_permission` and `requires_medium` on the use case for the whole

@@ -66,7 +66,10 @@ nothing is `UnbindableCondition`.
 - Compare keys to say who may act: `holds(NotOwn, Employee.id != Request.requester_id)`, with
   `requester_id` a declared column the relate adopts with `.key(requester_id)`. The same
   comparison in a quantifier finds the row of a pair:
-  `holds(NotLiked, Person, Post).none(Like.post_id == Post.id)`.
+  `holds(NotLiked, Person, Post).none(Like.post_id == Post.id)`. When both keys name one entity,
+  compare the other rows with the new one: `.none(Follow).same(follower_id, followee_id)` counts
+  only other rows with the same values in these columns. `.has` and the counts take `.same` too.
+  A `String` column in it is `UnsupportedComparison`.
 - An entity two hops away needs the path:
   `holds(SettlementSigned, Settlement.status == agreed).along(Claim, ClaimCase, Settlement)`.
   Without it the guard reads any row, and `check` warns `UnjoinedGuardRead`.

@@ -15,7 +15,8 @@ stage, and the syntax.
 ## Steps
 
 1. Classify the requirement by the stage it answers, with the stage table of
-   `../rdra-ish-write/SKILL.md`. Ask only for what that stage adds.
+   `../rdra-ish-write/SKILL.md`. Ask only for what that stage adds, as its "Asking" section
+   says: one question at a time, the one that changes the design most first, with your guess.
 2. List the business terms at that stage: actors and external systems, the business, the
    use cases and who performs each, the flow order, and, when given, screens, entities,
    APIs, permissions, NFRs, and lifecycle facts.

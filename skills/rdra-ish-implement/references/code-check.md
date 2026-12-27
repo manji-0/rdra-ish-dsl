@@ -10,7 +10,7 @@ on a model that fails it.
 | Level | Checks | Runs |
 |---|---|---|
 | `fresh` (default) | Each generated file is what the model generates now | Nothing |
-| `build` | `fresh`, then the probe compiles, and in TypeScript every skeleton | Rust `cargo check --test <probe>`; TypeScript `tsc --noEmit -p tsconfig.rdra.json`; Go `go test -run ^$` |
+| `build` | `fresh`, then the probe compiles, the `dto` file too, and in TypeScript every skeleton | Rust `cargo check --test <probe>`; TypeScript `tsc --noEmit -p tsconfig.rdra.json`; Go `go test -run ^$` |
 | `run` | `build`, then the conformance test passes | Rust `cargo test --test <probe> -- rdra_conformance`; TypeScript `node <probe>`; Go `go test -run ^TestRdraConformance$` |
 
 A passing run prints one `ok:` line per file on stderr and ends with
@@ -113,6 +113,12 @@ owner says who keeps it; what `run` shows of it is the interleaved commits, whic
 optimistic write passes (`UPDATE .. WHERE id = ? AND status = ?`, no row matched is
 `NotEnabled`). The harness is one thread, so held locks and races are not shown.
 
+| Finding | Fix |
+|---|---|
+| `CodeObligationUnowned_<name>` (error) | Add the marker or the entry |
+| `CodeObligationOwnerMissing_<name>` (error) | Point the owner at a file that exists |
+| `CodeObligationUnknown_<name>` (warning) | Remove the owner of an obligation the model no longer has |
+
 ## What a pass does not show
 
 - `build` compiles the probe and what it imports, and in TypeScript the skeletons, not the rest of the application.
@@ -122,9 +128,27 @@ optimistic write passes (`UPDATE .. WHERE id = ? AND status = ?`, no row matched
 - A raised event is never consumed: the raise stays recorded on its row (a delete does not
   clear it), and the use case it triggers may run there again. Keep it as long as the row's
   history matters; `snapshot` lists it.
+- No trace calls a values function of `skeletons`: a trace holds the values itself. The run lists
+  them as `not run:`. It calls no generated read, handler, or DTO either.
 
-| Finding | Fix |
-|---|---|
-| `CodeObligationUnowned_<name>` (error) | Add the marker or the entry |
-| `CodeObligationOwnerMissing_<name>` (error) | Point the owner at a file that exists |
-| `CodeObligationUnknown_<name>` (warning) | Remove the owner of an obligation the model no longer has |
+## Run the service
+
+A pass leaves those open, so run the service itself before you call it done.
+
+1. List what to call: every function on the `not run:` line, and one path for each BUC from the
+   first `creates` to an end state. Where the model has flows,
+   `rdra-ish list model --kind flow-step --format json` has the order.
+2. Write down the expected result of each call first, from the model and the requirement, not from
+   the code. Use at least two rows and unequal numbers: with a quantity of 1, a wrong total can
+   look right.
+3. Start the service the way it starts in production, its own entry point and migrations, over a
+   scratch database of the kind it uses. Never use the production database.
+4. Call it from outside, over HTTP where the model has an `api`. For each path, also make one call
+   the model refuses, and one body the DTO refuses.
+5. After each call compare the answer, and the stored rows as a second call or a query reads them:
+   each total, sign, time and copied value. Call each generated read that a screen or API uses,
+   past its first page.
+6. Fix what differs and call it again. When the model is what is wrong, change the model first and
+   generate again.
+7. Keep the calls as tests of the service, so that CI repeats them.
+8. Report the use cases you called with what each returned, and those you did not call.

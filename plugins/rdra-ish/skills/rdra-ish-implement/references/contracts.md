@@ -8,12 +8,24 @@ case against it.
 
 ## The table
 
+Only `domain` is required. `probe` and `service` enable `build`, and `traces` adds the conformance
+test that `run` runs. With `skeletons`, `service`, `new` and `module` have defaults: leave them out.
+A service that writes its own service layer names them:
+
 ```toml
 [code.ts]
 domain = "../web/src/domain.ts"
 traces = "../web/src/traces.txt"
 probe = "../web/src/rdra_contract.ts"
 service = "../web/src/order_service.ts#OrderService"
+
+[code.rust]
+domain = "../svc/src/domain.rs"
+traces = "../svc/tests/traces.txt"
+probe = "../svc/tests/rdra_contract.rs"
+service = "svc::service::Service"
+module = "svc::domain"
+new = "svc::service::Service::new()"
 
 [code.go]
 domain = "../shop/domain/domain.go"
@@ -27,6 +39,7 @@ new = "svc.New()"
 |---|---|
 | `domain` | The generated domain code. Required, unless the table names `adapter`. |
 | `traces` | The conformance traces; with it, `domain` also holds the conformance port and harness. |
+| `harness` | A file for the part of `domain` that only tests run: the conformance port and harness. In TypeScript import those names from it, not from `domain`. Go: in the directory of `domain`, not a `_test.go`. |
 | `probe` | The file stating that `service` implements each use case's contract: Rust, a file under the crate's `tests/`; TypeScript, a `.ts` file; Go, a `_test.go` in the service's package. |
 | `service` | Rust: the type's path (`svc::service::Service`). TypeScript: its file and export (`path#Type`). Go: `<import path>.<Type>`. |
 | `module` | Rust: the generated module's path (`svc::domain`). Go: `domain`'s import path. |
@@ -34,6 +47,7 @@ new = "svc.New()"
 | `package` | Go: the package name of `domain`. Default `domain`. |
 | `seal` | TypeScript: `false` writes `domain` as `codegen --no-seal` does. Leave it out: by default a state built as an object literal, skipping the transition function, fails `build` (TS2741) instead of passing `run`. |
 | `tsconfig` | TypeScript: the tsconfig the probe's `tsconfig.rdra.json` extends. |
+| `async` | Rust: `true` makes the contracts async ([An async Rust service](#an-async-rust-service)). |
 | `serde` | Rust: `true` derives `::serde::Serialize` and `::serde::Deserialize` on ids, scalars, value sets, rows, records, events and run marks, in the model's spelling; an entity with states goes over the wire as its row and comes back through `from_row`. The crate needs `serde` with `derive`. Default `false`. |
 | `dto` | Experimental: a file for the DTOs of the model's APIs ([The DTOs of an API](#the-dtos-of-an-api)). Rust: a module of the same crate, which needs `serde` with `derive`. Go: in another directory than `domain`, with Go 1.27 or later in `go.mod`. |
 | `root` | Where the build runs. Default: the nearest directory above `domain` with `Cargo.toml`, `go.mod`, `package.json`, or `tsconfig.json`. |
@@ -60,10 +74,19 @@ With `dto` in the table, do not write a validator, a wire type or a schema for a
 body: read and write the DTO of the generated file. A value read has passed every check of the model,
 its ids have their types, and its marked fields are wrapped.
 
-- TypeScript: `CreateOrderRequest.parse(body)`, and `CreateOrderRequest.encode(value)` for the JSON.
-  `CreateOrderRequest` itself is a Standard Schema, so give it to a framework that takes one.
-- Rust: `create_order::Request` and the DTOs implement `Deserialize` and `Serialize`.
-- Go: `json.Unmarshal` into the DTO checks it. No `Validate` call is needed.
+| | TypeScript | Rust | Go |
+|---|---|---|---|
+| Read | `CreateOrderRequest.parseJson(text)`, or `.parse(json)` | `serde_json::from_str::<CreateOrderRequest>(text)` | `json.Unmarshal(data, &request)`, of `encoding/json/v2` |
+| Write | `CreateOrderRequest.encode(value)` | `serde_json::to_string(&value)` | `json.Marshal(value.Wire())` |
+| Path parameters | `CreateOrderPathParams.parse(params)` | `create_order::PathParams` | `ReadCreateOrderPathParams(r.PathValue)` |
+| One of several bodies | `CreateOrderContract.response.parse(json)` | the enum `create_order::Response` | `ParseCreateOrderResponseBody(data)` |
+
+- TypeScript: prefer `parseJson`, which refuses a field given twice. The DTO itself is a Standard
+  Schema, so give it to a framework that takes one (Hono, tRPC). The tsconfig needs
+  `allowImportingTsExtensions`.
+- Go: always write `value.Wire()`. The DTO itself marshals its marked fields as `"[REDACTED]"`.
+- Writing checks no length and no digits, so round an amount to its scale before you write it.
+- An amount is decimal text on the wire (`"1200.50"`), as in the OpenAPI export.
 
 Take the method and path from `CreateOrderContract` (Rust `create_order::PATH`), not from a string.
 
@@ -261,26 +284,64 @@ stores of the section above. The domain code then holds `execute<UseCase>` for e
 
 Leave out `service`, `new` and `module`: they default to the port in `db`. In Go put `probe` in
 the same directory. `skeletons` is not the directory of `domain`, and does not go with `adapter`.
-Set `stores = "memory"` while there is no database yet, and `"postgres"` or `"sqlite"` for one with the
-tables of `export --kind sql`: `codegen --code` then generates every store, and `db` is complete, so
-only the values functions are left. Over a database, add the driver `db` imports, run the statements
-of `storeTables` in the migration, and set `TEST_DATABASE_URL` for `check --code=run` on PostgreSQL.
-For an async Rust service, set `async = true`, `stores = "sqlx"` and `dialect`; the statements are then
-files in `sql/queries`, and `STORE_SCHEMA` takes the place of `storeTables`. For Go, `stores = "sqlc"` with
-`dialect` puts the stores over the code `sqlc` makes: run `sqlc generate` in the directory of `skeletons`
-after each `codegen --code` that asks for it, and do not edit `sqlcgen`. With either, each `reads` line with
-a method (`.by`, `.order`, `.page`, `.count`) is a function in `reads.rs` or `reads.go`: call it for a list
-screen instead of writing the SQL, and declare the read in the model where it is missing.
-Without the key it writes a file for
-each store to fill in.
 A service calls `execute<UseCase>` for a use case with no file. Do not begin a transaction or
 load the rows again in a values function: it runs inside `execute<UseCase>`, with the rows and
-the stores in its arguments.
+the stores in its arguments. Send no mail and call no other service from it: the rows stay locked
+meanwhile, and after a conflict it runs again.
 
-`check --code=run` calls no values function: a trace holds the values itself. The run names those
-functions as `not run`, and a wrong total or sign passes. Test each in the service. Compare
-amounts and times by value: the operators in Rust, `a.Compare(b)` in Go, `Money.compare(a, b)`
-in TypeScript, where `<` compares the text.
+Refuse a call by a rule the model does not have, such as whose row it is, on the loaded rows: in the
+values function, or, for a use case with no file, in the check `execute<UseCase>` takes as its last
+argument (Rust `execute_<use_case>_if`). Its error rolls back and comes to the caller.
+
+For a `.many()` use case whose lines each update a row of their own, such as a product's stock,
+return the lines in the order of the ids of those rows, the first line included. Two calls that
+lock the same rows in opposite orders deadlock.
+
+`check --code=run` calls no values function, so a wrong total or sign passes: run the service
+(`code-check.md`, "Run the service"). Compare amounts and times by value: the operators in Rust,
+`a.Compare(b)` in Go, `Money.compare(a, b)` in TypeScript, where `<` compares the text.
+
+### Generated stores
+
+<!-- derived-from ../../../docs/cli-reference.md#generated-stores -->
+
+With `stores`, `codegen --code` generates every store and a complete `db`, so only the values
+functions are left. Without it, it writes a file for each store to fill in.
+
+| `stores` | For | Set up |
+|---|---|---|
+| `"memory"` | A prototype, before there is a database | Nothing; the rows go when the process ends |
+| `"postgres"`, `"sqlite"` | TypeScript, Go, synchronous Rust | The driver `db` imports, and `storeTables` (`STORE_TABLES`, `StoreTables`) in the migration |
+| `"sqlx"` with `dialect` | Rust with `async = true` | `sqlx` 0.9 with `derive`, `runtime-tokio` and the feature of the database, and `STORE_SCHEMA` in the migration |
+| `"sqlc"` with `dialect` | Go | `sqlc` 1.31 or 1.32, `pgx/v5` or `modernc.org/sqlite`, and `StoreTables` in the migration |
+
+- The tables themselves come from `export --kind sql` with the same `--dialect`. Keep its foreign keys:
+  the locks of a condition that counts rows go through them.
+- On PostgreSQL set `TEST_DATABASE_URL` for `check --code=run`. It makes temporary tables there.
+- With `"sqlx"` the statements are files in `sql/queries`. Read them there, and do not edit them.
+- With `"sqlc"`, run `sqlc generate` in the directory of `skeletons` after each `codegen --code` that
+  asks for it, commit `sqlcgen`, and do not edit it. Put a query of your own in another file of
+  `sql/queries`.
+- A transaction runs at `READ COMMITTED` with row locks. A values function that decides on rows it
+  reads itself, beyond the model's conditions, needs `SERIALIZABLE` in `db` for the whole service.
+- To move from memory to a database, change the key, delete `db.*`, and run `codegen --code`.
+
+### Declared reads
+
+With `"sqlx"` or `"sqlc"`, each `reads` line with a method (`.by`, `.where`, `.range`, `.order`,
+`.page`, `.count`, `.sum`) is a function in `reads.rs` or `reads.go`. Call it for a list screen
+instead of writing the SQL, and declare the read in the model where it is missing.
+
+```rust
+let mut query = ListOrdersOrderQuery { customer_id, status: OrderStatus::Paid, after: None, limit: 20 };
+let page = list_orders_order(&db.0, &query).await?;
+query.after = page.next;
+```
+
+- A read by an API whose `response` maps columns returns those alone; a read by a use case returns the
+  rows of `domain`.
+- It takes no lock. A use case that decides on a row reads it through its store.
+- `check --code=run` does not run the reads: test the ones you call.
 
 ## An async Rust service
 <!-- derived-from ../../../docs/cli-reference.md#an-async-rust-service -->
@@ -325,7 +386,8 @@ implementation chosen at run time.
 |---|---|
 | Handlers share an async service | `Arc<Service>`, with no `Mutex`: the contracts take `&self` |
 | The service holds a pool | the pool itself (`PgPool`), not an `Arc` of it |
-| The generated stores over PostgreSQL or SQLite | one `Database` per worker, called inside `spawn_blocking` from an async handler |
+| The generated stores of `"postgres"` or `"sqlite"` | one `Database` per worker, called inside `spawn_blocking` from an async handler |
+| The generated stores of `"sqlx"` | one `Database`, cloned: it holds a pool |
 | An async method takes a `std::sync::Mutex` | drop the guard before the next `.await`, or the contract's `Send` future does not compile |
 | Production and tests use different services | a generic, `S: PayUseCase + Send + Sync + 'static` |
 | The service is chosen at run time | `Box<dyn PayUseCase>`; with `async = true`, a trait of your own whose methods return `Pin<Box<dyn Future<Output = T> + Send + '_>>`, held as `Arc<dyn ..>` |

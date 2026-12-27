@@ -67,14 +67,14 @@ gh skill install OWNER/REPO rdra-ish-verify --agent cursor --scope user
 
 | Skill | Role |
 |---|---|
-| `rdra-ish-write` | Author DSL stage by stage; owns the stage table, the file layout, and the syntax |
+| `rdra-ish-write` | Author DSL stage by stage; owns how to ask the user, the stage table, the file layout, and the syntax |
 | `rdra-ish-buc-create` | Create a BUC from requirements |
 | `rdra-ish-buc-update` | Change an existing BUC |
 | `rdra-ish-buc-analyze` | Answer one question: stage readiness, coverage, access, API boundaries, lifecycle findings |
 | `rdra-ish-review` | Give a verdict on a model or change: a checklist and the findings format |
 | `rdra-ish-diagram` | Choose and read diagram, CSV, and export views |
 | `rdra-ish-verify` | Formal verification with `verify`, a native checker; TLC only as a second opinion under `--with-tlc` (+ bundled samples) |
-| `rdra-ish-implement` | Implement a service from the model: `codegen`, the contracts, and `check --code` |
+| `rdra-ish-implement` | Implement a service from the model: `codegen`, the contracts, `check --code`, and a run of the service itself |
 
 The skills link each other's files by relative path, and each fact
 lives in one skill. Install them together: `rdra-ish-buc-create` and `rdra-ish-buc-update`
