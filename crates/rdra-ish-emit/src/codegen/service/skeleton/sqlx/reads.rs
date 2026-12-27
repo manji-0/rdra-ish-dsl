@@ -142,6 +142,7 @@ impl Reads<'_> {
                 Some(f) => f.clone(),
                 // Shown as it is, whatever its type.
                 None => Field {
+                    limit: None,
                     wire: plain.to_string(),
                     name: plain.to_string(),
                     pascal: String::new(),

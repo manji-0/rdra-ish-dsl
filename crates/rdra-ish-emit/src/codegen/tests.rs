@@ -208,6 +208,57 @@ fn an_addition_checks_a_named_ceiling_and_a_subtraction_the_floor() {
     }
 }
 
+/// Every write to a column with a `@range` or a length is held to it, in every language: a value
+/// the caller gives, a sum on the row's own value, and a copy. Such a column has no ceiling.
+#[test]
+fn a_write_outside_a_columns_range_or_length_is_refused() {
+    let src = include_str!("../../../rdra-ish-cli/tests/fixtures/codegen/value_limits.rdra");
+    for (lang, texts) in [
+        (
+            Lang::TypeScript,
+            [
+                "1 <= cartQty && cartQty <= 100",
+                "$compareDecimals(cartPrice, \"0.01\") >= 0",
+                "cartNote === null || (1 <= [...cartNote].length && [...cartNote].length <= 20)",
+                "-1 <= cart.qty && cart.qty <= 98",
+                "2 <= cart.qty && cart.qty <= 101",
+                "1 <= parentCart.qty && parentCart.qty <= 4",
+            ],
+        ),
+        (
+            Lang::Rust,
+            [
+                "(1..=100).contains(&cart_qty)",
+                "cart_price >= ",
+                "cart_note.as_ref().is_none_or(|x| (1..=20).contains(&x.chars().count()))",
+                "(-1..=98).contains(&cart.qty)",
+                "(2..=101).contains(&cart.qty)",
+                "(1..=4).contains(&parent_cart.qty)",
+            ],
+        ),
+        (
+            Lang::Go,
+            [
+                "1 <= cartQty && cartQty <= 100",
+                "compareDecimals(string(cartPrice), \"0.01\") >= 0",
+                "cartNote == nil || (1 <= utf8.RuneCountInString(*cartNote) && utf8.RuneCountInString(*cartNote) <= 20)",
+                "-1 <= cart.Qty && cart.Qty <= 98",
+                "2 <= cart.Qty && cart.Qty <= 101",
+                "1 <= parentCart.Qty && parentCart.Qty <= 4",
+            ],
+        ),
+    ] {
+        let code = generated_from(src, "value_limits.rdra", lang);
+        for text in texts
+            .into_iter()
+            .chain(["Range_Cart_qty", "Length_Cart_note", "Range_Label_copied"])
+        {
+            assert!(code.contains(text), "{lang:?}: no {text:?}");
+        }
+        assert!(!code.contains("Ceiling_"), "{lang:?}");
+    }
+}
+
 /// A number the caller passes for a nullable Int is refused past the column's ceiling, and a
 /// null satisfies no ordering and no `==`, in every language.
 #[test]

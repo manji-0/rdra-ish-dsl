@@ -118,7 +118,9 @@ impl Claim {
 
 /// The least and the greatest `--int-range-max` at which the model builds under `scope`, on
 /// each side of the run's own, at which it built. A build that defers other errors than the
-/// run's `deferred` counts as one with an error: the actions they alter differ. `None` when
+/// run's `deferred` counts as one with an error: the actions they alter differ. So does one that
+/// leaves out another `@range` than the run does, for having no number of its own to explore
+/// (`ValueRange::explored`): the steps the range guards differ. `None` when
 /// the system has no Int-valued var. Each is first guessed, the least from the literals a
 /// build at 0 reports past its range and the greatest as 255 or 254, and the guess is
 /// confirmed by a build on each side of it; bisection decides only when a guess fails. So a
@@ -145,6 +147,13 @@ fn int_range(
         names
     };
     let run_deferred = names(deferred);
+    let ranges = || {
+        let columns = model.entities.values().flat_map(|e| &e.columns);
+        columns.filter_map(|c| c.range.as_ref())
+    };
+    let same_ranges = |int_max: u8| {
+        ranges().all(|r| r.explored(int_max).is_some() == r.explored(ts.bounds.int_max).is_some())
+    };
     let faults = std::cell::RefCell::new(faults);
     let build = |int_max: u8| {
         let bounds = Bounds {
@@ -157,7 +166,7 @@ fn int_range(
         if !same {
             diags.extend(built.selection.deferred);
         }
-        let ok = same && !has_errors(&diags);
+        let ok = same && same_ranges(int_max) && !has_errors(&diags);
         if ok {
             if let Err(why) = prove::same_up_to_bound(ts, &built.ts) {
                 let fault = format!(

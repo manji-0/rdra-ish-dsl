@@ -288,6 +288,30 @@ would refuse values the model runs. On a raised column the conformance traces do
 the calls the model refuses past its checked top, which the code runs; the coverage counts
 them on a line of its own ("calls past a raised ceiling").
 
+A column with a [`@range` or a length](./language-reference.md#value-conditions) has no ceiling:
+the condition says which values it takes. Every write to it is held to the condition, and returns
+`Rejected` outside (`Range_<E>_<col>`, `Length_<E>_<col>`): a value the caller gives, an id among
+them, a sum on the row's value, and a copy. The error names the condition and never the value. With
+`quantity: Int @range(1..100)`, TypeScript has:
+
+```ts
+if (!(1 <= orderLineQuantity && orderLineQuantity <= 100)) {
+  return { ok: false, error: { kind: "Rejected", condition: "Range_OrderLine_quantity", label: "OrderLine.quantity is from 1 to 100", site: null } };
+}
+```
+
+A key of `[code.ceilings]` that names a column with a `@range` lowers the top of the range; it
+cannot raise it, and `default` does not touch such a column. A foreign key is not checked, since it
+holds an id its parent was given. A use case that writes a column whose range holds no number that
+`check` explores gets no function until `--int-range-max` reaches the range. A row that a store read
+is not checked either: a row written before the condition was added still loads. A write that would
+leave its column outside is refused then too, so a sum on such a row holds both ends of the range
+(`cart.qty + 2` in `1..100` is `-1 <= cart.qty && cart.qty <= 98`).
+
+The traces and the property test give each input values that meet its conditions, and one value past
+each end, which the function must refuse. On a column whose range goes below 0 or past the checked
+top, the calls the model refuses there and the code runs count as "calls past a raised ceiling".
+
 The errors are values: no transition function or dispatcher throws or panics, and only
 TypeScript's `assertNever` throws, on a value outside its type.
 Every `<UseCase>Error` has `NotEnabled`, `NotFound` and `StoreFailed`, and `Rejected` and

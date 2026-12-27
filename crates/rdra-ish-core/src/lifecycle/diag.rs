@@ -168,6 +168,17 @@ impl fmt::Display for UnmetPremise {
     }
 }
 
+/// Which numbers of a `@range` a run does not explore, as [`StateDiag::RangeNotExplored`] says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RangeLeftOut {
+    /// None of them is in `0..=max`.
+    All,
+    /// Those below 0.
+    Negative,
+    /// Those between a bound that is no integer and the next one.
+    Fractions,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StateDiag {
     /// A declared Enum value no reachable state holds.
@@ -447,6 +458,22 @@ pub enum StateDiag {
     OffsetOnCreatedRow {
         usecase: String,
         column: String,
+        site: Site,
+    },
+    /// A use case creates a row and gives a column no value, and the 0 a run starts it at is
+    /// outside the column's `@range`.
+    StartOutsideRange {
+        usecase: String,
+        column: String,
+        range: String,
+        site: Site,
+    },
+    /// `@range` of a column a run holds, with numbers the run does not explore.
+    RangeNotExplored {
+        column: String,
+        range: String,
+        max: u8,
+        left_out: RangeLeftOut,
         site: Site,
     },
     /// `sets(UC, E.column == F.source)` where the step binds no one row of `F` to read.
@@ -757,6 +784,10 @@ impl StateDiag {
             StateDiag::OffsetOnCreatedRow {
                 usecase, column, ..
             } => with("OffsetOnCreatedRow", &[usecase, column]),
+            StateDiag::StartOutsideRange {
+                usecase, column, ..
+            } => with("StartOutsideRange", &[usecase, column]),
+            StateDiag::RangeNotExplored { column, .. } => with("RangeNotExplored", &[column]),
             StateDiag::AmbiguousOwnerLink { a, b, .. } => with("AmbiguousOwnerLink", &[a, b]),
             StateDiag::ContradictoryDrivenComparison {
                 usecase,
@@ -880,6 +911,8 @@ impl StateDiag {
             | StateDiag::AmbiguousOwnerLink { site, .. }
             | StateDiag::UnboundCopySource { site, .. }
             | StateDiag::OffsetOnCreatedRow { site, .. }
+            | StateDiag::StartOutsideRange { site, .. }
+            | StateDiag::RangeNotExplored { site, .. }
             | StateDiag::UnbindableCondition { site, .. }
             | StateDiag::UnwrittenConstrainedVar { site, .. }
             | StateDiag::UnsupportedComparison { site, .. }
@@ -968,6 +1001,7 @@ impl StateDiag {
             | StateDiag::GuardReadsLaterStep { .. }
             | StateDiag::DeleteLeavesChildren { .. }
             | StateDiag::DeleteLeavesChildKeys { .. }
+            | StateDiag::RangeNotExplored { .. }
             | StateDiag::DrivenComparisonColumnWritten { .. } => Severity::Warning,
             StateDiag::UnsupportedMany { .. }
             | StateDiag::ConflictingEffects { .. }
@@ -995,6 +1029,7 @@ impl StateDiag {
             | StateDiag::UnbindableCondition { .. }
             | StateDiag::UnboundCopySource { .. }
             | StateDiag::OffsetOnCreatedRow { .. }
+            | StateDiag::StartOutsideRange { .. }
             | StateDiag::AmbiguousOwnerLink { .. }
             | StateDiag::AmbiguousAfterRead { .. }
             | StateDiag::UnsupportedComparison { .. }
@@ -1460,6 +1495,44 @@ impl fmt::Display for StateDiag {
             } => write!(
                 f,
                 "{usecase} creates the row it adds to: {column} has no value before the step; set a literal (`@default` or `sets`) on creation, and add in a use case that updates the row"
+            ),
+            StateDiag::StartOutsideRange {
+                usecase,
+                column,
+                range,
+                ..
+            } => write!(
+                f,
+                "{usecase} creates a row and gives {column} no value, and it starts at 0, outside its {range}; write its value with `chooses`, `sets` or `@default`"
+            ),
+            StateDiag::RangeNotExplored {
+                column,
+                range,
+                max,
+                left_out: RangeLeftOut::All,
+                ..
+            } => write!(
+                f,
+                "no number of the {range} of {column} is in 0..{max}, so the column is explored as 0..{max}, without its range"
+            ),
+            StateDiag::RangeNotExplored {
+                column,
+                range,
+                max,
+                left_out: RangeLeftOut::Negative,
+                ..
+            } => write!(
+                f,
+                "the {range} of {column} holds numbers below 0, and the column is explored in 0..{max} alone"
+            ),
+            StateDiag::RangeNotExplored {
+                column,
+                range,
+                left_out: RangeLeftOut::Fractions,
+                ..
+            } => write!(
+                f,
+                "the {range} of {column} holds fractions between its bound and the next integer, and the column is explored in integers alone: a rule that only a fraction breaks is not found"
             ),
             StateDiag::UnboundCopySource {
                 usecase,

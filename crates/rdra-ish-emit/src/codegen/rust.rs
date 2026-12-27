@@ -8,9 +8,10 @@
 use std::collections::BTreeMap;
 
 use super::ir::{
-    Amount, DomainModel, Field, FieldType, FnDecl, FnInput, InputType, RecordDecl, RecordKind,
-    RowDecl, RowKey, Scalar, UseCaseErrorDecl, SENSITIVE,
+    Amount, DomainModel, Field, FieldType, FnDecl, FnInput, InputType, Limit, RecordDecl,
+    RecordKind, RowDecl, RowKey, Scalar, UseCaseErrorDecl, SENSITIVE,
 };
+use super::limit::LARGEST_INT;
 use super::{header_lines, obligation_lines, one_line, string_literal, Options};
 
 pub(super) const OPTION: &str = "::core::option::Option";
@@ -2223,6 +2224,7 @@ fn expr(
             row: r,
             field,
             amount,
+            signed,
             ceiling,
         } => {
             let by = match amount {
@@ -2230,7 +2232,7 @@ fn expr(
                 Amount::Input(i) => given(i),
                 Amount::Written { .. } => unreachable!("lowering resolves it"),
             };
-            super::ir::amount_fits(&by, &read(r, field), ceiling, super::Lang::Rust)
+            super::ir::amount_fits(&by, &read(r, field), *signed, ceiling, super::Lang::Rust)
         }
         Expr::InputCeiling {
             input: i,
@@ -2347,6 +2349,94 @@ fn expr(
                     opt(&r, r_wrapped)
                 ),
             }
+        }
+        Expr::Takes {
+            value: of,
+            ty,
+            id,
+            column,
+        } => {
+            let (at, wrapped) = match of {
+                Operand::Field { row: r, field } => (place(r, field), field.wrapped),
+                Operand::Input { input: i, .. } => input(*i),
+                Operand::Number { .. } => unreachable!("a condition is on no literal"),
+            };
+            // `x` is a reference where the column takes null, and else a place.
+            let within = |x: &str, reference: bool| {
+                let int = match (id, reference) {
+                    (true, _) => format!("{x}.get()"),
+                    (false, true) => format!("*{x}"),
+                    (false, false) => x.to_string(),
+                };
+                match &column.limit {
+                    Limit::Length { min, max } => {
+                        // The characters, as the DTO and the database count them.
+                        let chars = match id {
+                            true => format!("{x}.get().chars().count()"),
+                            false => format!("{x}.chars().count()"),
+                        };
+                        match (min, max) {
+                            (Some(min), Some(max)) => format!("({min}..={max}).contains(&{chars})"),
+                            (Some(1), None) => format!(
+                                "!{}.is_empty()",
+                                chars.trim_end_matches(".chars().count()")
+                            ),
+                            (Some(min), None) => format!("{chars} >= {min}"),
+                            (None, Some(max)) => format!("{chars} <= {max}"),
+                            (None, None) => "true".to_string(),
+                        }
+                    }
+                    Limit::Range(_) if *ty == Scalar::Int => match column.limit.ints() {
+                        (min, LARGEST_INT) => format!("{int} >= {min}"),
+                        (min, max) if min == -LARGEST_INT => format!("{int} <= {max}"),
+                        (min, max) => format!("({min}..={max}).contains({})", self::by_ref(&int)),
+                    },
+                    Limit::Range(range) => {
+                        let ty = ty.name();
+                        let bound = |n: &_| format!("{ty}({STRING}::from(\"{n}\"))");
+                        let x = match (id, reference) {
+                            (true, _) => format!("*{x}.get()"),
+                            (false, true) => format!("*{x}"),
+                            (false, false) => x.to_string(),
+                        };
+                        match (&range.min, &range.max) {
+                            (Some(min), Some(max)) => format!(
+                                "({}..={}).contains({})",
+                                bound(min),
+                                bound(max),
+                                self::by_ref(&x)
+                            ),
+                            (Some(min), None) => format!("{x} >= {}", bound(min)),
+                            (None, Some(max)) => format!("{x} <= {}", bound(max)),
+                            (None, None) => "true".to_string(),
+                        }
+                    }
+                }
+            };
+            if of.nullable() {
+                format!(
+                    "{}.is_none_or(|x| {})",
+                    option_ref(&at, wrapped),
+                    within("x", true)
+                )
+            } else if wrapped {
+                within(&format!("{at}.expose()"), true)
+            } else {
+                within(&at, false)
+            }
+        }
+        Expr::SumTaken {
+            row: r,
+            field,
+            add,
+            column,
+        } => {
+            let by = |amount: &Amount| match amount {
+                Amount::Field { row, field } => read(row, field),
+                Amount::Input(i) => given(i),
+                Amount::Written { .. } => unreachable!("lowering resolves it"),
+            };
+            super::ir::sum_taken(&read(r, field), add, &by, column, super::Lang::Rust)
         }
         Expr::InputIsNull { input: i } => format!("{}.is_none()", input(*i).0),
         Expr::InputEnumEq {

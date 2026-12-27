@@ -4,7 +4,8 @@ use super::{model_from, system_from};
 use crate::lifecycle::trace::{Inst, Trace};
 use crate::lifecycle::types::{ActionOrigin, InvText, LtlKind, ModelRef, Site};
 use crate::lifecycle::{
-    Blocked, Bounds, CapGrowth, Exit, Loop, Scope, StateDiag, TransitionSystem, UnmetPremise,
+    Blocked, Bounds, CapGrowth, Exit, Loop, RangeLeftOut, Scope, StateDiag, TransitionSystem,
+    UnmetPremise,
 };
 
 /// One value of each variant, with key fields that hold characters a name cannot.
@@ -174,6 +175,19 @@ fn one_of_each() -> Vec<StateDiag> {
         StateDiag::OffsetOnCreatedRow {
             usecase: "Open".into(),
             column: "Counter.n".into(),
+            site: site(),
+        },
+        StateDiag::StartOutsideRange {
+            usecase: "Open".into(),
+            column: "Counter.n".into(),
+            range: "@range(1..9)".into(),
+            site: site(),
+        },
+        StateDiag::RangeNotExplored {
+            column: "Counter.n".into(),
+            range: "@range(10..20)".into(),
+            max: 5,
+            left_out: RangeLeftOut::All,
             site: site(),
         },
         StateDiag::AmbiguousOwnerLink {
@@ -360,6 +374,8 @@ fn one_of_each() -> Vec<StateDiag> {
             | StateDiag::UnbindableCondition { .. }
             | StateDiag::UnboundCopySource { .. }
             | StateDiag::OffsetOnCreatedRow { .. }
+            | StateDiag::StartOutsideRange { .. }
+            | StateDiag::RangeNotExplored { .. }
             | StateDiag::AmbiguousOwnerLink { .. }
             | StateDiag::ContradictoryDrivenComparison { .. }
             | StateDiag::UnwrittenConstrainedVar { .. }

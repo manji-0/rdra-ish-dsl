@@ -1,0 +1,64 @@
+// Columns with a @range or a length, each written in every way a function writes one: a value the
+// caller gives, a sum with a number, a sum with a column or a value, and a copy.
+entity Cart "Cart" {
+    id: Int @pk @range(1000..*)
+    qty: Int @range(1..100)
+    price: Money(8, 2) @range(0.01..*)
+    note: String(1..20) @null
+    memo: String
+    drift: Int @range(-5..5) @null
+    token: String(4..8) @secret
+}
+entity Label "Label" {
+    code: String(3..6) @pk
+    text: String(3..10) @null
+    copied: Int @range(1..4)
+    left: Int @range(0..*)
+    taken: Int @range(1..3)
+}
+// Numbers below 0, which no run explores, and a key over two columns of a limit each.
+entity Shelf "Shelf" {
+    lane: Int @pk @range(1..5)
+    tag: String(4..8) @pk
+    level: Int @range(-10..10)
+    delta: Int @range(-3..3)
+}
+relate(Label, Cart, N:1)
+usecase Open "Open a cart"
+creates(Open, Cart)
+chooses(Open, Cart.qty)
+chooses(Open, Cart.note)
+chooses(Open, Cart.drift)
+usecase More "Add two"
+updates(More, Cart)
+sets(More, Cart.qty == Cart.qty + 2)
+usecase Less "Take one off"
+updates(Less, Cart)
+sets(Less, Cart.qty == Cart.qty - 1)
+usecase Print "Print a label"
+reads(Print, Cart)
+creates(Print, Label)
+sets(Print, Label.text == Cart.note)
+sets(Print, Label.copied == Cart.qty)
+chooses(Print, Label.left)
+chooses(Print, Label.taken)
+usecase Use "Use labels up"
+updates(Use, Label)
+chooses(Use, Label.taken)
+sets(Use, Label.left == Label.left - Label.taken)
+usecase Refill "Refill from the cart"
+updates(Refill, Label)
+reads(Refill, Cart)
+sets(Refill, Label.left == Label.left + Cart.qty)
+usecase Mount "Mount a shelf"
+creates(Mount, Shelf)
+chooses(Mount, Shelf.level)
+usecase Lower "Lower by one"
+updates(Lower, Shelf)
+sets(Lower, Shelf.level == Shelf.level - 1)
+usecase Shift "Shift by a step"
+updates(Shift, Shelf)
+chooses(Shift, Shelf.delta)
+sets(Shift, Shelf.level == Shelf.level + Shelf.delta)
+forbidden(Cart, Cart.qty == 0)
+forbidden(Label, Label.copied == 5)

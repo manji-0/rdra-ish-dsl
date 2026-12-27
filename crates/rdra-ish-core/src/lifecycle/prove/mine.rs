@@ -17,7 +17,7 @@ use crate::lifecycle::cone::{Cone, Target};
 use crate::lifecycle::explore::{Caps, ComponentRun, States};
 use crate::lifecycle::restrict::Remap;
 use crate::lifecycle::types::{
-    At, CmpOp, Domain, Effect, EntId, Pred, Rhs, Term, Value, VarId, VarKind,
+    At, CmpOp, Domain, Effect, EntId, GuardWhy, Pred, Rhs, Term, Value, VarId, VarKind,
 };
 use crate::lifecycle::TransitionSystem;
 use crate::parallel::{in_parallel, jobs};
@@ -643,9 +643,49 @@ fn candidates(ts: &TransitionSystem, seen: &Seen) -> Vec<Mined> {
             0,
         );
     }
+    for (e, var, body) in ranges(ts) {
+        let text = format!("{} stays in its @range", ts.var_name(var));
+        let formula = Formula {
+            binders: vec![e],
+            body,
+            all_rows: false,
+        };
+        push(text, formula, &mut out, 0);
+    }
     // Last, so the candidates before them and the checks they start are as without.
     for m in counts(ts, seen).into_iter().chain(exists(ts, seen)) {
         push(m.text, m.formula, &mut out, m.wait);
+    }
+    out
+}
+
+/// The columns the steps keep in their `@range` (`GuardWhy::Range`), and that they are in it:
+/// the values a run reached list its numbers one by one, which no step keeps past its bound.
+fn ranges(ts: &TransitionSystem) -> Vec<(EntId, VarId, Pred)> {
+    fn of_row(pred: &Pred) -> Pred {
+        let term = |t: &Term| match t {
+            Term::Slot { var, .. } => Term::Slot {
+                var: *var,
+                at: At::Bound(0),
+            },
+            t => t.clone(),
+        };
+        match pred {
+            Pred::Cmp(a, op, b) => Pred::Cmp(term(a), *op, term(b)),
+            Pred::And(all) => Pred::And(all.iter().map(of_row).collect()),
+            Pred::Or(any) => Pred::Or(any.iter().map(of_row).collect()),
+            other => unreachable!("a range is comparisons: {other:?}"),
+        }
+    }
+    let mut out: Vec<(EntId, VarId, Pred)> = Vec::new();
+    let guards = ts.actions.iter().flat_map(|a| &a.guards);
+    for guard in guards.filter(|g| g.why == GuardWhy::Range) {
+        let Some(Term::Slot { var, .. }) = guard.pred.terms().next() else {
+            continue;
+        };
+        if let (Some(e), false) = (ts.var_entity(*var), out.iter().any(|(_, v, _)| v == var)) {
+            out.push((e, *var, of_row(&guard.pred)));
+        }
     }
     out
 }

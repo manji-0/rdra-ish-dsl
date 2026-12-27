@@ -55,6 +55,9 @@ struct Builder<'m> {
     ts: TransitionSystem,
     ent_of: HashMap<EntityKey, EntId>,
     col_var: HashMap<(EntId, String), VarId>,
+    /// The lowest and the highest integer of each number column with a `@range` the run
+    /// explores (`ValueRange::explored`).
+    ranges: HashMap<(EntId, String), (i64, Option<i64>)>,
     prop_var: HashMap<(EntId, String), VarId>,
     /// (owner var, child, parent)
     owners: Vec<(VarId, EntId, EntId)>,
@@ -96,6 +99,7 @@ impl<'m> Builder<'m> {
             ts: TransitionSystem::empty(bounds),
             ent_of: HashMap::new(),
             col_var: HashMap::new(),
+            ranges: HashMap::new(),
             prop_var: HashMap::new(),
             owners: Vec::new(),
             run_marks: HashMap::new(),

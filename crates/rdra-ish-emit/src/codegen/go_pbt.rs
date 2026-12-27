@@ -9,13 +9,12 @@
 //! service to the case. rapid is a test-only dependency: the domain package imports nothing
 //! new, and is the same with and without `--pbt`.
 
-use super::conformance::TRACES_FORMAT;
+use super::conformance::{absent_id, TRACES_FORMAT};
 use super::go::{from_row, key_of, local};
 use super::ir::{DomainModel, FieldType, InputType, PortArg, PortDecl, PortMethod};
 use super::ts_pbt::{
-    absent_id, absent_key, band, composite_entities, created_entity, entity_of, every_column,
-    input_values, key_input, key_parts, list_entity, mark_decl, scalar_values, unsupported,
-    PartValues, Pbt,
+    absent_key, band, composite_entities, created_entity, entity_of, every_column, input_values,
+    key_input, key_parts, list_entity, mark_decl, scalar_values, unsupported, PartValues, Pbt,
 };
 use super::{go_port, string_literal, type_ident, writes};
 
@@ -572,7 +571,10 @@ fn print_actions(
                 }
                 PortArg::Choice(a) => {
                     let ty = FieldType::Enum(a.ty.clone());
-                    domains.push(string_list(&values(scalar_values(domain, &ty), false)));
+                    domains.push(string_list(&values(
+                        scalar_values(domain, &ty, &None),
+                        false,
+                    )));
                     keys.push(true);
                     i += 1;
                 }
@@ -610,7 +612,7 @@ fn print_actions(
 fn id_domain(domain: &DomainModel, port: &PortDecl, id_ty: &str, absent: bool) -> String {
     let Some(parts) = key_parts(domain, port, id_ty) else {
         let band = band(domain, port, id_ty);
-        return format!("pbtIds({band}, k, {absent})");
+        return format!("pbtIds({}, {}, k, {absent})", band.before, band.width);
     };
     let none = absent_key(port, &parts)
         .filter(|_| absent)
@@ -623,7 +625,9 @@ fn id_domain(domain: &DomainModel, port: &PortDecl, id_ty: &str, absent: bool) -
 /// The values of one column of a key over several.
 fn part_domain(values: &PartValues) -> String {
     match values {
-        PartValues::Slots(band) => format!("pbtIds({band}, k, false)"),
+        PartValues::Slots(band) => {
+            format!("pbtIds({}, {}, k, false)", band.before, band.width)
+        }
         PartValues::Values(values) => string_list(values),
     }
 }
@@ -722,12 +726,12 @@ func pbtOk[T any](v T, err error) T {
 	return v
 }
 
-// pbtIds is the ids of the rows of the entity at band in slots slots, band+1 .., and, with
-// absent, one id no row has.
-func pbtIds(band, slots int, absent bool) []string {
+// pbtIds is the ids of the rows of the entity at band in slots slots, band+1 .. in width digits
+// at least, and, with absent, one id no row has.
+func pbtIds(band, width, slots int, absent bool) []string {
 	out := make([]string, 0, slots+1)
 	for i := 1; i <= slots; i++ {
-		out = append(out, strconv.Itoa(band+i))
+		out = append(out, fmt.Sprintf("%0*d", width, band+i))
 	}
 	if absent {
 		out = append(out, strconv.Itoa(pbtAbsent))

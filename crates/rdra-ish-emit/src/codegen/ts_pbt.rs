@@ -8,10 +8,10 @@
 
 use rdra_ish_core::lifecycle::Bounds;
 
-use super::conformance::{ID_BAND, TRACES_FORMAT};
+use super::conformance::{absent_id, TRACES_FORMAT};
 use super::ir::{
-    Assigned, DomainModel, Field, FieldType, InputType, MarkDecl, OutKind, PortArg, PortDecl,
-    PortEntity, PortInput, PortMethod, Scalar, Track, SENSITIVE,
+    Assigned, DomainModel, Field, FieldType, InputType, Limit, MarkDecl, OutKind, PortArg,
+    PortDecl, PortEntity, PortInput, PortMethod, Scalar, Track, SENSITIVE,
 };
 use super::{conformance, function_name, string_literal, writes, Lang};
 
@@ -62,7 +62,7 @@ pub fn generate(domain: &DomainModel, module: &str, replay: &str) -> Result<Pbt,
         string_literal(module)
     ));
     out.push_str(&format!(
-        "const FORMAT = {};\n\n/** An id no row has: past the last entity's band. */\nconst ABSENT = {};\n\n/** The command that replays a counterexample on stdin through the model, to tell a wrong service from a wrong core. */\nconst REPLAY = {};\n\n",
+        "const FORMAT = {};\n\n/** An id no row has: past every entity's band. */\nconst ABSENT = {};\n\n/** The command that replays a counterexample on stdin through the model, to tell a wrong service from a wrong core. */\nconst REPLAY = {};\n\n",
         string_literal(TRACES_FORMAT),
         absent_id(port),
         string_literal(replay)
@@ -126,7 +126,7 @@ if ($report.failure === null) {{
 pub(super) enum PartValues {
     /// The numbers of the slots, the first one's after this one: the ids of an entity's rows, or,
     /// for a number or a text the model does not track, the value the traces give a row's slot.
-    Slots(i64),
+    Slots(Band),
     /// Every value of the column, as the traces spell them.
     Values(Vec<String>),
 }
@@ -159,9 +159,9 @@ fn part_values(domain: &DomainModel, port: &PortDecl, k: usize, field: &Field) -
         FieldType::Scalar(Scalar::Int | Scalar::String | Scalar::Money | Scalar::Decimal)
             if !tracked =>
         {
-            PartValues::Slots(port.entities[k].ids.first() - 1)
+            PartValues::Slots(Band::of(port.entities[k].ids_in(&field.wire)))
         }
-        ty => PartValues::Values(scalar_values(domain, ty)),
+        ty => PartValues::Values(scalar_values(domain, ty, &field.limit)),
     }
 }
 
@@ -181,14 +181,24 @@ pub(super) fn absent_key(port: &PortDecl, parts: &[PartValues]) -> Option<String
     Some(texts.join(","))
 }
 
-/// The number before the id of the first row of the entity whose id type is `id_ty`.
-pub(super) fn band(domain: &DomainModel, port: &PortDecl, id_ty: &str) -> i64 {
-    port.entities[entity_of(domain, port, id_ty).0].ids.first() - 1
+/// The ids of an entity's rows: the number before the first one's, and the digits of each.
+pub(super) struct Band {
+    pub before: i64,
+    pub width: usize,
 }
 
-/// The number of an id no row has: past the last entity's band.
-pub(super) fn absent_id(port: &PortDecl) -> usize {
-    port.entities.len() * ID_BAND + 1
+impl Band {
+    fn of(ids: super::ir::RowIds) -> Self {
+        Band {
+            before: ids.first() - 1,
+            width: ids.width(),
+        }
+    }
+}
+
+/// The ids of the rows of the entity whose id type is `id_ty`.
+pub(super) fn band(domain: &DomainModel, port: &PortDecl, id_ty: &str) -> Band {
+    Band::of(port.entities[entity_of(domain, port, id_ty).0].ids)
 }
 
 /// The values of the input `input` of `action` that gives a column of a created row's key over
@@ -224,7 +234,7 @@ pub(super) fn key_input(
 
 /// Whether `ty`, the type of a row a function outputs, is one of the entity `e`: a state of
 /// it, its record, or its row.
-fn is_type_of(domain: &DomainModel, e: &PortEntity, ty: &str) -> bool {
+pub(super) fn is_type_of(domain: &DomainModel, e: &PortEntity, ty: &str) -> bool {
     e.ty == ty
         || (domain.record_with_row(&e.entity)).is_some_and(|r| r.name == ty)
         || (domain.sums.iter())
@@ -1004,7 +1014,7 @@ fn print_actions(
                         port,
                         &ty,
                         false,
-                        scalar_values(domain, &ty),
+                        scalar_values(domain, &ty, &None),
                     ));
                     keys.push(true);
                     values.push(input_value(domain, &ty, false, false, &argument(i)));
@@ -1097,7 +1107,7 @@ fn id_domain(domain: &DomainModel, port: &PortDecl, id_ty: &str, absent: bool) -
     let Some(parts) = key_parts(domain, port, id_ty) else {
         let band = band(domain, port, id_ty);
         let list = if absent { "$id" } else { "$slots" };
-        return format!("{list}({band}, k)");
+        return format!("{list}({}, {}, k)", band.before, band.width);
     };
     let mut args: Vec<String> = vec![format!(
         "[{}]",
@@ -1114,7 +1124,7 @@ fn id_domain(domain: &DomainModel, port: &PortDecl, id_ty: &str, absent: bool) -
 /// The values of one column of a key over several.
 fn part_domain(values: &PartValues) -> String {
     match values {
-        PartValues::Slots(band) => format!("$slots({band}, k)"),
+        PartValues::Slots(band) => format!("$slots({}, {}, k)", band.before, band.width),
         PartValues::Values(values) => {
             let quoted: Vec<String> = values.iter().map(|v| string_literal(v)).collect();
             format!("[{}]", quoted.join(", "))
@@ -1149,21 +1159,31 @@ fn value_domain(
     format!("[{}]", quoted.join(", "))
 }
 
-/// The values an input of `ty`, not an id, takes: every enum value, `Int` over `0..=5`, two
-/// values of an open scalar.
-pub(super) fn scalar_values(domain: &DomainModel, ty: &FieldType) -> Vec<String> {
-    match ty {
-        FieldType::Scalar(Scalar::Int) => (0..=Bounds::STATES.int_max)
-            .map(|n| n.to_string())
-            .collect(),
-        FieldType::Enum(name) => domain
-            .enums
-            .iter()
-            .find(|e| e.name == *name)
-            .map(|e| e.values.iter().map(|v| v.wire.clone()).collect())
-            .unwrap_or_default(),
-        _ => (0..2).map(|k| conformance::fuzzed(domain, ty, k)).collect(),
+/// The values an input of `ty`, not an id, takes within `limit`: every enum value, `Int` over
+/// `0..=5`, two values of an open scalar.
+pub(super) fn scalar_values(
+    domain: &DomainModel,
+    ty: &FieldType,
+    limit: &Option<Limit>,
+) -> Vec<String> {
+    let count = match ty {
+        FieldType::Scalar(Scalar::Int) => usize::from(Bounds::STATES.int_max) + 1,
+        FieldType::Enum(name) => {
+            return (domain.enums.iter())
+                .find(|e| e.name == *name)
+                .map(|e| e.values.iter().map(|v| v.wire.clone()).collect())
+                .unwrap_or_default()
+        }
+        _ => 2,
+    };
+    let mut values: Vec<String> = Vec::new();
+    for k in 0..count {
+        let value = conformance::fuzzed(domain, ty, limit, k);
+        if !values.contains(&value) {
+            values.push(value);
+        }
     }
+    values
 }
 
 /// Text a store can lose or a query break on: a letter past ASCII, both quotes, and a character
@@ -1171,13 +1191,19 @@ pub(super) fn scalar_values(domain: &DomainModel, ty: &FieldType) -> Vec<String>
 const HARD_TEXT: &str = "é'\"😀";
 
 /// [`scalar_values`] of an input: the dates of its marks where the model's clock gives it some,
-/// and [`HARD_TEXT`] beside a text's two.
+/// and [`HARD_TEXT`] beside a text's two. One more past each end of the input's limit is for the
+/// functions to refuse.
 pub(super) fn input_values(domain: &DomainModel, input: &PortInput) -> Vec<String> {
     if input.marks.is_empty() {
-        let mut values = scalar_values(domain, &input.ty);
+        let mut values = scalar_values(domain, &input.ty, &input.limit);
         if input.ty == FieldType::Scalar(Scalar::String) {
-            values.push(HARD_TEXT.to_string());
+            let hard = HARD_TEXT.to_string();
+            values.push(match &input.limit {
+                Some(limit) => limit.fit(&input.ty, hard, 0),
+                None => hard,
+            });
         }
+        values.extend(input.limit.iter().flat_map(|l| l.misses(&input.ty)));
         return values;
     }
     (input.marks.iter())
@@ -1263,10 +1289,12 @@ const $v = (v: readonly string[], i: number): string => v[i] ?? "";
 export const $part = (id: string, i: number): string => id.split(",")[i] ?? "";
 
 /** The ids of the rows of the entity at `band` in `slots` slots: `band + 1 ..`. */
-const $slots = (band: number, slots: number): readonly string[] => $memo(`s ${band} ${slots}`, () => globalThis.Array.from({ length: slots }, (_, i) => globalThis.String(band + i + 1)));
+const $slots = (band: number, width: number, slots: number): readonly string[] =>
+  $memo(`s ${band} ${width} ${slots}`, () => globalThis.Array.from({ length: slots }, (_, i) => globalThis.String(band + i + 1).padStart(width, "0")));
 
 /** The ids a call can name for a row it loads: the slots, and one no row has. */
-const $id = (band: number, slots: number): readonly string[] => $memo(`i ${band} ${slots}`, () => [...$slots(band, slots), globalThis.String(ABSENT)]);
+const $id = (band: number, width: number, slots: number): readonly string[] =>
+  $memo(`i ${band} ${width} ${slots}`, () => [...$slots(band, width, slots), globalThis.String(ABSENT)]);
 
 /** The ids of a key over several columns: every combination of its columns' values, and `absent`, which no row has. */
 export const $keys = (parts: readonly (readonly string[])[], ...absent: readonly string[]): readonly string[] =>

@@ -529,10 +529,15 @@ fn sampled_cases_replay(exe: &Path, dir: &Path, model: &Path, n: usize) -> Strin
             "--replay".as_ref(),
             case.as_os_str(),
         ]);
-        // The core takes a date the model never writes there (deadlines.rdra, Extend).
-        let other_date =
-            text(&out).contains("outside the model: ") && text(&out).contains(" writes the date ");
-        if !other_date {
+        // The core takes a date the model never writes there (deadlines.rdra, Extend), and a
+        // number of a `@range` the model was not checked at (value_limits.rdra).
+        let beyond = [
+            " writes the date ",
+            " and the model was checked at the numbers ",
+        ];
+        let outside = text(&out).contains("outside the model: ")
+            && beyond.iter().any(|why| text(&out).contains(why));
+        if !outside {
             assert_eq!(out.status.code(), Some(0), "case{k}: {}", text(&out));
         }
     }
@@ -678,6 +683,7 @@ fn the_rust_model_port_passes_the_edge_fixtures() {
         ("event-first", "replay/event-first.rdra"),
         ("mark-first", "replay/mark-first.rdra"),
         ("offsets", "offsets.rdra"),
+        ("value-limits", "value_limits.rdra"),
         ("nullable-inputs", "nullable_inputs.rdra"),
         ("caller-values", "caller_values.rdra"),
         ("deadlines", "deadlines.rdra"),

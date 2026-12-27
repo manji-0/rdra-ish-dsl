@@ -532,10 +532,15 @@ fn sampled_cases_replay(dir: &Path, model: &Path, n: usize) -> String {
             "--replay".as_ref(),
             case.as_os_str(),
         ]);
-        // The core takes a date the model never writes there (deadlines.rdra, Extend).
-        let other_date =
-            text(&out).contains("outside the model: ") && text(&out).contains(" writes the date ");
-        if !other_date {
+        // The core takes a date the model never writes there (deadlines.rdra, Extend), and a
+        // number of a `@range` the model was not checked at (value_limits.rdra).
+        let beyond = [
+            " writes the date ",
+            " and the model was checked at the numbers ",
+        ];
+        let outside = text(&out).contains("outside the model: ")
+            && beyond.iter().any(|why| text(&out).contains(why));
+        if !outside {
             assert_eq!(out.status.code(), Some(0), "case{k}: {}", text(&out));
         }
     }
@@ -739,6 +744,7 @@ fn the_model_port_of_additions_and_nullable_inputs_passes_its_traces() {
     };
     for name in [
         "offsets",
+        "value_limits",
         "nullable_inputs",
         "caller_values",
         "deadlines",
