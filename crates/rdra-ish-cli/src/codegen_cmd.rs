@@ -58,7 +58,7 @@ pub(crate) struct Request {
     pub skeletons: bool,
     /// What the generated stores are over (`[code.<lang>] stores`).
     pub stores: Option<StoreKind>,
-    /// The database of [`StoreKind::Sqlx`].
+    /// The database of [`StoreKind::Sqlx`], [`StoreKind::Sqlc`] and [`StoreKind::Reylo`].
     pub dialect: Option<StoreDialect>,
     /// The harness goes to a file of its own (`[code.<lang>] harness`): how that file and the
     /// domain code name each other (`codegen::harness::split`).
@@ -537,13 +537,16 @@ pub(crate) fn generate(loaded: &Loaded, request: &Request) -> Result<Generated> 
         Some(StoreKind::Memory) => Ok(Stores::Memory),
         Some(StoreKind::Postgres) => over(Dialect::Postgres),
         Some(StoreKind::Sqlite) => over(Dialect::Sqlite),
-        Some(kind @ (StoreKind::Sqlx | StoreKind::Sqlc)) => {
+        Some(kind @ (StoreKind::Sqlx | StoreKind::Sqlc | StoreKind::Reylo)) => {
             let dialect = match request.dialect {
                 Some(StoreDialect::Sqlite) => Dialect::Sqlite,
                 _ => Dialect::Postgres,
             };
             StoreTables::new(model, dialect).map(|tables| match kind {
                 StoreKind::Sqlc => Stores::Sqlc(tables, declared_reads(model, dialect, Wire::Sqlc)),
+                StoreKind::Reylo => {
+                    Stores::Reylo(tables, declared_reads(model, dialect, Wire::Reylo))
+                }
                 _ => Stores::Sqlx(tables, declared_reads(model, dialect, Wire::Sqlx)),
             })
         }
@@ -848,6 +851,12 @@ pub(crate) fn code_manifest(manifest: Option<&Manifest>) -> Result<&Manifest> {
                 if name != "go" && target.stores == Some(StoreKind::Sqlc) {
                     bail!(
                         "[code.{name}] in {}: `stores = \"sqlc\"` is for [code.go] only",
+                        shown(&manifest.path)
+                    );
+                }
+                if name != "ts" && target.stores == Some(StoreKind::Reylo) {
+                    bail!(
+                        "[code.{name}] in {}: `stores = \"reylo\"` is for [code.ts] only",
                         shown(&manifest.path)
                     );
                 }

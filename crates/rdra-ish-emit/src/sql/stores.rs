@@ -48,6 +48,11 @@ pub(crate) struct StoreColumn {
     /// Whether every driver holds its values as they are: a number, a truth value or a text. For
     /// SQLite that is also a time, which the `sqlx` stores put in UTC before they bind it.
     pub plain: bool,
+    /// Whether `reylo` holds its values as the generated TypeScript does: all but a time without a
+    /// zone, and an amount in SQLite, which is a number there.
+    pub alike: bool,
+    /// Whether it is of a database that has a type for a truth value.
+    pub truth: bool,
     /// The text the stores' own tables hold for the value of the parameter `{}` in place of the
     /// text given, where two texts name one value: `1` and `1.00`, or one time in two zones.
     pub canonical: Option<String>,
@@ -56,6 +61,8 @@ pub(crate) struct StoreColumn {
     pub bare: String,
     /// Whether the database numbers it.
     pub identity: bool,
+    /// Whether a rule of its table, a `CHECK`, speaks of its null, and so may rule it out.
+    pub ruled: bool,
     /// The expression the database computes it by, for a `@derived` column. No statement writes it.
     pub computed: Option<String>,
     /// The most characters a text column holds.
@@ -88,7 +95,8 @@ impl StoreColumn {
         match wire {
             Wire::Text => &self.read,
             Wire::Sqlx if !self.plain => &self.read,
-            Wire::Native | Wire::Sqlc | Wire::Sqlx => &self.name,
+            Wire::Reylo if !self.alike => &self.read,
+            Wire::Native | Wire::Sqlc | Wire::Sqlx | Wire::Reylo => &self.name,
         }
     }
 
@@ -98,12 +106,51 @@ impl StoreColumn {
             Wire::Native | Wire::Sqlc => at.to_string(),
             Wire::Sqlx if self.plain => at.to_string(),
             Wire::Text | Wire::Sqlx => self.write.replace("{}", at),
+            Wire::Reylo if self.alike => at.to_string(),
+            Wire::Reylo => {
+                // The casts of `write` alone take a null for no value.
+                let write = self.write.replacen("{}::text", "{}", 1);
+                write.replace("{}", &format!("{at}::text"))
+            }
+        }
+    }
+
+    /// [`Self::given`] of a value that may be null, which `reylo` takes only where the statement
+    /// says so.
+    pub fn given_or_null(&self, wire: Wire, at: &str) -> String {
+        match wire {
+            Wire::Reylo if self.alike => {
+                let ty = match self.bare.as_str() {
+                    // An enum's name.
+                    quoted if quoted.starts_with('"') => quoted.to_string(),
+                    // `reylo` has no cast to it in SQLite, which has no such type.
+                    "BOOLEAN" if !self.truth => "integer".to_string(),
+                    bare => bare.to_lowercase(),
+                };
+                format!("{at}::nullable({ty})")
+            }
+            Wire::Reylo => (self.given(wire, at))
+                .replace(&format!("{at}::text"), &format!("{at}::nullable(text)")),
+            _ => self.given(wire, at),
         }
     }
 
     /// The parameter at `at` as the statement writes it to the column. An amount rounded here is
     /// the one that reading gives back, so a page that begins after it skips and repeats no row.
-    pub fn written(&self, wire: Wire, at: &str) -> String {
+    pub fn written(&self, wire: Wire, at: &str, nullable: bool) -> String {
+        if wire == Wire::Reylo {
+            return match (&self.rounded, nullable) {
+                (Some(rounded), true) => rounded.replace("{}", &format!("{at}::nullable(text)")),
+                (Some(rounded), false) => rounded.replace("{}", &format!("{at}::text")),
+                // `reylo` refuses a value that may be null for a column whose `CHECK` rules one
+                // out. That is the database's to refuse, and an expression is no such value.
+                (None, true) if self.ruled => {
+                    format!("coalesce({}, NULL)", self.given_or_null(wire, at))
+                }
+                (None, true) => self.given_or_null(wire, at),
+                (None, false) => self.given(wire, at),
+            };
+        }
         match &self.rounded {
             Some(rounded) if matches!(wire, Wire::Sqlx | Wire::Text) => rounded.replace("{}", at),
             _ => self.given(wire, at),
@@ -116,7 +163,7 @@ impl StoreTables {
     pub fn new(model: &SemanticModel, dialect: Dialect) -> Result<Self, String> {
         let script = Script::new(model, dialect);
         let mut tables = BTreeMap::new();
-        for (_, entity) in script.entities() {
+        for (key, entity) in script.entities() {
             for c in &entity.columns {
                 let Some(expr) =
                     (c.derived_expr.as_ref()).filter(|expr| script.derived(entity, expr).is_some())
@@ -136,8 +183,15 @@ impl StoreTables {
                     ));
                 }
             }
+            let rules = script.entity_rules(key, entity);
             let columns = (entity.columns.iter())
-                .map(|c| (c.name.clone(), script.store_column(entity, c)))
+                .map(|c| {
+                    let mut column = script.store_column(entity, c);
+                    let null = format!("{} IS ", column.name);
+                    column.ruled = (rules.iter().filter_map(|r| r.check.as_ref()))
+                        .any(|check| check.contains(&null));
+                    (c.name.clone(), column)
+                })
                 .collect();
             tables.insert(
                 entity.id.clone(),
@@ -307,9 +361,12 @@ impl Script<'_> {
                 column.col_type,
                 ColumnType::Int | ColumnType::Bool | ColumnType::String
             ) || !pg && column.col_type == ColumnType::DateTime,
+            truth: pg,
+            alike: pg && declared != "TIMESTAMP" || !pg && !amount,
             bare,
             computed,
             identity: pg && column.generated == Some(IdGeneration::Identity),
+            ruled: false,
             length: column.detail.length,
         }
     }

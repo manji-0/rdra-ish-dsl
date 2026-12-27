@@ -6,11 +6,13 @@
 
 use std::path::{Component, Path, PathBuf};
 
+use rdra_ish_core::project::StoreKind;
 use rdra_ish_emit::codegen::ir::{ContractDecl, PortMethod};
 use rdra_ish_emit::codegen::probe::Probe;
 use rdra_ish_emit::codegen::{Lang, ProbeBinding};
 
 use super::map::{CompilerMessage, Finding};
+use super::skeletons::is_sql;
 use super::{Backend, CodeDiagnostic, Target};
 use crate::generated_file::stamp;
 use crate::paths::relative;
@@ -20,6 +22,9 @@ pub(crate) struct TypeScript;
 /// The oldest Node that runs the probe as it is: type stripping without a flag (22.18), and
 /// `process.getBuiltinModule` (22.3).
 const NODE: &str = "22.18";
+
+/// What the code of an error `reylo` reports through tsc begins with.
+const REYLO: &str = "reylo";
 
 /// The file tsc builds: in the root, beside the project's `tsconfig.json`.
 const TSCONFIG: &str = "tsconfig.rdra.json";
@@ -53,6 +58,21 @@ pub(crate) fn normal(path: &Path) -> PathBuf {
 fn service(t: &Target<'_>) -> Option<(PathBuf, String)> {
     let (file, ty) = t.target.service.as_deref()?.rsplit_once('#')?;
     Some((normal(&t.path(Path::new(file))), ty.to_string()))
+}
+
+/// Whether the stores import `.sql` files, whose types and code are `reylo`'s.
+fn by_reylo(t: &Target<'_>) -> bool {
+    t.target.stores == Some(StoreKind::Reylo)
+}
+
+/// What runs `file` in the root.
+fn node(t: &Target<'_>, file: &Path) -> Vec<String> {
+    let mut command = vec!["node".to_string()];
+    if by_reylo(t) {
+        command.extend(["--import", "reylo/register"].map(str::to_string));
+    }
+    command.push(relative(&normal(&t.root()), &normal(&t.path(file))));
+    command
 }
 
 impl TypeScript {
@@ -143,7 +163,7 @@ impl TypeScript {
         // The probe imports only the service, which need not reach every skeleton or the DTOs.
         let skeletons = super::skeletons::all(t);
         let files: Vec<String> = (probe.into_iter())
-            .chain(skeletons.iter().map(|(path, _)| path.as_path()))
+            .chain((skeletons.iter().map(|(path, _)| path.as_path())).filter(|p| !is_sql(p)))
             .chain(t.target.dto.as_deref())
             .map(|path| quote(&relative(&root, &normal(&t.path(path)))))
             .collect();
@@ -153,6 +173,10 @@ impl TypeScript {
                 "  \"files\": [\n    {}\n  ],\n",
                 files.join(",\n    ")
             )),
+        }
+        if by_reylo(t) {
+            // `extends` does not hand it on.
+            out.push_str("  \"contentMappers\": [{ \"package\": \"reylo\" }],\n");
         }
         out.push_str("  \"include\": []\n}");
         out
@@ -235,10 +259,7 @@ impl Backend for TypeScript {
             )));
         };
         Some(match file {
-            Ok((path, _)) => Ok(vec![
-                "node".to_string(),
-                relative(&normal(&t.root()), &normal(&t.path(&path))),
-            ]),
+            Ok((path, _)) => Ok(node(t, &path)),
             Err(reasons) => Err(unavailable(
                 format!(
                     "pbt: the property test does not cover this model: {}",
@@ -282,21 +303,17 @@ impl Backend for TypeScript {
 
     fn build_command(&self, t: &Target<'_>) -> Option<Vec<String>> {
         t.target.probe.as_ref().or(t.target.dto.as_ref())?;
-        Some(
-            ["tsc", "--noEmit", "--pretty", "false", "-p", TSCONFIG]
-                .map(str::to_string)
-                .to_vec(),
-        )
+        let mut command = vec!["tsc", "--noEmit", "--pretty", "false", "-p", TSCONFIG];
+        if by_reylo(t) {
+            command.push("--runExternalCode");
+        }
+        Some(command.into_iter().map(str::to_string).collect())
     }
 
     fn run_command(&self, t: &Target<'_>) -> Option<Vec<String>> {
         let probe = t.target.probe.as_ref()?;
         t.target.traces.as_ref()?;
-        let root = normal(&t.root());
-        Some(vec![
-            "node".to_string(),
-            relative(&root, &normal(&t.path(probe))),
-        ])
+        Some(node(t, probe))
     }
 
     fn parse_messages(&self, stdout: &str, stderr: &str) -> Vec<CompilerMessage> {
@@ -318,7 +335,30 @@ impl Backend for TypeScript {
     /// (TS1286, TS1287, TS1295): the package says `"type": "commonjs"`, or says nothing and
     /// the tsconfig's `module` reads that as CommonJS. Every generated file then fails, so
     /// the cause is named once instead of a `CodeError` per use case.
+    ///
+    /// The same for a statement of `stores = "reylo"` that has no type: what imports it then
+    /// fails too.
     fn build_cause(&self, messages: &[CompilerMessage]) -> Option<CodeDiagnostic> {
+        let sql: Vec<&CompilerMessage> = (messages.iter())
+            .filter(|m| m.code.as_deref().is_some_and(|c| c.starts_with(REYLO)))
+            .collect();
+        if let Some(first) = sql.first() {
+            return Some(CodeDiagnostic {
+                name: "CodeSqlUntyped".to_string(),
+                message: format!(
+                    "`reylo` refuses {} statement(s) over the development database: {}",
+                    sql.len(),
+                    first.text
+                ),
+                model: None,
+                code: Some(first.shown(&|f: &str| f.to_string())),
+                fix: Some(
+                    "make that database, which DATABASE_URL or `direct_url` in .reylo.yaml names, from `export --kind sql` and the files of `sql/schema/`"
+                        .to_string(),
+                ),
+                warning: false,
+            });
+        }
         let cjs: Vec<&CompilerMessage> = messages
             .iter()
             .filter(|m| matches!(m.code.as_deref(), Some("TS1286" | "TS1287" | "TS1295")))
@@ -439,7 +479,7 @@ fn compiler_message(line: &str) -> Option<CompilerMessage> {
     let (file, at) = head.rsplit_once('(')?;
     let (l, c) = at.split_once(',')?;
     let (code, text) = text.split_once(": ")?;
-    if !code.starts_with("TS") {
+    if !code.starts_with("TS") && !code.starts_with(REYLO) {
         return None;
     }
     Some(CompilerMessage {
@@ -485,6 +525,19 @@ mod tests {
         assert!(ms[0].text.contains("'preparePlace(...)'"), "{}", ms[0].text);
         assert_eq!(TypeScript.classify(&ms[0]), Finding::Signature);
         assert_eq!(TypeScript.classify(&ms[1]), Finding::Other);
+    }
+
+    #[test]
+    fn a_statement_without_a_type_is_the_cause() {
+        let out = "src/svc/stores.ts(9,2): error TS2345: Argument of type 'A' is not assignable to parameter of type 'B'.\nsrc/svc/sql/queries/order_load.sql(1,1): error reylo6: no such table: Order\n";
+        let cause = (TypeScript.build_cause(&TypeScript.parse_messages(out, ""))).unwrap();
+        assert_eq!(cause.name, "CodeSqlUntyped");
+        assert!(
+            cause.message.contains("1 statement(s)") && cause.message.contains("no such table"),
+            "{}",
+            cause.message
+        );
+        assert!(cause.code.unwrap().contains("order_load.sql"));
     }
 
     #[test]

@@ -274,7 +274,10 @@ impl Script<'_> {
                         column: ident(&k.column),
                         desc: k.desc,
                         nullable,
-                        last: self.stored(entity, &k.column).given(wire, &at),
+                        last: match nullable {
+                            true => self.stored(entity, &k.column).given_or_null(wire, &at),
+                            false => self.stored(entity, &k.column).given(wire, &at),
+                        },
                     }
                 })
                 .collect();

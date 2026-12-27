@@ -124,6 +124,9 @@ pub enum Wire {
     /// As [`Self::Native`], each parameter by the name `sqlc` gives its Go field, and in the forms
     /// whose types `sqlc` infers.
     Sqlc,
+    /// As [`Self::Native`], each parameter by its name, and as text what `reylo` reads or takes in
+    /// another form than the generated TypeScript has.
+    Reylo,
 }
 
 /// A statement being written: its parameters, in order.
@@ -154,10 +157,12 @@ impl QueryBuilder {
         }
         let named = if param.nullable { "narg" } else { "arg" };
         let named = format!("sqlc.{named}('{}')", param.name);
+        let name = param.name.clone();
         self.params.push(param);
         let n = self.params.len();
         match (self.dialect, self.wire) {
             (_, Wire::Sqlc) => named,
+            (_, Wire::Reylo) => format!(":{name}"),
             (Dialect::Postgres, _) => format!("${n}"),
             // Each parameter of a store stands once in its statement, in order.
             (Dialect::Sqlite, Wire::Text) => "?".to_string(),

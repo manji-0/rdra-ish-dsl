@@ -311,6 +311,11 @@ pub(super) fn run_statements(own: &Own, dialect: Dialect, wire: Wire) -> RunStat
             let Some(several) = several.filter(|s| !s.is_empty()) else {
                 return format!("{c} = {at}");
             };
+            // `reylo` sees no column that gives the parameter a type.
+            let at = match wire {
+                Wire::Reylo => format!("{at}::text"),
+                _ => at,
+            };
             // The parameter stands once in the statement.
             let text = |value: &str| {
                 let of_each = several.iter().map(|(name, text)| {
@@ -337,7 +342,7 @@ pub(super) fn run_statements(own: &Own, dialect: Dialect, wire: Wire) -> RunStat
     let same_mark = |b: &mut QueryBuilder| same(b, &mark, "entity", &own.mark_texts);
     let (step, bound_step) = match wire {
         Wire::Text => ("CAST(step AS TEXT)", ValueType::Text),
-        Wire::Native | Wire::Sqlx | Wire::Sqlc => ("step", ValueType::Int),
+        Wire::Native | Wire::Sqlx | Wire::Sqlc | Wire::Reylo => ("step", ValueType::Int),
     };
     let result = |name: &str, ty: &ValueType| ResultColumn {
         name: name.to_string(),
@@ -380,7 +385,7 @@ pub(super) fn run_statements(own: &Own, dialect: Dialect, wire: Wire) -> RunStat
             "CAST({} AS INTEGER)",
             own_text(dialect, wire).replace("{}", &at)
         ),
-        Wire::Native | Wire::Sqlx | Wire::Sqlc => at,
+        Wire::Native | Wire::Sqlx | Wire::Sqlc | Wire::Reylo => at,
     };
     let put = b.done(
         "rdra_run_mark_insert".to_string(),
@@ -449,7 +454,7 @@ pub(super) fn run_statements(own: &Own, dialect: Dialect, wire: Wire) -> RunStat
 fn one(wire: Wire) -> &'static str {
     match wire {
         Wire::Text => "'1'",
-        Wire::Native | Wire::Sqlx | Wire::Sqlc => "'1' AS found",
+        Wire::Native | Wire::Sqlx | Wire::Sqlc | Wire::Reylo => "'1' AS found",
     }
 }
 
@@ -516,7 +521,7 @@ impl EntityQueries<'_> {
         match (self.wire, c.selected(self.wire)) {
             // The rows of the stores have the texts that those of any other database have.
             (Wire::Sqlx, _) if c.utc => format!("{} AS {}", c.read, c.name),
-            (Wire::Sqlx, read) if read != c.name => format!("{read} AS {}", c.name),
+            (Wire::Sqlx | Wire::Reylo, read) if read != c.name => format!("{read} AS {}", c.name),
             (_, read) => read.to_string(),
         }
     }
@@ -524,7 +529,9 @@ impl EntityQueries<'_> {
     fn value_type(&self, wire: &str) -> ValueType {
         match self.wire {
             Wire::Text => ValueType::Text,
-            Wire::Native | Wire::Sqlx | Wire::Sqlc => ValueType::column(&self.e.port.entity, wire),
+            Wire::Native | Wire::Sqlx | Wire::Sqlc | Wire::Reylo => {
+                ValueType::column(&self.e.port.entity, wire)
+            }
         }
     }
 
@@ -537,7 +544,7 @@ impl EntityQueries<'_> {
             ty: self.value_type(&f.wire),
             nullable: f.nullable,
         });
-        self.all[i].written(self.wire, &at)
+        self.all[i].written(self.wire, &at, f.nullable)
     }
 
     /// `"id" = $1`, the row `id` names.
@@ -620,7 +627,7 @@ pub(super) fn statements(
     // expression's.
     let ordered = match wire {
         Wire::Text | Wire::Native | Wire::Sqlc => format!(" ORDER BY {keys}"),
-        Wire::Sqlx => {
+        Wire::Sqlx | Wire::Reylo => {
             let keys: Vec<String> = q.key.iter().map(|c| format!("{name}.{}", c.name)).collect();
             format!(" ORDER BY {}", keys.join(", "))
         }
@@ -709,15 +716,16 @@ pub(super) fn statements(
             same.join(" AND ")
         )
     };
-    // `sqlc` takes the type of a value from its column in a `VALUES` alone, so its stores look at
-    // the deleted ids after the insert.
-    let looks = dialect == Dialect::Postgres || wire == Wire::Sqlc;
+    // `sqlc` and `reylo` take the type of a value from its column in a `VALUES` alone, so their
+    // stores look at the deleted ids after the insert.
+    let values_alone = matches!(wire, Wire::Sqlc | Wire::Reylo);
+    let looks = dialect == Dialect::Postgres || values_alone;
     let reused = (e.delete && looks).then(|| {
         let mut b = q.query();
         let sql = format!("SELECT {one} {}", buried(&mut b));
         b.done(named("reused"), Cardinality::Optional, sql, vec![found()])
     });
-    let source = if e.delete && wire != Wire::Sqlc {
+    let source = if e.delete && !values_alone {
         let buried = buried(&mut b);
         format!("SELECT {values} WHERE NOT EXISTS (SELECT 1 {buried})")
     } else {
@@ -736,7 +744,7 @@ pub(super) fn statements(
         };
         match wire {
             Wire::Text => (format!("{moved}::text"), moves(ValueType::Text, true)),
-            Wire::Native | Wire::Sqlx => (
+            Wire::Native | Wire::Sqlx | Wire::Reylo => (
                 format!("{moved} IS NOT NULL AS moved"),
                 moves(ValueType::Bool, false),
             ),
@@ -816,7 +824,9 @@ pub(super) fn statements(
         Cardinality::One,
         match wire {
             Wire::Text => next,
-            Wire::Native | Wire::Sqlx | Wire::Sqlc => format!("{next} AS {}", q.key[0].name),
+            Wire::Native | Wire::Sqlx | Wire::Sqlc | Wire::Reylo => {
+                format!("{next} AS {}", q.key[0].name)
+            }
         },
         vec![ResultColumn {
             name: key[0].wire.clone(),
@@ -913,7 +923,7 @@ fn next_id(
 ) -> String {
     let int = domain.id_repr(&e.port.key.ty) == Scalar::Int;
     let ty = match wire {
-        Wire::Native | Wire::Sqlx if int => column.bare.as_str(),
+        Wire::Native | Wire::Sqlx | Wire::Reylo if int => column.bare.as_str(),
         Wire::Sqlc if int && dialect == Dialect::Postgres => "BIGINT",
         Wire::Sqlc if int => "INTEGER",
         _ => "TEXT",

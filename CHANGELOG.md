@@ -43,6 +43,11 @@
   the schema, the queries and `sqlc.yaml`; run `sqlc generate` beside them. `check --code` reports a
   statement whose Go code is missing or of an older text as `CodeSqlcStale`
   ([Generated stores](docs/cli-reference.md#generated-stores)). Experimental, as `stores` is.
+- `stores = "reylo"` with `dialect = "postgres"` or `"sqlite"` in `[code.ts]` generates the stores and the
+  declared reads (`reads.ts`) over `.sql` files that TypeScript 7.1 imports by the content mapper
+  [`reylo`](https://reylo.dev), with the types a development database gives them. `check --code` reports the
+  statements it refuses as `CodeSqlUntyped`
+  ([Generated stores](docs/cli-reference.md#generated-stores)). Experimental, as `stores` is.
 - `holds(NotFollowing, Follow).none(Follow).same(follower_id, followee_id)`: no other row of the
   entity holds the same values in these columns. It is the guard of `@unique(follower_id,
   followee_id)`, which no condition could state when both keys name one entity. `.has` and the
