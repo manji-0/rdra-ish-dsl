@@ -324,7 +324,7 @@ pub(super) fn not_run(t: &Target<'_>) -> Option<String> {
     ))
 }
 
-/// The `.sql` files of `stores = "sqlx"` or `"sqlc"`, and the settings of `sqlc`. They carry no
+/// The `.sql` files of `stores = "sqlx"`, `"sqlc"` or `"reylo"`, and the settings of `sqlc`. They carry no
 /// fingerprint: the model's would change each of them, and the statements the database sees, with
 /// every edit of the model.
 pub(super) fn sql(t: &Target<'_>) -> Vec<(PathBuf, String)> {
@@ -356,7 +356,7 @@ pub(crate) fn sql_dir(file: &Path) -> &Path {
 }
 
 /// What `check --code=fresh` says of the `.sql` files: whether each is what the model generates,
-/// and none is left over from a statement the stores no longer run, or from `stores = "sqlx"` or `"sqlc"`.
+/// and none is left over from a statement the stores no longer run, or from other `stores`.
 pub(super) fn sql_fresh(t: &Target<'_>, files: &[(PathBuf, String)]) -> Result<bool> {
     let Some(skeletons) = &t.target.skeletons else {
         return Ok(true);
@@ -376,7 +376,8 @@ pub(super) fn sql_fresh(t: &Target<'_>, files: &[(PathBuf, String)]) -> Result<b
         }
         known.push(path);
     }
-    for dir in [dir.clone(), dir.join("queries"), dir.join("reads")] {
+    let below = ["queries", "reads", "schema"].map(|part| dir.join(part));
+    for dir in std::iter::once(dir.clone()).chain(below) {
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
         };

@@ -313,6 +313,17 @@ fn a_table_that_cannot_hold_skeletons_is_refused() {
             why,
         );
     }
+    for (language, more, why) in [
+        (&TS, "", "without `dialect`"),
+        (&GO, "dialect = \"sqlite\"\n", "is for [code.ts] only"),
+    ] {
+        refuse(
+            language,
+            "skeletons = ",
+            &format!("stores = \"reylo\"\n{more}skeletons = "),
+            why,
+        );
+    }
     refuse(
         &GO,
         "skeletons = ",

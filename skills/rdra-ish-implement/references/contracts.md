@@ -42,8 +42,8 @@ new = "svc.New()"
 | `pbt` | Experimental: the property test `codegen --code` writes and `check --code=run` runs (`code-check.md`). TypeScript, a `.ts` file; Rust, a `.rs` file under the crate's `tests/`; Go, a `_test.go` beside `probe`. Needs `domain`, `traces`, and `service`, so not with `adapter`; in Rust also `module` and `new`; in Go also `probe`. |
 | `pbt_cases`, `pbt_seed` | The number of generated cases (default 200) and their seed (default 0). Need `pbt`. |
 | `skeletons` | Experimental: a directory for the files you write once, a store per entity and the open values per use case; the rest of the service layer is generated ([The skeletons](#the-skeletons)). |
-| `stores` | Experimental: `"memory"`, `"postgres"` or `"sqlite"`, or `"sqlx"` for async Rust and `"sqlc"` for Go, generates the stores and the database of `skeletons` too. |
-| `dialect` | The database of `stores = "sqlx"` or `"sqlc"`: `"postgres"` or `"sqlite"`. |
+| `stores` | Experimental: `"memory"`, `"postgres"` or `"sqlite"`, or `"sqlx"` for async Rust, `"sqlc"` for Go and `"reylo"` for TypeScript, generates the stores and the database of `skeletons` too. |
+| `dialect` | The database of `stores = "sqlx"`, `"sqlc"` or `"reylo"`: `"postgres"` or `"sqlite"`. |
 | `adapter` | In place of `domain`, with `traces`: for a project that renamed or rewrote the domain code it took, a file of plain data with the `ModelAdapter` interface the service implements over its own code. `fresh` then leaves the domain code alone. |
 
 `[code.typescript]` is another spelling of `[code.ts]`. An unknown key fails every loading
@@ -268,8 +268,12 @@ of `storeTables` in the migration, and set `TEST_DATABASE_URL` for `check --code
 For an async Rust service, set `async = true`, `stores = "sqlx"` and `dialect`; the statements are then
 files in `sql/queries`, and `STORE_SCHEMA` takes the place of `storeTables`. For Go, `stores = "sqlc"` with
 `dialect` puts the stores over the code `sqlc` makes: run `sqlc generate` in the directory of `skeletons`
-after each `codegen --code` that asks for it, and do not edit `sqlcgen`. With either, each `reads` line with
-a method (`.by`, `.order`, `.page`, `.count`) is a function in `reads.rs` or `reads.go`: call it for a list
+after each `codegen --code` that asks for it, and do not edit `sqlcgen`. For TypeScript 7.1
+on Node 24, `stores = "reylo"` with `dialect` imports the statements as typed `.sql` files: add
+`"contentMappers": [{ "package": "reylo" }]` to `tsconfig.json`, make a development database from the schema
+and the files of `sql/schema`, name it in `DATABASE_URL` or as `direct_url` in `.reylo.yaml`, and run the
+service with `node --import reylo/register`. With any of the three, each `reads` line with
+a method (`.by`, `.order`, `.page`, `.count`) is a function in `reads.rs`, `reads.go` or `reads.ts`: call it for a list
 screen instead of writing the SQL, and declare the read in the model where it is missing.
 Without the key it writes a file for
 each store to fill in.

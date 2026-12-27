@@ -129,7 +129,7 @@ pub(super) fn laid_out(sql: &str) -> String {
     out
 }
 
-fn sql_file(file: &str, about: &str, text: &str) -> Skeleton {
+pub(super) fn sql_file(file: &str, about: &str, text: &str) -> Skeleton {
     Skeleton {
         file: format!("sql/{file}"),
         subject: about.to_string(),
