@@ -2,6 +2,8 @@
 //! stores and the declared reads write theirs (docs/design/typed-sql-stores.md). A type names the
 //! model's column a value belongs to, so each language finds its own type for it.
 
+use std::collections::BTreeSet;
+
 use super::Dialect;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -82,6 +84,22 @@ impl ValueType {
         Self::Column {
             entity: entity.to_string(),
             column: column.to_string(),
+        }
+    }
+}
+
+/// Gives a query whose name an earlier one has a number after it: the entity `RdraEvent` and the
+/// table of the raised events both have an `rdra_event_insert`.
+pub(crate) fn name_apart(queries: &mut [TypedQuery]) {
+    let mut taken: BTreeSet<String> = queries.iter().map(|q| q.name.clone()).collect();
+    let mut seen = BTreeSet::new();
+    for q in queries {
+        if !seen.insert(q.name.clone()) {
+            q.name = (2..)
+                .map(|n| format!("{}_{n}", q.name))
+                .find(|name| !taken.contains(name))
+                .expect("some number is free");
+            taken.insert(q.name.clone());
         }
     }
 }

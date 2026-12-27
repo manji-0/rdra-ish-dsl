@@ -5,8 +5,8 @@ use super::super::super::ir::{DomainModel, Scalar};
 use super::super::{EntityStore, Service};
 use crate::codegen::snake;
 use crate::sql::{
-    Cardinality, Dialect, QueryBuilder, QueryParam, ResultColumn, Source, StoreColumn, StoreTable,
-    StoreTables, TypedQuery, ValueType, Wire,
+    name_apart, Cardinality, Dialect, QueryBuilder, QueryParam, ResultColumn, Source, StoreColumn,
+    StoreTable, StoreTables, TypedQuery, ValueType, Wire,
 };
 
 /// The statements of one entity's store.
@@ -77,6 +77,7 @@ pub(super) fn queries(
     if own.events.is_some() {
         out.extend([runs.record, runs.has, runs.events]);
     }
+    name_apart(&mut out);
     (own.tables(domain, tables, service), out)
 }
 

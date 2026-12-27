@@ -251,6 +251,42 @@ for id, member, status in rows:
     assert_eq!(out, "1 stored\n2 stored\n3 stored\n4 stored\n5 rejected\n");
 }
 
+/// A cursor over a sort column that is null in some rows returns every row once.
+#[test]
+fn a_cursor_over_a_nullable_column_returns_every_row_once() {
+    if !have_python() {
+        return;
+    }
+    let dir = scratch("sql_null_cursor");
+    let model = dir.join("reads.rdra");
+    std::fs::write(
+        &model,
+        "entity Task \"Task\" {\n  id: Int @pk\n  due: Int @null\n  size: Int @null\n}\nusecase U \"u\"\nreads(U, Task).order(due).page(cursor)\nreads(U, Task).order(due.desc).page(cursor)\nreads(U, Task).order(due.desc, size).page(cursor)\n",
+    )
+    .unwrap();
+    let ddl = dir.join("reads.sql");
+    export_sqlite(&model, &ddl);
+    let script = r#"
+import sqlite3, sys
+text = open(sys.argv[1], encoding="utf-8").read()
+con = sqlite3.connect(":memory:")
+con.executescript(text)
+rows = [(1, None, 1), (2, None, None), (3, 5, None), (4, 5, 2), (5, 3, 1), (6, None, 1)]
+con.executemany('INSERT INTO "Task" (id, due, size) VALUES (?, ?, ?)', rows)
+selects = [l[5:].rstrip(";") for l in text.splitlines() if l.startswith("--   SELECT")]
+for first, after, keys in zip(selects[::2], selects[1::2], [[1, 0], [1, 0], [1, 2, 0]]):
+    whole = con.execute(first, {"1": 99}).fetchall()
+    page = con.execute(first, {"1": 1}).fetchall()
+    paged = []
+    while page:
+        paged += page
+        last = [page[-1][k] for k in keys] + [1]
+        page = con.execute(after, {str(i + 1): v for i, v in enumerate(last)}).fetchall()
+    print(len(whole), paged == whole)
+"#;
+    assert_eq!(python(script, &ddl), "6 True\n6 True\n6 True\n");
+}
+
 /// Each suggested index and each `SELECT` the reads become runs in SQLite as written, and a
 /// keyset page over a sort that mixes directions continues where the previous page ended.
 #[test]

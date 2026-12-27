@@ -738,6 +738,56 @@ reads(Browse, Item).by(after_id_1, sold_at_from, limit).range(sold_at).order(id_
     assert!(update_names.contains(&"from_status") && update_names.contains(&"from_status_2"));
 }
 
+/// A sort column that can be null is compared so that a null has its place, which is not the same
+/// in the two dialects, and its parameter can be null.
+#[test]
+fn a_cursor_compares_a_nullable_column_with_its_nulls() {
+    let src = "entity Task \"Task\" {\n  id: Int @pk\n  due: Date @null\n}\nusecase U \"u\"\nreads(U, Task).order(due.desc).page(cursor)\n";
+    for (dialect, want) in [
+        (
+            Dialect::Postgres,
+            "((\"due\" < $1 OR \"due\" IS NOT NULL AND $1 IS NULL) OR \"due\" IS NOT DISTINCT FROM $1 AND \"id\" < $2)",
+        ),
+        (
+            Dialect::Sqlite,
+            "((\"due\" < ?1 OR \"due\" IS NULL AND ?1 IS NOT NULL) OR \"due\" IS ?1 AND \"id\" < ?2)",
+        ),
+    ] {
+        let after = &read_queries(&model_from(src), dialect)[1];
+        assert!(after.sql.contains(want), "{}", after.sql);
+        let nullable: Vec<bool> = after.params.iter().map(|p| p.nullable).collect();
+        assert_eq!(nullable, [true, false, false]);
+    }
+}
+
+/// An entity whose name reads like a table of the stores' own shares no query name with it.
+#[test]
+fn an_entity_named_like_the_event_table_keeps_the_query_names_apart() {
+    let src = r#"
+entity RdraEvent "e" {
+  id: Int @pk
+  st: Enum(open, done) @default(open)
+}
+event Opened "opened"
+usecase Add "add"
+usecase Finish "finish"
+creates(Add, RdraEvent)
+raises(Add, Opened)
+triggers(Opened, Finish)
+transitions(Finish, RdraEvent.st, open -> done)
+"#;
+    let model = model_from(src);
+    let check = rdra_ish_core::lifecycle::CheckRun::DEFAULT;
+    let domain = crate::codegen::build_with(&model, Some(&check), true, &|_| None).unwrap();
+    let tables = StoreTables::new(&model, Dialect::Postgres).unwrap();
+    let (_, store) = crate::codegen::skeleton::store_queries(&domain, &tables, Wire::Native);
+    let mut names: Vec<&str> = store.iter().map(|q| q.name.as_str()).collect();
+    assert!(names.contains(&"rdra_event_insert") && names.contains(&"rdra_event_insert_2"));
+    names.sort_unstable();
+    names.dedup();
+    assert_eq!(names.len(), store.len());
+}
+
 /// Under `Wire::Text`, every parameter and result column of the store queries crosses the driver
 /// as `ValueType::Text`, matching the casts in the SQL; under `Wire::Native`, entity values carry
 /// their column types.

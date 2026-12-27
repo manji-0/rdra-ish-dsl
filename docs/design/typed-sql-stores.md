@@ -216,7 +216,10 @@ Write stores:
   - `<name>_first`: no keyset predicate (`WHERE <filters> ORDER BY <order> LIMIT $n`).
   - `<name>_after`: includes the keyset predicate from `keyset(&order, ...)` (`WHERE <filters>
     AND (<keyset>) ORDER BY <order> LIMIT $n`).
-  - Avoiding `($cursor IS NULL OR ...)` keeps every SQL parameter non-null for `sqlc` / `sqlx`
+  - A parameter of `<name>_after` is null only where its sort column is `@null` and the last row
+    holds a null there. The predicate then compares with `IS NOT DISTINCT FROM` (`IS` in SQLite)
+    and puts nulls where the dialect's `ORDER BY` does.
+  - Avoiding `($cursor IS NULL OR ...)` keeps every other SQL parameter non-null for `sqlc` / `sqlx`
     / content mappers and lets PostgreSQL pick the optimal index scan on both pages.
 - **Output type**:
   - Full entity read (`selected()` empty, no aggregate): `Vec<domain::EntityRow>` (or

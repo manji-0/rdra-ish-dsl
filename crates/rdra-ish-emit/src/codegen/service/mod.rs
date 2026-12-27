@@ -606,7 +606,7 @@ pub(super) fn service(domain: &DomainModel) -> Option<Service<'_>> {
                 }
                 // A function that writes a row of a state type takes it in one state, so every
                 // such write names the state the row must still be in.
-                debug_assert!(store.sum.is_none() || expected != Expected::Present);
+                assert!(store.sum.is_none() || expected != Expected::Present);
             }
             store
         })

@@ -4,14 +4,15 @@
 use std::collections::BTreeSet;
 
 use super::{
-    ident, idents, live_condition, string, Cardinality, Dialect, QueryBuilder, ResultColumn,
-    Script, TypedQuery, ValueType, Wire,
+    ident, live_condition, string, Cardinality, Dialect, QueryBuilder, QueryParam, ResultColumn,
+    Script, Source, TypedQuery, ValueType, Wire,
 };
 use crate::codegen::snake;
 use rdra_ish_core::model::{Aggregate, EntityKey, OrderKey, Page, Query, SemanticModel};
 
 /// Every read `model` declares, in its order. A read that pages by a cursor is two statements,
-/// `<name>_first` and `<name>_after`, so that no parameter is ever null.
+/// `<name>_first` and `<name>_after`, so that a parameter is null only where the last row holds a
+/// null in a column of the sort.
 pub fn read_queries(model: &SemanticModel, dialect: Dialect) -> Vec<TypedQuery> {
     let script = Script::new(model, dialect);
     let named = script.named_reads();
@@ -159,9 +160,23 @@ impl Script<'_> {
         // A `.where` may ask for the live rows itself.
         conds.extend(live.filter(|l| !conds.contains(l)));
         if after {
-            conds.push(keyset(&order, |c| {
-                b.argument(&format!("after_{c}"), column(c))
-            }));
+            let keys: Vec<Key> = (order.iter())
+                .map(|k| {
+                    let nullable = self.nullable(entity, &k.column);
+                    Key {
+                        column: ident(&k.column),
+                        desc: k.desc,
+                        nullable,
+                        last: b.bind(QueryParam {
+                            name: format!("after_{}", k.column),
+                            source: Source::Argument,
+                            ty: column(&k.column),
+                            nullable,
+                        }),
+                    }
+                })
+                .collect();
+            conds.push(keyset(&keys, self.dialect));
         }
         let (what, result) = match &query.aggregate {
             None => self.columns(query),
@@ -258,36 +273,61 @@ pub(super) fn sorted(keys: &[OrderKey]) -> String {
         .join(", ")
 }
 
-/// The rows after the last one of the previous page: a row comparison when the sort runs
-/// one way, else one disjunct per key.
-fn keyset(order: &[OrderKey], mut param: impl FnMut(&str) -> String) -> String {
-    let op = |k: &OrderKey| if k.desc { "<" } else { ">" };
-    let values: Vec<String> = order.iter().map(|k| param(&k.column)).collect();
-    if order.iter().all(|k| k.desc == order[0].desc) {
-        let cols: Vec<String> = order.iter().map(|k| k.column.clone()).collect();
-        return if order.len() == 1 {
-            format!("{} {} {}", ident(&cols[0]), op(&order[0]), values[0])
-        } else {
-            format!(
-                "({}) {} ({})",
-                idents(&cols),
-                op(&order[0]),
-                values.join(", ")
-            )
+/// A column of a cursor's sort.
+struct Key {
+    /// Quoted.
+    column: String,
+    desc: bool,
+    nullable: bool,
+    /// The parameter that holds the column's value in the last row of the previous page.
+    last: String,
+}
+
+impl Key {
+    /// Whether a row holds the same value as the last one.
+    fn same(&self, dialect: Dialect) -> String {
+        let is = match (self.nullable, dialect) {
+            (false, _) => "=",
+            (true, Dialect::Postgres) => "IS NOT DISTINCT FROM",
+            (true, Dialect::Sqlite) => "IS",
         };
+        format!("{} {is} {}", self.column, self.last)
     }
-    let terms: Vec<String> = (0..order.len())
+
+    /// Whether a row comes after the last one by this column. A null compares with nothing, and
+    /// `ORDER BY` puts it above every value in PostgreSQL and below in SQLite.
+    fn past(&self, dialect: Dialect) -> String {
+        let Self { column, last, .. } = self;
+        let past = format!("{column} {} {last}", if self.desc { "<" } else { ">" });
+        let nulls_last = self.desc == (dialect == Dialect::Sqlite);
+        match (self.nullable, nulls_last) {
+            (false, _) => past,
+            (true, true) => format!("({past} OR {column} IS NULL AND {last} IS NOT NULL)"),
+            (true, false) => format!("({past} OR {column} IS NOT NULL AND {last} IS NULL)"),
+        }
+    }
+}
+
+/// The rows after the last one of the previous page: a row comparison when the sort runs one way
+/// over columns that hold no null, else one disjunct per key.
+fn keyset(keys: &[Key], dialect: Dialect) -> String {
+    if let [one] = keys {
+        return one.past(dialect);
+    }
+    if keys.iter().all(|k| k.desc == keys[0].desc && !k.nullable) {
+        let list = |of: fn(&Key) -> &str| keys.iter().map(of).collect::<Vec<_>>().join(", ");
+        return format!(
+            "({}) {} ({})",
+            list(|k| &k.column),
+            if keys[0].desc { "<" } else { ">" },
+            list(|k| &k.last)
+        );
+    }
+    let terms: Vec<String> = (0..keys.len())
         .map(|i| {
-            let mut parts: Vec<String> = (0..i)
-                .map(|j| format!("{} = {}", ident(&order[j].column), values[j]))
-                .collect();
-            parts.push(format!(
-                "{} {} {}",
-                ident(&order[i].column),
-                op(&order[i]),
-                values[i]
-            ));
-            parts.join(" AND ")
+            let same = keys[..i].iter().map(|k| k.same(dialect));
+            let all: Vec<String> = same.chain([keys[i].past(dialect)]).collect();
+            all.join(" AND ")
         })
         .collect();
     format!("({})", terms.join(" OR "))
