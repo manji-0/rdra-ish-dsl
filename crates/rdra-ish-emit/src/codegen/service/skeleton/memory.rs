@@ -139,14 +139,7 @@ impl TypeScript<'_> {
         let (from, still) = match e.sum {
             Some(sum) => {
                 let at = of("at", &sum.tag);
-                (
-                    ", from",
-                    if e.unread {
-                        format!("(at) => from === null || {at} === from")
-                    } else {
-                        format!("(at) => {at} === from")
-                    },
-                )
+                (", from", format!("(at) => {at} === from"))
             }
             None => ("", "() => true".to_string()),
         };
@@ -449,12 +442,7 @@ impl Rust<'_> {
                 } else {
                     "from"
                 };
-                let at = format!("at.{} == {from}", rs::ident(&sum.tag.wire));
-                if e.unread {
-                    format!("|at| from.map_or(true, |from| {at})")
-                } else {
-                    format!("|at| {at}")
-                }
+                format!("|at| at.{} == {from}", rs::ident(&sum.tag.wire))
             }
             None => "|_| true".to_string(),
         };
@@ -804,12 +792,7 @@ impl Go<'_> {
                 } else {
                     format!("at.{} == from", sum.tag.pascal)
                 };
-                let same = if e.unread {
-                    format!("from == \"\" || {at}")
-                } else {
-                    at
-                };
-                format!("func(at {row}) bool {{\n\t\treturn {same}\n\t}}")
+                format!("func(at {row}) bool {{\n\t\treturn {at}\n\t}}")
             }
             None => any,
         };

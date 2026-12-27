@@ -14,7 +14,7 @@ use super::super::go;
 use super::super::ir::DomainModel;
 use super::super::{one_line, rust as rs, snake, string_literal, ts, Lang};
 use super::{name, ActionPlan, EntityStore, Member, Service};
-use crate::sql::{Dialect, StoreTables};
+use crate::sql::{Dialect, StoreTables, TypedQuery, Wire};
 
 /// The first line of a skeleton, before what it is for.
 pub const HEADER: &str = "Written once by rdra-ish codegen for ";
@@ -61,6 +61,19 @@ pub struct Skeleton {
     /// A values function: what a use case writes where the model leaves it open. The
     /// conformance traces hold those values themselves, so no run calls it.
     pub values: bool,
+}
+
+/// Every statement the generated stores of `domain` run, and the `CREATE TABLE`s of their own
+/// tables, which the schema of `export --kind sql` does not hold.
+pub fn store_queries(
+    domain: &DomainModel,
+    tables: &StoreTables,
+    wire: Wire,
+) -> (Vec<String>, Vec<TypedQuery>) {
+    let Some(service) = super::service(domain) else {
+        return (Vec::new(), Vec::new());
+    };
+    statements::queries(domain, tables, &service, wire)
 }
 
 /// What a skeleton holds until its function is written, by language.

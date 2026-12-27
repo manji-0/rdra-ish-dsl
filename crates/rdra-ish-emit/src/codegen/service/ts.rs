@@ -78,17 +78,12 @@ pub(super) fn store_name(domain: &DomainModel, e: &EntityStore<'_>) -> String {
 /// The parameter that names the state a written row must still be in, `from: <Enum>`.
 fn from_param(e: &EntityStore<'_>) -> Option<(&'static str, String)> {
     let sum = e.sum?;
-    let null = if e.unread { " | null" } else { "" };
-    Some(("from", format!("{}{null}", tag_enum(sum))))
+    Some(("from", tag_enum(sum).to_string()))
 }
 
 /// When a write of `e` matches its row, for a member's doc.
 fn while_still(e: &EntityStore<'_>) -> String {
     match e.sum {
-        Some(sum) if e.unread => format!(
-            "where its `{}` is still `from` (any, when `from` is null)",
-            sum.tag.wire
-        ),
         Some(sum) => format!("where its `{}` is still `from`", sum.tag.wire),
         None => "where there is one".to_string(),
     }
@@ -300,19 +295,12 @@ fn print_helpers(domain: &DomainModel, service: &Service<'_>, stores: &str, out:
     let needs_state = service
         .entities
         .iter()
-        .any(|e| e.sum.is_some() && !e.unread && (e.update || e.delete));
-    let needs_optional_state = service
-        .entities
-        .iter()
-        .any(|e| e.sum.is_some() && e.unread && (e.update || e.delete));
+        .any(|e| e.sum.is_some() && (e.update || e.delete));
     out.push_str(&format!(
         "/** Commits what a result writes through the stores of the transaction. */\nfunction $commit<E>(stores: {stores}<E>, writes: {writes_ty}): Promise<Result<void, NotEnabled | StoreFailed>> {{\n  const none: Result<boolean, never> = {{ ok: true, value: false }};\n"
     ));
     if needs_state {
         out.push_str("  const withState = <T>(expected: ExpectedSource, parse: (value: unknown) => Result<T, unknown>, run: (from: T) => Promise<Result<boolean, E>>): Promise<Result<boolean, E>> => {\n    if (expected.kind !== \"in\") {\n      return Promise.resolve(none);\n    }\n    const parsed = parse(expected.value);\n    return parsed.ok ? run(parsed.value) : Promise.resolve(none);\n  };\n");
-    }
-    if needs_optional_state {
-        out.push_str("  const withOptionalState = <T>(expected: ExpectedSource, parse: (value: unknown) => Result<T, unknown>, run: (from: T | null) => Promise<Result<boolean, E>>): Promise<Result<boolean, E>> => {\n    if (expected.kind !== \"in\") {\n      return run(null);\n    }\n    const parsed = parse(expected.value);\n    return parsed.ok ? run(parsed.value) : Promise.resolve(none);\n  };\n");
     }
     out.push_str(&format!(
         "  const store: {commit_store}<E> = {{\n    writeRow: async (write) => {{\n      const entity = write.entity;\n      switch (entity) {{\n"
@@ -320,10 +308,6 @@ fn print_helpers(domain: &DomainModel, service: &Service<'_>, stores: &str, out:
     for e in &service.entities {
         let at = format!("stores.{}", member(&e.port.entity));
         let wrap = |call: String| match e.sum {
-            Some(sum) if e.unread => format!(
-                "withOptionalState(write.expected, {}.parse, (from) => {call})",
-                tag_enum(sum)
-            ),
             Some(sum) => format!(
                 "withState(write.expected, {}.parse, (from) => {call})",
                 tag_enum(sum)
@@ -1119,12 +1103,6 @@ fn print_check(domain: &DomainModel, service: &Service<'_>, out: &mut String) {
             },
         };
         let (state_ty, states, state, from) = match e.sum {
-            Some(sum) if sum.tag.nullable && e.unread => (
-                format!("{} | null", tag_enum(sum)),
-                format!("{}.values", tag_enum(sum)),
-                format!("(r) => r.{}", property(&sum.tag.wire)),
-                ", from",
-            ),
             Some(sum) => (
                 tag_enum(sum).to_string(),
                 format!("{}.values", tag_enum(sum)),

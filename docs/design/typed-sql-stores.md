@@ -5,7 +5,9 @@
 <!-- constrained-by ./code-check.md -->
 <!-- constrained-by ../compatibility.md -->
 
-Status: design study (2026-12-27, against `6cd0b3ad` on main). Not yet implemented.
+Status: the shared typed queries of Phase 1 are implemented (2026-12-27): `sql/query.rs`,
+`sql/reads.rs` and `skeleton/statements.rs`. Phases 2 and 3 are not. The section "What exists
+today" describes main at `6cd0b3ad`, before them.
 
 ## Summary
 
@@ -79,7 +81,7 @@ compatibility.
 ```
 .rdra (SemanticModel)
   ├─ 1. Domain layer (domain.{go,rs,ts})            -- unchanged, zero external DB dependencies
-  ├─ 2. Schema + Typed Query IR (sql::query_ir)     -- Write (Store + Run) + Read (reads(...))
+  ├─ 2. Schema + Typed Query IR (sql::query   )     -- Write (Store + Run) + Read (reads(...))
   │      ├─ schema.sql                              -- entity tables, enums, constraints, indexes
   │      ├─ store_schema.sql                        -- rdra_deleted, rdra_run_mark, rdra_event, sequences
   │      └─ queries/*.sql (or queries.sql)          -- static SQL with typed params and result shapes
@@ -103,15 +105,25 @@ of truth:
 
 ```rust
 pub struct TypedQuery {
-    /// Stable identifier, e.g. `order_load`, `order_update_from_state`, `view_orders_by_customer_first`.
-    pub name: String,
-    pub kind: QueryKind,          // WriteStore | RunStore | Read
+    pub name: String,             // `order_load`, `rdra_run_mark_step`, `list_orders_order_first`
     pub cardinality: Cardinality, // One | Optional | Many | Exec
-    pub sql: String,              // dialect-native SQL (no text-wire ::text casts)
-    pub params: Vec<QueryParam>,  // named + positional metadata, SQL type, nullable, domain FieldType
-    pub result: QueryResult,      // Row(entity, columns) | Projection(name, columns) | Scalar(ty) | None
+    pub sql: String,
+    pub params: Vec<QueryParam>,  // name, where the caller has the value, type, nullable
+    pub result: Vec<ResultColumn>, // name, type, nullable; empty for Exec
 }
 ```
+
+A type names the model's column the value belongs to (`ValueType::Column { entity, column }`),
+or says `Sum` of a column, `Count`, `Text`, `Int` or `Bool`, so each backend finds its own type
+for it. `skeleton::store_queries` gives the stores' queries and their own tables, and
+`sql::read_queries` the declared reads.
+
+The same code writes each store statement in one of two forms. `Wire::Text` is what `stores =
+"postgres"` and `"sqlite"` print: every value a text, cast in the statement. `Wire::Native` is
+what a backend of Phase 2 takes, and what the properties below are about. The test
+`typed_queries_have_the_types_the_databases_infer` prepares every native query of nine models on
+PostgreSQL and SQLite: PostgreSQL infers the type the query declares for each parameter and
+column. `sqlc` 1.32.0 generates code for all of them on PostgreSQL.
 
 Key properties of `TypedQuery`:
 
@@ -120,7 +132,7 @@ Key properties of `TypedQuery`:
   Columns are selected directly (with explicit column lists, never `SELECT *`) so SQL
   type-checkers infer exact column types and nullability from `schema.sql` and `store_schema.sql`.
 - **Named parameters in IR, rendered per backend**: Each `QueryParam` carries a semantic name
-  (`id`, `customer_id`, `from_state`, `cursor_created_at`, `limit`, `offset`). Backends render
+  (`id`, `customer_id`, `from_status`, `after_created_at`, `limit`, `offset`). Backends render
   `$1` / `?` (PostgreSQL / SQLite), named `:param` (when a TS content mapper expects named
   placeholders), or `sqlc.arg(name)` where needed.
 - **Explicit cardinality**: `One`, `Optional`, `Many`, and `Exec` map 1-to-1 to:
@@ -149,42 +161,37 @@ types:
   the `.rdra` model) can pass their typed DB rows through the same validated mappers to reach
   domain types.
 
-### Five SQL rewrites for static-checker compatibility
+### SQL rewrites for static-checker compatibility
 
 Static SQL checkers (`sqlc`, `sqlx::query_file_as!`, and TS 7.1 SQL content mappers) parse SQL
-against the DDL catalog and infer parameter and column types. Five constructs in today's
-`statements.rs` either confuse type inference or couple unrelated concerns, and are rewritten
-during IR lowering:
+against the DDL catalog and infer parameter and column types. Five constructs in
+`statements.rs` looked likely to confuse type inference or to couple unrelated concerns. Phase 1
+settled the first three:
 
-1. **Split optional state preconditions (`e.unread`) into two queries.**
-   - *Today*: `UPDATE "order" SET ... WHERE "id" = $1 AND ($2::text IS NULL OR "status" = $3) RETURNING '1'`.
-   - *Rewritten*: emit `order_update` (`WHERE "id" = $1 RETURNING 1`) and
-     `order_update_from_state` (`WHERE "id" = $1 AND "status" = $2 RETURNING 1`). The store
-     method dispatches on `from.is_some()` (same semantics, strictly non-null parameters in
-     every query, cleaner query plans). The same split applies to `delete`.
-2. **Separate sequence advancement from `INSERT ... RETURNING`.**
-   - *Today*: `INSERT INTO ... ON CONFLICT (...) DO NOTHING RETURNING (CASE WHEN "id" > COALESCE(pg_sequence_last_value('...'::regclass), 0) THEN setval('...', "id") END)::text`.
-   - *Rewritten*: `order_insert` ends with `RETURNING 1` (or `RETURNING "id"`). When a
-     PostgreSQL integer sequence backs the key and `order_insert` returns a row, the store runs
-     a second query `order_advance_seq` (`SELECT setval('<sequence>', $1::bigint) WHERE $1::bigint > COALESCE(pg_sequence_last_value('<sequence>'::regclass), 0)`)
-     in the same transaction. The condition stays, as in today's `CASE`: an id the sequence gave
-     is never past its last value, so an ordinary insert leaves the sequence alone. A `setval` on
-     every insert (`GREATEST(id, last)`) moves the sequence back when another call takes an id
-     between the read and the write: on PostgreSQL 16 with 8 connections it gave 255 of 16,000
-     ids twice, and the conditional form none.
-3. **Promote `Statement.before` (`LOCK TABLE`) to its own `Exec` query.**
-   - *Today*: `Statement.before` attaches `LOCK TABLE "order" IN SHARE ROW EXCLUSIVE MODE` to
-     `all` and guarded `finders`.
-   - *Rewritten*: emit an explicit `order_lock_table` (`Cardinality::Exec`) query (or invoke it
-     directly on `tx` where a SQL parser does not accept `LOCK TABLE` inside a query file,
-     keeping the query file 100% DML).
-4. **Emit `store_schema.sql` alongside `schema.sql`.**
+1. **The optional state precondition (`e.unread`) is gone.** The stores could take no state for a
+   row of an entity with states, and compared the parameter with null in the statement, which a
+   checker types as non-null. No model reaches that case: a function that writes such a row takes
+   it in one state, and a row a run mark names is only read. So `from` is always a state, and one
+   `UPDATE` and one `DELETE` serve every call.
+2. **The sequence advance stays inside `INSERT ... RETURNING`.** An `INSERT` of an integer key
+   ends with `RETURNING (CASE WHEN "id" > COALESCE(pg_sequence_last_value(...), 0) THEN
+   setval(...) END) IS NOT NULL AS moved`. A second statement would cost a round trip per insert
+   and gain nothing: `sqlc` 1.32.0 generates code for the one statement, and no store reads the
+   value. The condition matters. A `setval` on every insert (`GREATEST(id, last)`) moves the
+   sequence back when another call takes an id between the read and the write: on PostgreSQL 16
+   with 8 connections it gave 255 of 16,000 ids twice, and the conditional form none.
+3. **`LOCK TABLE` is a query of its own**, `order_lock_table` (`Cardinality::Exec`), which the
+   store runs before `all` and the finders that need it.
+4. **Emit `store_schema.sql` alongside `schema.sql`** (Phase 2, with the `queries` directory it
+   goes to). `skeleton::store_queries` gives its statements.
    - *Today*: `rdra_deleted`, `rdra_run_mark`, `rdra_event`, and sequences live inside
      `STORE_TABLES` string arrays in `stores.*`.
    - *Rewritten*: write `store_schema.sql` from `Own::tables()` so `sqlc`, `sqlx`, and TS 7.1
      SQL content mappers validate every query against both entity tables and internal store
      tables.
-5. **Separate Read columns from Write columns to support `@derived`.**
+5. **Separate Read columns from Write columns to support `@derived`** (open). The conformance
+   traces and the store check write rows with a derived column of any value, which a database that
+   computes the column does not give back, so the harness has to compute it first.
    - *Today*: `StoreTables::new` refuses any entity with a `@derived` column.
    - *Rewritten*: `TypedQuery` excludes `derived_expr.is_some()` columns from `INSERT` and
      `UPDATE SET` lists while keeping them in `SELECT` column lists. Databases compute
@@ -302,7 +309,7 @@ as `.sql` into virtual TypeScript modules for `tsc` and the editor language serv
 
 - **Generated files**:
   - `sql/schema.sql`, `sql/store_schema.sql`, and one `.sql` file per query under
-    `sql/queries/<query_name>.sql` (e.g. `order_load.sql`, `order_update_from_state.sql`,
+    `sql/queries/<query_name>.sql` (e.g. `order_load.sql`, `order_update.sql`,
     `view_orders_by_customer_first.sql`).
   - `stores_sql.ts` and `reads_sql.ts`: import each `.sql` file directly as a typed module,
     execute it over the transaction/driver, and pass every result row through validated
@@ -437,14 +444,11 @@ How `check --code` verifies each stage:
 
 ## Implementation plan
 
-- **Phase 1 — Shared `TypedQuery` IR and SQL rewrites (no user-visible behavior change)**
-  - Extract `TypedQuery`, `QueryParam`, `QueryResult`, and `Cardinality` from `statements.rs`
-    and `sql/reads.rs`.
-  - Apply the five SQL rewrites (state-guard split, sequence-advance split, `LOCK TABLE` split,
-    `store_schema.sql`, and Read/Write column split for `@derived`) and `Page::Cursor`
-    first/after split.
-  - Keep existing `stores = "postgres" | "sqlite"` passing all current `codegen_stores.rs` and
-    `codegen_skeletons.rs` tests.
+- **Phase 1 — Shared `TypedQuery` IR and SQL rewrites (done, but for `@derived`)**
+  - `TypedQuery`, `QueryParam`, `ResultColumn` and `Cardinality`, built by `statements.rs` and
+    `sql/reads.rs`; explicit columns and the first/after split of `Page::Cursor` in the reads.
+  - `stores = "postgres" | "sqlite"` print the same statements as before.
+  - Left: the `@derived` columns, and `store_schema.sql`, which Phase 2 writes.
 - **Phase 2 — End-to-end PoC of one backend per language family**
   - **Milestone 2a (Rust `sqlx`)**: emit `sql/queries/*.sql`, `stores_sqlx.rs`, and
     `reads_sqlx.rs` in both default `FromRow` mode and `sqlx_checked = true` mode; lift the

@@ -290,15 +290,7 @@ impl Cx<'_> {
             std::iter::once(first).chain(from.clone()).collect()
         };
         let still = match e.sum {
-            Some(sum) => format!(
-                "where its {} is still from{}",
-                sum.tag.wire,
-                if e.unread {
-                    " (any, when from is empty)"
-                } else {
-                    ""
-                }
-            ),
+            Some(sum) => format!("where its {} is still from", sum.tag.wire),
             None => "where there is one".to_string(),
         };
         if e.update {

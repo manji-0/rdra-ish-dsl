@@ -298,21 +298,63 @@ reads(CountOrders, Order).by(status).count()
 "#;
 
 /// The indexes the reads want close the script as comments, then each read as a `SELECT`
-/// over live rows, its keyset continuing after the last row of the previous page.
+/// over live rows. A cursor takes two: its first page, and the page after a row.
 #[test]
 fn declared_reads_become_suggested_indexes_and_selects() {
     let out = sql(READS, Dialect::Postgres);
     for line in [
         "-- CREATE INDEX \"orders_status_created_at_id_idx\" ON \"orders\" (\"status\", \"created_at\" DESC, \"id\" DESC); -- ListOrders, CountOrders",
         "-- CREATE INDEX \"orders_amount_created_at_idx\" ON \"orders\" (\"amount\", \"created_at\" DESC); -- ListOrders",
-        "-- ListOrders reads Order:",
-        "--   SELECT * FROM \"orders\" WHERE \"status\" = $1 AND \"deleted_at\" IS NULL AND (\"created_at\", \"id\") < ($2, $3) ORDER BY \"created_at\" DESC, \"id\" DESC LIMIT $4;",
-        "--   SELECT * FROM \"orders\" WHERE \"deleted_at\" IS NULL ORDER BY \"amount\", \"created_at\" DESC LIMIT $1 OFFSET $2;",
+        "-- ListOrders reads Order, the first page:\n--   SELECT \"id\", \"status\", \"amount\", \"created_at\", \"deleted_at\" FROM \"orders\" WHERE \"status\" = $1 AND \"deleted_at\" IS NULL ORDER BY \"created_at\" DESC, \"id\" DESC LIMIT $2;",
+        "-- ListOrders reads Order, the page after a row:\n--   SELECT \"id\", \"status\", \"amount\", \"created_at\", \"deleted_at\" FROM \"orders\" WHERE \"status\" = $1 AND \"deleted_at\" IS NULL AND (\"created_at\", \"id\") < ($2, $3) ORDER BY \"created_at\" DESC, \"id\" DESC LIMIT $4;",
+        "--   SELECT \"id\", \"status\", \"amount\", \"created_at\", \"deleted_at\" FROM \"orders\" WHERE \"deleted_at\" IS NULL ORDER BY \"amount\", \"created_at\" DESC LIMIT $1 OFFSET $2;",
         "--   SELECT count(*) FROM \"orders\" WHERE \"status\" = $1 AND \"deleted_at\" IS NULL;",
     ] {
         assert!(out.contains(line), "missing {line}\n{out}");
     }
     assert!(!sql(SHOP, Dialect::Postgres).contains("Reads the model declares"));
+}
+
+/// The declared reads as typed queries: a name each, the parameters in the order of their
+/// placeholders, and the column of the model that each value belongs to.
+#[test]
+fn declared_reads_are_typed_queries() {
+    let model = model_from(READS);
+    let column = |c: &str| ValueType::column("Order", c);
+    let params = |q: &TypedQuery| -> Vec<(String, ValueType)> {
+        (q.params.iter())
+            .map(|p| (p.name.clone(), p.ty.clone()))
+            .collect()
+    };
+    let queries = read_queries(&model, Dialect::Postgres);
+    let names: Vec<&str> = queries.iter().map(|q| q.name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "list_orders_order_first",
+            "list_orders_order_after",
+            "list_orders_order",
+            "count_orders_order"
+        ]
+    );
+    let of = |name: &str, ty| (name.to_string(), ty);
+    assert_eq!(
+        params(&queries[1]),
+        [
+            of("status", column("status")),
+            of("after_created_at", column("created_at")),
+            of("after_id", column("id")),
+            of("limit", ValueType::Count),
+        ]
+    );
+    assert_eq!(queries[1].cardinality, Cardinality::Many);
+    let deleted_at = queries[1].result.last().unwrap();
+    assert_eq!(
+        (&deleted_at.ty, deleted_at.nullable),
+        (&column("deleted_at"), true)
+    );
+    assert_eq!(queries[3].cardinality, Cardinality::One);
+    assert_eq!(queries[3].result[0].ty, ValueType::Count);
 }
 
 /// A sort column that `.by` compares is constant, so a cursor pages by what is left: the
@@ -330,14 +372,14 @@ fn a_cursor_sorted_by_a_compared_column_pages_by_the_primary_key() {
     let paged = read("status");
     for line in [
         "-- CREATE INDEX \"Order_status_id_idx\" ON \"Order\" (\"status\", \"id\" DESC); -- List",
-        "--   SELECT * FROM \"Order\" WHERE \"status\" = $1 AND \"id\" < $2 ORDER BY \"id\" DESC LIMIT $3;",
+        "--   SELECT \"id\", \"status\" FROM \"Order\" WHERE \"status\" = $1 AND \"id\" < $2 ORDER BY \"id\" DESC LIMIT $3;",
     ] {
         assert!(paged.contains(line), "missing {line}\n{paged}");
     }
     let one_row = read("status, id");
     assert!(
         one_row.contains(
-            "--   SELECT * FROM \"Order\" WHERE \"status\" = $1 AND \"id\" = $2 LIMIT $3;"
+            "--   SELECT \"id\", \"status\" FROM \"Order\" WHERE \"status\" = $1 AND \"id\" = $2 LIMIT $3;"
         ),
         "{one_row}"
     );
@@ -465,7 +507,7 @@ reads(Held, Order).where(status == held).order(id)
         "-- CREATE INDEX \"Order_shop_paid_at_where_status_idx\" ON \"Order\" (\"shop\", \"paid_at\") WHERE \"status\" = 'paid'; -- Sales",
         "-- CREATE INDEX \"Order_id_where_status_gone_at_idx\" ON \"Order\" (\"id\") WHERE \"status\" = 'open' AND \"gone_at\" IS NULL; -- Open",
         "--   SELECT sum(\"total\") FROM \"Order\" WHERE \"shop\" = $1 AND \"status\" = 'paid' AND \"paid_at\" >= $2 AND \"paid_at\" < $3 AND \"gone_at\" IS NULL;",
-        "--   SELECT * FROM \"Order\" WHERE \"status\" = 'open' AND \"gone_at\" IS NULL AND \"id\" > $1 ORDER BY \"id\" LIMIT $2;",
+        "--   SELECT \"id\", \"shop\", \"status\", \"total\", \"paid_at\", \"gone_at\" FROM \"Order\" WHERE \"status\" = 'open' AND \"gone_at\" IS NULL AND \"id\" > $1 ORDER BY \"id\" LIMIT $2;",
     ] {
         assert!(out.contains(line), "missing {line}\n{out}");
     }

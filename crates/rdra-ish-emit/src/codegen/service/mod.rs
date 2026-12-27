@@ -102,9 +102,6 @@ pub(super) struct EntityStore<'d> {
     pub read: bool,
     /// Whether some action creates a row whose id the store numbers ([`ActionPlan::numbered`]).
     pub numbers: bool,
-    /// Whether some write of a state entity names no state the row must still be in: a later
-    /// step of a split use case, which has its row's run mark alone.
-    pub unread: bool,
 }
 
 impl EntityStore<'_> {
@@ -576,7 +573,6 @@ pub(super) fn service(domain: &DomainModel) -> Option<Service<'_>> {
                 delete: false,
                 read: false,
                 numbers: (actions.iter().flat_map(|a| &a.numbered)).any(|n| n.entity == e.entity),
-                unread: false,
             };
             let lists = actions.iter().flat_map(|a| &a.lists);
             for source in lists
@@ -608,7 +604,9 @@ pub(super) fn service(domain: &DomainModel) -> Option<Service<'_>> {
                     OutKind::Deleted { .. } => store.delete = true,
                     OutKind::Row { .. } => store.update = true,
                 }
-                store.unread |= store.sum.is_some() && expected == Expected::Present;
+                // A function that writes a row of a state type takes it in one state, so every
+                // such write names the state the row must still be in.
+                debug_assert!(store.sum.is_none() || expected != Expected::Present);
             }
             store
         })

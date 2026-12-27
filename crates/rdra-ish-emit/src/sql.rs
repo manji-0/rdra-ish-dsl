@@ -1135,9 +1135,13 @@ fn string(value: &str) -> String {
 mod at_most_one;
 mod declared_index;
 mod no_overlap;
+mod query;
 mod reads;
 mod stores;
 
+pub(crate) use query::QueryBuilder;
+pub use query::{Cardinality, QueryParam, ResultColumn, Source, TypedQuery, ValueType, Wire};
+pub use reads::read_queries;
 pub use stores::StoreTables;
 pub(crate) use stores::{StoreColumn, StoreTable};
 
