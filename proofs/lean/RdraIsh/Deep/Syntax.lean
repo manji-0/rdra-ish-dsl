@@ -25,7 +25,7 @@ The fragment, `Core₅`:
   child that names it, or a present row of an entity no key joins to it, each with the
   quantifiers `.has`, `.none`, `.at_most`, `.at_least` and `.exactly` over the rows linked to
   the row read (D5), and the quantifier rules `Quantifier_*` (D16);
-- variation columns: a pre-existing slot starts at any value of its variation (D4, clause 2), a
+- variation columns: a pre-existing slot starts at any value of its domain (D4, clause 2), a
   created row forks over the values of a variation column the step does not write, and
   `chooses` lists the values a step may give (D8);
 - copies, `sets(UC, E.c == F.d)`, from another column of the step's row or from the parent it

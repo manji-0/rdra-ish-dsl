@@ -1739,6 +1739,16 @@ fn printed_code_writes_null_to_nullable_enum_and_bool_columns() {
     ]);
 }
 
+/// Columns typed by a `variation` and marked `@null`: `sets(.., null)` on a create and an
+/// update, a created row's unset column, `chooses`, and a condition that reads null
+/// (tests/fixtures/codegen/nullable_variation.rdra).
+#[test]
+fn printed_code_writes_null_to_nullable_variation_columns() {
+    agree_on(vec![
+        "crates/rdra-ish-cli/tests/fixtures/codegen/nullable_variation.rdra".to_string(),
+    ]);
+}
+
 /// Values the caller chooses for nullable Enum, Bool and Int columns (`== present`), and
 /// `==`, `!=` and orderings on a nullable Int, which a null satisfies only as `!=`
 /// (tests/fixtures/codegen/nullable_inputs.rdra).

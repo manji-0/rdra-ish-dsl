@@ -106,8 +106,7 @@ impl<'m> Builder<'m> {
             (Domain::Int | Domain::NullableInt, EffectValue::Int(n)) => {
                 Pred::Cmp(term, CmpOp::Eq, Term::Int(*n))
             }
-            // A non-null column is always present (language reference, "Null"): a variation
-            // column, `@null` or not, has no null in its domain (D2).
+            // A non-null column is always present (language reference, "Null").
             (Domain::Int | Domain::Enum(_) | Domain::Bool, EffectValue::Present) => Pred::True,
             (Domain::NullableInt, EffectValue::Null) => lit(Value::NULL),
             (Domain::NullableInt, EffectValue::Present) => {
@@ -162,6 +161,30 @@ impl<'m> Builder<'m> {
             },
         );
         Pred::False
+    }
+
+    /// `UnsupportedComparison`, and true, when both sides of a comparison are one column of one
+    /// row: the comparison then holds always or never (`==` and `!=` apart from null), and says
+    /// nothing of a second row or an earlier value, which its author may have meant.
+    pub(super) fn compares_with_itself(
+        &mut self,
+        lhs: (EntityKey, &str, At),
+        rhs: (EntityKey, &str, At),
+        what: &str,
+        site: &Site,
+    ) -> bool {
+        if lhs != rhs {
+            return false;
+        }
+        let (ek, column, _) = lhs;
+        let entity = &self.model.entities[ek].id;
+        let diag = StateDiag::UnsupportedComparison {
+            comparison: what.to_string(),
+            reason: format!("both sides are {entity}.{column} of the same row, so the comparison says nothing; compare it with another column or a value (`{column} == present` or `!= null` asks whether a `@null` column is set)"),
+            site: site.clone(),
+        };
+        self.diag(vec![ek], diag);
+        true
     }
 
     /// `lhs == rhs` or `lhs != rhs` between two keys to one parent, or a key and the parent
@@ -246,6 +269,12 @@ impl<'m> Builder<'m> {
         site: &Site,
     ) -> Pred {
         let e = self.ent_of[&ek];
+        if let CmpRhs::Column(c) = &prop.rhs {
+            let lhs = (ek, prop.lhs_column.as_str(), at);
+            if self.compares_with_itself(lhs, (ek, c, at), &prop.display(), site) {
+                return Pred::False;
+            }
+        }
         if is_driven(self.model, ek, prop) {
             let var = self.prop_var[&(e, prop.axis_key())];
             return Pred::Cmp(Term::Slot { var, at }, CmpOp::Eq, Term::Lit(Value::TRUE));

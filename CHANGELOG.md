@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Breaking
+
+- A use case that `creates` and `updates` one entity, or `updates` and `deletes` it, is the error
+  `ConflictingEffects`, as one that creates and deletes it already was; so is an API with two such
+  lines. `check` and `verify` kept the create, or the delete, and dropped the update without a
+  word, so a use case meant to end one row and open another never touched the first. Drop the
+  `updates` where the lines mean one row (a `sets` on a created row needs none), or split the use
+  case where they mean two.
+- A rule, condition or property that compares a column with itself on one row
+  (`holds(SameStructure, OrgUnit.structure_id == OrgUnit.structure_id)`) is the error
+  `UnsupportedComparison`. `==` held on every row and `!=` on none, so a condition meant to
+  compare two rows guarded nothing and `check` passed.
+
 ### Added
 
 - `holds(NotFollowing, Follow).none(Follow).same(follower_id, followee_id)`: no other row of the
@@ -105,6 +118,12 @@
   reported a nullable mismatch.
 - A use case that writes nothing and only raises events is listed under "Use cases with no
   function". It was left out of the output without a word.
+- A `@null` column typed by a `variation` holds null, as a `@null` `Enum` column does. `check`
+  and `verify` gave it the variation's values alone: `sets(Make, Doc.kind == null)` left the
+  first value, so `after(Make).assert(Doc.kind == null)` failed, and a rule that reads the
+  column missed the rows where it is null. A created row that leaves the column unset, and a row
+  that exists from the start, may now hold null too: a rule that breaks on it is a new finding.
+  Set the column in the use case that creates the row, or drop `@null`.
 - The ER diagram marks a column that is both a primary key and a foreign key, as a junction table's
   are, `PK, FK`. It showed `PK` alone.
 - Rust and TypeScript code that writes a number to a primary key (`sets(Open, Ledger.id == 1)`)

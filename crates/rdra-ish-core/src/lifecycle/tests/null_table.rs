@@ -7,7 +7,8 @@
 //! second `@check`. A rule reads every comparison the same way (`forbidden`, `required`,
 //! `invariant`, `holds`, `property`), so `@check` stands for all of them.
 
-use super::{derive_src, StateDiag};
+use super::super::types::{Domain, Value};
+use super::{derive_src, system_from, Bounds, StateDiag};
 
 const SHAPES: [(&str, &str); 4] = [("x", "3"), ("x", "k"), ("k", "x"), ("x", "y")];
 const OPS: [&str; 6] = ["==", "!=", "<", "<=", ">", ">="];
@@ -96,33 +97,93 @@ fn null_meets_no_comparison_but_every_ne_and_not_flips_that() {
     assert_eq!(truth("x >= 3"), (false, true));
 }
 
-/// `col == present` asks whether the column is null (language reference, "Null"). A
-/// variation column under `@null` has no null in its domain (D2), so `u == present` holds on
-/// every row and `u == null` on none. The build read `u == present` as false, which the
-/// semantic reference's random variant models found; on a non-null column the analysis
-/// rejects both comparisons (`NullOnNonNullable`).
-#[test]
-fn present_holds_on_a_nullable_variation_column() {
-    let src = r#"
-variation Tier "等級" {
+/// An `Item` with a column `u: Tier {attrs}` over a variation of two values, then `lines`.
+fn tier(attrs: &str, lines: &str) -> String {
+    format!(
+        r#"
+variation Tier "等級" {{
   basic "一般"
   gold "上位"
-}
-entity Item "品" {
+}}
+entity Item "品" {{
   id: Int @pk
-  u: Tier @null
+  u: Tier {attrs}
+}}
+{lines}
+"#
+    )
 }
-usecase Make "作成"
-creates(Make, Item)
-forbidden(Item, u == present)
-forbidden(Item, u == null)
-"#;
-    let d = derive_src(src);
-    let violated: Vec<String> = (d.diags.iter())
+
+/// The rules and `after` assertions the run breaks.
+fn violated(attrs: &str, lines: &str) -> Vec<String> {
+    let d = derive_src(&tier(attrs, lines));
+    (d.diags.iter())
         .filter_map(|x| match &x.diag {
-            StateDiag::ConstraintViolated { name, .. } => Some(name.clone()),
+            StateDiag::ConstraintViolated { name, .. }
+            | StateDiag::AfterAssertViolated { name, .. } => Some(name.clone()),
             _ => None,
         })
-        .collect();
-    assert_eq!(violated, ["Forbidden_Item_0"]);
+        .collect()
+}
+
+const READS: &str = "forbidden(Item, u == present)\nforbidden(Item, u == null)";
+
+/// D2 and D3: null comes first in the domain of a `@null` variation column, as in a `@null`
+/// Enum column's, and the base is the `@default`, else null under `@null`, else the first value.
+#[test]
+fn a_nullable_variation_column_has_null_and_starts_there() {
+    let values = || vec!["basic".to_string(), "gold".to_string()];
+    let cases = [
+        ("@null", Domain::NullableEnum(values()), Value::NULL),
+        (
+            "@null @default(gold)",
+            Domain::NullableEnum(values()),
+            Value::at(2),
+        ),
+        ("", Domain::Enum(values()), Value::at(0)),
+        ("@default(gold)", Domain::Enum(values()), Value::at(1)),
+    ];
+    for (attrs, domain, base) in cases {
+        let make = "usecase Make \"作成\"\ncreates(Make, Item)\nforbidden(Item, u == gold)";
+        let ts = system_from(&tier(attrs, make), Bounds::STATES);
+        let u = (ts.var_ids().find(|v| ts.var_name(*v) == "u")).expect("Item.u");
+        let var = ts.var(u);
+        assert_eq!((&var.domain, var.base), (&domain, base), "{attrs}");
+    }
+}
+
+/// A row whose use case leaves the column unset, and a row that exists from the start, hold
+/// any value or null (D4, D8), so each of `u == present` and `u == null` is reached.
+#[test]
+fn an_unset_nullable_variation_column_is_null_or_any_value() {
+    for lines in [
+        "usecase Make \"作成\"\ncreates(Make, Item)",
+        "usecase Look \"参照\"\nreads(Look, Item)",
+    ] {
+        assert_eq!(
+            violated("@null", &format!("{lines}\n{READS}")),
+            ["Forbidden_Item_0", "Forbidden_Item_1"],
+            "{lines}"
+        );
+    }
+}
+
+/// `sets(.., u == null)` leaves the column null, on a created row and on an updated one, and
+/// `sets(.., u == gold)` at that value alone.
+#[test]
+fn sets_null_leaves_a_nullable_variation_column_null() {
+    let make = "usecase Make \"作成\"\ncreates(Make, Item)\n";
+    let null =
+        format!("{make}sets(Make, Item.u == null)\nafter(Make).assert(Item.u == null)\n{READS}");
+    assert_eq!(
+        violated("@null @default(gold)", &null),
+        ["Forbidden_Item_1"]
+    );
+
+    let cleared = format!(
+        "{make}sets(Make, Item.u == gold)\nafter(Make).assert(Item.u == gold)\n\
+         usecase Clear \"解除\"\nsets(Clear, Item.u == null)\n\
+         after(Clear).assert(Item.u == null)\nforbidden(Item, u == basic)"
+    );
+    assert_eq!(violated("@null", &cleared), Vec::<String>::new());
 }

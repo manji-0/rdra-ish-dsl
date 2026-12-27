@@ -50,15 +50,11 @@ flowchart LR
   usecase__ConfigureRoom -.->|creates| entity__Room
   %% derived usecase__ConfigureRoom -> entity__Room via api__RoomAdminApi
   usecase__ConfigureRoom -.-> screen__RoomAdminScreen
-  usecase__ConfigureRoom -.->|updates| entity__Room
-  %% derived usecase__ConfigureRoom -> entity__Room via api__RoomAdminApi
   usecase__ManageProviderSchedule -.->|creates| entity__ProviderSchedule
   %% derived usecase__ManageProviderSchedule -> entity__ProviderSchedule via api__ManageProviderScheduleApi
   usecase__ManageProviderSchedule -.-> screen__ScheduleAdminScreen
   usecase__ManageProviderSchedule -.->|updates| entity__Provider
   %% derived usecase__ManageProviderSchedule -> entity__Provider via api__ManageProviderScheduleApi
-  usecase__ManageProviderSchedule -.->|updates| entity__ProviderSchedule
-  %% derived usecase__ManageProviderSchedule -> entity__ProviderSchedule via api__ManageProviderScheduleApi
   usecase__ReleaseRoom -.-> screen__RoomAdminScreen
   usecase__ReleaseRoom -.->|updates| entity__Room
   usecase__ResolveAuditFinding -.-> screen__AuditReviewScreen

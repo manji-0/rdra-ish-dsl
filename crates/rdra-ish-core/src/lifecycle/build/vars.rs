@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::{variant_index, Builder};
+use super::Builder;
 use crate::lifecycle::build::naming;
 use crate::lifecycle::diag::StateDiag;
 use crate::lifecycle::types::{
@@ -11,6 +11,20 @@ use crate::lifecycle::types::{
 };
 use crate::model::{ColumnType, EntityKey, Min, ModelColumn, UseCaseKey};
 use crate::tx::{infer_usecase_transactions, WriteKind};
+
+/// The domain and base value of an Enum or variation column: its `default`, else null under
+/// `@null`, else the first value.
+fn named_values(values: Vec<String>, nullable: bool, default: Option<&str>) -> (Domain, Value) {
+    let (domain, unset) = if nullable {
+        (Domain::NullableEnum(values), Value::NULL)
+    } else {
+        let domain = Domain::Enum(values);
+        let first = domain.of_variant(0);
+        (domain, first)
+    };
+    let base = default.and_then(|d| domain.of_name(d)).unwrap_or(unset);
+    (domain, base)
+}
 
 impl Builder<'_> {
     pub(super) fn entities(&mut self) {
@@ -107,17 +121,7 @@ impl Builder<'_> {
             .filter(|d| !(col.is_nullable && *d == "null"));
         let (domain, base, variation) = match &col.col_type {
             ColumnType::Enum(values) => {
-                let domain = if col.is_nullable {
-                    Domain::NullableEnum(values.clone())
-                } else {
-                    Domain::Enum(values.clone())
-                };
-                let unset = if col.is_nullable {
-                    Value::NULL
-                } else {
-                    domain.of_variant(0)
-                };
-                let base = default.and_then(|d| domain.of_name(d)).unwrap_or(unset);
+                let (domain, base) = named_values(values.clone(), col.is_nullable, default);
                 (domain, base, false)
             }
             ColumnType::Bool => {
@@ -141,12 +145,8 @@ impl Builder<'_> {
                 if values.is_empty() {
                     return None;
                 }
-                let base = col
-                    .default_val
-                    .as_deref()
-                    .and_then(|d| variant_index(&values, d))
-                    .unwrap_or(0);
-                (Domain::Enum(values), Value(base), true)
+                let (domain, base) = named_values(values, col.is_nullable, default);
+                (domain, base, true)
             }
             ColumnType::Int
             | ColumnType::Money

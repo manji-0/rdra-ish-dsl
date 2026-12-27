@@ -36,7 +36,7 @@ one value per slot.
 | A Bool column | `false`, `true`, plus `null` for `@null` | Always |
 | A `@null` column of any other type | `null`, `present` | Always |
 | An Int, Money, Decimal, Date, or DateTime column | `0..5`, plus `null` for `@null` | A `sets`, a constraint, a `@check`, an applied condition body, a `.when` guard, a `chooses` or `sets` value, an `after` assertion, or a `property` names it |
-| A column typed by a [`variation`](./language-reference.md#variations) | the variation's values | Something names it, as for Int |
+| A column typed by a [`variation`](./language-reference.md#variations) | the variation's values; `null` first under `@null` | Something names it, as for Int |
 | A comparison proposition (`stock < selling`) | `false`, `true` | `drives(UC, E.col op rhs, bool)` drives the comparison |
 | An owner (a `relate` foreign key) | the parent's slot, or `null` for an optional relate | The entity is the child of an N:1, 1:N, or 1:1 `relate` |
 | A run mark `<E>._run_<UC>` | `none`, `1`, .., `k-1` | A use case split into k transaction groups writes the entity before its last group ([Runs](#runs)) |
@@ -168,8 +168,9 @@ handler that raises the event itself, or on a raiser that binds a mark entity tw
 whose raiser or handler the run's scope leaves out is not checked in that run.
 
 **Parameters and effects.** An action takes one parameter per entity it writes. A `creates`
-takes the lowest `absent` slot; an `updates` or `deletes` takes any `present` slot. The effects
-apply together to the pre-state:
+takes the lowest `absent` slot; an `updates` or `deletes` takes any `present` slot. Two of the
+three on one entity, by the use case or by one API it invokes, are `ConflictingEffects`: they
+would act on one row. The effects apply together to the pre-state:
 
 | Source | Effect and guard |
 |---|---|
@@ -186,7 +187,7 @@ apply together to the pre-state:
 | `transitions(UC, E.col, a -> b)` | Guard `col == a`, effect `col := b`. The arms of one use case on one column make one guard and one effect. Arms from one state to several (`a -> b`, `a -> c`) are a choice. |
 | `transitions(UC, E.col, (a, b) -> z)` | One arm per listed source, as if each were written on its own line; a `.when(Cond)` after the list guards each arm. |
 | `transitions(UC, E.col, a -> b).when(Cond)` | The arm is taken only when the body of `Cond` holds. The column gets one more guard, on the pre-state and the successor: `\/ (col = a /\ col' = b /\ body)` over its arms (an unguarded arm's body is `TRUE`). |
-| a variation column of a created instance | Any value of the variation, unless the creating use case sets it. `@default` never pins it; the info `DefaultOnVariationIgnored` says so. |
+| a variation column of a created instance | Any value of the variation, null included when the column is `@null`, unless the creating use case sets it. `@default` never pins it; the info `DefaultOnVariationIgnored` says so. |
 | `chooses(UC, E.col)` | Any value of the column, null included when it is `@null`: one successor per value. A column nothing reads has no variable, so the `chooses` adds no successor. |
 | `chooses(UC, E.col, v).when(Cond)` | One of the listed values; a guarded value only when the body of `Cond` holds, as a guard on the successor. |
 | `sets(UC, E.col == v).when(Cond)` | One listed value per line, read as a guarded `chooses` value. No line enabled, no successor. An unguarded `sets` or a copy of the same column is `ConflictingEffects`. |
@@ -768,14 +769,14 @@ headers of the samples list these names
 | `CountAboveBound { rule, guard, entity, n, slots }` | `CountAboveBound_<E>_<rule>` | warning | An `.at_least(n, ..)` or `.exactly(n, ..)` counts more rows than the entity has slots, in a rule or in a condition a use case is under. The message names the `--instances` that gives it `n`. |
 | `PreExistingChildOfCreatedParent { parent }` | `PreExistingChildOfCreatedParent_<E>_<parent>` | warning | No use case creates the entity, but one creates the parent of its mandatory `relate`. |
 | `IdentityStartSlots { parent }` | `IdentityStartSlots_<E>_<parent>` | error | The entity starts linked one-to-one to its parent's slots, but the bounds (`--instances`) give the two a different slot count. |
-| `ConflictingEffects { usecase, column }` | `ConflictingEffects_<E>_<usecase>_<column>` | error | One use case assigns two values to one column. |
+| `ConflictingEffects { usecase, column }` | `ConflictingEffects_<E>_<usecase>_<column>` | error | One use case assigns two values to one column, or writes one entity by two of `creates`, `updates` and `deletes` (`column` is then `<E>._exists`). |
 | `DoubleModeledEnum { column, usecase }` | `DoubleModeledEnum_<E>_<usecase>_<column>` | error | A use case that does not create the entity `sets` a lifecycle column that `transitions` drive. |
 | `ContradictoryDrivenComparison { usecase, proposition, driven }` | `ContradictoryDrivenComparison_<E>_<usecase>_<proposition>` | error | A use case drives a comparison to one truth while its own Int `sets` make it the other. |
 | `DrivenComparisonColumnWritten { usecase, column, proposition, drivers }` | `DrivenComparisonColumnWritten_<E>_<usecase>_<column>` | warning | A use case `sets` a column a driven comparison reads without driving the comparison. |
 | `IntLiteralOutOfBounds { value, max }` | `IntLiteralOutOfBounds_<E>_<value>` | error | An Int literal or integer `@default` lies outside `0..max`. |
 | `DomainTooLarge { column, values }` | `DomainTooLarge_<E>_<column>` | error | A column has more than the 256 values a state holds: a nullable Int at `--int-range-max 255`, a nullable Enum of 256 values, or an Enum of 257. |
 | `StateTooWide { bits, most }` | `StateTooWide` | error | A state of the system packs into more bits than a packed state addresses (`u32::MAX`, the width of a cell's bit offset): fewer instances or a smaller Int range. |
-| `UnsupportedComparison { comparison }` | `UnsupportedComparison_<E>_<comparison>` | error | An order comparison has a non-numeric operand, `==` / `!=` compares columns of different domains, a property compares a column the lifecycle holds no value of (a `String` without `@null`, or a number column without `@null` that nothing writes or compares as a number), or names in `unchanged` such a column that a `drives` comparison reads, a rule, condition or property compares a key column with anything but `null` or `present` (its owner holds only whether it is linked), or a key column's parent has no lifecycle state. |
+| `UnsupportedComparison { comparison }` | `UnsupportedComparison_<E>_<comparison>` | error | An order comparison has a non-numeric operand, `==` / `!=` compares columns of different domains, both sides are one column of one row, a property compares a column the lifecycle holds no value of (a `String` without `@null`, or a number column without `@null` that nothing writes or compares as a number), or names in `unchanged` such a column that a `drives` comparison reads, a rule, condition or property compares a key column with anything but `null` or `present` (its owner holds only whether it is linked), or a key column's parent has no lifecycle state. |
 | `UnbindableScope { constraint }` | `UnbindableScope_<E>_<constraint>` | error | An `.along` names a hop no `relate` binds, or misses an entity the rule names. |
 | `UnbindableCondition { condition, usecase }` | `UnbindableCondition_<E>_<condition>_<usecase>` | error | A condition body is applied to a use case that writes nothing, its `.along` cannot be bound, or a quantifier in it compares an entity the body reads no row of. |
 | `UnjoinedGuardRead { condition, usecase, entity, fix }` | `UnjoinedGuardRead_<E>_<condition>_<usecase>` | warning | A `holds` body compares an entity no key joins to a row the use case binds; `fix` names the `.along(...)` to add. |

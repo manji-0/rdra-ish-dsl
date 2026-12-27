@@ -9,7 +9,7 @@ Part 1 of the theorem for `Core₁`, and the first half of its Lemma I1: the bui
 are the encodings of the model's (`inits_enc1`), and every model initial state satisfies `Inv1`
 (`inits_inv1`). Owners start by D4's Any, Identity or Base (`Model.starts`) on the model's side
 and by `Start` on the built side (`TS.startVals`); `ownerStartOk` ties the two. A variation
-column of a pre-existing entity starts at any value of its variation (`Model.colStarts`), its
+column of a pre-existing entity starts at any value of its domain (`Model.colStarts`), its
 var at any value of its domain; `varStartOk` ties the two (`initOk1_col`).
 -/
 
@@ -82,7 +82,7 @@ namespace RdraIsh.Deep
 variable {M : Model} {T : TS} {β : Bounds}
 
 /-- The values column `c` of entity `i` may start with on a slot (D4, clause 2): any value of
-its variation on a pre-existing entity, its base otherwise. -/
+its domain on a pre-existing entity, its base otherwise. -/
 def Model.colStarts (M : Model) (i : Nat) (c : Col) : List Val :=
   match c.variationValues with
   | some vs => if M.created i then [c.base] else vs
@@ -861,8 +861,8 @@ theorem starts_mand {i k : Nat} {key : Key} (hm : key.optional = false) {o : Opt
       obtain ⟨q, -, rfl⟩ := ho
       rfl
 
-/-- A start of a column is in its domain when its base is: a variation's values are its
-domain. -/
+/-- A start of a column is in its domain when its base is: `variationValues`
+is its domain. -/
 theorem colStarts_domain {i : Nat} {c : Col} {m : Nat} (hb : c.base ∈ c.domain m) {w : Val}
     (hw : w ∈ M.colStarts i c) : w ∈ c.domain m := by
   unfold Model.colStarts at hw

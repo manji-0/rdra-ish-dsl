@@ -130,7 +130,7 @@ system.
 | RDRA | TLA+ |
 |---|---|
 | Entity | `<E>_Ids == 1..InstanceCount` and `<E>_exists`, a function over the ids with values `"absent"`, `"present"`, `"deleted"` |
-| Enum, Bool, `@null`, Int, Money, Decimal, Date, or DateTime column the system reads or writes; a variation-typed column that something names | `<E>_<col>`, a function over `<E>_Ids`. Int-like columns range over `IntRange`, and a nullable one adds `-1` for null. A `@null` Enum column ranges over its values and `"<null>"`, and a `@null` Bool column over `"<null>"`, `"false"`, and `"true"`, so TLC never compares a string with a boolean. `==` between a `@null` Enum or Bool column and one without null compares value by value: `(E_a[b0] = "red" /\ E_b[b0] = "red") \/ ...`. |
+| Enum, Bool, `@null`, Int, Money, Decimal, Date, or DateTime column the system reads or writes; a variation-typed column that something names | `<E>_<col>`, a function over `<E>_Ids`. Int-like columns range over `IntRange`, and a nullable one adds `-1` for null. A `@null` Enum or variation column ranges over its values and `"<null>"`, and a `@null` Bool column over `"<null>"`, `"false"`, and `"true"`, so TLC never compares a string with a boolean. `==` between a `@null` Enum, variation or Bool column and one without null compares value by value: `(E_a[b0] = "red" /\ E_b[b0] = "red") \/ ...`. |
 | `relate` N:1, 1:N, 1:1 | `<Child>_owner_<Parent>`, a function from child ids to parent ids. An `.optional()` relate adds `0` for an unlinked child. |
 | Use case | One operator `<UC>(p0, ...)` per transaction group, `<UC>_1`, `<UC>_2`, ... when the writes form several. `Next` is the disjunction of `\E` over the parameters. |
 | A use case split into k groups | A run mark `<E>_run_<UC>` with values `{"none", "1", .., "k-1"}` on each entity a step before the last writes. `<UC>_1` takes a row at `"none"`; `<UC>_i` binds each earlier row by `<E>_run_<UC>[p] = "i-1"` (see [Runs of a split use case](./state-derivation.md#runs)). |
@@ -140,7 +140,7 @@ system.
 | `creates` | `FirstAbsent(<E>_exists, p)` and `<E>_exists' = ... "present"`. A deleted slot is never reused. |
 | `deletes` | `<E>_exists'` becomes `"deleted"`, the columns return to the base value, and the owners keep the rows they name. A key with no `.on_delete`, `restrict`, or `no_action` adds a guard that no present child names the row, apart from a child the same step deletes, unlinks, or relinks. |
 | `sets`, `transitions(UC, E.col, a -> b)` | Primed assignments. A transition guards `col = a` and writes `b`; arms to several targets write through a `CASE` on the source. `UNCHANGED` lists every variable the action does not assign. |
-| Variation column of a created instance | `\E v0 \in {values} : col' = ...`. `@default` does not pin it. |
+| Variation column of a created instance | `\E v0 \in {values} : col' = ...`, with `"<null>"` among the values under `@null`. `@default` does not pin it. |
 | `applies_to(Condition, UseCase \| Api)` with a `holds` body | A guard conjunct. On a created instance it reads the primed variables. |
 | `drives(UC, E.col op rhs, bool)` | A Boolean variable. An undriven comparison is arithmetic on the Int columns. |
 | `col in (a, b)` / `col not in (a, b)` | `E_col[b0] \in {"a", "b"}` / `E_col[b0] \notin {"a", "b"}`. A nullable Int `present` keeps the `\/` form. |

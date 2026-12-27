@@ -20,7 +20,9 @@ Also ask which operations will need an API or a transaction boundary later.
 
 1. Declare an `entity` per logical data structure, usually `id: Int @pk` only. A noun
    nothing stores or exchanges stays in labels.
-2. Add `creates`, `reads`, `updates`, or `deletes` on the use case. Add an `api` later.
+2. Add `creates`, `reads`, `updates`, or `deletes` on the use case. Add an `api` later. Write
+   one of `creates`, `updates` and `deletes` per entity (two are `ConflictingEffects`); a use case
+   that ends one row and opens another of the same entity is two use cases.
 3. Add `shows(Screen, Entity)`, and `maps_field(Field, Entity.column)` where the column
    exists.
 4. When two objects are linked twice (a renewal and the permit it renews, beside the permit
