@@ -285,6 +285,23 @@ fn a_table_that_cannot_hold_skeletons_is_refused() {
         "skeletons = \"../src/svc\"\nstores = \"postgres\"\nasync = true",
         "names a database as `stores` with `async = true`",
     );
+    for (more, why) in [
+        ("async = true", "without `dialect`"),
+        ("dialect = \"sqlite\"", "without `async = true`"),
+    ] {
+        refuse(
+            &RUST,
+            "skeletons = \"../src/svc\"",
+            &format!("skeletons = \"../src/svc\"\nstores = \"sqlx\"\n{more}"),
+            why,
+        );
+    }
+    refuse(
+        &RUST,
+        "skeletons = \"../src/svc\"",
+        "skeletons = \"../src/svc\"\nstores = \"sqlite\"\ndialect = \"sqlite\"",
+        "names `dialect` without `stores = \"sqlx\"`",
+    );
     refuse(
         &GO,
         "skeletons = ",
@@ -297,6 +314,57 @@ fn a_table_that_cannot_hold_skeletons_is_refused() {
         "skeletons = \"../svc\"",
         "`domain` and `skeletons` are modules of one crate",
     );
+}
+
+/// The statements of `stores = "sqlx"` are files, and each has to be what the model generates.
+#[test]
+fn a_changed_or_left_over_statement_file_is_reported() {
+    let dir = project("sqlx", &RUST, "");
+    let toml = dir.join("model/rdra.toml");
+    let text = std::fs::read_to_string(&toml).unwrap();
+    let more = "async = true\nstores = \"sqlx\"\ndialect = \"postgres\"\nskeletons = ";
+    std::fs::write(&toml, text.replace("skeletons = ", more)).unwrap();
+    generate(&dir);
+    let fresh = || rdra(&dir, &["check", "model", "--code=fresh"], "");
+    let (ok, all) = fresh();
+    assert!(ok && all.contains("SQL files of "), "{all}");
+
+    let queries = dir.join("src/svc/sql/queries");
+    let load = queries.join("order_load.sql");
+    let text = std::fs::read_to_string(&load).unwrap();
+    assert!(text.contains("\nFOR NO KEY UPDATE;"), "{text}");
+    std::fs::write(&load, text.replace("\nFOR NO KEY UPDATE", "")).unwrap();
+    std::fs::write(queries.join("invoice_load.sql"), &text).unwrap();
+    std::fs::write(queries.join("mine.sql"), "SELECT 1;\n").unwrap();
+    let (ok, all) = fresh();
+    assert!(!ok, "{all}");
+    let named = |file: &str, what: &str| {
+        let line = all.lines().find(|l| l.contains(file));
+        line.is_some_and(|l| l.contains(what))
+    };
+    assert!(named("order_load.sql", "is not what"), "{all}");
+    assert!(named("invoice_load.sql", "delete it"), "{all}");
+    assert!(!all.contains("mine.sql"), "{all}");
+
+    std::fs::remove_file(queries.join("invoice_load.sql")).unwrap();
+    generate(&dir);
+    let (ok, all) = fresh();
+    assert!(ok, "{all}");
+
+    // Other stores have no statement files, so each generated one is left over.
+    let text = std::fs::read_to_string(&toml).unwrap();
+    let memory = text.replace(
+        "stores = \"sqlx\"\ndialect = \"postgres\"",
+        "stores = \"memory\"",
+    );
+    std::fs::write(&toml, memory).unwrap();
+    generate(&dir);
+    let (ok, all) = fresh();
+    assert!(
+        !ok && all.contains("order_load.sql is a generated file"),
+        "{all}"
+    );
+    assert!(!all.contains("mine.sql"), "{all}");
 }
 
 /// The skeletons as written compile, and filled in they pass; a write that ignores the state

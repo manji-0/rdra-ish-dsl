@@ -33,6 +33,8 @@ pub(crate) struct StoreColumn {
     pub read: String,
     /// The value of the parameter `{}`, which is text.
     pub write: String,
+    /// Whether every driver holds its values as they are: a number, a truth value or a text.
+    pub plain: bool,
     /// Its type in the tables of the tests, without a length or a scale: the tests store values
     /// of their own.
     pub bare: String,
@@ -141,6 +143,10 @@ impl Script<'_> {
             name,
             read,
             write,
+            plain: matches!(
+                column.col_type,
+                ColumnType::Int | ColumnType::Bool | ColumnType::String
+            ),
             bare,
             identity: pg && column.generated == Some(IdGeneration::Identity),
             length: column.detail.length,

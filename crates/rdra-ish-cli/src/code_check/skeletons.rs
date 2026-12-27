@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Context, Result};
 use rdra_ish_core::project::{CodeTarget, Manifest};
 use rdra_ish_emit::codegen::skeleton::{
-    skeletons, unwritten_mark, Skeleton, SkeletonBinding, HEADER,
+    skeletons, unwritten_mark, Skeleton, SkeletonBinding, HEADER, SQL_HEADER,
 };
 use rdra_ish_emit::codegen::Lang;
 
@@ -232,11 +232,79 @@ pub(super) fn not_run(t: &Target<'_>) -> Option<String> {
     ))
 }
 
+/// The `.sql` files of `stores = "sqlx"`. They carry no fingerprint: the model's would change
+/// each of them, and the statements the database sees, with every edit of the model.
+pub(super) fn sql(t: &Target<'_>) -> Vec<(PathBuf, String)> {
+    all(t)
+        .into_iter()
+        .filter(|(path, _)| is_sql(path))
+        .map(|(path, s)| (path, s.text))
+        .collect()
+}
+
+fn is_sql(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e == "sql")
+}
+
+/// The directory `sql` of the skeletons that `file` is in.
+pub(crate) fn sql_dir(file: &Path) -> &Path {
+    let sql = file.ancestors().find(|p| p.ends_with("sql"));
+    sql.unwrap_or(file)
+}
+
+/// What `check --code=fresh` says of the `.sql` files: whether each is what the model generates,
+/// and none is left over from a statement the stores no longer run, or from `stores = "sqlx"`.
+pub(super) fn sql_fresh(t: &Target<'_>, files: &[(PathBuf, String)]) -> Result<bool> {
+    let Some(skeletons) = &t.target.skeletons else {
+        return Ok(true);
+    };
+    let dir = t.path(&skeletons.join("sql"));
+    let mut fresh = true;
+    let mut known = Vec::new();
+    for (path, text) in files {
+        let path = t.path(path);
+        let held = std::fs::read_to_string(&path).unwrap_or_default();
+        if held.replace("\r\n", "\n").trim_end() != text.trim_end() {
+            eprintln!(
+                "error: {} is not what `codegen --code` generates from the model: run it again",
+                shown(&path)
+            );
+            fresh = false;
+        }
+        known.push(path);
+    }
+    for dir in [dir.clone(), dir.join("queries")] {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut left: Vec<PathBuf> = (entries.flatten().map(|e| e.path()))
+            .filter(|p| is_sql(p) && !known.contains(p))
+            .filter(|p| std::fs::read_to_string(p).is_ok_and(|text| text.starts_with(SQL_HEADER)))
+            .collect();
+        left.sort();
+        for path in left {
+            eprintln!(
+                "error: {} is a generated file of a statement the stores no longer run: delete it",
+                shown(&path)
+            );
+            fresh = false;
+        }
+    }
+    if fresh && !files.is_empty() {
+        eprintln!(
+            "ok: the {} SQL files of {} are what the model generates",
+            files.len(),
+            shown(&dir)
+        );
+    }
+    Ok(fresh)
+}
+
 /// The files beside them that are written on every run, stamped.
 pub(super) fn generated(t: &Target<'_>) -> Vec<(PathBuf, String)> {
     all(t)
         .into_iter()
-        .filter(|(_, s)| s.generated)
+        .filter(|(path, s)| s.generated && !is_sql(path))
         .map(|(path, s)| (path, stamp(&s.text, &t.generated.model_hash)))
         .collect()
 }

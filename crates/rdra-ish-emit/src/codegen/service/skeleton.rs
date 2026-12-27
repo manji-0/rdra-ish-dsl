@@ -6,9 +6,12 @@
 
 mod database;
 mod memory;
+mod sqlx;
 mod statements;
 
 use std::collections::BTreeSet;
+
+pub use self::sqlx::SQL_HEADER;
 
 use super::super::go;
 use super::super::ir::DomainModel;
@@ -44,12 +47,14 @@ pub enum Stores {
     Memory,
     /// Generated, over the tables `export --kind sql` writes.
     Database(StoreTables),
+    /// Generated, over the same tables by `sqlx`, a file per statement. Rust only.
+    Sqlx(StoreTables),
 }
 
 /// One file of the skeletons' directory.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Skeleton {
-    /// The file's name, `order_store.rs`.
+    /// The file's path in the directory, `order_store.rs`.
     pub file: String,
     /// The model name it is about, as a diagnostic names it: `Order`, `Pay1`, `Db`.
     pub subject: String,
@@ -117,6 +122,15 @@ pub fn skeletons(lang: Lang, domain: &DomainModel, binding: &SkeletonBinding) ->
             Some(printer.database_stores(&service, tables)),
             printer.database(tables.dialect, harness, &about),
         ),
+        Stores::Sqlx(tables) => {
+            let rust = Rust { domain, binding };
+            let (stores, sql) = rust.sqlx_stores(&service, tables);
+            files.out.extend(sql);
+            (
+                Some(stores),
+                rust.sqlx_database(tables.dialect, harness, &about),
+            )
+        }
     };
     if let Some(text) = generated {
         let stem = files.claim("stores");

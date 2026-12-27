@@ -18,7 +18,7 @@ fn generated(dialect: Dialect) -> String {
     )
 }
 
-fn title(dialect: Dialect) -> &'static str {
+pub(super) fn title(dialect: Dialect) -> &'static str {
     match dialect {
         Dialect::Postgres => "PostgreSQL",
         Dialect::Sqlite => "SQLite",
@@ -26,7 +26,7 @@ fn title(dialect: Dialect) -> &'static str {
 }
 
 /// Where the tables come from, one line each.
-fn tables_from(dialect: Dialect) -> [String; 2] {
+pub(super) fn tables_from(dialect: Dialect) -> [String; 2] {
     [
         format!(
             "The tables are the ones `rdra-ish export --kind sql --dialect {}` writes,",
@@ -37,7 +37,7 @@ fn tables_from(dialect: Dialect) -> [String; 2] {
 }
 
 /// What a text of the database holds.
-fn scalar_of(domain: &DomainModel, ty: &FieldType) -> Scalar {
+pub(super) fn scalar_of(domain: &DomainModel, ty: &FieldType) -> Scalar {
     match ty {
         FieldType::Scalar(s) => *s,
         FieldType::Enum(_) => Scalar::String,
@@ -46,7 +46,10 @@ fn scalar_of(domain: &DomainModel, ty: &FieldType) -> Scalar {
 }
 
 /// The columns of the id `ty`: each one's type, with its field in an id of several.
-fn id_columns<'d>(domain: &'d DomainModel, ty: &str) -> Vec<(FieldType, Option<&'d Field>)> {
+pub(super) fn id_columns<'d>(
+    domain: &'d DomainModel,
+    ty: &str,
+) -> Vec<(FieldType, Option<&'d Field>)> {
     match domain.id_parts(ty) {
         Some(parts) => parts.iter().map(|f| (f.ty.clone(), Some(f))).collect(),
         None => vec![(FieldType::Id(ty.to_string()), None)],
@@ -54,13 +57,13 @@ fn id_columns<'d>(domain: &'d DomainModel, ty: &str) -> Vec<(FieldType, Option<&
 }
 
 /// The statements' lists of a file, under the names the caller gives.
-struct Tables {
-    own: Vec<String>,
-    test: Vec<String>,
-    empty: Vec<String>,
+pub(super) struct Tables {
+    pub own: Vec<String>,
+    pub test: Vec<String>,
+    pub empty: Vec<String>,
 }
 
-fn tables_of(
+pub(super) fn tables_of(
     domain: &DomainModel,
     tables: &StoreTables,
     service: &Service<'_>,
@@ -77,7 +80,7 @@ fn tables_of(
 }
 
 /// The texts of `n` id columns from those an id has: an empty text for the rest.
-fn padded(mut cells: Vec<String>, n: usize, empty: &str) -> Vec<String> {
+pub(super) fn padded(mut cells: Vec<String>, n: usize, empty: &str) -> Vec<String> {
     cells.resize(n.max(cells.len()), empty.to_string());
     cells
 }
@@ -465,7 +468,10 @@ impl TypeScript<'_> {
 }
 
 /// Where the fields of an event are among its cells: the first cell, the name, the id type.
-fn event_places<'d>(domain: &DomainModel, e: &'d EventDecl) -> Vec<(usize, &'d str, &'d str)> {
+pub(super) fn event_places<'d>(
+    domain: &DomainModel,
+    e: &'d EventDecl,
+) -> Vec<(usize, &'d str, &'d str)> {
     let mut at = 1;
     (e.fields.iter())
         .map(|f| {

@@ -672,6 +672,8 @@ fn rebase_site(t: &Target<'_>, site: &str) -> String {
 pub(crate) struct Extra {
     /// Written on every run.
     pub generated: Vec<(PathBuf, String)>,
+    /// The `.sql` files of the stores, written on every run too.
+    pub sql: Vec<(PathBuf, String)>,
     /// The skeletons: written where there is no file, and their owner's after that.
     pub once: Vec<(PathBuf, String)>,
 }
@@ -692,6 +694,7 @@ pub(crate) fn extra_files(
     };
     Extra {
         generated: generated_extra(backend(name).as_ref(), &t),
+        sql: skeletons::sql(&t),
         once: skeletons::once(&t)
             .into_iter()
             .map(|(path, s)| (path, s.text.trim_end().to_string()))
@@ -1179,7 +1182,9 @@ pub(crate) fn run(
         generated_files.extend(target.harness.as_ref().map(|p| t.path(p)));
         generated_files.extend(target.traces.as_ref().map(|p| t.path(p)));
         generated_files.extend(extra.iter().map(|(p, _)| t.path(p)));
-        let stale = fresh(&t, &extra)?;
+        let sql = skeletons::sql(&t);
+        generated_files.extend(sql.iter().map(|(p, _)| t.path(p)));
+        let stale = fresh(&t, &extra)? + usize::from(!skeletons::sql_fresh(&t, &sql)?);
         if stale > 0 {
             failed += stale;
             eprintln!(

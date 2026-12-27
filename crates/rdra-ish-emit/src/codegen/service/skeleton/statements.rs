@@ -35,8 +35,30 @@ pub(super) struct Statements {
 }
 
 impl Statements {
+    /// Each one that the store of `e` runs, mutable for [`name_apart`].
+    pub fn queries_mut(&mut self, e: &EntityStore<'_>) -> Vec<&mut TypedQuery> {
+        let mut out = vec![&mut self.load];
+        out.extend(self.read.as_mut());
+        out.extend(self.hold.as_mut());
+        out.extend(self.lock.as_mut());
+        out.extend(self.finders.iter_mut());
+        out.push(&mut self.all);
+        out.push(&mut self.insert);
+        out.extend(self.reused.as_mut());
+        if e.numbers {
+            out.push(&mut self.next_id);
+        }
+        if e.update {
+            out.push(&mut self.update);
+        }
+        if e.delete {
+            out.extend([&mut self.delete, &mut self.bury]);
+        }
+        out
+    }
+
     /// Each one that the store of `e` runs.
-    fn into_queries(self, e: &EntityStore<'_>) -> Vec<TypedQuery> {
+    pub fn into_queries(self, e: &EntityStore<'_>) -> Vec<TypedQuery> {
         let mut out = vec![self.load];
         out.extend(self.read);
         out.extend(self.hold);
@@ -70,13 +92,7 @@ pub(super) fn queries(
     let mut out: Vec<TypedQuery> = (service.entities.iter())
         .flat_map(|e| statements(domain, tables, &own, e, wire).into_queries(e))
         .collect();
-    let runs = run_statements(&own, tables.dialect, wire);
-    if own.marks.is_some() {
-        out.extend([runs.step, runs.unmark, runs.mark, runs.marks]);
-    }
-    if own.events.is_some() {
-        out.extend([runs.record, runs.has, runs.events]);
-    }
+    out.extend(run_statements(&own, tables.dialect, wire).into_queries(&own));
     name_apart(&mut out);
     (own.tables(domain, tables, service), out)
 }
@@ -190,6 +206,37 @@ pub(super) struct RunStatements {
     pub events: TypedQuery,
 }
 
+impl RunStatements {
+    /// Each one that the store runs, whose tables `own` says.
+    pub fn into_queries(self, own: &Own) -> Vec<TypedQuery> {
+        let mut out = Vec::new();
+        if own.marks.is_some() {
+            out.extend([self.step, self.unmark, self.mark, self.marks]);
+        }
+        if own.events.is_some() {
+            out.extend([self.record, self.has, self.events]);
+        }
+        out
+    }
+
+    /// Each one that the store runs, mutable for [`name_apart`].
+    pub fn queries_mut(&mut self, own: &Own) -> Vec<&mut TypedQuery> {
+        let mut out = Vec::new();
+        if own.marks.is_some() {
+            out.extend([
+                &mut self.step,
+                &mut self.unmark,
+                &mut self.mark,
+                &mut self.marks,
+            ]);
+        }
+        if own.events.is_some() {
+            out.extend([&mut self.record, &mut self.has, &mut self.events]);
+        }
+        out
+    }
+}
+
 pub(super) fn run_statements(own: &Own, dialect: Dialect, wire: Wire) -> RunStatements {
     let new = || QueryBuilder::new(dialect, wire);
     let named = |first: &[&str], n: usize| -> Vec<String> {
@@ -215,7 +262,7 @@ pub(super) fn run_statements(own: &Own, dialect: Dialect, wire: Wire) -> RunStat
     };
     let (step, bound_step) = match wire {
         Wire::Text => ("CAST(step AS TEXT)", ValueType::Text),
-        Wire::Native => ("step", ValueType::Int),
+        Wire::Native | Wire::Sqlx => ("step", ValueType::Int),
     };
     let result = |name: &str, ty: &ValueType| ResultColumn {
         name: name.to_string(),
@@ -258,7 +305,7 @@ pub(super) fn run_statements(own: &Own, dialect: Dialect, wire: Wire) -> RunStat
             "CAST({} AS INTEGER)",
             own_text(dialect, wire).replace("{}", &at)
         ),
-        Wire::Native => at,
+        Wire::Native | Wire::Sqlx => at,
     };
     let put = b.done(
         "rdra_run_mark_insert".to_string(),
@@ -327,7 +374,7 @@ pub(super) fn run_statements(own: &Own, dialect: Dialect, wire: Wire) -> RunStat
 fn one(wire: Wire) -> &'static str {
     match wire {
         Wire::Text => "'1'",
-        Wire::Native => "'1' AS found",
+        Wire::Native | Wire::Sqlx => "'1' AS found",
     }
 }
 
@@ -390,17 +437,19 @@ impl EntityQueries<'_> {
     }
 
     /// The column as the statement selects it.
-    fn read<'c>(&self, c: &'c StoreColumn) -> &'c str {
+    fn read(&self, c: &StoreColumn) -> String {
         match self.wire {
-            Wire::Text => &c.read,
-            Wire::Native => &c.name,
+            Wire::Text => c.read.clone(),
+            Wire::Sqlx if !c.plain && c.read != c.name => format!("{} AS {}", c.read, c.name),
+            Wire::Native | Wire::Sqlx => c.name.clone(),
         }
     }
 
     /// The parameter at `at` as a value of the column.
     fn write(&self, c: &StoreColumn, at: &str) -> String {
         match self.wire {
-            Wire::Text => c.write.replace("{}", at),
+            Wire::Sqlx if c.plain => at.to_string(),
+            Wire::Text | Wire::Sqlx => c.write.replace("{}", at),
             Wire::Native => at.to_string(),
         }
     }
@@ -408,7 +457,8 @@ impl EntityQueries<'_> {
     fn value_type(&self, wire: &str) -> ValueType {
         match self.wire {
             Wire::Text => ValueType::Text,
-            Wire::Native => ValueType::column(&self.e.port.entity, wire),
+            Wire::Sqlx if !self.all[self.place(wire)].plain => ValueType::Text,
+            Wire::Native | Wire::Sqlx => ValueType::column(&self.e.port.entity, wire),
         }
     }
 
@@ -495,9 +545,17 @@ pub(super) fn statements(
     let named = |what: &str| format!("{}_{what}", q.name);
     let keys: Vec<&str> = q.key.iter().map(|c| c.name.as_str()).collect();
     let keys = keys.join(", ");
-    let reads: Vec<&str> = q.all.iter().map(|c| q.read(c)).collect();
+    let reads: Vec<String> = q.all.iter().map(|c| q.read(c)).collect();
     let select = format!("SELECT {} FROM {name}", reads.join(", "));
-    let ordered = format!(" ORDER BY {keys}");
+    // A column that is read by an expression keeps its name, which `ORDER BY` would take for the
+    // expression's.
+    let ordered = match wire {
+        Wire::Text | Wire::Native => format!(" ORDER BY {keys}"),
+        Wire::Sqlx => {
+            let keys: Vec<String> = q.key.iter().map(|c| format!("{name}.{}", c.name)).collect();
+            format!(" ORDER BY {}", keys.join(", "))
+        }
+    };
     let row = || -> Vec<ResultColumn> {
         (e.port.columns.iter())
             .map(|f| ResultColumn {
@@ -555,7 +613,10 @@ pub(super) fn statements(
     let values: Vec<String> = (q.all.iter().enumerate())
         .map(|(i, c)| match q.column(&mut b, i) {
             // A `SELECT` takes no type from the table it is inserted into.
-            at if e.delete && wire == Wire::Native && dialect == Dialect::Postgres => {
+            at if e.delete
+                && dialect == Dialect::Postgres
+                && (wire == Wire::Native || wire == Wire::Sqlx && c.plain) =>
+            {
                 format!("{at}::{}", c.bare)
             }
             at => at,
@@ -604,7 +665,7 @@ pub(super) fn statements(
             };
             match wire {
                 Wire::Text => (format!("{moved}::text"), moves(ValueType::Text, true)),
-                Wire::Native => (
+                Wire::Native | Wire::Sqlx => (
                     format!("{moved} IS NOT NULL AS moved"),
                     moves(ValueType::Bool, false),
                 ),
@@ -671,7 +732,7 @@ pub(super) fn statements(
         Cardinality::One,
         match wire {
             Wire::Text => next,
-            Wire::Native => format!("{next} AS {}", q.key[0].name),
+            Wire::Native | Wire::Sqlx => format!("{next} AS {}", q.key[0].name),
         },
         vec![ResultColumn {
             name: key[0].wire.clone(),
@@ -768,7 +829,7 @@ fn next_id(
 ) -> String {
     let int = domain.id_repr(&e.port.key.ty) == Scalar::Int;
     let ty = match wire {
-        Wire::Native if int => column.bare.as_str(),
+        Wire::Native | Wire::Sqlx if int => column.bare.as_str(),
         _ => "TEXT",
     };
     if let Some(sequence) = sequence {

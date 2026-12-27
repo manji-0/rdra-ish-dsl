@@ -90,7 +90,8 @@ impl ValueType {
 
 /// Gives a query whose name an earlier one has a number after it: the entity `RdraEvent` and the
 /// table of the raised events both have an `rdra_event_insert`.
-pub(crate) fn name_apart(queries: &mut [TypedQuery]) {
+pub(crate) fn name_apart<'q>(queries: impl IntoIterator<Item = &'q mut TypedQuery>) {
+    let queries: Vec<&mut TypedQuery> = queries.into_iter().collect();
     let mut taken: BTreeSet<String> = queries.iter().map(|q| q.name.clone()).collect();
     let mut seen = BTreeSet::new();
     for q in queries {
@@ -111,6 +112,10 @@ pub enum Wire {
     Text,
     /// Each as the database's own type, which a tool that checks SQL can infer.
     Native,
+    /// A number, a truth value and a text each as the database's own type, and as text what the
+    /// generated Rust holds as text: `sqlx` then needs no type of a further crate, and no trait
+    /// on an enum of the generated code.
+    Sqlx,
 }
 
 /// A statement being written: its parameters, in order.
@@ -145,7 +150,7 @@ impl QueryBuilder {
             (Dialect::Postgres, _) => format!("${n}"),
             // Each parameter of a store stands once in its statement, in order.
             (Dialect::Sqlite, Wire::Text) => "?".to_string(),
-            (Dialect::Sqlite, Wire::Native) => format!("?{n}"),
+            (Dialect::Sqlite, Wire::Native | Wire::Sqlx) => format!("?{n}"),
         }
     }
 

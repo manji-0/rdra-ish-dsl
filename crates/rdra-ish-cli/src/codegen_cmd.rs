@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Context, Result};
 use rdra_ish_core::fingerprint;
 use rdra_ish_core::lifecycle::{Scope, Severity};
-use rdra_ish_core::project::{CodeTarget, Manifest, StoreKind};
+use rdra_ish_core::project::{CodeTarget, Manifest, StoreDialect, StoreKind};
 use rdra_ish_core::{format_location, ResolvedProgram, SemanticModel};
 use rdra_ish_emit::codegen::conformance::replay::{Replayed, Verdict};
 use rdra_ish_emit::codegen::conformance::{Traces, DEFAULT_STATES};
@@ -55,6 +55,8 @@ pub(crate) struct Request {
     pub skeletons: bool,
     /// What the generated stores are over (`[code.<lang>] stores`).
     pub stores: Option<StoreKind>,
+    /// The database of [`StoreKind::Sqlx`].
+    pub dialect: Option<StoreDialect>,
     /// The harness goes to a file of its own (`[code.<lang>] harness`): how that file and the
     /// domain code name each other (`codegen::harness::split`).
     pub harness: Option<String>,
@@ -173,6 +175,7 @@ pub fn run_codegen(args: CodegenArgs<'_>) -> Result<()> {
         asynchronous: false,
         skeletons: false,
         stores: None,
+        dialect: None,
         harness: None,
         adapter: args.adapter,
         model_path: args
@@ -517,6 +520,13 @@ pub(crate) fn generate(loaded: &Loaded, request: &Request) -> Result<Generated> 
         Some(StoreKind::Memory) => Ok(Stores::Memory),
         Some(StoreKind::Postgres) => over(Dialect::Postgres),
         Some(StoreKind::Sqlite) => over(Dialect::Sqlite),
+        Some(StoreKind::Sqlx) => {
+            let dialect = match request.dialect {
+                Some(StoreDialect::Sqlite) => Dialect::Sqlite,
+                _ => Dialect::Postgres,
+            };
+            StoreTables::new(model, dialect).map(Stores::Sqlx)
+        }
     };
     let stores =
         stores.map_err(|why| anyhow::anyhow!("`stores`: {why}: write the stores by hand"))?;
@@ -712,6 +722,7 @@ pub(crate) fn configured_request(
         asynchronous: lang == Lang::Rust && target.asynchronous.unwrap_or(false),
         skeletons: target.skeletons.is_some(),
         stores: target.stores,
+        dialect: target.dialect,
         harness: target.harness.as_ref().map(|harness| {
             let at = |p: &Path| crate::code_check::ts::normal(&manifest.dir().join(p));
             let (domain, harness) = (at(target.code_file()), at(harness));
@@ -759,6 +770,7 @@ fn write_configured(loaded: &Loaded, inputs: &[PathBuf], probe_only: bool) -> Re
         for (path, text) in &extra.generated {
             write_file(&dir.join(path), text)?;
         }
+        write_statements(dir, &extra.sql)?;
         if !probe_only {
             // The owner's from the first time on.
             for (path, text) in extra.once.iter().filter(|(p, _)| !dir.join(p).exists()) {
@@ -856,14 +868,31 @@ pub(crate) fn code_manifest(manifest: Option<&Manifest>) -> Result<&Manifest> {
 }
 
 fn write_file(path: &Path, text: &str) -> Result<()> {
+    write_text(path, text)?;
+    eprintln!("wrote {}", shown(path));
+    Ok(())
+}
+
+/// Writes the `.sql` files of the stores, which are too many to name each.
+fn write_statements(dir: &Path, files: &[(PathBuf, String)]) -> Result<()> {
+    let Some((first, _)) = files.first() else {
+        return Ok(());
+    };
+    for (path, text) in files {
+        write_text(&dir.join(path), text)?;
+    }
+    let sql = dir.join(crate::code_check::skeletons::sql_dir(first));
+    eprintln!("wrote {}: {} SQL files", shown(&sql), files.len());
+    Ok(())
+}
+
+fn write_text(path: &Path, text: &str) -> Result<()> {
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent)
             .with_context(|| format!("failed to create {}", parent.display()))?;
     }
     fs::write(path, format!("{text}\n"))
-        .with_context(|| format!("failed to write {}", path.display()))?;
-    eprintln!("wrote {}", shown(path));
-    Ok(())
+        .with_context(|| format!("failed to write {}", path.display()))
 }
 
 /// Says on stderr which updates write a row back as they read it: the generated code returns ok
