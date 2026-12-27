@@ -1310,6 +1310,8 @@ build fails with `CodeSqlUntyped` where a table or a column is missing.
 - `openDb(url)` opens a `pg` pool, or a file of `node:sqlite`. Its `reader` is what the declared reads run on:
   the pool, or a second connection to the file that only reads and does not see what a transaction has not
   committed.
+- `reylo` reads dates and times in PostgreSQL's `ISO` style alone, which is the default. A server with another
+  `DateStyle` needs it set on the database or the role.
 - Put a query of your own in another directory than `sql`: `check --code=fresh` reports a file there that the
   model does not generate.
 

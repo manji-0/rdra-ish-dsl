@@ -644,7 +644,8 @@ impl ReyloStore<'_> {
 const READER: &str = "\n * The reads of `reads.ts` run on its `reader`.";
 
 const SQLITE_READER: &str = r#"  // On the connection of the transactions, a read would see what one has not committed.
-  const reader = new DatabaseSync(path, { readOnly: true });
+  // A database in memory has no other.
+  const reader = path === ":memory:" ? connection : new DatabaseSync(path, { readOnly: true });
   reader.exec("PRAGMA busy_timeout = 5000");
   return { ...over(connection), reader };
 "#;

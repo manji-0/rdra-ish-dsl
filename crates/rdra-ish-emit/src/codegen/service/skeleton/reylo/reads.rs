@@ -170,7 +170,10 @@ impl Reads<'_> {
         if read.whole {
             let (ty, columns) = domain.flat_row(&read.entity);
             if let Some((found, mapper)) = self.stored.get(read.entity.as_str()) {
-                self.imported.insert(format!("type {found}"));
+                // A page alone names the type.
+                if !read.cursor.is_empty() {
+                    self.imported.insert(format!("type {found}"));
+                }
                 self.imported.insert(mapper.clone());
                 return (found.clone(), mapper.clone(), d(ty));
             }

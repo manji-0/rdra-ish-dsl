@@ -399,6 +399,7 @@ fn reylo_passes_as_written(dialect: &str) {
         "reads",
         "covered_types",
         "stores/sqlc/names",
+        "stores/reylo/names",
     ];
     for model in MODELS.iter().copied().chain(more) {
         let dir = root.join(model.replace('/', "-"));
