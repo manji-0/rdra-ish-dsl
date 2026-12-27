@@ -1408,6 +1408,17 @@ impl DomainModel {
             .find(|r| r.id == entity && r.kind == RecordKind::Entity && r.row.is_some())
     }
 
+    /// The flat row type of `entity`, as a store holds it, with its columns.
+    pub fn flat_row(&self, entity: &str) -> (&String, &Vec<Field>) {
+        if let Some(sum) = self.sums.iter().find(|s| s.entity == entity) {
+            return (&sum.row, &sum.row_fields);
+        }
+        (self.records.iter())
+            .find(|r| r.id == entity && r.kind == RecordKind::Entity)
+            .expect("every entity is a record or a state type")
+            .stored()
+    }
+
     /// Whether the service layer has stores for the harness to try: some action writes.
     pub fn keeps_stores(&self) -> bool {
         (self.port.as_ref()).is_some_and(|p| p.harness && !p.methods.is_empty())

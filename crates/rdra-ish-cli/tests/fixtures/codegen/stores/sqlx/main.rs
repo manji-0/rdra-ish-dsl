@@ -41,8 +41,8 @@ async fn run() {
     }
     let mut tx = db.begin().await.unwrap();
     let row = tx.load_order(&1.into()).await.unwrap().unwrap();
-    // PostgreSQL keeps the instant, SQLite the text.
-    let texts = ["2026-12-25T00:30:00.25Z", at.as_str()];
+    // Both keep the instant; SQLite holds six digits of the second's fraction.
+    let texts = ["2026-12-25T00:30:00.25Z", "2026-12-25T00:30:00.250000Z"];
     assert!(texts.contains(&row.paid_at.unwrap().as_str()));
     println!("paid at 2026-12-25T00:30:00.250Z");
 }

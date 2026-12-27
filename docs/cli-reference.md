@@ -1228,8 +1228,41 @@ A server that is reached by TLS needs one of the crate's TLS features too, such 
 one, `sqlx` connects unencrypted unless the URL asks for TLS, and then fails.
 
 A build needs no database: the statements are checked when they run, which `check --code=run` does.
-`check --code=fresh` fails on a file in `sql` that was edited, or that the stores no longer run. An amount,
+`check --code=fresh` fails on a file in `sql` that was edited, or that the code no longer runs. An amount,
 a date and an enum's value cross as text, as `domain` holds them.
+
+**The declared reads.** With `"sqlx"`, a model with a
+[declared read](language-reference.md#query-shapes) gets `reads.rs` too, which has an async
+function for each, and its statements in `sql/reads`. A `reads` line with no method after it says only
+which entity a use case reads, and gets none.
+
+```text
+reads(ListOrders, Order).by(customer_id, status).order(created_at.desc).page(cursor)
+```
+
+```rust
+let mut query = ListOrdersOrderQuery { customer_id, status: OrderStatus::Paid, after: None, limit: 20 };
+let page = list_orders_order(&db.0, &query).await?;   // page.rows: Vec<OrderRow>
+query.after = page.next;                              // None after a page that is not full
+```
+
+- The function takes a pool, a connection or a transaction (`&mut *tx.0`). It locks nothing: a use case
+  that decides on a row reads it through its store.
+- `<Name>Query` has a field for each value of the call: the `@tenant` column, the `.by` columns, `_from` and
+  `_to` of a `.range`, `limit`, and `offset` or `after`. The rows of a soft-deleted entity that are deleted
+  are on no page.
+- A read by a use case returns the rows of `domain`. A read by an API whose `response` maps columns returns
+  `<Name>Item` with those alone, named by the fields of the DTO. `.count()` returns `i64`, and `.sum(column)`
+  an `Option`, which is `None` for no row.
+- `Debug` prints a `@personal` or `@secret` value as `[REDACTED]`; the fields hold the values as they are.
+- A second read of one entity by the same source has `_2` after its name, in the order of the model.
+- `check --code=run` does not run the reads: test the ones you call.
+- SQLite holds a `DateTime` as text and compares it as text. The stores of `stores = "sqlx"` write each one
+  in UTC with six digits after the second (`2026-12-27T09:00:00.000000Z`), so a sort and a range go by the
+  time whatever the offset it was given with. SQL of your own that writes a `DateTime` has to use that form.
+- SQLite does not round an amount to the scale of its column. The stores of `stores = "sqlx"` do before
+  they write it. Round an amount that SQL of your own writes: a page that begins after a finer one can skip
+  a row or repeat one.
 
 For every database:
 

@@ -1,0 +1,78 @@
+// Fixture of tests/codegen_stores.rs: declared reads whose columns, fields and rows are awkward to
+// name, to sort or to hold.
+entity Team "Team" {
+  id: Int @pk
+  name: String
+}
+entity Member "Member" table "members" {
+  id: Int @pk @generated(identity)
+  team_id: Int @tenant
+  email: String @unique @personal
+  rank: Enum(low, mid, top) @null
+  type: Int
+  limit: Int
+  after: Bool
+  score: Int @null
+  paidIn: Decimal(8, 2) @null
+  joined_on: Date
+}
+entity Slot "Slot" {
+  room: String @pk
+  number: Int @pk
+  note: String @null @secret
+}
+entity Visit "Visit" {
+  id: String @pk @generated(uuid)
+  member_id: Int
+  at: DateTime
+  cost: Money(12, 2)
+  gone_at: DateTime @null @soft_delete
+}
+entity Parcel "Parcel" {
+  id: String @pk @generated(uuid)
+  sent_at: DateTime
+  back_at: DateTime @null
+  fee: Money(12, 2)
+  tax: Money(12, 2) @null
+  weight: Decimal
+}
+relate(Visit, Member, N:1).key(member_id)
+relate(Member, Team, N:1).key(team_id)
+usecase Join "join"
+creates(Join, Member)
+usecase Send "send"
+creates(Send, Parcel)
+
+usecase Members "members"
+api MemberApi "member API"
+dto MemberView "a member" {
+  mail: String @personal
+  limit: Int
+  joinedOn: Date
+}
+dto MemberTotals "what a member paid" {
+  limit: Int
+  paid: Money @null
+}
+response(MemberApi, MemberView)
+response(MemberApi, MemberTotals)
+maps_field(MemberView.mail, Member.email)
+maps_field(MemberView.limit, Member.type)
+maps_field(MemberView.joinedOn, Member.joined_on)
+maps_field(MemberTotals.limit, Member.score)
+maps_field(MemberTotals.paid, Member.paidIn)
+reads(MemberApi, Member).by(email)
+reads(MemberApi, Member).order(limit.desc).page(cursor)
+reads(Members, Member).order(rank.desc, score, paidIn.desc).page(cursor)
+reads(Members, Member).order(rank, joined_on.desc, after).page(cursor)
+reads(Members, Member).by(type, limit, after).order(email).page(cursor)
+reads(Members, Member).order(score).page(offset)
+reads(Members, Member).range(joined_on).sum(paidIn)
+reads(Members, Member).where(rank == null).count()
+reads(Members, Slot).by(room).order(number.desc).page(cursor)
+reads(Members, Visit).by(member_id).order(at.desc, cost).page(cursor)
+reads(Members, Parcel).order(sent_at).page(cursor)
+reads(Members, Parcel).order(back_at.desc, fee).page(cursor)
+reads(Members, Parcel).order(fee, tax).page(cursor)
+reads(Members, Parcel).order(weight.desc).page(cursor)
+reads(Members, Parcel).range(sent_at).sum(fee)

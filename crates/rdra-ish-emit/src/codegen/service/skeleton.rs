@@ -17,7 +17,7 @@ use super::super::go;
 use super::super::ir::DomainModel;
 use super::super::{one_line, rust as rs, snake, string_literal, ts, Lang};
 use super::{name, ActionPlan, EntityStore, Member, Service};
-use crate::sql::{Dialect, StoreTables, TypedQuery, Wire};
+use crate::sql::{DeclaredRead, Dialect, StoreTables, TypedQuery, Wire};
 
 /// The first line of a skeleton, before what it is for.
 pub const HEADER: &str = "Written once by rdra-ish codegen for ";
@@ -47,8 +47,9 @@ pub enum Stores {
     Memory,
     /// Generated, over the tables `export --kind sql` writes.
     Database(StoreTables),
-    /// Generated, over the same tables by `sqlx`, a file per statement. Rust only.
-    Sqlx(StoreTables),
+    /// Generated, over the same tables by `sqlx`, a file per statement, with a function for each
+    /// read, whose statements are of [`Wire::Sqlx`]. Rust only.
+    Sqlx(StoreTables, Vec<DeclaredRead>),
 }
 
 /// One file of the skeletons' directory.
@@ -109,6 +110,7 @@ pub fn skeletons(lang: Lang, domain: &DomainModel, binding: &SkeletonBinding) ->
     let db = files.claim("db");
     let about = "the database".to_string();
     let harness = service.port.harness;
+    let mut reads = None;
     let (generated, text) = match &binding.stores {
         Stores::ByHand => {
             let stores = by_hand(&mut files, printer, domain, &service);
@@ -122,10 +124,15 @@ pub fn skeletons(lang: Lang, domain: &DomainModel, binding: &SkeletonBinding) ->
             Some(printer.database_stores(&service, tables)),
             printer.database(tables.dialect, harness, &about),
         ),
-        Stores::Sqlx(tables) => {
+        Stores::Sqlx(tables, declared) => {
             let rust = Rust { domain, binding };
             let (stores, sql) = rust.sqlx_stores(&service, tables);
             files.out.extend(sql);
+            if !declared.is_empty() {
+                let (text, sql) = rust.sqlx_reads(&service, tables.dialect, declared);
+                files.out.extend(sql);
+                reads = Some(text);
+            }
             (
                 Some(stores),
                 rust.sqlx_database(tables.dialect, harness, &about),
@@ -135,6 +142,11 @@ pub fn skeletons(lang: Lang, domain: &DomainModel, binding: &SkeletonBinding) ->
     if let Some(text) = generated {
         let stem = files.claim("stores");
         files.push(&stem, "Stores", "the stores".to_string(), text);
+        files.last().generated = true;
+    }
+    if let Some(text) = reads {
+        let stem = files.claim("reads");
+        files.push(&stem, "Reads", "the declared reads".to_string(), text);
         files.last().generated = true;
     }
     files.push(&db, "Db", about, text);
@@ -465,6 +477,9 @@ fn imported(open: &str, names: &[String], close: &str) -> String {
 
 /// `use <module>::{names};`, filled to 100 columns as rustfmt fills it.
 fn rs_use(module: &str, names: &[String]) -> String {
+    if names.is_empty() {
+        return String::new();
+    }
     let line = format!("use {module}::{{{}}};\n", names.join(", "));
     // Two columns short of the width, which is where rustfmt breaks a list of names.
     if line.trim_end().len() <= 98 {

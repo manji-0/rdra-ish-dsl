@@ -6,8 +6,8 @@
 <!-- constrained-by ../compatibility.md -->
 
 Status: implemented (2026-12-27) are the shared typed queries of Phase 1 (`sql/query.rs`,
-`sql/reads.rs`, `skeleton/statements.rs`) and, of Phase 2, the Rust write stores over `sqlx`
-(`skeleton/sqlx.rs`). The rest of Phases 2 and 3 is not. The section "What exists
+`sql/reads.rs`, `skeleton/statements.rs`) and, of Phase 2, the Rust stores over `sqlx`
+and the declared reads (`skeleton/sqlx.rs`, `skeleton/sqlx/reads.rs`). The rest of Phases 2 and 3 is not. The section "What exists
 today" describes main at `6cd0b3ad`, before them.
 
 ## Summary
@@ -273,8 +273,13 @@ Write stores:
 
 **As built.** `stores = "sqlx"` writes the stores in mode 1. Where it differs from the plan below:
 
-- The file is `stores.rs`, as of every other `stores`, and `reads` is left.
-- There is no `queries` key: the files are in `sql/` beside `stores.rs`, where `include_str!` finds them.
+- The files are `stores.rs`, as of every other `stores`, and `reads.rs`. There is no `reads` key: a model
+  that declares a read gets the file.
+- A page by cursor returns its rows and `next`, the cursor of the page after it. A response may map none of
+  the sort's columns, so the statement selects the missing ones too (`after_<column>`), and the caller
+  never builds a cursor.
+- The structs hold bare values, as a row does, and `Debug` redacts the marked ones.
+- There is no `queries` key: the files are in `sql/` (`queries` and `reads`) beside `stores.rs`, where `include_str!` finds them.
   They carry no fingerprint, which would change each with every edit of the model; `check --code=fresh`
   compares their text and names one that is left over.
 - `async = true` is required: `sqlx` has no synchronous calls.
@@ -468,7 +473,7 @@ How `check --code` verifies each stage:
   - `stores = "postgres" | "sqlite"` print the same statements as before.
   - Left: the `@derived` columns, and `store_schema.sql`, which Phase 2 writes.
 - **Phase 2 — End-to-end PoC of one backend per language family**
-  - **Milestone 2a (Rust `sqlx`; the stores in the default mode are done)**: emit `sql/queries/*.sql`, `stores_sqlx.rs`, and
+  - **Milestone 2a (Rust `sqlx`; the stores and the reads in the default mode are done)**: emit `sql/queries/*.sql`, `stores_sqlx.rs`, and
     `reads_sqlx.rs` in both default `FromRow` mode and `sqlx_checked = true` mode; lift the
     `async = true` restriction in `CodeTarget::problem`; pass `codegen_stores.rs` including
     `races.rdra` on PostgreSQL and SQLite.

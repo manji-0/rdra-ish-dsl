@@ -266,7 +266,9 @@ tables of `export --kind sql`: `codegen --code` then generates every store, and 
 only the values functions are left. Over a database, add the driver `db` imports, run the statements
 of `storeTables` in the migration, and set `TEST_DATABASE_URL` for `check --code=run` on PostgreSQL.
 For an async Rust service, set `async = true`, `stores = "sqlx"` and `dialect`; the statements are then
-files in `sql/queries`, and `STORE_SCHEMA` takes the place of `storeTables`.
+files in `sql/queries`, and `STORE_SCHEMA` takes the place of `storeTables`. Each `reads` line with a
+method (`.by`, `.order`, `.page`, `.count`) is then an async function in `reads.rs`: call it for a list
+screen instead of writing the SQL, and declare the read in the model where it is missing.
 Without the key it writes a file for
 each store to fill in.
 A service calls `execute<UseCase>` for a use case with no file. Do not begin a transaction or

@@ -167,17 +167,33 @@ impl Query {
             .cloned()
             .collect();
         if self.page == Some(Page::Cursor) {
-            let desc = self.order.last().is_some_and(|k| k.desc);
-            for column in &entity.primary_key {
-                if !equal.contains(column) && !order.iter().any(|k| &k.column == column) {
-                    order.push(OrderKey {
-                        column: column.clone(),
-                        desc,
-                    });
-                }
-            }
+            self.end_with_key(model, &equal, &mut order);
         }
         (equal, order)
+    }
+
+    /// The columns the statement sorts by: the sort of [`Self::lookup`], and for offset paging
+    /// the primary key after it, which the index does not need: rows that sort alike would come
+    /// in another order on each page, one of them on two pages and another on none.
+    pub fn sort(&self, model: &SemanticModel) -> Vec<OrderKey> {
+        let (equal, mut order) = self.lookup(model);
+        if self.page == Some(Page::Offset) {
+            self.end_with_key(model, &equal, &mut order);
+        }
+        order
+    }
+
+    /// Adds the primary key columns that neither `equal` nor `order` has.
+    fn end_with_key(&self, model: &SemanticModel, equal: &[String], order: &mut Vec<OrderKey>) {
+        let desc = self.order.last().is_some_and(|k| k.desc);
+        for column in &model.entities[self.entity].primary_key {
+            if !equal.contains(column) && !order.iter().any(|k| &k.column == column) {
+                order.push(OrderKey {
+                    column: column.clone(),
+                    desc,
+                });
+            }
+        }
     }
 
     /// The columns of the index this query wants: the equality columns, then the sort. A
