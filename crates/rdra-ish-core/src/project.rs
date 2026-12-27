@@ -124,7 +124,7 @@ pub struct CodeTarget {
     /// The database `codegen --code` writes the stores for, in place of a hand-written file per
     /// entity. Needs `skeletons`.
     pub stores: Option<StoreKind>,
-    /// The database of `stores = "sqlx"` or `"sqlc"`.
+    /// The database of `stores = "sqlx"`, `"sqlc"` or `"reylo"`.
     pub dialect: Option<StoreDialect>,
     /// TypeScript: the project's tsconfig that the generated `tsconfig.rdra.json` extends.
     /// Default: `tsconfig.json` in `root`, when it exists.
@@ -157,9 +157,11 @@ pub enum StoreKind {
     Sqlx,
     /// Go: the database `dialect` names, by the code `sqlc generate` makes of the statements.
     Sqlc,
+    /// TypeScript: the database `dialect` names, by `reylo`, a `.sql` file per statement.
+    Reylo,
 }
 
-/// A database `stores = "sqlx"` or `"sqlc"` runs on.
+/// A database `stores = "sqlx"`, `"sqlc"` or `"reylo"` runs on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum StoreDialect {
@@ -212,10 +214,16 @@ impl CodeTarget {
             _ if self.stores == Some(StoreKind::Sqlc) && self.dialect.is_none() => {
                 Some("names `\"sqlc\"` as `stores` without `dialect`: `\"postgres\"` or `\"sqlite\"`")
             }
+            _ if self.stores == Some(StoreKind::Reylo) && self.dialect.is_none() => {
+                Some("names `\"reylo\"` as `stores` without `dialect`: `\"postgres\"` or `\"sqlite\"`")
+            }
             _ if self.dialect.is_some()
-                && !matches!(self.stores, Some(StoreKind::Sqlx | StoreKind::Sqlc)) =>
+                && !matches!(
+                    self.stores,
+                    Some(StoreKind::Sqlx | StoreKind::Sqlc | StoreKind::Reylo)
+                ) =>
             {
-                Some("names `dialect` without `stores = \"sqlx\"` or `\"sqlc\"`: the other stores name their database")
+                Some("names `dialect` without `stores = \"sqlx\"`, `\"sqlc\"` or `\"reylo\"`: the other stores name their database")
             }
             (None, Some(_)) if self.dto.is_some() => {
                 Some("names `adapter` and `dto`: the DTOs are written against the domain code")

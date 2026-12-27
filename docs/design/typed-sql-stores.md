@@ -6,9 +6,9 @@
 <!-- constrained-by ../compatibility.md -->
 
 Status: implemented (2026-12-27) are the shared typed queries of Phase 1 (`sql/query.rs`,
-`sql/reads.rs`, `skeleton/statements.rs`) and, of Phase 2, the Rust stores over `sqlx`
-and the Go stores over `sqlc`, both with the declared reads (`skeleton/sqlx.rs`, `skeleton/sqlc.rs`
-and the modules below them). The rest of Phases 2 and 3 is not. The section "What exists
+`sql/reads.rs`, `skeleton/statements.rs`) and, of Phase 2, the Rust stores over `sqlx`,
+the Go stores over `sqlc` and the TypeScript stores over `reylo`, each with the declared reads
+(`skeleton/sqlx.rs`, `skeleton/sqlc.rs`, `skeleton/reylo.rs` and the modules below them). The rest of Phases 2 and 3 is not. The section "What exists
 today" describes main at `6cd0b3ad`, before them.
 
 ## Summary
@@ -350,6 +350,25 @@ plugin point configured in `tsconfig.json` under `"contentMappers"` and enabled 
 (`initialize`, `openProject`, `transform`, `closeProject`) and maps non-TypeScript files such
 as `.sql` into virtual TypeScript modules for `tsc` and the editor language server.
 
+**As built.** `stores = "reylo"` differs from the plan below in these points:
+
+- The key names the tool, as `"sqlx"` and `"sqlc"` do, in place of `"sql-mapper"` with a profile for each
+  mapper: they differ in placeholders, module shape and types. Of the four, `reylo` 0.13.0 alone runs on
+  PostgreSQL and SQLite. Kysely and a mapper of our own are not built.
+- The files are `stores.ts` and `reads.ts`, `sql/queries`, `sql/reads` and `sql/schema`. `reylo` takes one
+  statement in a file, so each of the stores' own tables has its own.
+- The types come from a development database, not from a schema file. A statement on a table that the
+  database lacks fails the type check, reported as `CodeSqlUntyped`.
+- `reylo` types a value by the column of a `VALUES` or a comparison. A value that may be null is written
+  `:x::nullable(type)`, and in a `coalesce` where a `CHECK` of the model speaks of the column's null: `reylo`
+  refuses a null for a column that a `CHECK` rules it out of, and the store leaves that to the database.
+- Whether `run` returns a row, null or an array depends on the unique keys of the development database.
+  `rows` in `stores.ts` takes any of them, so the stores compile over a database with other indexes.
+- PostgreSQL gives a time with six digits after the second. `instant` drops the zeros at the end, as the other
+  stores do, and a cursor keeps the text as the database gave it.
+- On SQLite the reads run on a connection of their own. Those of the transactions would see their rows before
+  the commit.
+
 ##### 3a. Primary TypeScript backend: TS 7.1 SQL Content Mappers (`stores = "sql-mapper"`)
 
 - **Generated files**:
@@ -471,9 +490,8 @@ How `check --code` verifies each stage:
 - **TS 7.1 SQL Content Mapper ecosystem stability**: TS 7.1 shipped in December 2026 and SQL
   content mappers (`reylo`, `sqlsure`, `ottersql`, `d1-sql-mapper`) differ in placeholder syntax
   (`$1` vs `:name` vs `?`), runtime module shapes (`default` export `Query` vs `.run(db, params)`),
-  and PostgreSQL `ENUM` typing. Phase 2 should benchmark one concrete mapper on PostgreSQL and
-  SQLite before locking the `sql_mapper` profile table, and evaluate whether a thin built-in
-  `rdra-ish content-mapper` subcommand avoids third-party churn altogether.
+  and PostgreSQL `ENUM` typing. The key names `reylo`, and the tests pin its version and
+  the compiler's. A thin built-in `rdra-ish content-mapper` subcommand would avoid third-party churn.
 - **SQLite `Decimal` / `Money` precision**: SQLite stores numeric values with dynamic affinity;
   native typed bindings must keep `Money` / `Decimal` as text (or fixed-scale integer) to avoid
   IEEE-754 rounding drift between `domain` and the database.
@@ -502,7 +520,7 @@ How `check --code` verifies each stage:
   - **Milestone 2b (Go `sqlc`; done)**: emit `sql/schema.sql`, `sql/store_schema.sql`,
     `sql/queries.sql`, `sqlc.yaml`, `stores_sqlc.go`, and `reads_sqlc.go`; check `sqlcgen` in
     `check --code` and pass `codegen_stores.rs` + `races.rdra`.
-  - **Milestone 2c (TypeScript TS 7.1 Content Mapper + Kysely)**: emit `sql/queries/*.sql` +
+  - **Milestone 2c (TypeScript TS 7.1 Content Mapper, by `reylo`; done. Kysely is not)**: emit `sql/queries/*.sql` +
     `stores_sql.ts` / `reads_sql.ts` with `--runExternalCode` support in `code_check/ts.rs`
     (plus evaluate `rdra-ish content-mapper`), and emit `db_types.ts` + `stores_kysely.ts` /
     `reads_kysely.ts` for Kysely users.
