@@ -746,15 +746,23 @@ fn the_model_port_of_additions_and_nullable_inputs_passes_its_traces() {
         "compare_amounts",
         "compare_times",
         "written_values",
+        "store_values",
         "three_steps",
         "personal_data",
         "self_key",
         "key_spellings",
         "time_keys",
+        "clock_keys",
         "commit_type_entities",
     ] {
         let dir = scratch(name);
         project(&fixtures().join(format!("{name}.rdra")), &dir, &modules);
+        let tsc = Command::new("tsc")
+            .args(["-p", "tsconfig.json"])
+            .current_dir(&dir)
+            .output()
+            .expect("runs tsc");
+        assert!(tsc.status.success(), "{name}: {}", text(&tsc));
         let model = run(&dir, "model", "");
         assert_eq!(model["failure"], serde_json::Value::Null, "{name}: {model}");
         assert_eq!(model["runs"], 100, "{name}: {model}");

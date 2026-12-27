@@ -1,6 +1,5 @@
 // Entities keyed by times and by a decimal with no room for a row's number before its point: the
-// traces and the property test give each row a value of its key's type. A condition reads the keys of
-// Meeting and Deadline, so a row's key is the time the model holds there.
+// traces and the property test give each row a value of its key's type.
 entity Slot "Slot" {
   at: DateTime @pk
   status: Enum(open, taken) @default(open)
@@ -26,19 +25,6 @@ entity Visit "Visit" {
   id: Int @pk
   status: Enum(asked, booked) @default(asked)
 }
-entity Meeting "Meeting" {
-  at: DateTime @pk
-  held_at: DateTime @null
-  status: Enum(open, joined) @default(open) @end(open, joined)
-}
-entity Deadline "Deadline" {
-  day: Date @pk
-  status: Enum(open, met) @default(open) @end(open, met)
-}
-entity Share "Share" {
-  part: Decimal(3, 3) @pk
-  status: Enum(open, sold) @default(open)
-}
 relate(Visit, Slot, N:1)
 
 usecase AddSlot "Offer a slot"
@@ -63,25 +49,3 @@ usecase Ask "Ask for a visit"
 creates(Ask, Visit)
 usecase Book "Book a visit"
 transitions(Book, Visit.status, asked -> booked)
-usecase AddMeeting "Set a meeting"
-creates(AddMeeting, Meeting)
-chooses(AddMeeting, Meeting.at)
-usecase Join "Join a meeting"
-transitions(Join, Meeting.status, open -> joined)
-usecase CallOff "Call a meeting off"
-deletes(CallOff, Meeting)
-condition Ahead "The meeting is still ahead"
-holds(Ahead, Meeting.at > now)
-applies_to(Ahead, Join)
-usecase AddDeadline "Set a deadline"
-creates(AddDeadline, Deadline)
-chooses(AddDeadline, Deadline.day)
-usecase Meet "Meet a deadline"
-transitions(Meet, Deadline.status, open -> met)
-condition InTime "The deadline has not passed"
-holds(InTime, Deadline.day >= now)
-applies_to(InTime, Meet)
-usecase AddShare "Offer a share"
-creates(AddShare, Share)
-usecase Sell "Sell a share"
-transitions(Sell, Share.status, open -> sold)

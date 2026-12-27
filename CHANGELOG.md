@@ -156,12 +156,15 @@
 
 - `check --code=run` runs a model whose primary key is a `Date`, a `DateTime` or a decimal with few digits
   before the point, such as `Decimal(3, 2)`, over any store. The traces and the property test of `pbt`
-  gave each row a number such as `101` as its key, which such a key does not hold, so the run always failed.
+  gave each row a number such as `101` as its key. No `Date` or `DateTime` is one, so those runs always
+  failed, and a table of the exported schema refused it for such a decimal.
 - The generated stores round alike what has more digits than a column holds. `stores = "sqlite"` kept an
   amount finer than its scale and cut a time to six digits of a second, and `stores = "memory"` kept both as
   given, where PostgreSQL rounds.
 - The property test that `codegen --lang go --pbt` writes compiles for a model with a step the generator
   leaves out, such as one on an entity with a `Bool` in its key.
+- The property test that `codegen --lang ts --pbt` writes has no unused declaration, so it passes
+  `noUnusedLocals` and `noUnusedParameters` whatever the keys of the model are.
 - The check of the stores at `check --code=run` fails a store that drops the cents of an amount or the
   time of a `DateTime`, or that takes a column for another of its type. Its rows held whole numbers
   and one number in every column, so both passed.

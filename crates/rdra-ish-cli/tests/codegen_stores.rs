@@ -45,6 +45,7 @@ const MODELS: [&str; 15] = [
     "store_values",
     "key_texts",
     "time_keys",
+    "clock_keys",
 ];
 
 const TS: &str = r#"

@@ -308,7 +308,7 @@ fn print_ids(domain: &DomainModel, port: &PortDecl, out: &mut String) {
         composite.join(", ")
     ));
     out.push_str("// pbtIDText is the id of a row, as the traces spell it: a key over several columns is its columns,\n// joined by `,`.\nfunc pbtIDText(id any) string {\n");
-    if !composite.is_empty() {
+    if port.entities.iter().any(|e| e.key.column().is_none()) {
         out.push_str("\tswitch key := id.(type) {\n");
         for e in port.entities.iter().filter(|e| e.key.column().is_none()) {
             let parts: Vec<String> = (e.key.parts.iter())
@@ -624,27 +624,14 @@ fn id_domain(domain: &DomainModel, port: &PortDecl, id_ty: &str, absent: bool) -
 fn part_domain(values: &PartValues) -> String {
     match values {
         PartValues::Slots(band, spelling) => {
-            // Of a decimal too small for a digit before the point, `1` and the digits with zeros
-            // before them: every number of a band has more digits than that, or none does.
-            let short = match spelling {
-                Spelling::Decimal(scale) => {
-                    Some(10_i64.saturating_pow(scale + 1)).filter(|least| band < least)
-                }
-                _ => None,
-            };
-            let offset = spelling.offset() + short.unwrap_or(0);
-            let slots = format!("pbtIds({}, k, false)", band + offset);
-            let date = "n[:len(n)-2] + \"-0\" + n[len(n)-2:len(n)-1] + \"-1\" + n[len(n)-1:]";
-            let text = match spelling {
+            let slots = format!("pbtIds({}, k, false)", band + spelling.offset());
+            let spell = match spelling {
                 Spelling::Number => return slots,
-                Spelling::Date => date.to_string(),
-                Spelling::DateTime => format!("{date} + \"T00:00:00Z\""),
-                Spelling::Decimal(scale) => {
-                    let from = if short.is_some() { "1" } else { "" };
-                    format!("n[{from}:len(n)-{scale}] + \".\" + n[len(n)-{scale}:]")
-                }
+                Spelling::Date => "pbtSpelledDay".to_string(),
+                Spelling::DateTime => "pbtSpelledInstant".to_string(),
+                Spelling::Decimal(scale) => format!("pbtSpelledDecimal({scale})"),
             };
-            format!("pbtSpelled({slots}, func(n string) string {{ return {text} }})")
+            format!("pbtSpelled({slots}, {spell})")
         }
         PartValues::Values(values) => string_list(values),
     }
@@ -764,6 +751,27 @@ func pbtSpelled(ids []string, spell func(string) string) []string {
 		out = append(out, spell(id))
 	}
 	return out
+}
+
+// pbtSpelledDay is the day the digits n name: a year, and the last digits of a month and of a day.
+func pbtSpelledDay(n string) string {
+	at := len(n) - 2
+	return n[:at] + "-0" + n[at:at+1] + "-1" + n[at+1:]
+}
+
+// pbtSpelledInstant is the start of that day.
+func pbtSpelledInstant(n string) string {
+	return pbtSpelledDay(n) + "T00:00:00Z"
+}
+
+// pbtSpelledDecimal gives the digits of a number a point before the last scale of them.
+func pbtSpelledDecimal(scale int) func(string) string {
+	return func(n string) string {
+		for len(n) <= scale {
+			n = "0" + n
+		}
+		return n[:len(n)-scale] + "." + n[len(n)-scale:]
+	}
 }
 
 // pbtKeys is the ids of a key over several columns: every combination of its columns' values, and

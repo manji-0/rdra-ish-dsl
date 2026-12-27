@@ -443,8 +443,10 @@ does not compare (a counted trigger, a proposition, a clock no function reads).
 Ids are banded by entity: the `k`-th entity of the port numbers its rows from `100k + 1`
 (`Customer 1`, `Order 101`, `Shipment 201`), so a service that looks a row up by another
 entity's id finds none. A key that cannot hold the number has a value made from it: `101` is
-`2101-01-01` for a `Date`, `2101-01-01T00:00:00Z` for a `DateTime`, and `2.01` for a
-`Decimal(3, 2)`.
+`2101-01-11` for a `Date`, `2101-01-11T00:00:00Z` for a `DateTime`, and `1.01` for a
+`Decimal(3, 2)`. A `Date` or `DateTime` key that a condition compares is the time the model holds
+there. A decimal with fewer digits than the number, such as `Decimal(2, 0)`, still gets the
+number: the generated stores' own test tables hold it, a table of yours may refuse it.
 A passing run means bounded conformance: under H1 to H5, the safety rules the model verified
 over tracked columns hold for runs driven through the port, with at most that many rows
 created per entity. It does not mean the service is equivalent to the model. When a BFS

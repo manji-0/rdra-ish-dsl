@@ -693,6 +693,7 @@ fn the_rust_model_port_passes_the_edge_fixtures() {
         ("self-key", "self_key.rdra"),
         ("key-spellings", "key_spellings.rdra"),
         ("time-keys", "time_keys.rdra"),
+        ("clock-keys", "clock_keys.rdra"),
         ("commit-type-entities", "commit_type_entities.rdra"),
     ] {
         let dir = scratch(&format!("edge-{name}"));

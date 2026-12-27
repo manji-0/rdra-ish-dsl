@@ -62,21 +62,31 @@ pub fn generate(domain: &DomainModel, module: &str, replay: &str) -> Result<Pbt,
         string_literal(module)
     ));
     out.push_str(&format!(
-        "const FORMAT = {};\n\n/** An id no row has: past the last entity's band. */\nconst ABSENT = {};\n\n/** The command that replays a counterexample on stdin through the model, to tell a wrong service from a wrong core. */\nconst REPLAY = {};\n\n",
+        "const FORMAT = {};\n\n/** The command that replays a counterexample on stdin through the model, to tell a wrong service from a wrong core. */\nconst REPLAY = {};\n\n",
         string_literal(TRACES_FORMAT),
-        absent_number(port),
         string_literal(replay)
     ));
     out.push_str(PRELUDE);
     print_ids(domain, port, &mut out);
-    print_model(domain, port, &skip, &mut out);
-    let mut actions = String::new();
-    print_actions(domain, port, &skip, &mut actions);
-    // Only then, for `noUnusedLocals`.
-    if actions.contains("$id(") {
+    let mut model = String::new();
+    print_model(domain, port, &skip, &mut model);
+    print_actions(domain, port, &skip, &mut model);
+    // Each helper only where something reads it, for `noUnusedLocals`.
+    if model.contains("$notFound(") {
+        out.push_str(NOT_FOUND);
+    }
+    let ids = model.contains("$id(");
+    if ids || model.contains("$slots(") {
+        out.push_str(SLOTS);
+    }
+    if ids {
+        out.push_str(&format!(
+            "/** An id no row has: past the last entity's band. */\nconst ABSENT = {};\n\n",
+            absent_number(port)
+        ));
         out.push_str(ID_LIST);
     }
-    out.push_str(&actions);
+    out.push_str(&model);
     print_abstract(domain, port, &mut out);
     out.push_str(RUNTIME);
     Ok(Pbt {
@@ -388,7 +398,7 @@ fn print_ids(domain: &DomainModel, port: &PortDecl, out: &mut String) {
         names.join(", ")
     ));
     out.push_str("/** The id of a row of `entity`, as the traces spell it: a key over several columns is its columns, joined by `,`. */\n");
-    if names.is_empty() {
+    if port.entities.iter().all(|e| e.key.column().is_some()) {
         out.push_str(
             "function $idText(_entity: string, id: unknown): string {\n  return globalThis.String(id);\n}\n\n",
         );
@@ -1038,8 +1048,10 @@ fn print_actions(
         given.extend((!args.is_empty()).then(|| super::ts::args_value(&args)));
         let one_row = m.rows.len() == 1;
         out.push_str(&format!(
-            "  {}: {{\n    args: (k) => [{}],\n    keys: [{}],\n    creates: [{}],\n    clock: {clock},\n    loads: [{}],\n    prepare: async (m, v) => {{\n      const r = await m.{prepare}({});\n      return r.ok ? {{ ok: true, value: (m2) => m2.{commit}(r.value) }} : r;\n    }},\n    oneRow: {one_row},\n  }},\n",
+            "  {}: {{\n    args: ({}) => [{}],\n    keys: [{}],\n    creates: [{}],\n    clock: {clock},\n    loads: [{}],\n    prepare: async ({}) => {{\n      const r = await m.{prepare}({});\n      return r.ok ? {{ ok: true, value: (m2) => m2.{commit}(r.value) }} : r;\n    }},\n    oneRow: {one_row},\n  }},\n",
             string_literal(&m.action),
+            // The slots, where a value depends on them.
+            if domains.iter().any(|d| d.contains(", k)")) { "k" } else { "" },
             domains.join(", "),
             keys.iter().map(bool::to_string).collect::<Vec<_>>().join(", "),
             creates.join(", "),
@@ -1047,6 +1059,7 @@ fn print_actions(
                 .map(|a| string_literal(entity_of(domain, port, &a.ty).1))
                 .collect::<Vec<_>>()
                 .join(", "),
+            if given.iter().any(|g| g.contains("$v(v,")) { "m, v" } else { "m" },
             given.join(", "),
         ));
     }
@@ -1277,10 +1290,6 @@ function $field(row: object, key: string): unknown {
   return undefined;
 }
 
-function $notFound(usecase: string, entity: string, id: unknown): d.Result<never, d.NotFound> {
-  return { ok: false, error: { kind: "NotFound", usecase, entity, id: $idText(entity, id) } };
-}
-
 /** Writes `text` to stderr where the runtime has a console. */
 function $stderr(text: string): void {
   console?.error?.(text);
@@ -1291,9 +1300,6 @@ const $v = (v: readonly string[], i: number): string => v[i] ?? "";
 
 /** The column at `i` of an id over several columns, as the traces spell it. */
 export const $part = (id: string, i: number): string => id.split(",")[i] ?? "";
-
-/** The ids of the rows of the entity at `band` in `slots` slots: `band + 1 ..`. */
-const $slots = (band: number, slots: number): readonly string[] => $memo(`s ${band} ${slots}`, () => globalThis.Array.from({ length: slots }, (_, i) => globalThis.String(band + i + 1)));
 
 /** The ids of a key over several columns: every combination of its columns' values, and `absent`, which no row has. */
 export const $keys = (parts: readonly (readonly string[])[], ...absent: readonly string[]): readonly string[] =>
@@ -1409,6 +1415,19 @@ const MODEL_STORE: &str = r#"  /** The rows deleted since the seed: as in the mo
     // @EVENTS
     return { ok: true, value: undefined };
   }
+
+"#;
+
+/// `$notFound`, for a model with a use case that loads a row.
+const NOT_FOUND: &str = r#"function $notFound(usecase: string, entity: string, id: unknown): d.Result<never, d.NotFound> {
+  return { ok: false, error: { kind: "NotFound", usecase, entity, id: $idText(entity, id) } };
+}
+
+"#;
+
+/// `$slots`, for a model with a row that its number names.
+const SLOTS: &str = r#"/** The ids of the rows of the entity at `band` in `slots` slots: `band + 1 ..`. */
+const $slots = (band: number, slots: number): readonly string[] => $memo(`s ${band} ${slots}`, () => globalThis.Array.from({ length: slots }, (_, i) => globalThis.String(band + i + 1)));
 
 "#;
 
