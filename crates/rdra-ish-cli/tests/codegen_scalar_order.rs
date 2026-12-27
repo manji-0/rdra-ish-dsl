@@ -41,11 +41,14 @@ const DECIMALS: [(&str, &str, i32); 13] = [
 ];
 
 /// Two DateTimes, and the sign of the first instant minus the second.
-const DATE_TIMES: [(&str, &str, i32); 4] = [
+const DATE_TIMES: [(&str, &str, i32); 7] = [
     ("2026-01-02T09:00:00+09:00", "2026-01-02T01:00:00Z", -1),
     ("2026-01-02T09:00:00+09:00", "2026-01-02T00:00:00Z", 0),
     ("2026-01-02T00:00:00.10Z", "2026-01-02T00:00:00.1Z", 0),
     ("2026-01-02T00:00:00.1Z", "2026-01-02T00:00:00.09Z", 1),
+    ("2026-01-02T09:00+09:00", "2026-01-02T00:00:00Z", 0),
+    ("2026-01-02T09:00Z", "2026-01-02T09:00:01Z", -1),
+    ("2026-01-02T09:01Z", "2026-01-02T09:00-01:00", -1),
 ];
 
 /// `line` for each pair of each type, with `TYPE`, `A` and `B` filled in, and what the program
@@ -419,8 +422,13 @@ const DATES: [(&str, bool); 17] = [
     ("2026-1-01", false),
 ];
 
-/// A text, and whether it is a `DateTime`. The valid ones have seconds, which Rust asks for.
-const TIMES: [(&str, bool); 17] = [
+/// A text, and whether it is a `DateTime`.
+const TIMES: [(&str, bool); 22] = [
+    ("2026-11-07T09:00Z", true),
+    ("2026-11-07T09:00-03:30", true),
+    ("2026-11-07T09:00.5Z", false),
+    ("2026-11-07T09Z", false),
+    ("2026-11-07T09:00", false),
     ("2026-11-07T09:00:00+09:00", true),
     ("2024-02-29T23:59:59.999Z", true),
     ("2026-01-01T00:00:00-23:59", true),

@@ -360,6 +360,7 @@ error[CodeObligationUnowned_Unique_Order_note]: no code owns the obligation Uniq
 | `CodeSkeletonUnwritten` | warning | Files of `skeletons` with a function nobody has written. An error with `--deny-incomplete`. |
 | `CodeSkeletonLeftOver` | warning | A file `codegen` once wrote in `skeletons` for a use case or an entity the model no longer has. |
 | `CodeSqlcStale` | error | With [`stores = "sqlc"`](#generated-stores), `sqlcgen` lacks the Go code of a statement, holds the code of an older one or of older types, or has a file whose query file is gone. Run `sqlc generate`. |
+| `CodeSqlUntyped` | error | With [`stores = "reylo"`](#generated-stores), `reylo` refuses statements over the development database: a table or a column is not there, or the database is out of reach. The one finding of that build. Bring the database up to date with `export --kind sql` and `sql/schema`. |
 
 #### What a pass does not show
 
@@ -1009,8 +1010,8 @@ Unique_Payment_Order = "../service/migrations/003_payment.sql"
 | `serde` | Rust: `true` adds `::serde::Serialize` and `::serde::Deserialize` to the derives of the data types in `domain`, so the crate needs `serde` with its `derive` feature. Ids go over the wire as their value, and scalars and value sets in the model's spelling (`"paid"`, `"12.50"`); a scalar or value set comes back through its parser, so text the parser refuses fails to deserialize. Rows, records, DTOs, events and run marks are plain structs with each column under its model name. An entity with states goes over the wire as its `<Entity>Row` and comes back through `from_row`, so a row that fits no state fails; a state struct gets no derive, and stays made only by a transition function and `from_row`. The errors, results and dispatcher outcomes, and the conformance types, get none. Default `false`, which leaves the output as it was before the key. |
 | `dto` | Experimental: a file for the DTOs of the model's APIs, with what reads and writes them as JSON. See [The DTOs of an API](./codegen.md#the-dtos-of-an-api). Needs `domain`. Rust: a module of the same crate, which needs `serde` with `derive`. Go: in another directory than `domain`, with Go 1.27 or later in `go.mod`. |
 | `skeletons` | Experimental: the directory of the files you write once, a store per entity and the open values per use case, which `codegen --code` creates and never overwrites. See [The skeletons](#the-skeletons). Needs `domain`, in another directory. |
-| `stores` | Experimental: generates the stores and the database of `skeletons` too, over `"memory"`, `"postgres"` or `"sqlite"`, or by `"sqlx"` in Rust and `"sqlc"` in Go, which leaves only the open values to you. See [Generated stores](#generated-stores). Needs `skeletons`. With `async`, `"memory"` or `"sqlx"`. |
-| `dialect` | The database of `stores = "sqlx"` or `"sqlc"`: `"postgres"` or `"sqlite"`. |
+| `stores` | Experimental: generates the stores and the database of `skeletons` too, over `"memory"`, `"postgres"` or `"sqlite"`, or by `"sqlx"` in Rust, `"sqlc"` in Go and `"reylo"` in TypeScript, which leaves only the open values to you. See [Generated stores](#generated-stores). Needs `skeletons`. With `async`, `"memory"` or `"sqlx"`. |
+| `dialect` | The database of `stores = "sqlx"`, `"sqlc"` or `"reylo"`: `"postgres"` or `"sqlite"`. |
 | `async` | Rust: `true` makes the contracts, `ConformancePort` and `CommitStore` async, on `&self` with `Send` futures. See [An async Rust service](#an-async-rust-service). Needs `domain`. Default `false`. |
 
 An unknown key fails every loading command, as under `[check]`. `seal` or `tsconfig` under
@@ -1019,6 +1020,7 @@ An unknown key fails every loading command, as under `[check]`. `seal` or `tscon
 table with `adapter`, `skeletons` in a table with `adapter` or naming the directory of `domain`,
 `stores` without `skeletons`, or `"postgres"` or `"sqlite"` with `async`, `stores = "sqlx"` without
 `dialect` or without `async = true`, `stores = "sqlc"` without `dialect` or outside `[code.go]`,
+`stores = "reylo"` without `dialect` or outside `[code.ts]`,
 `dialect` with other `stores`,
 `harness` in a table with `adapter`, without `traces`, or naming the file of `domain`,
 `dto` in a table with `adapter`, naming the file of `domain` or `harness`, or in Go the directory of
@@ -1158,7 +1160,12 @@ for their first line. It reports `CodeSkeletonMissing`, `CodeSkeletonUnwritten` 
 `CodeSkeletonLeftOver` ([Findings](#check---code)). At `run`, after the traces, the probe also tries each
 store by itself: it stores, reads, looks up, updates and deletes rows of the entity in the test
 database and compares. A pass prints `stores: each tried by itself`. The traces alone pass a
-lookup that loses rows no trace depends on.
+lookup that loses rows no trace depends on. The rows hold cents and times of day, and another value
+in each of two columns of one type, so a store that rounds a value or takes one column for the other
+fails. Decimal numbers are compared by value: `1` and `1.00` are one. A `@derived` column holds what
+its expression gives; one that reads the primary key is not compared where the store updates rows. A
+row that breaks a rule of the model is not tried, and so neither is a mistake
+that shows only in such a row.
 
 No run calls your values functions. A trace holds the values of its calls, so a function that
 adds to the stock where it should subtract passes. The coverage statement names them after the
@@ -1187,6 +1194,7 @@ write a line. What stays unwritten is the open values of each use case.
 | `"sqlite"` | a file | `node:sqlite`, `rusqlite`, `modernc.org/sqlite` |
 | `"sqlx"` | the database `dialect` names | Rust only: `sqlx`, for `async = true` |
 | `"sqlc"` | the database `dialect` names | Go only: `pgx/v5` with its pool, or `modernc.org/sqlite`, below the code `sqlc` makes |
+| `"reylo"` | the database `dialect` names | TypeScript only: `pg` with its pool, or `node:sqlite`, below `reylo` |
 
 `codegen --init` sets `"memory"`.
 
@@ -1268,8 +1276,52 @@ text and needs no `sqlc`.
 - On PostgreSQL `Database.Pool` is a `*pgxpool.Pool`, and on SQLite `Database.DB` is a `*sql.DB`. Run the
   statements of `StoreTables` in the migration, as for the other stores.
 
-**The declared reads.** With `"sqlx"` or `"sqlc"`, a model with a
-[declared read](language-reference.md#query-shapes) gets `reads.rs` or `reads.go` too, which
+**By `reylo`.** `stores = "reylo"` with `dialect = "postgres"` or `"sqlite"` in `[code.ts]` puts the stores
+over `.sql` files that TypeScript imports, on the same tables and with the same locks.
+[`reylo`](https://reylo.dev) is a content mapper of TypeScript 7.1: it gives each file the types that a
+development database infers for its parameters and rows, so `tsc` fails where a statement and the schema
+do not fit.
+
+```toml
+[code.ts]
+stores  = "reylo"
+dialect = "postgres"
+```
+
+It needs Node 24, TypeScript 7.1 and `reylo`; this is tested with `typescript` 7.1.2 and `reylo` 0.13.0.
+Set the project up once:
+
+1. Add the mapper to `tsconfig.json`: `"contentMappers": [{ "package": "reylo" }]`. `tsc` runs it only with
+   `--runExternalCode`.
+2. Make a development database from the schema and the files of `sql/schema` beside `stores.ts`, which hold
+   the stores' own tables, one statement each. `sql/schema` is there after the first `codegen --code`.
+3. Name that database in `DATABASE_URL`, or as `direct_url` in `.reylo.yaml`.
+
+```console
+$ rdra-ish codegen model --code
+$ rdra-ish export model --kind sql --dialect postgres -o schema.sql
+$ cat schema.sql src/shop/sql/schema/*.sql | psql -v ON_ERROR_STOP=1 "$DATABASE_URL"
+$ rdra-ish check model --code=run
+$ node --import reylo/register src/main.ts
+```
+
+Bring the development database up to date after a change to the model, before `check --code=build`. The
+build fails with `CodeSqlUntyped` where a table or a column is missing.
+
+- Node loads a `.sql` file by `--import reylo/register`, or a bundler does by the plugin `reylo` has for it.
+  `reylo/register` needs the development database or the analyses in `reylo/.cache`, which a type check
+  fills. `reylo` keeps that directory out of git, so copy it into the image that runs the service.
+- `check --code` passes the two options itself, unless `build` or `run` in the table replaces its command.
+- `openDb(url)` opens a `pg` pool, or a file of `node:sqlite`. Its `reader` is what the declared reads run on:
+  the pool, or a second connection to the file that only reads and does not see what a transaction has not
+  committed.
+- `reylo` reads dates and times in PostgreSQL's `ISO` style alone, which is the default. A server with another
+  `DateStyle` needs it set on the database or the role.
+- Put a query of your own in another directory than `sql`: `check --code=fresh` reports a file there that the
+  model does not generate.
+
+**The declared reads.** With `"sqlx"`, `"sqlc"` or `"reylo"`, a model with a
+[declared read](language-reference.md#query-shapes) gets `reads.rs`, `reads.go` or `reads.ts` too, which
 has a function for each, and its statements in `sql/reads`, or `sql/queries/reads.sql` for `sqlc`. A `reads` line with no method after it says only
 which entity a use case reads, and gets none.
 
@@ -1289,23 +1341,31 @@ page, err := svc.ListOrdersOrder(ctx, db.Pool, query) // page.Rows: []domain.Ord
 query.After = page.Next                               // nil after a page that is not full
 ```
 
+```ts
+const query = { customer_id, status: "paid", limit: 20 } as const;
+const page = await listOrdersOrder(db.reader, { ...query, after: null }); // page.value.rows: OrderRow[]
+if (page.ok && page.value.next !== null) {                                // null after a page that is not full
+  await listOrdersOrder(db.reader, { ...query, after: page.value.next });
+}
+```
+
 - The function takes a pool, a connection or a transaction (`&mut *tx.0` in Rust). It locks nothing: a use case
   that decides on a row reads it through its store.
 - `<Name>Query` has a field for each value of the call: the `@tenant` column, the `.by` columns, `_from` and
   `_to` of a `.range`, `limit`, and `offset` or `after`. The rows of a soft-deleted entity that are deleted
   are on no page.
 - A read by a use case returns the rows of `domain`. A read by an API whose `response` maps columns returns
-  `<Name>Item` with those alone, named by the fields of the DTO. `.count()` returns `i64` or `int64`, and
-  `.sum(column)` an `Option` or a pointer, which is `None` or `nil` for no row.
+  `<Name>Item` with those alone, named by the fields of the DTO. `.count()` returns `i64`, `int64` or
+  `number`, and `.sum(column)` an `Option`, a pointer or a value that is `None`, `nil` or `null` for no row.
 - `Debug`, and `fmt` in Go, print a `@personal` or `@secret` value as `[REDACTED]`; the fields hold the
-  values as they are.
-- A second read of one entity by the same source has `_2` after its name (`2` in Go), in the order of the
+  values as they are. In TypeScript a query and an item are plain objects, which print every value.
+- A second read of one entity by the same source has `_2` after its name (`2` in Go and TypeScript), in the order of the
   model.
 - `check --code=run` does not run the reads: test the ones you call.
-- SQLite holds a `DateTime` as text and compares it as text. The stores of `"sqlx"` and `"sqlc"` write each one
-  in UTC with six digits after the second (`2026-12-27T09:00:00.000000Z`), so a sort and a range go by the
-  time whatever the offset it was given with. SQL of your own that writes a `DateTime` has to use that form.
-- SQLite does not round an amount to the scale of its column. The stores of `"sqlx"` and `"sqlc"` do before
+- SQLite holds a `DateTime` as text and compares it as text. The generated stores write each one in UTC with
+  six digits after the second (`2026-12-27T09:00:00.000000Z`), so a key, a sort and a range go by the time
+  whatever the offset it was given with. SQL of your own that writes a `DateTime` has to use that form.
+- SQLite does not round an amount to the scale of its column. The stores of `"sqlx"`, `"sqlc"` and `"reylo"` do before
   they write it. Round an amount that SQL of your own writes: a page that begins after a finer one can skip
   a row or repeat one.
 
@@ -1342,8 +1402,12 @@ For every database:
   index at each statement: a use case that moves a unique value from one row to another fails where
   the row that takes it is written before the row that gives it up.
 - SQLite has no exact decimal type: a `Money` or `Decimal` of more than 15 digits is rounded.
-- An entity with a `@derived` column is refused, since the database computes it: write the stores of
-  that model by hand.
+- The database computes a `@derived` column, as `export --kind sql` declares it: the stores read it
+  and never write it. Where a function takes such a value from its caller, the row it returns holds
+  the caller's value until the row is read again. A column that reads `now` cannot be computed there,
+  so the stores write it. Refused are: a column without `@null` whose expression is null where a column
+  it reads is null (mark it `@null`), one that compares a `Date` with a `DateTime`, and for PostgreSQL one
+  that compares two inline `Enum`s, or a `DateTime(local)` with a `DateTime`, or reads over 1,000 columns through other `@derived` ones.
 - `check --code=run` uses a database of its own, which it empties. For SQLite it is in memory. For
   PostgreSQL set `TEST_DATABASE_URL`: the tests make temporary tables there, and touch no other table.
 
@@ -2050,7 +2114,8 @@ sample's script loads into SQLite and PostgreSQL 16.
   `@generated(uuid)` and `@default(uuid())` are `DEFAULT gen_random_uuid()::text` in PostgreSQL.
   What a dialect cannot compute (a UUID in SQLite, a ULID, `@on_update(now())`) is a comment.
 - **Columns.** No `@null` is `NOT NULL`. `@default(v)` is `DEFAULT v`. `@derived` is `GENERATED
-  ALWAYS AS (...)` (`STORED` in PostgreSQL, `VIRTUAL` in SQLite). `@label`, `@soft_delete`,
+  ALWAYS AS (...)` (`STORED` in PostgreSQL, `VIRTUAL` in SQLite), and SQLite rounds a calculated amount
+  to the scale of its column, or to 8 digits. `@label`, `@soft_delete`,
   `@history`, `@tenant`, `@personal`, `@secret`, and `@derived` are comments.
 - **Indexes.** `@index` / `@index(a, b)` is `CREATE INDEX "<Entity>_<columns>_idx"`. Each
   foreign key gets one unless the primary key, a unique set, an `@index`, or an `index(...)` of

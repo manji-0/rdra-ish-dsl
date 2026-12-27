@@ -5,9 +5,13 @@
 
 use std::collections::BTreeMap;
 
-use rdra_ish_core::model::{ColumnType, Entity, IdGeneration, ModelColumn, SemanticModel};
+use rdra_ish_core::model::{
+    CmpRhs, ColumnType, DerivedExpr, Entity, IdGeneration, ModelColumn, SemanticModel,
+};
 
-use super::{ident, string, Dialect, Script, Wire};
+use super::{
+    columns_read, ident, inlined_reads, nulls, string, Dialect, Script, Wire, MOST_INLINED,
+};
 
 /// The tables of the model's entities, by entity id.
 #[derive(Clone, Debug)]
@@ -38,16 +42,36 @@ pub(crate) struct StoreColumn {
     pub rounded: Option<String>,
     /// The digits an amount has after the point, where the model says how many.
     pub scale: Option<u32>,
-    /// Whether every driver holds its values as they are: a number, a truth value or a text.
+    /// Whether SQLite holds its values as texts of times with six digits of a second, which
+    /// [`Self::read`] cuts to those that count.
+    pub utc: bool,
+    /// Whether every driver holds its values as they are: a number, a truth value or a text. For
+    /// SQLite that is also a time, which the `sqlx` stores put in UTC before they bind it.
     pub plain: bool,
+    /// Whether `reylo` holds its values as the generated TypeScript does: all but a time without a
+    /// zone, and an amount in SQLite, which is a number there.
+    pub alike: bool,
+    /// Whether it is of a database that has a type for a truth value.
+    pub truth: bool,
+    /// The text the stores' own tables hold for the value of the parameter `{}` in place of the
+    /// text given, where two texts name one value: `1` and `1.00`, or one time in two zones.
+    pub canonical: Option<String>,
     /// Its type in the tables of the tests, without a length or a scale: the tests store values
-    /// of their own.
+    /// of their own. A column the database computes keeps its scale, which rounds the value.
     pub bare: String,
     /// Whether the database numbers it.
     pub identity: bool,
+    /// Whether a rule of its table, a `CHECK`, speaks of its null, and so may rule it out.
+    pub ruled: bool,
+    /// The expression the database computes it by, for a `@derived` column. No statement writes it.
+    pub computed: Option<String>,
     /// The most characters a text column holds.
     pub length: Option<u32>,
 }
+
+/// A time in UTC with six digits of a second, so that SQLite, which compares texts, finds two texts
+/// of one instant equal and sorts by time: `strftime` alone keeps three digits.
+const SQLITE_UTC: &str = "(SELECT coalesce(strftime('%Y-%m-%dT%H:%M:%S', substr(at, 1, instr(at || '.', '.') - 1), shift) || '.' || substr(substr(at, instr(at || '.', '.') + 1) || '000000', 1, 6) || 'Z', given) FROM (SELECT given, CASE WHEN given LIKE '%Z' THEN substr(given, 1, length(given) - 1) ELSE substr(given, 1, length(given) - 6) END AS at, CASE WHEN given LIKE '%Z' THEN '+00:00' WHEN substr(given, -6, 1) = '-' THEN '+' || substr(given, -5) ELSE '-' || substr(given, -5) END AS shift FROM (SELECT {} AS given)))";
 
 impl StoreColumn {
     /// The column as a statement selects it, for a result column that keeps its name or has
@@ -56,7 +80,8 @@ impl StoreColumn {
         match wire {
             Wire::Text => &self.read,
             Wire::Sqlx if !self.plain => &self.read,
-            Wire::Native | Wire::Sqlc | Wire::Sqlx => &self.name,
+            Wire::Reylo if !self.alike => &self.read,
+            Wire::Native | Wire::Sqlc | Wire::Sqlx | Wire::Reylo => &self.name,
         }
     }
 
@@ -66,12 +91,51 @@ impl StoreColumn {
             Wire::Native | Wire::Sqlc => at.to_string(),
             Wire::Sqlx if self.plain => at.to_string(),
             Wire::Text | Wire::Sqlx => self.write.replace("{}", at),
+            Wire::Reylo if self.alike => at.to_string(),
+            Wire::Reylo => {
+                // The casts of `write` alone take a null for no value.
+                let write = self.write.replacen("{}::text", "{}", 1);
+                write.replace("{}", &format!("{at}::text"))
+            }
+        }
+    }
+
+    /// [`Self::given`] of a value that may be null, which `reylo` takes only where the statement
+    /// says so.
+    pub fn given_or_null(&self, wire: Wire, at: &str) -> String {
+        match wire {
+            Wire::Reylo if self.alike => {
+                let ty = match self.bare.as_str() {
+                    // An enum's name.
+                    quoted if quoted.starts_with('"') => quoted.to_string(),
+                    // `reylo` has no cast to it in SQLite, which has no such type.
+                    "BOOLEAN" if !self.truth => "integer".to_string(),
+                    bare => bare.to_lowercase(),
+                };
+                format!("{at}::nullable({ty})")
+            }
+            Wire::Reylo => (self.given(wire, at))
+                .replace(&format!("{at}::text"), &format!("{at}::nullable(text)")),
+            _ => self.given(wire, at),
         }
     }
 
     /// The parameter at `at` as the statement writes it to the column. An amount rounded here is
     /// the one that reading gives back, so a page that begins after it skips and repeats no row.
-    pub fn written(&self, wire: Wire, at: &str) -> String {
+    pub fn written(&self, wire: Wire, at: &str, nullable: bool) -> String {
+        if wire == Wire::Reylo {
+            return match (&self.rounded, nullable) {
+                (Some(rounded), true) => rounded.replace("{}", &format!("{at}::nullable(text)")),
+                (Some(rounded), false) => rounded.replace("{}", &format!("{at}::text")),
+                // `reylo` refuses a value that may be null for a column whose `CHECK` rules one
+                // out. That is the database's to refuse, and an expression is no such value.
+                (None, true) if self.ruled => {
+                    format!("coalesce({}, NULL)", self.given_or_null(wire, at))
+                }
+                (None, true) => self.given_or_null(wire, at),
+                (None, false) => self.given(wire, at),
+            };
+        }
         match &self.rounded {
             Some(rounded) if wire == Wire::Sqlx => rounded.replace("{}", at),
             _ => self.given(wire, at),
@@ -84,15 +148,35 @@ impl StoreTables {
     pub fn new(model: &SemanticModel, dialect: Dialect) -> Result<Self, String> {
         let script = Script::new(model, dialect);
         let mut tables = BTreeMap::new();
-        for (_, entity) in script.entities() {
-            if let Some(c) = entity.columns.iter().find(|c| c.derived_expr.is_some()) {
-                return Err(format!(
-                    "{}.{} is @derived: the database computes it, and a generated store writes every column",
-                    entity.id, c.name
-                ));
+        for (key, entity) in script.entities() {
+            for c in &entity.columns {
+                let Some(expr) =
+                    (c.derived_expr.as_ref()).filter(|expr| script.derived(entity, expr).is_some())
+                else {
+                    continue;
+                };
+                if let Some(reason) = script.not_computed(entity, expr) {
+                    return Err(format!(
+                        "{}.{} is @derived, and {reason}",
+                        entity.id, c.name
+                    ));
+                }
+                if let Some(read) = nulls::source(entity, expr).filter(|_| !c.is_nullable) {
+                    return Err(format!(
+                        "{0}.{1} is @derived from {2}, and the database computes a null where {2} is null: mark {1} @null",
+                        entity.id, c.name, read
+                    ));
+                }
             }
+            let rules = script.entity_rules(key, entity);
             let columns = (entity.columns.iter())
-                .map(|c| (c.name.clone(), script.store_column(entity, c)))
+                .map(|c| {
+                    let mut column = script.store_column(entity, c);
+                    let null = format!("{} IS ", column.name);
+                    column.ruled = (rules.iter().filter_map(|r| r.check.as_ref()))
+                        .any(|check| check.contains(&null));
+                    (c.name.clone(), column)
+                })
                 .collect();
             tables.insert(
                 entity.id.clone(),
@@ -118,6 +202,50 @@ impl StoreTables {
 }
 
 impl Script<'_> {
+    /// Why the database cannot compute `expr`, or would not as another one does.
+    fn not_computed(&self, entity: &Entity, expr: &DerivedExpr) -> Option<String> {
+        let pg = self.dialect == Dialect::Postgres;
+        let column = |name: &str| entity.columns.iter().find(|c| c.name == name);
+        if let Some(name) =
+            (columns_read(expr).into_iter()).find(|c| pg && inlined_reads(entity, c) > MOST_INLINED)
+        {
+            return Some(format!(
+                "PostgreSQL needs the expression of {name} in its place, which reads over {MOST_INLINED} columns: derive it from fewer"
+            ));
+        }
+        let DerivedExpr::Logical(expr) = expr else {
+            return None;
+        };
+        let pairs = (expr.comparisons().into_iter()).filter_map(|p| match &p.rhs {
+            CmpRhs::Column(rhs) => column(&p.lhs_column).zip(column(rhs)),
+            _ => None,
+        });
+        pairs.into_iter().find_map(|(a, b)| {
+            let pair = [&a.col_type, &b.col_type];
+            if pair.contains(&&ColumnType::Date) && pair.contains(&&ColumnType::DateTime) {
+                return Some(format!(
+                    "databases differ on when the day of a Date begins: give {} and {} one type",
+                    a.name, b.name
+                ));
+            }
+            let types = [a, b].map(|c| self.column_type(entity, c));
+            let times = pair.into_iter().all(|t| *t == ColumnType::DateTime);
+            if pg && times && types[0] != types[1] {
+                return Some(format!(
+                    "PostgreSQL compares {} with {} by the session's time zone: declare both (local), or neither",
+                    a.name, b.name
+                ));
+            }
+            let is_enum = |c: &ColumnType| matches!(c, ColumnType::Enum(_) | ColumnType::Variation(_));
+            (pg && pair.into_iter().all(is_enum) && types[0] != types[1]).then(|| {
+                format!(
+                    "PostgreSQL does not compare {} with {}, which are of two enum types: give both one variation",
+                    a.name, b.name
+                )
+            })
+        })
+    }
+
     pub(super) fn store_column(&self, entity: &Entity, column: &ModelColumn) -> StoreColumn {
         let name = ident(&column.name);
         let declared = self.column_type(entity, column);
@@ -126,6 +254,12 @@ impl Script<'_> {
         let bare = match declared.split_once('(') {
             Some((bare, _)) if !declared.starts_with('"') => bare.replace("VARCHAR", "TEXT"),
             _ => declared.clone(),
+        };
+        let computed =
+            (column.derived_expr.as_ref()).and_then(|e| self.computed_by(entity, column, e));
+        let bare = match column.detail.scale.filter(|_| pg && computed.is_some()) {
+            Some(scale) => format!("NUMERIC(1000, {scale})"),
+            None => bare,
         };
         // The database rounds to the scale and checks the length: a cast to a VARCHAR would cut
         // the text without an error.
@@ -170,6 +304,12 @@ impl Script<'_> {
                 },
                 "{}".to_string(),
             ),
+            (ColumnType::DateTime, false) => (
+                format!(
+                    "CASE WHEN {name} GLOB '*.[0-9][0-9][0-9][0-9][0-9][0-9]Z' THEN rtrim(rtrim(substr({name}, 1, 26), '0'), '.') || 'Z' ELSE {name} END"
+                ),
+                SQLITE_UTC.to_string(),
+            ),
             (_, false) => (name.clone(), "{}".to_string()),
         };
         // printf turns null into 0.
@@ -177,6 +317,18 @@ impl Script<'_> {
             format!("CASE WHEN {name} IS NOT NULL THEN {read} END")
         } else {
             read
+        };
+        let canonical = match (&column.col_type, pg) {
+            (ColumnType::Money | ColumnType::Decimal, true) => Some(format!(
+                "trim_scale({{}}::text::{})::text",
+                declared.replace("DECIMAL", "NUMERIC")
+            )),
+            (ColumnType::Money | ColumnType::Decimal, false) => {
+                Some("CAST(CAST({} AS NUMERIC) AS TEXT)".to_string())
+            }
+            (ColumnType::DateTime, true) => Some(read.replace(&name, &write)),
+            (ColumnType::DateTime, false) => Some(write.clone()),
+            _ => None,
         };
         let amount = matches!(column.col_type, ColumnType::Money | ColumnType::Decimal);
         let rounded = (column.detail.scale.filter(|_| amount && !pg)).map(|s| {
@@ -188,17 +340,23 @@ impl Script<'_> {
             }
         });
         StoreColumn {
+            canonical,
             name,
             read,
             write,
             rounded,
+            utc: !pg && column.col_type == ColumnType::DateTime,
             scale: column.detail.scale.filter(|_| amount),
             plain: matches!(
                 column.col_type,
                 ColumnType::Int | ColumnType::Bool | ColumnType::String
-            ),
+            ) || !pg && column.col_type == ColumnType::DateTime,
+            truth: pg,
+            alike: pg && declared != "TIMESTAMP" || !pg && !amount,
             bare,
+            computed,
             identity: pg && column.generated == Some(IdGeneration::Identity),
+            ruled: false,
             length: column.detail.length,
         }
     }

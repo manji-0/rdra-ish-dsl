@@ -6,6 +6,7 @@
 
 mod database;
 mod memory;
+mod reylo;
 mod sqlc;
 mod sqlx;
 mod statements;
@@ -57,6 +58,9 @@ pub enum Stores {
     /// Generated, over the same tables by `sqlc`, with a function for each read, whose statements
     /// are of [`Wire::Sqlc`]. Go only.
     Sqlc(StoreTables, Vec<DeclaredRead>),
+    /// Generated, over the same tables by `reylo`, a file per statement, with a function for each
+    /// read, whose statements are of [`Wire::Reylo`]. TypeScript only.
+    Reylo(StoreTables, Vec<DeclaredRead>),
 }
 
 /// One file of the skeletons' directory.
@@ -156,6 +160,20 @@ pub fn skeletons(lang: Lang, domain: &DomainModel, binding: &SkeletonBinding) ->
             files.out.extend(sources);
             reads = read;
             (Some(stores), database)
+        }
+        Stores::Reylo(tables, declared) => {
+            let ts = TypeScript { domain, binding };
+            let (stores, sql) = ts.reylo_stores(&service, tables);
+            files.out.extend(sql);
+            if !declared.is_empty() {
+                let (text, sql) = ts.reylo_reads(&service, tables.dialect, declared);
+                files.out.extend(sql);
+                reads = Some(text);
+            }
+            (
+                Some(stores),
+                ts.reylo_database(tables.dialect, harness, &about),
+            )
         }
     };
     if let Some(text) = generated {
@@ -577,7 +595,12 @@ impl TypeScript<'_> {
 
     /// A file that is written on every run: `first` is its first line.
     fn generated_file(&self, first: &str, body: &str) -> String {
-        let text = self.file(&self.binding.module, "", "", body);
+        self.generated_over(first, "", body)
+    }
+
+    /// [`Self::generated_file`] that imports `siblings` too.
+    fn generated_over(&self, first: &str, siblings: &str, body: &str) -> String {
+        let text = self.file(&self.binding.module, "", siblings, body);
         let (_, rest) = text.split_once('\n').expect("a first line");
         format!("// {first}\n{rest}")
     }

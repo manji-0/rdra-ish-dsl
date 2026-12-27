@@ -97,7 +97,7 @@ fn a_derived_column_is_generated_and_the_foreign_key_is_indexed() {
     );
     assert!(out.contains("CREATE INDEX \"Order_customer_id_idx\" ON \"Order\" (\"customer_id\");"));
     let sqlite = sql(SHOP, Dialect::Sqlite);
-    assert!(sqlite.contains("GENERATED ALWAYS AS (\"total\" - \"discount\") VIRTUAL"));
+    assert!(sqlite.contains("GENERATED ALWAYS AS (round(\"total\" - \"discount\", 8)) VIRTUAL"));
 }
 
 /// A logical `@derived` `in` is SQL's `IN`, null on a null operand, unless it lists `null` or
@@ -879,4 +879,152 @@ transitions(Pay, Order.status, open -> paid)
         .find(|q| q.name == "order_insert")
         .unwrap();
     assert_eq!(insert.result[0].ty, ValueType::Bool);
+}
+
+const COMPUTED: &str = r#"
+entity Bill "Bill" {
+  id: Int @pk
+  due: Date
+  total: Money
+  discount: Money
+  qty: Int @null
+  net: Money @derived(total - discount)
+  bulk: Bool @null @derived(qty >= 3)
+  big: Bool @null @derived(bulk == true)
+  late: Bool @derived(due < now)
+  small: Bool @derived(qty == null or qty < 3)
+}
+"#;
+
+/// PostgreSQL refuses a generated column that reads another one.
+#[test]
+fn a_generated_column_reads_the_expression_of_another() {
+    let out = sql(COMPUTED, Dialect::Postgres);
+    let line = "\"big\" BOOLEAN GENERATED ALWAYS AS ((\"qty\" >= 3) = TRUE) STORED";
+    assert!(out.contains(line), "{out}");
+    let out = sql(COMPUTED, Dialect::Sqlite);
+    let line = "\"big\" BOOLEAN GENERATED ALWAYS AS (\"bulk\" = TRUE) VIRTUAL";
+    assert!(out.contains(line), "{out}");
+}
+
+/// The database computes a `@derived` column but one that reads `now`. A column that would hold
+/// a null its type has no room for is refused, and one whose expression has an answer for a null
+/// is not.
+#[test]
+fn a_store_leaves_computed_columns_to_the_database() {
+    let model = model_from(COMPUTED);
+    let tables = StoreTables::new(&model, Dialect::Postgres).unwrap();
+    let computed: Vec<&str> = (tables.tables["Bill"].columns.iter())
+        .filter(|(_, c)| c.computed.is_some())
+        .map(|(name, _)| name.as_str())
+        .collect();
+    assert_eq!(computed, ["big", "bulk", "net", "small"]);
+
+    for (column, null) in [
+        ("x: Bool @derived(qty >= 3)", true),
+        ("x: Int @derived(id + qty)", true),
+        ("x: Bool @derived(bulk == false)", true),
+        ("x: Bool @derived(qty != null and qty >= 3)", false),
+        ("x: Bool @derived(bulk == present)", false),
+        ("x: Bool @derived(qty in (1, null))", false),
+        ("x: Bool @derived(qty in (1, present))", true),
+        ("x: Bool @derived(qty not in (1, 2))", true),
+        ("x: Bool @derived(not (id > 1 or qty == present))", false),
+        ("x: Bool @derived(small == true or qty > 3)", false),
+        ("x: Bool @derived(small == false or qty > 3)", true),
+    ] {
+        let source = COMPUTED.replace("  small:", &format!("  {column}\n  small:"));
+        let refused = StoreTables::new(&model_from(&source), Dialect::Postgres).err();
+        assert_eq!(refused.is_some(), null, "{column}: {refused:?}");
+        if let Some(why) = refused {
+            assert!(why.contains("Bill.x is @derived from qty"), "{why}");
+        }
+    }
+
+    // The database stores a column that reads `now`, whose null is its own.
+    let due = "entity Doc \"Doc\" {\n  id: Int @pk\n  due: DateTime @null\n  was: Bool OF @derived(due > now)\n  x: Bool @derived(was == true)\n}\n";
+    let refused =
+        |of: &str| StoreTables::new(&model_from(&due.replace("OF", of)), Dialect::Postgres).err();
+    assert_eq!(refused(""), None);
+    assert!(refused("@null")
+        .unwrap()
+        .contains("Doc.x is @derived from was"));
+}
+
+/// A calculated amount is rounded as its column says before another expression reads it.
+#[test]
+fn a_calculated_amount_is_rounded_as_its_column_says() {
+    let source = r#"
+entity Sale "Sale" {
+  id: Int @pk
+  qty: Int
+  price: Money(10, 2)
+  rate: Decimal(3, 2)
+  paid: Money
+  tax: Money(10, 2) @derived(price * rate)
+  both: Money(10, 2) @derived(tax * 2)
+  even: Bool @derived(tax == price)
+  left: Money @derived(price - paid)
+  more: Int @derived(qty + 1)
+}
+"#;
+    let lines = |dialect: Dialect, lines: &[&str]| {
+        let out = sql(source, dialect);
+        for line in lines {
+            assert!(out.contains(line), "{line}\n{out}");
+        }
+    };
+    lines(
+        Dialect::Postgres,
+        &[
+            r#"AS ("price" * "rate") STORED"#,
+            r#"AS (CAST("price" * "rate" AS NUMERIC(10, 2)) * 2) STORED"#,
+            r#"AS (CAST("price" * "rate" AS NUMERIC(10, 2)) = "price") STORED"#,
+        ],
+    );
+    lines(
+        Dialect::Sqlite,
+        &[
+            r#"AS (round(CAST((CAST(round("price" * 100) AS INTEGER) * CAST(round("rate" * 100) AS INTEGER) + sign("price" * "rate") * 50) / 100 AS INTEGER) / 100.0, 2)) VIRTUAL"#,
+            r#"AS (round("tax" * 2, 2)) VIRTUAL"#,
+            r#"AS ("tax" = "price") VIRTUAL"#,
+            r#"AS (round("price" - "paid", 8)) VIRTUAL"#,
+            r#"AS ("qty" + 1) VIRTUAL"#,
+        ],
+    );
+}
+
+/// An expression a database does not compute, or not as another one does, is refused by name.
+#[test]
+fn an_expression_no_database_computes_is_refused() {
+    let entity = |columns: &str| format!("entity Doc \"Doc\" {{\n  id: Int @pk\n{columns}}}\n");
+    let refused = |columns: &str, dialect: Dialect| {
+        StoreTables::new(&model_from(&entity(columns)), dialect).err()
+    };
+    let times = "  due: Date\n  back: DateTime\n  late: Bool @derived(back > due)\n";
+    let enums = "  was: Enum(low, high)\n  is_now: Enum(low, high)\n  kept: Bool @derived(was == Doc.is_now)\n";
+    let zones = "  here: DateTime(local)\n  there: DateTime\n  late: Bool @derived(here > there)\n";
+    let chain: String = (1..=12)
+        .map(|i| format!("  c{i}: Int @derived(c{0} + c{0})\n", i - 1))
+        .collect();
+    let chain = format!("  c0: Int\n{chain}");
+    for (columns, dialect, why) in [
+        (times, Dialect::Postgres, "give back and due one type"),
+        (times, Dialect::Sqlite, "give back and due one type"),
+        (enums, Dialect::Postgres, "give both one variation"),
+        (zones, Dialect::Postgres, "declare both (local), or neither"),
+        (
+            &chain,
+            Dialect::Postgres,
+            "the expression of c10 in its place",
+        ),
+    ] {
+        let reason = refused(columns, dialect);
+        assert!(
+            reason.as_ref().is_some_and(|r| r.contains(why)),
+            "{reason:?}"
+        );
+    }
+    assert_eq!(refused(enums, Dialect::Sqlite), None);
+    assert_eq!(refused(&chain, Dialect::Sqlite), None);
 }
