@@ -36,7 +36,7 @@ gives each of them the same 56 requests.
 | `Int` | a number whose value is an integer: `7`, and also `7.0` and `-0` | TypeScript refuses one past 2^53 - 1, Rust and Go one past 64 bits |
 | `String`, `String(n)` | string, without half a surrogate pair | at most `n` characters, counted as code points, as JSON Schema and PostgreSQL count them |
 | `Bool` | boolean | |
-| `Money`, `Decimal` | decimal text, `"1200.50"` | the parser of the domain code |
+| `Money`, `Decimal` | decimal text, `"1200.50"`, as OpenAPI and JSON Schema say | the parser of the domain code |
 | `Decimal(p, s)` | decimal text | at most `p - s` digits before the point and `s` after it, as `numeric(p, s)` holds |
 | `Date`, `DateTime` | text | the parser of the domain code, so February 30 is refused |
 | `Enum(..)`, a variation | the model's spelling | one of the values |
@@ -157,8 +157,6 @@ they were.
 
 ## Later steps
 
-- OpenAPI and JSON Schema still say `number` for `Money` and `Decimal`, and the code writes text.
-  Saying `string` there changes the exports, so it is a change of its own.
 - `codegen --format json` does not list the operations.
 - `check` does not warn when `maps_field` ties a field to a column of another type. The field then
   keeps its own type.

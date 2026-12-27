@@ -263,7 +263,11 @@ fn column_schema(model: &SemanticModel, col: &rdra_ish_core::model::ModelColumn)
     let mut schema = match &col.col_type {
         ColumnType::Int => json!({ "type": "integer", "format": "int64" }),
         ColumnType::String => json!({ "type": "string" }),
-        ColumnType::Money | ColumnType::Decimal => json!({ "type": "number", "format": "double" }),
+        ColumnType::Money | ColumnType::Decimal => json!({
+            "type": "string",
+            "format": "decimal",
+            "pattern": decimal_pattern(col)
+        }),
         ColumnType::DateTime => json!({ "type": "string", "format": "date-time" }),
         ColumnType::Date => json!({ "type": "string", "format": "date" }),
         ColumnType::Bool => json!({ "type": "boolean" }),
@@ -281,6 +285,24 @@ fn column_schema(model: &SemanticModel, col: &rdra_ish_core::model::ModelColumn)
         schema["x-rdra-ish-sensitivity"] = json!(kind.as_str());
     }
     schema
+}
+
+/// The text of a `Money` or `Decimal`, `"1200.50"`, as the generated code reads and writes it: a
+/// JSON number is a binary float to most readers. `Decimal(p, s)` leaves `p - s` digits before
+/// the point and `s` after it.
+pub(crate) fn decimal_pattern(col: &rdra_ish_core::model::ModelColumn) -> String {
+    let (Some(p), Some(s)) = (col.detail.precision, col.detail.scale) else {
+        return r"^-?\d+(\.\d+)?$".to_string();
+    };
+    let whole = match p.saturating_sub(s) {
+        0 => "0+".to_string(),
+        whole => format!(r"0*\d{{1,{whole}}}"),
+    };
+    let fraction = match s {
+        0 => String::new(),
+        s => format!(r"(\.\d{{1,{s}}})?"),
+    };
+    format!("^-?{whole}{fraction}$")
 }
 
 fn schema_ref(name: &str) -> Value {

@@ -14,6 +14,10 @@
   (`holds(SameStructure, OrgUnit.structure_id == OrgUnit.structure_id)`) is the error
   `UnsupportedComparison`. `==` held on every row and `!=` on none, so a condition meant to
   compare two rows guarded nothing and `check` passed.
+- `export --kind openapi` and `json-schema` write a `Money` or a `Decimal` as a `string` of `format`
+  `decimal` with a `pattern`, such as `"1200.50"`, and its default as text. They said `number`, which
+  most readers take as a binary float, while the generated code reads and writes text. A client
+  generated from the export gets a string where it had a number.
 
 ### Added
 
