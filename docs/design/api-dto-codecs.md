@@ -147,6 +147,28 @@ shows. Two readers of one request that keep different ones of the two can be pla
 In Rust `Serialize` writes the values, since a web framework calls it on the value; loggers use `Debug`,
 which redacts.
 
+### A service's own validators
+
+A model cannot say everything of a request: that a note holds no link, that an address is of one company.
+`validate = ["CreateOrderRequest"]` names the DTOs with a validator that the service writes. Three forms were
+weighed:
+
+| Form | Why not, or why |
+|---|---|
+| A function that combines a DTO with a check, called where the DTO is used | `CreateOrderContract` and `serde` still give the reader without it, and nothing shows a handler that forgot |
+| A method the reader looks for (Go), a trait (Rust) | No one form serves the three languages, and Go would pass over a method of the wrong signature in silence |
+| A file per DTO that the generated reader calls | Chosen. Every way to read goes through it, and a missing or a wrong function does not compile |
+
+The table names each DTO, since most need no validator. The file is one that `codegen --code` writes once, as the
+[skeletons](./codegen-skeletons.md#the-choices) are, and is beside the DTOs' file because Go needs it in the package.
+
+- It is called last, on the DTO and not on its JSON, so it repeats no check and sees a marked value only by `expose`.
+- A union of bodies still takes the first DTO that accepts the value, so a refusal by a validator, like one by a
+  `@check`, passes the value to the next DTO.
+- It returns the errors the reader returns. It is not `async` and gets no context: a rule on a row has to run in
+  the transaction of the use case. It changes no value, so what is written is what was read.
+- `Wire`, `encode` and `Serialize` do not call it, as they check nothing.
+
 ### `@null` can be left out
 
 The proposal was a field that must be present and may be `null`. The language reference says that

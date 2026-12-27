@@ -5,7 +5,8 @@
 
 This guide is for developers who build a service from a model. It says what
 `rdra-ish codegen` writes, what `check --code` checks against it, and what a passing check
-does and does not show. Every flag and every finding name is in
+does and does not show. [From Generated Code to a Production Service](./extending-generated-code.md)
+says where the code you add goes. Every flag and every finding name is in
 [cli-reference.md](./cli-reference.md#codegen); this page links there and does not repeat
 the tables.
 
@@ -221,6 +222,11 @@ refuses a field given twice, of which `JSON.parse` keeps the last.
 
 In Go write `value.Wire()`, never the DTO itself: its marked fields marshal as `"[REDACTED]"`, so that a log of
 a list of DTOs shows no value.
+
+`validate = ["CreateOrderRequest"]` beside `dto` adds a validator of the service's own to the reader of each
+DTO it names. `codegen --code` writes `create_order_request_validator.ts` (`.rs`, `.go`) beside the `dto` file once, and
+the reader calls it after the checks of the model
+([Validate a request](./extending-generated-code.md#validate-a-request)).
 
 ### Transition functions, dispatchers and contracts
 

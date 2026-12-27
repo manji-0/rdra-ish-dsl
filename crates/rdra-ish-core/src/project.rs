@@ -141,6 +141,10 @@ pub struct CodeTarget {
     /// The file of the DTOs of the model's APIs (docs/design/api-dto-codecs.md): what reads and
     /// writes them as JSON. In Go it is in a package of its own.
     pub dto: Option<PathBuf>,
+    /// The DTOs whose generated reader calls a validator of the service's own, a file beside
+    /// `dto` that `codegen --code` writes once. Needs `dto`.
+    #[serde(default)]
+    pub validate: Vec<String>,
 }
 
 /// What the generated stores keep their rows in.
@@ -224,6 +228,9 @@ impl CodeTarget {
                 ) =>
             {
                 Some("names `dialect` without `stores = \"sqlx\"`, `\"sqlc\"` or `\"reylo\"`: the other stores name their database")
+            }
+            _ if !self.validate.is_empty() && self.dto.is_none() => {
+                Some("names `validate` without `dto`: the reader of a DTO calls its validator")
             }
             (None, Some(_)) if self.dto.is_some() => {
                 Some("names `adapter` and `dto`: the DTOs are written against the domain code")
