@@ -307,7 +307,7 @@ fn declared_reads_become_suggested_indexes_and_selects() {
         "-- CREATE INDEX \"orders_amount_created_at_idx\" ON \"orders\" (\"amount\", \"created_at\" DESC); -- ListOrders",
         "-- ListOrders reads Order, the first page:\n--   SELECT \"id\", \"status\", \"amount\", \"created_at\", \"deleted_at\" FROM \"orders\" WHERE \"status\" = $1 AND \"deleted_at\" IS NULL ORDER BY \"created_at\" DESC, \"id\" DESC LIMIT $2;",
         "-- ListOrders reads Order, the page after a row:\n--   SELECT \"id\", \"status\", \"amount\", \"created_at\", \"deleted_at\" FROM \"orders\" WHERE \"status\" = $1 AND \"deleted_at\" IS NULL AND (\"created_at\", \"id\") < ($2, $3) ORDER BY \"created_at\" DESC, \"id\" DESC LIMIT $4;",
-        "--   SELECT \"id\", \"status\", \"amount\", \"created_at\", \"deleted_at\" FROM \"orders\" WHERE \"deleted_at\" IS NULL ORDER BY \"amount\", \"created_at\" DESC LIMIT $1 OFFSET $2;",
+        "--   SELECT \"id\", \"status\", \"amount\", \"created_at\", \"deleted_at\" FROM \"orders\" WHERE \"deleted_at\" IS NULL ORDER BY \"amount\", \"created_at\" DESC, \"id\" DESC LIMIT $1 OFFSET $2;",
         "--   SELECT count(*) AS count FROM \"orders\" WHERE \"status\" = $1 AND \"deleted_at\" IS NULL;",
     ] {
         assert!(out.contains(line), "missing {line}\n{out}");
@@ -333,7 +333,7 @@ fn declared_reads_are_typed_queries() {
         [
             "list_orders_order_first",
             "list_orders_order_after",
-            "list_orders_order",
+            "list_orders_order_2",
             "count_orders_order"
         ]
     );
@@ -758,6 +758,41 @@ fn a_cursor_compares_a_nullable_column_with_its_nulls() {
         let nullable: Vec<bool> = after.params.iter().map(|p| p.nullable).collect();
         assert_eq!(nullable, [true, false, false]);
     }
+}
+
+/// A response may name one column as another: the sort is still by the model's column, and the
+/// statement gives the columns the next page starts after.
+#[test]
+fn a_sort_is_by_the_column_and_not_by_a_field_of_its_name() {
+    let src = r#"
+entity Sale "s" {
+  id: Int @pk
+  total: Int
+  items: Int
+}
+dto View "v" {
+  total: Int
+}
+api A "a"
+response(A, View)
+maps_field(View.total, Sale.items)
+reads(A, Sale).order(total).page(cursor)
+"#;
+    let model = model_from(src);
+    let first = &read_queries(&model, Dialect::Postgres)[0];
+    assert_eq!(
+        first.sql,
+        "SELECT \"items\" AS \"total\", \"total\" AS \"after_total\", \"id\" AS \"after_id\" FROM \"Sale\" ORDER BY \"Sale\".\"total\", \"Sale\".\"id\" LIMIT $1"
+    );
+    // The schema's comment shows what the read asks for.
+    let sql = SqlEmitter {
+        dialect: Dialect::Postgres,
+    };
+    let sql = sql.emit(&model, &View::whole()).unwrap();
+    assert!(
+        sql.contains("--   SELECT \"items\" AS \"total\" FROM \"Sale\" ORDER BY"),
+        "{sql}"
+    );
 }
 
 /// An entity whose name reads like a table of the stores' own shares no query name with it.

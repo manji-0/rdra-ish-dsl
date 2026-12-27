@@ -9,7 +9,9 @@ use rdra_ish_core::model::{
     CmpRhs, ColumnType, DerivedExpr, Entity, IdGeneration, ModelColumn, SemanticModel,
 };
 
-use super::{columns_read, ident, inlined_reads, nulls, string, Dialect, Script, MOST_INLINED};
+use super::{
+    columns_read, ident, inlined_reads, nulls, string, Dialect, Script, Wire, MOST_INLINED,
+};
 
 /// The tables of the model's entities, by entity id.
 #[derive(Clone, Debug)]
@@ -35,6 +37,9 @@ pub(crate) struct StoreColumn {
     pub read: String,
     /// The value of the parameter `{}`, which is text.
     pub write: String,
+    /// The parameter `{}` rounded to the scale, where the column itself does not round what is
+    /// written to it. It reads the parameter more than once.
+    pub rounded: Option<String>,
     /// Whether every driver holds its values as they are: a number, a truth value or a text.
     pub plain: bool,
     /// The text the stores' own tables hold for the value of the parameter `{}` in place of the
@@ -49,6 +54,36 @@ pub(crate) struct StoreColumn {
     pub computed: Option<String>,
     /// The most characters a text column holds.
     pub length: Option<u32>,
+}
+
+impl StoreColumn {
+    /// The column as a statement selects it, for a result column that keeps its name or has
+    /// another.
+    pub fn selected(&self, wire: Wire) -> &str {
+        match wire {
+            Wire::Text => &self.read,
+            Wire::Sqlx if !self.plain => &self.read,
+            Wire::Native | Wire::Sqlx => &self.name,
+        }
+    }
+
+    /// The parameter at `at` as a value of the column.
+    pub fn given(&self, wire: Wire, at: &str) -> String {
+        match wire {
+            Wire::Native => at.to_string(),
+            Wire::Sqlx if self.plain => at.to_string(),
+            Wire::Text | Wire::Sqlx => self.write.replace("{}", at),
+        }
+    }
+
+    /// The parameter at `at` as the statement writes it to the column. An amount rounded here is
+    /// the one that reading gives back, so a page that begins after it skips and repeats no row.
+    pub fn written(&self, wire: Wire, at: &str) -> String {
+        match &self.rounded {
+            Some(rounded) if wire == Wire::Sqlx => rounded.replace("{}", at),
+            _ => self.given(wire, at),
+        }
+    }
 }
 
 impl StoreTables {
@@ -140,7 +175,7 @@ impl Script<'_> {
         })
     }
 
-    fn store_column(&self, entity: &Entity, column: &ModelColumn) -> StoreColumn {
+    pub(super) fn store_column(&self, entity: &Entity, column: &ModelColumn) -> StoreColumn {
         let name = ident(&column.name);
         let declared = self.column_type(entity, column);
         let pg = self.dialect == Dialect::Postgres;
@@ -184,7 +219,11 @@ impl Script<'_> {
             (ColumnType::Money | ColumnType::Decimal, false) => (
                 match column.detail.scale {
                     Some(s) => format!("printf({}, {name})", string(&format!("%.{s}f"))),
-                    None => format!("CAST({name} AS TEXT)"),
+                    // The text of a very small or large number has an exponent, which is no
+                    // decimal text of the generated code.
+                    None => format!(
+                        "CASE WHEN CAST({name} AS TEXT) LIKE '%e%' THEN rtrim(rtrim(printf('%.40f', {name}), '0'), '.') ELSE CAST({name} AS TEXT) END"
+                    ),
                 },
                 "{}".to_string(),
             ),
@@ -207,11 +246,21 @@ impl Script<'_> {
             (ColumnType::DateTime, true) => Some(read.replace(&name, &write)),
             _ => None,
         };
+        let amount = matches!(column.col_type, ColumnType::Money | ColumnType::Decimal);
+        let rounded = (column.detail.scale.filter(|_| amount && !pg)).map(|s| {
+            let rounded = format!("CAST(printf('%.{s}f', {{}}) AS NUMERIC)");
+            if column.is_nullable {
+                format!("CASE WHEN {{}} IS NOT NULL THEN {rounded} END")
+            } else {
+                rounded
+            }
+        });
         StoreColumn {
             canonical,
             name,
             read,
             write,
+            rounded,
             plain: matches!(
                 column.col_type,
                 ColumnType::Int | ColumnType::Bool | ColumnType::String

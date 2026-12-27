@@ -34,6 +34,10 @@
 - `stores` of `[code.<lang>]` generates the stores of an entity with a `@derived` column over
   PostgreSQL and SQLite, which it refused. The database computes the column
   ([Generated stores](docs/cli-reference.md#generated-stores)).
+- With `stores = "sqlx"`, `codegen --code` writes `reads.rs`: an async function for each declared read
+  (`reads(ListOrders, Order).by(customer_id).order(created_at.desc).page(cursor)`), with a struct of what it
+  reads by and the rows of `domain`, or the columns an API's response maps. A page by cursor says where the
+  next one begins ([Generated stores](docs/cli-reference.md#generated-stores)).
 - `holds(NotFollowing, Follow).none(Follow).same(follower_id, followee_id)`: no other row of the
   entity holds the same values in these columns. It is the guard of `@unique(follower_id,
   followee_id)`, which no condition could state when both keys name one entity. `.has` and the
@@ -145,14 +149,31 @@
   and one number in every column, so both passed.
 - `check --code=run` no longer fails correct SQLite stores where a primary key is a `Money` or
   `Decimal` with a scale. The traces compared keys as text, and SQLite gives `1` back as `1.00`.
+- The generated SQL stores find a `Money`, `Decimal` or `DateTime` key by its value in what they keep of
+  deleted rows, unfinished runs and raised events. The id of a deleted row could be used again, and the next
+  step of a use case was refused. The functions of `domain` in TypeScript and Go compare such keys by value
+  too, as the Rust ones did.
+- The check of the stores no longer fails a correct store whose key has few values, such as
+  `String(2)` or an `Enum` beside a `Bool`: two of its rows had one key.
+- Two columns whose inputs had one name, such as `line_id` of `Order` and `id` of `OrderLine`, are
+  two inputs of the function (`order_line_id` and `order_line_id_2`). They were one, or did not compile.
 - The Rust `DateTime` takes a time without seconds (`2026-11-07T09:00Z`), as the TypeScript and Go
   ones do.
 - Generated code compiles for an entity named `SvcRun`, `RunMarks`, `RaisedEvents`, `S`,
   `ParseMoney`, `OrderFromRow` or as other names the code derives, and for a column `id_` whose value
-  the caller gives. A helper whose name a model has gets `_` at its end.
+  the caller gives. A helper whose name a model has gets `_` at its end. So does the function of a use
+  case named as a private function (`CommitTx`, `AssertNever`), and events may be named `D`, `F` or `Out`.
 - `stores = "sqlx"` compiles for a primary key that is a `Money`, `Decimal`, `Date` or `DateTime`.
 - `export --kind sql` for PostgreSQL writes a `@derived` column that reads another one with that one's
   expression. PostgreSQL refuses a generated column that reads a generated column.
+- `export --kind sql` for SQLite rounds a calculated `@derived` amount to the scale of its column, or to 8
+  digits. SQLite kept `0.09 - 0.1` as `-0.010000000000000009`, which is not equal to `-0.01`.
+- The generated SQLite stores failed on a `Money` or `Decimal` without a scale that is below 0.0001 or has
+  more than 17 digits before the point: SQLite writes it with an exponent, which the generated code refuses.
+- The read with `.page(offset)` in `export --kind sql` sorts by the primary key last. Rows that sort alike
+  could come in another order on each page, so that one was on two pages and another on none.
+- A read by an API in `export --kind sql` sorts by the column the model names where the response gives that
+  name to another column.
 - The generated stores of an entity named `Tx`, `DbError`, `Vec` or `Option`, or in Rust `Result` or
   `FromStr`, compile: `stores.*` had those names for something else. So does the Rust code of an entity
   with states that has a column `from` or `try_from`.

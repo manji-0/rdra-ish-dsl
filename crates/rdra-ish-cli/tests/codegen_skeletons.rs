@@ -351,6 +351,41 @@ fn a_changed_or_left_over_statement_file_is_reported() {
     let (ok, all) = fresh();
     assert!(ok, "{all}");
 
+    // A read the model declares is a function of `reads.rs`, which overwrites no file of the
+    // project's.
+    let model = dir.join("model/shop.rdra");
+    let before = std::fs::read_to_string(&model).unwrap();
+    std::fs::write(
+        &model,
+        format!("{before}\nusecase Find \"find\"\nreads(Find, Order).order(id).page(offset)\n"),
+    )
+    .unwrap();
+    let reads = dir.join("src/svc/reads.rs");
+    std::fs::write(
+        &reads,
+        "//! Written once by rdra-ish codegen for the values of Reads: yours to edit.\n",
+    )
+    .unwrap();
+    let (ok, all) = rdra(&dir, &["codegen", "model", "--code"], "");
+    assert!(!ok && all.contains("move it first"), "{all}");
+    std::fs::remove_file(&reads).unwrap();
+    generate(&dir);
+    assert!(fresh().0);
+    let find = dir.join("src/svc/sql/reads/find_order.sql");
+    let text = std::fs::read_to_string(&find).unwrap();
+    assert!(
+        text.ends_with("\nORDER BY \"id\"\nLIMIT $1\nOFFSET $2;\n"),
+        "{text}"
+    );
+    std::fs::write(&model, before).unwrap();
+    generate(&dir);
+    let (ok, all) = fresh();
+    assert!(
+        !ok && all.contains("find_order.sql is a generated file"),
+        "{all}"
+    );
+    std::fs::remove_file(find).unwrap();
+
     // Other stores have no statement files, so each generated one is left over.
     let text = std::fs::read_to_string(&toml).unwrap();
     let memory = text.replace(

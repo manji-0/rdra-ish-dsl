@@ -1232,8 +1232,41 @@ A server that is reached by TLS needs one of the crate's TLS features too, such 
 one, `sqlx` connects unencrypted unless the URL asks for TLS, and then fails.
 
 A build needs no database: the statements are checked when they run, which `check --code=run` does.
-`check --code=fresh` fails on a file in `sql` that was edited, or that the stores no longer run. An amount,
+`check --code=fresh` fails on a file in `sql` that was edited, or that the code no longer runs. An amount,
 a date and an enum's value cross as text, as `domain` holds them.
+
+**The declared reads.** With `"sqlx"`, a model with a
+[declared read](language-reference.md#query-shapes) gets `reads.rs` too, which has an async
+function for each, and its statements in `sql/reads`. A `reads` line with no method after it says only
+which entity a use case reads, and gets none.
+
+```text
+reads(ListOrders, Order).by(customer_id, status).order(created_at.desc).page(cursor)
+```
+
+```rust
+let mut query = ListOrdersOrderQuery { customer_id, status: OrderStatus::Paid, after: None, limit: 20 };
+let page = list_orders_order(&db.0, &query).await?;   // page.rows: Vec<OrderRow>
+query.after = page.next;                              // None after a page that is not full
+```
+
+- The function takes a pool, a connection or a transaction (`&mut *tx.0`). It locks nothing: a use case
+  that decides on a row reads it through its store.
+- `<Name>Query` has a field for each value of the call: the `@tenant` column, the `.by` columns, `_from` and
+  `_to` of a `.range`, `limit`, and `offset` or `after`. The rows of a soft-deleted entity that are deleted
+  are on no page.
+- A read by a use case returns the rows of `domain`. A read by an API whose `response` maps columns returns
+  `<Name>Item` with those alone, named by the fields of the DTO. `.count()` returns `i64`, and `.sum(column)`
+  an `Option`, which is `None` for no row.
+- `Debug` prints a `@personal` or `@secret` value as `[REDACTED]`; the fields hold the values as they are.
+- A second read of one entity by the same source has `_2` after its name, in the order of the model.
+- `check --code=run` does not run the reads: test the ones you call.
+- SQLite holds a `DateTime` as text and compares it as text. The stores of `stores = "sqlx"` write each one
+  in UTC with six digits after the second (`2026-12-27T09:00:00.000000Z`), so a sort and a range go by the
+  time whatever the offset it was given with. SQL of your own that writes a `DateTime` has to use that form.
+- SQLite does not round an amount to the scale of its column. The stores of `stores = "sqlx"` do before
+  they write it. Round an amount that SQL of your own writes: a page that begins after a finer one can skip
+  a row or repeat one.
 
 For every database:
 
@@ -1271,8 +1304,9 @@ For every database:
 - The database computes a `@derived` column, as `export --kind sql` declares it: the stores read it
   and never write it. Where a function takes such a value from its caller, the row it returns holds
   the caller's value until the row is read again. A column that reads `now` cannot be computed there,
-  so the stores write it. A column without `@null` whose expression is null where a column it reads is
-  null is refused: mark it `@null`.
+  so the stores write it. Refused are: a column without `@null` whose expression is null where a column
+  it reads is null (mark it `@null`), one that compares a `Date` with a `DateTime`, and for PostgreSQL one
+  that compares two inline `Enum`s or reads over 1,000 columns through other `@derived` ones.
 - `check --code=run` uses a database of its own, which it empties. For SQLite it is in memory. For
   PostgreSQL set `TEST_DATABASE_URL`: the tests make temporary tables there, and touch no other table.
 
@@ -1979,7 +2013,8 @@ sample's script loads into SQLite and PostgreSQL 16.
   `@generated(uuid)` and `@default(uuid())` are `DEFAULT gen_random_uuid()::text` in PostgreSQL.
   What a dialect cannot compute (a UUID in SQLite, a ULID, `@on_update(now())`) is a comment.
 - **Columns.** No `@null` is `NOT NULL`. `@default(v)` is `DEFAULT v`. `@derived` is `GENERATED
-  ALWAYS AS (...)` (`STORED` in PostgreSQL, `VIRTUAL` in SQLite). `@label`, `@soft_delete`,
+  ALWAYS AS (...)` (`STORED` in PostgreSQL, `VIRTUAL` in SQLite), and SQLite rounds a calculated amount
+  to the scale of its column, or to 8 digits. `@label`, `@soft_delete`,
   `@history`, `@tenant`, `@personal`, `@secret`, and `@derived` are comments.
 - **Indexes.** `@index` / `@index(a, b)` is `CREATE INDEX "<Entity>_<columns>_idx"`. Each
   foreign key gets one unless the primary key, a unique set, an `@index`, or an `index(...)` of

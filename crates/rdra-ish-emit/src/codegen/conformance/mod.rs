@@ -103,18 +103,8 @@ pub(super) fn port(
                 "entity {entity} has a Bool primary key"
             )));
         }
-        let (ty, columns) = match domain.sums.iter().find(|s| s.entity == *entity) {
-            Some(sum) => (sum.row.clone(), sum.row_fields.clone()),
-            None => {
-                let record = domain
-                    .records
-                    .iter()
-                    .find(|r| r.id == *entity && r.kind == super::ir::RecordKind::Entity)
-                    .expect("every entity is a record or a state type");
-                let (ty, fields) = record.stored();
-                (ty.clone(), fields.clone())
-            }
-        };
+        let (ty, columns) = domain.flat_row(entity);
+        let (ty, columns) = (ty.clone(), columns.clone());
         let key = domain
             .row_key(entity, &columns)
             .expect("the primary key is of columns");
