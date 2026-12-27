@@ -152,6 +152,10 @@ pub(super) fn port(
         match &ts.var(v).kind {
             VarKind::Run { entity, usecase } => {
                 let entity = &ts.entity(*entity).id;
+                // The steps the generator leaves out have no marks for a store to keep.
+                if !(domain.marks.iter()).any(|m| m.entity == *entity && m.usecase == *usecase) {
+                    continue;
+                }
                 let name = names.claim(
                     format!("{}{}Run", type_ident(usecase), type_ident(entity)),
                     format!("the run marks of {usecase} on {entity}"),

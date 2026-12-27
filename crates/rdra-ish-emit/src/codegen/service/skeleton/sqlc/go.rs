@@ -49,6 +49,25 @@ pub(super) fn literal(ty: &str, fields: &[(String, String)], indent: &str) -> St
     format!("{ty}{{\n{lines}{indent}}}")
 }
 
+/// `line` with nothing in its string literals.
+fn without_strings(line: &str) -> String {
+    let (mut out, mut quote, mut escaped) = (String::new(), None, false);
+    for c in line.chars() {
+        match quote {
+            Some(_) if escaped => escaped = false,
+            Some('"') if c == '\\' => escaped = true,
+            Some(q) if c == q => quote = None,
+            Some(_) => continue,
+            None if matches!(c, '"' | '`') => quote = Some(c),
+            None => {}
+        }
+        if quote.is_none() || quote == Some(c) {
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// Whether the expression can fail, which it then says in `err`.
 pub(super) fn fails(text: &str) -> bool {
     text.contains("(&err, ")
@@ -770,7 +789,7 @@ fn uses(body: &str, package: &str) -> bool {
     }
     let name = format!("{package}.");
     let lines = body.lines().filter(|l| !l.trim_start().starts_with("//"));
-    lines.into_iter().any(|line| {
+    lines.map(without_strings).any(|line| {
         line.match_indices(&name).any(|(at, _)| {
             let before = line[..at].chars().next_back();
             !before.is_some_and(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | '/'))
@@ -885,6 +904,25 @@ func parsedOrNil[T ~string](err *error, parse func(string) (T, error), v *T) *T 
 	return &out
 }
 
+// oneInstant returns one text for every text of a time, whatever its offset.
+func oneInstant[T ~string](v T) string {
+	var err error
+	at := parsedTime(&err, v)
+	if err != nil {
+		return string(v)
+	}
+	return at.Round(time.Microsecond).Format(time.RFC3339Nano)
+}
+
+// number returns the number in a text of the stores' own tables.
+func number[T ~int64](err *error, v string) T {
+	out, failed := strconv.ParseInt(v, 10, 64)
+	*err = cmp.Or(*err, failed)
+	return T(out)
+}
+"#;
+
+const POSTGRES: &str = r#"
 // oneAmount returns one text for every text of a number, 1 and 1.00, rounded to scale digits after
 // the point where scale is not -1.
 func oneAmount[T ~string](v T, scale int) string {
@@ -906,25 +944,6 @@ func oneAmount[T ~string](v T, scale int) string {
 	return out
 }
 
-// oneInstant returns one text for every text of a time, whatever its offset.
-func oneInstant[T ~string](v T) string {
-	var err error
-	at := parsedTime(&err, v)
-	if err != nil {
-		return string(v)
-	}
-	return at.Round(time.Microsecond).Format(time.RFC3339Nano)
-}
-
-// number returns the number in a text of the stores' own tables.
-func number[T ~int64](err *error, v string) T {
-	out, failed := strconv.ParseInt(v, 10, 64)
-	*err = cmp.Or(*err, failed)
-	return T(out)
-}
-"#;
-
-const POSTGRES: &str = r#"
 // amount returns v with scale digits after the point, or as it is where scale is -1.
 func amount[T ~string](err *error, v pgtype.Numeric, scale int) T {
 	out := amountOrNil[T](err, v, scale)
@@ -1048,6 +1067,31 @@ func parsedTime[T ~string](err *error, v T) time.Time {
 "#;
 
 const SQLITE: &str = r#"
+// oneAmount returns one text for every text of a number, 1 and 1.00, rounded to scale digits after
+// the point where scale is not -1. SQLite holds a number that is no int64 as a float64, so two
+// texts of one float64 are one key.
+func oneAmount[T ~string](v T, scale int) string {
+	number, ok := new(big.Rat).SetString(string(v))
+	if !ok {
+		return string(v)
+	}
+	text := string(v)
+	if scale >= 0 {
+		text = number.FloatString(scale)
+	}
+	if whole, err := strconv.ParseInt(text, 10, 64); err == nil {
+		return strconv.FormatInt(whole, 10)
+	}
+	float, err := strconv.ParseFloat(text, 64)
+	if err != nil {
+		return text
+	}
+	if float == 0 {
+		return "0"
+	}
+	return strconv.FormatFloat(float, 'f', -1, 64)
+}
+
 // amount returns v with scale digits after the point, or all it has where scale is -1. SQLite
 // holds a number, whose text may have an exponent.
 func amount[To, T ~string](err *error, v T, scale int) To {

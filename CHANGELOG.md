@@ -174,6 +174,8 @@
   `ParseMoney`, `OrderFromRow` or as other names the code derives, and for a column `id_` whose value
   the caller gives. A helper whose name a model has gets `_` at its end. So does the function of a use
   case named as a private function (`AssertNever`), and events may be named `D`, `F` or `Out`.
+- The generated service compiles for a model whose split use case is on an entity with a `Bool` or `Enum` in
+  its key. The generator leaves those steps out, and the test port still read their run marks.
 - The generated TypeScript compiles for an entity whose key is that of an entity declared after it.
 - `stores = "sqlx"` compiles for a primary key that is a `Money`, `Decimal`, `Date` or `DateTime`.
 - `export --kind sql` for PostgreSQL writes a `@derived` column that reads another one with that one's

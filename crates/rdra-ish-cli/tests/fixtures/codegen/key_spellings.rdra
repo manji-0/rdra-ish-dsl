@@ -78,3 +78,18 @@ transitions(Book, Visit.status, asked -> booked)
 condition Alone "No other visit of the slot"
 holds(Alone, Visit).none(Visit).same(slot_at)
 applies_to(Alone, Book)
+// The steps that pay a cell are left out, since the state holds a column of its key: no store
+// keeps a mark of them.
+entity Cell "Cell" {
+  id: Int @pk(id, flag)
+  flag: Bool
+  status: Enum(open, paid) @default(open)
+}
+api CellApi "Cells"
+usecase AddCell "Add cell"
+creates(AddCell, Cell)
+usecase PayCell "Pay cell"
+invokes(PayCell, CellApi)
+updates(CellApi, Cell)
+transitions(PayCell, Cell.status, open -> paid)
+invokes(PayCell, LogApi)
