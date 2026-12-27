@@ -460,7 +460,7 @@ impl EntityQueries<'_> {
             ty: self.value_type(&f.wire),
             nullable: f.nullable,
         });
-        self.all[i].given(self.wire, &at)
+        self.all[i].written(self.wire, &at)
     }
 
     /// `"id" = $1`, the row `id` names.

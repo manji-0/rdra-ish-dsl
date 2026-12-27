@@ -1253,8 +1253,12 @@ query.after = page.next;                              // None after a page that 
 - `Debug` prints a `@personal` or `@secret` value as `[REDACTED]`; the fields hold the values as they are.
 - A second read of one entity by the same source has `_2` after its name, in the order of the model.
 - `check --code=run` does not run the reads: test the ones you call.
-- SQLite holds a `DateTime` as text and compares it as text. Give and store the times of a sort or a range
-  in one form, in UTC and with as many digits after the second.
+- SQLite holds a `DateTime` as text and compares it as text. The stores of `stores = "sqlx"` write each one
+  in UTC with six digits after the second (`2026-12-27T09:00:00.000000Z`), so a sort and a range go by the
+  time whatever the offset it was given with. SQL of your own that writes a `DateTime` has to use that form.
+- SQLite does not round an amount to the scale of its column. The stores of `stores = "sqlx"` do before
+  they write it. Round an amount that SQL of your own writes: a page that begins after a finer one can skip
+  a row or repeat one.
 
 For every database:
 

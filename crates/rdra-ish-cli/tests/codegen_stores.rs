@@ -286,7 +286,8 @@ const READS: &str = "pages of 72 72 72\n\
                      slots 9 8 7 6 5 4 3 2 1\n\
                      no rank: 18\n\
                      MemberApiMemberQuery { team_id: TeamId(1), email: [REDACTED] }\n\
-                     MemberApiMemberItem { mail: [REDACTED], limit: 1, joinedOn: Date(\"2026-12-02\"), limit_2: None, paid: None }\n";
+                     MemberApiMemberItem { mail: [REDACTED], limit: 1, joinedOn: Date(\"2026-12-02\"), limit_2: None, paid: None }\n\
+                     18 parcels, 180.06\n";
 
 /// What the programs of the races print.
 const RACES: &str = "first ok, second ok\n\

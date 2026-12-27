@@ -131,6 +131,8 @@
 
 ### Fixed
 
+- The generated SQLite stores failed on a `Money` or `Decimal` without a scale that is below 0.0001 or has
+  more than 17 digits before the point: SQLite writes it with an exponent, which the generated code refuses.
 - The read with `.page(offset)` in `export --kind sql` sorts by the primary key last. Rows that sort alike
   could come in another order on each page, so that one was on two pages and another on none.
 - A read by an API in `export --kind sql` sorts by the column the model names where the response gives that

@@ -25,6 +25,7 @@ struct Names {
     row: &'static str,
     /// What an `INTEGER` column holds.
     int: &'static str,
+    sqlite: bool,
 }
 
 fn names(dialect: Dialect) -> Names {
@@ -33,11 +34,13 @@ fn names(dialect: Dialect) -> Names {
             database: "sqlx::Postgres",
             row: "sqlx::postgres::PgRow",
             int: "i32",
+            sqlite: false,
         },
         Dialect::Sqlite => Names {
             database: "sqlx::Sqlite",
             row: "sqlx::sqlite::SqliteRow",
             int: "i64",
+            sqlite: true,
         },
     }
 }
@@ -253,6 +256,9 @@ impl Rust<'_> {
         if used.column {
             helpers.push_str(&RS_COLUMN.replace("@Row", names(dialect).row));
         }
+        if used.utc {
+            helpers.push_str(RS_UTC);
+        }
         if used.int {
             helpers.push_str(RS_INT);
         }
@@ -459,6 +465,7 @@ struct UsedHelpers {
     column: bool,
     parsed: bool,
     int: bool,
+    utc: bool,
     /// Whether a struct has a field in the model's spelling, which is not snake_case.
     spelled: bool,
 }
@@ -590,6 +597,23 @@ impl Values<'_> {
     /// The value of the generated code at `at`, a place, as the statement takes it: `text` where
     /// it takes a text, whatever the column holds.
     fn write(&mut self, at: &str, ty: &FieldType, nullable: bool, text: bool) -> String {
+        // SQLite holds a time as text, and compares the texts.
+        if !(self.names.sqlite && self.scalar(ty) == Scalar::DateTime) {
+            return self.echo(at, ty, nullable, text);
+        }
+        self.used.utc = true;
+        if nullable {
+            format!(
+                "{at}.as_ref().map(|v| utc({}))",
+                self.echo("v", ty, false, text)
+            )
+        } else {
+            format!("utc({})", self.echo(at, ty, false, text))
+        }
+    }
+
+    /// [`Self::write`] of a value the database gave, which is to be the same there.
+    fn echo(&mut self, at: &str, ty: &FieldType, nullable: bool, text: bool) -> String {
         let id = matches!(ty, FieldType::Id(_));
         match self.scalar(ty) {
             Scalar::Int | Scalar::Bool if text => format!("{at}.to_string()"),
@@ -764,6 +788,51 @@ const RS_INT: &str = r#"
 /// A number as an `INTEGER` column holds it.
 fn int(value: i64) -> Result<i32, DbError> {
     i32::try_from(value).map_err(|e| DbError::Encode(e.into()))
+}
+"#;
+
+const RS_UTC: &str = r#"
+/// A time as a text column holds it, so that the texts sort as the times do: in UTC, with six
+/// digits of the second's fraction.
+fn utc(text: &str) -> String {
+    let num = |from: usize, to: usize| -> i64 {
+        text.get(from..to).and_then(|t| t.parse().ok()).unwrap_or(0)
+    };
+    let (mut year, mut month, mut day) = (num(0, 4), num(5, 7), num(8, 10));
+    let zone = text
+        .get(19..)
+        .and_then(|t| t.find(['Z', '+', '-']))
+        .map_or(text.len(), |i| i + 19);
+    let fraction = text.get(20..zone).unwrap_or("");
+    let offset = num(zone + 1, zone + 3) * 60 + num(zone + 4, zone + 6);
+    let east = text.get(zone..).is_some_and(|t| t.starts_with('+'));
+    let minutes = num(11, 13) * 60 + num(14, 16) + if east { -offset } else { offset };
+    let days_in = |year: i64, month: i64| match month {
+        2 if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    };
+    // An offset is less than a day.
+    day += minutes.div_euclid(24 * 60);
+    if day < 1 {
+        (year, month) = if month == 1 {
+            (year - 1, 12)
+        } else {
+            (year, month - 1)
+        };
+        day = days_in(year, month);
+    } else if day > days_in(year, month) {
+        (year, month) = if month == 12 {
+            (year + 1, 1)
+        } else {
+            (year, month + 1)
+        };
+        day = 1;
+    }
+    let (hour, minute) = (minutes.rem_euclid(24 * 60) / 60, minutes.rem_euclid(60));
+    let second = num(17, 19);
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{fraction:0<6.6}Z")
 }
 "#;
 

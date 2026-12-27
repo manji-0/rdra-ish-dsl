@@ -140,7 +140,9 @@ impl Script<'_> {
         let named = self.model.queries.iter().map(|query| {
             let source = self.model.node_id(&query.source).unwrap_or("read");
             let entity = &self.model.entities[query.entity];
-            let base = format!("{}_{}", snake(source), snake(&entity.id));
+            // A model's `_` at the end of a name makes no two in a row, which is no snake_case.
+            let base = [source, &entity.id].map(|id| snake(id).trim_matches('_').to_string());
+            let base = base.join("_");
             let order = query.sort(self.model);
             let cursor = query.page == Some(Page::Cursor) && !order.is_empty();
             let pages: &[(&str, bool)] = if cursor {

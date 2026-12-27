@@ -11,7 +11,7 @@ use super::super::database::title;
 use super::super::{d, rs_head, Rust, Skeleton, CLOSE, OPEN};
 use super::{
     claimed, db_row, included, indented, names, query_file, store_names, UsedHelpers, Values,
-    RS_INT, RS_PARSED,
+    RS_INT, RS_PARSED, RS_UTC,
 };
 use crate::sql::{DeclaredRead, Dialect, QueryParam, Source, TypedQuery, ValueType};
 
@@ -68,6 +68,9 @@ impl Rust<'_> {
         if used.parsed {
             uses.push_str("use std::str::FromStr;\n\n");
             helpers.push_str(RS_PARSED);
+        }
+        if used.utc {
+            helpers.push_str(RS_UTC);
         }
         if used.int {
             helpers.push_str(RS_INT);
@@ -384,7 +387,11 @@ impl Reads<'_> {
                 };
                 let f = self.field(entity, column, name, p.nullable);
                 let at = format!("{at}.{}", rs::ident(name));
-                self.values.write(&at, &f.ty, f.nullable, false)
+                match p.source {
+                    // As the last row had it, also where something else wrote the row.
+                    Source::Cursor(_) => self.values.echo(&at, &f.ty, f.nullable, false),
+                    _ => self.values.write(&at, &f.ty, f.nullable, false),
+                }
             }
             _ => format!("i64::from(query.{})", rs::ident(&p.name)),
         });

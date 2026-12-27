@@ -1,6 +1,6 @@
 //! The declared reads over the exported schema: the pages of each sort put together are the one
 //! page that holds every row, whatever its nulls are.
-use shop::domain::{Date, Decimal, MemberId, Money, TeamId};
+use shop::domain::{Date, DateTime, Db, Decimal, MemberId, Money, Parcel, ParcelStore, StoreTx, TeamId};
 use shop::svc::{db::Database, reads::*};
 use sqlx::AssertSqlSafe;
 
@@ -129,4 +129,65 @@ async fn run() {
     println!("{of:?}\n{:?}", found[0]);
     of.team_id = TeamId::from(2);
     assert!(member_api_member(&db.0, &of).await.unwrap().is_empty());
+    parcels(&db).await;
+}
+
+/// Times in several offsets and amounts finer than their scale or very small, which the stores
+/// write and the reads sort and bound by what they are worth.
+async fn parcels(db: &Database) {
+    let times = [
+        "2026-12-31T23:30:00-01:00",
+        "2027-01-01T00:29:59.999999Z",
+        "2027-01-01T09:30:00.5+09:00",
+        "2027-01-01T00:30:00.25Z",
+        "2027-01-01T00:30:00Z",
+        "2028-03-01T00:10:00+00:20",
+    ];
+    let fees = ["10.005", "10.001", "10.01", "9.999", "10", "-0.004"];
+    let weights = ["0.00001", "0.0000123456789", "0.1", "12345678901234", "-0.00002", "0"];
+    let mut sent = Vec::new();
+    let mut tx = db.begin().await.unwrap();
+    for i in 0..36 {
+        let (a, b) = (i % 6, i / 6);
+        let row = Parcel {
+            id: format!("00000000-0000-4000-8000-0000000000{i:02}").parse().unwrap(),
+            sent_at: times[a].parse().unwrap(),
+            back_at: (b != 0).then(|| times[b].parse().unwrap()),
+            fee: fees[a].parse().unwrap(),
+            tax: (b != 1).then(|| fees[b].parse().unwrap()),
+            weight: weights[(a + b) % 6].parse().unwrap(),
+        };
+        assert!(tx.insert_parcel(&row).await.unwrap());
+        sent.push(row);
+    }
+    tx.commit().await.unwrap();
+
+    let limit = 0;
+    let by_time = paged!(db, members_parcel, MembersParcelQuery { after: None, limit }, after, limit);
+    assert_eq!(by_time.len(), sent.len());
+    assert!(by_time.is_sorted_by_key(|p| p.sent_at.clone()));
+    for p in &by_time {
+        let row = sent.iter().find(|s| s.id == p.id).unwrap();
+        assert_eq!((&p.sent_at, &p.back_at, &p.weight), (&row.sent_at, &row.back_at, &row.weight));
+    }
+    let back = paged!(db, members_parcel_2, MembersParcel2Query { after: None, limit }, after, limit);
+    let times: Vec<&DateTime> = back.iter().filter_map(|p| p.back_at.as_ref()).collect();
+    assert!(times.is_sorted_by(|a, b| a >= b));
+    let by_fee = paged!(db, members_parcel_3, MembersParcel3Query { after: None, limit }, after, limit);
+    assert!(by_fee.is_sorted_by_key(|p| p.fee.clone()));
+    let by_weight = paged!(db, members_parcel_4, MembersParcel4Query { after: None, limit }, after, limit);
+    assert!(by_weight.is_sorted_by(|a, b| a.weight >= b.weight));
+
+    // The sum is of the amounts as the rows show them, and the bounds are instants.
+    let time = |text: &str| text.parse::<DateTime>().unwrap();
+    let of = MembersParcel5Query {
+        sent_at_from: time("2027-01-01T09:30:00+09:00"),
+        sent_at_to: time("2026-12-31T19:30:00.500-05:00"),
+    };
+    let cents = |m: &Money| m.as_str().replace('.', "").parse::<i64>().unwrap();
+    let inside = by_time.iter().filter(|p| p.sent_at >= of.sent_at_from && p.sent_at < of.sent_at_to);
+    let (rows, expected) = inside.fold((0, 0), |(n, sum), p| (n + 1, sum + cents(&p.fee)));
+    let sum = members_parcel_5(&db.0, &of).await.unwrap();
+    assert_eq!((rows, sum.as_ref().map(cents)), (18, Some(expected)));
+    println!("{rows} parcels, {}", sum.unwrap().as_str());
 }
