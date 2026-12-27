@@ -510,6 +510,54 @@ fn keys_and_obligations() {
     assert!(names.contains(&"MinCard_OrderLine_Order"), "{names:?}");
 }
 
+#[test]
+fn shared_primary_keys_alias_the_root_but_keep_their_own_store_names() {
+    let src = r#"
+entity Detail "D" { account_id: String @pk }
+entity Account "A" { id: String @pk }
+entity Org "O" { id: String @pk }
+entity Note "N" { id: String @pk }
+relate(Detail, Account, 1:1).key(account_id)
+relate(Account, Org, 1:1).key(id)
+relate(Note, Org, N:1)
+usecase Open "Open"
+creates(Open, Org)
+usecase Register "Register"
+creates(Register, Account)
+usecase Describe "Describe"
+creates(Describe, Detail)
+"#;
+    let domain = build(&model_from(src), Some(&CheckRun::DEFAULT), &|_| None).unwrap();
+    for id in &domain.ids {
+        let shared = matches!(id.entity.as_str(), "Detail" | "Account");
+        assert_eq!(id.alias.as_deref(), shared.then_some("OrgId"));
+        let row = domain.records.iter().find(|r| r.id == id.entity).unwrap();
+        assert_eq!(domain.row_key(&row.id, &row.fields).unwrap().ty, id.name);
+    }
+    for (lang, alias) in [
+        (Lang::TypeScript, "export type DetailId = OrgId;"),
+        (Lang::Rust, "pub use self::OrgId as DetailId;"),
+        (Lang::Go, "type DetailId = OrgId"),
+    ] {
+        assert!(generated_from(src, "shared.rdra", lang).contains(alias));
+    }
+    let go = generated_from(src, "shared.rdra", Lang::Go);
+    assert!(go.contains("func (OrgId) isStoredId()"));
+    assert!(!go.contains("func (DetailId) isStoredId()"));
+    let mut opts = options("shared.rdra", Lang::TypeScript);
+    opts.slice = Some(JsonSlice {
+        entities: vec!["Detail".into()],
+        ..JsonSlice::default()
+    });
+    let json = generate_json(&model_from(src), &opts, &|_| None).unwrap();
+    let doc: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let types = doc["types"].as_array().unwrap();
+    assert!(types
+        .iter()
+        .any(|t| t["name"] == "DetailId" && t["alias"] == "OrgId"));
+    assert!(types.iter().any(|t| t["name"] == "OrgId"));
+}
+
 /// A column `kind` of a state type is `kind_` in its states, since `kind` is the
 /// discriminant, and keeps its name in the row; a record keeps `kind` as it is.
 #[test]
@@ -560,6 +608,42 @@ fn json_snapshot() {
         ceilings: Ceilings::default(),
     };
     insta::assert_snapshot!(generate_json(&model, &options, &|_| None).expect("generates"));
+}
+
+#[test]
+fn an_event_only_use_case_is_unprinted_not_read_only() {
+    let src = r#"
+entity Flow "Flow" { id: Int @pk }
+usecase Start "start"
+creates(Start, Flow)
+usecase Inspect "inspect"
+reads(Inspect, Flow)
+usecase Report "report"
+reads(Report, Flow)
+event Failed "failed"
+raises(Report, Failed)
+outbox(Failed)
+"#;
+    let domain = functions_of(src);
+    let [skip] = domain.skipped.as_slice() else {
+        panic!("{:?}", domain.skipped);
+    };
+    assert_eq!(skip.usecase, "Report");
+    assert_eq!(skip.reason, "raises Failed without writing an entity");
+    for lang in [Lang::TypeScript, Lang::Rust, Lang::Go] {
+        let code = generated_from(src, "event.rdra", lang);
+        assert!(code.contains("Use cases with no function"));
+        assert!(code.contains("- Report: raises Failed without writing an entity"));
+    }
+    let opts = options("event.rdra", Lang::TypeScript);
+    let json = generate_json(&model_from(src), &opts, &|_| None).unwrap();
+    let doc: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let cases = doc["usecases"].as_array().unwrap();
+    let case = |id: &str| cases.iter().find(|u| u["id"] == id).unwrap();
+    assert_eq!(case("Start")["kind"], "functions");
+    assert_eq!(case("Inspect")["kind"], "read-only");
+    assert_eq!(case("Report")["kind"], "unprinted");
+    assert_eq!(case("Report")["actions"][0]["unprinted"], skip.reason);
 }
 
 /// Every obligation has a name of its own, built from model identifiers: a declaration added
@@ -943,6 +1027,34 @@ forbidden(Order, status == pending, paid_at == present)
 fn functions_of(src: &str) -> DomainModel {
     let model = model_from(src);
     build(&model, Some(&CheckRun::DEFAULT), &|_| None).unwrap()
+}
+
+#[test]
+fn a_chosen_parent_key_is_one_input_shared_by_both_created_rows() {
+    let domain = functions_of(
+        r#"
+entity Rec "Record" { id: String(36) @pk }
+entity Item "Item" { id: String(36) @pk  code: String }
+relate(Item, Rec, N:1)
+usecase Open "Open"
+creates(Open, Rec)
+creates(Open, Item)
+chooses(Open, Rec.id)
+"#,
+    );
+    let open = domain.fns.iter().find(|f| f.action == "Open").unwrap();
+    let chosen = open.inputs.iter().position(|i| i.name == "rec_id").unwrap();
+    assert_eq!(open.inputs.len(), 3);
+    assert_eq!(open.outputs.len(), 2);
+    for out in &open.outputs {
+        let ir::OutKind::Row { fields, .. } = &out.kind else {
+            panic!("Open creates both rows");
+        };
+        assert!(fields.iter().any(|(field, value)| {
+            field.ty == FieldType::Id("RecId".into())
+                && matches!(value, ir::Assigned::Input { input, .. } if *input == chosen)
+        }));
+    }
 }
 
 /// A column that no line of the model gives a value holds the same in every row, and is named
@@ -1347,6 +1459,38 @@ transitions(Publish, Case.publication, hidden -> shown)
     }
 }
 
+#[test]
+fn two_parent_roles_compare_their_keys_for_equality_and_inequality() {
+    let src = r#"
+entity Node "node" { id: String @pk }
+entity ParentEdge "edge" { id: String @pk  child_id: String  parent_id: String }
+relate(ParentEdge, Node, N:1).role(child).key(child_id)
+relate(ParentEdge, Node, N:1).role(parent).key(parent_id)
+usecase Open "open"
+creates(Open, Node)
+usecase Attach "attach"
+creates(Attach, ParentEdge)
+condition NotSelf "not self"
+holds(NotSelf, ParentEdge.child_id != ParentEdge.parent_id)
+applies_to(NotSelf, Attach)
+"#;
+    for op in ["!=", "=="] {
+        let domain = functions_of(&src.replace("!=", op));
+        let attach = domain
+            .fns
+            .iter()
+            .find(|f| f.action == "Attach")
+            .unwrap_or_else(|| panic!("{:?}", domain.skipped));
+        let expr = &attach.conditions[0].expr;
+        let same = match expr {
+            ir::Expr::Not(inner) if op == "!=" => inner.as_ref(),
+            _ if op == "==" => expr,
+            _ => panic!("expected negated equality: {expr:?}"),
+        };
+        assert!(matches!(same, ir::Expr::KeyEq { child, parent, .. } if child != parent));
+    }
+}
+
 /// A `.none` condition ranges over a list of the related entity's rows, an input, and keeps
 /// those the key links.
 #[test]
@@ -1452,6 +1596,43 @@ transitions(ParseOrderRow, Order.status, open -> done)
     assert!(
         ts.contains("export function parseOrderRow({ order }: Readonly<{ order: OrderOpen }>)"),
         "{ts}"
+    );
+}
+
+#[test]
+fn copying_from_a_created_row_is_not_a_nullability_mismatch() {
+    let domain = functions_of(
+        r#"
+entity Parent "Parent" { id: Int @pk  version: Int @default(1) }
+entity ChangeLog "Log" { id: Int @pk  version: Int }
+relate(ChangeLog, Parent, N:1)
+usecase Make "Make"
+creates(Make, Parent)
+usecase Change "Change"
+updates(Change, Parent)
+creates(Change, ChangeLog)
+chooses(Change, ChangeLog.version)
+sets(Change, Parent.version == ChangeLog.version)
+"#,
+    );
+    let reason = |domain: &DomainModel, action: &str| {
+        domain
+            .skipped
+            .iter()
+            .find(|s| s.action == action)
+            .unwrap_or_else(|| panic!("{action}: {:?}", domain.skipped))
+            .reason
+            .clone()
+    };
+    assert_eq!(
+        reason(&domain, "Change"),
+        "a copy from ChangeLog.version on a row created in the same step"
+    );
+    let nullable =
+        functions_of(&VOCAB_SRC.replace("flag: Bool @default(false)", "flag: Bool @null"));
+    assert_eq!(
+        reason(&nullable, "Annotate"),
+        "a copy between a column that holds null and one that does not"
     );
 }
 

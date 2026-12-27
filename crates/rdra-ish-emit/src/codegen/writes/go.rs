@@ -37,17 +37,28 @@ pub(in crate::codegen) fn print(domain: &DomainModel, out: &mut String) {
     for s in &m.stored {
         out.push_str(&format!("func ({}) isStoredRow() {{}}\n\n", s.row));
     }
-    out.push_str(&format!(
-        "// {stored_id} is the id of a row of any entity: its type names the entity.\ntype {stored_id} interface {{\n\tisStoredId()\n}}\n\n"
-    ));
-    let mut ids: Vec<&str> = m
-        .stored
+    let alias_target: std::collections::BTreeMap<_, _> = domain
+        .ids
         .iter()
-        .filter_map(|s| s.key.as_ref().map(|k| k.ty.as_str()))
+        .filter_map(|id| Some((id.name.as_str(), id.alias.as_deref()?)))
         .collect();
-    ids.dedup();
-    for id in ids {
-        out.push_str(&format!("func ({id}) isStoredId() {{}}\n\n"));
+    let identity = if alias_target.is_empty() {
+        "its type names the entity"
+    } else {
+        "use the Entity field to distinguish shared keys"
+    };
+    out.push_str(&format!(
+        "// {stored_id} is the id of a row of any entity: {identity}.\ntype {stored_id} interface {{\n\tisStoredId()\n}}\n\n"
+    ));
+    let mut seen = std::collections::BTreeSet::new();
+    for key in m.stored.iter().filter_map(|s| s.key.as_ref()) {
+        let target = alias_target
+            .get(key.ty.as_str())
+            .copied()
+            .unwrap_or(key.ty.as_str());
+        if seen.insert(target) {
+            out.push_str(&format!("func ({target}) isStoredId() {{}}\n\n"));
+        }
     }
 
     out.push_str(&format!(

@@ -242,6 +242,7 @@ fn close_types<'a>(
             if entities.contains(id.entity.as_str()) || names.contains(id.name.as_str()) {
                 entities.insert(&id.entity);
                 names.insert(&id.name);
+                names.extend(id.alias.as_deref());
                 names.extend(id.parts.iter().filter_map(|f| reference(&f.ty)));
             }
         }

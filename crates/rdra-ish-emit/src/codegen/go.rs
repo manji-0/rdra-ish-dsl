@@ -659,7 +659,11 @@ fn print_ids(domain: &DomainModel, out: &mut String) {
             )],
             "",
         ));
-        out.push_str(&format!("type {} {repr}\n\n", id.name));
+        if let Some(parent) = &id.alias {
+            out.push_str(&format!("type {} = {parent}\n\n", id.name));
+        } else {
+            out.push_str(&format!("type {} {repr}\n\n", id.name));
+        }
         if Scalar::PRELUDE.contains(&id.repr) {
             out.push_str(&format!(
                 "// Parse{0} returns v as a {0}, or an *InvalidValue when v is not {1}.\nfunc Parse{0}(v string) ({0}, error) {{\n\tif !{2}(v) {{\n\t\treturn \"\", &InvalidValue{{Type: {3}, Value: v}}\n\t}}\n\treturn {0}(v), nil\n}}\n\n",

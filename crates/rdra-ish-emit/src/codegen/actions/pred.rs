@@ -149,6 +149,10 @@ pub(super) fn atom(
         (Term::Now, time) => return time_atom(ts, time, flipped(ir_op(op)), rows, bind, quant),
         _ => {}
     }
+    let key_test = |same| match op {
+        TsCmp::Ne => Expr::Not(Box::new(same)),
+        _ => same,
+    };
     // A key between two rows: the child's key names the parent.
     let key = match (lhs, op, rhs) {
         (Term::Slot { var, at }, TsCmp::Eq | TsCmp::Ne, Term::Index(parent))
@@ -174,19 +178,15 @@ pub(super) fn atom(
         let (Some(child_field), Some(parent_field)) = (child_field, parent_field) else {
             return Err("a key on a column with no field".into());
         };
-        let same = Expr::KeyEq {
+        return Ok(key_test(Expr::KeyEq {
             child: c,
             child_field: child_field.clone(),
             parent: p,
             parent_field: parent_field.clone(),
-        };
-        return Ok(match op {
-            TsCmp::Ne => Expr::Not(Box::new(same)),
-            _ => same,
-        });
+        }));
     }
-    // The same row: two rows of one entity whose primary keys agree.
-    if let (Term::Index(a), TsCmp::Eq, Term::Index(b)) = (lhs, op, rhs) {
+    // Two roles of the same entity: compare their primary keys.
+    if let (Term::Index(a), TsCmp::Eq | TsCmp::Ne, Term::Index(b)) = (lhs, op, rhs) {
         let q = quant.as_deref().ok_or_else(unsupported)?;
         let quant_ref: &Option<&mut Quant<'_>> = quant;
         let (ra, _, rowa) = resolve(*a, rows, bind, quant_ref).ok_or_else(unsupported)?;
@@ -204,12 +204,12 @@ pub(super) fn atom(
         let (Some(fa), Some(fb)) = (field(&rowa), field(&rowb)) else {
             return Err("a key on a column with no field".into());
         };
-        return Ok(Expr::KeyEq {
+        return Ok(key_test(Expr::KeyEq {
             child: ra,
             child_field: fa,
             parent: rb,
             parent_field: fb,
-        });
+        }));
     }
     if let Some(e) = compare_atom(ts, lhs, op, rhs, rows, bind, quant)? {
         return Ok(e);
