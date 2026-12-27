@@ -1376,9 +1376,9 @@ impl Cx<'_> {
                 .replace("@REF", if self.asynchronous { "&D" } else { "&mut D" }),
         );
         let (reference, run) = if self.asynchronous {
-            ("&", format!("db.block_on(rdra_{check}_in(db))"))
+            ("&", "db.block_on(rdra_check_stores_in(db))")
         } else {
-            ("&mut ", format!("rdra_{check}_in(db)"))
+            ("&mut ", "rdra_check_stores_in(db)")
         };
         out.push_str(&doc(
             &[
@@ -1390,7 +1390,7 @@ impl Cx<'_> {
             "",
         ));
         out.push_str(&format!(
-            "pub fn {check}<D: {test_db}>(db: {reference}D) -> {VEC}<{STRING}> {{\n    conf_catch(|| {run}).unwrap_or_else(|why| ::std::vec![why])\n}}\n\nASYNC fn rdra_{check}_in<D: {test_db}>(db: {reference}D) -> {VEC}<{STRING}> {{\n    let mut wrong = {VEC}::new();\n    let mut rows = StoreSnapshot::default();\n    let samples: &[&[&str]] = &[\n"
+            "pub fn {check}<D: {test_db}>(db: {reference}D) -> {VEC}<{STRING}> {{\n    conf_catch(|| {run}).unwrap_or_else(|why| ::std::vec![why])\n}}\n\nASYNC fn rdra_check_stores_in<D: {test_db}>(db: {reference}D) -> {VEC}<{STRING}> {{\n    let mut wrong = {VEC}::new();\n    let mut rows = StoreSnapshot::default();\n    let samples: &[&[&str]] = &[\n"
         ));
         for e in &self.service.entities {
             for row in sample_rows(self.domain, e) {

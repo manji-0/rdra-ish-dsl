@@ -985,7 +985,7 @@ entity Sale "Sale" {
     lines(
         Dialect::Sqlite,
         &[
-            r#"AS (round(round("price" * "rate", 4) * 1.000000000000001, 2)) VIRTUAL"#,
+            r#"AS (round(CAST((CAST(round("price" * 100) AS INTEGER) * CAST(round("rate" * 100) AS INTEGER) + sign("price" * "rate") * 50) / 100 AS INTEGER) / 100.0, 2)) VIRTUAL"#,
             r#"AS (round("tax" * 2, 2)) VIRTUAL"#,
             r#"AS ("tax" = "price") VIRTUAL"#,
             r#"AS (round("price" - "paid", 8)) VIRTUAL"#,

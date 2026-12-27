@@ -824,6 +824,7 @@ function $confTry<T>(f: () => Promise<Result<T, unknown>>): Promise<Result<T, un
         }
     }
     p.push_str("async function $confPrepare(port: ConformancePort, call: readonly string[]): Promise<Result<Result<$ConfWrite, unknown>, string>> {\n");
+    let from = p.len();
     p.push_str("  const [action, ...values] = call;\n  switch (action) {\n");
     for (k, m) in port.methods.iter().enumerate() {
         p.push_str(&format!("    case {}: {{\n", string_literal(&m.action)));
@@ -885,6 +886,11 @@ function $confTry<T>(f: () => Promise<Result<T, unknown>>): Promise<Result<T, un
         ));
     }
     p.push_str("    default:\n      return { ok: false, error: `no use case ${action ?? \"\"} in this port` };\n  }\n}\n\n");
+    // No use case may take a value.
+    if !p[from..].contains("(values, ") {
+        let text = p[from..].replacen("[action, ...values]", "[action]", 1);
+        p.replace_range(from.., &text);
+    }
 
     p.push_str("function $confCommit(port: ConformancePort, w: $ConfWrite): Promise<Result<void, unknown>> {\n  const action = w.action;\n  switch (action) {\n");
     for m in &port.methods {

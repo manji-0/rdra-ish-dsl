@@ -217,17 +217,19 @@ fn a_store_that_swaps_columns_or_cuts_values_fails() {
     ]
     .map(|(a, b)| (plan, swap(plan, a, b)));
     let grid = line("Grid");
-    let keys = (grid, swap(grid, "left", "right"));
+    let keys = [("left", "right"), ("mid", "other")].map(|(a, b)| (grid, swap(grid, a, b)));
     let flat = line("Flat");
     let (cents, fraction) = ("AS INTEGER), ?)", "'000000', 1, 6)");
+    let levy = line("Levy");
     let cut = [
+        (levy, swap(levy, "price", "vat")),
         (
             flat,
             flat.replace(cents, "AS INTEGER), CAST(? AS INTEGER))"),
         ),
         (plan, plan.replacen(fraction, "'000000', 1, 0)", 1)),
     ];
-    for (line, broken) in swapped.into_iter().chain([keys]).chain(cut) {
+    for (line, broken) in swapped.into_iter().chain(keys).chain(cut) {
         assert_ne!(line, broken);
         let said = probe(&stores.replace(line, &broken));
         assert!(said.contains("store check fails"), "{broken}\n{said}");

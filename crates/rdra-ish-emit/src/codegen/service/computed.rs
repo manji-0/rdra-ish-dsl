@@ -1,6 +1,7 @@
 //! The values of `@derived` columns in the rows the store check stores. A generated store leaves
 //! such a column to the database, so the check compares what comes back with the value its
-//! expression has, as SQL reads it: a null operand makes the result null.
+//! expression has, as SQL reads it: a null operand makes the result null, and an amount is rounded
+//! to the scale of its column, half a unit away from zero.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -19,8 +20,8 @@ use crate::sql::{columns_read, MOST_DERIVED_DIGITS};
 const NULL: &str = "~";
 
 /// Puts into `row`, one text per column, the value of every column a database computes. `None`
-/// where one has more digits than its column keeps: what is stored there depends on how the
-/// database rounds.
+/// where a column does not hold its value: it has too many digits before the point, or after it
+/// where the column declares no scale.
 pub(super) fn compute(
     domain: &DomainModel,
     columns: &[Field],
@@ -157,6 +158,23 @@ impl Number {
         Self { units, scale }
     }
 
+    /// The number with at most `scale` decimal places, half a unit rounded away from zero.
+    fn rounded(self, scale: u32) -> Self {
+        let Some(places) = self.scale.checked_sub(scale).filter(|p| *p > 0) else {
+            return self;
+        };
+        // A number past the highest units stays one.
+        if [i128::MIN, i128::MAX].contains(&self.units) {
+            return self;
+        }
+        let unit = 10i128.saturating_pow(places);
+        let half = self.units.signum() * (unit / 2);
+        Self {
+            units: self.units.saturating_add(half) / unit,
+            scale,
+        }
+    }
+
     /// The value of an `Int` column, which PostgreSQL may keep in 32 bits.
     fn int(self) -> Option<i32> {
         self.stored(None, Some(0))?.parse().ok()
@@ -167,7 +185,7 @@ impl Number {
         if [i128::MIN, i128::MAX].contains(&self.units) {
             return None;
         }
-        let mut n = self;
+        let mut n = scale.map_or(self, |s| self.rounded(s));
         while n.scale > 0 && n.units % 10 == 0 {
             n.units /= 10;
             n.scale -= 1;
@@ -219,7 +237,15 @@ impl Row<'_> {
             if let Some(known) = self.derived.borrow().get(&at) {
                 return known.clone();
             }
-            let value = self.derived(expr);
+            let column = &self.columns[at];
+            let scale = match self.domain.scalar(&column.ty) {
+                Some(Scalar::Int) => Some(0),
+                _ => column.detail.scale,
+            };
+            let value = match (self.derived(expr), scale) {
+                (Some(Value::Number(n)), Some(scale)) => Some(Value::Number(n.rounded(scale))),
+                (value, _) => value,
+            };
             self.derived.borrow_mut().insert(at, value.clone());
             return value;
         }
@@ -329,7 +355,15 @@ mod tests {
         let times = |a: &str, b: &str| number(a).calculate(ArithOp::Mul, number(b));
         let stored = |n: Number| n.stored(Some(4), Some(2));
         assert_eq!(stored(times("0.50", "0.30")).as_deref(), Some("0.15"));
-        assert_eq!(stored(times("0.05", "0.03")), None, "a third decimal place");
+        assert_eq!(stored(times("0.05", "0.03")).as_deref(), Some("0"));
+        assert_eq!(stored(times("0.05", "0.1")).as_deref(), Some("0.01"));
+        assert_eq!(stored(times("-0.05", "0.1")).as_deref(), Some("-0.01"));
+        assert_eq!(times("1.5", "1").int(), Some(2));
+        assert_eq!(
+            stored(times("999.95", "0.1")),
+            None,
+            "a third digit once rounded"
+        );
         assert_eq!(stored(times("50", "2")), None, "a third digit");
         let less = number("0.05").calculate(ArithOp::Sub, number("1.1"));
         assert_eq!(stored(less).as_deref(), Some("-1.05"));

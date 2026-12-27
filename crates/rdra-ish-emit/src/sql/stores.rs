@@ -40,6 +40,9 @@ pub(crate) struct StoreColumn {
     /// The parameter `{}` rounded to the scale, where the column itself does not round what is
     /// written to it. It reads the parameter more than once.
     pub rounded: Option<String>,
+    /// Whether SQLite holds its values as texts of times with six digits of a second, which
+    /// [`Self::read`] cuts to those that count.
+    pub utc: bool,
     /// Whether every driver holds its values as they are: a number, a truth value or a text. For
     /// SQLite that is also a time, which the `sqlx` stores put in UTC before they bind it.
     pub plain: bool,
@@ -47,7 +50,7 @@ pub(crate) struct StoreColumn {
     /// text given, where two texts name one value: `1` and `1.00`, or one time in two zones.
     pub canonical: Option<String>,
     /// Its type in the tables of the tests, without a length or a scale: the tests store values
-    /// of their own.
+    /// of their own. A column the database computes keeps its scale, which rounds the value.
     pub bare: String,
     /// Whether the database numbers it.
     pub identity: bool,
@@ -59,7 +62,7 @@ pub(crate) struct StoreColumn {
 
 /// A time in UTC with six digits of a second, so that SQLite, which compares texts, finds two texts
 /// of one instant equal and sorts by time: `strftime` alone keeps three digits.
-const SQLITE_UTC: &str = "(SELECT coalesce(strftime('%Y-%m-%dT%H:%M:%S', substr(at, 1, instr(at || '.', '.') - 1) || zone) || '.' || substr(substr(at, instr(at || '.', '.') + 1) || '000000', 1, 6) || 'Z', given) FROM (SELECT given, zone, substr(given, 1, length(given) - length(zone)) AS at FROM (SELECT given, CASE WHEN given LIKE '%Z' THEN 'Z' ELSE substr(given, -6) END AS zone FROM (SELECT {} AS given))))";
+const SQLITE_UTC: &str = "(SELECT coalesce(strftime('%Y-%m-%dT%H:%M:%S', substr(at, 1, instr(at || '.', '.') - 1), shift) || '.' || substr(substr(at, instr(at || '.', '.') + 1) || '000000', 1, 6) || 'Z', given) FROM (SELECT given, CASE WHEN given LIKE '%Z' THEN substr(given, 1, length(given) - 1) ELSE substr(given, 1, length(given) - 6) END AS at, CASE WHEN given LIKE '%Z' THEN '+00:00' WHEN substr(given, -6, 1) = '-' THEN '+' || substr(given, -5) ELSE '-' || substr(given, -5) END AS shift FROM (SELECT {} AS given)))";
 
 impl StoreColumn {
     /// The column as a statement selects it, for a result column that keeps its name or has
@@ -196,6 +199,12 @@ impl Script<'_> {
             Some((bare, _)) if !declared.starts_with('"') => bare.replace("VARCHAR", "TEXT"),
             _ => declared.clone(),
         };
+        let computed =
+            (column.derived_expr.as_ref()).and_then(|e| self.computed_by(entity, column, e));
+        let bare = match column.detail.scale.filter(|_| pg && computed.is_some()) {
+            Some(scale) => format!("NUMERIC(1000, {scale})"),
+            None => bare,
+        };
         // The database rounds to the scale and checks the length: a cast to a VARCHAR would cut
         // the text without an error.
         let (read, write) = match (&column.col_type, pg) {
@@ -280,13 +289,13 @@ impl Script<'_> {
             read,
             write,
             rounded,
+            utc: !pg && column.col_type == ColumnType::DateTime,
             plain: matches!(
                 column.col_type,
                 ColumnType::Int | ColumnType::Bool | ColumnType::String
             ) || !pg && column.col_type == ColumnType::DateTime,
             bare,
-            computed: (column.derived_expr.as_ref())
-                .and_then(|e| self.computed_by(entity, column, e)),
+            computed,
             identity: pg && column.generated == Some(IdGeneration::Identity),
             length: column.detail.length,
         }

@@ -852,20 +852,29 @@ impl<'m> Script<'m> {
         let DerivedExpr::Arith(a) = expr else {
             return Some(sql);
         };
-        // The decimal places the exact result has, where every operand declares its own.
-        let places = |o: &ArithOperand| match o {
-            ArithOperand::Int(_) => Some(0),
+        // An operand as SQL, its decimal places where it declares them, and its digits before the
+        // point.
+        let operand = |o: &ArithOperand| match o {
+            ArithOperand::Int(n) => (
+                n.to_string(),
+                Some(0),
+                n.unsigned_abs().checked_ilog10().unwrap_or(0) + 1,
+            ),
             ArithOperand::Column(name) => {
-                let column = entity.columns.iter().find(|c| c.name == *name)?;
-                match (&column.col_type, column.detail.scale) {
-                    (ColumnType::Int, _) => Some(0),
-                    (_, None) if column.derived_expr.is_some() => Some(MOST_DERIVED_DIGITS),
-                    (_, scale) => scale,
-                }
+                let column = entity.columns.iter().find(|c| c.name == *name);
+                let (places, whole) = match column.map(|c| (&c.col_type, &c.detail)) {
+                    Some((ColumnType::Int, _)) => (Some(0), 10),
+                    Some((_, d)) => {
+                        let whole = d.precision.zip(d.scale).map(|(p, s)| p.saturating_sub(s));
+                        (d.scale, whole.unwrap_or(u32::MAX))
+                    }
+                    None => (None, u32::MAX),
+                };
+                (ident(name), places, whole)
             }
         };
-        let (lhs, rhs) = (places(&a.lhs), places(&a.rhs));
-        if self.dialect == Dialect::Postgres || (lhs, rhs) == (Some(0), Some(0)) {
+        let ((l, l_places, l_whole), (r, r_places, r_whole)) = (operand(&a.lhs), operand(&a.rhs));
+        if self.dialect == Dialect::Postgres || (l_places, r_places) == (Some(0), Some(0)) {
             return Some(sql);
         }
         let scale = match (&column.col_type, column.detail.scale) {
@@ -873,16 +882,36 @@ impl<'m> Script<'m> {
             (_, Some(scale)) => scale,
             _ => return Some(format!("round({sql}, {MOST_DERIVED_DIGITS})")),
         };
-        let exact = lhs.zip(rhs).map(|(l, r)| match a.op {
-            ArithOp::Mul => l + r,
-            ArithOp::Add | ArithOp::Sub => l.max(r),
-        });
-        // Half a unit goes away from zero, as in PostgreSQL. In binary it can be a little less than
-        // half: a part in 10^15 more puts it over, and no other amount of 14 digits.
+        // Half a unit goes away from zero, as in PostgreSQL. In binary fractions it can be a little
+        // less than half, so the amounts are counted in whole units of their last places.
+        let (op, exact) = match a.op {
+            ArithOp::Mul => ("*", l_places.zip(r_places).map(|(l, r)| (l, r, l + r))),
+            ArithOp::Add => ("+", l_places.zip(r_places).map(|(l, r)| aligned(l, r))),
+            ArithOp::Sub => ("-", l_places.zip(r_places).map(|(l, r)| aligned(l, r))),
+        };
         Some(match exact {
-            Some(exact) if exact <= scale => format!("round({sql}, {scale})"),
-            Some(exact) => format!("round(round({sql}, {exact}) * {OVER_HALF}, {scale})"),
-            None => format!("round(({sql}) * {OVER_HALF}, {scale})"),
+            Some((_, _, places)) if places <= scale => format!("round({sql}, {scale})"),
+            Some((l_at, r_at, places))
+                if places <= MOST_INTEGER_DIGITS
+                    && l_whole.saturating_add(l_at) <= MOST_INTEGER_DIGITS
+                    && r_whole.saturating_add(r_at) <= MOST_INTEGER_DIGITS =>
+            {
+                let units = |x: &str, at: u32| match at {
+                    0 => x.to_string(),
+                    _ => format!("CAST(round({x} * 1{:0<1$}) AS INTEGER)", "", at as usize),
+                };
+                let (l, r) = (units(&l, l_at), units(&r, r_at));
+                let unit = 10u64.pow(places - scale);
+                // A product past the integers of SQLite is a binary fraction again.
+                let whole = format!(
+                    "CAST(({l} {op} {r} + sign({sql}) * {}) / {unit} AS INTEGER)",
+                    unit / 2
+                );
+                format!("round({whole} / {}.0, {scale})", 10u64.pow(scale))
+            }
+            // Any other half gets a part in 10^15 more.
+            _ if a.op == ArithOp::Mul => format!("round(({sql}) * {OVER_HALF}, {scale})"),
+            _ => format!("round(round({sql}, {MOST_DERIVED_DIGITS}) * {OVER_HALF}, {scale})"),
         })
     }
 
@@ -969,6 +998,15 @@ impl<'m> Script<'m> {
 /// The digits after the point that SQLite keeps of a calculated amount whose column declares no
 /// scale: an amount below ten million has no error in them.
 pub(crate) const MOST_DERIVED_DIGITS: u32 = 8;
+
+/// The digits of a number that every 64-bit integer has room for.
+const MOST_INTEGER_DIGITS: u32 = 18;
+
+/// The places at which two operands of a sum with these places are added, and those of the sum.
+fn aligned(l: u32, r: u32) -> (u32, u32, u32) {
+    let places = l.max(r);
+    (places, places, places)
+}
 
 /// What puts half a unit that binary fractions make a little less over the half.
 const OVER_HALF: &str = "1.000000000000001";

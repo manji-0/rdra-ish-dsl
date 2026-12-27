@@ -503,6 +503,8 @@ impl EntityQueries<'_> {
     /// The column as the statement selects it.
     fn read(&self, c: &StoreColumn) -> String {
         match (self.wire, c.selected(self.wire)) {
+            // The rows of the stores have the texts that those of any other database have.
+            (Wire::Sqlx, _) if c.utc => format!("{} AS {}", c.read, c.name),
             (Wire::Sqlx, read) if read != c.name => format!("{read} AS {}", c.name),
             (_, read) => read.to_string(),
         }

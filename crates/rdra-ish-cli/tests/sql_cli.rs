@@ -230,7 +230,7 @@ fn a_calculated_amount_rounds_half_a_cent_up() {
     let model = dir.join("sale.rdra");
     std::fs::write(
         &model,
-        "entity Sale \"Sale\" {\n  id: Int @pk\n  price: Money(12, 2)\n  rate: Decimal(3, 2)\n  tax: Money(12, 2) @derived(price * rate)\n}\n",
+        "entity Sale \"Sale\" {\n  id: Int @pk\n  price: Money(15, 2)\n  rate: Decimal(6, 4)\n  fee: Money\n  bare: Money\n  tax: Money(15, 2) @derived(price * rate)\n  net: Money(15, 1) @derived(bare - fee)\n}\n",
     )
     .unwrap();
     let ddl = dir.join("sale.sql");
@@ -243,13 +243,16 @@ con.executescript(open(sys.argv[1], encoding="utf-8").read())
 random.seed(1)
 wrong, halves = 0, 0
 for i in range(20000):
-    price = Decimal(random.randrange(10 ** (3 + i % 8)) * (-1) ** i).scaleb(-2)
-    rate = Decimal(random.randrange(5, 300, 5)).scaleb(-2)
+    price = Decimal(random.randrange(10 ** (3 + i % 10)) * (-1) ** i).scaleb(-2)
+    rate = Decimal(random.randrange(5, 300, 5)).scaleb(-2) if i % 2 else Decimal(random.randrange(10**6)).scaleb(-4)
+    bare, fee = [Decimal(random.randrange(10**7)).scaleb(-2) for _ in range(2)]
     want = (price * rate).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    net = (bare - fee).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
     halves += abs(price * rate - want) == Decimal("0.005")
-    con.execute("INSERT INTO Sale (id, price, rate) VALUES (?, ?, ?)", (i, str(price), str(rate)))
-    got = con.execute("SELECT printf('%.2f', tax) FROM Sale WHERE id = ?", (i,)).fetchone()[0]
-    wrong += Decimal(got) != want
+    row = (i, str(price), str(rate), str(bare), str(fee))
+    con.execute("INSERT INTO Sale (id, price, rate, bare, fee) VALUES (?, ?, ?, ?, ?)", row)
+    got = con.execute("SELECT printf('%.2f', tax), printf('%.1f', net) FROM Sale WHERE id = ?", (i,)).fetchone()
+    wrong += [Decimal(g) for g in got] != [want, net]
 print(wrong, "wrong", halves > 500)
 "#;
     let out = python(script, &ddl);

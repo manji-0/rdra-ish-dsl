@@ -1114,11 +1114,22 @@ pub(super) fn sample_rows(domain: &DomainModel, entity: &EntityStore<'_>) -> Vec
         .flat_map(|(c, column)| flat(domain, column).into_iter().map(move |f| (c, f)))
         .collect();
     let wire = |c: usize| &entity.port.columns[c].wire;
+    // A store writes the text of an enum's value, which two enums may share.
+    let shares = |a: &FieldType, b: &FieldType| {
+        let of = |ty: &FieldType| match ty {
+            FieldType::Enum(name) => domain.enums.iter().find(|e| e.name == *name),
+            _ => None,
+        };
+        let (Some(a), Some(b)) = (of(a), of(b)) else {
+            return a == b;
+        };
+        (a.values.iter()).any(|v| b.values.iter().any(|w| v.wire == w.wire))
+    };
     let alike = |i: usize| {
         let (c, f) = &values[i];
         let mut others = values.iter().enumerate();
         Some(wire(*c)) != tag
-            && others.any(|(j, (d, g))| i != j && f.ty == g.ty && Some(wire(*d)) != tag)
+            && others.any(|(j, (d, g))| i != j && shares(&f.ty, &g.ty) && Some(wire(*d)) != tag)
     };
     let absent = |state: Option<&VariantDecl>, c: usize| {
         state.is_some_and(|s| s.always_null.iter().any(|f| f.wire == *wire(c)))
@@ -1151,6 +1162,7 @@ pub(super) fn sample_rows(domain: &DomainModel, entity: &EntityStore<'_>) -> Vec
     // The key columns hold the values `past` further on.
     let row = |k: usize, state: Option<&VariantDecl>, fill: Fill, past: usize| -> Vec<String> {
         let value = |c: usize, column: &Field| {
+            let shifted = past;
             let past = if key(c) { past } else { 0 };
             if let (Some(sum), Some(state)) = (entity.sum, state) {
                 if column.wire == sum.tag.wire {
@@ -1167,10 +1179,12 @@ pub(super) fn sample_rows(domain: &DomainModel, entity: &EntityStore<'_>) -> Vec
             let texts = parts.map(|(i, (_, f))| match fill {
                 Fill::Same { .. } => sample(domain, f, k + past, false),
                 Fill::Fine => sample(domain, f, k + past, true),
+                // Beside a key, a value of few moves as the key does, so the two stay apart or alike.
+                Fill::One { at } if at != i && of_few(i) => sample(domain, f, k + shifted, false),
                 Fill::One { at } if at != i => sample(domain, f, k + past, false),
                 // A number no other row has, for a unique index; and the next one where the type
                 // has too few values for that.
-                Fill::One { .. } if of_few(i) => sample(domain, f, k + 1 + past, false),
+                Fill::One { .. } if of_few(i) => sample(domain, f, k + 1 + shifted, false),
                 Fill::One { .. } => sample(domain, f, plan.len() + k, false),
                 Fill::Apart { rising } => {
                     let place = if rising { i } else { values.len() - i };

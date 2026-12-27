@@ -716,7 +716,7 @@ fn print_scalars(domain: &DomainModel, out: &mut String) {
     if !domain.ids.is_empty() {
         out.push_str("// ── Ids ──\n\n");
     }
-    for id in &domain.ids {
+    for (at, id) in domain.ids.iter().enumerate() {
         if !id.parts.is_empty() {
             print_key(id, out);
             continue;
@@ -742,8 +742,17 @@ fn print_scalars(domain: &DomainModel, out: &mut String) {
                 "Makes {} values: `is` tells whether a value is one, `parse` returns it or why it is not.",
                 id.name
             )));
+            // `parent` has no value yet where its entity is a later one.
+            let is = if domain.ids[at..].iter().any(|later| later.name == *parent) {
+                format!(
+                    "(value: unknown): value is {} => {parent}.is(value)",
+                    id.name
+                )
+            } else {
+                format!("{parent}.is")
+            };
             out.push_str(&format!(
-                "export const {0} = {{\n  is: {parent}.is,\n  parse: (value: unknown): Result<{0}, InvalidValue> =>\n    {parent}.is(value) ? {{ ok: true, value }} : $invalidValue({1}, \"{reason}\"),\n}} as const;\n\n",
+                "export const {0} = {{\n  is: {is},\n  parse: (value: unknown): Result<{0}, InvalidValue> =>\n    {parent}.is(value) ? {{ ok: true, value }} : $invalidValue({1}, \"{reason}\"),\n}} as const;\n\n",
                 id.name,
                 string_literal(&id.name),
             ));
