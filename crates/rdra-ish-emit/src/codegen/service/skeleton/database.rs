@@ -1297,7 +1297,7 @@ fn go_sql(sql: &str) -> String {
     }
 }
 
-fn go_list(doc: &str, name: &str, all: &[String]) -> String {
+pub(super) fn go_list(doc: &str, name: &str, all: &[String]) -> String {
     let all: String = all.iter().map(|s| format!("\t{},\n", go_sql(s))).collect();
     let list = if all.is_empty() {
         "[]string{}".to_string()

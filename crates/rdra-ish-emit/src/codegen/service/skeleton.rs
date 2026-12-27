@@ -6,11 +6,13 @@
 
 mod database;
 mod memory;
+mod sqlc;
 mod sqlx;
 mod statements;
 
 use std::collections::BTreeSet;
 
+pub use self::sqlc::TYPES as SQLC_TYPES;
 pub use self::sqlx::SQL_HEADER;
 
 use super::super::go;
@@ -34,6 +36,8 @@ pub struct SkeletonBinding {
     pub package: String,
     /// Go: the package of the skeletons.
     pub own_package: String,
+    /// Go: the import path of that package.
+    pub own_module: String,
     pub stores: Stores,
 }
 
@@ -50,6 +54,9 @@ pub enum Stores {
     /// Generated, over the same tables by `sqlx`, a file per statement, with a function for each
     /// read, whose statements are of [`Wire::Sqlx`]. Rust only.
     Sqlx(StoreTables, Vec<DeclaredRead>),
+    /// Generated, over the same tables by `sqlc`, with a function for each read, whose statements
+    /// are of [`Wire::Sqlc`]. Go only.
+    Sqlc(StoreTables, Vec<DeclaredRead>),
 }
 
 /// One file of the skeletons' directory.
@@ -137,6 +144,18 @@ pub fn skeletons(lang: Lang, domain: &DomainModel, binding: &SkeletonBinding) ->
                 Some(stores),
                 rust.sqlx_database(tables.dialect, harness, &about),
             )
+        }
+        Stores::Sqlc(tables, declared) => {
+            let go = Go { domain, binding };
+            let sqlc::Files {
+                sources,
+                stores,
+                reads: read,
+                database,
+            } = go.sqlc(&service, tables, declared, &about);
+            files.out.extend(sources);
+            reads = read;
+            (Some(stores), database)
         }
     };
     if let Some(text) = generated {
@@ -1070,6 +1089,7 @@ impl Go<'_> {
             module,
             package,
             own_package,
+            own_module: _,
             harness: _,
             stores: _,
         } = self.binding;

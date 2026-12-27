@@ -5,7 +5,8 @@
 //! TypeScript over SQLite needs only Node, so it runs in the test suite. The rest fetches the
 //! drivers that `fixtures/codegen/stores/` pins (npm, crates.io, the Go module proxy), so it runs
 //! only under `RDRA_STORE_DRIVERS=1`, and PostgreSQL only with a server in `TEST_DATABASE_URL`:
-//! CI's `sql-stores` job sets both. `stores = "sqlx"`, Rust's async stores, runs the same.
+//! CI's `sql-stores` job sets both. `stores = "sqlx"`, Rust's async stores, and `"sqlc"`, Go's,
+//! run the same.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -367,6 +368,86 @@ fn sqlx_passes_as_written(dialect: &str) {
     }
 }
 
+#[test]
+fn sqlc_sqlite_stores_pass_as_written() {
+    if drivers() && tools(&["sqlc"], CODEGEN) {
+        sqlc_passes_as_written("sqlite");
+    }
+}
+
+#[test]
+fn sqlc_postgres_stores_pass_as_written() {
+    if drivers() && tools(&["sqlc"], CODEGEN) {
+        std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL names a PostgreSQL server");
+        sqlc_passes_as_written("postgres");
+    }
+}
+
+/// The Go stores of `stores = "sqlc"` over the database `dialect`, with the code `sqlc` makes of
+/// their statements.
+fn sqlc_passes_as_written(dialect: &str) {
+    let fixtures = fixtures();
+    for model in (MODELS.iter().copied()).chain([
+        "typed_queries",
+        "reads",
+        "key_spellings",
+        "stores/sqlc/names",
+    ]) {
+        let dir = std::env::temp_dir()
+            .join(format!("rdra-ish-code-stores-{}", std::process::id()))
+            .join(format!("{}-sqlc-{dialect}", model.replace('/', "-")));
+        for d in ["model", ".git", "src/go/domain", "src/go/svc", "src/go/cmd"] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        let copy = |from: &str, to: &str| {
+            std::fs::copy(fixtures.join(from), dir.join(to)).unwrap();
+        };
+        copy(&format!("stores/{dialect}/go.mod"), "go.mod");
+        copy(&format!("stores/{dialect}/go.sum"), "go.sum");
+        copy(&format!("{model}.rdra"), "model/m.rdra");
+        let table = format!("stores = \"sqlc\"\ndialect = \"{dialect}\"\n");
+        std::fs::write(
+            dir.join("model/rdra.toml"),
+            format!("[model]\nname = \"m\"\n{GO}{table}conformance_states = 256\n"),
+        )
+        .unwrap();
+        let bin = env!("CARGO_BIN_EXE_rdra-ish");
+        let said = run(&dir, bin, &["codegen", "model", "--code"]);
+        assert!(said.contains("run `sqlc generate`"), "{said}");
+        run(&dir.join("src/go/svc"), "sqlc", &["generate"]);
+        let said = run(&dir, bin, &["codegen", "model", "--code"]);
+        assert!(!said.contains("run `sqlc generate`"), "{said}");
+        run(&dir, "go", &["vet", "./src/go/domain", "./src/go/svc/..."]);
+        assert_eq!(run(&dir, "gofmt", &["-l", "."]), "");
+        // Those traces name rows by numbers, which are no times.
+        if model != "key_spellings" {
+            check(&dir, 1);
+        }
+
+        let (program, expected) = match (model, dialect) {
+            ("skeletons/shop", _) => {
+                let pay = std::fs::read_to_string(fixtures.join("skeletons/go/pay.go")).unwrap();
+                let pay = pay.replace("example.com/shop/domain", "example.com/shop/src/go/domain");
+                std::fs::write(dir.join("src/go/svc/pay.go"), pay).unwrap();
+                ("main.go", SHOP)
+            }
+            ("races", "postgres") => ("postgres/races.go", RACES),
+            ("reads", _) => ("sqlc/reads.go", GO_READS),
+            ("key_spellings", _) => ("sqlc/keys.go", KEYS),
+            _ => continue,
+        };
+        copy(&format!("stores/{program}"), "src/go/cmd/main.go");
+        copy(&format!("stores/sqlc/{dialect}.go"), "src/go/cmd/handle.go");
+        assert_eq!(run(&dir, "gofmt", &["-l", "src/go/cmd"]), "");
+        export_schema(&dir, dialect);
+        let schema = format!("sqlc_{}", model.replace('/', "_"));
+        let (url, before) = database(&dir, dialect, &schema);
+        let driver = if dialect == "sqlite" { "sqlite" } else { "pgx" };
+        let args = ["run", "./src/go/cmd", driver, &url, &before];
+        assert_eq!(run(&dir, "go", &args), expected);
+    }
+}
+
 /// What the programs of the shop print.
 const SHOP: &str = "placed 1 2 3 4 5 6 7 8 9 10 11 12\n\
                     paid ok NotEnabled NotEnabled\n\
@@ -390,6 +471,16 @@ const READS: &str = "pages of 72 72 72\n\
                      MemberApiMemberQuery { team_id: TeamId(1), email: [REDACTED] }\n\
                      MemberApiMemberItem { mail: [REDACTED], limit: 1, joinedOn: Date(\"2026-12-02\"), limit_2: None, paid: None }\n\
                      18 parcels, 180.06\n";
+
+/// The same in Go, whose rows of `sqlc` keep a marked column from print too.
+const GO_READS: &str = "pages of 72 72 72\n\
+                        12 visits, 9.50 10.00 10.01\n\
+                        slots 9 8 7 6 5 4 3 2 1\n\
+                        no rank: 18\n\
+                        MemberApiMemberQuery{TeamId:1 Email:[REDACTED]}\n\
+                        MemberApiMemberItem{Mail:[REDACTED] Limit:1 JoinedOn:2026-12-02 Limit2:<nil> Paid:<nil>}\n\
+                        MemberApiMemberParams{TeamID:1 Email:[REDACTED]}\n\
+                        18 parcels, 180.06\n";
 
 /// What the programs of the races print.
 const RACES: &str = "first ok, second ok\n\

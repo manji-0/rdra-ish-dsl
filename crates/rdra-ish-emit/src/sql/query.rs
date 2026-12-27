@@ -27,6 +27,8 @@ pub enum Cardinality {
     Many,
     /// None: it is run for what it does.
     Exec,
+    /// None: the driver counts the rows it wrote.
+    Written,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -119,6 +121,9 @@ pub enum Wire {
     /// generated Rust holds as text: `sqlx` then needs no type of a further crate, and no trait
     /// on an enum of the generated code.
     Sqlx,
+    /// As [`Self::Native`], each parameter by the name `sqlc` gives its Go field, and in the forms
+    /// whose types `sqlc` infers.
+    Sqlc,
 }
 
 /// A statement being written: its parameters, in order.
@@ -147,9 +152,12 @@ impl QueryBuilder {
                 .find(|name| self.params.iter().all(|p| p.name != *name))
                 .expect("some number is free");
         }
+        let named = if param.nullable { "narg" } else { "arg" };
+        let named = format!("sqlc.{named}('{}')", param.name);
         self.params.push(param);
         let n = self.params.len();
         match (self.dialect, self.wire) {
+            (_, Wire::Sqlc) => named,
             (Dialect::Postgres, _) => format!("${n}"),
             // Each parameter of a store stands once in its statement, in order.
             (Dialect::Sqlite, Wire::Text) => "?".to_string(),

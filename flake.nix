@@ -243,6 +243,8 @@
             # Compile checks of `rdra-ish codegen` output (tests/codegen_builds.rs)
             pkgs.typescript
             pkgs.go
+            # The Go code of `stores = "sqlc"` (tests/codegen_stores.rs)
+            pkgs.sqlc
 
             # Lean proofs (proofs/lean). elan installs the toolchain
             # proofs/lean/lean-toolchain pins, on the first lake build.

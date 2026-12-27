@@ -1,6 +1,7 @@
 // Keys whose one value has several texts, beside a key of texts that are no numbers, where the
 // stores keep every id as text: `stores/keys.ts` finds each row by another text of its key. No
 // trace runs over them, since those name rows by numbers.
+
 // Its key is that of an entity declared after it.
 entity Detail "Detail" {
   rate_pct: Decimal(6, 2) @pk

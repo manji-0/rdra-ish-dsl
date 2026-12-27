@@ -278,7 +278,7 @@ impl Script<'_> {
                     }
                 })
                 .collect();
-            conds.push(keyset(&keys, self.dialect));
+            conds.push(keyset(&keys, self.dialect, wire));
         }
         let table = ident(entity.table_name());
         let mut sql = format!("SELECT {} FROM {table}", what.text());
@@ -288,12 +288,19 @@ impl Script<'_> {
         if !order.is_empty() {
             sql.push_str(&format!(" ORDER BY {}", what.sorted(&table, &order)));
         }
+        let rows = |b: &mut QueryBuilder, name: &str| {
+            let at = b.argument(name, ValueType::Count);
+            match (wire, self.dialect) {
+                // `sqlc` takes the number for an `int32` without the cast.
+                (Wire::Sqlc, Dialect::Postgres) => format!("{at}::bigint"),
+                _ => at,
+            }
+        };
         if query.page.is_some() {
-            sql.push_str(&format!(" LIMIT {}", b.argument("limit", ValueType::Count)));
+            sql.push_str(&format!(" LIMIT {}", rows(&mut b, "limit")));
         }
         if query.page == Some(Page::Offset) {
-            let offset = b.argument("offset", ValueType::Count);
-            sql.push_str(&format!(" OFFSET {offset}"));
+            sql.push_str(&format!(" OFFSET {}", rows(&mut b, "offset")));
         }
         let cardinality = match query.aggregate {
             Some(_) => Cardinality::One,
@@ -319,6 +326,22 @@ impl Script<'_> {
                     column: c.clone(),
                 };
                 let sum = format!("sum({})", ident(c));
+                if wire == Wire::Sqlc {
+                    let int = self.stored(entity, c).plain;
+                    // The types `sqlc` infers for a sum: it is a cast that lets one be null in
+                    // PostgreSQL, and a sum of integers is a float in SQLite.
+                    let sum = match (self.dialect, int) {
+                        (Dialect::Postgres, _) => format!("{sum}::numeric"),
+                        (Dialect::Sqlite, false) => sum,
+                        (Dialect::Sqlite, true) => {
+                            let summed = format!("count({})", ident(c));
+                            what.add("summed", summed, ValueType::Count, false);
+                            format!("CAST(COALESCE({sum}, 0) AS INTEGER)")
+                        }
+                    };
+                    what.add("sum", sum, ty, true);
+                    return what;
+                }
                 let sum = self.read_column(entity, c, wire).replace(&ident(c), &sum);
                 // Null for no rows.
                 what.add("sum", sum, ty, true);
@@ -456,11 +479,12 @@ impl Key {
 
 /// The rows after the last one of the previous page: a row comparison when the sort runs one way
 /// over columns that hold no null, else one disjunct per key.
-fn keyset(keys: &[Key], dialect: Dialect) -> String {
+fn keyset(keys: &[Key], dialect: Dialect, wire: Wire) -> String {
     if let [one] = keys {
         return one.past(dialect);
     }
-    if keys.iter().all(|k| k.desc == keys[0].desc && !k.nullable) {
+    let one_way = keys.iter().all(|k| k.desc == keys[0].desc && !k.nullable);
+    if one_way && wire != Wire::Sqlc {
         let list = |of: fn(&Key) -> &str| keys.iter().map(of).collect::<Vec<_>>().join(", ");
         return format!(
             "({}) {} ({})",
@@ -476,5 +500,15 @@ fn keyset(keys: &[Key], dialect: Dialect) -> String {
             all.join(" AND ")
         })
         .collect();
-    format!("({})", terms.join(" OR "))
+    let terms = format!("({})", terms.join(" OR "));
+    if one_way {
+        // `sqlc` gives each value of a row comparison the type of the first. The bound on the
+        // first column keeps the range an index scan starts at.
+        let Key {
+            column, last, desc, ..
+        } = &keys[0];
+        let bound = if *desc { "<=" } else { ">=" };
+        return format!("{column} {bound} {last} AND {terms}");
+    }
+    terms
 }
