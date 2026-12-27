@@ -201,7 +201,7 @@ spell the values they make up. The Verus crate keeps plain types. A model with n
 `codegen --code` writes and `check --code` keeps fresh. `check --code=build` builds it, also in a
 table with no `probe`. It is experimental. A DTO read from JSON has passed
 what the model says of each field: `String(n)` and `Decimal(p, s)`, the calendar of a date, the
-values of an `Enum`. A field the DTO lacks is refused. A field that `maps_field` ties to a key has the id type of
+values of an `Enum`. A field the DTO lacks is refused, and so is text with a NUL character, which PostgreSQL cannot hold. A field that `maps_field` ties to a key has the id type of
 the key, and a `@personal` or `@secret` field is `Sensitive`. No error holds the value of a marked field.
 
 | | TypeScript | Rust | Go |
@@ -209,7 +209,7 @@ the key, and a `@personal` or `@secret` field is `Sensitive`. No error holds the
 | Read | `CreateOrderRequest.parseJson(text)`, `CreateOrderRequest.parse(json)` | `serde_json::from_str::<CreateOrderRequest>(text)` | `json.Unmarshal(data, &request)` |
 | Write | `CreateOrderRequest.encode(value)` | `serde_json::to_string(&value)` | `json.Marshal(value.Wire())` |
 | An operation | `CreateOrderContract` | `create_order::{METHOD, PATH, Request, ..}` | `CreateOrderContract` |
-| Path parameters | `CreateOrderPathParams.parse(params)` | `create_order::PathParams` | `ReadCreateOrderPathParams(r.PathValue)` |
+| Path parameters | `CreateOrderPathParams.parse(params)` | `create_order::PathParams` | `ReadCreateOrderPathParams(r.PathValue)`, with an error |
 | One of several bodies | `CreateOrderContract.response.parse(json)` | the enum `create_order::Response` | `ParseCreateOrderResponseBody(data)` |
 | Needs | `allowImportingTsExtensions` in the tsconfig | `serde` with `derive` | Go 1.27, for `encoding/json/v2` |
 
