@@ -342,10 +342,18 @@ impl<'a> Trace<'a> {
         self.port.methods.iter().find(|m| m.action == *action)
     }
 
-    /// Whether the key of port entity `k` is over several columns: its rows are named by the
-    /// columns' values, not numbered.
+    /// Whether the key of port entity `k` is derived from its columns' values (a composite key or
+    /// a 1:1 shared primary key): its rows are named by those values, not numbered from the
+    /// entity's own id band.
     fn composite(&self, k: usize) -> bool {
-        self.port.entities[k].key.column().is_none()
+        let entity = &self.port.entities[k];
+        match entity.key.column() {
+            None => true,
+            Some(col) => self.model.foreign_keys().any(|(_, fk)| {
+                self.model.entities[fk.child].id == entity.entity
+                    && matches!(fk.columns.as_slice(), [(c, _)] if c == &col.wire)
+            }),
+        }
     }
 
     /// The ids of rows with a key over several columns that a state's lines name, by port entity:
@@ -793,7 +801,7 @@ impl<'a> Trace<'a> {
                 continue;
             };
             let slot = usize::from(params[p]);
-            let given = entity.key.column().is_some()
+            let given = !cx.key_resolves_parts(param.entity, entity)
                 && (names[param.entity.index()][slot].is_some() || !writes_number(f, p, entity));
             if param.role != ParamRole::New || given {
                 continue;
@@ -1249,6 +1257,7 @@ impl<'a> Trace<'a> {
         let id_wire = |o: &RowOut| {
             let e = action.params[o.param].entity;
             cx.port_entity(&ts.entity(e).id)
+                .filter(|port| !cx.is_shared_key(e, port))
                 .and_then(|port| port.key.column())
                 .map(|id| id.wire.as_str())
         };
@@ -1269,7 +1278,9 @@ impl<'a> Trace<'a> {
                 if !matches!(assigned, Assigned::Input { input: k, .. } if *k == i) {
                     continue;
                 }
-                if (port.key.column()).is_some_and(|id| target.wire == id.wire) {
+                if !cx.is_shared_key(e, port)
+                    && (port.key.column()).is_some_and(|id| target.wire == id.wire)
+                {
                     return match names[e.index()].get(slot).cloned().flatten() {
                         Some(n) if action.params[o.param].role == ParamRole::New => {
                             Pin::Reserved(e, n)
@@ -1356,7 +1367,11 @@ impl<'a> Trace<'a> {
                     .find(|s| here.get(ts, ts.entity(param.entity).exists, *s) == Value::ABSENT)
                     .and_then(|s| u8::try_from(s).ok())
             };
-            let Some(id) = entity.key.column() else {
+            let Some(id) = entity
+                .key
+                .column()
+                .filter(|_| !cx.is_shared_key(param.entity, entity))
+            else {
                 let bound: Vec<u8> = params.iter().map(|x| x.unwrap_or(0)).collect();
                 cx.rename = names.clone();
                 let at = (act, bound.as_slice(), p);

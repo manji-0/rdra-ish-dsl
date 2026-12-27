@@ -2478,3 +2478,178 @@ chooses(Issue, Lease.until)
     assert!(ts.contains("function $isDateTime("), "{ts}");
     assert!(ts.contains("function $isDate("), "{ts}");
 }
+
+/// Creating a 1:1 shared-PK entity together with a child that points to it reuses the existing
+/// ancestor's id for both rows instead of asking the caller for a separate id input.
+#[test]
+fn shared_pk_child_created_with_grandchild_reuses_ancestor_id() {
+    let src = r#"
+entity Organization "Organization" {
+  id: String @pk
+}
+entity OrgAccount "OrgAccount" {
+  id: String @pk
+}
+entity OrgStructure "OrgStructure" {
+  id: String @pk
+}
+entity OrgUnit "OrgUnit" {
+  id: String @pk
+  structure_id: String
+}
+relate(OrgAccount, Organization, 1:1).key(id)
+relate(OrgStructure, OrgAccount, 1:1).key(id)
+relate(OrgStructure, OrgUnit, 1:N).key(structure_id)
+
+usecase SyncOrg "SyncOrg"
+creates(SyncOrg, Organization)
+usecase CreateAccount "CreateAccount"
+creates(CreateAccount, OrgAccount)
+usecase CreateStructure "CreateStructure"
+creates(CreateStructure, OrgStructure)
+creates(CreateStructure, OrgUnit)
+"#;
+    let ts = generated_from(src, "shared_pk.rdra", Lang::TypeScript);
+    assert!(!ts.contains("orgStructureId"), "{ts}");
+    assert!(ts.contains("structure_id: parentOrgAccount.id"), "{ts}");
+
+    let rs = generated_from(src, "shared_pk.rdra", Lang::Rust);
+    assert!(!rs.contains("org_structure_id"), "{rs}");
+    assert!(rs.contains("structure_id: parent_org_account.id"), "{rs}");
+
+    let go = generated_from(src, "shared_pk.rdra", Lang::Go);
+    assert!(!go.contains("OrgStructureId:"), "{go}");
+    assert!(go.contains("StructureId: parentOrgAccount.Id"), "{go}");
+}
+
+/// Raising an event on a newly created 1:1 shared-PK row populates the event's id from the
+/// parent row instead of failing for lack of a caller id input.
+#[test]
+fn shared_pk_created_row_can_raise_event() {
+    let src = r#"
+entity Organization "Organization" {
+  id: String @pk
+}
+entity OrgAccount "OrgAccount" {
+  id: String @pk
+}
+relate(OrgAccount, Organization, 1:1).key(id)
+event AccountCreated "AccountCreated"
+usecase SyncOrg "SyncOrg"
+creates(SyncOrg, Organization)
+usecase CreateAccount "CreateAccount"
+creates(CreateAccount, OrgAccount)
+raises(CreateAccount, AccountCreated)
+usecase Notify "Notify"
+triggers(AccountCreated, Notify)
+updates(Notify, OrgAccount)
+"#;
+    let model = model_from(src);
+    let domain = build_with(&model, Some(&CheckRun::DEFAULT), true, &|_| None).expect("builds");
+    assert!(
+        domain.skipped.is_empty(),
+        "unexpected skipped use cases: {:?}",
+        domain.skipped
+    );
+    let ts = generated_from(src, "shared_pk_event.rdra", Lang::TypeScript);
+    assert!(ts.contains("function createAccount("), "{ts}");
+}
+
+/// Conformance traces and replay resolve chained 1:1 shared primary keys (and FKs pointing to
+/// them) to the root parent's key rather than synthetic per-entity slot ids.
+#[test]
+fn shared_pk_conformance_traces_and_replay_use_parent_key() {
+    let src = r#"
+entity Organization "Organization" {
+  id: String @pk
+}
+entity OrgAccount "OrgAccount" {
+  id: String @pk
+  status: Enum(active, suspended) @default(active)
+}
+entity OrgStructure "OrgStructure" {
+  id: String @pk
+  layout: Enum(flat, grouped) @default(flat)
+}
+entity OrgUnit "OrgUnit" {
+  id: String @pk
+  structure_id: String
+}
+relate(OrgAccount, Organization, 1:1).key(id)
+relate(OrgStructure, OrgAccount, 1:1).key(id)
+relate(OrgStructure, OrgUnit, 1:N).key(structure_id)
+
+usecase SyncOrg "SyncOrg"
+creates(SyncOrg, Organization)
+usecase CreateAccount "CreateAccount"
+creates(CreateAccount, OrgAccount)
+usecase SuspendAccount "SuspendAccount"
+transitions(SuspendAccount, OrgAccount.status, active -> suspended)
+usecase CreateStructure "CreateStructure"
+creates(CreateStructure, OrgStructure)
+creates(CreateStructure, OrgUnit)
+usecase DeleteStructure "DeleteStructure"
+deletes(DeleteStructure, OrgUnit)
+deletes(DeleteStructure, OrgStructure)
+"#;
+    let model = model_from(src);
+    let domain = build_with(&model, Some(&CheckRun::DEFAULT), true, &|_| None).expect("builds");
+    let traces = conformance::traces(
+        &model,
+        &domain,
+        &Bounds::STATES,
+        conformance::DEFAULT_STATES,
+        &[],
+    )
+    .expect("traces");
+    let org_id = traces
+        .text
+        .lines()
+        .find_map(|l| l.strip_prefix("Organization "))
+        .and_then(|rest| rest.split_whitespace().next())
+        .expect("Organization row in traces");
+    let acc_ids: Vec<&str> = traces
+        .text
+        .lines()
+        .filter_map(|l| l.strip_prefix("OrgAccount "))
+        .filter_map(|rest| rest.split_whitespace().next())
+        .collect();
+    assert!(!acc_ids.is_empty(), "{}", traces.text);
+    assert!(
+        acc_ids.iter().all(|id| *id == org_id),
+        "OrgAccount ids {acc_ids:?} did not match Organization id {org_id}\n{}",
+        traces.text
+    );
+    let struct_ids: Vec<&str> = traces
+        .text
+        .lines()
+        .filter_map(|l| l.strip_prefix("OrgStructure "))
+        .filter_map(|rest| rest.split_whitespace().next())
+        .collect();
+    assert!(!struct_ids.is_empty(), "{}", traces.text);
+    assert!(
+        struct_ids.iter().all(|id| *id == org_id),
+        "OrgStructure ids {struct_ids:?} did not match Organization id {org_id}\n{}",
+        traces.text
+    );
+    let unit_structure_ids: Vec<&str> = traces
+        .text
+        .lines()
+        .filter_map(|l| l.strip_prefix("OrgUnit "))
+        .filter_map(|rest| rest.split_whitespace().nth(1))
+        .collect();
+    assert!(!unit_structure_ids.is_empty(), "{}", traces.text);
+    assert!(
+        unit_structure_ids.iter().all(|id| *id == org_id),
+        "OrgUnit.structure_id values {unit_structure_ids:?} did not match Organization id {org_id}\n{}",
+        traces.text
+    );
+
+    let replayed = conformance::replay::replay(&model, &domain, &traces.text).expect("replay");
+    assert_eq!(
+        replayed.verdict,
+        conformance::replay::Verdict::Service,
+        "{}",
+        replayed.lines.join("\n")
+    );
+}

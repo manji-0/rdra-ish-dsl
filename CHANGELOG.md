@@ -100,6 +100,11 @@
 
 ### Fixed
 
+- `codegen` conformance traces, `replay`, and action lowering handle one-column `1:1` shared
+  primary keys (including chained `1:1` entities and children created in the same step as a `1:1`
+  parent). Previously, traces numbered `1:1` rows from the child's own id band instead of the
+  parent's key, causing `check --code=run` to disagree with generated stores on every created `1:1`
+  row, and creating a `1:1` parent together with a child emitted an unlinked caller id input.
 - `codegen` code of an entity whose one-column primary key is its parent's (`1:1`) compiles under
   `tsc --strict`: the child's id type is an alias of the parent's in TypeScript, Rust and Go. The
   two brands did not match before.

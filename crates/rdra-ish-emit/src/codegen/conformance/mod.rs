@@ -1347,9 +1347,34 @@ impl<'a> Cx<'a> {
 }
 
 impl<'a> Cx<'a> {
-    /// The text of the id of entity `e`'s row at `slot` in `state`: [`Cx::id`], or for a key
-    /// over several columns the text of each, joined by `,`.
+    /// Whether `port` has a one-column primary key owned by a parent entity (a 1:1 shared PK).
+    /// Its rows take the parent's key rather than an id from the entity's own band.
+    fn is_shared_key(&self, e: EntId, port: &PortEntity) -> bool {
+        port.key
+            .column()
+            .is_some_and(|field| owner_var(self.model, self.ts, e, &field.wire).is_some())
+    }
+
+    /// Whether `port`'s key is derived from its columns' values (composite key or 1:1 shared PK)
+    /// rather than numbered by slot from the entity's own band.
+    fn key_resolves_parts(&self, e: EntId, port: &PortEntity) -> bool {
+        port.key.column().is_none() || self.is_shared_key(e, port)
+    }
+
+    /// The text of the id of entity `e`'s row at `slot` in `state`: [`Cx::id`], or for a
+    /// composite or 1:1 shared key the text of its column(s), joined by `,`.
     fn key(&self, e: EntId, slot: usize, state: &StateSlice) -> String {
+        let mut seen = Vec::new();
+        self.key_rec(e, slot, state, &mut seen)
+    }
+
+    fn key_rec(
+        &self,
+        e: EntId,
+        slot: usize,
+        state: &StateSlice,
+        seen: &mut Vec<(EntId, usize)>,
+    ) -> String {
         let port = self.port_entity(&self.ts.entity(e).id);
         let named = self.rename.get(e.index()).and_then(|names| names.get(slot));
         if let Some(Some(name)) = named {
@@ -1360,25 +1385,44 @@ impl<'a> Cx<'a> {
                 return key.clone();
             }
         }
-        match port.map(|p| &p.key) {
-            Some(key) if key.column().is_none() => key
+        if seen.contains(&(e, slot)) {
+            return self.id(e, slot);
+        }
+        seen.push((e, slot));
+        let resolved = match port {
+            Some(port) if self.key_resolves_parts(e, port) => port
+                .key
                 .parts
                 .iter()
-                .map(|f| self.key_part(e, slot, f, state))
+                .map(|f| self.key_part_rec(e, slot, f, state, seen))
                 .collect::<Vec<_>>()
                 .join(","),
             _ => self.id(e, slot),
-        }
+        };
+        seen.pop();
+        resolved
     }
 
-    /// The value of `field`, a column of a key over several, in entity `e`'s row at `slot`:
-    /// what the state holds of a column the system tracks, else a value of the slot's own.
+    /// The value of `field`, a column of a composite or 1:1 shared key, in entity `e`'s row at
+    /// `slot`: what the state holds of a column the system tracks, else a value of the slot's own.
     fn key_part(&self, e: EntId, slot: usize, field: &Field, state: &StateSlice) -> String {
+        let mut seen = Vec::new();
+        self.key_part_rec(e, slot, field, state, &mut seen)
+    }
+
+    fn key_part_rec(
+        &self,
+        e: EntId,
+        slot: usize,
+        field: &Field,
+        state: &StateSlice,
+        seen: &mut Vec<(EntId, usize)>,
+    ) -> String {
         let owner = owner_var(self.model, self.ts, e, &field.wire);
         // A deleted row's mark or raise names it still: the traces have one parent to name.
         if let (Some(var), false) = (owner, state.is_present(self.ts, e, slot)) {
             if let VarKind::Owner { parent, .. } = &self.ts.var(var).kind {
-                return self.id(*parent, 0);
+                return self.key_rec(*parent, 0, state, seen);
             }
         }
         let tracked =
@@ -1389,7 +1433,7 @@ impl<'a> Cx<'a> {
             {
                 self.ids[e.index()].at(slot).to_string()
             }
-            _ => self.concrete(e, slot, field, false, state),
+            _ => self.concrete_rec(e, slot, field, false, state, seen),
         }
     }
 
@@ -1614,9 +1658,10 @@ impl<'a> Cx<'a> {
                     continue;
                 }
                 if port.key.has(&target.wire) {
-                    return Some(match port.key.column() {
-                        Some(_) => self.id(e, slot),
-                        None => self.key_part(e, slot, target, post),
+                    return Some(if self.key_resolves_parts(e, port) {
+                        self.key_part(e, slot, target, post)
+                    } else {
+                        self.id(e, slot)
                     });
                 }
                 return Some(self.concrete(e, slot, target, input.nullable, post));
@@ -1649,7 +1694,9 @@ impl<'a> Cx<'a> {
             let present = state.is_present(ts, param.entity, slot);
             match param.role {
                 ParamRole::New => match self.port_entity(&ts.entity(param.entity).id) {
-                    Some(port) if port.key.column().is_none() => taken(param.entity, slot),
+                    Some(port) if self.key_resolves_parts(param.entity, port) => {
+                        taken(param.entity, slot)
+                    }
                     _ => present,
                 },
                 ParamRole::Existing => {
@@ -1692,6 +1739,19 @@ impl<'a> Cx<'a> {
         nullable: bool,
         state: &StateSlice,
     ) -> String {
+        let mut seen = Vec::new();
+        self.concrete_rec(e, slot, field, nullable, state, &mut seen)
+    }
+
+    fn concrete_rec(
+        &self,
+        e: EntId,
+        slot: usize,
+        field: &Field,
+        nullable: bool,
+        state: &StateSlice,
+        seen: &mut Vec<(EntId, usize)>,
+    ) -> String {
         let ts = self.ts;
         let entity = &ts.entity(e).id;
         if let Some(var) = column_var(ts, entity, &field.wire) {
@@ -1721,7 +1781,7 @@ impl<'a> Cx<'a> {
                 unreachable!("an owner var")
             };
             return match ts.var(var).domain.slot(state.get(ts, var, slot)) {
-                Some(p) => self.id(parent, usize::from(p)),
+                Some(p) => self.key_rec(parent, usize::from(p), state, seen),
                 None => "~".to_string(),
             };
         }
@@ -1758,9 +1818,10 @@ impl<'a> Cx<'a> {
                         v.fields.iter().any(|f| f.wire == field.wire && !f.nullable)
                     });
                     let value = if p.key.has(&field.wire) {
-                        match p.key.column() {
-                            Some(_) => self.id(e, slot),
-                            None => self.key_part(e, slot, field, state),
+                        if self.key_resolves_parts(e, p) {
+                            self.key_part(e, slot, field, state)
+                        } else {
+                            self.id(e, slot)
                         }
                     } else {
                         let v = self.concrete(e, slot, field, field.nullable && !required, state);
@@ -2001,7 +2062,7 @@ impl<'a> Cx<'a> {
                     // that may hold again, so that a service takes it is no fault.
                     .filter(|s| {
                         self.port_entity(&ts.entity(p.entity).id)
-                            .is_none_or(|x| x.key.column().is_some())
+                            .is_none_or(|x| !self.key_resolves_parts(p.entity, x))
                             || state.get(ts, ts.entity(p.entity).exists, *s) == Value::ABSENT
                     })
                     .map(slot8)
@@ -2515,16 +2576,18 @@ impl<'a> Cx<'a> {
             let OutKind::Row { fields, .. } = &o.kind else {
                 return None;
             };
-            let port = self.port_entity(&self.ts.entity(action.params[o.param].entity).id)?;
+            let e = action.params[o.param].entity;
+            let port = self.port_entity(&self.ts.entity(e).id)?;
             fields
                 .iter()
                 .any(|(target, assigned)| {
                     port.key.has(&target.wire)
+                        && !self.is_shared_key(e, port)
                         && (port.key.column().is_some()
                             || matches!(target.ty, FieldType::Scalar(Scalar::Int | Scalar::String)))
                         && matches!(assigned, super::ir::Assigned::Input { input: k, .. } if *k == i)
                 })
-                .then(|| self.id(action.params[o.param].entity, usize::from(params[o.param])))
+                .then(|| self.id(e, usize::from(params[o.param])))
         })
     }
 
