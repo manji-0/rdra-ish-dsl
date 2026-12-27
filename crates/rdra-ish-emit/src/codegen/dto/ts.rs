@@ -10,7 +10,7 @@ use super::super::ir::{FieldType, Scalar};
 use super::super::string_literal as quoted;
 use super::super::ts::{doc, property as plain_property, COMPARE_DATE_TIMES, COMPARE_DECIMALS};
 use super::super::{CodegenError, Names};
-use super::{called, claim, refusal, too_long, DtoBinding};
+use super::{called, claim, refusal, too_long, validators, DtoBinding};
 
 pub(super) fn print(
     api: &ApiBoundaryModel,
@@ -43,8 +43,9 @@ pub(super) fn print(
 
     let mut out = header.to_string();
     out.push_str(&format!(
-        "\nimport * as domain from {};\n\n{INTERFACE}",
-        quoted(&binding.domain)
+        "\nimport * as domain from {};\n{}\n{INTERFACE}",
+        quoted(&binding.domain),
+        validators::imports(api)
     ));
     // An id of a DateTime key is text of another brand.
     let times = COMPARE_DATE_TIMES.replace(": DateTime", ": string");
@@ -478,7 +479,12 @@ fn types(f: &DtoField) -> (String, String) {
 /// The value has to meet `checks` as well: the field of each, why it refuses, and the condition it
 /// refuses on.
 /// The locals are `$0`, `$1` and so on: a name of the wire need not be one of TypeScript.
-fn parser(fields: &[(&str, String)], checks: &[(&str, String, String)], out: &mut String) {
+fn parser(
+    fields: &[(&str, String)],
+    checks: &[(&str, String, String)],
+    validator: Option<&DtoDecl>,
+    out: &mut String,
+) {
     let names: Vec<String> = fields.iter().map(|(name, _)| quoted(name)).collect();
     out.push_str(&format!(
         "(value) => {{\n    const object = $object(value, [{}]);\n    if (!object.ok) {{\n      return object;\n    }}\n",
@@ -509,10 +515,15 @@ fn parser(fields: &[(&str, String)], checks: &[(&str, String, String)], out: &mu
     if !checks.is_empty() {
         out.push_str("    if (object.value.issues.length > 0) {\n      return { ok: false, error: object.value.issues };\n    }\n");
     }
-    out.push_str(&format!(
-        "    return {{ ok: true, value: {} }};\n  }}",
-        object_literal(&values)
-    ));
+    let value = object_literal(&values);
+    match validator {
+        None => out.push_str(&format!("    return {{ ok: true, value: {value} }};\n  }}")),
+        Some(dto) => out.push_str(&format!(
+            "    const dto: {} = {value};\n    const issues = {}(dto);\n    return issues.length > 0 ? {{ ok: false, error: issues }} : {{ ok: true, value: dto }};\n  }}",
+            dto.name,
+            validators::function(dto)
+        )),
+    }
 }
 
 fn object_literal(members: &[String]) -> String {
@@ -573,7 +584,7 @@ fn print_dto(dto: &DtoDecl, out: &mut String) {
             )
         })
         .collect();
-    parser(&fields, &checks, out);
+    parser(&fields, &checks, dto.validated.then_some(dto), out);
     let arg = if dto.fields.is_empty() { "" } else { "value" };
     let members: Vec<String> = dto
         .fields
@@ -618,7 +629,7 @@ fn print_api(op: &ApiDecl, out: &mut String) {
         let fields: Vec<(&str, String)> = (op.path_params.iter())
             .map(|p| (p.as_str(), "$string".to_string()))
             .collect();
-        parser(&fields, &[], out);
+        parser(&fields, &[], None, out);
         out.push_str(");\n\n");
         name
     };

@@ -5,6 +5,7 @@
 //! Their text is read only for the mark of a function nobody has written and for the first line
 //! `codegen` gave them.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
@@ -212,6 +213,7 @@ pub(crate) fn dto_binding(
     match lang {
         Lang::TypeScript => Ok(DtoBinding {
             domain: super::ts::specifier(&dir(dto), domain),
+            package: super::ts::specifier(&dir(dto), dto),
             ..DtoBinding::default()
         }),
         Lang::Rust => {
@@ -299,9 +301,20 @@ pub(super) fn all(t: &Target<'_>) -> Vec<(PathBuf, Skeleton)> {
         .collect()
 }
 
-/// The skeletons: the files `codegen --code` writes once.
+/// The files `codegen --code` writes once: the skeletons, and the validators of DTOs.
 pub(super) fn once(t: &Target<'_>) -> Vec<(PathBuf, Skeleton)> {
-    all(t).into_iter().filter(|(_, s)| !s.generated).collect()
+    let mut files = all(t);
+    files.retain(|(_, s)| !s.generated);
+    if let Some(dir) = dto_dir(t) {
+        let validators = t.generated.validators.iter().cloned();
+        files.extend(validators.map(|s| (dir.join(&s.file), s)));
+    }
+    files
+}
+
+/// The directory of the DTOs' file, relative to rdra.toml: the validators are in it.
+fn dto_dir<'t>(t: &'t Target<'_>) -> Option<&'t Path> {
+    Some(t.target.dto.as_ref()?.parent().unwrap_or(Path::new("")))
 }
 
 /// The line of the coverage statement on the values functions: a trace holds the values of its
@@ -417,9 +430,10 @@ pub(super) fn generated(t: &Target<'_>) -> Vec<(PathBuf, String)> {
 /// missing (an error), not written yet (a warning; an error with `deny_incomplete`), and left
 /// over from an action or an entity the model no longer has (a warning).
 pub(super) fn check(t: &Target<'_>, deny_incomplete: bool) -> Result<Vec<CodeDiagnostic>> {
-    let Some(dir) = &t.target.skeletons else {
-        return Ok(Vec::new());
-    };
+    let dirs: BTreeSet<PathBuf> = (t.target.skeletons.as_deref().into_iter())
+        .chain(dto_dir(t))
+        .map(|dir| normalize(&t.path(dir)))
+        .collect();
     let files = once(t);
     let mark = unwritten_mark(t.request.lang);
     let (mut missing, mut unwritten, mut left_over) = (Vec::new(), Vec::new(), Vec::new());
@@ -436,12 +450,21 @@ pub(super) fn check(t: &Target<'_>, deny_incomplete: bool) -> Result<Vec<CodeDia
             unwritten.push(line);
         }
     }
-    let dir = t.path(dir);
-    if let Ok(entries) = std::fs::read_dir(&dir) {
+    let ext = match t.request.lang {
+        Lang::TypeScript => "ts",
+        Lang::Rust => "rs",
+        Lang::Go => "go",
+    };
+    for dir in &dirs {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            continue;
+        };
         for entry in entries.flatten() {
             let path = entry.path();
-            let known = (files.iter()).any(|(p, _)| Some(p.file_name()) == Some(path.file_name()));
-            if known || !path.is_file() {
+            let known = (files.iter()).any(|(p, _)| normalize(&t.path(p)) == path);
+            // Tables of two languages can share a directory.
+            let ours = path.extension().is_some_and(|e| e == ext);
+            if known || !ours || !path.is_file() {
                 continue;
             }
             let first = std::fs::read_to_string(&path).ok();
@@ -472,7 +495,7 @@ pub(super) fn check(t: &Target<'_>, deny_incomplete: bool) -> Result<Vec<CodeDia
         finding(
             "Missing",
             missing,
-            "the model needs and the directory lacks",
+            "the model or the table needs and the directory lacks",
             "run `rdra-ish codegen --code`, which writes the missing ones and changes no other",
             false,
         ),
@@ -491,9 +514,9 @@ pub(super) fn check(t: &Target<'_>, deny_incomplete: bool) -> Result<Vec<CodeDia
             "LeftOver",
             left_over,
             if t.target.stores.is_some() {
-                "for a use case or an entity the model no longer has, or a store that `stores` generates"
+                "for a use case, an entity or a DTO that the model no longer has or the table no longer names, or a store that `stores` generates"
             } else {
-                "for a use case or an entity the model no longer has"
+                "for a use case, an entity or a DTO that the model no longer has or the table no longer names"
             },
             "move what is still needed to the file of the new name, and delete the old one",
             true,

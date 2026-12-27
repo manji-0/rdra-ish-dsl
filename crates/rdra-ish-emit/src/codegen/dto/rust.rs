@@ -9,7 +9,7 @@ use super::super::ir::{FieldType, Scalar};
 use super::super::rust::{doc, fn_ident, ident, COMPARE_DECIMALS};
 use super::super::string_literal as quoted;
 use super::super::{snake, CodegenError, Names};
-use super::{called, claim, refusal, DtoBinding};
+use super::{called, claim, refusal, validators, DtoBinding};
 
 const STRING: &str = "::std::string::String";
 const OPTION: &str = "::core::option::Option";
@@ -40,6 +40,16 @@ pub(super) fn print(
     }
     let mut out = header.to_string();
     out.push_str("\n//! The DTOs of the model's APIs as `serde` reads and writes them, and the APIs' operations.\n\n");
+    for dto in api.dtos.iter().filter(|dto| dto.validated) {
+        let module = validators::stem(dto);
+        claim(
+            &mut names,
+            &format!("the validator of {}", dto.id),
+            [module.clone()],
+        )?;
+        // From this file's directory, whatever module it is.
+        out.push_str(&format!("#[path = \"{module}.rs\"]\nmod {module};\n\n"));
+    }
     if !api.dtos.is_empty() {
         out.push_str(ERROR);
     }
@@ -435,8 +445,16 @@ fn print_dto(dto: &DtoDecl, domain: &str, out: &mut String) {
         .iter()
         .map(|f| assign(f, read(f, domain)))
         .collect();
+    let done = if dto.validated {
+        format!("{}::validate(&dto).map(|()| dto)", validators::stem(dto))
+    } else {
+        format!("{RESULT}::Ok(dto)")
+    };
     let body = if dto.checks.is_empty() {
-        format!("        {RESULT}::Ok(Self {{\n{read}        }})\n")
+        match dto.validated {
+            false => format!("        {RESULT}::Ok(Self {{\n{read}        }})\n"),
+            true => format!("        let dto = Self {{\n{read}        }};\n        {done}\n"),
+        }
     } else {
         // Reading takes the texts out of `wire`.
         let checks: String = (dto.checks.iter())
@@ -450,13 +468,14 @@ fn print_dto(dto: &DtoDecl, domain: &str, out: &mut String) {
             })
             .collect();
         format!(
-            "        let checks = [\n{checks}        ];\n        let dto = Self {{\n{read}        }};\n        match checks.into_iter().find(|(holds, _)| !holds) {{\n            {OPTION}::Some((_, error)) => {RESULT}::Err(error),\n            {OPTION}::None => {RESULT}::Ok(dto),\n        }}\n"
+            "        let checks = [\n{checks}        ];\n        let dto = Self {{\n{read}        }};\n        match checks.into_iter().find(|(holds, _)| !holds) {{\n            {OPTION}::Some((_, error)) => {RESULT}::Err(error),\n            {OPTION}::None => {done},\n        }}\n"
         )
     };
-    let or = if dto.checks.is_empty() {
-        ""
-    } else {
-        ", or that breaks its check"
+    let or = match (dto.checks.is_empty(), dto.validated) {
+        (true, false) => "",
+        (false, false) => ", or that breaks its check",
+        (true, true) => ", or what its validator says",
+        (false, true) => ", or that breaks its check, or what its validator says",
     };
     out.push_str(&format!(
         "impl ::core::convert::TryFrom<{wire}> for {n} {{\n    type Error = DtoError;\n\n    /// The value of `wire`, or the first field that is not of its type{or}.\n    fn try_from({place}wire: {wire}) -> {RESULT}<Self, DtoError> {{\n{body}    }}\n}}\n\n"

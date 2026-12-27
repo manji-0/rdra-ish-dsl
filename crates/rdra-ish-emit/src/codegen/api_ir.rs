@@ -28,6 +28,26 @@ pub struct DtoDecl {
     pub fields: Vec<DtoField>,
     /// Its `@check`s, in field order.
     pub checks: Vec<DtoCheck>,
+    /// The service has a validator of its own for it (`[code.<lang>] validate`).
+    pub validated: bool,
+}
+
+impl ApiBoundaryModel {
+    /// Marks the DTOs of these ids as validated by the service too, or says which cannot be.
+    pub fn validate(&mut self, ids: &[String]) -> Result<(), String> {
+        for id in ids {
+            match self.dtos.iter_mut().find(|dto| dto.id == *id) {
+                None => return Err(format!("{id} is no DTO of the model")),
+                Some(dto) if dto.fields.is_empty() => {
+                    return Err(format!(
+                        "{id} has no field, so there is no value to validate"
+                    ))
+                }
+                Some(dto) => dto.validated = true,
+            }
+        }
+        Ok(())
+    }
 }
 
 /// A `@check` of a field, which a value whose fields are each right has to meet as well.
@@ -203,6 +223,7 @@ pub fn build(model: &SemanticModel, domain: &DomainModel) -> ApiBoundaryModel {
                 doc: record.doc.clone(),
                 fields,
                 checks: checks_of(model, dto),
+                validated: false,
             })
         })
         .collect();

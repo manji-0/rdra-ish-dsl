@@ -8,8 +8,10 @@
 mod go;
 mod rust;
 mod ts;
+mod validators;
 
 pub use go::GO_VERSION;
+pub use validators::validators;
 
 use super::api_ir::{ApiBoundaryModel, DtoField};
 use super::ir::{FieldType, Scalar};
@@ -23,7 +25,8 @@ pub struct DtoBinding {
     pub domain: String,
     /// Go: the name of the package at that path.
     pub domain_package: String,
-    /// The file's own package in Go, and its module in Rust.
+    /// The file's own package in Go, its module in Rust, and in TypeScript its import specifier
+    /// from its own directory (`./dto.ts`).
     pub package: String,
 }
 

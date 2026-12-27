@@ -58,7 +58,7 @@ const GOOD: &str = r#"{"customer_id":7,"coupon":"SPRING","note":"😀😀😀�
 
 /// `GOOD` with one text in it replaced, and whether it is a request. The field a refusal names is
 /// the one the replaced text is of; `""` for JSON that is no object.
-const CASES: [(&str, &str, Option<&str>); 60] = [
+const CASES: [(&str, &str, Option<&str>); 61] = [
     ("", "", None),
     (r#""note":"😀😀😀😀😀","#, "", None),
     (r#""😀😀😀😀😀""#, "null", None),

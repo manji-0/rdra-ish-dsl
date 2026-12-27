@@ -1,0 +1,188 @@
+# From Generated Code to a Production Service
+
+<!-- derived-from ./codegen.md -->
+<!-- constrained-by ./cli-reference.md#the-skeletons -->
+<!-- constrained-by ./cli-reference.md#generated-stores -->
+
+This guide is for a team that has generated a service from a model and wants to run it in
+production. It says where each further requirement goes, which part of the code each kind of file
+is for, and what still has to be tested by hand. [Code Generation](./codegen.md) describes the
+output itself.
+
+## Three owners
+
+| Owner | Files | How they change |
+|---|---|---|
+| The model | `.rdra`, `rdra.toml` | You edit them, and `check` and `verify` judge the edit |
+| `codegen` | `domain`, `harness`, `dto`, `stores`, the traces, the probe | `codegen --code` writes them again; `check --code` fails on a hand edit |
+| The service | The files whose first line says `Written once`, and everything you add: handlers, jobs, wiring | You edit them; `codegen` never does |
+
+Two rules follow:
+
+- **Never edit a generated file.** Change the model, or use one of the places below. A copy that
+  was edited can take no later change of the model.
+- **State a rule once, as near to the model as it can go.** A rule in the model reaches the types, the
+  checks, the database schema and the API specification. The same rule written by hand reaches one
+  place, and no check compares it with the model.
+
+## Where a requirement goes
+
+Take the first line that fits.
+
+| The requirement | Where it goes |
+|---|---|
+| A state, a transition, or a rule between columns or rows that must always hold | The model: `transitions`, `invariant`, `forbidden`, `holds`, `@unique` |
+| A condition on one value or between the fields of a DTO that the model can state | The model: the column's type, `@check` on the DTO's field |
+| Any other condition on a request that needs nothing but the request | A [validator](#validate-a-request) of the DTO |
+| Who may run a use case at all | The model (`performs`), and the capability your authentication issues |
+| Who may run it on this row; any other rule that needs a loaded row | [`allow`, or the values function](#decide-in-the-use-case) |
+| A total, a price, a time, a generated id | [The values function](#decide-in-the-use-case) |
+| A list or a search | [A declared read](./language-reference.md#query-shapes), or a query of your own on the same tables |
+| A mail, a webhook, a call to another service | [After the commit](#act-outside-the-transaction) |
+| Timing, logs, retries, isolation level, pool size | [`db`](#observe-and-tune), or the code that calls `execute<UseCase>` |
+| Routes, sessions, rate limits, body size | Your handler, outside the generated code |
+
+When a rule could go to the validator or to the model, prefer the model. When it could go to the
+validator or to the use case, ask what it reads: a validator sees the request alone.
+
+## Validate a request
+
+<!-- derived-from ./design/api-dto-codecs.md#a-services-own-validators -->
+
+The reader of a [DTO](./codegen.md#the-dtos-of-an-api) checks what the model says. For the rest, name
+the DTO in `validate`, now or a year from now:
+
+```toml
+[code.ts]
+domain = "../src/domain.ts"
+dto = "../src/api/dto.ts"
+validate = ["CreateOrderRequest"]
+```
+
+`codegen --code` then writes one file beside `dto`, once, with a function that refuses nothing. The
+file is yours:
+
+```ts
+// src/api/create_order_request_validator.ts
+export function validateCreateOrderRequest(value: CreateOrderRequest): readonly DtoIssue[] {
+  return value.note?.includes("http") ? [{ path: ["note"], message: "holds a link" }] : [];
+}
+```
+
+```rust
+// src/api/create_order_request_validator.rs
+pub(super) fn validate(value: &CreateOrderRequest) -> Result<(), DtoError> {
+    match &value.note {
+        Some(note) if note.contains("http") => Err(DtoError { field: "note", reason: "holds a link" }),
+        _ => Ok(()),
+    }
+}
+```
+
+```go
+// api/create_order_request_validator.go
+func validateCreateOrderRequest(value CreateOrderRequest) []DtoError {
+	if value.Note != nil && strings.Contains(*value.Note, "http") {
+		return []DtoError{{Field: "note", Reason: "holds a link"}}
+	}
+	return nil
+}
+```
+
+- The generated reader calls it, so no handler can forget to: `parse`, `parseJson`, a framework that
+  takes a Standard Schema, `serde`, and `encoding/json` all go through it.
+- It runs last. Every field has its type, and every check of the model holds.
+- It judges the value and does not change it. Trim or normalize text in the use case.
+- It reads no database, no clock and no caller. A rule such as "this address is not taken" is out of date
+  by the time the use case runs: put it in the model as `@unique`, or in the use case.
+- A reason goes to the client and to logs. Never put a value in one. A marked field is a `Sensitive`, so
+  reading it takes an `expose` that a review can find.
+- Validate several DTOs by the same rule through a plain function that each validator calls.
+- Writing a DTO does not call it.
+
+To stop using one, remove its name from `validate` and delete the file. `check --code` warns of a file that is
+left over (`CodeSkeletonLeftOver`), since nothing calls it any more.
+
+## Decide in the use case
+
+With [`skeletons`](./cli-reference.md#the-skeletons), `execute<UseCase>` loads the rows, runs the
+transition function and commits. It asks you in one place, in the transaction and after the rows are
+loaded:
+
+- **The values function**, where the model leaves a value open. Return the values, or an error of your
+  own to refuse the call.
+- **`allow`**, where it leaves none. Pass it to `execute<UseCase>`.
+
+Both see the rows as they are locked, so what you decide on is still true at the commit. A check in the
+handler, before `execute<UseCase>`, reads another transaction's rows.
+
+- Keep the arithmetic in a pure function that the values function calls, and test that function. No run
+  of `check --code` calls a values function: one that computes a wrong total passes.
+- Cause no effect outside the database there. The transaction can still fail, and in TypeScript and Go
+  `transaction` can run the function again after a deadlock.
+- An error of your own is a new variant of the call's error type, so the handler has to map it.
+
+## Act outside the transaction
+
+`execute<UseCase>` returns after the commit. What follows depends on what a lost message costs:
+
+- **It may be lost:** act when the result is ok. A crash between the commit and the call loses it.
+- **It may not:** model the message as an entity that the use case creates in the same transaction, with
+  a use case that a worker runs to mark it handled. The worker can send a message twice, so give the
+  receiver an id to drop the second by. An event (`raises`, `triggers`) alone is no queue: the model
+  keeps it raised for ever, while a real consumer takes the message once and can lose it.
+
+## Observe and tune
+
+`db` is yours, and `Db` is an interface, so a wrapper adds to every use case at once:
+
+```ts
+const timed = <E>(db: Db<E>, seen: (ms: number, ok: boolean) => void): Db<E> => ({
+  transaction: async (body) => {
+    const start = performance.now();
+    const out = await db.transaction(body);
+    seen(performance.now() - start, out.ok);
+    return out;
+  },
+});
+```
+
+- To name the use case in a log or a trace, wrap the call of `execute<UseCase>`: `Db` does not know
+  which one runs.
+- To add to one store, such as a line in an audit log, wrap the stores that `transaction` hands to its
+  body: `body({ ...stores, order: { ...stores.order, update } })`. `stores` itself is generated.
+- A column the model does not have, such as `updated_at`, belongs to the database: give it a default or a
+  trigger in your migration. The generated statements name their columns and leave it alone.
+- An index or a constraint that the model cannot state goes in your migration too. A write that breaks
+  it fails as `StoreFailed`, so map the ones a user can cause.
+- In Rust a deadlock (`40P01`) comes back as an error: retry the call where you wrap it.
+
+## Before production
+
+`check --code=run` shows that the service moves its rows as the model does, within the bounds it prints.
+The rest is yours. Go through this list, and keep what you find as tests of the service:
+
+1. **Ceilings.** Set `[code.ceilings]`. Without it a counter stops at the top of the checked range, 5.
+2. **Obligations.** Give each an owner, and check that the owner keeps it
+   ([Obligations](./codegen.md#obligations)).
+3. **Values functions and validators.** Test each with ordinary, boundary and refused input. Use
+   unequal numbers and more than one row: with a quantity of 1 a wrong total looks right.
+4. **The outside.** Start the service with its own entry point and migrations, and call it as a client
+   does: a good request, one the DTO refuses, one the model refuses, one by the wrong caller.
+5. **Reads.** Call each past its first page.
+6. **Concurrency.** Run the calls that compete for a row at the same time, against the database of
+   production. The traces run on one thread.
+7. **Migrations.** `export --kind sql` writes the schema of the model as it is now. How to get there from
+   the tables you have, and what to do with their rows, is yours. An old row that breaks a new rule is
+   refused when it is loaded.
+8. **Personal data.** Search for `expose`, and for logs of a row (TypeScript prints its values).
+9. **CI.** Run `check --code` on every change, and `check --code=run` against a test database.
+
+## When the model changes
+
+1. Edit the model, and run `check` and `verify`.
+2. Run `codegen --code`. It rewrites the generated files, adds the missing files of yours, and leaves the
+   others alone.
+3. Build. What you wrote against a type that changed no longer compiles, and that is the list of what to
+   change. A rule that moved into the model can now leave your validator.
+4. Run `check --code=run` and the tests of the service.
