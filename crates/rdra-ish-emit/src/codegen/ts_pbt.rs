@@ -1215,6 +1215,9 @@ fn print_abstract(domain: &DomainModel, port: &PortDecl, out: &mut String) {
                 "The store with every column of its rows, also those the traces do not compare: as the model",
             ),
     );
+    if out.contains("$confDecimal(") {
+        out.push_str(super::ts_port::CONF_DECIMAL);
+    }
     out.push_str("function $abstract(s: d.StoreSnapshot): string[] {\n  return [...new Set($confAbstract(s))].sort();\n}\n\n");
 }
 
@@ -1223,7 +1226,7 @@ const PRELUDE: &str = r#"declare const process: {
   exitCode: number | undefined;
   env: { readonly [name: string]: string | undefined };
   getBuiltinModule: ((id: "node:fs") => { createReadStream: (path: string) => unknown }) &
-    ((id: "node:readline") => { createInterface: (options: { input: unknown; crlfDelay: number }) => AsyncIterable<string> });
+    ((id: "node:readline") => { createInterface: (options: { input: unknown; crlfDelay: number }) => globalThis.AsyncIterable<string> });
 };
 declare const console: { log: (line: string) => void; error?: (line: string) => void } | undefined;
 

@@ -85,7 +85,7 @@ fn rdra_is_date(text: &str) -> bool {
 }
 
 /// Whether `text` is an ISO 8601 date and time with an offset:
-/// `YYYY-MM-DDTHH:MM:SS`, optionally `.` and digits, then `Z` or `+HH:MM` / `-HH:MM`.
+/// `YYYY-MM-DDTHH:MM`, optionally `:SS`, and then `.` and digits, then `Z` or `+HH:MM` / `-HH:MM`.
 fn rdra_is_date_time(text: &str) -> bool {
     let ::core::option::Option::Some((date, time)) = text.split_once('T') else {
         return false;
@@ -101,7 +101,7 @@ fn rdra_is_date_time(text: &str) -> bool {
         ::core::option::Option::Some((whole, fraction)) => {
             rdra_is_groups(whole, ':', &["23", "59", "59"]) && rdra_is_digits(fraction)
         }
-        ::core::option::Option::None => rdra_is_groups(clock, ':', &["23", "59", "59"]),
+        ::core::option::Option::None => rdra_is_groups(clock, ':', &["23", "59", "59"]) || rdra_is_groups(clock, ':', &["23", "59"]),
     };
     rdra_is_date(date) && clock_ok && zone_ok
 }
@@ -374,7 +374,7 @@ fn rdra_instant(text: &str) -> (i64, &str) {
     let num = |from: usize, to: usize| -> i64 {
         text.get(from..to).and_then(|t| t.parse().ok()).unwrap_or(0)
     };
-    let zone = text.get(19..).and_then(|t| t.find(['Z', '+', '-'])).map_or(text.len(), |i| i + 19);
+    let zone = text.get(16..).and_then(|t| t.find(['Z', '+', '-'])).map_or(text.len(), |i| i + 16);
     let fraction = text.get(20..zone).unwrap_or("").trim_end_matches('0');
     let minutes = num(zone + 1, zone + 3) * 60 + num(zone + 4, zone + 6);
     let offset = if text.get(zone..).is_some_and(|t| t.starts_with('-')) { -minutes } else { minutes };
@@ -382,7 +382,9 @@ fn rdra_instant(text: &str) -> (i64, &str) {
     let month = (num(5, 7) + 9) % 12;
     let year = num(0, 4) + 400 - i64::from(month >= 10);
     let days = 365 * year + year / 4 - year / 100 + year / 400 + (153 * month + 2) / 5 + num(8, 10);
-    (((days * 24 + num(11, 13)) * 60 + num(14, 16) - offset) * 60 + num(17, 19), fraction)
+    // A time without seconds ends where they would start.
+    let second = if zone > 16 { num(17, 19) } else { 0 };
+    (((days * 24 + num(11, 13)) * 60 + num(14, 16) - offset) * 60 + second, fraction)
 }
 
 // ── Ids ──

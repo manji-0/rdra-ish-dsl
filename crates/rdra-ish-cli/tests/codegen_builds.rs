@@ -45,6 +45,7 @@ fn models() -> Vec<String> {
     models.push("crates/rdra-ish-cli/tests/fixtures/codegen/compare_columns.rdra".to_string());
     models.push("crates/rdra-ish-cli/tests/fixtures/codegen/compare_amounts.rdra".to_string());
     models.push("crates/rdra-ish-cli/tests/fixtures/codegen/compare_times.rdra".to_string());
+    models.push("crates/rdra-ish-cli/tests/fixtures/codegen/key_spellings.rdra".to_string());
     models.push("crates/rdra-ish-cli/tests/fixtures/codegen/quorum".to_string());
     models.push("crates/rdra-ish-cli/tests/fixtures/codegen/compare_keys".to_string());
     models.push("crates/rdra-ish-cli/tests/fixtures/codegen/same_columns".to_string());

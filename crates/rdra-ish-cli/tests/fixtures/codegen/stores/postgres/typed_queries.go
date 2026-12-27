@@ -96,9 +96,10 @@ func main() {
 					panic(fmt.Sprintf("%s: the column %s is named %s", q.SQL, c.Name, field.Name))
 				}
 				if c.Kind == "column" && field.TableOID != 0 {
-					nullable := text(`SELECT (NOT attnotnull)::text FROM pg_attribute WHERE attrelid = $1 AND attnum = $2`,
+					// The schema declares no NOT NULL on a column the database computes.
+					nullable := text(`SELECT CASE WHEN attgenerated <> '' THEN 'computed' ELSE (NOT attnotnull)::text END FROM pg_attribute WHERE attrelid = $1 AND attnum = $2`,
 						field.TableOID, field.TableAttributeNumber)
-					if nullable != fmt.Sprint(c.Nullable) {
+					if nullable != "computed" && nullable != fmt.Sprint(c.Nullable) {
 						panic(fmt.Sprintf("%s %s: nullable is %s in PostgreSQL", q.SQL, c.Name, nullable))
 					}
 				}

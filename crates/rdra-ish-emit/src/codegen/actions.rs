@@ -23,12 +23,13 @@ use super::ir::{
     EnumValue, EventDecl, Expr, Field, FieldType, FnDecl, FnInput, InputType, Lit, Operand,
     OutKind, RecordDecl, RowOut, RowParam, Scalar, Skipped, SumDecl, TimeOperand, VariantDecl,
 };
-use super::{snake, type_ident, CodegenError, Names};
+use super::{snake, type_ident, CodegenError, Lang, Names};
 
 mod alike;
 mod derived;
 mod dispatch;
 mod guards;
+mod input_names;
 mod lower;
 mod pred;
 mod unstated;
@@ -37,6 +38,7 @@ mod values;
 use dispatch::dispatchers;
 pub(super) use guards::reads_a_mark;
 use guards::{arm_conditions, fold_next, reads_only_created, NextRead};
+use input_names::InputNames;
 use lower::{function, ActionCx, ColumnArms, TagArms};
 pub(super) use pred::expr;
 use pred::{remap_lists, set_clock, Quant};
@@ -78,9 +80,11 @@ pub(super) fn add_functions(
     ts: &TransitionSystem,
     domain: &mut DomainModel,
     names: &mut Names,
+    lang: Option<Lang>,
     site: &dyn Fn(&LocatedSpan) -> Option<String>,
 ) -> Result<(), CodegenError> {
     let flows = collect_event_flows(model);
+    let snake = !matches!(lang, Some(Lang::TypeScript | Lang::Go));
     let raises_of = |uc| {
         flows
             .iter()
@@ -114,7 +118,8 @@ pub(super) fn add_functions(
                 .filter(|_| steps.is_none_or(|(i, k)| i == k))
                 .collect();
             match functions(
-                model, ts, domain, action, *uc, &declared, &raises, steps, &mut marks, names, site,
+                model, ts, domain, action, *uc, &declared, &raises, steps, &mut marks, names,
+                snake, site,
             ) {
                 Ok(list) if list.is_empty() => skipped.push(Skipped {
                     action: action.name.clone(),
@@ -322,6 +327,38 @@ fn functions(
     steps: Option<(u8, u8)>,
     marks: &mut Vec<super::ir::MarkDecl>,
     names: &Names,
+    snake: bool,
+    site: &dyn Fn(&LocatedSpan) -> Option<String>,
+) -> Result<Vec<FnDecl>, String> {
+    let lower = |inputs: &InputNames, marks: &mut Vec<super::ir::MarkDecl>| {
+        functions_with(
+            model, ts, domain, action, uc, declared, raises, steps, marks, names, inputs, site,
+        )
+    };
+    let inputs = InputNames::new(snake);
+    let mut left = marks.clone();
+    let plain = lower(&inputs, &mut left);
+    if let Some(apart) = inputs.apart() {
+        return lower(&apart, marks);
+    }
+    *marks = left;
+    plain
+}
+
+/// [`functions`], with the names of their inputs.
+#[allow(clippy::too_many_arguments)]
+fn functions_with(
+    model: &SemanticModel,
+    ts: &TransitionSystem,
+    domain: &DomainModel,
+    action: &Action,
+    uc: UseCaseKey,
+    declared: &BTreeMap<String, Declared<'_>>,
+    raises: &[String],
+    steps: Option<(u8, u8)>,
+    marks: &mut Vec<super::ir::MarkDecl>,
+    names: &Names,
+    inputs: &InputNames,
     site: &dyn Fn(&LocatedSpan) -> Option<String>,
 ) -> Result<Vec<FnDecl>, String> {
     printable_guards(action)?;
@@ -358,6 +395,7 @@ fn functions(
         usecase: &usecase.id,
         steps,
         clock,
+        names: inputs,
     };
     let build = |sources: &[Vec<Source<'_>>],
                  varies: &[bool],

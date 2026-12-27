@@ -3,7 +3,7 @@
 //! result and outcome with the interface `Committable`, and the helper `CommitWrites` over a
 //! `CommitStore`.
 
-use super::super::go::{key_of, struct_decl, Line};
+use super::super::go::{key_of, struct_decl, to_row, Line};
 use super::super::ir::{DomainModel, OutKind};
 use super::super::{string_literal, type_ident};
 use super::{items, model, name, Item};
@@ -152,7 +152,7 @@ pub(in crate::codegen) fn print(domain: &DomainModel, out: &mut String) {
                     let local = format!("row{}", rows.len());
                     let value = format!("r.{}", type_ident(&field));
                     let row = match s.domain {
-                        Some(ty) => format!("{ty}ToRow({value})"),
+                        Some(ty) => format!("{}({value})", to_row(domain, ty)),
                         None => value,
                     };
                     lets.push_str(&format!("\t{local} := {row}\n"));

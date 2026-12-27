@@ -1,6 +1,8 @@
 //! The SQL statements of the generated stores, the same in every language: a store prints each
 //! with its parameters, in the order the statement has them.
 
+use std::collections::BTreeSet;
+
 use super::super::super::ir::{DomainModel, Scalar};
 use super::super::{EntityStore, Service};
 use crate::codegen::snake;
@@ -93,7 +95,7 @@ pub(super) fn queries(
     service: &Service<'_>,
     wire: Wire,
 ) -> (Vec<String>, Vec<TypedQuery>) {
-    let own = Own::new(domain, service);
+    let own = Own::new(domain, service, tables);
     let mut out: Vec<TypedQuery> = (service.entities.iter())
         .flat_map(|e| statements(domain, tables, &own, e, wire).into_queries(e))
         .collect();
@@ -108,7 +110,14 @@ pub(super) struct Own {
     pub deleted: Option<usize>,
     pub marks: Option<usize>,
     pub events: Option<usize>,
+    /// Per `id_<n>` of the marks, the entities whose id has several texts for one value there.
+    mark_texts: Vec<Vec<Canonical>>,
+    /// The same per `id_<n>` of the events, by the event.
+    event_texts: Vec<Vec<Canonical>>,
 }
+
+/// An entity or an event, and [`StoreColumn::canonical`] of a column of its id.
+type Canonical = (String, String);
 
 /// The columns an id takes: one per column of its key.
 pub(super) fn id_width(domain: &DomainModel, ty: &str) -> usize {
@@ -116,7 +125,34 @@ pub(super) fn id_width(domain: &DomainModel, ty: &str) -> usize {
 }
 
 impl Own {
-    pub fn new(domain: &DomainModel, service: &Service<'_>) -> Self {
+    pub fn new(domain: &DomainModel, service: &Service<'_>, tables: &StoreTables) -> Self {
+        let canonical = |entity: &str| -> Vec<Option<String>> {
+            let e = (service.entities.iter()).find(|e| e.port.entity == entity);
+            let parts = e.iter().flat_map(|e| &e.port.key.parts);
+            parts
+                .map(|k| tables.tables[entity].columns[&k.wire].canonical.clone())
+                .collect()
+        };
+        let texts = |ids: Vec<(&str, Vec<Option<String>>)>| -> Vec<Vec<Canonical>> {
+            let width = ids.iter().map(|(_, id)| id.len()).max().unwrap_or(0);
+            let at = |i: usize| {
+                let of = ids.iter().filter_map(|(of, id)| {
+                    let text = id.get(i)?.clone()?;
+                    Some((of.to_string(), text))
+                });
+                of.collect::<BTreeSet<_>>().into_iter().collect()
+            };
+            (0..width).map(at).collect()
+        };
+        let marked = domain
+            .marks
+            .iter()
+            .map(|m| (m.entity.as_str(), canonical(&m.entity)));
+        let raised = domain.events.iter().map(|e| {
+            let ids = e.fields.iter().flat_map(|f| canonical(&f.entity));
+            (e.name.as_str(), ids.collect())
+        });
+        let (mark_texts, event_texts) = (texts(marked.collect()), texts(raised.collect()));
         let marks = domain.marks.iter().map(|m| id_width(domain, &m.id_ty));
         let events = domain.events.iter().map(|e| {
             let widths = e.fields.iter().map(|f| id_width(domain, &f.id_ty));
@@ -129,6 +165,8 @@ impl Own {
                 .max(),
             marks: marks.max(),
             events: events.max(),
+            mark_texts,
+            event_texts,
         }
     }
 
@@ -263,13 +301,45 @@ pub(super) fn run_statements(own: &Own, dialect: Dialect, wire: Wire) -> RunStat
         });
         bound.collect()
     };
-    let same = |b: &mut QueryBuilder, columns: &[String]| -> String {
+    // `of` is the column that says whose id it is.
+    let same = |b: &mut QueryBuilder, columns: &[String], of: &str, ids: &[Vec<Canonical>]| {
         let bound = texts(b, columns);
-        let same: Vec<String> = (columns.iter().zip(bound))
-            .map(|(c, at)| format!("{c} = {at}"))
-            .collect();
-        same.join(" AND ")
+        let first = columns.iter().take_while(|c| !c.starts_with("id_")).count();
+        let same = (columns.iter().zip(bound).enumerate()).map(|(i, (c, at))| {
+            let several = i.checked_sub(first).and_then(|i| ids.get(i));
+            let several = several.filter(|_| wire != Wire::Sqlc);
+            let Some(several) = several.filter(|s| !s.is_empty()) else {
+                return format!("{c} = {at}");
+            };
+            // `reylo` sees no column that gives the parameter a type.
+            let at = match wire {
+                Wire::Reylo => format!("{at}::text"),
+                _ => at,
+            };
+            // The parameter stands once in the statement.
+            let text = |value: &str| {
+                let of_each = several.iter().map(|(name, text)| {
+                    format!("WHEN {} THEN {}", literal(name), text.replace("{}", value))
+                });
+                let of_each = of_each.collect::<Vec<_>>().join(" ");
+                format!("CASE {of} {of_each} ELSE {value} END")
+            };
+            // PostgreSQL would put the parameter's value in every arm and calculate each one, also
+            // that of another entity, whose ids are numbers: it does not look into a subquery
+            // with an `OFFSET`.
+            let apart = match dialect {
+                Dialect::Postgres => " OFFSET 0",
+                _ => "",
+            };
+            format!(
+                "{} = (SELECT {} FROM (SELECT {at} AS v{apart}) AS given)",
+                text(c),
+                text("v")
+            )
+        });
+        same.collect::<Vec<_>>().join(" AND ")
     };
+    let same_mark = |b: &mut QueryBuilder| same(b, &mark, "entity", &own.mark_texts);
     let (step, bound_step) = match wire {
         Wire::Text => ("CAST(step AS TEXT)", ValueType::Text),
         Wire::Native | Wire::Sqlx | Wire::Sqlc | Wire::Reylo => ("step", ValueType::Int),
@@ -289,7 +359,7 @@ pub(super) fn run_statements(own: &Own, dialect: Dialect, wire: Wire) -> RunStat
     };
 
     let mut b = new();
-    let at = same(&mut b, &mark);
+    let at = same_mark(&mut b);
     let step_of = b.done(
         "rdra_run_mark_step".to_string(),
         Cardinality::Optional,
@@ -300,7 +370,7 @@ pub(super) fn run_statements(own: &Own, dialect: Dialect, wire: Wire) -> RunStat
         vec![result("step", &bound_step)],
     );
     let mut b = new();
-    let at = same(&mut b, &mark);
+    let at = same_mark(&mut b);
     let unmark = b.done(
         "rdra_run_mark_delete".to_string(),
         Cardinality::Exec,
@@ -355,7 +425,7 @@ pub(super) fn run_statements(own: &Own, dialect: Dialect, wire: Wire) -> RunStat
         Vec::new(),
     );
     let mut b = new();
-    let at = same(&mut b, &event);
+    let at = same(&mut b, &event, "event", &own.event_texts);
     let has = b.done(
         "rdra_event_has".to_string(),
         Cardinality::Optional,
@@ -449,6 +519,8 @@ impl EntityQueries<'_> {
     /// The column as the statement selects it.
     fn read(&self, c: &StoreColumn) -> String {
         match (self.wire, c.selected(self.wire)) {
+            // The rows of the stores have the texts that those of any other database have.
+            (Wire::Sqlx, _) if c.utc => format!("{} AS {}", c.read, c.name),
             (Wire::Sqlx | Wire::Reylo, read) if read != c.name => format!("{read} AS {}", c.name),
             (_, read) => read.to_string(),
         }
@@ -498,7 +570,10 @@ impl EntityQueries<'_> {
             ty: ValueType::Text,
             nullable: false,
         });
-        own_text(self.dialect, self.wire).replace("{}", &at)
+        // The code over `sqlc` writes one text for every text of a value.
+        let text = (self.key[i].canonical.as_deref()).filter(|_| self.wire != Wire::Sqlc);
+        text.unwrap_or(own_text(self.dialect, self.wire))
+            .replace("{}", &at)
     }
 
     /// ` AND "status" = $3`: the state the row must still be in, for an entity with states.
@@ -610,8 +685,9 @@ pub(super) fn statements(
         .collect();
 
     let mut b = q.query();
-    let names: Vec<&str> = q.all.iter().map(|c| c.name.as_str()).collect();
-    let values: Vec<String> = (q.all.iter().enumerate())
+    let written = || (q.all.iter().enumerate()).filter(|(_, c)| c.computed.is_none());
+    let names: Vec<&str> = written().map(|(_, c)| c.name.as_str()).collect();
+    let values: Vec<String> = written()
         .map(|(i, c)| match q.column(&mut b, i) {
             // A `SELECT` takes no type from the table it is inserted into.
             at if e.delete
@@ -704,7 +780,7 @@ pub(super) fn statements(
     let mut b = q.query();
     let mut set: Vec<String> = Vec::new();
     for (i, field) in e.port.columns.iter().enumerate() {
-        if !key.iter().any(|k| k.wire == field.wire) {
+        if q.all[i].computed.is_none() && !key.iter().any(|k| k.wire == field.wire) {
             set.push(format!("{} = {}", q.all[i].name, q.column(&mut b, i)));
         }
     }
@@ -901,12 +977,12 @@ pub(super) fn test_tables(tables: &StoreTables, service: &Service<'_>) -> Vec<St
         let mut lines: Vec<String> = (e.port.columns.iter())
             .map(|f| {
                 let c = &columns[&f.wire];
-                let identity = if c.identity {
-                    " GENERATED BY DEFAULT AS IDENTITY"
-                } else {
-                    ""
+                let generated = match &c.computed {
+                    Some(sql) => format!(" GENERATED ALWAYS AS ({sql}) STORED"),
+                    None if c.identity => " GENERATED BY DEFAULT AS IDENTITY".to_string(),
+                    None => String::new(),
                 };
-                format!("{} {}{identity}", c.name, c.bare)
+                format!("{} {}{generated}", c.name, c.bare)
             })
             .collect();
         let keys = e

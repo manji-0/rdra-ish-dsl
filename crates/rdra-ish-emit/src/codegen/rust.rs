@@ -245,7 +245,7 @@ fn rdra_is_date(text: &str) -> bool {{
 }}
 
 /// Whether `text` is an ISO 8601 date and time with an offset:
-/// `YYYY-MM-DDTHH:MM:SS`, optionally `.` and digits, then `Z` or `+HH:MM` / `-HH:MM`.
+/// `YYYY-MM-DDTHH:MM`, optionally `:SS`, and then `.` and digits, then `Z` or `+HH:MM` / `-HH:MM`.
 fn rdra_is_date_time(text: &str) -> bool {{
     let {OPTION}::Some((date, time)) = text.split_once('T') else {{
         return false;
@@ -261,7 +261,7 @@ fn rdra_is_date_time(text: &str) -> bool {{
         {OPTION}::Some((whole, fraction)) => {{
             rdra_is_groups(whole, ':', &["23", "59", "59"]) && rdra_is_digits(fraction)
         }}
-        {OPTION}::None => rdra_is_groups(clock, ':', &["23", "59", "59"]),
+        {OPTION}::None => rdra_is_groups(clock, ':', &["23", "59", "59"]) || rdra_is_groups(clock, ':', &["23", "59"]),
     }};
     rdra_is_date(date) && clock_ok && zone_ok
 }}
@@ -301,7 +301,7 @@ fn rdra_instant(text: &str) -> (i64, &str) {
     let num = |from: usize, to: usize| -> i64 {
         text.get(from..to).and_then(|t| t.parse().ok()).unwrap_or(0)
     };
-    let zone = text.get(19..).and_then(|t| t.find(['Z', '+', '-'])).map_or(text.len(), |i| i + 19);
+    let zone = text.get(16..).and_then(|t| t.find(['Z', '+', '-'])).map_or(text.len(), |i| i + 16);
     let fraction = text.get(20..zone).unwrap_or("").trim_end_matches('0');
     let minutes = num(zone + 1, zone + 3) * 60 + num(zone + 4, zone + 6);
     let offset = if text.get(zone..).is_some_and(|t| t.starts_with('-')) { -minutes } else { minutes };
@@ -309,7 +309,9 @@ fn rdra_instant(text: &str) -> (i64, &str) {
     let month = (num(5, 7) + 9) % 12;
     let year = num(0, 4) + 400 - i64::from(month >= 10);
     let days = 365 * year + year / 4 - year / 100 + year / 400 + (153 * month + 2) / 5 + num(8, 10);
-    (((days * 24 + num(11, 13)) * 60 + num(14, 16) - offset) * 60 + num(17, 19), fraction)
+    // A time without seconds ends where they would start.
+    let second = if zone > 16 { num(17, 19) } else { 0 };
+    (((days * 24 + num(11, 13)) * 60 + num(14, 16) - offset) * 60 + second, fraction)
 }
 
 "#;
@@ -1089,10 +1091,52 @@ pub(super) fn ident(name: &str) -> String {
     }
 }
 
-/// A function name: snake_case of the PascalCase name, escaped as [`ident`] escapes a field.
+/// A function name: snake_case of the PascalCase name, escaped as [`ident`] escapes a field, and
+/// with a trailing `_` where a private function of the module has it.
 pub(super) fn fn_ident(pascal: &str) -> String {
-    ident(&super::snake(pascal))
+    let name = super::snake(pascal);
+    if HELPERS.contains(&name.as_str()) {
+        return format!("{name}_");
+    }
+    ident(&name)
 }
+
+/// The private functions of the module that are not named after something of the model.
+pub(super) const HELPERS: [&str; 33] = [
+    "rdra_check_stores_in",
+    "rdra_commit_tx",
+    "conf_abstract",
+    "conf_block_on",
+    "conf_catch",
+    "conf_check_store",
+    "conf_commit",
+    "conf_compare",
+    "conf_count",
+    "conf_decimal",
+    "conf_message",
+    "conf_next",
+    "conf_parse",
+    "conf_prepare",
+    "conf_refused",
+    "conf_rows",
+    "conf_rows_text",
+    "conf_run",
+    "conf_seed_row",
+    "conf_stop",
+    "conf_stored",
+    "conf_why",
+    "rdra_compare_decimals",
+    "rdra_conformance",
+    "rdra_decimal",
+    "rdra_instant",
+    "rdra_is_date",
+    "rdra_is_date_time",
+    "rdra_is_decimal",
+    "rdra_is_digits",
+    "rdra_is_groups",
+    "rdra_pbt",
+    "rdra_scaled",
+];
 
 fn comment(line: &str) -> String {
     if line.is_empty() {
@@ -1666,7 +1710,7 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
                 clone_of(domain, &mark_id(domain, &m.ty))
             )
         }
-        super::ir::MarkSource::Lit { lit, ty } => lit_rust(lit, ty),
+        super::ir::MarkSource::Lit { lit, ty } => lit_rust(domain, lit, ty),
         super::ir::MarkSource::Key { .. } => unreachable!("a column of a key is no key"),
     };
     let source = |s: &super::ir::MarkSource| match s {
@@ -1781,7 +1825,7 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
                             }
                         }
                         Assigned::Lit { lit, wrap: w } => {
-                            let v = lit_rust(lit, &target.ty);
+                            let v = lit_rust(domain, lit, &target.ty);
                             wrap(rewrap(v, false, false, target.wrapped), *w)
                         }
                         Assigned::Input { input: i, wrap: w } => {
@@ -2046,18 +2090,25 @@ fn doc_block(lines: &[String], indent: &str) -> String {
 }
 
 /// A literal of the model, of the type `ty` of the field it is written to.
-fn lit_rust(lit: &super::ir::Lit, ty: &FieldType) -> String {
+fn lit_rust(domain: &DomainModel, lit: &super::ir::Lit, ty: &FieldType) -> String {
     match (lit, ty) {
         (super::ir::Lit::Enum { ty, value }, _) => {
             format!("{ty}::{}", variant_ident(&value.ident))
         }
         (super::ir::Lit::Bool(b), _) => b.to_string(),
-        // A number written to a text scalar: the module makes it directly, as its parser would.
-        (super::ir::Lit::Int(n), FieldType::Scalar(s @ (Scalar::Money | Scalar::Decimal))) => {
-            format!("{}({STRING}::from(\"{n}\"))", s.name())
+        (super::ir::Lit::Int(n), FieldType::Id(id)) => {
+            format!("{id}({})", number_rust(*n, domain.id_repr(id)))
         }
-        (super::ir::Lit::Int(n), FieldType::Id(id)) => format!("{id}({n})"),
+        (super::ir::Lit::Int(n), FieldType::Scalar(s)) => number_rust(*n, *s),
         (super::ir::Lit::Int(n), _) => n.to_string(),
+    }
+}
+
+/// The number `n` as a value of `ty`: the module makes a text scalar directly, as its parser would.
+fn number_rust(n: i64, ty: Scalar) -> String {
+    match ty {
+        Scalar::Money | Scalar::Decimal => format!("{}({STRING}::from(\"{n}\"))", ty.name()),
+        _ => n.to_string(),
     }
 }
 
@@ -2255,10 +2306,7 @@ fn expr(
             let at = |o: &Operand| match o {
                 Operand::Field { row: r, field } => (place(r, field), field.wrapped),
                 Operand::Input { input: i, .. } => input(*i),
-                Operand::Number { n, ty } => (
-                    lit_rust(&super::ir::Lit::Int(*n), &FieldType::Scalar(*ty)),
-                    false,
-                ),
+                Operand::Number { n, ty } => (number_rust(*n, *ty), false),
             };
             let ((l, l_wrapped), (r, r_wrapped)) = (at(left), at(right));
             let opt = |x: &str, wrapped: bool| option_ref(x, wrapped);

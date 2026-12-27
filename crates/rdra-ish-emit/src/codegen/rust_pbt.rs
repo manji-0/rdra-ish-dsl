@@ -78,6 +78,8 @@ pub fn generate(
         "The store as the traces spell a state: one line per row with the columns the model\n/// tracks,",
         "The store with every column of its rows, also those the traces do not compare: one line per row,\n///",
     ));
+    let printed = out.clone();
+    super::rust_port::print_decimal(&printed, &mut out);
     let composite: Vec<String> = composite_entities(port)
         .into_iter()
         .map(string_literal)

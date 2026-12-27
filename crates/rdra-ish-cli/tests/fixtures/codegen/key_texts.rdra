@@ -1,0 +1,125 @@
+// Keys that have several texts for one value, `1` and `1.00`, in what the stores keep by the text
+// of a key: deleted ids, run marks and raised events. A String key beside them, whose `1.00` is not
+// its `1`. Then keys of so few values that the rows a store is tried with share them.
+entity Rate "Rate" {
+  pct: Decimal(6, 2) @pk
+  status: Enum(open, paid, sent) @default(open) @end(sent)
+}
+entity Plain "Plain" {
+  amount: Money @pk
+  status: Enum(open, paid) @default(open)
+}
+entity Name "Name" {
+  code: String @pk
+  status: Enum(open, paid, sent) @default(open) @end(sent)
+}
+entity Cell "Cell" {
+  row: Decimal(6, 2) @pk
+  name: String @pk
+  v: Int
+}
+entity Log "Log" {
+  id: Int @pk
+}
+api RateApi "Rates"
+api PlainApi "Plains"
+api NameApi "Names"
+api LogApi "Logs"
+event PaidRate "Rate paid"
+event PaidName "Name paid"
+usecase AddRate "Add rate"
+usecase PayRate "Pay rate"
+usecase SendRate "Send rate"
+usecase DropRate "Drop rate"
+usecase AddPlain "Add plain"
+usecase PayPlain "Pay plain"
+usecase DropPlain "Drop plain"
+usecase AddName "Add name"
+usecase PayName "Pay name"
+usecase SendName "Send name"
+usecase AddCell "Add cell"
+usecase DropCell "Drop cell"
+creates(AddRate, Rate)
+invokes(PayRate, RateApi)
+updates(RateApi, Rate)
+transitions(PayRate, Rate.status, open -> paid)
+invokes(PayRate, LogApi)
+creates(LogApi, Log)
+raises(PayRate, PaidRate)
+triggers(PaidRate, SendRate)
+transitions(SendRate, Rate.status, paid -> sent)
+deletes(DropRate, Rate)
+creates(AddPlain, Plain)
+invokes(PayPlain, PlainApi)
+updates(PlainApi, Plain)
+transitions(PayPlain, Plain.status, open -> paid)
+invokes(PayPlain, LogApi)
+deletes(DropPlain, Plain)
+creates(AddName, Name)
+invokes(PayName, NameApi)
+updates(NameApi, Name)
+transitions(PayName, Name.status, open -> paid)
+invokes(PayName, LogApi)
+raises(PayName, PaidName)
+triggers(PaidName, SendName)
+transitions(SendName, Name.status, paid -> sent)
+creates(AddCell, Cell)
+deletes(DropCell, Cell)
+entity Country "Country" {
+  id: Int @pk
+  name: String
+}
+entity City "City" {
+  code: String(2) @pk
+  status: Enum(draft, open, closed) @default(draft)
+  name: String
+  kana: String
+  mayor: String
+  phone: String
+  mail: String
+  note: String
+  zip: String
+}
+relate(City, Country, N:1)
+usecase AddLand "AddLand"
+usecase DropLand "DropLand"
+usecase AddCity "AddCity"
+usecase OpenCity "OpenCity"
+usecase CloseCity "CloseCity"
+creates(AddLand, Country)
+creates(AddCity, City)
+deletes(DropLand, Country)
+transitions(OpenCity, City.status, draft -> open)
+transitions(CloseCity, City.status, open -> closed)
+condition NoCity "NoCity"
+holds(NoCity, Country).none(City)
+applies_to(NoCity, DropLand)
+entity Doc "Doc" {
+  code: String(1) @pk
+  a: String
+  b: String
+  c: Int
+  d: Int
+  e: Money
+  f: Money
+}
+usecase AddDoc "AddDoc"
+usecase EdDoc "EdDoc"
+usecase DelDoc "DelDoc"
+creates(AddDoc, Doc)
+updates(EdDoc, Doc)
+deletes(DelDoc, Doc)
+entity Pick "Pick" {
+  a: Enum(x, y) @pk(a, b)
+  b: Bool
+  n: Int
+  m: Int
+  o: Int
+  note: String
+}
+usecase AddP "AddP"
+usecase EdP "EdP"
+usecase DelP "DelP"
+creates(AddP, Pick)
+updates(EdP, Pick)
+deletes(DelP, Pick)

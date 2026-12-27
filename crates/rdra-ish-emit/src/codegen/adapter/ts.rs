@@ -366,7 +366,7 @@ fn print_conform(out: &mut String) {
  * its lines, called once per run (a file too large for one string: `readline` over
  * `createReadStream`).
  */
-export async function conform(adapter: ModelAdapter, traces: string | (() => AsyncIterable<string>)): Promise<AdResult<AdapterReport>> {{
+export async function conform(adapter: ModelAdapter, traces: string | (() => globalThis.AsyncIterable<string>)): Promise<AdResult<AdapterReport>> {{
   const report = await adPass(adapter, traces, false);
   if (!report.ok || adapter.prepare === undefined || adapter.commit === undefined) {{
     return report;
@@ -396,7 +396,7 @@ function adRefused(call: readonly string[], refusal: Refusal, how: string): stri
 }}
 
 /** One run of `traces`, with each call made by `adRun`. */
-async function adPass(adapter: ModelAdapter, traces: string | (() => AsyncIterable<string>), viaSplit: boolean): Promise<AdResult<AdapterReport>> {{
+async function adPass(adapter: ModelAdapter, traces: string | (() => globalThis.AsyncIterable<string>), viaSplit: boolean): Promise<AdResult<AdapterReport>> {{
   const how = viaSplit ? " through prepare and commit" : "";
   const stale: AdResult<never> = {{ ok: false, error: "not a traces file of this version: generate the adapter and the traces again" }};
   const states = new Map<string, string[]>();

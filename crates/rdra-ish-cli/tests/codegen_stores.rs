@@ -29,7 +29,7 @@ use output::text_slashed;
 mod tools;
 use tools::{found_or_skip, tools, CODEGEN};
 
-const MODELS: [&str; 11] = [
+const MODELS: [&str; 14] = [
     "skeletons/shop",
     "composite_key",
     "nullable_enum_bool",
@@ -41,6 +41,9 @@ const MODELS: [&str; 11] = [
     "decimals",
     "store_names",
     "helper_names",
+    "own_names",
+    "store_values",
+    "key_texts",
 ];
 
 const TS: &str = r#"
@@ -107,12 +110,14 @@ fn project(model: &str, stores: &str, languages: &[&str]) -> PathBuf {
         fixtures.join("stores"),
         fixtures.join("stores").join(stores),
     ] {
-        for file in std::fs::read_dir(from).unwrap().map(|f| f.unwrap().path()) {
+        // `memory` needs no driver.
+        let files = std::fs::read_dir(from).into_iter().flatten();
+        for file in files.map(|f| f.unwrap().path()) {
             let name = file.file_name().unwrap().to_str().unwrap();
             if file.is_file()
                 && !name.starts_with("main.")
                 && !name.starts_with("raw.")
-                && !["races.go", "typed_queries.go"].contains(&name)
+                && !["keys.ts", "races.go", "typed_queries.go"].contains(&name)
             {
                 std::fs::copy(&file, dir.join(name)).unwrap();
             }
@@ -147,11 +152,11 @@ fn check(dir: &Path, languages: usize) {
     assert_eq!(tried, languages, "{all}");
 }
 
-#[test]
-fn typescript_sqlite_stores_pass_as_written() {
+/// Whether TypeScript's stores over SQLite, which need only Node, can run here.
+fn node_sqlite() -> bool {
     let probe = ["-e", "require('node:sqlite')"];
-    if !tools(&["tsc", "node"], CODEGEN)
-        || !found_or_skip(
+    tools(&["tsc", "node"], CODEGEN)
+        && found_or_skip(
             Command::new("node")
                 .args(probe)
                 .output()
@@ -161,15 +166,103 @@ fn typescript_sqlite_stores_pass_as_written() {
             "node has no node:sqlite",
             CODEGEN,
         )
-    {
+}
+
+#[test]
+fn typescript_sqlite_stores_pass_as_written() {
+    if !node_sqlite() {
         return;
     }
-    for model in &MODELS[..3] {
+    for model in MODELS[..3].iter().chain(&MODELS[11..]) {
         let dir = project(model, "sqlite", &[TS]);
         let types = dir.join("node_modules/@types/node");
         std::fs::create_dir_all(&types).unwrap();
         std::fs::rename(dir.join("node_sqlite.d.ts"), types.join("index.d.ts")).unwrap();
         check(&dir, 1);
+    }
+}
+
+/// The check of the stores fails one that writes a column into another of its type, or a value
+/// without its last digits.
+#[test]
+fn a_store_that_swaps_columns_or_cuts_values_fails() {
+    if !node_sqlite() {
+        return;
+    }
+    let dir = project("store_values", "sqlite", &[TS]);
+    let file = dir.join("src/ts/svc/stores.ts");
+    let stores = std::fs::read_to_string(&file).unwrap();
+    let probe = |stores: &str| -> String {
+        std::fs::write(&file, stores).unwrap();
+        // `check --code=run` stops at a generated file that was edited.
+        let mut node = Command::new("node");
+        let out = node.current_dir(&dir).arg("src/ts/probe.ts").output();
+        let out = out.unwrap();
+        String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).into_owned()
+    };
+    let passed = probe(&stores);
+    assert!(!passed.contains("store check fails"), "{passed}");
+
+    let line = |table: &str| -> &str {
+        let insert = format!("INSERT INTO \"{table}\"");
+        stores.lines().find(|l| l.contains(&insert)).unwrap()
+    };
+    let plan = line("Plan");
+    let swap = |line: &str, a: &str, b: &str| -> String {
+        let [a, b] = [a, b].map(|c| format!("\"{c}\""));
+        let line = line.replacen(&a, "\"\"", 1).replacen(&b, &a, 1);
+        line.replacen("\"\"", &b, 1)
+    };
+    let swapped = [
+        ("low", "high"),
+        ("net", "gross"),
+        ("hot", "cold"),
+        ("cold", "dry"),
+        ("hot", "dry"),
+        ("opened_at", "closed_at"),
+        ("name", "memo"),
+    ]
+    .map(|(a, b)| (plan, swap(plan, a, b)));
+    let grid = line("Grid");
+    let keys = [("left", "right"), ("mid", "other")].map(|(a, b)| (grid, swap(grid, a, b)));
+    let flat = line("Flat");
+    let (cents, fraction) = ("AS INTEGER), ?)", "'000000', 1, 6)");
+    let levy = line("Levy");
+    let cut = [
+        (levy, swap(levy, "price", "vat")),
+        (
+            flat,
+            flat.replace(cents, "AS INTEGER), CAST(? AS INTEGER))"),
+        ),
+        (plan, plan.replacen(fraction, "'000000', 1, 0)", 1)),
+    ];
+    for (line, broken) in swapped.into_iter().chain(keys).chain(cut) {
+        assert_ne!(line, broken);
+        let said = probe(&stores.replace(line, &broken));
+        assert!(said.contains("store check fails"), "{broken}\n{said}");
+    }
+}
+
+/// A row is found by any text of its key, `1` or `1.00`, by each step of a use case and by the event
+/// one raises, and a text that is no number is a key too.
+#[test]
+fn stores_find_a_row_by_another_text_of_its_key() {
+    if !node_sqlite() {
+        return;
+    }
+    let postgres = drivers().then_some("postgres");
+    for stores in ["memory", "sqlite"].into_iter().chain(postgres) {
+        let dir = project("key_spellings", stores, &[TS]);
+        std::fs::copy(
+            fixtures().join("stores/keys.ts"),
+            dir.join("src/ts/keys.ts"),
+        )
+        .unwrap();
+        if stores == "postgres" {
+            run(&dir, "npm", &["ci", "--silent", "--prefer-offline"]);
+        }
+        let said = run(&dir, "node", &["--no-warnings", "src/ts/keys.ts"]);
+        assert_eq!(said, KEYS, "{stores}");
     }
 }
 
@@ -300,7 +393,12 @@ fn sqlc_postgres_stores_pass_as_written() {
 /// their statements.
 fn sqlc_passes_as_written(dialect: &str) {
     let fixtures = fixtures();
-    for model in (MODELS.iter().copied()).chain(["typed_queries", "reads", "stores/sqlc/names"]) {
+    for model in (MODELS.iter().copied()).chain([
+        "typed_queries",
+        "reads",
+        "key_spellings",
+        "stores/sqlc/names",
+    ]) {
         let dir = std::env::temp_dir()
             .join(format!("rdra-ish-code-stores-{}", std::process::id()))
             .join(format!("{}-sqlc-{dialect}", model.replace('/', "-")));
@@ -327,7 +425,10 @@ fn sqlc_passes_as_written(dialect: &str) {
         assert!(!said.contains("run `sqlc generate`"), "{said}");
         run(&dir, "go", &["vet", "./src/go/domain", "./src/go/svc/..."]);
         assert_eq!(run(&dir, "gofmt", &["-l", "."]), "");
-        check(&dir, 1);
+        // Those traces name rows by numbers, which are no times.
+        if model != "key_spellings" {
+            check(&dir, 1);
+        }
 
         let (program, expected) = match (model, dialect) {
             ("skeletons/shop", _) => {
@@ -338,6 +439,7 @@ fn sqlc_passes_as_written(dialect: &str) {
             }
             ("races", "postgres") => ("postgres/races.go", RACES),
             ("reads", _) => ("sqlc/reads.go", GO_READS),
+            ("key_spellings", _) => ("sqlc/keys.go", KEYS),
             _ => continue,
         };
         copy(&format!("stores/{program}"), "src/go/cmd/main.go");
@@ -398,6 +500,7 @@ fn reylo_passes_as_written(dialect: &str) {
         "typed_queries",
         "reads",
         "covered_types",
+        "key_spellings",
         "stores/sqlc/names",
         "stores/reylo/names",
     ];
@@ -438,7 +541,10 @@ fn reylo_passes_as_written(dialect: &str) {
             _ => url,
         };
         std::fs::write(dir.join(".reylo.yaml"), format!("direct_url: {url}\n")).unwrap();
-        check(&dir, 1);
+        // Those traces name rows by numbers, which are no times.
+        if model != "key_spellings" {
+            check(&dir, 1);
+        }
 
         let (program, expected) = match (model, dialect) {
             ("skeletons/shop", _) => {
@@ -447,6 +553,7 @@ fn reylo_passes_as_written(dialect: &str) {
             }
             ("races", "postgres") => ("reylo/races.ts", RACES),
             ("reads", _) => ("reylo/reads.ts", TS_READS),
+            ("key_spellings", _) => ("keys.ts", KEYS),
             _ => continue,
         };
         copy(&format!("stores/{program}"), "src/ts/main.ts");
@@ -463,6 +570,15 @@ const SHOP: &str = "placed 1 2 3 4 5 6 7 8 9 10 11 12\n\
                     paid ok NotEnabled NotEnabled\n\
                     NotFound\n\
                     paid at 2026-12-25T00:30:00.250Z\n";
+
+/// What the program of the keys prints: a second row of one key and a step run twice are refused.
+const KEYS: &str = "1: ok NotEnabled ok ok NotEnabled ok\n\
+                    -0.5: ok NotEnabled ok ok NotEnabled ok\n\
+                    2026-11-07T09:00Z: ok NotEnabled ok ok NotEnabled ok\n\
+                    2026-11-07T09:00:00.25Z: ok NotEnabled ok ok NotEnabled ok\n\
+                    1: ok ok ok ok\n\
+                    1.00: ok ok ok ok\n\
+                    tokyo: ok ok ok ok\n";
 
 /// What the program of the reads prints.
 const READS: &str = "pages of 72 72 72\n\

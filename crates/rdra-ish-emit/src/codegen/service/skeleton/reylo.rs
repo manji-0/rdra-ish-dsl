@@ -144,6 +144,17 @@ fn object(values: &[(String, String)]) -> String {
     }
 }
 
+/// The column `name` of the row at `row`, which holds `f`: a value, where the database computes one
+/// that is never null.
+fn column_at(row: &str, name: &str, f: &Field) -> String {
+    let at = ts_access(row, name);
+    if f.derived.is_some() && !f.nullable {
+        format!("present({at})")
+    } else {
+        at
+    }
+}
+
 impl TypeScript<'_> {
     /// `stores.ts`, and the files of `sql/`.
     pub(super) fn reylo_stores(
@@ -155,7 +166,7 @@ impl TypeScript<'_> {
         let over = Over {
             dialect: tables.dialect,
         };
-        let own = Own::new(domain, service);
+        let own = Own::new(domain, service, tables);
         let mut entities: Vec<(&EntityStore<'_>, Statements)> = (service.entities.iter())
             .map(|e| (e, statements(domain, tables, &own, e, Wire::Reylo)))
             .collect();
@@ -224,6 +235,9 @@ impl TypeScript<'_> {
                 &lists.empty,
             ));
         }
+        if body.contains("present(") {
+            out.push_str(REYLO_PRESENT);
+        }
         out.push_str(&body);
         out.push_str(&format!(
             "\n/** The stores of one transaction. */\nexport const stores = (tx: Tx): {}<DbError> => ({{\n{stores}}});\n",
@@ -257,7 +271,7 @@ impl TypeScript<'_> {
             .collect();
         let values: String = (columns[..taken].iter())
             .map(|f| {
-                let value = self.reylo_value(&ts_access("row", &f.wire), &f.ty, f.nullable);
+                let value = self.reylo_value(&column_at("row", &f.wire, f), &f.ty, f.nullable);
                 format!("  {}: {value},\n", ts::property(&f.wire))
             })
             .collect();
@@ -279,10 +293,11 @@ impl TypeScript<'_> {
             Scalar::Bool => "boolean",
             _ => "string",
         };
-        // The text of an amount is null for a null, which `reylo` sees no column rule out.
+        // The text of an amount is null for a null, which `reylo` sees no column rule out, and a
+        // column the database computes has no `NOT NULL`.
         let text =
             over.dialect == Dialect::Sqlite && matches!(scalar, Scalar::Money | Scalar::Decimal);
-        ts::or_null(ty.to_string(), f.nullable || text)
+        ts::or_null(ty.to_string(), f.nullable || text || f.derived.is_some())
     }
 
     /// The value the database gave at `at` as the generated code's.
@@ -695,6 +710,16 @@ const wrote = (found: object | null): boolean => found !== null && rows(found).l
 const REYLO_INSTANT: &str = r#"
 /** A time as the database gives it, without the zeros its fraction of a second ends with. */
 export const instant = (at: string): string => at.replace(/(?:(\.\d*[1-9])|\.)0+Z$/, "$1Z");
+"#;
+
+pub(super) const REYLO_PRESENT: &str = r#"
+/** The value of a column that the database computes, and never as a null. */
+const present = <T>(value: T | null): T => {
+  if (value === null) {
+    throw new Error("a computed column is null, which the model rules out");
+  }
+  return value;
+};
 "#;
 
 const REYLO_UTC: &str = r#"

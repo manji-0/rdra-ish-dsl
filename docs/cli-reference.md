@@ -1160,7 +1160,12 @@ for their first line. It reports `CodeSkeletonMissing`, `CodeSkeletonUnwritten` 
 `CodeSkeletonLeftOver` ([Findings](#check---code)). At `run`, after the traces, the probe also tries each
 store by itself: it stores, reads, looks up, updates and deletes rows of the entity in the test
 database and compares. A pass prints `stores: each tried by itself`. The traces alone pass a
-lookup that loses rows no trace depends on.
+lookup that loses rows no trace depends on. The rows hold cents and times of day, and another value
+in each of two columns of one type, so a store that rounds a value or takes one column for the other
+fails. Decimal numbers are compared by value: `1` and `1.00` are one. A `@derived` column holds what
+its expression gives; one that reads the primary key is not compared where the store updates rows. A
+row that breaks a rule of the model is not tried, and so neither is a mistake
+that shows only in such a row.
 
 No run calls your values functions. A trace holds the values of its calls, so a function that
 adds to the stock where it should subtract passes. The coverage statement names them after the
@@ -1357,9 +1362,9 @@ if (page.ok && page.value.next !== null) {                                // nul
 - A second read of one entity by the same source has `_2` after its name (`2` in Go and TypeScript), in the order of the
   model.
 - `check --code=run` does not run the reads: test the ones you call.
-- SQLite holds a `DateTime` as text and compares it as text. The stores of `"sqlx"`, `"sqlc"` and `"reylo"` write each one
-  in UTC with six digits after the second (`2026-12-27T09:00:00.000000Z`), so a sort and a range go by the
-  time whatever the offset it was given with. SQL of your own that writes a `DateTime` has to use that form.
+- SQLite holds a `DateTime` as text and compares it as text. The generated stores write each one in UTC with
+  six digits after the second (`2026-12-27T09:00:00.000000Z`), so a key, a sort and a range go by the time
+  whatever the offset it was given with. SQL of your own that writes a `DateTime` has to use that form.
 - SQLite does not round an amount to the scale of its column. The stores of `"sqlx"`, `"sqlc"` and `"reylo"` do before
   they write it. Round an amount that SQL of your own writes: a page that begins after a finer one can skip
   a row or repeat one.
@@ -1397,8 +1402,12 @@ For every database:
   index at each statement: a use case that moves a unique value from one row to another fails where
   the row that takes it is written before the row that gives it up.
 - SQLite has no exact decimal type: a `Money` or `Decimal` of more than 15 digits is rounded.
-- An entity with a `@derived` column is refused, since the database computes it: write the stores of
-  that model by hand.
+- The database computes a `@derived` column, as `export --kind sql` declares it: the stores read it
+  and never write it. Where a function takes such a value from its caller, the row it returns holds
+  the caller's value until the row is read again. A column that reads `now` cannot be computed there,
+  so the stores write it. Refused are: a column without `@null` whose expression is null where a column
+  it reads is null (mark it `@null`), one that compares a `Date` with a `DateTime`, and for PostgreSQL one
+  that compares two inline `Enum`s, or a `DateTime(local)` with a `DateTime`, or reads over 1,000 columns through other `@derived` ones.
 - `check --code=run` uses a database of its own, which it empties. For SQLite it is in memory. For
   PostgreSQL set `TEST_DATABASE_URL`: the tests make temporary tables there, and touch no other table.
 
@@ -2105,7 +2114,8 @@ sample's script loads into SQLite and PostgreSQL 16.
   `@generated(uuid)` and `@default(uuid())` are `DEFAULT gen_random_uuid()::text` in PostgreSQL.
   What a dialect cannot compute (a UUID in SQLite, a ULID, `@on_update(now())`) is a comment.
 - **Columns.** No `@null` is `NOT NULL`. `@default(v)` is `DEFAULT v`. `@derived` is `GENERATED
-  ALWAYS AS (...)` (`STORED` in PostgreSQL, `VIRTUAL` in SQLite). `@label`, `@soft_delete`,
+  ALWAYS AS (...)` (`STORED` in PostgreSQL, `VIRTUAL` in SQLite), and SQLite rounds a calculated amount
+  to the scale of its column, or to 8 digits. `@label`, `@soft_delete`,
   `@history`, `@tenant`, `@personal`, `@secret`, and `@derived` are comments.
 - **Indexes.** `@index` / `@index(a, b)` is `CREATE INDEX "<Entity>_<columns>_idx"`. Each
   foreign key gets one unless the primary key, a unique set, an `@index`, or an `index(...)` of

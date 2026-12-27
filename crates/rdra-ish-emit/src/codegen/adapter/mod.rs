@@ -21,6 +21,7 @@ pub(super) mod go;
 pub(super) mod rust;
 pub(super) mod ts;
 
+use super::conformance::snapshot_field;
 use super::ir::{DomainModel, FieldType, PortArg, PortDecl, Scalar, Track};
 use super::{type_ident, CodegenError, Names};
 
@@ -103,6 +104,8 @@ pub(super) struct AdEntity {
 pub(super) struct AdRun {
     pub name: String,
     pub field: String,
+    /// The `ModelState` field in Go.
+    pub plural: String,
     pub usecase: String,
     pub entity: String,
     pub id: Val,
@@ -276,12 +279,14 @@ pub(super) fn decl(domain: &DomainModel) -> Result<Adapter, CodegenError> {
 
     let mut runs = Vec::new();
     for r in &port.runs {
+        let name = super::claim_first(
+            &mut names,
+            [r.name.clone(), format!("{}Mark", r.name)],
+            format!("the run marks of {} on {}", r.usecase, r.entity),
+        )?;
         runs.push(AdRun {
-            name: super::claim_first(
-                &mut names,
-                [r.name.clone(), format!("{}Mark", r.name)],
-                format!("the run marks of {} on {}", r.usecase, r.entity),
-            )?,
+            plural: snapshot_field(domain, format!("{name}s"), type_ident),
+            name,
             field: r.field.clone(),
             usecase: r.usecase.clone(),
             entity: r.entity.clone(),

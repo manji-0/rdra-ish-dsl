@@ -49,6 +49,25 @@ pub(super) fn literal(ty: &str, fields: &[(String, String)], indent: &str) -> St
     format!("{ty}{{\n{lines}{indent}}}")
 }
 
+/// `line` with nothing in its string literals.
+fn without_strings(line: &str) -> String {
+    let (mut out, mut quote, mut escaped) = (String::new(), None, false);
+    for c in line.chars() {
+        match quote {
+            Some(_) if escaped => escaped = false,
+            Some('"') if c == '\\' => escaped = true,
+            Some(q) if c == q => quote = None,
+            Some(_) => continue,
+            None if matches!(c, '"' | '`') => quote = Some(c),
+            None => {}
+        }
+        if quote.is_none() || quote == Some(c) {
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// Whether the expression can fail, which it then says in `err`.
 pub(super) fn fails(text: &str) -> bool {
     text.contains("(&err, ")
@@ -277,7 +296,7 @@ impl Sqlc<'_> {
             out.extend(methods.map(|(m, body)| method(&ty, m, body)));
         }
         if domain.keeps_runs() {
-            let (helpers, bodies) = self.runs(runs);
+            let (helpers, bodies) = self.runs(service, runs);
             out.push_str(&helpers);
             out.push_str(&format!(
                 "\n// runStore keeps the run marks and the raised events by q.\ntype runStore struct{{ q *{PACKAGE}.Queries }}\n"
@@ -357,7 +376,8 @@ impl Sqlc<'_> {
                             let f = &e.port.columns[i];
                             let at = format!("row.{}", f.pascal);
                             if text {
-                                self.text(&at, &f.ty)
+                                let (_, c) = self.column(&e.port.entity, &f.wire);
+                                self.text(&at, &f.ty, &digits(c))
                             } else {
                                 write(&at, &f.wire, f.nullable, To::Column)
                             }
@@ -370,7 +390,9 @@ impl Sqlc<'_> {
                                 Some(f) => format!("id.{}", f.pascal),
                             };
                             if text {
-                                return self.text(&at, ty);
+                                let part = &e.port.key.parts[i].wire;
+                                let (_, c) = self.column(&e.port.entity, part);
+                                return self.text(&at, ty, &digits(c));
                             }
                             write(&at, &e.port.key.parts[i].wire, false, To::Bound)
                         }
@@ -497,9 +519,12 @@ impl Sqlc<'_> {
         )
     }
 
-    /// The value at `at` of an id's column, as the stores' own tables hold it.
-    fn text(&self, at: &str, ty: &FieldType) -> String {
+    /// The value at `at` of an id's column, as the stores' own tables hold it: one text for every
+    /// text of one value. `digits`: those of an amount.
+    fn text(&self, at: &str, ty: &FieldType, digits: &str) -> String {
         match (scalar_of(self.go.domain, ty), ty) {
+            (Scalar::Money | Scalar::Decimal, _) => format!("oneAmount({at}, {digits})"),
+            (Scalar::DateTime, _) => format!("oneInstant({at})"),
             (Scalar::Int, _) => format!("strconv.FormatInt(int64({at}), 10)"),
             (Scalar::Bool, _) => format!("strconv.FormatBool(bool({at}))"),
             (_, FieldType::Scalar(Scalar::String)) => at.to_string(),
@@ -507,11 +532,17 @@ impl Sqlc<'_> {
         }
     }
 
-    fn texts(&self, at: &str, ty: &str) -> Vec<String> {
-        (id_columns(self.go.domain, ty).iter())
-            .map(|(ty, part)| {
+    /// The columns of the id at `at` of `entity`.
+    fn texts(&self, service: &Service<'_>, at: &str, ty: &str, entity: &str) -> Vec<String> {
+        let e = (service.entities.iter()).find(|e| e.port.entity == entity);
+        let key: Vec<&Field> = e.iter().flat_map(|e| &e.port.key.parts).collect();
+        (id_columns(self.go.domain, ty).iter().enumerate())
+            .map(|(i, (ty, part))| {
                 let at = part.map_or(at.to_string(), |f| format!("{at}.{}", f.pascal));
-                self.text(&at, ty)
+                let digits = key
+                    .get(i)
+                    .map_or("-1".to_string(), |k| digits(self.column(entity, &k.wire).1));
+                self.text(&at, ty, &digits)
             })
             .collect()
     }
@@ -545,7 +576,7 @@ impl Sqlc<'_> {
             .collect()
     }
 
-    fn runs(&self, sql: &RunStatements) -> (String, Vec<String>) {
+    fn runs(&self, service: &Service<'_>, sql: &RunStatements) -> (String, Vec<String>) {
         let domain = self.go.domain;
         let (mut helpers, mut bodies) = (String::new(), Vec::new());
         let params = |q: &TypedQuery| format!("{PACKAGE}.{}Params", query_name(q));
@@ -568,7 +599,7 @@ impl Sqlc<'_> {
             for m in &marks {
                 if !ids.contains(&m.id_ty) {
                     ids.push(m.id_ty);
-                    let fields = self.id_fields(1, self.texts("id", m.id_ty));
+                    let fields = self.id_fields(1, self.texts(service, "id", m.id_ty, m.entity));
                     let set: String = (fields.iter())
                         .map(|(name, text)| format!("\t\tplace.{name} = {text}\n"))
                         .collect();
@@ -627,7 +658,10 @@ impl Sqlc<'_> {
             for e in &domain.events {
                 let name = string_literal(&e.name);
                 let ids: Vec<String> = (e.fields.iter())
-                    .flat_map(|f| self.texts(&format!("e.{}", type_ident(&f.name)), &f.id_ty))
+                    .flat_map(|f| {
+                        let at = format!("e.{}", type_ident(&f.name));
+                        self.texts(service, &at, &f.id_ty, &f.entity)
+                    })
                     .collect();
                 let mut fields = vec![(event.to_string(), name.clone())];
                 fields.extend(self.id_fields(1, ids));
@@ -755,7 +789,7 @@ fn uses(body: &str, package: &str) -> bool {
     }
     let name = format!("{package}.");
     let lines = body.lines().filter(|l| !l.trim_start().starts_with("//"));
-    lines.into_iter().any(|line| {
+    lines.map(without_strings).any(|line| {
         line.match_indices(&name).any(|(at, _)| {
             let before = line[..at].chars().next_back();
             !before.is_some_and(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | '/'))
@@ -870,6 +904,16 @@ func parsedOrNil[T ~string](err *error, parse func(string) (T, error), v *T) *T 
 	return &out
 }
 
+// oneInstant returns one text for every text of a time, whatever its offset.
+func oneInstant[T ~string](v T) string {
+	var err error
+	at := parsedTime(&err, v)
+	if err != nil {
+		return string(v)
+	}
+	return at.Round(time.Microsecond).Format(time.RFC3339Nano)
+}
+
 // number returns the number in a text of the stores' own tables.
 func number[T ~int64](err *error, v string) T {
 	out, failed := strconv.ParseInt(v, 10, 64)
@@ -879,6 +923,27 @@ func number[T ~int64](err *error, v string) T {
 "#;
 
 const POSTGRES: &str = r#"
+// oneAmount returns one text for every text of a number, 1 and 1.00, rounded to scale digits after
+// the point where scale is not -1.
+func oneAmount[T ~string](v T, scale int) string {
+	number, ok := new(big.Rat).SetString(string(v))
+	if !ok {
+		return string(v)
+	}
+	if scale < 0 {
+		_, fraction, _ := strings.Cut(string(v), ".")
+		scale = len(fraction)
+	}
+	out := number.FloatString(scale)
+	if strings.Contains(out, ".") {
+		out = strings.TrimSuffix(strings.TrimRight(out, "0"), ".")
+	}
+	if out == "-0" {
+		return "0"
+	}
+	return out
+}
+
 // amount returns v with scale digits after the point, or as it is where scale is -1.
 func amount[T ~string](err *error, v pgtype.Numeric, scale int) T {
 	out := amountOrNil[T](err, v, scale)
@@ -1002,6 +1067,31 @@ func parsedTime[T ~string](err *error, v T) time.Time {
 "#;
 
 const SQLITE: &str = r#"
+// oneAmount returns one text for every text of a number, 1 and 1.00, rounded to scale digits after
+// the point where scale is not -1. SQLite holds a number that is no int64 as a float64, so two
+// texts of one float64 are one key.
+func oneAmount[T ~string](v T, scale int) string {
+	number, ok := new(big.Rat).SetString(string(v))
+	if !ok {
+		return string(v)
+	}
+	text := string(v)
+	if scale >= 0 {
+		text = number.FloatString(scale)
+	}
+	if whole, err := strconv.ParseInt(text, 10, 64); err == nil {
+		return strconv.FormatInt(whole, 10)
+	}
+	float, err := strconv.ParseFloat(text, 64)
+	if err != nil {
+		return text
+	}
+	if float == 0 {
+		return "0"
+	}
+	return strconv.FormatFloat(float, 'f', -1, 64)
+}
+
 // amount returns v with scale digits after the point, or all it has where scale is -1. SQLite
 // holds a number, whose text may have an exponent.
 func amount[To, T ~string](err *error, v T, scale int) To {
