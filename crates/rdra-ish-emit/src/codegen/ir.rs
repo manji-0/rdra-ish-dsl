@@ -1747,7 +1747,9 @@ pub struct PortEntity {
 pub enum Spelling {
     /// As it is: a number or a text.
     Number,
-    /// January 1 of the year 2000 + n.
+    /// A day in a year from 2100 on for each hundred, past the dates that stand for the marks of the
+    /// model's clock: the last two digits plus ten are a month and the day after the tenth. The last
+    /// ten of a hundred have none, more rows than the traces give an entity.
     Date,
     /// The start of that day in UTC.
     DateTime,
@@ -1769,13 +1771,10 @@ impl Spelling {
                 let digits = |n: i64| n.unsigned_abs().checked_ilog10().unwrap_or(0) + 1;
                 let last = first + 9;
                 Some(match (detail.precision, detail.scale) {
-                    (Some(p), Some(s)) if s > 0 && p.saturating_sub(s) < digits(last) => {
-                        let spelled = Self::Decimal(s);
-                        if digits(last.saturating_add(spelled.offset())) <= p && s < 18 {
-                            spelled
-                        } else {
-                            Self::Number
-                        }
+                    (Some(p), Some(s))
+                        if (1..=p).contains(&s) && p - s < digits(last) && digits(last) <= p =>
+                    {
+                        Self::Decimal(s)
                     }
                     _ => Self::Number,
                 })
@@ -1786,10 +1785,8 @@ impl Spelling {
     /// What it adds to a number before it writes the digits.
     pub fn offset(self) -> i64 {
         match self {
-            Self::Number => 0,
-            Self::Date | Self::DateTime => 2000,
-            // A digit before the point.
-            Self::Decimal(scale) => 10_i64.saturating_pow(scale),
+            Self::Number | Self::Decimal(_) => 0,
+            Self::Date | Self::DateTime => 210_010,
         }
     }
 
@@ -1797,9 +1794,15 @@ impl Spelling {
         let digits = n.saturating_add(self.offset()).to_string();
         match self {
             Self::Number => digits,
-            Self::Date => format!("{digits}-01-01"),
-            Self::DateTime => format!("{digits}-01-01T00:00:00Z"),
+            Self::Date => {
+                let (year, day) = digits.split_at(digits.len() - 2);
+                let (month, day) = day.split_at(1);
+                format!("{year}-0{month}-1{day}")
+            }
+            Self::DateTime => format!("{}T00:00:00Z", Self::Date.text(n)),
             Self::Decimal(scale) => {
+                // A digit before the point.
+                let digits = format!("{digits:0>width$}", width = scale as usize + 1);
                 let (whole, fraction) = digits.split_at(digits.len() - scale as usize);
                 format!("{whole}.{fraction}")
             }
@@ -1815,27 +1818,30 @@ pub enum RowIds {
     From(i64, Spelling),
     /// The number the model writes to the key of each row: `sets(Open, Ledger.id == 1)`.
     Written(i64),
+    /// The time each state holds in the key, which a condition of the model compares:
+    /// `holds(Future, Slot.at > now)`. The number, spelled so, is one no row has.
+    Tracked(i64, Spelling),
 }
 
 impl RowIds {
     /// The number of the row in slot 0.
     pub fn first(self) -> i64 {
         match self {
-            Self::From(n, _) | Self::Written(n) => n,
+            Self::From(n, _) | Self::Written(n) | Self::Tracked(n, _) => n,
         }
     }
 
     /// The number of the row at `slot`.
     pub fn at(self, slot: usize) -> i64 {
         match self {
-            Self::From(n, _) => n + slot as i64,
+            Self::From(n, _) | Self::Tracked(n, _) => n + slot as i64,
             Self::Written(n) => n,
         }
     }
 
     pub fn spelling(self) -> Spelling {
         match self {
-            Self::From(_, spelling) => spelling,
+            Self::From(_, spelling) | Self::Tracked(_, spelling) => spelling,
             Self::Written(_) => Spelling::Number,
         }
     }
@@ -1853,7 +1859,7 @@ impl RowIds {
         let n: i64 = id.parse().ok()?;
         let slot = usize::try_from(n - self.first()).ok()?;
         let named = match self {
-            Self::From(..) => slot < slots,
+            Self::From(..) | Self::Tracked(..) => slot < slots,
             Self::Written(_) => slot == 0,
         };
         named.then_some(slot)

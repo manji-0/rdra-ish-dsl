@@ -339,7 +339,7 @@ impl TypeScript<'_> {
         };
         let cuts = cuts(self.domain, e);
         let mut out = String::new();
-        let held = format!("held{}", type_ident(&e.port.entity));
+        let held = format!("held{}Row", type_ident(&e.port.entity));
         if !cuts.is_empty() {
             let columns: String = (cuts.iter())
                 .map(|(f, cut)| {
@@ -684,7 +684,7 @@ impl Rust<'_> {
             ));
         }
         let mut uses = String::new();
-        let (scale, micros) = (out.contains("to_scale("), out.contains("to_micros("));
+        let (scale, micros) = (out.contains("to_scale("), out.contains("to_micros"));
         if scale || micros {
             uses.push_str("use std::fmt::Display;\nuse std::str::FromStr;\n");
         }
@@ -742,7 +742,11 @@ impl Rust<'_> {
             Cut::Micros => format!("to_micros({at})"),
         };
         if f.nullable {
-            format!("{at}.as_ref().map(|v| {})", of("v"))
+            let each = match cut {
+                Cut::Scale(_) => format!("|v| {}", of("v")),
+                Cut::Micros => "to_micros".to_string(),
+            };
+            format!("{at}.as_ref().map({each})")
         } else {
             of(&format!("&{at}"))
         }
@@ -1500,7 +1504,7 @@ fn implemented(ty: &str, members: &[super::super::Member], bodies: &[String]) ->
 }
 
 fn go_held(e: &EntityStore<'_>) -> String {
-    format!("held{}", type_ident(&e.port.entity))
+    format!("held{}Row", type_ident(&e.port.entity))
 }
 
 fn go_field(e: &EntityStore<'_>) -> String {

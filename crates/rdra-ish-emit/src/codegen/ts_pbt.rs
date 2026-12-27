@@ -11,7 +11,7 @@ use rdra_ish_core::lifecycle::Bounds;
 use super::conformance::{absent_number, part_spelling, TRACES_FORMAT};
 use super::ir::{
     Assigned, DomainModel, Field, FieldType, InputType, MarkDecl, OutKind, PortArg, PortDecl,
-    PortEntity, PortInput, PortMethod, Scalar, Spelling, Track, SENSITIVE,
+    PortEntity, PortInput, PortMethod, RowIds, Scalar, Spelling, Track, SENSITIVE,
 };
 use super::{conformance, function_name, string_literal, writes, Lang};
 
@@ -70,7 +70,13 @@ pub fn generate(domain: &DomainModel, module: &str, replay: &str) -> Result<Pbt,
     out.push_str(PRELUDE);
     print_ids(domain, port, &mut out);
     print_model(domain, port, &skip, &mut out);
-    print_actions(domain, port, &skip, &mut out);
+    let mut actions = String::new();
+    print_actions(domain, port, &skip, &mut actions);
+    // Only then, for `noUnusedLocals`.
+    if actions.contains("$id(") {
+        out.push_str(ID_LIST);
+    }
+    out.push_str(&actions);
     print_abstract(domain, port, &mut out);
     out.push_str(RUNTIME);
     Ok(Pbt {
@@ -143,6 +149,13 @@ pub(super) fn key_parts(
     let ids = port.entities[k].ids;
     let Some(parts) = domain.id_parts(id_ty) else {
         let spelling = ids.spelling();
+        if matches!(ids, RowIds::Tracked(..)) {
+            // Every time a state holds: the rows and the calls name the same ones.
+            let ty = FieldType::Id(id_ty.to_string());
+            let times = (0..=Bounds::STATES.int_max)
+                .map(|n| conformance::mark_text(domain, &ty, i64::from(n)));
+            return Some(vec![PartValues::Values(times.collect())]);
+        }
         return (spelling != Spelling::Number)
             .then(|| vec![PartValues::Slots(ids.first() - 1, spelling)]);
     };
@@ -237,10 +250,10 @@ fn is_type_of(domain: &DomainModel, e: &PortEntity, ty: &str) -> bool {
             .any(|s| s.variants.iter().any(|v| v.name == ty))
 }
 
-/// The entities of `port` whose key is over several columns.
+/// The entities of `port` whose key is over several columns, or a time the model compares.
 pub(super) fn composite_entities(port: &PortDecl) -> Vec<&str> {
     (port.entities.iter())
-        .filter(|e| e.key.column().is_none())
+        .filter(|e| e.key.column().is_none() || matches!(e.ids, RowIds::Tracked(..)))
         .map(|e| e.entity.as_str())
         .collect()
 }
@@ -1121,12 +1134,14 @@ fn part_domain(values: &PartValues) -> String {
     match values {
         PartValues::Slots(band, spelling) => {
             let slots = format!("$slots({}, k)", band + spelling.offset());
+            let date = "${n.slice(0, -2)}-0${n.slice(-2, -1)}-1${n.slice(-1)}";
             match spelling {
                 Spelling::Number => slots,
-                Spelling::Date => format!("{slots}.map((n) => `${{n}}-01-01`)"),
-                Spelling::DateTime => format!("{slots}.map((n) => `${{n}}-01-01T00:00:00Z`)"),
+                Spelling::Date => format!("{slots}.map((n) => `{date}`)"),
+                Spelling::DateTime => format!("{slots}.map((n) => `{date}T00:00:00Z`)"),
                 Spelling::Decimal(scale) => format!(
-                    "{slots}.map((n) => `${{n.slice(0, -{scale})}}.${{n.slice(-{scale})}}`)"
+                    "{slots}.map((n) => n.padStart({}, \"0\")).map((n) => `${{n.slice(0, -{scale})}}.${{n.slice(-{scale})}}`)",
+                    scale + 1
                 ),
             }
         }
@@ -1196,7 +1211,7 @@ pub(super) fn input_values(domain: &DomainModel, input: &PortInput) -> Vec<Strin
         return values;
     }
     (input.marks.iter())
-        .map(|n| conformance::mark_text(&input.ty, *n))
+        .map(|n| conformance::mark_text(domain, &input.ty, *n))
         .collect()
 }
 
@@ -1279,9 +1294,6 @@ export const $part = (id: string, i: number): string => id.split(",")[i] ?? "";
 
 /** The ids of the rows of the entity at `band` in `slots` slots: `band + 1 ..`. */
 const $slots = (band: number, slots: number): readonly string[] => $memo(`s ${band} ${slots}`, () => globalThis.Array.from({ length: slots }, (_, i) => globalThis.String(band + i + 1)));
-
-/** The ids a call can name for a row it loads: the slots, and one no row has. */
-const $id = (band: number, slots: number): readonly string[] => $memo(`i ${band} ${slots}`, () => [...$slots(band, slots), globalThis.String(ABSENT)]);
 
 /** The ids of a key over several columns: every combination of its columns' values, and `absent`, which no row has. */
 export const $keys = (parts: readonly (readonly string[])[], ...absent: readonly string[]): readonly string[] =>
@@ -1397,6 +1409,12 @@ const MODEL_STORE: &str = r#"  /** The rows deleted since the seed: as in the mo
     // @EVENTS
     return { ok: true, value: undefined };
   }
+
+"#;
+
+/// `$id`, for a model with an id that is the number of its row.
+const ID_LIST: &str = r#"/** The ids a call can name for a row it loads: the slots, and one no row has. */
+const $id = (band: number, slots: number): readonly string[] => $memo(`i ${band} ${slots}`, () => [...$slots(band, slots), globalThis.String(ABSENT)]);
 
 "#;
 

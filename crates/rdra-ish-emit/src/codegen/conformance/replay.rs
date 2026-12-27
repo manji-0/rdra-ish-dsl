@@ -343,10 +343,13 @@ impl<'a> Trace<'a> {
     }
 
     /// Whether the key of port entity `k` is derived from its columns' values (a composite key or
-    /// a 1:1 shared primary key): its rows are named by those values, not numbered from the
+    /// a 1:1 shared primary key, or a time a condition reads): its rows are named by those values, not numbered from the
     /// entity's own id band.
     fn composite(&self, k: usize) -> bool {
         let entity = &self.port.entities[k];
+        if matches!(entity.ids, RowIds::Tracked(..)) {
+            return true;
+        }
         match entity.key.column() {
             None => true,
             Some(col) => self.model.foreign_keys().any(|(_, fk)| {
@@ -974,7 +977,7 @@ impl<'a> Trace<'a> {
         loop {
             let here = states.last().expect("a path has a state");
             let at = eval::now(ts, here).ok_or("the model has no clock")?;
-            let text = mark_text(&m.inputs[k].ty, at);
+            let text = mark_text(self.domain, &m.inputs[k].ty, at);
             if text == *time {
                 return Ok(());
             }
@@ -1257,7 +1260,7 @@ impl<'a> Trace<'a> {
         let id_wire = |o: &RowOut| {
             let e = action.params[o.param].entity;
             cx.port_entity(&ts.entity(e).id)
-                .filter(|port| !cx.is_shared_key(e, port))
+                .filter(|port| !cx.key_is_value(e, port))
                 .and_then(|port| port.key.column())
                 .map(|id| id.wire.as_str())
         };
@@ -1278,7 +1281,7 @@ impl<'a> Trace<'a> {
                 if !matches!(assigned, Assigned::Input { input: k, .. } if *k == i) {
                     continue;
                 }
-                if !cx.is_shared_key(e, port)
+                if !cx.key_is_value(e, port)
                     && (port.key.column()).is_some_and(|id| target.wire == id.wire)
                 {
                     return match names[e.index()].get(slot).cloned().flatten() {
@@ -1370,7 +1373,7 @@ impl<'a> Trace<'a> {
             let Some(id) = entity
                 .key
                 .column()
-                .filter(|_| !cx.is_shared_key(param.entity, entity))
+                .filter(|_| !cx.key_is_value(param.entity, entity))
             else {
                 let bound: Vec<u8> = params.iter().map(|x| x.unwrap_or(0)).collect();
                 cx.rename = names.clone();

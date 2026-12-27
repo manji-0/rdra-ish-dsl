@@ -139,7 +139,15 @@ pub(super) fn port(
                 let spelling = (key.column())
                     .and_then(|c| Spelling::of(id.repr, &c.detail, first as i64))
                     .unwrap_or(Spelling::Number);
-                RowIds::From(first as i64, spelling)
+                match key.column() {
+                    // The time the state holds names the row.
+                    Some(c)
+                        if is_time(domain, &c.ty) && column_var(ts, entity, &c.wire).is_some() =>
+                    {
+                        RowIds::Tracked(first as i64, spelling)
+                    }
+                    _ => RowIds::From(first as i64, spelling),
+                }
             }
         };
         port.entities.push(PortEntity {
@@ -1384,16 +1392,20 @@ impl<'a> Cx<'a> {
 impl<'a> Cx<'a> {
     /// Whether `port` has a one-column primary key owned by a parent entity (a 1:1 shared PK).
     /// Its rows take the parent's key rather than an id from the entity's own band.
-    fn is_shared_key(&self, e: EntId, port: &PortEntity) -> bool {
+    fn key_is_value(&self, e: EntId, port: &PortEntity) -> bool {
+        if matches!(port.ids, RowIds::Tracked(..)) {
+            return true;
+        }
         port.key
             .column()
             .is_some_and(|field| owner_var(self.model, self.ts, e, &field.wire).is_some())
     }
 
-    /// Whether `port`'s key is derived from its columns' values (composite key or 1:1 shared PK)
+    /// Whether `port`'s key is derived from its columns' values (composite key, 1:1 shared PK or a
+    /// time the state holds)
     /// rather than numbered by slot from the entity's own band.
     fn key_resolves_parts(&self, e: EntId, port: &PortEntity) -> bool {
-        port.key.column().is_none() || self.is_shared_key(e, port)
+        port.key.column().is_none() || self.key_is_value(e, port)
     }
 
     /// The text of the id of entity `e`'s row at `slot` in `state`: [`Cx::id`], or for a
@@ -1661,7 +1673,7 @@ impl<'a> Cx<'a> {
         let InputType::Value(ty) = ty else {
             return None;
         };
-        Some(mark_text(ty, eval::now(self.ts, state)?))
+        Some(mark_text(self.domain, ty, eval::now(self.ts, state)?))
     }
 
     /// The value of input `i`: the current time, the id of the row it creates, or what the move left in the
@@ -1799,8 +1811,8 @@ impl<'a> Cx<'a> {
                     d.truth(v).expect("a truth value").to_string()
                 }
                 Domain::NullableInt if v == Value::NULL => "~".to_string(),
-                d @ (Domain::Int | Domain::NullableInt) if is_time(&field.ty) => {
-                    mark_text(&field.ty, d.number(v).expect("a number"))
+                d @ (Domain::Int | Domain::NullableInt) if is_time(self.domain, &field.ty) => {
+                    mark_text(self.domain, &field.ty, d.number(v).expect("a number"))
                 }
                 Domain::Int => v.0.to_string(),
                 Domain::NullableInt => (v.0 - 1).to_string(),
@@ -2327,7 +2339,7 @@ impl<'a> Cx<'a> {
                 let input = &f.inputs[i];
                 let at = (m.inputs.iter().position(|x| x.name == input.name))
                     .expect("the method takes the inputs of its functions");
-                args[inputs + at] = given_text(&m.inputs[at].ty, &value);
+                args[inputs + at] = given_text(self.domain, &m.inputs[at].ty, &value);
             }
             out.push(Refused {
                 kind: "NotEnabled",
@@ -2562,7 +2574,7 @@ impl<'a> Cx<'a> {
         }
         for input in &m.inputs {
             if let Some(now) = (state.filter(|_| input.clock)).and_then(|s| eval::now(self.ts, s)) {
-                args.push(mark_text(&input.ty, now));
+                args.push(mark_text(self.domain, &input.ty, now));
                 continue;
             }
             let created = first
@@ -2614,7 +2626,7 @@ impl<'a> Cx<'a> {
                 .iter()
                 .any(|(target, assigned)| {
                     port.key.has(&target.wire)
-                        && !self.is_shared_key(e, port)
+                        && !self.key_is_value(e, port)
                         && (port.key.column().is_some()
                             || matches!(target.ty, FieldType::Scalar(Scalar::Int | Scalar::String)))
                         && matches!(assigned, super::ir::Assigned::Input { input: k, .. } if *k == i)
@@ -2745,10 +2757,10 @@ fn pick_passing(
 }
 
 /// `value` of a type `ty`, as the traces spell it.
-fn given_text(ty: &FieldType, value: &Given) -> String {
+fn given_text(domain: &DomainModel, ty: &FieldType, value: &Given) -> String {
     match value {
         Given::Null => "~".to_string(),
-        Given::Number(n) if is_time(ty) => mark_text(ty, *n),
+        Given::Number(n) if is_time(domain, ty) => mark_text(domain, ty, *n),
         Given::Number(n) => n.to_string(),
         Given::Bool(b) => b.to_string(),
         Given::Text(text) => text.clone(),
@@ -2807,7 +2819,7 @@ impl Untried {
 
 fn default_input(domain: &DomainModel, input: &PortInput) -> String {
     if let Some(mark) = input.marks.first() {
-        return mark_text(&input.ty, *mark);
+        return mark_text(domain, &input.ty, *mark);
     }
     if input.nullable {
         "~".to_string()
@@ -2821,13 +2833,13 @@ fn default_input(domain: &DomainModel, input: &PortInput) -> String {
 /// A slot of an entity as a `u8`: an entity has at most 255 slots (`Bounds::instances` is a
 /// `NonZeroU8`).
 /// Whether a column of type `ty` holds a mark of the model's clock.
-fn is_time(ty: &FieldType) -> bool {
-    matches!(ty, FieldType::Scalar(Scalar::Date | Scalar::DateTime))
+fn is_time(domain: &DomainModel, ty: &FieldType) -> bool {
+    matches!(domain.scalar(ty), Some(Scalar::Date | Scalar::DateTime))
 }
 
 /// The date that stands for mark `n` of the model's clock in the traces: day `n` after
 /// 2026-01-01, so that the dates are in the order of the marks.
-pub(super) fn mark_text(ty: &FieldType, n: i64) -> String {
+pub(super) fn mark_text(domain: &DomainModel, ty: &FieldType, n: i64) -> String {
     let (mut month, mut day) = (1, n + 1);
     for days in [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30] {
         if day <= days {
@@ -2837,8 +2849,8 @@ pub(super) fn mark_text(ty: &FieldType, n: i64) -> String {
         month += 1;
     }
     let date = format!("2026-{month:02}-{day:02}");
-    match ty {
-        FieldType::Scalar(Scalar::DateTime) => format!("{date}T00:00:00Z"),
+    match domain.scalar(ty) {
+        Some(Scalar::DateTime) => format!("{date}T00:00:00Z"),
         _ => date,
     }
 }

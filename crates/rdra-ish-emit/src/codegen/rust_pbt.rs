@@ -924,12 +924,14 @@ fn part_domain(values: &PartValues) -> String {
     match values {
         PartValues::Slots(band, spelling) => {
             let slots = format!("pbt_slots({}, slots)", band + spelling.offset());
+            let date = "\"{}-0{}-1{}";
+            let digits = "&n[..n.len() - 2], &n[n.len() - 2..n.len() - 1], &n[n.len() - 1..]";
             let text = match spelling {
                 Spelling::Number => return slots,
-                Spelling::Date => "::std::format!(\"{n}-01-01\")".to_string(),
-                Spelling::DateTime => "::std::format!(\"{n}-01-01T00:00:00Z\")".to_string(),
+                Spelling::Date => format!("::std::format!({date}\", {digits})"),
+                Spelling::DateTime => format!("::std::format!({date}T00:00:00Z\", {digits})"),
                 Spelling::Decimal(scale) => {
-                    format!("::std::format!(\"{{}}.{{}}\", &n[..n.len() - {scale}], &n[n.len() - {scale}..])")
+                    format!("{{ let n = ::std::format!(\"{{n:0>{}}}\"); ::std::format!(\"{{}}.{{}}\", &n[..n.len() - {scale}], &n[n.len() - {scale}..]) }}", scale + 1)
                 }
             };
             format!("{slots}.iter().map(|n| {text}).collect()")

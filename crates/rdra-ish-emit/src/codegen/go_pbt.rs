@@ -624,13 +624,24 @@ fn id_domain(domain: &DomainModel, port: &PortDecl, id_ty: &str, absent: bool) -
 fn part_domain(values: &PartValues) -> String {
     match values {
         PartValues::Slots(band, spelling) => {
-            let slots = format!("pbtIds({}, k, false)", band + spelling.offset());
+            // Of a decimal too small for a digit before the point, `1` and the digits with zeros
+            // before them: every number of a band has more digits than that, or none does.
+            let short = match spelling {
+                Spelling::Decimal(scale) => {
+                    Some(10_i64.saturating_pow(scale + 1)).filter(|least| band < least)
+                }
+                _ => None,
+            };
+            let offset = spelling.offset() + short.unwrap_or(0);
+            let slots = format!("pbtIds({}, k, false)", band + offset);
+            let date = "n[:len(n)-2] + \"-0\" + n[len(n)-2:len(n)-1] + \"-1\" + n[len(n)-1:]";
             let text = match spelling {
                 Spelling::Number => return slots,
-                Spelling::Date => "n + \"-01-01\"".to_string(),
-                Spelling::DateTime => "n + \"-01-01T00:00:00Z\"".to_string(),
+                Spelling::Date => date.to_string(),
+                Spelling::DateTime => format!("{date} + \"T00:00:00Z\""),
                 Spelling::Decimal(scale) => {
-                    format!("n[:len(n)-{scale}] + \".\" + n[len(n)-{scale}:]")
+                    let from = if short.is_some() { "1" } else { "" };
+                    format!("n[{from}:len(n)-{scale}] + \".\" + n[len(n)-{scale}:]")
                 }
             };
             format!("pbtSpelled({slots}, func(n string) string {{ return {text} }})")

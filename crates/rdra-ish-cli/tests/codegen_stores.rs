@@ -293,13 +293,13 @@ fn a_store_that_swaps_columns_or_cuts_values_fails() {
     let grid = line("Grid");
     let keys = [("left", "right"), ("mid", "other")].map(|(a, b)| (grid, swap(grid, a, b)));
     let flat = line("Flat");
-    let (cents, fraction) = ("AS INTEGER), ?)", "'000000', 1, 6)");
+    let (cents, fraction) = ("(SELECT ? AS given)", "'000000', 1, 6)");
     let levy = line("Levy");
     let cut = [
         (levy, swap(levy, "price", "vat")),
         (
             flat,
-            flat.replace(cents, "AS INTEGER), CAST(? AS INTEGER))"),
+            flat.replace(cents, "(SELECT CAST(? AS INTEGER) AS given)"),
         ),
         (plan, plan.replacen(fraction, "'000000', 1, 0)", 1)),
     ];
