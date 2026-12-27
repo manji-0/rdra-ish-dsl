@@ -107,10 +107,10 @@ fn pbt_leaves_the_domain_module_as_it_is() {
     for line in [
         "import * as fc from \"fast-check\";",
         "import * as d from \"./domain.ts\";",
-        "export class ModelPort {",
+        "export class ModelPort implements d.ConformancePort {",
         "  readonly preparePay = async ({ order, orderPaidAt }: Readonly<{ order: d.OrderId; orderPaidAt: d.DateTime }>): Promise<d.Result<d.PayOutcome, d.PayError>> => {",
-        "    return d.runPay({ order: $ok(d.Order.fromRow($r0 as unknown as d.OrderRow)), orderPaidAt });",
-        "    if ($out.ok && !this.raised(evShipped, [[\"shipment_id\", \"Shipment\"]])) return $anyRefusal(\"Send\");",
+        "    return d.runPay({ order: $ok(d.Order.fromRow($r0)), orderPaidAt });",
+        "    if ($out.ok && !this.ev.EvShipped.some((x) => $idText(\"Shipment\", x.shipment_id) === $idText(\"Shipment\", evShipped.shipment_id))) return this.anyRefusal(\"Send\");",
         "  \"Place\": {",
         "    args: (k) => [$id(0, k), $slots(100, k), [\"card\", \"cash\"], [\"s0\", \"s1\", \"é'\\\"😀\"]],",
         "export async function pbt(",
@@ -141,20 +141,20 @@ fn pbt_covers_run_marks_and_lists_of_related_rows() {
     let test = std::fs::read_to_string(with.join("pbt.ts")).unwrap();
     assert!(!test.contains("Unimplemented"), "{test}");
     for line in [
-        "    for (const m of s.ship_order_runs) this.putMark({ usecase: \"Ship\", entity: \"Order\", id: m.id, step: m.step });",
-        "    ship_order_runs: this.marksOf(\"Ship\", \"Order\") as unknown as d.ShipOrderRun[],",
+        "      ship_order_runs: new Map(s.ship_order_runs.map((m) => [$idText(\"Order\", m.id), m])),",
+        "    ship_order_runs: [...this.runs.ship_order_runs.values()],",
         "    }) && this.marksHold(w.marks);",
-        "    if ($out.ok && this.mark(\"Ship\", \"Order\", orderMark) !== 1) return $anyRefusal(\"Ship\");",
-        "    const $out = d.ship2({ orderMark: { usecase: \"Ship\", step: 1, id: orderMark } as d.ShipOrderMark1, shipmentId });",
-        "    if ($out.ok && !this.marksHold(d.Ship1Outcome.writes($out.value).marks)) return $anyRefusal(\"Ship\");",
-        "    return d.runPurge({ order: $ok(d.Order.fromRow($r0 as unknown as d.OrderRow)), shipmentRows: [...(this.t[\"Shipment\"]?.values() ?? [])] as unknown as d.ShipmentRow[] });",
+        "    if ($out.ok && this.runs.ship_order_runs.get($idText(\"Order\", orderMark))?.step !== 1) return this.anyRefusal(\"Ship\");",
+        "    const $out = d.ship2({ orderMark: { usecase: \"Ship\", step: 1, id: orderMark }, shipmentId });",
+        "    if ($out.ok && !this.marksHold(d.Ship1Outcome.writes($out.value).marks)) return this.anyRefusal(\"Ship\");",
+        "    return d.runPurge({ order: $ok(d.Order.fromRow($r0)), shipmentRows: [...this.t.Shipment.values()] });",
         "  \"Ship_2\": {",
     ] {
         assert!(test.contains(line), "no {line:?} in\n{test}");
     }
     // Ship_2 loads no row, only its mark: it has no NotFound to compare.
     assert!(
-        test.contains("commit: (m, w) => m.commitShip2(w as d.Ship2Result),\n    oneRow: false,"),
+        test.contains("return r.ok ? { ok: true, value: (m2) => m2.commitShip2(r.value) } : r;\n    },\n    oneRow: false,"),
         "{test}"
     );
 }
@@ -251,7 +251,7 @@ declare const console: { log: (line: string) => void };
 const lines = readFileSync("traces.txt", "utf8").split("\n");
 const service = process.env["SERVICE"] ?? "model";
 const make = async (): Promise<() => d.ConformancePort> => {
-  if (service === "model") return () => new ModelPort() as unknown as d.ConformancePort;
+  if (service === "model") return () => new ModelPort();
   if (service === "unedited") {
     const u = await import("./unedited/order_service.ts");
     return () => new u.OrderService() as unknown as d.ConformancePort;

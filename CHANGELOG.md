@@ -73,6 +73,13 @@
   - Row parsers (`parse<Entity>Row`) use built-in TypeScript narrowing (`typeof value !== "object" || value === null` and `"col" in value ? value["col"] : undefined`) instead of a `$isObject` type-predicate helper.
   - `$written` calls `type.parse` instead of requiring a `value is T` type predicate, and `1:1` shared-PK ID aliases reuse the parent companion's `is` (`is: ParentId.is`) instead of declaring a duplicate type guard.
   - `UnimplementedConformancePort` and `ModelPort` declare `readonly` members, `PbtCoverage` is `Readonly<{ ran: readonly string[]; never: readonly string[]; ... }>`, and the conformance harness builds initial snapshots immutably with `StoreSnapshot` instead of a mutable `$ConfStore`.
+- Generated TypeScript (`domain.ts` with `skeletons`, memory/SQLite/PostgreSQL `stores.ts` and
+  `db.ts`, and `--pbt` property tests) avoids non-`as const` type assertions: `$commit` parses
+  expected state tags via `<TagEnum>.parse`, `$checkStore` is generic over its state type,
+  generated stores decode cells and auto-numbered IDs via runtime helpers and `.parse`,
+  `openTestDb` carries `Promise<Pool>` without `as Pool`, and `ModelPort` implements
+  `ConformancePort` directly over typed entity/event/run-mark tables and closure-typed prepared
+  commits.
 - `codegen`, `next`, the language server and the lifecycle gate of the other outputs read `instances`
   under `[check]` in `rdra.toml`, as `check` does. They always ran at one row per entity, so
   `codegen` refused a model that needs two, such as an approval by two people. A project with

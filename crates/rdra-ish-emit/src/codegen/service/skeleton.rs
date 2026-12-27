@@ -302,10 +302,17 @@ fn titled(a: &ActionPlan<'_>) -> String {
 
 const OPEN: char = '\u{1}';
 const CLOSE: char = '\u{2}';
+const VAL_OPEN: char = '\u{3}';
 
 /// `name`, a name of the generated code: [`resolve`] qualifies or imports it.
 fn d(name: &str) -> String {
     format!("{OPEN}{name}{CLOSE}")
+}
+
+/// `name`, a value exported by the generated code (such as a companion with `parse`): imported
+/// without `type` in TypeScript even when its name starts uppercase.
+fn d_val(name: &str) -> String {
+    format!("{VAL_OPEN}{name}{CLOSE}")
 }
 
 /// A type as a printer writes it, with each name of the generated code marked: every
@@ -337,19 +344,33 @@ fn typed(ty: &str) -> String {
 
 /// `text` with each marked name printed as `prefix` and the name, and the names in order.
 fn resolve(text: &str, prefix: &str) -> (String, BTreeSet<String>) {
+    let (out, names, _) = resolve_marked(text, prefix);
+    (out, names)
+}
+
+/// Like [`resolve`], also returning the subset of names marked as values via [`d_val`].
+fn resolve_marked(text: &str, prefix: &str) -> (String, BTreeSet<String>, BTreeSet<String>) {
     let mut names = BTreeSet::new();
+    let mut values = BTreeSet::new();
     let mut out = String::new();
     let mut rest = text;
-    while let Some((before, after)) = rest.split_once(OPEN) {
-        let (name, after) = after.split_once(CLOSE).expect("a marked name is closed");
-        out.push_str(before);
+    while let Some(pos) = rest.find([OPEN, VAL_OPEN]) {
+        let is_val = rest.as_bytes()[pos] == VAL_OPEN as u8;
+        out.push_str(&rest[..pos]);
+        let after_open = &rest[pos + 1..];
+        let (name, after) = after_open
+            .split_once(CLOSE)
+            .expect("a marked name is closed");
         out.push_str(prefix);
         out.push_str(name);
         names.insert(name.to_string());
+        if is_val {
+            values.insert(name.to_string());
+        }
         rest = after;
     }
     out.push_str(rest);
-    (out, names)
+    (out, names, values)
 }
 
 /// `{open}a, b{close}` on one line, or over 100 columns the names on lines of their own.
@@ -449,12 +470,12 @@ impl TypeScript<'_> {
 
     /// `module`: the generated module it imports from.
     fn file(&self, module: &str, about: &str, siblings: &str, body: &str) -> String {
-        let (body, names) = resolve(body, "");
-        // A name used as a value is a function or a constant: the types start uppercase.
+        let (body, names, values) = resolve_marked(body, "");
+        // A name used as a value is a function, a constant, or an uppercase companion (`d_val`).
         let names: Vec<String> = names
             .into_iter()
             .map(|n| {
-                if n.starts_with(char::is_uppercase) {
+                if n.starts_with(char::is_uppercase) && !values.contains(&n) {
                     format!("type {n}")
                 } else {
                     n
