@@ -220,20 +220,14 @@ fn generate_key_columns(
     let parent = &model.entities[model.foreign_keys[index].parent];
     // A key column stores what the parent's key column stores, and an enum's values keep
     // their labels.
-    let copied: Vec<(TypeDetail, Vec<Option<String>>, Option<Sensitivity>)> = pk
+    let copied: Vec<Option<ModelColumn>> = pk
         .iter()
-        .map(|(pk, _)| {
-            parent
-                .columns
-                .iter()
-                .find(|c| c.name == *pk)
-                .map(|c| (c.detail, c.value_labels.clone(), c.sensitivity))
-                .unwrap_or_default()
-        })
+        .map(|(pk, _)| parent.columns.iter().find(|c| c.name == *pk).cloned())
         .collect();
-    for ((name, (_, col_type)), (detail, value_labels, sensitivity)) in
-        names.iter().zip(pk).zip(copied)
-    {
+    for ((name, (_, col_type)), copied) in names.iter().zip(pk).zip(copied) {
+        let (detail, range, value_labels, sensitivity) = copied
+            .map(|c| (c.detail, c.range, c.value_labels, c.sensitivity))
+            .unwrap_or_default();
         model.entities[child_key].columns.push(ModelColumn {
             name: name.clone(),
             col_type: col_type.clone(),
@@ -244,6 +238,7 @@ fn generate_key_columns(
             default_val: None,
             label: None,
             check_constraints: Vec::new(),
+            range,
             is_soft_delete: false,
             is_history: false,
             is_tenant_scope: false,

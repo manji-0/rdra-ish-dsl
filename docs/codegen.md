@@ -5,7 +5,8 @@
 
 This guide is for developers who build a service from a model. It says what
 `rdra-ish codegen` writes, what `check --code` checks against it, and what a passing check
-does and does not show. Every flag and every finding name is in
+does and does not show. [From Generated Code to a Production Service](./extending-generated-code.md)
+says where the code you add goes. Every flag and every finding name is in
 [cli-reference.md](./cli-reference.md#codegen); this page links there and does not repeat
 the tables.
 
@@ -200,8 +201,10 @@ spell the values they make up. The Verus crate keeps plain types. A model with n
 `[code.<lang>] dto` in `rdra.toml` names a file for the DTOs of the model's APIs, which
 `codegen --code` writes and `check --code` keeps fresh. `check --code=build` builds it, also in a
 table with no `probe`. It is experimental. A DTO read from JSON has passed
-what the model says of each field: `String(n)` and `Decimal(p, s)`, the calendar of a date, the
-values of an `Enum`. A field the DTO lacks is refused, and so is text with a NUL character, which PostgreSQL cannot hold. A field that `maps_field` ties to a key has the id type of
+what the model says of each field: `String(1..50)`, `@range(1..100)` and `Decimal(p, s)`, the calendar
+of a date, the values of an `Enum`, and the
+[value condition](./language-reference.md#value-conditions) of the column that `maps_field` ties it to. Once every field is right, the value has to meet each `@check` on a field too:
+`last_on: Date @check(last_on >= first_on)` refuses `last_on` with `must hold: last_on >= first_on`. A field the DTO lacks is refused, and so is text with a NUL character, which PostgreSQL cannot hold. A field that `maps_field` ties to a key has the id type of
 the key, and a `@personal` or `@secret` field is `Sensitive`. No error holds the value of a marked field.
 
 | | TypeScript | Rust | Go |
@@ -214,11 +217,16 @@ the key, and a `@personal` or `@secret` field is `Sensitive`. No error holds the
 | Needs | `allowImportingTsExtensions` in the tsconfig | `serde` with `derive` | Go 1.27, for `encoding/json/v2` |
 
 In TypeScript each DTO is a [Standard Schema](https://standardschema.dev), so a framework that takes one
-(Hono, tRPC) takes the DTO itself. `encode` and its Rust and Go counterparts check no length and no digits. Prefer `parseJson`: it
+(Hono, tRPC) takes the DTO itself. `encode` and its Rust and Go counterparts check nothing. Prefer `parseJson`: it
 refuses a field given twice, of which `JSON.parse` keeps the last.
 
 In Go write `value.Wire()`, never the DTO itself: its marked fields marshal as `"[REDACTED]"`, so that a log of
 a list of DTOs shows no value.
+
+`validate = ["CreateOrderRequest"]` beside `dto` adds a validator of the service's own to the reader of each
+DTO it names. `codegen --code` writes `create_order_request_validator.ts` (`.rs`, `.go`) beside the `dto` file once, and
+the reader calls it after the checks of the model
+([Validate a request](./extending-generated-code.md#validate-a-request)).
 
 ### Transition functions, dispatchers and contracts
 

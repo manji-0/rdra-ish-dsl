@@ -38,6 +38,22 @@ func main() {
 		fmt.Printf("shown %v %+v %#v %v %s\n", v, &v, []any{v}, v.Wire(), strings.TrimSpace(log.String()))
 	}
 
+	rules, err := os.ReadFile(os.Args[2])
+	if err != nil {
+		panic(err)
+	}
+	for line := range strings.Lines(string(rules)) {
+		var v any = &api.Rules{}
+		if strings.HasPrefix(line, `{"qty"`) {
+			v = &api.Ranges{}
+		}
+		if err := json.Unmarshal([]byte(line), v); err != nil {
+			fmt.Println("rule refused", strings.ReplaceAll(err.Error(), "\n", "; "))
+		} else {
+			fmt.Println("rule ok")
+		}
+	}
+
 	paid, err := api.ParseCreateOrderResponseBody([]byte(`{"order_id":1,"customer_id":2,"status":"paid"}`))
 	if _, ok := paid.(api.OrderResponse); err != nil || !ok {
 		panic("a response with every field is an OrderResponse")

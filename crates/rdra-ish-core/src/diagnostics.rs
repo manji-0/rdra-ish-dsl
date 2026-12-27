@@ -377,6 +377,22 @@ pub enum RdraError {
     },
 
     #[error("column '{col}' of '{entity}': `{written}` {reason}")]
+    InvalidColumnRange {
+        entity: String,
+        col: String,
+        written: String,
+        reason: String,
+    },
+
+    #[error("column '{col}' of '{entity}': the default `{value}` breaks the column's own condition, {condition}")]
+    DefaultOutsideCondition {
+        entity: String,
+        col: String,
+        value: String,
+        condition: String,
+    },
+
+    #[error("column '{col}' of '{entity}': `{written}` {reason}")]
     InvalidColumnFunction {
         entity: String,
         col: String,
@@ -453,6 +469,36 @@ pub enum RdraError {
         source_column: String,
         annotation: String,
         reader: String,
+    },
+
+    #[error("DtoConditionWider: `{own}` on '{field}' takes values that '{column}' does not: the readers hold the field to `{inherited}` as well\n  hint: narrow it, or remove it to leave the condition to the column")]
+    DtoConditionWider {
+        field: String,
+        own: String,
+        column: String,
+        inherited: String,
+    },
+
+    #[error("DtoConditionUnmeetable: no value of '{field}' meets both its `{own}` and the `{inherited}` of '{column}', which it maps to\n  hint: let the two overlap")]
+    DtoConditionUnmeetable {
+        field: String,
+        own: String,
+        column: String,
+        inherited: String,
+    },
+
+    #[error("DtoConditionNotInherited: the readers do not hold '{field}' to the `{condition}` of '{column}': the two have different types\n  hint: give the field the type of the column, or a condition of its own")]
+    DtoConditionNotInherited {
+        field: String,
+        column: String,
+        condition: String,
+    },
+
+    #[error("DtoCheckNotRead: no generated reader checks `@check({check})` on '{field}': {why}\n  hint: check it in the use case the API invokes")]
+    DtoCheckNotRead {
+        field: String,
+        check: String,
+        why: String,
     },
 
     #[error("`@end({value})` on column '{col}' of '{entity}': '{value}' is not one of its values\n  hint: declared values are: {allowed}")]

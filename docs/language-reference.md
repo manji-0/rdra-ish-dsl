@@ -884,7 +884,11 @@ error_response(CreateOrder, ErrorResponse)
 | `mode` | `sync`, `async`, or any token. |
 | `auth` / `auth_scheme` | `bearer`, `oauth2`, `api_key`, or any token. |
 
-A DTO body has the column form of an entity body; `@null` makes a field optional. An API with
+A DTO body has the column form of an entity body; `@null` makes a field optional. A `@check` compares
+fields of the one DTO (`last_on: Date @check(last_on >= first_on)`). It is no rule of the lifecycle, so
+`check` and `verify` do not test it: the [generated readers](./codegen.md#the-dtos-of-an-api) refuse a value that
+breaks it, and the OpenAPI and JSON Schema exports write its text. One that reads `now`, compares a `Date` with a `DateTime`, or
+compares a field with itself is left out of the readers, with the warning `DtoCheckNotRead`. An API with
 only one of `method` and `path` is `lint` `api-contract-incomplete`, with neither
 `api-contract-missing`. [`export`](./cli-reference.md#export) says how `openapi`, `asyncapi`, and
 `json-schema` project these; event protocols, servers, and payload schemas are not modeled.
@@ -1002,7 +1006,7 @@ relate(AccessToken, Grant, 1:1)
 | Type | Meaning |
 |---|---|
 | `Int` | Integer. |
-| `String`, `String(n)` | Text, at most `n` characters. |
+| `String`, `String(n)`, `String(m..n)` | Text, at most `n` characters, and at least `m`: `String(1..50)` is not empty, and `String(1..*)` has no longest. |
 | `Money`, `Money(p, s)` | Amount, `p` digits, `s` after the point (`Money(12)` is `Money(12, 0)`). |
 | `Decimal`, `Decimal(p, s)` | Decimal number. |
 | `DateTime`, `DateTime(tz)`, `DateTime(local)` | Date and time, with or without the zone. |
@@ -1014,7 +1018,7 @@ relate(AccessToken, Grant, 1:1)
 Type arguments are for the schema: `export --kind sql`, `dbml`, and `json-schema` print them.
 `check`, `states`, and `verify` ignore them: an `Int` or `Decimal` in a rule ranges over
 `0..--int-range-max`. Arguments on another type, a length or precision that is not positive, a
-scale above the precision, or a `DateTime` argument other than `tz` / `local` is
+scale above the precision, a longest length below the shortest, or a `DateTime` argument other than `tz` / `local` is
 `InvalidTypeArgs`.
 
 #### Column annotations
@@ -1025,6 +1029,7 @@ scale above the precision, or a `DateTime` argument other than `tz` / `local` is
 | `@unique`, `@unique(a, b)` | A unique constraint, single or composite. The lifecycle checks it as `Unique_<Entity>_<columns>` when it holds every column's value; a key column such as `room_id` reads as its key's owner. A set with a column the lifecycle holds no value of (a `String`) is left to the database. On an entity with a `@soft_delete` column it holds among live rows ([Unique column sets](./state-derivation.md#unique-column-sets)). Two rows whose column is null do not agree. |
 | `@index`, `@index(a, b)` | An index, single or composite. One with a sort direction or over some rows is an [`index(...)`](#indexes-over-some-rows-index-unique) statement. |
 | `@check(expr)` | A check over the entity's own columns (`and`, `or`, `not` over comparisons), typed like a `forbidden` comparison. A missing column is `UnknownColumn`; arithmetic is `ArithNotInCheck`. Checked as `Check_<Entity>_<column>_<n>` ([Checks](./state-derivation.md#checks)). |
+| `@range(a..b)` | The numbers an `Int`, `Money` or `Decimal` holds, both ends included, with `*` for an open end: `@range(1..100)`, `@range(0.01..*)`, `@range(-5..5)` ([Value conditions](#value-conditions)). |
 | `@null` | Nullable: `null` is one of the column's values. A nullable `Int`, `String`, ... is an axis `{null, present}`; a nullable `Enum`, `Bool` or variation column holds `null` beside its values (see [Null](#null)). |
 | `@default(v)` | The start value. On an `Enum`, one of its values (else `InvalidEnumVariant`); on a `Bool`, `true` or `false` (else `InvalidBoolValue`); on a variation column, one of its values (else `InvalidVariationValue`); `@default(null)` is none of these. An integer default on a numeric or date column a rule reads lies in `0..--int-range-max` (else `IntLiteralOutOfBounds_<Entity>_<value>`). A variation column starts at any value unless the creating use case sets it; its `@default` does not pick the start (info `DefaultOnVariationIgnored`, see [Actions](./state-derivation.md#actions)). |
 | `@default(now())`, `@default(uuid())` | A database-computed default: the current date or time on a `Date` / `DateTime`, a random UUID on a `String`. The lifecycle reads such a `@null` column as present at creation. Another type is `InvalidColumnFunction`. |
@@ -1048,6 +1053,44 @@ scale above the precision, or a `DateTime` argument other than `tz` / `local` is
 - `fmt` keeps a written `Order.qty` qualifier; the exports print bare column names.
   [`export`](./cli-reference.md#export) says how DBML, SQL, and JSON Schema print each
   annotation and key.
+
+#### Value conditions
+
+`@range(1..100)` and the lengths of `String(1..50)` say which values a column of an entity or a field
+of a DTO holds. They are about a value, so a null breaks none:
+
+```rdra
+entity OrderLine "Order line" {
+  id: Int @pk
+  quantity: Int @range(1..100)
+  price: Decimal(8, 2) @range(0.01..*)
+  memo: String(1..200) @null
+}
+```
+
+- The [generated DTO readers](./codegen.md#the-dtos-of-an-api) refuse a value outside, the SQL export
+  writes a `CHECK`, and the OpenAPI and JSON Schema exports write `minimum`, `maximum`, `minLength`
+  and `maxLength`.
+- A length counts characters (Unicode code points). A space is one, so `String(1..50)` takes `" "`.
+- **A DTO field takes the condition of its column.** With `maps_field(AddLineRequest.quantity,
+  OrderLine.quantity)` the readers hold the field to `@range(1..100)`, and to its own condition as
+  well. A bound of its own that lies outside the column's has no effect, which is the warning
+  `DtoConditionWider`; two that no value meets are the error `DtoConditionUnmeetable`. A field of
+  another type than the column does not take its condition (`DtoConditionNotInherited`). `Money`
+  and `Decimal` are one type here.
+- A `@check` compares columns, and a null meets none of its comparisons but `!=`; it stays with the
+  entity or the DTO it is written on.
+- A range that holds no number of the column's type, has no bound, or has a fraction on an `Int` is
+  an error. So is a first value outside the column's own condition: a `@default`, the 1 of a
+  `@version`, the 36 characters of a `uuid`, the 26 of a `ulid`.
+- **New ids start in the range.** The generated stores and `@generated(identity)` number the rows of
+  `id: Int @pk @range(100..*)` from 100, and the text ids of `String(4..8)` from `0001`. SQLite's own
+  numbering of an `INTEGER` key does not read the range.
+- A database can take a value that the readers refuse. SQLite compares numbers as floating point, so
+  a digit past the 15th can pass; PostgreSQL cuts spaces at the end of a text that is too long, and
+  takes `NaN` above a lower bound.
+- `check`, `states` and `verify` do not read a value condition: write a `@check` for what a rule
+  relies on.
 
 #### Personal data and secrets
 

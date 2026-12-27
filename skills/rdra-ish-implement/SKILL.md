@@ -67,7 +67,8 @@ output may change in any release.
      `fromRow`, call the dispatcher, and store each row in one transaction only where it still is
      what the result expects. See "A use case in the service" there.
 
-   In Rust, "Ownership and sharing in Rust" there says where `Arc`, `Box`, `dyn` and `clone`
+   To add a rule on a request that the model cannot state, name its DTO in `validate`
+   ("The DTOs of an API" there). In Rust, "Ownership and sharing in Rust" there says where `Arc`, `Box`, `dyn` and `clone`
    belong. Read and write the bodies of the APIs with the DTOs of `dto`, and serve a list screen
    from the generated reads, before you write either by hand.
 6. Give each obligation an owner: a line `// rdra: obligation <name> [file]` in the code

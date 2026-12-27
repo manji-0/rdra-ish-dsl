@@ -34,14 +34,17 @@ gives each of them the same 61 requests.
 | Model | JSON | Checked |
 |---|---|---|
 | `Int` | a number whose value is an integer: `7`, and also `7.0` and `-0` | TypeScript refuses one past 2^53 - 1, Rust and Go one past 64 bits |
-| `String`, `String(n)` | string, without a NUL character or half a surrogate pair | at most `n` characters, counted as code points, as JSON Schema and PostgreSQL count them |
+| `String`, `String(m..n)` | string, without a NUL character or half a surrogate pair | `m` to `n` characters, counted as code points, as JSON Schema and PostgreSQL count them |
 | `Bool` | boolean | |
 | `Money`, `Decimal` | decimal text, `"1200.50"`, as OpenAPI and JSON Schema say | the parser of the domain code |
 | `Decimal(p, s)` | decimal text | at most `p - s` digits before the point and `s` after it, as `numeric(p, s)` holds |
+| `@range(a..b)` | | by value, both ends included; the error says the range and not the value |
 | `Date`, `DateTime` | text | the parser of the domain code, so February 30, the year 0000 and the offset `+16:00` are refused |
 | `Enum(..)`, a variation | the model's spelling | one of the values |
 | a field `maps_field` ties to a key | the key's value | read into the key's id type, `OrderId` |
+| a field `maps_field` ties to a column | | the `@range` and the length of the column as well |
 | `@null` | `null`, or left out | written as `null` |
+| `@check(..)` on a field | | once every field is right; a null operand meets no comparison but `!=`, as in a rule |
 | `@personal`, `@secret` | the bare value | read into `Sensitive` |
 | a field the DTO lacks | refused | |
 | several DTOs for one body | one of them | the first that takes the value |
@@ -144,6 +147,28 @@ shows. Two readers of one request that keep different ones of the two can be pla
 In Rust `Serialize` writes the values, since a web framework calls it on the value; loggers use `Debug`,
 which redacts.
 
+### A service's own validators
+
+A model cannot say everything of a request: that a note holds no link, that an address is of one company.
+`validate = ["CreateOrderRequest"]` names the DTOs with a validator that the service writes. Three forms were
+weighed:
+
+| Form | Why not, or why |
+|---|---|
+| A function that combines a DTO with a check, called where the DTO is used | `CreateOrderContract` and `serde` still give the reader without it, and nothing shows a handler that forgot |
+| A method the reader looks for (Go), a trait (Rust) | No one form serves the three languages, and Go would pass over a method of the wrong signature in silence |
+| A file per DTO that the generated reader calls | Chosen. Every way to read goes through it, and a missing or a wrong function does not compile |
+
+The table names each DTO, since most need no validator. The file is one that `codegen --code` writes once, as the
+[skeletons](./codegen-skeletons.md#the-choices) are, and is beside the DTOs' file because Go needs it in the package.
+
+- It is called last, on the DTO and not on its JSON, so it repeats no check and sees a marked value only by `expose`.
+- A union of bodies still takes the first DTO that accepts the value, so a refusal by a validator, like one by a
+  `@check`, passes the value to the next DTO.
+- It returns the errors the reader returns. It is not `async` and gets no context: a rule on a row has to run in
+  the transaction of the use case. It changes no value, so what is written is what was read.
+- `Wire`, `encode` and `Serialize` do not call it, as they check nothing.
+
 ### `@null` can be left out
 
 The proposal was a field that must be present and may be `null`. The language reference says that
@@ -160,6 +185,19 @@ they were.
 ### `[code.rust] serde` stays
 
 `serde = true` derives on the domain types. It is independent of `dto`, which works with or without it.
+
+### `@check` waits for the fields
+
+A `@check` compares values, so it runs once each field has its type. An error names the field the
+check is on and quotes the expression, which holds names and literals of the model and no value.
+Numbers compare by value and times by instant, with code the file holds itself: the domain package
+compares two values of one type, and a check may compare an `Int` with a `Decimal`, or two id types.
+In TypeScript and Go a function tests the nulls, not the condition itself: written out,
+`a == null or a != b` tests `a` for null twice, which `go vet` refuses, and `a == null and b > a` does
+not compile in TypeScript, where `a` has no value left to compare.
+
+A check that reads `now` has no answer in a reader. `check` warns of it, and of a
+comparison of a field with itself or of two value sets that share no value (`DtoCheckNotRead`).
 
 ## Alternatives
 
@@ -184,5 +222,5 @@ they were.
 ## Later steps
 
 - `codegen --format json` does not list the operations.
-- `check` does not warn when `maps_field` ties a field to a column of another type. The field then
-  keeps its own type.
+- `check` warns when `maps_field` ties a field to a column of another type only where the column has a
+  value condition (`DtoConditionNotInherited`). The field keeps its own type.

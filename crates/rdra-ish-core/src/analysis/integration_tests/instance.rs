@@ -456,6 +456,27 @@ fn type_arguments_set_the_column_detail() {
 }
 
 #[test]
+fn a_column_holds_a_range_and_lengths() {
+    let src = "entity E \"E\" {\n  id: String(2..4) @pk\n  a: Int @range(-5..*) @default(1)\n  b: Decimal(8, 2) @range(0.010..9.5) @default(\"0.01\")\n  c: String(0..9)\n  d: String(1..*)\n}\nentity C \"C\" { id: Int @pk }\nrelate(C, E, N:1)\n";
+    let of = |name: &str| {
+        let (column, errors) = column_of(src, name);
+        assert!(errors.is_empty(), "{errors:?}");
+        column.unwrap()
+    };
+    assert_eq!(of("a").range.unwrap().to_string(), "@range(-5..*)");
+    assert_eq!(of("b").range.unwrap().to_string(), "@range(0.01..9.5)");
+    let lengths = |name| {
+        let detail = of(name).detail;
+        (detail.min_length, detail.length)
+    };
+    assert_eq!(lengths("c"), (None, Some(9)));
+    assert_eq!(lengths("d"), (Some(1), None));
+    // A key column holds what the parent's holds.
+    assert_eq!(lengths("e_id"), (Some(2), Some(4)));
+    assert_eq!(of("d").checks_display(), "String(1..*)");
+}
+
+#[test]
 fn a_type_argument_or_function_the_column_cannot_take_is_an_error() {
     for (col, want) in [
         (
@@ -463,6 +484,54 @@ fn a_type_argument_or_function_the_column_cannot_take_is_an_error() {
             "only `String`, `Decimal`, `Money`, and `DateTime` take arguments",
         ),
         ("x: String(0)", "positive length"),
+        ("x: String(5..4)", "no fewer than the shortest"),
+        ("x: String(0..0)", "at least 1 character"),
+        ("x: String(0..*)", "`String(0..*)` is `String`"),
+        ("x: String(1..9, 2)", "takes one length"),
+        ("x: Decimal(1..9)", "positive precision"),
+        (
+            "x: String @range(1..5)",
+            "`@range(1..5)` needs an `Int`, `Money` or `Decimal` column",
+        ),
+        ("x: Int @range(*..*)", "has no bound"),
+        ("x: Int @range(5..1)", "holds no number"),
+        ("x: Int @range(0.5..1)", "has a bound that is no integer"),
+        (
+            "x: Int @range(1..9007199254740992)",
+            "past 9007199254740991",
+        ),
+        (
+            "x: Int @range(1..5) @range(1..5)",
+            "is the second on the column",
+        ),
+        (
+            "x: Int @default(0) @range(1..5)",
+            "the default `0` breaks the column's own condition, from 1 to 5",
+        ),
+        (
+            "x: String(1..5) @default(\"\")",
+            "the default `` breaks the column's own condition, from 1 to 5 characters",
+        ),
+        (
+            "x: Int @range(-9223372036854775808..0)",
+            "past 9007199254740991",
+        ),
+        (
+            "x: Decimal(3, 2) @range(100..*)",
+            "`@range(100..*)` holds no value of `Decimal(3, 2)`",
+        ),
+        (
+            "x: String(1..20) @default(uuid())",
+            "the default `uuid()` breaks the column's own condition, from 1 to 20 characters",
+        ),
+        (
+            "x: Int @version @range(2..5)",
+            "the default `1` breaks the column's own condition, from 2 to 5",
+        ),
+        (
+            "x: Int @pk @generated(identity) @range(*..0)",
+            "the default `@generated(identity)` breaks the column's own condition, at most 0",
+        ),
         ("x: Decimal(2, 3)", "no larger than the precision"),
         ("x: DateTime(utc)", "`DateTime` takes `tz` or `local`"),
         (
@@ -479,6 +548,21 @@ fn a_type_argument_or_function_the_column_cannot_take_is_an_error() {
         let (_, errors) = column_of(&format!("entity E \"E\" {{\n  {col}\n}}\n"), "x");
         assert_eq!(errors.len(), 1, "{col}: {errors:?}");
         assert!(errors[0].contains(want), "{col}: {errors:?}");
+    }
+}
+
+#[test]
+fn a_default_that_meets_the_condition_is_no_error() {
+    for col in [
+        "x: String(3) @null @default(null)",
+        "x: Int @range(1..5) @null @default(null)",
+        "x: String(36) @default(uuid())",
+        "x: String(26) @pk @generated(ulid)",
+        "x: Int @pk @generated(identity) @range(100..200)",
+        "x: Int @version @range(1..*)",
+    ] {
+        let (_, errors) = column_of(&format!("entity E \"E\" {{\n  {col}\n}}\n"), "x");
+        assert_eq!(errors, Vec::<String>::new(), "{col}");
     }
 }
 

@@ -122,6 +122,7 @@ which goes where; [`prd.md`](./samples/clinic-ops/prd.md) and
 - [Language Reference](./docs/language-reference.md) and [CLI Reference](./docs/cli-reference.md)
 - [State Derivation](./docs/state-derivation.md) and [Formal Verification](./docs/formal-verification.md)
 - [Code Generation](./docs/codegen.md): what `codegen` writes and what `check --code` checks
+- [From Generated Code to a Production Service](./docs/extending-generated-code.md): where validators and the rest of your code go
 - [Compatibility](./docs/compatibility.md): what each release keeps stable
 - [Diagram Sample Review Guide](./docs/diagram-sample-review.md)
 - [Changelog](./CHANGELOG.md)

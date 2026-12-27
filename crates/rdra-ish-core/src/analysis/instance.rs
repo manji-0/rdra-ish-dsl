@@ -7,6 +7,7 @@ use crate::diagnostics::*;
 use crate::location::{DeclSite, DiagCtxt};
 use crate::model::*;
 use rdra_ish_syntax::ast::*;
+use rdra_ish_syntax::format::{format_range, format_type_arg};
 
 use super::arg_resolve::resolve_variation;
 use super::column_expr::resolve_column_exprs;
@@ -499,6 +500,7 @@ fn ast_column_to_model(
         default_val: None,
         label: None,
         check_constraints: Vec::new(),
+        range: None,
         is_soft_delete: false,
         is_history: false,
         is_tenant_scope: false,
@@ -525,6 +527,26 @@ fn ast_column_to_model(
             Annotation::IndexComposite(_) => {}
             // Resolved against the whole column list by `resolve_column_exprs`.
             Annotation::Check(_) | Annotation::Derived(_) => {}
+            Annotation::Range { min, max } => {
+                let earlier = mc.range.is_some();
+                match value_range(&mc.col_type, min.as_deref(), max.as_deref()) {
+                    Ok(range) if !earlier => mc.range = Some(range),
+                    other => push_error(
+                        ctx,
+                        diags,
+                        col.span.clone(),
+                        RdraError::InvalidColumnRange {
+                            entity: inst.id.clone(),
+                            col: col.name.clone(),
+                            written: format_range(min.as_deref(), max.as_deref()),
+                            reason: match other {
+                                Ok(_) => "is the second on the column; keep one".to_string(),
+                                Err(reason) => reason.to_string(),
+                            },
+                        },
+                    ),
+                }
+            }
             Annotation::Null => mc.is_nullable = true,
             Annotation::Default { value: v, quoted } => {
                 // A value of an Enum or a variation is a token; a quoted string is free text (#48).
@@ -724,7 +746,105 @@ fn ast_column_to_model(
             },
         ),
     }
+    if let Some(range) = (mc.range.as_ref()).filter(|range| !range.admits(mc.detail)) {
+        push_error(
+            ctx,
+            diags,
+            col.span.clone(),
+            RdraError::InvalidColumnRange {
+                entity: inst.id.clone(),
+                col: col.name.clone(),
+                written: range.to_string(),
+                reason: format!("holds no value of `{}`", written_type(col)),
+            },
+        );
+    } else if let Some((value, condition)) = broken_by_default(&mc) {
+        push_error(
+            ctx,
+            diags,
+            col.span.clone(),
+            RdraError::DefaultOutsideCondition {
+                entity: inst.id.clone(),
+                col: col.name.clone(),
+                value,
+                condition,
+            },
+        );
+    }
     mc
+}
+
+/// The first value the database or the application gives `column` that breaks its own condition,
+/// as the model writes it, and the condition in words.
+fn broken_by_default(column: &ModelColumn) -> Option<(String, String)> {
+    let number = |value: String, n: &Number| {
+        let range = (column.range.as_ref()).filter(|range| !range.contains(n))?;
+        Some((value, range.words()))
+    };
+    let text = |value: String, characters: usize| {
+        let held = column.detail.takes_characters(characters);
+        Some((value, column.detail.length_words().filter(|_| !held)?))
+    };
+    if let Some(how) = column.generated {
+        let written = format!("@generated({})", how.as_str());
+        return match how {
+            // The numbers start at the first positive one of the range.
+            IdGeneration::Identity => (column.range.as_ref())
+                .filter(|range| range.first_positive().is_none())
+                .map(|range| (written, range.words())),
+            IdGeneration::Uuid => text(written, 36),
+            IdGeneration::Ulid => text(written, 26),
+        };
+    }
+    if column.default_fn == Some(DefaultFn::Uuid) {
+        return text(DefaultFn::Uuid.as_str().to_string(), 36);
+    }
+    match column.default_val.as_deref() {
+        Some("null") if column.is_nullable => None,
+        Some(value) => (Number::parse(value).and_then(|n| number(value.to_string(), &n)))
+            .or_else(|| text(value.to_string(), value.chars().count())),
+        None if column.is_version => number("1".to_string(), &Number::from(1)),
+        None => None,
+    }
+}
+
+/// The range of `@range(min..max)` on a column of `col_type`.
+fn value_range(
+    col_type: &ColumnType,
+    min: Option<&str>,
+    max: Option<&str>,
+) -> Result<ValueRange, &'static str> {
+    /// The largest integer every generated reader holds: 2^53 - 1.
+    const LARGEST: u64 = 9_007_199_254_740_991;
+    if !matches!(
+        col_type,
+        ColumnType::Int | ColumnType::Money | ColumnType::Decimal
+    ) {
+        return Err("needs an `Int`, `Money` or `Decimal` column");
+    }
+    let range = ValueRange {
+        min: min.and_then(Number::parse),
+        max: max.and_then(Number::parse),
+    };
+    if range == ValueRange::default() {
+        return Err("has no bound; write a number at one end at least");
+    }
+    if range.is_empty() {
+        return Err("holds no number: write the smaller bound first");
+    }
+    let bounds = || [&range.min, &range.max].into_iter().flatten();
+    if *col_type == ColumnType::Int {
+        if !bounds().all(Number::is_integer) {
+            return Err("has a bound that is no integer, on an `Int` column");
+        }
+        let held = |n: &Number| n.as_i64().is_some_and(|n| n.unsigned_abs() <= LARGEST);
+        if !bounds().all(held) {
+            return Err(
+                "has a bound past 9007199254740991, the largest integer JSON readers agree on",
+            );
+        }
+    }
+    Ok(range)
 }
 
 /// `rows 1000000`, `rows "1_000_000"`, or `rows "1e6"` as a count; anything else is
@@ -804,11 +924,27 @@ fn column_function(f: &str, col_type: &ColumnType) -> Result<DefaultFn, String> 
 fn type_detail(col_type: &ColumnType, args: &[TypeArg]) -> Result<TypeDetail, String> {
     let int = |a: &TypeArg| match a {
         TypeArg::Int(s) => s.parse::<u32>().ok().filter(|n| *n > 0),
-        TypeArg::Ident(_) => None,
+        TypeArg::Range(..) | TypeArg::Ident(_) => None,
     };
     let mut detail = TypeDetail::default();
     match (col_type, args) {
         (_, []) => {}
+        (ColumnType::String, [TypeArg::Range(min, max)]) => {
+            let bound = |s: &String| s.parse::<u32>().map_err(|_| "a length is below 4294967296");
+            let min = bound(min)?;
+            let max = max.as_ref().map(bound).transpose()?;
+            if max.is_some_and(|max| max < min.max(1)) {
+                return Err(
+                    "the longest text has at least 1 character and no fewer than the shortest: `String(1..50)`"
+                        .to_string(),
+                );
+            }
+            if min == 0 && max.is_none() {
+                return Err("`String(0..*)` is `String`".to_string());
+            }
+            detail.min_length = Some(min).filter(|min| *min > 0);
+            detail.length = max;
+        }
         (ColumnType::String, [n]) => {
             detail.length =
                 Some(int(n).ok_or("`String(n)` takes a positive length, such as `String(255)`")?);
@@ -819,7 +955,7 @@ fn type_detail(col_type: &ColumnType, args: &[TypeArg]) -> Result<TypeDetail, St
             let scale = match rest {
                 [s] => match s {
                     TypeArg::Int(v) => v.parse::<u32>().ok(),
-                    TypeArg::Ident(_) => None,
+                    TypeArg::Range(..) | TypeArg::Ident(_) => None,
                 }
                 .filter(|s| *s <= precision)
                 .ok_or("the scale is a number of digits no larger than the precision")?,
@@ -835,7 +971,7 @@ fn type_detail(col_type: &ColumnType, args: &[TypeArg]) -> Result<TypeDetail, St
             return Err("`DateTime` takes `tz` or `local`: `DateTime(tz)`".to_string())
         }
         (ColumnType::String, _) => {
-            return Err("`String` takes one length: `String(255)`".to_string())
+            return Err("`String` takes one length: `String(255)` or `String(1..255)`".to_string())
         }
         (ColumnType::Decimal | ColumnType::Money, _) => {
             return Err(
@@ -852,13 +988,7 @@ fn type_detail(col_type: &ColumnType, args: &[TypeArg]) -> Result<TypeDetail, St
 }
 
 fn written_type(col: &Column) -> String {
-    let args: Vec<&str> = col
-        .type_args
-        .iter()
-        .map(|a| match a {
-            TypeArg::Int(s) | TypeArg::Ident(s) => s.as_str(),
-        })
-        .collect();
+    let args: Vec<String> = col.type_args.iter().map(format_type_arg).collect();
     let ty = match &col.col_type {
         ColType::Int => "Int",
         ColType::String => "String",

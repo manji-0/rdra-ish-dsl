@@ -136,6 +136,114 @@ const CASES: [(&str, &str, Option<&str>); 61] = [
     (GOOD, "{", Some("")),
 ];
 
+/// A `Rules` that meets every `@check`, whose marked values hold `LEAK` or 98765.
+const RULES: &str = r#"{"count":3,"most":3,"total":"10.0","deposit":"9.99","units":"2.9","first_on":"2026-11-07","last_on":"2026-11-08","opens":"2026-11-07T09:00:00+09:00","closes":"2026-11-07T00:00:00.5Z","stamp":"2026-11-07T00:00:00.50Z","status":"closed","note":"LEAK","password":"LEAK1","again":"LEAK1","live":true,"was":false,"customer_id":7,"order_id":8,"pin":98765,"after":"1999-01-01"}"#;
+
+/// `RULES` with one text in it replaced, and the fields whose `@check` it breaks, or whose value is
+/// of another type.
+const BROKEN: [Case; 38] = [
+    ("", "", &[]),
+    (":3,\"most\"", ":1,\"most\"", &[]),
+    (":3,\"most\"", ":0,\"most\"", &["count"]),
+    (":3,\"most\"", ":-1,\"most\"", &["count"]),
+    (":3,\"most\":3", ":1000000,\"most\":1e6", &[]),
+    (":3,\"most\":3", ":1000001,\"most\":null", &["count"]),
+    ("\"most\":3,", "", &[]),
+    ("\"most\":3,", "\"most\":2,", &["most"]),
+    ("\"10.0\"", "\"9.99\"", &[]),
+    ("\"10.0\"", "\"9.98\"", &["total"]),
+    ("\"9.99\"", "\"-20\"", &[]),
+    ("\"9.99\"", "\"10.001\"", &["total"]),
+    ("\"9.99\"", "null", &[]),
+    ("\"10.0\",\"deposit\":\"9.99\"", "\"-0.00\"", &["total"]),
+    ("\"10.0\",\"deposit\":\"9.99\"", "\"0.01\"", &[]),
+    ("\"2.9\"", "\"3.0\"", &["units"]),
+    ("\"2.9\"", "\"-3\"", &[]),
+    ("2026-11-08", "2026-11-07", &["last_on"]),
+    ("\"2026-11-08\"", "null", &[]),
+    ("00:00:00.5Z", "00:00:00Z", &["closes", "stamp"]),
+    ("00:00:00.50Z", "00:00:00.51Z", &["stamp"]),
+    ("00:00:00.50Z", "09:00:00.4+09:00", &[]),
+    ("\"closed\"", "\"held\"", &[]),
+    ("\"note\":\"LEAK\",", "", &["status"]),
+    ("\"closed\",\"note\":\"LEAK\"", "\"open\"", &[]),
+    ("\"again\":\"LEAK1\"", "\"again\":\"LEAK2\"", &["again"]),
+    ("true,\"was\":false", "false,\"was\":true", &[]),
+    ("true,\"was\":false", "false", &[]),
+    ("\"was\":false", "\"was\":true", &["was"]),
+    ("\"closed\",\"note\":\"LEAK\",\"password\":\"LEAK1\",\"again\":\"LEAK1\",\"live\":true,\"was\":false", "\"open\",\"password\":\"\",\"again\":\"\",\"live\":false", &["live"]),
+    ("\"order_id\":8", "\"order_id\":7", &["order_id"]),
+    ("98765", "1234", &["pin"]),
+    ("98765", "0", &["pin"]),
+    (",\"pin\":98765", "", &[]),
+    // The checks wait for fields that are right.
+    (":3,\"most\":3", ":0,\"most\":\"3\"", &["most"]),
+    ("\"2.9\"", "\"x\"", &["units"]),
+    ("2026-11-07T09:00:00+09:00", "日本", &["opens"]),
+    (":3,\"most\":3,\"total\":\"10.0\"", ":0,\"most\":-1,\"total\":\"0\"", &["count", "most", "total"]),
+];
+
+/// A `Ranges` that meets every value condition.
+const RANGES: &str = r#"{"qty":3,"temp":0,"price":"1.5","debt":"-1","name":"abc","memo":"LEAK","pin":98765,"code":"abc","level":2,"fee":"2","tier":3}"#;
+
+/// `RANGES` with one text in it replaced, and the fields whose condition it breaks.
+const OUTSIDE: [Case; 40] = [
+    ("", "", &[]),
+    ("\"qty\":3", "\"qty\":100", &[]),
+    ("\"qty\":3", "\"qty\":101", &["qty"]),
+    ("\"qty\":3", "\"qty\":0", &["qty"]),
+    ("\"qty\":3", "\"qty\":-1", &["qty"]),
+    ("\"qty\":3", "\"qty\":1e2", &[]),
+    ("\"qty\":3,", "\"qty\":1,", &["tier"]),
+    ("\"qty\":3", "\"qty\":\"3\"", &["qty"]),
+    ("\"temp\":0", "\"temp\":-5", &[]),
+    ("\"temp\":0", "\"temp\":-6", &["temp"]),
+    ("\"temp\":0", "\"temp\":900719925474099", &[]),
+    ("\"temp\":0,", "", &[]),
+    ("\"1.5\"", "\"0.01\"", &[]),
+    ("\"1.5\"", "\"0.00\"", &["price"]),
+    ("\"1.5\"", "\"-1.5\"", &["price"]),
+    ("\"1.5\"", "\"9999.99\"", &[]),
+    ("\"1.5\"", "\"10000\"", &["price"]),
+    ("\"1.5\"", "\"x\"", &["price"]),
+    ("\"-1\"", "\"-0.50\"", &[]),
+    ("\"-1\"", "\"-0.49\"", &["debt"]),
+    ("\"-1\"", "null", &[]),
+    ("\"name\":\"abc\"", "\"name\":\"\"", &["name"]),
+    ("\"name\":\"abc\"", "\"name\":\" \"", &[]),
+    ("\"name\":\"abc\"", "\"name\":\"😀😀😀😀😀\"", &[]),
+    ("\"name\":\"abc\"", "\"name\":\"abcdef\"", &["name"]),
+    ("\"LEAK\"", "\"LE\"", &[]),
+    ("\"LEAK\"", "\"L\"", &["memo"]),
+    ("\"LEAK\"", "\"😀\"", &["memo"]),
+    ("\"LEAK\"", "null", &[]),
+    ("98765", "89999", &["pin"]),
+    ("\"code\":\"abc\"", "\"code\":\"a\"", &["code"]),
+    ("\"code\":\"abc\"", "\"code\":\"abcde\"", &["code"]),
+    ("\"level\":2", "\"level\":3", &[]),
+    ("\"level\":2", "\"level\":4", &["level"]),
+    ("\"level\":2", "\"level\":null", &[]),
+    ("\"fee\":\"2\"", "\"fee\":\"5.00\"", &[]),
+    ("\"fee\":\"2\"", "\"fee\":\"5.01\"", &["fee"]),
+    ("\"fee\":\"2\"", "\"fee\":\"0.99\"", &["fee"]),
+    ("\"tier\":3", "\"tier\":0", &["tier"]),
+    ("\"tier\":3", "\"tier\":4", &["tier"]),
+];
+
+/// A text of a JSON object, what stands in its place, and the fields that are wrong then.
+type Case = (&'static str, &'static str, &'static [&'static str]);
+
+/// The JSON of every `BROKEN` and `OUTSIDE` case, with the case.
+fn broken() -> Vec<(String, Case)> {
+    let of = |good: &str, case: Case| {
+        assert!(good.contains(case.0), "{}", case.0);
+        (good.replacen(case.0, case.1, 1), case)
+    };
+    (BROKEN.into_iter().map(|case| of(RULES, case)))
+        .chain(OUTSIDE.into_iter().map(|case| of(RANGES, case)))
+        .collect()
+}
+
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/codegen/dto")
 }
@@ -182,6 +290,8 @@ fn project(name: &str, table: &str) -> PathBuf {
         &format!("[model]\nname = \"shop\"\n\n{table}"),
     );
     write("cases.jsonl", &cases().join("\n"));
+    let rules: Vec<String> = broken().into_iter().map(|(json, _)| json).collect();
+    write("rules.jsonl", &rules.join("\n"));
     if table.starts_with("[code.ts]") {
         write("package.json", "{ \"type\": \"module\" }");
         write("tsconfig.json", TSCONFIG);
@@ -218,7 +328,28 @@ fn project(name: &str, table: &str) -> PathBuf {
 fn agrees(out: &str, typed: bool) {
     let lines: Vec<&str> = out.lines().collect();
     assert_eq!(lines.last(), Some(&"contract holds"), "{out}");
-    let mut answers = lines.iter().filter(|l| !l.starts_with("shown "));
+    let rules: Vec<&str> = lines
+        .iter()
+        .filter_map(|l| l.strip_prefix("rule "))
+        .collect();
+    assert_eq!(rules.len(), broken().len(), "{out}");
+    for (answer, (_, (from, to, broken))) in rules.iter().zip(broken()) {
+        let context = format!("{from} -> {to}: {answer}");
+        assert_eq!(*answer == "ok", broken.is_empty(), "{context}");
+        assert!(
+            !answer.contains("LEAK") && !answer.contains("98765"),
+            "{context}"
+        );
+        // Rust names the first alone, and serde none for a value of another JSON type.
+        let named = |field: &&str| answer.contains(&format!("{field}: "));
+        if typed {
+            assert!(broken.iter().all(named), "{context}");
+        } else if let (Some(field), false) = (broken.first(), answer.contains("integer")) {
+            assert!(named(field), "{context}");
+        }
+    }
+    let mut answers =
+        (lines.iter()).filter(|l| !l.starts_with("shown ") && !l.starts_with("rule "));
     let full = |json: &str| -> serde_json::Value {
         let mut v: serde_json::Value = serde_json::from_str(json).unwrap();
         for field in ["coupon", "note", "secret", "at", "type", "gift"] {
@@ -311,7 +442,12 @@ fn typescript_reads_the_dtos_of_an_api() {
         &run(
             &dir,
             "node",
-            &["--experimental-strip-types", "src/main.ts", "cases.jsonl"],
+            &[
+                "--experimental-strip-types",
+                "src/main.ts",
+                "cases.jsonl",
+                "rules.jsonl",
+            ],
         ),
         true,
     );
@@ -328,9 +464,14 @@ fn rust_reads_the_dtos_of_an_api() {
         &run(
             &dir,
             "cargo",
-            &["run", "-q", "--offline", "--", "cases.jsonl"],
+            &["run", "-q", "--offline", "--", "cases.jsonl", "rules.jsonl"],
         ),
         false,
+    );
+    run(
+        &dir,
+        "cargo",
+        &["clippy", "-q", "--offline", "--lib", "--", "-D", "warnings"],
     );
     is_checked(&dir, "src/api/dto.rs");
 }
@@ -343,7 +484,10 @@ fn go_reads_the_dtos_of_an_api() {
     let dir = project("go", GO);
     assert_eq!(run(&dir, "gofmt", &["-l", "api", "data"]), "");
     run(&dir, "go", &["vet", "./..."]);
-    agrees(&run(&dir, "go", &["run", "./cmd", "cases.jsonl"]), true);
+    agrees(
+        &run(&dir, "go", &["run", "./cmd", "cases.jsonl", "rules.jsonl"]),
+        true,
+    );
     is_checked(&dir, "api/dto.go");
 
     // The file needs a Go with encoding/json/v2, which go.mod says.
@@ -397,7 +541,12 @@ fn typescript_agrees_with_zod() {
         run(
             &dir,
             "node",
-            &["--experimental-strip-types", main, "cases.jsonl"],
+            &[
+                "--experimental-strip-types",
+                main,
+                "cases.jsonl",
+                "rules.jsonl",
+            ],
         )
         .lines()
         .filter(|l| l.starts_with("ok") || l.starts_with("refused"))
