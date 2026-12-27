@@ -138,6 +138,9 @@ pub struct CodeTarget {
     pub pbt_cases: Option<usize>,
     /// The seed of `pbt`'s generated cases; `--pbt-seed` overrides it. Default 0. Needs `pbt`.
     pub pbt_seed: Option<u32>,
+    /// The file of the DTOs of the model's APIs (docs/design/api-dto-codecs.md): what reads and
+    /// writes them as JSON. In Go it is in a package of its own.
+    pub dto: Option<PathBuf>,
 }
 
 /// What the generated stores keep their rows in.
@@ -206,6 +209,15 @@ impl CodeTarget {
             }
             _ if self.dialect.is_some() && self.stores != Some(StoreKind::Sqlx) => {
                 Some("names `dialect` without `stores = \"sqlx\"`: the other stores name their database")
+            }
+            (None, Some(_)) if self.dto.is_some() => {
+                Some("names `adapter` and `dto`: the DTOs are written against the domain code")
+            }
+            (Some(domain), None)
+                if self.dto.is_some()
+                    && (self.dto.as_ref() == Some(domain) || self.dto == self.harness) =>
+            {
+                Some("names one file as `dto` and as `domain` or `harness`")
             }
             (Some(domain), None) if self.harness.as_ref() == Some(domain) => {
                 Some("names one file as `domain` and `harness`")

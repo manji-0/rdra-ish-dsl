@@ -1,0 +1,452 @@
+//! The serde codecs: `<Dto>`, which `serde` reads and writes through `<Dto>Wire`, so that a
+//! value of it has passed every check, and a module per operation with its method, path and
+//! bodies.
+
+use super::super::api_ir::{ApiBoundaryModel, ApiDecl, DtoDecl, DtoField};
+use super::super::ir::{FieldType, Scalar};
+use super::super::rust::{doc, fn_ident, ident};
+use super::super::string_literal as quoted;
+use super::super::{snake, CodegenError, Names};
+use super::{called, claim, refusal, DtoBinding};
+
+const STRING: &str = "::std::string::String";
+const OPTION: &str = "::core::option::Option";
+const RESULT: &str = "::core::result::Result";
+const FMT: &str = "::core::fmt";
+const SERDE: &str = "::serde::Serialize, ::serde::Deserialize";
+
+pub(super) fn print(
+    api: &ApiBoundaryModel,
+    binding: &DtoBinding,
+    header: &str,
+) -> Result<String, CodegenError> {
+    let mut names = Names::default();
+    claim(&mut names, "the error of a DTO", ["DtoError".to_string()])?;
+    let domain = &binding.domain;
+    let mut body = String::new();
+    for dto in &api.dtos {
+        claim(
+            &mut names,
+            &format!("dto {}", dto.id),
+            [dto.name.clone(), format!("{}Wire", dto.name)],
+        )?;
+        print_dto(dto, domain, &mut body);
+    }
+    for op in &api.apis {
+        claim(&mut names, &format!("api {}", op.id), [fn_ident(&op.id)])?;
+        print_api(op, &mut body);
+    }
+    let mut out = header.to_string();
+    out.push_str("\n//! The DTOs of the model's APIs as `serde` reads and writes them, and the APIs' operations.\n\n");
+    if !api.dtos.is_empty() {
+        out.push_str(ERROR);
+    }
+    out.push_str(&called(&HELPERS, &body));
+    out.push_str(&body);
+    Ok(out)
+}
+
+const ERROR: &str = r#"/// Why a value from the wire is no value of a DTO. It never holds the value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DtoError {
+    /// The field, as the wire names it.
+    pub field: &'static str,
+    /// What is wrong with it.
+    pub reason: &'static str,
+}
+
+impl ::core::fmt::Display for DtoError {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        write!(f, "{}: {}", self.field, self.reason)
+    }
+}
+
+impl ::std::error::Error for DtoError {}
+
+"#;
+
+/// The private functions of the file, each printed when it is called.
+const HELPERS: [(&str, &str); 4] = [
+    (
+        "\"rdra_marked\"",
+        r#"/// The JSON value of a marked field. `serde` quotes a value of another type in its error.
+fn rdra_marked<'de, T, D>(from: D) -> ::core::result::Result<T, D::Error>
+where
+    T: ::serde::Deserialize<'de>,
+    D: ::serde::Deserializer<'de>,
+{
+    T::deserialize(from).map_err(|_| ::serde::de::Error::custom("a value of another JSON type"))
+}
+
+"#,
+    ),
+    (
+        "rdra_text(",
+        r#"/// `text`, when it has at most `max` characters.
+fn rdra_text(text: ::std::string::String, max: usize, error: DtoError) -> ::core::result::Result<::std::string::String, DtoError> {
+    if text.chars().count() <= max {
+        ::core::result::Result::Ok(text)
+    } else {
+        ::core::result::Result::Err(error)
+    }
+}
+
+"#,
+    ),
+    (
+        "rdra_parsed(",
+        r#"/// The value `text` spells.
+fn rdra_parsed<T: ::core::str::FromStr>(text: &str, error: DtoError) -> ::core::result::Result<T, DtoError> {
+    text.parse().map_err(|_| error)
+}
+
+"#,
+    ),
+    (
+        "rdra_scaled(",
+        r#"/// The number `text` spells, when it has at most `whole` digits before the point and `fraction` after it.
+fn rdra_scaled<T: ::core::str::FromStr>(text: &str, whole: usize, fraction: usize, error: DtoError) -> ::core::result::Result<T, DtoError> {
+    let digits = text.trim_start_matches('-').trim_start_matches('0');
+    let (before, after) = digits.split_once('.').unwrap_or((digits, ""));
+    if before.len() <= whole && after.len() <= fraction {
+        text.parse().map_err(|_| error)
+    } else {
+        ::core::result::Result::Err(error)
+    }
+}
+
+"#,
+    ),
+];
+
+fn wire_type(f: &DtoField) -> String {
+    let ty = match f.wire {
+        Scalar::Int => "i64",
+        Scalar::Bool => "bool",
+        _ => STRING,
+    };
+    optional(ty.to_string(), f)
+}
+
+fn field_type(f: &DtoField, domain: &str) -> String {
+    let ty = match &f.field.ty {
+        FieldType::Enum(name) | FieldType::Id(name) => format!("{domain}::{name}"),
+        FieldType::Scalar(Scalar::Int) => "i64".to_string(),
+        FieldType::Scalar(Scalar::Bool) => "bool".to_string(),
+        FieldType::Scalar(Scalar::String) => STRING.to_string(),
+        FieldType::Scalar(s) => format!("{domain}::{}", s.name()),
+    };
+    let ty = if f.marked() {
+        format!("{domain}::Sensitive<{ty}>")
+    } else {
+        ty
+    };
+    optional(ty, f)
+}
+
+fn optional(ty: String, f: &DtoField) -> String {
+    if f.field.nullable {
+        format!("{OPTION}<{ty}>")
+    } else {
+        ty
+    }
+}
+
+/// `#[allow(non_snake_case)]` before a type with a field the model spells otherwise.
+fn allow_names(dto: &DtoDecl) -> &'static str {
+    if (dto.fields.iter()).any(|f| f.field.wire.chars().any(char::is_uppercase)) {
+        "#[allow(non_snake_case)] // the model's spelling of a field\n"
+    } else {
+        ""
+    }
+}
+
+fn print_dto(dto: &DtoDecl, domain: &str, out: &mut String) {
+    let n = &dto.name;
+    let wire = format!("{n}Wire");
+    let mut lines = dto.doc.clone();
+    lines.push(format!(
+        "The DTO {}. serde reads and writes it as [`{wire}`], so a value read is checked.",
+        dto.id
+    ));
+    out.push_str(&doc(&lines, ""));
+    out.push_str(&format!(
+        "#[derive(Debug, Clone, PartialEq, Eq, {SERDE})]\n#[serde(try_from = \"{wire}\", into = \"{wire}\")]\n{}pub struct {n} {{\n",
+        allow_names(dto)
+    ));
+    for f in &dto.fields {
+        out.push_str(&field_doc(f));
+        out.push_str(&format!(
+            "    pub {}: {},\n",
+            ident(&f.field.wire),
+            field_type(f, domain)
+        ));
+    }
+    out.push_str("}\n\n");
+
+    let marked = dto.fields.iter().any(DtoField::marked);
+    out.push_str(&format!(
+        "/// [`{n}`] as JSON holds it{}.\n#[derive({}Clone, PartialEq, Eq, {SERDE})]\n#[serde(deny_unknown_fields)]\n{}pub struct {wire} {{\n",
+        if marked {
+            ", with the values of its marked fields bare"
+        } else {
+            ""
+        },
+        if marked { "" } else { "Debug, " },
+        allow_names(dto)
+    ));
+    for f in &dto.fields {
+        out.push_str(&field_doc(f));
+        out.push_str(&rename(&f.field.wire, &ident(&f.field.wire), "    "));
+        out.push_str(match (f.marked(), f.field.nullable) {
+            (false, _) => "",
+            (true, false) => "    #[serde(deserialize_with = \"rdra_marked\")]\n",
+            // `deserialize_with` would refuse a field left out.
+            (true, true) => "    #[serde(default, deserialize_with = \"rdra_marked\")]\n",
+        });
+        out.push_str(&format!(
+            "    pub {}: {},\n",
+            ident(&f.field.wire),
+            wire_type(f)
+        ));
+    }
+    out.push_str("}\n\n");
+    if marked {
+        print_debug(&wire, dto, domain, out);
+    }
+
+    let place = if dto.fields.is_empty() { "_" } else { "" };
+    let read: String = dto
+        .fields
+        .iter()
+        .map(|f| assign(f, read(f, domain)))
+        .collect();
+    out.push_str(&format!(
+        "impl ::core::convert::TryFrom<{wire}> for {n} {{\n    type Error = DtoError;\n\n    /// The value of `wire`, or the first field that is not of its type.\n    fn try_from({place}wire: {wire}) -> {RESULT}<Self, DtoError> {{\n        {RESULT}::Ok(Self {{\n{read}        }})\n    }}\n}}\n\n"
+    ));
+    let write: String = dto.fields.iter().map(|f| assign(f, write(f))).collect();
+    out.push_str(&format!(
+        "impl ::core::convert::From<{n}> for {wire} {{\n    /// The value as the wire holds it. It checks no length and no digits.\n    fn from({place}dto: {n}) -> Self {{\n        Self {{\n{write}        }}\n    }}\n}}\n\n"
+    ));
+}
+
+fn field_doc(f: &DtoField) -> String {
+    if f.field.doc.is_empty() {
+        format!("    /// The field `{}`.\n", f.field.wire)
+    } else {
+        doc(&f.field.doc, "    ")
+    }
+}
+
+/// `#[serde(rename = ..)]` where serde would not spell the Rust name as `wire`.
+fn rename(wire: &str, name: &str, indent: &str) -> String {
+    if name.trim_start_matches("r#") == wire {
+        String::new()
+    } else {
+        format!("{indent}#[serde(rename = {})]\n", quoted(wire))
+    }
+}
+
+fn print_debug(wire: &str, dto: &DtoDecl, domain: &str, out: &mut String) {
+    let shown: String = (dto.fields.iter())
+        .map(|f| {
+            let at = format!("self.{}", ident(&f.field.wire));
+            let hidden = format!("{domain}::Sensitive::new(())");
+            let value = match (f.marked(), f.field.nullable) {
+                (false, _) => format!("&{at}"),
+                (true, false) => format!("&{hidden}"),
+                (true, true) => format!("&{at}.as_ref().map(|_| {hidden})"),
+            };
+            format!("            .field({}, {value})\n", quoted(&f.field.wire))
+        })
+        .collect();
+    out.push_str(&format!(
+        "/// The values of the marked fields print as `[REDACTED]`.\nimpl {FMT}::Debug for {wire} {{\n    fn fmt(&self, f: &mut {FMT}::Formatter<'_>) -> {FMT}::Result {{\n        f.debug_struct(\"{wire}\")\n{shown}            .finish()\n    }}\n}}\n\n"
+    ));
+}
+
+/// The line that sets the field to `value`; the short form where that is the same place.
+fn assign(f: &DtoField, value: String) -> String {
+    format!("            {}: {value},\n", ident(&f.field.wire))
+}
+
+/// The field of the DTO, read from the wire's.
+fn read(f: &DtoField, domain: &str) -> String {
+    let error = || {
+        format!(
+            "DtoError {{ field: {}, reason: {} }}",
+            quoted(&f.field.wire),
+            quoted(&refusal(f))
+        )
+    };
+    // What the check makes of the wire's value `v`, and whether it can refuse it.
+    let (checked, fails) = match (&f.field.ty, f.wire) {
+        (FieldType::Enum(_), _) => (format!("rdra_parsed(&{{v}}, {})", error()), true),
+        (_, Scalar::Int | Scalar::Bool) => ("{v}".to_string(), false),
+        (_, Scalar::String) => match f.max_length() {
+            Some(n) => (format!("rdra_text({{v}}, {n}, {})", error()), true),
+            None => ("{v}".to_string(), false),
+        },
+        _ => match f.digits() {
+            Some((whole, fraction)) => (
+                format!("rdra_scaled(&{{v}}, {whole}, {fraction}, {})", error()),
+                true,
+            ),
+            None => (format!("rdra_parsed(&{{v}}, {})", error()), true),
+        },
+    };
+    let mut wraps = Vec::new();
+    if let FieldType::Id(id) = &f.field.ty {
+        wraps.push(format!("{domain}::{id}::from"));
+    }
+    if f.marked() {
+        wraps.push(format!("{domain}::Sensitive::new"));
+    }
+    let of = |v: &str| {
+        let checked = checked.replace("{v}", v);
+        wraps.iter().fold(checked, |value, wrap| {
+            if fails {
+                format!("{value}.map({wrap})")
+            } else {
+                format!("{wrap}({value})")
+            }
+        })
+    };
+    let at = format!("wire.{}", ident(&f.field.wire));
+    match (f.field.nullable, fails) {
+        (false, false) => of(&at),
+        (false, true) => format!("{}?", of(&at)),
+        (true, true) => format!("{at}.map(|v| {}).transpose()?", of("v")),
+        // `Option::map` takes the function itself, as clippy asks.
+        (true, false) => wraps
+            .iter()
+            .fold(at, |value, wrap| format!("{value}.map({wrap})")),
+    }
+}
+
+/// The field of the wire, written from the DTO's.
+fn write(f: &DtoField) -> String {
+    let at = format!("dto.{}", ident(&f.field.wire));
+    let of = |v: &str| {
+        let bare = if f.marked() {
+            format!("{v}.into_exposed()")
+        } else {
+            v.to_string()
+        };
+        match (&f.field.ty, f.wire) {
+            (FieldType::Id(_), Scalar::Int) => format!("{bare}.get()"),
+            (FieldType::Scalar(Scalar::Int | Scalar::Bool | Scalar::String), _) => bare,
+            _ => format!("{bare}.to_string()"),
+        }
+    };
+    if !f.field.nullable {
+        return of(&at);
+    }
+    match of("v").as_str() {
+        "v" => at,
+        value => format!("{at}.map(|v| {value})"),
+    }
+}
+
+fn print_api(op: &ApiDecl, out: &mut String) {
+    let mut lines = op.doc.clone();
+    lines.push(format!("The operation of the API {}.", op.id));
+    out.push_str(&doc(&lines, ""));
+    out.push_str(&format!("pub mod {} {{\n", fn_ident(&op.id)));
+    let text = |v: &Option<String>| match v {
+        Some(v) => format!("{OPTION}::Some({})", quoted(v)),
+        None => format!("{OPTION}::None"),
+    };
+    let permissions: Vec<String> = op.permissions.iter().map(|p| quoted(p)).collect();
+    for (what, name, ty, value) in [
+        ("The API's id in the model.", "ID", "&str", quoted(&op.id)),
+        ("The HTTP method.", "METHOD", "&str", quoted(&op.method)),
+        (
+            "The path, with its parameters as `{name}`.",
+            "PATH",
+            "&str",
+            quoted(&op.path),
+        ),
+        (
+            "The authentication scheme.",
+            "AUTH",
+            "::core::option::Option<&str>",
+            text(&op.auth),
+        ),
+        (
+            "Whether a repeated call is safe.",
+            "IDEMPOTENCY",
+            "::core::option::Option<&str>",
+            text(&op.idempotency),
+        ),
+        (
+            "Whether the caller waits for the result.",
+            "MODE",
+            "::core::option::Option<&str>",
+            text(&op.mode),
+        ),
+        (
+            "The permissions a caller needs.",
+            "PERMISSIONS",
+            "&[&str]",
+            format!("&[{}]", permissions.join(", ")),
+        ),
+    ] {
+        out.push_str(&format!(
+            "    /// {what}\n    pub const {name}: {ty} = {value};\n"
+        ));
+    }
+    if !op.path_params.is_empty() {
+        out.push_str(&format!(
+            "\n    /// The parameters in the path.\n    #[derive(Debug, Clone, PartialEq, Eq, {SERDE})]\n    #[serde(deny_unknown_fields)]\n    pub struct PathParams {{\n"
+        ));
+        let mut taken = Vec::new();
+        for p in &op.path_params {
+            let mut name = path_param(p);
+            while taken.contains(&name) {
+                name.push('_');
+            }
+            out.push_str(&format!("        /// The segment `{{{p}}}`.\n"));
+            out.push_str(&rename(p, &name, "        "));
+            out.push_str(&format!("        pub {name}: {STRING},\n"));
+            taken.push(name);
+        }
+        out.push_str("    }\n");
+    }
+    for (what, name, dtos) in [
+        ("The body of the request", "Request", &op.request),
+        ("The body of the response", "Response", &op.response),
+        ("The body of an error", "ErrorResponse", &op.error_response),
+    ] {
+        match dtos.as_slice() {
+            [] => {}
+            [one] => out.push_str(&format!(
+                "\n    /// {what}.\n    pub type {name} = super::{one};\n"
+            )),
+            many => {
+                out.push_str(&format!(
+                    "\n    /// {what}: one of these. A value read is the first that takes it.\n    #[allow(clippy::enum_variant_names, clippy::large_enum_variant)] // named after the DTOs\n    #[derive(Debug, Clone, PartialEq, Eq, {SERDE})]\n    #[serde(untagged)]\n    pub enum {name} {{\n"
+                ));
+                for dto in many {
+                    out.push_str(&format!(
+                        "        /// [`super::{dto}`]\n        {dto}(super::{dto}),\n"
+                    ));
+                }
+                out.push_str("    }\n");
+            }
+        }
+    }
+    out.push_str("}\n\n");
+}
+
+/// A path parameter as a Rust name: snake_case, with `_` for what no name holds.
+fn path_param(wire: &str) -> String {
+    let mut name: String = snake(wire)
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    if name.starts_with(|c: char| c.is_ascii_digit()) {
+        name.insert(0, '_');
+    }
+    ident(&name)
+}

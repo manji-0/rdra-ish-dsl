@@ -140,10 +140,11 @@ impl TypeScript {
         out.push_str("    \"noEmit\": true,\n");
         out.push_str("    \"allowImportingTsExtensions\": true\n");
         out.push_str("  },\n");
-        // The probe imports only the service, which need not reach every skeleton.
+        // The probe imports only the service, which need not reach every skeleton or the DTOs.
         let skeletons = super::skeletons::all(t);
         let files: Vec<String> = std::iter::once(probe)
             .chain(skeletons.iter().map(|(path, _)| path.as_path()))
+            .chain(t.target.dto.as_deref())
             .map(|path| quote(&relative(&root, &normal(&t.path(path)))))
             .collect();
         match files.as_slice() {

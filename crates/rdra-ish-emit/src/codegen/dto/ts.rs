@@ -1,0 +1,442 @@
+//! TypeScript: `<Dto>`, a type and an object of one name as the domain code writes its scalars.
+//! The object parses the wire, encodes a value, and is a Standard Schema
+//! (<https://standardschema.dev>), the interface frameworks take a validator of any library by.
+//! The file imports the domain code alone.
+
+use super::super::api_ir::{ApiBoundaryModel, ApiDecl, DtoDecl, DtoField};
+use super::super::ir::{FieldType, Scalar};
+use super::super::string_literal as quoted;
+use super::super::ts::{doc, property};
+use super::super::{CodegenError, Names};
+use super::{called, claim, refusal, too_long, DtoBinding};
+
+pub(super) fn print(
+    api: &ApiBoundaryModel,
+    binding: &DtoBinding,
+    header: &str,
+) -> Result<String, CodegenError> {
+    let mut names = Names::default();
+    claim(
+        &mut names,
+        "the interface of a DTO",
+        ["DtoIssue".to_string(), "DtoSchema".to_string()],
+    )?;
+    let mut body = String::new();
+    for dto in &api.dtos {
+        claim(
+            &mut names,
+            &format!("dto {}", dto.id),
+            [dto.name.clone(), format!("{}Wire", dto.name)],
+        )?;
+        print_dto(dto, &mut body);
+    }
+    for op in &api.apis {
+        let mut taken = vec![format!("{}Contract", op.name)];
+        if !op.path_params.is_empty() {
+            taken.push(format!("{}PathParams", op.name));
+        }
+        claim(&mut names, &format!("api {}", op.id), taken)?;
+        print_api(op, &mut body);
+    }
+
+    let mut out = header.to_string();
+    out.push_str(&format!(
+        "\nimport * as domain from {};\n\n{INTERFACE}",
+        quoted(&binding.domain)
+    ));
+    out.push_str(&called(&HELPERS, &body));
+    out.push_str(&body);
+    Ok(out)
+}
+
+const INTERFACE: &str = r#"/** Why a value from the wire is no value of a DTO: the field, and a reason that never holds the value. */
+export type DtoIssue = Readonly<{ message: string; path: readonly string[] }>;
+
+/**
+ * What reads a `T` from its JSON value `Wire`: with `parse`, or through any framework that takes
+ * a Standard Schema (https://standardschema.dev).
+ */
+export type DtoSchema<T, Wire> = Readonly<{
+  parse: (value: unknown) => domain.Result<T, readonly DtoIssue[]>;
+  "~standard": Readonly<{
+    version: 1;
+    vendor: "rdra-ish";
+    validate: (value: unknown) => Readonly<{ value: T; issues?: undefined }> | Readonly<{ issues: readonly DtoIssue[] }>;
+    types?: Readonly<{ input: Wire; output: T }> | undefined;
+  }>;
+}>;
+
+"#;
+
+/// The private functions of the file, each printed when it is called.
+const HELPERS: [(&str, &str); 14] = [
+    (
+        "$Read<",
+        r#"/** Reads one field: the value, or why it is none. */
+type $Read<T> = (value: unknown) => domain.Result<T, domain.InvalidValue>;
+
+"#,
+    ),
+    (
+        "$Object",
+        r#"/** The fields of an object from the wire, and what is wrong with them so far. */
+type $Object = Readonly<{ fields: ReadonlyMap<string, unknown>; issues: DtoIssue[] }>;
+
+"#,
+    ),
+    (
+        "$schema<",
+        r#"function $schema<T, Wire>(parse: DtoSchema<T, Wire>["parse"]): DtoSchema<T, Wire> {
+  return {
+    parse,
+    "~standard": {
+      version: 1,
+      vendor: "rdra-ish",
+      validate: (value) => {
+        const parsed = parse(value);
+        return parsed.ok ? { value: parsed.value } : { issues: parsed.error };
+      },
+    },
+  };
+}
+
+"#,
+    ),
+    (
+        "$oneOf<",
+        r#"/** The value of the first of `schemas` that takes it. */
+function $oneOf<T, Wire>(names: string, schemas: readonly DtoSchema<T, Wire>[]): DtoSchema<T, Wire> {
+  return $schema<T, Wire>((value) => {
+    for (const schema of schemas) {
+      const parsed = schema.parse(value);
+      if (parsed.ok) {
+        return parsed;
+      }
+    }
+    return { ok: false, error: [{ message: `not one of ${names}`, path: [] }] };
+  });
+}
+
+"#,
+    ),
+    (
+        "$object(",
+        r#"/** The fields of `value`, with an issue for each that is not one of `names`. */
+function $object(value: unknown, names: readonly string[]): domain.Result<$Object, readonly DtoIssue[]> {
+  if (typeof value !== "object" || value === null || globalThis.Array.isArray(value)) {
+    return { ok: false, error: [{ message: "not an object", path: [] }] };
+  }
+  const fields = new globalThis.Map<string, unknown>(globalThis.Object.entries(value));
+  const issues = [...fields.keys()]
+    .filter((name) => !names.includes(name))
+    .map((name) => ({ message: "not a field", path: [name] }));
+  return { ok: true, value: { fields, issues } };
+}
+
+"#,
+    ),
+    (
+        "$field(",
+        r#"function $field<T>(object: $Object, name: string, read: $Read<T>): domain.Result<T, domain.InvalidValue> {
+  const parsed = read(object.fields.get(name));
+  if (!parsed.ok) {
+    object.issues.push({ message: object.fields.has(name) ? parsed.error.reason : "missing", path: [name] });
+  }
+  return parsed;
+}
+
+"#,
+    ),
+    (
+        "$refused(",
+        r#"function $refused(type: string, reason: string): domain.Result<never, domain.InvalidValue> {
+  return { ok: false, error: { kind: "InvalidValue", type, reason } };
+}
+
+"#,
+    ),
+    (
+        "$int",
+        r#"const $int: $Read<number> = (value) =>
+  typeof value === "number" && globalThis.Number.isSafeInteger(value)
+    ? { ok: true, value }
+    : $refused("Int", "not an integer");
+
+"#,
+    ),
+    (
+        "$string",
+        r#"const $string: $Read<string> = (value) =>
+  typeof value === "string" ? { ok: true, value } : $refused("String", "not a string");
+
+"#,
+    ),
+    (
+        "$boolean",
+        r#"const $boolean: $Read<boolean> = (value) =>
+  typeof value === "boolean" ? { ok: true, value } : $refused("Bool", "not a boolean");
+
+"#,
+    ),
+    (
+        "$text(",
+        r#"/** `read`, for text of at most `max` characters, counted as a database and JSON Schema count them. */
+function $text<T>(read: $Read<T>, max: number, reason: string): $Read<T> {
+  return (value) =>
+    typeof value === "string" && value.length > max && globalThis.Array.from(value).length > max
+      ? $refused("String", reason)
+      : read(value);
+}
+
+"#,
+    ),
+    (
+        "$scaled(",
+        r#"/** `read`, for a number of at most `whole` digits before the point and `fraction` after it. */
+function $scaled<T extends string>(read: $Read<T>, whole: number, fraction: number, reason: string): $Read<T> {
+  return (value) => {
+    const parsed = read(value);
+    if (!parsed.ok) {
+      return $refused("Decimal", reason);
+    }
+    const [before = "", after = ""] = parsed.value.replace(/^-?0*/, "").split(".");
+    return before.length <= whole && after.length <= fraction ? parsed : $refused("Decimal", reason);
+  };
+}
+
+"#,
+    ),
+    (
+        "$marked(",
+        r#"function $marked<T>(read: $Read<T>): $Read<domain.Sensitive<T>> {
+  return (value) => {
+    const parsed = read(value);
+    return parsed.ok ? { ok: true, value: domain.Sensitive.of(parsed.value) } : parsed;
+  };
+}
+
+"#,
+    ),
+    (
+        "$optional(",
+        r#"/** `read`, or null for a field left out or null. */
+function $optional<T>(read: $Read<T>): $Read<T | null> {
+  return (value) => (value === undefined || value === null ? { ok: true, value: null } : read(value));
+}
+
+"#,
+    ),
+];
+
+/// The expression that reads a field of a DTO.
+fn read(f: &DtoField) -> String {
+    let mut read = match (&f.field.ty, f.wire) {
+        (FieldType::Id(name) | FieldType::Enum(name), _) => format!("domain.{name}.parse"),
+        (_, Scalar::Int) => "$int".to_string(),
+        (_, Scalar::Bool) => "$boolean".to_string(),
+        (_, Scalar::String) => "$string".to_string(),
+        (_, scalar) => format!("domain.{}.parse", scalar.name()),
+    };
+    if let Some((whole, fraction)) = f.digits() {
+        read = format!(
+            "$scaled({read}, {whole}, {fraction}, {})",
+            quoted(&refusal(f))
+        );
+    }
+    if let Some(max) = f.max_length() {
+        read = format!("$text({read}, {max}, {})", quoted(&too_long(max)));
+    }
+    if f.marked() {
+        read = format!("$marked({read})");
+    }
+    if f.field.nullable {
+        read = format!("$optional({read})");
+    }
+    read
+}
+
+/// The type of a field of the DTO, and of its JSON value.
+fn types(f: &DtoField) -> (String, String) {
+    let ty = match &f.field.ty {
+        FieldType::Id(name) | FieldType::Enum(name) => format!("domain.{name}"),
+        FieldType::Scalar(Scalar::Int) => "number".to_string(),
+        FieldType::Scalar(Scalar::Bool) => "boolean".to_string(),
+        FieldType::Scalar(Scalar::String) => "string".to_string(),
+        FieldType::Scalar(s) => format!("domain.{}", s.name()),
+    };
+    let wire = match (&f.field.ty, f.wire) {
+        (FieldType::Enum(_), _) => ty.clone(),
+        (_, Scalar::Int) => "number".to_string(),
+        (_, Scalar::Bool) => "boolean".to_string(),
+        _ => "string".to_string(),
+    };
+    let null = if f.field.nullable { " | null" } else { "" };
+    let ty = if f.marked() {
+        format!("domain.Sensitive<{ty}>")
+    } else {
+        ty
+    };
+    (format!("{ty}{null}"), format!("{wire}{null}"))
+}
+
+/// `(value) => { .. }`, which parses an object of `fields`: each its name and what reads it.
+/// The locals are `$0`, `$1` and so on: a name of the wire need not be one of TypeScript.
+fn parser(fields: &[(&str, String)], out: &mut String) {
+    let names: Vec<String> = fields.iter().map(|(name, _)| quoted(name)).collect();
+    out.push_str(&format!(
+        "(value) => {{\n    const object = $object(value, [{}]);\n    if (!object.ok) {{\n      return object;\n    }}\n",
+        names.join(", ")
+    ));
+    for (i, (name, read)) in fields.iter().enumerate() {
+        out.push_str(&format!(
+            "    const ${i} = $field(object.value, {}, {read});\n",
+            quoted(name)
+        ));
+    }
+    let refused: String = (0..fields.len()).map(|i| format!(" || !${i}.ok")).collect();
+    let values: Vec<String> = fields
+        .iter()
+        .enumerate()
+        .map(|(i, (name, _))| format!("{}: ${i}.value", property(name)))
+        .collect();
+    out.push_str(&format!(
+        "    if (object.value.issues.length > 0{refused}) {{\n      return {{ ok: false, error: object.value.issues }};\n    }}\n    return {{ ok: true, value: {} }};\n  }}",
+        object_literal(&values)
+    ));
+}
+
+fn object_literal(members: &[String]) -> String {
+    if members.is_empty() {
+        "{}".to_string()
+    } else {
+        format!("{{ {} }}", members.join(", "))
+    }
+}
+
+fn print_dto(dto: &DtoDecl, out: &mut String) {
+    let n = &dto.name;
+    let mut lines = dto.doc.clone();
+    lines.push(format!("The DTO {}, checked.", dto.id));
+    out.push_str(&doc(&lines, ""));
+    out.push_str(&format!("export type {n} = Readonly<{{\n"));
+    for f in &dto.fields {
+        out.push_str(&doc(&f.field.doc, "  "));
+        out.push_str(&format!("  {}: {};\n", property(&f.field.wire), types(f).0));
+    }
+    out.push_str("}>;\n\n");
+
+    let bare = if dto.fields.iter().any(DtoField::marked) {
+        ", with the values of its marked fields bare: do not log one"
+    } else {
+        ""
+    };
+    out.push_str(&doc(&[format!("{n} as JSON holds it{bare}.")], ""));
+    out.push_str(&format!("export type {n}Wire = Readonly<{{\n"));
+    for f in &dto.fields {
+        out.push_str(&format!(
+            "  {}{}: {};\n",
+            property(&f.field.wire),
+            if f.field.nullable { "?" } else { "" },
+            types(f).1
+        ));
+    }
+    out.push_str("}>;\n\n");
+
+    out.push_str(&doc(
+        &[format!(
+            "Reads {n} from its JSON value with `parse`, or as a Standard Schema. `encode` makes the JSON value, with every field; it checks no length and no digits."
+        )],
+        "",
+    ));
+    let fields: Vec<(&str, String)> = (dto.fields.iter())
+        .map(|f| (f.field.wire.as_str(), read(f)))
+        .collect();
+    out.push_str(&format!(
+        "export const {n}: DtoSchema<{n}, {n}Wire> & Readonly<{{ encode: (value: {n}) => {n}Wire }}> = {{\n  ...$schema<{n}, {n}Wire>("
+    ));
+    parser(&fields, out);
+    let arg = if dto.fields.is_empty() { "" } else { "value" };
+    let members: Vec<String> = dto
+        .fields
+        .iter()
+        .map(|f| {
+            let key = property(&f.field.wire);
+            let at = if key.starts_with('"') {
+                format!("value[{key}]")
+            } else {
+                format!("value.{key}")
+            };
+            let bare = match (f.marked(), f.field.nullable) {
+                (false, _) => at,
+                (true, false) => format!("{at}.expose()"),
+                (true, true) => format!("{at}?.expose() ?? null"),
+            };
+            format!("{key}: {bare}")
+        })
+        .collect();
+    out.push_str(&format!(
+        "),\n  encode: ({arg}) => ({}),\n}};\n\n",
+        object_literal(&members)
+    ));
+}
+
+fn print_api(op: &ApiDecl, out: &mut String) {
+    let n = &op.name;
+    let params = if op.path_params.is_empty() {
+        "null".to_string()
+    } else {
+        let name = format!("{n}PathParams");
+        let lines = [format!("The parameters in the path of {}.", op.id)];
+        out.push_str(&doc(&lines, ""));
+        out.push_str(&format!("export type {name} = Readonly<{{\n"));
+        for p in &op.path_params {
+            out.push_str(&format!("  {}: string;\n", property(p)));
+        }
+        out.push_str(&format!(
+            "}}>;\n\n{}export const {name}: DtoSchema<{name}, {name}> = $schema<{name}, {name}>(",
+            doc(&lines, "")
+        ));
+        let fields: Vec<(&str, String)> = (op.path_params.iter())
+            .map(|p| (p.as_str(), "$string".to_string()))
+            .collect();
+        parser(&fields, out);
+        out.push_str(");\n\n");
+        name
+    };
+    let mut lines = op.doc.clone();
+    lines.push(format!("The operation of the API {}.", op.id));
+    out.push_str(&doc(&lines, ""));
+    let text = |v: &Option<String>| v.as_deref().map_or("null".to_string(), quoted);
+    let body = |dtos: &[String]| match dtos {
+        [] => "null".to_string(),
+        [one] => one.clone(),
+        many => {
+            let wires: Vec<String> = many.iter().map(|d| format!("{d}Wire")).collect();
+            format!(
+                "$oneOf<{}, {}>({}, [{}])",
+                many.join(" | "),
+                wires.join(" | "),
+                quoted(&many.join(", ")),
+                many.join(", ")
+            )
+        }
+    };
+    let permissions: Vec<String> = op.permissions.iter().map(|p| quoted(p)).collect();
+    out.push_str(&format!("export const {n}Contract = {{\n"));
+    for (key, value) in [
+        ("id", quoted(&op.id)),
+        ("method", quoted(&op.method)),
+        ("path", quoted(&op.path)),
+        ("auth", text(&op.auth)),
+        ("idempotency", text(&op.idempotency)),
+        ("mode", text(&op.mode)),
+        ("permissions", format!("[{}]", permissions.join(", "))),
+        ("params", params),
+        ("request", body(&op.request)),
+        ("response", body(&op.response)),
+        ("errorResponse", body(&op.error_response)),
+    ] {
+        out.push_str(&format!("  {key}: {value},\n"));
+    }
+    out.push_str("} as const;\n\n");
+}

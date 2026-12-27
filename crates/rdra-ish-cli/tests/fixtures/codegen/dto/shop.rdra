@@ -1,0 +1,69 @@
+// The DTOs of codegen_dto.rs: every column type, marked and not, with and without `@null`;
+// ids through `maps_field`; names each language would take for its own; and an operation with
+// path parameters and two response DTOs.
+variation Channel "Channel" {
+  web
+  phone
+}
+entity Customer "Customer" {
+  id: Int @pk
+  name: String @personal
+}
+entity Coupon "Coupon" {
+  code: String(8) @pk
+}
+entity Order "Order" {
+  id: Int @pk
+  total: Decimal(8, 2)
+  status: Enum(pending, paid) @default(pending)
+}
+relate(Order, Customer, N:1)
+permission OrderWrite "Order write"
+api CreateOrder "Create order" method POST path "/tenants/{tenant-id}/orders/{id}" idempotency idempotent mode sync auth bearer
+api CancelOrder "Cancel: see fmt.Sprint and domain.Order" method DELETE path "/strings.json/{id}"
+api Ping "Ping"
+requires_permission(CreateOrder, OrderWrite)
+dto CreateOrderRequest "Create order request: domain.Money and strings.Cut" {
+  customer_id: Int
+  coupon: String(8) @null
+  note: String(5) @null
+  email: String(20) @personal
+  secret: Decimal(5, 2) @secret @null
+  pin: Int @secret
+  total: Decimal(8, 2)
+  price: Money
+  due: Date
+  at: DateTime @null
+  channel: Channel
+  type: Enum(a, b_c) @null
+  ok: Bool
+  gift: Bool @null
+}
+dto OrderResponse "Order response" {
+  order_id: Int
+  customer_id: Int
+  status: Enum(pending, paid)
+}
+dto AcceptedResponse "Accepted" {
+  order_id: Int
+}
+// Names the generated code or its language uses itself.
+dto Names "Names" {
+  string: String
+  object: String
+  value: String
+  error: Int @null
+  text: String(3)
+  self_: Bool
+  match: Bool
+  func: Bool
+  camelCase: Int
+}
+maps_field(OrderResponse.order_id, Order.id)
+maps_field(OrderResponse.customer_id, Order.customer_id)
+maps_field(CreateOrderRequest.customer_id, Customer.id)
+maps_field(CreateOrderRequest.coupon, Coupon.code)
+request(CreateOrder, CreateOrderRequest)
+response(CreateOrder, OrderResponse)
+response(CreateOrder, AcceptedResponse)
+error_response(CreateOrder, Names)

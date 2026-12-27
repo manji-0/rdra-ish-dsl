@@ -20,6 +20,7 @@ use rdra_ish_core::project::{CodeTarget, Manifest, StoreDialect, StoreKind};
 use rdra_ish_core::{format_location, ResolvedProgram, SemanticModel};
 use rdra_ish_emit::codegen::conformance::replay::{Replayed, Verdict};
 use rdra_ish_emit::codegen::conformance::{Traces, DEFAULT_STATES};
+use rdra_ish_emit::codegen::dto::DtoBinding;
 use rdra_ish_emit::codegen::ir::{DomainModel, Lit};
 use rdra_ish_emit::codegen::skeleton::Stores;
 use rdra_ish_emit::codegen::{
@@ -60,6 +61,9 @@ pub(crate) struct Request {
     /// The harness goes to a file of its own (`[code.<lang>] harness`): how that file and the
     /// domain code name each other (`codegen::harness::split`).
     pub harness: Option<String>,
+    /// The DTOs go to a file of their own (`[code.<lang>] dto`): how that file names the domain
+    /// code.
+    pub dto: Option<DtoBinding>,
     /// The code is the model adapter (`--adapter`, `[code.<lang>] adapter`), not the domain.
     pub adapter: bool,
     /// The inputs as the header names them.
@@ -74,6 +78,8 @@ pub(crate) struct Generated {
     pub code: String,
     /// The harness, stamped, when it is a file of its own.
     pub harness: Option<String>,
+    /// The DTOs' file, stamped, when the table names a file for them.
+    pub dto: Option<String>,
     pub traces: Option<(String, Traces)>,
     pub model_hash: String,
     /// The domain model the code was printed from (its contracts); none for JSON.
@@ -177,6 +183,7 @@ pub fn run_codegen(args: CodegenArgs<'_>) -> Result<()> {
         stores: None,
         dialect: None,
         harness: None,
+        dto: None,
         adapter: args.adapter,
         model_path: args
             .inputs
@@ -495,6 +502,7 @@ pub(crate) fn generate(loaded: &Loaded, request: &Request) -> Result<Generated> 
         return Ok(Generated {
             code: generate_json(model, &options, &site).map_err(in_manifest)?,
             harness: None,
+            dto: None,
             traces: None,
             model_hash,
             domain: None,
@@ -514,6 +522,13 @@ pub(crate) fn generate(loaded: &Loaded, request: &Request) -> Result<Generated> 
         }
         None => (code, None),
     };
+    let dto = request.dto.as_ref().map(|binding| {
+        let api = rdra_ish_emit::codegen::api_ir::build(model, &generated.domain);
+        rdra_ish_emit::codegen::dto::generate(&api, binding, &options)
+            .map(|text| stamp(&text, &model_hash))
+            .context("`dto`")
+    });
+    let dto = dto.transpose()?;
     let over = |dialect| StoreTables::new(model, dialect).map(Stores::Database);
     let stores = match request.stores {
         None => Ok(Stores::ByHand),
@@ -533,6 +548,7 @@ pub(crate) fn generate(loaded: &Loaded, request: &Request) -> Result<Generated> 
     Ok(Generated {
         code: stamp(&code, &model_hash),
         harness,
+        dto,
         traces: generated
             .traces
             .map(|t| (stamp_traces(&t.text, &model_hash), t)),
@@ -698,20 +714,30 @@ pub(crate) fn configured_request(
     name: &str,
     target: &CodeTarget,
     inputs: &[PathBuf],
-) -> Request {
+) -> Result<Request> {
     let lang = match name {
         "rust" => Lang::Rust,
         "go" => Lang::Go,
         _ => Lang::TypeScript,
     };
-    Request {
+    let at = |p: &Path| crate::code_check::ts::normal(&manifest.dir().join(p));
+    let dir = |p: &Path| p.parent().map(Path::to_path_buf).unwrap_or_default();
+    let package = (target.package.clone()).unwrap_or_else(|| "domain".to_string());
+    let dto = target.dto.as_ref().map(|dto| {
+        let table = format!("[code.{name}] in {}", shown(&manifest.path));
+        crate::code_check::skeletons::dto_binding(
+            &table,
+            lang,
+            &at(dto),
+            &at(target.code_file()),
+            &package,
+        )
+    });
+    Ok(Request {
         lang,
         json: false,
         slice: None,
-        package: target
-            .package
-            .clone()
-            .unwrap_or_else(|| "domain".to_string()),
+        package: package.clone(),
         allow_failing: false,
         conformance: target
             .traces
@@ -724,14 +750,13 @@ pub(crate) fn configured_request(
         stores: target.stores,
         dialect: target.dialect,
         harness: target.harness.as_ref().map(|harness| {
-            let at = |p: &Path| crate::code_check::ts::normal(&manifest.dir().join(p));
             let (domain, harness) = (at(target.code_file()), at(harness));
-            let dir = |p: &Path| p.parent().map(Path::to_path_buf).unwrap_or_default();
             match lang {
                 Lang::TypeScript => crate::code_check::ts::specifier(&dir(&harness), &domain),
                 _ => crate::paths::relative(&dir(&domain), &harness),
             }
         }),
+        dto: dto.transpose()?,
         adapter: target.adapter.is_some(),
         model_path: inputs
             .iter()
@@ -739,7 +764,7 @@ pub(crate) fn configured_request(
             .collect::<Vec<_>>()
             .join(" "),
         base: Some(manifest.dir().to_path_buf()),
-    }
+    })
 }
 
 /// `codegen --code`: every file the `[code]` tables name.
@@ -749,7 +774,7 @@ fn write_configured(loaded: &Loaded, inputs: &[PathBuf], probe_only: bool) -> Re
     let code = manifest.code.as_ref().expect("checked");
     for (nth, (name, target)) in code.targets().into_iter().enumerate() {
         let target = &crate::code_check::skeletons::bound(name, target, manifest)?;
-        let request = configured_request(manifest, name, target, inputs);
+        let request = configured_request(manifest, name, target, inputs)?;
         let generated = generate(loaded, &request)?;
         if nth == 0 {
             // Every language's functions write the same rows.
