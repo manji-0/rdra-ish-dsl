@@ -113,7 +113,7 @@ fn rust_pbt_leaves_the_domain_module_as_it_is() {
         "        let pbt_out = run_pay(pbt_ok(Order::from_row(pbt_r0)), order_paid_at)?;",
         "        let pbt_raised = self.ev_ev_shipped.iter().any(|x| true && x.shipment_id == ev_shipped.shipment_id);",
         "            name: \"Place\",",
-        "            args: ::std::vec![pbt_id(0, slots), pbt_slots(100, slots), pbt_values(&[\"card\", \"cash\"]), pbt_values(&[\"s0\", \"s1\", \"é'\\\"😀\"])],",
+        "            args: ::std::vec![pbt_id(0, 1, slots), pbt_slots(100, 1, slots), pbt_values(&[\"card\", \"cash\"]), pbt_values(&[\"s0\", \"s1\", \"é'\\\"😀\"])],",
         "            creates: ::std::vec![(1, \"Order\")],",
         "fn conf_prepare(conf_port: &mut ModelPort, call: &[&str])",
         "fn conf_abstract(s: &StoreSnapshot)",

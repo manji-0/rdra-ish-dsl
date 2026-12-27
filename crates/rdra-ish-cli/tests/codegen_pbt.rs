@@ -112,7 +112,7 @@ fn pbt_leaves_the_domain_module_as_it_is() {
         "    return d.runPay({ order: $ok(d.Order.fromRow($r0)), orderPaidAt });",
         "    if ($out.ok && !this.ev.EvShipped.some((x) => $idText(\"Shipment\", x.shipment_id) === $idText(\"Shipment\", evShipped.shipment_id))) return this.anyRefusal(\"Send\");",
         "  \"Place\": {",
-        "    args: (k) => [$id(0, k), $slots(100, k), [\"card\", \"cash\"], [\"s0\", \"s1\", \"é'\\\"😀\"]],",
+        "    args: (k) => [$id(0, 1, k), $slots(100, 1, k), [\"card\", \"cash\"], [\"s0\", \"s1\", \"é'\\\"😀\"]],",
         "export async function pbt(",
     ] {
         assert!(test.contains(line), "no {line:?} in\n{test}");
