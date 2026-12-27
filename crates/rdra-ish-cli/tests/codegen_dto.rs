@@ -1,0 +1,447 @@
+//! `[code.<lang>] dto`: the DTOs' file `codegen --code` writes takes and refuses the same JSON in
+//! TypeScript, Rust and Go, shows no marked value, and is one of the files `check --code` keeps
+//! fresh and builds. Without a language's tools its test is skipped, except under
+//! `RDRA_REQUIRE_CODEGEN_TOOLS=1`.
+//!
+//! The TypeScript reader is compared with a Zod schema written by hand too. That fetches Zod from
+//! npm, so it runs only under `RDRA_STORE_DRIVERS=1`, which CI's `sql-stores` job sets.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+#[path = "common/output.rs"]
+mod output;
+use output::{outcome, text_slashed};
+
+#[path = "common/tools.rs"]
+mod tools;
+use tools::{tools, CODEGEN};
+
+const TS: &str = "[code.ts]\ndomain = \"../src/domain.ts\"\ndto = \"../src/api/dto.ts\"\n";
+const RUST: &str = "[code.rust]\ndomain = \"../src/domain.rs\"\ndto = \"../src/api/dto.rs\"\n";
+/// The package has the name of a local of the generated functions.
+const GO: &str =
+    "[code.go]\ndomain = \"../data/domain.go\"\npackage = \"data\"\ndto = \"../api/dto.go\"\n";
+
+const TSCONFIG: &str = r#"{
+  "compilerOptions": {
+    "strict": true,
+    "target": "es2022",
+    "module": "nodenext",
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
+    "exactOptionalPropertyTypes": true,
+    "noPropertyAccessFromIndexSignature": true,
+    "noUncheckedIndexedAccess": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true
+  },
+  "files": ["src/api/dto.ts"]
+}
+"#;
+
+const CARGO: &str = r#"[package]
+name = "shop"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[workspace]
+"#;
+
+/// A request with every field, whose marked values hold `LEAK` or 98765.
+const GOOD: &str = r#"{"customer_id":7,"coupon":"SPRING","note":"😀😀😀😀😀","email":"LEAK@example.com","secret":"987.65","pin":98765,"total":"123456.78","price":"1200.50","due":"2028-02-29","at":"2026-11-07T09:00:00+09:00","channel":"web","type":"b_c","ok":false,"gift":true}"#;
+
+/// `GOOD` with one text in it replaced, and whether it is a request. The field a refusal names is
+/// the one the replaced text is of; `""` for JSON that is no object.
+const CASES: [(&str, &str, Option<&str>); 56] = [
+    ("", "", None),
+    (r#""note":"😀😀😀😀😀","#, "", None),
+    (r#""😀😀😀😀😀""#, "null", None),
+    (r#""secret":"987.65","#, "", None),
+    (r#""987.65""#, "null", None),
+    (r#","gift":true"#, "", None),
+    (":7,", ":0,", None),
+    (":7,", ":-9007199254740991,", None),
+    // A number is what its value is, however it is written.
+    (":7,", ":7.0,", None),
+    (":98765", ":0.98765e5", None),
+    (":7,", ":-0,", None),
+    (":7,", ":9007199254740993.0,", Some("customer_id")),
+    (":7,", ":1e400,", Some("")),
+    (":98765", ":98765.5", Some("pin")),
+    (":7,", ":7,\"customer_id\":7,", Some("customer_id")),
+    ("SPRING\"", "a\\\"\",\"c\\u006fupon\":\"\"", Some("coupon")),
+    ("LEAK@example.com", "", None),
+    ("LEAK@example.com", "<a&b>\\u00e9\\n", None),
+    ("987.65", "-000987.6", None),
+    ("123456.78", "0", None),
+    ("1200.50", "-99999999999999999999.123456", None),
+    ("T09:00:00+09:00", "T23:59:59.123456-00:30", None),
+    ("😀😀😀😀😀", "LEAKED", Some("note")),
+    ("SPRING", "LEAKLEAKL", Some("coupon")),
+    ("SPRING\"", "LEAK\",\"coupons\":\"\"", Some("coupons")),
+    (r#""customer_id":7,"#, "", Some("customer_id")),
+    (":7,", ":null,", Some("customer_id")),
+    (":7,", ":\"7\",", Some("customer_id")),
+    (":7,", ":7.5,", Some("customer_id")),
+    (":7,", ":18446744073709551616,", Some("customer_id")),
+    (r#""email":"LEAK@example.com","#, "", Some("email")),
+    (
+        "LEAK@example.com",
+        "LEAK@example.com.example",
+        Some("email"),
+    ),
+    ("\"LEAK@example.com\"", "98765", Some("email")),
+    ("987.65", "LEAK", Some("secret")),
+    ("987.65", "1987.65", Some("secret")),
+    ("987.65", "7.654", Some("secret")),
+    ("\"987.65\"", "987.65", Some("secret")),
+    (":98765", ":\"LEAK\"", Some("pin")),
+    ("123456.78", "1234567", Some("total")),
+    ("123456.78", "--1", Some("total")),
+    ("1200.50", "1e5", Some("price")),
+    ("1200.50", "1.", Some("price")),
+    ("1200.50", " 1", Some("price")),
+    ("2028-02-29", "2026-02-29", Some("due")),
+    ("2028-02-29", "2028-2-29", Some("due")),
+    ("T09:00:00+09:00", "T09:00:00", Some("at")),
+    ("T09:00:00+09:00", "T24:00:00Z", Some("at")),
+    ("\"web\"", "\"Web\"", Some("channel")),
+    ("b_c", "B_C", Some("type")),
+    (":false", ":0", Some("ok")),
+    (r#""email""#, r#""Email""#, Some("mail")),
+    (GOOD, "[]", Some("")),
+    (
+        GOOD,
+        r#"[7,"SPRING","n","LEAK@example.com","987.65",98765,"1.00","1200.50","2028-02-29","2026-11-07T09:00:00+09:00","web","b_c",false,true]"#,
+        Some(""),
+    ),
+    ("SPRING", "\\ud800", Some("")),
+    (GOOD, "null", Some("")),
+    (GOOD, "{", Some("")),
+];
+
+fn fixtures() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/codegen/dto")
+}
+
+fn cases() -> Vec<String> {
+    (CASES.iter())
+        .map(|(from, to, _)| {
+            assert!(GOOD.contains(from), "{from}");
+            GOOD.replacen(from, to, 1)
+        })
+        .collect()
+}
+
+fn run(dir: &Path, program: &str, args: &[&str]) -> String {
+    let out = Command::new(program)
+        .current_dir(dir)
+        .args(args)
+        .env("CARGO_TARGET_DIR", dir.join("target"))
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{program} {args:?}\n{}",
+        text_slashed(&out)
+    );
+    String::from_utf8(out.stdout).unwrap()
+}
+
+/// A project of one table, with what its language builds it by, and the files `codegen --code`
+/// writes.
+fn project(name: &str, table: &str) -> PathBuf {
+    let dir = std::env::temp_dir()
+        .join(format!("rdra-ish-code-dto-{}", std::process::id()))
+        .join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    // A `.git` marks the project's top, so no rdra.toml above it applies.
+    for d in ["model", ".git", "src/api"] {
+        std::fs::create_dir_all(dir.join(d)).unwrap();
+    }
+    let write = |file: &str, text: &str| std::fs::write(dir.join(file), text).unwrap();
+    std::fs::copy(fixtures().join("shop.rdra"), dir.join("model/shop.rdra")).unwrap();
+    write(
+        "model/rdra.toml",
+        &format!("[model]\nname = \"shop\"\n\n{table}"),
+    );
+    write("cases.jsonl", &cases().join("\n"));
+    if table.starts_with("[code.ts]") {
+        write("package.json", "{ \"type\": \"module\" }");
+        write("tsconfig.json", TSCONFIG);
+    } else if table.starts_with("[code.go]") {
+        write("go.mod", "module example.com/shop\n\ngo 1.27\n");
+        std::fs::create_dir_all(dir.join("cmd")).unwrap();
+        std::fs::copy(fixtures().join("main.go"), dir.join("cmd/main.go")).unwrap();
+    } else {
+        write("Cargo.toml", CARGO);
+        write(
+            "src/lib.rs",
+            "//! The shop.\n#![deny(warnings, missing_docs)]\npub mod domain;\n/// Its API.\npub mod api;\n",
+        );
+        write("src/api/mod.rs", "pub mod dto;\n");
+        std::fs::copy(fixtures().join("main.rs"), dir.join("src/main.rs")).unwrap();
+        // The versions the workspace has fetched already.
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.lock"),
+            dir.join("Cargo.lock"),
+        )
+        .unwrap();
+    }
+    run(
+        &dir,
+        env!("CARGO_BIN_EXE_rdra-ish"),
+        &["codegen", "model", "--code"],
+    );
+    dir
+}
+
+/// What the language's reader says of every case is what the case says, and holds no marked
+/// value. A case it takes comes back with the same values. serde names no field for a value of
+/// another JSON type (`typed`).
+fn agrees(out: &str, typed: bool) {
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines.last(), Some(&"contract holds"), "{out}");
+    let mut answers = lines.iter().filter(|l| !l.starts_with("shown "));
+    let full = |json: &str| -> serde_json::Value {
+        let mut v: serde_json::Value = serde_json::from_str(json).unwrap();
+        for field in ["coupon", "note", "secret", "at", "type", "gift"] {
+            // Written with every field, `null` for one left out.
+            v.as_object_mut()
+                .unwrap()
+                .entry(field)
+                .or_insert(serde_json::Value::Null);
+        }
+        for field in ["customer_id", "pin"] {
+            // `7.0` is written `7`.
+            if let Some(value) = v[field].as_f64() {
+                v[field] = (value as i64).into();
+            }
+        }
+        v
+    };
+    for (json, (_, _, refused)) in cases().iter().zip(CASES) {
+        let answer = answers.next().unwrap();
+        match (refused, answer.strip_prefix("ok ")) {
+            (None, Some(written)) => {
+                let written: serde_json::Value = serde_json::from_str(written).unwrap();
+                assert_eq!(written, full(json), "{json}");
+            }
+            (Some(field), None) => {
+                let shape = ["type", "invalid value", "integer"]
+                    .iter()
+                    .any(|w| answer.contains(w));
+                assert!(
+                    answer.contains(field) || (!typed && shape),
+                    "{json}\n{answer} names no {field}"
+                );
+                assert!(!answer.contains("LEAK"), "{json}\n{answer}");
+                assert!(!answer.contains("98765"), "{json}\n{answer}");
+                assert!(!answer.contains("987.65"), "{json}\n{answer}");
+            }
+            _ => panic!("{json}\n{answer}, and the case refuses {refused:?}"),
+        }
+    }
+    let shown: Vec<_> = lines.iter().filter(|l| l.starts_with("shown ")).collect();
+    assert!(!shown.is_empty());
+    for line in shown {
+        for marked in ["LEAK", "98765", "987.6"] {
+            assert!(!line.contains(marked), "{line}");
+        }
+        assert!(line.contains("REDACTED"), "{line}");
+        assert!(
+            line.contains("1200.50") || line.contains("9999.123456"),
+            "{line}"
+        );
+    }
+}
+
+/// `check --code=build` passes on the project as written, and names the DTOs' file once it is
+/// edited by hand.
+fn is_checked(dir: &Path, dto: &str) {
+    let check = |stage: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
+            .current_dir(dir)
+            .args(["check", "model", stage])
+            .env("CARGO_TARGET_DIR", dir.join("target"))
+            .output()
+            .unwrap();
+        outcome(&out)
+    };
+    let (code, stdout, stderr) = check("--code=build");
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    assert!(!stderr.contains("not supported"), "{stderr}");
+    let path = dir.join(dto);
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(
+        &path,
+        text.replacen("not an object", "no object", 1) + "\n// mine\n",
+    )
+    .unwrap();
+    let (code, stdout, stderr) = check("--code=fresh");
+    assert_eq!(code, Some(1), "{stdout}{stderr}");
+    assert!(stderr.contains(dto), "{stderr}");
+}
+
+#[test]
+fn typescript_reads_the_dtos_of_an_api() {
+    if !tools(&["tsc", "node"], CODEGEN) {
+        return;
+    }
+    let dir = project("ts", TS);
+    run(&dir, "tsc", &["-p", "."]);
+    std::fs::copy(fixtures().join("main.ts"), dir.join("src/main.ts")).unwrap();
+    agrees(
+        &run(
+            &dir,
+            "node",
+            &["--experimental-strip-types", "src/main.ts", "cases.jsonl"],
+        ),
+        true,
+    );
+    is_checked(&dir, "src/api/dto.ts");
+}
+
+#[test]
+fn rust_reads_the_dtos_of_an_api() {
+    if !tools(&["cargo"], CODEGEN) {
+        return;
+    }
+    let dir = project("rust", RUST);
+    agrees(
+        &run(
+            &dir,
+            "cargo",
+            &["run", "-q", "--offline", "--", "cases.jsonl"],
+        ),
+        false,
+    );
+    is_checked(&dir, "src/api/dto.rs");
+}
+
+#[test]
+fn go_reads_the_dtos_of_an_api() {
+    if !tools(&["go", "gofmt"], CODEGEN) {
+        return;
+    }
+    let dir = project("go", GO);
+    assert_eq!(run(&dir, "gofmt", &["-l", "api", "data"]), "");
+    run(&dir, "go", &["vet", "./..."]);
+    agrees(&run(&dir, "go", &["run", "./cmd", "cases.jsonl"]), true);
+    is_checked(&dir, "api/dto.go");
+
+    // The file needs a Go with encoding/json/v2, which go.mod says.
+    for go_mod in ["go 1.26.4\n", ""] {
+        let text = format!("module example.com/shop\n\n{go_mod}");
+        std::fs::write(dir.join("go.mod"), text).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
+            .current_dir(&dir)
+            .args(["codegen", "model", "--code"])
+            .output()
+            .unwrap();
+        let (code, _, stderr) = outcome(&out);
+        assert_eq!(code, Some(1), "{stderr}");
+        assert!(stderr.contains("go mod edit -go=1.27.0"), "{stderr}");
+    }
+}
+
+/// The generated reader and a Zod schema of the same DTO take the same JSON: every case, and
+/// every pair of one case's text in place of another's.
+#[test]
+fn typescript_agrees_with_zod() {
+    if std::env::var("RDRA_STORE_DRIVERS").as_deref() != Ok("1") {
+        println!("skipped: RDRA_STORE_DRIVERS is not 1");
+        return;
+    }
+    if !tools(&["npm", "node"], CODEGEN) {
+        return;
+    }
+    let dir = project("zod", TS);
+    for file in ["package.json", "package-lock.json"] {
+        std::fs::copy(fixtures().join(file), dir.join(file)).unwrap();
+    }
+    for file in ["main.ts", "zod.ts"] {
+        std::fs::copy(fixtures().join(file), dir.join("src").join(file)).unwrap();
+    }
+    run(&dir, "npm", &["ci", "--silent"]);
+    let mut lines: Vec<String> = Vec::new();
+    for (from, to, _) in CASES {
+        for (other, by, _) in CASES {
+            let text = GOOD.replacen(from, to, 1).replacen(other, by, 1);
+            // Zod takes half of a surrogate pair, which serde does not, and sees no field twice.
+            let twice = text.matches("\"customer_id\"").count() > 1 || text.contains("\\u006f");
+            if !twice && serde_json::from_str::<serde_json::Value>(&text).is_ok() {
+                lines.push(text);
+            }
+        }
+    }
+    std::fs::write(dir.join("cases.jsonl"), lines.join("\n")).unwrap();
+    let read = |main: &str| -> Vec<String> {
+        run(
+            &dir,
+            "node",
+            &["--experimental-strip-types", main, "cases.jsonl"],
+        )
+        .lines()
+        .filter(|l| l.starts_with("ok") || l.starts_with("refused"))
+        .map(|l| l.split(' ').next().unwrap().to_string())
+        .collect()
+    };
+    let (own, zod) = (read("src/main.ts"), read("src/zod.ts"));
+    assert_eq!(own.len(), lines.len());
+    for ((own, zod), line) in own.iter().zip(&zod).zip(&lines) {
+        assert_eq!(own, zod, "the generated reader and Zod differ on {line}");
+    }
+}
+
+/// The tables and models `dto` cannot serve, each with the words that say so. No tool runs.
+#[test]
+fn dto_says_what_it_cannot_write() {
+    let refused = |edit: &dyn Fn(&Path)| -> String {
+        let dir = project("refused", TS);
+        edit(&dir);
+        let out = Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
+            .current_dir(&dir)
+            .args(["codegen", "model", "--code"])
+            .output()
+            .unwrap();
+        let (code, _, stderr) = outcome(&out);
+        assert_eq!(code, Some(1), "{stderr}");
+        stderr
+    };
+    let table = |text: &str| {
+        let text = format!("[model]\nname = \"shop\"\n\n{text}");
+        refused(&|dir| {
+            std::fs::write(dir.join("go.mod"), "module example.com/shop\n\ngo 1.27\n").unwrap();
+            std::fs::write(dir.join("model/rdra.toml"), &text).unwrap();
+        })
+    };
+    let same = TS.replace("api/dto.ts", "domain.ts");
+    assert!(table(&same).contains("names one file as `dto` and as `domain`"));
+    let beside = GO.replace("../api/dto.go", "../data/dto.go");
+    assert!(table(&beside).contains("needs a package of its own"));
+
+    let member = refused(&|dir| {
+        std::fs::write(dir.join("go.mod"), "module example.com/shop\n\ngo\t1.27\n").unwrap();
+        let table = format!("[model]\nname = \"shop\"\n\n{GO}");
+        std::fs::write(dir.join("model/rdra.toml"), table).unwrap();
+        let path = dir.join("model/shop.rdra");
+        let model = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, model.replace("  camelCase:", "  unmarshalJSON:")).unwrap();
+    });
+    assert!(member.contains("Names.unmarshalJSON"), "{member}");
+
+    let taken = refused(&|dir| {
+        let path = dir.join("model/shop.rdra");
+        let model = std::fs::read_to_string(&path).unwrap();
+        let more = "dto DtoIssue \"Issue\" {\n  id: Int\n}\n";
+        std::fs::write(&path, model + more).unwrap();
+    });
+    assert!(taken.contains("DtoIssue"), "{taken}");
+}

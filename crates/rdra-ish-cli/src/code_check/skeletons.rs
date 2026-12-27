@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 use rdra_ish_core::project::{CodeTarget, Manifest};
+use rdra_ish_emit::codegen::dto::{DtoBinding, GO_VERSION};
 use rdra_ish_emit::codegen::skeleton::{
     skeletons, unwritten_mark, Skeleton, SkeletonBinding, HEADER, SQL_HEADER,
 };
@@ -112,11 +113,30 @@ pub(super) fn test_db(t: &Target<'_>) -> Option<String> {
     }
 }
 
+/// The nearest go.mod to `dir`: its directory and text.
+fn go_mod(dir: &Path) -> Option<(&Path, String)> {
+    dir.ancestors()
+        .find_map(|d| Some((d, std::fs::read_to_string(d.join("go.mod")).ok()?)))
+}
+
+/// The Go release a go.mod asks for: its `go` line's; `None` without one.
+fn go_version(text: &str) -> Option<(u32, u32)> {
+    let version = text.lines().find_map(|l| {
+        let mut words = l.split_whitespace();
+        (words.next() == Some("go")).then(|| words.next())?
+    })?;
+    let mut parts = version.split('.');
+    let mut number = || -> Option<u32> {
+        let part = parts.next()?;
+        let digits = part.find(|c: char| !c.is_ascii_digit());
+        part[..digits.unwrap_or(part.len())].parse().ok()
+    };
+    Some((number()?, number()?))
+}
+
 /// The import path of the package in `dir`: the module of the nearest go.mod, and the way down.
 fn go_import(dir: &Path) -> Option<String> {
-    let (root, text) = dir
-        .ancestors()
-        .find_map(|d| Some((d, std::fs::read_to_string(d.join("go.mod")).ok()?)))?;
+    let (root, text) = go_mod(dir)?;
     let module = text
         .lines()
         .find_map(|l| l.trim().strip_prefix("module "))?
@@ -164,6 +184,65 @@ fn rust_module(krate: &str, src: &Path, file: &Path) -> Option<String> {
         parts.pop();
     }
     Some(parts.join("::"))
+}
+
+/// How the DTOs' file at `dto` names the domain code at `domain`: an import specifier, a module
+/// of the same crate, or the import path of another package.
+pub(crate) fn dto_binding(
+    table: &str,
+    lang: Lang,
+    dto: &Path,
+    domain: &Path,
+    package: &str,
+) -> Result<DtoBinding> {
+    let dir = |p: &Path| p.parent().map(Path::to_path_buf).unwrap_or_default();
+    match lang {
+        Lang::TypeScript => Ok(DtoBinding {
+            domain: super::ts::specifier(&dir(dto), domain),
+            ..DtoBinding::default()
+        }),
+        Lang::Rust => {
+            let inner = |file: &Path| {
+                let (krate, src) = crate_of(file)?;
+                let module = rust_module(&krate, &src, file)?;
+                Some((src, module.replacen(&krate, "crate", 1)))
+            };
+            match (inner(dto), inner(domain)) {
+                (Some((a, _)), Some((b, module))) if a == b => Ok(DtoBinding {
+                    domain: module,
+                    package: (dto.file_stem().unwrap_or_default().to_string_lossy()).into_owned(),
+                    ..DtoBinding::default()
+                }),
+                _ => bail!("{table}: `dto` and `domain` are modules of one crate, under its src"),
+            }
+        }
+        Lang::Go => {
+            if dir(dto) == dir(domain) {
+                bail!("{table}: `dto` is in the directory of `domain`: both have a type per DTO, so each needs a package of its own");
+            }
+            let import = go_import(&dir(domain))
+                .with_context(|| format!("{table}: no go.mod above {}", shown(domain)))?;
+            let own = dir(dto);
+            let (root, text) =
+                go_mod(&own).with_context(|| format!("{table}: no go.mod above {}", shown(dto)))?;
+            if go_version(&text) < Some(GO_VERSION) {
+                let (major, minor) = GO_VERSION;
+                bail!(
+                    "{table}: `dto` reads JSON with encoding/json/v2, which Go has since {major}.{minor}: run `go mod edit -go={major}.{minor}.0` in {}",
+                    shown(root)
+                );
+            }
+            let file = dto.file_name().unwrap_or_default().to_string_lossy();
+            let own = crate::codegen_cmd::go_package_of(&dir(dto), &file).unwrap_or_else(|| {
+                qualifier(&dir(dto).file_name().unwrap_or_default().to_string_lossy())
+            });
+            Ok(DtoBinding {
+                domain_package: package.to_string(),
+                domain: import,
+                package: own,
+            })
+        }
+    }
 }
 
 /// The files of the skeletons' directory: `(path relative to rdra.toml, file)`.

@@ -274,7 +274,7 @@ table. The LSP never does.
 | Go | `go test -count=1 -run ^$ -gcflags=-e ./<probe dir>` in `root` | `go test -count=1 -v -run ^TestRdraConformance$ ./<probe dir>` |
 
 `tsconfig.rdra.json` is a generated file that extends the project's tsconfig and holds the
-probe and the files of [`skeletons`](#the-skeletons). An older Node fails `run` with a
+probe, the files of [`skeletons`](#the-skeletons) and the `dto` file. An older Node fails `run` with a
 `CodeConformance` that says so. The probe and the domain code are ES modules, and npm 11's `npm init -y` writes `"type": "commonjs"`: under
 `verbatimModuleSyntax` tsc then fails `build` with one `CodeCommonJs` in place of an error
 per use case, and without it Node fails `run` with a `CodeConformance` that names the
@@ -364,7 +364,8 @@ error[CodeObligationUnowned_Unique_Order_note]: no code owns the obligation Uniq
 
 - `build` compiles the probe and what it imports: Rust `cargo check --test <probe>` (the
   library and that test), TypeScript the files `tsconfig.rdra.json` reaches from the probe
-  and the skeletons, Go the probe's package. An `OK` at `build` says nothing of a binary, a
+  and the skeletons, Go the probe's package. The [`dto`](./codegen.md#the-dtos-of-an-api) file is built
+  with them, and alone in a table with no `probe`. An `OK` at `build` says nothing of a binary, a
   handler, or a file they do not reach.
 - Each trace runs on a fresh store: the harness calls `new` once per trace, which
   on the clinic-ops sample at the default `conformance_states` is more than a hundred
@@ -1005,6 +1006,7 @@ Unique_Payment_Order = "../service/migrations/003_payment.sql"
 | `pbt_cases` | The number of generated cases the `pbt` test runs, at least 1; `--pbt=N` overrides it. Default 200. Needs `pbt`. |
 | `pbt_seed` | The seed of the `pbt` test's generated cases, `0` to `4294967295`; `--pbt-seed` overrides it. Default 0. Needs `pbt`. |
 | `serde` | Rust: `true` adds `::serde::Serialize` and `::serde::Deserialize` to the derives of the data types in `domain`, so the crate needs `serde` with its `derive` feature. Ids go over the wire as their value, and scalars and value sets in the model's spelling (`"paid"`, `"12.50"`); a scalar or value set comes back through its parser, so text the parser refuses fails to deserialize. Rows, records, DTOs, events and run marks are plain structs with each column under its model name. An entity with states goes over the wire as its `<Entity>Row` and comes back through `from_row`, so a row that fits no state fails; a state struct gets no derive, and stays made only by a transition function and `from_row`. The errors, results and dispatcher outcomes, and the conformance types, get none. Default `false`, which leaves the output as it was before the key. |
+| `dto` | Experimental: a file for the DTOs of the model's APIs, with what reads and writes them as JSON. See [The DTOs of an API](./codegen.md#the-dtos-of-an-api). Needs `domain`. Rust: a module of the same crate, which needs `serde` with `derive`. Go: in another directory than `domain`, with Go 1.27 or later in `go.mod`. |
 | `skeletons` | Experimental: the directory of the files you write once, a store per entity and the open values per use case, which `codegen --code` creates and never overwrites. See [The skeletons](#the-skeletons). Needs `domain`, in another directory. |
 | `stores` | Experimental: generates the stores and the database of `skeletons` too, over `"memory"`, `"postgres"` or `"sqlite"`, or in Rust by `"sqlx"`, which leaves only the open values to you. See [Generated stores](#generated-stores). Needs `skeletons`. With `async`, `"memory"` or `"sqlx"`. |
 | `dialect` | The database of `stores = "sqlx"`: `"postgres"` or `"sqlite"`. |
@@ -1017,6 +1019,8 @@ table with `adapter`, `skeletons` in a table with `adapter` or naming the direct
 `stores` without `skeletons`, or `"postgres"` or `"sqlite"` with `async`, `stores = "sqlx"` without
 `dialect` or without `async = true`, `dialect` with other `stores`,
 `harness` in a table with `adapter`, without `traces`, or naming the file of `domain`,
+`dto` in a table with `adapter`, naming the file of `domain` or `harness`, or in Go the directory of
+`domain` or a `go.mod` that asks for less than Go 1.27,
 `pbt` in a
 table with `adapter` or without `traces`, `pbt_cases` or `pbt_seed` without `pbt`,
 `pbt_cases = 0`, a table with neither
