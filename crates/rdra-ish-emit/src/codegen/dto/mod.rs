@@ -5,6 +5,8 @@
 //! The three languages take and refuse the same JSON, save the differences the design lists
 //! under "Limits". What they say of a refusal never holds the value of a marked field.
 
+use rdra_ish_core::model::ValueRange;
+
 mod go;
 mod rust;
 mod ts;
@@ -99,8 +101,8 @@ fn claim(
 
 /// Why text is no value of the type of `field`.
 fn refusal(field: &DtoField) -> String {
-    if let Some(max) = field.max_length() {
-        return too_long(max);
+    if let Some(reason) = wrong_length(field) {
+        return reason;
     }
     match &field.field.ty {
         FieldType::Enum(name) | FieldType::Id(name) => format!("not a value of {name}"),
@@ -121,8 +123,18 @@ fn refusal(field: &DtoField) -> String {
     }
 }
 
-fn too_long(max: u32) -> String {
-    format!("longer than {max} characters")
+/// Why text is not as long as `field` takes it; `None` where it takes any.
+fn wrong_length(field: &DtoField) -> Option<String> {
+    let words = field.detail.length_words()?;
+    Some(match (field.detail.min_length, field.detail.length) {
+        (None, Some(max)) => format!("longer than {max} characters"),
+        _ => format!("not {words}"),
+    })
+}
+
+/// Why a number is none that `field` takes.
+fn out_of_range(range: &ValueRange) -> String {
+    format!("not {}", range.words())
 }
 
 #[cfg(test)]

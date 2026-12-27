@@ -29,7 +29,7 @@ use output::text_slashed;
 mod tools;
 use tools::{found_or_skip, tools, CODEGEN};
 
-const MODELS: [&str; 14] = [
+const MODELS: [&str; 15] = [
     "skeletons/shop",
     "composite_key",
     "nullable_enum_bool",
@@ -41,6 +41,7 @@ const MODELS: [&str; 14] = [
     "decimals",
     "store_names",
     "helper_names",
+    "numbered_ids",
     "own_names",
     "store_values",
     "key_texts",
@@ -117,7 +118,7 @@ fn project(model: &str, stores: &str, languages: &[&str]) -> PathBuf {
             if file.is_file()
                 && !name.starts_with("main.")
                 && !name.starts_with("raw.")
-                && !["keys.ts", "races.go", "typed_queries.go"].contains(&name)
+                && !["keys.ts", "numbered_ids.ts", "races.go", "typed_queries.go"].contains(&name)
             {
                 std::fs::copy(&file, dir.join(name)).unwrap();
             }
@@ -179,6 +180,14 @@ fn typescript_sqlite_stores_pass_as_written() {
         std::fs::create_dir_all(&types).unwrap();
         std::fs::rename(dir.join("node_sqlite.d.ts"), types.join("index.d.ts")).unwrap();
         check(&dir, 1);
+        if *model == "numbered_ids" {
+            // Each id meets the condition of its key, which the exported tables check.
+            let driver = "stores/sqlite/numbered_ids.ts";
+            std::fs::copy(fixtures().join(driver), dir.join("src/ts/numbered_ids.ts")).unwrap();
+            export_schema(&dir, "sqlite");
+            let args = ["--no-warnings", "src/ts/numbered_ids.ts", "schema.sql"];
+            assert_eq!(run(&dir, "node", &args), "100 101\n0001 0002\n36 36\n");
+        }
     }
 }
 

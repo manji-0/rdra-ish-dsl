@@ -10,6 +10,7 @@ mod condition;
 mod constraint;
 mod declared_index;
 mod dto_check;
+mod dto_condition;
 mod effect;
 mod fk;
 mod index_advice;
@@ -108,6 +109,7 @@ pub fn build_model_layered(
     declared_index::resolve_declared_indexes(&mut model, items, &mut diags);
     sensitivity::check(&model, &mut diags);
     dto_check::check(&model, &mut diags);
+    dto_condition::check(&model, &mut diags);
     effect::reject_key_copies(&model, &mut diags);
     constraint::check_quantifier_rules(&mut model, &mut diags);
     resolve_along_links(&mut model, &mut diags);

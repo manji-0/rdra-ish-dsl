@@ -201,8 +201,9 @@ spell the values they make up. The Verus crate keeps plain types. A model with n
 `[code.<lang>] dto` in `rdra.toml` names a file for the DTOs of the model's APIs, which
 `codegen --code` writes and `check --code` keeps fresh. `check --code=build` builds it, also in a
 table with no `probe`. It is experimental. A DTO read from JSON has passed
-what the model says of each field: `String(n)` and `Decimal(p, s)`, the calendar of a date, the
-values of an `Enum`. Once every field is right, the value has to meet each `@check` on a field too:
+what the model says of each field: `String(1..50)`, `@range(1..100)` and `Decimal(p, s)`, the calendar
+of a date, the values of an `Enum`, and the
+[value condition](./language-reference.md#value-conditions) of the column that `maps_field` ties it to. Once every field is right, the value has to meet each `@check` on a field too:
 `last_on: Date @check(last_on >= first_on)` refuses `last_on` with `must hold: last_on >= first_on`. A field the DTO lacks is refused, and so is text with a NUL character, which PostgreSQL cannot hold. A field that `maps_field` ties to a key has the id type of
 the key, and a `@personal` or `@secret` field is `Sensitive`. No error holds the value of a marked field.
 

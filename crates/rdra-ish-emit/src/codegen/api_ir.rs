@@ -4,7 +4,7 @@
 
 use rdra_ish_core::model::{
     CheckExpr, CmpOpModel, CmpRhs, ColumnType, ComparisonProp, Dto, DtoKey, DtoOrder, EffectValue,
-    NodeRef, RelKind, TypeDetail,
+    NodeRef, RelKind, TypeDetail, ValueRange,
 };
 use rdra_ish_core::SemanticModel;
 
@@ -149,6 +149,8 @@ pub struct DtoField {
     /// What the wire holds: the scalar, or `String` for a value set.
     pub wire: Scalar,
     pub detail: TypeDetail,
+    /// The numbers it holds beside null: its own `@range` and that of the column it maps to.
+    pub range: Option<ValueRange>,
 }
 
 impl DtoField {
@@ -157,11 +159,6 @@ impl DtoField {
     pub fn digits(&self) -> Option<(u32, u32)> {
         let (p, s) = (self.detail.precision?, self.detail.scale?);
         Some((p.saturating_sub(s), s))
-    }
-
-    /// The most characters a `String(n)` holds.
-    pub fn max_length(&self) -> Option<u32> {
-        self.detail.length
     }
 
     pub fn marked(&self) -> bool {
@@ -201,9 +198,7 @@ pub fn build(model: &SemanticModel, domain: &DomainModel) -> ApiBoundaryModel {
         .filter(|r| r.kind == RecordKind::Dto)
         .filter_map(|record| {
             let (key, dto) = model.dtos.iter().find(|(_, d)| d.id == record.id)?;
-            let fields = dto
-                .fields
-                .iter()
+            let fields = (model.dto_fields(key).iter())
                 .zip(&record.fields)
                 .map(|(column, field)| DtoField {
                     field: Field {
@@ -215,6 +210,7 @@ pub fn build(model: &SemanticModel, domain: &DomainModel) -> ApiBoundaryModel {
                         _ => scalar_of(&field.ty),
                     },
                     detail: column.detail,
+                    range: column.range.clone(),
                 })
                 .collect();
             Some(DtoDecl {

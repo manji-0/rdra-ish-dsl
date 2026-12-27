@@ -34,13 +34,15 @@ gives each of them the same 61 requests.
 | Model | JSON | Checked |
 |---|---|---|
 | `Int` | a number whose value is an integer: `7`, and also `7.0` and `-0` | TypeScript refuses one past 2^53 - 1, Rust and Go one past 64 bits |
-| `String`, `String(n)` | string, without a NUL character or half a surrogate pair | at most `n` characters, counted as code points, as JSON Schema and PostgreSQL count them |
+| `String`, `String(m..n)` | string, without a NUL character or half a surrogate pair | `m` to `n` characters, counted as code points, as JSON Schema and PostgreSQL count them |
 | `Bool` | boolean | |
 | `Money`, `Decimal` | decimal text, `"1200.50"`, as OpenAPI and JSON Schema say | the parser of the domain code |
 | `Decimal(p, s)` | decimal text | at most `p - s` digits before the point and `s` after it, as `numeric(p, s)` holds |
+| `@range(a..b)` | | by value, both ends included; the error says the range and not the value |
 | `Date`, `DateTime` | text | the parser of the domain code, so February 30, the year 0000 and the offset `+16:00` are refused |
 | `Enum(..)`, a variation | the model's spelling | one of the values |
 | a field `maps_field` ties to a key | the key's value | read into the key's id type, `OrderId` |
+| a field `maps_field` ties to a column | | the `@range` and the length of the column as well |
 | `@null` | `null`, or left out | written as `null` |
 | `@check(..)` on a field | | once every field is right; a null operand meets no comparison but `!=`, as in a rule |
 | `@personal`, `@secret` | the bare value | read into `Sensitive` |
@@ -220,5 +222,5 @@ comparison of a field with itself or of two value sets that share no value (`Dto
 ## Later steps
 
 - `codegen --format json` does not list the operations.
-- `check` does not warn when `maps_field` ties a field to a column of another type. The field then
-  keeps its own type.
+- `check` warns when `maps_field` ties a field to a column of another type only where the column has a
+  value condition (`DtoConditionNotInherited`). The field keeps its own type.

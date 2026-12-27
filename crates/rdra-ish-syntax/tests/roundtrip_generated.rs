@@ -459,6 +459,10 @@ impl Gen {
             3 => Annotation::UniqueComposite(self.names()),
             4 => Annotation::Index,
             5 => Annotation::IndexComposite(self.names()),
+            6 if self.rng.coin() => Annotation::Range {
+                min: self.bound(),
+                max: self.bound(),
+            },
             6 => Annotation::Check(self.column_expr()),
             7 => Annotation::Null,
             8 => Annotation::Default {
@@ -493,6 +497,7 @@ impl Gen {
             Annotation::Unique | Annotation::UniqueComposite(_) => "ann:unique",
             Annotation::Index | Annotation::IndexComposite(_) => "ann:index",
             Annotation::Check(_) => "ann:check",
+            Annotation::Range { .. } => "ann:range",
             Annotation::Null => "ann:null",
             Annotation::Default { .. } => "ann:default",
             Annotation::Label(_) => "ann:label",
@@ -504,6 +509,16 @@ impl Gen {
             _ => "ann:flag",
         });
         a
+    }
+    /// `-1.50`, or `None` for `*`.
+    fn bound(&mut self) -> Option<String> {
+        let minus = if self.rng.coin() { "-" } else { "" };
+        let whole = self.int();
+        match self.rng.below(3) {
+            0 => None,
+            1 => Some(format!("{minus}{whole}")),
+            _ => Some(format!("{minus}{whole}.{}", self.int())),
+        }
     }
     fn col_type(&mut self) -> ColType {
         match self.rng.below(9) {
@@ -534,12 +549,14 @@ impl Gen {
     }
     fn column(&mut self) -> Column {
         let type_args = (0..self.rng.below(3))
-            .map(|_| {
-                if self.rng.coin() {
-                    TypeArg::Int(self.int())
-                } else {
-                    TypeArg::Ident(self.ident())
+            .map(|_| match self.rng.below(3) {
+                0 => TypeArg::Int(self.int()),
+                1 => {
+                    self.cover.hit("typearg:range");
+                    let max = self.rng.coin().then(|| self.int());
+                    TypeArg::Range(self.int(), max)
                 }
+                _ => TypeArg::Ident(self.ident()),
             })
             .collect();
         self.cover.hit("column");
@@ -825,6 +842,8 @@ fn every_generated_ast_prints_to_text_that_parses_back_to_it() {
         "ann:index",
         "ann:check",
         "ann:null",
+        "ann:range",
+        "typearg:range",
         "ann:default",
         "ann:label",
         "ann:derived",

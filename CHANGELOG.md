@@ -31,6 +31,16 @@
 
 ### Added
 
+- `@range(1..100)` on an `Int`, `Money` or `Decimal`, and `String(1..50)` beside `String(50)`, say which values a
+  column or a DTO field holds ([Value conditions](docs/language-reference.md#value-conditions)). The generated DTO
+  readers refuse a value outside, the SQL export writes a `CHECK`, and `openapi` and `json-schema` write `minimum`,
+  `maximum`, `minLength` and `maxLength`. A DTO field that `maps_field` ties to a column takes the column's
+  condition, `String(n)` included.
+  Generated stores and `@generated(identity)` number new rows from the first number of the range. A default the
+  condition refuses is an error, such as `String(20) @default(uuid())`.
+- The SQL export ends the name of a constraint or an index longer than 63 bytes in a hash. PostgreSQL cut two such
+  names to one, and refused the table.
+- The SQL export for SQLite holds a `String(n)` to its length with a `CHECK`; SQLite ignores the `n` of `VARCHAR(n)`.
 - `validate = ["CreateOrderRequest"]` beside `dto` in `[code.<lang>]` lets a service add a validator of its own
   to the reader of a DTO, in a file that `codegen --code` writes once. A new guide,
   [From Generated Code to a Production Service](docs/extending-generated-code.md), says where such code and the

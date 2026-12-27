@@ -124,6 +124,8 @@ pub enum Token {
     AtIndex,
     #[token("@check")]
     AtCheck,
+    #[token("@range")]
+    AtRange,
     #[token("@null")]
     AtNull,
     #[token("@default")]
@@ -180,7 +182,7 @@ pub enum Token {
     DotDot,
     #[token(".")]
     Dot,
-    /// The open upper bound of a cardinality range (`1..*`), and multiplication.
+    /// The open bound of a range (`1..*`), and multiplication.
     #[token("*")]
     Star,
     #[token("+")]

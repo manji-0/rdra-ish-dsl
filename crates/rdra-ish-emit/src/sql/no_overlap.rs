@@ -1,7 +1,7 @@
 //! `no_overlap(...)` as a PostgreSQL exclusion constraint. SQLite has none, so the rule is an
 //! obligation there.
 
-use super::{ident, live_condition, Dialect, Rule, Script};
+use super::{ident, live_condition, made_name, Dialect, Rule, Script};
 use rdra_ish_core::model::{ColumnType, Entity, EntityKey, NoOverlap};
 
 impl Script<'_> {
@@ -46,7 +46,7 @@ impl Script<'_> {
                 format!(
                     "ALTER TABLE {} ADD CONSTRAINT {} EXCLUDE USING gist ({}){filter};",
                     ident(entity.table_name()),
-                    ident(&name),
+                    made_name(&name),
                     elements.join(", ")
                 )
             })

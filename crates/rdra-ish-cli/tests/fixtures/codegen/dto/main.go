@@ -43,8 +43,11 @@ func main() {
 		panic(err)
 	}
 	for line := range strings.Lines(string(rules)) {
-		var v api.Rules
-		if err := json.Unmarshal([]byte(line), &v); err != nil {
+		var v any = &api.Rules{}
+		if strings.HasPrefix(line, `{"qty"`) {
+			v = &api.Ranges{}
+		}
+		if err := json.Unmarshal([]byte(line), v); err != nil {
 			fmt.Println("rule refused", strings.ReplaceAll(err.Error(), "\n", "; "))
 		} else {
 			fmt.Println("rule ok")
