@@ -2214,3 +2214,86 @@ fn an_action_holds_the_parents_of_rows_a_condition_finds_absent() {
                  applies_to(Ungranted, Refuse)\n";
     assert_eq!(held(along), ["Client"]);
 }
+
+/// The call that takes the key of a row reaches the commit: the values it gives pass the
+/// conditions of the use case, which the function checks first.
+#[test]
+fn a_call_with_a_taken_key_passes_the_conditions_on_its_values() {
+    let taken = |conditions: &[&str]| -> Vec<String> {
+        let mut src = r#"
+entity Lease "Lease" {
+  id: Int @pk
+  from: DateTime
+  until: DateTime
+  seats: Int
+  spare: Int @null
+}
+usecase Issue "Issue"
+creates(Issue, Lease)
+chooses(Issue, Lease.id)
+chooses(Issue, Lease.from)
+chooses(Issue, Lease.until)
+chooses(Issue, Lease.seats)
+chooses(Issue, Lease.spare)
+"#
+        .to_string();
+        for (i, holds) in conditions.iter().enumerate() {
+            src.push_str(&format!(
+                "condition C{i} \"C{i}\"\nholds(C{i}, {holds})\napplies_to(C{i}, Issue)\n"
+            ));
+        }
+        let model = model_from(&src);
+        let domain = build_with(&model, Some(&CheckRun::DEFAULT), true, &|_| None).expect("builds");
+        let traces = conformance::traces(
+            &model,
+            &domain,
+            &Bounds::STATES,
+            conformance::DEFAULT_STATES,
+            &[],
+        );
+        (traces.unwrap().text.lines())
+            .filter_map(|l| l.strip_prefix("X NotEnabled Issue "))
+            .map(str::to_string)
+            .collect()
+    };
+    let (day1, day2) = ("2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z");
+    // The defaults pass, so the call gives them.
+    assert_eq!(
+        taken(&["Lease.from <= Lease.until"]),
+        [format!("1 {day1} {day1} 0 ~")]
+    );
+    assert_eq!(
+        taken(&["Lease.from < Lease.until"]),
+        [format!("1 {day1} {day2} 0 ~")]
+    );
+    assert_eq!(
+        taken(&[
+            "Lease.from < Lease.until",
+            "Lease.seats > 2",
+            "Lease.spare < Lease.seats"
+        ]),
+        [format!("1 {day1} {day2} 3 0")]
+    );
+    // No value passes, so no call reaches the commit.
+    assert!(taken(&["Lease.from < Lease.until", "Lease.until < Lease.from"]).is_empty());
+}
+
+/// A model with `DateTime` and no `Date` still emits `$isDate`, which `$isDateTime` calls.
+#[test]
+fn typescript_emits_is_date_for_date_time_without_date() {
+    let ts = generated_from(
+        r#"
+entity Lease "Lease" {
+  id: Int @pk
+  until: DateTime
+}
+usecase Issue "Issue"
+creates(Issue, Lease)
+chooses(Issue, Lease.until)
+"#,
+        "lease.rdra",
+        Lang::TypeScript,
+    );
+    assert!(ts.contains("function $isDateTime("), "{ts}");
+    assert!(ts.contains("function $isDate("), "{ts}");
+}

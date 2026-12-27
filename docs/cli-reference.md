@@ -273,9 +273,9 @@ table. The LSP never does.
 | TypeScript | `tsc --noEmit --pretty false -p tsconfig.rdra.json` in `root` | `node <probe>` (Node 22.18 or later, by type stripping; the service imports name the `.ts` files; the `package.json` above the probe sets `"type": "module"`) |
 | Go | `go test -count=1 -run ^$ -gcflags=-e ./<probe dir>` in `root` | `go test -count=1 -v -run ^TestRdraConformance$ ./<probe dir>` |
 
-`tsconfig.rdra.json` is a generated file that extends the project's tsconfig and holds only
-the probe. An older Node fails `run` with a `CodeConformance` that says so. The probe and
-the domain code are ES modules, and npm 11's `npm init -y` writes `"type": "commonjs"`: under
+`tsconfig.rdra.json` is a generated file that extends the project's tsconfig and holds the
+probe and the files of [`skeletons`](#the-skeletons). An older Node fails `run` with a
+`CodeConformance` that says so. The probe and the domain code are ES modules, and npm 11's `npm init -y` writes `"type": "commonjs"`: under
 `verbatimModuleSyntax` tsc then fails `build` with one `CodeCommonJs` in place of an error
 per use case, and without it Node fails `run` with a `CodeConformance` that names the
 setting. A project that runs TypeScript another way sets `run` (`["npx", "tsx", "src/rdra_contract.ts"]`). Go names
@@ -363,9 +363,9 @@ error[CodeObligationUnowned_Unique_Order_note]: no code owns the obligation Uniq
 #### What a pass does not show
 
 - `build` compiles the probe and what it imports: Rust `cargo check --test <probe>` (the
-  library and that test), TypeScript the files `tsconfig.rdra.json` reaches from the probe,
-  Go the probe's package. An `OK` at `build` says nothing of a binary, a handler, or a file
-  the probe does not reach.
+  library and that test), TypeScript the files `tsconfig.rdra.json` reaches from the probe
+  and the skeletons, Go the probe's package. An `OK` at `build` says nothing of a binary, a
+  handler, or a file they do not reach.
 - Each trace runs on a fresh store: the harness calls `new` once per trace, which
   on the clinic-ops sample at the default `conformance_states` is more than a hundred
   thousand times (the counts are in [Costs](./codegen.md#costs)), and `seed` empties the store before
@@ -566,7 +566,7 @@ A table that names no `pbt` file runs its traces alone, as before. `--no-pbt` sk
 table's property test; `--pbt` asks for one in every table, and fails a `[code.ts]`,
 `[code.rust]` or `[code.go]` table that names none. The project needs fast-check (4.11 or later, or 5) where the file
 resolves it, and Node 22.18 or later, as `run` does. `build` does not compile the file:
-`tsconfig.rdra.json` holds only the probe, and a project tsconfig that includes the file
+`tsconfig.rdra.json` does not hold it, and a project tsconfig that includes the file
 needs fast-check's types.
 
 A `[code.rust]` table that names a `pbt` file, a `.rs` file under the crate's `tests/` as the

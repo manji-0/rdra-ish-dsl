@@ -1,5 +1,5 @@
 //! The TypeScript backend of `check --code`: the probe and a `tsconfig.rdra.json` that holds
-//! only it, `tsc --noEmit -p tsconfig.rdra.json` for `build`, and `node <probe>` for `run`
+//! it and the skeletons, `tsc --noEmit -p tsconfig.rdra.json` for `build`, and `node <probe>` for `run`
 //! (Node's type stripping runs the probe and the service as they are, so the imports name the
 //! `.ts` files). tsc's `file(line,col): error TSxxxx: text` lines are read with their indented
 //! continuation lines.
@@ -140,10 +140,19 @@ impl TypeScript {
         out.push_str("    \"noEmit\": true,\n");
         out.push_str("    \"allowImportingTsExtensions\": true\n");
         out.push_str("  },\n");
-        out.push_str(&format!(
-            "  \"files\": [{}],\n",
-            quote(&relative(&root, &normal(&t.path(probe))))
-        ));
+        // The probe imports only the service, which need not reach every skeleton.
+        let skeletons = super::skeletons::all(t);
+        let files: Vec<String> = std::iter::once(probe)
+            .chain(skeletons.iter().map(|(path, _)| path.as_path()))
+            .map(|path| quote(&relative(&root, &normal(&t.path(path)))))
+            .collect();
+        match files.as_slice() {
+            [probe] => out.push_str(&format!("  \"files\": [{probe}],\n")),
+            files => out.push_str(&format!(
+                "  \"files\": [\n    {}\n  ],\n",
+                files.join(",\n    ")
+            )),
+        }
         out.push_str("  \"include\": []\n}");
         out
     }

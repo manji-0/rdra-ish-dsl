@@ -58,11 +58,12 @@ fn rdra_is_digits(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
 }
 
-/// Whether `text` is groups of ASCII digits of the lengths `widths`, split by `sep`.
-fn rdra_is_groups(text: &str, sep: char, widths: &[usize]) -> bool {
+/// Whether `text` is numbers split by `sep`, each with the digits of its number in `most` and
+/// not above it.
+fn rdra_is_groups(text: &str, sep: char, most: &[&str]) -> bool {
     let parts: ::std::vec::Vec<&str> = text.split(sep).collect();
-    parts.len() == widths.len()
-        && parts.iter().zip(widths).all(|(p, n)| p.len() == *n && rdra_is_digits(p))
+    parts.len() == most.len()
+        && parts.iter().zip(most).all(|(p, m)| p.len() == m.len() && rdra_is_digits(p) && p <= m)
 }
 
 /// Whether `text` is decimal text: an optional `-`, digits, and optionally `.` and digits.
@@ -74,12 +75,26 @@ fn rdra_is_decimal(text: &str) -> bool {
     }
 }
 
-/// Whether `text` has the shape of an ISO 8601 date, `YYYY-MM-DD`; the calendar is not checked.
+/// Whether `text` is an ISO 8601 date, `YYYY-MM-DD`, of a day the calendar has.
 fn rdra_is_date(text: &str) -> bool {
-    rdra_is_groups(text, '-', &[4, 2, 2])
+    if !rdra_is_groups(text, '-', &["9999", "12", "31"]) {
+        return false;
+    }
+    let num = |from: usize, to: usize| -> u32 {
+        text.get(from..to).and_then(|t| t.parse().ok()).unwrap_or(0)
+    };
+    let (year, month, day) = (num(0, 4), num(5, 7), num(8, 10));
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let days = match month {
+        2 if leap => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    };
+    month >= 1 && day >= 1 && day <= days
 }
 
-/// Whether `text` has the shape of an ISO 8601 date and time with an offset:
+/// Whether `text` is an ISO 8601 date and time with an offset:
 /// `YYYY-MM-DDTHH:MM:SS`, optionally `.` and digits, then `Z` or `+HH:MM` / `-HH:MM`.
 fn rdra_is_date_time(text: &str) -> bool {
     let ::core::option::Option::Some((date, time)) = text.split_once('T') else {
@@ -88,15 +103,15 @@ fn rdra_is_date_time(text: &str) -> bool {
     let (clock, zone_ok) = match time.strip_suffix('Z') {
         ::core::option::Option::Some(clock) => (clock, true),
         ::core::option::Option::None => match time.rfind(['+', '-']) {
-            ::core::option::Option::Some(at) => (&time[..at], rdra_is_groups(&time[at + 1..], ':', &[2, 2])),
+            ::core::option::Option::Some(at) => (&time[..at], rdra_is_groups(&time[at + 1..], ':', &["23", "59"])),
             ::core::option::Option::None => return false,
         },
     };
     let clock_ok = match clock.split_once('.') {
         ::core::option::Option::Some((whole, fraction)) => {
-            rdra_is_groups(whole, ':', &[2, 2, 2]) && rdra_is_digits(fraction)
+            rdra_is_groups(whole, ':', &["23", "59", "59"]) && rdra_is_digits(fraction)
         }
-        ::core::option::Option::None => rdra_is_groups(clock, ':', &[2, 2, 2]),
+        ::core::option::Option::None => rdra_is_groups(clock, ':', &["23", "59", "59"]),
     };
     rdra_is_date(date) && clock_ok && zone_ok
 }

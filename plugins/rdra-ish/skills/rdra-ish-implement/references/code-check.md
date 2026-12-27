@@ -10,7 +10,7 @@ on a model that fails it.
 | Level | Checks | Runs |
 |---|---|---|
 | `fresh` (default) | Each generated file is what the model generates now | Nothing |
-| `build` | `fresh`, then the probe compiles | Rust `cargo check --test <probe>`; TypeScript `tsc --noEmit -p tsconfig.rdra.json`; Go `go test -run ^$` |
+| `build` | `fresh`, then the probe compiles, and in TypeScript every skeleton | Rust `cargo check --test <probe>`; TypeScript `tsc --noEmit -p tsconfig.rdra.json`; Go `go test -run ^$` |
 | `run` | `build`, then the conformance test passes | Rust `cargo test --test <probe> -- rdra_conformance`; TypeScript `node <probe>`; Go `go test -run ^TestRdraConformance$` |
 
 A passing run prints one `ok:` line per file on stderr and ends with
@@ -114,7 +114,7 @@ optimistic write passes (`UPDATE .. WHERE id = ? AND status = ?`, no row matched
 
 ## What a pass does not show
 
-- `build` compiles the probe and what it imports, not the rest of the application.
+- `build` compiles the probe and what it imports, and in TypeScript the skeletons, not the rest of the application.
 - Each trace starts from a fresh store: `new` runs once per trace (more than a hundred
   thousand times on clinic-ops at the default `conformance_states`), and `seed` empties the store. Share one
   database and keep `new` cheap. Migrations and data an earlier version stored are not run.
