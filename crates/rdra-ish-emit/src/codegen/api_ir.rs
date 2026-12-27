@@ -50,8 +50,11 @@ impl DtoCheck {
 /// A condition on the fields of a DTO, by their place in [`DtoDecl::fields`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum Test {
+    /// Of no other `Not`.
     Not(Box<Test>),
+    /// Two or more, none of them an `And`, each once.
     And(Vec<Test>),
+    /// Two or more, none of them an `Or`, each once.
     Or(Vec<Test>),
     Null(usize),
     /// Two-valued, as every rule reads it: a null operand meets `!=` and nothing else.
@@ -65,19 +68,48 @@ pub enum Test {
 }
 
 impl Test {
-    /// The operands of a comparison that can be null, each once.
-    pub fn nullable(&self, fields: &[DtoField]) -> Vec<usize> {
-        let Test::Compare { left, right, .. } = self else {
-            return Vec::new();
-        };
-        let mut operands = vec![*left];
-        if let Operand::Field(right) = right {
-            if right != left {
-                operands.push(*right);
+    /// Whether every one of `tests` holds; a test given twice counts once.
+    fn all(tests: impl IntoIterator<Item = Test>) -> Self {
+        let mut flat = Vec::new();
+        for test in tests {
+            match test {
+                Test::And(inner) => flat.extend(inner),
+                test => flat.push(test),
             }
         }
-        operands.retain(|i| fields[*i].field.nullable);
-        operands
+        Self::one_or(flat, Test::And)
+    }
+
+    /// Whether one of `tests` holds; a test given twice counts once.
+    fn any(tests: impl IntoIterator<Item = Test>) -> Self {
+        let mut flat = Vec::new();
+        for test in tests {
+            match test {
+                Test::Or(inner) => flat.extend(inner),
+                test => flat.push(test),
+            }
+        }
+        Self::one_or(flat, Test::Or)
+    }
+
+    fn one_or(tests: Vec<Test>, many: fn(Vec<Test>) -> Test) -> Self {
+        let mut once: Vec<Test> = Vec::new();
+        for test in tests {
+            if !once.contains(&test) {
+                once.push(test);
+            }
+        }
+        match once.len() {
+            1 => once.remove(0),
+            _ => many(once),
+        }
+    }
+
+    pub fn negated(self) -> Self {
+        match self {
+            Test::Not(inner) => *inner,
+            test => Test::Not(Box::new(test)),
+        }
     }
 }
 
@@ -170,7 +202,7 @@ pub fn build(model: &SemanticModel, domain: &DomainModel) -> ApiBoundaryModel {
                 id: record.id.clone(),
                 doc: record.doc.clone(),
                 fields,
-                checks: checks_of(dto),
+                checks: checks_of(model, dto),
             })
         })
         .collect();
@@ -222,31 +254,32 @@ pub fn build(model: &SemanticModel, domain: &DomainModel) -> ApiBoundaryModel {
 }
 
 /// The `@check`s a reader can hold a value of `dto` to.
-fn checks_of(dto: &Dto) -> Vec<DtoCheck> {
+fn checks_of(model: &SemanticModel, dto: &Dto) -> Vec<DtoCheck> {
     (dto.fields.iter())
         .flat_map(|field| field.check_constraints.iter().map(move |c| (field, c)))
         .filter_map(|(field, check)| {
             Some(DtoCheck {
                 field: field.name.clone(),
                 text: check.expr.display(),
-                holds: test_of(dto, &check.expr)?,
+                holds: test_of(model, dto, &check.expr)?,
             })
         })
         .collect()
 }
 
 /// `None` for an expression no reader decides, of which `check` warns (`DtoCheckNotRead`).
-fn test_of(dto: &Dto, expr: &CheckExpr) -> Option<Test> {
+fn test_of(model: &SemanticModel, dto: &Dto, expr: &CheckExpr) -> Option<Test> {
+    let of = |expr| test_of(model, dto, expr);
     Some(match expr {
-        CheckExpr::Cmp(prop) => compare_of(dto, prop)?,
-        CheckExpr::Not(inner) => Test::Not(Box::new(test_of(dto, inner)?)),
-        CheckExpr::And(a, b) => Test::And(vec![test_of(dto, a)?, test_of(dto, b)?]),
-        CheckExpr::Or(a, b) => Test::Or(vec![test_of(dto, a)?, test_of(dto, b)?]),
+        CheckExpr::Cmp(prop) => compare_of(model, dto, prop)?,
+        CheckExpr::Not(inner) => of(inner)?.negated(),
+        CheckExpr::And(a, b) => Test::all([of(a)?, of(b)?]),
+        CheckExpr::Or(a, b) => Test::any([of(a)?, of(b)?]),
     })
 }
 
-fn compare_of(dto: &Dto, prop: &ComparisonProp) -> Option<Test> {
-    let order = dto.order_of(prop).ok()?;
+fn compare_of(model: &SemanticModel, dto: &Dto, prop: &ComparisonProp) -> Option<Test> {
+    let order = model.dto_order(dto, prop).ok()?;
     let at = |name: &str| dto.fields.iter().position(|f| f.name == name);
     let left = at(&prop.lhs_column)?;
     let compare = |op, right| Test::Compare {
@@ -257,19 +290,18 @@ fn compare_of(dto: &Dto, prop: &ComparisonProp) -> Option<Test> {
     };
     let equal = |value: &EffectValue| match value {
         EffectValue::Null => Test::Null(left),
-        EffectValue::Present => Test::Not(Box::new(Test::Null(left))),
+        EffectValue::Present => Test::Null(left).negated(),
         value => compare(CmpOpModel::Eq, Operand::Literal(value.literal())),
     };
-    let not = |test| Test::Not(Box::new(test));
     Some(match (&prop.rhs, prop.op) {
         (CmpRhs::Column(name), op) => compare(op, Operand::Field(at(name)?)),
         (CmpRhs::IntLit(n), op) => compare(op, Operand::Literal(n.to_string())),
-        (CmpRhs::Value(value), CmpOpModel::Ne) => not(equal(value)),
+        (CmpRhs::Value(value), CmpOpModel::Ne) => equal(value).negated(),
         (CmpRhs::Value(value), _) => equal(value),
         (CmpRhs::Values(values), CmpOpModel::NotIn) => {
-            not(Test::Or(values.iter().map(equal).collect()))
+            Test::any(values.iter().map(equal)).negated()
         }
-        (CmpRhs::Values(values), _) => Test::Or(values.iter().map(equal).collect()),
+        (CmpRhs::Values(values), _) => Test::any(values.iter().map(equal)),
         (CmpRhs::Now, _) => return None,
     })
 }

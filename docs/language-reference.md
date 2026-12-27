@@ -887,8 +887,8 @@ error_response(CreateOrder, ErrorResponse)
 A DTO body has the column form of an entity body; `@null` makes a field optional. A `@check` compares
 fields of the one DTO (`last_on: Date @check(last_on >= first_on)`). It is no rule of the lifecycle, so
 `check` and `verify` do not test it: the [generated readers](./codegen.md#the-dtos-of-an-api) refuse a value that
-breaks it, and the OpenAPI and JSON Schema exports write its text. One that reads `now`, or compares a `Date` with a `DateTime`, is
-left out of the readers, with the warning `DtoCheckNotRead`. An API with
+breaks it, and the OpenAPI and JSON Schema exports write its text. One that reads `now`, compares a `Date` with a `DateTime`, or
+compares a field with itself is left out of the readers, with the warning `DtoCheckNotRead`. An API with
 only one of `method` and `path` is `lint` `api-contract-incomplete`, with neither
 `api-contract-missing`. [`export`](./cli-reference.md#export) says how `openapi`, `asyncapi`, and
 `json-schema` project these; event protocols, servers, and payload schemas are not modeled.

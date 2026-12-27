@@ -30,20 +30,52 @@ impl DtoOrder {
     }
 }
 
-impl Dto {
-    /// What orders the sides of `comparison`, or why a reader of the DTO cannot tell.
-    pub fn order_of(&self, comparison: &ComparisonProp) -> Result<DtoOrder, &'static str> {
-        let column = |name: &str| {
-            (self.fields.iter().find(|f| f.name == name)).map(|f| DtoOrder::of(&f.col_type))
-        };
+impl SemanticModel {
+    /// What orders the sides of `comparison` over the fields of `dto`, or why a reader of the DTO
+    /// cannot tell or need not ask.
+    pub fn dto_order(
+        &self,
+        dto: &Dto,
+        comparison: &ComparisonProp,
+    ) -> Result<DtoOrder, &'static str> {
         const UNKNOWN: &str = "it names no field of the DTO";
-        let left = column(&comparison.lhs_column).ok_or(UNKNOWN)?;
-        let right = match &comparison.rhs {
-            CmpRhs::Now => return Err("a reader has no clock"),
-            CmpRhs::Column(name) => column(name).ok_or(UNKNOWN)?,
-            CmpRhs::IntLit(_) | CmpRhs::Value(_) | CmpRhs::Values(_) => left,
+        let field = |name: &str| dto.fields.iter().find(|f| f.name == name).ok_or(UNKNOWN);
+        let lhs = field(&comparison.lhs_column)?;
+        let left = DtoOrder::of(&lhs.col_type);
+        let takes = |value: &EffectValue| match value {
+            EffectValue::Null | EffectValue::Present => true,
+            EffectValue::Int(_) => matches!(left, DtoOrder::Int | DtoOrder::Decimal),
+            EffectValue::Bool(_) => left == DtoOrder::Bool,
+            EffectValue::EnumVariant(_) => self.column_values(lhs).is_some(),
         };
-        match (left, right) {
+        let literals: &[EffectValue] = match &comparison.rhs {
+            CmpRhs::Now => return Err("a reader has no clock"),
+            CmpRhs::Column(name) => return self.dto_order_of_two(lhs, field(name)?),
+            CmpRhs::IntLit(n) => &[EffectValue::Int(*n)],
+            CmpRhs::Value(value) => std::slice::from_ref(value),
+            CmpRhs::Values(values) => values,
+        };
+        if literals.iter().all(takes) {
+            Ok(left)
+        } else {
+            Err("it compares the field with a value of another type")
+        }
+    }
+
+    fn dto_order_of_two(
+        &self,
+        lhs: &ModelColumn,
+        rhs: &ModelColumn,
+    ) -> Result<DtoOrder, &'static str> {
+        if lhs.name == rhs.name {
+            return Err("it compares a field with itself");
+        }
+        if let (Some(l), Some(r)) = (self.column_values(lhs), self.column_values(rhs)) {
+            if !l.iter().any(|value| r.contains(value)) {
+                return Err("it compares two value sets that share no value");
+            }
+        }
+        match (DtoOrder::of(&lhs.col_type), DtoOrder::of(&rhs.col_type)) {
             (DtoOrder::Int, DtoOrder::Decimal) | (DtoOrder::Decimal, DtoOrder::Int) => {
                 Ok(DtoOrder::Decimal)
             }

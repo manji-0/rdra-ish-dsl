@@ -247,7 +247,7 @@ fn rdra_order<T: ?Sized>(
 
 "#,
     ),
-    ("rdra_compare_decimals", COMPARE_DECIMALS),
+    ("rdra_compare_decimals)", COMPARE_DECIMALS),
 ];
 
 /// `test` over the fields of `wire`, whose texts need not be of their types yet: it panics on none.
@@ -260,7 +260,10 @@ fn holds(test: &Test, fields: &[DtoField], domain: &str) -> String {
     };
     let at = |i: usize| format!("wire.{}", ident(&fields[i].field.wire));
     match test {
-        Test::Not(inner) => format!("!({})", holds(inner, fields, domain)),
+        Test::Not(inner) => match **inner {
+            Test::Null(i) => format!("{}.is_some()", at(i)),
+            _ => format!("!({})", holds(inner, fields, domain)),
+        },
         Test::And(tests) => join(tests, " && "),
         Test::Or(tests) => join(tests, " || "),
         Test::Null(i) => format!("{}.is_none()", at(*i)),

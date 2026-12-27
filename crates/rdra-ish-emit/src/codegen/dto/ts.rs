@@ -3,7 +3,7 @@
 //! (<https://standardschema.dev>), the interface frameworks take a validator of any library by.
 //! The file imports the domain code alone.
 
-use rdra_ish_core::model::{CmpOpModel, DtoOrder};
+use rdra_ish_core::model::DtoOrder;
 
 use super::super::api_ir::{ApiBoundaryModel, ApiDecl, DtoDecl, DtoField, Operand, Test};
 use super::super::ir::{FieldType, Scalar};
@@ -49,8 +49,8 @@ pub(super) fn print(
     // An id of a DateTime key is text of another brand.
     let times = COMPARE_DATE_TIMES.replace(": DateTime", ": string");
     let mut helpers = HELPERS.to_vec();
-    helpers.push(("$compareDateTimes(", &times));
-    helpers.push(("$compareDecimals(", COMPARE_DECIMALS));
+    helpers.push(("$compareDateTimes)", &times));
+    helpers.push(("$compareDecimals)", COMPARE_DECIMALS));
     out.push_str(&called(&helpers, &body));
     out.push_str(&body);
     Ok(out)
@@ -282,10 +282,59 @@ function $scaled<T extends string>(read: $Read<T>, whole: number, fraction: numb
 "#,
     ),
     (
-        "$equal(",
-        r#"/** Whether two values are one, whatever their brands. */
-function $equal(a: string | number | boolean, b: string | number | boolean): boolean {
-  return a === b;
+        "$compare<",
+        r#"/** Whether `a op b` holds by the order `by`: a null meets `!=` and nothing else. */
+function $compare<T>(
+  a: T | null,
+  op: "<" | "<=" | ">" | ">=" | "==" | "!=",
+  b: T | null,
+  by: (a: T, b: T) => number,
+): boolean {
+  if (a === null || b === null) {
+    return op === "!=";
+  }
+  const order = by(a, b);
+  switch (op) {
+    case "<":
+      return order < 0;
+    case "<=":
+      return order <= 0;
+    case ">":
+      return order > 0;
+    case ">=":
+      return order >= 0;
+    case "==":
+      return order === 0;
+    case "!=":
+      return order !== 0;
+  }
+}
+
+"#,
+    ),
+    (
+        "$order)",
+        r#"/** The order of two values: negative when `a` is before `b`, 0 when they are the same. */
+function $order<T extends string | number | boolean>(a: T, b: T): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+"#,
+    ),
+    (
+        "$digits(",
+        r#"/** An integer as decimal text. */
+function $digits(value: number | null): string | null {
+  return value === null ? null : `${value}`;
+}
+
+"#,
+    ),
+    (
+        "$null(",
+        r#"/** Whether `value` is null. It narrows no type, so a check that never holds compiles as well. */
+function $null(value: unknown): boolean {
+  return value === null;
 }
 
 "#,
@@ -324,7 +373,7 @@ fn holds(test: &Test, fields: &[DtoField]) -> String {
         Test::Not(inner) => format!("!({})", holds(inner, fields)),
         Test::And(tests) => join(tests, " && "),
         Test::Or(tests) => join(tests, " || "),
-        Test::Null(i) => format!("${i}.value === null"),
+        Test::Null(i) => format!("$null(${i}.value)"),
         Test::Compare {
             order,
             left,
@@ -332,45 +381,35 @@ fn holds(test: &Test, fields: &[DtoField]) -> String {
             right,
         } => {
             let field = |i: usize| {
-                let bare = if fields[i].marked() { ".expose()" } else { "" };
+                let bare = match (fields[i].marked(), fields[i].field.nullable) {
+                    (true, true) => "?.expose() ?? null",
+                    (true, false) => ".expose()",
+                    (false, _) => "",
+                };
                 match (order, fields[i].wire) {
-                    (DtoOrder::Decimal, Scalar::Int) => format!("`${{${i}.value{bare}}}`"),
+                    (DtoOrder::Decimal, Scalar::Int) => format!("$digits(${i}.value{bare})"),
                     _ => format!("${i}.value{bare}"),
                 }
             };
-            let l = field(*left);
-            let r = match right {
+            let right = match right {
                 Operand::Field(i) => field(*i),
                 Operand::Literal(text) => match order {
                     DtoOrder::Int | DtoOrder::Bool => text.clone(),
                     DtoOrder::Decimal | DtoOrder::Text | DtoOrder::Time => quoted(text),
                 },
             };
-            let unequal = *op == CmpOpModel::Ne;
-            let compared = |compare: &str| {
-                let op = match op {
-                    CmpOpModel::Eq => "===",
-                    CmpOpModel::Ne => "!==",
-                    op => op.as_str(),
-                };
-                format!("{compare}({l}, {r}) {op} 0")
+            let (ty, by) = match order {
+                DtoOrder::Int => ("number", "$order"),
+                DtoOrder::Bool => ("boolean", "$order"),
+                DtoOrder::Text => ("string", "$order"),
+                DtoOrder::Decimal => ("string", "$compareDecimals"),
+                DtoOrder::Time => ("string", "$compareDateTimes"),
             };
-            let compared = match order {
-                DtoOrder::Decimal => compared("$compareDecimals"),
-                DtoOrder::Time => compared("$compareDateTimes"),
-                _ if op.is_ordered() => format!("{l} {} {r}", op.as_str()),
-                _ => format!("{}$equal({l}, {r})", if unequal { "!" } else { "" }),
-            };
-            let (null, with) = if unequal {
-                ("===", " || ")
-            } else {
-                ("!==", " && ")
-            };
-            let mut parts: Vec<String> = (test.nullable(fields).iter())
-                .map(|i| format!("${i}.value {null} null"))
-                .collect();
-            parts.push(compared);
-            parts.join(with)
+            format!(
+                "$compare<{ty}>({}, \"{}\", {right}, {by})",
+                field(*left),
+                op.as_str()
+            )
         }
     }
 }
@@ -436,7 +475,8 @@ fn types(f: &DtoField) -> (String, String) {
 }
 
 /// `(value) => { .. }`, which parses an object of `fields`: each its name and what reads it.
-/// The value has to meet `checks` as well: the field of each, why it refuses, and its condition.
+/// The value has to meet `checks` as well: the field of each, why it refuses, and the condition it
+/// refuses on.
 /// The locals are `$0`, `$1` and so on: a name of the wire need not be one of TypeScript.
 fn parser(fields: &[(&str, String)], checks: &[(&str, String, String)], out: &mut String) {
     let names: Vec<String> = fields.iter().map(|(name, _)| quoted(name)).collect();
@@ -459,9 +499,9 @@ fn parser(fields: &[(&str, String)], checks: &[(&str, String, String)], out: &mu
     out.push_str(&format!(
         "    if (object.value.issues.length > 0{refused}) {{\n      return {{ ok: false, error: object.value.issues }};\n    }}\n"
     ));
-    for (field, reason, holds) in checks {
+    for (field, reason, breaks) in checks {
         out.push_str(&format!(
-            "    if (!({holds})) {{\n      object.value.issues.push({{ message: {}, path: [{}] }});\n    }}\n",
+            "    if ({breaks}) {{\n      object.value.issues.push({{ message: {}, path: [{}] }});\n    }}\n",
             quoted(reason),
             quoted(field)
         ));
@@ -525,7 +565,13 @@ fn print_dto(dto: &DtoDecl, out: &mut String) {
         "export const {n}: DtoSchema<{n}, {n}Wire> & Readonly<{{ encode: (value: {n}) => {n}Wire }}> = {{\n  ...$schema<{n}, {n}Wire>("
     ));
     let checks: Vec<(&str, String, String)> = (dto.checks.iter())
-        .map(|c| (c.field.as_str(), c.reason(), holds(&c.holds, &dto.fields)))
+        .map(|c| {
+            (
+                c.field.as_str(),
+                c.reason(),
+                holds(&c.holds.clone().negated(), &dto.fields),
+            )
+        })
         .collect();
     parser(&fields, &checks, out);
     let arg = if dto.fields.is_empty() { "" } else { "value" };

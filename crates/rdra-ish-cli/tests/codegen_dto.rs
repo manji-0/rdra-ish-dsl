@@ -411,6 +411,11 @@ fn rust_reads_the_dtos_of_an_api() {
         ),
         false,
     );
+    run(
+        &dir,
+        "cargo",
+        &["clippy", "-q", "--offline", "--lib", "--", "-D", "warnings"],
+    );
     is_checked(&dir, "src/api/dto.rs");
 }
 

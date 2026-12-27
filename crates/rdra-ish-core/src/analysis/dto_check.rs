@@ -9,7 +9,7 @@ pub(super) fn check(model: &SemanticModel, diags: &mut Vec<Diagnostic>) {
         for field in &dto.fields {
             for check in &field.check_constraints {
                 let refused = (check.expr.comparisons().into_iter())
-                    .find_map(|comparison| dto.order_of(comparison).err());
+                    .find_map(|comparison| model.dto_order(dto, comparison).err());
                 let Some(why) = refused else {
                     continue;
                 };
