@@ -1,0 +1,12 @@
+{
+  "name": "shop",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "reylo": "0.13.0"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "typescript": "7.1.2"
+  }
+}

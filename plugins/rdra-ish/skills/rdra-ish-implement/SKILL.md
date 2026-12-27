@@ -38,7 +38,7 @@ output may change in any release.
 
    With `skeletons` and `stores` the service layer is generated, and only the open values are left
    to write. For a database set `stores` to `"postgres"` or `"sqlite"`, to `"sqlx"` in async Rust,
-   or to `"sqlc"` in Go. When the model has APIs with DTOs, add `dto`. Every key, and the table of a
+   to `"sqlc"` in Go, or to `"reylo"` in TypeScript. When the model has APIs with DTOs, add `dto`. Every key, and the table of a
    service that writes its own stores, are in `references/contracts.md`. When a use case adds to a column
    (`sets(UC, E.col == E.col + 1)`), also set its ceiling under `[code.ceilings]`: without
    one the generated code refuses to go past the checked Int range, 5 by default.

@@ -1,0 +1,73 @@
+// Names that the TypeScript of `stores = "reylo"` has for something else, and an entity that is
+// read only by `page(offset)`, whose row type `reads.ts` does not name.
+
+entity Order "o" {
+  id: Int @pk
+  row: String
+  query: Int
+  db: Bool @null
+  after: DateTime
+  tx: String @null
+  constructor: Int
+  found: Date
+  sum: Money(10, 2)
+  value: Decimal @null
+}
+entity OrderFound "of" {
+  id: Int @pk
+  rows: String
+}
+entity Pool "p" {
+  id: String @pk
+  n: Int
+}
+entity PoolClient "pc" {
+  id: Int @pk
+  n: Int
+}
+entity DatabaseSync "ds" {
+  id: Int @pk
+  n: Int
+}
+entity Rows "r" {
+  id: Int @pk
+  at: DateTime
+}
+entity Instant "i" {
+  id: Int @pk
+  at: DateTime
+}
+entity Wrote "w" {
+  id: Int @pk
+  n: Int
+}
+entity Utc "u" {
+  id: Int @pk
+  at: DateTime @null
+}
+usecase Ran "ran"
+creates(Ran, Order)
+usecase Must "must"
+creates(Must, Pool)
+usecase Mk "mk"
+creates(Mk, PoolClient)
+usecase Mk2 "mk"
+creates(Mk2, DatabaseSync)
+usecase Mk3 "mk"
+creates(Mk3, Rows)
+usecase Mk4 "mk"
+creates(Mk4, Instant)
+usecase Mk5 "mk"
+creates(Mk5, Wrote)
+usecase Mk6 "mk"
+creates(Mk6, Utc)
+usecase Mk7 "mk"
+creates(Mk7, OrderFound)
+updates(Mk7, Order)
+reads(Ran, Order).by(row, query).order(after.desc, value).page(cursor)
+reads(Ran, Order).by(found).sum(sum)
+reads(Ran, Order).by(db).count()
+reads(Ran, Order).by(constructor).sum(query)
+reads(Ran, OrderFound).order(rows).page(cursor)
+reads(Must, Pool).order(n).page(offset)
+reads(Mk, Rows).range(at).order(at).page(cursor)

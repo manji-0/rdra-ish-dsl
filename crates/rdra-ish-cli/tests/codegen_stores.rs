@@ -75,8 +75,14 @@ fn fixtures() -> PathBuf {
 }
 
 fn run(dir: &Path, program: &str, args: &[&str]) -> String {
+    // What the project's packages pin, before what is installed.
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let bin = (dir.ancestors().take(2))
+        .map(|d| d.join("node_modules/.bin"))
+        .chain(std::env::split_paths(&path));
     let out = Command::new(program)
         .current_dir(dir)
+        .env("PATH", std::env::join_paths(bin).unwrap())
         .args(args)
         .env("CARGO_TARGET_DIR", dir.join("../target"))
         // The pinned Go drivers name the Go release they need.
@@ -448,6 +454,117 @@ fn sqlc_passes_as_written(dialect: &str) {
     }
 }
 
+#[test]
+fn reylo_sqlite_stores_pass_as_written() {
+    if drivers() && reylo_runs() {
+        reylo_passes_as_written("sqlite");
+    }
+}
+
+#[test]
+fn reylo_postgres_stores_pass_as_written() {
+    if drivers() && reylo_runs() {
+        std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL names a PostgreSQL server");
+        reylo_passes_as_written("postgres");
+    }
+}
+
+/// Whether Node is one `reylo` runs on.
+fn reylo_runs() -> bool {
+    let new = "process.exit(Number(process.versions.node.split('.')[0]) >= 24 ? 0 : 1)";
+    tools(&["node", "npm"], CODEGEN)
+        && found_or_skip(
+            (Command::new("node").args(["-e", new]).status().unwrap()).success(),
+            "node is older than 24",
+            CODEGEN,
+        )
+}
+
+/// The TypeScript stores of `stores = "reylo"` over the database `dialect`, with the types the
+/// development database gives their statements.
+fn reylo_passes_as_written(dialect: &str) {
+    let fixtures = fixtures();
+    let root = std::env::temp_dir()
+        .join(format!("rdra-ish-code-stores-{}", std::process::id()))
+        .join(format!("reylo-{dialect}"));
+    std::fs::create_dir_all(&root).unwrap();
+    // One `node_modules` above every project, which pins the compiler too.
+    for file in ["package.json", "package-lock.json"] {
+        let from = fixtures.join(format!("stores/reylo/{dialect}/{file}"));
+        std::fs::copy(from, root.join(file)).unwrap();
+    }
+    let install = ["ci", "--silent", "--prefer-offline", "--ignore-scripts"];
+    run(&root, "npm", &install);
+
+    let more = [
+        "typed_queries",
+        "reads",
+        "covered_types",
+        "key_spellings",
+        "stores/sqlc/names",
+        "stores/reylo/names",
+    ];
+    for model in MODELS.iter().copied().chain(more) {
+        let dir = root.join(model.replace('/', "-"));
+        for d in ["model", ".git", "src/ts/svc"] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        let copy = |from: &str, to: &str| {
+            std::fs::copy(fixtures.join(from), dir.join(to)).unwrap();
+        };
+        copy(&format!("{model}.rdra"), "model/m.rdra");
+        copy(&format!("stores/{dialect}/raw.ts"), "src/ts/raw.ts");
+        copy("stores/reylo/dev.ts", "src/ts/dev.ts");
+        std::fs::copy(root.join("package.json"), dir.join("package.json")).unwrap();
+        let options = std::fs::read_to_string(fixtures.join("stores/tsconfig.json")).unwrap();
+        let mapped = "\"contentMappers\": [{ \"package\": \"reylo\" }],\n  \"include\"";
+        std::fs::write(
+            dir.join("tsconfig.json"),
+            options.replace("\"include\"", mapped),
+        )
+        .unwrap();
+        let table = format!("stores = \"reylo\"\ndialect = \"{dialect}\"\n");
+        std::fs::write(
+            dir.join("model/rdra.toml"),
+            format!("[model]\nname = \"m\"\n{TS}{table}conformance_states = 256\n"),
+        )
+        .unwrap();
+        let bin = env!("CARGO_BIN_EXE_rdra-ish");
+        run(&dir, bin, &["codegen", "model", "--code"]);
+
+        export_schema(&dir, dialect);
+        let named = model.replace('/', "_");
+        let (url, before) = database(&dir, dialect, &format!("reylo_dev_{named}"));
+        run(&dir, "node", &["src/ts/dev.ts", &url, &before]);
+        let url = match dialect {
+            "sqlite" => format!("sqlite:{url}"),
+            _ => url,
+        };
+        std::fs::write(dir.join(".reylo.yaml"), format!("direct_url: {url}\n")).unwrap();
+        // Those traces name rows by numbers, which are no times.
+        if model != "key_spellings" {
+            check(&dir, 1);
+        }
+
+        let (program, expected) = match (model, dialect) {
+            ("skeletons/shop", _) => {
+                copy("skeletons/ts/pay.ts", "src/ts/svc/pay.ts");
+                ("main.ts", SHOP)
+            }
+            ("races", "postgres") => ("reylo/races.ts", RACES),
+            ("reads", _) => ("reylo/reads.ts", TS_READS),
+            ("key_spellings", _) => ("keys.ts", KEYS),
+            _ => continue,
+        };
+        copy(&format!("stores/{program}"), "src/ts/main.ts");
+        run(&dir, "tsc", &["-p", ".", "--runExternalCode"]);
+        let (url, before) = database(&dir, dialect, &format!("reylo_{named}"));
+        let main = ["--import", "reylo/register", "src/ts/main.ts"];
+        let args = [&main[..], &[&url, &before]].concat();
+        assert_eq!(run(&dir, "node", &args), expected);
+    }
+}
+
 /// What the programs of the shop print.
 const SHOP: &str = "placed 1 2 3 4 5 6 7 8 9 10 11 12\n\
                     paid ok NotEnabled NotEnabled\n\
@@ -480,6 +597,13 @@ const GO_READS: &str = "pages of 72 72 72\n\
                         MemberApiMemberQuery{TeamId:1 Email:[REDACTED]}\n\
                         MemberApiMemberItem{Mail:[REDACTED] Limit:1 JoinedOn:2026-12-02 Limit2:<nil> Paid:<nil>}\n\
                         MemberApiMemberParams{TeamID:1 Email:[REDACTED]}\n\
+                        18 parcels, 180.06\n";
+
+/// The same in TypeScript, whose rows of a read are plain objects.
+const TS_READS: &str = "pages of 72 72 72\n\
+                        12 visits, 9.50 10.00 10.01\n\
+                        slots 9 8 7 6 5 4 3 2 1\n\
+                        no rank: 18\n\
                         18 parcels, 180.06\n";
 
 /// What the programs of the races print.

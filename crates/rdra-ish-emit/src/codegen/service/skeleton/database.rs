@@ -85,6 +85,21 @@ pub(super) fn padded(mut cells: Vec<String>, n: usize, empty: &str) -> Vec<Strin
     cells
 }
 
+/// What `db.ts` has for the library that runs the statements.
+pub(super) struct DatabaseParts {
+    /// The lines that make `tx`, a transaction as `stores` takes it, or none where that is the
+    /// connection.
+    pub tx: &'static str,
+    /// What `stores` is given.
+    pub given: &'static str,
+    /// The type `openDb` returns.
+    pub opened: String,
+    /// More lines about it.
+    pub about: &'static str,
+    /// Its last lines.
+    pub end: &'static str,
+}
+
 // ── TypeScript ───────────────────────────────────────────────────────────────
 
 /// The value at `at` as a text or null.
@@ -142,7 +157,7 @@ fn ts_value(domain: &DomainModel, at: &str, ty: &FieldType, nullable: bool) -> S
 }
 
 /// A type, marked when it is one of the generated code's.
-fn d_type(ty: &str) -> String {
+pub(super) fn d_type(ty: &str) -> String {
     if ty.starts_with(char::is_uppercase) {
         d(ty)
     } else {
@@ -150,7 +165,7 @@ fn d_type(ty: &str) -> String {
     }
 }
 
-fn ts_access(at: &str, wire: &str) -> String {
+pub(super) fn ts_access(at: &str, wire: &str) -> String {
     super::super::super::adapter::ts::access(at, wire)
 }
 
@@ -163,15 +178,22 @@ fn ts_sql(sql: &str) -> String {
     format!("`{escaped}`")
 }
 
+/// `export const <name>`, a list of statements.
+pub(super) fn ts_list(doc: &str, name: &str, all: &[String]) -> String {
+    let lines: String = all.iter().map(|s| format!("  {},\n", ts_sql(s))).collect();
+    let all = if all.is_empty() {
+        "[]".to_string()
+    } else {
+        format!("[\n{lines}]")
+    };
+    format!("\n/** {doc} */\nexport const {name}: readonly string[] = {all};\n")
+}
+
 impl TypeScript<'_> {
     pub(super) fn database_stores(&self, service: &Service<'_>, tables: &StoreTables) -> String {
         let domain = self.domain;
         let own = Own::new(domain, service, tables);
         let lists = tables_of(self.domain, tables, service, &own);
-        let list = |doc: &str, name: &str, all: &[String]| {
-            let all: String = all.iter().map(|s| format!("  {},\n", ts_sql(s))).collect();
-            format!("\n/** {doc} */\nexport const {name}: readonly string[] = [\n{all}];\n")
-        };
         let mut body = String::new();
         let mut stores = String::new();
         for e in &service.entities {
@@ -197,18 +219,18 @@ impl TypeScript<'_> {
         if service.entities.iter().any(|e| e.numbers) {
             out.push_str(TS_NUMBERED);
         }
-        out.push_str(&list(
+        out.push_str(&ts_list(
             "Creates the stores' own tables where they are not there: run it beside the schema.",
             "storeTables",
             &lists.own,
-        ).replace("= [\n]", "= []"));
+        ));
         if service.port.harness {
-            out.push_str(&list(
+            out.push_str(&ts_list(
                 "Creates the tables of the tests, which have no rule but the primary key.",
                 "testTables",
                 &lists.test,
             ));
-            out.push_str(&list(
+            out.push_str(&ts_list(
                 "Empties the tables of the tests.",
                 "emptyTestTables",
                 &lists.empty,
@@ -436,16 +458,49 @@ impl TypeScript<'_> {
     }
 
     pub(super) fn database(&self, dialect: Dialect, harness: bool, about: &str) -> String {
+        let db = self.name("Db");
+        let parts = match dialect {
+            Dialect::Postgres => DatabaseParts {
+                tx: TS_POSTGRES_TX,
+                given: "tx",
+                opened: format!("{db}<DbError>"),
+                about: "",
+                end: "  return over(pool);\n",
+            },
+            Dialect::Sqlite => DatabaseParts {
+                tx: TS_SQLITE_TX,
+                given: "tx",
+                opened: format!("{db}<DbError>"),
+                about: "",
+                end: "  return over(connection);\n",
+            },
+        };
+        self.database_of(dialect, &parts, harness, about)
+    }
+
+    /// `db.ts`, with what the stores and the reads of the library want of it.
+    pub(super) fn database_of(
+        &self,
+        dialect: Dialect,
+        parts: &DatabaseParts,
+        harness: bool,
+        about: &str,
+    ) -> String {
         let (driver, open, test) = match dialect {
             Dialect::Postgres => (TS_POSTGRES_IMPORT, TS_POSTGRES, TS_POSTGRES_TEST),
             Dialect::Sqlite => (TS_SQLITE_IMPORT, TS_SQLITE, TS_SQLITE_TEST),
         };
-        let mut out = open.replace("@Db", &self.name("Db")).replace(
-            "@TABLES",
-            &tables_from(dialect)
-                .join("\n * ")
-                .replace("and the stores' own.", "and `storeTables`."),
-        );
+        let mut out = (open.replace("@TX", parts.tx))
+            .replace("@GIVEN", parts.given)
+            .replace("@OPENED", &parts.opened)
+            .replace("@END", parts.end)
+            .replace("@Db", &self.name("Db"))
+            .replace(
+                "@TABLES",
+                &(tables_from(dialect).join("\n * "))
+                    .replace("and the stores' own.", "and `storeTables`."),
+            )
+            .replace("@ABOUT", parts.about);
         let mut siblings =
             String::from("import { type DbError, type Tx, stores } from \"./stores.ts\";\n");
         if harness {
@@ -459,6 +514,9 @@ impl TypeScript<'_> {
                 d("ConformancePort"),
                 d(&ts::fn_name(&name(self.domain, "ServicePort")))
             ));
+        }
+        if parts.tx.is_empty() {
+            siblings = siblings.replace("type Tx, ", "");
         }
         self.file(
             &self.binding.harness,
@@ -516,7 +574,7 @@ const cell = (value: string | null | undefined): string => {
 };
 "#;
 
-const TS_MUST: &str = r#"
+pub(super) const TS_MUST: &str = r#"
 const must = <T>(r: { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: { readonly reason: string } }): T => {
   if (!r.ok) {
     throw new Error(r.error.reason);
@@ -531,6 +589,26 @@ const one = (rows: readonly Cells[]): string => rows[0]?.[0] ?? "";
 
 const TS_POSTGRES_IMPORT: &str = "import { Pool } from \"pg\";\n";
 
+const TS_POSTGRES_TX: &str = r#"      const tx: Tx = {
+        query: async (text, values) => {
+          try {
+            return (await client.query({ text, values: [...values], rowMode: "array" })).rows;
+          } catch (error) {
+            failed ??= { error };
+            throw error;
+          }
+        },
+      };
+"#;
+
+const TS_SQLITE_TX: &str = r#"  const tx: Tx = {
+    query: async (sql, params) => {
+      const rows = connection.prepare(sql).all(...params);
+      return rows.map((row) => Object.values(row).map((cell) => (cell === null ? null : String(cell))));
+    },
+  };
+"#;
+
 const TS_POSTGRES: &str = r#"/** What PostgreSQL asks to run the transaction again for: a conflict with another, or a deadlock. */
 const conflict = (error: unknown): boolean =>
   typeof error === "object" && error !== null && "code" in error && (error.code === "40001" || error.code === "40P01");
@@ -542,19 +620,9 @@ const over = (pool: Pool): @Db<DbError> => ({
     for (let run = 1; ; run++) {
       const client = await pool.connect();
       let failed: { error: unknown } | undefined;
-      const tx: Tx = {
-        query: async (text, values) => {
-          try {
-            return (await client.query({ text, values: [...values], rowMode: "array" })).rows;
-          } catch (error) {
-            failed ??= { error };
-            throw error;
-          }
-        },
-      };
-      try {
+@TX      try {
         await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");
-        const out = await body(stores(tx));
+        const out = await body(stores(@GIVEN));
         if (out.ok) {
           if (failed !== undefined) {
             throw failed.error;
@@ -581,13 +649,12 @@ const over = (pool: Pool): @Db<DbError> => ({
 
 /**
  * The database of the service at `url`, `postgres://..`.
- * @TABLES
+ * @TABLES@ABOUT
  */
-export const openDb = (url: string): @Db<DbError> => {
+export const openDb = (url: string): @OPENED => {
   const pool = new Pool({ connectionString: url });
   pool.on("error", () => undefined); // an idle connection was lost: the pool makes another
-  return over(pool);
-};
+@END};
 "#;
 
 const TS_POSTGRES_TEST: &str = r#"
@@ -642,19 +709,13 @@ const TS_SQLITE_IMPORT: &str = "import { DatabaseSync } from \"node:sqlite\";\n"
 
 const TS_SQLITE: &str = r#"/** The transactions of a connection run one at a time. */
 const over = (connection: DatabaseSync): @Db<DbError> => {
-  const tx: Tx = {
-    query: async (sql, params) => {
-      const rows = connection.prepare(sql).all(...params);
-      return rows.map((row) => Object.values(row).map((cell) => (cell === null ? null : String(cell))));
-    },
-  };
-  let last: Promise<unknown> = Promise.resolve(); // the end of the last transaction
+@TX  let last: Promise<unknown> = Promise.resolve(); // the end of the last transaction
   return {
     transaction: (body) => {
       const run = last.then(async () => {
         connection.exec("BEGIN IMMEDIATE");
         try {
-          const out = await body(stores(tx));
+          const out = await body(stores(@GIVEN));
           connection.exec(out.ok ? "COMMIT" : "ROLLBACK");
           return out;
         } catch (error) {
@@ -672,13 +733,12 @@ const over = (connection: DatabaseSync): @Db<DbError> => {
 
 /**
  * The database of the service, the file `path`.
- * @TABLES
+ * @TABLES@ABOUT
  */
-export const openDb = (path: string): @Db<DbError> => {
+export const openDb = (path: string): @OPENED => {
   const connection = new DatabaseSync(path);
   connection.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON");
-  return over(connection);
-};
+@END};
 "#;
 
 const TS_SQLITE_TEST: &str = r#"
