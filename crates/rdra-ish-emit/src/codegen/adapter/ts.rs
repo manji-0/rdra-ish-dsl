@@ -727,9 +727,9 @@ fn abstracted(c: &AdColumn) -> String {
     if c.presence {
         format!("({place} ? \"+\" : \"~\")")
     } else if c.nullable {
-        format!("({place} === null ? \"~\" : String({place}))")
+        format!("({place} === null ? \"~\" : globalThis.String({place}))")
     } else {
-        format!("String({place})")
+        format!("globalThis.String({place})")
     }
 }
 
@@ -737,7 +737,7 @@ fn print_abstraction(ad: &Adapter, out: &mut String) {
     out.push_str("/** The state as the traces spell it: one line per row with the columns the model tracks, per pending run mark, and per raise a triggered use case reads; sorted. */\nfunction adAbstract(s: ModelState): string[] {\n  const out: string[] = [];\n");
     for e in &ad.entities {
         out.push_str(&format!(
-            "  for (const row of {}) {{\n    let line = {} + String({});\n",
+            "  for (const row of {}) {{\n    let line = {} + globalThis.String({});\n",
             access("s", &e.field),
             string_literal(&format!("{} ", e.entity)),
             access("row", &e.id.wire)
@@ -766,7 +766,7 @@ fn print_abstraction(ad: &Adapter, out: &mut String) {
         for (name, entity, _, tracked) in &ev.ids {
             if *tracked {
                 out.push_str(&format!(
-                    "    out.push({} + String({}));\n",
+                    "    out.push({} + globalThis.String({}));\n",
                     string_literal(&format!("raised {} {entity} ", ev.ty)),
                     access("ev", name)
                 ));
@@ -818,7 +818,9 @@ pub(super) fn probe(
     w.line("    }");
     w.line("  },");
     w.line("  (e: unknown) => {");
-    w.line("    console.error(`rdra-ish conformance: the adapter threw: ${String(e)}`);");
+    w.line(
+        "    console.error(`rdra-ish conformance: the adapter threw: ${globalThis.String(e)}`);",
+    );
     w.line("    process.exitCode = 1;");
     w.line("  },");
     w.line(");");

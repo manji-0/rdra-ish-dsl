@@ -3,11 +3,11 @@
 //! meet in one function, which runs a statement whose parameters and results are texts.
 
 use super::super::super::ir::{EventDecl, Field, FieldType, Scalar};
-use super::super::super::{go, rust as rs, snake, string_literal, ts, writes};
+use super::super::super::{camel, go, rust as rs, snake, string_literal, ts, writes};
 use super::super::{name, EntityStore, Service};
 use super::memory::method;
 use super::statements::{empty_tables, id_width, run_statements, statements, test_tables, Own};
-use super::{d, d_val, go_store, header, ts_store, DomainModel, Go, Rust, TypeScript};
+use super::{d, d_val, go_store, header, row_reader, ts_store, DomainModel, Go, Rust, TypeScript};
 use crate::sql::{Dialect, Source, StoreTables, TypedQuery, Wire};
 
 /// The first line of the generated file, after the language's comment mark.
@@ -225,7 +225,7 @@ impl TypeScript<'_> {
     fn database_store(&self, e: &EntityStore<'_>, tables: &StoreTables, own: &Own) -> String {
         let domain = self.domain;
         let sql = statements(domain, tables, own, e, Wire::Text);
-        let read = format!("{}Of", super::super::super::camel(&e.port.ty));
+        let read = row_reader(&e.port.ty, camel, "Of");
         let fields: String = (e.port.columns.iter().enumerate())
             .map(|(i, f)| {
                 let value = ts_value(domain, &format!("cells[{i}]"), &f.ty, f.nullable);
@@ -783,7 +783,7 @@ impl Rust<'_> {
         }
         for e in &service.entities {
             let row = d(&e.port.ty);
-            let read = snake(&e.port.ty);
+            let read = row_reader(&e.port.ty, snake, "_of");
             let fields: String = (e.port.columns.iter())
                 .map(|f| {
                     let get = if f.nullable { "optional" } else { "value" };
@@ -791,9 +791,9 @@ impl Rust<'_> {
                 })
                 .collect();
             out.push_str(&format!(
-                "\nfn {read}_of(cells: &mut Cells) -> Result<{row}, DbError> {{\n    Ok({row} {{\n{fields}    }})\n}}\n\n"
+                "\nfn {read}(cells: &mut Cells) -> Result<{row}, DbError> {{\n    Ok({row} {{\n{fields}    }})\n}}\n\n"
             ));
-            let bodies = self.database_store(e, tables, &own, &format!("{read}_of"));
+            let bodies = self.database_store(e, tables, &own, &read);
             let mut members = cx.store_members(e);
             members.extend(cx.locking_members(e));
             // SQLite has no lock of a row, so its stores leave those out.
@@ -1375,7 +1375,7 @@ impl Go<'_> {
         }
         for e in &service.entities {
             let (ty, row) = (go_store(Some(e)), d(&e.port.ty));
-            let read = format!("{}Of", super::super::super::camel(&e.port.ty));
+            let read = row_reader(&e.port.ty, camel, "Of");
             let names = e.port.columns.iter().map(|f| f.pascal.len() + 1);
             let width = names.max().unwrap_or(0);
             let fields: String = (e.port.columns.iter().enumerate())

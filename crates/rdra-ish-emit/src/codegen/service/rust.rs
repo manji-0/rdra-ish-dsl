@@ -6,7 +6,7 @@
 
 use super::super::ir::{DomainModel, Field, FieldType, PortArg};
 use super::super::rust::{allow_arguments, clone_of, doc, field_type, fn_ident, ident, key_of};
-use super::super::rust::{variant_ident, OPTION, RESULT, STRING};
+use super::super::rust::{sum_from, sum_try_from, variant_ident, OPTION, RESULT, STRING};
 use super::super::rust_port::{declared, entry_name, id_text, implemented, method_names, params};
 use super::super::{snake, string_literal, type_ident, writes};
 use super::{
@@ -102,7 +102,7 @@ fn free(name: &str, taken: &[String]) -> String {
 
 impl Cx<'_> {
     pub(super) fn store_name(&self, e: &EntityStore<'_>) -> String {
-        name(self.domain, &format!("{}Store", type_ident(&e.port.entity)))
+        super::store_name(self.domain, e)
     }
 
     fn entity(&self, of: &str) -> &EntityStore<'_> {
@@ -403,7 +403,8 @@ impl Cx<'_> {
                 let (format, args) = id_text(self.domain, id, "id");
                 let row = if e.sum.is_some_and(|s| s.name == *ty) {
                     format!(
-                        "{RESULT}::Ok({OPTION}::Some(row)) => {ty}::try_from(row).map_err(|e| StoreFailed::new(usecase, e).into())"
+                        "{RESULT}::Ok({OPTION}::Some(row)) => {}(row).map_err(|e| StoreFailed::new(usecase, e).into())",
+                        sum_try_from(self.domain, ty)
                     )
                 } else if e.record.is_some_and(|r| r.name == *ty) {
                     format!(
@@ -978,7 +979,7 @@ impl Cx<'_> {
             }
             let sum = e.loaded_as(&row.ty);
             let state = match &single[r] {
-                Some(_) => format!("{sum}::from({}.clone())", rows[r]),
+                Some(_) => format!("{}({}.clone())", sum_from(self.domain, sum), rows[r]),
                 None => format!("{}.clone()", rows[r]),
             };
             let name = free(
@@ -1380,8 +1381,8 @@ impl Cx<'_> {
         for e in &self.service.entities {
             let valid = match e.sum {
                 Some(sum) => format!(
-                    "{}::try_from(r.clone()).is_ok_and(|s| s.rule_violations().is_empty())",
-                    sum.name
+                    "{}(r.clone()).is_ok_and(|s| s.rule_violations().is_empty())",
+                    sum_try_from(self.domain, &sum.name)
                 ),
                 None => match e.record {
                     Some(record) => format!(
@@ -1622,9 +1623,18 @@ trait StoreCheck {
     ASYNC fn find<S: @Stores>(tx: &mut S, finder: usize, row: &Self::Row) -> @RESULT<@VEC<Self::Row>, S::Error>;
 }
 
-/// `rows` as one text, in no order.
-fn conf_rows_text<R: ::core::fmt::Debug>(rows: @VEC<R>) -> @STRING {
-    let mut rows: @VEC<@STRING> = rows.iter().map(|r| format!("{r:?}")).collect();
+/// `rows` as one text, in no order. A row equal to one of `known` has its text: a database may
+/// give `1` back as `1.00`. One that differs from them only where `Debug` hides the value says so.
+fn conf_rows_text<R: ::core::fmt::Debug + ::core::cmp::PartialEq>(rows: @VEC<R>, known: &[R]) -> @STRING {
+    let text = |r: &R| {
+        if let @OPTION::Some(same) = known.iter().find(|k| *k == r) {
+            return format!("{same:?}");
+        }
+        let text = format!("{r:?}");
+        let hidden = known.iter().any(|k| format!("{k:?}") == text);
+        if hidden { format!("{text} with another value in a hidden column") } else { text }
+    };
+    let mut rows: @VEC<@STRING> = rows.iter().map(text).collect();
     rows.sort();
     if rows.is_empty() { "no row".to_string() } else { rows.join(" ") }
 }
@@ -1653,9 +1663,10 @@ ASYNC fn conf_check_store<D: @TestDb, C: StoreCheck>(db: @REF, wrong: &mut @VEC<
     macro_rules! holds {
         ($when:expr, $row:expr, $of:expr) => {{
             let row: @OPTION<&C::Row> = $row;
-            let want = || row.map_or_else(|| "no row".to_string(), |r| format!("{r:?}"));
-            step!(format!("load {}", $when), want(), |tx| C::load(&mut tx, $of)AWAIT, |r: @OPTION<C::Row>| conf_rows_text(r.into_iter().collect()));
-            step!(format!("all {}", $when), want(), |tx| C::all(&mut tx)AWAIT, conf_rows_text);
+            let known = row.map_or(&[][..], ::core::slice::from_ref);
+            let want = || conf_rows_text(known.to_vec(), &[]);
+            step!(format!("load {}", $when), want(), |tx| C::load(&mut tx, $of)AWAIT, |r: @OPTION<C::Row>| conf_rows_text(r.into_iter().collect(), known));
+            step!(format!("all {}", $when), want(), |tx| C::all(&mut tx)AWAIT, |r| conf_rows_text(r, known));
         }};
     }
     macro_rules! writes {
@@ -1675,7 +1686,7 @@ ASYNC fn conf_check_store<D: @TestDb, C: StoreCheck>(db: @REF, wrong: &mut @VEC<
             step!("load of the next id", "no row".to_string(), |tx| match C::number(&mut tx, row)AWAIT {
                 @RESULT::Ok(r) => C::load(&mut tx, &r)AWAIT,
                 @RESULT::Err(e) => @RESULT::Err(e),
-            }, |r: @OPTION<C::Row>| conf_rows_text(r.into_iter().collect()));
+            }, |r: @OPTION<C::Row>| conf_rows_text(r.into_iter().collect(), &[]));
         }
         let next = &rows[(i + 1) % rows.len()];
         if C::UPDATE {
@@ -1728,7 +1739,7 @@ ASYNC fn conf_check_store<D: @TestDb, C: StoreCheck>(db: @REF, wrong: &mut @VEC<
     for (i, finder) in C::FINDERS.iter().enumerate() {
         for row in rows {
             let want = rows.iter().filter(|r| C::finds(i, row, r)).cloned().collect();
-            step!(finder, conf_rows_text(want), |tx| C::find(&mut tx, i, row)AWAIT, conf_rows_text);
+            step!(finder, conf_rows_text(want, &[]), |tx| C::find(&mut tx, i, row)AWAIT, |r| conf_rows_text(r, rows));
         }
     }
 }

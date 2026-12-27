@@ -342,10 +342,63 @@ fn d_val(name: &str) -> String {
     format!("{VAL_OPEN}{name}{CLOSE}")
 }
 
+/// Those of `names`, the marked names of `body`, that the file has for something else: a name of its
+/// own, of the language, or of what it imports in `siblings`.
+fn taken(siblings: &str, body: &str, names: &BTreeSet<String>) -> BTreeSet<String> {
+    let mut own = unmarked_words(body, false);
+    own.extend(unmarked_words(siblings, true));
+    let taken = names.iter().filter(|n| own.contains(n.as_str()));
+    taken.cloned().collect()
+}
+
+/// The names of `text` outside comments, literals and the marked names: but for the end of a path,
+/// unless `text` is of `imports`.
+fn unmarked_words(text: &str, imports: bool) -> BTreeSet<&str> {
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut words = BTreeSet::new();
+    let mut at = 0;
+    while let Some(c) = text[at..].chars().next() {
+        let rest = &text[at..];
+        let to = |end: &str| {
+            rest[1..]
+                .find(end)
+                .map_or(rest.len(), |n| 1 + n + end.len())
+        };
+        at += if rest.starts_with("//") {
+            to("\n")
+        } else if rest.starts_with("/*") {
+            to("*/")
+        } else if rest.starts_with("r#\"") {
+            to("\"#")
+        } else if matches!(c, '"' | '`') {
+            let mut escaped = false;
+            let end = rest[1..].find(|d: char| {
+                let ends = d == c && !escaped;
+                escaped = d == '\\' && !escaped;
+                ends
+            });
+            end.map_or(rest.len(), |n| n + 2)
+        } else if matches!(c, OPEN | VAL_OPEN) {
+            to(&CLOSE.to_string())
+        } else if word(c) {
+            let len = rest.find(|c| !word(c)).unwrap_or(rest.len());
+            if imports || !text[..at].ends_with("::") {
+                words.insert(&rest[..len]);
+            }
+            len
+        } else {
+            c.len_utf8()
+        };
+    }
+    words
+}
+
+/// The words of TypeScript's own in a type.
+const TS_OWN: [&str; 2] = ["Promise", "Readonly"];
+
 /// A type as a printer writes it, with each name of the generated code marked: every
-/// capitalized word but the language's own.
-fn typed(ty: &str) -> String {
-    let own = ["Promise", "Readonly", "Vec", "Option", "String"];
+/// capitalized word but the language's `own`.
+fn typed(ty: &str, own: &[&str]) -> String {
     let mut out = String::new();
     let mut rest = ty;
     while let Some(c) = rest.chars().next() {
@@ -497,18 +550,28 @@ impl TypeScript<'_> {
 
     /// `module`: the generated module it imports from.
     fn file(&self, module: &str, about: &str, siblings: &str, body: &str) -> String {
-        let (body, names, values) = resolve_marked(body, "");
+        let (_, names, values) = resolve_marked(body, "");
+        let mut body = body.to_string();
+        let taken = taken(siblings, &body, &names);
         // A name used as a value is a function, a constant, or an uppercase companion (`d_val`).
-        let names: Vec<String> = names
-            .into_iter()
+        let names: Vec<String> = (names.iter())
             .map(|n| {
-                if n.starts_with(char::is_uppercase) && !values.contains(&n) {
-                    format!("type {n}")
-                } else {
-                    n
+                let ty = n.starts_with(char::is_uppercase) && !values.contains(n);
+                let ty = if ty { "type " } else { "" };
+                if !taken.contains(n) {
+                    return format!("{ty}{n}");
                 }
+                let mut other = format!("{n}_");
+                while names.contains(&other) {
+                    other.push('_');
+                }
+                for marked in [d(n), d_val(n)] {
+                    body = body.replace(&marked, &other);
+                }
+                format!("{ty}{n} as {other}")
             })
             .collect();
+        let (body, _) = resolve(&body, "");
         let from = format!(" }} from {};", string_literal(module));
         format!(
             "// {}\n{}{siblings}\n{}",
@@ -540,9 +603,26 @@ impl TypeScript<'_> {
     }
 }
 
+/// The function that reads a row of type `ty`, `order_row_of`: with `_` appended where a helper
+/// of the stores has the name in any language.
+fn row_reader(ty: &str, case: impl Fn(&str) -> String, of: &str) -> String {
+    const HELPERS: [&str; 9] = [
+        "Event", "Flag", "Number", "Optional", "Place", "RunMark", "Step", "Text", "Texts",
+    ];
+    let read = format!("{}{of}", case(ty));
+    let taken = |helper: &str| format!("{}{of}", case(helper)) == read;
+    if HELPERS.iter().any(|h| taken(h)) {
+        read + "_"
+    } else {
+        read
+    }
+}
+
 /// The function that makes the store of an entity (`None`: of the run marks and events).
 fn ts_store(e: Option<&EntityStore<'_>>) -> String {
     match e {
+        // The store of an entity `Run` is not the one of the run marks.
+        Some(e) if super::super::type_ident(&e.port.entity) == "Run" => "runStore_".to_string(),
         Some(e) => super::super::camel(&format!(
             "{}Store",
             super::super::type_ident(&e.port.entity)
@@ -641,12 +721,15 @@ impl Printer for TypeScript<'_> {
         let mut params = format!("db: {}<DbError>", self.name("Db"));
         let mut pass = String::from("db");
         if let Some(c) = &a.contract.caller {
-            params.push_str(&format!(", by: {}", typed(&c.name)));
+            params.push_str(&format!(", by: {}", typed(&c.name, &TS_OWN)));
             pass.push_str(", by");
         }
         let args = super::ts::call_args(a);
         if !args.is_empty() {
-            params.push_str(&format!(", args: {}", typed(&ts::args_type(&args))));
+            params.push_str(&format!(
+                ", args: {}",
+                typed(&ts::args_type(&args), &TS_OWN)
+            ));
             pass.push_str(", args");
         }
         let more = further(
@@ -709,7 +792,8 @@ impl Rust<'_> {
     }
 
     fn file(&self, about: &str, siblings: &str, body: &str) -> String {
-        let (body, names) = resolve(body, "");
+        let body = self.apart(siblings, body);
+        let (body, names) = resolve(&body, "");
         // As rustfmt sorts them: `super` before `crate`, and functions before types.
         let mut names: Vec<String> = names.into_iter().collect();
         names.sort_by_key(|n| (n.starts_with(char::is_uppercase), n.clone()));
@@ -721,13 +805,28 @@ impl Rust<'_> {
         )
     }
 
+    /// `body` with the whole path of each marked name that the file has for something else, such as
+    /// the `Tx` of an entity beside the `Tx` of `db`, or a `Result` beside the prelude's.
+    fn apart(&self, siblings: &str, body: &str) -> String {
+        let (_, names) = resolve(body, "");
+        let module = &self.binding.module;
+        (taken(siblings, body, &names).iter()).fold(body.to_string(), |body, n| {
+            body.replace(&d(n), &format!("{module}::{n}"))
+        })
+    }
+
     /// A type with the prelude's names short.
     fn typed(ty: &str) -> String {
-        typed(
-            &ty.replace("::std::vec::", "")
-                .replace(rs::OPTION, "Option")
-                .replace(rs::STRING, "String"),
-        )
+        // A model may have a type of these names too: the prelude's keep apart from it.
+        const PRELUDE: [(&str, &str, &str); 3] = [
+            ("::std::vec::Vec", "\u{4}", "Vec"),
+            (rs::OPTION, "\u{5}", "Option"),
+            (rs::STRING, "\u{6}", "String"),
+        ];
+        let held = (PRELUDE.iter()).fold(ty.to_string(), |ty, (path, at, _)| ty.replace(path, at));
+        (PRELUDE.iter()).fold(typed(&held, &[]), |ty, (_, at, short)| {
+            ty.replace(at, short)
+        })
     }
 
     fn members(&self, ty: &str, members: &[Member]) -> String {
@@ -853,7 +952,7 @@ impl Printer for Rust<'_> {
         let mut params = vec![format!("{db}: {reference}Database")];
         let mut pass = String::from(db);
         if let Some(c) = &a.contract.caller {
-            params.push(format!("by: {}", typed(&c.name)));
+            params.push(format!("by: {}", d(&c.name)));
             pass.push_str(", by");
         }
         for (p, n) in ids.iter().zip(&names) {
@@ -986,13 +1085,13 @@ impl Go<'_> {
                 "" => (String::new(), ""),
                 "bool" => (String::new(), "false, "),
                 ok if ok.starts_with(['*', '[']) => (String::new(), "nil, "),
-                id => (format!("\tvar none {}\n", typed(id)), "none, "),
+                id => (format!("\tvar none {}\n", typed(id, &[])), "none, "),
             };
             out.push_str(&format!(
                 "\n{}func (s {ty}) {}{} {{\n{declared}\treturn {none}{}\n}}\n",
                 go::comment(&format!("{} {}", m.name, m.doc), ""),
                 m.name,
-                typed(&super::go::signature(m)),
+                typed(&super::go::signature(m), &[]),
                 self.unwritten()
             ));
         }
@@ -1104,7 +1203,7 @@ impl Printer for Go<'_> {
         let mut params = format!("ctx context.Context, db {}", self.name("Db"));
         let mut pass = String::from("ctx, db");
         if let Some(c) = &a.contract.caller {
-            params.push_str(&format!(", by {}", typed(&c.name)));
+            params.push_str(&format!(", by {}", d(&c.name)));
             pass.push_str(", by");
         }
         for p in cx.call_params(a) {
@@ -1115,7 +1214,7 @@ impl Printer for Go<'_> {
             } else {
                 n.to_string()
             };
-            params.push_str(&format!(", {n} {}", typed(ty)));
+            params.push_str(&format!(", {n} {}", typed(ty, &[])));
             pass.push_str(&format!(", {n}"));
         }
         let given: Vec<(String, String)> = (cx.value_params(a).iter())
@@ -1151,5 +1250,27 @@ impl Printer for Go<'_> {
             self.name("Stores"),
         );
         self.file(about, &body)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_name_the_code_has_for_something_else_is_taken() {
+        let body = format!(
+            "// Row\n/** Cell */\nconst A: &str = \"INTO \\\"Shop\\\"\";\nconst B: &str = r#\"FROM \"Sale\"\"#;\n\
+             type Tx = {};\nfn f(x: Id::Case) -> Result<{}, {}> {{}}\n",
+            d("Tx"),
+            d("Result"),
+            d_val("Item")
+        );
+        let names = [
+            "Row", "Cell", "Shop", "Sale", "Case", "Tx", "Result", "Item", "Pool",
+        ];
+        let names: BTreeSet<String> = names.map(str::to_string).into();
+        let taken = taken("use db::Pool;\n", &body, &names);
+        assert_eq!(Vec::from_iter(taken), ["Pool", "Result", "Tx"]);
     }
 }

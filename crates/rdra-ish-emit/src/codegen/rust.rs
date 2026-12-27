@@ -15,8 +15,31 @@ use super::{header_lines, obligation_lines, one_line, string_literal, Options};
 
 pub(super) const OPTION: &str = "::core::option::Option";
 pub(super) const STRING: &str = "::std::string::String";
+
 pub(super) const RESULT: &str = "::core::result::Result";
 const FMT: &str = "::core::fmt";
+
+/// `From::from` of the state type `sum`, as a path to call.
+pub(super) fn sum_from(domain: &DomainModel, sum: &str) -> String {
+    sum_call(domain, sum, ("From", "from"))
+}
+
+/// `TryFrom::try_from` of the state type `sum`, as a path to call.
+pub(super) fn sum_try_from(domain: &DomainModel, sum: &str) -> String {
+    sum_call(domain, sum, ("TryFrom", "try_from"))
+}
+
+/// The method of a column `from`, which every state holds, would hide `<sum>::from`.
+fn sum_call(domain: &DomainModel, sum: &str, (of, call): (&str, &str)) -> String {
+    let hidden = (domain.sums.iter())
+        .find(|s| s.name == sum)
+        .is_some_and(|s| s.shared_fields().iter().any(|f| f.name == call));
+    if hidden {
+        format!("<{sum} as ::core::convert::{of}<_>>::{call}")
+    } else {
+        format!("{sum}::{call}")
+    }
+}
 
 /// The most arguments a function takes before clippy's `too_many_arguments` would flag it.
 const MANY_ARGUMENTS: usize = 7;

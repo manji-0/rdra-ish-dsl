@@ -21,7 +21,7 @@ use super::{Ctx, Ent, MTy};
 use crate::codegen::ir::{
     Assigned, DispatchDecl, Expected, FieldType, FnDecl, InputType, Lit, OutKind, Scalar,
 };
-use crate::codegen::rust::{fn_ident, ident};
+use crate::codegen::rust::{fn_ident, ident, sum_from};
 use crate::codegen::string_literal;
 
 pub(super) struct Printed {
@@ -1318,7 +1318,10 @@ fn port(ctx: &Ctx, atoms: &Atoms, core_trait: &str) -> Result<String, Vec<String
                     let slot = applied.iter_mut().find(|(n, _)| *n == e.snake).unwrap();
                     slot.1 = format!("{}.insert({id}, {view})", slot.1);
                     let row = match &e.sum {
-                        Some(sum) => format!("{}::from(w.{field}.clone()).into_row()", sum.name),
+                        Some(sum) => format!(
+                            "{}(w.{field}.clone()).into_row()",
+                            sum_from(ctx.domain, &sum.name)
+                        ),
                         None => format!("w.{field}.clone()"),
                     };
                     (

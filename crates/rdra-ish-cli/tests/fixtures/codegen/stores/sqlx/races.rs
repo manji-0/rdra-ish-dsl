@@ -1,6 +1,7 @@
 //! Pairs of calls on PostgreSQL, as ../postgres/races.go: the second begins while the first holds
-//! its transaction open, and each line says what the two returned, in the order they ended.
-use std::cell::RefCell;
+//! its transaction open, and each line says what the two returned, the second before the first where
+//! it ended while the first held its transaction, so it did not wait.
+use std::cell::Cell;
 use std::time::Duration;
 
 use shop::domain::{
@@ -16,6 +17,7 @@ use tokio::sync::Notify;
 struct Race {
     loaded: Notify,
     second_ended: Notify,
+    overtaken: Cell<bool>,
 }
 
 impl Race {
@@ -23,25 +25,24 @@ impl Race {
     async fn loaded(&self) {
         self.loaded.notify_one();
         let ended = self.second_ended.notified();
-        let _ = tokio::time::timeout(Duration::from_millis(500), ended).await;
+        let ended = tokio::time::timeout(Duration::from_millis(500), ended).await;
+        self.overtaken.set(ended.is_ok());
     }
 }
 
 async fn race(first: impl AsyncFnOnce(&Race) -> String, second: impl AsyncFnOnce() -> String) {
-    let (race, ended) = (Race::default(), RefCell::new(Vec::new()));
-    tokio::join!(
-        async {
-            let said = first(&race).await;
-            ended.borrow_mut().push(format!("first {said}"));
-        },
-        async {
-            race.loaded.notified().await;
-            let said = second().await;
-            ended.borrow_mut().push(format!("second {said}"));
-            race.second_ended.notify_one();
-        }
-    );
-    println!("{}", ended.into_inner().join(", "));
+    let race = Race::default();
+    let (first, second) = tokio::join!(first(&race), async {
+        race.loaded.notified().await;
+        let said = second().await;
+        race.second_ended.notify_one();
+        said
+    });
+    if race.overtaken.get() {
+        println!("second {second}, first {first}");
+    } else {
+        println!("first {first}, second {second}");
+    }
 }
 
 async fn book(db: &Database, room: i64, race: Option<&Race>) -> String {

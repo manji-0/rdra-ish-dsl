@@ -493,10 +493,12 @@ pub(super) fn derived_names(domain: &DomainModel) -> Vec<super::DerivedName> {
         .map(|n| of((*n).to_string(), "the service layer".to_string()))
         .collect();
     for e in &port.entities {
-        names.push(of(
-            format!("{}Store", super::type_ident(&e.entity)),
-            format!("the store of {}", e.entity),
-        ));
+        // By the entity: the store of an entity `Run` is not the one of the run marks.
+        names.push(super::DerivedName {
+            key: format!("service:store:{}", e.entity),
+            name: format!("{}Store", super::type_ident(&e.entity)),
+            by: format!("the store of {}", e.entity),
+        });
     }
     for m in &port.methods {
         for name in [
@@ -522,6 +524,14 @@ pub(super) fn name(domain: &DomainModel, base: &str) -> String {
         .derived(&format!("service:{base}"))
         .unwrap_or(base)
         .to_string()
+}
+
+/// The name of the store of `e`.
+fn store_name(domain: &DomainModel, e: &EntityStore<'_>) -> String {
+    match domain.derived(&format!("service:store:{}", e.port.entity)) {
+        Some(name) => name.to_string(),
+        None => format!("{}Store", super::type_ident(&e.port.entity)),
+    }
 }
 
 /// `CheckStores` as the module declares it, in PascalCase; Rust's is snake_case.
@@ -1072,6 +1082,23 @@ pub(super) fn sample_rows(domain: &DomainModel, entity: &EntityStore<'_>) -> Vec
         }
     }
     rows
+}
+
+/// Whether the column holds a decimal number, which a database may give back with more zeros than
+/// it was stored with: the check of the stores compares it without them.
+pub(super) fn is_decimal(domain: &DomainModel, column: &Field) -> bool {
+    let scalar = match &column.ty {
+        FieldType::Id(id) if domain.id_parts(id).is_none() => domain.id_repr(id),
+        FieldType::Scalar(s) => *s,
+        _ => return false,
+    };
+    matches!(scalar, Scalar::Money | Scalar::Decimal)
+}
+
+/// Whether the check of the stores compares a column of [`is_decimal`].
+pub(super) fn checks_decimals(domain: &DomainModel, service: &Service<'_>) -> bool {
+    let mut columns = service.entities.iter().flat_map(|e| &e.port.columns);
+    columns.any(|c| is_decimal(domain, c))
 }
 
 /// The `k`-th value of `ty`, as the traces spell it.

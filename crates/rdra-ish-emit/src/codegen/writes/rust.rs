@@ -3,7 +3,7 @@
 //! `commit_writes` over a `CommitStore`.
 
 use super::super::ir::{DomainModel, Field};
-use super::super::rust::{clone_of, ident, key_of, OPTION, RESULT};
+use super::super::rust::{clone_of, ident, key_of, sum_from, OPTION, RESULT};
 use super::super::string_literal;
 use super::{items, model, name, Item};
 
@@ -185,7 +185,7 @@ fn print_part(domain: &DomainModel, out: &mut String) {
                         Some(_) if domain.record_with_row(s.entity).is_some() => {
                             format!("{value}.into_row()")
                         }
-                        Some(ty) => format!("{ty}::from({value}).into_row()"),
+                        Some(ty) => format!("{}({value}).into_row()", sum_from(domain, ty)),
                         None => value,
                     };
                     lets.push_str(&format!("        let {local} = {row};\n"));
