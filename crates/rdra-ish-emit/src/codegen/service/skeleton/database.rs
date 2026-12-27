@@ -516,7 +516,7 @@ const cell = (value: string | null | undefined): string => {
 };
 "#;
 
-const TS_MUST: &str = r#"
+pub(super) const TS_MUST: &str = r#"
 const must = <T>(r: { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: { readonly reason: string } }): T => {
   if (!r.ok) {
     throw new Error(r.error.reason);

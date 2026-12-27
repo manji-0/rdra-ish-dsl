@@ -4,9 +4,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::super::super::ir::{DomainModel, EventDecl, EventField, Field, FieldType, Scalar};
+use super::super::super::ir::{
+    DomainModel, EventDecl, EventField, Field, FieldType, RowKey, Scalar,
+};
 use super::super::super::{go, rust as rs, snake, string_literal, ts, type_ident, writes};
 use super::super::{name, EntityStore, Service};
+use super::database::TS_MUST;
+use super::sqlx::RS_UTC;
 use super::{d, d_val, go_store, rs_head, ts_store, typed, Go, Rust, TypeScript};
 
 /// The first line of the generated file, after the language's comment mark.
@@ -27,6 +31,51 @@ fn one_text(domain: &DomainModel, ty: &FieldType) -> Option<&'static str> {
     }
 }
 
+/// What a database makes of a value that has more digits than the column holds.
+#[derive(Clone, Copy)]
+enum Cut {
+    /// An amount with this many digits after the point.
+    Scale(u32),
+    /// A time with six digits of a second.
+    Micros,
+}
+
+/// How the stores round what is written to the column `f`, as the databases do.
+fn cut(domain: &DomainModel, f: &Field) -> Option<Cut> {
+    match domain.scalar(&f.ty)? {
+        Scalar::Money | Scalar::Decimal => f.detail.scale.map(Cut::Scale),
+        Scalar::DateTime => Some(Cut::Micros),
+        _ => None,
+    }
+}
+
+/// The rounded columns of `e`.
+fn cuts<'a>(domain: &DomainModel, e: &'a EntityStore<'_>) -> Vec<(&'a Field, Cut)> {
+    (e.port.columns.iter())
+        .filter_map(|f| Some((f, cut(domain, f)?)))
+        .collect()
+}
+
+/// The key of the rows whose id is `ty`.
+fn key_of<'a>(service: &'a Service<'_>, ty: &str) -> Option<&'a RowKey> {
+    let e = service.entities.iter().find(|e| e.port.key.ty == ty)?;
+    Some(&e.port.key)
+}
+
+/// Its column, for a key of one.
+fn key_column<'a>(service: &'a Service<'_>, ty: &str) -> Option<&'a Field> {
+    key_of(service, ty)?.column()
+}
+
+/// `toScale(at, 2)` where `f` is an amount with a scale: the function that gives one text to every
+/// text of a time rounds it too.
+fn scaled(domain: &DomainModel, f: &Field, at: String) -> String {
+    match cut(domain, f) {
+        Some(Cut::Scale(scale)) => format!("toScale({at}, {scale})"),
+        _ => at,
+    }
+}
+
 /// The columns of the key `ty` that have such a function, each with it; the first is `None` for a
 /// key of one column.
 fn several_texts<'a>(domain: &'a DomainModel, ty: &str) -> Vec<(Option<&'a Field>, &'static str)> {
@@ -41,9 +90,11 @@ fn several_texts<'a>(domain: &'a DomainModel, ty: &str) -> Vec<(Option<&'a Field
 }
 
 /// What the stores of the file call of [`one_text`].
-fn text_helpers<'t>(body: &str, helpers: [(&str, &'t str); 2]) -> Vec<&'t str> {
+fn text_helpers<'t>(body: &str, helpers: [(&str, &'t str); 4]) -> Vec<&'t str> {
     (helpers.into_iter())
-        .filter(|(name, _)| body.contains(name))
+        .filter(|(name, _)| {
+            body.contains(name) || *name == "toMicros(" && body.contains("oneInstant(")
+        })
         .map(|(_, text)| text)
         .collect()
 }
@@ -71,16 +122,27 @@ fn raised(domain: &DomainModel) -> Vec<&EventDecl> {
 }
 
 impl TypeScript<'_> {
-    /// The key at `at` as the stores compare it.
-    fn memory_key(&self, ty: &str, at: &str) -> String {
+    /// The key at `at` as the stores compare it; with `written`, a key that is stored, which they
+    /// round.
+    fn memory_key(&self, ty: &str, at: &str, written: Option<&Service<'_>>) -> String {
         let several = several_texts(self.domain, ty);
         match several.as_slice() {
             [] => at.to_string(),
-            [(None, one)] => format!("{one}({at})"),
+            [(None, one)] => {
+                let at = match written.and_then(|service| key_column(service, ty)) {
+                    Some(f) => scaled(self.domain, f, at.to_string()),
+                    None => at.to_string(),
+                };
+                format!("{one}({at})")
+            }
             parts => {
                 let parts = parts.iter().filter_map(|(f, one)| {
-                    let wire = &(*f)?.wire;
-                    let read = super::super::super::adapter::ts::access(at, wire);
+                    let f = (*f)?;
+                    let wire = &f.wire;
+                    let mut read = super::super::super::adapter::ts::access(at, wire);
+                    if written.is_some() {
+                        read = scaled(self.domain, f, read);
+                    }
                     Some(format!("{}: {one}({read})", ts::property(wire)))
                 });
                 format!("{{ ...{at}, {} }}", parts.collect::<Vec<_>>().join(", "))
@@ -145,8 +207,13 @@ impl TypeScript<'_> {
             }
         };
         let mut out = format!(
-            "{TS_TABLE}{}{}{}\n/** Everything the database holds. */\nexport type Tx = {{\n{fields}}};\n\nconst empty = (): Tx => ({{\n{empty}}});\n\nconst copy = (tx: Tx): Tx => ({{\n{copy}}});\n",
+            "{TS_TABLE}{}{}{}{}\n/** Everything the database holds. */\nexport type Tx = {{\n{fields}}};\n\nconst empty = (): Tx => ({{\n{empty}}});\n\nconst copy = (tx: Tx): Tx => ({{\n{copy}}});\n",
             used(|e| e.numbers, TS_HIGHEST),
+            if (service.entities.iter()).any(|e| e.numbers || !cuts(self.domain, e).is_empty()) {
+                TS_MUST
+            } else {
+                ""
+            },
             used(|e| e.update, TS_UPDATE),
             used(|e| e.delete, TS_DELETE),
         );
@@ -155,7 +222,7 @@ impl TypeScript<'_> {
             out.push_str(&self.memory_store(e));
         }
         if runs {
-            let (mark_id, event_text) = (self.mark_id(), self.event_text());
+            let (mark_id, event_text) = (self.mark_id(service), self.event_text(service));
             out.extend(mark_id.as_deref().into_iter().chain(event_text.as_deref()));
             out.push_str(&format!(
                 "\nconst runStore = (tx: Tx): {}<never> => ({{\n",
@@ -181,7 +248,12 @@ impl TypeScript<'_> {
         ));
         for helper in text_helpers(
             &out,
-            [("oneAmount(", TS_AMOUNT), ("oneInstant(", TS_INSTANT)],
+            [
+                ("oneAmount(", TS_AMOUNT),
+                ("oneInstant(", TS_INSTANT),
+                ("toScale(", TS_SCALE),
+                ("toMicros(", TS_MICROS),
+            ],
         ) {
             out.insert_str(TS_TABLE.len(), helper);
         }
@@ -189,7 +261,7 @@ impl TypeScript<'_> {
     }
 
     /// `markId`: the id of a mark as the store compares it, where one has several texts.
-    fn mark_id(&self) -> Option<String> {
+    fn mark_id(&self, service: &Service<'_>) -> Option<String> {
         let (several, every) = marked(self.domain);
         if several.is_empty() {
             return None;
@@ -199,7 +271,7 @@ impl TypeScript<'_> {
                 format!(
                     "    case {}:\n      return {};\n",
                     string_literal(entity),
-                    self.memory_key(ty, "mark.id")
+                    self.memory_key(ty, "mark.id", Some(service))
                 )
             })
             .collect();
@@ -215,7 +287,7 @@ impl TypeScript<'_> {
     }
 
     /// `eventText`: the text of an event as the store compares it, where an id has several.
-    fn event_text(&self) -> Option<String> {
+    fn event_text(&self, service: &Service<'_>) -> Option<String> {
         let several = raised(self.domain);
         if several.is_empty() {
             return None;
@@ -229,7 +301,7 @@ impl TypeScript<'_> {
                         format!(
                             "{}: {}",
                             ts::property(&f.name),
-                            self.memory_key(&f.id_ty, &at)
+                            self.memory_key(&f.id_ty, &at, Some(service))
                         )
                     })
                     .collect();
@@ -259,17 +331,50 @@ impl TypeScript<'_> {
             one_text(self.domain, &f.ty)
                 .map_or_else(|| read.clone(), |one| format!("{one}({read})"))
         });
-        let id = self.memory_key(&e.port.key.ty, "id");
+        let id = self.memory_key(&e.port.key.ty, "id", None);
         let key = if key.starts_with('{') {
             format!("({key})")
         } else {
             key
         };
-        let mut out = format!(
+        let cuts = cuts(self.domain, e);
+        let mut out = String::new();
+        let held = format!("held{}", type_ident(&e.port.entity));
+        if !cuts.is_empty() {
+            let columns: String = (cuts.iter())
+                .map(|(f, cut)| {
+                    let at = of("row", f);
+                    let value = match cut {
+                        Cut::Scale(scale) => format!("toScale({at}, {scale})"),
+                        Cut::Micros => format!("toMicros({at})"),
+                    };
+                    let value = format!("must({}.parse({value}))", d_val(&ts::field_type(&f.ty)));
+                    let value = if f.nullable {
+                        format!("{at} === null ? null : {value}")
+                    } else {
+                        value
+                    };
+                    format!("  {}: {value},\n", ts::property(&f.wire))
+                })
+                .collect();
+            out.push_str(&format!(
+                "/** The row as a database holds it, which rounds amounts and times. */\nconst {held} = (row: {row}): {row} => ({{\n  ...row,\n{columns}}});\n\n"
+            ));
+        }
+        // What stores the row in `row`, as the store holds it.
+        let write = |params: &str, call: String| {
+            if cuts.is_empty() {
+                format!("async ({params}) => ok({call})")
+            } else {
+                let params = params.replacen("row", "given", 1);
+                format!("async ({params}) => {{\n    const row = {held}(given);\n    return ok({call});\n  }}")
+            }
+        };
+        out.push_str(&format!(
             "const {} = (t: MemoryTable<{row}>): {}<never> => ({{\n  load: async (id) => ok(t.rows.get(text({id})) ?? null),\n",
             ts_store(Some(e)),
             d(&super::super::ts::store_name(self.domain, e))
-        );
+        ));
         for f in &e.finders {
             let at = of("row", f);
             let same = match one_text(self.domain, &f.ty) {
@@ -285,7 +390,8 @@ impl TypeScript<'_> {
             ));
         }
         out.push_str(&format!(
-            "  all: async () => ok([...t.rows.values()]),\n  insert: async (row) => ok(insert(t, {key}, row)),\n"
+            "  all: async () => ok([...t.rows.values()]),\n  insert: {},\n",
+            write("row", format!("insert(t, {key}, row)"))
         ));
         if e.numbers {
             let id = d_val(&e.port.key.ty);
@@ -307,7 +413,11 @@ impl TypeScript<'_> {
         };
         if e.update {
             out.push_str(&format!(
-                "  update: async (row{from}) => ok(update(t, {key}, row, {still})),\n"
+                "  update: {},\n",
+                write(
+                    &format!("row{from}"),
+                    format!("update(t, {key}, row, {still})")
+                )
             ));
         }
         if e.delete {
@@ -374,10 +484,39 @@ const oneAmount = (value: string): string => {
 };
 "#;
 
+const TS_SCALE: &str = r#"
+/** The number with at most `scale` digits after the point, half a unit rounded away from zero. */
+const toScale = (value: string, scale: number): string => {
+  const [, sign = "", whole = "", fraction = ""] = /^(-?)([0-9]+)\.([0-9]+)$/.exec(value) ?? [];
+  if (fraction.length <= scale) {
+    return value;
+  }
+  const units = BigInt(whole + fraction.slice(0, scale)) + BigInt(fraction.charAt(scale) >= "5" ? 1 : 0);
+  const digits = String(units).padStart(scale + 1, "0");
+  const point = digits.length - scale;
+  const rounded = scale === 0 ? digits : `${digits.slice(0, point)}.${digits.slice(point)}`;
+  return /[1-9]/.test(digits) ? sign + rounded : rounded;
+};
+"#;
+
+const TS_MICROS: &str = r#"
+/** The time as it is, or rounded where its second has over six digits after the point. */
+const toMicros = (value: string): string => {
+  const [, seconds = "", fraction = "", zone = ""] = /^(.{19})\.([0-9]{7,})(Z|[+-].{5})$/.exec(value) ?? [];
+  const micros = Number(fraction.slice(0, 6)) + (fraction.charAt(6) >= "5" ? 1 : 0);
+  const at = Date.parse(seconds + zone) + (micros === 1000000 ? 1000 : 0);
+  if (Number.isNaN(at)) {
+    return value;
+  }
+  const digits = String(micros % 1000000).padStart(6, "0").replace(/0+$/, "");
+  return `${new Date(at).toISOString().slice(0, 19)}${digits === "" ? "" : "."}${digits}Z`;
+};
+"#;
+
 const TS_INSTANT: &str = r#"
-/** One text for every text of an instant, whatever its offset. */
+/** One text for every text of an instant to the microsecond, whatever its offset. */
 const oneInstant = (value: string): string => {
-  const [, minute = "", second = ":00", fraction = "", zone = ""] = /^(.{16})(:[0-9]{2})?(?:\.([0-9]*?)0*)?(Z|[+-].{5})$/.exec(value) ?? [];
+  const [, minute = "", second = ":00", fraction = "", zone = ""] = /^(.{16})(:[0-9]{2})?(?:\.([0-9]*?)0*)?(Z|[+-].{5})$/.exec(toMicros(value)) ?? [];
   const at = Date.parse(`${minute}${second}${zone}`);
   return Number.isNaN(at) ? value : `${at}.${fraction}`;
 };
@@ -387,13 +526,6 @@ const TS_HIGHEST: &str = r#"
 /** The highest number that is or was an id. */
 const highest = <Row>(t: MemoryTable<Row>): number =>
   [...t.rows.keys(), ...t.gone].map((key) => Number(JSON.parse(key))).filter(Number.isSafeInteger).reduce((a, b) => Math.max(a, b), 0);
-
-const must = <T>(r: { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: { readonly reason: string } }): T => {
-  if (!r.ok) {
-    throw new Error(r.error.reason);
-  }
-  return r.value;
-};
 "#;
 
 const TS_UPDATE: &str = r#"
@@ -509,19 +641,30 @@ impl Rust<'_> {
                 out.push_str(&format!(
                     "\n/// Whether the two are of one row and use case, which have one mark.\nfn same_place(a: &{mark}, b: &{mark}) -> bool {{\n    match (a, b) {{\n{arms}{rest}    }}\n}}\n"
                 ));
+                let held_mark = self.held_mark(service);
+                out.extend(held_mark.as_deref());
+                let held = held_mark.map_or("", |_| "        let mark = &held_mark(mark);\n");
                 bodies.push(
                     RS_WRITE_MARK
+                        .replace("@held", held)
                         .replace("@MarkWrite", &d(&writes::name(self.domain, "MarkWrite")))
                         .replace("@RunMark", &mark),
                 );
                 bodies.push("        Ok(self.data.run_marks.clone())\n".to_string());
             }
             if events {
-                bodies.push(
-                    "        self.data.raised_events.push(event.clone());\n        Ok(())\n"
-                        .to_string(),
-                );
-                bodies.push("        Ok(self.data.raised_events.contains(event))\n".to_string());
+                let held_event = self.held_event(service);
+                out.extend(held_event.as_deref());
+                let [stored, asked] = match held_event {
+                    Some(_) => ["held_event(event)", "&held_event(event)"],
+                    None => ["event.clone()", "event"],
+                };
+                bodies.push(format!(
+                    "        self.data.raised_events.push({stored});\n        Ok(())\n"
+                ));
+                bodies.push(format!(
+                    "        Ok(self.data.raised_events.contains({asked}))\n"
+                ));
                 bodies.push("        Ok(self.data.raised_events.clone())\n".to_string());
             }
             out.push_str(&format!(
@@ -540,15 +683,25 @@ impl Rust<'_> {
                 self.name("TestDb")
             ));
         }
-        let shared = if self.asynchronous() {
-            "use std::sync::{Arc, Mutex, MutexGuard, PoisonError};\n"
-        } else {
-            ""
-        };
+        let mut uses = String::new();
+        let (scale, micros) = (out.contains("to_scale("), out.contains("to_micros("));
+        if scale || micros {
+            uses.push_str("use std::fmt::Display;\nuse std::str::FromStr;\n");
+        }
+        if self.asynchronous() {
+            uses.push_str("use std::sync::{Arc, Mutex, MutexGuard, PoisonError};\n");
+        }
+        if scale {
+            out.push_str(RS_SCALE);
+        }
+        if micros {
+            out.push_str(RS_MICROS);
+            out.push_str(RS_UTC);
+        }
         self.generated_file(
             GENERATED,
             "The database of the service, in memory.",
-            shared,
+            &uses,
             &out,
         )
     }
@@ -582,8 +735,96 @@ impl Rust<'_> {
         format!("impl {ty} for {of} {{\n{}}}\n", methods.join("\n"))
     }
 
+    /// The rounded value of the column `f` at `at`, a place.
+    fn rounded(f: &Field, cut: Cut, at: &str) -> String {
+        let of = |at: &str| match cut {
+            Cut::Scale(scale) => format!("to_scale({at}, {scale})"),
+            Cut::Micros => format!("to_micros({at})"),
+        };
+        if f.nullable {
+            format!("{at}.as_ref().map(|v| {})", of("v"))
+        } else {
+            of(&format!("&{at}"))
+        }
+    }
+
+    /// The id of the key `key` behind the reference `at` with its times rounded, and with `written`
+    /// its amounts too, as an id that is stored; `None` for one that has neither.
+    fn held_id(&self, key: &RowKey, at: &str, written: bool) -> Option<String> {
+        let cut = |f| cut(self.domain, f).filter(|cut| written || matches!(cut, Cut::Micros));
+        if let Some(f) = key.column() {
+            return Some(Self::rounded(f, cut(f)?, at).replacen("(&", "(", 1));
+        }
+        let parts: Vec<String> = (key.parts.iter())
+            .filter_map(|f| {
+                let name = rs::ident(&f.wire);
+                let value = Self::rounded(f, cut(f)?, &format!("{at}.{name}"));
+                Some(format!("{name}: {value}"))
+            })
+            .collect();
+        (!parts.is_empty()).then(|| with(&d(&key.ty), &parts, key.parts.len(), at))
+    }
+
+    /// `held_mark`: a mark as the store holds it, where the rows' ids have rounded columns.
+    fn held_mark(&self, service: &Service<'_>) -> Option<String> {
+        let mark = d(&writes::name(self.domain, "RunMark"));
+        let cases = &writes::model(self.domain).marks;
+        let arms: Vec<String> = (cases.iter())
+            .filter_map(|m| {
+                let id = self.held_id(key_of(service, &m.id_ty)?, "id", true)?;
+                let case = format!("{mark}::{}", m.case);
+                Some(format!(
+                    "        {case} {{ id, step }} => {case} {{\n            id: {id},\n            step: *step,\n        }},\n"
+                ))
+            })
+            .collect();
+        held_fn("mark", "A mark", &mark, &arms, cases.len())
+    }
+
+    /// `held_event`: the same of an event.
+    fn held_event(&self, service: &Service<'_>) -> Option<String> {
+        let event = d(&writes::name(self.domain, "RaisedEvent"));
+        let arms: Vec<String> = (self.domain.events.iter())
+            .filter_map(|e| {
+                let ids: Vec<String> = (e.fields.iter())
+                    .filter_map(|f| {
+                        let name = rs::ident(&f.name);
+                        let key = key_of(service, &f.id_ty)?;
+                        let at = format!("e.{name}");
+                        let id = if key.column().is_some() {
+                            self.held_id(key, &format!("&{at}"), true)?
+                        } else {
+                            self.held_id(key, &at, true)?
+                        };
+                        Some(format!("{name}: {id}"))
+                    })
+                    .collect();
+                let ty = type_ident(&e.name);
+                let value = with(&d(&ty), &ids, e.fields.len(), "e");
+                (!ids.is_empty())
+                    .then(|| format!("        {event}::{ty}(e) => {event}::{ty}({value}),\n"))
+            })
+            .collect();
+        held_fn("event", "An event", &event, &arms, self.domain.events.len())
+    }
+
     /// The bodies of the store of `e`, in the order of `Cx::store_members`.
     fn memory_store(&self, e: &EntityStore<'_>) -> Vec<String> {
+        let columns: Vec<String> = (cuts(self.domain, e).into_iter())
+            .map(|(f, cut)| {
+                let name = rs::ident(&f.wire);
+                let value = Self::rounded(f, cut, &format!("row.{name}"));
+                format!("{name}: {value}")
+            })
+            .collect();
+        let row = if columns.is_empty() {
+            String::new()
+        } else {
+            let row = with(&d(&e.port.ty), &columns, e.port.columns.len(), "row");
+            format!("        let row = &{row};\n")
+        };
+        let id = (self.held_id(&e.port.key, "id", false))
+            .map_or_else(|| "id".to_string(), |id| format!("&{id}"));
         let rows = format!("        let rows = &self.data.{};\n", rs_field(e));
         let held = rows.replace('&', "&mut ");
         let ty = &e.port.key.ty;
@@ -600,18 +841,24 @@ impl Rust<'_> {
             })
             .replacen(&format!("{ty} {{"), &format!("{} {{", d(ty)), 1)
         );
-        let mut out = vec![format!("{rows}        Ok(rows.find(id).cloned())\n")];
+        let mut out = vec![format!("{rows}        Ok(rows.find({id}).cloned())\n")];
         for f in &e.finders {
             let at = format!("row.{}", rs::ident(&f.wire));
+            let value = match cut(self.domain, f) {
+                Some(Cut::Micros) => "        let value = &to_micros(value);\n",
+                _ => "",
+            };
             let same = if f.nullable {
                 format!("{at}.as_ref() == Some(value)")
             } else {
                 format!("{at} == *value")
             };
-            out.push(format!("{rows}        Ok(rows.filter(|row| {same}))\n"));
+            out.push(format!(
+                "{rows}{value}        Ok(rows.filter(|row| {same}))\n"
+            ));
         }
         out.push(format!("{rows}        Ok(rows.filter(|_| true))\n"));
-        out.push(format!("{held}        Ok(rows.insert({key}, row))\n"));
+        out.push(format!("{row}{held}        Ok(rows.insert({key}, row))\n"));
         if e.numbers {
             let next = if counts(self.domain, e) {
                 "highest(|id| Some(id.get())) + 1).into())"
@@ -633,11 +880,11 @@ impl Rust<'_> {
         };
         if e.update {
             out.push(format!(
-                "{held}        Ok(rows.update({key}, row, {still}))\n"
+                "{row}{held}        Ok(rows.update({key}, row, {still}))\n"
             ));
         }
         if e.delete {
-            out.push(format!("{held}        Ok(rows.delete(id, {still}))\n"));
+            out.push(format!("{held}        Ok(rows.delete({id}, {still}))\n"));
         }
         out
     }
@@ -660,6 +907,32 @@ impl Rust<'_> {
     }
 }
 
+/// `ty { fields, ..rest }`, where the type has `count` fields and `rest` is a reference to one.
+fn with(ty: &str, fields: &[String], count: usize, rest: &str) -> String {
+    let rest = if fields.len() < count {
+        format!(", ..{rest}.clone()")
+    } else {
+        String::new()
+    };
+    format!("{ty} {{ {}{rest} }}", fields.join(", "))
+}
+
+/// The function that gives one of the `count` cases of `ty` as the store holds it, where `arms` has
+/// those that change.
+fn held_fn(name: &str, what: &str, ty: &str, arms: &[String], count: usize) -> Option<String> {
+    let rest = if arms.len() < count {
+        format!("        _ => {name}.clone(),\n")
+    } else {
+        String::new()
+    };
+    (!arms.is_empty()).then(|| {
+        format!(
+            "\n/// {what} as a database holds it, which rounds amounts and times.\nfn held_{name}({name}: &{ty}) -> {ty} {{\n    match {name} {{\n{}{rest}    }}\n}}\n",
+            arms.concat()
+        )
+    })
+}
+
 fn rs_field(e: &EntityStore<'_>) -> String {
     let field = rs::ident(&snake(&super::super::super::type_ident(&e.port.entity)));
     match field.as_str() {
@@ -668,6 +941,51 @@ fn rs_field(e: &EntityStore<'_>) -> String {
         _ => field,
     }
 }
+
+const RS_SCALE: &str = r#"
+/// The number with at most `scale` digits after the point, half a unit rounded away from zero.
+fn to_scale<T: Clone + Display + FromStr>(value: &T, scale: usize) -> T {
+    let text = value.to_string();
+    let (whole, fraction) = text.split_once('.').unwrap_or((&text, ""));
+    let Some((kept, cut)) = fraction.split_at_checked(scale).filter(|(_, cut)| !cut.is_empty())
+    else {
+        return value.clone();
+    };
+    let mut up = cut.starts_with(['5', '6', '7', '8', '9']);
+    let mut digits = Vec::new();
+    for c in [whole.trim_start_matches('-'), kept].concat().chars().rev() {
+        let digit = c.to_digit(10).unwrap_or(0) + u32::from(up);
+        up = digit == 10;
+        digits.push(char::from_digit(digit % 10, 10).unwrap_or('0'));
+    }
+    if up {
+        digits.push('1');
+    }
+    if scale > 0 {
+        digits.insert(scale, '.');
+    }
+    if whole.starts_with('-') && digits.iter().any(|c| ('1'..='9').contains(c)) {
+        digits.push('-');
+    }
+    let rounded: String = digits.into_iter().rev().collect();
+    rounded.parse().unwrap_or_else(|_| value.clone())
+}
+"#;
+
+const RS_MICROS: &str = r#"
+/// The time as it is, or rounded where its second has over six digits after the point.
+fn to_micros<T: Clone + Display + FromStr>(value: &T) -> T {
+    let text = value.to_string();
+    let fraction = text.split_once('.').map_or("", |(_, rest)| rest);
+    if fraction.find(['Z', '+', '-']).unwrap_or(0) <= 6 {
+        return value.clone();
+    }
+    let held = utc(&text);
+    let held = held.trim_end_matches('Z').trim_end_matches('0');
+    let rounded = format!("{}Z", held.trim_end_matches('.'));
+    rounded.parse().unwrap_or_else(|_| value.clone())
+}
+"#;
 
 const RS_TABLE: &str = r#"/// The rows of one entity with their ids, in the order they were stored, and the ids of the
 /// deleted ones.
@@ -820,7 +1138,7 @@ const RS_WRITE_MARK: &str = r#"        let (put, mark, from) = match write {
             @MarkWrite::Put { mark, from } => (true, mark, from),
             @MarkWrite::Delete { mark, from } => (false, mark, from),
         };
-        let marks = &mut self.data.run_marks;
+@held        let marks = &mut self.data.run_marks;
         let at = marks.iter().find(|m| same_place(m, mark));
         if at.map(@RunMark::step) != *from {
             return Ok(false);
@@ -835,26 +1153,36 @@ const RS_WRITE_MARK: &str = r#"        let (put, mark, from) = match write {
 // ── Go ───────────────────────────────────────────────────────────────────────
 
 impl Go<'_> {
-    /// The key at `at` as the stores compare it.
-    fn memory_key(&self, ty: &str, at: &str) -> String {
+    /// The key at `at` as the stores compare it; with `written`, a key that is stored, which they
+    /// round.
+    fn memory_key(&self, ty: &str, at: &str, written: Option<&Service<'_>>) -> String {
         let several = several_texts(self.domain, ty);
         match (self.domain.id_parts(ty), several.as_slice()) {
             (_, []) => at.to_string(),
             (Some(parts), _) => {
                 let parts = parts.iter().map(|f| {
-                    let read = format!("{at}.{}", f.pascal);
+                    let mut read = format!("{at}.{}", f.pascal);
+                    if written.is_some() {
+                        read = scaled(self.domain, f, read);
+                    }
                     let one = one_text(self.domain, &f.ty);
                     let read = one.map_or_else(|| read.clone(), |one| format!("{one}({read})"));
                     format!("{}: {read}", f.pascal)
                 });
                 format!("{}{{{}}}", d(ty), parts.collect::<Vec<_>>().join(", "))
             }
-            (None, [(_, one), ..]) => format!("{one}({at})"),
+            (None, [(_, one), ..]) => {
+                let at = match written.and_then(|service| key_column(service, ty)) {
+                    Some(f) => scaled(self.domain, f, at.to_string()),
+                    None => at.to_string(),
+                };
+                format!("{one}({at})")
+            }
         }
     }
 
     /// `markId` and `eventKey`, as TypeScript's `mark_id` and `event_text`.
-    fn mark_id(&self) -> Option<String> {
+    fn mark_id(&self, service: &Service<'_>) -> Option<String> {
         let (several, _) = marked(self.domain);
         if several.is_empty() {
             return None;
@@ -864,7 +1192,7 @@ impl Go<'_> {
                 format!(
                     "\tcase {}:\n\t\treturn {}\n",
                     d(ty),
-                    self.memory_key(ty, "id")
+                    self.memory_key(ty, "id", Some(service))
                 )
             })
             .collect();
@@ -874,7 +1202,7 @@ impl Go<'_> {
         ))
     }
 
-    fn event_key(&self) -> Option<String> {
+    fn event_key(&self, service: &Service<'_>) -> Option<String> {
         let several = raised(self.domain);
         if several.is_empty() {
             return None;
@@ -885,7 +1213,10 @@ impl Go<'_> {
                     .filter(|f| !several_texts(self.domain, &f.id_ty).is_empty())
                     .map(|f| {
                         let at = format!("e.{}", type_ident(&f.name));
-                        format!("\t\t{at} = {}\n", self.memory_key(&f.id_ty, &at))
+                        format!(
+                            "\t\t{at} = {}\n",
+                            self.memory_key(&f.id_ty, &at, Some(service))
+                        )
                     })
                     .collect();
                 format!("\tcase {}:\n{ids}\t\treturn e\n", d(&e.name))
@@ -960,11 +1291,12 @@ impl Go<'_> {
                 table(e)
             ));
             out.push_str(&implemented(&ty, &cx.store_members(e), &bodies));
+            out.push_str(&self.held_row(e));
         }
         if runs {
             let mark = d(&writes::name(self.domain, "RunMark"));
             let event = d(&writes::name(self.domain, "RaisedEvent"));
-            let (mark_id, event_key) = (self.mark_id(), self.event_key());
+            let (mark_id, event_key) = (self.mark_id(service), self.event_key(service));
             out.extend(mark_id.as_deref().into_iter().chain(event_key.as_deref()));
             let mut bodies = Vec::new();
             let (mut fields, mut copied) = (String::new(), Vec::new());
@@ -1009,27 +1341,60 @@ impl Go<'_> {
         if (service.entities.iter()).any(|e| e.numbers && !counts(self.domain, e)) {
             std.push("strconv");
         }
-        let helpers = [("oneAmount(", GO_AMOUNT), ("oneInstant(", GO_INSTANT)];
+        let helpers = [
+            ("oneAmount(", GO_AMOUNT),
+            ("oneInstant(", GO_INSTANT),
+            ("toScale(", GO_SCALE),
+            ("toMicros(", GO_MICROS),
+        ];
         for helper in text_helpers(&out, helpers) {
-            std.push(if helper == GO_AMOUNT {
-                "strings"
-            } else {
-                "time"
-            });
+            let packages = ["math/big", "strings", "time"];
+            let of = |p: &&str| helper.contains(&format!("{}.", p.trim_start_matches("math/")));
+            std.extend(packages.into_iter().filter(of));
             out.insert_str(GO_TABLE.len(), helper);
         }
         std.sort_unstable();
+        std.dedup();
         self.file_with(GENERATED, &std, &out)
+    }
+
+    /// The function that gives a row as a database holds it, for an entity with rounded columns.
+    fn held_row(&self, e: &EntityStore<'_>) -> String {
+        let columns: String = (cuts(self.domain, e).into_iter())
+            .map(|(f, cut)| {
+                let rounded = |at: String| match cut {
+                    Cut::Scale(scale) => format!("toScale({at}, {scale})"),
+                    Cut::Micros => format!("toMicros({at})"),
+                };
+                let at = format!("row.{}", f.pascal);
+                if f.nullable {
+                    let value = rounded(format!("*{at}"));
+                    format!("\tif {at} != nil {{\n\t\theld := {value}\n\t\t{at} = &held\n\t}}\n")
+                } else {
+                    format!("\t{at} = {}\n", rounded(at.clone()))
+                }
+            })
+            .collect();
+        if columns.is_empty() {
+            return columns;
+        }
+        let (held, row) = (go_held(e), d(&e.port.ty));
+        format!("\n// {held} returns row as a database holds it, which rounds amounts and times.\nfunc {held}(row {row}) {row} {{\n{columns}\treturn row\n}}\n")
     }
 
     /// The bodies of the store of `e`, in the order of `Cx::store_members`.
     fn memory_store(&self, e: &EntityStore<'_>) -> Vec<String> {
+        let held = if cuts(self.domain, e).is_empty() {
+            String::new()
+        } else {
+            format!("\trow = {}(row)\n", go_held(e))
+        };
         let key = go::key_of(&e.port.key, |f| {
             let read = format!("row.{}", f.pascal);
             one_text(self.domain, &f.ty)
                 .map_or_else(|| read.clone(), |one| format!("{one}({read})"))
         });
-        let id = self.memory_key(&e.port.key.ty, "id");
+        let id = self.memory_key(&e.port.key.ty, "id", None);
         let key = if key.contains('{') {
             d_first(&key)
         } else {
@@ -1055,7 +1420,7 @@ impl Go<'_> {
             ));
         }
         out.push(format!("\treturn s.rows.where({any}), nil\n"));
-        out.push(format!("\treturn s.rows.insert({key}, row), nil\n"));
+        out.push(format!("{held}\treturn s.rows.insert({key}, row), nil\n"));
         if e.numbers {
             let id = d(&e.port.key.ty);
             let (number, next) = if counts(self.domain, e) {
@@ -1083,7 +1448,7 @@ impl Go<'_> {
         };
         if e.update {
             out.push(format!(
-                "\treturn s.rows.update({key}, row, {still}), nil\n"
+                "{held}\treturn s.rows.update({key}, row, {still}), nil\n"
             ));
         }
         if e.delete {
@@ -1132,6 +1497,10 @@ fn implemented(ty: &str, members: &[super::super::Member], bodies: &[String]) ->
             method(ty, m, body).replacen("ctx context.Context", "_ context.Context", 1)
         })
         .collect()
+}
+
+fn go_held(e: &EntityStore<'_>) -> String {
+    format!("held{}", type_ident(&e.port.entity))
 }
 
 fn go_field(e: &EntityStore<'_>) -> String {
@@ -1266,10 +1635,39 @@ func oneAmount[T ~string](value T) T {
 }
 "#;
 
+const GO_SCALE: &str = r#"
+// toScale returns a number with at most scale digits after the point, half a unit rounded away from
+// zero.
+func toScale[T ~string](value T, scale int) T {
+	_, fraction, _ := strings.Cut(string(value), ".")
+	number, ok := new(big.Rat).SetString(string(value))
+	if !ok || len(fraction) <= scale {
+		return value
+	}
+	rounded := number.FloatString(scale)
+	if strings.Trim(rounded, "-0.") == "" {
+		rounded = strings.TrimPrefix(rounded, "-")
+	}
+	return T(rounded)
+}
+"#;
+
+const GO_MICROS: &str = r#"
+// toMicros returns a time as it is, or rounded where its second has over six digits after the point.
+func toMicros[T ~string](value T) T {
+	_, rest, _ := strings.Cut(string(value), ".")
+	at, err := time.Parse(time.RFC3339Nano, string(value))
+	if err != nil || strings.IndexAny(rest, "Z+-") <= 6 {
+		return value
+	}
+	return T(at.UTC().Round(time.Microsecond).Format(time.RFC3339Nano))
+}
+"#;
+
 const GO_INSTANT: &str = r#"
-// oneInstant returns one text for every text of an instant, whatever its offset.
+// oneInstant returns one text for every text of an instant to the microsecond, whatever its offset.
 func oneInstant[T ~string](value T) T {
-	text := string(value)
+	text := string(toMicros(value))
 	if len(text) > 16 && text[16] != ':' {
 		text = text[:16] + ":00" + text[16:]
 	}

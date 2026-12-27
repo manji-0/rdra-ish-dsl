@@ -38,7 +38,7 @@ pub(crate) struct StoreColumn {
     /// The value of the parameter `{}`, which is text.
     pub write: String,
     /// The parameter `{}` rounded to the scale, where the column itself does not round what is
-    /// written to it. It reads the parameter more than once.
+    /// written to it.
     pub rounded: Option<String>,
     /// The digits an amount has after the point, where the model says how many.
     pub scale: Option<u32>,
@@ -63,8 +63,23 @@ pub(crate) struct StoreColumn {
 }
 
 /// A time in UTC with six digits of a second, so that SQLite, which compares texts, finds two texts
-/// of one instant equal and sorts by time: `strftime` alone keeps three digits.
-const SQLITE_UTC: &str = "(SELECT coalesce(strftime('%Y-%m-%dT%H:%M:%S', substr(at, 1, instr(at || '.', '.') - 1), shift) || '.' || substr(substr(at, instr(at || '.', '.') + 1) || '000000', 1, 6) || 'Z', given) FROM (SELECT given, CASE WHEN given LIKE '%Z' THEN substr(given, 1, length(given) - 1) ELSE substr(given, 1, length(given) - 6) END AS at, CASE WHEN given LIKE '%Z' THEN '+00:00' WHEN substr(given, -6, 1) = '-' THEN '+' || substr(given, -5) ELSE '-' || substr(given, -5) END AS shift FROM (SELECT {} AS given)))";
+/// of one instant equal and sorts by time: `strftime` alone keeps three digits. The digits after
+/// those are rounded, as PostgreSQL does.
+const SQLITE_UTC: &str = "(SELECT coalesce(strftime('%Y-%m-%dT%H:%M:%S', substr(at, 1, instr(at || '.', '.') - 1), shift, (micros / 1000000) || ' seconds') || printf('.%06dZ', micros % 1000000), given) FROM (SELECT given, at, shift, CAST(substr(substr(at, instr(at || '.', '.') + 1) || '000000', 1, 6) AS INTEGER) + (substr(at, instr(at || '.', '.') + 7, 1) >= '5') AS micros FROM (SELECT given, CASE WHEN given LIKE '%Z' THEN substr(given, 1, length(given) - 1) ELSE substr(given, 1, length(given) - 6) END AS at, CASE WHEN given LIKE '%Z' THEN '+00:00' WHEN substr(given, -6, 1) = '-' THEN '+' || substr(given, -5) ELSE '-' || substr(given, -5) END AS shift FROM (SELECT {} AS given))))";
+
+/// The amount `{}` rounded to `scale` digits after the point, half a unit away from zero as
+/// PostgreSQL does. It counts the digits of the text: `round` and `printf` see the nearest binary
+/// number, which for 1.005 is under half a cent. SQLite holds no more than 18 digits exactly, so an
+/// amount with more is left to it.
+fn sqlite_rounded(scale: u32) -> String {
+    let (whole, unit) = (18_u32.saturating_sub(scale), 10_u64.saturating_pow(scale));
+    let rounded = if scale == 0 {
+        "units".to_string()
+    } else {
+        format!("printf('%d.%0{scale}d', units / {unit}, units % {unit})")
+    };
+    format!("(SELECT CASE WHEN given IS NULL OR length(fraction) <= {scale} OR length(whole) > {whole} THEN CAST(given AS NUMERIC) ELSE CAST(sign || {rounded} AS NUMERIC) END FROM (SELECT given, sign, whole, fraction, CAST(whole || substr(fraction, 1, {scale}) AS INTEGER) + (substr(fraction, {}, 1) >= '5') AS units FROM (SELECT given, sign, substr(digits, 1, instr(digits || '.', '.') - 1) AS whole, substr(digits, instr(digits || '.', '.') + 1) AS fraction FROM (SELECT given, CASE WHEN given LIKE '-%' THEN '-' ELSE '' END AS sign, ltrim(given, '-') AS digits FROM (SELECT {{}} AS given)))))", scale + 1)
+}
 
 impl StoreColumn {
     /// The column as a statement selects it, for a result column that keeps its name or has
@@ -90,7 +105,7 @@ impl StoreColumn {
     /// the one that reading gives back, so a page that begins after it skips and repeats no row.
     pub fn written(&self, wire: Wire, at: &str) -> String {
         match &self.rounded {
-            Some(rounded) if wire == Wire::Sqlx => rounded.replace("{}", at),
+            Some(rounded) if matches!(wire, Wire::Sqlx | Wire::Text) => rounded.replace("{}", at),
             _ => self.given(wire, at),
         }
     }
@@ -264,27 +279,22 @@ impl Script<'_> {
         } else {
             read
         };
+        let amount = matches!(column.col_type, ColumnType::Money | ColumnType::Decimal);
+        let rounded = (column.detail.scale.filter(|_| amount && !pg)).map(sqlite_rounded);
         let canonical = match (&column.col_type, pg) {
             (ColumnType::Money | ColumnType::Decimal, true) => Some(format!(
                 "trim_scale({{}}::text::{})::text",
                 declared.replace("DECIMAL", "NUMERIC")
             )),
             (ColumnType::Money | ColumnType::Decimal, false) => {
-                Some("CAST(CAST({} AS NUMERIC) AS TEXT)".to_string())
+                let held = rounded.as_deref().unwrap_or("CAST({} AS NUMERIC)");
+                Some(format!("CAST({held} AS TEXT)"))
             }
             (ColumnType::DateTime, true) => Some(read.replace(&name, &write)),
             (ColumnType::DateTime, false) => Some(write.clone()),
             _ => None,
         };
         let amount = matches!(column.col_type, ColumnType::Money | ColumnType::Decimal);
-        let rounded = (column.detail.scale.filter(|_| amount && !pg)).map(|s| {
-            let rounded = format!("CAST(printf('%.{s}f', {{}}) AS NUMERIC)");
-            if column.is_nullable {
-                format!("CASE WHEN {{}} IS NOT NULL THEN {rounded} END")
-            } else {
-                rounded
-            }
-        });
         StoreColumn {
             canonical,
             name,
