@@ -58,7 +58,7 @@ const GOOD: &str = r#"{"customer_id":7,"coupon":"SPRING","note":"😀😀😀�
 
 /// `GOOD` with one text in it replaced, and whether it is a request. The field a refusal names is
 /// the one the replaced text is of; `""` for JSON that is no object.
-const CASES: [(&str, &str, Option<&str>); 57] = [
+const CASES: [(&str, &str, Option<&str>); 61] = [
     ("", "", None),
     (r#""note":"😀😀😀😀😀","#, "", None),
     (r#""😀😀😀😀😀""#, "null", None),
@@ -123,6 +123,15 @@ const CASES: [(&str, &str, Option<&str>); 57] = [
         Some(""),
     ),
     ("SPRING", "\\ud800", Some("")),
+    // No text of PostgreSQL holds a NUL. Other control characters are text.
+    ("SPRING", "a\\u0000", Some("coupon")),
+    ("LEAK@example.com", "LEAK\\u0000", Some("email")),
+    (
+        "LEAK@example.com",
+        "LEAK\\u0000@example.com.example",
+        Some("email"),
+    ),
+    ("LEAK@example.com", "\\u0001\\u007f", None),
     (GOOD, "null", Some("")),
     (GOOD, "{", Some("")),
 ];
@@ -375,9 +384,10 @@ fn typescript_agrees_with_zod() {
     for (from, to, _) in CASES {
         for (other, by, _) in CASES {
             let text = GOOD.replacen(from, to, 1).replacen(other, by, 1);
-            // Zod takes half of a surrogate pair, which serde does not, and sees no field twice.
+            // Zod takes a NUL, and half of a surrogate pair, which serde does not. It sees no field twice.
             let twice = text.matches("\"customer_id\"").count() > 1 || text.contains("\\u006f");
-            if !twice && serde_json::from_str::<serde_json::Value>(&text).is_ok() {
+            let nul = text.contains("\\u0000");
+            if !twice && !nul && serde_json::from_str::<serde_json::Value>(&text).is_ok() {
                 lines.push(text);
             }
         }

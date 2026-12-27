@@ -49,9 +49,18 @@ func main() {
 	if _, err := api.ParseCreateOrderResponseBody([]byte(`{"order_id":"1"}`)); err == nil {
 		panic("one with a wrong id is neither")
 	}
-	at := api.ReadCreateOrderPathParams(func(name string) string { return "<" + name + ">" })
-	if at.TenantId != "<tenant-id>" || at.Id != "<id>" {
+	at, err := api.ReadCreateOrderPathParams(func(name string) string { return "<" + name + ">" })
+	if err != nil || at.TenantId != "<tenant-id>" || at.Id != "<id>" {
 		panic("the path's parameters by their names")
+	}
+	for _, text := range []string{"a\x00", "a\xff"} {
+		if _, err := api.ReadCreateOrderPathParams(func(string) string { return text }); err == nil {
+			panic("a path's parameter is text")
+		}
+	}
+	var names api.Names
+	if json.Unmarshal([]byte(`{"string":"\u0000","object":"b","value":"c","text":"abc","self_":true,"match":true,"func":true,"camelCase":1,"__proto__":2,"a_name_far_longer_than_the_forty_characters_gofmt_aligns":3}`), &names) == nil {
+		panic("a NUL is in no text")
 	}
 	again[api.Names, api.NamesWire](`{"string":"a","object":"b","value":"c","error":null,"text":"abc","self_":true,"match":true,"func":true,"camelCase":1,"__proto__":2,"a_name_far_longer_than_the_forty_characters_gofmt_aligns":3,"last":4}`)
 	again[api.Keys, api.KeysWire](`{"day":"2026-11-07","factor":"1.25","at":"2026-11-07T09:00:00Z","amount":"3.50","is_on":true,"was_on":false}`)
