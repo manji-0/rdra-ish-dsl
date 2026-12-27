@@ -240,7 +240,13 @@ fn typed_queries_have_the_types_the_databases_infer() {
         }
         std::fs::write(dir.join("models.json"), Value::from(models).to_string()).unwrap();
         let (url, _) = database(&dir, stores, "typed");
-        let said = run(&dir, "go", &["run", "typed_queries.go", &url]);
+        // Built first: Go reports the drivers it downloads, which is not the program's output.
+        run(
+            &dir,
+            "go",
+            &["build", "-o", "typed_queries", "typed_queries.go"],
+        );
+        let said = run(&dir, "./typed_queries", &[&url]);
         assert_eq!(said, format!("{count} queries\n"), "{stores}");
     }
 }
