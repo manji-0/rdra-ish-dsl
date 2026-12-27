@@ -2518,7 +2518,7 @@ creates(CreateStructure, OrgUnit)
     assert!(rs.contains("structure_id: parent_org_account.id"), "{rs}");
 
     let go = generated_from(src, "shared_pk.rdra", Lang::Go);
-    assert!(!go.contains("OrgStructureId:"), "{go}");
+    assert!(!go.contains("orgStructureId"), "{go}");
     assert!(go.contains("StructureId: parentOrgAccount.Id"), "{go}");
 }
 
@@ -2605,13 +2605,13 @@ deletes(DeleteStructure, OrgStructure)
     let org_id = traces
         .text
         .lines()
-        .find_map(|l| l.strip_prefix("Organization "))
+        .find_map(|l| l.strip_prefix("A Organization "))
         .and_then(|rest| rest.split_whitespace().next())
         .expect("Organization row in traces");
     let acc_ids: Vec<&str> = traces
         .text
         .lines()
-        .filter_map(|l| l.strip_prefix("OrgAccount "))
+        .filter_map(|l| l.strip_prefix("A OrgAccount "))
         .filter_map(|rest| rest.split_whitespace().next())
         .collect();
     assert!(!acc_ids.is_empty(), "{}", traces.text);
@@ -2623,7 +2623,7 @@ deletes(DeleteStructure, OrgStructure)
     let struct_ids: Vec<&str> = traces
         .text
         .lines()
-        .filter_map(|l| l.strip_prefix("OrgStructure "))
+        .filter_map(|l| l.strip_prefix("A OrgStructure "))
         .filter_map(|rest| rest.split_whitespace().next())
         .collect();
     assert!(!struct_ids.is_empty(), "{}", traces.text);
@@ -2635,8 +2635,11 @@ deletes(DeleteStructure, OrgStructure)
     let unit_structure_ids: Vec<&str> = traces
         .text
         .lines()
-        .filter_map(|l| l.strip_prefix("OrgUnit "))
-        .filter_map(|rest| rest.split_whitespace().nth(1))
+        .filter_map(|l| l.strip_prefix("A OrgUnit "))
+        .filter_map(|rest| {
+            rest.split_whitespace()
+                .find_map(|tok| tok.strip_prefix("structure_id="))
+        })
         .collect();
     assert!(!unit_structure_ids.is_empty(), "{}", traces.text);
     assert!(
