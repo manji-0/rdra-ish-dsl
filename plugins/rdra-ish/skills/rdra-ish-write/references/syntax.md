@@ -69,13 +69,14 @@ names the replacement.
 | `precedes` / `branches` / `excepts` / `repeats` | `(Step, Step)` | Flow order, alternative, exception, loop |
 | `covers` | `(Step, UseCase\|Api\|Event\|Timer)` | The step covers model behavior |
 | `belongs` | `(Buc, Business)` | BUC ownership; chain `.by(Medium\|"text")` |
-| `creates` / `reads` / `updates` / `deletes` | `(UseCase\|Api, Entity)` | Data touchpoint. `reads` takes `.by(cols).order(col.desc).page(cursor\|offset)` or `.count()` / `.sum(col)`; a use case's write takes `.apart()`, and its `creates` `.many()`: one call gives a list of rows |
+| `creates` / `reads` / `updates` / `deletes` | `(UseCase\|Api, Entity)` | Data touchpoint. `reads` takes `.by(cols)`, `.where(cond, ..)`, `.range(col)`, then `.order(col.desc).page(cursor\|offset)` or `.count()` / `.sum(col)`; a use case's write takes `.apart()`, and its `creates` `.many()`: one call gives a list of rows |
 | `displays` / `shows` / `navigates` | `(UseCase, Screen)` / `(Screen, Entity)` / `(Screen, Screen)` | UI path; `navigates` takes `.via(UseCase)` |
 | `invokes` | `(UseCase, Api)` | The use case calls the API |
 | `maps_field` | `(Field\|Dto.field, Entity.column)` | The column a field carries |
 | `request` / `response` / `error_response` | `(Api, Dto)` | API payload contract |
 | `coordinates` / `compensates` | `(UseCase, Entity, Entity)` / `(UseCase, UseCase)` | Cross-system consistency; compensation |
 | `owns` | `(System, Entity)` | Intended ownership before API CRUD exists |
+| `exposes` | `(System, UseCase\|Event\|Entity)` | Publishes the element to other models; an entity takes `.append()` or `.upsert()`, a use case `.caller(actor\|system\|any)` |
 | `raises` | `(UseCase\|ExtSystem, Event)` | Emits an event; from an external system it is inbound |
 | `triggers` | `(Event\|Timer, UseCase\|Buc\|ExtSystem)` | Starts a use case or BUC; to an external system it is outbound. `.counted(n)` on an event |
 | `outbox` | `(Event)` | Published outside the model; needs no consumer |

@@ -21,7 +21,7 @@ and the syntax.
    the change adds.
 3. Run `rdra-ish next src/ --buc <BucId> --format json`. Its `next.asks` and `next.gaps`
    name what the next stage needs; add no more than one stage unless the user gave the
-   facts.
+   facts. Ask for the missing ones as "Asking" in `../rdra-ish-write/SKILL.md` says.
 4. Place each new declaration with `../rdra-ish-write/references/layout.md`, and write it
    as the step file of its stage shows (`../rdra-ish-write/references/`). Do not remove or
    rename a predicate unless the request deletes that behavior.

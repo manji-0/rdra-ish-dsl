@@ -69,4 +69,6 @@ See [coverage-gaps.md](../../rdra-ish-buc-analyze/references/coverage-gaps.md).
 
 When the change claims a contract, run the export: `openapi` for APIs and DTOs,
 `asyncapi` for events, `dbml`, `sql`, or `json-schema` for data. When the model has a
-`[code.<lang>]` table, run `check --code` (skill `rdra-ish-implement`).
+`[code.<lang>]` table, run `check --code` (skill `rdra-ish-implement`). A pass runs no
+hand-written values function: look for a test, or a run of the service, that checks what each
+one computes.
