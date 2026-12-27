@@ -385,6 +385,7 @@ impl TypeScript<'_> {
             let text = match scalar_of(self.domain, ty) {
                 Scalar::Int => format!("Number({text})"),
                 Scalar::Bool => format!("{text} === \"true\""),
+                Scalar::DateTime => format!("instant({text})"),
                 _ => text,
             };
             let value = match ty {
@@ -750,7 +751,9 @@ const REYLO_UTC: &str = r#"
  */
 export const utc = (at: string): string => {
   const [, time = "", fraction = "", zone = ""] = /^(.*?)(?:\.(\d+))?(Z|[+-]\d\d:\d\d)$/i.exec(at) ?? [];
-  const seconds = new Date(`${time}${zone}`).toISOString().slice(0, -5);
-  return `${seconds}.${fraction.padEnd(6, "0").slice(0, 6)}Z`;
+  // The digits past the sixth round it, as PostgreSQL does.
+  const micros = Number(fraction.padEnd(6, "0").slice(0, 6)) + (fraction.charAt(6) >= "5" ? 1 : 0);
+  const seconds = new Date(Date.parse(`${time}${zone}`) + (micros === 1000000 ? 1000 : 0)).toISOString();
+  return `${seconds.slice(0, -5)}.${String(micros % 1000000).padStart(6, "0")}Z`;
 };
 "#;

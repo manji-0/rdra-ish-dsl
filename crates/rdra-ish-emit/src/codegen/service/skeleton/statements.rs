@@ -572,8 +572,13 @@ impl EntityQueries<'_> {
         });
         // The code over `sqlc` writes one text for every text of a value.
         let text = (self.key[i].canonical.as_deref()).filter(|_| self.wire != Wire::Sqlc);
-        text.unwrap_or(own_text(self.dialect, self.wire))
-            .replace("{}", &at)
+        match text {
+            // `reylo` sees no column that gives the parameter a type.
+            Some(text) if self.wire == Wire::Reylo => text.replace("{}", &format!("{at}::text")),
+            _ => text
+                .unwrap_or(own_text(self.dialect, self.wire))
+                .replace("{}", &at),
+        }
     }
 
     /// ` AND "status" = $3`: the state the row must still be in, for an entity with states.

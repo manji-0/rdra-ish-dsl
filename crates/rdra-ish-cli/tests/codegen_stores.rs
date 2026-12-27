@@ -404,6 +404,8 @@ fn rounds(stores: &str, languages: &[&str]) {
             )
         } else {
             copy("rounding.go", "src/go/cmd/main.go");
+            // Else `go run` prints what it downloads among what the program says.
+            run(&dir, "go", &["mod", "download"]);
             if memory {
                 let text = "package main\n\nimport \"example.com/shop/src/go/svc\"\n\nfunc prepared() svc.Database { return svc.NewDatabase() }\n";
                 write("src/go/cmd/prepared.go", text);
@@ -704,10 +706,7 @@ fn reylo_passes_as_written(dialect: &str) {
             _ => url,
         };
         std::fs::write(dir.join(".reylo.yaml"), format!("direct_url: {url}\n")).unwrap();
-        // Those traces name rows by numbers, which are no times.
-        if model != "key_spellings" {
-            check(&dir, 1);
-        }
+        check(&dir, 1);
 
         let (program, expected) = match (model, dialect) {
             ("skeletons/shop", _) => {
@@ -721,10 +720,17 @@ fn reylo_passes_as_written(dialect: &str) {
         };
         copy(&format!("stores/{program}"), "src/ts/main.ts");
         run(&dir, "tsc", &["-p", ".", "--runExternalCode"]);
-        let (url, before) = database(&dir, dialect, &format!("reylo_{named}"));
-        let main = ["--import", "reylo/register", "src/ts/main.ts"];
-        let args = [&main[..], &[&url, &before]].concat();
-        assert_eq!(run(&dir, "node", &args), expected);
+        let said = |program: &str| {
+            let (url, before) = database(&dir, dialect, &format!("reylo_{named}"));
+            let main = ["--import", "reylo/register", program];
+            run(&dir, "node", &[&main[..], &[&url, &before]].concat())
+        };
+        assert_eq!(said("src/ts/main.ts"), expected);
+        if model == "key_spellings" {
+            copy("stores/rounding.ts", "src/ts/rounding.ts");
+            copy("stores/prepared.ts", "src/ts/prepared.ts");
+            assert_eq!(said("src/ts/rounding.ts"), ROUNDED);
+        }
     }
 }
 
