@@ -391,7 +391,7 @@ one lands, that language's output differs from it as [Status of each language](#
   `parse<Type>(value): Result<Type, InvalidValue>` with a branded type, Go `Parse<Type>(value)
   (<Type>, error)`. A value set parses its wire spelling the same way. Money and Decimal hold
   decimal text (`-?[0-9]+(\.[0-9]+)?`), Date `YYYY-MM-DD`, DateTime ISO 8601 with a time and an
-  offset or `Z`; the check is the shape, not the calendar.
+  offset or `Z`: a day of the calendar, and a time and an offset below 24:00.
 - **The row is a boundary too.** `fromRow` / `from_row` / `<Entity>FromRow` and
   `parse<Entity>Row` check the shape of every Money, Decimal, Date and DateTime column with the
   same parser `TryFrom` / `parse` / `Parse<Type>` use, and refuse a bad one with `InvalidRow`

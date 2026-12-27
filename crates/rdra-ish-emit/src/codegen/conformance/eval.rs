@@ -4,6 +4,7 @@
 //! them to pick each move's function and the calls the model refuses.
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 
 use rdra_ish_core::lifecycle::{Domain, StateSlice, TransitionSystem, Value, VarId, VarKind};
 use rdra_ish_core::SemanticModel;
@@ -33,6 +34,17 @@ pub fn enum_name(ts: &TransitionSystem, var: VarId, value: Value) -> Option<Stri
     ts.var(var).domain.name(value).map(str::to_string)
 }
 
+/// The value a call gives an input, as the conditions read it: a time is its mark of the
+/// model's clock.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Given {
+    Null,
+    Number(i64),
+    Bool(bool),
+    /// An enum's value, or a value of another type no condition reads but for null.
+    Text(String),
+}
+
 /// The value of a row's column, by the row's slot; `None` when the system does not track it.
 pub struct Rows<'a> {
     ts: &'a TransitionSystem,
@@ -44,6 +56,8 @@ pub struct Rows<'a> {
     elems: Vec<String>,
     /// The slot each quantifier's row is at while its body is evaluated.
     env: RefCell<Vec<usize>>,
+    /// The value of each input of the function the call is known to give ([`Rows::give`]).
+    inputs: BTreeMap<usize, Given>,
 }
 
 impl<'a> Rows<'a> {
@@ -62,6 +76,25 @@ impl<'a> Rows<'a> {
             rows,
             elems,
             env: RefCell::new(vec![0; n]),
+            inputs: BTreeMap::new(),
+        }
+    }
+
+    /// Has the conditions read `value` for input `i`; for no value, as one they do not know.
+    pub fn give(&mut self, i: usize, value: Option<Given>) {
+        match value {
+            Some(value) => self.inputs.insert(i, value),
+            None => self.inputs.remove(&i),
+        };
+    }
+
+    /// The number the call gives input `i`, and `None` in it for null; `None` when it is not
+    /// known.
+    fn given_number(&self, i: usize) -> Option<Option<i64>> {
+        match self.inputs.get(&i)? {
+            Given::Null => Some(None),
+            Given::Number(n) => Some(Some(*n)),
+            Given::Bool(_) | Given::Text(_) => None,
         }
     }
 
@@ -102,7 +135,8 @@ impl<'a> Rows<'a> {
         Some(out)
     }
 
-    /// `None` when the expression reads a column the system does not track.
+    /// `None` when the expression reads a column the system does not track, or an input whose
+    /// value is not known: the pre-state does not hold it.
     pub fn eval(&self, e: &Expr) -> Option<bool> {
         Some(match e {
             Expr::True => true,
@@ -122,11 +156,16 @@ impl<'a> Rows<'a> {
                 }
                 any
             }
-            // A value the caller passes: the pre-state does not hold it.
-            Expr::InputIsNull { .. }
-            | Expr::InputEnumEq { .. }
-            | Expr::InputBoolEq { .. }
-            | Expr::InputCeiling { .. } => return None,
+            Expr::InputIsNull { input } => *self.inputs.get(input)? == Given::Null,
+            Expr::InputEnumEq { input, value, .. } => {
+                *self.inputs.get(input)? == Given::Text(value.wire.clone())
+            }
+            Expr::InputBoolEq { input, value, .. } => {
+                *self.inputs.get(input)? == Given::Bool(*value)
+            }
+            Expr::InputCeiling { input, ceiling, .. } => self
+                .given_number(*input)?
+                .is_none_or(|n| (0..=ceiling.value()).contains(&n)),
             Expr::IsNull { row, field } => self.get(*row, &field.wire)?.1 == Value::NULL,
             Expr::EnumEq { row, field, value } => {
                 let (var, v) = self.get(*row, &field.wire)?;
@@ -176,11 +215,14 @@ impl<'a> Rows<'a> {
                 }
             }
             Expr::TimeCmp { left, op, .. } => {
-                let TimeOperand::Field { row, field } = left else {
-                    return None;
+                let time = match left {
+                    TimeOperand::Field { row, field } => {
+                        let (var, v) = self.get(*row, &field.wire)?;
+                        self.ts.var(var).domain.number(v)
+                    }
+                    TimeOperand::Input { input, .. } => self.given_number(*input)?,
                 };
-                let (var, v) = self.get(*row, &field.wire)?;
-                match self.ts.var(var).domain.number(v) {
+                match time {
                     Some(n) => op.holds(n, now(self.ts, self.state)?),
                     None => *op == CmpOp::Ne,
                 }
@@ -200,7 +242,7 @@ impl<'a> Rows<'a> {
                         let (var, v) = self.get(*row, &field.wire)?;
                         Some(self.ts.var(var).domain.number(v))
                     }
-                    Operand::Input { .. } => None,
+                    Operand::Input { input, .. } => self.given_number(*input),
                     Operand::Number { n, .. } => Some(Some(*n)),
                 };
                 match (number(left)?, number(right)?) {
@@ -214,19 +256,16 @@ impl<'a> Rows<'a> {
                 amount,
                 ceiling,
             } => {
-                // An amount the caller passes is not known here.
-                let Amount::Field {
-                    row: by,
-                    field: from,
-                } = amount
-                else {
-                    return None;
-                };
                 let number = |r: usize, wire: &str| {
                     let (var, v) = self.get(r, wire)?;
                     self.ts.var(var).domain.number(v)
                 };
-                let (own, by) = (number(*row, &field.wire)?, number(*by, &from.wire)?);
+                let by = match amount {
+                    Amount::Field { row, field } => number(*row, &field.wire)?,
+                    Amount::Input(input) => self.given_number(*input)??,
+                    Amount::Written { .. } => return None,
+                };
+                let own = number(*row, &field.wire)?;
                 match ceiling {
                     Some(c) => own + by <= c.top,
                     None => by <= own,

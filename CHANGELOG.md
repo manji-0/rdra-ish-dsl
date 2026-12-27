@@ -9,9 +9,8 @@
   followee_id)`, which no condition could state when both keys name one entity. `.has` and the
   counts take `.same` too ([Conditions](docs/language-reference.md#conditions)). The sample
   `samples/patterns/follow_graph.rdra` shows it.
-- `codegen` prints a function for a use case that creates a row and `links` it to a parent, and
-  for a condition that says two rows of one entity differ. It left these use cases to the service
-  before.
+- `codegen` prints a function for a use case that creates a row and `links` it to a parent. It left
+  the use case to the service before.
 - `sets(PlaceOrder, Product.stock == Product.stock - OrderLine.qty)`: the amount added to a column,
   or taken from it, can be an `Int` column of another row, also one the use case creates. `verify`,
   TLA+, z3 and the generated TypeScript, Rust and Go read it. The use case does not run where the
@@ -95,6 +94,17 @@
 
 ### Fixed
 
+- `codegen` code of an entity whose one-column primary key is its parent's (`1:1`) compiles under
+  `tsc --strict`: the child's id type is an alias of the parent's in TypeScript, Rust and Go. The
+  two brands did not match before.
+- `codegen` gives a created child that reads its created parent's chosen key one parameter for
+  that key. It declared the parameter twice, which TypeScript refuses (`TS2300`).
+- `codegen` prints a condition that two rows of one entity differ (`!=` between two roles). It
+  left the use case to the service although `check` accepted the model.
+- `codegen` names the real cause when a copy from a row the same step creates is left out. It
+  reported a nullable mismatch.
+- A use case that writes nothing and only raises events is listed under "Use cases with no
+  function". It was left out of the output without a word.
 - The ER diagram marks a column that is both a primary key and a foreign key, as a junction table's
   are, `PK, FK`. It showed `PK` alone.
 - Rust and TypeScript code that writes a number to a primary key (`sets(Open, Ledger.id == 1)`)
@@ -128,6 +138,16 @@
   offsets of one instant differed. The text a value prints is unchanged. Code that relied on
   the text compares `as_str()`
   ([Comparing amounts and times](docs/codegen.md#comparing-amounts-and-times)).
+- The traces of `codegen --conformance` call a use case with a taken key with values that pass its
+  conditions. They gave two times the same value under `Lease.from < Lease.until`, so a correct
+  service answered `Rejected` where the traces expect `NotEnabled`. Write the traces again.
+- The generated parsers of `Date` and `DateTime` (`Date.parse`, `TryFrom<String>`, `ParseDate`)
+  refuse a day the calendar lacks, such as `2026-02-29` or `2026-13-45`, and a time or an offset
+  of 24:00 or more. They took any digits in the shape of a date.
+- `check --code=build` and `--code=run` type-check every file of `skeletons` in TypeScript.
+  `tsconfig.rdra.json` held only the probe, so a `<use case>.ts` written for an older model
+  passed although its call of the generated code no longer compiles. Run `codegen --code` once
+  to write the file again.
 
 ## v6.0.0 - 2026-12-26
 

@@ -54,6 +54,23 @@ export type InvalidRow = Readonly<{ kind: "InvalidRow"; entity: string; column: 
 
 // ── Reading values from outside (private) ──
 
+/** Whether `text` is `YYYY-MM-DD`, of a day the calendar has. */
+function $isDate(text: string): boolean {
+  if (!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(text)) return false;
+  const num = (from: number, to: number): number => globalThis.Number(text.slice(from, to));
+  const [year, month, day] = [num(0, 4), num(5, 7), num(8, 10)];
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const short = month === 4 || month === 6 || month === 9 || month === 11;
+  const days = month === 2 ? (leap ? 29 : 28) : short ? 30 : 31;
+  return month >= 1 && month <= 12 && day >= 1 && day <= days;
+}
+
+/** Whether `text` is a date, a time of day (`THH:MM`, then `:SS` and a fraction if given), and `Z` or an offset. */
+function $isDateTime(text: string): boolean {
+  const time = /^T([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9](\.[0-9]+)?)?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$/;
+  return $isDate(text.slice(0, 10)) && time.test(text.slice(10));
+}
+
 /** The order of two instants: negative when `a` is before `b`, 0 when they are the same, positive when `a` is after. */
 function $compareDateTimes(a: DateTime, b: DateTime): number {
   const [x, xf] = $instant(a);
@@ -147,7 +164,7 @@ export const Decimal = {
 export type Date = string & { readonly __brand: "Date" };
 /** Makes Date values: `is` tells whether a value is one, `parse` returns it or why it is not. */
 export const Date = {
-  is: (value: unknown): value is Date => typeof value === "string" && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(value),
+  is: (value: unknown): value is Date => typeof value === "string" && $isDate(value),
   parse: (value: unknown): Result<Date, InvalidValue> =>
     Date.is(value) ? { ok: true, value } : $invalidValue("Date", "not a date such as \"2026-11-07\""),
 } as const;
@@ -156,7 +173,7 @@ export const Date = {
 export type DateTime = string & { readonly __brand: "DateTime" };
 /** Makes DateTime values: `is` tells whether a value is one, `parse` returns it or why it is not. `compare` orders two by value, for `sort` or against 0: `<` and `===` compare the text. */
 export const DateTime = {
-  is: (value: unknown): value is DateTime => typeof value === "string" && /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(:[0-9]{2}(\.[0-9]+)?)?(Z|[+-][0-9]{2}:[0-9]{2})$/.test(value),
+  is: (value: unknown): value is DateTime => typeof value === "string" && $isDateTime(value),
   parse: (value: unknown): Result<DateTime, InvalidValue> =>
     DateTime.is(value) ? { ok: true, value } : $invalidValue("DateTime", "not a date and time with an offset such as \"2026-11-07T09:00:00+09:00\""),
   compare: (a: DateTime, b: DateTime): number => $compareDateTimes(a, b),
