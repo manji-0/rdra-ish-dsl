@@ -119,6 +119,13 @@
 
 ### Fixed
 
+- `codegen` Rust output uses checked arithmetic (`i64::checked_add` / `i64::checked_sub`) in
+  amount guards and saturating arithmetic (`i64::saturating_add` / `i64::saturating_sub`) in
+  counter and amount updates so extreme or negative `i64` values reject cleanly instead of
+  panicking on debug overflow; makes `conf_seed_row` pure, scopes `conf_catch`'s panic-hook
+  suppression with a thread-local guard, keeps `ModelPort::gone` private, recovers poisoned
+  mutexes with `PoisonError::into_inner` in the PBT harness, and avoids lossy `as u64` casting
+  in the default PBT seed.
 - `codegen --lang go` now keeps enum `Valid()` pure by switching on the generated enum constants
   instead of iterating the exported mutable `<Enum>Values` slice, and defensively copies nullable
   pointer inputs and flat-record fields with `copyOf` inside transition functions so returned
