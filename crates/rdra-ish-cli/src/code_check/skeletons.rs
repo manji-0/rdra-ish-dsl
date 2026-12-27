@@ -253,12 +253,12 @@ pub(crate) fn sql_dir(file: &Path) -> &Path {
 }
 
 /// What `check --code=fresh` says of the `.sql` files: whether each is what the model generates,
-/// and none is left over from a statement the stores no longer run.
+/// and none is left over from a statement the stores no longer run, or from `stores = "sqlx"`.
 pub(super) fn sql_fresh(t: &Target<'_>, files: &[(PathBuf, String)]) -> Result<bool> {
-    let Some((first, _)) = files.first() else {
+    let Some(skeletons) = &t.target.skeletons else {
         return Ok(true);
     };
-    let dir = t.path(sql_dir(first));
+    let dir = t.path(&skeletons.join("sql"));
     let mut fresh = true;
     let mut known = Vec::new();
     for (path, text) in files {
@@ -290,7 +290,7 @@ pub(super) fn sql_fresh(t: &Target<'_>, files: &[(PathBuf, String)]) -> Result<b
             fresh = false;
         }
     }
-    if fresh {
+    if fresh && !files.is_empty() {
         eprintln!(
             "ok: the {} SQL files of {} are what the model generates",
             files.len(),

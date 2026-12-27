@@ -227,6 +227,14 @@ fn sqlx_passes_as_written(dialect: &str) {
         .unwrap();
         let bin = env!("CARGO_BIN_EXE_rdra-ish");
         run(&dir, bin, &["codegen", "model", "--code"]);
+        let stores = std::fs::read_to_string(dir.join("src/svc/stores.rs")).unwrap();
+        std::fs::write(
+            dir.join("src/svc/stores.rs"),
+            format!("#![deny(warnings, clippy::all, missing_docs)]\n{stores}"),
+        )
+        .unwrap();
+        run(&dir, "cargo", &["clippy", "--quiet"]);
+        std::fs::write(dir.join("src/svc/stores.rs"), stores).unwrap();
         check(&dir, 1);
 
         let program = match (model, dialect) {

@@ -1220,6 +1220,9 @@ sqlx  = { version = "0.9", default-features = false, features = ["derive", "post
 tokio = { version = "1", features = ["rt"] }
 ```
 
+A server that is reached by TLS needs one of the crate's TLS features too, such as `tls-rustls`: without
+one, `sqlx` connects unencrypted unless the URL asks for TLS, and then fails.
+
 A build needs no database: the statements are checked when they run, which `check --code=run` does.
 `check --code=fresh` fails on a file in `sql` that was edited, or that the stores no longer run. An amount,
 a date and an enum's value cross as text, as `domain` holds them.
@@ -1242,8 +1245,8 @@ For every database:
   of a values function. The third one makes calls below one parent take turns, whichever rows they add.
 - Two calls that each wait for a row of the other fail with `40P01`. In TypeScript and Go, `transaction`
   runs its body again, up to seven times, so a values function may run more than once for one call. In
-  Rust the call returns the error, and the caller runs it again; but for `"sqlx"`, `Database` is one
-  connection, so give each worker its own.
+  Rust the call returns the error, and the caller runs it again. `Database` is one connection there, so
+  give each worker its own; with `"sqlx"` it is a pool, which they share.
 - The locks cover what the model's conditions read. A values function that reads more through the
   stores holds the rows it finds, and not the absence of others. Where that is not enough, change the
   level in `db` to `SERIALIZABLE` for the whole service: PostgreSQL finds a conflict only between
@@ -1263,7 +1266,7 @@ For every database:
   PostgreSQL set `TEST_DATABASE_URL`: the tests make temporary tables there, and touch no other table.
 
 To move from memory to a database, change the key and delete `db.*`, and `codegen --code` writes both
-again. To write the stores yourself, remove the key and `stores.*`: `codegen --code` then writes a
+again. To write the stores yourself, remove the key, `stores.*` and `sql`: `codegen --code` then writes a
 file for each store to fill in. `db` is yours by then, so write its `transaction` too. Where you add
 the key to a table that had hand-written stores, `check --code` lists them as left over, and `db`,
 which imports them, is yours to change: delete it to have it written again.

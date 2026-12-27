@@ -350,6 +350,21 @@ fn a_changed_or_left_over_statement_file_is_reported() {
     generate(&dir);
     let (ok, all) = fresh();
     assert!(ok, "{all}");
+
+    // Other stores have no statement files, so each generated one is left over.
+    let text = std::fs::read_to_string(&toml).unwrap();
+    let memory = text.replace(
+        "stores = \"sqlx\"\ndialect = \"postgres\"",
+        "stores = \"memory\"",
+    );
+    std::fs::write(&toml, memory).unwrap();
+    generate(&dir);
+    let (ok, all) = fresh();
+    assert!(
+        !ok && all.contains("order_load.sql is a generated file"),
+        "{all}"
+    );
+    assert!(!all.contains("mine.sql"), "{all}");
 }
 
 /// The skeletons as written compile, and filled in they pass; a write that ignores the state

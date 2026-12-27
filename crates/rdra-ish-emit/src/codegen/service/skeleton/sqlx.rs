@@ -512,7 +512,11 @@ impl SqlxStore<'_> {
                     string_literal(&f.wire)
                 ));
             }
-            held.push_str(&format!("    pub {name}: {},\n", self.held(f)));
+            held.push_str(&format!(
+                "    /// The column `{}`.\n    pub {name}: {},\n",
+                f.wire,
+                self.held(f)
+            ));
             read.push_str(&format!(
                 "            {name}: {},\n",
                 self.read(&format!("row.{name}"), &f.ty, f.nullable)
@@ -572,6 +576,9 @@ impl SqlxStore<'_> {
                 (true, false) => format!("{at}.get()"),
                 (true, true) => format!("{at}.map(|v| v.get())"),
             },
+            Scalar::String if nullable && matches!(ty, FieldType::Scalar(_)) => {
+                format!("{at}.as_deref()")
+            }
             _ => {
                 let get = if id { "get" } else { "as_str" };
                 if nullable {
@@ -660,8 +667,10 @@ impl SqlxStore<'_> {
                 _ => "String",
             };
             let read = self.read("id", &ty, false);
+            // A text is parsed, which is a `Result` already.
+            let read = (read.strip_suffix('?')).map_or(format!("Ok({read})"), str::to_string);
             out.push(format!(
-                "        let id = {}            .fetch_one({TX})\n            .await?;\n        Ok({read})\n",
+                "        let id = {}            .fetch_one({TX})\n            .await?;\n        {read}\n",
                 bound(&format!("sqlx::query_scalar::<_, {held}>"), &sql.next_id, &[]),
             ));
         }
