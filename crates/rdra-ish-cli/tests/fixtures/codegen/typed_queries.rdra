@@ -1,0 +1,49 @@
+// Fixture of tests/codegen_stores.rs: every column type, and every shape of a declared read, so
+// that the types the typed queries carry are compared with the ones the database infers.
+entity Shop "Shop" {
+  id: Int @pk @generated(identity)
+  code: String(8) @unique
+  open: Bool @default(true)
+  since: Date
+  rate: Decimal(6, 3) @null
+}
+entity Sale "Sale" table "sales" {
+  id: String @pk @generated(uuid)
+  status: Enum(open, paid, void) @default(open)
+  total: Money(12, 2)
+  items: Int
+  note: String @null
+  sold_at: DateTime
+  gone_at: DateTime @null @soft_delete
+  shop_id: Int
+}
+relate(Sale, Shop, N:1).key(shop_id)
+usecase OpenShop "open a shop"
+usecase Sell "sell"
+usecase Pay "pay"
+usecase Drop "drop"
+creates(OpenShop, Shop)
+creates(Sell, Sale)
+transitions(Pay, Sale.status, open -> paid)
+deletes(Drop, Sale)
+condition Unpaid "unpaid"
+holds(Unpaid, Sale.status == open)
+applies_to(Unpaid, Drop)
+usecase List "list"
+usecase Report "report"
+api ListApi "list API"
+dto SaleView "a sale" {
+  sale_id: String
+  total: Money
+}
+response(ListApi, SaleView)
+maps_field(SaleView.sale_id, Sale.id)
+maps_field(SaleView.total, Sale.total)
+reads(ListApi, Sale).by(shop_id).order(sold_at.desc).page(cursor)
+reads(List, Sale).by(shop_id, status).order(sold_at.desc, total).page(cursor)
+reads(List, Sale).order(total.desc).page(offset)
+reads(List, Shop).by(code)
+reads(List, Shop).order(rate.desc, code).page(cursor)
+reads(Report, Sale).by(shop_id).where(status == paid).range(sold_at).sum(total)
+reads(Report, Sale).by(shop_id).sum(items)
+reads(Report, Sale).where(status == paid).count()

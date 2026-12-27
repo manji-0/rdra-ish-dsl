@@ -1,8 +1,23 @@
 //! The reads a model declares with `reads(...).by(...).order(...)`: the indexes they want
 //! and the `SELECT` each one is, as comments after the schema.
 
-use super::{ident, idents, live_condition, string, Dialect, Script};
-use rdra_ish_core::model::{Aggregate, EntityKey, OrderKey, Page, Query};
+use std::collections::BTreeSet;
+
+use super::{
+    ident, live_condition, string, Cardinality, Dialect, QueryBuilder, QueryParam, ResultColumn,
+    Script, Source, TypedQuery, ValueType, Wire,
+};
+use crate::codegen::snake;
+use rdra_ish_core::model::{Aggregate, EntityKey, OrderKey, Page, Query, SemanticModel};
+
+/// Every read `model` declares, in its order. A read that pages by a cursor is two statements,
+/// `<name>_first` and `<name>_after`, so that a parameter is null only where the last row holds a
+/// null in a column of the sort.
+pub fn read_queries(model: &SemanticModel, dialect: Dialect) -> Vec<TypedQuery> {
+    let script = Script::new(model, dialect);
+    let named = script.named_reads();
+    named.into_iter().flat_map(|(_, all)| all).collect()
+}
 
 impl Script<'_> {
     pub(super) fn reads_section(&self) -> String {
@@ -71,42 +86,71 @@ impl Script<'_> {
             return out;
         }
         out.push_str("\n-- Reads the model declares, as SQL.\n");
-        for query in &self.model.queries {
+        for (query, statements) in self.named_reads() {
             let source = self.model.node_id(&query.source).unwrap_or("?");
             let entity = &self.model.entities[query.entity];
-            out.push_str(&format!("-- {source} reads {}:\n", entity.id));
-            out.push_str(&format!("--   {}\n", self.select(query)));
+            let pages: &[&str] = match statements.len() {
+                1 => &[""],
+                _ => &[", the first page", ", the page after a row"],
+            };
+            for (page, q) in pages.iter().zip(&statements) {
+                out.push_str(&format!("-- {source} reads {}{page}:\n", entity.id));
+                out.push_str(&format!("--   {};\n", q.sql));
+            }
         }
         out
     }
 
+    /// The statements of each read, under names no two share: a second read of an entity by the
+    /// same source has `_2` after its name.
+    fn named_reads(&self) -> Vec<(&Query, Vec<TypedQuery>)> {
+        let mut taken: BTreeSet<String> = BTreeSet::new();
+        let named = self.model.queries.iter().map(|query| {
+            let source = self.model.node_id(&query.source).unwrap_or("read");
+            let entity = &self.model.entities[query.entity];
+            let base = format!("{}_{}", snake(source), snake(&entity.id));
+            let (_, order) = query.lookup(self.model);
+            let pages: &[(&str, bool)] = if query.page == Some(Page::Cursor) && !order.is_empty() {
+                &[("_first", false), ("_after", true)]
+            } else {
+                &[("", false)]
+            };
+            let base = std::iter::once(base.clone())
+                .chain((2..).map(|n| format!("{base}_{n}")))
+                .find(|base| {
+                    (pages.iter()).all(|(page, _)| !taken.contains(&format!("{base}{page}")))
+                })
+                .expect("some number is free");
+            let statements = pages.iter().map(|(page, after)| {
+                let name = format!("{base}{page}");
+                taken.insert(name.clone());
+                self.select(query, name, *after)
+            });
+            let statements = statements.collect();
+            (query, statements)
+        });
+        named.collect()
+    }
+
     /// The statement a read runs: the tenant and `.by` columns compared to parameters, the
     /// `.where` conditions, the `.range` bounds, live rows only on a soft-deleted entity, then
-    /// the sort and the page.
-    fn select(&self, query: &Query) -> String {
+    /// the sort and the page, `after` the last row of the one before.
+    fn select(&self, query: &Query, name: String, after: bool) -> TypedQuery {
         let entity = &self.model.entities[query.entity];
         let (equal, order) = query.lookup(self.model);
-        let mut n = 0;
-        let mut param = || {
-            n += 1;
-            match self.dialect {
-                Dialect::Postgres => format!("${n}"),
-                Dialect::Sqlite => format!("?{n}"),
-            }
-        };
+        let column = |c: &str| ValueType::column(&entity.id, c);
+        let mut b = QueryBuilder::new(self.dialect, Wire::Native);
         let mut conds: Vec<String> = equal
             .iter()
-            .map(|c| format!("{} = {}", ident(c), param()))
+            .map(|c| format!("{} = {}", ident(c), b.argument(c, column(c))))
             .collect();
         // Literals, so a planner can match them to a partial index.
         conds.extend(self.conjuncts(entity, &query.fixed).unwrap_or_default());
         if let Some(range) = &query.range {
-            let column = ident(range);
-            conds.push(format!(
-                "{column} >= {} AND {column} < {}",
-                param(),
-                param()
-            ));
+            let from = b.argument(&format!("{range}_from"), column(range));
+            let to = b.argument(&format!("{range}_to"), column(range));
+            let range = ident(range);
+            conds.push(format!("{range} >= {from} AND {range} < {to}"));
         }
         let live = entity
             .columns
@@ -115,25 +159,47 @@ impl Script<'_> {
             .and_then(live_condition);
         // A `.where` may ask for the live rows itself.
         conds.extend(live.filter(|l| !conds.contains(l)));
-        if query.page == Some(Page::Cursor) && !order.is_empty() {
-            conds.push(keyset(&order, &mut param));
-        }
-        let selected = query.selected(self.model);
-        let what = match &query.aggregate {
-            None if selected.is_empty() => "*".to_string(),
-            None => selected
-                .iter()
-                .map(|s| {
-                    if s.column == s.field {
-                        ident(&s.column)
-                    } else {
-                        format!("{} AS {}", ident(&s.column), ident(&s.field))
+        if after {
+            let keys: Vec<Key> = (order.iter())
+                .map(|k| {
+                    let nullable = self.nullable(entity, &k.column);
+                    Key {
+                        column: ident(&k.column),
+                        desc: k.desc,
+                        nullable,
+                        last: b.bind(QueryParam {
+                            name: format!("after_{}", k.column),
+                            source: Source::Argument,
+                            ty: column(&k.column),
+                            nullable,
+                        }),
                     }
                 })
-                .collect::<Vec<_>>()
-                .join(", "),
-            Some(Aggregate::Count) => "count(*)".to_string(),
-            Some(Aggregate::Sum(c)) => format!("sum({})", ident(c)),
+                .collect();
+            conds.push(keyset(&keys, self.dialect));
+        }
+        let (what, result) = match &query.aggregate {
+            None => self.columns(query),
+            Some(Aggregate::Count) => (
+                "count(*) AS count".to_string(),
+                vec![ResultColumn {
+                    name: "count".to_string(),
+                    ty: ValueType::Count,
+                    nullable: false,
+                }],
+            ),
+            Some(Aggregate::Sum(c)) => (
+                format!("sum({}) AS sum", ident(c)),
+                vec![ResultColumn {
+                    name: "sum".to_string(),
+                    ty: ValueType::Sum {
+                        entity: entity.id.clone(),
+                        column: c.clone(),
+                    },
+                    // Of no rows.
+                    nullable: true,
+                }],
+            ),
         };
         let mut sql = format!("SELECT {what} FROM {}", ident(entity.table_name()));
         if !conds.is_empty() {
@@ -142,16 +208,54 @@ impl Script<'_> {
         if !order.is_empty() {
             sql.push_str(&format!(" ORDER BY {}", sorted(&order)));
         }
-        match query.page {
-            Some(Page::Cursor) => sql.push_str(&format!(" LIMIT {}", param())),
-            Some(Page::Offset) => {
-                let limit = param();
-                sql.push_str(&format!(" LIMIT {limit} OFFSET {}", param()));
-            }
-            None => {}
+        if query.page.is_some() {
+            sql.push_str(&format!(" LIMIT {}", b.argument("limit", ValueType::Count)));
         }
-        sql.push(';');
-        sql
+        if query.page == Some(Page::Offset) {
+            let offset = b.argument("offset", ValueType::Count);
+            sql.push_str(&format!(" OFFSET {offset}"));
+        }
+        let cardinality = match query.aggregate {
+            Some(_) => Cardinality::One,
+            None => Cardinality::Many,
+        };
+        b.done(name, cardinality, sql, result)
+    }
+
+    /// The columns a read selects: the ones its response maps, else every one, each by its name,
+    /// so that a column added to the table moves none.
+    fn columns(&self, query: &Query) -> (String, Vec<ResultColumn>) {
+        let entity = &self.model.entities[query.entity];
+        let mut selected: Vec<(String, String)> = (query.selected(self.model).into_iter())
+            .map(|s| (s.column, s.field))
+            .collect();
+        if selected.is_empty() {
+            let all = entity.columns.iter();
+            selected.extend(all.map(|c| (c.name.clone(), c.name.clone())));
+        }
+        let what: Vec<String> = (selected.iter())
+            .map(|(column, field)| {
+                if column == field {
+                    ident(column)
+                } else {
+                    format!("{} AS {}", ident(column), ident(field))
+                }
+            })
+            .collect();
+        let result = (selected.into_iter())
+            .map(|(column, name)| ResultColumn {
+                name,
+                nullable: self.nullable(entity, &column),
+                ty: ValueType::column(&entity.id, &column),
+            })
+            .collect();
+        // An entity may declare no column.
+        let what = if what.is_empty() {
+            "*".to_string()
+        } else {
+            what.join(", ")
+        };
+        (what, result)
     }
 }
 
@@ -169,36 +273,61 @@ pub(super) fn sorted(keys: &[OrderKey]) -> String {
         .join(", ")
 }
 
-/// The rows after the last one of the previous page: a row comparison when the sort runs
-/// one way, else one disjunct per key.
-fn keyset(order: &[OrderKey], param: &mut impl FnMut() -> String) -> String {
-    let op = |k: &OrderKey| if k.desc { "<" } else { ">" };
-    let values: Vec<String> = order.iter().map(|_| param()).collect();
-    if order.iter().all(|k| k.desc == order[0].desc) {
-        let cols: Vec<String> = order.iter().map(|k| k.column.clone()).collect();
-        return if order.len() == 1 {
-            format!("{} {} {}", ident(&cols[0]), op(&order[0]), values[0])
-        } else {
-            format!(
-                "({}) {} ({})",
-                idents(&cols),
-                op(&order[0]),
-                values.join(", ")
-            )
+/// A column of a cursor's sort.
+struct Key {
+    /// Quoted.
+    column: String,
+    desc: bool,
+    nullable: bool,
+    /// The parameter that holds the column's value in the last row of the previous page.
+    last: String,
+}
+
+impl Key {
+    /// Whether a row holds the same value as the last one.
+    fn same(&self, dialect: Dialect) -> String {
+        let is = match (self.nullable, dialect) {
+            (false, _) => "=",
+            (true, Dialect::Postgres) => "IS NOT DISTINCT FROM",
+            (true, Dialect::Sqlite) => "IS",
         };
+        format!("{} {is} {}", self.column, self.last)
     }
-    let terms: Vec<String> = (0..order.len())
+
+    /// Whether a row comes after the last one by this column. A null compares with nothing, and
+    /// `ORDER BY` puts it above every value in PostgreSQL and below in SQLite.
+    fn past(&self, dialect: Dialect) -> String {
+        let Self { column, last, .. } = self;
+        let past = format!("{column} {} {last}", if self.desc { "<" } else { ">" });
+        let nulls_last = self.desc == (dialect == Dialect::Sqlite);
+        match (self.nullable, nulls_last) {
+            (false, _) => past,
+            (true, true) => format!("({past} OR {column} IS NULL AND {last} IS NOT NULL)"),
+            (true, false) => format!("({past} OR {column} IS NOT NULL AND {last} IS NULL)"),
+        }
+    }
+}
+
+/// The rows after the last one of the previous page: a row comparison when the sort runs one way
+/// over columns that hold no null, else one disjunct per key.
+fn keyset(keys: &[Key], dialect: Dialect) -> String {
+    if let [one] = keys {
+        return one.past(dialect);
+    }
+    if keys.iter().all(|k| k.desc == keys[0].desc && !k.nullable) {
+        let list = |of: fn(&Key) -> &str| keys.iter().map(of).collect::<Vec<_>>().join(", ");
+        return format!(
+            "({}) {} ({})",
+            list(|k| &k.column),
+            if keys[0].desc { "<" } else { ">" },
+            list(|k| &k.last)
+        );
+    }
+    let terms: Vec<String> = (0..keys.len())
         .map(|i| {
-            let mut parts: Vec<String> = (0..i)
-                .map(|j| format!("{} = {}", ident(&order[j].column), values[j]))
-                .collect();
-            parts.push(format!(
-                "{} {} {}",
-                ident(&order[i].column),
-                op(&order[i]),
-                values[i]
-            ));
-            parts.join(" AND ")
+            let same = keys[..i].iter().map(|k| k.same(dialect));
+            let all: Vec<String> = same.chain([keys[i].past(dialect)]).collect();
+            all.join(" AND ")
         })
         .collect();
     format!("({})", terms.join(" OR "))

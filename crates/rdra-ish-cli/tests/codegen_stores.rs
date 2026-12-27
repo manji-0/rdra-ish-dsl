@@ -7,8 +7,18 @@
 //! only under `RDRA_STORE_DRIVERS=1`, and PostgreSQL only with a server in `TEST_DATABASE_URL`:
 //! CI's `sql-stores` job sets both.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+use rdra_ish_core::lifecycle::CheckRun;
+use rdra_ish_core::SemanticModel;
+use rdra_ish_emit::codegen::{build_with, skeleton};
+use rdra_ish_emit::sql::{
+    read_queries, Dialect, SqlEmitter, StoreTables, TypedQuery, ValueType, Wire,
+};
+use rdra_ish_emit::{Emitter, View};
+use serde_json::{json, Value};
 
 #[path = "common/output.rs"]
 mod output;
@@ -92,7 +102,7 @@ fn project(model: &str, stores: &str, languages: &[&str]) -> PathBuf {
             if file.is_file()
                 && !name.starts_with("main.")
                 && !name.starts_with("raw.")
-                && name != "races.go"
+                && !["races.go", "typed_queries.go"].contains(&name)
             {
                 std::fs::copy(&file, dir.join(name)).unwrap();
             }
@@ -192,6 +202,110 @@ fn pass_as_written(stores: &str) {
             calls_side_by_side_keep_the_conditions(&dir);
         }
     }
+}
+
+/// The typed queries of the stores and of the declared reads, with the values as the database's
+/// own types: PostgreSQL infers for every parameter and column the type the query says it has,
+/// and SQLite prepares each and returns its columns.
+#[test]
+fn typed_queries_have_the_types_the_databases_infer() {
+    if !drivers() {
+        return;
+    }
+    for (stores, dialect) in [("postgres", Dialect::Postgres), ("sqlite", Dialect::Sqlite)] {
+        let mut models = Vec::new();
+        let mut count = 0;
+        for model in MODELS.iter().chain(&["typed_queries"]) {
+            let file = fixtures().join(format!("{model}.rdra"));
+            let model = rdra_ish_core::load_project(std::slice::from_ref(&file), None)
+                .unwrap()
+                .model;
+            let (own, queries) = typed_queries(&model, dialect);
+            count += queries.len();
+            let schema = SqlEmitter { dialect }.emit(&model, &View::whole()).unwrap();
+            models.push(json!({
+                "schema": schema,
+                "own": own,
+                "queries": queries.iter().map(|q| in_json(&model, q)).collect::<Vec<_>>(),
+            }));
+        }
+        let dir = std::env::temp_dir()
+            .join(format!("rdra-ish-code-stores-{}", std::process::id()))
+            .join(format!("typed-queries-{stores}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(dir.join(".git")).unwrap();
+        for file in ["go.mod", "go.sum", "typed_queries.go"] {
+            let from = fixtures().join("stores").join(stores).join(file);
+            std::fs::copy(from, dir.join(file)).unwrap();
+        }
+        std::fs::write(dir.join("models.json"), Value::from(models).to_string()).unwrap();
+        let (url, _) = database(&dir, stores, "typed");
+        // Built first: Go reports the drivers it downloads, which is not the program's output.
+        run(
+            &dir,
+            "go",
+            &["build", "-o", "typed_queries", "typed_queries.go"],
+        );
+        let said = run(&dir, "./typed_queries", &[&url]);
+        assert_eq!(said, format!("{count} queries\n"), "{stores}");
+    }
+}
+
+/// The stores' own tables, and the queries of the stores and of the reads.
+fn typed_queries(model: &SemanticModel, dialect: Dialect) -> (Vec<String>, Vec<TypedQuery>) {
+    let domain = build_with(model, Some(&CheckRun::DEFAULT), true, &|_| None).unwrap();
+    let tables = StoreTables::new(model, dialect).unwrap();
+    let (own, mut queries) = skeleton::store_queries(&domain, &tables, Wire::Native);
+    assert!(!queries.is_empty());
+    queries.extend(read_queries(model, dialect));
+    let mut names: BTreeMap<&str, usize> = BTreeMap::new();
+    for q in &queries {
+        *names.entry(&q.name).or_default() += 1;
+        let mut params: BTreeMap<&str, usize> = BTreeMap::new();
+        for p in &q.params {
+            *params.entry(&p.name).or_default() += 1;
+        }
+        params.retain(|_, n| *n > 1);
+        assert!(params.is_empty(), "{}: duplicate params {params:?}", q.name);
+        let mut results: BTreeMap<&str, usize> = BTreeMap::new();
+        for c in &q.result {
+            *results.entry(&c.name).or_default() += 1;
+        }
+        results.retain(|_, n| *n > 1);
+        assert!(
+            results.is_empty(),
+            "{}: duplicate result columns {results:?}",
+            q.name
+        );
+    }
+    names.retain(|_, n| *n > 1);
+    assert!(names.is_empty(), "{names:?}");
+    (own, queries)
+}
+
+fn in_json(model: &SemanticModel, q: &TypedQuery) -> Value {
+    let value = |name: &str, ty: &ValueType, nullable: bool| {
+        let of = |entity: &str, column: &str| {
+            let mut entities = model.entities.values();
+            let entity = entities.find(|e| e.id == entity).unwrap();
+            (entity.table_name().to_string(), column.to_string())
+        };
+        let (kind, (table, column)) = match ty {
+            ValueType::Column { entity, column } => ("column", of(entity, column)),
+            ValueType::Sum { entity, column } => ("sum", of(entity, column)),
+            ValueType::Text => ("text", Default::default()),
+            ValueType::Int => ("integer", Default::default()),
+            ValueType::Count => ("bigint", Default::default()),
+            ValueType::Bool => ("boolean", Default::default()),
+        };
+        json!({ "name": name, "kind": kind, "table": table, "column": column, "nullable": nullable })
+    };
+    json!({
+        "name": q.name,
+        "sql": q.sql,
+        "params": q.params.iter().map(|p| value(&p.name, &p.ty, p.nullable)).collect::<Vec<_>>(),
+        "result": q.result.iter().map(|c| value(&c.name, &c.ty, c.nullable)).collect::<Vec<_>>(),
+    })
 }
 
 /// The shop with its one open value written, over the tables `export --kind sql` writes.

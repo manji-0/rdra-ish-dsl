@@ -251,6 +251,42 @@ for id, member, status in rows:
     assert_eq!(out, "1 stored\n2 stored\n3 stored\n4 stored\n5 rejected\n");
 }
 
+/// A cursor over a sort column that is null in some rows returns every row once.
+#[test]
+fn a_cursor_over_a_nullable_column_returns_every_row_once() {
+    if !have_python() {
+        return;
+    }
+    let dir = scratch("sql_null_cursor");
+    let model = dir.join("reads.rdra");
+    std::fs::write(
+        &model,
+        "entity Task \"Task\" {\n  id: Int @pk\n  due: Int @null\n  size: Int @null\n}\nusecase U \"u\"\nreads(U, Task).order(due).page(cursor)\nreads(U, Task).order(due.desc).page(cursor)\nreads(U, Task).order(due.desc, size).page(cursor)\n",
+    )
+    .unwrap();
+    let ddl = dir.join("reads.sql");
+    export_sqlite(&model, &ddl);
+    let script = r#"
+import sqlite3, sys
+text = open(sys.argv[1], encoding="utf-8").read()
+con = sqlite3.connect(":memory:")
+con.executescript(text)
+rows = [(1, None, 1), (2, None, None), (3, 5, None), (4, 5, 2), (5, 3, 1), (6, None, 1)]
+con.executemany('INSERT INTO "Task" (id, due, size) VALUES (?, ?, ?)', rows)
+selects = [l[5:].rstrip(";") for l in text.splitlines() if l.startswith("--   SELECT")]
+for first, after, keys in zip(selects[::2], selects[1::2], [[1, 0], [1, 0], [1, 2, 0]]):
+    whole = con.execute(first, {"1": 99}).fetchall()
+    page = con.execute(first, {"1": 1}).fetchall()
+    paged = []
+    while page:
+        paged += page
+        last = [page[-1][k] for k in keys] + [1]
+        page = con.execute(after, {str(i + 1): v for i, v in enumerate(last)}).fetchall()
+    print(len(whole), paged == whole)
+"#;
+    assert_eq!(python(script, &ddl), "6 True\n6 True\n6 True\n");
+}
+
 /// Each suggested index and each `SELECT` the reads become runs in SQLite as written, and a
 /// keyset page over a sort that mixes directions continues where the previous page ended.
 #[test]
@@ -278,12 +314,11 @@ for line in text.splitlines():
 selects = [l[5:] for l in text.splitlines() if l.startswith("--   SELECT")]
 rows = [(1, "open", 5), (2, "open", 5), (3, "open", 7), (4, "paid", 1), (5, "open", 9)]
 con.executemany('INSERT INTO "Order" (id, status, amount) VALUES (?, ?, ?)', rows)
-page = selects[0]
-first = con.execute(page, {"1": "open", "2": -1, "3": 0, "4": 2}).fetchall()
+first = con.execute(selects[0], {"1": "open", "2": 2}).fetchall()
 last = first[-1]
-second = con.execute(page, {"1": "open", "2": last[2], "3": last[0], "4": 2}).fetchall()
+second = con.execute(selects[1], {"1": "open", "2": last[2], "3": last[0], "4": 2}).fetchall()
 print([r[0] for r in first], [r[0] for r in second])
-print(con.execute(selects[1], {"1": "open"}).fetchone()[0])
+print(con.execute(selects[2], {"1": "open"}).fetchone()[0])
 "#;
     let out = python(script, &ddl);
     assert_eq!(out, "[2, 1] [3, 5]\n4\n");

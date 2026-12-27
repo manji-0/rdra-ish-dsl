@@ -6,11 +6,9 @@ use super::super::super::ir::{EventDecl, Field, FieldType, Scalar};
 use super::super::super::{go, rust as rs, snake, string_literal, ts, writes};
 use super::super::{name, EntityStore, Service};
 use super::memory::method;
-use super::statements::{
-    empty_tables, id_width, run_statements, statements, test_tables, Own, Param, Statement,
-};
+use super::statements::{empty_tables, id_width, run_statements, statements, test_tables, Own};
 use super::{d, d_val, go_store, header, ts_store, DomainModel, Go, Rust, TypeScript};
-use crate::sql::{Dialect, StoreTables};
+use crate::sql::{Dialect, Source, StoreTables, TypedQuery, Wire};
 
 /// The first line of the generated file, after the language's comment mark.
 fn generated(dialect: Dialect) -> String {
@@ -223,7 +221,7 @@ impl TypeScript<'_> {
 
     fn database_store(&self, e: &EntityStore<'_>, tables: &StoreTables, own: &Own) -> String {
         let domain = self.domain;
-        let sql = statements(domain, tables, own, e);
+        let sql = statements(domain, tables, own, e, Wire::Text);
         let read = format!("{}Of", super::super::super::camel(&e.port.ty));
         let fields: String = (e.port.columns.iter().enumerate())
             .map(|(i, f)| {
@@ -238,24 +236,25 @@ impl TypeScript<'_> {
             d(&super::super::ts::store_name(domain, e))
         );
         let ids = id_columns(domain, &e.port.key.ty);
-        let given = |s: &Statement, value: Option<&Field>| -> String {
-            let cells = s.params.iter().map(|p| match p {
-                Param::Column(i) => {
-                    let f = &e.port.columns[*i];
+        let given = |s: &TypedQuery, value: Option<&Field>| -> String {
+            let cells = s.params.iter().map(|p| match p.source {
+                Source::Column(i) => {
+                    let f = &e.port.columns[i];
                     ts_cell(domain, &ts_access("row", &f.wire), &f.ty, f.nullable)
                 }
-                Param::Key(i) => {
-                    let (ty, part) = &ids[*i];
+                Source::Key(i) => {
+                    let (ty, part) = &ids[i];
                     let at = part.map_or("id".to_string(), |f| ts_access("id", &f.wire));
                     ts_cell(domain, &at, ty, false)
                 }
-                Param::Value => ts_cell(
+                Source::Value => ts_cell(
                     domain,
                     "value",
                     &value.expect("a finder's column").ty,
                     false,
                 ),
-                Param::From => "from".to_string(),
+                Source::From => "from".to_string(),
+                Source::Argument => unreachable!("a store has every value of its statements"),
             });
             let cells: Vec<String> = cells.collect();
             format!("{}, [{}]", ts_sql(&s.sql), cells.join(", "))
@@ -276,21 +275,23 @@ impl TypeScript<'_> {
                 given(hold, None)
             ));
         }
-        let every = |name: &str, param: &str, s: &Statement, value: Option<&Field>| {
+        let lock = |locks: bool| sql.lock.as_ref().filter(|_| locks);
+        let every = |name: &str, param: &str, s: &TypedQuery, value: Option<&Field>, locks| {
             let found = format!("run(tx, {}, (rows) => rows.map({read}))", given(s, value));
-            match &s.before {
+            match lock(locks) {
                 None => format!("  {name}: ({param}) => {found},\n"),
                 Some(lock) => format!(
                     "  {name}: async ({param}) => {{\n    const locked = await run(tx, {}, [], () => undefined);\n    return locked.ok ? {found} : locked;\n  }},\n",
-                    ts_sql(lock)
+                    ts_sql(&lock.sql)
                 ),
             }
         };
         for (f, s) in e.finders.iter().zip(&sql.finders) {
             let name = super::super::ts::finder(&f.wire);
-            out.push_str(&every(&name, "value", s, Some(f)));
+            let locks = e.guarded.contains(&f.wire);
+            out.push_str(&every(&name, "value", s, Some(f), locks));
         }
-        out.push_str(&every("all", "", &sql.all, None));
+        out.push_str(&every("all", "", &sql.all, None, e.whole));
         out.push_str(&match &sql.reused {
             None => format!("  insert: (row) => run(tx, {}, wrote),\n", given(&sql.insert, None)),
             Some(reused) => format!(
@@ -303,7 +304,7 @@ impl TypeScript<'_> {
             let id = FieldType::Id(e.port.key.ty.clone());
             out.push_str(&format!(
                 "  nextId: () => run(tx, {}, [], (rows) => {}),\n",
-                ts_sql(&sql.next_id),
+                ts_sql(&sql.next_id.sql),
                 ts_value(domain, "one(rows)", &id, false)
             ));
         }
@@ -353,7 +354,7 @@ impl TypeScript<'_> {
     }
 
     fn database_runs(&self, dialect: Dialect, own: &Own) -> String {
-        let sql = run_statements(own, dialect);
+        let sql = run_statements(own, dialect, Wire::Text);
         let mut out = String::new();
         let mut members = String::new();
         if let Some(width) = own.marks {
@@ -385,10 +386,10 @@ impl TypeScript<'_> {
             ));
             members.push_str(&format!(
                 "  writeMark: async ({{ kind, mark, from }}) => {{\n    const place = placeOf(mark);\n    const step = await run(tx, {}, place, (rows) => (rows[0] === undefined ? null : Number(rows[0][0])));\n    if (!step.ok || step.value !== from) {{\n      return step.ok ? {{ ok: true, value: false }} : step;\n    }}\n    const deleted = await run(tx, {}, place, () => true);\n    if (!deleted.ok || kind === \"delete\") {{\n      return deleted;\n    }}\n    return run(tx, {}, [...place, String(mark.step)], () => true);\n  }},\n  marks: () => run(tx, {}, [], (rows) => rows.map(runMarkOf)),\n",
-                ts_sql(&sql.step),
-                ts_sql(&sql.unmark),
-                ts_sql(&sql.mark),
-                ts_sql(&sql.marks)
+                ts_sql(&sql.step.sql),
+                ts_sql(&sql.unmark.sql),
+                ts_sql(&sql.mark.sql),
+                ts_sql(&sql.marks.sql)
             ));
         }
         if let Some(width) = own.events {
@@ -417,9 +418,9 @@ impl TypeScript<'_> {
             ));
             members.push_str(&format!(
                 "  recordEvent: (event) => run(tx, {}, eventCells(event), () => undefined),\n  hasEvent: (event) => run(tx, {}, eventCells(event), wrote),\n  events: () => run(tx, {}, [], (rows) => rows.map(eventOf)),\n",
-                ts_sql(&sql.record),
-                ts_sql(&sql.has),
-                ts_sql(&sql.events)
+                ts_sql(&sql.record.sql),
+                ts_sql(&sql.has.sql),
+                ts_sql(&sql.events.sql)
             ));
         }
         out.push_str(&format!(
@@ -813,13 +814,13 @@ impl Rust<'_> {
         own: &Own,
         read: &str,
     ) -> Vec<String> {
-        let sql = statements(self.domain, tables, own, e);
-        let given = |s: &Statement| -> String {
+        let sql = statements(self.domain, tables, own, e, Wire::Text);
+        let given = |s: &TypedQuery| -> String {
             let ids = self.id_cells("id", &e.port.key.ty);
             let cells: Vec<String> = (s.params.iter())
-                .map(|p| match p {
-                    Param::Column(i) => {
-                        let f = &e.port.columns[*i];
+                .map(|p| match p.source {
+                    Source::Column(i) => {
+                        let f = &e.port.columns[i];
                         let at = format!("row.{}", rs::ident(&f.wire));
                         if f.nullable {
                             format!("{at}.as_ref().map(ToString::to_string)")
@@ -827,23 +828,29 @@ impl Rust<'_> {
                             format!("Some({at}.to_string())")
                         }
                     }
-                    Param::Key(i) => ids[*i].clone(),
-                    Param::Value => "Some(value.to_string())".to_string(),
-                    Param::From if e.unread => "from.map(|from| from.to_string())".to_string(),
-                    Param::From => "Some(from.to_string())".to_string(),
+                    Source::Key(i) => ids[i].clone(),
+                    Source::Value => "Some(value.to_string())".to_string(),
+                    Source::From => "Some(from.to_string())".to_string(),
+                    Source::Argument => unreachable!("a store has every value of its statements"),
                 })
                 .collect();
             Self::query(&s.sql, &cells)
         };
-        let rows = |s: &Statement| {
-            let lock = s.before.as_ref().map(|lock| Self::query(lock, &[]));
-            let lock = lock.map_or(String::new(), |lock| format!("        {lock};\n"));
-            format!("{lock}        let rows = {};\n", given(s))
+        let rows = |s: &TypedQuery| format!("        let rows = {};\n", given(s));
+        let locked = |locks: bool| {
+            let lock = sql.lock.as_ref().filter(|_| locks);
+            lock.map_or(String::new(), |lock| format!("        {};\n", given(lock)))
         };
-        let one = |s: &Statement| format!("{}        Ok(read(rows, {read})?.pop())\n", rows(s));
+        let one = |s: &TypedQuery| format!("{}        Ok(read(rows, {read})?.pop())\n", rows(s));
         let mut out = vec![one(&sql.load)];
-        for s in sql.finders.iter().chain([&sql.all]) {
-            out.push(format!("{}        read(rows, {read})\n", rows(s)));
+        let finders =
+            (e.finders.iter().zip(&sql.finders)).map(|(f, s)| (s, e.guarded.contains(&f.wire)));
+        for (s, locks) in finders.chain([(&sql.all, e.whole)]) {
+            out.push(format!(
+                "{}{}        read(rows, {read})\n",
+                locked(locks),
+                rows(s)
+            ));
         }
         let wrote = "        Ok(!rows.is_empty())\n";
         out.push(match &sql.reused {
@@ -857,7 +864,7 @@ impl Rust<'_> {
         if e.numbers {
             out.push(format!(
                 "        let rows = {};\n        Ok(read(rows, Cells::value)?.remove(0))\n",
-                Self::query(&sql.next_id, &[])
+                Self::query(&sql.next_id.sql, &[])
             ));
         }
         if e.update {
@@ -878,7 +885,7 @@ impl Rust<'_> {
 
     /// The functions the run store needs, and the bodies of its members.
     fn database_runs(&self, dialect: Dialect, own: &Own) -> (String, Vec<String>) {
-        let sql = run_statements(own, dialect);
+        let sql = run_statements(own, dialect, Wire::Text);
         let (mut helpers, mut bodies) = (String::new(), Vec::new());
         let empty = "Some(String::new())";
         if let Some(width) = own.marks {
@@ -911,13 +918,13 @@ impl Rust<'_> {
             let write = d(&writes::name(self.domain, "MarkWrite"));
             bodies.push(format!(
                 "        let (put, mark, from) = match write {{\n            {write}::Put {{ mark, from }} => (true, mark, from),\n            {write}::Delete {{ mark, from }} => (false, mark, from),\n        }};\n        let mut place = place_of(mark);\n        let rows = self.query({}, &place)?;\n        if read(rows, Cells::value)?.pop() != *from {{\n            return Ok(false);\n        }}\n        self.query({}, &place)?;\n        if put {{\n            place.push(Some(mark.step().to_string()));\n            self.query({}, &place)?;\n        }}\n        Ok(true)\n",
-                rs_sql(&sql.step),
-                rs_sql(&sql.unmark),
-                rs_sql(&sql.mark)
+                rs_sql(&sql.step.sql),
+                rs_sql(&sql.unmark.sql),
+                rs_sql(&sql.mark.sql)
             ));
             bodies.push(format!(
                 "        let rows = {};\n        read(rows, run_mark_of)\n",
-                Self::query(&sql.marks, &[])
+                Self::query(&sql.marks.sql, &[])
             ));
         }
         if let Some(width) = own.events {
@@ -953,15 +960,15 @@ impl Rust<'_> {
             ));
             bodies.push(format!(
                 "        self.query({}, &event_cells(event))?;\n        Ok(())\n",
-                rs_sql(&sql.record)
+                rs_sql(&sql.record.sql)
             ));
             bodies.push(format!(
                 "        let rows = self.query({}, &event_cells(event))?;\n        Ok(!rows.is_empty())\n",
-                rs_sql(&sql.has)
+                rs_sql(&sql.has.sql)
             ));
             bodies.push(format!(
                 "        let rows = {};\n        read(rows, event_of)\n",
-                Self::query(&sql.events, &[])
+                Self::query(&sql.events.sql, &[])
             ));
         }
         helpers.push('\n');
@@ -1413,49 +1420,50 @@ impl Go<'_> {
         read: &str,
     ) -> Vec<String> {
         let domain = self.domain;
-        let sql = statements(domain, tables, own, e);
-        let given = |s: &Statement, value: Option<&Field>| -> String {
+        let sql = statements(domain, tables, own, e, Wire::Text);
+        let given = |s: &TypedQuery, value: Option<&Field>| -> String {
             let ids = self.id_cells("id", &e.port.key.ty);
             let cells: Vec<String> = (s.params.iter())
-                .map(|p| match p {
-                    Param::Column(i) => {
-                        let f = &e.port.columns[*i];
+                .map(|p| match p.source {
+                    Source::Column(i) => {
+                        let f = &e.port.columns[i];
                         go_cell(domain, &format!("row.{}", f.pascal), &f.ty, f.nullable)
                     }
-                    Param::Key(i) => ids[*i].clone(),
-                    Param::Value => go_cell(
+                    Source::Key(i) => ids[i].clone(),
+                    Source::Value => go_cell(
                         domain,
                         "value",
                         &value.expect("a finder's column").ty,
                         false,
                     ),
-                    Param::From if e.unread => "stateCell(from)".to_string(),
-                    Param::From => "textCell(from)".to_string(),
+                    Source::From => "textCell(from)".to_string(),
+                    Source::Argument => unreachable!("a store has every value of its statements"),
                 })
                 .collect();
             Self::query(&s.sql, &cells)
         };
-        let one = |s: &Statement| {
+        let one = |s: &TypedQuery| {
             format!(
                 "\trows, err := read({read})({})\n\tif err != nil || len(rows) == 0 {{\n\t\treturn nil, err\n\t}}\n\treturn &rows[0], nil\n",
                 given(s, None)
             )
         };
         let mut out = vec![one(&sql.load)];
-        let every = |s: &Statement, value: Option<&Field>| {
-            let lock = s.before.as_ref().map_or(String::new(), |lock| {
+        let every = |s: &TypedQuery, value: Option<&Field>, locks: bool| {
+            let lock = sql.lock.as_ref().filter(|_| locks);
+            let lock = lock.map_or(String::new(), |lock| {
                 format!(
                     "\tif _, err := {}; err != nil {{\n\t\treturn nil, err\n\t}}\n",
-                    Self::query(lock, &[])
+                    given(lock, None)
                 )
             });
             format!("{lock}\treturn read({read})({})\n", given(s, value))
         };
         for (f, s) in e.finders.iter().zip(&sql.finders) {
-            out.push(every(s, Some(f)));
+            out.push(every(s, Some(f), e.guarded.contains(&f.wire)));
         }
-        out.push(every(&sql.all, None));
-        let wrote = |s: &Statement| format!("\treturn wrote({})\n", given(s, None));
+        out.push(every(&sql.all, None, e.whole));
+        let wrote = |s: &TypedQuery| format!("\treturn wrote({})\n", given(s, None));
         out.push(match &sql.reused {
             None => wrote(&sql.insert),
             Some(reused) => format!(
@@ -1468,7 +1476,7 @@ impl Go<'_> {
             let id = d(&e.port.key.ty);
             out.push(format!(
                 "\tvar none {id}\n\trows, err := {}\n\tif err != nil {{\n\t\treturn none, err\n\t}}\n\treturn {}, nil\n",
-                Self::query(&sql.next_id, &[]),
+                Self::query(&sql.next_id.sql, &[]),
                 go_value(
                     domain,
                     "rows[0][0]",
@@ -1494,7 +1502,7 @@ impl Go<'_> {
     }
 
     fn database_runs(&self, dialect: Dialect, own: &Own) -> (String, Vec<String>) {
-        let sql = run_statements(own, dialect);
+        let sql = run_statements(own, dialect, Wire::Text);
         let (mut helpers, mut bodies) = (String::new(), Vec::new());
         let error = |out: &str| format!("\tif err != nil {{\n\t\treturn {out}err\n\t}}\n");
         if let Some(width) = own.marks {
@@ -1530,14 +1538,14 @@ impl Go<'_> {
             ));
             bodies.push(format!(
                 "\tplace := placeOf(w.Mark)\n\trows, err := s.tx.Query(ctx, {}, place...)\n{}\tstep := 0\n\tif len(rows) > 0 {{\n\t\tstep = numberOf[int](rows[0][0])\n\t}}\n\tif step != w.From {{\n\t\treturn false, nil\n\t}}\n\tif _, err = s.tx.Query(ctx, {}, place...); err == nil && !w.Delete {{\n\t\t_, err = s.tx.Query(ctx, {}, append(place, numberCell(w.Mark.Step))...)\n\t}}\n\treturn err == nil, err\n",
-                go_sql(&sql.step),
+                go_sql(&sql.step.sql),
                 error("false, "),
-                go_sql(&sql.unmark),
-                go_sql(&sql.mark)
+                go_sql(&sql.unmark.sql),
+                go_sql(&sql.mark.sql)
             ));
             bodies.push(format!(
                 "\treturn read(runMarkOf)({})\n",
-                Self::query(&sql.marks, &[])
+                Self::query(&sql.marks.sql, &[])
             ));
         }
         if let Some(width) = own.events {
@@ -1580,15 +1588,15 @@ impl Go<'_> {
             ));
             bodies.push(format!(
                 "\t_, err := s.tx.Query(ctx, {}, eventCells(e)...)\n\treturn err\n",
-                go_sql(&sql.record)
+                go_sql(&sql.record.sql)
             ));
             bodies.push(format!(
                 "\treturn wrote(s.tx.Query(ctx, {}, eventCells(e)...))\n",
-                go_sql(&sql.has)
+                go_sql(&sql.has.sql)
             ));
             bodies.push(format!(
                 "\treturn read(eventOf)({})\n",
-                Self::query(&sql.events, &[])
+                Self::query(&sql.events.sql, &[])
             ));
         }
         (helpers, bodies)
@@ -1671,14 +1679,6 @@ func optionalCell[T any](v *T, cell func(T) any) any {
 		return nil
 	}
 	return cell(*v)
-}
-
-// stateCell is a null for no state.
-func stateCell[T ~string](v T) any {
-	if v == "" {
-		return nil
-	}
-	return string(v)
 }
 
 func textOf[T ~string](cell *string) T {

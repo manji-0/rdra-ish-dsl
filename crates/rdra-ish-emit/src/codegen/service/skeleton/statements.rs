@@ -3,46 +3,82 @@
 
 use super::super::super::ir::{DomainModel, Scalar};
 use super::super::{EntityStore, Service};
-use crate::sql::{Dialect, StoreColumn, StoreTable, StoreTables};
-
-/// What a parameter holds, by the names of the store's member.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Param {
-    /// The column of `row`, by its place in the entity's columns.
-    Column(usize),
-    /// The column of the key held by `id`, by its place in the key.
-    Key(usize),
-    Value,
-    From,
-}
-
-pub(super) struct Statement {
-    /// One that runs first and takes no parameter.
-    pub before: Option<String>,
-    pub sql: String,
-    pub params: Vec<Param>,
-}
+use crate::codegen::snake;
+use crate::sql::{
+    name_apart, Cardinality, Dialect, QueryBuilder, QueryParam, ResultColumn, Source, StoreColumn,
+    StoreTable, StoreTables, TypedQuery, ValueType, Wire,
+};
 
 /// The statements of one entity's store.
 pub(super) struct Statements {
-    pub load: Statement,
+    pub load: TypedQuery,
     /// Loads a row its use case leaves as it is: `None` where `load` holds nothing more.
-    pub read: Option<Statement>,
+    pub read: Option<TypedQuery>,
     /// Keeps rows from being added below a row: `None` where nothing needs it.
-    pub hold: Option<Statement>,
+    pub hold: Option<TypedQuery>,
+    /// Locks the table, for the lookups that [`EntityStore::guarded`] and [`EntityStore::whole`]
+    /// name: `None` where none needs it.
+    pub lock: Option<TypedQuery>,
     /// One per finder.
-    pub finders: Vec<Statement>,
-    pub all: Statement,
-    pub insert: Statement,
+    pub finders: Vec<TypedQuery>,
+    pub all: TypedQuery,
+    pub insert: TypedQuery,
     /// Finds the id of the row just inserted among the deleted ones. `insert` waits for a call that
     /// is deleting its row, and saw the deleted ids as they were before.
-    pub reused: Option<Statement>,
-    /// Of the ids the store numbers: the next one, as text.
-    pub next_id: String,
-    pub update: Statement,
-    pub delete: Statement,
+    pub reused: Option<TypedQuery>,
+    /// Of the ids the store numbers: the next one.
+    pub next_id: TypedQuery,
+    pub update: TypedQuery,
+    pub delete: TypedQuery,
     /// Keeps the id of the row that `delete` deleted.
-    pub bury: Statement,
+    pub bury: TypedQuery,
+}
+
+impl Statements {
+    /// Each one that the store of `e` runs.
+    fn into_queries(self, e: &EntityStore<'_>) -> Vec<TypedQuery> {
+        let mut out = vec![self.load];
+        out.extend(self.read);
+        out.extend(self.hold);
+        out.extend(self.lock);
+        out.extend(self.finders);
+        out.push(self.all);
+        out.push(self.insert);
+        out.extend(self.reused);
+        if e.numbers {
+            out.push(self.next_id);
+        }
+        if e.update {
+            out.push(self.update);
+        }
+        if e.delete {
+            out.extend([self.delete, self.bury]);
+        }
+        out
+    }
+}
+
+/// The stores' own tables, and every statement of the stores, the values crossing the driver as
+/// `wire` says.
+pub(super) fn queries(
+    domain: &DomainModel,
+    tables: &StoreTables,
+    service: &Service<'_>,
+    wire: Wire,
+) -> (Vec<String>, Vec<TypedQuery>) {
+    let own = Own::new(domain, service);
+    let mut out: Vec<TypedQuery> = (service.entities.iter())
+        .flat_map(|e| statements(domain, tables, &own, e, wire).into_queries(e))
+        .collect();
+    let runs = run_statements(&own, tables.dialect, wire);
+    if own.marks.is_some() {
+        out.extend([runs.step, runs.unmark, runs.mark, runs.marks]);
+    }
+    if own.events.is_some() {
+        out.extend([runs.record, runs.has, runs.events]);
+    }
+    name_apart(&mut out);
+    (own.tables(domain, tables, service), out)
 }
 
 /// The tables of the stores themselves, and how many `id_<n>` columns each has.
@@ -135,82 +171,172 @@ pub(super) fn id_columns(n: usize) -> String {
     names.join(", ")
 }
 
-/// The statements that write and read the run marks and the events. The parameters of each are
-/// texts in the order its comment gives.
+/// The statements that write and read the run marks and the events, each with its parameters in
+/// the order its comment gives.
 pub(super) struct RunStatements {
     /// Use case, entity, id.
-    pub step: String,
+    pub step: TypedQuery,
     /// Use case, entity, id.
-    pub unmark: String,
+    pub unmark: TypedQuery,
     /// Use case, entity, id, step.
-    pub mark: String,
+    pub mark: TypedQuery,
     /// Reads use case, entity, step, id.
-    pub marks: String,
+    pub marks: TypedQuery,
     /// Event, id.
-    pub record: String,
+    pub record: TypedQuery,
     /// Event, id.
-    pub has: String,
+    pub has: TypedQuery,
     /// Reads event, id.
-    pub events: String,
+    pub events: TypedQuery,
 }
 
-pub(super) fn run_statements(own: &Own, dialect: Dialect) -> RunStatements {
-    let (marks, events) = (own.marks.unwrap_or(0), own.events.unwrap_or(0));
-    let same = |first: &[&str], n: usize| -> String {
-        let columns = (first.iter().map(|c| (*c).to_string()))
+pub(super) fn run_statements(own: &Own, dialect: Dialect, wire: Wire) -> RunStatements {
+    let new = || QueryBuilder::new(dialect, wire);
+    let named = |first: &[&str], n: usize| -> Vec<String> {
+        (first.iter().map(|c| (*c).to_string()))
             .chain((1..=n).map(|i| format!("id_{i}")))
-            .enumerate()
-            .map(|(i, c)| format!("{c} = {}", text(dialect, i)));
-        columns.collect::<Vec<_>>().join(" AND ")
+            .collect()
     };
-    let texts = |n: usize| -> String {
-        let all: Vec<String> = (0..n).map(|i| text(dialect, i)).collect();
-        all.join(", ")
+    let mark = named(&["usecase", "entity"], own.marks.unwrap_or(0));
+    let event = named(&["event"], own.events.unwrap_or(0));
+    let texts = |b: &mut QueryBuilder, columns: &[String]| -> Vec<String> {
+        let bound = columns.iter().map(|c| {
+            let at = b.argument(c, ValueType::Text);
+            own_text(dialect, wire).replace("{}", &at)
+        });
+        bound.collect()
     };
-    let with_ids = |first: &str, n: usize| match n {
-        0 => first.to_string(),
-        n => format!("{first}, {}", id_columns(n)),
+    let same = |b: &mut QueryBuilder, columns: &[String]| -> String {
+        let bound = texts(b, columns);
+        let same: Vec<String> = (columns.iter().zip(bound))
+            .map(|(c, at)| format!("{c} = {at}"))
+            .collect();
+        same.join(" AND ")
     };
-    let mark = same(&["usecase", "entity"], marks);
-    RunStatements {
-        step: format!(
-            "SELECT CAST(step AS TEXT) FROM rdra_run_mark WHERE {mark}{}",
+    let (step, bound_step) = match wire {
+        Wire::Text => ("CAST(step AS TEXT)", ValueType::Text),
+        Wire::Native => ("step", ValueType::Int),
+    };
+    let result = |name: &str, ty: &ValueType| ResultColumn {
+        name: name.to_string(),
+        ty: ty.clone(),
+        nullable: false,
+    };
+    let read = |columns: &[String]| -> Vec<ResultColumn> {
+        (columns.iter())
+            .map(|c| match c.as_str() {
+                "step" => result(c, &bound_step),
+                _ => result(c, &ValueType::Text),
+            })
+            .collect()
+    };
+
+    let mut b = new();
+    let at = same(&mut b, &mark);
+    let step_of = b.done(
+        "rdra_run_mark_step".to_string(),
+        Cardinality::Optional,
+        format!(
+            "SELECT {step} FROM rdra_run_mark WHERE {at}{}",
             for_update(dialect)
         ),
-        unmark: format!("DELETE FROM rdra_run_mark WHERE {mark}"),
-        mark: format!(
-            "INSERT INTO rdra_run_mark ({}, step) VALUES ({}, CAST({} AS INTEGER))",
-            with_ids("usecase, entity", marks),
-            texts(marks + 2),
-            text(dialect, marks + 2)
+        vec![result("step", &bound_step)],
+    );
+    let mut b = new();
+    let at = same(&mut b, &mark);
+    let unmark = b.done(
+        "rdra_run_mark_delete".to_string(),
+        Cardinality::Exec,
+        format!("DELETE FROM rdra_run_mark WHERE {at}"),
+        Vec::new(),
+    );
+    let mut b = new();
+    let place = texts(&mut b, &mark);
+    let at = b.argument("step", bound_step.clone());
+    let at = match wire {
+        Wire::Text => format!(
+            "CAST({} AS INTEGER)",
+            own_text(dialect, wire).replace("{}", &at)
         ),
-        marks: format!(
+        Wire::Native => at,
+    };
+    let put = b.done(
+        "rdra_run_mark_insert".to_string(),
+        Cardinality::Exec,
+        format!(
+            "INSERT INTO rdra_run_mark ({}, step) VALUES ({}, {at})",
+            mark.join(", "),
+            place.join(", ")
+        ),
+        Vec::new(),
+    );
+    let mut columns = mark.clone();
+    columns.insert(2, "step".to_string());
+    let selected: Vec<&str> = (columns.iter())
+        .map(|c| if c == "step" { step } else { c.as_str() })
+        .collect();
+    let marks = new().done(
+        "rdra_run_mark_all".to_string(),
+        Cardinality::Many,
+        format!(
             "SELECT {} FROM rdra_run_mark ORDER BY {}",
-            with_ids("usecase, entity, CAST(step AS TEXT)", marks),
-            with_ids("usecase, entity", marks)
+            selected.join(", "),
+            mark.join(", ")
         ),
-        record: format!(
+        read(&columns),
+    );
+    let mut b = new();
+    let values = texts(&mut b, &event);
+    let record = b.done(
+        "rdra_event_insert".to_string(),
+        Cardinality::Exec,
+        format!(
             "INSERT INTO rdra_event ({}) VALUES ({})",
-            with_ids("event", events),
-            texts(events + 1)
+            event.join(", "),
+            values.join(", ")
         ),
-        has: format!(
-            "SELECT '1' FROM rdra_event WHERE {} LIMIT 1",
-            same(&["event"], events)
-        ),
-        events: format!(
-            "SELECT {} FROM rdra_event ORDER BY seq",
-            with_ids("event", events)
-        ),
+        Vec::new(),
+    );
+    let mut b = new();
+    let at = same(&mut b, &event);
+    let has = b.done(
+        "rdra_event_has".to_string(),
+        Cardinality::Optional,
+        format!("SELECT {} FROM rdra_event WHERE {at} LIMIT 1", one(wire)),
+        vec![found()],
+    );
+    let events = new().done(
+        "rdra_event_all".to_string(),
+        Cardinality::Many,
+        format!("SELECT {} FROM rdra_event ORDER BY seq", event.join(", ")),
+        read(&event),
+    );
+    RunStatements {
+        step: step_of,
+        unmark,
+        mark: put,
+        marks,
+        record,
+        has,
+        events,
     }
 }
 
-/// The `i`-th parameter from 0, which is text.
-fn text(dialect: Dialect, i: usize) -> String {
-    match dialect {
-        Dialect::Postgres => format!("${}::text", i + 1),
-        // Each parameter stands once in its statement, in order.
-        Dialect::Sqlite => "?".to_string(),
+/// What a statement selects that says only whether there was a row. A tool names its row type by
+/// the column.
+fn one(wire: Wire) -> &'static str {
+    match wire {
+        Wire::Text => "'1'",
+        Wire::Native => "'1' AS found",
+    }
+}
+
+/// The result column of [`one`].
+fn found() -> ResultColumn {
+    ResultColumn {
+        name: "found".to_string(),
+        ty: ValueType::Text,
+        nullable: false,
     }
 }
 
@@ -246,27 +372,103 @@ fn for_update(dialect: Dialect) -> &'static str {
     }
 }
 
-struct Builder {
+/// Writes the statements of one entity's store.
+struct EntityQueries<'a> {
+    e: &'a EntityStore<'a>,
+    /// Its name in the statements' names.
+    name: String,
+    /// The columns of the row, then those of the key.
+    all: Vec<&'a StoreColumn>,
+    key: Vec<&'a StoreColumn>,
     dialect: Dialect,
-    params: Vec<Param>,
+    wire: Wire,
 }
 
-impl Builder {
-    fn bind(&mut self, param: Param, write: &str) -> String {
-        let at = match self.dialect {
-            Dialect::Postgres => format!("${}", self.params.len() + 1),
-            Dialect::Sqlite => "?".to_string(),
-        };
-        self.params.push(param);
-        write.replace("{}", &at)
+impl EntityQueries<'_> {
+    fn query(&self) -> QueryBuilder {
+        QueryBuilder::new(self.dialect, self.wire)
     }
 
-    fn done(self, sql: String) -> Statement {
-        Statement {
-            before: None,
-            sql,
-            params: self.params,
+    /// The column as the statement selects it.
+    fn read<'c>(&self, c: &'c StoreColumn) -> &'c str {
+        match self.wire {
+            Wire::Text => &c.read,
+            Wire::Native => &c.name,
         }
+    }
+
+    /// The parameter at `at` as a value of the column.
+    fn write(&self, c: &StoreColumn, at: &str) -> String {
+        match self.wire {
+            Wire::Text => c.write.replace("{}", at),
+            Wire::Native => at.to_string(),
+        }
+    }
+
+    fn value_type(&self, wire: &str) -> ValueType {
+        match self.wire {
+            Wire::Text => ValueType::Text,
+            Wire::Native => ValueType::column(&self.e.port.entity, wire),
+        }
+    }
+
+    /// The value of the row's column `i`.
+    fn column(&self, b: &mut QueryBuilder, i: usize) -> String {
+        let f = &self.e.port.columns[i];
+        let at = b.bind(QueryParam {
+            name: f.wire.clone(),
+            source: Source::Column(i),
+            ty: self.value_type(&f.wire),
+            nullable: f.nullable,
+        });
+        self.write(self.all[i], &at)
+    }
+
+    /// `"id" = $1`, the row `id` names.
+    fn by_id(&self, b: &mut QueryBuilder) -> String {
+        let same = self.key.iter().enumerate().map(|(i, c)| {
+            let wire = &self.e.port.key.parts[i].wire;
+            let at = b.bind(QueryParam {
+                name: wire.clone(),
+                source: Source::Key(i),
+                ty: self.value_type(wire),
+                nullable: false,
+            });
+            format!("{} = {}", c.name, self.write(c, &at))
+        });
+        same.collect::<Vec<_>>().join(" AND ")
+    }
+
+    /// A column of the key as the stores' own tables hold it, from the row or from `id`.
+    fn own_id(&self, b: &mut QueryBuilder, i: usize, source: Source) -> String {
+        let at = b.bind(QueryParam {
+            name: format!("id_{}", i + 1),
+            source,
+            ty: ValueType::Text,
+            nullable: false,
+        });
+        own_text(self.dialect, self.wire).replace("{}", &at)
+    }
+
+    /// ` AND "status" = $3`: the state the row must still be in, for an entity with states.
+    fn still(&self, b: &mut QueryBuilder) -> String {
+        let Some(sum) = self.e.sum else {
+            return String::new();
+        };
+        let i = self.place(&sum.tag.wire);
+        let at = b.bind(QueryParam {
+            name: format!("from_{}", sum.tag.wire),
+            source: Source::From,
+            ty: self.value_type(&sum.tag.wire),
+            nullable: false,
+        });
+        let c = self.all[i];
+        format!(" AND {} = {}", c.name, self.write(c, &at))
+    }
+
+    fn place(&self, wire: &str) -> usize {
+        let at = self.e.port.columns.iter().position(|c| c.wire == wire);
+        at.expect("a key or a state is a column of the row")
     }
 }
 
@@ -275,96 +477,98 @@ pub(super) fn statements(
     tables: &StoreTables,
     own: &Own,
     e: &EntityStore<'_>,
+    wire: Wire,
 ) -> Statements {
     let dialect = tables.dialect;
-    let new = || Builder {
-        dialect,
-        params: Vec::new(),
-    };
     let StoreTable { name, columns } = &tables.tables[&e.port.entity];
     let of = |wire: &str| -> &StoreColumn { &columns[wire] };
-    let all: Vec<&StoreColumn> = e.port.columns.iter().map(|c| of(&c.wire)).collect();
     let key = &e.port.key.parts;
-    let keys: Vec<&str> = key.iter().map(|k| of(&k.wire).name.as_str()).collect();
+    let one = one(wire);
+    let q = EntityQueries {
+        e,
+        name: snake(&e.port.entity),
+        all: e.port.columns.iter().map(|c| of(&c.wire)).collect(),
+        key: key.iter().map(|k| of(&k.wire)).collect(),
+        dialect,
+        wire,
+    };
+    let named = |what: &str| format!("{}_{what}", q.name);
+    let keys: Vec<&str> = q.key.iter().map(|c| c.name.as_str()).collect();
     let keys = keys.join(", ");
-    let reads: Vec<&str> = all.iter().map(|c| c.read.as_str()).collect();
+    let reads: Vec<&str> = q.all.iter().map(|c| q.read(c)).collect();
     let select = format!("SELECT {} FROM {name}", reads.join(", "));
     let ordered = format!(" ORDER BY {keys}");
-    let place = |wire: &str| {
-        let at = e.port.columns.iter().position(|c| c.wire == wire);
-        at.expect("a key column is a column of the row")
+    let row = || -> Vec<ResultColumn> {
+        (e.port.columns.iter())
+            .map(|f| ResultColumn {
+                name: f.wire.clone(),
+                ty: q.value_type(&f.wire),
+                nullable: f.nullable,
+            })
+            .collect()
     };
-    let by_id = |b: &mut Builder| -> String {
-        let same = key.iter().enumerate().map(|(i, k)| {
-            let c = of(&k.wire);
-            format!("{} = {}", c.name, b.bind(Param::Key(i), &c.write))
-        });
-        same.collect::<Vec<_>>().join(" AND ")
-    };
-    let still = |b: &mut Builder| -> String {
-        let Some(sum) = e.sum else {
-            return String::new();
-        };
-        let c = of(&sum.tag.wire);
-        if e.unread {
-            let any = b.bind(Param::From, text_of(dialect));
-            let at = b.bind(Param::From, &c.write);
-            format!(" AND ({any} IS NULL OR {} = {at})", c.name)
-        } else {
-            format!(" AND {} = {}", c.name, b.bind(Param::From, &c.write))
-        }
+    let by_id = |what: &str, lock: &str| {
+        let mut b = q.query();
+        let at = q.by_id(&mut b);
+        let sql = format!("{select} WHERE {at}{lock}");
+        b.done(named(what), Cardinality::Optional, sql, row())
     };
 
-    let mut b = new();
-    let at = by_id(&mut b);
-    let load = b.done(format!("{select} WHERE {at}{}", for_write(dialect)));
-    let read = (e.read && dialect == Dialect::Postgres).then(|| {
-        let mut b = new();
-        let at = by_id(&mut b);
-        b.done(format!("{select} WHERE {at}{}", for_read(dialect)))
-    });
+    let load = by_id("load", for_write(dialect));
+    let read = (e.read && dialect == Dialect::Postgres).then(|| by_id("read", for_read(dialect)));
     let hold = (e.hold && dialect == Dialect::Postgres).then(|| {
-        let mut b = new();
-        let at = by_id(&mut b);
-        b.done(format!(
-            "SELECT '1' FROM {name} WHERE {at}{}",
-            for_update(dialect)
-        ))
+        let mut b = q.query();
+        let at = q.by_id(&mut b);
+        let sql = format!("SELECT {one} FROM {name} WHERE {at}{}", for_update(dialect));
+        b.done(named("hold"), Cardinality::Optional, sql, vec![found()])
     });
+    let lock = (e.whole || !e.guarded.is_empty())
+        .then(|| lock_table(dialect, name))
+        .flatten()
+        .map(|sql| {
+            q.query()
+                .done(named("lock_table"), Cardinality::Exec, sql, Vec::new())
+        });
     let finders = (e.finders.iter())
         .map(|f| {
-            let mut b = new();
+            let mut b = q.query();
             let c = of(&f.wire);
-            let at = b.bind(Param::Value, &c.write);
-            let found = b.done(format!(
-                "{select} WHERE {} = {at}{ordered}{}",
+            let at = b.bind(QueryParam {
+                name: f.wire.clone(),
+                source: Source::Value,
+                ty: q.value_type(&f.wire),
+                nullable: false,
+            });
+            let sql = format!(
+                "{select} WHERE {} = {}{ordered}{}",
                 c.name,
+                q.write(c, &at),
                 for_read(dialect)
-            ));
-            let guarded = e.guarded.contains(&f.wire);
-            Statement {
-                before: guarded.then(|| lock_table(dialect, name)).flatten(),
-                ..found
-            }
+            );
+            let by = named(&format!("by_{}", f.wire));
+            b.done(by, Cardinality::Many, sql, row())
         })
         .collect();
 
-    let mut b = new();
-    let names: Vec<&str> = all.iter().map(|c| c.name.as_str()).collect();
-    let values: Vec<String> = (all.iter().enumerate())
-        .map(|(i, c)| b.bind(Param::Column(i), &c.write))
+    let mut b = q.query();
+    let names: Vec<&str> = q.all.iter().map(|c| c.name.as_str()).collect();
+    let values: Vec<String> = (q.all.iter().enumerate())
+        .map(|(i, c)| match q.column(&mut b, i) {
+            // A `SELECT` takes no type from the table it is inserted into.
+            at if e.delete && wire == Wire::Native && dialect == Dialect::Postgres => {
+                format!("{at}::{}", c.bare)
+            }
+            at => at,
+        })
         .collect();
     let values = values.join(", ");
     let entity = literal(&e.port.entity);
-    let buried = |b: &mut Builder| -> String {
+    let buried = |b: &mut QueryBuilder| -> String {
         let same: Vec<String> = (own_ids(own, key.len()).into_iter().enumerate())
             .map(|(i, column)| match key.get(i) {
                 Some(k) => {
-                    let write = text_of(dialect);
-                    format!(
-                        "{column} = {}",
-                        b.bind(Param::Column(place(&k.wire)), write)
-                    )
+                    let from = Source::Column(q.place(&k.wire));
+                    format!("{column} = {}", q.own_id(b, i, from))
                 }
                 None => format!("{column} = ''"),
             })
@@ -375,9 +579,9 @@ pub(super) fn statements(
         )
     };
     let reused = (e.delete && dialect == Dialect::Postgres).then(|| {
-        let mut b = new();
-        let buried = buried(&mut b);
-        b.done(format!("SELECT '1' {buried}"))
+        let mut b = q.query();
+        let sql = format!("SELECT {one} {}", buried(&mut b));
+        b.done(named("reused"), Cardinality::Optional, sql, vec![found()])
     });
     let source = if e.delete {
         let buried = buried(&mut b);
@@ -387,75 +591,110 @@ pub(super) fn statements(
     };
     let sequence = sequence(domain, tables, e).map(|(name, _)| name);
     let sequence = sequence.as_deref();
-    // An id the sequence did not give moves it on.
-    let returning = sequence.map_or("'1'".to_string(), |s| {
-        format!("(CASE WHEN {keys} > COALESCE(pg_sequence_last_value({s}::regclass), 0) THEN setval({s}, {keys}) END)::text")
-    });
-    let insert = b.done(format!(
-        "INSERT INTO {name} ({}) {source} ON CONFLICT ({keys}) DO NOTHING RETURNING {returning}",
-        names.join(", ")
-    ));
+    // An id the sequence did not give moves it on, and no other does: a `setval` on every insert
+    // would move it back where another call took an id since.
+    let (returning, returned) = match sequence {
+        None => (one.to_string(), found()),
+        Some(s) => {
+            let moved = format!("(CASE WHEN {keys} > COALESCE(pg_sequence_last_value({s}::regclass), 0) THEN setval({s}, {keys}) END)");
+            let moves = |ty, nullable| ResultColumn {
+                name: "moved".to_string(),
+                ty,
+                nullable,
+            };
+            match wire {
+                Wire::Text => (format!("{moved}::text"), moves(ValueType::Text, true)),
+                Wire::Native => (
+                    format!("{moved} IS NOT NULL AS moved"),
+                    moves(ValueType::Bool, false),
+                ),
+            }
+        }
+    };
+    let insert = b.done(
+        named("insert"),
+        Cardinality::Optional,
+        format!(
+            "INSERT INTO {name} ({}) {source} ON CONFLICT ({keys}) DO NOTHING RETURNING {returning}",
+            names.join(", ")
+        ),
+        vec![returned],
+    );
 
-    let mut b = new();
+    let mut b = q.query();
     let mut set: Vec<String> = Vec::new();
-    for (i, (field, c)) in e.port.columns.iter().zip(&all).enumerate() {
+    for (i, field) in e.port.columns.iter().enumerate() {
         if !key.iter().any(|k| k.wire == field.wire) {
-            set.push(format!(
-                "{} = {}",
-                c.name,
-                b.bind(Param::Column(i), &c.write)
-            ));
+            set.push(format!("{} = {}", q.all[i].name, q.column(&mut b, i)));
         }
     }
     if set.is_empty() {
-        let c = of(&key[0].wire);
-        set.push(format!("{0} = {0}", c.name));
+        set.push(format!("{0} = {0}", q.key[0].name));
     }
-    let same: Vec<String> = (key.iter())
-        .map(|k| {
-            let c = of(&k.wire);
-            let at = b.bind(Param::Column(place(&k.wire)), &c.write);
-            format!("{} = {at}", c.name)
-        })
+    let same: Vec<String> = (key.iter().zip(&q.key))
+        .map(|(k, c)| format!("{} = {}", c.name, q.column(&mut b, q.place(&k.wire))))
         .collect();
-    let guard = still(&mut b);
-    let update = b.done(format!(
-        "UPDATE {name} SET {} WHERE {}{guard} RETURNING '1'",
+    let sql = format!(
+        "UPDATE {name} SET {} WHERE {}{} RETURNING {one}",
         set.join(", "),
-        same.join(" AND ")
-    ));
-
-    let mut b = new();
-    let at = by_id(&mut b);
-    let guard = still(&mut b);
-    let delete = b.done(format!(
-        "DELETE FROM {name} WHERE {at}{guard} RETURNING '1'"
-    ));
-    let mut b = new();
+        same.join(" AND "),
+        q.still(&mut b)
+    );
+    let update = b.done(named("update"), Cardinality::Optional, sql, vec![found()]);
+    let mut b = q.query();
+    let at = q.by_id(&mut b);
+    let sql = format!(
+        "DELETE FROM {name} WHERE {at}{} RETURNING {one}",
+        q.still(&mut b)
+    );
+    let delete = b.done(named("delete"), Cardinality::Optional, sql, vec![found()]);
+    let mut b = q.query();
     let ids: Vec<String> = (0..own.deleted.unwrap_or(0))
         .map(|i| match key.get(i) {
-            Some(_) => b.bind(Param::Key(i), text_of(dialect)),
+            Some(_) => q.own_id(&mut b, i, Source::Key(i)),
             None => "''".to_string(),
         })
         .collect();
-    let bury = b.done(format!(
-        "INSERT INTO rdra_deleted (entity, {}) VALUES ({entity}, {})",
-        id_columns(own.deleted.unwrap_or(0)),
-        ids.join(", ")
-    ));
+    let bury = b.done(
+        named("bury"),
+        Cardinality::Exec,
+        format!(
+            "INSERT INTO rdra_deleted (entity, {}) VALUES ({entity}, {})",
+            id_columns(own.deleted.unwrap_or(0)),
+            ids.join(", ")
+        ),
+        Vec::new(),
+    );
+    let next = next_id(domain, dialect, name, q.key[0], sequence, e, wire);
+    let next_id = q.query().done(
+        named("next_id"),
+        Cardinality::One,
+        match wire {
+            Wire::Text => next,
+            Wire::Native => format!("{next} AS {}", q.key[0].name),
+        },
+        vec![ResultColumn {
+            name: key[0].wire.clone(),
+            ty: q.value_type(&key[0].wire),
+            nullable: false,
+        }],
+    );
 
     Statements {
         load,
         read,
         hold,
+        lock,
         finders,
-        all: Statement {
-            before: e.whole.then(|| lock_table(dialect, name)).flatten(),
-            ..new().done(format!("{select}{ordered}"))
-        },
+        all: q.query().done(
+            named("all"),
+            Cardinality::Many,
+            format!("{select}{ordered}"),
+            row(),
+        ),
         insert,
         reused,
-        next_id: next_id(domain, dialect, name, of(&key[0].wire), sequence, e),
+        next_id,
         update,
         delete,
         bury,
@@ -468,10 +707,11 @@ fn own_ids(own: &Own, key: usize) -> Vec<String> {
         .collect()
 }
 
-fn text_of(dialect: Dialect) -> &'static str {
-    match dialect {
-        Dialect::Postgres => "{}::text",
-        Dialect::Sqlite => "{}",
+/// The parameter `{}` as a value of the stores' own tables, whose columns are texts.
+fn own_text(dialect: Dialect, wire: Wire) -> &'static str {
+    match (dialect, wire) {
+        (Dialect::Postgres, Wire::Text) => "{}::text",
+        _ => "{}",
     }
 }
 
@@ -524,11 +764,16 @@ fn next_id(
     column: &StoreColumn,
     sequence: Option<&str>,
     e: &EntityStore<'_>,
+    wire: Wire,
 ) -> String {
-    if let Some(sequence) = sequence {
-        return format!("SELECT nextval({sequence})::text");
-    }
     let int = domain.id_repr(&e.port.key.ty) == Scalar::Int;
+    let ty = match wire {
+        Wire::Native if int => column.bare.as_str(),
+        _ => "TEXT",
+    };
+    if let Some(sequence) = sequence {
+        return format!("SELECT nextval({sequence})::{}", ty.to_lowercase());
+    }
     if !int && column.length.is_none_or(|n| n >= 36) {
         return match dialect {
             Dialect::Postgres => "SELECT gen_random_uuid()::text".to_string(),
@@ -563,7 +808,7 @@ fn next_id(
         (many, Dialect::Postgres) => format!("greatest({})", many.join(", ")),
         (many, Dialect::Sqlite) => format!("max({})", many.join(", ")),
     };
-    format!("SELECT CAST({next} AS TEXT)")
+    format!("SELECT CAST({next} AS {ty})")
 }
 
 /// The tables of the tests, one statement each: no rule but the primary key, since the tests

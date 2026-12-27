@@ -68,6 +68,10 @@
 
 ### Changed
 
+- The reads at the end of `export --kind sql` name every column instead of `SELECT *`, and a read
+  with `.page(cursor)` is two statements, the first page and the page after a row, instead of one
+  whose parameters the first page could not give. Over a sort column that is `@null`, the next
+  page goes on after a row that holds a null; it left out every row still to come.
 - Generated TypeScript (`codegen --lang ts`) reduces user-defined type guards and tightens
   immutability without changing the v6 covered-types contract:
   - Row parsers (`parse<Entity>Row`) use built-in TypeScript narrowing (`typeof value !== "object" || value === null` and `"col" in value ? value["col"] : undefined`) instead of a `$isObject` type-predicate helper.

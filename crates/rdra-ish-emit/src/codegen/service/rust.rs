@@ -278,25 +278,11 @@ impl Cx<'_> {
     /// The methods of the store of `e`.
     pub(super) fn store_members(&self, e: &EntityStore<'_>) -> Vec<Member> {
         let (id, row, noun) = (&e.port.key.ty, &e.port.ty, noun(&e.port.entity));
-        let from = e.sum.map(|sum| {
-            let ty = tag_enum(sum);
-            (
-                "from",
-                if e.unread {
-                    format!("{OPTION}<{ty}>")
-                } else {
-                    ty.to_string()
-                },
-            )
-        });
+        let from = e.sum.map(|sum| ("from", tag_enum(sum).to_string()));
         let with_from = |first: (&'static str, String)| -> Vec<(&'static str, String)> {
             std::iter::once(first).chain(from.clone()).collect()
         };
         let still = match e.sum {
-            Some(sum) if e.unread => format!(
-                "where its `{}` is still `from` (any, when `from` is `None`)",
-                sum.tag.wire
-            ),
             Some(sum) => format!("where its `{}` is still `from`", sum.tag.wire),
             None => "where there is one".to_string(),
         };
@@ -460,10 +446,6 @@ impl Cx<'_> {
             let (case, noun) = (e.domain_type().unwrap_or(&e.port.ty), noun(&e.port.entity));
             let from = |write: String| {
                 match e.sum {
-                Some(sum) if e.unread => format!(
-                    "{{\n                let from = match expected {{\n                    ExpectedSource::In {{ value, .. }} => value.parse::<{}>().ok(),\n                    _ => {OPTION}::None,\n                }};\n                {write}\n            }}",
-                    tag_enum(sum)
-                ),
                 Some(sum) => format!(
                     "match value.parse::<{}>() {{\n                {RESULT}::Ok(from) => {write},\n                {RESULT}::Err(_) => {RESULT}::Ok(false),\n            }}",
                     tag_enum(sum)
@@ -472,7 +454,6 @@ impl Cx<'_> {
             }
             };
             let expected = match e.sum {
-                Some(_) if e.unread => "expected",
                 Some(_) => "expected: ExpectedSource::In { value, .. }",
                 None => "",
             };
@@ -1534,17 +1515,10 @@ impl Cx<'_> {
             }
             let body = match e.sum {
                 None => format!("tx.{name}_{noun}({arg})AWAIT"),
-                Some(sum) => {
-                    let from = if e.unread {
-                        format!("{OPTION}::Some(from)")
-                    } else {
-                        "from".to_string()
-                    };
-                    format!(
-                        "match from.parse::<{}>() {{\n            {RESULT}::Ok(from) => tx.{name}_{noun}({arg}, {from})AWAIT,\n            {RESULT}::Err(_) => {RESULT}::Ok(false),\n        }}",
-                        tag_enum(sum)
-                    )
-                }
+                Some(sum) => format!(
+                    "match from.parse::<{}>() {{\n            {RESULT}::Ok(from) => tx.{name}_{noun}({arg}, from)AWAIT,\n            {RESULT}::Err(_) => {RESULT}::Ok(false),\n        }}",
+                    tag_enum(sum)
+                ),
             };
             let from = if e.sum.is_some() { "from" } else { "_" };
             out.push_str(&method(

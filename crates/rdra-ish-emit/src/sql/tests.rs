@@ -298,21 +298,63 @@ reads(CountOrders, Order).by(status).count()
 "#;
 
 /// The indexes the reads want close the script as comments, then each read as a `SELECT`
-/// over live rows, its keyset continuing after the last row of the previous page.
+/// over live rows. A cursor takes two: its first page, and the page after a row.
 #[test]
 fn declared_reads_become_suggested_indexes_and_selects() {
     let out = sql(READS, Dialect::Postgres);
     for line in [
         "-- CREATE INDEX \"orders_status_created_at_id_idx\" ON \"orders\" (\"status\", \"created_at\" DESC, \"id\" DESC); -- ListOrders, CountOrders",
         "-- CREATE INDEX \"orders_amount_created_at_idx\" ON \"orders\" (\"amount\", \"created_at\" DESC); -- ListOrders",
-        "-- ListOrders reads Order:",
-        "--   SELECT * FROM \"orders\" WHERE \"status\" = $1 AND \"deleted_at\" IS NULL AND (\"created_at\", \"id\") < ($2, $3) ORDER BY \"created_at\" DESC, \"id\" DESC LIMIT $4;",
-        "--   SELECT * FROM \"orders\" WHERE \"deleted_at\" IS NULL ORDER BY \"amount\", \"created_at\" DESC LIMIT $1 OFFSET $2;",
-        "--   SELECT count(*) FROM \"orders\" WHERE \"status\" = $1 AND \"deleted_at\" IS NULL;",
+        "-- ListOrders reads Order, the first page:\n--   SELECT \"id\", \"status\", \"amount\", \"created_at\", \"deleted_at\" FROM \"orders\" WHERE \"status\" = $1 AND \"deleted_at\" IS NULL ORDER BY \"created_at\" DESC, \"id\" DESC LIMIT $2;",
+        "-- ListOrders reads Order, the page after a row:\n--   SELECT \"id\", \"status\", \"amount\", \"created_at\", \"deleted_at\" FROM \"orders\" WHERE \"status\" = $1 AND \"deleted_at\" IS NULL AND (\"created_at\", \"id\") < ($2, $3) ORDER BY \"created_at\" DESC, \"id\" DESC LIMIT $4;",
+        "--   SELECT \"id\", \"status\", \"amount\", \"created_at\", \"deleted_at\" FROM \"orders\" WHERE \"deleted_at\" IS NULL ORDER BY \"amount\", \"created_at\" DESC LIMIT $1 OFFSET $2;",
+        "--   SELECT count(*) AS count FROM \"orders\" WHERE \"status\" = $1 AND \"deleted_at\" IS NULL;",
     ] {
         assert!(out.contains(line), "missing {line}\n{out}");
     }
     assert!(!sql(SHOP, Dialect::Postgres).contains("Reads the model declares"));
+}
+
+/// The declared reads as typed queries: a name each, the parameters in the order of their
+/// placeholders, and the column of the model that each value belongs to.
+#[test]
+fn declared_reads_are_typed_queries() {
+    let model = model_from(READS);
+    let column = |c: &str| ValueType::column("Order", c);
+    let params = |q: &TypedQuery| -> Vec<(String, ValueType)> {
+        (q.params.iter())
+            .map(|p| (p.name.clone(), p.ty.clone()))
+            .collect()
+    };
+    let queries = read_queries(&model, Dialect::Postgres);
+    let names: Vec<&str> = queries.iter().map(|q| q.name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "list_orders_order_first",
+            "list_orders_order_after",
+            "list_orders_order",
+            "count_orders_order"
+        ]
+    );
+    let of = |name: &str, ty| (name.to_string(), ty);
+    assert_eq!(
+        params(&queries[1]),
+        [
+            of("status", column("status")),
+            of("after_created_at", column("created_at")),
+            of("after_id", column("id")),
+            of("limit", ValueType::Count),
+        ]
+    );
+    assert_eq!(queries[1].cardinality, Cardinality::Many);
+    let deleted_at = queries[1].result.last().unwrap();
+    assert_eq!(
+        (&deleted_at.ty, deleted_at.nullable),
+        (&column("deleted_at"), true)
+    );
+    assert_eq!(queries[3].cardinality, Cardinality::One);
+    assert_eq!(queries[3].result[0].ty, ValueType::Count);
 }
 
 /// A sort column that `.by` compares is constant, so a cursor pages by what is left: the
@@ -330,14 +372,14 @@ fn a_cursor_sorted_by_a_compared_column_pages_by_the_primary_key() {
     let paged = read("status");
     for line in [
         "-- CREATE INDEX \"Order_status_id_idx\" ON \"Order\" (\"status\", \"id\" DESC); -- List",
-        "--   SELECT * FROM \"Order\" WHERE \"status\" = $1 AND \"id\" < $2 ORDER BY \"id\" DESC LIMIT $3;",
+        "--   SELECT \"id\", \"status\" FROM \"Order\" WHERE \"status\" = $1 AND \"id\" < $2 ORDER BY \"id\" DESC LIMIT $3;",
     ] {
         assert!(paged.contains(line), "missing {line}\n{paged}");
     }
     let one_row = read("status, id");
     assert!(
         one_row.contains(
-            "--   SELECT * FROM \"Order\" WHERE \"status\" = $1 AND \"id\" = $2 LIMIT $3;"
+            "--   SELECT \"id\", \"status\" FROM \"Order\" WHERE \"status\" = $1 AND \"id\" = $2 LIMIT $3;"
         ),
         "{one_row}"
     );
@@ -464,8 +506,8 @@ reads(Held, Order).where(status == held).order(id)
     for line in [
         "-- CREATE INDEX \"Order_shop_paid_at_where_status_idx\" ON \"Order\" (\"shop\", \"paid_at\") WHERE \"status\" = 'paid'; -- Sales",
         "-- CREATE INDEX \"Order_id_where_status_gone_at_idx\" ON \"Order\" (\"id\") WHERE \"status\" = 'open' AND \"gone_at\" IS NULL; -- Open",
-        "--   SELECT sum(\"total\") FROM \"Order\" WHERE \"shop\" = $1 AND \"status\" = 'paid' AND \"paid_at\" >= $2 AND \"paid_at\" < $3 AND \"gone_at\" IS NULL;",
-        "--   SELECT * FROM \"Order\" WHERE \"status\" = 'open' AND \"gone_at\" IS NULL AND \"id\" > $1 ORDER BY \"id\" LIMIT $2;",
+        "--   SELECT sum(\"total\") AS sum FROM \"Order\" WHERE \"shop\" = $1 AND \"status\" = 'paid' AND \"paid_at\" >= $2 AND \"paid_at\" < $3 AND \"gone_at\" IS NULL;",
+        "--   SELECT \"id\", \"shop\", \"status\", \"total\", \"paid_at\", \"gone_at\" FROM \"Order\" WHERE \"status\" = 'open' AND \"gone_at\" IS NULL AND \"id\" > $1 ORDER BY \"id\" LIMIT $2;",
     ] {
         assert!(out.contains(line), "missing {line}\n{out}");
     }
@@ -613,4 +655,193 @@ fn ranges_that_stay_apart_are_an_exclusion_constraint() {
     ] {
         assert!(pg.contains(want), "{want}\n{pg}");
     }
+}
+
+/// Parameters within one typed query never share a name, even when an entity column carries a
+/// synthetic parameter name such as `limit`, `offset`, `after_<col>`, `<range>_from`, `id_1`, or
+/// `from_<tag>`.
+#[test]
+fn typed_query_parameters_disambiguate_colliding_names() {
+    use std::collections::BTreeSet;
+
+    let src = r#"
+entity Item "Item" {
+  id_1: Int @pk
+  status: Enum(open, closed) @default(open)
+  from_status: String
+  limit: Int
+  offset: Int
+  after_id_1: Int
+  sold_at_from: DateTime
+  sold_at: DateTime
+}
+usecase Add "add"
+usecase Close "close"
+usecase Drop "drop"
+usecase Browse "browse"
+creates(Add, Item)
+transitions(Close, Item.status, open -> closed)
+deletes(Drop, Item)
+reads(Browse, Item).by(limit, offset).order(id_1).page(offset)
+reads(Browse, Item).by(after_id_1, sold_at_from, limit).range(sold_at).order(id_1).page(cursor)
+"#;
+    let model = model_from(src);
+
+    let reads = read_queries(&model, Dialect::Postgres);
+    let offset_read = &reads[0];
+    let offset_names: Vec<&str> = offset_read.params.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(offset_names, ["limit", "offset", "limit_2", "offset_2"]);
+
+    let cursor_after = &reads[2];
+    let cursor_names: Vec<&str> = cursor_after
+        .params
+        .iter()
+        .map(|p| p.name.as_str())
+        .collect();
+    assert_eq!(
+        cursor_names,
+        [
+            "after_id_1",
+            "sold_at_from",
+            "limit",
+            "sold_at_from_2",
+            "sold_at_to",
+            "after_id_1_2",
+            "limit_2",
+        ]
+    );
+
+    let domain = crate::codegen::build_with(
+        &model,
+        Some(&rdra_ish_core::lifecycle::CheckRun::DEFAULT),
+        true,
+        &|_| None,
+    )
+    .unwrap();
+    let tables = StoreTables::new(&model, Dialect::Postgres).unwrap();
+    let (_, store) = crate::codegen::skeleton::store_queries(&domain, &tables, Wire::Native);
+    for q in &store {
+        let unique: BTreeSet<&str> = q.params.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(
+            unique.len(),
+            q.params.len(),
+            "{}: duplicate params {:?}",
+            q.name,
+            q.params
+        );
+    }
+    let insert = store.iter().find(|q| q.name == "item_insert").unwrap();
+    let insert_names: Vec<&str> = insert.params.iter().map(|p| p.name.as_str()).collect();
+    assert!(insert_names.contains(&"id_1") && insert_names.contains(&"id_1_2"));
+    let update = store.iter().find(|q| q.name == "item_update").unwrap();
+    let update_names: Vec<&str> = update.params.iter().map(|p| p.name.as_str()).collect();
+    assert!(update_names.contains(&"from_status") && update_names.contains(&"from_status_2"));
+}
+
+/// A sort column that can be null is compared so that a null has its place, which is not the same
+/// in the two dialects, and its parameter can be null.
+#[test]
+fn a_cursor_compares_a_nullable_column_with_its_nulls() {
+    let src = "entity Task \"Task\" {\n  id: Int @pk\n  due: Date @null\n}\nusecase U \"u\"\nreads(U, Task).order(due.desc).page(cursor)\n";
+    for (dialect, want) in [
+        (
+            Dialect::Postgres,
+            "((\"due\" < $1 OR \"due\" IS NOT NULL AND $1 IS NULL) OR \"due\" IS NOT DISTINCT FROM $1 AND \"id\" < $2)",
+        ),
+        (
+            Dialect::Sqlite,
+            "((\"due\" < ?1 OR \"due\" IS NULL AND ?1 IS NOT NULL) OR \"due\" IS ?1 AND \"id\" < ?2)",
+        ),
+    ] {
+        let after = &read_queries(&model_from(src), dialect)[1];
+        assert!(after.sql.contains(want), "{}", after.sql);
+        let nullable: Vec<bool> = after.params.iter().map(|p| p.nullable).collect();
+        assert_eq!(nullable, [true, false, false]);
+    }
+}
+
+/// An entity whose name reads like a table of the stores' own shares no query name with it.
+#[test]
+fn an_entity_named_like_the_event_table_keeps_the_query_names_apart() {
+    let src = r#"
+entity RdraEvent "e" {
+  id: Int @pk
+  st: Enum(open, done) @default(open)
+}
+event Opened "opened"
+usecase Add "add"
+usecase Finish "finish"
+creates(Add, RdraEvent)
+raises(Add, Opened)
+triggers(Opened, Finish)
+transitions(Finish, RdraEvent.st, open -> done)
+"#;
+    let model = model_from(src);
+    let check = rdra_ish_core::lifecycle::CheckRun::DEFAULT;
+    let domain = crate::codegen::build_with(&model, Some(&check), true, &|_| None).unwrap();
+    let tables = StoreTables::new(&model, Dialect::Postgres).unwrap();
+    let (_, store) = crate::codegen::skeleton::store_queries(&domain, &tables, Wire::Native);
+    let mut names: Vec<&str> = store.iter().map(|q| q.name.as_str()).collect();
+    assert!(names.contains(&"rdra_event_insert") && names.contains(&"rdra_event_insert_2"));
+    names.sort_unstable();
+    names.dedup();
+    assert_eq!(names.len(), store.len());
+}
+
+/// Under `Wire::Text`, every parameter and result column of the store queries crosses the driver
+/// as `ValueType::Text`, matching the casts in the SQL; under `Wire::Native`, entity values carry
+/// their column types.
+#[test]
+fn store_queries_report_wire_types_for_text_and_native() {
+    let src = r#"
+entity Order "Order" {
+  id: Int @pk @generated(identity)
+  status: Enum(open, paid) @default(open)
+  total: Int
+}
+usecase Place "place"
+usecase Pay "pay"
+creates(Place, Order)
+transitions(Pay, Order.status, open -> paid)
+"#;
+    let model = model_from(src);
+    let domain = crate::codegen::build_with(
+        &model,
+        Some(&rdra_ish_core::lifecycle::CheckRun::DEFAULT),
+        true,
+        &|_| None,
+    )
+    .unwrap();
+    let tables = StoreTables::new(&model, Dialect::Postgres).unwrap();
+
+    let (_, text_queries) = crate::codegen::skeleton::store_queries(&domain, &tables, Wire::Text);
+    assert!(!text_queries.is_empty());
+    for q in &text_queries {
+        assert!(
+            q.params.iter().all(|p| p.ty == ValueType::Text),
+            "{}: non-text param under Wire::Text: {:?}",
+            q.name,
+            q.params
+        );
+        assert!(
+            q.result.iter().all(|c| c.ty == ValueType::Text),
+            "{}: non-text result under Wire::Text: {:?}",
+            q.name,
+            q.result
+        );
+    }
+
+    let (_, native_queries) =
+        crate::codegen::skeleton::store_queries(&domain, &tables, Wire::Native);
+    let load = native_queries
+        .iter()
+        .find(|q| q.name == "order_load")
+        .unwrap();
+    assert_eq!(load.params[0].ty, ValueType::column("Order", "id"));
+    assert_eq!(load.result[0].ty, ValueType::column("Order", "id"));
+    let insert = native_queries
+        .iter()
+        .find(|q| q.name == "order_insert")
+        .unwrap();
+    assert_eq!(insert.result[0].ty, ValueType::Bool);
 }
