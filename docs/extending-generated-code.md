@@ -73,7 +73,10 @@ export function validateCreateOrderRequest(value: CreateOrderRequest): readonly 
 // src/api/create_order_request_validator.rs
 pub(super) fn validate(value: &CreateOrderRequest) -> Result<(), DtoError> {
     match &value.note {
-        Some(note) if note.contains("http") => Err(DtoError { field: "note", reason: "holds a link" }),
+        Some(note) if note.contains("http") => Err(DtoError {
+            field: "note",
+            reason: "holds a link",
+        }),
         _ => Ok(()),
     }
 }
@@ -91,7 +94,11 @@ func validateCreateOrderRequest(value CreateOrderRequest) []DtoError {
 
 - The generated reader calls it, so no handler can forget to: `parse`, `parseJson`, a framework that
   takes a Standard Schema, `serde`, and `encoding/json` all go through it.
-- It runs last. Every field has its type, and every check of the model holds.
+- It runs last. Every field has its type, and each `@check` that the reader makes holds. `check` warns of one that
+  no reader makes, such as a comparison with `now` (`DtoCheckNotRead`): that rule goes in the use case.
+- An API with several request bodies takes the first DTO that accepts the value. A value one validator refuses can
+  still be read as the next DTO, so name each DTO that the rule is for. When none accepts it, the error says only that
+  it is none of them.
 - It judges the value and does not change it. Trim or normalize text in the use case.
 - It reads no database, no clock and no caller. A rule such as "this address is not taken" is out of date
   by the time the use case runs: put it in the model as `@unique`, or in the use case.
@@ -111,7 +118,8 @@ loaded:
 
 - **The values function**, where the model leaves a value open. Return the values, or an error of your
   own to refuse the call.
-- **`allow`**, where it leaves none. Pass it to `execute<UseCase>`.
+- **`allow`**, where it leaves none. Pass it last to `execute<UseCase>`, which in Rust is
+  `execute_<use_case>_if`.
 
 Both see the rows as they are locked, so what you decide on is still true at the commit. A check in the
 handler, before `execute<UseCase>`, reads another transaction's rows.
@@ -120,7 +128,8 @@ handler, before `execute<UseCase>`, reads another transaction's rows.
   of `check --code` calls a values function: one that computes a wrong total passes.
 - Cause no effect outside the database there. The transaction can still fail, and in TypeScript and Go
   `transaction` can run the function again after a deadlock.
-- An error of your own is a new variant of the call's error type, so the handler has to map it.
+- An error of your own reaches the handler, which has to map it to an answer. In TypeScript and Rust it is part of
+  the call's error type. In Go the call returns an `error`, and no compiler shows a case that you forgot.
 
 ## Act outside the transaction
 
@@ -134,23 +143,30 @@ handler, before `execute<UseCase>`, reads another transaction's rows.
 
 ## Observe and tune
 
-`db` is yours, and `Db` is an interface, so a wrapper adds to every use case at once:
+In TypeScript and Go, `Db` is an interface with one method, `transaction`, so a wrapper adds to every use case at
+once. A database that fails makes `transaction` throw (TypeScript) or return an error (Go), so count that too:
 
 ```ts
 const timed = <E>(db: Db<E>, seen: (ms: number, ok: boolean) => void): Db<E> => ({
   transaction: async (body) => {
     const start = performance.now();
-    const out = await db.transaction(body);
-    seen(performance.now() - start, out.ok);
-    return out;
+    let ok = false;
+    try {
+      const out = await db.transaction(body);
+      ok = out.ok;
+      return out;
+    } finally {
+      seen(performance.now() - start, ok);
+    }
   },
 });
 ```
 
 - To name the use case in a log or a trace, wrap the call of `execute<UseCase>`: `Db` does not know
-  which one runs.
+  which one runs. In Rust do this for timing as well: `Db` has only `begin`, which ends before the work starts.
 - To add to one store, such as a line in an audit log, wrap the stores that `transaction` hands to its
-  body: `body({ ...stores, order: { ...stores.order, update } })`. `stores` itself is generated.
+  body: `body({ ...stores, order: { ...stores.order, update } })`. `stores` itself is generated. In Rust the
+  transaction is the stores, so a wrapper is a `Tx` of its own that implements each store trait.
 - A column the model does not have, such as `updated_at`, belongs to the database: give it a default or a
   trigger in your migration. The generated statements name their columns and leave it alone.
 - An index or a constraint that the model cannot state goes in your migration too. A write that breaks
@@ -175,7 +191,7 @@ The rest is yours. Go through this list, and keep what you find as tests of the 
 7. **Migrations.** `export --kind sql` writes the schema of the model as it is now. How to get there from
    the tables you have, and what to do with their rows, is yours. An old row that breaks a new rule is
    refused when it is loaded.
-8. **Personal data.** Search for `expose`, and for logs of a row (TypeScript prints its values).
+8. **Personal data.** Search for `expose` (`Expose` in Go), and for logs of a row (TypeScript prints its values).
 9. **CI.** Run `check --code` on every change, and `check --code=run` against a test database.
 
 ## When the model changes

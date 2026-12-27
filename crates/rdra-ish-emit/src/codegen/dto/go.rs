@@ -679,7 +679,8 @@ fn print_dto(dto: &DtoDecl, domain: &str, out: &mut String) {
         let validated = match dto.validated {
             false => String::new(),
             true => format!(
-                "\tfor _, err := range {}(read) {{\n\t\terrs = append(errs, &err)\n\t}}\n\tif len(errs) > 0 {{\n\t\treturn errors.Join(errs...)\n\t}}\n",
+                "\t// In {}.go.\n\tfor _, err := range {}(read) {{\n\t\terrs = append(errs, &err)\n\t}}\n\tif len(errs) > 0 {{\n\t\treturn errors.Join(errs...)\n\t}}\n",
+                validators::stem(dto),
                 validators::function(dto)
             ),
         };

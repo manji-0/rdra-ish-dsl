@@ -357,3 +357,61 @@ fn validate_says_what_it_cannot_serve() {
     assert_eq!(code, Some(1), "{stderr}");
     assert!(stderr.contains("`validate` without `dto`"), "{stderr}");
 }
+
+/// Two DTOs with one file name between them, and a DTOs' file with a validator's. No tool runs.
+#[test]
+fn a_validator_has_a_file_of_its_own() {
+    for lang in [&TS, &RUST, &GO] {
+        let dir = project(lang, "names");
+        let refused = |why: &str| {
+            let (code, _, stderr) = rdra(&dir, &["codegen", "model", "--code"]);
+            assert_eq!(code, Some(1), "{stderr}");
+            assert!(stderr.contains(why), "{stderr}");
+        };
+        let model =
+            format!("{MODEL}dto ABc \"A\" {{\n  n: Int\n}}\ndto Abc \"A\" {{\n  n: Int\n}}\n");
+        std::fs::write(dir.join("model/shop.rdra"), model).unwrap();
+        table(&dir, lang, "validate = [\"ABc\", \"Abc\"]");
+        refused("abc_validator");
+
+        table(&dir, lang, "validate = [\"Ack\"]");
+        let path = dir.join("model/rdra.toml");
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, text.replace("api/dto.", "api/ack_validator.")).unwrap();
+        refused("the file of the DTOs");
+    }
+}
+
+/// A validator of another model's DTO, in the directory both keep theirs in, is not left over.
+/// No tool runs.
+#[test]
+fn check_leaves_the_validators_of_another_model() {
+    for lang in [&TS, &RUST, &GO] {
+        let dir = project(lang, "two-models");
+        table(&dir, lang, "validate = [\"CreateOrderRequest\"]");
+        std::fs::create_dir_all(dir.join("other")).unwrap();
+        let model = "entity Item \"Item\" {\n  id: Int @pk\n}\ndto Request \"R\" {\n  n: Int\n}\n";
+        std::fs::write(dir.join("other/other.rdra"), model).unwrap();
+        let other = |validate: &str| {
+            let table = (lang.table)
+                .replace("domain.", "other.")
+                .replace("dto.", "other_dto.")
+                .replace("../domain/", "../other_domain/");
+            let text = format!("[model]\nname = \"other\"\n\n{table}{validate}\n");
+            std::fs::write(dir.join("other/rdra.toml"), text).unwrap();
+            let (code, _, stderr) = rdra(&dir, &["codegen", "other", "--code"]);
+            assert_eq!(code, Some(0), "{stderr}");
+        };
+        let left_over = |model: &str| {
+            let (_, _, stderr) = rdra(&dir, &["check", model, "--code"]);
+            stderr.contains("CodeSkeletonLeftOver")
+        };
+        let (code, _, stderr) = rdra(&dir, &["codegen", "model", "--code"]);
+        assert_eq!(code, Some(0), "{stderr}");
+        other("validate = [\"Request\"]");
+        assert!(!left_over("model") && !left_over("other"), "{}", lang.name);
+        // `request_validator` is the end of the other's name too.
+        other("");
+        assert!(left_over("other"), "{}", lang.name);
+    }
+}

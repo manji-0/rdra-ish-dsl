@@ -142,6 +142,8 @@ The table names each DTO, since most need no validator. The file is one that `co
 [skeletons](./codegen-skeletons.md#the-choices) are, and is beside the DTOs' file because Go needs it in the package.
 
 - It is called last, on the DTO and not on its JSON, so it repeats no check and sees a marked value only by `expose`.
+- A union of bodies still takes the first DTO that accepts the value, so a refusal by a validator, like one by a
+  `@check`, passes the value to the next DTO.
 - It returns the errors the reader returns. It is not `async` and gets no context: a rule on a row has to run in
   the transaction of the use case. It changes no value, so what is written is what was read.
 - `Wire`, `encode` and `Serialize` do not call it, as they check nothing.

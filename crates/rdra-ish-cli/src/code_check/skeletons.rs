@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 use rdra_ish_core::project::{CodeTarget, Manifest, StoreKind};
-use rdra_ish_emit::codegen::dto::{DtoBinding, GO_VERSION};
+use rdra_ish_emit::codegen::dto::{calls, is_validator, DtoBinding, GO_VERSION};
 use rdra_ish_emit::codegen::skeleton::{
     skeletons, unwritten_mark, Skeleton, SkeletonBinding, HEADER, SQL_HEADER,
 };
@@ -210,10 +210,12 @@ pub(crate) fn dto_binding(
     package: &str,
 ) -> Result<DtoBinding> {
     let dir = |p: &Path| p.parent().map(Path::to_path_buf).unwrap_or_default();
+    let stem = (dto.file_stem().unwrap_or_default().to_string_lossy()).into_owned();
     match lang {
         Lang::TypeScript => Ok(DtoBinding {
             domain: super::ts::specifier(&dir(dto), domain),
             package: super::ts::specifier(&dir(dto), dto),
+            stem,
             ..DtoBinding::default()
         }),
         Lang::Rust => {
@@ -225,7 +227,8 @@ pub(crate) fn dto_binding(
             match (inner(dto), inner(domain)) {
                 (Some((a, _)), Some((b, module))) if a == b => Ok(DtoBinding {
                     domain: module,
-                    package: (dto.file_stem().unwrap_or_default().to_string_lossy()).into_owned(),
+                    package: stem.clone(),
+                    stem,
                     ..DtoBinding::default()
                 }),
                 _ => bail!("{table}: `dto` and `domain` are modules of one crate, under its src"),
@@ -255,6 +258,7 @@ pub(crate) fn dto_binding(
                 domain_package: package.to_string(),
                 domain: import,
                 package: own,
+                stem,
             })
         }
     }
@@ -455,23 +459,38 @@ pub(super) fn check(t: &Target<'_>, deny_incomplete: bool) -> Result<Vec<CodeDia
         Lang::Rust => "rs",
         Lang::Go => "go",
     };
+    let skeletons = t.target.skeletons.as_deref();
+    let skeletons = skeletons.map(|dir| normalize(&t.path(dir)));
     for dir in &dirs {
         let Ok(entries) = std::fs::read_dir(dir) else {
             continue;
         };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let known = (files.iter()).any(|(p, _)| normalize(&t.path(p)) == path);
+        let paths: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+        // Another model can keep its DTOs, and so its validators, in the same directory.
+        let called = |file: &Path| {
+            let stem = file.file_stem().unwrap_or_default().to_string_lossy();
+            (paths.iter().filter(|p| *p != file))
+                .filter(|p| p.extension() == file.extension() && !by_hand(p))
+                .any(|p| std::fs::read_to_string(p).is_ok_and(|text| calls(&text, &stem)))
+        };
+        for path in &paths {
+            let known = (files.iter()).any(|(p, _)| normalize(&t.path(p)) == *path);
             // Tables of two languages can share a directory.
             let ours = path.extension().is_some_and(|e| e == ext);
             if known || !ours || !path.is_file() {
                 continue;
             }
-            let first = std::fs::read_to_string(&path).ok();
+            let first = std::fs::read_to_string(path).ok();
             let first = first.as_deref().and_then(|text| text.lines().next());
             if let Some((_, about)) = first.and_then(|l| l.split_once(HEADER)) {
                 let about = about.split(':').next().unwrap_or(about);
-                left_over.push(format!("{} ({about})", shown(&path)));
+                let left = match is_validator(about) {
+                    true => !called(path),
+                    false => skeletons.as_ref() == Some(dir),
+                };
+                if left {
+                    left_over.push(format!("{} ({about})", shown(path)));
+                }
             }
         }
     }
