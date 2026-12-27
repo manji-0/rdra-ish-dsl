@@ -81,13 +81,10 @@ pub(super) fn case(
     let near = plan.near(&base);
     let asked = plan.asked(&base, &near)?;
     let mut rows = Vec::new();
-    for likes in near {
+    for likes in near.into_iter().chain(plan.sorted(&base, &asked)) {
         likes
             .into_iter()
             .find(|row| plan.add(&mut rows, row, &asked));
-    }
-    for row in plan.sorted(&base, &asked) {
-        plan.add(&mut rows, &row, &asked);
     }
     Some(plan.case(&rows, asked))
 }
@@ -269,7 +266,7 @@ impl Plan<'_> {
                 true if (n + at) % 4 == 3 => NULL.to_string(),
                 _ if self.is_unique(at) && self.few(at).is_none() => {
                     // Not in one order in two columns.
-                    self.value(at, (n * [37, 53, 71, 19][at % 4] + 3) % 101)
+                    self.value(at, (n * [37, 53, 71, 19, 83, 29, 61, 43][at % 8] + 3) % 101)
                 }
                 _ => self.value(at, (n + at) % 7),
             })
@@ -414,12 +411,23 @@ impl Plan<'_> {
         })
     }
 
-    /// Rows that are read as `base` is and differ in the columns of the sort.
-    fn sorted(&self, base: &Row, asked: &Asked) -> Vec<Row> {
+    /// Rows that are read as `base` is and differ in the columns of the sort. Any row of a list does.
+    fn sorted(&self, base: &Row, asked: &Asked) -> Vec<Vec<Row>> {
         let filters = self.filters();
+        // Whether no two rows that are read hold one value in the column.
+        let is_alone = |at: usize| {
+            let sorted = |c: &String| self.read.asks.order.iter().any(|k| k.column == *c);
+            let told = |c: &String| self.at(c) == at || filters.contains(&self.at(c)) && !sorted(c);
+            let uniques = &self.read.asks.uniques;
+            let of = |u: &&Unique| u.columns.contains(&self.columns[at].wire);
+            uniques
+                .iter()
+                .filter(of)
+                .any(|u| u.columns.iter().all(told))
+        };
         let order = self.read.asks.order.iter().map(|k| &k.column);
         let of_sort: Vec<(usize, Vec<String>)> = (self.sources(order).into_iter())
-            .filter(|at| !self.is_unique(*at) || self.few(*at).is_some())
+            .filter(|at| !self.is_key(*at) && (!is_alone(*at) || self.few(*at).is_some()))
             .map(|at| {
                 let values = if filters.contains(&at) {
                     let mut found = self.candidates(at);
@@ -494,18 +502,31 @@ impl Plan<'_> {
             })
             .collect::<Vec<Row>>();
         if self.read.asks.key.len() < 2 {
-            return rows;
+            return rows.into_iter().map(|row| vec![row]).collect();
         }
         // Rows whose keys differ in one of their columns alone, with one sort and with others.
         let keys = (0..self.columns.len()).filter(|at| self.is_key(*at) && !filters.contains(at));
         let keys: Vec<usize> = keys.collect();
+        let uniques = (0..self.columns.len())
+            .filter(|at| self.is_unique(*at) && !keys.contains(at) && !filters.contains(at));
+        let uniques: Vec<usize> = uniques.collect();
         let alike = |row: &Row, key: &Row, at: usize, k: usize| {
             let mut row = row.clone();
             for at in &keys {
                 row[*at].clone_from(&key[*at]);
             }
             row[at] = self.value(at, k);
-            self.computed(row)
+            // The table may refuse a second row of a value beside the key: then a null, or another.
+            let [mut without, mut other] = [row.clone(), row.clone()];
+            for at in &uniques {
+                if self.columns[*at].nullable {
+                    without[*at] = NULL.to_string();
+                }
+                if self.few(*at).is_none() {
+                    other[*at] = self.value(*at, 300 + k + *at);
+                }
+            }
+            [row, without, other].map(|row| self.computed(row))
         };
         let mut more = Vec::new();
         for at in &keys {
@@ -513,9 +534,15 @@ impl Plan<'_> {
                 more.extend([1, 200].map(|k| alike(row, row, *at, k)));
             }
             let others = rows.iter().skip(1).zip([203, 201, 202]);
-            more.extend(others.map(|(row, k)| alike(row, &rows[0], *at, k)));
+            more.extend(others.map(|(row, k)| {
+                let [row, without, other] = alike(row, &rows[0], *at, k);
+                [row, other, without]
+            }));
         }
-        rows.into_iter().chain(more.into_iter().flatten()).collect()
+        let more = more
+            .into_iter()
+            .map(|likes| likes.into_iter().flatten().collect());
+        rows.into_iter().map(|row| vec![row]).chain(more).collect()
     }
 
     /// Whether the sort tells every two rows apart.
