@@ -2,6 +2,8 @@
 //! `stores.rs` includes, a struct per entity that a row is read into, and a `db` that is complete
 //! as it is first written.
 
+use std::collections::BTreeSet;
+
 use super::super::super::ir::{Field, FieldType, Scalar};
 use super::super::super::{rust as rs, string_literal, writes};
 use super::super::{EntityStore, Service};
@@ -163,8 +165,8 @@ impl Rust<'_> {
         let mut runs = run_statements(&own, dialect, Wire::Sqlx);
         name_apart(
             (stores.iter_mut())
-                .flat_map(|(_, sql)| sql.queries_mut())
-                .chain(runs.queries_mut()),
+                .flat_map(|(e, sql)| sql.queries_mut(e))
+                .chain(runs.queries_mut(&own)),
         );
 
         let mut files = Vec::new();
@@ -203,13 +205,21 @@ impl Rust<'_> {
             );
         }
 
+        let mut used = UsedHelpers::default();
+        let mut taken: BTreeSet<String> = service
+            .entities
+            .iter()
+            .map(|e| e.port.ty.clone())
+            .chain(["DbError".to_string(), "Tx".to_string()])
+            .collect();
         let mut body = String::new();
         for (e, sql) in stores {
-            let printer = SqlxStore {
+            let mut printer = SqlxStore {
                 rust: self,
                 names: names(dialect),
                 e,
-                db_row: db_row(service, e),
+                db_row: db_row(&mut taken, e),
+                used: &mut used,
             };
             body.push_str(&format!("\n{}\n", printer.mapper()));
             let bodies = printer.bodies(&sql);
@@ -221,7 +231,7 @@ impl Rust<'_> {
             files.extend(sql.into_queries(e).iter().map(query_file));
         }
         if self.domain.keeps_runs() {
-            let (helpers, bodies) = self.sqlx_runs(dialect, &own, &runs);
+            let (helpers, bodies) = self.sqlx_runs(dialect, &own, &runs, &mut used);
             body.push_str(&helpers);
             body.push_str(&self.implemented(&self.name("RunStore"), &cx.run_members(), &bodies));
             files.extend(runs.into_queries(&own).iter().map(query_file));
@@ -229,19 +239,18 @@ impl Rust<'_> {
 
         let mut uses = String::new();
         let mut helpers = String::new();
-        if body.contains("column(") {
+        if used.parsed {
+            uses.push_str("use std::str::FromStr;\n\n");
+            helpers.push_str(RS_PARSED);
+        }
+        if used.row {
+            uses.push_str("use sqlx::Row as _;\n\n");
+        }
+        if used.column {
             helpers.push_str(&RS_COLUMN.replace("@Row", names(dialect).row));
-            uses.push_str("use sqlx::Row as _;\n");
         }
-        if body.contains("parsed") || !helpers.is_empty() {
-            helpers.insert_str(0, RS_PARSED);
-            uses.insert_str(0, "use std::str::FromStr;\n\n");
-        }
-        if body.contains("int(") || body.contains("(int)") {
+        if used.int {
             helpers.push_str(RS_INT);
-        }
-        if !uses.is_empty() {
-            uses.push('\n');
         }
         out.push_str(helpers.trim_start());
         let text = self.generated_file(
@@ -256,7 +265,13 @@ impl Rust<'_> {
         (text, files)
     }
 
-    fn sqlx_runs(&self, dialect: Dialect, own: &Own, sql: &RunStatements) -> (String, Vec<String>) {
+    fn sqlx_runs(
+        &self,
+        dialect: Dialect,
+        own: &Own,
+        sql: &RunStatements,
+        used: &mut UsedHelpers,
+    ) -> (String, Vec<String>) {
         let Names { row, int, .. } = names(dialect);
         let (mut helpers, mut bodies) = (String::new(), Vec::new());
         let rows = |q: &TypedQuery, of: &str| {
@@ -275,6 +290,7 @@ impl Rust<'_> {
         };
         let empty = "String::new()";
         if let Some(width) = own.marks {
+            used.row = true;
             let ty = d(&writes::name(self.domain, "RunMark"));
             let marks = writes::model(self.domain).marks;
             let place =
@@ -297,7 +313,7 @@ impl Rust<'_> {
                         string_literal(m.usecase),
                         string_literal(m.entity),
                         m.case,
-                        self.id_at(3, m.id_ty)
+                        self.id_at(3, m.id_ty, used)
                     )
                 })
                 .collect();
@@ -318,6 +334,7 @@ impl Rust<'_> {
             bodies.push(rows(&sql.marks, "run_mark_of"));
         }
         if let Some(width) = own.events {
+            used.row = true;
             let ty = d(&writes::name(self.domain, "RaisedEvent"));
             let (mut to, mut of) = (String::new(), String::new());
             for e in &self.domain.events {
@@ -334,7 +351,7 @@ impl Rust<'_> {
                 ));
                 let fields: Vec<String> = (event_places(self.domain, e).into_iter())
                     .map(|(at, name, id_ty)| {
-                        format!("{}: {}", rs::ident(name), self.id_at(at, id_ty))
+                        format!("{}: {}", rs::ident(name), self.id_at(at, id_ty, used))
                     })
                     .collect();
                 let value = if fields.is_empty() {
@@ -378,7 +395,10 @@ impl Rust<'_> {
     }
 
     /// The id in the texts of `row` from `at`.
-    fn id_at(&self, at: usize, ty: &str) -> String {
+    fn id_at(&self, at: usize, ty: &str, used: &mut UsedHelpers) -> String {
+        used.row = true;
+        used.column = true;
+        used.parsed = true;
         match self.domain.id_parts(ty) {
             Some(parts) => {
                 let parts: Vec<String> = (parts.iter().enumerate())
@@ -428,14 +448,20 @@ fn indented(lines: &str) -> String {
     lines.lines().map(|l| format!("    {l}\n")).collect()
 }
 
+/// Which helper functions and imports `stores.rs` actually emits calls to.
+#[derive(Default)]
+struct UsedHelpers {
+    row: bool,
+    column: bool,
+    parsed: bool,
+    int: bool,
+}
+
 /// The struct a row of `e` is read into, under a name the file has for nothing else.
-fn db_row(service: &Service<'_>, e: &EntityStore<'_>) -> String {
-    let of = |e: &EntityStore<'_>| {
-        let ty = &e.port.ty;
-        format!("{}DbRow", ty.strip_suffix("Row").unwrap_or(ty))
-    };
-    let mut name = of(e);
-    while (service.entities.iter()).any(|other| other.port.ty == name) {
+fn db_row(taken: &mut BTreeSet<String>, e: &EntityStore<'_>) -> String {
+    let ty = &e.port.ty;
+    let mut name = format!("{}DbRow", ty.strip_suffix("Row").unwrap_or(ty));
+    while !taken.insert(name.clone()) {
         name.push('_');
     }
     name
@@ -447,6 +473,7 @@ struct SqlxStore<'a> {
     names: Names,
     e: &'a EntityStore<'a>,
     db_row: String,
+    used: &'a mut UsedHelpers,
 }
 
 impl SqlxStore<'_> {
@@ -473,8 +500,8 @@ impl SqlxStore<'_> {
     }
 
     /// The struct, and how it becomes a row of the generated code.
-    fn mapper(&self) -> String {
-        let Self { db_row, e, .. } = self;
+    fn mapper(&mut self) -> String {
+        let (db_row, e) = (self.db_row.clone(), self.e);
         let row = d(&e.port.ty);
         let (mut held, mut read) = (String::new(), String::new());
         for f in &e.port.columns {
@@ -497,7 +524,7 @@ impl SqlxStore<'_> {
     }
 
     /// The value of the database at `at` as the generated code's.
-    fn read(&self, at: &str, ty: &FieldType, nullable: bool) -> String {
+    fn read(&mut self, at: &str, ty: &FieldType, nullable: bool) -> String {
         let id = matches!(ty, FieldType::Id(_));
         match self.scalar(ty) {
             Scalar::Int | Scalar::Bool => {
@@ -514,23 +541,32 @@ impl SqlxStore<'_> {
                 }
             }
             Scalar::String if matches!(ty, FieldType::Scalar(_)) => at.to_string(),
-            _ if nullable => format!("{at}.as_deref().map(parsed).transpose()?"),
-            _ => format!("parsed(&{at})?"),
+            _ if nullable => {
+                self.used.parsed = true;
+                format!("{at}.as_deref().map(parsed).transpose()?")
+            }
+            _ => {
+                self.used.parsed = true;
+                format!("parsed(&{at})?")
+            }
         }
     }
 
     /// The value of the generated code at `at`, a place, as the statement takes it: `text` where
     /// it takes a text, whatever the column holds.
-    fn write(&self, at: &str, ty: &FieldType, nullable: bool, text: bool) -> String {
+    fn write(&mut self, at: &str, ty: &FieldType, nullable: bool, text: bool) -> String {
         let id = matches!(ty, FieldType::Id(_));
         match self.scalar(ty) {
             Scalar::Int | Scalar::Bool if text => format!("{at}.to_string()"),
-            Scalar::Int if self.narrow() => match (id, nullable) {
-                (false, false) => format!("int({at})?"),
-                (false, true) => format!("{at}.map(int).transpose()?"),
-                (true, false) => format!("int({at}.get())?"),
-                (true, true) => format!("{at}.map(|v| int(v.get())).transpose()?"),
-            },
+            Scalar::Int if self.narrow() => {
+                self.used.int = true;
+                match (id, nullable) {
+                    (false, false) => format!("int({at})?"),
+                    (false, true) => format!("{at}.map(int).transpose()?"),
+                    (true, false) => format!("int({at}.get())?"),
+                    (true, true) => format!("{at}.map(|v| int(v.get())).transpose()?"),
+                }
+            }
             Scalar::Int | Scalar::Bool => match (id, nullable) {
                 (false, _) => at.to_string(),
                 (true, false) => format!("{at}.get()"),
@@ -548,7 +584,7 @@ impl SqlxStore<'_> {
     }
 
     /// The values of the statement's parameters.
-    fn given(&self, q: &TypedQuery, found_by: Option<&Field>) -> Vec<String> {
+    fn given(&mut self, q: &TypedQuery, found_by: Option<&Field>) -> Vec<String> {
         let e = self.e;
         let ids = id_columns(self.rust.domain, &e.port.key.ty);
         let values = q.params.iter().map(|p| {
@@ -580,37 +616,42 @@ impl SqlxStore<'_> {
     }
 
     /// The bodies of the members, in the order of `Cx::store_members` and `Cx::locking_members`.
-    fn bodies(&self, sql: &Statements) -> Vec<String> {
+    fn bodies(&mut self, sql: &Statements) -> Vec<String> {
         let (e, row) = (self.e, d(&self.e.port.ty));
         let query_as = format!("sqlx::query_as::<_, {}>", self.db_row);
-        let one = |q: &TypedQuery| {
+        let one = |store: &mut Self, q: &TypedQuery| {
+            let values = store.given(q, None);
             format!(
                 "        {}            .fetch_optional({TX})\n            .await?\n            .map({row}::try_from)\n            .transpose()\n",
-                bound(&query_as, q, &self.given(q, None))
+                bound(&query_as, q, &values)
             )
         };
-        let many = |q: &TypedQuery, value: Option<&Field>, locks: bool| {
+        let many = |store: &mut Self, q: &TypedQuery, value: Option<&Field>, locks: bool| {
             let lock = sql.lock.as_ref().filter(|_| locks);
+            let values = store.given(q, value);
             format!(
                 "{}        {}            .fetch_all({TX})\n            .await?\n            .into_iter()\n            .map({row}::try_from)\n            .collect()\n",
                 lock.map_or(String::new(), |lock| executed(lock, &[])),
-                bound(&query_as, q, &self.given(q, value))
+                bound(&query_as, q, &values)
             )
         };
-        let given = |q: &TypedQuery| self.given(q, None);
 
-        let mut out = vec![one(&sql.load)];
+        let mut out = vec![one(self, &sql.load)];
         for (f, q) in e.finders.iter().zip(&sql.finders) {
-            out.push(many(q, Some(f), e.guarded.contains(&f.wire)));
+            out.push(many(self, q, Some(f), e.guarded.contains(&f.wire)));
         }
-        out.push(many(&sql.all, None, e.whole));
-        let inserted = found("inserted", &sql.insert, &given(&sql.insert));
+        out.push(many(self, &sql.all, None, e.whole));
+        let insert_values = self.given(&sql.insert, None);
+        let inserted = found("inserted", &sql.insert, &insert_values);
         out.push(match &sql.reused {
             None => format!("{inserted}        Ok(inserted)\n"),
-            Some(reused) => format!(
-                "{inserted}        if !inserted {{\n            return Ok(false);\n        }}\n        // The insert may have waited for a call that deleted the row of this id.\n{}        Ok(!reused)\n",
-                found("reused", reused, &given(reused))
-            ),
+            Some(reused) => {
+                let reused_values = self.given(reused, None);
+                format!(
+                    "{inserted}        if !inserted {{\n            return Ok(false);\n        }}\n        // The insert may have waited for a call that deleted the row of this id.\n{}        Ok(!reused)\n",
+                    found("reused", reused, &reused_values)
+                )
+            }
         });
         if e.numbers {
             let ty = FieldType::Id(e.port.key.ty.clone());
@@ -618,28 +659,35 @@ impl SqlxStore<'_> {
                 Scalar::Int => self.names.int,
                 _ => "String",
             };
+            let read = self.read("id", &ty, false);
             out.push(format!(
-                "        let id = {}            .fetch_one({TX})\n            .await?;\n        Ok({})\n",
+                "        let id = {}            .fetch_one({TX})\n            .await?;\n        Ok({read})\n",
                 bound(&format!("sqlx::query_scalar::<_, {held}>"), &sql.next_id, &[]),
-                self.read("id", &ty, false)
             ));
         }
         if e.update {
+            let values = self.given(&sql.update, None);
             out.push(format!(
                 "{}        Ok(updated)\n",
-                found("updated", &sql.update, &given(&sql.update))
+                found("updated", &sql.update, &values)
             ));
         }
         if e.delete {
+            let delete_values = self.given(&sql.delete, None);
+            let bury_values = self.given(&sql.bury, None);
             out.push(format!(
                 "{}        if deleted {{\n{}        }}\n        Ok(deleted)\n",
-                found("deleted", &sql.delete, &given(&sql.delete)),
-                indented(&executed(&sql.bury, &given(&sql.bury)))
+                found("deleted", &sql.delete, &delete_values),
+                indented(&executed(&sql.bury, &bury_values))
             ));
         }
-        out.extend(sql.read.iter().map(one));
-        let hold = sql.hold.iter();
-        out.extend(hold.map(|q| format!("{}        Ok(())\n", executed(q, &given(q)))));
+        if let Some(q) = &sql.read {
+            out.push(one(self, q));
+        }
+        if let Some(q) = &sql.hold {
+            let values = self.given(q, None);
+            out.push(format!("{}        Ok(())\n", executed(q, &values)));
+        }
         out
     }
 }
@@ -884,6 +932,47 @@ pub fn test_port() -> Port {
 #[cfg(test)]
 mod tests {
     use super::laid_out;
+    use crate::codegen::skeleton::{skeletons, store_queries, SkeletonBinding, Stores};
+    use crate::codegen::{build_with, Lang};
+    use crate::sql::{Dialect, StoreTables, Wire};
+    use rdra_ish_core::lifecycle::CheckRun;
+
+    fn model_from(src: &str) -> rdra_ish_core::SemanticModel {
+        let (ast, errors) = rdra_ish_syntax::parse(src);
+        assert!(errors.is_empty(), "parse errors: {errors:?}");
+        let (model, diags) = rdra_ish_core::build_model(&ast);
+        let errors: Vec<_> = diags.iter().filter(|d| !d.is_warning).collect();
+        assert!(errors.is_empty(), "diagnostics: {errors:?}");
+        model
+    }
+
+    fn generate(src: &str, dialect: Dialect) -> (String, Vec<String>) {
+        let model = model_from(src);
+        let domain = build_with(&model, Some(&CheckRun::DEFAULT), true, &|_| None).unwrap();
+        let tables = StoreTables::new(&model, dialect).unwrap();
+        let binding = SkeletonBinding {
+            module: "crate::domain".to_string(),
+            stores: Stores::Sqlx(tables),
+            ..Default::default()
+        };
+        let files = skeletons(Lang::Rust, &domain, &binding);
+        let stores = files
+            .iter()
+            .find(|f| f.file == "stores.rs")
+            .expect("stores.rs")
+            .text
+            .clone();
+        let queries = files
+            .iter()
+            .filter_map(|f| {
+                f.file
+                    .strip_prefix("sql/queries/")
+                    .and_then(|s| s.strip_suffix(".sql"))
+                    .map(str::to_string)
+            })
+            .collect();
+        (stores, queries)
+    }
 
     #[test]
     fn a_line_per_clause_and_none_inside_a_name_a_text_or_parentheses() {
@@ -893,5 +982,108 @@ mod tests {
             ),
             "SELECT \"a FROM b\", (SELECT 1 FROM c)\nFROM \"t\"\nWHERE x = ' SET '\nFOR SHARE"
         );
+    }
+
+    #[test]
+    fn zero_field_event_imports_sqlx_row_without_unused_column_helper() {
+        let src = r#"
+entity Order "Order" {
+  id: Int @pk
+}
+event OrderClosed "order closed"
+usecase Close "close"
+deletes(Close, Order)
+raises(Close, OrderClosed)
+"#;
+        for dialect in [Dialect::Postgres, Dialect::Sqlite] {
+            let (stores, _) = generate(src, dialect);
+            assert!(
+                stores.contains("use sqlx::Row as _;"),
+                "{dialect:?}: missing sqlx::Row import for event_of:\n{stores}"
+            );
+            assert!(
+                !stores.contains("fn column<"),
+                "{dialect:?}: unused column helper:\n{stores}"
+            );
+            assert!(
+                !stores.contains("fn parsed<"),
+                "{dialect:?}: unused parsed helper:\n{stores}"
+            );
+        }
+    }
+
+    #[test]
+    fn entity_names_do_not_trigger_unused_helpers_or_imports() {
+        let src = r#"
+entity Point "Point" {
+  id: Int @pk
+}
+entity Column "Column" {
+  id: Int @pk
+}
+entity Parsed "Parsed" {
+  id: Int @pk
+}
+usecase AddPoint "add point"
+usecase AddColumn "add column"
+usecase AddParsed "add parsed"
+creates(AddPoint, Point)
+creates(AddColumn, Column)
+creates(AddParsed, Parsed)
+"#;
+        let (stores, _) = generate(src, Dialect::Sqlite);
+        for unwanted in [
+            "fn int(",
+            "fn column<",
+            "fn parsed<",
+            "use sqlx::Row",
+            "use std::str::FromStr",
+        ] {
+            assert!(
+                !stores.contains(unwanted),
+                "unexpected {unwanted} in SQLite stores.rs:\n{stores}"
+            );
+        }
+    }
+
+    #[test]
+    fn flat_entities_ending_in_row_do_not_collide_in_db_row_names() {
+        let src = r#"
+entity Item "Item" {
+  id: Int @pk
+}
+entity ItemRow "ItemRow" {
+  id: Int @pk
+}
+usecase Add "add"
+creates(Add, Item)
+creates(Add, ItemRow)
+"#;
+        let (stores, _) = generate(src, Dialect::Sqlite);
+        assert!(stores.contains("pub struct ItemDbRow {"), "{stores}");
+        assert!(stores.contains("pub struct ItemDbRow_ {"), "{stores}");
+    }
+
+    #[test]
+    fn sqlx_query_filenames_match_store_queries_even_when_unused_queries_would_collide() {
+        let src = r#"
+entity RdraEvent "RdraEvent" {
+  id: Int @pk
+}
+entity Item "Item" {
+  id: Int @pk
+  tag: Int
+}
+usecase Add "add"
+creates(Add, RdraEvent)
+creates(Add, Item)
+"#;
+        let model = model_from(src);
+        let domain = build_with(&model, Some(&CheckRun::DEFAULT), true, &|_| None).unwrap();
+        let tables = StoreTables::new(&model, Dialect::Postgres).unwrap();
+        let (_, expected) = store_queries(&domain, &tables, Wire::Sqlx);
+        let expected_names: Vec<String> = expected.into_iter().map(|q| q.name).collect();
+        let (_, actual_names) = generate(src, Dialect::Postgres);
+        assert_eq!(actual_names, expected_names);
     }
 }

@@ -35,21 +35,26 @@ pub(super) struct Statements {
 }
 
 impl Statements {
-    pub fn queries_mut(&mut self) -> impl Iterator<Item = &mut TypedQuery> {
-        [&mut self.load]
-            .into_iter()
-            .chain(&mut self.read)
-            .chain(&mut self.hold)
-            .chain(&mut self.lock)
-            .chain(&mut self.finders)
-            .chain([&mut self.all, &mut self.insert])
-            .chain(&mut self.reused)
-            .chain([
-                &mut self.next_id,
-                &mut self.update,
-                &mut self.delete,
-                &mut self.bury,
-            ])
+    /// Each one that the store of `e` runs, mutable for [`name_apart`].
+    pub fn queries_mut(&mut self, e: &EntityStore<'_>) -> Vec<&mut TypedQuery> {
+        let mut out = vec![&mut self.load];
+        out.extend(self.read.as_mut());
+        out.extend(self.hold.as_mut());
+        out.extend(self.lock.as_mut());
+        out.extend(self.finders.iter_mut());
+        out.push(&mut self.all);
+        out.push(&mut self.insert);
+        out.extend(self.reused.as_mut());
+        if e.numbers {
+            out.push(&mut self.next_id);
+        }
+        if e.update {
+            out.push(&mut self.update);
+        }
+        if e.delete {
+            out.extend([&mut self.delete, &mut self.bury]);
+        }
+        out
     }
 
     /// Each one that the store of `e` runs.
@@ -214,17 +219,21 @@ impl RunStatements {
         out
     }
 
-    pub fn queries_mut(&mut self) -> impl Iterator<Item = &mut TypedQuery> {
-        [
-            &mut self.step,
-            &mut self.unmark,
-            &mut self.mark,
-            &mut self.marks,
-            &mut self.record,
-            &mut self.has,
-            &mut self.events,
-        ]
-        .into_iter()
+    /// Each one that the store runs, mutable for [`name_apart`].
+    pub fn queries_mut(&mut self, own: &Own) -> Vec<&mut TypedQuery> {
+        let mut out = Vec::new();
+        if own.marks.is_some() {
+            out.extend([
+                &mut self.step,
+                &mut self.unmark,
+                &mut self.mark,
+                &mut self.marks,
+            ]);
+        }
+        if own.events.is_some() {
+            out.extend([&mut self.record, &mut self.has, &mut self.events]);
+        }
+        out
     }
 }
 
