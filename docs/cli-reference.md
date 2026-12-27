@@ -359,7 +359,7 @@ error[CodeObligationUnowned_Unique_Order_note]: no code owns the obligation Uniq
 | `CodeSkeletonMissing` | error | A file of [`skeletons`](#the-skeletons) is not there. `codegen --code` writes it. |
 | `CodeSkeletonUnwritten` | warning | Files of `skeletons` with a function nobody has written. An error with `--deny-incomplete`. |
 | `CodeSkeletonLeftOver` | warning | A file `codegen` once wrote in `skeletons` for a use case or an entity the model no longer has. |
-| `CodeSqlcStale` | error | With [`stores = "sqlc"`](#generated-stores), `sqlcgen` lacks the Go code of a statement, holds the code of an older one, or has a file whose query file is gone. Run `sqlc generate`. |
+| `CodeSqlcStale` | error | With [`stores = "sqlc"`](#generated-stores), `sqlcgen` lacks the Go code of a statement, holds the code of an older one or of older types, or has a file whose query file is gone. Run `sqlc generate`. |
 
 #### What a pass does not show
 
@@ -1254,15 +1254,17 @@ $ (cd internal/shop && sqlc generate)
 $ rdra-ish check model --code=run
 ```
 
-After a change to the model that changes a statement, `codegen --code` says to run `sqlc generate` again.
-`check --code` fails with `CodeSqlcStale` until you have: Go code of an older statement can still compile
-when only a lock or a condition in the SQL differs. The check compares the text and needs no `sqlc`.
+After a change to the model that changes a statement or a column's type, `codegen --code` says to run
+`sqlc generate` again. `check --code` fails with `CodeSqlcStale` until you have: Go code of an older
+statement can still compile when only a lock or a condition in the SQL differs. The check compares the
+text and needs no `sqlc`.
 
 - The structs of `sqlcgen` have the id and enum types of `domain`. `stores.go` checks each row that it
   reads and turns it into the row of `domain`.
 - Put a query of your own in another file of `sql/queries`: `sqlc` makes a method of it beside the
   generated ones, and `codegen` leaves the file alone. `sqlc.yaml` and the generated files are written on
-  every run.
+  every run. A struct that `sqlc` makes for your query alone prints its `@personal` and `@secret` columns
+  as they are.
 - On PostgreSQL `Database.Pool` is a `*pgxpool.Pool`, and on SQLite `Database.DB` is a `*sql.DB`. Run the
   statements of `StoreTables` in the migration, as for the other stores.
 

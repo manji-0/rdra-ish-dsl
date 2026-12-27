@@ -14,6 +14,8 @@ use super::database::{id_columns, scalar_of};
 use super::sqlx::{laid_out, SQL_HEADER};
 use super::statements::{run_statements, statements as store_statements, Own};
 use super::{Go, Skeleton};
+use rdra_ish_core::fingerprint::hash;
+
 use crate::sql::{
     name_apart, Cardinality, DeclaredRead, Dialect, QueryParam, ResultColumn, StoreColumn,
     StoreTables, TypedQuery, ValueType, Wire,
@@ -21,6 +23,9 @@ use crate::sql::{
 
 /// The package `sqlc` writes, in a directory of its name.
 const PACKAGE: &str = "sqlcgen";
+
+/// Before the hash of the schema and the settings, in the comment above the statements.
+pub const TYPES: &str = "Types: ";
 
 /// What `stores = "sqlc"` writes.
 pub(super) struct Files {
@@ -322,17 +327,26 @@ impl<'a> Sqlc<'a> {
         stores: &[&TypedQuery],
         reads: &[&TypedQuery],
     ) -> Vec<Skeleton> {
+        let (settings, schema) = (self.settings(), self.schema(service));
+        // `sqlc` copies the comment into its code, which shows of which types that code is.
+        let types = format!(
+            "-- {TYPES}{}",
+            hash(format!("{settings}{schema}").as_bytes())
+        );
         let mut out = vec![
-            file("sqlc.yaml", "the settings of sqlc", self.settings()),
+            file("sqlc.yaml", "the settings of sqlc", settings),
             file(
                 "sql/schema.sql",
                 "the schema as sqlc reads it",
-                format!("{SQL_HEADER}the tables as sqlc reads them. `rdra-ish export --kind sql` writes the schema of a database.\n{}", self.schema(service)),
+                format!("{SQL_HEADER}the tables as sqlc reads them. `rdra-ish export --kind sql` writes the schema of a database.\n{schema}"),
             ),
             file(
                 "sql/queries/stores.sql",
                 "the statements of the stores",
-                format!("{SQL_HEADER}the statements of the stores.\n{}", statements(stores)),
+                format!(
+                    "{SQL_HEADER}the statements of the stores.\n{types}\n{}",
+                    statements(stores)
+                ),
             ),
         ];
         if !reads.is_empty() {
@@ -340,7 +354,7 @@ impl<'a> Sqlc<'a> {
                 "sql/queries/reads.sql",
                 "the statements of the declared reads",
                 format!(
-                    "{SQL_HEADER}the statements of the declared reads.\n{}",
+                    "{SQL_HEADER}the statements of the declared reads.\n{types}\n{}",
                     statements(reads)
                 ),
             ));

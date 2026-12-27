@@ -1,11 +1,14 @@
 //! `stores = "sqlc"`: whether the package `sqlc` made is of the statements `codegen` writes. The
 //! Go code of an older statement still compiles when only its SQL has changed, such as a lock or
-//! a condition, so `check --code` compares the text of each. It needs no `sqlc` for it.
+//! a condition, so `check --code` compares the text of each. Code of older types may not compile,
+//! and the errors would not say why: the hash of the types in the comments shows it. Neither needs
+//! `sqlc`.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use rdra_ish_core::project::StoreKind;
+use rdra_ish_emit::codegen::skeleton::SQLC_TYPES;
 
 use super::skeletons::is_sql;
 use super::{CodeDiagnostic, Target};
@@ -55,6 +58,7 @@ pub(crate) fn needed(dir: &Path, files: &[(PathBuf, String)]) -> bool {
 fn found(dir: &Path, files: &[(PathBuf, String)]) -> (Vec<String>, Vec<String>) {
     let package = dir.join("sqlcgen");
     let mut held = BTreeMap::new();
+    let mut held_types = BTreeMap::new();
     let mut left = Vec::new();
     let mut entries: Vec<PathBuf> = std::fs::read_dir(&package)
         .map(|all| all.flatten().map(|e| e.path()).collect())
@@ -71,21 +75,43 @@ fn found(dir: &Path, files: &[(PathBuf, String)]) -> (Vec<String>, Vec<String>) 
             left.push(format!("{} (left over: no {query})", shown(&path)));
             continue;
         }
+        if let Some(is) = types(&text, "//") {
+            held_types.insert(query.to_string(), is.to_string());
+        }
         held.extend(of_go(&text.replace("\r\n", "\n")));
     }
     let mut lines = Vec::new();
     for (path, text) in files.iter().filter(|(path, _)| is_sql(path)) {
-        for (name, statement) in of_sql(text) {
+        let file = path.file_name().unwrap_or_default().to_string_lossy();
+        let mut same = true;
+        let statements = of_sql(text);
+        // The comment is in the Go code with the first statement.
+        let now = types(text, "--").filter(|_| !statements.is_empty());
+        for (name, statement) in statements {
             let what = match held.get(&name) {
                 None => "no Go code of it",
                 Some(is) if *is != statement => "the Go code is of another statement",
                 Some(_) => continue,
             };
-            let file = path.file_name().unwrap_or_default().to_string_lossy();
+            same = false;
             lines.push(format!("{name} of {file} ({what})"));
+        }
+        if same && now.is_some() && now != held_types.get(&*file).map(String::as_str) {
+            lines.push(format!(
+                "{file} (the Go code has the types of an older model)"
+            ));
         }
     }
     (lines, left)
+}
+
+/// The hash of the types that a query file, or the Go code of one, names in a comment.
+fn types<'t>(text: &'t str, comment: &str) -> Option<&'t str> {
+    (text.lines()).find_map(|l| {
+        l.strip_prefix(comment)?
+            .trim_start()
+            .strip_prefix(SQLC_TYPES)
+    })
 }
 
 /// The statements of a query file: the line of each after [`NAME`], and what it runs.

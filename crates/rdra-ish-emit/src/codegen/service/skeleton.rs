@@ -12,6 +12,7 @@ mod statements;
 
 use std::collections::BTreeSet;
 
+pub use self::sqlc::TYPES as SQLC_TYPES;
 pub use self::sqlx::SQL_HEADER;
 
 use super::super::go;
