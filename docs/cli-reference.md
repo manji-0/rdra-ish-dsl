@@ -1246,7 +1246,7 @@ dialect = "postgres"
 
 `codegen --code` writes `sqlc.yaml`, `sql/schema.sql` and the query files in `sql/queries` beside
 `stores.go`. Then run `sqlc generate` in that directory: it writes the package `sqlcgen`, which
-`stores.go` calls, so commit it with the rest. Install `sqlc` 1.32, the version this is tested with.
+`stores.go` calls, so commit it with the rest. Install `sqlc` 1.31 or 1.32, which this is tested with.
 
 ```console
 $ rdra-ish codegen model --code
