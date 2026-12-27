@@ -297,26 +297,47 @@ fn print_helpers(domain: &DomainModel, service: &Service<'_>, stores: &str, out:
     }
     let [commit_store, commit, writes_ty] =
         ["CommitStore", "CommitWrites", "Writes"].map(|n| writes::name(domain, n));
+    let needs_state = service
+        .entities
+        .iter()
+        .any(|e| e.sum.is_some() && !e.unread && (e.update || e.delete));
+    let needs_optional_state = service
+        .entities
+        .iter()
+        .any(|e| e.sum.is_some() && e.unread && (e.update || e.delete));
     out.push_str(&format!(
-        "/** Commits what a result writes through the stores of the transaction. */\nfunction $commit<E>(stores: {stores}<E>, writes: {writes_ty}): Promise<Result<void, NotEnabled | StoreFailed>> {{\n  const none: Result<boolean, never> = {{ ok: true, value: false }};\n  const store: {commit_store}<E> = {{\n    writeRow: async (write) => {{\n      const entity = write.entity;\n      switch (entity) {{\n"
+        "/** Commits what a result writes through the stores of the transaction. */\nfunction $commit<E>(stores: {stores}<E>, writes: {writes_ty}): Promise<Result<void, NotEnabled | StoreFailed>> {{\n  const none: Result<boolean, never> = {{ ok: true, value: false }};\n"
+    ));
+    if needs_state {
+        out.push_str("  const withState = <T>(expected: ExpectedSource, parse: (value: unknown) => Result<T, unknown>, run: (from: T) => Promise<Result<boolean, E>>): Promise<Result<boolean, E>> => {\n    if (expected.kind !== \"in\") {\n      return Promise.resolve(none);\n    }\n    const parsed = parse(expected.value);\n    return parsed.ok ? run(parsed.value) : Promise.resolve(none);\n  };\n");
+    }
+    if needs_optional_state {
+        out.push_str("  const withOptionalState = <T>(expected: ExpectedSource, parse: (value: unknown) => Result<T, unknown>, run: (from: T | null) => Promise<Result<boolean, E>>): Promise<Result<boolean, E>> => {\n    if (expected.kind !== \"in\") {\n      return run(null);\n    }\n    const parsed = parse(expected.value);\n    return parsed.ok ? run(parsed.value) : Promise.resolve(none);\n  };\n");
+    }
+    out.push_str(&format!(
+        "  const store: {commit_store}<E> = {{\n    writeRow: async (write) => {{\n      const entity = write.entity;\n      switch (entity) {{\n"
     ));
     for e in &service.entities {
         let at = format!("stores.{}", member(&e.port.entity));
-        let from = match e.sum {
+        let wrap = |call: String| match e.sum {
             Some(sum) if e.unread => format!(
-                ", write.expected.kind === \"in\" ? (write.expected.value as {}) : null",
+                "withOptionalState(write.expected, {}.parse, (from) => {call})",
                 tag_enum(sum)
             ),
-            Some(sum) => format!(", $from<{}>(write.expected)", tag_enum(sum)),
-            None => String::new(),
+            Some(sum) => format!(
+                "withState(write.expected, {}.parse, (from) => {call})",
+                tag_enum(sum)
+            ),
+            None => call,
         };
+        let from = if e.sum.is_some() { ", from" } else { "" };
         let delete = if e.delete {
-            format!("{at}.delete(write.id{from})")
+            wrap(format!("{at}.delete(write.id{from})"))
         } else {
             "none".to_string()
         };
         let update = if e.update {
-            format!("{at}.update(write.row{from})")
+            wrap(format!("{at}.update(write.row{from})"))
         } else {
             "none".to_string()
         };
@@ -339,13 +360,6 @@ fn print_helpers(domain: &DomainModel, service: &Service<'_>, stores: &str, out:
         "        default:\n          return assertNever(entity);\n      }}\n    }},\n    writeMark: {marks},\n    recordEvent: {events},\n  }};\n  return {}(store, writes);\n}}\n\n",
         fn_name(&commit)
     ));
-    if service
-        .entities
-        .iter()
-        .any(|e| e.sum.is_some() && !e.unread && (e.update || e.delete))
-    {
-        out.push_str("/** The state a written row must still be in, which every write of a row in a state names. */\nfunction $from<T extends string>(expected: ExpectedSource): T {\n  return (expected.kind === \"in\" ? expected.value : \"\") as T;\n}\n\n");
-    }
 }
 
 /// `$load<Type>`, or `$read<Type>` for a row its use case leaves as it is.
@@ -1097,18 +1111,37 @@ fn print_check(domain: &DomainModel, service: &Service<'_>, out: &mut String) {
                 None => format!("{violations}(r).length === 0"),
             },
         };
-        let (states, state, from) = match e.sum {
-            Some(sum) => (
+        let (state_ty, states, state, from) = match e.sum {
+            Some(sum) if sum.tag.nullable && e.unread => (
+                format!("{} | null", tag_enum(sum)),
                 format!("{}.values", tag_enum(sum)),
-                format!(
-                    "(r) => r.{}{}",
-                    property(&sum.tag.wire),
-                    // Null is no state: `rows` below holds no such row.
-                    if sum.tag.nullable { " ?? \"\"" } else { "" }
-                ),
-                format!(", from as {}", tag_enum(sum)),
+                format!("(r) => r.{}", property(&sum.tag.wire)),
+                ", from",
             ),
-            None => ("[]".to_string(), "() => \"\"".to_string(), String::new()),
+            Some(sum) => (
+                tag_enum(sum).to_string(),
+                format!("{}.values", tag_enum(sum)),
+                if sum.tag.nullable {
+                    let fallback = sum
+                        .variants
+                        .first()
+                        .map_or("\"\"", |v| v.value.wire.as_str());
+                    format!(
+                        "(r) => r.{} ?? {}",
+                        property(&sum.tag.wire),
+                        string_literal(fallback)
+                    )
+                } else {
+                    format!("(r) => r.{}", property(&sum.tag.wire))
+                },
+                ", from",
+            ),
+            None => (
+                "undefined".to_string(),
+                "[]".to_string(),
+                "() => undefined".to_string(),
+                "",
+            ),
         };
         let number = match key.column().filter(|_| e.numbers) {
             Some(f) => format!(
@@ -1146,8 +1179,9 @@ fn print_check(domain: &DomainModel, service: &Service<'_>, out: &mut String) {
             })
             .collect();
         out.push_str(&format!(
-            "  await $checkStore<{}, E>(db, wrong, {{\n    entity: {},\n    rows: rows.{}.filter((r) => {valid}),\n    text: (r) => JSON.stringify([{}]),\n    rekey: (r, k) => ({{ ...r, {} }}),\n    states: {states},\n    state: {state},\n    load: (s, r) => {at}.load({id}),\n    all: (s) => {at}.all(),\n    insert: (s, r) => {at}.insert(r),\n    number: {number},\n    update: {update},\n    delete: {delete},\n    finders: [{}],\n  }});\n",
+            "  await $checkStore<{}, {}, E>(db, wrong, {{\n    entity: {},\n    rows: rows.{}.filter((r) => {valid}),\n    text: (r) => JSON.stringify([{}]),\n    rekey: (r, k) => ({{ ...r, {} }}),\n    states: {states},\n    state: {state},\n    load: (s, r) => {at}.load({id}),\n    all: (s) => {at}.all(),\n    insert: (s, r) => {at}.insert(r),\n    number: {number},\n    update: {update},\n    delete: {delete},\n    finders: [{}],\n  }});\n",
             e.port.ty,
+            state_ty,
             string_literal(&e.port.entity),
             property(&e.port.field),
             columns.join(", "),
@@ -1159,26 +1193,26 @@ fn print_check(domain: &DomainModel, service: &Service<'_>, out: &mut String) {
 }
 
 const CHECK: &str = r##"/** What `@check` needs of one entity's store. */
-type $StoreCheck<Row, E> = Readonly<{
+type $StoreCheck<Row, State, E> = Readonly<{
   entity: string;
   rows: readonly Row[];
   /** Every column of a row, as one text. */
   text: (row: Row) => string;
   /** `row` with the key of `key`. */
   rekey: (row: Row, key: Row) => Row;
-  states: readonly string[];
-  state: (row: Row) => string;
+  states: readonly State[];
+  state: (row: Row) => State;
   load: (stores: @Stores<E>, row: Row) => Promise<Result<Row | null, E>>;
   all: (stores: @Stores<E>) => Promise<Result<readonly Row[], E>>;
   insert: (stores: @Stores<E>, row: Row) => Promise<Result<boolean, E>>;
   /** `row` with an id the store numbers. */
   number: ((stores: @Stores<E>, row: Row) => Promise<Result<Row, E>>) | null;
-  update: ((stores: @Stores<E>, row: Row, from: string) => Promise<Result<boolean, E>>) | null;
-  delete: ((stores: @Stores<E>, row: Row, from: string) => Promise<Result<boolean, E>>) | null;
+  update: ((stores: @Stores<E>, row: Row, from: State) => Promise<Result<boolean, E>>) | null;
+  delete: ((stores: @Stores<E>, row: Row, from: State) => Promise<Result<boolean, E>>) | null;
   finders: readonly Readonly<{ name: string; value: (row: Row) => unknown; find: (stores: @Stores<E>, row: Row) => Promise<Result<readonly Row[], E>> }>[];
 }>;
 
-async function $checkStore<Row, E>(db: @TestDb<E>, wrong: string[], c: $StoreCheck<Row, E>): Promise<void> {
+async function $checkStore<Row, State, E>(db: @TestDb<E>, wrong: string[], c: $StoreCheck<Row, State, E>): Promise<void> {
   /** Runs one step in its own transaction and compares what it returned, as text. */
   const step = async <T>(what: string, run: (stores: @Stores<E>) => Promise<Result<T, E>>, show: (value: T) => string, want: string): Promise<void> => {
     let got: string;

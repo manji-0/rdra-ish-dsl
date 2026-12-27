@@ -68,6 +68,13 @@
 
 ### Changed
 
+- Generated TypeScript (`domain.ts` with `skeletons`, memory/SQLite/PostgreSQL `stores.ts` and
+  `db.ts`, and `--pbt` property tests) avoids non-`as const` type assertions: `$commit` parses
+  expected state tags via `<TagEnum>.parse`, `$checkStore` is generic over its state type,
+  generated stores decode cells and auto-numbered IDs via runtime helpers and `.parse`,
+  `openTestDb` carries `Promise<Pool>` without `as Pool`, and `ModelPort` implements
+  `ConformancePort` directly over typed entity/event/run-mark tables and closure-typed prepared
+  commits.
 - `codegen`, `next`, the language server and the lifecycle gate of the other outputs read `instances`
   under `[check]` in `rdra.toml`, as `check` does. They always ran at one row per entity, so
   `codegen` refused a model that needs two, such as an approval by two people. A project with

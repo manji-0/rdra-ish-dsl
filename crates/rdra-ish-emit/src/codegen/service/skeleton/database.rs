@@ -9,7 +9,7 @@ use super::memory::method;
 use super::statements::{
     empty_tables, id_width, run_statements, statements, test_tables, Own, Param, Statement,
 };
-use super::{d, go_store, header, ts_store, DomainModel, Go, Rust, TypeScript};
+use super::{d, d_val, go_store, header, ts_store, DomainModel, Go, Rust, TypeScript};
 use crate::sql::{Dialect, StoreTables};
 
 /// The first line of the generated file, after the language's comment mark.
@@ -97,21 +97,46 @@ fn ts_cell(domain: &DomainModel, at: &str, ty: &FieldType, nullable: bool) -> St
 
 /// The text at `at` as a value.
 fn ts_value(domain: &DomainModel, at: &str, ty: &FieldType, nullable: bool) -> String {
-    let value = match scalar_of(domain, ty) {
-        Scalar::Int => format!("Number({at})"),
-        Scalar::Bool => format!("{at} === \"true\""),
-        _ => at.to_string(),
-    };
-    let ty = d_type(&ts::field_type(ty));
-    let null = if nullable { " | null" } else { "" };
-    if value == at {
-        format!("{at} as {ty}{null}")
-    } else if nullable {
-        format!("({at} === null ? null : {value}) as {ty} | null")
-    } else if value.starts_with("Number") {
-        format!("{value} as {ty}")
-    } else {
-        format!("({value}) as {ty}")
+    match ty {
+        FieldType::Scalar(Scalar::String) => {
+            if nullable {
+                format!("({at} ?? null)")
+            } else {
+                format!("cell({at})")
+            }
+        }
+        FieldType::Scalar(Scalar::Int) => {
+            if nullable {
+                format!("({at} == null ? null : Number({at}))")
+            } else {
+                format!("Number(cell({at}))")
+            }
+        }
+        FieldType::Scalar(Scalar::Bool) => {
+            if nullable {
+                format!("({at} == null ? null : {at} === \"true\")")
+            } else {
+                format!("(cell({at}) === \"true\")")
+            }
+        }
+        FieldType::Scalar(Scalar::Money | Scalar::Decimal | Scalar::Date | Scalar::DateTime)
+        | FieldType::Enum(_)
+        | FieldType::Id(_) => {
+            let companion = d_val(&ts::field_type(ty));
+            let decode = |s: String| match scalar_of(domain, ty) {
+                Scalar::Int => format!("Number({s})"),
+                Scalar::Bool => format!("{s} === \"true\""),
+                _ => s,
+            };
+            if nullable {
+                format!(
+                    "({at} == null ? null : must({companion}.parse({})))",
+                    decode(at.to_string())
+                )
+            } else {
+                format!("must({companion}.parse({}))", decode(format!("cell({at})")))
+            }
+        }
     }
 }
 
@@ -146,7 +171,28 @@ impl TypeScript<'_> {
             let all: String = all.iter().map(|s| format!("  {},\n", ts_sql(s))).collect();
             format!("\n/** {doc} */\nexport const {name}: readonly string[] = [\n{all}];\n")
         };
+        let mut body = String::new();
+        let mut stores = String::new();
+        for e in &service.entities {
+            body.push('\n');
+            body.push_str(&self.database_store(e, tables, &own));
+            stores.push_str(&format!(
+                "  {}: {}(tx),\n",
+                ts::property(&super::super::ts::member(&e.port.entity)),
+                ts_store(Some(e))
+            ));
+        }
+        if domain.keeps_runs() {
+            body.push_str(&self.database_runs(tables.dialect, &own));
+            stores.push_str("  runs: runStore(tx),\n");
+        }
         let mut out = String::from(TS_QUERY);
+        if body.contains("cell(") {
+            out.push_str(TS_CELL);
+        }
+        if body.contains("must(") {
+            out.push_str(TS_MUST);
+        }
         if service.entities.iter().any(|e| e.numbers) {
             out.push_str(TS_NUMBERED);
         }
@@ -167,20 +213,7 @@ impl TypeScript<'_> {
                 &lists.empty,
             ));
         }
-        let mut stores = String::new();
-        for e in &service.entities {
-            out.push('\n');
-            out.push_str(&self.database_store(e, tables, &own));
-            stores.push_str(&format!(
-                "  {}: {}(tx),\n",
-                ts::property(&super::super::ts::member(&e.port.entity)),
-                ts_store(Some(e))
-            ));
-        }
-        if domain.keeps_runs() {
-            out.push_str(&self.database_runs(tables.dialect, &own));
-            stores.push_str("  runs: runStore(tx),\n");
-        }
+        out.push_str(&body);
         out.push_str(&format!(
             "\n/** The stores of one transaction. */\nexport const stores = (tx: Tx): {}<DbError> => ({{\n{stores}}});\n",
             self.name("Stores")
@@ -465,6 +498,24 @@ const run = async <T>(tx: Tx, sql: string, params: Cells, read: (rows: readonly 
 const wrote = (rows: readonly Cells[]): boolean => rows.length > 0;
 "#;
 
+const TS_CELL: &str = r#"
+const cell = (value: string | null | undefined): string => {
+  if (value === null || value === undefined) {
+    throw new Error("unexpected null cell");
+  }
+  return value;
+};
+"#;
+
+const TS_MUST: &str = r#"
+const must = <T>(r: { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: { readonly reason: string } }): T => {
+  if (!r.ok) {
+    throw new Error(r.error.reason);
+  }
+  return r.value;
+};
+"#;
+
 const TS_NUMBERED: &str = r#"
 const one = (rows: readonly Cells[]): string => rows[0]?.[0] ?? "";
 "#;
@@ -533,9 +584,9 @@ export const openDb = (url: string): @Db<DbError> => {
 const TS_POSTGRES_TEST: &str = r#"
 /** The connection of the tests, once they have made one, and the end of what empties it. */
 let testPool: Pool | undefined;
-let emptied: Promise<unknown> = Promise.resolve();
+let emptied: Promise<Pool> | undefined;
 
-const empty = (): Promise<unknown> => {
+const empty = (): Promise<Pool> => {
   const made = testPool !== undefined;
   const pool = (testPool ??= new Pool({
     connectionString: testUrl(),
@@ -544,10 +595,12 @@ const empty = (): Promise<unknown> => {
     idleTimeoutMillis: 0,
     allowExitOnIdle: true,
   }));
-  emptied = emptied.then(async () => {
+  const prev = emptied ?? Promise.resolve();
+  emptied = prev.then(async () => {
     for (const sql of made ? emptyTestTables : testTables) {
       await pool.query(sql);
     }
+    return pool;
   });
   emptied.catch(() => undefined); // the next transaction fails with it
   return emptied;
@@ -566,12 +619,9 @@ const testUrl = (): string => {
  * at `TEST_DATABASE_URL`, which no other connection sees and which end with it.
  */
 export const openTestDb = (): @TestDb<DbError> => {
-  empty();
+  const initial = empty();
   return {
-    transaction: async (body) => {
-      await emptied;
-      return over(testPool as Pool).transaction(body);
-    },
+    transaction: async (body) => over(await (emptied ?? initial)).transaction(body),
     reset: async () => {
       await empty();
     },

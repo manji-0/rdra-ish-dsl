@@ -2478,3 +2478,186 @@ chooses(Issue, Lease.until)
     assert!(ts.contains("function $isDateTime("), "{ts}");
     assert!(ts.contains("function $isDate("), "{ts}");
 }
+
+/// Non-`as const` TypeScript type assertions must not appear in generated domain, store, db, or
+/// PBT modules.
+#[test]
+fn typescript_codegen_avoids_type_assertions() {
+    fn non_const_assertions(code: &str) -> Vec<(usize, String)> {
+        fn strip_strings(line: &str) -> String {
+            let mut out = String::with_capacity(line.len());
+            let mut chars = line.chars().peekable();
+            while let Some(c) = chars.next() {
+                if c == '"' || c == '`' {
+                    let quote = c;
+                    while let Some(n) = chars.next() {
+                        if n == '\\' {
+                            let _ = chars.next();
+                        } else if n == quote {
+                            break;
+                        }
+                    }
+                    out.push(' ');
+                } else {
+                    out.push(c);
+                }
+            }
+            out
+        }
+        let mut hits = Vec::new();
+        for (idx, line) in code.lines().enumerate() {
+            let trimmed = line.trim();
+            if trimmed.starts_with("//")
+                || trimmed.starts_with('*')
+                || trimmed.starts_with("/*")
+                || trimmed.starts_with("import ")
+            {
+                continue;
+            }
+            let stripped = strip_strings(trimmed);
+            let code_part = stripped.split("//").next().unwrap_or("");
+            let mut rest = code_part;
+            while let Some(pos) = rest.find(" as ") {
+                let after = &rest[pos + 4..];
+                if !after.starts_with("const")
+                    || after
+                        .as_bytes()
+                        .get(5)
+                        .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
+                {
+                    hits.push((idx + 1, trimmed.to_string()));
+                    break;
+                }
+                rest = after;
+            }
+        }
+        hits
+    }
+
+    let src = r#"
+entity Account "Account" {
+  id: Int @pk
+  active: Bool @default(true)
+}
+entity Order "Order" {
+  id: Int @pk
+  status: Enum(pending, paid, shipped, cancelled) @default(pending)
+  total: Money @check(total >= 0)
+  paid_at: DateTime @null
+  note: String @null
+}
+entity Shipment "Shipment" {
+  id: Int @pk
+  status: Enum(packed, sent) @default(packed)
+}
+entity Tag "Tag" {
+  scope: String
+  label: String
+  @pk(scope, label)
+}
+relate(Order, Account, N:1)
+relate(Shipment, Order, 1:1)
+usecase Place "Place"
+usecase Pay "Pay"
+usecase Ship "Ship"
+usecase Send "Send"
+usecase Cancel "Cancel"
+usecase Purge "Purge"
+usecase AttachTag "AttachTag"
+api OrderApi "order API"
+api ShipmentApi "shipment API"
+event EvShipped "shipped"
+creates(Place, Order)
+chooses(Place, Order.total)
+transitions(Pay, Order.status, pending -> paid)
+sets(Pay, Order.paid_at == present)
+invokes(Ship, OrderApi)
+updates(OrderApi, Order)
+transitions(Ship, Order.status, paid -> shipped)
+invokes(Ship, ShipmentApi)
+creates(ShipmentApi, Shipment)
+raises(Ship, EvShipped)
+triggers(EvShipped, Send)
+transitions(Send, Shipment.status, packed -> sent)
+transitions(Cancel, Order.status, (pending, paid) -> cancelled)
+deletes(Purge, Order)
+condition Cancelled "cancelled"
+holds(Cancelled, Order.status == cancelled)
+applies_to(Cancelled, Purge)
+creates(AttachTag, Tag)
+chooses(AttachTag, Tag.scope)
+chooses(AttachTag, Tag.label)
+"#;
+
+    let model = model_from(src);
+    let options = Options {
+        lang: Lang::TypeScript,
+        package: String::new(),
+        model_path: "model.rdra".to_string(),
+        model_hash: None,
+        slice: None,
+        version: "0.0.0".to_string(),
+        check: CheckStatus::Passed {
+            bounds: "test".to_string(),
+            run: CheckRun::DEFAULT,
+        },
+        conformance: Some(conformance::DEFAULT_STATES),
+        seal: true,
+        serde: false,
+        asynchronous: false,
+        skeletons: true,
+        ceilings: Ceilings::default(),
+    };
+    let generated = generate_all(&model, &options, &|_| None).expect("generates");
+    let domain = generated.domain;
+
+    let domain_hits = non_const_assertions(&generated.code);
+    assert!(
+        domain_hits.is_empty(),
+        "domain.ts assertions: {domain_hits:?}"
+    );
+
+    let pbt = ts_pbt::generate(&domain, "./domain.ts", "rdra-ish codegen --replay -")
+        .expect("pbt generates");
+    let pbt_full = format!(
+        "{}\n{}",
+        pbt.text,
+        ts_pbt::runner("./svc.ts", "new service.Service()", "./traces.txt")
+    );
+    assert!(
+        non_const_assertions(&pbt_full).is_empty(),
+        "pbt.ts assertions: {:?}",
+        non_const_assertions(&pbt_full)
+    );
+
+    for (label, stores) in [
+        ("memory", skeleton::Stores::Memory),
+        (
+            "sqlite",
+            skeleton::Stores::Database(
+                crate::sql::StoreTables::new(&model, crate::sql::Dialect::Sqlite).unwrap(),
+            ),
+        ),
+        (
+            "postgres",
+            skeleton::Stores::Database(
+                crate::sql::StoreTables::new(&model, crate::sql::Dialect::Postgres).unwrap(),
+            ),
+        ),
+    ] {
+        let binding = skeleton::SkeletonBinding {
+            module: "../domain.ts".to_string(),
+            harness: "../domain.ts".to_string(),
+            stores,
+            ..Default::default()
+        };
+        for file in skeleton::skeletons(Lang::TypeScript, &domain, &binding) {
+            let hits = non_const_assertions(&file.text);
+            assert!(
+                hits.is_empty(),
+                "{label} {} assertions: {hits:?}",
+                file.file
+            );
+        }
+    }
+}
