@@ -359,6 +359,7 @@ error[CodeObligationUnowned_Unique_Order_note]: no code owns the obligation Uniq
 | `CodeSkeletonMissing` | error | A file of [`skeletons`](#the-skeletons) is not there. `codegen --code` writes it. |
 | `CodeSkeletonUnwritten` | warning | Files of `skeletons` with a function nobody has written. An error with `--deny-incomplete`. |
 | `CodeSkeletonLeftOver` | warning | A file `codegen` once wrote in `skeletons` for a use case or an entity the model no longer has. |
+| `CodeSqlcStale` | error | With [`stores = "sqlc"`](#generated-stores), `sqlcgen` lacks the Go code of a statement, holds the code of an older one or of older types, or has a file whose query file is gone. Run `sqlc generate`. |
 
 #### What a pass does not show
 
@@ -1008,8 +1009,8 @@ Unique_Payment_Order = "../service/migrations/003_payment.sql"
 | `serde` | Rust: `true` adds `::serde::Serialize` and `::serde::Deserialize` to the derives of the data types in `domain`, so the crate needs `serde` with its `derive` feature. Ids go over the wire as their value, and scalars and value sets in the model's spelling (`"paid"`, `"12.50"`); a scalar or value set comes back through its parser, so text the parser refuses fails to deserialize. Rows, records, DTOs, events and run marks are plain structs with each column under its model name. An entity with states goes over the wire as its `<Entity>Row` and comes back through `from_row`, so a row that fits no state fails; a state struct gets no derive, and stays made only by a transition function and `from_row`. The errors, results and dispatcher outcomes, and the conformance types, get none. Default `false`, which leaves the output as it was before the key. |
 | `dto` | Experimental: a file for the DTOs of the model's APIs, with what reads and writes them as JSON. See [The DTOs of an API](./codegen.md#the-dtos-of-an-api). Needs `domain`. Rust: a module of the same crate, which needs `serde` with `derive`. Go: in another directory than `domain`, with Go 1.27 or later in `go.mod`. |
 | `skeletons` | Experimental: the directory of the files you write once, a store per entity and the open values per use case, which `codegen --code` creates and never overwrites. See [The skeletons](#the-skeletons). Needs `domain`, in another directory. |
-| `stores` | Experimental: generates the stores and the database of `skeletons` too, over `"memory"`, `"postgres"` or `"sqlite"`, or in Rust by `"sqlx"`, which leaves only the open values to you. See [Generated stores](#generated-stores). Needs `skeletons`. With `async`, `"memory"` or `"sqlx"`. |
-| `dialect` | The database of `stores = "sqlx"`: `"postgres"` or `"sqlite"`. |
+| `stores` | Experimental: generates the stores and the database of `skeletons` too, over `"memory"`, `"postgres"` or `"sqlite"`, or by `"sqlx"` in Rust and `"sqlc"` in Go, which leaves only the open values to you. See [Generated stores](#generated-stores). Needs `skeletons`. With `async`, `"memory"` or `"sqlx"`. |
+| `dialect` | The database of `stores = "sqlx"` or `"sqlc"`: `"postgres"` or `"sqlite"`. |
 | `async` | Rust: `true` makes the contracts, `ConformancePort` and `CommitStore` async, on `&self` with `Send` futures. See [An async Rust service](#an-async-rust-service). Needs `domain`. Default `false`. |
 
 An unknown key fails every loading command, as under `[check]`. `seal` or `tsconfig` under
@@ -1017,7 +1018,8 @@ An unknown key fails every loading command, as under `[check]`. `seal` or `tscon
 `[code.go]` or `[code.ts]`, either set to `true` in a table with `adapter`, `seal` in a
 table with `adapter`, `skeletons` in a table with `adapter` or naming the directory of `domain`,
 `stores` without `skeletons`, or `"postgres"` or `"sqlite"` with `async`, `stores = "sqlx"` without
-`dialect` or without `async = true`, `dialect` with other `stores`,
+`dialect` or without `async = true`, `stores = "sqlc"` without `dialect` or outside `[code.go]`,
+`dialect` with other `stores`,
 `harness` in a table with `adapter`, without `traces`, or naming the file of `domain`,
 `dto` in a table with `adapter`, naming the file of `domain` or `harness`, or in Go the directory of
 `domain` or a `go.mod` that asks for less than Go 1.27,
@@ -1184,6 +1186,7 @@ write a line. What stays unwritten is the open values of each use case.
 | `"postgres"` | PostgreSQL | `pg`, `postgres`, `pgx` through `database/sql` |
 | `"sqlite"` | a file | `node:sqlite`, `rusqlite`, `modernc.org/sqlite` |
 | `"sqlx"` | the database `dialect` names | Rust only: `sqlx`, for `async = true` |
+| `"sqlc"` | the database `dialect` names | Go only: `pgx/v5` with its pool, or `modernc.org/sqlite`, below the code `sqlc` makes |
 
 `codegen --init` sets `"memory"`.
 
@@ -1231,9 +1234,43 @@ A build needs no database: the statements are checked when they run, which `chec
 `check --code=fresh` fails on a file in `sql` that was edited, or that the code no longer runs. An amount,
 a date and an enum's value cross as text, as `domain` holds them.
 
-**The declared reads.** With `"sqlx"`, a model with a
-[declared read](language-reference.md#query-shapes) gets `reads.rs` too, which has an async
-function for each, and its statements in `sql/reads`. A `reads` line with no method after it says only
+**By `sqlc`.** `stores = "sqlc"` with `dialect = "postgres"` or `"sqlite"` in `[code.go]` puts the stores
+over the Go code that [`sqlc`](https://sqlc.dev) makes of the statements, on the same tables and with the
+same locks:
+
+```toml
+[code.go]
+stores  = "sqlc"
+dialect = "postgres"
+```
+
+`codegen --code` writes `sqlc.yaml`, `sql/schema.sql` and the query files in `sql/queries` beside
+`stores.go`. Then run `sqlc generate` in that directory: it writes the package `sqlcgen`, which
+`stores.go` calls, so commit it with the rest. Install `sqlc` 1.31 or 1.32, which this is tested with.
+
+```console
+$ rdra-ish codegen model --code
+$ (cd internal/shop && sqlc generate)
+$ rdra-ish check model --code=run
+```
+
+After a change to the model that changes a statement or a column's type, `codegen --code` says to run
+`sqlc generate` again. `check --code` fails with `CodeSqlcStale` until you have: Go code of an older
+statement can still compile when only a lock or a condition in the SQL differs. The check compares the
+text and needs no `sqlc`.
+
+- The structs of `sqlcgen` have the id and enum types of `domain`. `stores.go` checks each row that it
+  reads and turns it into the row of `domain`.
+- Put a query of your own in another file of `sql/queries`: `sqlc` makes a method of it beside the
+  generated ones, and `codegen` leaves the file alone. `sqlc.yaml` and the generated files are written on
+  every run. A struct that `sqlc` makes for your query alone prints its `@personal` and `@secret` columns
+  as they are.
+- On PostgreSQL `Database.Pool` is a `*pgxpool.Pool`, and on SQLite `Database.DB` is a `*sql.DB`. Run the
+  statements of `StoreTables` in the migration, as for the other stores.
+
+**The declared reads.** With `"sqlx"` or `"sqlc"`, a model with a
+[declared read](language-reference.md#query-shapes) gets `reads.rs` or `reads.go` too, which
+has a function for each, and its statements in `sql/reads`, or `sql/queries/reads.sql` for `sqlc`. A `reads` line with no method after it says only
 which entity a use case reads, and gets none.
 
 ```text
@@ -1246,21 +1283,29 @@ let page = list_orders_order(&db.0, &query).await?;   // page.rows: Vec<OrderRow
 query.after = page.next;                              // None after a page that is not full
 ```
 
-- The function takes a pool, a connection or a transaction (`&mut *tx.0`). It locks nothing: a use case
+```go
+query := svc.ListOrdersOrderQuery{CustomerId: customer, Status: domain.OrderStatusPaid, Limit: 20}
+page, err := svc.ListOrdersOrder(ctx, db.Pool, query) // page.Rows: []domain.OrderRow
+query.After = page.Next                               // nil after a page that is not full
+```
+
+- The function takes a pool, a connection or a transaction (`&mut *tx.0` in Rust). It locks nothing: a use case
   that decides on a row reads it through its store.
 - `<Name>Query` has a field for each value of the call: the `@tenant` column, the `.by` columns, `_from` and
   `_to` of a `.range`, `limit`, and `offset` or `after`. The rows of a soft-deleted entity that are deleted
   are on no page.
 - A read by a use case returns the rows of `domain`. A read by an API whose `response` maps columns returns
-  `<Name>Item` with those alone, named by the fields of the DTO. `.count()` returns `i64`, and `.sum(column)`
-  an `Option`, which is `None` for no row.
-- `Debug` prints a `@personal` or `@secret` value as `[REDACTED]`; the fields hold the values as they are.
-- A second read of one entity by the same source has `_2` after its name, in the order of the model.
+  `<Name>Item` with those alone, named by the fields of the DTO. `.count()` returns `i64` or `int64`, and
+  `.sum(column)` an `Option` or a pointer, which is `None` or `nil` for no row.
+- `Debug`, and `fmt` in Go, print a `@personal` or `@secret` value as `[REDACTED]`; the fields hold the
+  values as they are.
+- A second read of one entity by the same source has `_2` after its name (`2` in Go), in the order of the
+  model.
 - `check --code=run` does not run the reads: test the ones you call.
-- SQLite holds a `DateTime` as text and compares it as text. The stores of `stores = "sqlx"` write each one
+- SQLite holds a `DateTime` as text and compares it as text. The stores of `"sqlx"` and `"sqlc"` write each one
   in UTC with six digits after the second (`2026-12-27T09:00:00.000000Z`), so a sort and a range go by the
   time whatever the offset it was given with. SQL of your own that writes a `DateTime` has to use that form.
-- SQLite does not round an amount to the scale of its column. The stores of `stores = "sqlx"` do before
+- SQLite does not round an amount to the scale of its column. The stores of `"sqlx"` and `"sqlc"` do before
   they write it. Round an amount that SQL of your own writes: a page that begins after a finer one can skip
   a row or repeat one.
 

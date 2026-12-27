@@ -1,0 +1,53 @@
+// Names that `sqlc` or its package uses, tables and columns that clash once spelled in Go, and a
+// null-holding column of every type to read by.
+entity Queries "Queries" {
+  id: Int @pk
+  status: Enum(open, done) @default(open)
+}
+entity DBTX "DBTX" table "odd name.x" {
+  id: String @pk
+  user_id: Int @null
+  userId: Int @null
+  kind: Enum(a, b) @null
+  day: Date @null
+  at: DateTime @null
+  amount: Money(10, 2) @null
+  rate: Decimal @null
+  note: String @null
+  ok: Bool @null
+  n: Int
+  queries_id: Int
+}
+entity Qs "the table is an enum of sqlc" table "QueriesStatus" {
+  id: Int @pk
+}
+entity NullQueriesStatus "the null of an enum of sqlc" {
+  id: Int @pk
+  x: Int
+}
+relate(DBTX, Queries, N:1).key(queries_id)
+usecase Open "open"
+creates(Open, Queries)
+usecase Finish "finish"
+transitions(Finish, Queries.status, open -> done)
+usecase Drop "drop"
+deletes(Drop, Queries)
+usecase Add "add"
+creates(Add, DBTX)
+usecase Remove "remove"
+deletes(Remove, DBTX)
+usecase AddQs "add"
+creates(AddQs, Qs)
+usecase Read "read"
+reads(Read, DBTX).by(kind).order(at.desc, amount).page(cursor)
+reads(Read, DBTX).by(day)
+reads(Read, DBTX).by(at, amount)
+reads(Read, DBTX).by(user_id, ok)
+reads(Read, DBTX).by(rate, note)
+reads(Read, DBTX).by(userId).sum(n)
+reads(Read, DBTX).sum(user_id)
+reads(Read, DBTX).sum(rate)
+reads(Read, DBTX).range(at).count()
+reads(Read, DBTX).range(amount).order(ok, rate.desc, day).page(cursor)
+reads(Read, NullQueriesStatus)
+reads(Read, Qs)

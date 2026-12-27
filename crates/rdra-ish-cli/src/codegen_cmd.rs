@@ -30,6 +30,8 @@ use rdra_ish_emit::sql::{declared_reads, Dialect, StoreTables, Wire};
 use rdra_ish_syntax::ast::Kind;
 
 use crate::cli::CodegenLang;
+use crate::code_check::skeletons::{is_sql, sql_dir};
+use crate::code_check::sqlc::needed;
 use crate::generated_file::{check_code, check_traces, stamp, stamp_traces, COMMAND_LINE};
 use crate::load::load_clean;
 use crate::memory::generator_run;
@@ -535,13 +537,15 @@ pub(crate) fn generate(loaded: &Loaded, request: &Request) -> Result<Generated> 
         Some(StoreKind::Memory) => Ok(Stores::Memory),
         Some(StoreKind::Postgres) => over(Dialect::Postgres),
         Some(StoreKind::Sqlite) => over(Dialect::Sqlite),
-        Some(StoreKind::Sqlx) => {
+        Some(kind @ (StoreKind::Sqlx | StoreKind::Sqlc)) => {
             let dialect = match request.dialect {
                 Some(StoreDialect::Sqlite) => Dialect::Sqlite,
                 _ => Dialect::Postgres,
             };
-            StoreTables::new(model, dialect)
-                .map(|tables| Stores::Sqlx(tables, declared_reads(model, dialect, Wire::Sqlx)))
+            StoreTables::new(model, dialect).map(|tables| match kind {
+                StoreKind::Sqlc => Stores::Sqlc(tables, declared_reads(model, dialect, Wire::Sqlc)),
+                _ => Stores::Sqlx(tables, declared_reads(model, dialect, Wire::Sqlx)),
+            })
         }
     };
     let stores =
@@ -841,6 +845,12 @@ pub(crate) fn code_manifest(manifest: Option<&Manifest>) -> Result<&Manifest> {
                         shown(&manifest.path)
                     );
                 }
+                if name != "go" && target.stores == Some(StoreKind::Sqlc) {
+                    bail!(
+                        "[code.{name}] in {}: `stores = \"sqlc\"` is for [code.go] only",
+                        shown(&manifest.path)
+                    );
+                }
                 if name != "rust" && target.asynchronous.is_some() {
                     bail!(
                         "[code.{name}] in {}: `async` is for [code.rust] only",
@@ -909,14 +919,26 @@ fn write_file(path: &Path, text: &str) -> Result<()> {
 
 /// Writes the `.sql` files of the stores, which are too many to name each.
 fn write_statements(dir: &Path, files: &[(PathBuf, String)]) -> Result<()> {
-    let Some((first, _)) = files.first() else {
+    let mut sql = files.iter().filter(|(path, _)| is_sql(path));
+    let Some((first, _)) = sql.next() else {
         return Ok(());
     };
+    let count = 1 + sql.count();
     for (path, text) in files {
         write_text(&dir.join(path), text)?;
     }
-    let sql = dir.join(crate::code_check::skeletons::sql_dir(first));
-    eprintln!("wrote {}: {} SQL files", shown(&sql), files.len());
+    let sql = dir.join(sql_dir(first));
+    eprintln!("wrote {}: {count} SQL files", shown(&sql));
+    if let Some((settings, _)) = files.iter().find(|(path, _)| !is_sql(path)) {
+        let settings = dir.join(settings);
+        let package = settings.parent().unwrap_or(dir);
+        let next = if needed(package, files) {
+            ": run `sqlc generate` in its directory, whose Go package the stores are over"
+        } else {
+            ""
+        };
+        eprintln!("wrote {}{next}", shown(&settings));
+    }
     Ok(())
 }
 

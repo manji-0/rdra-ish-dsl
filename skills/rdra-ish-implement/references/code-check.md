@@ -88,6 +88,7 @@ FAIL: code: 1 error(s) at --code=build
 | `CodeSkeletonMissing` | A file of `skeletons` is not there | `rdra-ish codegen model --code` writes the missing ones only |
 | `CodeSkeletonUnwritten` | Files of `skeletons` with a function nobody has written; a warning, an error with `--deny-incomplete` | Write each function that fails as not implemented |
 | `CodeSkeletonLeftOver` | A file of `skeletons` for a use case or an entity the model no longer has; a warning | Move what is still needed to the file of the new name; delete the old one |
+| `CodeSqlcStale` | With `stores = "sqlc"`, the Go code in `sqlcgen` is not of the generated statements | Run `sqlc generate` in the directory of `skeletons`; delete a file reported as left over |
 | `CodeConformance` with `the store check fails` | `run`: a store of `skeletons`, tried by itself, lost or changed a row | Fix the method of the store the line names |
 | `CodeUnimplemented` | `run`: calls reached the unimplemented port, so their traces stopped; a warning, an error with `--deny-incomplete` | Implement the use cases it names in place of the stand-in |
 

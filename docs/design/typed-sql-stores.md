@@ -7,7 +7,8 @@
 
 Status: implemented (2026-12-27) are the shared typed queries of Phase 1 (`sql/query.rs`,
 `sql/reads.rs`, `skeleton/statements.rs`) and, of Phase 2, the Rust stores over `sqlx`
-and the declared reads (`skeleton/sqlx.rs`, `skeleton/sqlx/reads.rs`). The rest of Phases 2 and 3 is not. The section "What exists
+and the Go stores over `sqlc`, both with the declared reads (`skeleton/sqlx.rs`, `skeleton/sqlc.rs`
+and the modules below them). The rest of Phases 2 and 3 is not. The section "What exists
 today" describes main at `6cd0b3ad`, before them.
 
 ## Summary
@@ -242,6 +243,27 @@ Write stores:
 
 #### 1. Go — `sqlc`
 
+**As built.** `stores = "sqlc"` differs from the plan below in these points:
+
+- The files are `stores.go` and `reads.go`, `sqlc.yaml`, `sql/schema.sql`, `sql/queries/stores.sql` and
+  `sql/queries/reads.sql`. The schema holds the stores' own tables too, and `sqlc` reads the directory
+  `sql/queries`, so a project adds query files of its own there.
+- `codegen` does not run `sqlc`, and `check --code` does not need it: it compares each statement of the
+  query files with the raw string in `sqlcgen` (`code_check/sqlc.rs`). `sqlc diff` in `--code=build` would
+  need the tool in every place that runs the check.
+- `sqlc.yaml` overrides the type of a column where `domain` has one that the driver scans: ids and enums.
+  `Money` and `Decimal` are `pgtype.Numeric` on PostgreSQL, and text on SQLite, where `database/sql` cannot
+  scan a number into a named string type. The mappers in `stores.go` check each value.
+- `sqlc` names its structs and fields itself, and two names of the model can give one of Go. `sqlc.yaml`
+  has a `rename` for each that would clash, or that `sqlc` would spell in a way the stores cannot tell.
+- `sqlc` 1.32.0 types every value of a row comparison `(a, b) > (x, y)` as the first column. A page by
+  cursor compares column by column instead, with a bound on the first one so that an index still serves it.
+- `sqlc` makes a parameter that goes to a column with nulls nullable, whether it is `sqlc.arg` or `sqlc.narg`.
+- `redacted.go`, which `codegen` writes into `sqlcgen`, keeps a marked column out of what `fmt` prints of the
+  structs of `sqlc`.
+
+The plan was:
+
 - **Generated files** (under `skeletons` and configured `queries` directory):
   - `sql/schema.sql` (from `export --kind sql`) and `sql/store_schema.sql` (from `Own::tables()`).
   - `sql/queries.sql` (or per-entity `sql/<entity>.sql` + `sql/reads.sql`) with standard `sqlc`
@@ -422,7 +444,7 @@ How `check --code` verifies each stage:
 | Stage | What is checked |
 |---|---|
 | `--code=fresh` | Fingerprint/hash freshness of every file `rdra-ish` writes directly (`domain.*`, `sql/schema.sql`, `sql/store_schema.sql`, `sql/queries*`, `sqlc.yaml` / `db_types.ts`, `stores_*`, `reads_*`). |
-| `--code=build` | Go: `sqlc diff` (or `sqlc vet`) + `go test -run '^$' ./...`. Rust: `cargo check --tests` (with `SQLX_OFFLINE=true` when `sqlx_checked = true` and `.sqlx/` is present). TypeScript: `tsc --noEmit --runExternalCode -p tsconfig.rdra.json` (when `stores = "sql-mapper"`). |
+| `--code=build` | Go: the statements in `sqlcgen` against the query files, at every level + `go test -run '^$' ./...`. Rust: `cargo check --tests` (with `SQLX_OFFLINE=true` when `sqlx_checked = true` and `.sqlx/` is present). TypeScript: `tsc --noEmit --runExternalCode -p tsconfig.rdra.json` (when `stores = "sql-mapper"`). |
 | `--code=run` | Runs the existing conformance traces, `checkStores` probe, PBT (if configured), PostgreSQL concurrency races (`races.rdra`), and new Read-query probes against the real database. |
 
 ## Alternatives considered
@@ -477,9 +499,9 @@ How `check --code` verifies each stage:
     `reads_sqlx.rs` in both default `FromRow` mode and `sqlx_checked = true` mode; lift the
     `async = true` restriction in `CodeTarget::problem`; pass `codegen_stores.rs` including
     `races.rdra` on PostgreSQL and SQLite.
-  - **Milestone 2b (Go `sqlc`)**: emit `sql/schema.sql`, `sql/store_schema.sql`,
-    `sql/queries.sql`, `sqlc.yaml`, `stores_sqlc.go`, and `reads_sqlc.go`; wire `sqlc` into
-    `check --code=build` and pass `codegen_stores.rs` + `races.rdra`.
+  - **Milestone 2b (Go `sqlc`; done)**: emit `sql/schema.sql`, `sql/store_schema.sql`,
+    `sql/queries.sql`, `sqlc.yaml`, `stores_sqlc.go`, and `reads_sqlc.go`; check `sqlcgen` in
+    `check --code` and pass `codegen_stores.rs` + `races.rdra`.
   - **Milestone 2c (TypeScript TS 7.1 Content Mapper + Kysely)**: emit `sql/queries/*.sql` +
     `stores_sql.ts` / `reads_sql.ts` with `--runExternalCode` support in `code_check/ts.rs`
     (plus evaluate `rdra-ish content-mapper`), and emit `db_types.ts` + `stores_kysely.ts` /

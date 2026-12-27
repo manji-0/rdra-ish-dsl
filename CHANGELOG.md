@@ -35,6 +35,11 @@
   (`reads(ListOrders, Order).by(customer_id).order(created_at.desc).page(cursor)`), with a struct of what it
   reads by and the rows of `domain`, or the columns an API's response maps. A page by cursor says where the
   next one begins ([Generated stores](docs/cli-reference.md#generated-stores)).
+- `stores = "sqlc"` with `dialect = "postgres"` or `"sqlite"` in `[code.go]` generates the stores and the
+  declared reads (`reads.go`) over the Go code [`sqlc`](https://sqlc.dev) makes. `codegen --code` writes
+  the schema, the queries and `sqlc.yaml`; run `sqlc generate` beside them. `check --code` reports a
+  statement whose Go code is missing or of an older text as `CodeSqlcStale`
+  ([Generated stores](docs/cli-reference.md#generated-stores)). Experimental, as `stores` is.
 - `holds(NotFollowing, Follow).none(Follow).same(follower_id, followee_id)`: no other row of the
   entity holds the same values in these columns. It is the guard of `@unique(follower_id,
   followee_id)`, which no condition could state when both keys name one entity. `.has` and the
