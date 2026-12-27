@@ -1290,6 +1290,8 @@ fn field(column: &ModelColumn, ty: FieldType) -> Field {
         doc,
         mark: column.sensitivity,
         wrapped: false,
+        detail: column.detail,
+        derived: column.derived_expr.clone().map(Box::new),
     }
 }
 

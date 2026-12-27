@@ -2,15 +2,17 @@
 //! `Execute<Action>` per action, the conformance port over a `TestDb`, and `CheckStores`.
 
 use super::super::conformance::UNIMPLEMENTED_PORT;
-use super::super::go::{comment, doc, error_case, field_type, key_of, local, struct_decl, Line};
+use super::super::go::{
+    comment, doc, error_case, field_type, from_row, key_of, local, struct_decl, to_row, Line,
+};
 use super::super::go_port::{
     abstracted, entry_name, entry_params, first_params, method_names, params, text,
 };
 use super::super::ir::{DomainModel, FieldType, PortArg, Track};
 use super::super::{string_literal, type_ident, writes};
 use super::{
-    checks_decimals, core, is_decimal, name, raised, sample_rows, tag_enum, ActionPlan, CoreArg,
-    EntityStore, From, Member, MoreRows, Service, Source,
+    core, name, raised, sample_rows, tag_enum, ActionPlan, CoreArg, EntityStore, From, Member,
+    MoreRows, Service, Source,
 };
 
 pub(super) struct Cx<'d> {
@@ -404,13 +406,14 @@ impl Cx<'_> {
                     continue;
                 }
                 let id = &e.port.key.ty;
+                let from_row = from_row(self.domain, ty);
                 let state = e.sum.is_some_and(|s| s.name == *ty);
                 let (none, row) = if state {
-                    ("nil".to_string(), format!("\tstate, err := {ty}FromRow(*row)\n\tif err != nil {{\n\t\treturn nil, &StoreFailed{{UseCase: usecase, Cause: err}}\n\t}}\n\treturn state, nil\n"))
+                    ("nil".to_string(), format!("\tstate, err := {from_row}(*row)\n\tif err != nil {{\n\t\treturn nil, &StoreFailed{{UseCase: usecase, Cause: err}}\n\t}}\n\treturn state, nil\n"))
                 } else if e.record.is_some_and(|r| r.name == *ty) {
                     (
                         format!("{ty}{{}}"),
-                        format!("\treturn {ty}FromRow(*row), nil\n"),
+                        format!("\treturn {from_row}(*row), nil\n"),
                     )
                 } else {
                     (format!("{ty}{{}}"), "\treturn *row, nil\n".to_string())
@@ -958,7 +961,7 @@ impl Cx<'_> {
             } else {
                 (
                     free(&format!("flat{}", r + 1), taken),
-                    Some(format!("{ty}ToRow({})", at[r])),
+                    Some(format!("{}({})", to_row(self.domain, ty), at[r])),
                 )
             }
         };
@@ -1228,8 +1231,8 @@ impl Cx<'_> {
         }
         for r in &self.service.port.runs {
             out.push_str(&format!(
-                "\t\tfor _, run := range rows.{}s {{\n\t\t\tmark := {mark}{{UseCase: {}, Entity: {}, Id: run.Id, Step: run.Step}}\n\t\t\t{}\t\t}}\n",
-                r.name,
+                "\t\tfor _, run := range rows.{} {{\n\t\t\tmark := {mark}{{UseCase: {}, Entity: {}, Id: run.Id, Step: run.Step}}\n\t\t\t{}\t\t}}\n",
+                r.plural,
                 string_literal(&r.usecase),
                 string_literal(&r.entity),
                 stored(
@@ -1257,7 +1260,7 @@ impl Cx<'_> {
         if !self.service.port.runs.is_empty() {
             out.push_str("\t\tmarks, err := stores.Runs().Marks(ctx)\n\t\tif err != nil {\n\t\t\treturn err\n\t\t}\n\t\tfor _, m := range marks {\n");
             for r in &self.service.port.runs {
-                let field = format!("{}s", r.name);
+                let field = &r.plural;
                 out.push_str(&format!(
                     "\t\t\tif id, ok := m.Id.({}); ok && m.UseCase == {} && m.Entity == {} {{\n\t\t\t\trows.{field} = append(rows.{field}, {}{{Id: id, Step: m.Step}})\n\t\t\t}}\n",
                     r.id_ty,
@@ -1293,9 +1296,6 @@ impl Cx<'_> {
                 .replace("@Stores", stores)
                 .replace("@Check", &check),
         );
-        if checks_decimals(self.domain, &self.service) {
-            out.push_str("// svcDecimal returns the text of a number without the zeros that do not count: a database may give\n// 1 back as 1.00.\nfunc svcDecimal(text string) string {\n\tif !strings.Contains(text, \".\") {\n\t\treturn text\n\t}\n\treturn strings.TrimSuffix(strings.TrimRight(text, \"0\"), \".\")\n}\n\n");
-        }
         out.push_str(&doc(
             &check,
             &[
@@ -1331,27 +1331,20 @@ impl Cx<'_> {
         let at = format!("s.{}()", member(&e.port.entity));
         let id = key_of(&e.port.key, |f| format!("row.{}", f.pascal));
         let columns: Vec<String> = (e.port.columns.iter())
-            .map(|c| {
-                let text = abstracted(self.domain, c, Track::Exact);
-                if is_decimal(self.domain, c) {
-                    format!("svcDecimal({text})")
-                } else {
-                    text
-                }
-            })
+            .map(|c| abstracted(self.domain, c, Track::Exact))
             .collect();
         let rekey: String = (e.port.key.parts.iter())
             .map(|f| format!("\t\t\trow.{0} = key.{0}\n", f.pascal))
             .collect();
         let valid = match e.sum {
             Some(sum) => format!(
-                "\t\t\tstate, err := {}FromRow(row)\n\t\t\treturn err == nil && len(state.RuleViolations()) == 0\n",
-                sum.name
+                "\t\t\tstate, err := {}(row)\n\t\t\treturn err == nil && len(state.RuleViolations()) == 0\n",
+                from_row(self.domain, &sum.name)
             ),
             None => match e.record {
                 Some(record) => format!(
-                    "\t\t\treturn len({}FromRow(row).RuleViolations()) == 0\n",
-                    record.name
+                    "\t\t\treturn len({}(row).RuleViolations()) == 0\n",
+                    from_row(self.domain, &record.name)
                 ),
                 None => "\t\t\treturn len(row.RuleViolations()) == 0\n".to_string(),
             },

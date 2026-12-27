@@ -346,7 +346,7 @@ pub(super) fn binding(name: String) -> String {
 
 /// What a parser holds the column `wire` by: `$` and the name, with a trailing `_` where a
 /// helper of the module has the name.
-fn column_var(wire: &str) -> String {
+pub(super) fn column_var(wire: &str) -> String {
     const HELPERS: [&str; 12] = [
         "isDate",
         "isDateTime",
@@ -586,11 +586,14 @@ fn helpers(body: &str) -> String {
             "function $column(entity: string, column: string, error: InvalidValue): Result<never, InvalidRow> {\n  return { ok: false, error: { kind: \"InvalidRow\", entity, column, reason: `${error.type}: ${error.reason}` } };\n}\n\n",
         ),
     ];
+    // Only ever called: the service layer holds the row of an entity `Written` by `$written`.
+    const CALLED: [&str; 3] = ["$written", "$nullable", "$column"];
     let mut out = String::new();
     for (name, text) in HELPERS {
         // `$isDate` is also used by `$isDateTime`, and `$invalidValue` by the helpers that read
         // a column.
         let used = names(body, name)
+            && (!CALLED.contains(&name) || body.contains(&format!("{name}(")))
             || (name == "$isDate" && names(body, "$isDateTime"))
             || (name == "$invalidValue"
                 && ["$int", "$string", "$boolean"]

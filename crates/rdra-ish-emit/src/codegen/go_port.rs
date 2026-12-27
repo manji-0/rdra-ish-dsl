@@ -352,7 +352,10 @@ pub(super) fn print_port(domain: &DomainModel, out: &mut String) {
     print_conform(out);
     print_calls(domain, port, out);
     print_seed_rows(domain, port, out);
-    print_abstraction(domain, port, out);
+    let mut abstraction = String::new();
+    print_abstraction(domain, port, &mut abstraction);
+    print_decimal(&abstraction, super::service::checks_decimals(domain), out);
+    out.push_str(&abstraction);
 }
 
 /// The harness's value parsers, each only where a call or a row reads one: staticcheck's U1000
@@ -458,10 +461,7 @@ fn print_snapshot(port: &PortDecl, out: &mut String) {
         ]));
     }
     for r in &port.runs {
-        lines.push(Line::Cells(vec![
-            format!("{}s", r.name),
-            format!("[]{}", r.name),
-        ]));
+        lines.push(Line::Cells(vec![r.plural.clone(), format!("[]{}", r.name)]));
     }
     for ev in &port.events {
         lines.push(Line::Cells(vec![ev.ty.clone(), format!("[]{}", ev.ty)]));
@@ -851,7 +851,13 @@ pub(super) fn print_calls(domain: &DomainModel, port: &PortDecl, out: &mut Strin
                 PortArg::Input(i) => parse_wrapped(domain, &i.ty, i.nullable, i.wrapped),
                 PortArg::Choice(a) => parse(domain, &FieldType::Enum(a.ty.clone()), false),
             };
-            let v = local(&format!("conf_{}", a.name()));
+            // The names of the harness that the function uses.
+            let own = if ["a", "p", "enum"].contains(&a.name()) {
+                "Arg"
+            } else {
+                ""
+            };
+            let v = format!("{}{own}", local(&format!("conf_{}", a.name())));
             out.push_str(&format!("\t\t{v} := {value}\n"));
             args.push(v);
         }
@@ -905,7 +911,7 @@ pub(super) fn print_abstraction(domain: &DomainModel, port: &PortDecl, out: &mut
             .key
             .parts
             .iter()
-            .map(|f| text(domain, &format!("row.{}", f.pascal), &f.ty))
+            .map(|f| compared(domain, &format!("row.{}", f.pascal), &f.ty))
             .collect();
         let mut parts = vec![format!(
             "{}+{}",
@@ -926,10 +932,10 @@ pub(super) fn print_abstraction(domain: &DomainModel, port: &PortDecl, out: &mut
     }
     for r in &port.runs {
         out.push_str(&format!(
-            "\tfor _, m := range s.{}s {{\n\t\tout = append(out, {}+{}+\" \"+strconv.Itoa(m.Step))\n\t}}\n",
-            r.name,
+            "\tfor _, m := range s.{} {{\n\t\tout = append(out, {}+{}+\" \"+strconv.Itoa(m.Step))\n\t}}\n",
+            r.plural,
             string_literal(&format!("mark {} {} ", r.usecase, r.entity)),
-            text(domain, "m.Id", &FieldType::Id(r.id_ty.clone()))
+            compared(domain, "m.Id", &FieldType::Id(r.id_ty.clone()))
         ));
     }
     for ev in &port.events {
@@ -939,7 +945,7 @@ pub(super) fn print_abstraction(domain: &DomainModel, port: &PortDecl, out: &mut
                 out.push_str(&format!(
                     "\t\tout = append(out, {}+{})\n",
                     string_literal(&format!("raised {} {} ", ev.ty, field.entity)),
-                    text(
+                    compared(
                         domain,
                         &format!("ev.{}", type_ident(&field.name)),
                         &FieldType::Id(field.id_ty.clone())
@@ -1031,6 +1037,34 @@ fn scalar_parse(s: Scalar, t: &str) -> String {
     }
 }
 
+/// [`text`] as the harness compares it: a decimal number by its value.
+fn compared(domain: &DomainModel, e: &str, ty: &FieldType) -> String {
+    if let FieldType::Id(name) = ty {
+        if let Some(parts) = domain.id_parts(name) {
+            return parts
+                .iter()
+                .map(|f| compared(domain, &format!("{e}.{}", f.pascal), &f.ty))
+                .collect::<Vec<_>>()
+                .join("+\",\"+");
+        }
+    }
+    let text = text(domain, e, ty);
+    if domain.is_decimal(ty) {
+        format!("{DECIMAL}({text})")
+    } else {
+        text
+    }
+}
+
+const DECIMAL: &str = "confDecimal";
+
+/// `confDecimal`, where `text` or the check of the stores calls it.
+pub(super) fn print_decimal(text: &str, checked: bool, out: &mut String) {
+    if checked || text.contains(&format!("{DECIMAL}(")) {
+        out.push_str("// confDecimal returns the text of a number without the zeros that do not count: a database may\n// give 1 back as 1.00.\nfunc confDecimal(text string) string {\n\tif !strings.Contains(text, \".\") {\n\t\treturn text\n\t}\n\treturn strings.TrimSuffix(strings.TrimRight(text, \"0\"), \".\")\n}\n\n");
+    }
+}
+
 /// The text of the value `e` of type `ty` (not null), as the traces spell it.
 pub(super) fn text(domain: &DomainModel, e: &str, ty: &FieldType) -> String {
     if let FieldType::Id(name) = ty {
@@ -1063,8 +1097,8 @@ pub(super) fn abstracted(domain: &DomainModel, field: &Field, how: Track) -> Str
         (Track::Exact, true) => format!(
             "confText({place}, func(v {}) string {{ return {} }})",
             field_type(&field.ty),
-            text(domain, "v", &field.ty)
+            compared(domain, "v", &field.ty)
         ),
-        (Track::Exact, false) => text(domain, &place, &field.ty),
+        (Track::Exact, false) => compared(domain, &place, &field.ty),
     }
 }

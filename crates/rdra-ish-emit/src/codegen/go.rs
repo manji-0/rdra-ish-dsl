@@ -75,7 +75,7 @@ pub(super) fn print(
         out.push_str(")\n\n");
     }
 
-    print_scalars(&mut out);
+    print_scalars(domain, &mut out);
     if domain.has_marks() {
         out.push_str(SENSITIVE_TYPE);
     }
@@ -394,7 +394,9 @@ pub(super) fn local(snake_name: &str) -> String {
         "append",
     ];
     let name = super::camel(&super::type_ident(snake_name));
-    if TAKEN.contains(&name.as_str()) {
+    // The functions of the service layer, which a parameter would hide.
+    let service = (name.strip_prefix("svc")).is_some_and(|n| n.starts_with(char::is_uppercase));
+    if service || TAKEN.contains(&name.as_str()) {
         format!("{name}_")
     } else {
         name
@@ -475,6 +477,26 @@ pub(super) fn derived_names(domain: &DomainModel) -> Vec<super::DerivedName> {
             format!("the Go constructor of {}", cap.name),
         );
     }
+    let parsed = (Scalar::PRELUDE.iter().map(|s| s.name()))
+        .chain((domain.ids.iter().filter(|i| i.parts.is_empty())).map(|i| i.name.as_str()));
+    for name in parsed {
+        push(
+            format!("go:parse:{name}"),
+            format!("Parse{name}"),
+            format!("the Go parser of {name}"),
+        );
+    }
+    let mapped = (domain.sums.iter().map(|s| &s.name))
+        .chain((domain.records.iter().filter(|r| r.row.is_some())).map(|r| &r.name));
+    for name in mapped {
+        for way in ["FromRow", "ToRow"] {
+            push(
+                format!("go:{way}:{name}"),
+                format!("{name}{way}"),
+                format!("the Go function {name}{way}"),
+            );
+        }
+    }
     if !domain.capabilities.is_empty() {
         push(
             "go:callervalid".to_string(),
@@ -483,6 +505,27 @@ pub(super) fn derived_names(domain: &DomainModel) -> Vec<super::DerivedName> {
         );
     }
     out
+}
+
+/// The function that makes a `name`, a scalar or an id, from text.
+fn parser(domain: &DomainModel, name: &str) -> String {
+    derived(domain, &format!("go:parse:{name}"), || {
+        format!("Parse{name}")
+    })
+}
+
+/// The function that makes the entity type `name` from its flat row.
+pub(super) fn from_row(domain: &DomainModel, name: &str) -> String {
+    derived(domain, &format!("go:FromRow:{name}"), || {
+        format!("{name}FromRow")
+    })
+}
+
+/// The function that makes the flat row of the entity type `name`.
+pub(super) fn to_row(domain: &DomainModel, name: &str) -> String {
+    derived(domain, &format!("go:ToRow:{name}"), || {
+        format!("{name}ToRow")
+    })
 }
 
 /// The name claimed under `key`, else `fallback` (a domain built for no language).
@@ -602,16 +645,17 @@ fn shape_doc(s: Scalar) -> &'static str {
     }
 }
 
-fn print_scalars(out: &mut String) {
+fn print_scalars(domain: &DomainModel, out: &mut String) {
     out.push_str("// ── Scalars: replace with the project's own types if it has them ──\n\n");
     for s in Scalar::PRELUDE {
         let name = s.name();
+        let parse = parser(domain, name);
         out.push_str(&doc(
             name,
             &[
                 format!("is {}", lower_first(s.default_doc())),
                 format!(
-                    "Parse{name} makes one from text and checks its shape: {}.",
+                    "{parse} makes one from text and checks its shape: {}.",
                     shape_doc(s)
                 ),
             ],
@@ -619,13 +663,13 @@ fn print_scalars(out: &mut String) {
         ));
         out.push_str(&format!("type {name} string\n\n"));
         out.push_str(&format!(
-            "// Parse{name} returns s as a {name}, or an *InvalidValue when s is not {}.\nfunc Parse{name}(s string) ({name}, error) {{\n\tif !{check}(s) {{\n\t\treturn \"\", &InvalidValue{{Type: {lit}, Value: s}}\n\t}}\n\treturn {name}(s), nil\n}}\n\n",
+            "// {parse} returns s as a {name}, or an *InvalidValue when s is not {}.\nfunc {parse}(s string) ({name}, error) {{\n\tif !{check}(s) {{\n\t\treturn \"\", &InvalidValue{{Type: {lit}, Value: s}}\n\t}}\n\treturn {name}(s), nil\n}}\n\n",
             shape_doc(s),
             check = shape_check(s),
             lit = string_literal(name),
         ));
         out.push_str(&format!(
-            "// Valid reports whether v has the shape Parse{name} takes.\nfunc (v {name}) Valid() bool {{\n\treturn {}(string(v))\n}}\n\n",
+            "// Valid reports whether v has the shape {parse} takes.\nfunc (v {name}) Valid() bool {{\n\treturn {}(string(v))\n}}\n\n",
             shape_check(s)
         ));
         let (compare, by) = match s {
@@ -664,8 +708,9 @@ fn print_ids(domain: &DomainModel, out: &mut String) {
         out.push_str(&doc(
             &id.name,
             &[format!(
-                "is the id of entity {}. Parse{} makes one.",
-                id.entity, id.name
+                "is the id of entity {}. {} makes one.",
+                id.entity,
+                parser(domain, &id.name)
             )],
             "",
         ));
@@ -676,11 +721,12 @@ fn print_ids(domain: &DomainModel, out: &mut String) {
         }
         if Scalar::PRELUDE.contains(&id.repr) {
             out.push_str(&format!(
-                "// Parse{0} returns v as a {0}, or an *InvalidValue when v is not {1}.\nfunc Parse{0}(v string) ({0}, error) {{\n\tif !{2}(v) {{\n\t\treturn \"\", &InvalidValue{{Type: {3}, Value: v}}\n\t}}\n\treturn {0}(v), nil\n}}\n\n",
+                "// {4} returns v as a {0}, or an *InvalidValue when v is not {1}.\nfunc {4}(v string) ({0}, error) {{\n\tif !{2}(v) {{\n\t\treturn \"\", &InvalidValue{{Type: {3}, Value: v}}\n\t}}\n\treturn {0}(v), nil\n}}\n\n",
                 id.name,
                 shape_doc(id.repr),
                 shape_check(id.repr),
-                string_literal(&id.name)
+                string_literal(&id.name),
+                parser(domain, &id.name)
             ));
         } else {
             let base = match id.repr {
@@ -689,8 +735,10 @@ fn print_ids(domain: &DomainModel, out: &mut String) {
                 _ => "string",
             };
             out.push_str(&format!(
-                "// Parse{0} returns v as a {0}: every {1} is one, so the error is always nil.\nfunc Parse{0}(v {1}) ({0}, error) {{\n\treturn {0}(v), nil\n}}\n\n",
-                id.name, base
+                "// {2} returns v as a {0}: every {1} is one, so the error is always nil.\nfunc {2}(v {1}) ({0}, error) {{\n\treturn {0}(v), nil\n}}\n\n",
+                id.name,
+                base,
+                parser(domain, &id.name)
             ));
         }
     }
@@ -841,7 +889,7 @@ fn print_records(domain: &DomainModel, out: &mut String) {
             }
             out.push_str(&struct_decl(&record.name, &lines));
             match &record.row {
-                Some(row) => print_record_row(record, row, out),
+                Some(row) => print_record_row(domain, record, row, out),
                 None => {
                     print_log_methods(
                         &record.name,
@@ -857,7 +905,7 @@ fn print_records(domain: &DomainModel, out: &mut String) {
 }
 
 /// `<Entity>Row` of a record with a marked column, and the functions that map between them.
-fn print_record_row(record: &RecordDecl, row: &RowDecl, out: &mut String) {
+fn print_record_row(domain: &DomainModel, record: &RecordDecl, row: &RowDecl, out: &mut String) {
     out.push_str(&doc(
         &row.name,
         &[format!(
@@ -883,11 +931,13 @@ fn print_record_row(record: &RecordDecl, row: &RowDecl, out: &mut String) {
             .join(", ")
     };
     out.push_str(&format!(
-        "// {0}FromRow returns the {0} row holds.\nfunc {0}FromRow(row {1}) {0} {{\n\treturn {0}{{{2}}}\n}}\n\n// {0}ToRow returns the flat row of record.\nfunc {0}ToRow(record {0}) {1} {{\n\treturn {1}{{{3}}}\n}}\n\n",
+        "// {4} returns the {0} row holds.\nfunc {4}(row {1}) {0} {{\n\treturn {0}{{{2}}}\n}}\n\n// {5} returns the flat row of record.\nfunc {5}(record {0}) {1} {{\n\treturn {1}{{{3}}}\n}}\n\n",
         record.name,
         row.name,
         map("row", &row.fields, &record.fields),
         map("record", &record.fields, &row.fields),
+        from_row(domain, &record.name),
+        to_row(domain, &record.name),
     ));
 }
 
@@ -931,9 +981,9 @@ fn print_sum(domain: &DomainModel, sum: &SumDecl, out: &mut String) {
         &[
             format!("is {}", one_line(&sum.doc.join(" "))),
             format!(
-                "It is one of {}, told apart by Kind(). Only this package makes a state: in a transition function or {}FromRow.",
+                "It is one of {}, told apart by Kind(). Only this package makes a state: in a transition function or {}.",
                 names.join(", "),
-                sum.name
+                from_row(domain, &sum.name)
             ),
         ],
         "",
@@ -969,8 +1019,9 @@ fn print_sum(domain: &DomainModel, sum: &SumDecl, out: &mut String) {
             ));
         }
         lines.push(format!(
-            "Only this package makes one, in a transition function or {}FromRow; a nil {} is no state.",
-            sum.name, variant.name
+            "Only this package makes one, in a transition function or {}; a nil {} is no state.",
+            from_row(domain, &sum.name),
+            variant.name
         ));
         out.push_str(&doc(&variant.name, &lines, ""));
         let mut methods = format!("\t{}\n", sum.name);
@@ -2528,8 +2579,8 @@ pub(super) fn print_rows(domain: &DomainModel, out: &mut String) {
             .iter()
             .any(|f| f.wire == sum.tag.wire && f.nullable);
         out.push_str(&format!(
-            "// {0}FromRow returns the state row holds, or an *InvalidRow naming the column whose value no\n// state of {0} takes: a tag or a value outside its value set, a text not in its scalar's shape,\n// or a null or a value where the state's rules say otherwise.\nfunc {0}FromRow(row {1}) ({0}, error) {{\n",
-            sum.name, sum.row
+            "// {2} returns the state row holds, or an *InvalidRow naming the column whose value no\n// state of {0} takes: a tag or a value outside its value set, a text not in its scalar's shape,\n// or a null or a value where the state's rules say otherwise.\nfunc {2}(row {1}) ({0}, error) {{\n",
+            sum.name, sum.row, from_row(domain, &sum.name)
         ));
         if tag_nullable {
             out.push_str(&format!(
@@ -2604,8 +2655,8 @@ pub(super) fn print_rows(domain: &DomainModel, out: &mut String) {
             invalid(&sum.tag.wire, format!("not a value of {tag_enum}"))
         ));
         out.push_str(&format!(
-            "// {0}ToRow returns the flat row of a state; a nil state gives the zero {1}.\nfunc {0}ToRow(state {0}) {1} {{\n\tif state == nil {{\n\t\treturn {1}{{}}\n\t}}\n\treturn state.row()\n}}\n\n",
-            sum.name, sum.row
+            "// {2} returns the flat row of a state; a nil state gives the zero {1}.\nfunc {2}(state {0}) {1} {{\n\tif state == nil {{\n\t\treturn {1}{{}}\n\t}}\n\treturn state.row()\n}}\n\n",
+            sum.name, sum.row, to_row(domain, &sum.name)
         ));
         for v in &sum.variants {
             let mut inits = Vec::new();

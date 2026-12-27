@@ -1,0 +1,70 @@
+// What the check of a store compares by value: decimals in a key and beside it, columns of one type
+// that a store can take for each other, and columns the database computes.
+entity Plan "Plan" {
+  id: Int @pk
+  status: Enum(open, closed) @default(open)
+  low: Int
+  high: Int
+  net: Money
+  gross: Money
+  fee: Money(12, 2)
+  ratio: Decimal(3, 3)
+  hot: Bool
+  cold: Bool
+  dry: Bool
+  opened_at: DateTime
+  closed_at: DateTime
+  name: String(3)
+  memo: String
+}
+entity Flat "Flat" {
+  id: Int @pk
+  price: Money
+}
+usecase AddPlan "Add plan"
+usecase ClosePlan "ClosePlan"
+usecase AddFlat "Add flat"
+creates(AddPlan, Plan)
+creates(AddFlat, Flat)
+transitions(ClosePlan, Plan.status, open -> closed)
+forbidden(Plan, Plan.low > Plan.high)
+entity Rate "Rate" {
+  pct: Decimal(6, 2) @pk
+  status: Enum(open, closed) @default(open)
+  fee: Money(12, 2)
+}
+usecase AddRate "AddRate"
+usecase CloseRate "CloseRate"
+creates(AddRate, Rate)
+transitions(CloseRate, Rate.status, open -> closed)
+entity Bill "Bill" {
+  id: Int @pk
+  total: Money(10, 2)
+  discount: Money(10, 2)
+  net_total: Money(10, 2) @derived(total - discount)
+  qty: Int @null
+  bulk: Bool @null @derived(qty >= 3)
+  big: Bool @null @derived(bulk == true)
+  free: Bool @derived(total == discount)
+  status: Enum(open, paid) @default(open)
+  settled: Bool @derived(status == paid)
+}
+entity Note "Note" {
+  id: String @pk
+  a: Int
+  b: Int
+  twice: Int @derived(a * 2)
+  after: Bool @derived(a > b)
+}
+usecase Issue "Issue"
+creates(Issue, Bill)
+usecase Pay "Pay"
+transitions(Pay, Bill.status, open -> paid)
+usecase Write "Write"
+creates(Write, Note)
+chooses(Write, Note.a)
+usecase Edit "Edit"
+updates(Edit, Note)
+chooses(Edit, Note.a)
+usecase Drop "Drop"
+deletes(Drop, Note)

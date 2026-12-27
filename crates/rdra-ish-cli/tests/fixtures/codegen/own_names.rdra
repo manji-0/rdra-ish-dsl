@@ -1,0 +1,93 @@
+// Entities, and a column the caller gives, named as what the generated code derives from the names
+// of a model: its helpers, the row functions, the parsers and the snapshot field of run marks.
+entity SvcRun "SvcRun" {
+  id: Int @pk
+  status: Enum(open, paid, sent) @default(open) @end(sent)
+}
+entity RunMarks "RunMarks" {
+  id: Int @pk
+  v: Int
+}
+entity RaisedEvents "RaisedEvents" {
+  id: Int @pk
+  v: Int
+}
+entity Log "Log" {
+  id: Int @pk
+  v: Int
+}
+api RunApi "Runs"
+api LogApi "Logs"
+event Paid "Paid"
+usecase Start "Start"
+usecase Pay "Pay"
+usecase Ship "Ship"
+usecase AddMarks "Add marks"
+usecase AddEvents "Add events"
+creates(Start, SvcRun)
+invokes(Pay, RunApi)
+updates(RunApi, SvcRun)
+transitions(Pay, SvcRun.status, open -> paid)
+invokes(Pay, LogApi)
+creates(LogApi, Log)
+raises(Pay, Paid)
+triggers(Paid, Ship)
+transitions(Ship, SvcRun.status, paid -> sent)
+creates(AddMarks, RunMarks)
+creates(AddEvents, RaisedEvents)
+entity Box "Box" {
+  id: Int @pk
+  status: Enum(open, closed) @default(open)
+  id_: Int
+}
+usecase Make "Make"
+usecase Set "Set"
+usecase Shut "Shut"
+creates(Make, Box)
+chooses(Make, Box.id_)
+updates(Set, Box)
+chooses(Set, Box.id_)
+transitions(Shut, Box.status, open -> closed)
+chooses(Shut, Box.id_)
+entity PaySvcRunRuns "PaySvcRunRuns" {
+  id: Int @pk
+  v: Money(12, 2)
+}
+usecase Add1 "Add 1"
+creates(Add1, PaySvcRunRuns)
+entity SvcRunFromRow "SvcRunFromRow" {
+  id: Int @pk
+  v: Money(12, 2)
+}
+usecase Add2 "Add 2"
+creates(Add2, SvcRunFromRow)
+entity SvcRunToRow "SvcRunToRow" {
+  id: Int @pk
+  v: Money(12, 2)
+}
+usecase Add3 "Add 3"
+creates(Add3, SvcRunToRow)
+entity ParseMoney "ParseMoney" {
+  id: Int @pk
+  v: Money(12, 2)
+}
+usecase Add4 "Add 4"
+creates(Add4, ParseMoney)
+entity CheckLogStore "CheckLogStore" {
+  id: Int @pk
+  v: Money(12, 2)
+}
+usecase Add5 "Add 5"
+creates(Add5, CheckLogStore)
+entity S "S" {
+  id: Int @pk
+  v: Money(12, 2)
+}
+usecase Add6 "Add 6"
+creates(Add6, S)
+entity ConfDecimal "ConfDecimal" {
+  id: Int @pk
+  v: Money(12, 2)
+}
+usecase Add7 "Add 7"
+creates(Add7, ConfDecimal)

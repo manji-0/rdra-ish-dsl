@@ -845,3 +845,62 @@ transitions(Pay, Order.status, open -> paid)
         .unwrap();
     assert_eq!(insert.result[0].ty, ValueType::Bool);
 }
+
+const COMPUTED: &str = r#"
+entity Bill "Bill" {
+  id: Int @pk
+  due: Date
+  total: Money
+  discount: Money
+  qty: Int @null
+  net: Money @derived(total - discount)
+  bulk: Bool @null @derived(qty >= 3)
+  big: Bool @null @derived(bulk == true)
+  late: Bool @derived(due < now)
+  small: Bool @derived(qty == null or qty < 3)
+}
+"#;
+
+/// PostgreSQL refuses a generated column that reads another one.
+#[test]
+fn a_generated_column_reads_the_expression_of_another() {
+    let out = sql(COMPUTED, Dialect::Postgres);
+    let line = "\"big\" BOOLEAN GENERATED ALWAYS AS ((\"qty\" >= 3) = TRUE) STORED";
+    assert!(out.contains(line), "{out}");
+    let out = sql(COMPUTED, Dialect::Sqlite);
+    let line = "\"big\" BOOLEAN GENERATED ALWAYS AS (\"bulk\" = TRUE) VIRTUAL";
+    assert!(out.contains(line), "{out}");
+}
+
+/// The database computes a `@derived` column but one that reads `now`. A column that would hold
+/// a null its type has no room for is refused, and one whose expression has an answer for a null
+/// is not.
+#[test]
+fn a_store_leaves_computed_columns_to_the_database() {
+    let model = model_from(COMPUTED);
+    let tables = StoreTables::new(&model, Dialect::Postgres).unwrap();
+    let computed: Vec<&str> = (tables.tables["Bill"].columns.iter())
+        .filter(|(_, c)| c.computed.is_some())
+        .map(|(name, _)| name.as_str())
+        .collect();
+    assert_eq!(computed, ["big", "bulk", "net", "small"]);
+
+    for (column, null) in [
+        ("x: Bool @derived(qty >= 3)", true),
+        ("x: Int @derived(id + qty)", true),
+        ("x: Bool @derived(bulk == false)", true),
+        ("x: Bool @derived(qty != null and qty >= 3)", false),
+        ("x: Bool @derived(bulk == present)", false),
+        ("x: Bool @derived(qty in (1, null))", false),
+        ("x: Bool @derived(qty in (1, present))", true),
+        ("x: Bool @derived(qty not in (1, 2))", true),
+        ("x: Bool @derived(not (id > 1 or qty == present))", false),
+    ] {
+        let source = COMPUTED.replace("  small:", &format!("  {column}\n  small:"));
+        let refused = StoreTables::new(&model_from(&source), Dialect::Postgres).err();
+        assert_eq!(refused.is_some(), null, "{column}: {refused:?}");
+        if let Some(why) = refused {
+            assert!(why.contains("Bill.x is @derived from qty"), "{why}");
+        }
+    }
+}

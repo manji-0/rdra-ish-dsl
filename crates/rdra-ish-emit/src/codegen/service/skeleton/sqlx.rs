@@ -580,11 +580,16 @@ impl SqlxStore<'_> {
                 format!("{at}.as_deref()")
             }
             _ => {
-                let get = if id { "get" } else { "as_str" };
+                let text = match (id, self.scalar(ty)) {
+                    (false, _) => "as_str()",
+                    (true, Scalar::String) => "get()",
+                    // The id holds a date, a time or a decimal number.
+                    (true, _) => "get().as_str()",
+                };
                 if nullable {
-                    format!("{at}.as_ref().map(|v| v.{get}())")
+                    format!("{at}.as_ref().map(|v| v.{text})")
                 } else {
-                    format!("{at}.{get}()")
+                    format!("{at}.{text}")
                 }
             }
         }

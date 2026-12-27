@@ -48,6 +48,24 @@ pub const TRACES_ENV: &str = "RDRA_ISH_TRACES";
 /// The states each cone of the traces explores at most by default.
 pub const DEFAULT_STATES: usize = 1 << 18;
 
+/// The snapshot field `base` of run marks, with a `_` for each entity or event whose own field,
+/// which `field` makes of its name, is `base`.
+pub(super) fn snapshot_field(
+    domain: &DomainModel,
+    mut base: String,
+    field: fn(&str) -> String,
+) -> String {
+    let taken = |base: &str| {
+        (domain.ids.iter().map(|i| i.entity.as_str()))
+            .chain(domain.events.iter().map(|e| e.name.as_str()))
+            .any(|name| field(name) == base)
+    };
+    while taken(&base) {
+        base.push('_');
+    }
+    base
+}
+
 /// The port of `domain`'s functions over the system `ts`, or why the harness cannot name a
 /// row of it.
 pub(super) fn port(
@@ -155,8 +173,13 @@ pub(super) fn port(
                     .map(|p| p.key.ty.clone())
                     .expect("every entity of the system is in the port");
                 port.runs.push(PortRun {
+                    field: snapshot_field(
+                        domain,
+                        format!("{}_{}_runs", snake(usecase), snake(entity)),
+                        snake,
+                    ),
+                    plural: snapshot_field(domain, format!("{name}s"), type_ident),
                     name,
-                    field: format!("{}_{}_runs", snake(usecase), snake(entity)),
                     usecase: usecase.clone(),
                     entity: entity.clone(),
                     id_ty,

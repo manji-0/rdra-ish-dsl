@@ -10,7 +10,7 @@
 //! new, and is the same with and without `--pbt`.
 
 use super::conformance::TRACES_FORMAT;
-use super::go::{key_of, local};
+use super::go::{from_row, key_of, local};
 use super::ir::{DomainModel, FieldType, InputType, PortArg, PortDecl, PortMethod};
 use super::ts_pbt::{
     absent_id, absent_key, band, composite_entities, created_entity, entity_of, every_column,
@@ -161,6 +161,8 @@ fn print(
                 "// confRows spells the store with every column of its rows, also those the traces do not compare:\n// one line per row, per",
             ),
     );
+    let printed = harness.clone();
+    go_port::print_decimal(&printed, false, &mut harness);
     harness.push_str(go_port::CONF_ARGS);
     go_port::print_conf_helpers(&mut harness);
     out.push_str(&harness);
@@ -230,8 +232,8 @@ fn print_model(
     }
     for r in &port.runs {
         out.push_str(&format!(
-            "\tfor _, x := range rows.{}s {{\n\t\tpbtM.runs[pbtMarkKey{{{}, {}, x.Id}}] = x.Step\n\t}}\n",
-            r.name,
+            "\tfor _, x := range rows.{} {{\n\t\tpbtM.runs[pbtMarkKey{{{}, {}, x.Id}}] = x.Step\n\t}}\n",
+            r.plural,
             string_literal(&r.usecase),
             string_literal(&r.entity)
         ));
@@ -364,18 +366,24 @@ fn print_method(domain: &DomainModel, port: &PortDecl, k: usize, m: &PortMethod,
         let sum = domain.sums.iter().find(|s| s.entity == entity);
         let arg = match sum {
             Some(sum) if ty == sum.name => {
-                format!("pbtOk({}FromRow(pbtR{i}.({})))", sum.name, sum.row)
+                format!(
+                    "pbtOk({}(pbtR{i}.({})))",
+                    from_row(domain, &sum.name),
+                    sum.row
+                )
             }
             Some(sum) if sum.variants.iter().any(|v| v.name == ty) => {
                 // A function of one state: from another state the model does not run it.
                 body.push_str(&format!(
-                    "\tpbtS{i}, pbtOK := pbtOk({}FromRow(pbtR{i}.({}))).({ty})\n\tif !pbtOK {{\n\t\treturn pbtZero, &NotEnabled{{UseCase: {usecase}}}\n\t}}\n",
-                    sum.name, sum.row
+                    "\tpbtS{i}, pbtOK := pbtOk({}(pbtR{i}.({}))).({ty})\n\tif !pbtOK {{\n\t\treturn pbtZero, &NotEnabled{{UseCase: {usecase}}}\n\t}}\n",
+                    from_row(domain, &sum.name), sum.row
                 ));
                 format!("pbtS{i}")
             }
             _ => match domain.record_with_row(entity).and_then(|r| r.row.as_ref()) {
-                Some(row) if ty != row.name => format!("{ty}FromRow(pbtR{i}.({}))", row.name),
+                Some(row) if ty != row.name => {
+                    format!("{}(pbtR{i}.({}))", from_row(domain, &ty), row.name)
+                }
                 _ => format!("pbtR{i}.({ty})"),
             },
         };

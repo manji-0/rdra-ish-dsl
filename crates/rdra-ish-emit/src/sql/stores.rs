@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use rdra_ish_core::model::{ColumnType, Entity, IdGeneration, ModelColumn, SemanticModel};
 
-use super::{ident, string, Dialect, Script};
+use super::{ident, nulls, string, Dialect, Script};
 
 /// The tables of the model's entities, by entity id.
 #[derive(Clone, Debug)]
@@ -40,6 +40,8 @@ pub(crate) struct StoreColumn {
     pub bare: String,
     /// Whether the database numbers it.
     pub identity: bool,
+    /// The expression the database computes it by, for a `@derived` column. No statement writes it.
+    pub computed: Option<String>,
     /// The most characters a text column holds.
     pub length: Option<u32>,
 }
@@ -50,11 +52,15 @@ impl StoreTables {
         let script = Script::new(model, dialect);
         let mut tables = BTreeMap::new();
         for (_, entity) in script.entities() {
-            if let Some(c) = entity.columns.iter().find(|c| c.derived_expr.is_some()) {
-                return Err(format!(
-                    "{}.{} is @derived: the database computes it, and a generated store writes every column",
-                    entity.id, c.name
-                ));
+            for c in entity.columns.iter().filter(|c| !c.is_nullable) {
+                let computed =
+                    (c.derived_expr.as_ref()).filter(|expr| script.derived(entity, expr).is_some());
+                if let Some(read) = computed.and_then(|expr| nulls::source(entity, expr)) {
+                    return Err(format!(
+                        "{0}.{1} is @derived from {2}, and the database computes a null where {2} is null: mark {1} @null",
+                        entity.id, c.name, read
+                    ));
+                }
             }
             let columns = (entity.columns.iter())
                 .map(|c| (c.name.clone(), script.store_column(entity, c)))
@@ -148,6 +154,7 @@ impl Script<'_> {
                 ColumnType::Int | ColumnType::Bool | ColumnType::String
             ),
             bare,
+            computed: (column.derived_expr.as_ref()).and_then(|e| self.derived(entity, e)),
             identity: pg && column.generated == Some(IdGeneration::Identity),
             length: column.detail.length,
         }

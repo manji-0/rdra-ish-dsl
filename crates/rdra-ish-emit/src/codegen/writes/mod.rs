@@ -11,7 +11,7 @@ use super::ir::{DomainModel, Field, FnDecl, OutKind, RecordKind, RowKey};
 
 /// The names the commit part declares, claimed after the model's names (`_` appended on a
 /// collision): the types, Rust's trait and error, Go's interface, and the helper.
-const NAMES: [&str; 12] = [
+const NAMES: [&str; 13] = [
     "StoredRow",
     "StoredId",
     "RowWrite",
@@ -24,6 +24,8 @@ const NAMES: [&str; 12] = [
     "CommitStore",
     "CommitFailed",
     "CommitWrites",
+    // The type parameter of Rust's functions over a store.
+    "S",
 ];
 
 /// The derived names of the commit part, for every language.

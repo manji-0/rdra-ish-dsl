@@ -44,7 +44,10 @@ pub(super) fn print_port(domain: &DomainModel, out: &mut String) {
     print_conform(port, out);
     print_calls(domain, port, Callee::Port, out);
     print_seed_rows(domain, port, out);
-    print_abstraction(domain, port, out);
+    let mut abstraction = String::new();
+    print_abstraction(domain, port, &mut abstraction);
+    print_decimal(&abstraction, out);
+    out.push_str(&abstraction);
 }
 
 /// The run marks and `StoreSnapshot`: everything a store holds, as the harness reads it.
@@ -184,7 +187,7 @@ fn print_conform(port: &PortDecl, out: &mut String) {
 /// # Errors
 ///
 /// The first difference, or what is wrong with `traces`, as text naming its line.
-pub fn conform<P: ConformancePort>(mut new_port: impl FnMut() -> P, traces: &str) -> {RESULT}<ConformanceReport, {STRING}> {{
+pub fn conform<P: ConformancePort>(mut new_port: impl ::core::ops::FnMut() -> P, traces: &str) -> {RESULT}<ConformanceReport, {STRING}> {{
     let mut lines = traces.lines().enumerate();
     match lines.next() {{
         ::core::option::Option::Some((_, first)) if first.trim_end() == {format} => {{}}
@@ -422,7 +425,7 @@ pub(super) fn print_calls(domain: &DomainModel, port: &PortDecl, callee: Callee,
     out.push_str(&format!(
         r##"/// Calls `f`: its value, or `Err(CONF_UNIMPLEMENTED)` when it panicked as an
 /// `Unimplemented<Contract>` method does. Any other panic goes on.
-fn conf_catch<T>(f: impl FnOnce() -> T) -> {RESULT}<T, {STRING}> {{
+fn conf_catch<T>(f: impl ::core::ops::FnOnce() -> T) -> {RESULT}<T, {STRING}> {{
     ::std::thread_local! {{
         static CATCHING: ::core::cell::Cell<bool> = const {{ ::core::cell::Cell::new(false) }};
     }}
@@ -510,7 +513,7 @@ fn conf_message(payload: &(dyn ::core::any::Any + ::core::marker::Send)) -> {OPT
                 PortArg::Choice(a) => parse(domain, &FieldType::Enum(a.ty.clone()), false),
             };
             // The names of the function around it.
-            let own = if ["args", "port"].contains(&a.name()) {
+            let own = if ["args", "catch", "next", "parse", "port", "why"].contains(&a.name()) {
                 "_"
             } else {
                 ""
@@ -597,6 +600,47 @@ pub(super) fn id_text(domain: &DomainModel, id_ty: &str, place: &str) -> (String
     }
 }
 
+/// [`id_text`] as the harness compares it: a decimal number by its value.
+fn compared_id(domain: &DomainModel, id_ty: &str, place: &str) -> (String, String) {
+    let (holes, args) = id_text(domain, id_ty, place);
+    let args = match domain.id_parts(id_ty) {
+        Some(parts) => parts
+            .iter()
+            .map(|f| compared(domain, &f.ty, format!("{place}.{}", ident(&f.wire))))
+            .collect::<Vec<_>>()
+            .join(", "),
+        None => compared(domain, &FieldType::Id(id_ty.to_string()), args),
+    };
+    (holes, args)
+}
+
+/// The value at `place` as a format argument the harness compares.
+fn compared(domain: &DomainModel, ty: &FieldType, place: String) -> String {
+    if domain.is_decimal(ty) {
+        format!("conf_decimal(&{place})")
+    } else {
+        place
+    }
+}
+
+/// `conf_decimal`, where `text` calls it.
+pub(super) fn print_decimal(text: &str, out: &mut String) {
+    if text.contains("conf_decimal(") {
+        out.push_str(CONF_DECIMAL);
+    }
+}
+
+const CONF_DECIMAL: &str = r#"/// The text of a number without the zeros that do not count: a database may give `1` back as `1.00`.
+fn conf_decimal(value: &impl ::std::string::ToString) -> ::std::string::String {
+    let text = value.to_string();
+    if !text.contains('.') {
+        return text;
+    }
+    text.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+"#;
+
 /// `conf_abstract`: the store as the traces spell a state.
 pub(super) fn print_abstraction(domain: &DomainModel, port: &PortDecl, out: &mut String) {
     // The abstraction.
@@ -612,7 +656,7 @@ pub(super) fn print_abstraction(domain: &DomainModel, port: &PortDecl, out: &mut
             e.key
                 .parts
                 .iter()
-                .map(|f| format!("row.{}", ident(&f.wire)))
+                .map(|f| compared(domain, &f.ty, format!("row.{}", ident(&f.wire))))
                 .collect::<Vec<_>>()
                 .join(", ")
         ));
@@ -620,13 +664,13 @@ pub(super) fn print_abstraction(domain: &DomainModel, port: &PortDecl, out: &mut
             out.push_str(&format!(
                 "        line.push_str(&format!(\" {}={{}}\", {}));\n",
                 field.wire,
-                abstracted(field, *how)
+                abstracted(domain, field, *how)
             ));
         }
         out.push_str("        out.push(line);\n    }\n");
     }
     for r in &port.runs {
-        let (holes, id) = id_text(domain, &r.id_ty, "m.id");
+        let (holes, id) = compared_id(domain, &r.id_ty, "m.id");
         out.push_str(&format!(
             "    for m in &s.{} {{\n        out.push(format!(\"mark {} {} {holes} {{}}\", {id}, m.step));\n    }}\n",
             ident(&r.field),
@@ -639,7 +683,7 @@ pub(super) fn print_abstraction(domain: &DomainModel, port: &PortDecl, out: &mut
         for (field, tracked) in &ev.ids {
             if *tracked {
                 let (holes, id) =
-                    id_text(domain, &field.id_ty, &format!("ev.{}", ident(&field.name)));
+                    compared_id(domain, &field.id_ty, &format!("ev.{}", ident(&field.name)));
                 out.push_str(&format!(
                     "        out.push(format!(\"raised {} {} {holes}\", {id}));\n",
                     ev.ty, field.entity
@@ -1014,7 +1058,7 @@ fn parse_wrapped(domain: &DomainModel, ty: &FieldType, nullable: bool, wrapped: 
 }
 
 /// The tracked column `field` of `row`, abstracted as the model holds it: a format argument.
-fn abstracted(field: &Field, how: Track) -> String {
+fn abstracted(domain: &DomainModel, field: &Field, how: Track) -> String {
     let place = format!("row.{}", ident(&field.wire));
     match (how, field.nullable) {
         (Track::Presence, true) => {
@@ -1022,8 +1066,13 @@ fn abstracted(field: &Field, how: Track) -> String {
         }
         (Track::Presence, false) => "\"+\"".to_string(),
         (Track::Exact, true) => format!(
-            "match &{place} {{ {OPTION}::Some(x) => x.to_string(), {OPTION}::None => \"~\".to_string() }}"
+            "match &{place} {{ {OPTION}::Some(x) => {}, {OPTION}::None => \"~\".to_string() }}",
+            if domain.is_decimal(&field.ty) {
+                "conf_decimal(x)"
+            } else {
+                "x.to_string()"
+            }
         ),
-        (Track::Exact, false) => place,
+        (Track::Exact, false) => compared(domain, &field.ty, place),
     }
 }

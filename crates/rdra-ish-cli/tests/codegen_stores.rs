@@ -28,7 +28,7 @@ use output::text_slashed;
 mod tools;
 use tools::{found_or_skip, tools, CODEGEN};
 
-const MODELS: [&str; 11] = [
+const MODELS: [&str; 13] = [
     "skeletons/shop",
     "composite_key",
     "nullable_enum_bool",
@@ -40,6 +40,8 @@ const MODELS: [&str; 11] = [
     "decimals",
     "store_names",
     "helper_names",
+    "own_names",
+    "store_values",
 ];
 
 const TS: &str = r#"
@@ -140,11 +142,11 @@ fn check(dir: &Path, languages: usize) {
     assert_eq!(tried, languages, "{all}");
 }
 
-#[test]
-fn typescript_sqlite_stores_pass_as_written() {
+/// Whether TypeScript's stores over SQLite, which need only Node, can run here.
+fn node_sqlite() -> bool {
     let probe = ["-e", "require('node:sqlite')"];
-    if !tools(&["tsc", "node"], CODEGEN)
-        || !found_or_skip(
+    tools(&["tsc", "node"], CODEGEN)
+        && found_or_skip(
             Command::new("node")
                 .args(probe)
                 .output()
@@ -154,15 +156,78 @@ fn typescript_sqlite_stores_pass_as_written() {
             "node has no node:sqlite",
             CODEGEN,
         )
-    {
+}
+
+#[test]
+fn typescript_sqlite_stores_pass_as_written() {
+    if !node_sqlite() {
         return;
     }
-    for model in &MODELS[..3] {
+    for model in MODELS[..3].iter().chain(&MODELS[11..]) {
         let dir = project(model, "sqlite", &[TS]);
         let types = dir.join("node_modules/@types/node");
         std::fs::create_dir_all(&types).unwrap();
         std::fs::rename(dir.join("node_sqlite.d.ts"), types.join("index.d.ts")).unwrap();
         check(&dir, 1);
+    }
+}
+
+/// The check of the stores fails one that writes a column into another of its type, or a value
+/// without its last digits.
+#[test]
+fn a_store_that_swaps_columns_or_cuts_values_fails() {
+    if !node_sqlite() {
+        return;
+    }
+    let dir = project("store_values", "sqlite", &[TS]);
+    let file = dir.join("src/ts/svc/stores.ts");
+    let stores = std::fs::read_to_string(&file).unwrap();
+    let probe = |stores: &str| -> String {
+        std::fs::write(&file, stores).unwrap();
+        // `check --code=run` stops at a generated file that was edited.
+        let mut node = Command::new("node");
+        let out = node.current_dir(&dir).arg("src/ts/probe.ts").output();
+        let out = out.unwrap();
+        String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).into_owned()
+    };
+    let passed = probe(&stores);
+    assert!(!passed.contains("store check fails"), "{passed}");
+
+    let line = |table: &str| -> &str {
+        let insert = format!("INSERT INTO \"{table}\"");
+        stores.lines().find(|l| l.contains(&insert)).unwrap()
+    };
+    let plan = line("Plan");
+    let swapped = [
+        ("low", "high"),
+        ("net", "gross"),
+        ("hot", "cold"),
+        ("cold", "dry"),
+        ("hot", "dry"),
+        ("opened_at", "closed_at"),
+        ("name", "memo"),
+    ]
+    .map(|(a, b)| {
+        let [a, b] = [a, b].map(|c| format!("\"{c}\""));
+        let line = plan.replacen(&a, "\"\"", 1).replacen(&b, &a, 1);
+        (plan, line.replacen("\"\"", &b, 1))
+    });
+    let flat = line("Flat");
+    let (cents, day) = ("AS INTEGER), ?)", "(? = 'true'), ?,");
+    let cut = [
+        (
+            flat,
+            flat.replace(cents, "AS INTEGER), CAST(? AS INTEGER))"),
+        ),
+        (
+            plan,
+            plan.replace(day, "(? = 'true'), substr(?, 1, 10) || 'T00:00:00Z',"),
+        ),
+    ];
+    for (line, broken) in swapped.into_iter().chain(cut) {
+        assert_ne!(line, broken);
+        let said = probe(&stores.replace(line, &broken));
+        assert!(said.contains("store check fails"), "{broken}\n{said}");
     }
 }
 

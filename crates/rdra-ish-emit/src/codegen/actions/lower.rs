@@ -61,6 +61,7 @@ pub(super) fn function(
         row_of,
         mark_of,
         raised_on,
+        taken,
     };
     let mut effects = cx.effects()?;
     // A second lifecycle column with a choice moves only by the arms to the chosen target.
@@ -113,12 +114,6 @@ const COUNTED: &str = "a counted event (triggers(..).counted(k))";
 
 fn unsupported(why: &str) -> Skip {
     Skip::Action(why.to_string())
-}
-
-/// The name of the input that passes `entity`'s `column`: `{entity}_{column}`, the entity in
-/// snake_case. A choice of a written row's column is found again by this name.
-fn input_name(entity: &str, column: &str) -> String {
-    format!("{}_{column}", snake(entity))
 }
 
 /// `base`, or `base_2`, `base_3`, ... for the first not yet taken; marks it taken.
@@ -795,9 +790,46 @@ struct Frame<'a> {
     /// The mark argument of each earlier step's param.
     mark_of: BTreeMap<usize, usize>,
     raised_on: RaisedOn,
+    /// The names of the marks, the event and the rows it takes.
+    taken: Vec<String>,
 }
 
 impl Frame<'_> {
+    /// The name of the input that passes `entity`'s `column`: `{entity}_{column}`, the entity in
+    /// snake_case. A choice of a written row's column is found again by this name. One that a
+    /// language's camelCase makes equal to another name of the action has a number: `id_` of an
+    /// entity that has `id` too, or `line_id` of `Order` beside `id` of `OrderLine`. The number is
+    /// by the action's entities alone, so its functions agree on it.
+    fn input_name(&self, entity: &str, column: &str) -> String {
+        let of = |entity: &str, column: &str| format!("{}_{column}", snake(entity));
+        let name = of(entity, column);
+        let same = |other: &String| type_ident(other) == type_ident(&name);
+        let mut alike: Vec<(String, String)> = Vec::new();
+        for p in 0..self.cx.action.params.len() {
+            let id = self.cx.entity_id(p);
+            let fields = match self.cx.declared.get(&id) {
+                Some(Declared::Record(r)) => r.stored().1,
+                Some(Declared::Sum(s)) => &s.row_fields,
+                None => continue,
+            };
+            for f in fields {
+                let other = of(&id, &f.wire);
+                if same(&other) && !alike.contains(&(other.clone(), id.clone())) {
+                    alike.push((other, id.clone()));
+                }
+            }
+        }
+        // The shortest is the one without a `_` of its own.
+        alike.sort_by_key(|(name, id)| (name.len(), name.clone(), id.clone()));
+        let nth = (alike.iter())
+            .position(|(n, id)| *n == name && id == entity)
+            .unwrap_or(0);
+        match nth + usize::from(self.taken.iter().any(same)) {
+            0 => name,
+            n => format!("{}_{}", name.trim_end_matches('_'), n + 1),
+        }
+    }
+
     /// The targets the function chose among arms from one value, for its dispatcher: the tag
     /// of each param in `tag_choices`, then each second lifecycle column with a choice. A
     /// target whose row, type, or value is not found is left out.
@@ -1109,7 +1141,7 @@ impl Frame<'_> {
         if let Some(source) = created_part(p, id_field, outputs) {
             return Ok(source);
         }
-        let name = input_name(&self.cx.entity_id(p), &id_field.wire);
+        let name = self.input_name(&self.cx.entity_id(p), &id_field.wire);
         let i = inputs
             .iter()
             .position(|x| x.name == name)
@@ -1182,7 +1214,7 @@ impl Frame<'_> {
                 fields[i].1 = match derived::derived_value(&values, column) {
                     Ok(assigned) => assigned,
                     Err(why) => {
-                        let name = input_name(&entity, &field.wire);
+                        let name = self.input_name(&entity, &field.wire);
                         let k = input_index(
                             inputs,
                             name.clone(),
@@ -1501,7 +1533,7 @@ impl Frame<'_> {
                 // A child written first may already take its created parent's chosen key.
                 let input = input_index(
                     inputs,
-                    input_name(entity, &target.wire),
+                    self.input_name(entity, &target.wire),
                     InputType::Value(target.ty.clone()),
                     format!("The value the use case writes to {entity}.{}.", target.wire),
                 );
@@ -1592,7 +1624,7 @@ impl Frame<'_> {
                             let parent = cx.entity_id(cur_q);
                             let i = input_index(
                                 inputs,
-                                input_name(&parent, &cur_col),
+                                self.input_name(&parent, &cur_col),
                                 InputType::Value(target.ty.clone()),
                                 format!("{parent}.{cur_col} of the created row."),
                             );
@@ -1626,7 +1658,7 @@ impl Frame<'_> {
                     Some(Some(Lit::Int(_))) if is_time => {
                         let i = input_index(
                             inputs,
-                            input_name(entity, &target.wire),
+                            self.input_name(entity, &target.wire),
                             InputType::Value(target.ty.clone()),
                             format!("{entity}.{} of the created row.", target.wire),
                         );
@@ -1646,7 +1678,7 @@ impl Frame<'_> {
                     None => {
                         let i = input_index(
                             inputs,
-                            input_name(entity, &target.wire),
+                            self.input_name(entity, &target.wire),
                             InputType::Value(target.ty.clone()),
                             format!("{entity}.{} of the created row.", target.wire),
                         );
@@ -1757,7 +1789,7 @@ impl Frame<'_> {
             let VarKind::Column { entity, column, .. } = &cx.ts.var(var).kind else {
                 return None;
             };
-            let name = input_name(&cx.ts.entity(*entity).id, column);
+            let name = self.input_name(&cx.ts.entity(*entity).id, column);
             let i = chosen.iter().position(|x| x.name == name)?;
             Some((i, chosen[i].clone()))
         };

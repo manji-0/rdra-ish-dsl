@@ -21,6 +21,9 @@
   `async = true` service over a database, which `stores` had only in memory. Each statement is a file in
   `sql/queries`, and a row is read into a struct that is checked before it becomes the row of `domain`
   ([Generated stores](docs/cli-reference.md#generated-stores)). Experimental, as `stores` is.
+- `stores` of `[code.<lang>]` generates the stores of an entity with a `@derived` column over
+  PostgreSQL and SQLite, which it refused. The database computes the column
+  ([Generated stores](docs/cli-reference.md#generated-stores)).
 - `holds(NotFollowing, Follow).none(Follow).same(follower_id, followee_id)`: no other row of the
   entity holds the same values in these columns. It is the guard of `@unique(follower_id,
   followee_id)`, which no condition could state when both keys name one entity. `.has` and the
@@ -127,6 +130,19 @@
 
 ### Fixed
 
+- The check of the stores at `check --code=run` fails a store that drops the cents of an amount or the
+  time of a `DateTime`, or that takes a column for another of its type. Its rows held whole numbers
+  and one number in every column, so both passed.
+- `check --code=run` no longer fails correct SQLite stores where a primary key is a `Money` or
+  `Decimal` with a scale. The traces compared keys as text, and SQLite gives `1` back as `1.00`.
+- The Rust `DateTime` takes a time without seconds (`2026-11-07T09:00Z`), as the TypeScript and Go
+  ones do.
+- Generated code compiles for an entity named `SvcRun`, `RunMarks`, `RaisedEvents`, `S`,
+  `ParseMoney`, `OrderFromRow` or as other names the code derives, and for a column `id_` whose value
+  the caller gives. A helper whose name a model has gets `_` at its end.
+- `stores = "sqlx"` compiles for a primary key that is a `Money`, `Decimal`, `Date` or `DateTime`.
+- `export --kind sql` for PostgreSQL writes a `@derived` column that reads another one with that one's
+  expression. PostgreSQL refuses a generated column that reads a generated column.
 - The generated stores of an entity named `Tx`, `DbError`, `Vec` or `Option`, or in Rust `Result` or
   `FromStr`, compile: `stores.*` had those names for something else. So does the Rust code of an entity
   with states that has a column `from` or `try_from`.

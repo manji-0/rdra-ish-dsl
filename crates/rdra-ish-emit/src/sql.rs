@@ -828,19 +828,36 @@ impl<'m> Script<'m> {
                     ArithOp::Sub => "-",
                     ArithOp::Mul => "*",
                 };
+                let operand = |o: &ArithOperand| match o {
+                    ArithOperand::Column(c) => self.operand(entity, c),
+                    ArithOperand::Int(n) => n.to_string(),
+                };
                 Some(format!("{} {op} {}", operand(lhs), operand(rhs)))
             }
             DerivedExpr::Logical(expr) => self.sql_logic(entity, expr),
         }
     }
 
+    /// The column `name` as the expression of a generated column reads it. PostgreSQL refuses one
+    /// that reads another generated column, so that column's own expression stands in its place.
+    fn operand(&self, entity: &Entity, name: &str) -> String {
+        let derived = (entity.columns.iter())
+            .filter(|_| self.dialect == Dialect::Postgres)
+            .find(|c| c.name == name)
+            .and_then(|c| c.derived_expr.as_ref())
+            .and_then(|expr| self.derived(entity, expr));
+        derived.map_or_else(|| ident(name), |sql| format!("({sql})"))
+    }
+
     fn sql_logic(&self, entity: &Entity, expr: &CheckExpr) -> Option<String> {
         Some(match expr {
             CheckExpr::Cmp(p) => {
-                let col = ident(&p.lhs_column);
+                let col = self.operand(entity, &p.lhs_column);
                 match &p.rhs {
                     CmpRhs::Now => return None,
-                    CmpRhs::Column(c) => format!("{col} {} {}", sql_op(p.op), ident(c)),
+                    CmpRhs::Column(c) => {
+                        format!("{col} {} {}", sql_op(p.op), self.operand(entity, c))
+                    }
                     CmpRhs::IntLit(n) => format!("{col} {} {n}", sql_op(p.op)),
                     // `in` is the `or` of its equalities, and `null` / `present` ask `IS NULL`
                     // / `IS NOT NULL`, which `IN (.., NULL)` would read as `= NULL` (#374).
@@ -869,8 +886,9 @@ impl<'m> Script<'m> {
                         },
                         vs.iter().map(literal).collect::<Vec<_>>().join(", ")
                     ),
-                    CmpRhs::Value(EffectValue::Null) | CmpRhs::Value(EffectValue::Present) => {
-                        return self.compare(entity, &p.lhs_column, p.op, &p.rhs)
+                    CmpRhs::Value(v @ (EffectValue::Null | EffectValue::Present)) => {
+                        let null = (*v == EffectValue::Null) != (p.op == CmpOpModel::Ne);
+                        format!("{col} IS {}", if null { "NULL" } else { "NOT NULL" })
                     }
                     CmpRhs::Value(v) => format!("{col} {} {}", sql_op(p.op), literal(v)),
                 }
@@ -939,13 +957,6 @@ fn literal(value: &EffectValue) -> String {
         EffectValue::Int(n) => n.to_string(),
         EffectValue::Null => "NULL".to_string(),
         EffectValue::Present => "NULL".to_string(),
-    }
-}
-
-fn operand(operand: &ArithOperand) -> String {
-    match operand {
-        ArithOperand::Column(c) => ident(c),
-        ArithOperand::Int(n) => n.to_string(),
     }
 }
 
@@ -1135,6 +1146,7 @@ fn string(value: &str) -> String {
 mod at_most_one;
 mod declared_index;
 mod no_overlap;
+mod nulls;
 mod query;
 mod reads;
 mod stores;
