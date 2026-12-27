@@ -225,7 +225,7 @@ fn print_model(
         out.push_str(&format!("    ev_{}: ::std::vec::Vec<{}>,\n", e.field, e.ty));
     }
     out.push_str("    /// Run marks, by `<use case> <entity> <id>`: the step of the run that last wrote the row.\n    runs: ::std::collections::BTreeMap<::std::string::String, u8>,\n");
-    out.push_str("    /// The rows deleted since the seed, as `<entity> <id>`: as in the model, an id is created at most once.\n    pub gone: ::std::collections::BTreeSet<::std::string::String>,\n");
+    out.push_str("    /// The rows deleted since the seed, as `<entity> <id>`: as in the model, an id is created at most once.\n    gone: ::std::collections::BTreeSet<::std::string::String>,\n");
     out.push_str("    /// The rows with a key over several columns a run mark or a raise names, as `<entity> <id>`, which a case sets as it goes (`PBT_OPEN`).\n    open: ::std::collections::BTreeSet<::std::string::String>,\n");
     out.push_str("    /// The kind of the last refusal where the model's functions do not give it: `-` for a run mark, a raise or a deleted id, as the traces take any kind there (`X -`), or `PBT_OPEN`.\n    kind: ::core::option::Option<&'static str>,\n");
     out.push_str("    /// Whether a commit only answers, and writes nothing: how the generator asks what a call would do.\n    dry: bool,\n");
@@ -383,7 +383,7 @@ fn print_model(
         }
     };
     out.push_str(&of("ConformancePort"));
-    out.push_str("    fn seed(&mut self, rows: StoreSnapshot) {\n        if let ::core::option::Option::Some(caught) = &self.caught {\n            *caught.lock().unwrap() = ::core::option::Option::Some(rows.clone());\n        }\n        let caught = self.caught.take();\n        *self = Self { caught, ..Self::default() };\n");
+    out.push_str("    fn seed(&mut self, rows: StoreSnapshot) {\n        if let ::core::option::Option::Some(caught) = &self.caught {\n            *caught.lock().unwrap_or_else(::std::sync::PoisonError::into_inner) = ::core::option::Option::Some(rows.clone());\n        }\n        let caught = self.caught.take();\n        *self = Self { caught, ..Self::default() };\n");
     for e in &port.entities {
         out.push_str(&format!(
             "        for r in rows.{} {{\n            self.t_{}.insert({}, r);\n        }}\n",
@@ -486,7 +486,7 @@ fn print_pbt_port(port: &PortDecl, out: &mut String) {
     out.push_str("/// The model as `conform` takes it: an async port, each of whose calls is ready at once.\npub struct AsyncModelPort(::std::sync::Mutex<ModelPort>);\n\nfn pbt_port(m: ModelPort) -> AsyncModelPort {\n    AsyncModelPort(::std::sync::Mutex::new(m))\n}\n\n");
     let delegate = |name: &str, params: &[String], returns: &str| {
         format!(
-            "    {} {{\n        self.0.lock().unwrap().{name}({})\n    }}\n",
+            "    {} {{\n        self.0.lock().unwrap_or_else(::std::sync::PoisonError::into_inner).{name}({})\n    }}\n",
             super::rust_port::implemented(true, name, &named(params), returns),
             passed(params)
         )
@@ -514,8 +514,8 @@ fn print_watched(port: &PortDecl, out: &mut String) {
     let asynchronous = port.asynchronous;
     let delegate = |name: &str, params: &[String], returns: &str| {
         let body = match (name, asynchronous) {
-            ("snapshot", false) => "let now = self.port.snapshot();\n        *self.last.lock().unwrap() = ::core::option::Option::Some(now.clone());\n        now".to_string(),
-            ("snapshot", true) => "let (read, last) = (self.port.snapshot(), self.last.clone());\n        async move {\n            let now = read.await;\n            *last.lock().unwrap() = ::core::option::Option::Some(now.clone());\n            now\n        }".to_string(),
+            ("snapshot", false) => "let now = self.port.snapshot();\n        *self.last.lock().unwrap_or_else(::std::sync::PoisonError::into_inner) = ::core::option::Option::Some(now.clone());\n        now".to_string(),
+            ("snapshot", true) => "let (read, last) = (self.port.snapshot(), self.last.clone());\n        async move {\n            let now = read.await;\n            *last.lock().unwrap_or_else(::std::sync::PoisonError::into_inner) = ::core::option::Option::Some(now.clone());\n            now\n        }".to_string(),
             _ => format!("self.port.{name}({})", passed(params)),
         };
         format!(
@@ -1277,7 +1277,7 @@ fn pbt_seeded(seed: &PbtSeed) -> ModelPort {
     if let ::core::result::Result::Err(why) = conform(new, &text.join("\n")) {
         panic!("rdra-ish pbt: the model does not take the seed: {why}");
     }
-    let rows = caught.lock().unwrap().take().unwrap_or_default();
+    let rows = caught.lock().unwrap_or_else(::std::sync::PoisonError::into_inner).take().unwrap_or_default();
     let mut m = ModelPort::default();
     m.seed(rows);
     m
@@ -1791,7 +1791,7 @@ fn pbt_check<P: ConformancePort>(new_port: &impl Fn() -> P, g: &PbtGen, start: &
     }
     coverage.refusals += r.refusals;
     coverage.interleavings += r.interleavings;
-    let held = last.lock().unwrap().take();
+    let held = last.lock().unwrap_or_else(::std::sync::PoisonError::into_inner).take();
     let (::core::option::Option::Some(held), true) = (held, r.unimplemented.is_empty()) else {
         return ::core::result::Result::Ok(());
     };
@@ -1908,7 +1908,7 @@ pub fn pbt<P: ConformancePort>(new_port: impl Fn() -> P, traces_text: &str, opts
     let lines: ::std::vec::Vec<::std::string::String> = traces_text.lines().map(|l| l.to_string()).collect();
     let all = seeds(&lines).len();
     let seed = opts.seed.or_else(|| ::std::env::var("RDRA_PBT_SEED").ok().and_then(|s| s.parse().ok())).unwrap_or_else(|| {
-        ::std::time::SystemTime::now().duration_since(::std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64)
+        ::std::time::SystemTime::now().duration_since(::std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs().wrapping_mul(1_000_000_000).wrapping_add(::core::convert::From::from(d.subsec_nanos())))
     });
     let exhaustive = if opts.skip_traces {
         self_check

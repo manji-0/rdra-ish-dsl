@@ -2976,3 +2976,89 @@ transitions(PayOrder, Order.status, pending -> paid)
         "sealed state getters already copy nullable pointers and must not be double-wrapped:\n{go}"
     );
 }
+
+#[test]
+fn rust_codegen_checked_arithmetic_and_pure_harness() {
+    let src = r#"
+entity Product "Product" {
+  id: Int @pk
+  stock: Int @default(0)
+  status: Enum(open, closed) @default(open)
+}
+entity Line "Line" {
+  id: Int @pk
+  qty: Int
+}
+entity Delivery "Delivery" {
+  id: Int @pk
+  qty: Int
+}
+relate(Line, Product, N:1)
+relate(Delivery, Product, N:1)
+usecase AddProduct "Add product"
+usecase Place "Place"
+usecase Receive "Receive"
+usecase Bump "Bump"
+creates(AddProduct, Product)
+chooses(AddProduct, Product.stock)
+creates(Place, Line)
+chooses(Place, Line.qty)
+updates(Place, Product)
+sets(Place, Product.stock == Product.stock - Line.qty)
+creates(Receive, Delivery)
+chooses(Receive, Delivery.qty)
+updates(Receive, Product)
+sets(Receive, Product.stock == Product.stock + Delivery.qty)
+updates(Bump, Product)
+sets(Bump, Product.stock == Product.stock + 1)
+"#;
+    let model = model_from(src);
+    let mut opts = options("shop.rdra", Lang::Rust);
+    opts.conformance = Some(conformance::DEFAULT_STATES);
+    let rs = generate_all(&model, &opts, &|_| None)
+        .expect("generates")
+        .code;
+    assert!(
+        rs.contains("i64::checked_sub("),
+        "expected checked_sub in amount guard:\n{rs}"
+    );
+    assert!(
+        rs.contains("i64::checked_add("),
+        "expected checked_add in amount guard:\n{rs}"
+    );
+    assert!(
+        rs.contains("i64::saturating_sub("),
+        "expected saturating_sub in amount update:\n{rs}"
+    );
+    assert!(
+        rs.contains("i64::saturating_add("),
+        "expected saturating_add in amount update:\n{rs}"
+    );
+    assert!(
+        rs.contains(
+            "fn conf_seed_row(seed: &StoreSnapshot, toks: &[&str]) -> ::core::result::Result<StoreSnapshot, ::std::string::String>"
+        ),
+        "expected pure conf_seed_row signature:\n{rs}"
+    );
+    assert!(
+        rs.contains("static CATCHING: ::core::cell::Cell<bool>"),
+        "expected thread-local CATCHING guard in conf_catch:\n{rs}"
+    );
+
+    let domain = build_with(&model, Some(&CheckRun::DEFAULT), true, &|_| None).expect("builds");
+    let pbt = rust_pbt::generate(&domain, "domain", "rdra-ish")
+        .expect("pbt")
+        .text;
+    assert!(
+        !pbt.contains("pub gone:"),
+        "ModelPort::gone should be private:\n{pbt}"
+    );
+    assert!(
+        !pbt.contains(".lock().unwrap()"),
+        "generated Rust PBT harness should recover poisoned mutexes:\n{pbt}"
+    );
+    assert!(
+        !pbt.contains("as_nanos() as u64"),
+        "generated Rust PBT default seed should not use lossy `as u64` cast:\n{pbt}"
+    );
+}

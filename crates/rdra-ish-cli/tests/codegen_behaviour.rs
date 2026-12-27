@@ -683,3 +683,134 @@ fn go_transitions_copy_nullable_pointers_and_enum_valid_is_pure() {
         "go test on purity test",
     );
 }
+
+#[test]
+fn rust_amount_guards_and_updates_do_not_overflow_panic() {
+    let dir = scratch("rust-overflow");
+    let model = r#"
+entity Product "Product" {
+  id: Int @pk
+  stock: Int @default(0)
+}
+entity Line "Line" {
+  id: Int @pk
+  qty: Int
+}
+entity Delivery "Delivery" {
+  id: Int @pk
+  qty: Int
+}
+relate(Line, Product, N:1)
+relate(Delivery, Product, N:1)
+usecase Place "Place"
+usecase Receive "Receive"
+usecase SendBack "Send back"
+creates(Place, Line)
+chooses(Place, Line.qty)
+updates(Place, Product)
+sets(Place, Product.stock == Product.stock - Line.qty)
+creates(Receive, Delivery)
+chooses(Receive, Delivery.qty)
+updates(Receive, Product)
+sets(Receive, Product.stock == Product.stock + Delivery.qty)
+deletes(SendBack, Delivery)
+updates(SendBack, Product)
+sets(SendBack, Product.stock == Product.stock - Delivery.qty)
+"#;
+    let model_path = dir.join("shop.rdra");
+    std::fs::write(&model_path, model).unwrap();
+    let out_rs = dir.join("domain.rs");
+    let output = Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
+        .args(["codegen", "--lang", "rust", "-o"])
+        .arg(&out_rs)
+        .arg(&model_path)
+        .output()
+        .expect("runs rdra-ish");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let driver = r#"
+#[allow(dead_code)]
+mod domain;
+use domain::*;
+
+fn main() {
+    let pid = ProductId::from(1);
+    let lid = LineId::from(1);
+    let did = DeliveryId::from(1);
+
+    let product = Product { id: pid, stock: 5 };
+    let res = place(product, lid, 3).expect("5 - 3 fits");
+    assert_eq!(res.product.stock, 2);
+
+    // Extreme values that would panic under unchecked debug arithmetic (or wrap in release)
+    // must return Err(Rejected) cleanly.
+    let neg_product = Product {
+        id: pid,
+        stock: i64::MIN,
+    };
+    assert!(matches!(
+        place(neg_product, lid, 1),
+        Err(PlaceError::Rejected(_))
+    ));
+
+    let max_product = Product {
+        id: pid,
+        stock: i64::MAX,
+    };
+    assert!(matches!(
+        receive(max_product, did, 1),
+        Err(ReceiveError::Rejected(_))
+    ));
+
+    let one_product = Product { id: pid, stock: 1 };
+    assert!(matches!(
+        receive(one_product, did, i64::MIN),
+        Err(ReceiveError::Rejected(_))
+    ));
+
+    let min_delivery = Delivery {
+        id: did,
+        product_id: pid,
+        qty: i64::MIN,
+    };
+    let one_product_again = Product { id: pid, stock: 1 };
+    assert!(matches!(
+        send_back(min_delivery, one_product_again),
+        Err(SendBackError::Rejected(_))
+    ));
+
+    let neg_product_again = Product {
+        id: pid,
+        stock: i64::MIN,
+    };
+    let pos_delivery = Delivery {
+        id: did,
+        product_id: pid,
+        qty: 1,
+    };
+    assert!(matches!(
+        send_back(pos_delivery, neg_product_again),
+        Err(SendBackError::Rejected(_))
+    ));
+
+    println!("ok");
+}
+"#;
+    let driver_path = dir.join("driver.rs");
+    std::fs::write(&driver_path, driver).unwrap();
+    let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
+    let bin = dir.join(format!("driver{}", std::env::consts::EXE_SUFFIX));
+    run(
+        Command::new(rustc)
+            .args(["--edition", "2021", "-D", "warnings", "-o"])
+            .arg(&bin)
+            .arg(&driver_path),
+        "rustc on overflow driver",
+    );
+    let out = run(&mut Command::new(&bin), "rust overflow driver");
+    assert_eq!(out.trim(), "ok");
+}
