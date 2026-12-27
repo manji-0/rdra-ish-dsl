@@ -31,6 +31,11 @@
 
 ### Added
 
+- A `@check` on a DTO field is held by the readers `dto` generates in TypeScript, Rust and Go: a request that
+  breaks `last_on: Date @check(last_on >= first_on)` is refused, naming `last_on`. It loaded and did nothing. The
+  warning `DtoCheckNotRead` names one no reader can decide, such as a comparison with `now`.
+- `export --kind openapi` writes `maxLength` for a `String(n)`, as `json-schema` does, and the text of a
+  `@check` in `x-rdra-ish-check-constraints`.
 - `dto = "<file>"` in `[code.ts]`, `[code.rust]` and `[code.go]` generates what reads and writes the
   DTOs of the model's APIs as JSON, and each operation's method, path and DTOs
   ([The DTOs of an API](docs/codegen.md#the-dtos-of-an-api)). A value read has passed `String(n)`,

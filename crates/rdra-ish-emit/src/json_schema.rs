@@ -264,11 +264,7 @@ fn insert_column_extensions(
     if !column.check_constraints.is_empty() {
         obj.insert(
             "x-rdra-ish-check-constraints".to_string(),
-            json!(column
-                .check_constraints
-                .iter()
-                .map(|c| c.expr.display())
-                .collect::<Vec<_>>()),
+            crate::openapi::check_texts(column),
         );
     }
     if column.is_soft_delete {

@@ -1,7 +1,7 @@
 //! Reads each line of the file as a CreateOrderRequest: `ok <its JSON>` or `refused <why>`, then
 //! what printing the value and its wire form shows.
 
-use shop::api::dto::{create_order, CreateOrderRequestWire, Keys, Names};
+use shop::api::dto::{create_order, CreateOrderRequestWire, Keys, Names, Rules};
 
 fn main() {
     let path = std::env::args().nth(1).expect("a file");
@@ -15,6 +15,14 @@ fn main() {
                 println!("shown {v:?} {:?}", CreateOrderRequestWire::from(v.clone()));
             }
             Err(e) => println!("refused {e}"),
+        }
+    }
+
+    let path = std::env::args().nth(2).expect("a second file");
+    for line in std::fs::read_to_string(path).expect("reads").lines() {
+        match serde_json::from_str::<Rules>(line) {
+            Ok(_) => println!("rule ok"),
+            Err(e) => println!("rule refused {e}"),
         }
     }
 

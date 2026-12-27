@@ -201,7 +201,8 @@ spell the values they make up. The Verus crate keeps plain types. A model with n
 `codegen --code` writes and `check --code` keeps fresh. `check --code=build` builds it, also in a
 table with no `probe`. It is experimental. A DTO read from JSON has passed
 what the model says of each field: `String(n)` and `Decimal(p, s)`, the calendar of a date, the
-values of an `Enum`. A field the DTO lacks is refused, and so is text with a NUL character, which PostgreSQL cannot hold. A field that `maps_field` ties to a key has the id type of
+values of an `Enum`. Once every field is right, the value has to meet each `@check` on a field too:
+`last_on: Date @check(last_on >= first_on)` refuses `last_on` with `must hold: last_on >= first_on`. A field the DTO lacks is refused, and so is text with a NUL character, which PostgreSQL cannot hold. A field that `maps_field` ties to a key has the id type of
 the key, and a `@personal` or `@secret` field is `Sensitive`. No error holds the value of a marked field.
 
 | | TypeScript | Rust | Go |
@@ -214,7 +215,7 @@ the key, and a `@personal` or `@secret` field is `Sensitive`. No error holds the
 | Needs | `allowImportingTsExtensions` in the tsconfig | `serde` with `derive` | Go 1.27, for `encoding/json/v2` |
 
 In TypeScript each DTO is a [Standard Schema](https://standardschema.dev), so a framework that takes one
-(Hono, tRPC) takes the DTO itself. `encode` and its Rust and Go counterparts check no length and no digits. Prefer `parseJson`: it
+(Hono, tRPC) takes the DTO itself. `encode` and its Rust and Go counterparts check nothing. Prefer `parseJson`: it
 refuses a field given twice, of which `JSON.parse` keeps the last.
 
 In Go write `value.Wire()`, never the DTO itself: its marked fields marshal as `"[REDACTED]"`, so that a log of

@@ -42,6 +42,7 @@ gives each of them the same 61 requests.
 | `Enum(..)`, a variation | the model's spelling | one of the values |
 | a field `maps_field` ties to a key | the key's value | read into the key's id type, `OrderId` |
 | `@null` | `null`, or left out | written as `null` |
+| `@check(..)` on a field | | once every field is right; a null operand meets no comparison but `!=`, as in a rule |
 | `@personal`, `@secret` | the bare value | read into `Sensitive` |
 | a field the DTO lacks | refused | |
 | several DTOs for one body | one of them | the first that takes the value |
@@ -160,6 +161,19 @@ they were.
 ### `[code.rust] serde` stays
 
 `serde = true` derives on the domain types. It is independent of `dto`, which works with or without it.
+
+### `@check` waits for the fields
+
+A `@check` compares values, so it runs once each field has its type. An error names the field the
+check is on and quotes the expression, which holds names and literals of the model and no value.
+Numbers compare by value and times by instant, with code the file holds itself: the domain package
+compares two values of one type, and a check may compare an `Int` with a `Decimal`, or two id types.
+In TypeScript and Go a function tests the nulls, not the condition itself: written out,
+`a == null or a != b` tests `a` for null twice, which `go vet` refuses, and `a == null and b > a` does
+not compile in TypeScript, where `a` has no value left to compare.
+
+A check that reads `now` has no answer in a reader. `check` warns of it, and of a
+comparison of a field with itself or of two value sets that share no value (`DtoCheckNotRead`).
 
 ## Alternatives
 

@@ -75,6 +75,7 @@ pub(super) fn print(
         out.push_str(SENSITIVE_TYPE);
     }
 
+    out.push_str(COMPARE_DECIMALS);
     out.push_str(ORDER_OF_SCALARS);
 
     let ceilings = domain.ceilings();
@@ -277,9 +278,8 @@ fn rdra_is_date_time(text: &str) -> bool {{
     ));
 }
 
-/// What `Money`, `Decimal` and `DateTime` are compared and hashed by: the value, since several
-/// texts write one value and the order of the texts is not the order of the values.
-const ORDER_OF_SCALARS: &str = r#"/// The order of two decimal texts by the number each writes.
+/// The order of two decimal texts by the number each writes.
+pub(super) const COMPARE_DECIMALS: &str = r#"/// The order of two decimal texts by the number each writes.
 fn rdra_compare_decimals(a: &str, b: &str) -> ::core::cmp::Ordering {
     let ((a_minus, a_whole, a_fraction), (b_minus, b_whole, b_fraction)) = (rdra_decimal(a), rdra_decimal(b));
     // Without leading zeros the longer whole part is the larger one.
@@ -302,7 +302,11 @@ fn rdra_decimal(text: &str) -> (bool, &str, &str) {
     (text.starts_with('-') && !zero, whole, fraction)
 }
 
-/// The seconds of a date and time on one scale for every offset, and the digits of its fraction
+"#;
+
+/// What `Money`, `Decimal` and `DateTime` are compared and hashed by: the value, since several
+/// texts write one value and the order of the texts is not the order of the values.
+const ORDER_OF_SCALARS: &str = r#"/// The seconds of a date and time on one scale for every offset, and the digits of its fraction
 /// without trailing zeros.
 fn rdra_instant(text: &str) -> (i64, &str) {
     let num = |from: usize, to: usize| -> i64 {
