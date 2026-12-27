@@ -168,7 +168,7 @@ fn rust_module(krate: &str, src: &Path, file: &Path) -> Option<String> {
 }
 
 /// The files of the skeletons' directory: `(path relative to rdra.toml, file)`.
-fn all(t: &Target<'_>) -> Vec<(PathBuf, Skeleton)> {
+pub(super) fn all(t: &Target<'_>) -> Vec<(PathBuf, Skeleton)> {
     let (Some(dir), Some(domain)) = (&t.target.skeletons, &t.generated.domain) else {
         return Vec::new();
     };

@@ -120,6 +120,16 @@
   offsets of one instant differed. The text a value prints is unchanged. Code that relied on
   the text compares `as_str()`
   ([Comparing amounts and times](docs/codegen.md#comparing-amounts-and-times)).
+- The traces of `codegen --conformance` call a use case with a taken key with values that pass its
+  conditions. They gave two times the same value under `Lease.from < Lease.until`, so a correct
+  service answered `Rejected` where the traces expect `NotEnabled`. Write the traces again.
+- The generated parsers of `Date` and `DateTime` (`Date.parse`, `TryFrom<String>`, `ParseDate`)
+  refuse a day the calendar lacks, such as `2026-02-29` or `2026-13-45`, and a time or an offset
+  of 24:00 or more. They took any digits in the shape of a date.
+- `check --code=build` and `--code=run` type-check every file of `skeletons` in TypeScript.
+  `tsconfig.rdra.json` held only the probe, so a `<use case>.ts` written for an older model
+  passed although its call of the generated code no longer compiles. Run `codegen --code` once
+  to write the file again.
 
 ## v6.0.0 - 2026-12-26
 

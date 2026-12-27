@@ -1,7 +1,8 @@
 //! `Money`, `Decimal` and `DateTime` of the generated code are ordered by value
 //! (docs/codegen.md, "Scalars"): the operators in Rust, `Compare` in Go and `compare` in
 //! TypeScript give one order, which is not the order of the texts. The printed conditions
-//! compare by it too.
+//! compare by it too. `Date` and `DateTime` take the texts of a day the calendar has and a time
+//! the clock has, and no other.
 //!
 //! A compiler missing from PATH skips its language, except under
 //! `RDRA_REQUIRE_CODEGEN_TOOLS=1`, which CI sets in the dev shell.
@@ -382,6 +383,147 @@ const showBook = (closesAt: string, at: string): void => {
 CASES"#;
     let (code, expected) = guarded("showPay(ROW, GIVEN);", "showBook(ROW, GIVEN);");
     std::fs::write(dir.join("main.ts"), main.replace("CASES", &code)).unwrap();
+    run(
+        Command::new("tsc")
+            .args([
+                "--strict", "--target", "es2020", "--module", "commonjs", "--outDir",
+            ])
+            .arg(dir.join("out"))
+            .arg(dir.join("main.ts")),
+        "tsc",
+    );
+    assert_eq!(
+        run(Command::new("node").arg(dir.join("out/main.js")), "node"),
+        expected
+    );
+}
+
+/// A text, and whether it is a `Date`.
+const DATES: [(&str, bool); 17] = [
+    ("2026-11-07", true),
+    ("2026-01-31", true),
+    ("2026-04-30", true),
+    ("2024-02-29", true),
+    ("2000-02-29", true),
+    ("2026-12-31", true),
+    ("2026-13-45", false),
+    ("2026-13-01", false),
+    ("2026-00-01", false),
+    ("2026-01-00", false),
+    ("2026-01-32", false),
+    ("2026-04-31", false),
+    ("2026-02-29", false),
+    ("2024-02-30", false),
+    ("1900-02-29", false),
+    ("0000-00-00", false),
+    ("2026-1-01", false),
+];
+
+/// A text, and whether it is a `DateTime`. The valid ones have seconds, which Rust asks for.
+const TIMES: [(&str, bool); 17] = [
+    ("2026-11-07T09:00:00+09:00", true),
+    ("2024-02-29T23:59:59.999Z", true),
+    ("2026-01-01T00:00:00-23:59", true),
+    ("2026-02-31T99:99Z", false),
+    ("2026-02-31T00:00:00Z", false),
+    ("2026-02-29T00:00:00Z", false),
+    ("2026-01-01T24:00Z", false),
+    ("2026-01-01T24:00:00Z", false),
+    ("2026-01-01T00:60:00Z", false),
+    ("2026-01-01T00:00:60Z", false),
+    ("2026-01-01T00:00+25:00", false),
+    ("2026-01-01T00:00:00+24:00", false),
+    ("2026-01-01T00:00:00-24:00", false),
+    ("2026-01-01T00:00:00+00:60", false),
+    ("2026-01-01T00:00:00", false),
+    ("2026-01-01T00:00:00.Z", false),
+    ("2026-01-01", false),
+];
+
+/// `line` for each text of each type, with `TYPE` and `TEXT` filled in, and what the program
+/// prints.
+fn parses(line: &str) -> (String, String) {
+    let (mut code, mut expected) = (String::new(), String::new());
+    let all = (DATES.iter().map(|c| ("Date", c))).chain(TIMES.iter().map(|c| ("DateTime", c)));
+    for (ty, (given, ok)) in all {
+        code.push_str(
+            &line
+                .replace("TYPE", ty)
+                .replace("TEXT", &format!("{given:?}")),
+        );
+        code.push('\n');
+        expected.push_str(&format!("{ty} {given} {ok}\n"));
+    }
+    (code, expected)
+}
+
+#[test]
+fn rust_takes_the_dates_of_the_calendar() {
+    let dir = scratch("rust-dates");
+    generate("rust", &dir.join("domain.rs"));
+    let (code, expected) =
+        parses("    println!(\"TYPE {} {}\", TEXT, TEXT.parse::<domain::TYPE>().is_ok());");
+    let main = format!("#[allow(dead_code)]\nmod domain;\n\nfn main() {{\n{code}}}\n");
+    std::fs::write(dir.join("main.rs"), main).unwrap();
+    let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
+    let exe = dir.join(format!("main{}", std::env::consts::EXE_SUFFIX));
+    run(
+        Command::new(rustc)
+            .args(["--edition", "2021", "-o"])
+            .arg(&exe)
+            .arg(dir.join("main.rs")),
+        "rustc",
+    );
+    assert_eq!(run(&mut Command::new(&exe), "the program"), expected);
+}
+
+#[test]
+fn go_takes_the_dates_of_the_calendar() {
+    if !tool("go", CODEGEN) {
+        return;
+    }
+    let dir = scratch("go-dates");
+    std::fs::create_dir_all(dir.join("domain")).unwrap();
+    generate("go", &dir.join("domain/domain.go"));
+    std::fs::write(dir.join("go.mod"), "module example.com/m\n\ngo 1.21\n").unwrap();
+    let (code, expected) = parses("\tshow(\"TYPE\", TEXT, domain.ParseTYPE)");
+    let main = r#"package main
+
+import (
+	"fmt"
+
+	"example.com/m/domain"
+)
+
+func show[T any](ty, text string, parse func(string) (T, error)) {
+	_, err := parse(text)
+	fmt.Println(ty, text, err == nil)
+}
+
+func main() {
+CASES}
+"#;
+    std::fs::write(dir.join("main.go"), main.replace("CASES", &code)).unwrap();
+    let mut go = Command::new("go");
+    assert_eq!(
+        run(go.args(["run", "."]).current_dir(&dir), "go run"),
+        expected
+    );
+}
+
+#[test]
+fn typescript_takes_the_dates_of_the_calendar() {
+    if !tools(&["tsc", "node"], CODEGEN) {
+        return;
+    }
+    let dir = scratch("ts-dates");
+    generate("ts", &dir.join("domain.ts"));
+    let (code, expected) =
+        parses("console.log(`TYPE ${TEXT} ${d.TYPE.parse(TEXT).ok && d.TYPE.is(TEXT)}`);");
+    let main = format!(
+        "import * as d from \"./domain\";\n\ndeclare const console: {{ log: (line: string) => void }};\n\n{code}"
+    );
+    std::fs::write(dir.join("main.ts"), main).unwrap();
     run(
         Command::new("tsc")
             .args([

@@ -347,7 +347,9 @@ pub(super) fn binding(name: String) -> String {
 /// What a parser holds the column `wire` by: `$` and the name, with a trailing `_` where a
 /// helper of the module has the name.
 fn column_var(wire: &str) -> String {
-    const HELPERS: [&str; 10] = [
+    const HELPERS: [&str; 12] = [
+        "isDate",
+        "isDateTime",
         "compareDateTimes",
         "compareDecimals",
         "invalidValue",
@@ -462,6 +464,29 @@ fn print_results(out: &mut String) {
     );
 }
 
+/// The check of a Date's text.
+const IS_DATE: &str = r#"/** Whether `text` is `YYYY-MM-DD`, of a day the calendar has. */
+function $isDate(text: string): boolean {
+  if (!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(text)) return false;
+  const num = (from: number, to: number): number => globalThis.Number(text.slice(from, to));
+  const [year, month, day] = [num(0, 4), num(5, 7), num(8, 10)];
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const short = month === 4 || month === 6 || month === 9 || month === 11;
+  const days = month === 2 ? (leap ? 29 : 28) : short ? 30 : 31;
+  return month >= 1 && month <= 12 && day >= 1 && day <= days;
+}
+
+"#;
+
+/// The check of a DateTime's text.
+const IS_DATE_TIME: &str = r#"/** Whether `text` is a date, a time of day (`THH:MM`, then `:SS` and a fraction if given), and `Z` or an offset. */
+function $isDateTime(text: string): boolean {
+  const time = /^T([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9](\.[0-9]+)?)?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$/;
+  return $isDate(text.slice(0, 10)) && time.test(text.slice(10));
+}
+
+"#;
+
 /// The order of two DateTimes by instant: their texts have offsets and may leave out seconds.
 const COMPARE_DATE_TIMES: &str = r#"/** The order of two instants: negative when `a` is before `b`, 0 when they are the same, positive when `a` is after. */
 function $compareDateTimes(a: DateTime, b: DateTime): number {
@@ -528,7 +553,9 @@ fn names(body: &str, name: &str) -> bool {
 
 /// The private helpers `body` uses, so a strict `noUnusedLocals` build has none unused.
 fn helpers(body: &str) -> String {
-    const HELPERS: [(&str, &str); 10] = [
+    const HELPERS: [(&str, &str); 12] = [
+        ("$isDate", IS_DATE),
+        ("$isDateTime", IS_DATE_TIME),
         ("$compareDateTimes", COMPARE_DATE_TIMES),
         ("$compareDecimals", COMPARE_DECIMALS),
         ("$written", WRITTEN),
@@ -563,8 +590,10 @@ fn helpers(body: &str) -> String {
     ];
     let mut out = String::new();
     for (name, text) in HELPERS {
-        // `$invalidValue` is also used by the helpers that read a column.
+        // `$isDate` is also used by `$isDateTime`, and `$invalidValue` by the helpers that read
+        // a column.
         let used = names(body, name)
+            || (name == "$isDate" && names(body, "$isDateTime"))
             || (name == "$invalidValue"
                 && ["$int", "$string", "$boolean"]
                     .iter()
@@ -581,19 +610,16 @@ fn helpers(body: &str) -> String {
 
 // ── Scalars, ids, value sets ─────────────────────────────────────────────────
 
-/// The shape check of a prelude scalar's text.
-fn scalar_pattern(s: Scalar) -> (&'static str, &'static str) {
+/// The test that the text `value` is one of a prelude scalar's, and why it is not.
+fn scalar_text(s: Scalar) -> (&'static str, &'static str) {
     match s {
         Scalar::Money | Scalar::Decimal => (
-            "/^-?[0-9]+(\\.[0-9]+)?$/",
+            "/^-?[0-9]+(\\.[0-9]+)?$/.test(value)",
             "not decimal text such as \\\"1200.50\\\"",
         ),
-        Scalar::Date => (
-            "/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/",
-            "not a date such as \\\"2026-11-07\\\"",
-        ),
+        Scalar::Date => ("$isDate(value)", "not a date such as \\\"2026-11-07\\\""),
         Scalar::DateTime => (
-            "/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(:[0-9]{2}(\\.[0-9]+)?)?(Z|[+-][0-9]{2}:[0-9]{2})$/",
+            "$isDateTime(value)",
             "not a date and time with an offset such as \\\"2026-11-07T09:00:00+09:00\\\"",
         ),
         Scalar::Int | Scalar::String | Scalar::Bool => ("", ""),
@@ -664,10 +690,10 @@ fn print_scalars(domain: &DomainModel, out: &mut String) {
             "export type {0} = string & {{ readonly __brand: \"{0}\" }};\n",
             s.name()
         ));
-        let (pattern, reason) = scalar_pattern(s);
+        let (test, reason) = scalar_text(s);
         out.push_str(&branded_companion(
             s.name(),
-            &format!("typeof value === \"string\" && {pattern}.test(value)"),
+            &format!("typeof value === \"string\" && {test}"),
             reason,
             match s {
                 Scalar::Money | Scalar::Decimal => Some("$compareDecimals"),

@@ -360,6 +360,42 @@ fn typescript_skeletons_fill_in() {
     }
 }
 
+/// A values function written for an older model fails the build, though neither the probe nor
+/// the service it names imports the file.
+#[test]
+fn a_typescript_skeleton_of_an_older_model_fails_the_build() {
+    if !tools(TS.tools, CODEGEN) {
+        return;
+    }
+    let dir = project("older", &TS, "stores = \"memory\"\n");
+    generate(&dir);
+    let config = std::fs::read_to_string(dir.join("tsconfig.rdra.json")).unwrap();
+    for file in ["rdra_contract.ts", "svc/db.ts", "svc/pay.ts"] {
+        assert!(config.contains(&format!("\"src/{file}\"")), "{config}");
+    }
+    let pay = dir.join("src/svc/pay.ts");
+    std::fs::copy(fixtures().join("ts/pay.ts"), &pay).unwrap();
+    let build = || rdra(&dir, &["check", "model", "--code=build"], "");
+    let (ok, all) = build();
+    assert!(ok, "{all}");
+
+    let more = shop().replace(
+        "  paid_at: DateTime @null\n",
+        "  paid_at: DateTime @null\n  receipt: String @null\n",
+    ) + "sets(Pay, Order.receipt == present)\n";
+    std::fs::write(dir.join("model/shop.rdra"), more).unwrap();
+    generate(&dir);
+    let (ok, all) = build();
+    assert!(!ok, "{all}");
+    assert!(all.contains("src/svc/pay.ts"), "{all}");
+    assert!(all.contains("orderReceipt"), "{all}");
+
+    std::fs::remove_file(&pay).unwrap();
+    generate(&dir);
+    let (ok, all) = build();
+    assert!(ok, "{all}");
+}
+
 /// `harness` moves what only tests call out of the domain code, and the project runs as before.
 fn runs_with_a_harness_file(lang: &Language, file: &str, only_there: &[&str]) {
     if !tools(lang.tools, CODEGEN) {

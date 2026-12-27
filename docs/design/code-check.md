@@ -171,7 +171,7 @@ build depends on, outside compatibility. A probe can pass silently in three ways
 - **The probe is not in the build.** The default command names it: Rust `cargo check --test
   rdra_contract` (cargo fails on a test name it does not have), Go `go test -run '^$'` on the
   probe's package, TypeScript `tsc --noEmit -p tsconfig.rdra.json`, a generated file that
-  `extends` the project's `tsconfig.json` and includes only the probe.
+  `extends` the project's `tsconfig.json` and includes only the probe and the skeletons.
 - **`--code` without `[code]`.** An error, not a silent pass.
 - **A Rust service in a `main.rs`-only crate.** A probe under `tests/` can name only a lib
   crate's public path. Put the service type in a lib (recommended), or put the probe in the
@@ -775,9 +775,9 @@ mirrors them instead of inventing its own:
   `rdra-ish conformance: ...`.
 - `codegen --code` also writes `tsconfig.rdra.json` in the root. It extends `[code.ts]
   tsconfig`, else the root's `tsconfig.json`, else sets `strict` itself. It adds `noEmit` and
-  `allowImportingTsExtensions` and holds only the probe. `build` is `tsc --noEmit --pretty
-  false -p tsconfig.rdra.json`. `run` is `node <probe>`: Node 22.18 strips the types without a
-  flag. An older Node's `ERR_UNKNOWN_FILE_EXTENSION` becomes a `CodeConformance` that names
+  `allowImportingTsExtensions` and holds only the probe and the skeletons. `build` is `tsc
+  --noEmit --pretty false -p tsconfig.rdra.json`. `run` is `node <probe>`: Node
+  22.18 strips the types without a flag. An older Node's `ERR_UNKNOWN_FILE_EXTENSION` becomes a `CodeConformance` that names
   the version.
 - tsc has no code for "not implemented". TS2741 (one member), TS2739 (the list) and TS2740
   (four and "N more") are `Incomplete`. `missing_members` reads the list, so the shared rule
