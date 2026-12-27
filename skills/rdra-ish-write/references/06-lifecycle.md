@@ -85,9 +85,10 @@ nothing is `UnbindableCondition`.
 - One `sets` per value with `.when(Cond)` lets the row pick:
   `sets(Extend, Extension.due_on == 3).when(ExpertInquiry)`. Keep the guards disjoint; an
   unguarded `sets` beside them is `ConflictingEffects`.
-- A variation column takes any value on a created row, whatever its `@default`, unless the
-  creating use case `sets` it. An update keeps the value unless the use case lets the actor
-  pick again: `chooses(UseCase, Entity.col)`, or one `chooses(UseCase, Entity.col, value)`
+- A variation column takes any value on a created row, null too under `@null`, whatever its
+  `@default`, unless the creating use case `sets` it. An update keeps the value unless the use
+  case lets the actor pick again: `chooses(UseCase, Entity.col)`, or one
+  `chooses(UseCase, Entity.col, value)`
   line per offered value, never both forms (`ChoosesMixedForms`). `chooses` and `sets` on
   one column in one use case are an error.
 - An update keeps every column no line writes. For a value the caller gives, such as a new name

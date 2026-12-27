@@ -481,8 +481,19 @@ impl Builder<'_> {
                     TemporalRhs::Column { entity: rk, column } => {
                         let rk = *rk;
                         let rat = Self::bind(binding, rk);
-                        let lhs = (ek, atom.column.as_str(), at);
-                        if let Some(keys) = self.keys_cmp(lhs, op, (rk, column, rat)) {
+                        let (lhs, rhs) =
+                            ((ek, atom.column.as_str(), at), (rk, column.as_str(), rat));
+                        let what = format!(
+                            "property {property}: {}.{} {} {}.{column}",
+                            self.model.entities[ek].id,
+                            atom.column,
+                            atom.op.as_str(),
+                            self.model.entities[rk].id,
+                        );
+                        if self.compares_with_itself(lhs, rhs, &what, site) {
+                            return Pred::False;
+                        }
+                        if let Some(keys) = self.keys_cmp(lhs, op, rhs) {
                             return keys;
                         }
                         let ordered = !matches!(op, CmpOp::Eq | CmpOp::Ne);
@@ -500,13 +511,7 @@ impl Builder<'_> {
                                 self.diag(
                                     vec![ek, rk],
                                     StateDiag::UnsupportedComparison {
-                                        comparison: format!(
-                                            "property {property}: {}.{} {} {}.{column}",
-                                            self.model.entities[ek].id,
-                                            atom.column,
-                                            atom.op.as_str(),
-                                            self.model.entities[rk].id,
-                                        ),
+                                        comparison: what,
                                         reason: "operands are not both Int-typed or of one domain"
                                             .to_string(),
                                         site: site.clone(),

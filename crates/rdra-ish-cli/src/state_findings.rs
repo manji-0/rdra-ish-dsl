@@ -1026,6 +1026,12 @@ pub(crate) fn state_diag_message(diag: &StateDiag) -> String {
             "enum variant '{}.{}' is unreachable; add a create/default/transition/sets path or remove the variant",
             column, variant
         ),
+        StateDiag::ConflictingEffects { usecase, column, .. } if column.ends_with("._exists") => {
+            format!(
+                "usecase '{usecase}' writes entity '{}' by two of `creates`, `updates` and `deletes`; both lines act on one row, which cannot be new and existing, or kept and deleted: keep one (a `sets` on a created row needs no `updates`), or split the use case to write two rows",
+                column.trim_end_matches("._exists")
+            )
+        }
         StateDiag::ConflictingEffects { usecase, column, .. } => format!(
             "usecase '{}' assigns conflicting effects to column '{}'; a `sets` is not a choice: keep one value, or split the use case per value (for an Enum lifecycle column, several `transitions` arms from one state are a choice); a use case that deletes a row writes none of its columns, since the delete resets them to base: drop the write, or guard the delete with a condition (`applies_to`) instead of a `transitions` arm",
             usecase, column

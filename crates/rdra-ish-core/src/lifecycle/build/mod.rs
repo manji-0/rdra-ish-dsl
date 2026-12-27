@@ -552,18 +552,9 @@ fn first_buc(model: &SemanticModel, uc: UseCaseKey) -> Option<crate::model::BucK
         .next()
 }
 
-/// Declared casing wins: exact match first, then case-insensitive.
 /// An arm or chosen value under `.when`: its comparisons on the column, its site, and its
 /// conditions.
 type GuardedArm<'a> = (Vec<Pred>, &'a Site, &'a Vec<(ConditionKey, String)>);
-
-fn variant_index(values: &[String], name: &str) -> Option<u8> {
-    values
-        .iter()
-        .position(|v| v == name)
-        .or_else(|| values.iter().position(|v| v.eq_ignore_ascii_case(name)))
-        .and_then(|i| u8::try_from(i).ok())
-}
 
 /// Term equality of two slots whose domains `compares_with` each other, under which null
 /// equals null. Every engine reads a `Pred::Cmp` of two non-numeric slots as equality of their

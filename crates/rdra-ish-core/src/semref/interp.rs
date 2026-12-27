@@ -16,11 +16,12 @@
 //!   By D2 an Int-typed column is a number only where something writes or compares a number
 //!   to it (`numbers`); otherwise it is null or present under `@null`, and has no variable
 //!   without it;
-//! - variation columns (D2): the variation's values, never null, `@null` or not; base the
-//!   `@default`, else the first value (D3); a pre-existing slot starts at any value (D4,
-//!   clause 2), and a created row forks over every value of a variation column the step does
-//!   not write (D8). A variation column no construct names has no variable; an unguarded
-//!   `chooses` does not name it (the builder's `Named`), a guarded one does;
+//! - variation columns (D2): the variation's values, null first under `@null`; base the
+//!   `@default`, else null under `@null`, else the first value (D3); a pre-existing slot
+//!   starts at any value (D4, clause 2), and a created row forks over every value of a
+//!   variation column the step does not write (D8). A variation column no construct names has
+//!   no variable; an unguarded `chooses` does not name it (the builder's `Named`), a guarded
+//!   one does;
 //! - `chooses(UC, E.c)` (every value) and `chooses(UC, E.c, v)` lines, each with or without
 //!   `.when(Cond)`, on a created or updated row (D8);
 //! - `relate` keys of shape N:1, 1:N and 1:1, with child-side ranges, `.optional()` and any
@@ -170,7 +171,8 @@ pub enum Ty {
     Int,
     /// null or present: a `@null` column of a type with no other lifecycle value.
     Opaque,
-    /// A column typed by a `variation` that some construct names (D2): its values, never null.
+    /// A column typed by a `variation` that some construct names (D2): the variation's values;
+    /// `Col::variation_vals` adds null under `@null`.
     Variation(Vec<String>),
     /// No variable: a String column without `@null`, a non-null Int-typed column nothing reads
     /// as a number, or a key column. Reading it is out of the subset.
@@ -183,6 +185,17 @@ pub struct Col {
     pub ty: Ty,
     pub nullable: bool,
     pub base: Val,
+}
+
+impl Col {
+    /// The values of a variation column, null first under `@null` (D2); `None` for any other.
+    fn variation_vals(&self) -> Option<Vec<Val>> {
+        let Ty::Variation(vs) = &self.ty else {
+            return None;
+        };
+        let null = self.nullable.then_some(Val::Null);
+        Some((null.into_iter().chain(vs.iter().cloned().map(Val::Enum))).collect())
+    }
 }
 
 /// How the owner of a pre-existing child slot starts (D4, clause 3).
@@ -627,8 +640,8 @@ impl RefModel {
     /// of a variation column on a pre-existing slot, else the base value.
     fn start_vals(&self, e: usize, c: usize) -> Vec<Val> {
         let (ent, col) = (&self.ents[e], &self.ents[e].cols[c]);
-        match (&col.ty, ent.pre_existing) {
-            (Ty::Variation(vs), true) => vs.iter().cloned().map(Val::Enum).collect(),
+        match (col.variation_vals(), ent.pre_existing) {
+            (Some(vals), true) => vals,
             _ => vec![col.base.clone()],
         }
     }
@@ -1066,17 +1079,21 @@ impl RefModel {
                 continue;
             }
             for (c, col) in self.ents[p.ent].cols.iter().enumerate() {
-                let Ty::Variation(vs) = &col.ty else { continue };
+                let Some(vals) = col.variation_vals() else {
+                    continue;
+                };
                 if act.writes.iter().any(|(q, wc, _)| *q == i && *wc == c) {
                     continue;
                 }
                 posts = (posts.into_iter())
                     .flat_map(|(rows, taken)| {
-                        vs.iter().map(move |v| {
-                            let mut rows = rows.clone();
-                            rows[i].vals[c] = Val::Enum(v.clone());
-                            (rows, taken.clone())
-                        })
+                        (vals.iter().cloned())
+                            .map(|v| {
+                                let mut rows = rows.clone();
+                                rows[i].vals[c] = v;
+                                (rows, taken.clone())
+                            })
+                            .collect::<Vec<_>>()
                     })
                     .collect();
             }
@@ -1113,9 +1130,7 @@ impl RefModel {
                         }
                     };
                     let col = &self.ents[act.params[*i].ent].cols[*c];
-                    let fits =
-                        v != Val::Null || (col.nullable && !matches!(col.ty, Ty::Variation(_)));
-                    if !fits {
+                    if v == Val::Null && !col.nullable {
                         return None;
                     }
                     rows[*i].vals[*c] = v;
@@ -1818,6 +1833,13 @@ impl Reader<'_> {
                 _ => return out("a create/update/delete not from a use case to an entity"),
             }
         }
+        // The build refuses it (`ConflictingEffects`).
+        if crud
+            .values()
+            .any(|ws| (ws.iter()).any(|(e, k)| ws.iter().any(|(other, l)| other == e && l != k)))
+        {
+            return out("a use case that writes one entity by two of creates, updates and deletes");
+        }
         for ce in &m.column_effects {
             crud.entry(ce.origin)
                 .or_default()
@@ -1843,8 +1865,7 @@ impl Reader<'_> {
                 let creates = ws.contains(&(*e, Kind::Create));
                 let deletes = ws.contains(&(*e, Kind::Delete));
                 per.push(match (creates, deletes) {
-                    (true, true) => return out("a use case that creates and deletes a row"),
-                    (true, false) => (*e, Kind::Create),
+                    (true, _) => (*e, Kind::Create),
                     (false, true) => (*e, Kind::Delete),
                     (false, false) => (*e, Kind::Update),
                 });
@@ -1938,10 +1959,13 @@ impl Reader<'_> {
                 if values.is_empty() {
                     Ty::Unread
                 } else {
-                    // D3: the `@default`, else the first value, `@null` or not.
-                    let base = (c.default_val.as_deref())
-                        .and_then(|d| enum_value(&values, d))
-                        .unwrap_or_else(|| values[0].clone());
+                    // D3: the `@default`, else null under `@null`, else the first value.
+                    let default = (c.default_val.as_deref()).and_then(|d| enum_value(&values, d));
+                    let base = match default {
+                        Some(v) => Val::Enum(v),
+                        None if c.is_nullable => Val::Null,
+                        None => Val::Enum(values[0].clone()),
+                    };
                     if !c.check_constraints.is_empty() {
                         return out("@check on a variation column");
                     }
@@ -1949,7 +1973,7 @@ impl Reader<'_> {
                         name: c.name.clone(),
                         ty: Ty::Variation(values),
                         nullable: c.is_nullable,
-                        base: Val::Enum(base),
+                        base,
                     });
                 }
             }
@@ -1987,7 +2011,6 @@ impl Reader<'_> {
     /// column's values (`present` is not a single value).
     fn literal(&self, ty: &Ty, nullable: bool, v: &EffectValue) -> Result<Option<Val>, Why> {
         Ok(match (ty, v) {
-            (Ty::Variation(_), EffectValue::Null) => None,
             (_, EffectValue::Null) => nullable.then_some(Val::Null),
             (Ty::Enum(vs) | Ty::Variation(vs), EffectValue::EnumVariant(name)) => {
                 enum_value(vs, name).map(Val::Enum)
@@ -2064,6 +2087,10 @@ impl Reader<'_> {
             }
             Rhs0::Column(c) => {
                 let other = self.col_index(ents, e, c)?;
+                // The build refuses it (`UnsupportedComparison`).
+                if other == col {
+                    return out("a comparison of a column with itself");
+                }
                 if ents[e].cols[other].ty != *ty || *ty == Ty::Opaque {
                     return out("a comparison of two columns of different types");
                 }
@@ -2406,7 +2433,7 @@ impl Reader<'_> {
             });
         }
         // D8: `chooses` forks the column over the values it lists, each under its `.when`, or
-        // over every value of the variation.
+        // over every value of its domain.
         for ch in (m.column_choices.iter()).filter(|ch| ch.origin == uc && in_step(ch.entity)) {
             let i =
                 param_of(ch.entity).ok_or("a chooses of an entity the use case does not write")?;
@@ -2427,7 +2454,7 @@ impl Reader<'_> {
             // The caller gives any value of the column's domain, null among them where it may be.
             let null = c.nullable.then_some(Val::Null);
             let domain: Vec<Val> = match &c.ty {
-                Ty::Variation(vs) => vs.iter().map(|v| Val::Enum(v.clone())).collect(),
+                Ty::Variation(_) => c.variation_vals().expect("a variation column"),
                 Ty::Bool => (null.into_iter())
                     .chain([Val::Bool(false), Val::Bool(true)])
                     .collect(),

@@ -1,0 +1,49 @@
+// Columns typed by a `variation` and marked `@null`: a create writes null, leaves a column to
+// its caller, who may give null, or writes a value; an update writes a value and null back.
+variation Channel "窓口" {
+  web "ウェブ"
+  phone "電話"
+}
+entity Request "依頼" {
+  id: Int @pk
+  status: Enum(open, handled) @default(open)
+  via: Channel @null @default(web)
+  reply: Channel @null
+  first: Channel @null
+}
+
+actor Clerk "受付係"
+buc Handling "依頼対応"
+usecase Accept "受け付ける"
+usecase Handle "対応する"
+usecase Reopen "差し戻す"
+usecase Redirect "窓口を変える"
+performs(Clerk, Accept)
+performs(Clerk, Handle)
+performs(Clerk, Reopen)
+performs(Clerk, Redirect)
+contains(Handling, Accept)
+contains(Handling, Handle)
+contains(Handling, Reopen)
+contains(Handling, Redirect)
+
+creates(Accept, Request)
+sets(Accept, Request.reply == null)
+sets(Accept, Request.first == phone)
+after(Accept).assert(Request.reply == null)
+
+transitions(Handle, Request.status, open -> handled)
+sets(Handle, Request.reply == phone)
+
+transitions(Reopen, Request.status, handled -> open)
+sets(Reopen, Request.reply == null)
+
+chooses(Redirect, Request.via)
+
+condition NoChannel "窓口なし"
+applies_to(NoChannel, Redirect)
+holds(NoChannel, Request.via == null)
+
+forbidden(Request, status == open, reply == present)
+forbidden(Request, status == handled, reply == null)
+forbidden(Request, first == null)

@@ -126,7 +126,11 @@ impl Builder<'_> {
                             return Pred::False;
                         };
                         let lhs = (prop.lhs.entity, prop.lhs.column.as_str(), lat);
-                        if let Some(keys) = self.keys_cmp(lhs, op, (rc.entity, &rc.column, rat)) {
+                        let rhs = (rc.entity, rc.column.as_str(), rat);
+                        if self.compares_with_itself(lhs, rhs, &what, site) {
+                            return Pred::False;
+                        }
+                        if let Some(keys) = self.keys_cmp(lhs, op, rhs) {
                             return keys;
                         }
                         let l = self.read_slot(prop.lhs.entity, &prop.lhs.column, lat, site);

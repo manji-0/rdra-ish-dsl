@@ -123,11 +123,11 @@ its row vars as in `Core₀`, and each owner from its key's owner var, which hol
 it, one to one once a mandatory owner is linked (`Inv1`).
 
 **Variation columns.** A variation column of a pre-existing entity starts at any value of its
-variation, chosen per slot (D4, clause 2, `Model.startVals`), and a create forks over each
+domain, chosen per slot (D4, clause 2, `Model.startVals`), and a create forks over each
 variation column no write names (D8, `Act.post`'s `forks`). The fork is row-local, a `choose`
 effect of the built action, so `Core₀`'s comparison on one row covers it. The start is a
 product of starts per slot on both sides, as for the owners: the var of such a column starts
-`any` value of its domain, which encodes the variation's values in order (`varStartOk`), every
+`any` value of its domain, which encodes the column's values in order (`varStartOk`), every
 other column starts at its base, and a variation column without a var only on a created entity.
 `Deep/Local1Init.lean` carries the start values through the initial states: `Model.colStarts`
 the starts of a column, `initOk1_col` their encodings the var's starts, `colStart_enc` and

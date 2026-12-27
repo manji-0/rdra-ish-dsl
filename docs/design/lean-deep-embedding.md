@@ -173,13 +173,13 @@ one choice that path guards.
   checker.
 
 - **`u == present` on a `@null` variation column was false in the build.** A variation's
-  domain has no null, `@null` or not (D2), so the comparison holds on every row; the build's
+  domain had no null then, `@null` or not, so the comparison held on every row; the build's
   `eq_atom` had no arm for a non-null domain and read it as false. Found by the reference's
   random variant models once the reference read variations; fixed in
   `build/preds/atoms.rs::eq_atom`. The same models found that the build names a variation
-  column through a `chooses` only when a value is guarded, as D2 now says. Lean's domain of a
-  `@null` variation column held a null; it now follows D2 (no model observed it, since no step
-  reads a variation's domain for null).
+  column through a `chooses` only when a value is guarded, as D2 says. D2 now gives a
+  `@null` variation column a null, as it gives a `@null` Enum column one: without it a
+  `sets(.., u == null)` left the column at a value.
 
 - **A created child's optional parent that the step reads, and a copy from a created row.**
   A run of the comparison at 1,000 seeds per generator (`RDRA_LEAN_DEEP_SEEDS=1000`, 4,066

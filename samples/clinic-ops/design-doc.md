@@ -4359,9 +4359,9 @@ flowchart LR
   api__AuditApi -->|R| entity__AuditEvent
   api__AuditApi -->|R| entity__PatientAccount
   api__BlockScheduleSlotApi -->|U| entity__ProviderSchedule
-  api__ManageProviderScheduleApi -->|CU| entity__ProviderSchedule
+  api__ManageProviderScheduleApi -->|C| entity__ProviderSchedule
   api__ManageProviderScheduleApi -->|U| entity__Provider
-  api__RoomAdminApi -->|CU| entity__Room
+  api__RoomAdminApi -->|C| entity__Room
   screen__AuditReviewScreen -->|監査ログの確認| api__AuditApi
   screen__AuditReviewScreen -->|監査指摘の解決| usecase__ResolveAuditFinding
   screen__RoomAdminScreen -->|診察室の解放| usecase__ReleaseRoom
@@ -5585,7 +5585,7 @@ erDiagram
 | IntakeMessagingApi |  |  |  |  |  |  |  |  |  |  |  |  |  |  | C |  |  |  |  | C |  |  |  |  |  |  |  |  |  |
 | IssuePrescriptionApi |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  | U |  |  |  |  |  |  |
 | IssueReferralLetterApi |  |  |  |  |  |  |  |  |  |  |  | R |  |  |  |  |  |  |  |  |  |  |  |  |  | C |  |  |  |
-| ManageProviderScheduleApi |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  | U | CU |  |  |  |  |
+| ManageProviderScheduleApi |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  | U | C |  |  |  |  |
 | MedicationCatalogApi |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  | R |  |  |  |  |  |  |  |  |  |  |  |  |
 | NotifyPatientResultApi |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  | C |  |  |  |  |  |  |  |  |  |  |  |
 | OnlineEligibilityApi |  |  |  |  |  |  |  |  |  |  | C |  |  | R |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
@@ -5604,7 +5604,7 @@ erDiagram
 | RescheduleAppointmentApi |  | U |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  | U |  |  |  |  |
 | ReserveAppointmentApi |  | C |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  | U |  |  |  |  |
 | ResultReviewApi |  |  |  |  |  |  |  | U |  |  |  |  |  |  |  | U |  |  |  |  |  |  |  |  |  |  |  |  |  |
-| RoomAdminApi |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  | CU |  |  |
+| RoomAdminApi |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  | C |  |  |
 | SearchAvailabilityApi |  |  |  |  |  |  | R |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  | R | R |  |  |  |  |
 | SearchPatientApi |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  | R |  | R |  |  |  |  |  |  |  |  |
 | SelectedFeeApi |  |  |  |  | C |  |  |  |  |  |  | R |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  | R |  |
