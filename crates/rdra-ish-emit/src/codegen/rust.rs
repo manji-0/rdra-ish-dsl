@@ -247,7 +247,7 @@ fn rdra_is_date(text: &str) -> bool {{
 
 /// Whether `text` is an ISO 8601 date and time with an offset:
 /// `YYYY-MM-DDTHH:MM`, optionally `:SS`, and then `.` and digits, then `Z` or `+HH:MM` / `-HH:MM`,
-/// under 16 hours as in PostgreSQL.
+/// under 16 hours, in the years 1 to 9999 also in UTC: a database holds no other.
 fn rdra_is_date_time(text: &str) -> bool {{
     let {OPTION}::Some((date, time)) = text.split_once('T') else {{
         return false;
@@ -265,7 +265,12 @@ fn rdra_is_date_time(text: &str) -> bool {{
         }}
         {OPTION}::None => rdra_is_groups(clock, ':', &["23", "59", "59"]) || rdra_is_groups(clock, ':', &["23", "59"]),
     }};
-    rdra_is_date(date) && clock_ok && zone_ok
+    // PostgreSQL rounds a fraction to six digits.
+    rdra_is_date(date)
+        && clock_ok
+        && zone_ok
+        && rdra_instant(text) >= rdra_instant("0001-01-01T00:00Z")
+        && rdra_instant(text) < rdra_instant("9999-12-31T23:59:59.9999995Z")
 }}
 
 "#

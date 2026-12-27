@@ -426,7 +426,17 @@ const DATES: [(&str, bool); 19] = [
 ];
 
 /// A text, and whether it is a `DateTime`.
-const TIMES: [(&str, bool); 25] = [
+const TIMES: [(&str, bool); 34] = [
+    // An instant outside the years 1 to 9999 in UTC cannot be read back from a database.
+    ("0001-01-01T00:00:00Z", true),
+    ("0001-01-01T09:00:00+09:00", true),
+    ("0001-01-01T08:59:59.9+09:00", false),
+    ("0001-01-01T00:00:00-15:59", true),
+    ("9999-12-31T00:00-05:00", true),
+    ("9999-12-31T19:00-05:00", false),
+    ("9999-12-31T23:59:59+15:59", true),
+    ("9999-12-31T23:59:59.9999994Z", true),
+    ("9999-12-31T23:59:59.9999995Z", false),
     ("2026-01-01T00:00:00+15:59", true),
     ("2026-01-01T00:00:00+16:00", false),
     ("0000-01-01T00:00:00Z", false),

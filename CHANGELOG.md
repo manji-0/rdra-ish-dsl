@@ -22,9 +22,12 @@
   generated code and OpenAPI take 64, so an id past 2147483647 in a request ended as an error of the
   database. The generated stores read and write 64 bits, and `no_overlap` uses `int8range`. Move a
   database you have with `ALTER TABLE "<Table>" ALTER COLUMN "<column>" TYPE BIGINT` for each `Int`
-  column and each key to one, before the new stores run.
+  column and each key to one. Drop a `@derived` column that reads one first, and add it again after.
+  The `sqlx` stores read a column of their own width alone, so move the database and deploy the new
+  stores together.
 - The `Date` and `DateTime` of the generated code refuse the year 0000, and `DateTime` an offset of 16
-  hours or more. PostgreSQL refuses both.
+  hours or more. PostgreSQL refuses both. `DateTime` also refuses a time that is outside the years 1 to
+  9999 in UTC, such as `9999-12-31T23:59:59-05:00`: a store could write its row and not read it again.
 
 ### Added
 

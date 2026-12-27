@@ -488,10 +488,16 @@ function $isDate(text: string): boolean {
 "#;
 
 /// The check of a DateTime's text.
-const IS_DATE_TIME: &str = r#"/** Whether `text` is a date, a time of day (`THH:MM`, then `:SS` and a fraction if given), and `Z` or an offset, under 16 hours as in PostgreSQL. */
+const IS_DATE_TIME: &str = r#"/** Whether `text` is a date, a time of day (`THH:MM`, then `:SS` and a fraction if given), and `Z` or an offset under 16 hours, in the years 1 to 9999 also in UTC: a database holds no other. */
 function $isDateTime(text: string): boolean {
   const time = /^T([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9](\.[0-9]+)?)?(Z|[+-](0[0-9]|1[0-5]):[0-5][0-9])$/;
-  return $isDate(text.slice(0, 10)) && time.test(text.slice(10));
+  if (!$isDate(text.slice(0, 10)) || !time.test(text.slice(10))) return false;
+  if (!/^(0001|9999)/.test(text)) return true;
+  const [at, fraction] = $instant(text);
+  const [first] = $instant("0001-01-01T00:00Z");
+  const [last] = $instant("9999-12-31T23:59:59Z");
+  // PostgreSQL rounds a fraction to six digits.
+  return at >= first && (at < last || (at === last && fraction < "9999995"));
 }
 
 "#;
