@@ -1698,7 +1698,7 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
                             }
                         }
                         Assigned::Lit { lit, wrap: w } => {
-                            let v = lit_go(lit, &target.ty);
+                            let v = lit_go(domain, lit, &target.ty);
                             wrap(rewrap(v, false, false, target.wrapped), *w)
                         }
                         Assigned::Input { input: i, wrap: w } => {
@@ -1840,7 +1840,7 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
         super::ir::MarkSource::Row { row: r, field } => acc(*r, field),
         super::ir::MarkSource::Input(i) => input(*i),
         super::ir::MarkSource::Mark(k) => format!("{}.Id", local(&f.marks_in[*k].name)),
-        super::ir::MarkSource::Lit { lit, ty } => lit_go(lit, ty),
+        super::ir::MarkSource::Lit { lit, ty } => lit_go(domain, lit, ty),
         super::ir::MarkSource::Key { .. } => unreachable!("a column of a key is no key"),
     };
     let source = |s: &super::ir::MarkSource| match s {
@@ -1888,7 +1888,7 @@ fn bool_is(x: &str, value: bool) -> String {
     }
 }
 
-fn lit_go(lit: &super::ir::Lit, ty: &FieldType) -> String {
+fn lit_go(domain: &DomainModel, lit: &super::ir::Lit, ty: &FieldType) -> String {
     match lit {
         super::ir::Lit::Enum { ty, value } => format!("{ty}{}", value.ident),
         super::ir::Lit::Bool(b) => b.to_string(),
@@ -1897,6 +1897,7 @@ fn lit_go(lit: &super::ir::Lit, ty: &FieldType) -> String {
             FieldType::Scalar(s @ (Scalar::Money | Scalar::Decimal)) => {
                 format!("{}(\"{n}\")", s.name())
             }
+            FieldType::Id(id) if domain.is_decimal(ty) => format!("{id}(\"{n}\")"),
             _ => n.to_string(),
         },
     }
@@ -2107,9 +2108,14 @@ fn expr(
                     value(&at, wrapped)
                 };
                 let decimal = matches!(o.compared(domain), Some(Scalar::Money | Scalar::Decimal));
+                let date_time = o.compared(domain) == Some(Scalar::DateTime);
                 let read = match o {
                     Operand::Number { .. } if decimal => format!("\"{read}\""),
                     _ if decimal => format!("string({read})"),
+                    // The id of a row whose key is a time has a type of its own.
+                    Operand::Field { .. } if o.scalar().is_none() && date_time => {
+                        format!("DateTime({read})")
+                    }
                     _ => read,
                 };
                 (at, read)

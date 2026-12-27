@@ -308,8 +308,15 @@ pub(super) fn run_statements(own: &Own, dialect: Dialect, wire: Wire) -> RunStat
                 let of_each = of_each.collect::<Vec<_>>().join(" ");
                 format!("CASE {of} {of_each} ELSE {value} END")
             };
+            // PostgreSQL would put the parameter's value in every arm and calculate each one, also
+            // that of another entity, whose ids are numbers: it does not look into a subquery
+            // with an `OFFSET`.
+            let apart = match dialect {
+                Dialect::Postgres => " OFFSET 0",
+                _ => "",
+            };
             format!(
-                "{} = (SELECT {} FROM (SELECT {at} AS v) AS given)",
+                "{} = (SELECT {} FROM (SELECT {at} AS v{apart}) AS given)",
                 text(c),
                 text("v")
             )

@@ -1130,6 +1130,11 @@ pub(super) fn sample_rows(domain: &DomainModel, entity: &EntityStore<'_>) -> Vec
     if (0..values.len()).any(alike) {
         fills.extend([true, false].map(|rising| Fill::Apart { rising }));
     }
+    // A type of so few values that columns next to each other often hold one.
+    let of_few = |at: usize| {
+        let ty = &values[at].1.ty;
+        matches!(ty, FieldType::Enum(_) | FieldType::Scalar(Scalar::Bool))
+    };
     let mut plan: Vec<(Option<&VariantDecl>, Fill)> = (states.iter())
         .flat_map(|state| fills.iter().map(|fill| (*state, *fill)))
         .collect();
@@ -1137,7 +1142,7 @@ pub(super) fn sample_rows(domain: &DomainModel, entity: &EntityStore<'_>) -> Vec
     for (at, (c, _)) in values.iter().enumerate() {
         // The store writes a column the same way in every state.
         let state = states.iter().find(|s| !absent(**s, *c));
-        let own = !key(*c) && entity.port.columns[*c].derived.is_none();
+        let own = entity.port.columns[*c].derived.is_none() && (!key(*c) || of_few(at));
         if let Some(state) = state.filter(|_| alike(at) && own) {
             plan.push((*state, Fill::One { at }));
         }
@@ -1165,12 +1170,8 @@ pub(super) fn sample_rows(domain: &DomainModel, entity: &EntityStore<'_>) -> Vec
                 Fill::One { at } if at != i => sample(domain, f, k + past, false),
                 // A number no other row has, for a unique index; and the next one where the type
                 // has too few values for that.
-                Fill::One { .. } => match &f.ty {
-                    FieldType::Enum(_) | FieldType::Scalar(Scalar::Bool) => {
-                        sample(domain, f, k + 1, false)
-                    }
-                    _ => sample(domain, f, plan.len() + k, false),
-                },
+                Fill::One { .. } if of_few(i) => sample(domain, f, k + 1 + past, false),
+                Fill::One { .. } => sample(domain, f, plan.len() + k, false),
                 Fill::Apart { rising } => {
                     let place = if rising { i } else { values.len() - i };
                     // Past the numbers of the other rows.

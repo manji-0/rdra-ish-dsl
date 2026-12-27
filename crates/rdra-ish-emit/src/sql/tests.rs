@@ -940,6 +940,15 @@ fn a_store_leaves_computed_columns_to_the_database() {
             assert!(why.contains("Bill.x is @derived from qty"), "{why}");
         }
     }
+
+    // The database stores a column that reads `now`, whose null is its own.
+    let due = "entity Doc \"Doc\" {\n  id: Int @pk\n  due: DateTime @null\n  was: Bool OF @derived(due > now)\n  x: Bool @derived(was == true)\n}\n";
+    let refused =
+        |of: &str| StoreTables::new(&model_from(&due.replace("OF", of)), Dialect::Postgres).err();
+    assert_eq!(refused(""), None);
+    assert!(refused("@null")
+        .unwrap()
+        .contains("Doc.x is @derived from was"));
 }
 
 /// A calculated amount is rounded as its column says before another expression reads it.
@@ -976,7 +985,7 @@ entity Sale "Sale" {
     lines(
         Dialect::Sqlite,
         &[
-            r#"AS (round("price" * "rate", 2)) VIRTUAL"#,
+            r#"AS (round(round("price" * "rate", 4) * 1.000000000000001, 2)) VIRTUAL"#,
             r#"AS (round("tax" * 2, 2)) VIRTUAL"#,
             r#"AS ("tax" = "price") VIRTUAL"#,
             r#"AS (round("price" - "paid", 8)) VIRTUAL"#,
@@ -994,6 +1003,7 @@ fn an_expression_no_database_computes_is_refused() {
     };
     let times = "  due: Date\n  back: DateTime\n  late: Bool @derived(back > due)\n";
     let enums = "  was: Enum(low, high)\n  is_now: Enum(low, high)\n  kept: Bool @derived(was == Doc.is_now)\n";
+    let zones = "  here: DateTime(local)\n  there: DateTime\n  late: Bool @derived(here > there)\n";
     let chain: String = (1..=12)
         .map(|i| format!("  c{i}: Int @derived(c{0} + c{0})\n", i - 1))
         .collect();
@@ -1002,6 +1012,7 @@ fn an_expression_no_database_computes_is_refused() {
         (times, Dialect::Postgres, "give back and due one type"),
         (times, Dialect::Sqlite, "give back and due one type"),
         (enums, Dialect::Postgres, "give both one variation"),
+        (zones, Dialect::Postgres, "declare both (local), or neither"),
         (
             &chain,
             Dialect::Postgres,

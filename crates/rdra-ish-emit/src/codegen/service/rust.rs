@@ -10,8 +10,8 @@ use super::super::rust::{sum_from, sum_try_from, variant_ident, OPTION, RESULT, 
 use super::super::rust_port::{declared, entry_name, id_text, implemented, method_names, params};
 use super::super::{snake, string_literal, type_ident, writes};
 use super::{
-    core, name, raised, sample_rows, tag_enum, ActionPlan, CoreArg, EntityStore, From, Member,
-    MoreRows, Service, Source,
+    computed, core, name, raised, sample_rows, tag_enum, ActionPlan, CoreArg, EntityStore, From,
+    Member, MoreRows, Service, Source,
 };
 
 const VEC: &str = "::std::vec::Vec";
@@ -512,7 +512,7 @@ impl Cx<'_> {
             "    ASYNC fn write_mark(&mut self, {mark_param}: {mark_write}) -> {RESULT}<bool, @@S::Error> {{\n        {mark}\n    }}\n\n    ASYNC fn record_event(&mut self, {event_param}: {event}) -> {RESULT}<(), @@S::Error> {{\n        {record}\n    }}\n}}\n\n"
         ));
         out.push_str(&format!(
-            "/// Commits what a result writes, and the transaction.\nASYNC fn commit_tx<@@S: {stores}>(mut tx: @@S, usecase: &'static str, writes: impl {into}) -> {RESULT}<(), {failed}> {{\n    {commit}(&mut @@TxCommit(&mut tx), writes)AWAIT?;\n    tx.commit()AWAIT.map_err(|e| {failed}::StoreFailed(StoreFailed::new(usecase, e)))\n}}\n\n"
+            "/// Commits what a result writes, and the transaction.\nASYNC fn rdra_commit_tx<@@S: {stores}>(mut tx: @@S, usecase: &'static str, writes: impl {into}) -> {RESULT}<(), {failed}> {{\n    {commit}(&mut @@TxCommit(&mut tx), writes)AWAIT?;\n    tx.commit()AWAIT.map_err(|e| {failed}::StoreFailed(StoreFailed::new(usecase, e)))\n}}\n\n"
         ));
     }
 
@@ -799,7 +799,7 @@ impl Cx<'_> {
             return (
                 String::new(),
                 format!(
-                    "    self::commit_tx({tx}, {usecase}, out.clone())AWAIT.map_err({error}::from)?;\n"
+                    "    self::rdra_commit_tx({tx}, {usecase}, out.clone())AWAIT.map_err({error}::from)?;\n"
                 ),
             );
         }
@@ -1226,7 +1226,7 @@ impl Cx<'_> {
                     )
                 ));
                 out.push_str(&format!(
-                    "    {} {{\n        let tx = {begin};\n        {RESULT}::Ok(self::commit_tx(tx, {usecase}, write)AWAIT?)\n    }}\n",
+                    "    {} {{\n        let tx = {begin};\n        {RESULT}::Ok(self::rdra_commit_tx(tx, {usecase}, write)AWAIT?)\n    }}\n",
                     implemented(
                         self.asynchronous,
                         &commit,
@@ -1376,9 +1376,9 @@ impl Cx<'_> {
                 .replace("@REF", if self.asynchronous { "&D" } else { "&mut D" }),
         );
         let (reference, run) = if self.asynchronous {
-            ("&", format!("db.block_on({check}_in(db))"))
+            ("&", format!("db.block_on(rdra_{check}_in(db))"))
         } else {
-            ("&mut ", format!("{check}_in(db)"))
+            ("&mut ", format!("rdra_{check}_in(db)"))
         };
         out.push_str(&doc(
             &[
@@ -1390,7 +1390,7 @@ impl Cx<'_> {
             "",
         ));
         out.push_str(&format!(
-            "pub fn {check}<D: {test_db}>(db: {reference}D) -> {VEC}<{STRING}> {{\n    conf_catch(|| {run}).unwrap_or_else(|why| ::std::vec![why])\n}}\n\nASYNC fn {check}_in<D: {test_db}>(db: {reference}D) -> {VEC}<{STRING}> {{\n    let mut wrong = {VEC}::new();\n    let mut rows = StoreSnapshot::default();\n    let samples: &[&[&str]] = &[\n"
+            "pub fn {check}<D: {test_db}>(db: {reference}D) -> {VEC}<{STRING}> {{\n    conf_catch(|| {run}).unwrap_or_else(|why| ::std::vec![why])\n}}\n\nASYNC fn rdra_{check}_in<D: {test_db}>(db: {reference}D) -> {VEC}<{STRING}> {{\n    let mut wrong = {VEC}::new();\n    let mut rows = StoreSnapshot::default();\n    let samples: &[&[&str]] = &[\n"
         ));
         for e in &self.service.entities {
             for row in sample_rows(self.domain, e) {
@@ -1443,6 +1443,19 @@ impl Cx<'_> {
                 )
             })
             .collect();
+        let compared = computed::compared(e);
+        let left_out: String = (e.port.columns.iter())
+            .filter(|c| !compared.iter().any(|f| f.wire == c.wire))
+            .map(|c| {
+                let (at, clone) = (ident(&c.wire), clone_of(self.domain, &c.ty));
+                format!("        row.{at} = other.{at}{clone};\n")
+            })
+            .collect();
+        let same = if left_out.is_empty() {
+            String::new()
+        } else {
+            format!("    fn same(row: &{row}, other: &{row}) -> bool {{\n        let mut row = row.clone();\n{left_out}        row == *other\n    }}\n\n")
+        };
         let (states, state) = match e.sum {
             Some(sum) => {
                 let tag = ident(&sum.tag.wire);
@@ -1463,7 +1476,7 @@ impl Cx<'_> {
         let store = super::check_type(self.domain, e);
         let state_param = if e.sum.is_some() { "row" } else { "_" };
         out.push_str(&format!(
-            "struct {store};\n\nimpl @@StoreCheck for {store} {{\n    type Row = {row};\n    const ENTITY: &'static str = {};\n    const UPDATE: bool = {};\n    const DELETE: bool = {};\n    const NUMBERS: bool = {};\n    const FINDERS: &'static [&'static str] = &[{}];\n\n    fn rekey(mut row: {row}, key: &{row}) -> {row} {{\n{rekey}        row\n    }}\n\n    fn states() -> {VEC}<&'static str> {{\n        {states}\n    }}\n\n    fn state({state_param}: &{row}) -> &'static str {{\n        {state}\n    }}\n\n",
+            "struct {store};\n\nimpl @@StoreCheck for {store} {{\n    type Row = {row};\n    const ENTITY: &'static str = {};\n    const UPDATE: bool = {};\n    const DELETE: bool = {};\n    const NUMBERS: bool = {};\n    const FINDERS: &'static [&'static str] = &[{}];\n\n    fn rekey(mut row: {row}, key: &{row}) -> {row} {{\n{rekey}        row\n    }}\n\n{same}    fn states() -> {VEC}<&'static str> {{\n        {states}\n    }}\n\n    fn state({state_param}: &{row}) -> &'static str {{\n        {state}\n    }}\n\n",
             string_literal(&e.port.entity),
             e.update,
             e.delete,
@@ -1635,6 +1648,11 @@ trait @@StoreCheck {
 
     /// `row` with the key of `key`.
     fn rekey(row: Self::Row, key: &Self::Row) -> Self::Row;
+    /// Whether the two hold the same, but for a column computed from the key: [`Self::rekey`]
+    /// computes none.
+    fn same(row: &Self::Row, other: &Self::Row) -> bool {
+        row == other
+    }
     fn states() -> @VEC<&'static str>;
     fn state(row: &Self::Row) -> &'static str;
     /// Whether a lookup by the column of `row` finds `other`.
@@ -1651,9 +1669,9 @@ trait @@StoreCheck {
 
 /// `rows` as one text, in no order. A row equal to one of `known` has its text: a database may
 /// give `1` back as `1.00`. One that differs from them only where `Debug` hides the value says so.
-fn conf_rows_text<R: ::core::fmt::Debug + ::core::cmp::PartialEq>(rows: @VEC<R>, known: &[R]) -> @STRING {
-    let text = |r: &R| {
-        if let @OPTION::Some(same) = known.iter().find(|k| *k == r) {
+fn conf_rows_text<C: @@StoreCheck>(rows: @VEC<C::Row>, known: &[C::Row]) -> @STRING {
+    let text = |r: &C::Row| {
+        if let @OPTION::Some(same) = known.iter().find(|k| C::same(k, r)) {
             return format!("{same:?}");
         }
         let text = format!("{r:?}");
@@ -1690,9 +1708,9 @@ ASYNC fn conf_check_store<D: @TestDb, C: @@StoreCheck>(db: @REF, wrong: &mut @VE
         ($when:expr, $row:expr, $of:expr) => {{
             let row: @OPTION<&C::Row> = $row;
             let known = row.map_or(&[][..], ::core::slice::from_ref);
-            let want = || conf_rows_text(known.to_vec(), &[]);
-            step!(format!("load {}", $when), want(), |tx| C::load(&mut tx, $of)AWAIT, |r: @OPTION<C::Row>| conf_rows_text(r.into_iter().collect(), known));
-            step!(format!("all {}", $when), want(), |tx| C::all(&mut tx)AWAIT, |r| conf_rows_text(r, known));
+            let want = || conf_rows_text::<C>(known.to_vec(), &[]);
+            step!(format!("load {}", $when), want(), |tx| C::load(&mut tx, $of)AWAIT, |r: @OPTION<C::Row>| conf_rows_text::<C>(r.into_iter().collect(), known));
+            step!(format!("all {}", $when), want(), |tx| C::all(&mut tx)AWAIT, |r| conf_rows_text::<C>(r, known));
         }};
     }
     macro_rules! writes {
@@ -1712,7 +1730,7 @@ ASYNC fn conf_check_store<D: @TestDb, C: @@StoreCheck>(db: @REF, wrong: &mut @VE
             step!("load of the next id", "no row".to_string(), |tx| match C::number(&mut tx, row)AWAIT {
                 @RESULT::Ok(r) => C::load(&mut tx, &r)AWAIT,
                 @RESULT::Err(e) => @RESULT::Err(e),
-            }, |r: @OPTION<C::Row>| conf_rows_text(r.into_iter().collect(), &[]));
+            }, |r: @OPTION<C::Row>| conf_rows_text::<C>(r.into_iter().collect(), &[]));
         }
         let next = &rows[(i + 1) % rows.len()];
         if C::UPDATE {
@@ -1765,7 +1783,7 @@ ASYNC fn conf_check_store<D: @TestDb, C: @@StoreCheck>(db: @REF, wrong: &mut @VE
     for (i, finder) in C::FINDERS.iter().enumerate() {
         for row in rows {
             let want = rows.iter().filter(|r| C::finds(i, row, r)).cloned().collect();
-            step!(finder, conf_rows_text(want, &[]), |tx| C::find(&mut tx, i, row)AWAIT, |r| conf_rows_text(r, rows));
+            step!(finder, conf_rows_text::<C>(want, &[]), |tx| C::find(&mut tx, i, row)AWAIT, |r| conf_rows_text::<C>(r, rows));
         }
     }
 }

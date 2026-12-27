@@ -940,7 +940,7 @@ pub fn build_for(
     if let Some(run) = refine {
         let built =
             rdra_ish_core::lifecycle::TransitionSystem::build_for_code(model, run.bounds.clone());
-        actions::add_functions(model, &built.ts, &mut domain, &mut names, site)?;
+        actions::add_functions(model, &built.ts, &mut domain, &mut names, lang, site)?;
         validators::add_validators(&built.ts, &mut domain, &mut names, site)?;
         domain.candidates = states::candidates(model, &domain.sums, run);
         // The port's contracts are printed with or without the harness, so the probe has

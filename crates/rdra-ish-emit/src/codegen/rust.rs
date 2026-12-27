@@ -1103,8 +1103,8 @@ pub(super) fn fn_ident(pascal: &str) -> String {
 
 /// The private functions of the module that are not named after something of the model.
 pub(super) const HELPERS: [&str; 33] = [
-    "check_stores_in",
-    "commit_tx",
+    "rdra_check_stores_in",
+    "rdra_commit_tx",
     "conf_abstract",
     "conf_block_on",
     "conf_catch",
@@ -1710,7 +1710,7 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
                 clone_of(domain, &mark_id(domain, &m.ty))
             )
         }
-        super::ir::MarkSource::Lit { lit, ty } => lit_rust(lit, ty),
+        super::ir::MarkSource::Lit { lit, ty } => lit_rust(domain, lit, ty),
         super::ir::MarkSource::Key { .. } => unreachable!("a column of a key is no key"),
     };
     let source = |s: &super::ir::MarkSource| match s {
@@ -1825,7 +1825,7 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
                             }
                         }
                         Assigned::Lit { lit, wrap: w } => {
-                            let v = lit_rust(lit, &target.ty);
+                            let v = lit_rust(domain, lit, &target.ty);
                             wrap(rewrap(v, false, false, target.wrapped), *w)
                         }
                         Assigned::Input { input: i, wrap: w } => {
@@ -2090,18 +2090,25 @@ fn doc_block(lines: &[String], indent: &str) -> String {
 }
 
 /// A literal of the model, of the type `ty` of the field it is written to.
-fn lit_rust(lit: &super::ir::Lit, ty: &FieldType) -> String {
+fn lit_rust(domain: &DomainModel, lit: &super::ir::Lit, ty: &FieldType) -> String {
     match (lit, ty) {
         (super::ir::Lit::Enum { ty, value }, _) => {
             format!("{ty}::{}", variant_ident(&value.ident))
         }
         (super::ir::Lit::Bool(b), _) => b.to_string(),
-        // A number written to a text scalar: the module makes it directly, as its parser would.
-        (super::ir::Lit::Int(n), FieldType::Scalar(s @ (Scalar::Money | Scalar::Decimal))) => {
-            format!("{}({STRING}::from(\"{n}\"))", s.name())
+        (super::ir::Lit::Int(n), FieldType::Id(id)) => {
+            format!("{id}({})", number_rust(*n, domain.id_repr(id)))
         }
-        (super::ir::Lit::Int(n), FieldType::Id(id)) => format!("{id}({n})"),
+        (super::ir::Lit::Int(n), FieldType::Scalar(s)) => number_rust(*n, *s),
         (super::ir::Lit::Int(n), _) => n.to_string(),
+    }
+}
+
+/// The number `n` as a value of `ty`: the module makes a text scalar directly, as its parser would.
+fn number_rust(n: i64, ty: Scalar) -> String {
+    match ty {
+        Scalar::Money | Scalar::Decimal => format!("{}({STRING}::from(\"{n}\"))", ty.name()),
+        _ => n.to_string(),
     }
 }
 
@@ -2299,10 +2306,7 @@ fn expr(
             let at = |o: &Operand| match o {
                 Operand::Field { row: r, field } => (place(r, field), field.wrapped),
                 Operand::Input { input: i, .. } => input(*i),
-                Operand::Number { n, ty } => (
-                    lit_rust(&super::ir::Lit::Int(*n), &FieldType::Scalar(*ty)),
-                    false,
-                ),
+                Operand::Number { n, ty } => (number_rust(*n, *ty), false),
             };
             let ((l, l_wrapped), (r, r_wrapped)) = (at(left), at(right));
             let opt = |x: &str, wrapped: bool| option_ref(x, wrapped);

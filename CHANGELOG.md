@@ -151,8 +151,12 @@
   `Decimal` with a scale. The traces compared keys as text, and SQLite gives `1` back as `1.00`.
 - The generated SQL stores find a `Money`, `Decimal` or `DateTime` key by its value in what they keep of
   deleted rows, unfinished runs and raised events. The id of a deleted row could be used again, and the next
-  step of a use case was refused. The functions of `domain` in TypeScript and Go compare such keys by value
-  too, as the Rust ones did.
+  step of a use case was refused. The functions of `domain` and the stores in memory of TypeScript and Go
+  compare such keys by value too, as the Rust ones did.
+- The stores over SQLite of `stores = "sqlite"` write a `DateTime` in UTC with six digits of a second
+  (`2026-11-07T00:00:00.000000Z`), as those of `sqlx` do, and read it back as `2026-11-07T00:00:00Z`. SQLite
+  compares times as text, so two texts of one instant were two keys. A database that has times in another form
+  needs them rewritten where one is a key or is compared.
 - The check of the stores no longer fails a correct store whose key has few values, such as
   `String(2)` or an `Enum` beside a `Bool`: two of its rows had one key.
 - Two columns whose inputs had one name, such as `line_id` of `Order` and `id` of `OrderLine`, are
@@ -162,12 +166,13 @@
 - Generated code compiles for an entity named `SvcRun`, `RunMarks`, `RaisedEvents`, `S`,
   `ParseMoney`, `OrderFromRow` or as other names the code derives, and for a column `id_` whose value
   the caller gives. A helper whose name a model has gets `_` at its end. So does the function of a use
-  case named as a private function (`CommitTx`, `AssertNever`), and events may be named `D`, `F` or `Out`.
+  case named as a private function (`AssertNever`), and events may be named `D`, `F` or `Out`.
 - `stores = "sqlx"` compiles for a primary key that is a `Money`, `Decimal`, `Date` or `DateTime`.
 - `export --kind sql` for PostgreSQL writes a `@derived` column that reads another one with that one's
   expression. PostgreSQL refuses a generated column that reads a generated column.
 - `export --kind sql` for SQLite rounds a calculated `@derived` amount to the scale of its column, or to 8
-  digits. SQLite kept `0.09 - 0.1` as `-0.010000000000000009`, which is not equal to `-0.01`.
+  digits, half a unit away from zero as PostgreSQL does. It kept `0.09 - 0.1` as `-0.010000000000000009`,
+  which is not equal to `-0.01`.
 - The generated SQLite stores failed on a `Money` or `Decimal` without a scale that is below 0.0001 or has
   more than 17 digits before the point: SQLite writes it with an exponent, which the generated code refuses.
 - The read with `.page(offset)` in `export --kind sql` sorts by the primary key last. Rows that sort alike

@@ -1679,9 +1679,12 @@ fn print_function(cx: &Cx<'_>, f: &FnDecl, out: &mut String) {
                             ),
                             Adapt::AbsentNull => "null".to_string(),
                         },
-                        Assigned::Lit { lit, .. } => {
-                            rewrap(lit_ts(lit, &target.ty), false, false, target.wrapped)
-                        }
+                        Assigned::Lit { lit, .. } => rewrap(
+                            lit_ts(domain, lit, &target.ty),
+                            false,
+                            false,
+                            target.wrapped,
+                        ),
                         Assigned::Input { input: i, .. } => rewrap(
                             input(*i),
                             f.inputs[*i].nullable,
@@ -1789,7 +1792,7 @@ fn print_function(cx: &Cx<'_>, f: &FnDecl, out: &mut String) {
         super::ir::MarkSource::Row { row: r, field } => read(*r, field),
         super::ir::MarkSource::Input(i) => input(*i),
         super::ir::MarkSource::Mark(k) => format!("{}.id", local(&f.marks_in[*k].name)),
-        super::ir::MarkSource::Lit { lit, ty } => lit_ts(lit, ty),
+        super::ir::MarkSource::Lit { lit, ty } => lit_ts(domain, lit, ty),
         super::ir::MarkSource::Key { .. } => unreachable!("a column of a key is no key"),
     };
     let source = |s: &super::ir::MarkSource| match s {
@@ -1852,12 +1855,15 @@ fn mentions(code: &str, name: &str) -> bool {
     })
 }
 
-fn lit_ts(lit: &super::ir::Lit, ty: &FieldType) -> String {
+fn lit_ts(domain: &DomainModel, lit: &super::ir::Lit, ty: &FieldType) -> String {
     match (lit, ty) {
         (super::ir::Lit::Enum { value, .. }, _) => string_literal(&value.wire),
         (super::ir::Lit::Bool(b), _) => b.to_string(),
         (super::ir::Lit::Int(n), FieldType::Scalar(s @ (Scalar::Money | Scalar::Decimal))) => {
             format!("$written({}, \"{n}\")", s.name())
+        }
+        (super::ir::Lit::Int(n), FieldType::Id(id)) if domain.is_decimal(ty) => {
+            format!("$written({id}, \"{n}\")")
         }
         (super::ir::Lit::Int(n), FieldType::Id(id)) => format!("$written({id}, {n})"),
         (super::ir::Lit::Int(n), _) => n.to_string(),

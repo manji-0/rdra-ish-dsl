@@ -11,11 +11,13 @@ use super::super::type_ident;
 type Column = (String, String);
 
 /// The input that passes a column is `{entity}_{column}`, the entity in snake_case, unless two of
-/// the action, or one and a row, a mark or an event it takes, are one name in camelCase: `id` and
-/// `id_` of one entity, or `line_id` of `Order` beside `id` of `OrderLine`. Those are known once
+/// the action, or one and a row, a mark or an event it takes, are one name in the language: `id` and
+/// `id_` of one entity in camelCase, or `line_id` of `Order` beside `id` of `OrderLine` in any. Those are known once
 /// the action is lowered, so it is lowered again with [`Self::apart`], if that gives any.
 #[derive(Default)]
 pub(super) struct InputNames {
+    /// The language writes a name in snake_case, where `id` and `id_` are two.
+    snake: bool,
     /// The names of the inputs that cannot have the plain one.
     numbered: BTreeMap<Column, String>,
     inputs: RefCell<BTreeSet<Column>>,
@@ -28,6 +30,13 @@ fn plain((entity, column): &Column) -> String {
 }
 
 impl InputNames {
+    pub(super) fn new(snake: bool) -> Self {
+        Self {
+            snake,
+            ..Self::default()
+        }
+    }
+
     /// The name of the input that passes `column` of `entity`, which a function takes.
     pub(super) fn of_input(&self, entity: &str, column: &str) -> String {
         let name = self.name(entity, column);
@@ -67,11 +76,17 @@ impl InputNames {
             .collect();
         // Of two, the shorter has no `_` of its own and keeps its name.
         inputs.sort_by_key(|(name, of)| (name.len(), name.clone(), of.clone()));
-        let mut used: BTreeSet<String> =
-            self.taken.borrow().iter().map(|n| type_ident(n)).collect();
+        let written = |name: &str| {
+            if self.snake {
+                name.to_string()
+            } else {
+                type_ident(name)
+            }
+        };
+        let mut used: BTreeSet<String> = self.taken.borrow().iter().map(|n| written(n)).collect();
         let mut clashes = Vec::new();
         for (name, of) in inputs {
-            if !used.insert(type_ident(&name)) {
+            if !used.insert(written(&name)) {
                 clashes.push((name, of));
             }
         }
@@ -83,13 +98,13 @@ impl InputNames {
             let base = name.trim_end_matches('_');
             let free = (2..)
                 .map(|n| format!("{base}_{n}"))
-                .find(|name| used.insert(type_ident(name)))
+                .find(|name| used.insert(written(name)))
                 .expect("a number is free");
             numbered.insert(of, free);
         }
         Some(Self {
             numbered,
-            ..Self::default()
+            ..Self::new(self.snake)
         })
     }
 }
@@ -100,7 +115,11 @@ mod tests {
 
     /// The names the inputs have in the end, in the order of `columns`.
     fn names(columns: &[(&str, &str)], taken: &[&str]) -> Vec<String> {
-        let first = InputNames::default();
+        names_in(false, columns, taken)
+    }
+
+    fn names_in(snake: bool, columns: &[(&str, &str)], taken: &[&str]) -> Vec<String> {
+        let first = InputNames::new(snake);
         for (entity, column) in columns {
             first.of_input(entity, column);
         }
@@ -118,9 +137,14 @@ mod tests {
         );
         let id = names(&[("Box", "id_"), ("Box", "id")], &[]);
         assert_eq!(id, ["box_id_2", "box_id"]);
+        // In snake_case the two are apart as they are.
+        let id = names_in(true, &[("Box", "id_"), ("Box", "id")], &[]);
+        assert_eq!(id, ["box_id_", "box_id"]);
         let line = [("Order", "line_id"), ("OrderLine", "id")];
-        let line = names(&line, &[]);
-        assert_ne!(line[0], line[1]);
+        for snake in [false, true] {
+            let line = names_in(snake, &line, &[]);
+            assert_ne!(line[0], line[1]);
+        }
         // A number that another column has, and a name of a row.
         let taken = [("Box", "id"), ("Box", "id_"), ("Box", "id_2")];
         assert_eq!(

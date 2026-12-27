@@ -92,7 +92,7 @@ fn the_private_functions_of_the_rust_module_are_listed() {
         .filter_map(|l| l.strip_prefix("fn "))
         .filter_map(|l| l.split(['(', '<']).next())
         .filter(|name| !name.ends_with("_or"))
-        .filter(|name| !name.ends_with("_in") || *name == "check_stores_in")
+        .filter(|name| !name.ends_with("_in") || *name == "rdra_check_stores_in")
         .peekable();
     assert!(private.peek().is_some());
     for name in private {

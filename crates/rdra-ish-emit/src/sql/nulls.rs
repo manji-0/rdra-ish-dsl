@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use rdra_ish_core::model::{
-    ArithOperand, CheckExpr, CmpOpModel, CmpRhs, DerivedExpr, EffectValue, Entity,
+    ArithOperand, CheckExpr, CmpOpModel, CmpRhs, DerivedExpr, EffectValue, Entity, ModelColumn,
 };
 
 use super::columns_read;
@@ -60,12 +60,20 @@ fn nullable<'e>(
         if !through.insert(name) {
             continue;
         }
-        match &column.derived_expr {
+        match computed(column) {
             Some(inner) => nullable(entity, inner, through, out),
             None if column.is_nullable => out.push(name),
             None => {}
         }
     }
+}
+
+/// The expression the database computes the column by. One that reads the time is stored.
+fn computed(column: &ModelColumn) -> Option<&DerivedExpr> {
+    column.derived_expr.as_ref().filter(|e| match e {
+        DerivedExpr::Arith(_) => true,
+        DerivedExpr::Logical(e) => e.comparisons().iter().all(|p| p.rhs != CmpRhs::Now),
+    })
 }
 
 /// The outcomes of the columns of `entity` while those of `nulls` are null.
@@ -78,7 +86,7 @@ struct Outcome<'e> {
 impl Outcome<'_> {
     fn column(&self, name: &str) -> Outcomes {
         let column = self.entity.columns.iter().find(|c| c.name == name);
-        let Some(expr) = column.and_then(|c| c.derived_expr.as_ref()) else {
+        let Some(expr) = column.and_then(computed) else {
             return if self.nulls.contains(&name) {
                 NULL
             } else {

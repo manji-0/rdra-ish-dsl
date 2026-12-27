@@ -113,3 +113,23 @@ usecase AddTask "Add task"
 creates(AddTask, Task)
 usecase AddFine "Add fine"
 creates(AddFine, Fine)
+// Keys of two values each, which a store can take for each other; and a column computed from the
+// key, which the check of an update cannot compute for the row it writes.
+entity Grid "Grid" {
+  left: Bool @pk(left, right)
+  v: Int
+  right: Bool
+}
+entity Seat "Seat" {
+  id: Int @pk
+  front: Bool @derived(id <= 5)
+  best: Bool @derived(front == true and held == false)
+  held: Bool
+}
+usecase AddGrid "Add grid"
+creates(AddGrid, Grid)
+usecase AddSeat "Add seat"
+creates(AddSeat, Seat)
+usecase HoldSeat "Hold seat"
+updates(HoldSeat, Seat)
+chooses(HoldSeat, Seat.held)

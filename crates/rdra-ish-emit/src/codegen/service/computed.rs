@@ -12,7 +12,8 @@ use rdra_ish_core::model::{
 use rdra_ish_syntax::ast::ArithOp;
 
 use super::super::ir::{DomainModel, Field, Scalar};
-use crate::sql::MOST_DERIVED_DIGITS;
+use super::EntityStore;
+use crate::sql::{columns_read, MOST_DERIVED_DIGITS};
 
 /// How the traces spell a null.
 const NULL: &str = "~";
@@ -58,6 +59,39 @@ pub(super) fn compute(
         row[i] = value;
     }
     Some(row)
+}
+
+/// The columns the check compares of a row: not a column computed from the key where the store
+/// updates rows, since the check then writes one row's values under another's key.
+pub(super) fn compared<'a>(entity: &'a EntityStore<'_>) -> Vec<&'a Field> {
+    let columns = &entity.port.columns;
+    // Each pass finds the columns that read one of the last.
+    let mut of_key: Vec<&str> = entity
+        .port
+        .key
+        .parts
+        .iter()
+        .map(|f| f.wire.as_str())
+        .collect();
+    let keys = of_key.len();
+    loop {
+        let more: Vec<&str> = (columns.iter())
+            .filter(|c| !of_key.contains(&c.wire.as_str()))
+            .filter(|c| {
+                let expr = c.derived.as_ref().filter(|e| reads_no_clock(e));
+                expr.is_some_and(|e| columns_read(e).iter().any(|name| of_key.contains(name)))
+            })
+            .map(|c| c.wire.as_str())
+            .collect();
+        if more.is_empty() {
+            break;
+        }
+        of_key.extend(more);
+    }
+    let of_key = &of_key[keys..];
+    (columns.iter())
+        .filter(|c| !entity.update || !of_key.contains(&c.wire.as_str()))
+        .collect()
 }
 
 /// Whether a database can compute `expr`: `now` is no value of the row.

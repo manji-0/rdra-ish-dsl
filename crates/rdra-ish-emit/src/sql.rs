@@ -852,20 +852,38 @@ impl<'m> Script<'m> {
         let DerivedExpr::Arith(a) = expr else {
             return Some(sql);
         };
-        let whole = [&a.lhs, &a.rhs].iter().all(|o| match o {
-            ArithOperand::Int(_) => true,
+        // The decimal places the exact result has, where every operand declares its own.
+        let places = |o: &ArithOperand| match o {
+            ArithOperand::Int(_) => Some(0),
             ArithOperand::Column(name) => {
-                (entity.columns.iter()).any(|c| c.name == *name && c.col_type == ColumnType::Int)
+                let column = entity.columns.iter().find(|c| c.name == *name)?;
+                match (&column.col_type, column.detail.scale) {
+                    (ColumnType::Int, _) => Some(0),
+                    (_, None) if column.derived_expr.is_some() => Some(MOST_DERIVED_DIGITS),
+                    (_, scale) => scale,
+                }
             }
-        });
-        if self.dialect == Dialect::Postgres || whole {
+        };
+        let (lhs, rhs) = (places(&a.lhs), places(&a.rhs));
+        if self.dialect == Dialect::Postgres || (lhs, rhs) == (Some(0), Some(0)) {
             return Some(sql);
         }
-        let scale = match column.col_type {
-            ColumnType::Int => 0,
-            _ => column.detail.scale.unwrap_or(MOST_DERIVED_DIGITS),
+        let scale = match (&column.col_type, column.detail.scale) {
+            (ColumnType::Int, _) => 0,
+            (_, Some(scale)) => scale,
+            _ => return Some(format!("round({sql}, {MOST_DERIVED_DIGITS})")),
         };
-        Some(format!("round({sql}, {scale})"))
+        let exact = lhs.zip(rhs).map(|(l, r)| match a.op {
+            ArithOp::Mul => l + r,
+            ArithOp::Add | ArithOp::Sub => l.max(r),
+        });
+        // Half a unit goes away from zero, as in PostgreSQL. In binary it can be a little less than
+        // half: a part in 10^15 more puts it over, and no other amount of 14 digits.
+        Some(match exact {
+            Some(exact) if exact <= scale => format!("round({sql}, {scale})"),
+            Some(exact) => format!("round(round({sql}, {exact}) * {OVER_HALF}, {scale})"),
+            None => format!("round(({sql}) * {OVER_HALF}, {scale})"),
+        })
     }
 
     /// The column `name` as the expression of a generated column reads it. PostgreSQL refuses one
@@ -952,6 +970,9 @@ impl<'m> Script<'m> {
 /// scale: an amount below ten million has no error in them.
 pub(crate) const MOST_DERIVED_DIGITS: u32 = 8;
 
+/// What puts half a unit that binary fractions make a little less over the half.
+const OVER_HALF: &str = "1.000000000000001";
+
 /// The most columns an expression may read once [`Script::operand`] has put others in it: each one
 /// that reads another twice doubles them.
 const MOST_INLINED: usize = 1000;
@@ -976,7 +997,7 @@ fn inlined_reads(entity: &Entity, name: &str) -> usize {
 }
 
 /// The columns `expr` reads, once per place.
-fn columns_read(expr: &DerivedExpr) -> Vec<&str> {
+pub(crate) fn columns_read(expr: &DerivedExpr) -> Vec<&str> {
     match expr {
         DerivedExpr::Arith(a) => ([&a.lhs, &a.rhs].into_iter())
             .filter_map(|operand| match operand {

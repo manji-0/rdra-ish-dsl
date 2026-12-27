@@ -10,7 +10,8 @@ use super::super::ts::{
 use super::super::ts_port::{method_names, params};
 use super::super::{camel, string_literal, type_ident, writes};
 use super::{
-    name, sample_rows, tag_enum, ActionPlan, EntityStore, From, Member, MoreRows, Service, Source,
+    computed, name, sample_rows, tag_enum, ActionPlan, EntityStore, From, Member, MoreRows,
+    Service, Source,
 };
 
 /// The member of `Stores` for `entity`.
@@ -1085,7 +1086,7 @@ fn print_check(domain: &DomainModel, service: &Service<'_>, out: &mut String) {
     for e in &service.entities {
         let at = format!("s.{}", member(&e.port.entity));
         let key = &e.port.key;
-        let columns: Vec<String> = (e.port.columns.iter())
+        let columns: Vec<String> = (computed::compared(e).into_iter())
             .map(|c| {
                 let at = format!("r.{}", property(&c.wire));
                 if domain.is_decimal(&c.ty) {

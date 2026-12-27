@@ -11,8 +11,8 @@ use super::super::go_port::{
 use super::super::ir::{DomainModel, FieldType, PortArg, Track};
 use super::super::{string_literal, type_ident, writes};
 use super::{
-    core, name, raised, sample_rows, tag_enum, ActionPlan, CoreArg, EntityStore, From, Member,
-    MoreRows, Service, Source,
+    computed, core, name, raised, sample_rows, tag_enum, ActionPlan, CoreArg, EntityStore, From,
+    Member, MoreRows, Service, Source,
 };
 
 pub(super) struct Cx<'d> {
@@ -1330,7 +1330,7 @@ impl Cx<'_> {
         let (row, stores) = (&e.port.ty, &self.stores);
         let at = format!("s.{}()", member(&e.port.entity));
         let id = key_of(&e.port.key, |f| format!("row.{}", f.pascal));
-        let columns: Vec<String> = (e.port.columns.iter())
+        let columns: Vec<String> = (computed::compared(e).into_iter())
             .map(|c| abstracted(self.domain, c, Track::Exact))
             .collect();
         let rekey: String = (e.port.key.parts.iter())

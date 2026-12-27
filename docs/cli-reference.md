@@ -1159,7 +1159,8 @@ database and compares. A pass prints `stores: each tried by itself`. The traces 
 lookup that loses rows no trace depends on. The rows hold cents and times of day, and another value
 in each of two columns of one type, so a store that rounds a value or takes one column for the other
 fails. Decimal numbers are compared by value: `1` and `1.00` are one. A `@derived` column holds what
-its expression gives. A row that breaks a rule of the model is not tried, and so neither is a mistake
+its expression gives; one that reads the primary key is not compared where the store updates rows. A
+row that breaks a rule of the model is not tried, and so neither is a mistake
 that shows only in such a row.
 
 No run calls your values functions. A trace holds the values of its calls, so a function that
@@ -1261,9 +1262,9 @@ query.after = page.next;                              // None after a page that 
 - `Debug` prints a `@personal` or `@secret` value as `[REDACTED]`; the fields hold the values as they are.
 - A second read of one entity by the same source has `_2` after its name, in the order of the model.
 - `check --code=run` does not run the reads: test the ones you call.
-- SQLite holds a `DateTime` as text and compares it as text. The stores of `stores = "sqlx"` write each one
-  in UTC with six digits after the second (`2026-12-27T09:00:00.000000Z`), so a sort and a range go by the
-  time whatever the offset it was given with. SQL of your own that writes a `DateTime` has to use that form.
+- SQLite holds a `DateTime` as text and compares it as text. The generated stores write each one in UTC with
+  six digits after the second (`2026-12-27T09:00:00.000000Z`), so a key, a sort and a range go by the time
+  whatever the offset it was given with. SQL of your own that writes a `DateTime` has to use that form.
 - SQLite does not round an amount to the scale of its column. The stores of `stores = "sqlx"` do before
   they write it. Round an amount that SQL of your own writes: a page that begins after a finer one can skip
   a row or repeat one.
@@ -1306,7 +1307,7 @@ For every database:
   the caller's value until the row is read again. A column that reads `now` cannot be computed there,
   so the stores write it. Refused are: a column without `@null` whose expression is null where a column
   it reads is null (mark it `@null`), one that compares a `Date` with a `DateTime`, and for PostgreSQL one
-  that compares two inline `Enum`s or reads over 1,000 columns through other `@derived` ones.
+  that compares two inline `Enum`s, or a `DateTime(local)` with a `DateTime`, or reads over 1,000 columns through other `@derived` ones.
 - `check --code=run` uses a database of its own, which it empties. For SQLite it is in memory. For
   PostgreSQL set `TEST_DATABASE_URL`: the tests make temporary tables there, and touch no other table.
 

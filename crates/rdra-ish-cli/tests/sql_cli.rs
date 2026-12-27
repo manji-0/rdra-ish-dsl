@@ -219,6 +219,43 @@ except sqlite3.IntegrityError:
     assert_eq!(out, "reused\nduplicate rejected\n");
 }
 
+/// SQLite rounds half a cent of a calculated amount away from zero, as PostgreSQL does, where its
+/// binary fractions make it a little less than half.
+#[test]
+fn a_calculated_amount_rounds_half_a_cent_up() {
+    if !have_python() {
+        return;
+    }
+    let dir = scratch("sql_half_a_cent");
+    let model = dir.join("sale.rdra");
+    std::fs::write(
+        &model,
+        "entity Sale \"Sale\" {\n  id: Int @pk\n  price: Money(12, 2)\n  rate: Decimal(3, 2)\n  tax: Money(12, 2) @derived(price * rate)\n}\n",
+    )
+    .unwrap();
+    let ddl = dir.join("sale.sql");
+    export_sqlite(&model, &ddl);
+    let script = r#"
+import random, sqlite3, sys
+from decimal import Decimal, ROUND_HALF_UP
+con = sqlite3.connect(":memory:")
+con.executescript(open(sys.argv[1], encoding="utf-8").read())
+random.seed(1)
+wrong, halves = 0, 0
+for i in range(20000):
+    price = Decimal(random.randrange(10 ** (3 + i % 8)) * (-1) ** i).scaleb(-2)
+    rate = Decimal(random.randrange(5, 300, 5)).scaleb(-2)
+    want = (price * rate).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    halves += abs(price * rate - want) == Decimal("0.005")
+    con.execute("INSERT INTO Sale (id, price, rate) VALUES (?, ?, ?)", (i, str(price), str(rate)))
+    got = con.execute("SELECT printf('%.2f', tax) FROM Sale WHERE id = ?", (i,)).fetchone()[0]
+    wrong += Decimal(got) != want
+print(wrong, "wrong", halves > 500)
+"#;
+    let out = python(script, &ddl);
+    assert_eq!(out, "0 wrong True\n");
+}
+
 /// `.at_most(1, ...)` holds in the database: a second row the condition holds for is rejected
 /// for one parent, and stored for another parent or at another state.
 #[test]

@@ -23,7 +23,7 @@ use super::ir::{
     EnumValue, EventDecl, Expr, Field, FieldType, FnDecl, FnInput, InputType, Lit, Operand,
     OutKind, RecordDecl, RowOut, RowParam, Scalar, Skipped, SumDecl, TimeOperand, VariantDecl,
 };
-use super::{snake, type_ident, CodegenError, Names};
+use super::{snake, type_ident, CodegenError, Lang, Names};
 
 mod alike;
 mod derived;
@@ -80,9 +80,11 @@ pub(super) fn add_functions(
     ts: &TransitionSystem,
     domain: &mut DomainModel,
     names: &mut Names,
+    lang: Option<Lang>,
     site: &dyn Fn(&LocatedSpan) -> Option<String>,
 ) -> Result<(), CodegenError> {
     let flows = collect_event_flows(model);
+    let snake = !matches!(lang, Some(Lang::TypeScript | Lang::Go));
     let raises_of = |uc| {
         flows
             .iter()
@@ -116,7 +118,8 @@ pub(super) fn add_functions(
                 .filter(|_| steps.is_none_or(|(i, k)| i == k))
                 .collect();
             match functions(
-                model, ts, domain, action, *uc, &declared, &raises, steps, &mut marks, names, site,
+                model, ts, domain, action, *uc, &declared, &raises, steps, &mut marks, names,
+                snake, site,
             ) {
                 Ok(list) if list.is_empty() => skipped.push(Skipped {
                     action: action.name.clone(),
@@ -324,6 +327,7 @@ fn functions(
     steps: Option<(u8, u8)>,
     marks: &mut Vec<super::ir::MarkDecl>,
     names: &Names,
+    snake: bool,
     site: &dyn Fn(&LocatedSpan) -> Option<String>,
 ) -> Result<Vec<FnDecl>, String> {
     let lower = |inputs: &InputNames, marks: &mut Vec<super::ir::MarkDecl>| {
@@ -331,7 +335,7 @@ fn functions(
             model, ts, domain, action, uc, declared, raises, steps, marks, names, inputs, site,
         )
     };
-    let inputs = InputNames::default();
+    let inputs = InputNames::new(snake);
     let mut left = marks.clone();
     let plain = lower(&inputs, &mut left);
     if let Some(apart) = inputs.apart() {

@@ -40,7 +40,8 @@ pub(crate) struct StoreColumn {
     /// The parameter `{}` rounded to the scale, where the column itself does not round what is
     /// written to it. It reads the parameter more than once.
     pub rounded: Option<String>,
-    /// Whether every driver holds its values as they are: a number, a truth value or a text.
+    /// Whether every driver holds its values as they are: a number, a truth value or a text. For
+    /// SQLite that is also a time, which the `sqlx` stores put in UTC before they bind it.
     pub plain: bool,
     /// The text the stores' own tables hold for the value of the parameter `{}` in place of the
     /// text given, where two texts name one value: `1` and `1.00`, or one time in two zones.
@@ -55,6 +56,10 @@ pub(crate) struct StoreColumn {
     /// The most characters a text column holds.
     pub length: Option<u32>,
 }
+
+/// A time in UTC with six digits of a second, so that SQLite, which compares texts, finds two texts
+/// of one instant equal and sorts by time: `strftime` alone keeps three digits.
+const SQLITE_UTC: &str = "(SELECT coalesce(strftime('%Y-%m-%dT%H:%M:%S', substr(at, 1, instr(at || '.', '.') - 1) || zone) || '.' || substr(substr(at, instr(at || '.', '.') + 1) || '000000', 1, 6) || 'Z', given) FROM (SELECT given, zone, substr(given, 1, length(given) - length(zone)) AS at FROM (SELECT given, CASE WHEN given LIKE '%Z' THEN 'Z' ELSE substr(given, -6) END AS zone FROM (SELECT {} AS given))))";
 
 impl StoreColumn {
     /// The column as a statement selects it, for a result column that keeps its name or has
@@ -164,8 +169,15 @@ impl Script<'_> {
                     a.name, b.name
                 ));
             }
-            let is_enum = |c: &ColumnType| matches!(c, ColumnType::Enum(_) | ColumnType::Variation(_));
             let types = [a, b].map(|c| self.column_type(entity, c));
+            let times = pair.into_iter().all(|t| *t == ColumnType::DateTime);
+            if pg && times && types[0] != types[1] {
+                return Some(format!(
+                    "PostgreSQL compares {} with {} by the session's time zone: declare both (local), or neither",
+                    a.name, b.name
+                ));
+            }
+            let is_enum = |c: &ColumnType| matches!(c, ColumnType::Enum(_) | ColumnType::Variation(_));
             (pg && pair.into_iter().all(is_enum) && types[0] != types[1]).then(|| {
                 format!(
                     "PostgreSQL does not compare {} with {}, which are of two enum types: give both one variation",
@@ -227,6 +239,12 @@ impl Script<'_> {
                 },
                 "{}".to_string(),
             ),
+            (ColumnType::DateTime, false) => (
+                format!(
+                    "CASE WHEN {name} GLOB '*.[0-9][0-9][0-9][0-9][0-9][0-9]Z' THEN rtrim(rtrim(substr({name}, 1, 26), '0'), '.') || 'Z' ELSE {name} END"
+                ),
+                SQLITE_UTC.to_string(),
+            ),
             (_, false) => (name.clone(), "{}".to_string()),
         };
         // printf turns null into 0.
@@ -244,6 +262,7 @@ impl Script<'_> {
                 Some("CAST(CAST({} AS NUMERIC) AS TEXT)".to_string())
             }
             (ColumnType::DateTime, true) => Some(read.replace(&name, &write)),
+            (ColumnType::DateTime, false) => Some(write.clone()),
             _ => None,
         };
         let amount = matches!(column.col_type, ColumnType::Money | ColumnType::Decimal);
@@ -264,7 +283,7 @@ impl Script<'_> {
             plain: matches!(
                 column.col_type,
                 ColumnType::Int | ColumnType::Bool | ColumnType::String
-            ),
+            ) || !pg && column.col_type == ColumnType::DateTime,
             bare,
             computed: (column.derived_expr.as_ref())
                 .and_then(|e| self.computed_by(entity, column, e)),

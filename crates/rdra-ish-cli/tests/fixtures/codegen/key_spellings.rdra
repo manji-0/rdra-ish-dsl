@@ -1,0 +1,71 @@
+// Keys whose one value has several texts, beside a key of texts that are no numbers, where the
+// stores keep every id as text: `stores/keys.ts` finds each row by another text of its key. No
+// trace runs over them, since those name rows by numbers.
+entity Rate "Rate" {
+  pct: Decimal(6, 2) @pk
+  status: Enum(open, paid, sent) @default(open) @end(sent)
+}
+entity Slot "Slot" {
+  at: DateTime @pk
+  status: Enum(open, paid, sent) @default(open) @end(sent)
+}
+entity Name "Name" {
+  code: String @pk
+  status: Enum(open, paid, sent) @default(open) @end(sent)
+}
+entity Log "Log" {
+  id: Int @pk
+}
+entity Visit "Visit" {
+  id: Int @pk
+  status: Enum(asked, booked) @default(asked)
+}
+relate(Visit, Slot, N:1)
+api RateApi "Rates"
+api SlotApi "Slots"
+api NameApi "Names"
+api LogApi "Logs"
+event PaidRate "Rate paid"
+event PaidSlot "Slot paid"
+event PaidName "Name paid"
+usecase AddRate "Add rate"
+usecase PayRate "Pay rate"
+usecase SendRate "Send rate"
+usecase AddSlot "Add slot"
+usecase PaySlot "Pay slot"
+usecase SendSlot "Send slot"
+usecase AddName "Add name"
+usecase PayName "Pay name"
+usecase SendName "Send name"
+usecase Ask "Ask"
+usecase Book "Book"
+creates(AddRate, Rate)
+creates(AddSlot, Slot)
+creates(AddName, Name)
+creates(LogApi, Log)
+invokes(PayRate, RateApi)
+updates(RateApi, Rate)
+transitions(PayRate, Rate.status, open -> paid)
+invokes(PayRate, LogApi)
+raises(PayRate, PaidRate)
+triggers(PaidRate, SendRate)
+transitions(SendRate, Rate.status, paid -> sent)
+invokes(PaySlot, SlotApi)
+updates(SlotApi, Slot)
+transitions(PaySlot, Slot.status, open -> paid)
+invokes(PaySlot, LogApi)
+raises(PaySlot, PaidSlot)
+triggers(PaidSlot, SendSlot)
+transitions(SendSlot, Slot.status, paid -> sent)
+invokes(PayName, NameApi)
+updates(NameApi, Name)
+transitions(PayName, Name.status, open -> paid)
+invokes(PayName, LogApi)
+raises(PayName, PaidName)
+triggers(PaidName, SendName)
+transitions(SendName, Name.status, paid -> sent)
+creates(Ask, Visit)
+transitions(Book, Visit.status, asked -> booked)
+condition Alone "No other visit of the slot"
+holds(Alone, Visit).none(Visit).same(slot_at)
+applies_to(Alone, Book)
