@@ -34,7 +34,7 @@ pub(super) fn print(
     }
     for op in &api.apis {
         claim(&mut names, &format!("api {}", op.id), [fn_ident(&op.id)])?;
-        print_api(op, &mut body);
+        print_api(op, &binding.package, &mut body);
     }
     let mut out = header.to_string();
     out.push_str("\n//! The DTOs of the model's APIs as `serde` reads and writes them, and the APIs' operations.\n\n");
@@ -66,7 +66,32 @@ impl ::std::error::Error for DtoError {}
 "#;
 
 /// The private functions of the file, each printed when it is called.
-const HELPERS: [(&str, &str); 4] = [
+const HELPERS: [(&str, &str); 5] = [
+    (
+        "rdra_object(",
+        r#"/// The `T` a JSON object holds. The `Deserialize` serde derives takes an array of the values too.
+fn rdra_object<'de, T, D>(from: D) -> ::core::result::Result<T, D::Error>
+where
+    T: ::serde::Deserialize<'de>,
+    D: ::serde::Deserializer<'de>,
+{
+    struct Object<T>(::core::marker::PhantomData<T>);
+    impl<'de, T: ::serde::Deserialize<'de>> ::serde::de::Visitor<'de> for Object<T> {
+        type Value = T;
+
+        fn expecting(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+            f.write_str("an object")
+        }
+
+        fn visit_map<A: ::serde::de::MapAccess<'de>>(self, map: A) -> ::core::result::Result<T, A::Error> {
+            T::deserialize(::serde::de::value::MapAccessDeserializer::new(map))
+        }
+    }
+    from.deserialize_map(Object(::core::marker::PhantomData))
+}
+
+"#,
+    ),
     (
         "\"rdra_marked\"",
         r#"/// The JSON value of a marked field. `serde` quotes a value of another type in its error.
@@ -171,7 +196,7 @@ fn print_dto(dto: &DtoDecl, domain: &str, out: &mut String) {
     ));
     out.push_str(&doc(&lines, ""));
     out.push_str(&format!(
-        "#[derive(Debug, Clone, PartialEq, Eq, {SERDE})]\n#[serde(try_from = \"{wire}\", into = \"{wire}\")]\n{}pub struct {n} {{\n",
+        "#[derive(Debug, Clone, PartialEq, Eq, ::serde::Serialize)]\n#[serde(into = \"{wire}\")]\n{}pub struct {n} {{\n",
         allow_names(dto)
     ));
     for f in &dto.fields {
@@ -215,6 +240,9 @@ fn print_dto(dto: &DtoDecl, domain: &str, out: &mut String) {
         print_debug(&wire, dto, domain, out);
     }
 
+    out.push_str(&format!(
+        "impl<'de> ::serde::Deserialize<'de> for {n} {{\n    fn deserialize<D: ::serde::Deserializer<'de>>(from: D) -> {RESULT}<Self, D::Error> {{\n        let wire: {wire} = rdra_object(from)?;\n        wire.try_into().map_err(::serde::de::Error::custom)\n    }}\n}}\n\n"
+    ));
     let place = if dto.fields.is_empty() { "_" } else { "" };
     let read: String = dto
         .fields
@@ -296,7 +324,9 @@ fn read(f: &DtoField, domain: &str) -> String {
         },
     };
     let mut wraps = Vec::new();
-    if let FieldType::Id(id) = &f.field.ty {
+    // `parse` makes the id itself; the others make what it holds.
+    let bare = matches!(f.wire, Scalar::Int | Scalar::Bool | Scalar::String);
+    if let (FieldType::Id(id), true) = (&f.field.ty, bare) {
         wraps.push(format!("{domain}::{id}::from"));
     }
     if f.marked() {
@@ -334,7 +364,7 @@ fn write(f: &DtoField) -> String {
             v.to_string()
         };
         match (&f.field.ty, f.wire) {
-            (FieldType::Id(_), Scalar::Int) => format!("{bare}.get()"),
+            (FieldType::Id(_), Scalar::Int | Scalar::Bool) => format!("{bare}.get()"),
             (FieldType::Scalar(Scalar::Int | Scalar::Bool | Scalar::String), _) => bare,
             _ => format!("{bare}.to_string()"),
         }
@@ -348,11 +378,15 @@ fn write(f: &DtoField) -> String {
     }
 }
 
-fn print_api(op: &ApiDecl, out: &mut String) {
+fn print_api(op: &ApiDecl, module: &str, out: &mut String) {
     let mut lines = op.doc.clone();
     lines.push(format!("The operation of the API {}.", op.id));
     out.push_str(&doc(&lines, ""));
-    out.push_str(&format!("pub mod {} {{\n", fn_ident(&op.id)));
+    let name = fn_ident(&op.id);
+    if name == module {
+        out.push_str("#[allow(clippy::module_inception)] // the file has the API's name\n");
+    }
+    out.push_str(&format!("pub mod {name} {{\n"));
     let text = |v: &Option<String>| match v {
         Some(v) => format!("{OPTION}::Some({})", quoted(v)),
         None => format!("{OPTION}::None"),

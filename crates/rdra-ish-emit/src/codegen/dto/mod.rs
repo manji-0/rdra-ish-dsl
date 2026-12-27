@@ -2,9 +2,8 @@
 //! (docs/design/api-dto-codecs.md): what reads a request body and writes a response body, and
 //! the method, path and DTOs of each operation. The domain code imports nothing of it.
 //!
-//! The three languages take and refuse the same JSON, save a time of day without seconds, which
-//! the domain code's `DateTime` takes in TypeScript and Go and refuses in Rust. What
-//! they say of a refusal never holds the value of a marked field.
+//! The three languages take and refuse the same JSON, save the differences the design lists
+//! under "Limits". What they say of a refusal never holds the value of a marked field.
 
 mod go;
 mod rust;
@@ -24,7 +23,7 @@ pub struct DtoBinding {
     pub domain: String,
     /// Go: the name of the package at that path.
     pub domain_package: String,
-    /// Go: the file's own package.
+    /// The file's own package in Go, and its module in Rust.
     pub package: String,
 }
 

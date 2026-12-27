@@ -6,7 +6,7 @@
 use super::super::api_ir::{ApiBoundaryModel, ApiDecl, DtoDecl, DtoField};
 use super::super::ir::{FieldType, Scalar};
 use super::super::string_literal as quoted;
-use super::super::ts::{doc, property};
+use super::super::ts::{doc, property as plain_property};
 use super::super::{CodegenError, Names};
 use super::{called, claim, refusal, too_long, DtoBinding};
 
@@ -138,7 +138,9 @@ function $object(value: unknown, names: readonly string[]): domain.Result<$Objec
     (
         "$field(",
         r#"function $field<T>(object: $Object, name: string, read: $Read<T>): domain.Result<T, domain.InvalidValue> {
-  const parsed = read(object.fields.get(name));
+  const value = object.fields.get(name);
+  // JSON.parse takes half of a surrogate pair, which is no text and no database holds.
+  const parsed = typeof value === "string" && /\p{Surrogate}/u.test(value) ? $refused("String", "not Unicode text") : read(value);
   if (!parsed.ok) {
     object.issues.push({ message: object.fields.has(name) ? parsed.error.reason : "missing", path: [name] });
   }
@@ -159,7 +161,7 @@ function $object(value: unknown, names: readonly string[]): domain.Result<$Objec
         "$int",
         r#"const $int: $Read<number> = (value) =>
   typeof value === "number" && globalThis.Number.isSafeInteger(value)
-    ? { ok: true, value }
+    ? { ok: true, value: value + 0 } // -0 becomes 0
     : $refused("Int", "not an integer");
 
 "#,
@@ -227,6 +229,15 @@ function $optional<T>(read: $Read<T>): $Read<T | null> {
 "#,
     ),
 ];
+
+/// The name of a member in a type or an object. `__proto__: v` in an object sets its prototype.
+fn property(name: &str) -> String {
+    if name == "__proto__" {
+        "[\"__proto__\"]".to_string()
+    } else {
+        plain_property(name)
+    }
+}
 
 /// The expression that reads a field of a DTO.
 fn read(f: &DtoField) -> String {
@@ -361,10 +372,10 @@ fn print_dto(dto: &DtoDecl, out: &mut String) {
         .iter()
         .map(|f| {
             let key = property(&f.field.wire);
-            let at = if key.starts_with('"') {
-                format!("value[{key}]")
-            } else {
-                format!("value.{key}")
+            let at = match key.chars().next() {
+                Some('"') => format!("value[{key}]"),
+                Some('[') => format!("value{key}"),
+                _ => format!("value.{key}"),
             };
             let bare = match (f.marked(), f.field.nullable) {
                 (false, _) => at,

@@ -22,19 +22,19 @@ does not change and imports nothing of it.
 | | TypeScript | Rust | Go |
 |---|---|---|---|
 | Written with | no library | `serde` | `encoding/json/v2` of the standard library |
-| Needs | nothing | `serde` with `derive` | Go 1.27 in `go.mod` |
+| Needs | `allowImportingTsExtensions` in the tsconfig | `serde` with `derive` | Go 1.27 in `go.mod` |
 | Reads by | `<Dto>.parse`, or as a [Standard Schema](https://standardschema.dev) | `Deserialize` | `UnmarshalJSON` |
 | Says why not by | every wrong field | the first wrong field | every wrong field, or the first when a value has another JSON type |
 
 ## The wire
 
-The three languages take and refuse the same JSON. `crates/rdra-ish-cli/tests/codegen_dto.rs`
-gives each of them the same 46 requests.
+The three languages take and refuse the same JSON, but for the first two [limits](#limits). `crates/rdra-ish-cli/tests/codegen_dto.rs`
+gives each of them the same 48 requests.
 
 | Model | JSON | Checked |
 |---|---|---|
-| `Int` | integer | TypeScript refuses one past 2^53 - 1, Rust and Go one past 64 bits |
-| `String`, `String(n)` | string | at most `n` characters, counted as code points, as JSON Schema and PostgreSQL count them |
+| `Int` | integer, written without a point or an exponent | TypeScript refuses one past 2^53 - 1, Rust and Go one past 64 bits |
+| `String`, `String(n)` | string, without half a surrogate pair | at most `n` characters, counted as code points, as JSON Schema and PostgreSQL count them |
 | `Bool` | boolean | |
 | `Money`, `Decimal` | decimal text, `"1200.50"` | the parser of the domain code |
 | `Decimal(p, s)` | decimal text | at most `p - s` digits before the point and `s` after it, as `numeric(p, s)` holds |
@@ -45,6 +45,9 @@ gives each of them the same 46 requests.
 | `@personal`, `@secret` | the bare value | read into `Sensitive` |
 | a field the DTO lacks | refused | |
 | several DTOs for one body | one of them | the first that takes the value |
+
+Only an object is a DTO. The `Deserialize` that serde derives takes an array of the values too, so the Rust
+one is written out.
 
 An error holds no value of a marked field, in any language. `serde`'s own errors quote a value of
 another JSON type, so a marked field in Rust is read by a function that drops it, and Go's
@@ -90,6 +93,8 @@ jsonschema each doubled the time or more and refused nothing further.
 
 `codegen --code` and `check --code` stop when `go.mod` asks for less than Go 1.27. The domain code
 builds on Go 1.21 as before. The DTOs are a package of their own, since `domain` has a type per DTO too.
+The domain package has the name `domain` in the file whatever its own is, so that a package `data` or
+`errors` meets no local of a function. A field `marshalJSON` is refused: the type has that method.
 A caller on `encoding/json`, Gin, Echo or sonic reads them through `UnmarshalJSON`.
 
 ### `@null` can be left out
@@ -120,6 +125,11 @@ they were.
 
 - A `DateTime` without seconds (`2026-11-07T09:00Z`) is refused in Rust and taken in TypeScript and Go,
   because the parsers of the domain code differ.
+- TypeScript reads what `JSON.parse` left, so it cannot see that an integer was written `7.0` or that a
+  field was given twice: it takes the number, and the last field. Rust and Go refuse both. Rust also
+  refuses `-0`, which `serde_json` reads as a float.
+- In Go, `log/slog` and `encoding/json` print a DTO inside a slice, a map or a struct as its JSON, with
+  the values of its marked fields. `LogValue` is called for a DTO that is itself the logged value.
 - The language has no query parameters, headers or status codes, and no DTO in a DTO or list of them.
 - `dto` needs `domain`, and not `adapter`.
 - No route is generated: the contracts hold what a framework needs to declare one.

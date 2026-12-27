@@ -17,11 +17,27 @@ entity Order "Order" {
   total: Decimal(8, 2)
   status: Enum(pending, paid) @default(pending)
 }
+entity Holiday "Holiday" {
+  day: Date @pk
+}
+entity Rate "Rate" {
+  factor: Decimal(5, 2) @pk
+}
+entity Stamp "Stamp" {
+  at: DateTime @pk
+}
+entity Price "Price" {
+  amount: Money @pk
+}
+entity Switch "Switch" {
+  is_on: Bool @pk
+}
 relate(Order, Customer, N:1)
 permission OrderWrite "Order write"
 api CreateOrder "Create order" method POST path "/tenants/{tenant-id}/orders/{id}" idempotency idempotent mode sync auth bearer
 api CancelOrder "Cancel: see fmt.Sprint and domain.Order" method DELETE path "/strings.json/{id}"
 api Ping "Ping"
+api Dto "Named as the file is" method GET path "/dto"
 requires_permission(CreateOrder, OrderWrite)
 dto CreateOrderRequest "Create order request: domain.Money and strings.Cut" {
   customer_id: Int
@@ -58,7 +74,26 @@ dto Names "Names" {
   match: Bool
   func: Bool
   camelCase: Int
+  __proto__: Int
+  a_name_far_longer_than_the_forty_characters_gofmt_aligns: Int
+  last: Int @null
 }
+// Ids that hold neither an Int nor a String.
+dto Keys "Keys" {
+  day: Date
+  factor: Decimal(5, 2) @personal
+  at: DateTime @null
+  amount: Money @null @secret
+  is_on: Bool
+  was_on: Bool @null @personal
+}
+maps_field(Keys.day, Holiday.day)
+maps_field(Keys.factor, Rate.factor)
+maps_field(Keys.at, Stamp.at)
+maps_field(Keys.amount, Price.amount)
+maps_field(Keys.is_on, Switch.is_on)
+maps_field(Keys.was_on, Switch.is_on)
+request(Dto, Keys)
 maps_field(OrderResponse.order_id, Order.id)
 maps_field(OrderResponse.customer_id, Order.customer_id)
 maps_field(CreateOrderRequest.customer_id, Customer.id)

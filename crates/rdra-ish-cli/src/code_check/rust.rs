@@ -170,12 +170,13 @@ impl Backend for Rust {
     }
 
     fn build_command(&self, t: &Target<'_>) -> Option<Vec<String>> {
-        let name = test_name(t.target.probe.as_ref()?)?;
-        Some(
-            ["cargo", "check", "--test", &name, "--message-format=json"]
-                .map(str::to_string)
-                .to_vec(),
-        )
+        let command: &[&str] = match (&t.target.probe, &t.target.dto) {
+            (Some(probe), _) => &["--test", &test_name(probe)?],
+            (None, Some(_)) => &[],
+            (None, None) => return None,
+        };
+        let command = [&["cargo", "check"], command, &["--message-format=json"]].concat();
+        Some(command.into_iter().map(str::to_string).collect())
     }
 
     fn run_command(&self, t: &Target<'_>) -> Option<Vec<String>> {

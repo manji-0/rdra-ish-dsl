@@ -23,10 +23,26 @@ pub(super) fn print(
         "the file's own types",
         ["DtoError".to_string(), "ApiContract".to_string()],
     )?;
-    let domain = &binding.domain_package;
+    // The package has this name in the file whatever its own is: `data` or `errors` would meet a
+    // local or an import of it.
+    let domain = "domain";
     let mut dtos = String::new();
     for dto in &api.dtos {
         claim(&mut names, &format!("dto {}", dto.id), [dto.name.clone()])?;
+        // A type has one member of a name, field or method.
+        let mut members = Names::default();
+        claim(
+            &mut members,
+            "a method of every DTO",
+            ["MarshalJSON", "UnmarshalJSON"].map(String::from),
+        )?;
+        for f in &dto.fields {
+            claim(
+                &mut members,
+                &format!("field {}.{}", dto.id, f.field.wire),
+                [f.field.pascal.clone()],
+            )?;
+        }
         print_dto(dto, domain, &mut dtos);
     }
     let mut apis = String::new();
@@ -48,8 +64,7 @@ pub(super) fn print(
         claim(&mut names, &format!("api {}", op.id), taken)?;
         print_api(op, &mut apis);
     }
-    let helpers = called(&HELPERS, &format!("{dtos}{apis}"))
-        .replace("domain.Sensitive", &format!("{domain}.Sensitive"));
+    let helpers = called(&HELPERS, &format!("{dtos}{apis}"));
 
     let mut out = header.to_string();
     out.push_str(&format!(
@@ -75,7 +90,8 @@ pub(super) fn print(
     .map(|(path, _)| (path, String::new()))
     .collect();
     let own = uses(domain).then(|| {
-        let alias = if binding.domain.rsplit('/').next() == Some(domain) {
+        let last = binding.domain.rsplit('/').next();
+        let alias = if last == Some(domain) && binding.domain_package == domain {
             String::new()
         } else {
             format!("{domain} ")
@@ -354,6 +370,35 @@ fn nested(lines: &[Line]) -> String {
     block(lines).lines().map(|l| format!("\t{l}\n")).collect()
 }
 
+/// `nested`, for the `key: value` lines of a composite literal, whose values gofmt stops aligning
+/// where a key is over 40 characters and far longer or shorter than the ones before it
+/// (`exprList` in go/printer).
+fn keyed(lines: &[Line]) -> String {
+    let size = |line: &Line| match line {
+        Line::Cells(cells) => cells[0].len() - 1,
+        Line::Comment(_) => 0,
+    };
+    let mut out = String::new();
+    let mut start = 0;
+    let mut sum = 0.0;
+    for (i, line) in lines.iter().enumerate() {
+        let now = size(line);
+        if i > 0 && (now > 40 || size(&lines[i - 1]) > 40) {
+            let mean = sum / (i - start) as f64;
+            let ratio = now as f64 / ((1.0 + mean.fract()) * mean.floor().exp2());
+            if ratio <= 0.4 || ratio >= 2.5 {
+                out.push_str(&nested(&lines[start..i]));
+                start = i;
+                sum = 0.0;
+            }
+        }
+        // go/printer's own approximation of the logarithm, as is that of its inverse above.
+        let bits = usize::BITS - now.leading_zeros();
+        sum += f64::from(bits) + 2.0 * (now as f64 / f64::from(bits).exp2() - 1.0);
+    }
+    out + &nested(&lines[start..])
+}
+
 fn print_dto(dto: &DtoDecl, domain: &str, out: &mut String) {
     let n = &dto.name;
     out.push_str(&doc(
@@ -407,7 +452,7 @@ fn print_dto(dto: &DtoDecl, domain: &str, out: &mut String) {
         out.push_str(&format!(
             "{intro}\tvar wire struct {{\n{}\t}}\n\tif err := rdraDecode(data, &wire); err != nil {{\n\t\treturn err\n\t}}\n\tvar errs []error\n\tread := {n}{{\n{}\t}}\n\tif len(errs) > 0 {{\n\t\treturn errors.Join(errs...)\n\t}}\n\t*v = read\n\treturn nil\n}}\n\n",
             nested(&wire),
-            nested(&assigned(&|f| read(f, domain)))
+            keyed(&assigned(&|f| read(f, domain)))
         ));
     }
 
@@ -442,7 +487,7 @@ fn print_dto(dto: &DtoDecl, domain: &str, out: &mut String) {
         out.push_str(&format!(
             "\treturn json.Marshal(struct {{\n{}\t}}{{\n{}\t}})\n}}\n\n",
             nested(&types),
-            nested(&values)
+            keyed(&values)
         ));
     }
     if !bare.is_empty() {
@@ -545,7 +590,7 @@ fn print_api(op: &ApiDecl, out: &mut String) {
             .collect();
         out.push_str(&format!(
             "// Read{name} reads them with value, such as the PathValue of an *http.Request.\nfunc Read{name}(value func(name string) string) {name} {{\n\treturn {name}{{\n{}\t}}\n}}\n\n",
-            nested(&values)
+            keyed(&values)
         ));
     }
 

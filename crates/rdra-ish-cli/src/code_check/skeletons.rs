@@ -122,8 +122,11 @@ fn go_mod(dir: &Path) -> Option<(&Path, String)> {
 
 /// The Go release a go.mod asks for: its `go` line's; `None` without one.
 fn go_version(text: &str) -> Option<(u32, u32)> {
-    let version = text.lines().find_map(|l| l.trim().strip_prefix("go "))?;
-    let mut parts = version.trim().split('.');
+    let version = text.lines().find_map(|l| {
+        let mut words = l.split_whitespace();
+        (words.next() == Some("go")).then(|| words.next())?
+    })?;
+    let mut parts = version.split('.');
     let mut number = || -> Option<u32> {
         let part = parts.next()?;
         let digits = part.find(|c: char| !c.is_ascii_digit());
@@ -208,6 +211,7 @@ pub(crate) fn dto_binding(
             match (inner(dto), inner(domain)) {
                 (Some((a, _)), Some((b, module))) if a == b => Ok(DtoBinding {
                     domain: module,
+                    package: (dto.file_stem().unwrap_or_default().to_string_lossy()).into_owned(),
                     ..DtoBinding::default()
                 }),
                 _ => bail!("{table}: `dto` and `domain` are modules of one crate, under its src"),

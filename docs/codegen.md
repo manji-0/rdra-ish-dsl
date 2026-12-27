@@ -179,6 +179,8 @@ things the wrapper does not hide:
 - In TypeScript a row and a DTO are plain objects, so `console.log(row)` prints the values.
 - `JSON.stringify(row)`, and serializing a row in Rust or Go, gives the values: that is what it
   is for.
+- Go's `log/slog` writes a row or a DTO inside a slice, a map or a struct with `encoding/json`,
+  so its JSON handler logs the values. Log the row or the DTO itself.
 - Go calls no method of a value in an unexported field, so `fmt` prints the value of a
   `Sensitive` kept in an unexported field of a struct of your own. The generated types print it
   redacted.
@@ -196,7 +198,8 @@ spell the values they make up. The Verus crate keeps plain types. A model with n
 <!-- derived-from ./design/api-dto-codecs.md -->
 
 `[code.<lang>] dto` in `rdra.toml` names a file for the DTOs of the model's APIs, which
-`codegen --code` writes and `check --code` keeps fresh and builds. It is experimental. A DTO read from JSON has passed
+`codegen --code` writes and `check --code` keeps fresh. `check --code=build` builds it, also in a
+table with no `probe`. It is experimental. A DTO read from JSON has passed
 what the model says of each field: `String(n)` and `Decimal(p, s)`, the calendar of a date, the
 values of an `Enum`. A field the DTO lacks is refused. A field that `maps_field` ties to a key has the id type of
 the key, and a `@personal` or `@secret` field is `Sensitive`. No error holds the value of a marked field.
@@ -208,7 +211,7 @@ the key, and a `@personal` or `@secret` field is `Sensitive`. No error holds the
 | An operation | `CreateOrderContract` | `create_order::{METHOD, PATH, Request, ..}` | `CreateOrderContract` |
 | Path parameters | `CreateOrderPathParams.parse(params)` | `create_order::PathParams` | `ReadCreateOrderPathParams(r.PathValue)` |
 | One of several bodies | `CreateOrderContract.response.parse(json)` | the enum `create_order::Response` | `ParseCreateOrderResponseBody(data)` |
-| Needs | nothing | `serde` with `derive` | Go 1.27, for `encoding/json/v2` |
+| Needs | `allowImportingTsExtensions` in the tsconfig | `serde` with `derive` | Go 1.27, for `encoding/json/v2` |
 
 In TypeScript each DTO is a [Standard Schema](https://standardschema.dev), so a framework that takes one
 (Hono, tRPC) takes the DTO itself. `encode` and its Rust and Go counterparts check no length and no digits.

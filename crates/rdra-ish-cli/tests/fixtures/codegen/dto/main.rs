@@ -1,7 +1,7 @@
 //! Reads each line of the file as a CreateOrderRequest: `ok <its JSON>` or `refused <why>`, then
 //! what printing the value and its wire form shows.
 
-use shop::api::dto::{create_order, CreateOrderRequestWire, Names};
+use shop::api::dto::{create_order, CreateOrderRequestWire, Keys, Names};
 
 fn main() {
     let path = std::env::args().nth(1).expect("a file");
@@ -31,10 +31,12 @@ fn main() {
     let at: create_order::PathParams =
         serde_json::from_str(r#"{"tenant-id":"t","id":"7"}"#).expect("the path's parameters");
     assert_eq!((at.tenant_id.as_str(), at.id.as_str()), ("t", "7"));
-    serde_json::from_str::<Names>(
-        r#"{"string":"a","object":"b","value":"c","text":"abc","self_":true,"match":true,"func":true,"camelCase":1}"#,
-    )
-    .expect("the names");
+    let names = r#"{"string":"a","object":"b","value":"c","error":null,"text":"abc","self_":true,"match":true,"func":true,"camelCase":1,"__proto__":2,"a_name_far_longer_than_the_forty_characters_gofmt_aligns":3,"last":4}"#;
+    let read: Names = serde_json::from_str(names).expect("the names");
+    assert_eq!(serde_json::to_string(&read).expect("writes"), names);
+    let keys = r#"{"day":"2026-11-07","factor":"1.25","at":"2026-11-07T09:00:00Z","amount":"3.50","is_on":true,"was_on":false}"#;
+    let read: Keys = serde_json::from_str(keys).expect("the keys");
+    assert_eq!(serde_json::to_string(&read).expect("writes"), keys);
     assert_eq!(create_order::PATH, "/tenants/{tenant-id}/orders/{id}");
     println!("contract holds");
 }

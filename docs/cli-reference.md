@@ -274,7 +274,7 @@ table. The LSP never does.
 | Go | `go test -count=1 -run ^$ -gcflags=-e ./<probe dir>` in `root` | `go test -count=1 -v -run ^TestRdraConformance$ ./<probe dir>` |
 
 `tsconfig.rdra.json` is a generated file that extends the project's tsconfig and holds the
-probe and the files of [`skeletons`](#the-skeletons). An older Node fails `run` with a
+probe, the files of [`skeletons`](#the-skeletons) and the `dto` file. An older Node fails `run` with a
 `CodeConformance` that says so. The probe and the domain code are ES modules, and npm 11's `npm init -y` writes `"type": "commonjs"`: under
 `verbatimModuleSyntax` tsc then fails `build` with one `CodeCommonJs` in place of an error
 per use case, and without it Node fails `run` with a `CodeConformance` that names the
@@ -364,7 +364,8 @@ error[CodeObligationUnowned_Unique_Order_note]: no code owns the obligation Uniq
 
 - `build` compiles the probe and what it imports: Rust `cargo check --test <probe>` (the
   library and that test), TypeScript the files `tsconfig.rdra.json` reaches from the probe
-  and the skeletons, Go the probe's package. An `OK` at `build` says nothing of a binary, a
+  and the skeletons, Go the probe's package. The [`dto`](./codegen.md#the-dtos-of-an-api) file is built
+  with them, and alone in a table with no `probe`. An `OK` at `build` says nothing of a binary, a
   handler, or a file they do not reach.
 - Each trace runs on a fresh store: the harness calls `new` once per trace, which
   on the clinic-ops sample at the default `conformance_states` is more than a hundred

@@ -111,7 +111,7 @@ impl TypeScript {
         }))
     }
 
-    fn tsconfig(&self, t: &Target<'_>, probe: &Path) -> String {
+    fn tsconfig(&self, t: &Target<'_>, probe: Option<&Path>) -> String {
         let root = normal(&t.root());
         let quote = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""));
         let mut out = String::from(
@@ -142,13 +142,13 @@ impl TypeScript {
         out.push_str("  },\n");
         // The probe imports only the service, which need not reach every skeleton or the DTOs.
         let skeletons = super::skeletons::all(t);
-        let files: Vec<String> = std::iter::once(probe)
+        let files: Vec<String> = (probe.into_iter())
             .chain(skeletons.iter().map(|(path, _)| path.as_path()))
             .chain(t.target.dto.as_deref())
             .map(|path| quote(&relative(&root, &normal(&t.path(path)))))
             .collect();
         match files.as_slice() {
-            [probe] => out.push_str(&format!("  \"files\": [{probe}],\n")),
+            [file] => out.push_str(&format!("  \"files\": [{file}],\n")),
             files => out.push_str(&format!(
                 "  \"files\": [\n    {}\n  ],\n",
                 files.join(",\n    ")
@@ -192,24 +192,27 @@ impl Backend for TypeScript {
         ))
     }
 
-    /// The probe, `tsconfig.rdra.json` in the root, and the property test `pbt` names.
+    /// The probe, `tsconfig.rdra.json` in the root (for the DTOs' file without a probe too), and the property test `pbt` names.
     fn extra_files(&self, t: &Target<'_>) -> Vec<(PathBuf, String)> {
         let hash = &t.generated.model_hash;
         let pbt = match Self::pbt_file(t) {
             Some(Ok((path, text))) => Some((path, stamp(&text, hash))),
             _ => None,
         };
-        let Some((path, probe)) = self.probe(t) else {
+        let probe = self.probe(t);
+        // The DTOs' file is built without a probe too.
+        let dto_alone = t.target.probe.is_none() && t.target.dto.is_some();
+        if probe.is_none() && !dto_alone {
             return pbt.into_iter().collect();
-        };
-        let config = self.tsconfig(t, &path);
+        }
+        let config = self.tsconfig(t, probe.as_ref().map(|(path, _)| path.as_path()));
         let root = normal(&t.root());
         let dir = normal(t.manifest.dir());
         let config_path = PathBuf::from(relative(&dir, &root)).join(TSCONFIG);
-        let mut out = vec![
-            (path, stamp(&probe.text, hash)),
-            (config_path, stamp(&config, hash)),
-        ];
+        let mut out: Vec<_> = (probe.into_iter())
+            .map(|(path, probe)| (path, stamp(&probe.text, hash)))
+            .collect();
+        out.push((config_path, stamp(&config, hash)));
         out.extend(pbt);
         out
     }
@@ -278,7 +281,7 @@ impl Backend for TypeScript {
     }
 
     fn build_command(&self, t: &Target<'_>) -> Option<Vec<String>> {
-        t.target.probe.as_ref()?;
+        t.target.probe.as_ref().or(t.target.dto.as_ref())?;
         Some(
             ["tsc", "--noEmit", "--pretty", "false", "-p", TSCONFIG]
                 .map(str::to_string)

@@ -19,7 +19,9 @@ use tools::{tools, CODEGEN};
 
 const TS: &str = "[code.ts]\ndomain = \"../src/domain.ts\"\ndto = \"../src/api/dto.ts\"\n";
 const RUST: &str = "[code.rust]\ndomain = \"../src/domain.rs\"\ndto = \"../src/api/dto.rs\"\n";
-const GO: &str = "[code.go]\ndomain = \"../domain/domain.go\"\ndto = \"../api/dto.go\"\n";
+/// The package has the name of a local of the generated functions.
+const GO: &str =
+    "[code.go]\ndomain = \"../data/domain.go\"\npackage = \"data\"\ndto = \"../api/dto.go\"\n";
 
 const TSCONFIG: &str = r#"{
   "compilerOptions": {
@@ -56,7 +58,7 @@ const GOOD: &str = r#"{"customer_id":7,"coupon":"SPRING","note":"😀😀😀�
 
 /// `GOOD` with one text in it replaced, and whether it is a request. The field a refusal names is
 /// the one the replaced text is of; `""` for JSON that is no object.
-const CASES: [(&str, &str, Option<&str>); 46] = [
+const CASES: [(&str, &str, Option<&str>); 48] = [
     ("", "", None),
     (r#""note":"😀😀😀😀😀","#, "", None),
     (r#""😀😀😀😀😀""#, "null", None),
@@ -105,6 +107,12 @@ const CASES: [(&str, &str, Option<&str>); 46] = [
     (":false", ":0", Some("ok")),
     (r#""email""#, r#""Email""#, Some("mail")),
     (GOOD, "[]", Some("")),
+    (
+        GOOD,
+        r#"[7,"SPRING","n","LEAK@example.com","987.65",98765,"1.00","1200.50","2028-02-29","2026-11-07T09:00:00+09:00","web","b_c",false,true]"#,
+        Some(""),
+    ),
+    ("SPRING", "\\ud800", Some("")),
     (GOOD, "null", Some("")),
     (GOOD, "{", Some("")),
 ];
@@ -251,6 +259,7 @@ fn is_checked(dir: &Path, dto: &str) {
     };
     let (code, stdout, stderr) = check("--code=build");
     assert_eq!(code, Some(0), "{stdout}{stderr}");
+    assert!(!stderr.contains("not supported"), "{stderr}");
     let path = dir.join(dto);
     let text = std::fs::read_to_string(&path).unwrap();
     std::fs::write(
@@ -305,7 +314,7 @@ fn go_reads_the_dtos_of_an_api() {
         return;
     }
     let dir = project("go", GO);
-    assert_eq!(run(&dir, "gofmt", &["-l", "api", "domain"]), "");
+    assert_eq!(run(&dir, "gofmt", &["-l", "api", "data"]), "");
     run(&dir, "go", &["vet", "./..."]);
     agrees(&run(&dir, "go", &["run", "./cmd", "cases.jsonl"]), true);
     is_checked(&dir, "api/dto.go");
@@ -348,6 +357,7 @@ fn typescript_agrees_with_zod() {
     for (from, to, _) in CASES {
         for (other, by, _) in CASES {
             let text = GOOD.replacen(from, to, 1).replacen(other, by, 1);
+            // serde takes no half of a surrogate pair, which Zod does.
             if serde_json::from_str::<serde_json::Value>(&text).is_ok() {
                 lines.push(text);
             }
@@ -396,8 +406,18 @@ fn dto_says_what_it_cannot_write() {
     };
     let same = TS.replace("api/dto.ts", "domain.ts");
     assert!(table(&same).contains("names one file as `dto` and as `domain`"));
-    let beside = GO.replace("../api/dto.go", "../domain/dto.go");
+    let beside = GO.replace("../api/dto.go", "../data/dto.go");
     assert!(table(&beside).contains("needs a package of its own"));
+
+    let member = refused(&|dir| {
+        std::fs::write(dir.join("go.mod"), "module example.com/shop\n\ngo\t1.27\n").unwrap();
+        let table = format!("[model]\nname = \"shop\"\n\n{GO}");
+        std::fs::write(dir.join("model/rdra.toml"), table).unwrap();
+        let path = dir.join("model/shop.rdra");
+        let model = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, model.replace("  camelCase:", "  marshalJSON:")).unwrap();
+    });
+    assert!(member.contains("Names.marshalJSON"), "{member}");
 
     let taken = refused(&|dir| {
         let path = dir.join("model/shop.rdra");

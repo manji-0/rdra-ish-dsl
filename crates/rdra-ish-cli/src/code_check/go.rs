@@ -104,8 +104,13 @@ fn domain_import(target: &Target<'_>, svc: &Service, probe: &Path) -> String {
 /// The directory of the probe, relative to the build's root, as `go` takes a package:
 /// `./svc`.
 fn package_dir(target: &Target<'_>) -> Option<String> {
-    let probe = target.path(target.target.probe.as_ref()?);
-    let dir = probe.parent()?;
+    package_of(target, target.target.probe.as_ref()?)
+}
+
+/// The directory of `file`, a path of the table, as [`package_dir`] writes it.
+fn package_of(target: &Target<'_>, file: &Path) -> Option<String> {
+    let file = target.path(file);
+    let dir = file.parent()?;
     let rel = relative(&target.root(), dir);
     Some(if rel == "." {
         ".".to_string()
@@ -356,11 +361,19 @@ impl Backend for GoBackend {
     }
 
     fn build_command(&self, target: &Target<'_>) -> Option<Vec<String>> {
-        let dir = package_dir(target)?;
+        let dto = (target.target.dto.as_ref()).and_then(|dto| package_of(target, dto));
+        // No package of the probe need import the DTOs'.
+        let packages: Vec<String> = package_dir(target).into_iter().chain(dto).collect();
+        if packages.is_empty() {
+            return None;
+        }
+        let command = ["go", "test", "-count=1", "-run", "^$", "-gcflags=-e"];
         Some(
-            ["go", "test", "-count=1", "-run", "^$", "-gcflags=-e", &dir]
+            command
                 .map(String::from)
-                .to_vec(),
+                .into_iter()
+                .chain(packages)
+                .collect(),
         )
     }
 
