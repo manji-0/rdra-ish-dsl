@@ -2,11 +2,11 @@
 
 use super::display::{cross_display, cross_displays, entity_list, quantifier_display};
 use super::guards::{Chain, PathOwner};
-use super::{at_of, forbidden_premises, implies, premise, Binding};
+use super::{at_of, columns_cmp, forbidden_premises, implies, premise, Binding};
 use crate::lifecycle::build::Builder;
 use crate::lifecycle::diag::StateDiag;
 use crate::lifecycle::narrow::id8;
-use crate::lifecycle::types::{At, InvText, ModelRef, Pred, Site};
+use crate::lifecycle::types::{At, Domain, InvText, ModelRef, Pred, Site, Term, Value};
 use crate::lifecycle::types::{CmpOp, Premise};
 use crate::model::{
     CountBound, CrossConstraintScope, EntityKey, FkId, QuantifierKind, RelatedQuantifier,
@@ -182,12 +182,19 @@ impl Builder<'_> {
         inner.push((q.related, At::Bound(depth)));
         let conds = self.cross_all(&q.conditions, &inner, site);
         let statement = quantifier_display(self.model, q);
+        let peers = match at_of(binding, q.related) {
+            Some(own) => self.same_values(q, own, At::Bound(depth), site),
+            None => Vec::new(),
+        };
         let links: Vec<Pred> = binding
             .iter()
+            // A row `.same` compares with is its peer, not its parent: a self key links nothing.
+            .filter(|(ek, _)| q.same.is_empty() || *ek != q.related)
             .filter_map(|&owner| {
                 let related = (q.related, At::Bound(depth));
                 self.owner_link(owner, related, &q.by, &statement, site)
             })
+            .chain(peers)
             .collect();
         let link = if links.is_empty() {
             Pred::True
@@ -211,6 +218,58 @@ impl Builder<'_> {
                 n,
             },
         }
+    }
+
+    /// `.same(col, ..)` of `q`: the counted row at `other` is not the body's row at `own`, and
+    /// the two hold equal values in each column, as two rows that break
+    /// `@unique(col, ..)` do. A key's columns compare the row the key names, so a key over
+    /// several columns is listed whole. A null equals nothing. Empty without a `.same`.
+    fn same_values(&mut self, q: &RelatedQuantifier, own: At, other: At, site: &Site) -> Vec<Pred> {
+        let model = self.model;
+        let ek = q.related;
+        let mut parts = Vec::new();
+        // A new row is not present before the step, so no counted row is it.
+        if !q.same.is_empty() && !matches!(own, At::Next(_)) {
+            parts.push(Pred::Cmp(Term::Index(other), CmpOp::Ne, Term::Index(own)));
+        }
+        let mut keys: Vec<FkId> = Vec::new();
+        for column in &q.same {
+            let key = model
+                .column_fk(ek, column)
+                .filter(|(_, fk)| fk.columns.iter().all(|(c, _)| q.same.contains(c)));
+            if let Some((fk, _)) = key {
+                if keys.contains(&fk) {
+                    continue;
+                }
+                if let Some(var) = self.owner_var(fk) {
+                    keys.push(fk);
+                    let slot = |at| Term::Slot { var, at };
+                    if let Domain::Instance { optional: true, .. } =
+                        self.ts.vars[var.index()].domain
+                    {
+                        parts.push(Pred::Cmp(slot(own), CmpOp::Ne, Term::Lit(Value::NULL)));
+                    }
+                    parts.push(Pred::Cmp(slot(other), CmpOp::Eq, slot(own)));
+                    continue;
+                }
+            }
+            let there = self.read_slot(ek, column, other, site);
+            let here = self.read_slot(ek, column, own, site);
+            if let (Some(there), Some(here)) = (there, here) {
+                parts.push(columns_cmp(there, CmpOp::Eq, here));
+            } else {
+                let entity = &model.entities[ek].id;
+                self.diag(
+                    vec![ek],
+                    StateDiag::UnsupportedComparison {
+                        comparison: format!(".same({column}) on {entity}"),
+                        reason: format!("{column} has no value the checks keep, or is one column of a key over several, which `.same` lists whole"),
+                        site: site.clone(),
+                    },
+                );
+            }
+        }
+        parts
     }
 
     pub(super) fn quantifiers(&mut self) {

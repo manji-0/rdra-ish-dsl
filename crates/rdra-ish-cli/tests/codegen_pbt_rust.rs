@@ -683,6 +683,7 @@ fn the_rust_model_port_passes_the_edge_fixtures() {
         ("deadlines", "deadlines.rdra"),
         ("quorum", "quorum"),
         ("compare_keys", "compare_keys"),
+        ("same_columns", "same_columns"),
         ("written_values", "written_values.rdra"),
         ("compare-columns", "compare_columns.rdra"),
         ("compare-amounts", "compare_amounts.rdra"),

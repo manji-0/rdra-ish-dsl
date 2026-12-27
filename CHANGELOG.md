@@ -17,6 +17,13 @@
 
 ### Added
 
+- `holds(NotFollowing, Follow).none(Follow).same(follower_id, followee_id)`: no other row of the
+  entity holds the same values in these columns. It is the guard of `@unique(follower_id,
+  followee_id)`, which no condition could state when both keys name one entity. `.has` and the
+  counts take `.same` too ([Conditions](docs/language-reference.md#conditions)). The sample
+  `samples/patterns/follow_graph.rdra` shows it.
+- `codegen` prints a function for a use case that creates a row and `links` it to a parent. It left
+  the use case to the service before.
 - `sets(PlaceOrder, Product.stock == Product.stock - OrderLine.qty)`: the amount added to a column,
   or taken from it, can be an `Int` column of another row, also one the use case creates. `verify`,
   TLA+, z3 and the generated TypeScript, Rust and Go read it. The use case does not run where the
@@ -55,7 +62,7 @@
   comparison. A model had to compare some column of it before.
 - `check --code=run` names the hand-written values functions (`skeletons`) that its traces do
   not run. A wrong one passes, so the service has to test them.
-- `samples/patterns`: a small verified model for each of 21 service patterns, such as a saga, an
+- `samples/patterns`: a small verified model for each of 22 service patterns, such as a saga, an
   outbox, an idempotency key and a job queue, with the construct that keeps each right
   ([list](samples/patterns/README.md)).
 
@@ -105,6 +112,11 @@
 
 ### Fixed
 
+- `codegen` conformance traces, `replay`, and action lowering handle one-column `1:1` shared
+  primary keys (including chained `1:1` entities and children created in the same step as a `1:1`
+  parent). Previously, traces numbered `1:1` rows from the child's own id band instead of the
+  parent's key, causing `check --code=run` to disagree with generated stores on every created `1:1`
+  row, and creating a `1:1` parent together with a child emitted an unlinked caller id input.
 - `codegen` code of an entity whose one-column primary key is its parent's (`1:1`) compiles under
   `tsc --strict`: the child's id type is an alias of the parent's in TypeScript, Rust and Go. The
   two brands did not match before.

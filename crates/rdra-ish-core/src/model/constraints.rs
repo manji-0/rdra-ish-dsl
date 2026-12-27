@@ -402,6 +402,9 @@ pub struct RelatedQuantifier {
     pub conditions: Vec<CrossEntityCondition>,
     /// `.role(role)` after the call: the key a link to `related` follows where several could.
     pub by: Vec<String>,
+    /// `.same(col, ..)` after the call: the counted row holds the same values in these columns
+    /// of `related` as the row of `related` the body reads, and is another row.
+    pub same: Vec<String>,
 
     /// Source site of the chain call.
     pub site: Option<crate::location::LocatedSpan>,

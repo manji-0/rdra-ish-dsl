@@ -483,3 +483,82 @@ fn a_service_extending_the_unimplemented_port_builds_and_its_calls_are_reported(
     assert_eq!(out.status.code(), Some(1), "{all}");
     assert!(all.contains("error[CodeUnimplemented]"), "{all}");
 }
+
+/// Chained 1:1 shared primary keys (`Organization` -> `OrgAccount` -> `OrgStructure`, plus a child
+/// `OrgUnit` created in the same step as `OrgStructure`) pass `check --code=run` end to end.
+#[test]
+fn chained_shared_pk_model_passes_ts_conformance_run() {
+    if !tools(&["tsc", "node"], CODEGEN) {
+        return;
+    }
+    let dir = std::env::temp_dir()
+        .join(format!("rdra-ish-code-build-ts-{}", std::process::id()))
+        .join("shared_pk");
+    let _ = std::fs::remove_dir_all(&dir);
+    let model_dir = dir.join("model");
+    std::fs::create_dir_all(&model_dir).unwrap();
+    std::fs::create_dir_all(dir.join(".git")).unwrap();
+    std::fs::write(
+        model_dir.join("rdra.toml"),
+        r#"[model]
+name = "shared_pk"
+
+[code.ts]
+domain = "../svc/domain.ts"
+traces = "../svc/traces.txt"
+probe = "../svc/probe.ts"
+skeletons = "../svc/src"
+stores = "memory"
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        model_dir.join("shared_pk.rdra"),
+        r#"
+entity Organization "Organization" {
+  id: String @pk
+}
+entity OrgAccount "OrgAccount" {
+  id: String @pk
+  status: Enum(active, suspended) @default(active)
+}
+entity OrgStructure "OrgStructure" {
+  id: String @pk
+  layout: Enum(flat, grouped) @default(flat)
+}
+entity OrgUnit "OrgUnit" {
+  id: String @pk
+  structure_id: String
+}
+relate(OrgAccount, Organization, 1:1).key(id)
+relate(OrgStructure, OrgAccount, 1:1).key(id)
+relate(OrgStructure, OrgUnit, 1:N).key(structure_id)
+
+usecase SyncOrg "SyncOrg"
+creates(SyncOrg, Organization)
+usecase CreateAccount "CreateAccount"
+creates(CreateAccount, OrgAccount)
+usecase SuspendAccount "SuspendAccount"
+transitions(SuspendAccount, OrgAccount.status, active -> suspended)
+usecase CreateStructure "CreateStructure"
+creates(CreateStructure, OrgStructure)
+creates(CreateStructure, OrgUnit)
+usecase DeleteStructure "DeleteStructure"
+deletes(DeleteStructure, OrgUnit)
+deletes(DeleteStructure, OrgStructure)
+"#,
+    )
+    .unwrap();
+
+    let out = rdra(&dir, &["codegen", "model", "--code"], "");
+    let all = text_slashed(&out);
+    assert!(out.status.success(), "{all}");
+
+    let out = rdra(&dir, &["check", "model", "--code=run"], "");
+    let all = text_slashed(&out);
+    assert!(out.status.success(), "{all}");
+    assert!(
+        all.contains("OK: code: what the model requires, at --code=run"),
+        "{all}"
+    );
+}

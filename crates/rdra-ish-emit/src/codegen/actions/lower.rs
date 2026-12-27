@@ -1,6 +1,8 @@
 //! Lowering one action combination to a function: its inputs, rows, assignments, guards, and
 //! the event payload it raises.
 
+use std::collections::BTreeSet;
+
 use rdra_ish_core::lifecycle::{Guard, ModelRef, Param};
 use rdra_ish_core::model::{ColumnChoice, LinkKind};
 
@@ -147,35 +149,41 @@ struct Effects {
 type RaisedOn = Vec<(usize, String)>;
 
 /// The id of the row the step creates at param `p`, by its key over several columns: where
-/// `outputs` takes each column from. `None` when one is not an input, a parent's id or a value.
-fn created_key(p: usize, key: &RowKey, outputs: &[RowOut]) -> Option<MarkSource> {
+/// Where a created row's key column `part` gets its value from in `outputs`; `None` when it is
+/// not an input, a parent's id, a literal or a mark.
+fn created_part(p: usize, part: &Field, outputs: &[RowOut]) -> Option<MarkSource> {
     let fields = outputs.iter().find_map(|o| match &o.kind {
         OutKind::Row { fields, .. } if o.param == p => Some(fields),
         _ => None,
     })?;
+    let (_, assigned) = fields.iter().find(|(t, _)| t.wire == part.wire)?;
+    match assigned {
+        Assigned::Input { input, wrap: false } => Some(MarkSource::Input(*input)),
+        Assigned::ParentId {
+            row,
+            field,
+            wrap: false,
+        } => Some(MarkSource::Row {
+            row: *row,
+            field: field.clone(),
+        }),
+        Assigned::Lit { lit, wrap: false } => Some(MarkSource::Lit {
+            lit: lit.clone(),
+            ty: part.ty.clone(),
+        }),
+        Assigned::MarkId { mark, wrap: false } => Some(MarkSource::Mark(*mark)),
+        _ => None,
+    }
+}
+
+/// The parts of a created row's composite key `key` for action param `p`, with the source
+/// `outputs` takes each column from. `None` when one is not an input, a parent's id, a literal or
+/// a mark.
+fn created_key(p: usize, key: &RowKey, outputs: &[RowOut]) -> Option<MarkSource> {
     let parts = key
         .parts
         .iter()
-        .map(|part| {
-            let (_, assigned) = fields.iter().find(|(t, _)| t.wire == part.wire)?;
-            let source = match assigned {
-                Assigned::Input { input, wrap: false } => MarkSource::Input(*input),
-                Assigned::ParentId {
-                    row,
-                    field,
-                    wrap: false,
-                } => MarkSource::Row {
-                    row: *row,
-                    field: field.clone(),
-                },
-                Assigned::Lit { lit, wrap: false } => MarkSource::Lit {
-                    lit: lit.clone(),
-                    ty: part.ty.clone(),
-                },
-                _ => return None,
-            };
-            Some((part.clone(), source))
-        })
+        .map(|part| Some((part.clone(), created_part(p, part, outputs)?)))
         .collect::<Option<_>>()?;
     Some(MarkSource::Key {
         ty: key.ty.clone(),
@@ -1098,6 +1106,9 @@ impl Frame<'_> {
         let Some(id_field) = key.column() else {
             return created_key(p, key, outputs).ok_or_else(|| unsupported(no_input));
         };
+        if let Some(source) = created_part(p, id_field, outputs) {
+            return Ok(source);
+        }
         let name = input_name(&self.cx.entity_id(p), &id_field.wire);
         let i = inputs
             .iter()
@@ -1542,39 +1553,60 @@ impl Frame<'_> {
                     adapt,
                 }
             }
-            Some(Write::Parent(q, _))
-                if self.event_field_of(*q).is_some() && !self.row_of.contains_key(q) =>
-            {
-                Assigned::EventId {
-                    field: self.event_field_of(*q).expect("checked"),
-                    param: *q,
-                    wrap: target.nullable,
-                }
-            }
-            Some(Write::Parent(q, _)) if self.mark_of.contains_key(q) => Assigned::MarkId {
-                mark: self.mark_of[q],
-                wrap: target.nullable,
-            },
-            Some(Write::Parent(q, parent_col)) if !self.row_of.contains_key(q) => {
-                // The parent is created in the same run: its id is the caller's input,
-                // shared with the created parent row.
-                let parent = cx.entity_id(*q);
-                let i = input_index(
-                    inputs,
-                    input_name(&parent, parent_col),
-                    InputType::Value(target.ty.clone()),
-                    format!("{parent}.{parent_col} of the created row."),
-                );
-                inputs[i].wrapped = target.wrapped;
-                Assigned::Input {
-                    input: i,
-                    wrap: target.nullable,
-                }
-            }
             Some(Write::Parent(q, parent_col)) => {
-                let r = self.row_of[q];
+                // Follow any chain of same-step created parents (such as a 1:1 shared-PK parent
+                // whose own key comes from an existing ancestor) before falling back to a caller
+                // input for the root created row.
+                let mut cur_q = *q;
+                let mut cur_col = parent_col.clone();
+                let mut seen = BTreeSet::new();
+                while !self.row_of.contains_key(&cur_q) {
+                    if let Some(field) = self.event_field_of(cur_q) {
+                        return Ok(Assigned::EventId {
+                            field,
+                            param: cur_q,
+                            wrap: target.nullable,
+                        });
+                    }
+                    if let Some(&mark) = self.mark_of.get(&cur_q) {
+                        return Ok(Assigned::MarkId {
+                            mark,
+                            wrap: target.nullable,
+                        });
+                    }
+                    if !seen.insert((cur_q, cur_col.clone())) {
+                        return Err(unsupported("a cycle of created parent keys"));
+                    }
+                    match writes.get(&(cur_q, cur_col.clone())) {
+                        Some(Write::Parent(next_q, next_col)) => {
+                            cur_q = *next_q;
+                            cur_col = next_col.clone();
+                        }
+                        Some(Write::Lit(lit)) => {
+                            return Ok(Assigned::Lit {
+                                lit: lit.clone(),
+                                wrap: target.nullable,
+                            });
+                        }
+                        _ => {
+                            let parent = cx.entity_id(cur_q);
+                            let i = input_index(
+                                inputs,
+                                input_name(&parent, &cur_col),
+                                InputType::Value(target.ty.clone()),
+                                format!("{parent}.{cur_col} of the created row."),
+                            );
+                            inputs[i].wrapped = target.wrapped;
+                            return Ok(Assigned::Input {
+                                input: i,
+                                wrap: target.nullable,
+                            });
+                        }
+                    }
+                }
+                let r = self.row_of[&cur_q];
                 let field = self
-                    .field(r, parent_col)
+                    .field(r, &cur_col)
                     .cloned()
                     .ok_or_else(|| unsupported("a parent key column with no field"))?;
                 Assigned::ParentId {
@@ -1879,6 +1911,10 @@ impl Frame<'_> {
                 GuardWhy::Owner => checks.push(self.link_check(guard)?),
                 // `links` / `relinks` / `unlinks`: whether the child's key is set, a condition
                 // `<Kind>_<Child>_<role>` of the step that writes the child.
+                // A `links` on the row the step creates: a new row names no parent yet.
+                GuardWhy::Link
+                    if matches!(guard.pred, Pred::Cmp(_, TsCmp::Eq, Term::Lit(Value::NULL)))
+                        && reads_only_created(&guard.pred, cx.action) => {}
                 GuardWhy::Link => {
                     if let Some(e) = self.lower_guard(&guard.pred, targets, &mut quant)? {
                         let ModelRef::Link(i) = guard.site.fact else {
