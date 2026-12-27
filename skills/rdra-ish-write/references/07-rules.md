@@ -37,7 +37,8 @@ then comparisons and cross-entity rules (7C).
    two columns with a qualified one (`status != Order.previous`). Write
    `status in (paid, shipped)` or `not in (...)`, not a chain of `!=`. A null operand
    satisfies no comparison but `!=`, and two nulls are not equal; admit null with
-   `col == null or ...`.
+   `col == null or ...`. A column compared with itself is `UnsupportedComparison`, since both
+   sides read one row: to compare two rows, use a quantifier.
 4. 7C: a rule over several entities qualifies every column as `Entity.column`. Scope it with
    `.along(A, B, ..)` (each adjacent pair joined by a `relate`, else `UnbindableScope`) when
    it means linked rows, or `.global()` when it means every combination; with neither,

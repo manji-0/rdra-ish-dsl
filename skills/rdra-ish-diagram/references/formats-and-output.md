@@ -17,11 +17,11 @@
 
 | Kind | Output | Needs |
 |---|---|---|
-| `openapi` | OpenAPI 3.0 JSON | API `method` / `path` and DTO `request` / `response` / `error_response` |
+| `openapi` | OpenAPI 3.0 JSON | API `method` / `path` and DTO `request` / `response` / `error_response`; a `Money` or `Decimal` is a string of `format` `decimal`, such as `"1200.50"` |
 | `asyncapi` | AsyncAPI 3.1 JSON | events, `raises` / `triggers`, the external systems that send or receive them |
 | `dbml` | DBML | entities, variations, `relate` keys; each table's `Note` lists its rules by name |
 | `sql` | SQL DDL (`--dialect postgres` or `sqlite`) | entities and keys; entity-local rules become named `CHECK`s; `reads` shapes add suggested indexes and `SELECT`s as comments |
-| `json-schema` | JSON Schema | DTOs and entities; a mapped DTO field carries `x-rdra-ish-maps-to` |
+| `json-schema` | JSON Schema | DTOs and entities; a mapped DTO field carries `x-rdra-ish-maps-to`; a `Money` or `Decimal` is a string, as in `openapi` |
 | `mermaid-er` | Mermaid ER | the text `diagram --kind er` draws |
 | `tla` | TLA+ `.tla` and `.cfg` | the lifecycle, for reading or a TLC run by hand |
 
@@ -32,7 +32,8 @@ rdra-ish export src/ --kind sql --dialect postgres --out out/schema.sql
 
 Without `--out`, `export` writes `out.<kind file>` in the current directory
 (`out.schema.dbml`). Use an export, not diagram labels, for downstream contract review.
-For typed domain code, use `rdra-ish codegen`, which is no `export` kind.
+For typed domain code, or code that reads and writes the DTOs, use `rdra-ish codegen`, which is no
+`export` kind.
 
 ## When an output refuses to write
 
@@ -43,6 +44,6 @@ For typed domain code, use `rdra-ish codegen`, which is no `export` kind.
   deadlock.
 - `export --kind tla` writes anyway and prints a note with the error count.
 - `diagram --kind state`, `export --kind tla`, `codegen`, and `next` explore at `check`'s
-  default bounds. They take no `--memory` flag. With `memory` under `[check]` in
-  `rdra.toml`, a run whose process holds more ends with an error and writes nothing: raise
-  it, drop it, or narrow the model.
+  default bounds, with `instances` under `[check]` in `rdra.toml` where it is set. They take no
+  `--memory` flag. With `memory` there, a run whose process holds more ends with an error and
+  writes nothing: raise it, drop it, or narrow the model.
