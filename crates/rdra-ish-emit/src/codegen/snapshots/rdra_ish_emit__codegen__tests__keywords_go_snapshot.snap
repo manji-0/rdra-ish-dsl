@@ -188,10 +188,9 @@ var KindValues = []Kind{KindSelf, KindSuper, KindCrate, KindType, KindDefault, K
 
 // Valid reports whether v is one of the values of Kind.
 func (v Kind) Valid() bool {
-	for _, x := range KindValues {
-		if v == x {
-			return true
-		}
+	switch v {
+	case KindSelf, KindSuper, KindCrate, KindType, KindDefault, KindFunc:
+		return true
 	}
 	return false
 }
@@ -220,10 +219,9 @@ var FuncTypeValues = []FuncType{FuncTypeNew, FuncTypeReturn, FuncTypeFunc}
 
 // Valid reports whether v is one of the values of FuncType.
 func (v FuncType) Valid() bool {
-	for _, x := range FuncTypeValues {
-		if v == x {
-			return true
-		}
+	switch v {
+	case FuncTypeNew, FuncTypeReturn, FuncTypeFunc:
+		return true
 	}
 	return false
 }
@@ -255,10 +253,9 @@ var MatchStatusValues = []MatchStatus{MatchStatusNew, MatchStatusReturn, MatchSt
 
 // Valid reports whether v is one of the values of MatchStatus.
 func (v MatchStatus) Valid() bool {
-	for _, x := range MatchStatusValues {
-		if v == x {
-			return true
-		}
+	switch v {
+	case MatchStatusNew, MatchStatusReturn, MatchStatusSelf, MatchStatusSuper, MatchStatusCrate, MatchStatusDefault:
+		return true
 	}
 	return false
 }

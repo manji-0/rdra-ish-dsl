@@ -158,10 +158,9 @@ var OrderStatusValues = []OrderStatus{OrderStatusOpen, OrderStatusShipped}
 
 // Valid reports whether v is one of the values of OrderStatus.
 func (v OrderStatus) Valid() bool {
-	for _, x := range OrderStatusValues {
-		if v == x {
-			return true
-		}
+	switch v {
+	case OrderStatusOpen, OrderStatusShipped:
+		return true
 	}
 	return false
 }

@@ -185,10 +185,9 @@ var PaymentMethodValues = []PaymentMethod{PaymentMethodCreditCard, PaymentMethod
 
 // Valid reports whether v is one of the values of PaymentMethod.
 func (v PaymentMethod) Valid() bool {
-	for _, x := range PaymentMethodValues {
-		if v == x {
-			return true
-		}
+	switch v {
+	case PaymentMethodCreditCard, PaymentMethodBankTransfer:
+		return true
 	}
 	return false
 }
@@ -218,10 +217,9 @@ var OrderStatusValues = []OrderStatus{OrderStatusPending, OrderStatusPaid, Order
 
 // Valid reports whether v is one of the values of OrderStatus.
 func (v OrderStatus) Valid() bool {
-	for _, x := range OrderStatusValues {
-		if v == x {
-			return true
-		}
+	switch v {
+	case OrderStatusPending, OrderStatusPaid, OrderStatusCancelled:
+		return true
 	}
 	return false
 }
