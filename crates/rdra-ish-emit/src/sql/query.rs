@@ -111,8 +111,16 @@ impl QueryBuilder {
         }
     }
 
-    /// Adds a parameter, and returns its placeholder.
-    pub fn bind(&mut self, param: QueryParam) -> String {
+    /// Adds a parameter, disambiguating its name if an earlier parameter already took it, and
+    /// returns its placeholder.
+    pub fn bind(&mut self, mut param: QueryParam) -> String {
+        if self.params.iter().any(|p| p.name == param.name) {
+            let base = param.name;
+            param.name = (2..)
+                .map(|n| format!("{base}_{n}"))
+                .find(|name| self.params.iter().all(|p| p.name != *name))
+                .expect("some number is free");
+        }
         self.params.push(param);
         let n = self.params.len();
         match (self.dialect, self.wire) {

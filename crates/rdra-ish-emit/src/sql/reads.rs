@@ -166,7 +166,7 @@ impl Script<'_> {
         let (what, result) = match &query.aggregate {
             None => self.columns(query),
             Some(Aggregate::Count) => (
-                "count(*)".to_string(),
+                "count(*) AS count".to_string(),
                 vec![ResultColumn {
                     name: "count".to_string(),
                     ty: ValueType::Count,
@@ -174,7 +174,7 @@ impl Script<'_> {
                 }],
             ),
             Some(Aggregate::Sum(c)) => (
-                format!("sum({})", ident(c)),
+                format!("sum({}) AS sum", ident(c)),
                 vec![ResultColumn {
                     name: "sum".to_string(),
                     ty: ValueType::Sum {

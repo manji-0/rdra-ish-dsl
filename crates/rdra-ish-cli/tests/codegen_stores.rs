@@ -261,6 +261,22 @@ fn typed_queries(model: &SemanticModel, dialect: Dialect) -> (Vec<String>, Vec<T
     let mut names: BTreeMap<&str, usize> = BTreeMap::new();
     for q in &queries {
         *names.entry(&q.name).or_default() += 1;
+        let mut params: BTreeMap<&str, usize> = BTreeMap::new();
+        for p in &q.params {
+            *params.entry(&p.name).or_default() += 1;
+        }
+        params.retain(|_, n| *n > 1);
+        assert!(params.is_empty(), "{}: duplicate params {params:?}", q.name);
+        let mut results: BTreeMap<&str, usize> = BTreeMap::new();
+        for c in &q.result {
+            *results.entry(&c.name).or_default() += 1;
+        }
+        results.retain(|_, n| *n > 1);
+        assert!(
+            results.is_empty(),
+            "{}: duplicate result columns {results:?}",
+            q.name
+        );
     }
     names.retain(|_, n| *n > 1);
     assert!(names.is_empty(), "{names:?}");

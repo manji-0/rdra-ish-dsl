@@ -405,7 +405,10 @@ impl EntityQueries<'_> {
     }
 
     fn value_type(&self, wire: &str) -> ValueType {
-        ValueType::column(&self.e.port.entity, wire)
+        match self.wire {
+            Wire::Text => ValueType::Text,
+            Wire::Native => ValueType::column(&self.e.port.entity, wire),
+        }
     }
 
     /// The value of the row's column `i`.

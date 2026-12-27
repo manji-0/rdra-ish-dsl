@@ -66,7 +66,7 @@ func main() {
 				panic(fmt.Sprintf("%s: %d columns", q.SQL, len(names)))
 			}
 			for i, c := range q.Result {
-				if c.Kind == "column" && names[i] != c.Name {
+				if names[i] != c.Name {
 					panic(fmt.Sprintf("%s: the column %s is named %s", q.SQL, c.Name, names[i]))
 				}
 			}

@@ -1971,7 +1971,7 @@ sample's script loads into SQLite and PostgreSQL 16.
   parameters (`$1` / `?1`), `.where` with its values as literals, `.range` as `>= $1 AND < $2`, live rows only under `@soft_delete`, `ORDER BY`, and the page. A
   read that pages by a cursor is two statements: the first page, and the page after a row
   (`("created_at", "id") < ($2, $3)`; one disjunct per key for mixed directions). `.count()` and
-  `.sum(col)` select `count(*)` and `sum("col")`. A read by an API selects the columns its
+  `.sum(col)` select `count(*) AS count` and `sum("col") AS sum`. A read by an API selects the columns its
   response DTO maps, any other read every column by name.
 - **Not enforced.** A multi-entity rule (`MultiForbidden_*`, `MultiInv_*`), a `.has` / `.none`
   (`Quantifier_*`, but for **At most one child**), a minimum cardinality (`MinCard_*`), a rule with `.when(Condition)`, and a
