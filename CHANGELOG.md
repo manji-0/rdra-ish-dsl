@@ -31,6 +31,10 @@
 
 ### Added
 
+- `validate = ["CreateOrderRequest"]` beside `dto` in `[code.<lang>]` lets a service add a validator of its own
+  to the reader of a DTO, in a file that `codegen --code` writes once. A new guide,
+  [From Generated Code to a Production Service](docs/extending-generated-code.md), says where such code and the
+  rest of a service goes. Experimental.
 - A `@check` on a DTO field is held by the readers `dto` generates in TypeScript, Rust and Go: a request that
   breaks `last_on: Date @check(last_on >= first_on)` is refused, naming `last_on`. It loaded and did nothing. The
   warning `DtoCheckNotRead` names one no reader can decide, such as a comparison with `now`.

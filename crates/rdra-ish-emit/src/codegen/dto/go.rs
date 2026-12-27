@@ -9,7 +9,7 @@ use super::super::api_ir::{ApiBoundaryModel, ApiDecl, DtoDecl, DtoField, Operand
 use super::super::go::{block, doc, import_group, scalar, struct_decl, Line, COMPARE_DECIMALS};
 use super::super::ir::{FieldType, Scalar};
 use super::super::{one_line, string_literal as quoted, type_ident, CodegenError, Names};
-use super::{called, claim, refusal, DtoBinding};
+use super::{called, claim, refusal, validators, DtoBinding};
 
 /// The first Go release with `encoding/json/v2`.
 pub const GO_VERSION: (u32, u32) = (1, 27);
@@ -676,8 +676,16 @@ fn print_dto(dto: &DtoDecl, domain: &str, out: &mut String) {
         if !checks.is_empty() {
             checks.push_str("\tif len(errs) > 0 {\n\t\treturn errors.Join(errs...)\n\t}\n");
         }
+        let validated = match dto.validated {
+            false => String::new(),
+            true => format!(
+                "\t// In {}.go.\n\tfor _, err := range {}(read) {{\n\t\terrs = append(errs, &err)\n\t}}\n\tif len(errs) > 0 {{\n\t\treturn errors.Join(errs...)\n\t}}\n",
+                validators::stem(dto),
+                validators::function(dto)
+            ),
+        };
         out.push_str(&format!(
-            "{intro}\tvar wire struct {{\n{}\t}}\n\tif err := rdraDecode(data, &wire); err != nil {{\n\t\treturn err\n\t}}\n\tvar errs []error\n\tread := {n}{{\n{}\t}}\n\tif len(errs) > 0 {{\n\t\treturn errors.Join(errs...)\n\t}}\n{checks}\t*v = read\n\treturn nil\n}}\n\n",
+            "{intro}\tvar wire struct {{\n{}\t}}\n\tif err := rdraDecode(data, &wire); err != nil {{\n\t\treturn err\n\t}}\n\tvar errs []error\n\tread := {n}{{\n{}\t}}\n\tif len(errs) > 0 {{\n\t\treturn errors.Join(errs...)\n\t}}\n{checks}{validated}\t*v = read\n\treturn nil\n}}\n\n",
             nested(&wire),
             keyed(&assigned(&|f| read(f, domain)))
         ));

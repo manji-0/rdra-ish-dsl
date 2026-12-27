@@ -22,7 +22,7 @@ use rdra_ish_emit::codegen::conformance::replay::{Replayed, Verdict};
 use rdra_ish_emit::codegen::conformance::{Traces, DEFAULT_STATES};
 use rdra_ish_emit::codegen::dto::DtoBinding;
 use rdra_ish_emit::codegen::ir::{DomainModel, Lit};
-use rdra_ish_emit::codegen::skeleton::Stores;
+use rdra_ish_emit::codegen::skeleton::{Skeleton, Stores};
 use rdra_ish_emit::codegen::{
     generate_all, generate_json, Ceilings, CheckStatus, CodegenError, JsonSlice, Lang, Options,
 };
@@ -66,6 +66,8 @@ pub(crate) struct Request {
     /// The DTOs go to a file of their own (`[code.<lang>] dto`): how that file names the domain
     /// code.
     pub dto: Option<DtoBinding>,
+    /// The DTOs with a validator of the service's own (`[code.<lang>] validate`).
+    pub validate: Vec<String>,
     /// The code is the model adapter (`--adapter`, `[code.<lang>] adapter`), not the domain.
     pub adapter: bool,
     /// The inputs as the header names them.
@@ -82,6 +84,8 @@ pub(crate) struct Generated {
     pub harness: Option<String>,
     /// The DTOs' file, stamped, when the table names a file for them.
     pub dto: Option<String>,
+    /// The validators' files, by their names in the directory of `dto`.
+    pub validators: Vec<Skeleton>,
     pub traces: Option<(String, Traces)>,
     pub model_hash: String,
     /// The domain model the code was printed from (its contracts); none for JSON.
@@ -186,6 +190,7 @@ pub fn run_codegen(args: CodegenArgs<'_>) -> Result<()> {
         dialect: None,
         harness: None,
         dto: None,
+        validate: Vec::new(),
         adapter: args.adapter,
         model_path: args
             .inputs
@@ -505,6 +510,7 @@ pub(crate) fn generate(loaded: &Loaded, request: &Request) -> Result<Generated> 
             code: generate_json(model, &options, &site).map_err(in_manifest)?,
             harness: None,
             dto: None,
+            validators: Vec::new(),
             traces: None,
             model_hash,
             domain: None,
@@ -525,12 +531,17 @@ pub(crate) fn generate(loaded: &Loaded, request: &Request) -> Result<Generated> 
         None => (code, None),
     };
     let dto = request.dto.as_ref().map(|binding| {
-        let api = rdra_ish_emit::codegen::api_ir::build(model, &generated.domain);
-        rdra_ish_emit::codegen::dto::generate(&api, binding, &options)
-            .map(|text| stamp(&text, &model_hash))
-            .context("`dto`")
+        let mut api = rdra_ish_emit::codegen::api_ir::build(model, &generated.domain);
+        (api.validate(&request.validate)).map_err(|why| anyhow::anyhow!("`validate`: {why}"))?;
+        let text =
+            rdra_ish_emit::codegen::dto::generate(&api, binding, &options).context("`dto`")?;
+        let validators = rdra_ish_emit::codegen::dto::validators(&api, binding, request.lang);
+        anyhow::Ok((stamp(&text, &model_hash), validators))
     });
-    let dto = dto.transpose()?;
+    let (dto, validators) = match dto.transpose()? {
+        Some((text, validators)) => (Some(text), validators),
+        None => (None, Vec::new()),
+    };
     let over = |dialect| StoreTables::new(model, dialect).map(Stores::Database);
     let stores = match request.stores {
         None => Ok(Stores::ByHand),
@@ -557,6 +568,7 @@ pub(crate) fn generate(loaded: &Loaded, request: &Request) -> Result<Generated> 
         code: stamp(&code, &model_hash),
         harness,
         dto,
+        validators,
         traces: generated
             .traces
             .map(|t| (stamp_traces(&t.text, &model_hash), t)),
@@ -765,6 +777,7 @@ pub(crate) fn configured_request(
             }
         }),
         dto: dto.transpose()?,
+        validate: target.validate.clone(),
         adapter: target.adapter.is_some(),
         model_path: inputs
             .iter()
