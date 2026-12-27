@@ -9,8 +9,8 @@ use super::super::go_port::{
 use super::super::ir::{DomainModel, FieldType, PortArg, Track};
 use super::super::{string_literal, type_ident, writes};
 use super::{
-    core, name, raised, sample_rows, tag_enum, ActionPlan, CoreArg, EntityStore, From, Member,
-    MoreRows, Service, Source,
+    checks_decimals, core, is_decimal, name, raised, sample_rows, tag_enum, ActionPlan, CoreArg,
+    EntityStore, From, Member, MoreRows, Service, Source,
 };
 
 pub(super) struct Cx<'d> {
@@ -1292,6 +1292,9 @@ impl Cx<'_> {
                 .replace("@Stores", stores)
                 .replace("@Check", &check),
         );
+        if checks_decimals(self.domain, &self.service) {
+            out.push_str("// svcDecimal returns the text of a number without the zeros that do not count: a database may give\n// 1 back as 1.00.\nfunc svcDecimal(text string) string {\n\tif !strings.Contains(text, \".\") {\n\t\treturn text\n\t}\n\treturn strings.TrimSuffix(strings.TrimRight(text, \"0\"), \".\")\n}\n\n");
+        }
         out.push_str(&doc(
             &check,
             &[
@@ -1327,7 +1330,14 @@ impl Cx<'_> {
         let at = format!("s.{}()", member(&e.port.entity));
         let id = key_of(&e.port.key, |f| format!("row.{}", f.pascal));
         let columns: Vec<String> = (e.port.columns.iter())
-            .map(|c| abstracted(self.domain, c, Track::Exact))
+            .map(|c| {
+                let text = abstracted(self.domain, c, Track::Exact);
+                if is_decimal(self.domain, c) {
+                    format!("svcDecimal({text})")
+                } else {
+                    text
+                }
+            })
             .collect();
         let rekey: String = (e.port.key.parts.iter())
             .map(|f| format!("\t\t\trow.{0} = key.{0}\n", f.pascal))

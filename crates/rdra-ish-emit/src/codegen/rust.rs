@@ -15,6 +15,19 @@ use super::{header_lines, obligation_lines, one_line, string_literal, Options};
 
 pub(super) const OPTION: &str = "::core::option::Option";
 pub(super) const STRING: &str = "::std::string::String";
+
+/// `From::from` of the state type `sum`, as a path to call: the method of a column `from`, which
+/// every state holds, would hide `<sum>::from`.
+pub(super) fn sum_from(domain: &DomainModel, sum: &str) -> String {
+    let hidden = (domain.sums.iter())
+        .find(|s| s.name == sum)
+        .is_some_and(|s| s.shared_fields().iter().any(|f| f.name == "from"));
+    if hidden {
+        format!("<{sum} as ::core::convert::From<_>>::from")
+    } else {
+        format!("{sum}::from")
+    }
+}
 pub(super) const RESULT: &str = "::core::result::Result";
 const FMT: &str = "::core::fmt";
 

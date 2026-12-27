@@ -1074,6 +1074,23 @@ pub(super) fn sample_rows(domain: &DomainModel, entity: &EntityStore<'_>) -> Vec
     rows
 }
 
+/// Whether the column holds a decimal number, which a database may give back with more zeros than
+/// it was stored with: the check of the stores compares it without them.
+pub(super) fn is_decimal(domain: &DomainModel, column: &Field) -> bool {
+    let scalar = match &column.ty {
+        FieldType::Id(id) if domain.id_parts(id).is_none() => domain.id_repr(id),
+        FieldType::Scalar(s) => *s,
+        _ => return false,
+    };
+    matches!(scalar, Scalar::Money | Scalar::Decimal)
+}
+
+/// Whether the check of the stores compares a column of [`is_decimal`].
+pub(super) fn checks_decimals(domain: &DomainModel, service: &Service<'_>) -> bool {
+    let mut columns = service.entities.iter().flat_map(|e| &e.port.columns);
+    columns.any(|c| is_decimal(domain, c))
+}
+
 /// The `k`-th value of `ty`, as the traces spell it.
 fn sample(domain: &DomainModel, ty: &FieldType, k: usize) -> String {
     let FieldType::Id(id) = ty else {

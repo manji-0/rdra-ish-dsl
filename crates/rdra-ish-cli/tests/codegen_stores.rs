@@ -28,7 +28,7 @@ use output::text_slashed;
 mod tools;
 use tools::{found_or_skip, tools, CODEGEN};
 
-const MODELS: [&str; 8] = [
+const MODELS: [&str; 10] = [
     "skeletons/shop",
     "composite_key",
     "nullable_enum_bool",
@@ -37,6 +37,8 @@ const MODELS: [&str; 8] = [
     "many",
     "many_events",
     "races",
+    "decimals",
+    "store_names",
 ];
 
 const TS: &str = r#"
@@ -217,7 +219,15 @@ fn sqlx_passes_as_written(dialect: &str) {
         };
         copy(sqlx.join(dialect).join("Cargo.toml"), "Cargo.toml");
         copy(sqlx.join(dialect).join("Cargo.lock"), "Cargo.lock");
-        copy(fixtures.join(format!("{model}.rdra")), "model/m.rdra");
+        let mut source = std::fs::read_to_string(fixtures.join(format!("{model}.rdra"))).unwrap();
+        if model == "store_names" {
+            // TypeScript refuses this name, so the shared model cannot have it.
+            source.push_str(
+                "entity Result \"Result\" {\n  id: Int @pk\n  score: Money\n}\n\
+                 usecase AddResult \"Add Result\"\ncreates(AddResult, Result)\n",
+            );
+        }
+        std::fs::write(dir.join("model/m.rdra"), source).unwrap();
         std::fs::write(dir.join("src/lib.rs"), "pub mod domain;\npub mod svc;\n").unwrap();
         let table = format!("async = true\nstores = \"sqlx\"\ndialect = \"{dialect}\"\n");
         std::fs::write(

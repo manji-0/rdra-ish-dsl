@@ -9,7 +9,8 @@ use super::super::ts::{
 use super::super::ts_port::{method_names, params};
 use super::super::{camel, string_literal, type_ident, writes};
 use super::{
-    name, sample_rows, tag_enum, ActionPlan, EntityStore, From, Member, MoreRows, Service, Source,
+    checks_decimals, is_decimal, name, sample_rows, tag_enum, ActionPlan, EntityStore, From,
+    Member, MoreRows, Service, Source,
 };
 
 /// The member of `Stores` for `entity`.
@@ -1050,6 +1051,9 @@ fn print_check(domain: &DomainModel, service: &Service<'_>, out: &mut String) {
             .replace("@Stores", &stores)
             .replace("@check", &check),
     );
+    if checks_decimals(domain, service) {
+        out.push_str("/** The text of a number without the zeros that do not count: a database may give `1` back as `1.00`. */\nconst $checkedDecimal = (text: string | null): string | null => (text?.includes(\".\") ? text.replace(/\\.?0+$/, \"\") : text);\n\n");
+    }
     out.push_str(&doc(
         &[
             "Tries every store by itself on an emptied `db`: each column comes back as it was stored,".to_string(),
@@ -1082,7 +1086,14 @@ fn print_check(domain: &DomainModel, service: &Service<'_>, out: &mut String) {
         let at = format!("s.{}", member(&e.port.entity));
         let key = &e.port.key;
         let columns: Vec<String> = (e.port.columns.iter())
-            .map(|c| format!("r.{}", property(&c.wire)))
+            .map(|c| {
+                let at = format!("r.{}", property(&c.wire));
+                if is_decimal(domain, c) {
+                    format!("$checkedDecimal({at})")
+                } else {
+                    at
+                }
+            })
             .collect();
         let rekey: Vec<String> = (key.parts.iter())
             .map(|f| format!("{0}: k.{0}", property(&f.wire)))

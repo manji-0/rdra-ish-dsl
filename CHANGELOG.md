@@ -127,6 +127,11 @@
 
 ### Fixed
 
+- The generated stores of an entity named `Tx`, `DbError`, `Vec` or `Option`, or in Rust `Result` or
+  `FromStr`, compile: `stores.*` had those names for something else. So does the Rust code of an entity
+  with states that has a column `from`.
+- `check --code=run` no longer fails correct SQLite stores where a `Money` or `Decimal` column has a
+  scale. The check of the stores compared rows as text, and SQLite gives `1` back as `1.00`.
 - `codegen` Rust output uses checked arithmetic (`i64::checked_add` / `i64::checked_sub`) in
   amount guards and saturating arithmetic (`i64::saturating_add` / `i64::saturating_sub`) in
   counter and amount updates so extreme or negative `i64` values reject cleanly instead of

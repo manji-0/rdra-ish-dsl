@@ -1,0 +1,87 @@
+// Entities and columns named as the generated stores name things of their own.
+entity Tx "Tx" {
+  id: Int @pk
+  at: Date
+}
+
+entity DbError "DbError" {
+  id: Int @pk
+  v: Int
+}
+
+entity FromStr "FromStr" {
+  id: Int @pk
+  at: Date
+}
+
+entity Vec "Vec" {
+  id: Int @pk
+  v: Int @null
+}
+
+entity Option "Option" {
+  id: Int @pk
+  v: Date @null
+}
+
+entity Database "Database" {
+  id: Int @pk
+  v: String
+}
+
+entity Row "Row" {
+  id: Int @pk
+  v: String
+}
+
+entity String_ "String_" {
+  id: Int @pk
+  v: String @null
+}
+
+entity Period "Period" {
+  id: Int @pk
+  status: Enum(open, closed) @default(open)
+  from: Date
+  row: Int
+  into: String @null
+  kind: String
+}
+
+entity Part "Part" {
+  id: Int @pk
+  tx_id: Int
+  period_id: Int
+}
+
+relate(Part, Tx, N:1).key(tx_id)
+relate(Part, Period, N:1).key(period_id)
+
+usecase AddTx "Add Tx"
+usecase AddDbError "Add DbError"
+usecase AddFromStr "Add FromStr"
+usecase AddVec "Add Vec"
+usecase AddOption "Add Option"
+usecase AddDatabase "Add Database"
+usecase AddRow "Add Row"
+usecase AddString "Add String_"
+usecase Start "Start"
+usecase Close "Close"
+usecase Split "Split"
+usecase Drop "Drop"
+creates(AddTx, Tx)
+creates(AddDbError, DbError)
+creates(AddFromStr, FromStr)
+creates(AddVec, Vec)
+creates(AddOption, Option)
+creates(AddDatabase, Database)
+creates(AddRow, Row)
+creates(AddString, String_)
+creates(Start, Period)
+transitions(Close, Period.status, open -> closed)
+creates(Split, Tx)
+creates(Split, Part).many()
+deletes(Drop, Part)
+condition StillOpen "The period is open"
+holds(StillOpen, Period.status == open)
+applies_to(StillOpen, Split)

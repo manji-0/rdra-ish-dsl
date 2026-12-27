@@ -403,6 +403,7 @@ impl Rust<'_> {
     fn memory_store(&self, e: &EntityStore<'_>) -> Vec<String> {
         let rows = format!("        let rows = &self.data.{};\n", rs_field(e));
         let held = rows.replace('&', "&mut ");
+        let ty = &e.port.key.ty;
         let key = format!(
             "&{}",
             rs::key_of(&e.port.key, |f| {
@@ -414,6 +415,7 @@ impl Rust<'_> {
                     format!("{at}.clone()")
                 }
             })
+            .replacen(&format!("{ty} {{"), &format!("{} {{", d(ty)), 1)
         );
         let mut out = vec![format!("{rows}        Ok(rows.find(id).cloned())\n")];
         for f in &e.finders {
@@ -835,7 +837,7 @@ fn d_first(key: &str) -> String {
 
 /// The method `m` of the store type `ty`.
 pub(super) fn method(ty: &str, m: &super::super::Member, body: &str) -> String {
-    let signature = typed(&super::super::go::signature(m));
+    let signature = typed(&super::super::go::signature(m), &[]);
     format!("\nfunc (s {ty}) {}{signature} {{\n{body}}}\n", m.name)
 }
 
