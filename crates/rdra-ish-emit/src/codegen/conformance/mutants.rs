@@ -101,13 +101,15 @@ struct Candidate<'a> {
 
 impl Candidate<'_> {
     /// The row it becomes, as [`reference::mutants`] spells it.
-    fn now(&self, kind: MutantKind, row: &str, absent: &str) -> String {
+    fn now(&self, kind: MutantKind, row: &str, one_row: &[(String, String)]) -> String {
         let toks: Vec<&str> = row.split_whitespace().collect();
         let call = toks.get(2..).unwrap_or_default();
         match kind {
             MutantKind::RefuseRun => format!("X - {}", call.join(" ")),
             MutantKind::AbsentRow => {
                 let (action, rest) = (call[0], &call[2..]);
+                let absent = one_row.iter().find(|(a, _)| a == action);
+                let (_, absent) = absent.expect("a candidate is a call of these");
                 let rest: String = rest.iter().map(|t| format!(" {t}")).collect();
                 format!("C {} {action} {absent}{rest}", self.state)
             }
@@ -184,7 +186,7 @@ impl<'a> StateClasses<'a> {
 
 /// Up to `per_kind` mutants of each kind from `traces`, picked by `seed`: the same traces
 /// and seed give the same mutants. `one_row` names the actions whose call takes one existing
-/// row, first; `absent` is an id no row has. `guards` are the refused calls a condition
+/// row, first, each with an id no row has. `guards` are the refused calls a condition
 /// rejects ([`super::Traces::guards`]): with `per_kind` above 0, one guard-removed mutant per
 /// condition.
 ///
@@ -194,16 +196,15 @@ impl<'a> StateClasses<'a> {
 /// [`reference::mutants`] picks, which a `shadow` build checks on every call.
 pub fn mutants(
     traces: &str,
-    one_row: &[String],
-    absent: &str,
+    one_row: &[(String, String)],
     guards: &[super::Guarded],
     per_kind: usize,
     seed: u64,
 ) -> Mutants {
-    let out = fast(traces, one_row, absent, guards, per_kind, seed);
+    let out = fast(traces, one_row, guards, per_kind, seed);
     #[cfg(feature = "shadow")]
     {
-        let twin = reference::mutants(traces, one_row, absent, guards, per_kind, seed);
+        let twin = reference::mutants(traces, one_row, guards, per_kind, seed);
         assert!(
             out == twin,
             "shadow: mutants (seed {seed}, {per_kind} per kind) picks other mutants than its reference"
@@ -214,8 +215,7 @@ pub fn mutants(
 
 fn fast(
     traces: &str,
-    one_row: &[String],
-    absent: &str,
+    one_row: &[(String, String)],
     guards: &[super::Guarded],
     per_kind: usize,
     seed: u64,
@@ -313,7 +313,7 @@ fn fast(
                     push(MutantKind::WrongState, pick);
                 }
                 if let (Some(action), Some(_id)) = (toks.next(), toks.next()) {
-                    if one_row.iter().any(|a| a == action) {
+                    if one_row.iter().any(|(a, _)| a == action) {
                         push(MutantKind::AbsentRow, to);
                     }
                 }
@@ -324,7 +324,7 @@ fn fast(
 
     let mut out = Mutants::default();
     let cut = |c: Candidate, kind, guard: Option<String>| {
-        let now = c.now(kind, lines[c.line], absent);
+        let now = c.now(kind, lines[c.line], one_row);
         let mut text = String::new();
         for l in header.iter().chain(&lines[c.start..c.line]) {
             text.push_str(l);
@@ -412,8 +412,10 @@ G
 C 1 Place 1 1
 ";
 
-    fn one_row() -> Vec<String> {
-        vec!["Pay".to_string(), "Cancel".to_string()]
+    fn one_row() -> Vec<(String, String)> {
+        ["Pay", "Cancel"]
+            .map(|a| (a.to_string(), "2".to_string()))
+            .into()
     }
 
     fn guards() -> Vec<super::super::Guarded> {
@@ -426,7 +428,7 @@ C 1 Place 1 1
 
     #[test]
     fn each_kind_changes_one_row_and_cuts_the_trace_after_it() {
-        let m = mutants(TRACES, &one_row(), "2", &guards(), 9, 0);
+        let m = mutants(TRACES, &one_row(), &guards(), 9, 0);
         assert!(m.none.is_empty(), "{:?}", m.none);
         for mutant in &m.mutants {
             let lines: Vec<&str> = mutant.text.lines().collect();
@@ -482,12 +484,12 @@ C 1 Place 1 1
 
     #[test]
     fn the_seed_picks_the_mutants() {
-        let a = mutants(TRACES, &one_row(), "2", &[], 1, 7);
-        let b = mutants(TRACES, &one_row(), "2", &[], 1, 7);
+        let a = mutants(TRACES, &one_row(), &[], 1, 7);
+        let b = mutants(TRACES, &one_row(), &[], 1, 7);
         assert_eq!(a.mutants, b.mutants);
         assert_eq!(a.mutants.len(), 4);
         let picks = |seed| {
-            mutants(TRACES, &one_row(), "2", &[], 1, seed)
+            mutants(TRACES, &one_row(), &[], 1, seed)
                 .mutants
                 .into_iter()
                 .map(|m| m.now)
@@ -555,8 +557,8 @@ C 1 Place 1 1
             let (traces, guards) = synthetic(seed);
             for per_kind in [0, 1, 3] {
                 for pick in [0, seed, u64::MAX - seed] {
-                    let fast = fast(&traces, &one, "9", &guards, per_kind, pick);
-                    let twin = reference::mutants(&traces, &one, "9", &guards, per_kind, pick);
+                    let fast = fast(&traces, &one, &guards, per_kind, pick);
+                    let twin = reference::mutants(&traces, &one, &guards, per_kind, pick);
                     assert_eq!(
                         fast, twin,
                         "traces {seed}, {per_kind} per kind, seed {pick}:\n{traces}"
@@ -564,8 +566,8 @@ C 1 Place 1 1
                 }
             }
         }
-        let fast = fast(TRACES, &one, "2", &guards(), 9, 0);
-        assert_eq!(fast, reference::mutants(TRACES, &one, "2", &guards(), 9, 0));
+        let fast = fast(TRACES, &one, &guards(), 9, 0);
+        assert_eq!(fast, reference::mutants(TRACES, &one, &guards(), 9, 0));
     }
 
     /// Times both on the traces file `RDRA_MUTANT_TRACES` names, at one mutant per kind:
@@ -578,18 +580,19 @@ C 1 Place 1 1
         };
         let traces = std::fs::read_to_string(&path).unwrap();
         // Every action a call names counts as taking one row: the most candidates.
-        let mut one: Vec<String> = traces
+        let mut one: Vec<(String, String)> = traces
             .lines()
             .filter(|l| l.starts_with("C "))
-            .filter_map(|l| l.split_whitespace().nth(2).map(str::to_string))
+            .filter_map(|l| l.split_whitespace().nth(2))
+            .map(|a| (a.to_string(), "9".to_string()))
             .collect();
         one.sort();
         one.dedup();
         let t = std::time::Instant::now();
-        let a = fast(&traces, &one, "9", &[], 1, 0);
+        let a = fast(&traces, &one, &[], 1, 0);
         let fast_time = t.elapsed();
         let t = std::time::Instant::now();
-        let b = reference::mutants(&traces, &one, "9", &[], 1, 0);
+        let b = reference::mutants(&traces, &one, &[], 1, 0);
         let reference_time = t.elapsed();
         assert_eq!(a, b);
         eprintln!(
@@ -606,7 +609,7 @@ C 1 Place 1 1
             .filter(|l| !l.starts_with("X "))
             .map(|l| format!("{l}\n"))
             .collect();
-        let m = mutants(&capped, &[], "2", &[], 1, 0);
+        let m = mutants(&capped, &[], &[], 1, 0);
         assert_eq!(
             m.none,
             [

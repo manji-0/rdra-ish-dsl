@@ -1,0 +1,51 @@
+// Entities keyed by times and by a decimal with no room for a row's number before its point: the
+// traces and the property test give each row a value of its key's type.
+entity Slot "Slot" {
+  at: DateTime @pk
+  status: Enum(open, taken) @default(open)
+}
+entity Holiday "Holiday" {
+  day: Date @pk
+  note: String
+  status: Enum(kept, moved) @default(kept)
+}
+entity Shift "Shift" {
+  staff: String
+  day: Date
+  at: DateTime
+  @pk(staff, day, at)
+  status: Enum(planned, worked) @default(planned)
+}
+entity Band "Band" {
+  pct: Decimal(3, 2) @pk
+  twice: Decimal(4, 2) @derived(pct + pct)
+  status: Enum(open, done) @default(open)
+}
+entity Visit "Visit" {
+  id: Int @pk
+  status: Enum(asked, booked) @default(asked)
+}
+relate(Visit, Slot, N:1)
+
+usecase AddSlot "Offer a slot"
+creates(AddSlot, Slot)
+usecase TakeSlot "Take a slot"
+transitions(TakeSlot, Slot.status, open -> taken)
+usecase AddHoliday "Add a holiday"
+creates(AddHoliday, Holiday)
+usecase MoveHoliday "Move a holiday"
+transitions(MoveHoliday, Holiday.status, kept -> moved)
+usecase DropHoliday "Drop a holiday"
+deletes(DropHoliday, Holiday)
+usecase AddShift "Plan a shift"
+creates(AddShift, Shift)
+usecase Work "Work a shift"
+transitions(Work, Shift.status, planned -> worked)
+usecase AddBand "Open a band"
+creates(AddBand, Band)
+usecase Close "Close a band"
+transitions(Close, Band.status, open -> done)
+usecase Ask "Ask for a visit"
+creates(Ask, Visit)
+usecase Book "Book a visit"
+transitions(Book, Visit.status, asked -> booked)

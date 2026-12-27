@@ -749,6 +749,8 @@ fn the_model_port_of_additions_and_nullable_inputs_passes_its_traces() {
         "three_steps",
         "personal_data",
         "self_key",
+        "key_spellings",
+        "time_keys",
         "commit_type_entities",
     ] {
         let dir = scratch(name);

@@ -31,7 +31,8 @@ use super::actions::reads_a_mark;
 use super::ir::{
     AddedRow, Amount, Arg, ArgCheck, CallerDecl, CapabilityDecl, Ceiling, ContractDecl,
     DomainModel, EntryDecl, Expr, Field, FieldType, FnDecl, FnInput, InputType, OutKind, PortArg,
-    PortDecl, PortEntity, PortEvent, PortInput, PortMethod, PortRun, RowIds, Scalar, Track,
+    PortDecl, PortEntity, PortEvent, PortInput, PortMethod, PortRun, RowIds, Scalar, Spelling,
+    Track,
 };
 use super::snake;
 use super::{type_ident, CodegenError, Names};
@@ -134,7 +135,12 @@ pub(super) fn port(
         let first = port.entities.len() * ID_BAND + 1;
         let ids = match written_id(domain, entity, &key) {
             Ok(Some(n)) => RowIds::Written(n),
-            _ => RowIds::From(first as i64),
+            _ => {
+                let spelling = (key.column())
+                    .and_then(|c| Spelling::of(id.repr, &c.detail, first as i64))
+                    .unwrap_or(Spelling::Number);
+                RowIds::From(first as i64, spelling)
+            }
         };
         port.entities.push(PortEntity {
             entity: entity.clone(),
@@ -707,10 +713,9 @@ pub struct Traces {
     pub int_max: u8,
     /// The state cap of each cone's BFS.
     pub cap: usize,
-    /// The actions whose call takes one existing row, first: the calls an `X` row tries.
-    pub one_row: Vec<String>,
-    /// The text of an id no row of the traces has: one past the most slots of any entity.
-    pub absent_id: String,
+    /// The actions whose call takes one existing row, first: the calls an `X` row tries. Each
+    /// with an id no row of the traces has.
+    pub one_row: Vec<(String, String)>,
     /// The refused calls tried, by the kind of refusal they expect.
     pub kinds: std::collections::BTreeMap<&'static str, usize>,
     /// The refusals of the model the traces do not try.
@@ -1129,18 +1134,18 @@ fn traces_at(
             past_ceiling: untried[0].len(),
         }
     };
-    out.absent_id = (port.entities.len() * ID_BAND + 1).to_string();
-    out.one_row = port
-        .methods
-        .iter()
-        .filter(|m| {
-            ts.actions().iter().any(|a| {
-                a.name == m.action
-                    && matches!(a.params.as_slice(), [p] if p.role == ParamRole::Existing)
-            })
-        })
-        .map(|m| m.action.clone())
-        .collect();
+    let absent_id = absent_number(port);
+    let takes_one = |m: &PortMethod| {
+        let action = ts.actions().iter().find(|a| a.name == m.action)?;
+        match action.params.as_slice() {
+            [p] if p.role == ParamRole::Existing => {
+                Some((m.action.clone(), cx.absent_key(p.entity, absent_id)))
+            }
+            _ => None,
+        }
+    };
+    out.one_row = port.methods.iter().filter_map(takes_one).collect();
+    let one_row: Vec<String> = out.one_row.iter().map(|(a, _)| a.clone()).collect();
 
     let mut writer = Writer {
         cx,
@@ -1154,9 +1159,9 @@ fn traces_at(
     let mut unseeded: Vec<State> = ts.starts();
     // A call on a row that does not exist is refused in any state, complete run or not: the
     // first trace names one, once per action over one existing row.
-    let mut absent = cx.absent_refusals(port, &writer.out.one_row, &writer.out.absent_id);
+    let mut absent = cx.absent_refusals(port, &one_row, absent_id);
     // Nor is a row found by a part of its key: once per action, in the first state that has one.
-    let mut unmissed = writer.out.one_row.clone();
+    let mut unmissed = one_row;
     // Nor does a create take a key its caller gives and a row has: once per action, in the first
     // state it runs from but for that row.
     let mut untaken: Vec<&PortMethod> = port.methods.iter().collect();
@@ -1167,7 +1172,6 @@ fn traces_at(
     // The first states a call reached and another left, for the traces seeded there.
     let mut seedable: Vec<(State, ActId, Box<[u8]>, State)> = Vec::new();
     let mut seen: HashSet<State> = HashSet::new();
-    let absent_id = writer.out.absent_id.clone();
     let mut here: Option<State> = None;
     let mut called = false;
     for (i, step) in walk.steps.iter().enumerate() {
@@ -1210,7 +1214,7 @@ fn traces_at(
         let looking = !(unmissed.is_empty() && untaken.is_empty() && unsummed.is_empty());
         if let Some(state) = here.as_ref().filter(|_| looking) {
             if looked.insert(state.clone()) {
-                let missed = cx.near_misses(port, &mut unmissed, state, &absent_id);
+                let missed = cx.near_misses(port, &mut unmissed, state, absent_id);
                 let taken = cx.taken_keys(&mut untaken, state);
                 let summed = cx.sum_misses(&mut unsummed, state);
                 for refused in missed.into_iter().chain(taken).chain(summed) {
@@ -1298,11 +1302,25 @@ fn joined(args: &[String]) -> String {
 /// names a row that does not exist.
 pub(super) const ID_BAND: usize = 100;
 
+/// How the traces spell the number of a row in `field`, a column of a key over several, of an entity
+/// whose rows have the numbers from `first` on; `None` for a column that takes no number.
+pub(super) fn part_spelling(field: &Field, first: i64) -> Option<Spelling> {
+    match field.ty {
+        FieldType::Scalar(ty) => Spelling::of(ty, &field.detail, first),
+        _ => None,
+    }
+}
+
+/// The number of an id no row of the traces has: past the last entity's band.
+pub(super) fn absent_number(port: &PortDecl) -> i64 {
+    (port.entities.len() * ID_BAND + 1) as i64
+}
+
 /// The ids the traces give the rows of `entity`, in every id type the harness parses.
 fn row_ids(domain: &DomainModel, entity: &str) -> RowIds {
     (domain.port.iter().flat_map(|p| &p.entities))
         .find(|x| x.entity == entity)
-        .map_or(RowIds::From(1), |x| x.ids)
+        .map_or(RowIds::From(1, Spelling::Number), |x| x.ids)
 }
 
 /// The text of the id of the first row of the entity whose id type is `ty`.
@@ -1313,7 +1331,7 @@ fn first_id(domain: &DomainModel, ty: &str) -> String {
         .and_then(|p| p.entities.iter().find(|x| x.key.ty == ty))
         .map(|x| x.entity.clone())
         .unwrap_or_default();
-    row_ids(domain, &entity).at(0).to_string()
+    row_ids(domain, &entity).text(0)
 }
 
 struct Cx<'a> {
@@ -1444,47 +1462,44 @@ impl<'a> Cx<'a> {
         }
         let tracked =
             owner.is_some() || column_var(self.ts, &self.ts.entity(e).id, &field.wire).is_some();
-        match field.ty {
-            FieldType::Scalar(Scalar::Int | Scalar::String | Scalar::Money | Scalar::Decimal)
-                if !tracked =>
-            {
-                self.ids[e.index()].at(slot).to_string()
-            }
+        let ids = self.ids[e.index()];
+        match part_spelling(field, ids.first()) {
+            Some(spelling) if !tracked => spelling.text(ids.at(slot)),
             _ => self.concrete_rec(e, slot, field, false, state, seen),
         }
     }
 
     /// A value of `field`, a column of a key over several, that no row has, `absent` being a
     /// number none has; `None` for a type whose every value a row may have.
-    fn absent_part(field: &Field, absent: &str) -> Option<String> {
-        match field.ty {
-            FieldType::Scalar(Scalar::Int | Scalar::String | Scalar::Money | Scalar::Decimal)
-            | FieldType::Id(_) => Some(absent.to_string()),
-            _ => None,
+    fn absent_part(&self, e: EntId, field: &Field, absent: i64) -> Option<String> {
+        if let FieldType::Id(ty) = &field.ty {
+            let entity = &(self.domain.ids.iter()).find(|i| i.name == *ty)?.entity;
+            return Some(row_ids(self.domain, entity).spelling().text(absent));
         }
+        Some(part_spelling(field, self.ids[e.index()].first())?.text(absent))
     }
 
     /// The text of an id no row of entity `e` has, `absent` being a number none has.
-    fn absent_key(&self, e: EntId, absent: &str) -> String {
+    fn absent_key(&self, e: EntId, absent: i64) -> String {
         let port = self.port_entity(&self.ts.entity(e).id);
         match port.map(|p| &p.key) {
             Some(key) if key.column().is_none() => key
                 .parts
                 .iter()
                 .map(|f| {
-                    Self::absent_part(f, absent)
+                    self.absent_part(e, f, absent)
                         .unwrap_or_else(|| default_value(self.domain, &f.ty))
                 })
                 .collect::<Vec<_>>()
                 .join(","),
-            _ => absent.to_string(),
+            _ => self.ids[e.index()].spelling().text(absent),
         }
     }
 
     /// The text of the id of entity `e`'s row at `slot`.
     fn id(&self, e: EntId, slot: usize) -> String {
         match self.rename.get(e.index()) {
-            None => self.ids[e.index()].at(slot).to_string(),
+            None => self.ids[e.index()].text(slot),
             Some(names) => names
                 .get(slot)
                 .cloned()
@@ -1634,7 +1649,7 @@ impl<'a> Cx<'a> {
                     .iter()
                     .position(|p| self.ts.entity(p.entity).id == field.entity)
                     .map_or_else(
-                        || row_ids(self.domain, &field.entity).at(0).to_string(),
+                        || row_ids(self.domain, &field.entity).text(0),
                         |p| key(act.params[p].entity, usize::from(params[p])),
                     )
             })
@@ -2157,7 +2172,7 @@ impl<'a> Cx<'a> {
     /// The calls that name a row that does not exist: one per action of `one_row` whose call
     /// names no run mark and no event, with `absent` for the id of its row, refused with
     /// `NotFound`.
-    fn absent_refusals(&self, port: &PortDecl, one_row: &[String], absent: &str) -> Vec<Refused> {
+    fn absent_refusals(&self, port: &PortDecl, one_row: &[String], absent: i64) -> Vec<Refused> {
         let ts = self.ts;
         let mut out = Vec::new();
         for m in port.methods.iter().filter(|m| one_row.contains(&m.action)) {
@@ -2199,7 +2214,7 @@ impl<'a> Cx<'a> {
         port: &PortDecl,
         actions: &mut Vec<String>,
         state: &StateSlice,
-        absent: &str,
+        absent: i64,
     ) -> Vec<Refused> {
         let mut out = Vec::new();
         actions.retain(|name| {
@@ -2223,7 +2238,7 @@ impl<'a> Cx<'a> {
                 return true;
             };
             for (missed, field) in key.parts.iter().enumerate() {
-                let Some(other) = Self::absent_part(field, absent) else {
+                let Some(other) = self.absent_part(e, field, absent) else {
                     continue;
                 };
                 let id = key

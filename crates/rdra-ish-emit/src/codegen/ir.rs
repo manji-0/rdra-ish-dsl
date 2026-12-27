@@ -1742,38 +1742,118 @@ pub struct PortEntity {
     pub ids: RowIds,
 }
 
+/// How the traces spell the number of a row as a value of its key's type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Spelling {
+    /// As it is: a number or a text.
+    Number,
+    /// January 1 of the year 2000 + n.
+    Date,
+    /// The start of that day in UTC.
+    DateTime,
+    /// With this many of its digits after the point, for a decimal with no room for it before.
+    Decimal(u32),
+}
+
+impl Spelling {
+    /// For a column of type `ty` that takes the numbers from `first` on; `None` for a type that has
+    /// no value for each number.
+    pub fn of(ty: Scalar, detail: &TypeDetail, first: i64) -> Option<Self> {
+        match ty {
+            Scalar::Int | Scalar::String => Some(Self::Number),
+            Scalar::Date => Some(Self::Date),
+            Scalar::DateTime => Some(Self::DateTime),
+            Scalar::Bool => None,
+            Scalar::Money | Scalar::Decimal => {
+                // The rows in the traces are few, so the last one has as many digits as this.
+                let digits = |n: i64| n.unsigned_abs().checked_ilog10().unwrap_or(0) + 1;
+                let last = first + 9;
+                Some(match (detail.precision, detail.scale) {
+                    (Some(p), Some(s)) if s > 0 && p.saturating_sub(s) < digits(last) => {
+                        let spelled = Self::Decimal(s);
+                        if digits(last.saturating_add(spelled.offset())) <= p && s < 18 {
+                            spelled
+                        } else {
+                            Self::Number
+                        }
+                    }
+                    _ => Self::Number,
+                })
+            }
+        }
+    }
+
+    /// What it adds to a number before it writes the digits.
+    pub fn offset(self) -> i64 {
+        match self {
+            Self::Number => 0,
+            Self::Date | Self::DateTime => 2000,
+            // A digit before the point.
+            Self::Decimal(scale) => 10_i64.saturating_pow(scale),
+        }
+    }
+
+    pub fn text(self, n: i64) -> String {
+        let digits = n.saturating_add(self.offset()).to_string();
+        match self {
+            Self::Number => digits,
+            Self::Date => format!("{digits}-01-01"),
+            Self::DateTime => format!("{digits}-01-01T00:00:00Z"),
+            Self::Decimal(scale) => {
+                let (whole, fraction) = digits.split_at(digits.len() - scale as usize);
+                format!("{whole}.{fraction}")
+            }
+        }
+    }
+}
+
 /// The ids the traces give the rows of one entity. For a key over several columns, the numbers
-/// of a column the transition system does not track.
+/// of a column the transition system does not track, which each column spells by its type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RowIds {
     /// This number for the row in slot 0, and the next ones for the others.
-    From(i64),
+    From(i64, Spelling),
     /// The number the model writes to the key of each row: `sets(Open, Ledger.id == 1)`.
     Written(i64),
 }
 
 impl RowIds {
-    /// The id of the row in slot 0.
+    /// The number of the row in slot 0.
     pub fn first(self) -> i64 {
         match self {
-            Self::From(n) | Self::Written(n) => n,
+            Self::From(n, _) | Self::Written(n) => n,
         }
     }
 
-    /// The id of the row at `slot`.
+    /// The number of the row at `slot`.
     pub fn at(self, slot: usize) -> i64 {
         match self {
-            Self::From(n) => n + slot as i64,
+            Self::From(n, _) => n + slot as i64,
             Self::Written(n) => n,
         }
     }
 
+    pub fn spelling(self) -> Spelling {
+        match self {
+            Self::From(_, spelling) => spelling,
+            Self::Written(_) => Spelling::Number,
+        }
+    }
+
+    /// The id of the row at `slot`.
+    pub fn text(self, slot: usize) -> String {
+        self.spelling().text(self.at(slot))
+    }
+
     /// The slot `id` names, of the first `slots`.
     pub fn slot(self, id: &str, slots: usize) -> Option<usize> {
+        if self.spelling() != Spelling::Number {
+            return (0..slots).find(|slot| self.text(*slot) == id);
+        }
         let n: i64 = id.parse().ok()?;
         let slot = usize::try_from(n - self.first()).ok()?;
         let named = match self {
-            Self::From(_) => slot < slots,
+            Self::From(..) => slot < slots,
             Self::Written(_) => slot == 0,
         };
         named.then_some(slot)

@@ -535,7 +535,7 @@ impl<'a> Trace<'a> {
                 continue;
             };
             for s in slots {
-                names[e.index()][*s] = Some(self.port.entities[k].ids.at(*s).to_string());
+                names[e.index()][*s] = Some(self.port.entities[k].ids.text(*s));
             }
         }
         let starts = match self.starts(&ts, &mut cx, &names, &seed_lines, seed_bounds) {
@@ -1590,7 +1590,7 @@ fn referenced(ts: &TransitionSystem, names: &Names, s: &StateSlice, ids: &[RowId
             let Some(p) = ts.var(v).domain.slot(s.get(ts, v, slot)) else {
                 continue;
             };
-            let id = ids[parent.index()].at(usize::from(p)).to_string();
+            let id = ids[parent.index()].text(usize::from(p));
             let at = &mut out[parent.index()];
             if at[usize::from(p)].is_none() && !at.contains(&Some(id.clone())) {
                 at[usize::from(p)] = Some(id);

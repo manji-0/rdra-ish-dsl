@@ -8,10 +8,10 @@
 
 use rdra_ish_core::lifecycle::Bounds;
 
-use super::conformance::{ID_BAND, TRACES_FORMAT};
+use super::conformance::{absent_number, part_spelling, TRACES_FORMAT};
 use super::ir::{
     Assigned, DomainModel, Field, FieldType, InputType, MarkDecl, OutKind, PortArg, PortDecl,
-    PortEntity, PortInput, PortMethod, Scalar, Track, SENSITIVE,
+    PortEntity, PortInput, PortMethod, Scalar, Spelling, Track, SENSITIVE,
 };
 use super::{conformance, function_name, string_literal, writes, Lang};
 
@@ -64,7 +64,7 @@ pub fn generate(domain: &DomainModel, module: &str, replay: &str) -> Result<Pbt,
     out.push_str(&format!(
         "const FORMAT = {};\n\n/** An id no row has: past the last entity's band. */\nconst ABSENT = {};\n\n/** The command that replays a counterexample on stdin through the model, to tell a wrong service from a wrong core. */\nconst REPLAY = {};\n\n",
         string_literal(TRACES_FORMAT),
-        absent_id(port),
+        absent_number(port),
         string_literal(replay)
     ));
     out.push_str(PRELUDE);
@@ -124,21 +124,28 @@ if ($report.failure === null) {{
 
 /// The values a column of a key over several takes in generated calls.
 pub(super) enum PartValues {
-    /// The numbers of the slots, the first one's after this one: the ids of an entity's rows, or,
-    /// for a number or a text the model does not track, the value the traces give a row's slot.
-    Slots(i64),
+    /// The numbers of the slots, the first one's after this one, each spelled so: the ids of an
+    /// entity's rows, or, for a column the model does not track, the value the traces give a row's
+    /// slot.
+    Slots(i64, Spelling),
     /// Every value of the column, as the traces spell them.
     Values(Vec<String>),
 }
 
-/// The values of each column of the key `id_ty`; `None` for the id of a one-column key.
+/// The values of each column of the key `id_ty`; `None` for the id of a one-column key whose ids
+/// are the numbers of its rows.
 pub(super) fn key_parts(
     domain: &DomainModel,
     port: &PortDecl,
     id_ty: &str,
 ) -> Option<Vec<PartValues>> {
     let (k, _) = entity_of(domain, port, id_ty);
-    let parts = domain.id_parts(id_ty)?;
+    let ids = port.entities[k].ids;
+    let Some(parts) = domain.id_parts(id_ty) else {
+        let spelling = ids.spelling();
+        return (spelling != Spelling::Number)
+            .then(|| vec![PartValues::Slots(ids.first() - 1, spelling)]);
+    };
     Some(
         parts
             .iter()
@@ -155,26 +162,29 @@ fn part_values(domain: &DomainModel, port: &PortDecl, k: usize, field: &Field) -
         .iter()
         .any(|(c, _)| c.wire == field.wire);
     match &field.ty {
-        FieldType::Id(name) => PartValues::Slots(band(domain, port, name)),
-        FieldType::Scalar(Scalar::Int | Scalar::String | Scalar::Money | Scalar::Decimal)
-            if !tracked =>
-        {
-            PartValues::Slots(port.entities[k].ids.first() - 1)
+        FieldType::Id(name) => {
+            let ids = port.entities[entity_of(domain, port, name).0].ids;
+            PartValues::Slots(ids.first() - 1, ids.spelling())
         }
-        ty => PartValues::Values(scalar_values(domain, ty)),
+        ty => match part_spelling(field, port.entities[k].ids.first()) {
+            Some(spelling) if !tracked => {
+                PartValues::Slots(port.entities[k].ids.first() - 1, spelling)
+            }
+            _ => PartValues::Values(scalar_values(domain, ty)),
+        },
     }
 }
 
 /// An id no row has under a key whose columns take `parts`: a number no row has in each column
 /// that takes one, or `None` where none does.
 pub(super) fn absent_key(port: &PortDecl, parts: &[PartValues]) -> Option<String> {
-    if !parts.iter().any(|p| matches!(p, PartValues::Slots(_))) {
+    if !parts.iter().any(|p| matches!(p, PartValues::Slots(..))) {
         return None;
     }
     let texts: Vec<String> = parts
         .iter()
         .map(|p| match p {
-            PartValues::Slots(_) => absent_id(port).to_string(),
+            PartValues::Slots(_, spelling) => spelling.text(absent_number(port)),
             PartValues::Values(values) => values.first().cloned().unwrap_or_default(),
         })
         .collect();
@@ -184,11 +194,6 @@ pub(super) fn absent_key(port: &PortDecl, parts: &[PartValues]) -> Option<String
 /// The number before the id of the first row of the entity whose id type is `id_ty`.
 pub(super) fn band(domain: &DomainModel, port: &PortDecl, id_ty: &str) -> i64 {
     port.entities[entity_of(domain, port, id_ty).0].ids.first() - 1
-}
-
-/// The number of an id no row has: past the last entity's band.
-pub(super) fn absent_id(port: &PortDecl) -> usize {
-    port.entities.len() * ID_BAND + 1
 }
 
 /// The values of the input `input` of `action` that gives a column of a created row's key over
@@ -1114,7 +1119,17 @@ fn id_domain(domain: &DomainModel, port: &PortDecl, id_ty: &str, absent: bool) -
 /// The values of one column of a key over several.
 fn part_domain(values: &PartValues) -> String {
     match values {
-        PartValues::Slots(band) => format!("$slots({band}, k)"),
+        PartValues::Slots(band, spelling) => {
+            let slots = format!("$slots({}, k)", band + spelling.offset());
+            match spelling {
+                Spelling::Number => slots,
+                Spelling::Date => format!("{slots}.map((n) => `${{n}}-01-01`)"),
+                Spelling::DateTime => format!("{slots}.map((n) => `${{n}}-01-01T00:00:00Z`)"),
+                Spelling::Decimal(scale) => format!(
+                    "{slots}.map((n) => `${{n.slice(0, -{scale})}}.${{n.slice(-{scale})}}`)"
+                ),
+            }
+        }
         PartValues::Values(values) => {
             let quoted: Vec<String> = values.iter().map(|v| string_literal(v)).collect();
             format!("[{}]", quoted.join(", "))

@@ -9,13 +9,12 @@
 //! service to the case. rapid is a test-only dependency: the domain package imports nothing
 //! new, and is the same with and without `--pbt`.
 
-use super::conformance::TRACES_FORMAT;
+use super::conformance::{absent_number, TRACES_FORMAT};
 use super::go::{from_row, key_of, local};
-use super::ir::{DomainModel, FieldType, InputType, PortArg, PortDecl, PortMethod};
+use super::ir::{DomainModel, FieldType, InputType, PortArg, PortDecl, PortMethod, Spelling};
 use super::ts_pbt::{
-    absent_id, absent_key, band, composite_entities, created_entity, entity_of, every_column,
-    input_values, key_input, key_parts, list_entity, mark_decl, scalar_values, unsupported,
-    PartValues, Pbt,
+    absent_key, band, composite_entities, created_entity, entity_of, every_column, input_values,
+    key_input, key_parts, list_entity, mark_decl, scalar_values, unsupported, PartValues, Pbt,
 };
 use super::{go_port, string_literal, type_ident, writes};
 
@@ -138,7 +137,7 @@ fn print(
     out.push_str(&format!(
         "const (\n\tpbtFormat = {}\n\t// pbtAbsent is an id no row has: past the last entity's band.\n\tpbtAbsent = {}\n\t// pbtReplay is the command that replays a counterexample on stdin through the model, to tell\n\t// a wrong service from a wrong core.\n\tpbtReplay = {}\n)\n\n",
         string_literal(TRACES_FORMAT),
-        absent_id(port),
+        absent_number(port),
         string_literal(replay)
     ));
     print_model(domain, port, &skip, &mut out);
@@ -286,11 +285,12 @@ fn print_model(
     // The entry points: the harness drives none, and the model runs none.
     for c in &port.contracts {
         for e in &c.entries {
-            let by = c.caller.iter().map(|caller| format!("_ {}", caller.name));
+            let first = std::iter::once("_ context.Context".to_string())
+                .chain(c.caller.iter().map(|caller| format!("_ {}", caller.name)));
             out.push_str(&format!(
                 "// {0} is an entry point the harness does not drive.\nfunc (pbtM *ModelPort) {0}({1}) error {{\n\treturn ErrUnimplemented\n}}\n\n",
                 go_port::entry_name(&e.name),
-                by.chain(go_port::entry_params(e)).collect::<Vec<_>>().join(", ")
+                first.chain(go_port::entry_params(e)).collect::<Vec<_>>().join(", ")
             ));
         }
     }
@@ -623,7 +623,18 @@ fn id_domain(domain: &DomainModel, port: &PortDecl, id_ty: &str, absent: bool) -
 /// The values of one column of a key over several.
 fn part_domain(values: &PartValues) -> String {
     match values {
-        PartValues::Slots(band) => format!("pbtIds({band}, k, false)"),
+        PartValues::Slots(band, spelling) => {
+            let slots = format!("pbtIds({}, k, false)", band + spelling.offset());
+            let text = match spelling {
+                Spelling::Number => return slots,
+                Spelling::Date => "n + \"-01-01\"".to_string(),
+                Spelling::DateTime => "n + \"-01-01T00:00:00Z\"".to_string(),
+                Spelling::Decimal(scale) => {
+                    format!("n[:len(n)-{scale}] + \".\" + n[len(n)-{scale}:]")
+                }
+            };
+            format!("pbtSpelled({slots}, func(n string) string {{ return {text} }})")
+        }
         PartValues::Values(values) => string_list(values),
     }
 }
@@ -731,6 +742,15 @@ func pbtIds(band, slots int, absent bool) []string {
 	}
 	if absent {
 		out = append(out, strconv.Itoa(pbtAbsent))
+	}
+	return out
+}
+
+// pbtSpelled is ids, each in the text that spell gives it.
+func pbtSpelled(ids []string, spell func(string) string) []string {
+	out := make([]string, 0, len(ids)+1)
+	for _, id := range ids {
+		out = append(out, spell(id))
 	}
 	return out
 }

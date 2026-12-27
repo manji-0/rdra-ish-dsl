@@ -29,7 +29,7 @@ use output::text_slashed;
 mod tools;
 use tools::{found_or_skip, tools, CODEGEN};
 
-const MODELS: [&str; 14] = [
+const MODELS: [&str; 15] = [
     "skeletons/shop",
     "composite_key",
     "nullable_enum_bool",
@@ -44,6 +44,7 @@ const MODELS: [&str; 14] = [
     "own_names",
     "store_values",
     "key_texts",
+    "time_keys",
 ];
 
 const TS: &str = r#"
@@ -419,10 +420,7 @@ fn sqlc_passes_as_written(dialect: &str) {
         assert!(!said.contains("run `sqlc generate`"), "{said}");
         run(&dir, "go", &["vet", "./src/go/domain", "./src/go/svc/..."]);
         assert_eq!(run(&dir, "gofmt", &["-l", "."]), "");
-        // Those traces name rows by numbers, which are no times.
-        if model != "key_spellings" {
-            check(&dir, 1);
-        }
+        check(&dir, 1);
 
         let (program, expected) = match (model, dialect) {
             ("skeletons/shop", _) => {
