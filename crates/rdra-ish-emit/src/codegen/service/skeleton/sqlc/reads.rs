@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::super::super::ir::{Field, Scalar};
 use super::super::super::super::{go, type_ident};
+use super::super::super::reads_check::{Answer, Called};
 use super::super::super::Service;
 use super::super::database::title;
 use super::super::{d, GO_DB};
@@ -46,11 +47,17 @@ struct Reads<'a> {
     taken: BTreeSet<String>,
     shown: bool,
     out: String,
+    called: Vec<Called>,
 }
 
 impl Sqlc<'_> {
-    /// `reads.go`, but for its first lines: see [`Self::reads_file`].
-    pub(in super::super) fn reads(&self, service: &Service<'_>, reads: &[DeclaredRead]) -> String {
+    /// `reads.go`, but for its first lines: see [`Self::reads_file`]. And how each function is
+    /// called.
+    pub(in super::super) fn reads(
+        &self,
+        service: &Service<'_>,
+        reads: &[DeclaredRead],
+    ) -> (String, Vec<Called>) {
         let actions = service.actions.iter().flat_map(|a| {
             let name = a.method.name.clone();
             [format!("{name}Action"), name]
@@ -68,6 +75,7 @@ impl Sqlc<'_> {
                 .collect(),
             shown: false,
             out: String::new(),
+            called: Vec::new(),
         };
         for read in reads {
             printer.read(read);
@@ -75,7 +83,7 @@ impl Sqlc<'_> {
         if printer.shown {
             printer.out.push_str(super::SHOWN);
         }
-        printer.out
+        (printer.out, printer.called)
     }
 
     pub(in super::super) fn reads_file(&self, reads: &str) -> String {
@@ -248,6 +256,36 @@ impl Reads<'_> {
             name
         });
 
+        let params = (first.params.iter())
+            .map(|p| {
+                let field = matches!(p.ty, ValueType::Column { .. });
+                let field = field.then(|| self.field(&p.ty, false));
+                (given[p.name.as_str()].clone(), field)
+            })
+            .collect();
+        let mut names = BTreeSet::new();
+        self.called.push(Called {
+            fun: base.clone(),
+            query: query.clone(),
+            given: params,
+            after: cursor_ty.clone().map(|ty| (after.clone(), ty)),
+            answer: Answer::of(
+                read,
+                self.sqlc.go.domain,
+                |entity, column, name, nullable| {
+                    let f = Field {
+                        nullable,
+                        ..self.sqlc.column(entity, column).0.clone()
+                    };
+                    let name = match read.whole {
+                        true => f.pascal.clone(),
+                        false => claimed(&mut names, type_ident(name)),
+                    };
+                    (name, f)
+                },
+            ),
+        });
+
         let returned = match first.result.iter().find_map(|r| match &r.ty {
             ValueType::Sum { entity, column } => Some((entity, column)),
             _ => None,
@@ -318,6 +356,7 @@ impl Reads<'_> {
                         let (before, call) =
                             self.sqlc.call(&on, first, &values(first), "nil, ", "\t");
                         let (mapper, row) = self.row(read, &base);
+                        self.called.last_mut().expect("this read").returns(&row);
                         let body = format!("{before}\treturn many({mapper})({call})\n");
                         (doc, format!("[]{row}"), body)
                     }
@@ -325,6 +364,7 @@ impl Reads<'_> {
                         let calls = [&read.statements[0], &read.statements[1]]
                             .map(|q| self.sqlc.call("q", q, &values(q), "page, ", "\t\t"));
                         let (mapper, row) = self.row(read, &base);
+                        self.called.last_mut().expect("this read").returns(&row);
                         let page = claimed(&mut self.taken, format!("{base}Page"));
                         let member = |doc: String, name: &str, ty: String| Member {
                             doc,

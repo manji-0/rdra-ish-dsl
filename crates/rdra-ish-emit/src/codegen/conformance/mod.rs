@@ -524,6 +524,12 @@ pub(crate) const STORES_REPORT: &str = "rdra-ish conformance: the store check fa
 /// What it prints when it found none (`check --code=run` reads the line).
 pub const STORES_OK: &str = "rdra-ish stores: ok";
 
+/// What the conformance test prints before the first fault of the declared reads.
+pub(crate) const READS_REPORT: &str = "rdra-ish conformance: the read check fails, first at: ";
+
+/// What it prints when it found none, with how many it called: `2 of 3`.
+pub const READS_OK: &str = "rdra-ish reads: ok, ";
+
 /// What a store check's line holds where a store is not written yet: such a check is not one
 /// of a finished store, so it fails nothing.
 pub(crate) const STORES_UNWRITTEN: &str = "not implemented";

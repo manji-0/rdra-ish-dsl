@@ -11,6 +11,8 @@ mod sqlc;
 mod sqlx;
 mod statements;
 
+pub(super) use statements::test_table;
+
 use std::collections::BTreeSet;
 
 pub use self::sqlc::TYPES as SQLC_TYPES;
@@ -19,6 +21,7 @@ pub use self::sqlx::SQL_HEADER;
 use super::super::go;
 use super::super::ir::DomainModel;
 use super::super::{one_line, rust as rs, snake, string_literal, ts, Lang};
+use super::reads_check::Called;
 use super::{name, ActionPlan, EntityStore, Member, Service};
 use crate::sql::{DeclaredRead, Dialect, StoreTables, TypedQuery, Wire};
 
@@ -140,7 +143,7 @@ pub fn skeletons(lang: Lang, domain: &DomainModel, binding: &SkeletonBinding) ->
             let (stores, sql) = rust.sqlx_stores(&service, tables);
             files.out.extend(sql);
             if !declared.is_empty() {
-                let (text, sql) = rust.sqlx_reads(&service, tables.dialect, declared);
+                let (text, sql, _) = rust.sqlx_reads(&service, tables.dialect, declared);
                 files.out.extend(sql);
                 reads = Some(text);
             }
@@ -156,6 +159,7 @@ pub fn skeletons(lang: Lang, domain: &DomainModel, binding: &SkeletonBinding) ->
                 stores,
                 reads: read,
                 database,
+                ..
             } = go.sqlc(&service, tables, declared, &about);
             files.out.extend(sources);
             reads = read;
@@ -166,7 +170,7 @@ pub fn skeletons(lang: Lang, domain: &DomainModel, binding: &SkeletonBinding) ->
             let (stores, sql) = ts.reylo_stores(&service, tables);
             files.out.extend(sql);
             if !declared.is_empty() {
-                let (text, sql) = ts.reylo_reads(&service, tables.dialect, declared);
+                let (text, sql, _) = ts.reylo_reads(&service, tables.dialect, declared);
                 files.out.extend(sql);
                 reads = Some(text);
             }
@@ -215,6 +219,37 @@ pub fn skeletons(lang: Lang, domain: &DomainModel, binding: &SkeletonBinding) ->
     }
     files.out
 }
+
+/// How each function of `reads.*` is called: none where nothing generates it.
+pub(super) fn called<'b>(domain: &DomainModel, stores: &'b Stores) -> Option<ReadsCalled<'b>> {
+    let service = super::service(domain)?;
+    let binding = &SkeletonBinding::default();
+    let (tables, declared, called) = match stores {
+        Stores::ByHand | Stores::Memory | Stores::Database(_) => return None,
+        Stores::Sqlx(tables, declared) => {
+            let rust = Rust { domain, binding };
+            let (_, _, called) = rust.sqlx_reads(&service, tables.dialect, declared);
+            (tables, declared, called)
+        }
+        Stores::Sqlc(tables, declared) => {
+            let go = Go { domain, binding };
+            (
+                tables,
+                declared,
+                go.sqlc(&service, tables, declared, "").called,
+            )
+        }
+        Stores::Reylo(tables, declared) => {
+            let ts = TypeScript { domain, binding };
+            let (_, _, called) = ts.reylo_reads(&service, tables.dialect, declared);
+            (tables, declared, called)
+        }
+    };
+    (!declared.is_empty()).then_some((tables, declared, called))
+}
+
+/// The tables, the declared reads, and the function of each.
+pub(super) type ReadsCalled<'b> = (&'b StoreTables, &'b [DeclaredRead], Vec<Called>);
 
 /// The stores that are written by hand: each one's module with its entity, `None` for the run
 /// marks' and events'.
@@ -383,6 +418,11 @@ const VAL_OPEN: char = '\u{3}';
 /// `name`, a name of the generated code: [`resolve`] qualifies or imports it.
 fn d(name: &str) -> String {
     format!("{OPEN}{name}{CLOSE}")
+}
+
+/// The name that [`d`] marked, if it did.
+pub(super) fn unmarked(name: &str) -> Option<&str> {
+    name.strip_prefix(OPEN)?.strip_suffix(CLOSE)
 }
 
 /// `name`, a value exported by the generated code (such as a companion with `parse`): imported

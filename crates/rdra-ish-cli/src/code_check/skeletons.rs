@@ -11,7 +11,7 @@ use anyhow::{bail, Context, Result};
 use rdra_ish_core::project::{CodeTarget, Manifest, StoreKind};
 use rdra_ish_emit::codegen::dto::{DtoBinding, GO_VERSION};
 use rdra_ish_emit::codegen::skeleton::{
-    skeletons, unwritten_mark, Skeleton, SkeletonBinding, HEADER, SQL_HEADER,
+    skeletons, unwritten_mark, Skeleton, SkeletonBinding, Stores, HEADER, SQL_HEADER,
 };
 use rdra_ish_emit::codegen::Lang;
 
@@ -124,6 +124,21 @@ pub(super) fn test_db(t: &Target<'_>) -> Option<String> {
             Some(format!("{db}::test_port().0"))
         }
     }
+}
+
+/// The generated reads, for the probe's check of them: their module as [`test_db`] names its own.
+pub(super) fn reads(t: &Target<'_>, probe_dir: &Path) -> Option<(String, Stores)> {
+    let dir = normalize(&t.path(t.target.skeletons.as_ref()?));
+    let module = match (t.name, &t.generated.stores) {
+        (_, Stores::ByHand | Stores::Memory | Stores::Database(_)) => return None,
+        ("ts", _) => super::ts::specifier(probe_dir, &dir.join("reads.ts")),
+        ("go", _) => qualifier(&go_import(&dir)?),
+        _ => {
+            let (krate, src) = crate_of(&dir)?;
+            rust_module(&krate, &src, &dir.join("reads.rs"))?
+        }
+    };
+    Some((module, t.generated.stores.clone()))
 }
 
 /// The nearest go.mod to `dir`: its directory and text.

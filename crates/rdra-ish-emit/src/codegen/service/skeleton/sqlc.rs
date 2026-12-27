@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::super::ir::{Field, FieldType, Scalar};
 use super::super::super::string_literal;
+use super::super::reads_check::Called;
 use super::super::Service;
 use super::database::{id_columns, scalar_of};
 use super::sqlx::{laid_out, SQL_HEADER};
@@ -34,6 +35,8 @@ pub(super) struct Files {
     pub stores: String,
     pub reads: Option<String>,
     pub database: String,
+    /// How each function of `reads` is called.
+    pub called: Vec<Called>,
 }
 
 impl Go<'_> {
@@ -71,12 +74,13 @@ impl Go<'_> {
         let sqlc = Sqlc::new(self, tables, service, &all);
         let mut sources = sqlc.sources(service, &of_stores, &of_reads);
         sources.extend(sqlc.redacted(&all));
-        let reads = sqlc.reads(service, &declared);
+        let (reads, called) = sqlc.reads(service, &declared);
         Files {
             sources,
             stores: sqlc.stores(service, &stores, &runs, &reads),
             reads: (!declared.is_empty()).then(|| sqlc.reads_file(&reads)),
             database: sqlc.database(service.port.harness, about),
+            called,
         }
     }
 }

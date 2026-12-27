@@ -3,13 +3,16 @@
 
 use std::collections::BTreeSet;
 
+use super::at_most_one::Unique;
 use super::stores::StoreColumn;
 use super::{
-    ident, live_condition, string, Cardinality, Dialect, QueryBuilder, QueryParam, ResultColumn,
-    Script, Source, TypedQuery, ValueType, Wire,
+    ident, is_live, live_condition, string, Cardinality, Dialect, QueryBuilder, QueryParam,
+    ResultColumn, Script, Source, TypedQuery, ValueType, Wire,
 };
 use crate::codegen::snake;
-use rdra_ish_core::model::{Aggregate, Entity, EntityKey, OrderKey, Page, Query, SemanticModel};
+use rdra_ish_core::model::{
+    Aggregate, Entity, EntityCondition, EntityKey, OrderKey, Page, Query, SemanticModel,
+};
 
 /// Every read `model` declares, in its order. A read that pages by a cursor is two statements,
 /// `<name>_first` and `<name>_after`, so that a parameter is null only where the last row holds a
@@ -36,6 +39,25 @@ pub struct DeclaredRead {
     pub asked: usize,
     /// The columns of the cursor, in the order of the sort.
     pub cursor: Vec<CursorColumn>,
+    /// What it asks for, for a check that knows the answer without the statements.
+    pub(crate) asks: Asks,
+}
+
+/// The rows a read is of, as the model says it.
+#[derive(Clone, Debug)]
+pub(crate) struct Asks {
+    /// The columns a call gives a value of.
+    pub equal: Vec<String>,
+    /// What holds of every row: the `.where`, and that it is not deleted.
+    pub fixed: Vec<EntityCondition>,
+    /// The column between two values.
+    pub range: Option<String>,
+    pub order: Vec<OrderKey>,
+    pub page: Option<Page>,
+    pub aggregate: Option<Aggregate>,
+    pub key: Vec<String>,
+    /// What the rows may not share beside the key.
+    pub uniques: Vec<Unique>,
 }
 
 #[derive(Clone, Debug)]
@@ -180,9 +202,25 @@ impl Script<'_> {
                 whole: query.aggregate.is_none() && query.selected(self.model).is_empty(),
                 asked,
                 cursor,
+                asks: self.asks(query),
             }
         });
         named.collect()
+    }
+
+    fn asks(&self, query: &Query) -> Asks {
+        let entity = &self.model.entities[query.entity];
+        let live = (entity.columns.iter().find(|c| c.is_soft_delete)).and_then(is_live);
+        Asks {
+            equal: query.lookup(self.model).0,
+            fixed: query.fixed.iter().cloned().chain(live).collect(),
+            range: query.range.clone(),
+            order: query.sort(self.model),
+            page: query.page,
+            aggregate: query.aggregate.clone(),
+            key: entity.primary_key.clone(),
+            uniques: self.uniques(query.entity),
+        }
     }
 
     /// The result column that holds `column` of the sort, which is added where there is none.

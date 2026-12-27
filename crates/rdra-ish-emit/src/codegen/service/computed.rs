@@ -4,11 +4,12 @@
 //! to the scale of its column, half a unit away from zero.
 
 use std::cell::RefCell;
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 use rdra_ish_core::model::{
     ArithExpr, ArithOperand, CheckExpr, CmpOpModel, CmpRhs, ComparisonProp, DerivedExpr,
-    EffectValue,
+    EffectValue, EntityCondition,
 };
 use rdra_ish_syntax::ast::ArithOp;
 
@@ -17,7 +18,7 @@ use super::EntityStore;
 use crate::sql::{columns_read, MOST_DERIVED_DIGITS};
 
 /// How the traces spell a null.
-const NULL: &str = "~";
+pub(super) const NULL: &str = "~";
 
 /// Puts into `row`, one text per column, the value of every column a database computes. `None`
 /// where a column does not hold its value: it has too many digits before the point, or after it
@@ -93,6 +94,58 @@ pub(super) fn compared<'a>(entity: &'a EntityStore<'_>) -> Vec<&'a Field> {
     (columns.iter())
         .filter(|c| !entity.update || !of_key.contains(&c.wire.as_str()))
         .collect()
+}
+
+/// The columns that say what `column` holds: itself, or what its expression reads.
+pub(super) fn sources(columns: &[Field], column: usize) -> Vec<usize> {
+    let Some(expr) = (columns[column].derived.as_ref()).filter(|e| reads_no_clock(e)) else {
+        return vec![column];
+    };
+    (columns_read(expr).iter())
+        .filter_map(|name| columns.iter().position(|c| c.wire == *name))
+        .flat_map(|of| sources(columns, of))
+        .collect()
+}
+
+/// Whether the row, with its computed values, meets `condition` as a rule reads it: a null operand
+/// satisfies `!=` and nothing else.
+pub(super) fn meets(
+    domain: &DomainModel,
+    columns: &[Field],
+    texts: &[String],
+    condition: &EntityCondition,
+) -> bool {
+    let row = Row {
+        domain,
+        columns,
+        texts,
+        derived: RefCell::default(),
+    };
+    let comparison = match condition {
+        EntityCondition::Comparison(prop) => prop.clone(),
+        EntityCondition::Equals { column, value } => ComparisonProp {
+            lhs_column: column.clone(),
+            op: CmpOpModel::Eq,
+            rhs: CmpRhs::Value(value.clone()),
+        },
+    };
+    let none = matches!(comparison.op, CmpOpModel::Ne | CmpOpModel::NotIn);
+    row.comparison(&comparison).unwrap_or(none)
+}
+
+/// The order of two decimal numbers.
+pub(super) fn compare_numbers(a: &str, b: &str) -> Ordering {
+    let [a, b] = [a, b].map(|text| Number::parse(text).expect("a number"));
+    a.partial_cmp(&b).expect("numbers have an order")
+}
+
+/// The sum of decimal numbers, with no zero at the end of its fraction.
+pub(super) fn sum<'a>(numbers: impl Iterator<Item = &'a str>) -> String {
+    let sum = numbers.fold(Number::whole(0), |sum, text| {
+        sum.calculate(ArithOp::Add, Number::parse(text).expect("a number"))
+    });
+    sum.stored(None, None)
+        .expect("the sum of a few sample amounts")
 }
 
 /// Whether a database can compute `expr`: `now` is no value of the row.
@@ -210,12 +263,12 @@ impl Number {
 
 impl PartialEq for Number {
     fn eq(&self, other: &Self) -> bool {
-        self.partial_cmp(other) == Some(std::cmp::Ordering::Equal)
+        self.partial_cmp(other) == Some(Ordering::Equal)
     }
 }
 
 impl PartialOrd for Number {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         let (a, b, _) = self.aligned(*other);
         a.partial_cmp(&b)
     }

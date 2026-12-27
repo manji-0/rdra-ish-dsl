@@ -48,6 +48,10 @@
   [`reylo`](https://reylo.dev), with the types a development database gives them. `check --code` reports the
   statements it refuses as `CodeSqlUntyped`
   ([Generated stores](docs/cli-reference.md#generated-stores)). Experimental, as `stores` is.
+- `check --code=run` calls the functions of the declared reads (`reads.rs`, `reads.go`, `reads.ts`) in the test
+  database, on rows made for each, and compares the answers with the model's: conditions, sort, pages,
+  counts and sums, and rows that are deleted or of another tenant
+  ([Generated stores](docs/cli-reference.md#generated-stores)).
 - `holds(NotFollowing, Follow).none(Follow).same(follower_id, followee_id)`: no other row of the
   entity holds the same values in these columns. It is the guard of `@unique(follower_id,
   followee_id)`, which no condition could state when both keys name one entity. `.has` and the

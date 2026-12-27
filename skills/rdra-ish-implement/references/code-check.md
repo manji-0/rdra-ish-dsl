@@ -91,6 +91,7 @@ FAIL: code: 1 error(s) at --code=build
 | `CodeSqlcStale` | With `stores = "sqlc"`, the Go code in `sqlcgen` is not of the generated statements | Run `sqlc generate` in the directory of `skeletons`; delete a file reported as left over |
 | `CodeSqlUntyped` | With `stores = "reylo"`, the development database lacks a table or a column of a statement, or is out of reach | Bring it up to date with `export --kind sql` and the files of `sql/schema` |
 | `CodeConformance` with `the store check fails` | `run`: a store of `skeletons`, tried by itself, lost or changed a row | Fix the method of the store the line names |
+| `CodeConformance` with `the read check fails` | `run`: a declared read returned other rows than the model gives, or in another order; the line names the call | Where the statement is as generated, report it as a bug of rdra-ish; else restore it with `codegen model --code` |
 | `CodeUnimplemented` | `run`: calls reached the unimplemented port, so their traces stopped; a warning, an error with `--deny-incomplete` | Implement the use cases it names in place of the stand-in |
 
 ## The obligation ledger

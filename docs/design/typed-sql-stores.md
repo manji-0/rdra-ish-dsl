@@ -495,11 +495,12 @@ How `check --code` verifies each stage:
 - **SQLite `Decimal` / `Money` precision**: SQLite stores numeric values with dynamic affinity;
   native typed bindings must keep `Money` / `Decimal` as text (or fixed-scale integer) to avoid
   IEEE-754 rounding drift between `domain` and the database.
-- **Read-side conformance testing**: Conformance traces (`conform`) today exercise Write actions
-  and compare `StoreSnapshot`. Testing generated `reads(...)` implementations needs a companion
-  probe (`checkReads`) that seeds rows through `TestDb`, runs each generated reader (including
-  first-page and cursor-next-page boundaries, soft-delete filtering, and empty-table `SUM`
-  nullability), and compares against an in-memory reference evaluator of `Query`.
+- **Read-side conformance testing** (done): the conformance traces exercise the writes. `checkReads`
+  in the probe calls each generated reader on rows made for it: first and later pages, the edges of
+  a range, deleted rows, other tenants, nulls and ties, and no rows at all. The generator evaluates
+  the read itself, in `codegen/service/reads_check.rs`, and prints the rows and the answers, so no
+  language needs an evaluator of its own and the services gain no code. A test breaks the
+  statements and shows that the probe fails.
 - **`sqlc` and `LOCK TABLE` / `pg_sequence_last_value`**: `sqlc` 1.32.0 generates code for
   `LOCK TABLE`, `FOR NO KEY UPDATE`, and `pg_sequence_last_value` in a query file. An uncast
   parameter of `setval` or `GREATEST` becomes `any`, so those need a cast. CI should pin the
@@ -524,8 +525,8 @@ How `check --code` verifies each stage:
     `stores_sql.ts` / `reads_sql.ts` with `--runExternalCode` support in `code_check/ts.rs`
     (plus evaluate `rdra-ish content-mapper`), and emit `db_types.ts` + `stores_kysely.ts` /
     `reads_kysely.ts` for Kysely users.
-- **Phase 3 — Read-query probe (`checkReads`) and documentation**
-  - Add in-memory reference evaluation of `Query` in the test harness so `check --code=run`
+- **Phase 3 — Read-query probe (`checkReads`) and documentation (done)**
+  - Evaluate `Query` at generation time, so that `check --code=run`
     verifies generated `reads(...)` implementations (filters, ranges, cursor/offset pagination,
     projections, aggregates, and soft-delete exclusion) alongside Write stores.
   - Update `docs/codegen.md`, `docs/cli-reference.md`, and `docs/design/codegen-skeletons.md`
