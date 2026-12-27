@@ -575,7 +575,8 @@ only where the implementation is chosen at run time.
 | The service holds a connection pool | the pool itself (`PgPool`), not an `Arc` of it | A clone of [sqlx's `Pool`](https://docs.rs/sqlx/latest/sqlx/struct.Pool.html) is another handle to the same pool |
 | A function needs the database | `&Database` (`&mut Database` without `async`) | It does not need to own it |
 | A spawned task needs the generated in-memory `Database` of `async = true` | a `clone()`, moved into the task | The clones hold the same rows |
-| The generated stores over PostgreSQL or SQLite | one `Database` per worker | `begin` takes `&mut self`: one connection runs one transaction |
+| The generated stores of `"postgres"` or `"sqlite"` | one `Database` per worker | `begin` takes `&mut self`: one connection runs one transaction |
+| The generated stores of `"sqlx"` | one `Database`, cloned | It holds a pool |
 | An async handler calls a synchronous service | the call inside `spawn_blocking` | Synchronous I/O would block the runtime's thread |
 
 **Locks and transactions**

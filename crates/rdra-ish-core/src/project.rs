@@ -124,6 +124,8 @@ pub struct CodeTarget {
     /// The database `codegen --code` writes the stores for, in place of a hand-written file per
     /// entity. Needs `skeletons`.
     pub stores: Option<StoreKind>,
+    /// The database of `stores = "sqlx"`.
+    pub dialect: Option<StoreDialect>,
     /// TypeScript: the project's tsconfig that the generated `tsconfig.rdra.json` extends.
     /// Default: `tsconfig.json` in `root`, when it exists.
     pub tsconfig: Option<PathBuf>,
@@ -147,6 +149,16 @@ pub enum StoreKind {
     /// PostgreSQL, over the tables `export --kind sql --dialect postgres` writes.
     Postgres,
     /// SQLite, over the tables `export --kind sql --dialect sqlite` writes.
+    Sqlite,
+    /// Rust: the database `dialect` names, by the `sqlx` crate, a `.sql` file per statement.
+    Sqlx,
+}
+
+/// A database `stores = "sqlx"` runs on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StoreDialect {
+    Postgres,
     Sqlite,
 }
 
@@ -184,7 +196,16 @@ impl CodeTarget {
             _ if self.asynchronous == Some(true)
                 && matches!(self.stores, Some(StoreKind::Postgres | StoreKind::Sqlite)) =>
             {
-                Some("names a database as `stores` with `async = true`: only `\"memory\"` has async stores; write the others by hand")
+                Some("names a database as `stores` with `async = true`: only `\"memory\"` and `\"sqlx\"` have async stores")
+            }
+            _ if self.stores == Some(StoreKind::Sqlx) && self.dialect.is_none() => {
+                Some("names `\"sqlx\"` as `stores` without `dialect`: `\"postgres\"` or `\"sqlite\"`")
+            }
+            _ if self.stores == Some(StoreKind::Sqlx) && self.asynchronous != Some(true) => {
+                Some("names `\"sqlx\"` as `stores` without `async = true`: it is for [code.rust], and its calls are async")
+            }
+            _ if self.dialect.is_some() && self.stores != Some(StoreKind::Sqlx) => {
+                Some("names `dialect` without `stores = \"sqlx\"`: the other stores name their database")
             }
             (Some(domain), None) if self.harness.as_ref() == Some(domain) => {
                 Some("names one file as `domain` and `harness`")

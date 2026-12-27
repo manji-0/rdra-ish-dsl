@@ -1006,14 +1006,16 @@ Unique_Payment_Order = "../service/migrations/003_payment.sql"
 | `pbt_seed` | The seed of the `pbt` test's generated cases, `0` to `4294967295`; `--pbt-seed` overrides it. Default 0. Needs `pbt`. |
 | `serde` | Rust: `true` adds `::serde::Serialize` and `::serde::Deserialize` to the derives of the data types in `domain`, so the crate needs `serde` with its `derive` feature. Ids go over the wire as their value, and scalars and value sets in the model's spelling (`"paid"`, `"12.50"`); a scalar or value set comes back through its parser, so text the parser refuses fails to deserialize. Rows, records, DTOs, events and run marks are plain structs with each column under its model name. An entity with states goes over the wire as its `<Entity>Row` and comes back through `from_row`, so a row that fits no state fails; a state struct gets no derive, and stays made only by a transition function and `from_row`. The errors, results and dispatcher outcomes, and the conformance types, get none. Default `false`, which leaves the output as it was before the key. |
 | `skeletons` | Experimental: the directory of the files you write once, a store per entity and the open values per use case, which `codegen --code` creates and never overwrites. See [The skeletons](#the-skeletons). Needs `domain`, in another directory. |
-| `stores` | Experimental: generates the stores and the database of `skeletons` too, over `"memory"`, `"postgres"` or `"sqlite"`, which leaves only the open values to you. See [Generated stores](#generated-stores). Needs `skeletons`, and `"memory"` with `async`. |
+| `stores` | Experimental: generates the stores and the database of `skeletons` too, over `"memory"`, `"postgres"` or `"sqlite"`, or in Rust by `"sqlx"`, which leaves only the open values to you. See [Generated stores](#generated-stores). Needs `skeletons`. With `async`, `"memory"` or `"sqlx"`. |
+| `dialect` | The database of `stores = "sqlx"`: `"postgres"` or `"sqlite"`. |
 | `async` | Rust: `true` makes the contracts, `ConformancePort` and `CommitStore` async, on `&self` with `Send` futures. See [An async Rust service](#an-async-rust-service). Needs `domain`. Default `false`. |
 
 An unknown key fails every loading command, as under `[check]`. `seal` or `tsconfig` under
 `[code.rust]` or `[code.go]` makes `--code` exit 1, and so does `serde` or `async` under
 `[code.go]` or `[code.ts]`, either set to `true` in a table with `adapter`, `seal` in a
 table with `adapter`, `skeletons` in a table with `adapter` or naming the directory of `domain`,
-`stores` without `skeletons`, or naming a database with `async`,
+`stores` without `skeletons`, or `"postgres"` or `"sqlite"` with `async`, `stores = "sqlx"` without
+`dialect` or without `async = true`, `dialect` with other `stores`,
 `harness` in a table with `adapter`, without `traces`, or naming the file of `domain`,
 `pbt` in a
 table with `adapter` or without `traces`, `pbt_cases` or `pbt_seed` without `pbt`,
@@ -1177,6 +1179,7 @@ write a line. What stays unwritten is the open values of each use case.
 | `"memory"` | the process | none |
 | `"postgres"` | PostgreSQL | `pg`, `postgres`, `pgx` through `database/sql` |
 | `"sqlite"` | a file | `node:sqlite`, `rusqlite`, `modernc.org/sqlite` |
+| `"sqlx"` | the database `dialect` names | Rust only: `sqlx`, for `async = true` |
 
 `codegen --init` sets `"memory"`.
 
@@ -1194,6 +1197,35 @@ events, run marks, the ids of deleted rows and the numbering of new ones: run th
 `storeTables` (`STORE_TABLES`, `StoreTables`) in the same migration. Each does nothing where its
 table exists.
 
+**By `sqlx`.** `stores = "sqlx"` with `dialect = "postgres"` or `"sqlite"` is for an async Rust
+service, and runs over the same tables, with the same locks:
+
+```toml
+[code.rust]
+async   = true
+stores  = "sqlx"
+dialect = "postgres"
+```
+
+Each statement is a file in `sql/queries` beside `stores.rs`, written on every run: read there what the
+service runs, and use one with `sqlx` elsewhere. `stores.rs` has a struct for a row of each entity,
+`OrderDbRow`, which `TryFrom` checks and turns into the row of `domain`. A query of your own that selects
+the same columns, written as in `order_load.sql`, can use both. `STORE_SCHEMA` holds the statements of the
+stores' own tables: run it with `sqlx::raw_sql`. `Database` holds a pool, so the requests share one, and
+its clones too.
+
+```toml
+[dependencies]
+sqlx  = { version = "0.9", default-features = false, features = ["derive", "postgres", "runtime-tokio"] }
+tokio = { version = "1", features = ["rt"] }
+```
+
+A build needs no database: the statements are checked when they run, which `check --code=run` does.
+`check --code=fresh` fails on a file in `sql` that was edited, or that the stores no longer run. An amount,
+a date and an enum's value cross as text, as `domain` holds them.
+
+For every database:
+
 - PostgreSQL runs each transaction at `READ COMMITTED`. The stores lock every row a condition reads, so
   what the call decided on is still true when it commits:
 
@@ -1210,8 +1242,8 @@ table exists.
   of a values function. The third one makes calls below one parent take turns, whichever rows they add.
 - Two calls that each wait for a row of the other fail with `40P01`. In TypeScript and Go, `transaction`
   runs its body again, up to seven times, so a values function may run more than once for one call. In
-  Rust the call returns the error, and the caller runs it again; `Database` is one connection, so give
-  each worker its own.
+  Rust the call returns the error, and the caller runs it again; but for `"sqlx"`, `Database` is one
+  connection, so give each worker its own.
 - The locks cover what the model's conditions read. A values function that reads more through the
   stores holds the rows it finds, and not the absence of others. Where that is not enough, change the
   level in `db` to `SERIALIZABLE` for the whole service: PostgreSQL finds a conflict only between

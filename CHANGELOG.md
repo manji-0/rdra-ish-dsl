@@ -17,6 +17,10 @@
 
 ### Added
 
+- `stores = "sqlx"` with `dialect = "postgres"` or `"sqlite"` in `[code.rust]` generates the stores of an
+  `async = true` service over a database, which `stores` had only in memory. Each statement is a file in
+  `sql/queries`, and a row is read into a struct that is checked before it becomes the row of `domain`
+  ([Generated stores](docs/cli-reference.md#generated-stores)). Experimental, as `stores` is.
 - `holds(NotFollowing, Follow).none(Follow).same(follower_id, followee_id)`: no other row of the
   entity holds the same values in these columns. It is the guard of `@unique(follower_id,
   followee_id)`, which no condition could state when both keys name one entity. `.has` and the

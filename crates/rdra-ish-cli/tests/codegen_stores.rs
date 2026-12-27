@@ -5,7 +5,7 @@
 //! TypeScript over SQLite needs only Node, so it runs in the test suite. The rest fetches the
 //! drivers that `fixtures/codegen/stores/` pins (npm, crates.io, the Go module proxy), so it runs
 //! only under `RDRA_STORE_DRIVERS=1`, and PostgreSQL only with a server in `TEST_DATABASE_URL`:
-//! CI's `sql-stores` job sets both.
+//! CI's `sql-stores` job sets both. `stores = "sqlx"`, Rust's async stores, runs the same.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -186,6 +186,77 @@ fn postgres_stores_pass_as_written() {
     }
 }
 
+#[test]
+fn sqlx_sqlite_stores_pass_as_written() {
+    if drivers() {
+        sqlx_passes_as_written("sqlite");
+    }
+}
+
+#[test]
+fn sqlx_postgres_stores_pass_as_written() {
+    if drivers() {
+        std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL names a PostgreSQL server");
+        sqlx_passes_as_written("postgres");
+    }
+}
+
+/// The async stores of `stores = "sqlx"` over the database `dialect`.
+fn sqlx_passes_as_written(dialect: &str) {
+    let fixtures = fixtures();
+    let sqlx = fixtures.join("stores/sqlx");
+    for model in MODELS {
+        let dir = std::env::temp_dir()
+            .join(format!("rdra-ish-code-stores-{}", std::process::id()))
+            .join(format!("{}-sqlx-{dialect}", model.replace('/', "-")));
+        for d in ["model", ".git", "src/svc", "src/bin", "tests"] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        let copy = |from: PathBuf, to: &str| {
+            std::fs::copy(from, dir.join(to)).unwrap();
+        };
+        copy(sqlx.join(dialect).join("Cargo.toml"), "Cargo.toml");
+        copy(sqlx.join(dialect).join("Cargo.lock"), "Cargo.lock");
+        copy(fixtures.join(format!("{model}.rdra")), "model/m.rdra");
+        std::fs::write(dir.join("src/lib.rs"), "pub mod domain;\npub mod svc;\n").unwrap();
+        let table = format!("async = true\nstores = \"sqlx\"\ndialect = \"{dialect}\"\n");
+        std::fs::write(
+            dir.join("model/rdra.toml"),
+            format!("[model]\nname = \"m\"\n{RUST}{table}conformance_states = 256\n"),
+        )
+        .unwrap();
+        let bin = env!("CARGO_BIN_EXE_rdra-ish");
+        run(&dir, bin, &["codegen", "model", "--code"]);
+        check(&dir, 1);
+
+        let program = match (model, dialect) {
+            ("skeletons/shop", _) => {
+                copy(sqlx.join("pay.rs"), "src/svc/pay.rs");
+                "main.rs"
+            }
+            ("races", "postgres") => "races.rs",
+            _ => continue,
+        };
+        copy(sqlx.join(program), "src/bin/program.rs");
+        export_schema(&dir, dialect);
+        let (url, before) = database(&dir, dialect, &format!("sqlx_{}", &program[..4]));
+        let args = ["run", "--quiet", "--bin", "program", "--", &url, &before];
+        let expected = if program == "main.rs" { SHOP } else { RACES };
+        assert_eq!(run(&dir, "cargo", &args), expected);
+    }
+}
+
+/// What the programs of the shop print.
+const SHOP: &str = "placed 1 2 3 4 5 6 7 8 9 10 11 12\n\
+                    paid ok NotEnabled NotEnabled\n\
+                    NotFound\n\
+                    paid at 2026-12-25T00:30:00.250Z\n";
+
+/// What the programs of the races print.
+const RACES: &str = "first ok, second ok\n\
+                     first ok, second Rejected\n\
+                     first ok, second ok inserted false\n";
+
 fn pass_as_written(stores: &str) {
     for (i, model) in MODELS.iter().enumerate() {
         let dir = project(model, stores, &[TS, RUST, GO]);
@@ -328,10 +399,6 @@ fn runs_over_the_exported_schema(dir: &Path, stores: &str) {
     export_schema(dir, stores);
     run(dir, "tsc", &[]);
 
-    let expected = "placed 1 2 3 4 5 6 7 8 9 10 11 12\n\
-                    paid ok NotEnabled NotEnabled\n\
-                    NotFound\n\
-                    paid at 2026-12-25T00:30:00.250Z\n";
     let driver = if stores == "sqlite" { "sqlite" } else { "pgx" };
     let programs: [(&str, &str, &[&str]); 3] = [
         ("ts", "node", &["--no-warnings", "src/ts/main.ts"]),
@@ -341,7 +408,7 @@ fn runs_over_the_exported_schema(dir: &Path, stores: &str) {
     for (lang, program, args) in programs {
         let (url, before) = database(dir, stores, lang);
         let args = [args, &[url.as_str(), before.as_str()]].concat();
-        assert_eq!(run(dir, program, &args), expected, "{lang}");
+        assert_eq!(run(dir, program, &args), SHOP, "{lang}");
     }
 }
 
@@ -354,10 +421,7 @@ fn calls_side_by_side_keep_the_conditions(dir: &Path) {
     export_schema(dir, "postgres");
     let (url, before) = database(dir, "postgres", "races");
     let said = run(dir, "go", &["run", "./src/go/cmd", "pgx", &url, &before]);
-    let expected = "first ok, second ok\n\
-                    first ok, second Rejected\n\
-                    first ok, second ok inserted false\n";
-    assert_eq!(said, expected);
+    assert_eq!(said, RACES);
 }
 
 fn export_schema(dir: &Path, stores: &str) {
