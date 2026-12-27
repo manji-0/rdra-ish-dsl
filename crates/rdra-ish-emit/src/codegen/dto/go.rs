@@ -79,7 +79,9 @@ pub(super) fn print(
     let code: String = (helpers.lines().chain(dtos.lines()))
         .filter(|line| !line.trim_start().starts_with("//"))
         .collect();
-    let uses = |package: &str| code.contains(&format!("{package}."));
+    let segments = api.apis.iter().any(|op| !op.path_params.is_empty());
+    let uses =
+        |package: &str| code.contains(&format!("{package}.")) || (package == "errors" && segments);
     let std: Vec<(&str, String)> = [
         ("encoding/json/jsontext", "jsontext"),
         ("encoding/json/v2", "json"),
@@ -144,7 +146,7 @@ type ApiContract struct {
 "#;
 
 /// The private functions of the file, each printed when it is called.
-const HELPERS: [(&str, &str); 13] = [
+const HELPERS: [(&str, &str); 15] = [
     (
         "DtoError{",
         r#"// DtoError is why a value from the wire is no value of a DTO: the field, empty for the whole
@@ -194,7 +196,7 @@ func rdraDecode(data []byte, wire any) error {
     (
         "rdraRequired(",
         r#"// rdraRequired is what parse makes of *wire. It adds to errs that there is none, or reason in
-// place of the error of parse, which can hold the value.
+// place of the error of parse, which can hold the value unless it is a DtoError.
 func rdraRequired[A, B any](errs *[]error, field string, wire *A, parse func(A) (B, error), reason string) B {
 	if value := rdraOptional(errs, field, wire, parse, reason); value != nil {
 		return *value
@@ -215,6 +217,9 @@ func rdraOptional[A, B any](errs *[]error, field string, wire *A, parse func(A) 
 	}
 	value, err := parse(*wire)
 	if err != nil {
+		if own, ok := err.(*DtoError); ok {
+			reason = own.Reason
+		}
 		*errs = append(*errs, &DtoError{Field: field, Reason: reason})
 	}
 	return &value
@@ -244,10 +249,39 @@ func rdraOptional[A, B any](errs *[]error, field string, wire *A, parse func(A) 
 "#,
     ),
     (
+        "rdraPlain",
+        r#"// rdraPlain takes text with no NUL, which PostgreSQL holds in none.
+func rdraPlain(text string) (string, error) {
+	if strings.Contains(text, "\x00") {
+		return "", &DtoError{Reason: "holds a NUL character"}
+	}
+	return text, nil
+}
+
+"#,
+    ),
+    (
+        "rdraSegment(",
+        r#"// rdraSegment is a path parameter, which a %00 or a %ff can leave no text a database holds.
+func rdraSegment(errs *[]error, name, text string) string {
+	if !utf8.ValidString(text) {
+		*errs = append(*errs, &DtoError{Field: name, Reason: "not Unicode text"})
+	} else if _, err := rdraPlain(text); err != nil {
+		*errs = append(*errs, &DtoError{Field: name, Reason: "holds a NUL character"})
+	}
+	return text
+}
+
+"#,
+    ),
+    (
         "rdraText(",
-        r#"// rdraText takes text of at most max characters.
+        r#"// rdraText takes text of at most max characters, with no NUL.
 func rdraText(max int) func(string) (string, error) {
 	return func(text string) (string, error) {
+		if _, err := rdraPlain(text); err != nil {
+			return "", err
+		}
 		if utf8.RuneCountInString(text) > max {
 			return "", errors.New("too long")
 		}
@@ -380,6 +414,9 @@ fn read(f: &DtoField, domain: &str) -> String {
     };
     let limit = match f.wire {
         Scalar::Int => Some("rdraInt".to_string()),
+        Scalar::String if limit.is_none() && !matches!(f.field.ty, FieldType::Enum(_)) => {
+            Some("rdraPlain".to_string())
+        }
         _ => limit,
     };
     let mut read = match (limit, parse) {
@@ -638,11 +675,14 @@ fn print_api(op: &ApiDecl, out: &mut String) {
         out.push_str(&struct_decl(&name, &types));
         let values: Vec<Line> = (fields.iter())
             .map(|(field, p)| {
-                Line::Cells(vec![format!("{field}:"), format!("value({}),", quoted(p))])
+                Line::Cells(vec![
+                    format!("{field}:"),
+                    format!("rdraSegment(&errs, {0}, value({0})),", quoted(p)),
+                ])
             })
             .collect();
         out.push_str(&format!(
-            "// Read{name} reads them with value, such as the PathValue of an *http.Request.\nfunc Read{name}(value func(name string) string) {name} {{\n\treturn {name}{{\n{}\t}}\n}}\n\n",
+            "// Read{name} reads them with value, such as the PathValue of an *http.Request.\nfunc Read{name}(value func(name string) string) ({name}, error) {{\n\tvar errs []error\n\tread := {name}{{\n{}\t}}\n\tif len(errs) > 0 {{\n\t\treturn {name}{{}}, errors.Join(errs...)\n\t}}\n\treturn read, nil\n}}\n\n",
             keyed(&values)
         ));
     }
