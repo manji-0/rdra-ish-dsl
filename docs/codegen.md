@@ -179,8 +179,8 @@ things the wrapper does not hide:
 - In TypeScript a row and a DTO are plain objects, so `console.log(row)` prints the values.
 - `JSON.stringify(row)`, and serializing a row in Rust or Go, gives the values: that is what it
   is for.
-- Go's `log/slog` writes a row or a DTO inside a slice, a map or a struct with `encoding/json`,
-  so its JSON handler logs the values. Log the row or the DTO itself.
+- Go's `log/slog` writes a row inside a slice, a map or a struct with `encoding/json`, so its JSON
+  handler logs the values. So it does with what `Wire()` of a DTO gives. Log the row or the DTO itself.
 - Go calls no method of a value in an unexported field, so `fmt` prints the value of a
   `Sensitive` kept in an unexported field of a struct of your own. The generated types print it
   redacted.
@@ -206,15 +206,19 @@ the key, and a `@personal` or `@secret` field is `Sensitive`. No error holds the
 
 | | TypeScript | Rust | Go |
 |---|---|---|---|
-| Read | `CreateOrderRequest.parse(json)` | `serde_json::from_str::<CreateOrderRequest>(text)` | `json.Unmarshal(data, &request)` |
-| Write | `CreateOrderRequest.encode(value)` | `serde_json::to_string(&value)` | `json.Marshal(value)` |
+| Read | `CreateOrderRequest.parseJson(text)`, `CreateOrderRequest.parse(json)` | `serde_json::from_str::<CreateOrderRequest>(text)` | `json.Unmarshal(data, &request)` |
+| Write | `CreateOrderRequest.encode(value)` | `serde_json::to_string(&value)` | `json.Marshal(value.Wire())` |
 | An operation | `CreateOrderContract` | `create_order::{METHOD, PATH, Request, ..}` | `CreateOrderContract` |
 | Path parameters | `CreateOrderPathParams.parse(params)` | `create_order::PathParams` | `ReadCreateOrderPathParams(r.PathValue)` |
 | One of several bodies | `CreateOrderContract.response.parse(json)` | the enum `create_order::Response` | `ParseCreateOrderResponseBody(data)` |
 | Needs | `allowImportingTsExtensions` in the tsconfig | `serde` with `derive` | Go 1.27, for `encoding/json/v2` |
 
 In TypeScript each DTO is a [Standard Schema](https://standardschema.dev), so a framework that takes one
-(Hono, tRPC) takes the DTO itself. `encode` and its Rust and Go counterparts check no length and no digits.
+(Hono, tRPC) takes the DTO itself. `encode` and its Rust and Go counterparts check no length and no digits. Prefer `parseJson`: it
+refuses a field given twice, of which `JSON.parse` keeps the last.
+
+In Go write `value.Wire()`, never the DTO itself: its marked fields marshal as `"[REDACTED]"`, so that a log of
+a list of DTOs shows no value.
 
 ### Transition functions, dispatchers and contracts
 

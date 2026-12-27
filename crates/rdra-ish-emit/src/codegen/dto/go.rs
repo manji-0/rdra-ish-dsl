@@ -28,13 +28,17 @@ pub(super) fn print(
     let domain = "domain";
     let mut dtos = String::new();
     for dto in &api.dtos {
-        claim(&mut names, &format!("dto {}", dto.id), [dto.name.clone()])?;
+        claim(
+            &mut names,
+            &format!("dto {}", dto.id),
+            [dto.name.clone(), format!("{}Wire", dto.name)],
+        )?;
         // A type has one member of a name, field or method.
         let mut members = Names::default();
         claim(
             &mut members,
             "a method of every DTO",
-            ["MarshalJSON", "UnmarshalJSON"].map(String::from),
+            ["Wire", "UnmarshalJSON"].map(String::from),
         )?;
         for f in &dto.fields {
             claim(
@@ -82,6 +86,8 @@ pub(super) fn print(
         ("errors", "errors"),
         ("fmt", "fmt"),
         ("log/slog", "slog"),
+        ("math", "math"),
+        ("strconv", "strconv"),
         ("strings", "strings"),
         ("unicode/utf8", "utf8"),
     ]
@@ -138,7 +144,7 @@ type ApiContract struct {
 "#;
 
 /// The private functions of the file, each printed when it is called.
-const HELPERS: [(&str, &str); 11] = [
+const HELPERS: [(&str, &str); 13] = [
     (
         "DtoError{",
         r#"// DtoError is why a value from the wire is no value of a DTO: the field, empty for the whole
@@ -268,6 +274,23 @@ func rdraScaled(whole, fraction int) func(string) (string, error) {
 "#,
     ),
     (
+        "rdraInt",
+        r#"// rdraInt takes a number whose value is an integer, 7.0 and 1e2 too: other languages' JSON
+// readers do not tell them from 7 and 100. A float is exact up to 2^53 - 1.
+func rdraInt(number jsontext.Value) (int64, error) {
+	if value, err := strconv.ParseInt(string(number), 10, 64); err == nil {
+		return value, nil
+	}
+	value, err := strconv.ParseFloat(string(number), 64)
+	if err != nil || value != math.Trunc(value) || math.Abs(value) > 1<<53-1 {
+		return 0, errors.New("not an integer")
+	}
+	return int64(value), nil
+}
+
+"#,
+    ),
+    (
         "rdraMarked(",
         r#"func rdraMarked[A, B any](parse func(A) (B, error)) func(A) (domain.Sensitive[B], error) {
 	return func(wire A) (domain.Sensitive[B], error) {
@@ -286,6 +309,17 @@ func rdraScaled(whole, fraction int) func(string) (string, error) {
 	}
 	bare := value.Expose()
 	return &bare
+}
+
+"#,
+    ),
+    (
+        "rdraHidden(",
+        r#"func rdraHidden[T any](p *T) any {
+	if p == nil {
+		return nil
+	}
+	return "[REDACTED]"
 }
 
 "#,
@@ -326,7 +360,7 @@ fn optional(ty: String, f: &DtoField) -> String {
 /// The type of a field's JSON value.
 fn wire_type(f: &DtoField) -> &'static str {
     match f.wire {
-        Scalar::Int => "int64",
+        Scalar::Int => "jsontext.Value",
         Scalar::Bool => "bool",
         _ => "string",
     }
@@ -343,6 +377,10 @@ fn read(f: &DtoField, domain: &str) -> String {
         FieldType::Id(name) | FieldType::Enum(name) => Some(format!("{domain}.Parse{name}")),
         FieldType::Scalar(Scalar::Int | Scalar::Bool | Scalar::String) => None,
         FieldType::Scalar(s) => Some(format!("{domain}.Parse{}", s.name())),
+    };
+    let limit = match f.wire {
+        Scalar::Int => Some("rdraInt".to_string()),
+        _ => limit,
     };
     let mut read = match (limit, parse) {
         (Some(limit), Some(parse)) => format!("rdraThen({limit}, {parse})"),
@@ -418,7 +456,11 @@ fn print_dto(dto: &DtoDecl, domain: &str, out: &mut String) {
         } else {
             ty
         };
-        fields.push(Line::Cells(vec![f.field.pascal.clone(), optional(ty, f)]));
+        fields.push(Line::Cells(vec![
+            f.field.pascal.clone(),
+            optional(ty, f),
+            tag(f),
+        ]));
     }
     out.push_str(&struct_decl(n, &fields));
 
@@ -445,7 +487,7 @@ fn print_dto(dto: &DtoDecl, domain: &str, out: &mut String) {
                 Line::Cells(vec![
                     f.field.pascal.clone(),
                     format!("*{}", wire_type(f)),
-                    format!("`json:{}`", quoted(&f.field.wire)),
+                    tag(f),
                 ])
             })
             .collect();
@@ -456,26 +498,30 @@ fn print_dto(dto: &DtoDecl, domain: &str, out: &mut String) {
         ));
     }
 
-    let bare = if dto.fields.iter().any(DtoField::marked) {
-        ", with the values of its marked fields bare"
-    } else {
-        ""
-    };
+    let marked = dto.fields.iter().any(DtoField::marked);
+    let wire = format!("{n}Wire");
     out.push_str(&format!(
-        "// MarshalJSON writes v with every field{bare}. It checks no length and no digits.\nfunc (v {n}) MarshalJSON() ([]byte, error) {{\n"
+        "// {wire} is {n} as JSON holds it{}.\n",
+        if marked {
+            ", with the values of its marked fields bare: do not log one"
+        } else {
+            ""
+        }
     ));
-    if dto.fields.is_empty() {
-        out.push_str("\treturn []byte(\"{}\"), nil\n}\n\n");
-    } else {
-        let types: Vec<Line> = (dto.fields.iter())
-            .map(|f| {
-                Line::Cells(vec![
-                    f.field.pascal.clone(),
-                    optional(bare_type(f, domain), f),
-                    format!("`json:{}`", quoted(&f.field.wire)),
-                ])
-            })
-            .collect();
+    let types: Vec<Line> = (dto.fields.iter())
+        .map(|f| {
+            Line::Cells(vec![
+                f.field.pascal.clone(),
+                optional(bare_type(f, domain), f),
+                tag(f),
+            ])
+        })
+        .collect();
+    out.push_str(&struct_decl(&wire, &types));
+    out.push_str(&format!(
+        "// Wire is what to write as JSON. It checks no length and no digits.\nfunc (v {n}) Wire() {wire} {{\n\treturn {wire}{{"
+    ));
+    if !dto.fields.is_empty() {
         let values = assigned(&|f| {
             let at = format!("v.{}", f.field.pascal);
             match (f.marked(), f.field.nullable) {
@@ -484,32 +530,39 @@ fn print_dto(dto: &DtoDecl, domain: &str, out: &mut String) {
                 (true, true) => format!("rdraExposed({at})"),
             }
         });
-        out.push_str(&format!(
-            "\treturn json.Marshal(struct {{\n{}\t}}{{\n{}\t}})\n}}\n\n",
-            nested(&types),
-            keyed(&values)
-        ));
+        out.push_str(&format!("\n{}\t", keyed(&values)));
     }
-    if !bare.is_empty() {
-        print_log_methods(dto, out);
+    out.push_str("}\n}\n\n");
+    if marked {
+        print_log_methods(dto, n, false, out);
+        print_log_methods(dto, &wire, true, out);
     }
 }
 
-/// `Format` and `LogValue` of a DTO with a marked field: `slog` would log its JSON.
-fn print_log_methods(dto: &DtoDecl, out: &mut String) {
-    let n = &dto.name;
+fn tag(f: &DtoField) -> String {
+    format!("`json:{}`", quoted(&f.field.wire))
+}
+
+/// `Format` and `LogValue` of a DTO with a marked field, or of its wire type, whose values are
+/// `bare`: fmt prints the address in a pointer, and `slog` would log the JSON.
+fn print_log_methods(dto: &DtoDecl, ty: &str, bare: bool, out: &mut String) {
     let shown: Vec<String> = (dto.fields.iter())
         .map(|f| format!("{}:%v", f.field.pascal))
         .collect();
     let args: String = (dto.fields.iter())
-        .map(|f| match f.field.nullable {
-            true => format!(", rdraPointed(v.{})", f.field.pascal),
-            false => format!(", v.{}", f.field.pascal),
+        .map(|f| {
+            let at = format!("v.{}", f.field.pascal);
+            match (bare && f.marked(), f.field.nullable) {
+                (false, false) => format!(", {at}"),
+                (false, true) => format!(", rdraPointed({at})"),
+                (true, false) => ", \"[REDACTED]\"".to_string(),
+                (true, true) => format!(", rdraHidden({at})"),
+            }
         })
         .collect();
     out.push_str(&format!(
-        "// Format prints v with the values of its marked fields as [REDACTED].\nfunc (v {n}) Format(f fmt.State, _ rune) {{\n\t_, _ = fmt.Fprintf(f, {}{args})\n}}\n\n// LogValue is what log/slog logs: the text Format prints.\nfunc (v {n}) LogValue() slog.Value {{\n\treturn slog.StringValue(fmt.Sprint(v))\n}}\n\n",
-        quoted(&format!("{n}{{{}}}", shown.join(" ")))
+        "// Format prints v with the values of its marked fields as [REDACTED].\nfunc (v {ty}) Format(f fmt.State, _ rune) {{\n\t_, _ = fmt.Fprintf(f, {}{args})\n}}\n\n// LogValue is what log/slog logs: the text Format prints.\nfunc (v {ty}) LogValue() slog.Value {{\n\treturn slog.StringValue(fmt.Sprint(v))\n}}\n\n",
+        quoted(&format!("{ty}{{{}}}", shown.join(" ")))
     ));
 }
 

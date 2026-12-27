@@ -66,7 +66,7 @@ impl ::std::error::Error for DtoError {}
 "#;
 
 /// The private functions of the file, each printed when it is called.
-const HELPERS: [(&str, &str); 5] = [
+const HELPERS: [(&str, &str); 8] = [
     (
         "rdra_object(",
         r#"/// The `T` a JSON object holds. The `Deserialize` serde derives takes an array of the values too.
@@ -88,6 +88,80 @@ where
         }
     }
     from.deserialize_map(Object(::core::marker::PhantomData))
+}
+
+"#,
+    ),
+    (
+        "RdraInt",
+        r#"/// An integer: any number whose value is one, `7.0` and `1e2` too, since other languages' JSON
+/// readers do not tell them from `7` and `100`. `serde_json` can round a float past 2^53 / 10 to another integer, so one is
+/// refused there.
+struct RdraInt(i64);
+
+impl<'de> ::serde::Deserialize<'de> for RdraInt {
+    fn deserialize<D: ::serde::Deserializer<'de>>(from: D) -> ::core::result::Result<Self, D::Error> {
+        struct Number;
+        impl<'de> ::serde::de::Visitor<'de> for Number {
+            type Value = RdraInt;
+
+            fn expecting(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+                f.write_str("an integer")
+            }
+
+            fn visit_i64<E: ::serde::de::Error>(self, value: i64) -> ::core::result::Result<RdraInt, E> {
+                ::core::result::Result::Ok(RdraInt(value))
+            }
+
+            fn visit_u64<E: ::serde::de::Error>(self, value: u64) -> ::core::result::Result<RdraInt, E> {
+                i64::try_from(value).map(RdraInt).map_err(E::custom)
+            }
+
+            fn visit_f64<E: ::serde::de::Error>(self, value: f64) -> ::core::result::Result<RdraInt, E> {
+                if value.fract() == 0.0 && value.abs() <= 900_719_925_474_099.0 {
+                    ::core::result::Result::Ok(RdraInt(value as i64))
+                } else {
+                    ::core::result::Result::Err(E::custom("not an integer"))
+                }
+            }
+
+            /// `serde_json` with `arbitrary_precision` gives a number as a map of its text.
+            fn visit_map<A: ::serde::de::MapAccess<'de>>(self, mut map: A) -> ::core::result::Result<RdraInt, A::Error> {
+                use ::serde::de::Error;
+                let not = || A::Error::custom("not an integer");
+                match map.next_entry::<::std::string::String, ::std::string::String>()? {
+                    ::core::option::Option::Some((key, text)) if key == "$serde_json::private::Number" => match text.parse() {
+                        ::core::result::Result::Ok(value) => self.visit_i64(value),
+                        ::core::result::Result::Err(_) => self.visit_f64(text.parse().map_err(|_| not())?),
+                    },
+                    _ => ::core::result::Result::Err(not()),
+                }
+            }
+        }
+        // `deserialize_i64` would refuse a float that an enum of several DTOs has buffered.
+        from.deserialize_any(Number)
+    }
+}
+
+"#,
+    ),
+    (
+        "\"rdra_int\"",
+        r#"/// The error leaves out the value, which `serde` would quote.
+fn rdra_int<'de, D: ::serde::Deserializer<'de>>(from: D) -> ::core::result::Result<i64, D::Error> {
+    <RdraInt as ::serde::Deserialize>::deserialize(from)
+        .map(|value| value.0)
+        .map_err(|_| ::serde::de::Error::custom("not an integer"))
+}
+
+"#,
+    ),
+    (
+        "\"rdra_int_or_null\"",
+        r#"fn rdra_int_or_null<'de, D: ::serde::Deserializer<'de>>(from: D) -> ::core::result::Result<::core::option::Option<i64>, D::Error> {
+    <::core::option::Option<RdraInt> as ::serde::Deserialize>::deserialize(from)
+        .map(|value| value.map(|value| value.0))
+        .map_err(|_| ::serde::de::Error::custom("not an integer"))
 }
 
 "#,
@@ -223,12 +297,19 @@ fn print_dto(dto: &DtoDecl, domain: &str, out: &mut String) {
     for f in &dto.fields {
         out.push_str(&field_doc(f));
         out.push_str(&rename(&f.field.wire, &ident(&f.field.wire), "    "));
-        out.push_str(match (f.marked(), f.field.nullable) {
-            (false, _) => "",
-            (true, false) => "    #[serde(deserialize_with = \"rdra_marked\")]\n",
+        let with = match (f.wire, f.field.nullable, f.marked()) {
+            (Scalar::Int, false, _) => Some("rdra_int"),
+            (Scalar::Int, true, _) => Some("rdra_int_or_null"),
+            (_, _, true) => Some("rdra_marked"),
+            _ => None,
+        };
+        if let Some(with) = with {
             // `deserialize_with` would refuse a field left out.
-            (true, true) => "    #[serde(default, deserialize_with = \"rdra_marked\")]\n",
-        });
+            let default = if f.field.nullable { "default, " } else { "" };
+            out.push_str(&format!(
+                "    #[serde({default}deserialize_with = \"{with}\")]\n"
+            ));
+        }
         out.push_str(&format!(
             "    pub {}: {},\n",
             ident(&f.field.wire),

@@ -24,7 +24,7 @@ fn main() {
         Ok(create_order::Response::OrderResponse(_))
     ));
     assert!(matches!(
-        read(r#"{"order_id":1}"#),
+        read(r#"{"order_id":1.0}"#),
         Ok(create_order::Response::AcceptedResponse(_))
     ));
     assert!(read(r#"{"order_id":"1"}"#).is_err());

@@ -53,11 +53,13 @@ const INTERFACE: &str = r#"/** Why a value from the wire is no value of a DTO: t
 export type DtoIssue = Readonly<{ message: string; path: readonly string[] }>;
 
 /**
- * What reads a `T` from its JSON value `Wire`: with `parse`, or through any framework that takes
+ * What reads a `T` from its JSON value `Wire`: with `parse` or `parseJson`, or through any framework that takes
  * a Standard Schema (https://standardschema.dev).
  */
 export type DtoSchema<T, Wire> = Readonly<{
   parse: (value: unknown) => domain.Result<T, readonly DtoIssue[]>;
+  /** `parse` of a JSON text. It refuses a field given twice, of which JSON.parse keeps the last. */
+  parseJson: (text: string) => domain.Result<T, readonly DtoIssue[]>;
   "~standard": Readonly<{
     version: 1;
     vendor: "rdra-ish";
@@ -69,7 +71,7 @@ export type DtoSchema<T, Wire> = Readonly<{
 "#;
 
 /// The private functions of the file, each printed when it is called.
-const HELPERS: [(&str, &str); 14] = [
+const HELPERS: [(&str, &str); 15] = [
     (
         "$Read<",
         r#"/** Reads one field: the value, or why it is none. */
@@ -89,6 +91,10 @@ type $Object = Readonly<{ fields: ReadonlyMap<string, unknown>; issues: DtoIssue
         r#"function $schema<T, Wire>(parse: DtoSchema<T, Wire>["parse"]): DtoSchema<T, Wire> {
   return {
     parse,
+    parseJson: (text) => {
+      const json = $json(text);
+      return json.ok ? parse(json.value) : json;
+    },
     "~standard": {
       version: 1,
       vendor: "rdra-ish",
@@ -98,6 +104,52 @@ type $Object = Readonly<{ fields: ReadonlyMap<string, unknown>; issues: DtoIssue
       },
     },
   };
+}
+
+"#,
+    ),
+    (
+        "$json(",
+        r#"/** The value of a JSON text whose object gives no field twice. */
+function $json(text: string): domain.Result<unknown, readonly DtoIssue[]> {
+  let value: unknown;
+  try {
+    value = globalThis.JSON.parse(text);
+  } catch {
+    return { ok: false, error: [{ message: "not JSON", path: [] }] };
+  }
+  const seen = new globalThis.Set<string>();
+  const issues: DtoIssue[] = [];
+  let depth = 0;
+  let name = false;
+  // The text is JSON, so a string after a brace or a comma of its object is a name. No regular
+  // expression: one overflows the stack on a string of some megabytes.
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i];
+    if (char === '"') {
+      const start = i;
+      for (i++; text[i] !== '"'; i++) {
+        if (text[i] === "\\") {
+          i++;
+        }
+      }
+      if (name && depth === 1) {
+        const field = globalThis.String(globalThis.JSON.parse(text.slice(start, i + 1)));
+        if (seen.has(field)) {
+          issues.push({ message: "given twice", path: [field] });
+        }
+        seen.add(field);
+      }
+    } else if (char === "{" || char === "[") {
+      depth++;
+    } else if (char === "}" || char === "]") {
+      depth--;
+    }
+    if (char === "{" || char === "," || char === ":") {
+      name = char !== ":";
+    }
+  }
+  return issues.length > 0 ? { ok: false, error: issues } : { ok: true, value };
 }
 
 "#,

@@ -58,7 +58,7 @@ const GOOD: &str = r#"{"customer_id":7,"coupon":"SPRING","note":"😀😀😀�
 
 /// `GOOD` with one text in it replaced, and whether it is a request. The field a refusal names is
 /// the one the replaced text is of; `""` for JSON that is no object.
-const CASES: [(&str, &str, Option<&str>); 48] = [
+const CASES: [(&str, &str, Option<&str>); 56] = [
     ("", "", None),
     (r#""note":"😀😀😀😀😀","#, "", None),
     (r#""😀😀😀😀😀""#, "null", None),
@@ -67,6 +67,15 @@ const CASES: [(&str, &str, Option<&str>); 48] = [
     (r#","gift":true"#, "", None),
     (":7,", ":0,", None),
     (":7,", ":-9007199254740991,", None),
+    // A number is what its value is, however it is written.
+    (":7,", ":7.0,", None),
+    (":98765", ":0.98765e5", None),
+    (":7,", ":-0,", None),
+    (":7,", ":9007199254740993.0,", Some("customer_id")),
+    (":7,", ":1e400,", Some("")),
+    (":98765", ":98765.5", Some("pin")),
+    (":7,", ":7,\"customer_id\":7,", Some("customer_id")),
+    ("SPRING\"", "a\\\"\",\"c\\u006fupon\":\"\"", Some("coupon")),
     ("LEAK@example.com", "", None),
     ("LEAK@example.com", "<a&b>\\u00e9\\n", None),
     ("987.65", "-000987.6", None),
@@ -209,6 +218,12 @@ fn agrees(out: &str, typed: bool) {
                 .entry(field)
                 .or_insert(serde_json::Value::Null);
         }
+        for field in ["customer_id", "pin"] {
+            // `7.0` is written `7`.
+            if let Some(value) = v[field].as_f64() {
+                v[field] = (value as i64).into();
+            }
+        }
         v
     };
     for (json, (_, _, refused)) in cases().iter().zip(CASES) {
@@ -219,7 +234,9 @@ fn agrees(out: &str, typed: bool) {
                 assert_eq!(written, full(json), "{json}");
             }
             (Some(field), None) => {
-                let shape = answer.contains("type") || answer.contains("invalid value");
+                let shape = ["type", "invalid value", "integer"]
+                    .iter()
+                    .any(|w| answer.contains(w));
                 assert!(
                     answer.contains(field) || (!typed && shape),
                     "{json}\n{answer} names no {field}"
@@ -357,8 +374,9 @@ fn typescript_agrees_with_zod() {
     for (from, to, _) in CASES {
         for (other, by, _) in CASES {
             let text = GOOD.replacen(from, to, 1).replacen(other, by, 1);
-            // serde takes no half of a surrogate pair, which Zod does.
-            if serde_json::from_str::<serde_json::Value>(&text).is_ok() {
+            // Zod takes half of a surrogate pair, which serde does not, and sees no field twice.
+            let twice = text.matches("\"customer_id\"").count() > 1 || text.contains("\\u006f");
+            if !twice && serde_json::from_str::<serde_json::Value>(&text).is_ok() {
                 lines.push(text);
             }
         }
@@ -415,9 +433,9 @@ fn dto_says_what_it_cannot_write() {
         std::fs::write(dir.join("model/rdra.toml"), table).unwrap();
         let path = dir.join("model/shop.rdra");
         let model = std::fs::read_to_string(&path).unwrap();
-        std::fs::write(&path, model.replace("  camelCase:", "  marshalJSON:")).unwrap();
+        std::fs::write(&path, model.replace("  camelCase:", "  unmarshalJSON:")).unwrap();
     });
-    assert!(member.contains("Names.marshalJSON"), "{member}");
+    assert!(member.contains("Names.unmarshalJSON"), "{member}");
 
     let taken = refused(&|dir| {
         let path = dir.join("model/shop.rdra");

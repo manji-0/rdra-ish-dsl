@@ -23,17 +23,17 @@ does not change and imports nothing of it.
 |---|---|---|---|
 | Written with | no library | `serde` | `encoding/json/v2` of the standard library |
 | Needs | `allowImportingTsExtensions` in the tsconfig | `serde` with `derive` | Go 1.27 in `go.mod` |
-| Reads by | `<Dto>.parse`, or as a [Standard Schema](https://standardschema.dev) | `Deserialize` | `UnmarshalJSON` |
+| Reads by | `<Dto>.parse`, `<Dto>.parseJson`, or as a [Standard Schema](https://standardschema.dev) | `Deserialize` | `UnmarshalJSON` |
 | Says why not by | every wrong field | the first wrong field | every wrong field, or the first when a value has another JSON type |
 
 ## The wire
 
-The three languages take and refuse the same JSON, but for the first two [limits](#limits). `crates/rdra-ish-cli/tests/codegen_dto.rs`
-gives each of them the same 48 requests.
+The three languages take and refuse the same JSON, but for the [limits](#limits). `crates/rdra-ish-cli/tests/codegen_dto.rs`
+gives each of them the same 56 requests.
 
 | Model | JSON | Checked |
 |---|---|---|
-| `Int` | integer, written without a point or an exponent | TypeScript refuses one past 2^53 - 1, Rust and Go one past 64 bits |
+| `Int` | a number whose value is an integer: `7`, and also `7.0` and `-0` | TypeScript refuses one past 2^53 - 1, Rust and Go one past 64 bits |
 | `String`, `String(n)` | string, without half a surrogate pair | at most `n` characters, counted as code points, as JSON Schema and PostgreSQL count them |
 | `Bool` | boolean | |
 | `Money`, `Decimal` | decimal text, `"1200.50"` | the parser of the domain code |
@@ -97,6 +97,25 @@ The domain package has the name `domain` in the file whatever its own is, so tha
 `errors` meets no local of a function. A field `marshalJSON` is refused: the type has that method.
 A caller on `encoding/json`, Gin, Echo or sonic reads them through `UnmarshalJSON`.
 
+### Integers are read by value
+
+JSON Schema calls `7.0` an integer, some writers print one so, and `JSON.parse` leaves no trace of it. Rust and Go
+refused it at first, and Rust `-0` too. Reading by value gives one answer without a scan of the text
+in TypeScript.
+
+### `parseJson` in TypeScript
+
+`parse` takes a value, as frameworks give one. `parseJson` takes the text, where a field given twice still
+shows. Two readers of one request that keep different ones of the two can be played against each other.
+
+### `Wire()` in Go
+
+`log/slog` calls `LogValue` for a value it logs, and `encoding/json` for one inside a slice or a map. A DTO whose
+`MarshalJSON` wrote the marked values bare put them in the log that way. A DTO now marshals its marked fields as
+`"[REDACTED]"`, as it does in TypeScript and as the records of `domain` do, and `Wire()` gives what to write. Every DTO has it, so a mark added later changes no response that is written through it.
+In Rust `Serialize` writes the values, since a web framework calls it on the value; loggers use `Debug`,
+which redacts.
+
 ### `@null` can be left out
 
 The proposal was a field that must be present and may be `null`. The language reference says that
@@ -125,11 +144,13 @@ they were.
 
 - A `DateTime` without seconds (`2026-11-07T09:00Z`) is refused in Rust and taken in TypeScript and Go,
   because the parsers of the domain code differ.
-- TypeScript reads what `JSON.parse` left, so it cannot see that an integer was written `7.0` or that a
-  field was given twice: it takes the number, and the last field. Rust and Go refuse both. Rust also
-  refuses `-0`, which `serde_json` reads as a float.
-- In Go, `log/slog` and `encoding/json` print a DTO inside a slice, a map or a struct as its JSON, with
-  the values of its marked fields. `LogValue` is called for a DTO that is itself the logged value.
+- TypeScript refuses an integer past 2^53 - 1, since its `number` holds none exactly. Rust and Go
+  take 64 bits: a service in them can have such ids, and refusing them would only move the loss.
+- A framework that calls `JSON.parse` itself, as those that take a Standard Schema do, hands on the last of two
+  fields of one name, and nothing after it can tell. `parseJson` reads the text and refuses them.
+- Rust refuses an integer written with a point or an exponent past 2^53 / 10, about 9 * 10^14.
+  `serde_json` read `9007199254740991.0` as `9007199254740990`, and a visitor sees only that.
+- `serde` names no field for a value of another JSON type.
 - The language has no query parameters, headers or status codes, and no DTO in a DTO or list of them.
 - `dto` needs `domain`, and not `adapter`.
 - No route is generated: the contracts hold what a framework needs to declare one.
