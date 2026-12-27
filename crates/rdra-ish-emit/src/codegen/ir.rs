@@ -107,9 +107,23 @@ pub struct IdDecl {
     /// The column of a one-column key. A key of the entity to itself has the same id type, so
     /// the type alone does not tell which column this is.
     pub column: Option<String>,
+    /// How a store numbers a new row; `None` where no number, nor the text of one, is a key.
+    pub numbering: Option<Numbering>,
     /// The columns of a key over several columns, in key order, as the row type has them: the
     /// id is a struct of them. Empty for a one-column key, whose column has the id type.
     pub parts: Vec<Field>,
+}
+
+/// The characters of a UUID as text.
+pub const UUID_LENGTH: usize = 36;
+
+/// The ids a store gives new rows: `first`, or one more than the highest before it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Numbering {
+    /// 1, or the first positive number of the key's `@range`.
+    pub first: i64,
+    /// The fewest characters of a text key, which zeros in front of the number fill: 1 or more.
+    pub width: usize,
 }
 
 /// How a row names itself: its id type and the columns that hold the id.
@@ -1508,6 +1522,11 @@ impl DomainModel {
     }
 
     /// The representation of the id type `id`; `Int` when the model declares no such id.
+    /// How a store numbers new rows by the id type.
+    pub fn numbering(&self, id: &str) -> Option<Numbering> {
+        self.ids.iter().find(|i| i.name == id)?.numbering
+    }
+
     pub fn id_repr(&self, id: &str) -> Scalar {
         self.ids
             .iter()

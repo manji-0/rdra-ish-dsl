@@ -756,10 +756,8 @@ fn numbered<'d>(
             let own = |e: &PortEntity| {
                 (domain.ids.iter()).any(|id| id.name == *ty && id.entity == e.entity)
             };
-            // A store counts in numbers or their text: no other key has a next one.
-            if !matches!(domain.id_repr(ty), Scalar::Int | Scalar::String) {
-                return None;
-            }
+            // No key without a number, or its text, has a next one.
+            domain.numbering(ty)?;
             let e = (port.entities.iter()).find(|e| own(e))?;
             if e.key_given_in.contains(&method.usecase) {
                 return None;

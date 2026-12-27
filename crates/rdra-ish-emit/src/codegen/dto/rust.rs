@@ -2,14 +2,14 @@
 //! value of it has passed every check, and a module per operation with its method, path and
 //! bodies.
 
-use rdra_ish_core::model::{CmpOpModel, DtoOrder};
+use rdra_ish_core::model::{CmpOpModel, DtoOrder, Number};
 
 use super::super::api_ir::{ApiBoundaryModel, ApiDecl, DtoDecl, DtoField, Operand, Test};
 use super::super::ir::{FieldType, Scalar};
 use super::super::rust::{doc, fn_ident, ident, COMPARE_DECIMALS};
 use super::super::string_literal as quoted;
 use super::super::{snake, CodegenError, Names};
-use super::{called, claim, refusal, DtoBinding};
+use super::{called, claim, out_of_range, refusal, DtoBinding};
 
 const STRING: &str = "::std::string::String";
 const OPTION: &str = "::core::option::Option";
@@ -183,11 +183,11 @@ where
     ),
     (
         "rdra_text(",
-        r#"/// `text`, when it has no NUL, which PostgreSQL holds in no text, and at most `max` characters.
-fn rdra_text(text: ::std::string::String, max: usize, error: DtoError) -> ::core::result::Result<::std::string::String, DtoError> {
+        r#"/// `text`, when it has no NUL, which PostgreSQL holds in no text, and `size` holds its number of characters.
+fn rdra_text(text: ::std::string::String, size: impl ::core::ops::RangeBounds<usize>, error: DtoError) -> ::core::result::Result<::std::string::String, DtoError> {
     if text.contains('\0') {
         ::core::result::Result::Err(DtoError { reason: "holds a NUL character", ..error })
-    } else if text.chars().count() > max {
+    } else if !size.contains(&text.chars().count()) {
         ::core::result::Result::Err(error)
     } else {
         ::core::result::Result::Ok(text)
@@ -235,6 +235,40 @@ fn rdra_scaled<T: ::core::str::FromStr>(text: &str, whole: usize, fraction: usiz
 "#,
     ),
     (
+        "rdra_within(",
+        r#"/// `value`, when it is in `range`.
+fn rdra_within(value: i64, range: impl ::core::ops::RangeBounds<i64>, error: DtoError) -> ::core::result::Result<i64, DtoError> {
+    if range.contains(&value) {
+        ::core::result::Result::Ok(value)
+    } else {
+        ::core::result::Result::Err(error)
+    }
+}
+
+"#,
+    ),
+    (
+        "rdra_between(",
+        r#"/// `value`, when the number that `text` spells is from `min` to `max`.
+fn rdra_between<T>(
+    value: T,
+    text: &str,
+    min: ::core::option::Option<&str>,
+    max: ::core::option::Option<&str>,
+    error: DtoError,
+) -> ::core::result::Result<T, DtoError> {
+    if min.is_some_and(|min| rdra_compare_decimals(text, min).is_lt())
+        || max.is_some_and(|max| rdra_compare_decimals(text, max).is_gt())
+    {
+        ::core::result::Result::Err(error)
+    } else {
+        ::core::result::Result::Ok(value)
+    }
+}
+
+"#,
+    ),
+    (
         "rdra_order(",
         r#"/// The order `by` gives two values, or `None` where one is null.
 fn rdra_order<T: ?Sized>(
@@ -247,7 +281,7 @@ fn rdra_order<T: ?Sized>(
 
 "#,
     ),
-    ("rdra_compare_decimals)", COMPARE_DECIMALS),
+    ("rdra_compare_decimals", COMPARE_DECIMALS),
 ];
 
 /// `test` over the fields of `wire`, whose texts need not be of their types yet: it panics on none.
@@ -507,30 +541,64 @@ fn assign(f: &DtoField, value: String) -> String {
     format!("            {}: {value},\n", ident(&f.field.wire))
 }
 
+/// `1..=100`, `1..`, `..=100` or `..`.
+fn span<T: std::fmt::Display>(min: Option<T>, max: Option<T>) -> String {
+    let min = min.map_or(String::new(), |n| n.to_string());
+    match max {
+        Some(max) => format!("{min}..={max}"),
+        None => format!("{min}.."),
+    }
+}
+
 /// The field of the DTO, read from the wire's.
 fn read(f: &DtoField, domain: &str) -> String {
-    let error = || {
+    let because = |reason: &str| {
         format!(
             "DtoError {{ field: {}, reason: {} }}",
             quoted(&f.field.wire),
-            quoted(&refusal(f))
+            quoted(reason)
         )
     };
+    let error = || because(&refusal(f));
     // What the check makes of the wire's value `v`, and whether it can refuse it.
     let (checked, fails) = match (&f.field.ty, f.wire) {
         (FieldType::Enum(_), _) => (format!("rdra_parsed(&{{v}}, {})", error()), true),
-        (_, Scalar::Int | Scalar::Bool) => ("{v}".to_string(), false),
-        (_, Scalar::String) => {
-            let max = (f.max_length()).map_or("usize::MAX".to_string(), |n| n.to_string());
-            (format!("rdra_text({{v}}, {max}, {})", error()), true)
-        }
-        _ => match f.digits() {
-            Some((whole, fraction)) => (
-                format!("rdra_scaled(&{{v}}, {whole}, {fraction}, {})", error()),
+        (_, Scalar::Int | Scalar::Bool) => match &f.range {
+            Some(range) => (
+                format!(
+                    "rdra_within({{v}}, {}, {})",
+                    span(range.min.as_ref(), range.max.as_ref()),
+                    because(&out_of_range(range))
+                ),
                 true,
             ),
-            None => (format!("rdra_parsed(&{{v}}, {})", error()), true),
+            None => ("{v}".to_string(), false),
         },
+        (_, Scalar::String) => {
+            let size = span(f.detail.min_length.as_ref(), f.detail.length.as_ref());
+            (format!("rdra_text({{v}}, {size}, {})", error()), true)
+        }
+        _ => {
+            let parsed = match f.digits() {
+                Some((whole, fraction)) => {
+                    format!("rdra_scaled(&{{v}}, {whole}, {fraction}, {})", error())
+                }
+                None => format!("rdra_parsed(&{{v}}, {})", error()),
+            };
+            let within = f.range.as_ref().map(|range| {
+                let bound = |bound: &Option<Number>| match bound {
+                    Some(n) => format!("{OPTION}::Some(\"{n}\")"),
+                    None => format!("{OPTION}::None"),
+                };
+                format!(
+                    ".and_then(|n| rdra_between(n, &{{v}}, {}, {}, {}))",
+                    bound(&range.min),
+                    bound(&range.max),
+                    because(&out_of_range(range))
+                )
+            });
+            (parsed + &within.unwrap_or_default(), true)
+        }
     };
     let mut wraps = Vec::new();
     // `parse` makes the id itself; the others make what it holds.

@@ -30,6 +30,7 @@ pub(super) fn resolve_column_exprs(
         for ann in &col.annotations {
             let refuse = match ann {
                 Annotation::Check(_) => Some("@check"),
+                Annotation::Range { .. } => Some("@range"),
                 Annotation::Default { .. } | Annotation::DefaultCall(_) => Some("@default"),
                 Annotation::Generated(_) => Some("@generated"),
                 Annotation::OnUpdate(_) => Some("@on_update"),

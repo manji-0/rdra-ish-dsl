@@ -24,7 +24,7 @@ fn json_schema_document(model: &SemanticModel) -> Value {
             &dto.id,
             &dto.label,
             dto.description.as_deref(),
-            &dto.fields,
+            &model.dto_fields(dto_key),
             &[],
             &[],
         );
@@ -172,12 +172,12 @@ fn column_schema(model: &SemanticModel, fk: Option<&ForeignKey>, column: &ModelC
     schema
 }
 
-/// `String(n)` as `maxLength`; precision, time zone, and what the database computes as
+/// The length and the `@range`; precision, time zone, and what the database computes as
 /// extensions.
 fn insert_type_detail(obj: &mut Map<String, Value>, column: &ModelColumn) {
     let detail = column.detail;
-    if let Some(n) = detail.length {
-        obj.insert("maxLength".to_string(), json!(n));
+    for (name, value) in crate::openapi::value_conditions(column) {
+        obj.insert(name.to_string(), value);
     }
     if let (Some(p), Some(s)) = (detail.precision, detail.scale) {
         obj.insert("x-rdra-ish-precision".to_string(), json!(p));

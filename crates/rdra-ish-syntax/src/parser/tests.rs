@@ -1549,6 +1549,38 @@ fn a_column_type_takes_arguments_and_columns_take_computed_defaults() {
 }
 
 #[test]
+fn a_range_has_a_number_or_a_star_at_each_end() {
+    let ast = parse_ok(
+        "entity E \"E\" {\n  a: Int @range(1..100)\n  b: Decimal(8, 2) @range(-0.50..*)\n  c: String(1..50) @range(*..-1)\n  d: String(1..*)\n}\n",
+    );
+    let Item::Instance(inst) = &ast.items[0] else {
+        panic!("expected instance");
+    };
+    let range = |min: Option<&str>, max: Option<&str>| Annotation::Range {
+        min: min.map(String::from),
+        max: max.map(String::from),
+    };
+    let cols = &inst.columns;
+    assert_eq!(cols[0].annotations, [range(Some("1"), Some("100"))]);
+    assert_eq!(cols[1].annotations, [range(Some("-0.50"), None)]);
+    assert_eq!(cols[2].annotations, [range(None, Some("-1"))]);
+    assert_eq!(
+        cols[2].type_args,
+        [TypeArg::Range("1".into(), Some("50".into()))]
+    );
+    assert_eq!(cols[3].type_args, [TypeArg::Range("1".into(), None)]);
+    for bad in [
+        "Int @range(1)",
+        "Int @range(1..)",
+        "Int @range()",
+        "String(*..5)",
+    ] {
+        let (_, errors) = parse(&format!("entity E \"E\" {{ a: {bad} }}\n"));
+        assert!(!errors.is_empty(), "must reject: {bad}");
+    }
+}
+
+#[test]
 fn a_bare_number_is_an_argument_of_counted_only() {
     let ast = parse_ok("triggers(EvPaid, Post).counted(2)");
     let Some(Item::Predicate(pred)) = ast.items.first() else {

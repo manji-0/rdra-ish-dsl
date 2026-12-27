@@ -2073,7 +2073,7 @@ command prints `wrote <path>`.
 
 | Kind | What it writes |
 |---|---|
-| `openapi` | OpenAPI 3.0 JSON. Only APIs with both `method` and `path` become operations. `{name}` path segments are required `in: path` string parameters. `auth` `bearer` / `api_key` map to standard schemes; another value is an `apiKey` header `X-Auth` with `x-rdra-ish-auth-scheme`. `requires_permission(Api, P)` is `x-rdra-ish-requires-permission`, not `security`. DTOs are `components.schemas`; a `Money` or `Decimal` is a `string` of `format: decimal` whose `pattern` holds the digits of `Decimal(p, s)`; a marked field has `x-rdra-ish-sensitivity`. `String(n)` has `maxLength`, and a `@check` is text in `x-rdra-ish-check-constraints`. |
+| `openapi` | OpenAPI 3.0 JSON. Only APIs with both `method` and `path` become operations. `{name}` path segments are required `in: path` string parameters. `auth` `bearer` / `api_key` map to standard schemes; another value is an `apiKey` header `X-Auth` with `x-rdra-ish-auth-scheme`. `requires_permission(Api, P)` is `x-rdra-ish-requires-permission`, not `security`. DTOs are `components.schemas`; a `Money` or `Decimal` is a `string` of `format: decimal` whose `pattern` holds the digits of `Decimal(p, s)`; a marked field has `x-rdra-ish-sensitivity`. A length is `minLength` and `maxLength`, and a `@range` is `minimum` and `maximum`, or on a `Money` or `Decimal`, which is text, `x-rdra-ish-minimum` and `x-rdra-ish-maximum`; a field has those of the column it maps to as well. A `@check` is text in `x-rdra-ish-check-constraints`. |
 | `asyncapi` | AsyncAPI 3.1. Each `event` is a channel and message. `raises` and `outbox` are `send` operations; `triggers` are `receive` operations listing the triggered use cases' `transitions`. An external system that raises the event is `x-publisher`; one it triggers, `x-subscriber` (each only when non-empty). Protocols, servers, and payloads are not modeled; other facts are `x-rdra-ish-*`. |
 | `dbml` | One table per `entity`, with its Enum types (one per inline Enum column, one per variation), indexes, unique sets, and a `Ref` per key (`-` for 1:1, the composite form `Ref: Stock.(bin_site, bin_shelf) > Bin.(site, shelf)`). `@check`, `@soft_delete`, `@history`, `@tenant`, `@personal`, `@secret`, and `@derived` are column notes; a table's rules are listed in its `Note` by name, label, and text (a multi-entity rule on its first entity). |
 | `sql` | SQL DDL; see [SQL export](#sql-export). |
@@ -2090,7 +2090,7 @@ sample's script loads into SQLite and PostgreSQL 16.
 | Model | PostgreSQL | SQLite |
 |---|---|---|
 | `Int` | `BIGINT` | `INTEGER` |
-| `String` / `String(n)` | `TEXT` / `VARCHAR(n)` | `TEXT` / `VARCHAR(n)` |
+| `String` / `String(n)` | `TEXT` / `VARCHAR(n)` | `TEXT` / `VARCHAR(n)` with a `CHECK`, since SQLite ignores the length |
 | `Money`, `Decimal` / with `(p, s)` | `NUMERIC` / `NUMERIC(p, s)` | `NUMERIC` / `NUMERIC(p, s)` |
 | `DateTime`, `DateTime(tz)` / `DateTime(local)` | `TIMESTAMPTZ` / `TIMESTAMP` | `TEXT` (ISO 8601) |
 | `Date` | `DATE` | `TEXT` (ISO 8601) |
@@ -2142,7 +2142,9 @@ sample's script loads into SQLite and PostgreSQL 16.
   a null operand as unknown, which a `CHECK` accepts, so each comparison on a nullable column
   spells out the [null](./language-reference.md#null) case: `qty: Int @null @check(qty >= 1)`
   is `CHECK (("qty" IS NOT NULL AND "qty" >= 1))`. `in` / `not in` are `IN` / `NOT IN` with the
-  same null case. A rule's `.label` is a comment above its `CHECK`.
+  same null case. A rule's `.label` is a comment above its `CHECK`. A
+  [value condition](./language-reference.md#value-conditions) is `Range_<E>_<column>` or
+  `Length_<E>_<column>`, which a null passes. A foreign key has none: its parent is held to it.
 - **Reads.** The script ends with comments: first the indexes lookups want and nothing gives,
   as `-- CREATE INDEX ... ; -- <readers>` (the `reads` [query shapes](./language-reference.md#query-shapes),
   a timer-started use case that finds rows by state, a `.has` / `.none` over 1,000,000 or more

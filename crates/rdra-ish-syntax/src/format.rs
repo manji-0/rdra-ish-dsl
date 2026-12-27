@@ -610,13 +610,7 @@ fn format_usecase_metadata(instance: &InstanceDecl, bare: &BareValues) -> Vec<St
 fn format_column(column: &Column) -> String {
     let mut out = format!("{}: {}", column.name, format_col_type(&column.col_type));
     if !column.type_args.is_empty() {
-        let args: Vec<&str> = column
-            .type_args
-            .iter()
-            .map(|a| match a {
-                TypeArg::Int(s) | TypeArg::Ident(s) => s.as_str(),
-            })
-            .collect();
+        let args: Vec<String> = column.type_args.iter().map(format_type_arg).collect();
         out.push_str(&format!("({})", args.join(", ")));
     }
     for annotation in &column.annotations {
@@ -624,6 +618,18 @@ fn format_column(column: &Column) -> String {
         out.push_str(&format_annotation(annotation));
     }
     out
+}
+
+pub fn format_type_arg(arg: &TypeArg) -> String {
+    match arg {
+        TypeArg::Int(s) | TypeArg::Ident(s) => s.clone(),
+        TypeArg::Range(min, max) => format!("{min}..{}", max.as_deref().unwrap_or("*")),
+    }
+}
+
+/// `@range(1..100)`, with `*` for a bound the range leaves open.
+pub fn format_range(min: Option<&str>, max: Option<&str>) -> String {
+    format!("@range({}..{})", min.unwrap_or("*"), max.unwrap_or("*"))
 }
 
 fn format_col_type(col_type: &ColType) -> String {
@@ -659,6 +665,7 @@ fn format_annotation(annotation: &Annotation) -> String {
         Annotation::Index => "@index".to_string(),
         Annotation::IndexComposite(columns) => format!("@index({})", columns.join(", ")),
         Annotation::Check(expr) => format!("@check({})", format_column_expr(expr)),
+        Annotation::Range { min, max } => format_range(min.as_deref(), max.as_deref()),
         Annotation::Null => "@null".to_string(),
         // As written: `@default(0)` stays bare, `@default("0")` stays quoted.
         Annotation::Default { value, quoted } => {

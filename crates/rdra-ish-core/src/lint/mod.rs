@@ -233,6 +233,8 @@ fn is_consistency_diag(err: &RdraError) -> bool {
             | RdraError::SharedEntityAlsoExposed { .. }
             | RdraError::SensitiveValueUnmarked { .. }
             | RdraError::DtoCheckNotRead { .. }
+            | RdraError::DtoConditionWider { .. }
+            | RdraError::DtoConditionNotInherited { .. }
     )
 }
 

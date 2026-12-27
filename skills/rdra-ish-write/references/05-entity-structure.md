@@ -27,6 +27,7 @@ relation, and whether a relation crosses systems.
    | `@unique`, `@unique(a, b)` | Unique set, checked as `Unique_<Entity>_<columns>` (below) |
    | `@index`, `@index(a, b)` | Index for a read shape; with a direction or over some rows, the statement `index(E, a, b.desc).where(c == v)` |
    | `@check(expr)` | Invariant `Check_<Entity>_<column>_<n>`; a created row must meet it, so give a `@default` or a creating `sets` |
+   | `@range(a..b)` | The numbers of an `Int`, `Money` or `Decimal`, `*` for an open end: `@range(1..100)`. Held by the DTO readers and the SQL schema; `verify` does not read it |
    | `@null`, `@default(v)` | Nullable; start value, one of the column's values |
    | `@derived(expr)` | Not stored; a `sets` on it is an error, and a rule that reads an arithmetic one is `DerivedColumnRead` |
    | `@end(v)` | An end state: an instance may stay there |
@@ -35,8 +36,8 @@ relation, and whether a relation crosses systems.
    | `@generated(identity\|uuid\|ulid)` | A key issued to each new row; `verify` takes it as unique |
    | `@default(now())`, `@on_update(now())`, `@version` | Storage detail; `@version` is one `Int` optimistic-lock column |
 
-   Give a type the storage detail the schema needs: `String(255)`, `Decimal(10, 2)`,
-   `DateTime(tz)` (`InvalidTypeArgs` otherwise); a function on a column of the wrong type is
+   Give a type the storage detail the schema needs: `String(255)`, `String(1..50)` (not
+   empty), `Decimal(10, 2)`, `DateTime(tz)` (`InvalidTypeArgs` otherwise); a function on a column of the wrong type is
    `InvalidColumnFunction`. A key unique within a tenant is `@unique(tenant_id, code)`.
    Write `@check` and `@derived` unquoted.
    An integer `@default` on a column a rule reads lies in `0..--int-range-max`, or

@@ -10,7 +10,7 @@ use super::super::ir::{FieldType, Scalar};
 use super::super::string_literal as quoted;
 use super::super::ts::{doc, property as plain_property, COMPARE_DATE_TIMES, COMPARE_DECIMALS};
 use super::super::{CodegenError, Names};
-use super::{called, claim, refusal, too_long, DtoBinding};
+use super::{called, claim, out_of_range, refusal, wrong_length, DtoBinding};
 
 pub(super) fn print(
     api: &ApiBoundaryModel,
@@ -50,7 +50,7 @@ pub(super) fn print(
     let times = COMPARE_DATE_TIMES.replace(": DateTime", ": string");
     let mut helpers = HELPERS.to_vec();
     helpers.push(("$compareDateTimes)", &times));
-    helpers.push(("$compareDecimals)", COMPARE_DECIMALS));
+    helpers.push(("$compareDecimals", COMPARE_DECIMALS));
     out.push_str(&called(&helpers, &body));
     out.push_str(&body);
     Ok(out)
@@ -268,12 +268,31 @@ function $refusedText(value: unknown): domain.Result<never, domain.InvalidValue>
     ),
     (
         "$text(",
-        r#"/** `read`, for text of at most `max` characters, counted as a database and JSON Schema count them. */
-function $text<T>(read: $Read<T>, max: number, reason: string): $Read<T> {
-  // A character is one or two units, so a text of more than twice `max` need not be split to be counted.
-  const long = (text: string): boolean =>
-    text.length > max && (text.length > 2 * max || globalThis.Array.from(text).length > max);
-  return (value) => (typeof value === "string" && long(value) ? $refused("String", reason) : read(value));
+        r#"/** `read`, for text of `min` to `max` characters, counted as a database and JSON Schema count them. */
+function $text<T>(read: $Read<T>, min: number, max: number, reason: string): $Read<T> {
+  return (value) => {
+    // A character is one or two of the units `length` counts, so a text of more than twice `max` need not be split
+    // to be counted.
+    if (typeof value === "string" && (value.length > max || value.length < 2 * min)) {
+      const size = value.length > 2 * max ? value.length : globalThis.Array.from(value).length;
+      if (size < min || size > max) {
+        return $refused("String", reason);
+      }
+    }
+    return read(value);
+  };
+}
+
+"#,
+    ),
+    (
+        "$held(",
+        r#"/** `read`, for a value that `holds` takes. */
+function $held<T>(read: $Read<T>, holds: (value: T) => boolean, reason: string): $Read<T> {
+  return (value) => {
+    const parsed = read(value);
+    return parsed.ok && !holds(parsed.value) ? $refused("Range", reason) : parsed;
+  };
 }
 
 "#,
@@ -451,8 +470,30 @@ fn read(f: &DtoField) -> String {
             quoted(&refusal(f))
         );
     }
-    if let Some(max) = f.max_length() {
-        read = format!("$text({read}, {max}, {})", quoted(&too_long(max)));
+    if let Some(range) = &f.range {
+        let bounds = [(&range.min, ">="), (&range.max, "<=")];
+        let tests: Vec<String> = (bounds.into_iter())
+            .filter_map(|(bound, op)| {
+                let bound = bound.as_ref()?;
+                Some(match f.wire {
+                    Scalar::Int => format!("n {op} {bound}"),
+                    _ => format!("$compareDecimals(n, \"{bound}\") {op} 0"),
+                })
+            })
+            .collect();
+        read = format!(
+            "$held({read}, (n) => {}, {})",
+            tests.join(" && "),
+            quoted(&out_of_range(range))
+        );
+    }
+    if let Some(reason) = wrong_length(f) {
+        let max = (f.detail.length).map_or("globalThis.Infinity".to_string(), |n| n.to_string());
+        read = format!(
+            "$text({read}, {}, {max}, {})",
+            f.detail.min_length.unwrap_or(0),
+            quoted(&reason)
+        );
     }
     if f.marked() {
         read = format!("$marked({read})");

@@ -22,7 +22,7 @@ for (const line of lines) {
 }
 
 for (const line of readFileSync(process.argv[3] ?? "", "utf8").split("\n")) {
-  const read = dto.Rules.parseJson(line);
+  const read = line.startsWith('{"qty"') ? dto.Ranges.parseJson(line) : dto.Rules.parseJson(line);
   console.log(read.ok ? "rule ok" : `rule refused ${read.error.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`);
 }
 

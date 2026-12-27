@@ -52,6 +52,7 @@ impl fmt::Display for Token {
             Token::AtUnique => "@unique",
             Token::AtIndex => "@index",
             Token::AtCheck => "@check",
+            Token::AtRange => "@range",
             Token::AtNull => "@null",
             Token::AtDefault => "@default",
             Token::AtLabel => "@label",

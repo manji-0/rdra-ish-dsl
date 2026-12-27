@@ -1,7 +1,7 @@
 //! `invariant(Parent).at_most(1, Child...)` as a unique index over the child's key: one row
 //! per parent among the rows the condition holds for.
 
-use super::{ident, idents, one_line, Rule, Script};
+use super::{ident, idents, made_name, one_line, Rule, Script};
 use rdra_ish_core::lifecycle::ModelRef;
 use rdra_ish_core::model::{
     CountBound, CrossConstraintScope, EntityCondition, EntityKey, ForeignKey, QuantifierConstraint,
@@ -31,7 +31,7 @@ impl Script<'_> {
                 };
                 Some(format!(
                     "{note}CREATE UNIQUE INDEX {} ON {table} ({}){filter};",
-                    ident(&name),
+                    made_name(&name),
                     idents(&columns)
                 ))
             })

@@ -182,6 +182,11 @@ pub enum Annotation {
     IndexComposite(Vec<std::string::String>),
     /// `@check(expr)`
     Check(ColumnExpr),
+    /// `@range(1..100)`: each bound a number as written, `None` for `*`.
+    Range {
+        min: Option<std::string::String>,
+        max: Option<std::string::String>,
+    },
     /// `@null`
     Null,
     /// `@default(value)`: `quoted` when the value was written as a string, `@default("x")`.
@@ -215,10 +220,13 @@ pub enum Annotation {
     Version,
 }
 
-/// An argument of a column type: `255` in `String(255)`, `tz` in `DateTime(tz)`.
+/// An argument of a column type: `255` in `String(255)`, `1..50` in `String(1..50)`, `tz` in
+/// `DateTime(tz)`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TypeArg {
     Int(std::string::String),
+    /// The upper bound is `None` for `*`.
+    Range(std::string::String, Option<std::string::String>),
     Ident(std::string::String),
 }
 

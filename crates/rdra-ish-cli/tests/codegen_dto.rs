@@ -141,7 +141,7 @@ const RULES: &str = r#"{"count":3,"most":3,"total":"10.0","deposit":"9.99","unit
 
 /// `RULES` with one text in it replaced, and the fields whose `@check` it breaks, or whose value is
 /// of another type.
-const BROKEN: [(&str, &str, &[&str]); 38] = [
+const BROKEN: [Case; 38] = [
     ("", "", &[]),
     (":3,\"most\"", ":1,\"most\"", &[]),
     (":3,\"most\"", ":0,\"most\"", &["count"]),
@@ -182,6 +182,67 @@ const BROKEN: [(&str, &str, &[&str]); 38] = [
     ("2026-11-07T09:00:00+09:00", "日本", &["opens"]),
     (":3,\"most\":3,\"total\":\"10.0\"", ":0,\"most\":-1,\"total\":\"0\"", &["count", "most", "total"]),
 ];
+
+/// A `Ranges` that meets every value condition.
+const RANGES: &str = r#"{"qty":3,"temp":0,"price":"1.5","debt":"-1","name":"abc","memo":"LEAK","pin":98765,"code":"abc","level":2,"fee":"2","tier":3}"#;
+
+/// `RANGES` with one text in it replaced, and the fields whose condition it breaks.
+const OUTSIDE: [Case; 40] = [
+    ("", "", &[]),
+    ("\"qty\":3", "\"qty\":100", &[]),
+    ("\"qty\":3", "\"qty\":101", &["qty"]),
+    ("\"qty\":3", "\"qty\":0", &["qty"]),
+    ("\"qty\":3", "\"qty\":-1", &["qty"]),
+    ("\"qty\":3", "\"qty\":1e2", &[]),
+    ("\"qty\":3,", "\"qty\":1,", &["tier"]),
+    ("\"qty\":3", "\"qty\":\"3\"", &["qty"]),
+    ("\"temp\":0", "\"temp\":-5", &[]),
+    ("\"temp\":0", "\"temp\":-6", &["temp"]),
+    ("\"temp\":0", "\"temp\":900719925474099", &[]),
+    ("\"temp\":0,", "", &[]),
+    ("\"1.5\"", "\"0.01\"", &[]),
+    ("\"1.5\"", "\"0.00\"", &["price"]),
+    ("\"1.5\"", "\"-1.5\"", &["price"]),
+    ("\"1.5\"", "\"9999.99\"", &[]),
+    ("\"1.5\"", "\"10000\"", &["price"]),
+    ("\"1.5\"", "\"x\"", &["price"]),
+    ("\"-1\"", "\"-0.50\"", &[]),
+    ("\"-1\"", "\"-0.49\"", &["debt"]),
+    ("\"-1\"", "null", &[]),
+    ("\"name\":\"abc\"", "\"name\":\"\"", &["name"]),
+    ("\"name\":\"abc\"", "\"name\":\" \"", &[]),
+    ("\"name\":\"abc\"", "\"name\":\"😀😀😀😀😀\"", &[]),
+    ("\"name\":\"abc\"", "\"name\":\"abcdef\"", &["name"]),
+    ("\"LEAK\"", "\"LE\"", &[]),
+    ("\"LEAK\"", "\"L\"", &["memo"]),
+    ("\"LEAK\"", "\"😀\"", &["memo"]),
+    ("\"LEAK\"", "null", &[]),
+    ("98765", "89999", &["pin"]),
+    ("\"code\":\"abc\"", "\"code\":\"a\"", &["code"]),
+    ("\"code\":\"abc\"", "\"code\":\"abcde\"", &["code"]),
+    ("\"level\":2", "\"level\":3", &[]),
+    ("\"level\":2", "\"level\":4", &["level"]),
+    ("\"level\":2", "\"level\":null", &[]),
+    ("\"fee\":\"2\"", "\"fee\":\"5.00\"", &[]),
+    ("\"fee\":\"2\"", "\"fee\":\"5.01\"", &["fee"]),
+    ("\"fee\":\"2\"", "\"fee\":\"0.99\"", &["fee"]),
+    ("\"tier\":3", "\"tier\":0", &["tier"]),
+    ("\"tier\":3", "\"tier\":4", &["tier"]),
+];
+
+/// A text of a JSON object, what stands in its place, and the fields that are wrong then.
+type Case = (&'static str, &'static str, &'static [&'static str]);
+
+/// The JSON of every `BROKEN` and `OUTSIDE` case, with the case.
+fn broken() -> Vec<(String, Case)> {
+    let of = |good: &str, case: Case| {
+        assert!(good.contains(case.0), "{}", case.0);
+        (good.replacen(case.0, case.1, 1), case)
+    };
+    (BROKEN.into_iter().map(|case| of(RULES, case)))
+        .chain(OUTSIDE.into_iter().map(|case| of(RANGES, case)))
+        .collect()
+}
 
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/codegen/dto")
@@ -229,12 +290,7 @@ fn project(name: &str, table: &str) -> PathBuf {
         &format!("[model]\nname = \"shop\"\n\n{table}"),
     );
     write("cases.jsonl", &cases().join("\n"));
-    let rules: Vec<String> = (BROKEN.iter())
-        .map(|(from, to, _)| {
-            assert!(RULES.contains(from), "{from}");
-            RULES.replacen(from, to, 1)
-        })
-        .collect();
+    let rules: Vec<String> = broken().into_iter().map(|(json, _)| json).collect();
     write("rules.jsonl", &rules.join("\n"));
     if table.starts_with("[code.ts]") {
         write("package.json", "{ \"type\": \"module\" }");
@@ -276,8 +332,8 @@ fn agrees(out: &str, typed: bool) {
         .iter()
         .filter_map(|l| l.strip_prefix("rule "))
         .collect();
-    assert_eq!(rules.len(), BROKEN.len(), "{out}");
-    for (answer, (from, to, broken)) in rules.iter().zip(BROKEN) {
+    assert_eq!(rules.len(), broken().len(), "{out}");
+    for (answer, (_, (from, to, broken))) in rules.iter().zip(broken()) {
         let context = format!("{from} -> {to}: {answer}");
         assert_eq!(*answer == "ok", broken.is_empty(), "{context}");
         assert!(

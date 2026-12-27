@@ -3,13 +3,13 @@
 //! The file imports the standard library and the domain package alone. It reads with
 //! `encoding/json/v2`, so it needs [`GO_VERSION`]; the domain code does not.
 
-use rdra_ish_core::model::DtoOrder;
+use rdra_ish_core::model::{DtoOrder, Number};
 
 use super::super::api_ir::{ApiBoundaryModel, ApiDecl, DtoDecl, DtoField, Operand, Test};
 use super::super::go::{block, doc, import_group, scalar, struct_decl, Line, COMPARE_DECIMALS};
 use super::super::ir::{FieldType, Scalar};
 use super::super::{one_line, string_literal as quoted, type_ident, CodegenError, Names};
-use super::{called, claim, refusal, DtoBinding};
+use super::{called, claim, out_of_range, refusal, DtoBinding};
 
 /// The first Go release with `encoding/json/v2`.
 pub const GO_VERSION: (u32, u32) = (1, 27);
@@ -74,7 +74,7 @@ pub(super) fn print(
     let decimals = (COMPARE_DECIMALS.replace("compareDecimals", "rdraCompareDecimals"))
         .replace("decimalOf", "rdraDecimalOf");
     let mut all = HELPERS.to_vec();
-    all.push(("rdraCompareDecimals)", &decimals));
+    all.push(("rdraCompareDecimals", &decimals));
     let helpers = called(&all, &format!("{dtos}{apis}"));
 
     let mut out = header.to_string();
@@ -284,14 +284,14 @@ func rdraSegment(errs *[]error, name, text string) string {
     ),
     (
         "rdraText(",
-        r#"// rdraText takes text of at most max characters, with no NUL.
-func rdraText(max int) func(string) (string, error) {
+        r#"// rdraText takes text of min to max characters, with no NUL.
+func rdraText(min, max int) func(string) (string, error) {
 	return func(text string) (string, error) {
 		if _, err := rdraPlain(text); err != nil {
 			return "", err
 		}
-		if utf8.RuneCountInString(text) > max {
-			return "", errors.New("too long")
+		if size := utf8.RuneCountInString(text); size < min || size > max {
+			return "", errors.New("too short or too long")
 		}
 		return text, nil
 	}
@@ -407,6 +407,44 @@ func rdraCompareTimes(a, b string) int {
 "#,
     ),
     (
+        "rdraHeld(",
+        r#"// rdraHeld is parse, for a wire value that holds takes; reason says why it does not.
+func rdraHeld[A, B any](parse func(A) (B, error), holds func(A) bool, reason string) func(A) (B, error) {
+	return func(wire A) (B, error) {
+		value, err := parse(wire)
+		if err == nil && !holds(wire) {
+			err = &DtoError{Reason: reason}
+		}
+		return value, err
+	}
+}
+
+"#,
+    ),
+    (
+        "rdraWithin(",
+        r#"// rdraWithin takes an integer from min to max.
+func rdraWithin(min, max int64) func(jsontext.Value) bool {
+	return func(number jsontext.Value) bool {
+		value := *rdraWhole(&number)
+		return min <= value && value <= max
+	}
+}
+
+"#,
+    ),
+    (
+        "rdraBetween(",
+        r#"// rdraBetween takes a decimal text whose number is from min to max; an empty bound is open.
+func rdraBetween(min, max string) func(string) bool {
+	return func(text string) bool {
+		return (min == "" || rdraCompareDecimals(text, min) >= 0) && (max == "" || rdraCompareDecimals(text, max) <= 0)
+	}
+}
+
+"#,
+    ),
+    (
         "rdraMarked(",
         r#"func rdraMarked[A, B any](parse func(A) (B, error)) func(A) (domain.Sensitive[B], error) {
 	return func(wire A) (domain.Sensitive[B], error) {
@@ -484,8 +522,16 @@ fn wire_type(f: &DtoField) -> &'static str {
 
 /// The expression that makes a field of the DTO from the one of `wire`.
 fn read(f: &DtoField, domain: &str) -> String {
-    let limit = match (f.max_length(), f.digits()) {
-        (Some(max), _) => Some(format!("rdraText({max})")),
+    let most = || match f.detail.length {
+        Some(max) => max.to_string(),
+        None => "math.MaxInt".to_string(),
+    };
+    let limit = match (f.detail.length_words(), f.digits()) {
+        (Some(_), _) => Some(format!(
+            "rdraText({}, {})",
+            f.detail.min_length.unwrap_or(0),
+            most()
+        )),
         (_, Some((whole, fraction))) => Some(format!("rdraScaled({whole}, {fraction})")),
         _ => None,
     };
@@ -506,6 +552,29 @@ fn read(f: &DtoField, domain: &str) -> String {
         (Some(one), None) | (None, Some(one)) => one,
         (None, None) => format!("rdraAny[{}]", wire_type(f)),
     };
+    if let Some(range) = &f.range {
+        let bound = |n: &Option<Number>, open: &str| match (n, f.wire) {
+            (Some(n), Scalar::Int) => n.to_string(),
+            (Some(n), _) => quoted(&n.to_string()),
+            (None, _) => open.to_string(),
+        };
+        let within = match f.wire {
+            Scalar::Int => format!(
+                "rdraWithin({}, {})",
+                bound(&range.min, "math.MinInt64"),
+                bound(&range.max, "math.MaxInt64")
+            ),
+            _ => format!(
+                "rdraBetween({}, {})",
+                bound(&range.min, "\"\""),
+                bound(&range.max, "\"\"")
+            ),
+        };
+        read = format!(
+            "rdraHeld({read}, {within}, {})",
+            quoted(&out_of_range(range))
+        );
+    }
     if f.marked() {
         read = format!("rdraMarked({read})");
     }
