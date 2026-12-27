@@ -90,7 +90,7 @@ type $Read<T> = (value: unknown) => domain.Result<T, domain.InvalidValue>;
     (
         "$Object",
         r#"/** The fields of an object from the wire, and what is wrong with them so far. */
-type $Object = Readonly<{ fields: ReadonlyMap<string, unknown>; issues: DtoIssue[] }>;
+type $Object = Readonly<{ fields: globalThis.ReadonlyMap<string, unknown>; issues: DtoIssue[] }>;
 
 "#,
     ),
@@ -126,8 +126,14 @@ function $json(text: string): domain.Result<unknown, readonly DtoIssue[]> {
   } catch {
     return { ok: false, error: [{ message: "not JSON", path: [] }] };
   }
+  // JSON.parse takes a Buffer that came as an `any`, and the scan below would find no field in it.
+  if (typeof text !== "string") {
+    return { ok: false, error: [{ message: "not a string", path: [] }] };
+  }
+  if (globalThis.Array.isArray(value)) {
+    return { ok: true, value };
+  }
   const seen = new globalThis.Set<string>();
-  const issues: DtoIssue[] = [];
   let depth = 0;
   let name = false;
   // The text is JSON, so a string after a brace or a comma of its object is a name. No regular
@@ -144,7 +150,7 @@ function $json(text: string): domain.Result<unknown, readonly DtoIssue[]> {
       if (name && depth === 1) {
         const field = globalThis.String(globalThis.JSON.parse(text.slice(start, i + 1)));
         if (seen.has(field)) {
-          issues.push({ message: "given twice", path: [field] });
+          return { ok: false, error: [{ message: "given twice", path: [field] }] };
         }
         seen.add(field);
       }
@@ -157,7 +163,7 @@ function $json(text: string): domain.Result<unknown, readonly DtoIssue[]> {
       name = char !== ":";
     }
   }
-  return issues.length > 0 ? { ok: false, error: issues } : { ok: true, value };
+  return { ok: true, value };
 }
 
 "#,
@@ -181,15 +187,22 @@ function $oneOf<T, Wire>(names: string, schemas: readonly DtoSchema<T, Wire>[]):
     ),
     (
         "$object(",
-        r#"/** The fields of `value`, with an issue for each that is not one of `names`. */
+        r#"/** The fields of `value`, with an issue for each of the first ten that are not of `names`: a request can hold a million. */
 function $object(value: unknown, names: readonly string[]): domain.Result<$Object, readonly DtoIssue[]> {
-  if (typeof value !== "object" || value === null || globalThis.Array.isArray(value)) {
+  // The tag of an array is another, and so is that of a Map, a FormData or a Promise nobody awaited: they have no
+  // fields, so a DTO whose fields can all be left out would take them.
+  if (typeof value !== "object" || value === null || globalThis.Object.prototype.toString.call(value) !== "[object Object]") {
     return { ok: false, error: [{ message: "not an object", path: [] }] };
   }
-  const fields = new globalThis.Map<string, unknown>(globalThis.Object.entries(value));
-  const issues = [...fields.keys()]
-    .filter((name) => !names.includes(name))
-    .map((name) => ({ message: "not a field", path: [name] }));
+  const fields = new globalThis.Map<string, unknown>();
+  const issues: DtoIssue[] = [];
+  for (const [name, field] of globalThis.Object.entries(value)) {
+    if (names.includes(name)) {
+      fields.set(name, field);
+    } else if (issues.length < 10) {
+      issues.push({ message: "not a field", path: [name] });
+    }
+  }
   return { ok: true, value: { fields, issues } };
 }
 
@@ -258,10 +271,10 @@ function $refusedText(value: unknown): domain.Result<never, domain.InvalidValue>
         "$text(",
         r#"/** `read`, for text of at most `max` characters, counted as a database and JSON Schema count them. */
 function $text<T>(read: $Read<T>, max: number, reason: string): $Read<T> {
-  return (value) =>
-    typeof value === "string" && value.length > max && globalThis.Array.from(value).length > max
-      ? $refused("String", reason)
-      : read(value);
+  // A character is one or two units, so a text of more than twice `max` need not be split to be counted.
+  const long = (text: string): boolean =>
+    text.length > max && (text.length > 2 * max || globalThis.Array.from(text).length > max);
+  return (value) => (typeof value === "string" && long(value) ? $refused("String", reason) : read(value));
 }
 
 "#,

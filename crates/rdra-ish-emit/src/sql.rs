@@ -235,7 +235,9 @@ impl<'m> Script<'m> {
         let pg = self.dialect == Dialect::Postgres;
         let detail = column.detail;
         match &column.col_type {
-            ColumnType::Int => "INTEGER".to_string(),
+            // The generated code and OpenAPI hold an `Int` in 64 bits. SQLite has one integer type, and
+            // numbers a key by this name of it alone.
+            ColumnType::Int => if pg { "BIGINT" } else { "INTEGER" }.to_string(),
             ColumnType::String => match detail.length {
                 Some(n) => format!("VARCHAR({n})"),
                 None => "TEXT".to_string(),

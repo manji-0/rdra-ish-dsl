@@ -226,7 +226,8 @@ fn rdra_is_decimal(text: &str) -> bool {{
     }}
 }}
 
-/// Whether `text` is an ISO 8601 date, `YYYY-MM-DD`, of a day the calendar has.
+/// Whether `text` is an ISO 8601 date, `YYYY-MM-DD`, of a day the calendar has. It has no year 0,
+/// and PostgreSQL takes none.
 fn rdra_is_date(text: &str) -> bool {{
     if !rdra_is_groups(text, '-', &["9999", "12", "31"]) {{
         return false;
@@ -242,11 +243,12 @@ fn rdra_is_date(text: &str) -> bool {{
         4 | 6 | 9 | 11 => 30,
         _ => 31,
     }};
-    month >= 1 && day >= 1 && day <= days
+    year >= 1 && month >= 1 && day >= 1 && day <= days
 }}
 
 /// Whether `text` is an ISO 8601 date and time with an offset:
-/// `YYYY-MM-DDTHH:MM`, optionally `:SS`, and then `.` and digits, then `Z` or `+HH:MM` / `-HH:MM`.
+/// `YYYY-MM-DDTHH:MM`, optionally `:SS`, and then `.` and digits, then `Z` or `+HH:MM` / `-HH:MM`,
+/// under 16 hours, in the years 1 to 9999 also in UTC: a database holds no other.
 fn rdra_is_date_time(text: &str) -> bool {{
     let {OPTION}::Some((date, time)) = text.split_once('T') else {{
         return false;
@@ -254,7 +256,7 @@ fn rdra_is_date_time(text: &str) -> bool {{
     let (clock, zone_ok) = match time.strip_suffix('Z') {{
         {OPTION}::Some(clock) => (clock, true),
         {OPTION}::None => match time.rfind(['+', '-']) {{
-            {OPTION}::Some(at) => (&time[..at], rdra_is_groups(&time[at + 1..], ':', &["23", "59"])),
+            {OPTION}::Some(at) => (&time[..at], rdra_is_groups(&time[at + 1..], ':', &["15", "59"])),
             {OPTION}::None => return false,
         }},
     }};
@@ -264,7 +266,12 @@ fn rdra_is_date_time(text: &str) -> bool {{
         }}
         {OPTION}::None => rdra_is_groups(clock, ':', &["23", "59", "59"]) || rdra_is_groups(clock, ':', &["23", "59"]),
     }};
-    rdra_is_date(date) && clock_ok && zone_ok
+    // PostgreSQL rounds a fraction to six digits.
+    rdra_is_date(date)
+        && clock_ok
+        && zone_ok
+        && rdra_instant(text) >= rdra_instant("0001-01-01T00:00Z")
+        && rdra_instant(text) < rdra_instant("9999-12-31T23:59:59.9999995Z")
 }}
 
 "#

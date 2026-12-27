@@ -13,7 +13,7 @@ use super::super::database::title;
 use super::super::{d, rs_head, Rust, Skeleton, CLOSE, OPEN};
 use super::{
     claimed, db_row, included, indented, names, query_file, store_names, UsedHelpers, Values,
-    RS_INT, RS_PARSED, RS_UTC,
+    RS_PARSED, RS_UTC,
 };
 use crate::sql::{DeclaredRead, Dialect, QueryParam, Source, TypedQuery, ValueType};
 
@@ -73,9 +73,6 @@ impl Rust<'_> {
         }
         if used.utc {
             helpers.push_str(RS_UTC);
-        }
-        if used.int {
-            helpers.push_str(RS_INT);
         }
         uses.push_str("use super::db::DbError;\n");
         let imported: Vec<String> = imported.into_iter().collect();
@@ -313,7 +310,6 @@ impl Reads<'_> {
                         _ => unreachable!("a sum"),
                     }
                 );
-                // The database adds an `INTEGER` up in a wider type.
                 if self.values.scalar(&f.ty) == Scalar::Int {
                     let of = "sqlx::query_scalar::<_, Option<i64>>";
                     let body = format!("    {}\n", self.fetched(of, first, "fetch_one", 4));

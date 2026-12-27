@@ -123,9 +123,9 @@ fn ts_value(domain: &DomainModel, at: &str, ty: &FieldType, nullable: bool) -> S
         }
         FieldType::Scalar(Scalar::Int) => {
             if nullable {
-                format!("({at} == null ? null : Number({at}))")
+                format!("({at} == null ? null : whole({at}))")
             } else {
-                format!("Number(cell({at}))")
+                format!("whole(cell({at}))")
             }
         }
         FieldType::Scalar(Scalar::Bool) => {
@@ -215,6 +215,9 @@ impl TypeScript<'_> {
         }
         if body.contains("must(") {
             out.push_str(TS_MUST);
+        }
+        if body.contains("whole(") {
+            out.push_str(TS_WHOLE);
         }
         if service.entities.iter().any(|e| e.numbers) {
             out.push_str(TS_NUMBERED);
@@ -580,6 +583,17 @@ const must = <T>(r: { readonly ok: true; readonly value: T } | { readonly ok: fa
     throw new Error(r.error.reason);
   }
   return r.value;
+};
+"#;
+
+pub(super) const TS_WHOLE: &str = r#"
+/** A number the database holds in 64 bits. */
+const whole = (value: string | number | bigint | null | undefined): number => {
+  const read = Number(value ?? undefined);
+  if (!Number.isSafeInteger(read)) {
+    throw new Error(`${value} is past what a number holds exactly`);
+  }
+  return read;
 };
 "#;
 
