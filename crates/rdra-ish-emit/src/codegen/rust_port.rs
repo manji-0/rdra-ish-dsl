@@ -395,6 +395,13 @@ fn called(asynchronous: bool, place: &str, method: &str) -> String {
     }
 }
 
+/// The key of the type parameter of `conf_prepare` and `conf_commit`, which name the model's types
+/// too.
+pub(super) const PORT_PARAM: &str = "rust:port";
+
+/// The key of the type parameter of an unimplemented contract, for the service.
+pub(super) const SERVICE_PARAM: &str = "rust:service";
+
 /// What `conf_prepare` and `conf_commit` call.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Callee {
@@ -408,8 +415,11 @@ pub(super) enum Callee {
 pub(super) fn print_calls(domain: &DomainModel, port: &PortDecl, callee: Callee, out: &mut String) {
     let asynchronous = port.asynchronous && callee == Callee::Port;
     let (generic, ty) = match callee {
-        Callee::Port => ("<P: ConformancePort>", "P"),
-        Callee::Model => ("", "ModelPort"),
+        Callee::Port => {
+            let name = domain.derived(PORT_PARAM).unwrap_or("P");
+            (format!("<{name}: ConformancePort>"), name)
+        }
+        Callee::Model => (String::new(), "ModelPort"),
     };
     // A model whose every action is an entry point has no call: the harness names none.
     if port.methods.is_empty() {
@@ -934,7 +944,7 @@ fn print_contracts(domain: &DomainModel, port: &super::ir::PortDecl, out: &mut S
             ));
         }
         out.push_str("}\n\n");
-        print_unimplemented(port, c, out);
+        print_unimplemented(domain, port, c, out);
     }
 }
 
@@ -943,7 +953,12 @@ fn print_contracts(domain: &DomainModel, port: &super::ir::PortDecl, out: &mut S
 /// contract for every type that has it, whose methods panic as `unimplemented!` does with the
 /// message the harness tells apart. Rust has no embedding, so the unit is the contract.
 /// A contract with an entry point (`run_<action>`) gets none.
-fn print_unimplemented(port: &PortDecl, c: &super::ir::ContractDecl, out: &mut String) {
+fn print_unimplemented(
+    domain: &DomainModel,
+    port: &PortDecl,
+    c: &super::ir::ContractDecl,
+    out: &mut String,
+) {
     // An entry point's method is the service's to write: the harness drives none, so a
     // stand-in for it would never be reported. A contract with one gets no marker.
     if !c.entries.is_empty() {
@@ -963,7 +978,11 @@ fn print_unimplemented(port: &PortDecl, c: &super::ir::ContractDecl, out: &mut S
     } else {
         ""
     };
-    out.push_str(&format!("impl<T: {marker}{sync}> {} for T {{\n", c.name));
+    let service = domain.derived(SERVICE_PARAM).unwrap_or("T");
+    out.push_str(&format!(
+        "impl<{service}: {marker}{sync}> {} for {service} {{\n",
+        c.name
+    ));
     let error = &c.error;
     let blank = |p: &String| format!(", _: {}", p.split_once(": ").map_or(p.as_str(), |(_, t)| t));
     for &i in &c.methods {

@@ -5,9 +5,11 @@
 
 use std::collections::BTreeMap;
 
-use rdra_ish_core::model::{ColumnType, Entity, IdGeneration, ModelColumn, SemanticModel};
+use rdra_ish_core::model::{
+    CmpRhs, ColumnType, DerivedExpr, Entity, IdGeneration, ModelColumn, SemanticModel,
+};
 
-use super::{ident, nulls, string, Dialect, Script};
+use super::{columns_read, ident, inlined_reads, nulls, string, Dialect, Script, MOST_INLINED};
 
 /// The tables of the model's entities, by entity id.
 #[derive(Clone, Debug)]
@@ -35,6 +37,9 @@ pub(crate) struct StoreColumn {
     pub write: String,
     /// Whether every driver holds its values as they are: a number, a truth value or a text.
     pub plain: bool,
+    /// The text the stores' own tables hold for the value of the parameter `{}` in place of the
+    /// text given, where two texts name one value: `1` and `1.00`, or one time in two zones.
+    pub canonical: Option<String>,
     /// Its type in the tables of the tests, without a length or a scale: the tests store values
     /// of their own.
     pub bare: String,
@@ -52,10 +57,19 @@ impl StoreTables {
         let script = Script::new(model, dialect);
         let mut tables = BTreeMap::new();
         for (_, entity) in script.entities() {
-            for c in entity.columns.iter().filter(|c| !c.is_nullable) {
-                let computed =
-                    (c.derived_expr.as_ref()).filter(|expr| script.derived(entity, expr).is_some());
-                if let Some(read) = computed.and_then(|expr| nulls::source(entity, expr)) {
+            for c in &entity.columns {
+                let Some(expr) =
+                    (c.derived_expr.as_ref()).filter(|expr| script.derived(entity, expr).is_some())
+                else {
+                    continue;
+                };
+                if let Some(reason) = script.not_computed(entity, expr) {
+                    return Err(format!(
+                        "{}.{} is @derived, and {reason}",
+                        entity.id, c.name
+                    ));
+                }
+                if let Some(read) = nulls::source(entity, expr).filter(|_| !c.is_nullable) {
                     return Err(format!(
                         "{0}.{1} is @derived from {2}, and the database computes a null where {2} is null: mark {1} @null",
                         entity.id, c.name, read
@@ -89,6 +103,43 @@ impl StoreTables {
 }
 
 impl Script<'_> {
+    /// Why the database cannot compute `expr`, or would not as another one does.
+    fn not_computed(&self, entity: &Entity, expr: &DerivedExpr) -> Option<String> {
+        let pg = self.dialect == Dialect::Postgres;
+        let column = |name: &str| entity.columns.iter().find(|c| c.name == name);
+        if let Some(name) =
+            (columns_read(expr).into_iter()).find(|c| pg && inlined_reads(entity, c) > MOST_INLINED)
+        {
+            return Some(format!(
+                "PostgreSQL needs the expression of {name} in its place, which reads over {MOST_INLINED} columns: derive it from fewer"
+            ));
+        }
+        let DerivedExpr::Logical(expr) = expr else {
+            return None;
+        };
+        let pairs = (expr.comparisons().into_iter()).filter_map(|p| match &p.rhs {
+            CmpRhs::Column(rhs) => column(&p.lhs_column).zip(column(rhs)),
+            _ => None,
+        });
+        pairs.into_iter().find_map(|(a, b)| {
+            let pair = [&a.col_type, &b.col_type];
+            if pair.contains(&&ColumnType::Date) && pair.contains(&&ColumnType::DateTime) {
+                return Some(format!(
+                    "databases differ on when the day of a Date begins: give {} and {} one type",
+                    a.name, b.name
+                ));
+            }
+            let is_enum = |c: &ColumnType| matches!(c, ColumnType::Enum(_) | ColumnType::Variation(_));
+            let types = [a, b].map(|c| self.column_type(entity, c));
+            (pg && pair.into_iter().all(is_enum) && types[0] != types[1]).then(|| {
+                format!(
+                    "PostgreSQL does not compare {} with {}, which are of two enum types: give both one variation",
+                    a.name, b.name
+                )
+            })
+        })
+    }
+
     fn store_column(&self, entity: &Entity, column: &ModelColumn) -> StoreColumn {
         let name = ident(&column.name);
         let declared = self.column_type(entity, column);
@@ -145,7 +196,19 @@ impl Script<'_> {
         } else {
             read
         };
+        let canonical = match (&column.col_type, pg) {
+            (ColumnType::Money | ColumnType::Decimal, true) => Some(format!(
+                "trim_scale({{}}::text::{})::text",
+                declared.replace("DECIMAL", "NUMERIC")
+            )),
+            (ColumnType::Money | ColumnType::Decimal, false) => {
+                Some("CAST(CAST({} AS NUMERIC) AS TEXT)".to_string())
+            }
+            (ColumnType::DateTime, true) => Some(read.replace(&name, &write)),
+            _ => None,
+        };
         StoreColumn {
+            canonical,
             name,
             read,
             write,
@@ -154,7 +217,8 @@ impl Script<'_> {
                 ColumnType::Int | ColumnType::Bool | ColumnType::String
             ),
             bare,
-            computed: (column.derived_expr.as_ref()).and_then(|e| self.derived(entity, e)),
+            computed: (column.derived_expr.as_ref())
+                .and_then(|e| self.computed_by(entity, column, e)),
             identity: pg && column.generated == Some(IdGeneration::Identity),
             length: column.detail.length,
         }

@@ -105,7 +105,7 @@ pub(super) fn print(
     print_dispatchers(domain, &mut out);
     super::writes::go::print(domain, &mut out);
     print_helpers(&mut out);
-    super::go_port::print_port(domain, &mut out);
+    super::go_port::print_port(domain, options.skeletons, &mut out);
     out.push_str(&service);
     if domain.harness().is_some() {
         super::go_port::print_conf_helpers(&mut out);
@@ -349,7 +349,7 @@ pub(super) fn doc(name: &str, lines: &[String], indent: &str) -> String {
 
 /// A Go identifier for a local name: camelCase, with a keyword given a trailing `_`.
 pub(super) fn local(snake_name: &str) -> String {
-    const TAKEN: [&str; 39] = [
+    const TAKEN: [&str; 41] = [
         "break",
         "case",
         "chan",
@@ -392,6 +392,9 @@ pub(super) fn local(snake_name: &str) -> String {
         "int64",
         "bool",
         "append",
+        // What the functions of the service layer hold beside the rows, the marks and the event.
+        "out",
+        "raised",
     ];
     let name = super::camel(&super::type_ident(snake_name));
     // The functions of the service layer, which a parameter would hide.
@@ -783,14 +786,37 @@ pub(super) fn key_of(key: &RowKey, read: impl Fn(&Field) -> String) -> String {
     )
 }
 
+/// Whether the values `a` and `b` of the type `ty` are the same, or not: by value where one value
+/// has several texts, `1` and `1.00`, or one time in two zones.
+fn equal(domain: &DomainModel, ty: &FieldType, a: &str, b: &str, same: bool) -> String {
+    let op = if same { "==" } else { "!=" };
+    match domain.scalar(ty) {
+        Some(Scalar::DateTime) => {
+            format!("compareDateTimes(DateTime({a}), DateTime({b})) {op} 0")
+        }
+        Some(Scalar::Money | Scalar::Decimal) => {
+            format!("compareDecimals(string({a}), string({b})) {op} 0")
+        }
+        _ => format!("{a} {op} {b}"),
+    }
+}
+
 /// Whether the id `key` of a row whose fields `read` reads is not the id at `id`.
-fn key_differs(key: &RowKey, read: impl Fn(&Field) -> String, id: &str) -> String {
+fn key_differs(
+    domain: &DomainModel,
+    key: &RowKey,
+    read: impl Fn(&Field) -> String,
+    id: &str,
+) -> String {
     match key.column() {
-        Some(f) => format!("{} != {id}", read(f)),
+        Some(f) => equal(domain, &f.ty, &read(f), id, false),
         None => key
             .parts
             .iter()
-            .map(|f| format!("{} != {id}.{}", read(f), f.pascal))
+            .map(|f| {
+                let part = format!("{id}.{}", f.pascal);
+                equal(domain, &f.ty, &read(f), &part, false)
+            })
             .collect::<Vec<_>>()
             .join(" || "),
     }
@@ -1551,9 +1577,12 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
                 let c = acc(*child, child_field);
                 let p = value(&acc(*parent, parent_field), parent_field.wrapped);
                 let differs = if child_field.nullable {
-                    format!("{c} == nil || {} != {p}", deref(&c, child_field.wrapped))
+                    let c_value = deref(&c, child_field.wrapped);
+                    let differs = equal(domain, &parent_field.ty, &c_value, &p, false);
+                    format!("{c} == nil || {differs}")
                 } else {
-                    format!("{} != {p}", value(&c, child_field.wrapped))
+                    let c = value(&c, child_field.wrapped);
+                    equal(domain, &parent_field.ty, &c, &p, false)
                 };
                 (differs, message)
             }
@@ -1570,6 +1599,7 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
                     .unwrap_or_default();
                 (
                     key_differs(
+                        domain,
                         key,
                         |f| acc(*r, f),
                         &format!("{ev}.{}", super::type_ident(event_field)),
@@ -1584,6 +1614,7 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
                 message,
             } => (
                 key_differs(
+                    domain,
                     key,
                     |f| acc(*r, f),
                     &format!("{}.Id", local(&f.marks_in[*mark].name)),
@@ -1602,6 +1633,7 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
         out.push_str(&format!(
             "\tif {} {{\n{}\t}}\n",
             expr(
+                domain,
                 &super::ir::Expr::Not(Box::new(c.expr.clone())),
                 &row,
                 &row_ty,
@@ -1756,7 +1788,7 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
                         ),
                         Assigned::Null => "nil".to_string(),
                         Assigned::Derived { expr: e, wrap: w } => {
-                            let v = expr(e, &row, &row_ty, &acc, &compared_input, 3);
+                            let v = expr(domain, e, &row, &row_ty, &acc, &compared_input, 3);
                             wrap(rewrap(v, false, false, target.wrapped), *w)
                         }
                     };
@@ -1873,6 +1905,7 @@ fn lit_go(lit: &super::ir::Lit, ty: &FieldType) -> String {
 /// An expression of a statement at `ind` tabs: a quantifier is a helper call whose predicate
 /// is a function literal over lines of its own, as `gofmt` keeps it.
 fn expr(
+    domain: &DomainModel,
     e: &super::ir::Expr,
     row: &dyn Fn(usize) -> String,
     row_ty: &dyn Fn(usize) -> String,
@@ -1887,7 +1920,7 @@ fn expr(
         let (name, wrapped) = input(i);
         value(&name, wrapped)
     };
-    let sub = |x: &Expr| expr(x, row, row_ty, acc, input, ind);
+    let sub = |x: &Expr| expr(domain, x, row, row_ty, acc, input, ind);
     let quantified = |helper: &str, i: usize, elem: usize, body: &Expr| {
         format!(
             "{helper}({}, func({} {}) bool {{\n{}return {}\n{}}})",
@@ -1895,7 +1928,7 @@ fn expr(
             row(elem),
             row_ty(elem),
             "\t".repeat(ind + 1),
-            expr(body, row, row_ty, acc, input, ind + 1),
+            expr(domain, body, row, row_ty, acc, input, ind + 1),
             "\t".repeat(ind)
         )
     };
@@ -2073,7 +2106,7 @@ fn expr(
                 } else {
                     value(&at, wrapped)
                 };
-                let decimal = matches!(o.scalar(), Some(Scalar::Money | Scalar::Decimal));
+                let decimal = matches!(o.compared(domain), Some(Scalar::Money | Scalar::Decimal));
                 let read = match o {
                     Operand::Number { .. } if decimal => format!("\"{read}\""),
                     _ if decimal => format!("string({read})"),
@@ -2082,7 +2115,7 @@ fn expr(
                 (at, read)
             };
             let ((l, l_value), (r, r_value)) = (at(left), at(right));
-            let holds = match left.scalar() {
+            let holds = match left.compared(domain) {
                 Some(Scalar::DateTime) => {
                     format!("compareDateTimes({l_value}, {r_value}) {} 0", op.symbol())
                 }
@@ -2137,9 +2170,12 @@ fn expr(
             let c = acc(*child, child_field);
             let p = read(*parent, parent_field);
             if child_field.nullable {
-                format!("{c} != nil && {} == {p}", deref(&c, child_field.wrapped))
+                let c_value = deref(&c, child_field.wrapped);
+                let same = equal(domain, &parent_field.ty, &c_value, &p, true);
+                format!("{c} != nil && {same}")
             } else {
-                format!("{} == {p}", read(*child, child_field))
+                let c = read(*child, child_field);
+                equal(domain, &parent_field.ty, &c, &p, true)
             }
         }
         Expr::Exists {
@@ -2199,6 +2235,7 @@ pub(super) fn print_validators(domain: &DomainModel, out: &mut String) {
                 "\t// {}\n\tif {} {{\n\t\tout = append(out, {})\n\t}}\n",
                 one_line(&rule.text),
                 expr(
+                    domain,
                     &rule.expr.fails(),
                     &row,
                     &|_| v.ty.clone(),

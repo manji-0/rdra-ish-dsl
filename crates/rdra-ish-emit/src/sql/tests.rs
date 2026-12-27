@@ -97,7 +97,7 @@ fn a_derived_column_is_generated_and_the_foreign_key_is_indexed() {
     );
     assert!(out.contains("CREATE INDEX \"Order_customer_id_idx\" ON \"Order\" (\"customer_id\");"));
     let sqlite = sql(SHOP, Dialect::Sqlite);
-    assert!(sqlite.contains("GENERATED ALWAYS AS (\"total\" - \"discount\") VIRTUAL"));
+    assert!(sqlite.contains("GENERATED ALWAYS AS (round(\"total\" - \"discount\", 8)) VIRTUAL"));
 }
 
 /// A logical `@derived` `in` is SQL's `IN`, null on a null operand, unless it lists `null` or
@@ -895,6 +895,8 @@ fn a_store_leaves_computed_columns_to_the_database() {
         ("x: Bool @derived(qty in (1, present))", true),
         ("x: Bool @derived(qty not in (1, 2))", true),
         ("x: Bool @derived(not (id > 1 or qty == present))", false),
+        ("x: Bool @derived(small == true or qty > 3)", false),
+        ("x: Bool @derived(small == false or qty > 3)", true),
     ] {
         let source = COMPUTED.replace("  small:", &format!("  {column}\n  small:"));
         let refused = StoreTables::new(&model_from(&source), Dialect::Postgres).err();
@@ -903,4 +905,80 @@ fn a_store_leaves_computed_columns_to_the_database() {
             assert!(why.contains("Bill.x is @derived from qty"), "{why}");
         }
     }
+}
+
+/// A calculated amount is rounded as its column says before another expression reads it.
+#[test]
+fn a_calculated_amount_is_rounded_as_its_column_says() {
+    let source = r#"
+entity Sale "Sale" {
+  id: Int @pk
+  qty: Int
+  price: Money(10, 2)
+  rate: Decimal(3, 2)
+  paid: Money
+  tax: Money(10, 2) @derived(price * rate)
+  both: Money(10, 2) @derived(tax * 2)
+  even: Bool @derived(tax == price)
+  left: Money @derived(price - paid)
+  more: Int @derived(qty + 1)
+}
+"#;
+    let lines = |dialect: Dialect, lines: &[&str]| {
+        let out = sql(source, dialect);
+        for line in lines {
+            assert!(out.contains(line), "{line}\n{out}");
+        }
+    };
+    lines(
+        Dialect::Postgres,
+        &[
+            r#"AS ("price" * "rate") STORED"#,
+            r#"AS (CAST("price" * "rate" AS NUMERIC(10, 2)) * 2) STORED"#,
+            r#"AS (CAST("price" * "rate" AS NUMERIC(10, 2)) = "price") STORED"#,
+        ],
+    );
+    lines(
+        Dialect::Sqlite,
+        &[
+            r#"AS (round("price" * "rate", 2)) VIRTUAL"#,
+            r#"AS (round("tax" * 2, 2)) VIRTUAL"#,
+            r#"AS ("tax" = "price") VIRTUAL"#,
+            r#"AS (round("price" - "paid", 8)) VIRTUAL"#,
+            r#"AS ("qty" + 1) VIRTUAL"#,
+        ],
+    );
+}
+
+/// An expression a database does not compute, or not as another one does, is refused by name.
+#[test]
+fn an_expression_no_database_computes_is_refused() {
+    let entity = |columns: &str| format!("entity Doc \"Doc\" {{\n  id: Int @pk\n{columns}}}\n");
+    let refused = |columns: &str, dialect: Dialect| {
+        StoreTables::new(&model_from(&entity(columns)), dialect).err()
+    };
+    let times = "  due: Date\n  back: DateTime\n  late: Bool @derived(back > due)\n";
+    let enums = "  was: Enum(low, high)\n  is_now: Enum(low, high)\n  kept: Bool @derived(was == Doc.is_now)\n";
+    let chain: String = (1..=12)
+        .map(|i| format!("  c{i}: Int @derived(c{0} + c{0})\n", i - 1))
+        .collect();
+    let chain = format!("  c0: Int\n{chain}");
+    for (columns, dialect, why) in [
+        (times, Dialect::Postgres, "give back and due one type"),
+        (times, Dialect::Sqlite, "give back and due one type"),
+        (enums, Dialect::Postgres, "give both one variation"),
+        (
+            &chain,
+            Dialect::Postgres,
+            "the expression of c10 in its place",
+        ),
+    ] {
+        let reason = refused(columns, dialect);
+        assert!(
+            reason.as_ref().is_some_and(|r| r.contains(why)),
+            "{reason:?}"
+        );
+    }
+    assert_eq!(refused(enums, Dialect::Sqlite), None);
+    assert_eq!(refused(&chain, Dialect::Sqlite), None);
 }

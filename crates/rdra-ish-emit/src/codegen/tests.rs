@@ -79,6 +79,27 @@ fn options(path: &str, lang: Lang) -> Options {
     }
 }
 
+/// A use case named as a private function of the module gets another name, so the list has them all
+/// but those named after an action or an entity: `load_<action>_in`, `load_<entity>_or`.
+#[test]
+fn the_private_functions_of_the_rust_module_are_listed() {
+    let options = Options {
+        skeletons: true,
+        ..options("sample.rdra", Lang::Rust)
+    };
+    let out = generate(&model_from(SRC), &options, &|_| None).unwrap();
+    let mut private = (out.lines())
+        .filter_map(|l| l.strip_prefix("fn "))
+        .filter_map(|l| l.split(['(', '<']).next())
+        .filter(|name| !name.ends_with("_or"))
+        .filter(|name| !name.ends_with("_in") || *name == "check_stores_in")
+        .peekable();
+    assert!(private.peek().is_some());
+    for name in private {
+        assert!(rust::HELPERS.contains(&name), "{name}");
+    }
+}
+
 #[test]
 fn typescript_snapshot() {
     insta::assert_snapshot!(generated(Lang::TypeScript));

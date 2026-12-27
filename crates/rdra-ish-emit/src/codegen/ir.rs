@@ -29,6 +29,11 @@ impl Scalar {
         Scalar::DateTime,
     ];
 
+    /// Whether one value has several texts: `1` and `1.00`, or one time in two zones.
+    pub fn has_several_texts(self) -> bool {
+        matches!(self, Scalar::Money | Scalar::Decimal | Scalar::DateTime)
+    }
+
     /// The prelude type name.
     pub fn name(self) -> &'static str {
         match self {
@@ -779,7 +784,7 @@ impl Operand {
         }
     }
 
-    /// The type both sides of its comparison have; `None` for keys to one parent.
+    /// The type of its value; `None` for a key.
     pub fn scalar(&self) -> Option<Scalar> {
         match self {
             Operand::Field { field, .. } => match field.ty {
@@ -787,6 +792,14 @@ impl Operand {
                 FieldType::Id(_) => None,
                 _ => unreachable!("a comparison reads a field of type {:?}", field.ty),
             },
+            Operand::Input { ty, .. } | Operand::Number { ty, .. } => Some(*ty),
+        }
+    }
+
+    /// The type its value is compared as: a key's too, but for a key over several columns.
+    pub fn compared(&self, domain: &DomainModel) -> Option<Scalar> {
+        match self {
+            Operand::Field { field, .. } => domain.scalar(&field.ty),
             Operand::Input { ty, .. } | Operand::Number { ty, .. } => Some(*ty),
         }
     }

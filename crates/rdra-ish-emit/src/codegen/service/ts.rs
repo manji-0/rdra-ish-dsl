@@ -481,6 +481,7 @@ fn print_action(
         print_more_row(domain, service, *more, out);
     }
 
+    let refusal = domain.derived(super::TS_REFUSAL).unwrap_or("F");
     // The parameters `prepare` and `execute` share.
     let mut shared: Vec<(String, String)> = Vec::new();
     shared.extend(by.map(|by| ("by".to_string(), by.to_string())));
@@ -490,12 +491,14 @@ fn print_action(
     if open {
         shared.push((
             "values".to_string(),
-            format!("(context: {context}, stores: {stores}<E>) => Promise<Result<{values_ty}, F>>"),
+            format!("(context: {context}, stores: {stores}<E>) => Promise<Result<{values_ty}, {refusal}>>"),
         ));
     } else {
         shared.push((
             "allow?".to_string(),
-            format!("(context: {context}, stores: {stores}<E>) => Promise<Result<void, F>>"),
+            format!(
+                "(context: {context}, stores: {stores}<E>) => Promise<Result<void, {refusal}>>"
+            ),
         ));
     }
     let typed: String = shared
@@ -504,7 +507,7 @@ fn print_action(
         .collect();
     let body = prepare_body(domain, service, a, by.is_some());
     out.push_str(&format!(
-        "async function $prepare{}<E, F = never>(stores: {stores}<E>{typed}): Promise<Result<{}, {error} | F>> {{\n{body}}}\n\n",
+        "async function $prepare{}<E, {refusal} = never>(stores: {stores}<E>{typed}): Promise<Result<{}, {error} | {refusal}>> {{\n{body}}}\n\n",
         m.name, m.write,
     ));
 
@@ -542,7 +545,7 @@ fn print_action(
         .collect();
     let (keep, asked, added) = more_rows(domain, service, a, &context, stores);
     out.push_str(&format!(
-        "export function {}<E, F = never>(db: {db}<E>{typed}): Promise<Result<{}, {error} | F>> {{\n  return $transact(db, {usecase}, async (stores): Promise<Result<{1}, {error} | F>> => {{\n{keep}    const out = await $prepare{}(stores{pass}{asked});\n    if (!out.ok) {{\n      return out;\n    }}\n    const written = await $commit(stores, {1}.writes(out.value));\n{added}    return written.ok ? out : written;\n  }});\n}}\n\n",
+        "export function {}<E, {refusal} = never>(db: {db}<E>{typed}): Promise<Result<{}, {error} | {refusal}>> {{\n  return $transact(db, {usecase}, async (stores): Promise<Result<{1}, {error} | {refusal}>> => {{\n{keep}    const out = await $prepare{}(stores{pass}{asked});\n    if (!out.ok) {{\n      return out;\n    }}\n    const written = await $commit(stores, {1}.writes(out.value));\n{added}    return written.ok ? out : written;\n  }});\n}}\n\n",
         fn_name(&execute),
         m.write,
         m.name,

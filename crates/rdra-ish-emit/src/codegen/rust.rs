@@ -1091,10 +1091,52 @@ pub(super) fn ident(name: &str) -> String {
     }
 }
 
-/// A function name: snake_case of the PascalCase name, escaped as [`ident`] escapes a field.
+/// A function name: snake_case of the PascalCase name, escaped as [`ident`] escapes a field, and
+/// with a trailing `_` where a private function of the module has it.
 pub(super) fn fn_ident(pascal: &str) -> String {
-    ident(&super::snake(pascal))
+    let name = super::snake(pascal);
+    if HELPERS.contains(&name.as_str()) {
+        return format!("{name}_");
+    }
+    ident(&name)
 }
+
+/// The private functions of the module that are not named after something of the model.
+pub(super) const HELPERS: [&str; 33] = [
+    "check_stores_in",
+    "commit_tx",
+    "conf_abstract",
+    "conf_block_on",
+    "conf_catch",
+    "conf_check_store",
+    "conf_commit",
+    "conf_compare",
+    "conf_count",
+    "conf_decimal",
+    "conf_message",
+    "conf_next",
+    "conf_parse",
+    "conf_prepare",
+    "conf_refused",
+    "conf_rows",
+    "conf_rows_text",
+    "conf_run",
+    "conf_seed_row",
+    "conf_stop",
+    "conf_stored",
+    "conf_why",
+    "rdra_compare_decimals",
+    "rdra_conformance",
+    "rdra_decimal",
+    "rdra_instant",
+    "rdra_is_date",
+    "rdra_is_date_time",
+    "rdra_is_decimal",
+    "rdra_is_digits",
+    "rdra_is_groups",
+    "rdra_pbt",
+    "rdra_scaled",
+];
 
 fn comment(line: &str) -> String {
     if line.is_empty() {

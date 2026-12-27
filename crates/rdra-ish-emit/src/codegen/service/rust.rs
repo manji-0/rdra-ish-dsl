@@ -699,6 +699,7 @@ impl Cx<'_> {
         let inside = format!(
             "`{asked}` runs inside the transaction, and an error it returns rolls back and is returned"
         );
+        let d = self.db_param();
         let (entry, lines, answer, ask, given) = if open {
             (
                 &execute,
@@ -726,7 +727,7 @@ impl Cx<'_> {
             out.push_str(&errors(""));
             out.push_str(&allow_arguments(count - 1, ""));
             out.push_str(&format!(
-                "pub ASYNC fn {execute}<D: {db}>({db_arg}: {reference}D{shared}) -> {RESULT}<{}, {error}> {{\n    {execute_if}({db_arg}{pass}, ASYNC |_: &{context}, _: &mut D::Tx{}| {RESULT}::Ok(()))AWAIT\n}}\n\n",
+                "pub ASYNC fn {execute}<{d}: {db}>({db_arg}: {reference}{d}{shared}) -> {RESULT}<{}, {error}> {{\n    {execute_if}({db_arg}{pass}, ASYNC |_: &{context}, _: &mut {d}::Tx{}| {RESULT}::Ok(()))AWAIT\n}}\n\n",
                 m.write,
                 if self.asynchronous { "" } else { "<'_>" },
             ));
@@ -746,9 +747,14 @@ impl Cx<'_> {
         out.push_str(&errors(&format!(", and what `{asked}` returns")));
         out.push_str(&allow_arguments(count, ""));
         out.push_str(&format!(
-            "pub ASYNC fn {entry}<{life}D: {db}, E: ::core::convert::From<{error}>>({db_arg}: {hooked}D{shared}, {asked}: impl ::core::ops::{hook}(&{context}, &mut D::Tx{at}) -> {RESULT}<{answer}, E>) -> {RESULT}<{}, E> {{\n    let mut {tx} = {db_arg}.begin()AWAIT.map_err(|e| {error}::from(StoreFailed::new({usecase}, e)))?;\n    let {cx} = self::load_{action}_in(&mut {tx}{pass})AWAIT?;\n    {ask}{asked}(&{cx}, &mut {tx})AWAIT?;\n{keep}    let out = run_{action}_in(&mut {tx}, {cx}{given})AWAIT?;\n{commit}    {RESULT}::Ok(out)\n}}\n\n",
+            "pub ASYNC fn {entry}<{life}{d}: {db}, E: ::core::convert::From<{error}>>({db_arg}: {hooked}{d}{shared}, {asked}: impl ::core::ops::{hook}(&{context}, &mut {d}::Tx{at}) -> {RESULT}<{answer}, E>) -> {RESULT}<{}, E> {{\n    let mut {tx} = {db_arg}.begin()AWAIT.map_err(|e| {error}::from(StoreFailed::new({usecase}, e)))?;\n    let {cx} = self::load_{action}_in(&mut {tx}{pass})AWAIT?;\n    {ask}{asked}(&{cx}, &mut {tx})AWAIT?;\n{keep}    let out = run_{action}_in(&mut {tx}, {cx}{given})AWAIT?;\n{commit}    {RESULT}::Ok(out)\n}}\n\n",
             m.write
         ));
+    }
+
+    /// The type parameter for the database, in a function that names types of the model too.
+    fn db_param(&self) -> &str {
+        self.domain.derived(super::RUST_DB).unwrap_or("D")
     }
 
     /// The type of one further row of a call: the rows it names but the parent, which the call
@@ -1159,9 +1165,10 @@ impl Cx<'_> {
         out.push_str(&format!(
             "/// The conformance port of a service that runs `execute_*` over the database. The traces give\n/// the values, so a run checks the stores and the transactions, not the service's own values.\npub struct {port}<D>(pub D);\n\n/// What `r` holds, or a panic that says `what` failed: the store's own error.\nfn conf_stored<T, E: ::core::convert::Into<{BOXED}>>(r: {RESULT}<T, E>, what: &str) -> T {{\n    match r {{\n        {RESULT}::Ok(v) => v,\n        {RESULT}::Err(e) => panic!(\"{{what}}: {{}}\", e.into()),\n    }}\n}}\n\n"
         ));
+        let d = self.db_param();
         for c in &self.service.port.contracts {
             out.push_str(&format!(
-                "impl<D: {test_db}{sync}> {} for {port}<D> {{\n",
+                "impl<{d}: {test_db}{sync}> {} for {port}<{d}> {{\n",
                 c.name
             ));
             for a in &self.service.actions {

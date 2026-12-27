@@ -158,7 +158,7 @@ impl Rust<'_> {
     ) -> (String, Vec<Skeleton>) {
         let cx = super::super::rust::cx(self.domain).expect("a skeleton is of a service");
         let dialect = tables.dialect;
-        let own = Own::new(self.domain, service);
+        let own = Own::new(self.domain, service, tables);
         let mut stores: Vec<(&EntityStore<'_>, Statements)> = (service.entities.iter())
             .map(|e| (e, statements(self.domain, tables, &own, e, Wire::Sqlx)))
             .collect();

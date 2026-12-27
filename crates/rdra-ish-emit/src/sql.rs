@@ -9,7 +9,7 @@
 //! enforce (several entities, related rows other than `.at_most(1, ...)`, minimum
 //! cardinality, a condition guard, `now`) close the script as a comment, by name.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{EmitError, Emitter, View};
 use rdra_ish_core::lifecycle::{Bounds, InvKind, Invariant, ModelRef, Scope, TransitionSystem};
@@ -338,7 +338,7 @@ impl<'m> Script<'m> {
             self.column_type(entity, column)
         );
         if let Some(expr) = &column.derived_expr {
-            if let Some(sql) = self.derived(entity, expr) {
+            if let Some(sql) = self.computed_by(entity, column, expr) {
                 let storage = match self.dialect {
                     Dialect::Postgres => "STORED",
                     Dialect::Sqlite => "VIRTUAL",
@@ -838,15 +838,55 @@ impl<'m> Script<'m> {
         }
     }
 
+    /// The expression the database computes the `@derived` column by, or `None` as
+    /// [`Self::derived`]. SQLite calculates in binary fractions, `0.09 - 0.1` as
+    /// `-0.010000000000000009`, and keeps what comes out whatever the column declares: the
+    /// expression rounds it, so two amounts that are equal compare so.
+    fn computed_by(
+        &self,
+        entity: &Entity,
+        column: &ModelColumn,
+        expr: &DerivedExpr,
+    ) -> Option<String> {
+        let sql = self.derived(entity, expr)?;
+        let DerivedExpr::Arith(a) = expr else {
+            return Some(sql);
+        };
+        let whole = [&a.lhs, &a.rhs].iter().all(|o| match o {
+            ArithOperand::Int(_) => true,
+            ArithOperand::Column(name) => {
+                (entity.columns.iter()).any(|c| c.name == *name && c.col_type == ColumnType::Int)
+            }
+        });
+        if self.dialect == Dialect::Postgres || whole {
+            return Some(sql);
+        }
+        let scale = match column.col_type {
+            ColumnType::Int => 0,
+            _ => column.detail.scale.unwrap_or(MOST_DERIVED_DIGITS),
+        };
+        Some(format!("round({sql}, {scale})"))
+    }
+
     /// The column `name` as the expression of a generated column reads it. PostgreSQL refuses one
-    /// that reads another generated column, so that column's own expression stands in its place.
+    /// that reads another generated column, so that column's own expression stands in its place,
+    /// rounded as the column rounds it.
     fn operand(&self, entity: &Entity, name: &str) -> String {
-        let derived = (entity.columns.iter())
+        let column = (entity.columns.iter())
             .filter(|_| self.dialect == Dialect::Postgres)
-            .find(|c| c.name == name)
-            .and_then(|c| c.derived_expr.as_ref())
-            .and_then(|expr| self.derived(entity, expr));
-        derived.map_or_else(|| ident(name), |sql| format!("({sql})"))
+            .find(|c| c.name == name && inlined_reads(entity, name) <= MOST_INLINED);
+        let derived = column.and_then(|c| {
+            let expr = c.derived_expr.as_ref()?;
+            let sql = self.derived(entity, expr)?;
+            let scaled = c.detail.scale.is_some() || c.col_type == ColumnType::Int;
+            Some(match expr {
+                DerivedExpr::Arith(_) if scaled => {
+                    format!("CAST({sql} AS {})", self.column_type(entity, c))
+                }
+                _ => format!("({sql})"),
+            })
+        });
+        derived.unwrap_or_else(|| ident(name))
     }
 
     fn sql_logic(&self, entity: &Entity, expr: &CheckExpr) -> Option<String> {
@@ -905,6 +945,55 @@ impl<'m> Script<'m> {
                 self.sql_logic(entity, b)?
             ),
         })
+    }
+}
+
+/// The digits after the point that SQLite keeps of a calculated amount whose column declares no
+/// scale: an amount below ten million has no error in them.
+pub(crate) const MOST_DERIVED_DIGITS: u32 = 8;
+
+/// The most columns an expression may read once [`Script::operand`] has put others in it: each one
+/// that reads another twice doubles them.
+const MOST_INLINED: usize = 1000;
+
+/// The columns the expression of `name` reads once those of the derived columns stand in it.
+fn inlined_reads(entity: &Entity, name: &str) -> usize {
+    fn reads<'e>(entity: &'e Entity, name: &'e str, seen: &mut BTreeMap<&'e str, usize>) -> usize {
+        if let Some(known) = seen.get(name) {
+            return *known;
+        }
+        let column = entity.columns.iter().find(|c| c.name == name);
+        let total = match column.and_then(|c| c.derived_expr.as_ref()) {
+            Some(expr) => (columns_read(expr).into_iter())
+                .map(|c| reads(entity, c, seen))
+                .fold(0, usize::saturating_add),
+            None => 1,
+        };
+        seen.insert(name, total);
+        total
+    }
+    reads(entity, name, &mut BTreeMap::new())
+}
+
+/// The columns `expr` reads, once per place.
+fn columns_read(expr: &DerivedExpr) -> Vec<&str> {
+    match expr {
+        DerivedExpr::Arith(a) => ([&a.lhs, &a.rhs].into_iter())
+            .filter_map(|operand| match operand {
+                ArithOperand::Column(c) => Some(c.as_str()),
+                ArithOperand::Int(_) => None,
+            })
+            .collect(),
+        DerivedExpr::Logical(e) => (e.comparisons().into_iter())
+            .flat_map(|p| {
+                let rhs = match &p.rhs {
+                    CmpRhs::Column(c) => Some(c.as_str()),
+                    _ => None,
+                };
+                [Some(p.lhs_column.as_str()), rhs]
+            })
+            .flatten()
+            .collect(),
     }
 }
 

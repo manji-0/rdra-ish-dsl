@@ -387,7 +387,8 @@ fn doc1_indent(line: &str) -> String {
 }
 
 /// The contracts, and with `--conformance` the port and the harness.
-pub(super) fn print_port(domain: &DomainModel, out: &mut String) {
+/// `skeletons`: with the service layer, whose check of the stores reads decimals too.
+pub(super) fn print_port(domain: &DomainModel, skeletons: bool, out: &mut String) {
     let Some(port) = &domain.port else {
         return;
     };
@@ -405,7 +406,7 @@ pub(super) fn print_port(domain: &DomainModel, out: &mut String) {
     print_abstraction(domain, port, &mut p);
 
     // Only what a call, a row or the check of the stores uses, for `noUnusedLocals`.
-    if p.contains("$confDecimal(") || super::service::checks_decimals(domain) {
+    if p.contains("$confDecimal(") || (skeletons && super::service::checks_decimals(domain)) {
         p.push_str(CONF_DECIMAL);
     }
     for (name, text) in CONF_READERS {

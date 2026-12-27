@@ -2,6 +2,9 @@
 //! such a column to the database, so the check compares what comes back with the value its
 //! expression has, as SQL reads it: a null operand makes the result null.
 
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+
 use rdra_ish_core::model::{
     ArithExpr, ArithOperand, CheckExpr, CmpOpModel, CmpRhs, ComparisonProp, DerivedExpr,
     EffectValue,
@@ -9,6 +12,7 @@ use rdra_ish_core::model::{
 use rdra_ish_syntax::ast::ArithOp;
 
 use super::super::ir::{DomainModel, Field, Scalar};
+use crate::sql::MOST_DERIVED_DIGITS;
 
 /// How the traces spell a null.
 const NULL: &str = "~";
@@ -25,6 +29,7 @@ pub(super) fn compute(
         domain,
         columns,
         texts: &row,
+        derived: RefCell::default(),
     };
     let mut values = Vec::new();
     for (i, column) in columns.iter().enumerate() {
@@ -133,7 +138,7 @@ impl Number {
             n.units /= 10;
             n.scale -= 1;
         }
-        if scale.is_some_and(|s| n.scale > s) {
+        if n.scale > scale.unwrap_or(MOST_DERIVED_DIGITS) {
             return None;
         }
         let whole = precision.map(|p| p.saturating_sub(scale.unwrap_or(0)));
@@ -168,6 +173,8 @@ struct Row<'a> {
     domain: &'a DomainModel,
     columns: &'a [Field],
     texts: &'a [String],
+    /// The values of the derived columns read so far.
+    derived: RefCell<BTreeMap<usize, Option<Value>>>,
 }
 
 impl Row<'_> {
@@ -175,7 +182,12 @@ impl Row<'_> {
     fn column(&self, name: &str) -> Option<Value> {
         let at = self.columns.iter().position(|c| c.wire == name)?;
         if let Some(expr) = (self.columns[at].derived.as_ref()).filter(|e| reads_no_clock(e)) {
-            return self.derived(expr);
+            if let Some(known) = self.derived.borrow().get(&at) {
+                return known.clone();
+            }
+            let value = self.derived(expr);
+            self.derived.borrow_mut().insert(at, value.clone());
+            return value;
         }
         let text = self.texts[at].as_str();
         if text == NULL {

@@ -947,19 +947,32 @@ fn postgres_stores_hold_the_parent_of_rows_a_condition_finds_absent() {
     }
 }
 
-/// The database computes a `@derived` column, and a generated store would write it.
+/// The database computes a `@derived` column, so no statement writes it. One that could be null in
+/// a column with no room for it is refused.
 #[test]
-fn a_database_store_of_a_derived_column_is_refused() {
+fn a_database_store_leaves_a_derived_column_to_the_database() {
     let dir = project("derived", &TS, "stores = \"sqlite\"\n");
-    std::fs::copy(
-        fixtures().join("../derived.rdra"),
-        dir.join("model/shop.rdra"),
-    )
-    .unwrap();
+    let model = std::fs::read_to_string(fixtures().join("../derived.rdra")).unwrap();
+    let write = |text: &str| std::fs::write(dir.join("model/shop.rdra"), text).unwrap();
+    let total = "  total: Int @derived(qty * 2)\n";
+    assert!(model.contains(total));
+    write(&model.replace(
+        total,
+        "  total: Int @derived(qty * 2)\n  cap: Int @null\n  full: Bool @derived(qty > cap)\n",
+    ));
     let (ok, all) = rdra(&dir, &["codegen", "model", "--code"], "");
-    assert!(!ok && all.contains(" is @derived: "), "{all}");
+    let why = "Order.full is @derived from cap, and the database computes a null where cap is null: mark full @null";
+    assert!(!ok && all.contains(why), "{all}");
     assert!(all.contains("write the stores by hand"), "{all}");
     assert!(!dir.join("src/svc").exists());
+
+    write(&model);
+    generate(&dir);
+    let stores = std::fs::read_to_string(dir.join("src/svc/stores.ts")).unwrap();
+    let insert = "INSERT INTO \"Order\" (\"id\", \"status\", \"qty\", \"note\") VALUES";
+    assert!(stores.contains(insert), "{stores}");
+    let update = stores.lines().find(|l| l.contains("UPDATE \"Order\""));
+    assert!(update.is_some_and(|l| !l.contains("bulk")), "{stores}");
 }
 
 /// `stores` is written on every run, so it does not take the place of a hand-written file; the

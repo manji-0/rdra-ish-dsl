@@ -29,6 +29,7 @@ mod alike;
 mod derived;
 mod dispatch;
 mod guards;
+mod input_names;
 mod lower;
 mod pred;
 mod unstated;
@@ -37,6 +38,7 @@ mod values;
 use dispatch::dispatchers;
 pub(super) use guards::reads_a_mark;
 use guards::{arm_conditions, fold_next, reads_only_created, NextRead};
+use input_names::InputNames;
 use lower::{function, ActionCx, ColumnArms, TagArms};
 pub(super) use pred::expr;
 use pred::{remap_lists, set_clock, Quant};
@@ -324,6 +326,37 @@ fn functions(
     names: &Names,
     site: &dyn Fn(&LocatedSpan) -> Option<String>,
 ) -> Result<Vec<FnDecl>, String> {
+    let lower = |inputs: &InputNames, marks: &mut Vec<super::ir::MarkDecl>| {
+        functions_with(
+            model, ts, domain, action, uc, declared, raises, steps, marks, names, inputs, site,
+        )
+    };
+    let inputs = InputNames::default();
+    let mut left = marks.clone();
+    let plain = lower(&inputs, &mut left);
+    if let Some(apart) = inputs.apart() {
+        return lower(&apart, marks);
+    }
+    *marks = left;
+    plain
+}
+
+/// [`functions`], with the names of their inputs.
+#[allow(clippy::too_many_arguments)]
+fn functions_with(
+    model: &SemanticModel,
+    ts: &TransitionSystem,
+    domain: &DomainModel,
+    action: &Action,
+    uc: UseCaseKey,
+    declared: &BTreeMap<String, Declared<'_>>,
+    raises: &[String],
+    steps: Option<(u8, u8)>,
+    marks: &mut Vec<super::ir::MarkDecl>,
+    names: &Names,
+    inputs: &InputNames,
+    site: &dyn Fn(&LocatedSpan) -> Option<String>,
+) -> Result<Vec<FnDecl>, String> {
     printable_guards(action)?;
     // The tag var of each param's entity, when it is a state type.
     let tag_var = |p: usize| -> Option<VarId> {
@@ -358,6 +391,7 @@ fn functions(
         usecase: &usecase.id,
         steps,
         clock,
+        names: inputs,
     };
     let build = |sources: &[Vec<Source<'_>>],
                  varies: &[bool],

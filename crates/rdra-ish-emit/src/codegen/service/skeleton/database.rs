@@ -166,7 +166,7 @@ fn ts_sql(sql: &str) -> String {
 impl TypeScript<'_> {
     pub(super) fn database_stores(&self, service: &Service<'_>, tables: &StoreTables) -> String {
         let domain = self.domain;
-        let own = Own::new(domain, service);
+        let own = Own::new(domain, service, tables);
         let lists = tables_of(self.domain, tables, service, &own);
         let list = |doc: &str, name: &str, all: &[String]| {
             let all: String = all.iter().map(|s| format!("  {},\n", ts_sql(s))).collect();
@@ -761,7 +761,7 @@ impl Rust<'_> {
 
     pub(super) fn database_stores(&self, service: &Service<'_>, tables: &StoreTables) -> String {
         let cx = super::super::rust::cx(self.domain).expect("a skeleton is of a service");
-        let own = Own::new(self.domain, service);
+        let own = Own::new(self.domain, service, tables);
         let lists = tables_of(self.domain, tables, service, &own);
         let mut out = String::from(RS_QUERY);
         out.push_str(&rs_list(
@@ -1336,7 +1336,7 @@ impl Go<'_> {
 
     pub(super) fn database_stores(&self, service: &Service<'_>, tables: &StoreTables) -> String {
         let cx = super::super::go::cx(self.domain).expect("a skeleton is of a service");
-        let own = Own::new(self.domain, service);
+        let own = Own::new(self.domain, service, tables);
         let lists = tables_of(self.domain, tables, service, &own);
         let mut out = String::from(GO_QUERY);
         out.push_str(&go_list(

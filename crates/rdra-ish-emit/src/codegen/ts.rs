@@ -85,7 +85,7 @@ pub(super) fn print(
     print_validators(&cx, &mut body);
     print_dispatchers(&cx, &mut body);
     super::writes::ts::print(domain, &mut body);
-    super::ts_port::print_port(domain, &mut body);
+    super::ts_port::print_port(domain, options.skeletons, &mut body);
     if options.skeletons {
         super::service::ts::print(domain, &mut body);
     }
@@ -336,8 +336,17 @@ pub(super) fn binding(name: String) -> String {
         "yield",
         "await",
     ];
-    // Strict mode forbids binding these two, though neither is a keyword.
-    if RESERVED.contains(&name.as_str()) || name == "arguments" || name == "eval" {
+    // Strict mode forbids binding the first two, though neither is a keyword. The others the
+    // module calls or reads.
+    const USED: [&str; 6] = [
+        "arguments",
+        "eval",
+        "undefined",
+        "globalThis",
+        "assertNever",
+        "unimplementedLine",
+    ];
+    if RESERVED.contains(&name.as_str()) || USED.contains(&name.as_str()) {
         format!("{name}_")
     } else {
         name
@@ -906,14 +915,57 @@ pub(super) fn key_of(key: &RowKey, read: impl Fn(&Field) -> String) -> String {
     )
 }
 
+/// Whether the values `a` and `b` of the type `ty` are the same, or not: by value where one value
+/// has several texts, `1` and `1.00`, or one time in two zones.
+fn equal(domain: &DomainModel, ty: &FieldType, a: &str, b: &str, same: bool) -> String {
+    let op = if same { "===" } else { "!==" };
+    match domain.scalar(ty) {
+        Some(Scalar::DateTime) => format!("$compareDateTimes({a}, {b}) {op} 0"),
+        Some(Scalar::Money | Scalar::Decimal) => format!("$compareDecimals({a}, {b}) {op} 0"),
+        _ => format!("{a} {op} {b}"),
+    }
+}
+
+/// Whether the key `child` of a row, whose text is at `at`, is the key `parent`, or not.
+fn equal_keys(
+    domain: &DomainModel,
+    child: &Field,
+    at: impl Fn(bool) -> String,
+    parent: &Field,
+    parent_at: &str,
+    same: bool,
+) -> String {
+    let by_text = domain
+        .scalar(&parent.ty)
+        .is_none_or(|s| !s.has_several_texts());
+    if !child.nullable || by_text {
+        return equal(domain, &parent.ty, &at(child.nullable), parent_at, same);
+    }
+    let (null, join) = if same {
+        ("!== null", "&&")
+    } else {
+        ("=== null", "||")
+    };
+    let equal = equal(domain, &parent.ty, &at(false), parent_at, same);
+    format!("{} {null} {join} {equal}", at(true))
+}
+
 /// Whether the id `key` of a row whose fields `read` reads is not the id at `id`.
-fn key_differs(key: &RowKey, read: impl Fn(&Field) -> String, id: &str) -> String {
+fn key_differs(
+    domain: &DomainModel,
+    key: &RowKey,
+    read: impl Fn(&Field) -> String,
+    id: &str,
+) -> String {
     match key.column() {
-        Some(f) => format!("{} !== {id}", read(f)),
+        Some(f) => equal(domain, &f.ty, &read(f), id, false),
         None => key
             .parts
             .iter()
-            .map(|f| format!("{} !== {id}.{}", read(f), property(&f.wire)))
+            .map(|f| {
+                let part = format!("{id}.{}", property(&f.wire));
+                equal(domain, &f.ty, &read(f), &part, false)
+            })
             .collect::<Vec<_>>()
             .join(" || "),
     }
@@ -1462,9 +1514,15 @@ fn print_function(cx: &Cx<'_>, f: &FnDecl, out: &mut String) {
                 message,
             } => {
                 out.push_str(&format!(
-                    "  if ({} !== {}) {{\n{}  }}\n",
-                    compared(*child, child_field),
-                    compared(*parent, parent_field),
+                    "  if ({}) {{\n{}  }}\n",
+                    equal_keys(
+                        cx.domain,
+                        child_field,
+                        |null| value(&read(*child, child_field), null, child_field.wrapped),
+                        parent_field,
+                        &compared(*parent, parent_field),
+                        false,
+                    ),
                     invalid_argument("    ", message)
                 ));
             }
@@ -1481,6 +1539,7 @@ fn print_function(cx: &Cx<'_>, f: &FnDecl, out: &mut String) {
                 out.push_str(&format!(
                     "  if ({}) {{\n{}  }}\n",
                     key_differs(
+                        cx.domain,
                         key,
                         |f| read(*r, f),
                         &format!("{}.{}", local(&ev.name), property(event_field))
@@ -1497,6 +1556,7 @@ fn print_function(cx: &Cx<'_>, f: &FnDecl, out: &mut String) {
                 out.push_str(&format!(
                     "  if ({}) {{\n{}  }}\n",
                     key_differs(
+                        cx.domain,
                         key,
                         |f| read(*r, f),
                         &format!("{}.id", local(&f.marks_in[*mark].name))
@@ -1520,7 +1580,7 @@ fn print_function(cx: &Cx<'_>, f: &FnDecl, out: &mut String) {
     for c in &f.conditions {
         out.push_str(&format!(
             "  if (!({})) {{\n{}  }}\n",
-            expr(&c.expr, &row, &compared_input),
+            expr(cx.domain, &c.expr, &row, &compared_input),
             fail(
                 "    ",
                 &format!(
@@ -1686,7 +1746,7 @@ fn print_function(cx: &Cx<'_>, f: &FnDecl, out: &mut String) {
                         }
                         Assigned::Null => "null".to_string(),
                         Assigned::Derived { expr: e, .. } => {
-                            let v = expr(e, &row, &compared_input);
+                            let v = expr(cx.domain, e, &row, &compared_input);
                             rewrap(v, false, false, target.wrapped)
                         }
                     };
@@ -1807,6 +1867,7 @@ fn lit_ts(lit: &super::ir::Lit, ty: &FieldType) -> String {
 /// `e` as a TypeScript expression. `row` gives a row's name; `input` an input's, and whether it
 /// is wrapped.
 fn expr(
+    domain: &DomainModel,
     e: &super::ir::Expr,
     row: &dyn Fn(usize) -> String,
     input: &dyn Fn(usize) -> (String, bool),
@@ -1826,17 +1887,17 @@ fn expr(
     match e {
         Expr::True => "true".to_string(),
         Expr::False => "false".to_string(),
-        Expr::Not(inner) => format!("!({})", expr(inner, row, input)),
+        Expr::Not(inner) => format!("!({})", expr(domain, inner, row, input)),
         Expr::And(items) if items.is_empty() => "true".to_string(),
         Expr::Or(items) if items.is_empty() => "false".to_string(),
         Expr::And(items) => items
             .iter()
-            .map(|i| format!("({})", expr(i, row, input)))
+            .map(|i| format!("({})", expr(domain, i, row, input)))
             .collect::<Vec<_>>()
             .join(" && "),
         Expr::Or(items) => items
             .iter()
-            .map(|i| format!("({})", expr(i, row, input)))
+            .map(|i| format!("({})", expr(domain, i, row, input)))
             .collect::<Vec<_>>()
             .join(" || "),
         Expr::IsNull { row: r, field } => format!("{} === null", place(*r, field)),
@@ -1943,7 +2004,7 @@ fn expr(
                 }
             };
             let ((l, l_value), (r, r_value)) = (at(left), at(right));
-            let holds = match left.scalar() {
+            let holds = match left.compared(domain) {
                 Some(Scalar::DateTime) => {
                     format!("$compareDateTimes({l_value}, {r_value}) {} 0", cmp(op))
                 }
@@ -1983,10 +2044,13 @@ fn expr(
             child_field,
             parent,
             parent_field,
-        } => format!(
-            "{} === {}",
-            read(*child, child_field),
-            read(*parent, parent_field)
+        } => equal_keys(
+            domain,
+            child_field,
+            |null| value(&place(*child, child_field), null, child_field.wrapped),
+            parent_field,
+            &read(*parent, parent_field),
+            true,
         ),
         Expr::Exists {
             input: i,
@@ -1996,7 +2060,7 @@ fn expr(
             "{}.some(({}) => {})",
             input(*i).0,
             row(*elem),
-            expr(body, row, input)
+            expr(domain, body, row, input)
         ),
         Expr::Forall {
             input: i,
@@ -2006,7 +2070,7 @@ fn expr(
             "{}.every(({}) => {})",
             input(*i).0,
             row(*elem),
-            expr(body, row, input)
+            expr(domain, body, row, input)
         ),
         Expr::Count {
             input: i,
@@ -2018,7 +2082,7 @@ fn expr(
             "{}.filter(({}) => {}).length {} {n}",
             input(*i).0,
             row(*elem),
-            expr(body, row, input),
+            expr(domain, body, row, input),
             cmp(op)
         ),
     }
@@ -2053,7 +2117,10 @@ fn print_validators(cx: &Cx<'_>, out: &mut String) {
         for rule in &v.rules {
             out.push_str(&format!(
                 "  if ({}) {{\n    out.push({}); // {}\n  }}\n",
-                expr(&rule.expr.fails(), &row, &|_| (String::new(), false)),
+                expr(domain, &rule.expr.fails(), &row, &|_| (
+                    String::new(),
+                    false
+                )),
                 string_literal(&rule.name),
                 one_line(&rule.text)
             ));

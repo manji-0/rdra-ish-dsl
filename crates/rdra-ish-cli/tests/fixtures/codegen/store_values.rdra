@@ -68,3 +68,48 @@ updates(Edit, Note)
 chooses(Edit, Note.a)
 usecase Drop "Drop"
 deletes(Drop, Note)
+// Amounts that binary fractions do not hold, `0.09 - 0.1`, on their own and compared; one that
+// is rounded before another reads it; and a null that decides no answer.
+entity Sum "Sum" {
+  id: Int @pk
+  a: Money(10, 2)
+  b: Money(10, 2)
+  c: Money(10, 2)
+  plain_a: Money
+  plain_b: Money
+  a_b: Money(10, 2) @derived(a - b)
+  b_c: Money(10, 2) @derived(b - c)
+  even: Bool @derived(a_b == b_c)
+  thrice: Money(10, 2) @derived(a * 3)
+  twice: Money(10, 2) @derived(a + a)
+  more: Money(10, 2) @derived(twice + a)
+  same: Bool @derived(thrice == more)
+  plain: Money @derived(plain_a - plain_b)
+}
+entity Sale "Sale" {
+  id: Int @pk
+  price: Money(10, 2)
+  rate: Decimal(3, 2)
+  tax: Money(10, 2) @derived(price * rate)
+  both_tax: Money(10, 2) @derived(tax * 2)
+}
+entity Task "Task" {
+  id: Int @pk
+  due: Int @null
+  open_ended: Bool @derived(due == null)
+  ok: Bool @derived(open_ended == true or due > 3)
+}
+// No amount of cents alone keeps this rule.
+entity Fine "Fine" {
+  id: Int @pk
+  total: Money(10, 2) @default(1) @check(total >= 1)
+  tip: Money(10, 2) @default(1) @check(tip >= 1)
+}
+usecase AddSum "Add sum"
+creates(AddSum, Sum)
+usecase Sell "Sell"
+creates(Sell, Sale)
+usecase AddTask "Add task"
+creates(AddTask, Task)
+usecase AddFine "Add fine"
+creates(AddFine, Fine)

@@ -483,6 +483,23 @@ pub(super) fn raised<'d>(port: &PortDecl, a: &ActionPlan<'d>) -> Option<&'d supe
     (a.fns[0].event_in.as_ref()).filter(|e| port.events.iter().any(|p| p.ty == e.ty))
 }
 
+/// The names of Rust's check of each store.
+pub(super) fn check_names(domain: &DomainModel) -> Vec<super::DerivedName> {
+    let entities = domain.port.iter().flat_map(|p| &p.entities);
+    let name = |e: &super::ir::PortEntity| super::DerivedName {
+        key: format!("service:check:{}", e.entity),
+        name: format!("Check{}Store", super::type_ident(&e.entity)),
+        by: format!("the check of the store of {}", e.entity),
+    };
+    entities.map(name).collect()
+}
+
+/// The key of the type parameter of TypeScript's entries for what an `allow` refuses with.
+pub(super) const TS_REFUSAL: &str = "ts:refusal";
+
+/// The key of the type parameter of Rust's entries for the database.
+pub(super) const RUST_DB: &str = "rust:db";
+
 /// The derived names of the layer: the shared ones, one store per entity, and the values,
 /// context and entry of each action.
 pub(super) fn derived_names(domain: &DomainModel) -> Vec<super::DerivedName> {
@@ -504,12 +521,6 @@ pub(super) fn derived_names(domain: &DomainModel) -> Vec<super::DerivedName> {
             key: format!("service:store:{}", e.entity),
             name: format!("{}Store", super::type_ident(&e.entity)),
             by: format!("the store of {}", e.entity),
-        });
-        // Rust's check of it.
-        names.push(super::DerivedName {
-            key: format!("service:check:{}", e.entity),
-            name: format!("Check{}Store", super::type_ident(&e.entity)),
-            by: format!("the check of the store of {}", e.entity),
         });
     }
     for m in &port.methods {
@@ -1086,9 +1097,11 @@ enum Fill {
 /// Rows of `entity` to try its store with, in the traces' spelling, one value per column. Per
 /// state: one row with every nullable column set and one with none, one with the finest digits
 /// where a column has some, and two with another value in every column where two columns could be
-/// taken for each other. Each such column is once the only one with its value. No two rows hold
-/// the same value in a key column. The printed check leaves out those that break a rule of the
-/// model.
+/// taken for each other. Each such column is once the only one with its value. No two rows one
+/// after the other have one key, nor do the last and the first: the check takes the next row for
+/// one that is not there. No two at all have one where the store has finders, which the check
+/// tries on a store that holds every row. The printed check leaves out those that break a rule of
+/// the model.
 pub(super) fn sample_rows(domain: &DomainModel, entity: &EntityStore<'_>) -> Vec<Vec<String>> {
     let states: Vec<Option<&VariantDecl>> = match entity.sum {
         Some(sum) => sum.variants.iter().map(Some).collect(),
@@ -1130,8 +1143,10 @@ pub(super) fn sample_rows(domain: &DomainModel, entity: &EntityStore<'_>) -> Vec
         }
     }
 
-    let row = |k: usize, state: Option<&VariantDecl>, fill: Fill| -> Vec<String> {
+    // The key columns hold the values `past` further on.
+    let row = |k: usize, state: Option<&VariantDecl>, fill: Fill, past: usize| -> Vec<String> {
         let value = |c: usize, column: &Field| {
+            let past = if key(c) { past } else { 0 };
             if let (Some(sum), Some(state)) = (entity.sum, state) {
                 if column.wire == sum.tag.wire {
                     return state.value.wire.clone();
@@ -1145,9 +1160,9 @@ pub(super) fn sample_rows(domain: &DomainModel, entity: &EntityStore<'_>) -> Vec
             }
             let parts = values.iter().enumerate().filter(|(_, (d, _))| *d == c);
             let texts = parts.map(|(i, (_, f))| match fill {
-                Fill::Same { .. } => sample(domain, f, k, false),
-                Fill::Fine => sample(domain, f, k, true),
-                Fill::One { at } if at != i => sample(domain, f, k, false),
+                Fill::Same { .. } => sample(domain, f, k + past, false),
+                Fill::Fine => sample(domain, f, k + past, true),
+                Fill::One { at } if at != i => sample(domain, f, k + past, false),
                 // A number no other row has, for a unique index; and the next one where the type
                 // has too few values for that.
                 Fill::One { .. } => match &f.ty {
@@ -1160,7 +1175,7 @@ pub(super) fn sample_rows(domain: &DomainModel, entity: &EntityStore<'_>) -> Vec
                     let place = if rising { i } else { values.len() - i };
                     // Past the numbers of the other rows.
                     let n = 2 * plan.len() + k * (values.len() + 1) + place;
-                    sample(domain, f, n, true)
+                    sample(domain, f, n + past, true)
                 }
             });
             texts.collect::<Vec<_>>().join(",")
@@ -1169,11 +1184,43 @@ pub(super) fn sample_rows(domain: &DomainModel, entity: &EntityStore<'_>) -> Vec
             .map(|(c, column)| value(c, column))
             .collect()
     };
-    (plan.iter().enumerate())
-        .filter_map(|(i, (state, fill))| {
-            computed::compute(domain, &entity.port.columns, row(i + 1, *state, *fill))
-        })
-        .collect()
+    let columns = &entity.port.columns;
+    let same_key = |a: &Vec<String>, b: &Vec<String>| {
+        let mut keys = (0..columns.len()).filter(|c| key(*c)).peekable();
+        keys.peek().is_some() && keys.all(|c| same_value(domain, &columns[c], &a[c], &b[c]))
+    };
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    for (i, (state, fill)) in plan.iter().enumerate() {
+        let others = if entity.finders.is_empty() {
+            // The last row stands beside the first.
+            let first = rows.first().filter(|_| i + 1 == plan.len());
+            rows.last().into_iter().chain(first).collect()
+        } else {
+            rows.iter().collect::<Vec<_>>()
+        };
+        // A key of few values comes back to one soon.
+        let next = (0..others.len() + 4)
+            .map(|past| row(i + 1, *state, *fill, past))
+            .find(|row| !others.iter().any(|r| same_key(r, row)))
+            .and_then(|row| computed::compute(domain, columns, row));
+        rows.extend(next);
+    }
+    while rows.len() > 1 && same_key(&rows[0], &rows[rows.len() - 1]) {
+        rows.pop();
+    }
+    rows
+}
+
+/// Whether the texts `a` and `b` are one value of `column`.
+fn same_value(domain: &DomainModel, column: &Field, a: &str, b: &str) -> bool {
+    let number = |text: &str| match text.split_once('.') {
+        Some((whole, fraction)) => (
+            whole.to_string(),
+            fraction.trim_end_matches('0').to_string(),
+        ),
+        None => (text.to_string(), String::new()),
+    };
+    a == b || domain.is_decimal(&column.ty) && number(a) == number(b)
 }
 
 /// The columns `column` is: those of the key it holds, over several columns, or itself.
@@ -1214,7 +1261,8 @@ pub(super) fn checks_decimals(domain: &DomainModel) -> bool {
 }
 
 /// The `k`-th value of `column`, one of [`flat`], as the traces spell it, and in what the column
-/// declares it can hold; `fine` counts in its finest digits.
+/// declares it can hold; `fine` has its finest digits too: the third is `3.03`, or `0.03` where
+/// the column holds no whole number of that size.
 fn sample(domain: &DomainModel, column: &Field, k: usize, fine: bool) -> String {
     let detail = &column.detail;
     let day = || {
@@ -1231,7 +1279,8 @@ fn sample(domain: &DomainModel, column: &Field, k: usize, fine: bool) -> String 
             }
             let unit = 10usize.saturating_pow(scale);
             let digits = scale as usize;
-            format!("{}.{:0digits$}", k / unit, k % unit)
+            let above = if fits { k } else { k / unit };
+            format!("{above}.{:0digits$}", k % unit)
         }
         FieldType::Scalar(Scalar::Date) => day(),
         FieldType::Scalar(Scalar::DateTime) => {

@@ -338,7 +338,8 @@ pub(super) fn probe(
     Some(probe)
 }
 
-pub(super) fn print_port(domain: &DomainModel, out: &mut String) {
+/// `skeletons`: with the service layer, whose check of the stores reads decimals too.
+pub(super) fn print_port(domain: &DomainModel, skeletons: bool, out: &mut String) {
     let Some(port) = &domain.port else {
         return;
     };
@@ -354,7 +355,11 @@ pub(super) fn print_port(domain: &DomainModel, out: &mut String) {
     print_seed_rows(domain, port, out);
     let mut abstraction = String::new();
     print_abstraction(domain, port, &mut abstraction);
-    print_decimal(&abstraction, super::service::checks_decimals(domain), out);
+    print_decimal(
+        &abstraction,
+        skeletons && super::service::checks_decimals(domain),
+        out,
+    );
     out.push_str(&abstraction);
 }
 

@@ -28,7 +28,7 @@ use output::text_slashed;
 mod tools;
 use tools::{found_or_skip, tools, CODEGEN};
 
-const MODELS: [&str; 13] = [
+const MODELS: [&str; 14] = [
     "skeletons/shop",
     "composite_key",
     "nullable_enum_bool",
@@ -42,6 +42,7 @@ const MODELS: [&str; 13] = [
     "helper_names",
     "own_names",
     "store_values",
+    "key_texts",
 ];
 
 const TS: &str = r#"
