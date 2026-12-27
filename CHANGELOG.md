@@ -107,6 +107,10 @@
 
 ### Fixed
 
+- `codegen --lang go` now keeps enum `Valid()` pure by switching on the generated enum constants
+  instead of iterating the exported mutable `<Enum>Values` slice, and defensively copies nullable
+  pointer inputs and flat-record fields with `copyOf` inside transition functions so returned
+  sealed states and entities never alias caller-owned pointers.
 - `codegen` conformance traces, `replay`, and action lowering handle one-column `1:1` shared
   primary keys (including chained `1:1` entities and children created in the same step as a `1:1`
   parent). Previously, traces numbered `1:1` rows from the child's own id band instead of the

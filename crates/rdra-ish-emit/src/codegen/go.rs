@@ -288,6 +288,16 @@ fn rewrap(place: String, nullable: bool, from: bool, to: bool) -> String {
     }
 }
 
+/// Like [`rewrap`], and copies a nullable pointer when the wrapper stays the same so the
+/// result shares no pointer with its source.
+fn rewrap_copy(place: String, nullable: bool, from: bool, to: bool) -> String {
+    if nullable && from == to {
+        format!("copyOf({place})")
+    } else {
+        rewrap(place, nullable, from, to)
+    }
+}
+
 /// `ty`, or a pointer to it when it is nullable.
 fn pointer_if(ty: String, nullable: bool) -> String {
     if nullable {
@@ -774,19 +784,27 @@ fn print_enums(domain: &DomainModel, out: &mut String) {
             decl.name,
             block(&consts)
         ));
+        let listed = decl
+            .values
+            .iter()
+            .map(|v| format!("{}{}", decl.name, v.ident))
+            .collect::<Vec<_>>()
+            .join(", ");
         out.push_str(&format!(
-            "// {0}Values lists every value of {0} in declaration order.\nvar {0}Values = []{0}{{{1}}}\n\n",
+            "// {0}Values lists every value of {0} in declaration order.\nvar {0}Values = []{0}{{{listed}}}\n\n",
             decl.name,
-            decl.values
-                .iter()
-                .map(|v| format!("{}{}", decl.name, v.ident))
-                .collect::<Vec<_>>()
-                .join(", ")
         ));
-        out.push_str(&format!(
-            "// Valid reports whether v is one of the values of {0}.\nfunc (v {0}) Valid() bool {{\n\tfor _, x := range {0}Values {{\n\t\tif v == x {{\n\t\t\treturn true\n\t\t}}\n\t}}\n\treturn false\n}}\n\n",
-            decl.name
-        ));
+        if decl.values.is_empty() {
+            out.push_str(&format!(
+                "// Valid reports whether v is one of the values of {0}.\nfunc (v {0}) Valid() bool {{\n\treturn false\n}}\n\n",
+                decl.name
+            ));
+        } else {
+            out.push_str(&format!(
+                "// Valid reports whether v is one of the values of {0}.\nfunc (v {0}) Valid() bool {{\n\tswitch v {{\n\tcase {listed}:\n\t\treturn true\n\t}}\n\treturn false\n}}\n\n",
+                decl.name
+            ));
+        }
         out.push_str(&format!(
             "// Parse{0} returns the value of {0} the model spells s, or an *InvalidValue when there is none.\nfunc Parse{0}(s string) ({0}, error) {{\n\tif v := {0}(s); v.Valid() {{\n\t\treturn v, nil\n\t}}\n\treturn \"\", &InvalidValue{{Type: {1}, Value: s}}\n}}\n\n",
             decl.name,
@@ -858,11 +876,7 @@ fn print_record_row(record: &RecordDecl, row: &RowDecl, out: &mut String) {
         (from.iter().zip(to))
             .map(|(f, t)| {
                 let at = format!("{of}.{}", f.pascal);
-                let v = if f.nullable && f.wrapped == t.wrapped {
-                    format!("copyOf({at})")
-                } else {
-                    rewrap(at, f.nullable, f.wrapped, t.wrapped)
-                };
+                let v = rewrap_copy(at, f.nullable, f.wrapped, t.wrapped);
                 format!("{}: {v}", t.pascal)
             })
             .collect::<Vec<_>>()
@@ -1575,7 +1589,13 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
                             let read = acc(*r, field);
                             let (from, to) = (field.wrapped, target.wrapped);
                             match adapt {
-                                Adapt::Same => rewrap(read, field.nullable, from, to),
+                                Adapt::Same => {
+                                    if is_state(domain, &f.row(*r).ty) {
+                                        rewrap(read, field.nullable, from, to)
+                                    } else {
+                                        rewrap_copy(read, field.nullable, from, to)
+                                    }
+                                }
                                 Adapt::Wrap => {
                                     format!("ptrTo({})", rewrap(read, false, from, to))
                                 }
@@ -1600,7 +1620,8 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
                         }
                         Assigned::Input { input: i, wrap: w } => {
                             let from = &f.inputs[*i];
-                            let v = rewrap(input(*i), from.nullable, from.wrapped, target.wrapped);
+                            let v =
+                                rewrap_copy(input(*i), from.nullable, from.wrapped, target.wrapped);
                             wrap(v, *w)
                         }
                         Assigned::Sum { row: r, field, k } => {
@@ -1631,7 +1652,11 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
                             wrap: w,
                         } => {
                             let read = acc(*r, field);
-                            let v = rewrap(read, field.nullable, field.wrapped, target.wrapped);
+                            let v = if is_state(domain, &f.row(*r).ty) {
+                                rewrap(read, field.nullable, field.wrapped, target.wrapped)
+                            } else {
+                                rewrap_copy(read, field.nullable, field.wrapped, target.wrapped)
+                            };
                             wrap(v, *w)
                         }
                         Assigned::MarkId { mark, wrap: w } => {

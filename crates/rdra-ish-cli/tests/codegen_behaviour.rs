@@ -529,3 +529,157 @@ fn go_a_use_case_takes_the_capability_of_an_actor_that_performs_it() {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+const GO_PURITY_MODEL: &str = r#"
+variation Method "Method" {
+  card "Card"
+  bank "Bank"
+}
+
+entity Customer "Customer" {
+  id: Int @pk
+  memo: String @null
+}
+
+entity Order "Order" {
+  id: Int @pk
+  customer_id: Int
+  status: Enum(pending, paid)
+  method: Method
+  note: String @null
+  memo: String @null
+}
+
+relate(Customer, Order, 1:N).key(customer_id)
+
+usecase CreateCustomer "CreateCustomer"
+creates(CreateCustomer, Customer)
+chooses(CreateCustomer, Customer.memo)
+
+usecase PlaceOrder "PlaceOrder"
+creates(PlaceOrder, Order)
+sets(PlaceOrder, Order.status == pending)
+sets(PlaceOrder, Order.memo == Customer.memo)
+chooses(PlaceOrder, Order.method)
+chooses(PlaceOrder, Order.note)
+
+usecase PayOrder "PayOrder"
+transitions(PayOrder, Order.status, pending -> paid)
+"#;
+
+const GO_PURITY_TEST: &str = r#"package domain_test
+
+import (
+	"errors"
+	"testing"
+
+	"example.com/domain"
+)
+
+func TestTransitionCopiesNullablePointers(t *testing.T) {
+	memo := "customer-memo"
+	custRes, err := domain.CreateCustomer(1, &memo)
+	if err != nil {
+		t.Fatalf("CreateCustomer: %v", err)
+	}
+	memo = "mutated-input"
+	if custRes.Customer.Memo == nil || *custRes.Customer.Memo != "customer-memo" {
+		t.Fatalf("CreateCustomer aliased memo pointer: %v", custRes.Customer.Memo)
+	}
+
+	note := "order-note"
+	orderRes, err := domain.PlaceOrder(custRes.Customer, 10, domain.MethodCard, &note)
+	if err != nil {
+		t.Fatalf("PlaceOrder: %v", err)
+	}
+	note = "mutated-note"
+	*custRes.Customer.Memo = "mutated-customer-memo"
+
+	if got := orderRes.Order.Note(); got == nil || *got != "order-note" {
+		t.Fatalf("PlaceOrder aliased note input pointer into sealed state: %v", got)
+	}
+	if got := orderRes.Order.Memo(); got == nil || *got != "customer-memo" {
+		t.Fatalf("PlaceOrder aliased flat record pointer into sealed state: %v", got)
+	}
+
+	paidRes, err := domain.PayOrder(orderRes.Order)
+	if err != nil {
+		t.Fatalf("PayOrder: %v", err)
+	}
+	if got := paidRes.Order.Note(); got == nil || *got != "order-note" {
+		t.Fatalf("PayOrder lost note: %v", got)
+	}
+	if got := paidRes.Order.Memo(); got == nil || *got != "customer-memo" {
+		t.Fatalf("PayOrder lost memo: %v", got)
+	}
+}
+
+func TestEnumValidIgnoresValuesSliceMutation(t *testing.T) {
+	origMethod := append([]domain.Method(nil), domain.MethodValues...)
+	origStatus := append([]domain.OrderStatus(nil), domain.OrderStatusValues...)
+	defer func() {
+		domain.MethodValues = origMethod
+		domain.OrderStatusValues = origStatus
+	}()
+
+	domain.MethodValues[0] = domain.Method("tampered")
+	domain.OrderStatusValues = nil
+
+	if !domain.MethodCard.Valid() || domain.Method("tampered").Valid() {
+		t.Fatalf("Method.Valid depended on mutated MethodValues")
+	}
+	if _, err := domain.ParseMethod("card"); err != nil {
+		t.Fatalf("ParseMethod failed after MethodValues mutation: %v", err)
+	}
+	if !domain.OrderStatusPending.Valid() || domain.OrderStatus("bogus").Valid() {
+		t.Fatalf("OrderStatus.Valid depended on mutated OrderStatusValues")
+	}
+
+	cust := domain.Customer{Id: 1}
+	if _, err := domain.PlaceOrder(cust, 11, domain.MethodCard, nil); err != nil {
+		t.Fatalf("PlaceOrder rejected valid MethodCard after MethodValues mutation: %v", err)
+	}
+	if _, err := domain.PlaceOrder(cust, 12, domain.Method("tampered"), nil); !errors.Is(err, domain.ErrInvalidArgument) {
+		t.Fatalf("PlaceOrder accepted tampered Method after MethodValues mutation: %v", err)
+	}
+}
+"#;
+
+#[test]
+fn go_transitions_copy_nullable_pointers_and_enum_valid_is_pure() {
+    if !tool("go", CODEGEN) {
+        return;
+    }
+    let dir = scratch("go-purity");
+    std::fs::write(dir.join("purity.rdra"), GO_PURITY_MODEL).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
+        .args(["codegen", "--lang", "go", "-o"])
+        .arg(dir.join("domain.go"))
+        .arg(dir.join("purity.rdra"))
+        .output()
+        .expect("runs rdra-ish");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    if tool("gofmt", CODEGEN) {
+        let fmt = run(
+            Command::new("gofmt").arg("-l").arg(dir.join("domain.go")),
+            "gofmt on generated Go",
+        );
+        assert!(fmt.trim().is_empty(), "gofmt differed:\n{fmt}");
+    }
+    std::fs::write(dir.join("go.mod"), "module example.com/domain\n\ngo 1.21\n").unwrap();
+    std::fs::write(dir.join("purity_test.go"), GO_PURITY_TEST).unwrap();
+    run(
+        Command::new("go").args(["vet", "./..."]).current_dir(&dir),
+        "go vet on purity test",
+    );
+    run(
+        Command::new("go")
+            .args(["test", "-v", "-count=1", "./..."])
+            .current_dir(&dir),
+        "go test on purity test",
+    );
+}

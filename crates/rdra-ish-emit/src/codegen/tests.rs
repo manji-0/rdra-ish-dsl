@@ -2656,3 +2656,76 @@ deletes(DeleteStructure, OrgStructure)
         replayed.lines.join("\n")
     );
 }
+
+/// Generated Go keeps enum `Valid()` pure (a `switch` over constants, independent of the
+/// exported mutable `<Enum>Values` slice) and defensively copies nullable pointers passed into
+/// transition functions as inputs or read from flat entity records so sealed states and results
+/// never alias caller-owned pointers.
+#[test]
+fn go_transitions_copy_nullable_pointers_and_enum_valid_uses_switch() {
+    let src = r#"
+variation Method "Method" {
+  card "Card"
+  bank "Bank"
+}
+
+entity Customer "Customer" {
+  id: Int @pk
+  memo: String @null
+}
+
+entity Order "Order" {
+  id: Int @pk
+  customer_id: Int
+  status: Enum(pending, paid)
+  method: Method
+  note: String @null
+  memo: String @null
+}
+
+relate(Customer, Order, 1:N).key(customer_id)
+
+usecase CreateCustomer "CreateCustomer"
+creates(CreateCustomer, Customer)
+chooses(CreateCustomer, Customer.memo)
+
+usecase PlaceOrder "PlaceOrder"
+creates(PlaceOrder, Order)
+sets(PlaceOrder, Order.status == pending)
+sets(PlaceOrder, Order.memo == Customer.memo)
+chooses(PlaceOrder, Order.method)
+chooses(PlaceOrder, Order.note)
+
+usecase PayOrder "PayOrder"
+transitions(PayOrder, Order.status, pending -> paid)
+"#;
+    let go = generated_from(src, "go_purity.rdra", Lang::Go);
+
+    assert!(
+        go.contains("func (v Method) Valid() bool {\n\tswitch v {\n\tcase MethodCard, MethodBank:\n\t\treturn true\n\t}\n\treturn false\n}"),
+        "{go}"
+    );
+    assert!(
+        go.contains("func (v OrderStatus) Valid() bool {\n\tswitch v {\n\tcase OrderStatusPending, OrderStatusPaid:\n\t\treturn true\n\t}\n\treturn false\n}"),
+        "{go}"
+    );
+    assert!(!go.contains("range MethodValues"), "{go}");
+    assert!(!go.contains("range OrderStatusValues"), "{go}");
+
+    assert!(
+        go.contains("copyOf(customerMemo)"),
+        "nullable input into flat entity must be copied:\n{go}"
+    );
+    assert!(
+        go.contains("note: copyOf(orderNote)"),
+        "nullable input into sealed state must be copied:\n{go}"
+    );
+    assert!(
+        go.contains("memo: copyOf(parentCustomer.Memo)"),
+        "nullable field copied from flat entity into sealed state must be copied:\n{go}"
+    );
+    assert!(
+        !go.contains("copyOf(order.Note())") && !go.contains("copyOf(order.Memo())"),
+        "sealed state getters already copy nullable pointers and must not be double-wrapped:\n{go}"
+    );
+}
