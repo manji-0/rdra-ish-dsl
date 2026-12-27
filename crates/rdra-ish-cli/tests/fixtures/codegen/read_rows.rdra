@@ -72,3 +72,37 @@ reads(List, Booking).by(hall, row, number).order(on).page(cursor)
 reads(List, Booking).by(hall)
 reads(List, Booking).by(hall, on)
 reads(List, Booking).range(hall).order(on, hall).page(cursor)
+
+entity Reading "reading" {
+  id: Int @pk
+  i: Int
+  ni: Int @null
+  nj: Int @null
+  e: Enum(b, a, c)
+  ne: Enum(b, a, c) @null
+  m: Money(8, 2)
+  nm: Money(8, 2) @null
+  d: Date
+  nd: Date @null
+  t: DateTime(local)
+  nt: DateTime(local) @null
+  s: String
+  f: Bool @null
+}
+reads(List, Reading).where(ni != i).order(i).page(cursor)
+reads(List, Reading).where(ni != nj).count()
+reads(List, Reading).where(ni == nj).count()
+reads(List, Reading).where(ni >= i).count()
+reads(List, Reading).where(ne != a).order(ne).page(cursor)
+reads(List, Reading).where(ne not in (a, c)).count()
+reads(List, Reading).where(ne in (a, c)).order(ne.desc, e)
+reads(List, Reading).where(e not in (a, c), f != true).order(t.desc).page(cursor)
+reads(List, Reading).where(ni != 10).sum(ni)
+reads(List, Reading).where(ni not in (10, 11)).sum(nm)
+reads(List, Reading).where(nm > m).sum(m)
+reads(List, Reading).where(f == false).by(ne).order(nd.desc, t).page(offset)
+reads(List, Reading).by(t).range(m).order(m.desc).page(cursor)
+reads(List, Reading).where(d > nd).range(t).count()
+reads(List, Reading).by(f, e).order(id.desc).page(cursor)
+reads(List, Reading).by(s).count()
+reads(List, Reading).order(nt.desc).page(cursor)
