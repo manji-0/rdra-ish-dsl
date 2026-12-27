@@ -73,7 +73,7 @@ func main() {
 	rows := `INSERT INTO "Team" ("id", "name") VALUES (1, 'a'), (2, 'b');`
 	n := 0
 	for _, rank := range []string{"NULL", "'low'", "'mid'", "'top'"} {
-		for _, score := range []string{"NULL", "1", "20"} {
+		for _, score := range []string{"NULL", "1", "9007199254740991"} {
 			for _, paid := range []string{"NULL", "9.50", "10.25"} {
 				for _, team := range []int{1, 1, 2} {
 					n++

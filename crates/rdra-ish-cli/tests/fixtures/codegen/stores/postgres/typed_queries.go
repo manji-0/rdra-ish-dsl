@@ -52,7 +52,7 @@ func main() {
 			return text(`SELECT replace(atttypid::regtype::text, 'character varying', 'text')
 				FROM pg_attribute WHERE attrelid = $1::text::regclass AND attname = $2`, table, v.Column)
 		case "sum":
-			return text(fmt.Sprintf("SELECT pg_typeof(sum(%s))::text FROM %s", pgx.Identifier{v.Column}.Sanitize(), table))
+			return text(fmt.Sprintf("SELECT CASE pg_typeof(max(%[1]s))::text WHEN 'bigint' THEN 'bigint' ELSE pg_typeof(sum(%[1]s))::text END FROM %[2]s", pgx.Identifier{v.Column}.Sanitize(), table))
 		}
 		return v.Kind
 	}

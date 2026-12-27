@@ -50,6 +50,33 @@ if (params.parse({ "tenant-id": "a\0", id: "7" }).ok) {
 if (!Object.is(dto.OrderResponse.parse({ order_id: -0, customer_id: -0, status: "paid" }).value?.order_id, 0)) {
   throw new Error("-0 is 0");
 }
+// What is no plain object is no DTO, also where every field can be left out.
+const others: readonly unknown[] = [
+  null, "{}", [], new Map([["note", "a"]]), new Date(), new FormData(), new URLSearchParams("note=a"), Promise.resolve({}), () => 1,
+];
+if (others.some((value) => dto.ReadonlyMap.parse(value).ok) || !dto.ReadonlyMap.parse(Object.create(null)).ok) {
+  throw new Error("only a plain object is a DTO");
+}
+const refused = (text: string): string => JSON.stringify(dto.ReadonlyMap.parseJson(text).error);
+if (refused('["a","LEAK","LEAK"]') !== '[{"message":"not an object","path":[]}]') {
+  throw new Error("the values of an array are no fields given twice");
+}
+if (refused('{"note":"a","note":"a","note":"a"}') !== '[{"message":"given twice","path":["note"]}]') {
+  throw new Error("a field given twice is one issue");
+}
+const many = Object.fromEntries(Array.from({ length: 1000 }, (_, i) => [`k${i}`, 1]));
+if (dto.ReadonlyMap.parse(many).error?.length !== 10) {
+  throw new Error("a request does not decide how long its refusal is");
+}
+// As a body that a framework gives as an `any`.
+const bytes: any = Buffer.from('{"note":"a","note":"b"}');
+if (dto.ReadonlyMap.parseJson(bytes).ok) {
+  throw new Error("the fields of a Buffer cannot be told to be given once");
+}
+const inherited: unknown = Object.create({ note: "a" });
+if (dto.ReadonlyMap.parse(inherited).value?.note !== null) {
+  throw new Error("an inherited field is not of the value");
+}
 if (request !== dto.CreateOrderRequest || path !== "/tenants/{tenant-id}/orders/{id}") {
   throw new Error("the contract names its request");
 }
