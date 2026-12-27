@@ -79,14 +79,13 @@ impl TypeScript<'_> {
             called,
             ..
         } = printer;
-        for helper in ["instant", "must", "rows", "utc"] {
+        for helper in ["instant", "must", "rows", "utc", "whole"] {
             if out.contains(&format!("{helper}(")) {
                 imported.insert(helper.to_string());
             }
         }
         let mut names: Vec<String> = imported.into_iter().collect();
         names.sort_by_key(|n| n.trim_start_matches("type ").to_string());
-        let whole = if out.contains("whole(") { TS_WHOLE } else { "" };
         let present = if out.contains("present(") {
             REYLO_PRESENT
         } else {
@@ -103,7 +102,7 @@ impl TypeScript<'_> {
                 connection.1,
                 imports.lines
             ),
-            format!("{whole}{present}{out}").trim_start(),
+            format!("{present}{out}").trim_start(),
         );
         let files = (reads.iter().flat_map(|r| &r.statements))
             .map(|q| query_file(&file_of(q), q))
@@ -371,7 +370,7 @@ impl Reads<'_> {
                     let value = if scalar_of(self.ts.domain, &f.ty) == Scalar::Int {
                         "sum === null ? null : whole(sum)".to_string()
                     } else {
-                        self.ts.reylo_value("sum", &f.ty, true)
+                        self.ts.reylo_value(self.over, "sum", &f.ty, true)
                     };
                     return (
                         format!("The sum of `{column}` over the rows of `{entity}` `{source}` reads, null for no row."),
@@ -418,7 +417,7 @@ impl Reads<'_> {
         let place: Vec<(String, String)> = (cursor.iter().zip(&read.cursor))
             .map(|(f, c)| {
                 let at = column_at("last", &c.result, f);
-                let value = self.ts.reylo_echo(&at, &f.ty, f.nullable);
+                let value = self.ts.reylo_echo(self.over, &at, &f.ty, f.nullable);
                 (f.wire.clone(), value)
             })
             .collect();
@@ -474,13 +473,3 @@ fn about(p: &QueryParam, column: &str) -> String {
         format!("The rows have a `{column}` below this one.")
     }
 }
-
-const TS_WHOLE: &str = r#"
-/** A number the database holds in 64 bits. */
-const whole = (value: number | bigint): number => {
-  if (!Number.isSafeInteger(Number(value))) {
-    throw new Error(`${value} is past what a number holds exactly`);
-  }
-  return Number(value);
-};
-"#;

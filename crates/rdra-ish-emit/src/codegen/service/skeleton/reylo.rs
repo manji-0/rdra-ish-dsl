@@ -11,7 +11,7 @@ use super::super::super::{camel, snake, string_literal, ts, type_ident, writes};
 use super::super::{EntityStore, Service};
 use super::database::{
     d_type, event_places, id_columns, padded, scalar_of, tables_of, title, ts_access, ts_list,
-    DatabaseParts, TS_MUST,
+    DatabaseParts, TS_MUST, TS_WHOLE,
 };
 use super::sqlx::{laid_out, sql_file};
 use super::statements::{run_statements, statements, Own, RunStatements, Statements};
@@ -215,6 +215,7 @@ impl TypeScript<'_> {
         out.push_str(REYLO_ROWS);
         out.push_str(&TS_MUST.replace("const must", "export const must"));
         out.push_str(REYLO_INSTANT);
+        out.push_str(&TS_WHOLE.replace("const whole", "export const whole"));
         if tables.dialect == Dialect::Sqlite {
             out.push_str(REYLO_UTC);
         }
@@ -271,7 +272,8 @@ impl TypeScript<'_> {
             .collect();
         let values: String = (columns[..taken].iter())
             .map(|f| {
-                let value = self.reylo_value(&column_at("row", &f.wire, f), &f.ty, f.nullable);
+                let at = column_at("row", &f.wire, f);
+                let value = self.reylo_value(over, &at, &f.ty, f.nullable);
                 format!("  {}: {value},\n", ts::property(&f.wire))
             })
             .collect();
@@ -289,6 +291,8 @@ impl TypeScript<'_> {
     fn held(&self, over: Over, f: &Field) -> String {
         let scalar = scalar_of(self.domain, &f.ty);
         let ty = match scalar {
+            // As PostgreSQL gives a `BIGINT`.
+            Scalar::Int if over.dialect == Dialect::Postgres => "bigint",
             Scalar::Int => "number",
             Scalar::Bool => "boolean",
             _ => "string",
@@ -301,8 +305,8 @@ impl TypeScript<'_> {
     }
 
     /// The value the database gave at `at` as the generated code's.
-    fn reylo_value(&self, at: &str, ty: &FieldType, nullable: bool) -> String {
-        let value = self.reylo_echo(at, ty, nullable);
+    fn reylo_value(&self, over: Over, at: &str, ty: &FieldType, nullable: bool) -> String {
+        let value = self.reylo_echo(over, at, ty, nullable);
         match scalar_of(self.domain, ty) {
             Scalar::DateTime => {
                 value.replace(&format!("parse({at})"), &format!("parse(instant({at}))"))
@@ -313,14 +317,24 @@ impl TypeScript<'_> {
 
     /// [`Self::reylo_value`] with the text of the database, which a statement that takes the value
     /// back compares with the others.
-    fn reylo_echo(&self, at: &str, ty: &FieldType, nullable: bool) -> String {
+    fn reylo_echo(&self, over: Over, at: &str, ty: &FieldType, nullable: bool) -> String {
+        let int = scalar_of(self.domain, ty) == Scalar::Int && over.dialect == Dialect::Postgres;
+        let whole = if int {
+            format!("whole({at})")
+        } else {
+            at.to_string()
+        };
         if matches!(
             ty,
             FieldType::Scalar(Scalar::Int | Scalar::Bool | Scalar::String)
         ) {
-            return at.to_string();
+            return if int && nullable {
+                format!("{at} === null ? null : {whole}")
+            } else {
+                whole
+            };
         }
-        let parsed = format!("must({}.parse({at}))", d_val(&ts::field_type(ty)));
+        let parsed = format!("must({}.parse({whole}))", d_val(&ts::field_type(ty)));
         if nullable {
             format!("{at} === null ? null : {parsed}")
         } else {
@@ -631,6 +645,13 @@ impl ReyloStore<'_> {
             let next = self.call(&sql.next_id, None, false);
             let id = d_val(&ts::field_type(&FieldType::Id(e.port.key.ty.clone())));
             let at = ts_access("next?", &sql.next_id.result[0].name);
+            let int =
+                scalar_of(self.ts.domain, &FieldType::Id(e.port.key.ty.clone())) == Scalar::Int;
+            let at = if int && over.dialect == Dialect::Postgres {
+                format!("whole({at})")
+            } else {
+                at
+            };
             member(
                 "nextId",
                 "",

@@ -44,7 +44,7 @@ async fn run() {
     let mut rows = r#"INSERT INTO "Team" ("id", "name") VALUES (1, 'a'), (2, 'b');"#.to_string();
     let mut n = 0;
     for rank in ["NULL", "'low'", "'mid'", "'top'"] {
-        for score in ["NULL", "1", "20"] {
+        for score in ["NULL", "1", "9007199254740991"] {
             for paid in ["NULL", "9.50", "10.25"] {
                 for team in [1, 1, 2] {
                     n += 1;
