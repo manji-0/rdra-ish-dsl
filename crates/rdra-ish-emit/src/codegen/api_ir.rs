@@ -2,7 +2,10 @@
 //! operations. The printers of the DTOs (`codegen::dto`) read it, so they
 //! agree on every name and type (docs/design/api-dto-codecs.md).
 
-use rdra_ish_core::model::{ColumnType, DtoKey, NodeRef, RelKind, TypeDetail};
+use rdra_ish_core::model::{
+    CheckExpr, CmpOpModel, CmpRhs, ColumnType, ComparisonProp, Dto, DtoKey, DtoOrder, EffectValue,
+    NodeRef, RelKind, TypeDetail,
+};
 use rdra_ish_core::SemanticModel;
 
 use super::ir::{DomainModel, Field, FieldType, RecordKind, Scalar};
@@ -23,6 +26,66 @@ pub struct DtoDecl {
     pub id: String,
     pub doc: Vec<String>,
     pub fields: Vec<DtoField>,
+    /// Its `@check`s, in field order.
+    pub checks: Vec<DtoCheck>,
+}
+
+/// A `@check` of a field, which a value whose fields are each right has to meet as well.
+#[derive(Clone, Debug)]
+pub struct DtoCheck {
+    /// The field it is written on.
+    pub field: String,
+    /// The expression as the model writes it.
+    pub text: String,
+    pub holds: Test,
+}
+
+impl DtoCheck {
+    /// Why a value that breaks it is refused. It holds names and literals of the model alone.
+    pub fn reason(&self) -> String {
+        format!("must hold: {}", self.text)
+    }
+}
+
+/// A condition on the fields of a DTO, by their place in [`DtoDecl::fields`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum Test {
+    Not(Box<Test>),
+    And(Vec<Test>),
+    Or(Vec<Test>),
+    Null(usize),
+    /// Two-valued, as every rule reads it: a null operand meets `!=` and nothing else.
+    Compare {
+        order: DtoOrder,
+        left: usize,
+        /// Neither `In` nor `NotIn`.
+        op: CmpOpModel,
+        right: Operand,
+    },
+}
+
+impl Test {
+    /// The operands of a comparison that can be null, each once.
+    pub fn nullable(&self, fields: &[DtoField]) -> Vec<usize> {
+        let Test::Compare { left, right, .. } = self else {
+            return Vec::new();
+        };
+        let mut operands = vec![*left];
+        if let Operand::Field(right) = right {
+            if right != left {
+                operands.push(*right);
+            }
+        }
+        operands.retain(|i| fields[*i].field.nullable);
+        operands
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Operand {
+    Field(usize),
+    /// A value as the wire writes it, without the quotes of a text.
+    Literal(String),
 }
 
 /// A field of a DTO.
@@ -107,6 +170,7 @@ pub fn build(model: &SemanticModel, domain: &DomainModel) -> ApiBoundaryModel {
                 id: record.id.clone(),
                 doc: record.doc.clone(),
                 fields,
+                checks: checks_of(dto),
             })
         })
         .collect();
@@ -155,6 +219,59 @@ pub fn build(model: &SemanticModel, domain: &DomainModel) -> ApiBoundaryModel {
         })
         .collect();
     ApiBoundaryModel { dtos, apis }
+}
+
+/// The `@check`s a reader can hold a value of `dto` to.
+fn checks_of(dto: &Dto) -> Vec<DtoCheck> {
+    (dto.fields.iter())
+        .flat_map(|field| field.check_constraints.iter().map(move |c| (field, c)))
+        .filter_map(|(field, check)| {
+            Some(DtoCheck {
+                field: field.name.clone(),
+                text: check.expr.display(),
+                holds: test_of(dto, &check.expr)?,
+            })
+        })
+        .collect()
+}
+
+/// `None` for an expression no reader decides, of which `check` warns (`DtoCheckNotRead`).
+fn test_of(dto: &Dto, expr: &CheckExpr) -> Option<Test> {
+    Some(match expr {
+        CheckExpr::Cmp(prop) => compare_of(dto, prop)?,
+        CheckExpr::Not(inner) => Test::Not(Box::new(test_of(dto, inner)?)),
+        CheckExpr::And(a, b) => Test::And(vec![test_of(dto, a)?, test_of(dto, b)?]),
+        CheckExpr::Or(a, b) => Test::Or(vec![test_of(dto, a)?, test_of(dto, b)?]),
+    })
+}
+
+fn compare_of(dto: &Dto, prop: &ComparisonProp) -> Option<Test> {
+    let order = dto.order_of(prop).ok()?;
+    let at = |name: &str| dto.fields.iter().position(|f| f.name == name);
+    let left = at(&prop.lhs_column)?;
+    let compare = |op, right| Test::Compare {
+        order,
+        left,
+        op,
+        right,
+    };
+    let equal = |value: &EffectValue| match value {
+        EffectValue::Null => Test::Null(left),
+        EffectValue::Present => Test::Not(Box::new(Test::Null(left))),
+        value => compare(CmpOpModel::Eq, Operand::Literal(value.literal())),
+    };
+    let not = |test| Test::Not(Box::new(test));
+    Some(match (&prop.rhs, prop.op) {
+        (CmpRhs::Column(name), op) => compare(op, Operand::Field(at(name)?)),
+        (CmpRhs::IntLit(n), op) => compare(op, Operand::Literal(n.to_string())),
+        (CmpRhs::Value(value), CmpOpModel::Ne) => not(equal(value)),
+        (CmpRhs::Value(value), _) => equal(value),
+        (CmpRhs::Values(values), CmpOpModel::NotIn) => {
+            not(Test::Or(values.iter().map(equal).collect()))
+        }
+        (CmpRhs::Values(values), _) => Test::Or(values.iter().map(equal).collect()),
+        (CmpRhs::Now, _) => return None,
+    })
 }
 
 fn scalar_of(ty: &FieldType) -> Scalar {

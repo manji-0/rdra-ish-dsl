@@ -3,10 +3,12 @@
 //! (<https://standardschema.dev>), the interface frameworks take a validator of any library by.
 //! The file imports the domain code alone.
 
-use super::super::api_ir::{ApiBoundaryModel, ApiDecl, DtoDecl, DtoField};
+use rdra_ish_core::model::{CmpOpModel, DtoOrder};
+
+use super::super::api_ir::{ApiBoundaryModel, ApiDecl, DtoDecl, DtoField, Operand, Test};
 use super::super::ir::{FieldType, Scalar};
 use super::super::string_literal as quoted;
-use super::super::ts::{doc, property as plain_property};
+use super::super::ts::{doc, property as plain_property, COMPARE_DATE_TIMES, COMPARE_DECIMALS};
 use super::super::{CodegenError, Names};
 use super::{called, claim, refusal, too_long, DtoBinding};
 
@@ -44,7 +46,12 @@ pub(super) fn print(
         "\nimport * as domain from {};\n\n{INTERFACE}",
         quoted(&binding.domain)
     ));
-    out.push_str(&called(&HELPERS, &body));
+    // An id of a DateTime key is text of another brand.
+    let times = COMPARE_DATE_TIMES.replace(": DateTime", ": string");
+    let mut helpers = HELPERS.to_vec();
+    helpers.push(("$compareDateTimes(", &times));
+    helpers.push(("$compareDecimals(", COMPARE_DECIMALS));
+    out.push_str(&called(&helpers, &body));
     out.push_str(&body);
     Ok(out)
 }
@@ -71,7 +78,7 @@ export type DtoSchema<T, Wire> = Readonly<{
 "#;
 
 /// The private functions of the file, each printed when it is called.
-const HELPERS: [(&str, &str); 16] = [
+const HELPERS: &[(&str, &str)] = &[
     (
         "$Read<",
         r#"/** Reads one field: the value, or why it is none. */
@@ -275,6 +282,15 @@ function $scaled<T extends string>(read: $Read<T>, whole: number, fraction: numb
 "#,
     ),
     (
+        "$equal(",
+        r#"/** Whether two values are one, whatever their brands. */
+function $equal(a: string | number | boolean, b: string | number | boolean): boolean {
+  return a === b;
+}
+
+"#,
+    ),
+    (
         "$marked(",
         r#"function $marked<T>(read: $Read<T>): $Read<domain.Sensitive<T>> {
   return (value) => {
@@ -295,6 +311,69 @@ function $optional<T>(read: $Read<T>): $Read<T | null> {
 "#,
     ),
 ];
+
+/// `test` over the locals `$0`, `$1` and so on, once each holds the value of its field.
+fn holds(test: &Test, fields: &[DtoField]) -> String {
+    let join = |tests: &[Test], with: &str| {
+        let parts: Vec<String> = (tests.iter())
+            .map(|t| format!("({})", holds(t, fields)))
+            .collect();
+        parts.join(with)
+    };
+    match test {
+        Test::Not(inner) => format!("!({})", holds(inner, fields)),
+        Test::And(tests) => join(tests, " && "),
+        Test::Or(tests) => join(tests, " || "),
+        Test::Null(i) => format!("${i}.value === null"),
+        Test::Compare {
+            order,
+            left,
+            op,
+            right,
+        } => {
+            let field = |i: usize| {
+                let bare = if fields[i].marked() { ".expose()" } else { "" };
+                match (order, fields[i].wire) {
+                    (DtoOrder::Decimal, Scalar::Int) => format!("`${{${i}.value{bare}}}`"),
+                    _ => format!("${i}.value{bare}"),
+                }
+            };
+            let l = field(*left);
+            let r = match right {
+                Operand::Field(i) => field(*i),
+                Operand::Literal(text) => match order {
+                    DtoOrder::Int | DtoOrder::Bool => text.clone(),
+                    DtoOrder::Decimal | DtoOrder::Text | DtoOrder::Time => quoted(text),
+                },
+            };
+            let unequal = *op == CmpOpModel::Ne;
+            let compared = |compare: &str| {
+                let op = match op {
+                    CmpOpModel::Eq => "===",
+                    CmpOpModel::Ne => "!==",
+                    op => op.as_str(),
+                };
+                format!("{compare}({l}, {r}) {op} 0")
+            };
+            let compared = match order {
+                DtoOrder::Decimal => compared("$compareDecimals"),
+                DtoOrder::Time => compared("$compareDateTimes"),
+                _ if op.is_ordered() => format!("{l} {} {r}", op.as_str()),
+                _ => format!("{}$equal({l}, {r})", if unequal { "!" } else { "" }),
+            };
+            let (null, with) = if unequal {
+                ("===", " || ")
+            } else {
+                ("!==", " && ")
+            };
+            let mut parts: Vec<String> = (test.nullable(fields).iter())
+                .map(|i| format!("${i}.value {null} null"))
+                .collect();
+            parts.push(compared);
+            parts.join(with)
+        }
+    }
+}
 
 /// The name of a member in a type or an object. `__proto__: v` in an object sets its prototype.
 fn property(name: &str) -> String {
@@ -357,8 +436,9 @@ fn types(f: &DtoField) -> (String, String) {
 }
 
 /// `(value) => { .. }`, which parses an object of `fields`: each its name and what reads it.
+/// The value has to meet `checks` as well: the field of each, why it refuses, and its condition.
 /// The locals are `$0`, `$1` and so on: a name of the wire need not be one of TypeScript.
-fn parser(fields: &[(&str, String)], out: &mut String) {
+fn parser(fields: &[(&str, String)], checks: &[(&str, String, String)], out: &mut String) {
     let names: Vec<String> = fields.iter().map(|(name, _)| quoted(name)).collect();
     out.push_str(&format!(
         "(value) => {{\n    const object = $object(value, [{}]);\n    if (!object.ok) {{\n      return object;\n    }}\n",
@@ -377,7 +457,20 @@ fn parser(fields: &[(&str, String)], out: &mut String) {
         .map(|(i, (name, _))| format!("{}: ${i}.value", property(name)))
         .collect();
     out.push_str(&format!(
-        "    if (object.value.issues.length > 0{refused}) {{\n      return {{ ok: false, error: object.value.issues }};\n    }}\n    return {{ ok: true, value: {} }};\n  }}",
+        "    if (object.value.issues.length > 0{refused}) {{\n      return {{ ok: false, error: object.value.issues }};\n    }}\n"
+    ));
+    for (field, reason, holds) in checks {
+        out.push_str(&format!(
+            "    if (!({holds})) {{\n      object.value.issues.push({{ message: {}, path: [{}] }});\n    }}\n",
+            quoted(reason),
+            quoted(field)
+        ));
+    }
+    if !checks.is_empty() {
+        out.push_str("    if (object.value.issues.length > 0) {\n      return { ok: false, error: object.value.issues };\n    }\n");
+    }
+    out.push_str(&format!(
+        "    return {{ ok: true, value: {} }};\n  }}",
         object_literal(&values)
     ));
 }
@@ -421,7 +514,7 @@ fn print_dto(dto: &DtoDecl, out: &mut String) {
 
     out.push_str(&doc(
         &[format!(
-            "Reads {n} from its JSON value with `parse`, or as a Standard Schema. `encode` makes the JSON value, with every field; it checks no length and no digits."
+            "Reads {n} from its JSON value with `parse`, or as a Standard Schema. `encode` makes the JSON value, with every field; it checks nothing."
         )],
         "",
     ));
@@ -431,7 +524,10 @@ fn print_dto(dto: &DtoDecl, out: &mut String) {
     out.push_str(&format!(
         "export const {n}: DtoSchema<{n}, {n}Wire> & Readonly<{{ encode: (value: {n}) => {n}Wire }}> = {{\n  ...$schema<{n}, {n}Wire>("
     ));
-    parser(&fields, out);
+    let checks: Vec<(&str, String, String)> = (dto.checks.iter())
+        .map(|c| (c.field.as_str(), c.reason(), holds(&c.holds, &dto.fields)))
+        .collect();
+    parser(&fields, &checks, out);
     let arg = if dto.fields.is_empty() { "" } else { "value" };
     let members: Vec<String> = dto
         .fields
@@ -476,7 +572,7 @@ fn print_api(op: &ApiDecl, out: &mut String) {
         let fields: Vec<(&str, String)> = (op.path_params.iter())
             .map(|p| (p.as_str(), "$string".to_string()))
             .collect();
-        parser(&fields, out);
+        parser(&fields, &[], out);
         out.push_str(");\n\n");
         name
     };

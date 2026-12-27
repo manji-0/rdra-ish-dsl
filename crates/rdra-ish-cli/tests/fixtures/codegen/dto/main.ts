@@ -21,6 +21,11 @@ for (const line of lines) {
   }
 }
 
+for (const line of readFileSync(process.argv[3] ?? "", "utf8").split("\n")) {
+  const read = dto.Rules.parseJson(line);
+  console.log(read.ok ? "rule ok" : `rule refused ${read.error.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`);
+}
+
 const { response, params, request, path } = dto.CreateOrderContract;
 const paid = response.parse({ order_id: 1, customer_id: 2, status: "paid" });
 const accepted = response.parseJson('{"order_id": 1.0}');

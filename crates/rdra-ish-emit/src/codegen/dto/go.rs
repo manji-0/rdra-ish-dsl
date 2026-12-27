@@ -3,8 +3,10 @@
 //! The file imports the standard library and the domain package alone. It reads with
 //! `encoding/json/v2`, so it needs [`GO_VERSION`]; the domain code does not.
 
-use super::super::api_ir::{ApiBoundaryModel, ApiDecl, DtoDecl, DtoField};
-use super::super::go::{block, doc, import_group, scalar, struct_decl, Line};
+use rdra_ish_core::model::{CmpOpModel, DtoOrder};
+
+use super::super::api_ir::{ApiBoundaryModel, ApiDecl, DtoDecl, DtoField, Operand, Test};
+use super::super::go::{block, doc, import_group, scalar, struct_decl, Line, COMPARE_DECIMALS};
 use super::super::ir::{FieldType, Scalar};
 use super::super::{one_line, string_literal as quoted, type_ident, CodegenError, Names};
 use super::{called, claim, refusal, DtoBinding};
@@ -68,7 +70,12 @@ pub(super) fn print(
         claim(&mut names, &format!("api {}", op.id), taken)?;
         print_api(op, &mut apis);
     }
-    let helpers = called(&HELPERS, &format!("{dtos}{apis}"));
+    // The names of the domain package's own, with the prefix of this file's.
+    let decimals = (COMPARE_DECIMALS.replace("compareDecimals", "rdraCompareDecimals"))
+        .replace("decimalOf", "rdraDecimalOf");
+    let mut all = HELPERS.to_vec();
+    all.push(("rdraCompareDecimals(", &decimals));
+    let helpers = called(&all, &format!("{dtos}{apis}"));
 
     let mut out = header.to_string();
     out.push_str(&format!(
@@ -146,7 +153,7 @@ type ApiContract struct {
 "#;
 
 /// The private functions of the file, each printed when it is called.
-const HELPERS: [(&str, &str); 15] = [
+const HELPERS: &[(&str, &str)] = &[
     (
         "DtoError{",
         r#"// DtoError is why a value from the wire is no value of a DTO: the field, empty for the whole
@@ -325,6 +332,16 @@ func rdraInt(number jsontext.Value) (int64, error) {
 "#,
     ),
     (
+        "rdraWhole(",
+        r#"// rdraWhole returns the integer of a number that rdraInt takes.
+func rdraWhole(number jsontext.Value) int64 {
+	value, _ := rdraInt(number)
+	return value
+}
+
+"#,
+    ),
+    (
         "rdraMarked(",
         r#"func rdraMarked[A, B any](parse func(A) (B, error)) func(A) (domain.Sensitive[B], error) {
 	return func(wire A) (domain.Sensitive[B], error) {
@@ -440,6 +457,61 @@ fn read(f: &DtoField, domain: &str) -> String {
     )
 }
 
+/// `test` over the fields of `wire`, once each is of its type.
+fn holds(test: &Test, fields: &[DtoField], domain: &str) -> String {
+    let join = |tests: &[Test], with: &str| {
+        let parts: Vec<String> = (tests.iter())
+            .map(|t| format!("({})", holds(t, fields, domain)))
+            .collect();
+        parts.join(with)
+    };
+    let at = |i: usize| format!("wire.{}", fields[i].field.pascal);
+    match test {
+        Test::Not(inner) => format!("!({})", holds(inner, fields, domain)),
+        Test::And(tests) => join(tests, " && "),
+        Test::Or(tests) => join(tests, " || "),
+        Test::Null(i) => format!("{} == nil", at(*i)),
+        Test::Compare {
+            order,
+            left,
+            op,
+            right,
+        } => {
+            let field = |i: usize| match (order, fields[i].wire) {
+                (DtoOrder::Decimal, Scalar::Int) => {
+                    format!("strconv.FormatInt(rdraWhole(*{}), 10)", at(i))
+                }
+                (_, Scalar::Int) => format!("rdraWhole(*{})", at(i)),
+                (DtoOrder::Time, _) => format!("{domain}.DateTime(*{})", at(i)),
+                _ => format!("*{}", at(i)),
+            };
+            let l = field(*left);
+            let r = match right {
+                Operand::Field(i) => field(*i),
+                Operand::Literal(text) => match order {
+                    DtoOrder::Int | DtoOrder::Bool => text.clone(),
+                    DtoOrder::Decimal | DtoOrder::Text | DtoOrder::Time => quoted(text),
+                },
+            };
+            let compared = match order {
+                DtoOrder::Decimal => format!("rdraCompareDecimals({l}, {r}) {} 0", op.as_str()),
+                DtoOrder::Time => format!("{l}.Compare({r}) {} 0", op.as_str()),
+                _ => format!("{l} {} {r}", op.as_str()),
+            };
+            let (null, with) = if *op == CmpOpModel::Ne {
+                ("==", " || ")
+            } else {
+                ("!=", " && ")
+            };
+            let mut parts: Vec<String> = (test.nullable(fields).iter())
+                .map(|i| format!("{} {null} nil", at(*i)))
+                .collect();
+            parts.push(compared);
+            parts.join(with)
+        }
+    }
+}
+
 /// `block`, one tab further in.
 fn nested(lines: &[Line]) -> String {
     block(lines).lines().map(|l| format!("\t{l}\n")).collect()
@@ -528,8 +600,21 @@ fn print_dto(dto: &DtoDecl, domain: &str, out: &mut String) {
                 ])
             })
             .collect();
+        let mut checks: String = (dto.checks.iter())
+            .map(|c| {
+                format!(
+                    "\tif !({}) {{\n\t\terrs = append(errs, &DtoError{{Field: {}, Reason: {}}})\n\t}}\n",
+                    holds(&c.holds, &dto.fields, domain),
+                    quoted(&c.field),
+                    quoted(&c.reason())
+                )
+            })
+            .collect();
+        if !checks.is_empty() {
+            checks.push_str("\tif len(errs) > 0 {\n\t\treturn errors.Join(errs...)\n\t}\n");
+        }
         out.push_str(&format!(
-            "{intro}\tvar wire struct {{\n{}\t}}\n\tif err := rdraDecode(data, &wire); err != nil {{\n\t\treturn err\n\t}}\n\tvar errs []error\n\tread := {n}{{\n{}\t}}\n\tif len(errs) > 0 {{\n\t\treturn errors.Join(errs...)\n\t}}\n\t*v = read\n\treturn nil\n}}\n\n",
+            "{intro}\tvar wire struct {{\n{}\t}}\n\tif err := rdraDecode(data, &wire); err != nil {{\n\t\treturn err\n\t}}\n\tvar errs []error\n\tread := {n}{{\n{}\t}}\n\tif len(errs) > 0 {{\n\t\treturn errors.Join(errs...)\n\t}}\n{checks}\t*v = read\n\treturn nil\n}}\n\n",
             nested(&wire),
             keyed(&assigned(&|f| read(f, domain)))
         ));
@@ -556,7 +641,7 @@ fn print_dto(dto: &DtoDecl, domain: &str, out: &mut String) {
         .collect();
     out.push_str(&struct_decl(&wire, &types));
     out.push_str(&format!(
-        "// Wire is what to write as JSON. It checks no length and no digits.\nfunc (v {n}) Wire() {wire} {{\n\treturn {wire}{{"
+        "// Wire is what to write as JSON. It checks nothing.\nfunc (v {n}) Wire() {wire} {{\n\treturn {wire}{{"
     ));
     if !dto.fields.is_empty() {
         let values = assigned(&|f| {

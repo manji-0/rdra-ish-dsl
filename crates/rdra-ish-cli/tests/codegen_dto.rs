@@ -135,6 +135,53 @@ const CASES: [(&str, &str, Option<&str>); 60] = [
     (GOOD, "{", Some("")),
 ];
 
+/// A `Rules` that meets every `@check`, whose marked values hold `LEAK` or 98765.
+const RULES: &str = r#"{"count":3,"most":3,"total":"10.0","deposit":"9.99","units":"2.9","first_on":"2026-11-07","last_on":"2026-11-08","opens":"2026-11-07T09:00:00+09:00","closes":"2026-11-07T00:00:00.5Z","stamp":"2026-11-07T00:00:00.50Z","status":"closed","note":"LEAK","password":"LEAK1","again":"LEAK1","live":true,"was":false,"customer_id":7,"order_id":8,"pin":98765,"after":"1999-01-01"}"#;
+
+/// `RULES` with one text in it replaced, and the fields whose `@check` it breaks, or whose value is
+/// of another type.
+const BROKEN: [(&str, &str, &[&str]); 38] = [
+    ("", "", &[]),
+    (":3,\"most\"", ":1,\"most\"", &[]),
+    (":3,\"most\"", ":0,\"most\"", &["count"]),
+    (":3,\"most\"", ":-1,\"most\"", &["count"]),
+    (":3,\"most\":3", ":1000000,\"most\":1e6", &[]),
+    (":3,\"most\":3", ":1000001,\"most\":null", &["count"]),
+    ("\"most\":3,", "", &[]),
+    ("\"most\":3,", "\"most\":2,", &["most"]),
+    ("\"10.0\"", "\"9.99\"", &[]),
+    ("\"10.0\"", "\"9.98\"", &["total"]),
+    ("\"9.99\"", "\"-20\"", &[]),
+    ("\"9.99\"", "\"10.001\"", &["total"]),
+    ("\"9.99\"", "null", &[]),
+    ("\"10.0\",\"deposit\":\"9.99\"", "\"-0.00\"", &["total"]),
+    ("\"10.0\",\"deposit\":\"9.99\"", "\"0.01\"", &[]),
+    ("\"2.9\"", "\"3.0\"", &["units"]),
+    ("\"2.9\"", "\"-3\"", &[]),
+    ("2026-11-08", "2026-11-07", &["last_on"]),
+    ("\"2026-11-08\"", "null", &[]),
+    ("00:00:00.5Z", "00:00:00Z", &["closes", "stamp"]),
+    ("00:00:00.50Z", "00:00:00.51Z", &["stamp"]),
+    ("00:00:00.50Z", "09:00:00.4+09:00", &[]),
+    ("\"closed\"", "\"held\"", &[]),
+    ("\"note\":\"LEAK\",", "", &["status"]),
+    ("\"closed\",\"note\":\"LEAK\"", "\"open\"", &[]),
+    ("\"again\":\"LEAK1\"", "\"again\":\"LEAK2\"", &["again"]),
+    ("true,\"was\":false", "false,\"was\":true", &[]),
+    ("true,\"was\":false", "false", &[]),
+    ("\"was\":false", "\"was\":true", &["was"]),
+    ("\"closed\",\"note\":\"LEAK\",\"password\":\"LEAK1\",\"again\":\"LEAK1\",\"live\":true,\"was\":false", "\"open\",\"password\":\"\",\"again\":\"\",\"live\":false", &["live"]),
+    ("\"order_id\":8", "\"order_id\":7", &["order_id"]),
+    ("98765", "1234", &["pin"]),
+    ("98765", "0", &["pin"]),
+    (",\"pin\":98765", "", &[]),
+    // The checks wait for fields that are right.
+    (":3,\"most\":3", ":0,\"most\":\"3\"", &["most"]),
+    ("\"2.9\"", "\"x\"", &["units"]),
+    ("2026-11-07T09:00:00+09:00", "日本", &["opens"]),
+    (":3,\"most\":3,\"total\":\"10.0\"", ":0,\"most\":-1,\"total\":\"0\"", &["count", "most", "total"]),
+];
+
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/codegen/dto")
 }
@@ -181,6 +228,13 @@ fn project(name: &str, table: &str) -> PathBuf {
         &format!("[model]\nname = \"shop\"\n\n{table}"),
     );
     write("cases.jsonl", &cases().join("\n"));
+    let rules: Vec<String> = (BROKEN.iter())
+        .map(|(from, to, _)| {
+            assert!(RULES.contains(from), "{from}");
+            RULES.replacen(from, to, 1)
+        })
+        .collect();
+    write("rules.jsonl", &rules.join("\n"));
     if table.starts_with("[code.ts]") {
         write("package.json", "{ \"type\": \"module\" }");
         write("tsconfig.json", TSCONFIG);
@@ -217,7 +271,28 @@ fn project(name: &str, table: &str) -> PathBuf {
 fn agrees(out: &str, typed: bool) {
     let lines: Vec<&str> = out.lines().collect();
     assert_eq!(lines.last(), Some(&"contract holds"), "{out}");
-    let mut answers = lines.iter().filter(|l| !l.starts_with("shown "));
+    let rules: Vec<&str> = lines
+        .iter()
+        .filter_map(|l| l.strip_prefix("rule "))
+        .collect();
+    assert_eq!(rules.len(), BROKEN.len(), "{out}");
+    for (answer, (from, to, broken)) in rules.iter().zip(BROKEN) {
+        let context = format!("{from} -> {to}: {answer}");
+        assert_eq!(*answer == "ok", broken.is_empty(), "{context}");
+        assert!(
+            !answer.contains("LEAK") && !answer.contains("98765"),
+            "{context}"
+        );
+        // Rust names the first alone, and serde none for a value of another JSON type.
+        let named = |field: &&str| answer.contains(&format!("{field}: "));
+        if typed {
+            assert!(broken.iter().all(named), "{context}");
+        } else if let (Some(field), false) = (broken.first(), answer.contains("integer")) {
+            assert!(named(field), "{context}");
+        }
+    }
+    let mut answers =
+        (lines.iter()).filter(|l| !l.starts_with("shown ") && !l.starts_with("rule "));
     let full = |json: &str| -> serde_json::Value {
         let mut v: serde_json::Value = serde_json::from_str(json).unwrap();
         for field in ["coupon", "note", "secret", "at", "type", "gift"] {
@@ -310,7 +385,12 @@ fn typescript_reads_the_dtos_of_an_api() {
         &run(
             &dir,
             "node",
-            &["--experimental-strip-types", "src/main.ts", "cases.jsonl"],
+            &[
+                "--experimental-strip-types",
+                "src/main.ts",
+                "cases.jsonl",
+                "rules.jsonl",
+            ],
         ),
         true,
     );
@@ -327,7 +407,7 @@ fn rust_reads_the_dtos_of_an_api() {
         &run(
             &dir,
             "cargo",
-            &["run", "-q", "--offline", "--", "cases.jsonl"],
+            &["run", "-q", "--offline", "--", "cases.jsonl", "rules.jsonl"],
         ),
         false,
     );
@@ -342,7 +422,10 @@ fn go_reads_the_dtos_of_an_api() {
     let dir = project("go", GO);
     assert_eq!(run(&dir, "gofmt", &["-l", "api", "data"]), "");
     run(&dir, "go", &["vet", "./..."]);
-    agrees(&run(&dir, "go", &["run", "./cmd", "cases.jsonl"]), true);
+    agrees(
+        &run(&dir, "go", &["run", "./cmd", "cases.jsonl", "rules.jsonl"]),
+        true,
+    );
     is_checked(&dir, "api/dto.go");
 
     // The file needs a Go with encoding/json/v2, which go.mod says.
@@ -396,7 +479,12 @@ fn typescript_agrees_with_zod() {
         run(
             &dir,
             "node",
-            &["--experimental-strip-types", main, "cases.jsonl"],
+            &[
+                "--experimental-strip-types",
+                main,
+                "cases.jsonl",
+                "rules.jsonl",
+            ],
         )
         .lines()
         .filter(|l| l.starts_with("ok") || l.starts_with("refused"))
