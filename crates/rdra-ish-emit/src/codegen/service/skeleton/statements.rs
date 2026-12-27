@@ -738,9 +738,10 @@ pub(super) fn statements(
     let sequence = sequence(domain, tables, e).map(|(name, _)| name);
     let sequence = sequence.as_deref();
     // An id the sequence did not give moves it on, and no other does: a `setval` on every insert
-    // would move it back where another call took an id since.
+    // would move it back where another call took an id since, and one below its first is an error.
+    let none = first(domain, e) - 1;
     let returned = sequence.map(|s| {
-        let moved = format!("(CASE WHEN {keys} > COALESCE(pg_sequence_last_value({s}::regclass), 0) THEN setval({s}, {keys}) END)");
+        let moved = format!("(CASE WHEN {keys} > COALESCE(pg_sequence_last_value({s}::regclass), {none}) THEN setval({s}, {keys}) END)");
         let moves = |ty, nullable| ResultColumn {
             name: "moved".to_string(),
             ty,
