@@ -38,7 +38,7 @@ gives each of them the same 61 requests.
 | `Bool` | boolean | |
 | `Money`, `Decimal` | decimal text, `"1200.50"`, as OpenAPI and JSON Schema say | the parser of the domain code |
 | `Decimal(p, s)` | decimal text | at most `p - s` digits before the point and `s` after it, as `numeric(p, s)` holds |
-| `Date`, `DateTime` | text | the parser of the domain code, so February 30 is refused |
+| `Date`, `DateTime` | text | the parser of the domain code, so February 30, the year 0000 and the offset `+16:00` are refused |
 | `Enum(..)`, a variation | the model's spelling | one of the values |
 | a field `maps_field` ties to a key | the key's value | read into the key's id type, `OrderId` |
 | `@null` | `null`, or left out | written as `null` |

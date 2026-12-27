@@ -2089,7 +2089,7 @@ sample's script loads into SQLite and PostgreSQL 16.
 
 | Model | PostgreSQL | SQLite |
 |---|---|---|
-| `Int` | `INTEGER` | `INTEGER` |
+| `Int` | `BIGINT` | `INTEGER` |
 | `String` / `String(n)` | `TEXT` / `VARCHAR(n)` | `TEXT` / `VARCHAR(n)` |
 | `Money`, `Decimal` / with `(p, s)` | `NUMERIC` / `NUMERIC(p, s)` | `NUMERIC` / `NUMERIC(p, s)` |
 | `DateTime`, `DateTime(tz)` / `DateTime(local)` | `TIMESTAMPTZ` / `TIMESTAMP` | `TEXT` (ISO 8601) |

@@ -402,7 +402,10 @@ CASES"#;
 }
 
 /// A text, and whether it is a `Date`.
-const DATES: [(&str, bool); 17] = [
+const DATES: [(&str, bool); 19] = [
+    ("0001-01-01", true),
+    // PostgreSQL refuses the year 0, and an offset of 16 hours or more.
+    ("0000-01-01", false),
     ("2026-11-07", true),
     ("2026-01-31", true),
     ("2026-04-30", true),
@@ -423,7 +426,10 @@ const DATES: [(&str, bool); 17] = [
 ];
 
 /// A text, and whether it is a `DateTime`.
-const TIMES: [(&str, bool); 22] = [
+const TIMES: [(&str, bool); 25] = [
+    ("2026-01-01T00:00:00+15:59", true),
+    ("2026-01-01T00:00:00+16:00", false),
+    ("0000-01-01T00:00:00Z", false),
     ("2026-11-07T09:00Z", true),
     ("2026-11-07T09:00-03:30", true),
     ("2026-11-07T09:00.5Z", false),
@@ -431,7 +437,7 @@ const TIMES: [(&str, bool); 22] = [
     ("2026-11-07T09:00", false),
     ("2026-11-07T09:00:00+09:00", true),
     ("2024-02-29T23:59:59.999Z", true),
-    ("2026-01-01T00:00:00-23:59", true),
+    ("2026-01-01T00:00:00-23:59", false),
     ("2026-02-31T99:99Z", false),
     ("2026-02-31T00:00:00Z", false),
     ("2026-02-29T00:00:00Z", false),

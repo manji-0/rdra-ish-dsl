@@ -76,7 +76,7 @@ impl Script<'_> {
     fn range_type(&self, entity: &Entity, rule: &NoOverlap) -> &'static str {
         let start = entity.columns.iter().find(|c| c.name == rule.start);
         match start.map(|c| (&c.col_type, c.detail.time_zone)) {
-            Some((ColumnType::Int, _)) => "int4range",
+            Some((ColumnType::Int, _)) => "int8range",
             Some((ColumnType::Date, _)) => "daterange",
             Some((ColumnType::DateTime, Some(false))) => "tsrange",
             Some((ColumnType::DateTime, _)) => "tstzrange",
