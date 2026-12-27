@@ -771,7 +771,7 @@ impl Rust<'_> {
         let cases = &writes::model(self.domain).marks;
         let arms: Vec<String> = (cases.iter())
             .filter_map(|m| {
-                let id = self.held_id(key_of(service, &m.id_ty)?, "id", true)?;
+                let id = self.held_id(key_of(service, m.id_ty)?, "id", true)?;
                 let case = format!("{mark}::{}", m.case);
                 Some(format!(
                     "        {case} {{ id, step }} => {case} {{\n            id: {id},\n            step: *step,\n        }},\n"

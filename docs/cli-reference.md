@@ -441,7 +441,9 @@ does not compare (a counted trigger, a proposition, a clock no function reads).
 
 Ids are banded by entity: the `k`-th entity of the port numbers its rows from `100k + 1`
 (`Customer 1`, `Order 101`, `Shipment 201`), so a service that looks a row up by another
-entity's id finds none.
+entity's id finds none. A key that cannot hold the number has a value made from it: `101` is
+`2101-01-01` for a `Date`, `2101-01-01T00:00:00Z` for a `DateTime`, and `2.01` for a
+`Decimal(3, 2)`.
 A passing run means bounded conformance: under H1 to H5, the safety rules the model verified
 over tracked columns hold for runs driven through the port, with at most that many rows
 created per entity. It does not mean the service is equivalent to the model. When a BFS
@@ -1310,9 +1312,9 @@ query.After = page.Next                               // nil after a page that i
 - SQLite holds a `DateTime` as text and compares it as text. The generated stores write each one in UTC with
   six digits after the second (`2026-12-27T09:00:00.000000Z`), so a key, a sort and a range go by the time
   whatever the offset it was given with. SQL of your own that writes a `DateTime` has to use that form.
-- SQLite does not round an amount to the scale of its column. The stores of `"sqlx"` and `"sqlc"` do before
-  they write it. Round an amount that SQL of your own writes: a page that begins after a finer one can skip
-  a row or repeat one.
+- SQLite does not round an amount to the scale of its column, so the generated stores do before they write
+  it. Round an amount that SQL of your own writes: a page that begins after a finer one can skip a row or
+  repeat one.
 
 For every database:
 
@@ -1346,6 +1348,10 @@ For every database:
   `StoreFailed`. The rows of one commit are written one after another, and PostgreSQL checks a unique
   index at each statement: a use case that moves a unique value from one row to another fails where
   the row that takes it is written before the row that gives it up.
+- Every generated store, in memory too, rounds alike what has more digits than the column holds: an
+  amount to the scale of its column, half a unit away from zero, and a time to six digits of a second. The
+  row the call returns has the values it was given until it is read again. PostgreSQL may round a time that is
+  exactly between two microseconds the other way.
 - SQLite has no exact decimal type: a `Money` or `Decimal` of more than 15 digits is rounded.
 - The database computes a `@derived` column, as `export --kind sql` declares it: the stores read it
   and never write it. Where a function takes such a value from its caller, the row it returns holds
