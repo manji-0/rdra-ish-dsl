@@ -66,7 +66,7 @@ impl ::std::error::Error for DtoError {}
 "#;
 
 /// The private functions of the file, each printed when it is called.
-const HELPERS: [(&str, &str); 8] = [
+const HELPERS: [(&str, &str); 9] = [
     (
         "rdra_object(",
         r#"/// The `T` a JSON object holds. The `Deserialize` serde derives takes an array of the values too.
@@ -181,12 +181,28 @@ where
     ),
     (
         "rdra_text(",
-        r#"/// `text`, when it has at most `max` characters.
+        r#"/// `text`, when it has no NUL, which PostgreSQL holds in no text, and at most `max` characters.
 fn rdra_text(text: ::std::string::String, max: usize, error: DtoError) -> ::core::result::Result<::std::string::String, DtoError> {
-    if text.chars().count() <= max {
-        ::core::result::Result::Ok(text)
-    } else {
+    if text.contains('\0') {
+        ::core::result::Result::Err(DtoError { reason: "holds a NUL character", ..error })
+    } else if text.chars().count() > max {
         ::core::result::Result::Err(error)
+    } else {
+        ::core::result::Result::Ok(text)
+    }
+}
+
+"#,
+    ),
+    (
+        "rdra_segment\"",
+        r#"/// The text of a path parameter, which holds no NUL.
+fn rdra_segment<'de, D: ::serde::Deserializer<'de>>(from: D) -> ::core::result::Result<::std::string::String, D::Error> {
+    let text = <::std::string::String as ::serde::Deserialize>::deserialize(from)?;
+    if text.contains('\0') {
+        ::core::result::Result::Err(::serde::de::Error::custom("holds a NUL character"))
+    } else {
+        ::core::result::Result::Ok(text)
     }
 }
 
@@ -392,10 +408,10 @@ fn read(f: &DtoField, domain: &str) -> String {
     let (checked, fails) = match (&f.field.ty, f.wire) {
         (FieldType::Enum(_), _) => (format!("rdra_parsed(&{{v}}, {})", error()), true),
         (_, Scalar::Int | Scalar::Bool) => ("{v}".to_string(), false),
-        (_, Scalar::String) => match f.max_length() {
-            Some(n) => (format!("rdra_text({{v}}, {n}, {})", error()), true),
-            None => ("{v}".to_string(), false),
-        },
+        (_, Scalar::String) => {
+            let max = (f.max_length()).map_or("usize::MAX".to_string(), |n| n.to_string());
+            (format!("rdra_text({{v}}, {max}, {})", error()), true)
+        }
         _ => match f.digits() {
             Some((whole, fraction)) => (
                 format!("rdra_scaled(&{{v}}, {whole}, {fraction}, {})", error()),
@@ -523,6 +539,7 @@ fn print_api(op: &ApiDecl, module: &str, out: &mut String) {
             }
             out.push_str(&format!("        /// The segment `{{{p}}}`.\n"));
             out.push_str(&rename(p, &name, "        "));
+            out.push_str("        #[serde(deserialize_with = \"super::rdra_segment\")]\n");
             out.push_str(&format!("        pub {name}: {STRING},\n"));
             taken.push(name);
         }

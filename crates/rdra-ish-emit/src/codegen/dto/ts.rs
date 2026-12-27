@@ -71,7 +71,7 @@ export type DtoSchema<T, Wire> = Readonly<{
 "#;
 
 /// The private functions of the file, each printed when it is called.
-const HELPERS: [(&str, &str); 15] = [
+const HELPERS: [(&str, &str); 16] = [
     (
         "$Read<",
         r#"/** Reads one field: the value, or why it is none. */
@@ -191,12 +191,26 @@ function $object(value: unknown, names: readonly string[]): domain.Result<$Objec
         "$field(",
         r#"function $field<T>(object: $Object, name: string, read: $Read<T>): domain.Result<T, domain.InvalidValue> {
   const value = object.fields.get(name);
-  // JSON.parse takes half of a surrogate pair, which is no text and no database holds.
-  const parsed = typeof value === "string" && /\p{Surrogate}/u.test(value) ? $refused("String", "not Unicode text") : read(value);
+  const parsed = $refusedText(value) ?? read(value === 0 ? 0 : value); // -0 becomes 0
   if (!parsed.ok) {
     object.issues.push({ message: object.fields.has(name) ? parsed.error.reason : "missing", path: [name] });
   }
   return parsed;
+}
+
+"#,
+    ),
+    (
+        "$refusedText(",
+        r#"/** Why no database holds `value` as text: PostgreSQL has no NUL, and half of a surrogate pair is no character. */
+function $refusedText(value: unknown): domain.Result<never, domain.InvalidValue> | null {
+  if (typeof value !== "string") {
+    return null;
+  }
+  if (value.includes("\0")) {
+    return $refused("String", "holds a NUL character");
+  }
+  return /\p{Surrogate}/u.test(value) ? $refused("String", "not Unicode text") : null;
 }
 
 "#,
@@ -213,7 +227,7 @@ function $object(value: unknown, names: readonly string[]): domain.Result<$Objec
         "$int",
         r#"const $int: $Read<number> = (value) =>
   typeof value === "number" && globalThis.Number.isSafeInteger(value)
-    ? { ok: true, value: value + 0 } // -0 becomes 0
+    ? { ok: true, value }
     : $refused("Int", "not an integer");
 
 "#,

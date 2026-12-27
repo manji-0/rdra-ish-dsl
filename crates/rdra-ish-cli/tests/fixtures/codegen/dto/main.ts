@@ -36,6 +36,15 @@ if (!paid.ok || !("status" in paid.value) || !accepted.ok || none.ok || !at.ok |
 if (JSON.stringify(dto.Names.encode(names.value)) !== namesText || JSON.stringify(dto.Keys.encode(keys.value)) !== keysText) {
   throw new Error("what is read is written back");
 }
+if (dto.Names.parseJson(namesText.replace('"string":"a"', '"string":"\\u0000"')).ok) {
+  throw new Error("a NUL is in no text");
+}
+if (params.parse({ "tenant-id": "a\0", id: "7" }).ok) {
+  throw new Error("a path's parameter is text");
+}
+if (!Object.is(dto.OrderResponse.parse({ order_id: -0, customer_id: -0, status: "paid" }).value?.order_id, 0)) {
+  throw new Error("-0 is 0");
+}
 if (request !== dto.CreateOrderRequest || path !== "/tenants/{tenant-id}/orders/{id}") {
   throw new Error("the contract names its request");
 }
