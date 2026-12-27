@@ -51,3 +51,10 @@ reads(Read, DBTX).range(at).count()
 reads(Read, DBTX).range(amount).order(ok, rate.desc, day).page(cursor)
 reads(Read, NullQueriesStatus)
 reads(Read, Qs)
+// Its table's name reads as a use of a package of Go.
+entity Shift "Shift" table "time.entries" {
+  id: Int @pk
+  note: String
+}
+usecase AddShift "Add shift"
+creates(AddShift, Shift)

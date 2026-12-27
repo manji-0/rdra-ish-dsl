@@ -44,7 +44,7 @@ impl Go<'_> {
         declared: &[DeclaredRead],
         about: &str,
     ) -> Files {
-        let own = Own::new(self.domain, service);
+        let own = Own::new(self.domain, service, tables);
         let mut stores: Vec<_> = (service.entities.iter())
             .map(|e| {
                 (
@@ -217,7 +217,7 @@ impl<'a> Sqlc<'a> {
         service: &Service<'_>,
         queries: &[&TypedQuery],
     ) -> Self {
-        let own = Own::new(go.domain, service);
+        let own = Own::new(go.domain, service, tables);
         let mut uses = Vec::new();
         let mut reserved: BTreeSet<String> = ["Queries", "DBTX"].map(str::to_string).into();
         for q in queries {

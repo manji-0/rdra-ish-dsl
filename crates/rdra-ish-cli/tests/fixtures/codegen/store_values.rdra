@@ -1,0 +1,161 @@
+// What the check of a store compares by value: decimals in a key and beside it, columns of one type
+// that a store can take for each other, and columns the database computes.
+entity Plan "Plan" {
+  id: Int @pk
+  status: Enum(open, closed) @default(open)
+  low: Int
+  high: Int
+  net: Money
+  gross: Money
+  fee: Money(12, 2)
+  ratio: Decimal(3, 3)
+  hot: Bool
+  cold: Bool
+  dry: Bool
+  opened_at: DateTime
+  closed_at: DateTime
+  name: String(3)
+  memo: String
+}
+entity Flat "Flat" {
+  id: Int @pk
+  price: Money
+}
+usecase AddPlan "Add plan"
+usecase ClosePlan "ClosePlan"
+usecase AddFlat "Add flat"
+creates(AddPlan, Plan)
+creates(AddFlat, Flat)
+transitions(ClosePlan, Plan.status, open -> closed)
+forbidden(Plan, Plan.low > Plan.high)
+entity Rate "Rate" {
+  pct: Decimal(6, 2) @pk
+  status: Enum(open, closed) @default(open)
+  fee: Money(12, 2)
+}
+usecase AddRate "AddRate"
+usecase CloseRate "CloseRate"
+creates(AddRate, Rate)
+transitions(CloseRate, Rate.status, open -> closed)
+entity Bill "Bill" {
+  id: Int @pk
+  total: Money(10, 2)
+  discount: Money(10, 2)
+  net_total: Money(10, 2) @derived(total - discount)
+  qty: Int @null
+  bulk: Bool @null @derived(qty >= 3)
+  big: Bool @null @derived(bulk == true)
+  free: Bool @derived(total == discount)
+  status: Enum(open, paid) @default(open)
+  settled: Bool @derived(status == paid)
+}
+entity Note "Note" {
+  id: String @pk
+  a: Int
+  b: Int
+  twice: Int @derived(a * 2)
+  after: Bool @derived(a > b)
+}
+usecase Issue "Issue"
+creates(Issue, Bill)
+usecase Pay "Pay"
+transitions(Pay, Bill.status, open -> paid)
+usecase Write "Write"
+creates(Write, Note)
+chooses(Write, Note.a)
+usecase Edit "Edit"
+updates(Edit, Note)
+chooses(Edit, Note.a)
+usecase Drop "Drop"
+deletes(Drop, Note)
+// Amounts that binary fractions do not hold, `0.09 - 0.1`, on their own and compared; one that
+// is rounded before another reads it; and a null that decides no answer.
+entity Sum "Sum" {
+  id: Int @pk
+  a: Money(10, 2)
+  b: Money(10, 2)
+  c: Money(10, 2)
+  plain_a: Money
+  plain_b: Money
+  a_b: Money(10, 2) @derived(a - b)
+  b_c: Money(10, 2) @derived(b - c)
+  even: Bool @derived(a_b == b_c)
+  thrice: Money(10, 2) @derived(a * 3)
+  twice: Money(10, 2) @derived(a + a)
+  more: Money(10, 2) @derived(twice + a)
+  same: Bool @derived(thrice == more)
+  plain: Money @derived(plain_a - plain_b)
+}
+entity Sale "Sale" {
+  id: Int @pk
+  price: Money(10, 2)
+  rate: Decimal(3, 2)
+  tax: Money(10, 2) @derived(price * rate)
+  both_tax: Money(10, 2) @derived(tax * 2)
+}
+entity Task "Task" {
+  id: Int @pk
+  due: Int @null
+  open_ended: Bool @derived(due == null)
+  ok: Bool @derived(open_ended == true or due > 3)
+}
+// No amount of cents alone keeps this rule.
+entity Fine "Fine" {
+  id: Int @pk
+  total: Money(10, 2) @default(1) @check(total >= 1)
+  tip: Money(10, 2) @default(1) @check(tip >= 1)
+}
+usecase AddSum "Add sum"
+creates(AddSum, Sum)
+usecase Sell "Sell"
+creates(Sell, Sale)
+usecase AddTask "Add task"
+creates(AddTask, Task)
+usecase AddFine "Add fine"
+creates(AddFine, Fine)
+// Keys of two values each, which a store can take for each other; and a column computed from the
+// key, which the check of an update cannot compute for the row it writes.
+entity Grid "Grid" {
+  left: Bool @pk(left, mid, right)
+  mid: Enum(a, b)
+  right: Bool
+  other: Enum(a, b)
+}
+entity Seat "Seat" {
+  id: Int @pk
+  front: Bool @derived(id <= 5)
+  best: Bool @derived(front == true and held == false)
+  held: Bool
+}
+usecase AddGrid "Add grid"
+creates(AddGrid, Grid)
+usecase AddSeat "Add seat"
+creates(AddSeat, Seat)
+usecase HoldSeat "Hold seat"
+updates(HoldSeat, Seat)
+chooses(HoldSeat, Seat.held)
+// Every tax has more digits than its column.
+entity Levy "Levy" {
+  id: Int @pk
+  price: Money(12, 2)
+  vat: Decimal(3, 3)
+  tax: Money(12, 2) @derived(price * vat)
+  yen: Int @derived(price * vat)
+}
+usecase AddLevy "Add levy"
+creates(AddLevy, Levy)
+usecase EditLevy "Edit levy"
+updates(EditLevy, Levy)
+// A condition reads the time, so the traces compare it.
+entity Alarm "Alarm" {
+  id: Int @pk
+  at: DateTime
+  status: Enum(set, rung) @default(set)
+}
+usecase SetAlarm "Set alarm"
+creates(SetAlarm, Alarm)
+usecase Ring "Ring"
+transitions(Ring, Alarm.status, set -> rung)
+condition IsDue "Is due"
+holds(IsDue, Alarm.at <= now)
+applies_to(IsDue, Ring)

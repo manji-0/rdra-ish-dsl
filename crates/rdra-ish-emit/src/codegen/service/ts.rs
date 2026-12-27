@@ -2,6 +2,7 @@
 //! `execute<Action>` per action, the conformance port over a `TestDb`, and `checkStores`.
 
 use super::super::ir::{DomainModel, EventIn, PortArg};
+use super::super::ts::column_var;
 use super::super::ts::{
     args_type, args_value, dispatcher_params, doc, doc1, fn_name, fn_params, key_of, local,
     property,
@@ -9,8 +10,8 @@ use super::super::ts::{
 use super::super::ts_port::{method_names, params};
 use super::super::{camel, string_literal, type_ident, writes};
 use super::{
-    checks_decimals, is_decimal, name, sample_rows, tag_enum, ActionPlan, EntityStore, From,
-    Member, MoreRows, Service, Source,
+    computed, name, sample_rows, tag_enum, ActionPlan, EntityStore, From, Member, MoreRows,
+    Service, Source,
 };
 
 /// The member of `Stores` for `entity`.
@@ -481,6 +482,7 @@ fn print_action(
         print_more_row(domain, service, *more, out);
     }
 
+    let refusal = domain.derived(super::TS_REFUSAL).unwrap_or("F");
     // The parameters `prepare` and `execute` share.
     let mut shared: Vec<(String, String)> = Vec::new();
     shared.extend(by.map(|by| ("by".to_string(), by.to_string())));
@@ -490,12 +492,14 @@ fn print_action(
     if open {
         shared.push((
             "values".to_string(),
-            format!("(context: {context}, stores: {stores}<E>) => Promise<Result<{values_ty}, F>>"),
+            format!("(context: {context}, stores: {stores}<E>) => Promise<Result<{values_ty}, {refusal}>>"),
         ));
     } else {
         shared.push((
             "allow?".to_string(),
-            format!("(context: {context}, stores: {stores}<E>) => Promise<Result<void, F>>"),
+            format!(
+                "(context: {context}, stores: {stores}<E>) => Promise<Result<void, {refusal}>>"
+            ),
         ));
     }
     let typed: String = shared
@@ -504,7 +508,7 @@ fn print_action(
         .collect();
     let body = prepare_body(domain, service, a, by.is_some());
     out.push_str(&format!(
-        "async function $prepare{}<E, F = never>(stores: {stores}<E>{typed}): Promise<Result<{}, {error} | F>> {{\n{body}}}\n\n",
+        "async function $prepare{}<E, {refusal} = never>(stores: {stores}<E>{typed}): Promise<Result<{}, {error} | {refusal}>> {{\n{body}}}\n\n",
         m.name, m.write,
     ));
 
@@ -542,7 +546,7 @@ fn print_action(
         .collect();
     let (keep, asked, added) = more_rows(domain, service, a, &context, stores);
     out.push_str(&format!(
-        "export function {}<E, F = never>(db: {db}<E>{typed}): Promise<Result<{}, {error} | F>> {{\n  return $transact(db, {usecase}, async (stores): Promise<Result<{1}, {error} | F>> => {{\n{keep}    const out = await $prepare{}(stores{pass}{asked});\n    if (!out.ok) {{\n      return out;\n    }}\n    const written = await $commit(stores, {1}.writes(out.value));\n{added}    return written.ok ? out : written;\n  }});\n}}\n\n",
+        "export function {}<E, {refusal} = never>(db: {db}<E>{typed}): Promise<Result<{}, {error} | {refusal}>> {{\n  return $transact(db, {usecase}, async (stores): Promise<Result<{1}, {error} | {refusal}>> => {{\n{keep}    const out = await $prepare{}(stores{pass}{asked});\n    if (!out.ok) {{\n      return out;\n    }}\n    const written = await $commit(stores, {1}.writes(out.value));\n{added}    return written.ok ? out : written;\n  }});\n}}\n\n",
         fn_name(&execute),
         m.write,
         m.name,
@@ -733,7 +737,7 @@ fn prepare_body(
 
     for n in &a.numbered {
         let value = local(n.input);
-        let at = format!("${value}");
+        let at = column_var(&value);
         b.push_str(&format!(
             "  let {at} = $given.value.{value};\n  if ({at} === undefined) {{\n    const next = await stores.{}.nextId();\n    if (!next.ok) {{\n      return $storeFailed({usecase}, next.error);\n    }}\n    {at} = next.value;\n  }}\n",
             member(n.entity)
@@ -760,7 +764,7 @@ fn prepare_body(
                     decl.step
                 )
             } else if (a.numbered.iter()).any(|x| local(x.input) == n) {
-                format!("${n}")
+                column_var(&n)
             } else if given.iter().any(|(g, _)| *g == n) {
                 format!("$given.value.{n}")
             } else if m.event.as_ref().is_some_and(|e| local(&e.name) == n) {
@@ -969,7 +973,7 @@ fn print_service_port(domain: &DomainModel, service: &Service<'_>, out: &mut Str
     out.push_str("        return { ok: true, value: undefined };\n      });\n      if (!stored.ok) {\n        throw stored.error;\n      }\n    },\n    snapshot: async () => {\n      const read = await db.transaction(async (stores): Promise<Result<StoreSnapshot, unknown>> => {\n");
     let mut fields = Vec::new();
     for e in &service.entities {
-        let var = format!("${}", member(&e.port.entity));
+        let var = column_var(&member(&e.port.entity));
         out.push_str(&format!(
             "        const {var} = await stores.{}.all();\n        if (!{var}.ok) {{\n          return {var};\n        }}\n",
             member(&e.port.entity)
@@ -1051,9 +1055,6 @@ fn print_check(domain: &DomainModel, service: &Service<'_>, out: &mut String) {
             .replace("@Stores", &stores)
             .replace("@check", &check),
     );
-    if checks_decimals(domain, service) {
-        out.push_str("/** The text of a number without the zeros that do not count: a database may give `1` back as `1.00`. */\nconst $checkedDecimal = (text: string | null): string | null => (text?.includes(\".\") ? text.replace(/\\.?0+$/, \"\") : text);\n\n");
-    }
     out.push_str(&doc(
         &[
             "Tries every store by itself on an emptied `db`: each column comes back as it was stored,".to_string(),
@@ -1085,11 +1086,11 @@ fn print_check(domain: &DomainModel, service: &Service<'_>, out: &mut String) {
     for e in &service.entities {
         let at = format!("s.{}", member(&e.port.entity));
         let key = &e.port.key;
-        let columns: Vec<String> = (e.port.columns.iter())
+        let columns: Vec<String> = (computed::compared(e).into_iter())
             .map(|c| {
                 let at = format!("r.{}", property(&c.wire));
-                if is_decimal(domain, c) {
-                    format!("$checkedDecimal({at})")
+                if domain.is_decimal(&c.ty) {
+                    format!("$confDecimal({at})")
                 } else {
                     at
                 }

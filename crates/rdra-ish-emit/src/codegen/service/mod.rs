@@ -5,10 +5,13 @@
 
 use std::collections::BTreeSet;
 
+mod computed;
 pub(super) mod go;
 pub(super) mod rust;
 pub mod skeleton;
 pub(super) mod ts;
+
+use rdra_ish_core::model::TypeDetail;
 
 use super::ir::{
     AddedRow, Assigned, CmpOp, ContractDecl, DomainModel, Expected, Expr, Field, FieldType, FnDecl,
@@ -16,7 +19,7 @@ use super::ir::{
 };
 
 /// The names the service layer declares once per module, claimed after the model's names.
-const NAMES: [&str; 8] = [
+const NAMES: [&str; 10] = [
     "Db",
     "StoreTx",
     "TestDb",
@@ -26,6 +29,9 @@ const NAMES: [&str; 8] = [
     "CheckStores",
     // TypeScript's stand-in for a function of a skeleton nobody has written.
     "Unwritten",
+    // Rust's commit store over a transaction, and what the check of the stores needs of one.
+    "TxCommit",
+    "StoreCheck",
 ];
 
 /// The section of what only tests call.
@@ -477,6 +483,23 @@ pub(super) fn raised<'d>(port: &PortDecl, a: &ActionPlan<'d>) -> Option<&'d supe
     (a.fns[0].event_in.as_ref()).filter(|e| port.events.iter().any(|p| p.ty == e.ty))
 }
 
+/// The names of Rust's check of each store.
+pub(super) fn check_names(domain: &DomainModel) -> Vec<super::DerivedName> {
+    let entities = domain.port.iter().flat_map(|p| &p.entities);
+    let name = |e: &super::ir::PortEntity| super::DerivedName {
+        key: format!("service:check:{}", e.entity),
+        name: format!("Check{}Store", super::type_ident(&e.entity)),
+        by: format!("the check of the store of {}", e.entity),
+    };
+    entities.map(name).collect()
+}
+
+/// The key of the type parameter of TypeScript's entries for what an `allow` refuses with.
+pub(super) const TS_REFUSAL: &str = "ts:refusal";
+
+/// The key of the type parameter of Rust's entries for the database.
+pub(super) const RUST_DB: &str = "rust:db";
+
 /// The derived names of the layer: the shared ones, one store per entity, and the values,
 /// context and entry of each action.
 pub(super) fn derived_names(domain: &DomainModel) -> Vec<super::DerivedName> {
@@ -532,6 +555,14 @@ fn store_name(domain: &DomainModel, e: &EntityStore<'_>) -> String {
         Some(name) => name.to_string(),
         None => format!("{}Store", super::type_ident(&e.port.entity)),
     }
+}
+
+/// The type that checks the store of `e` in Rust.
+fn check_type(domain: &DomainModel, e: &EntityStore<'_>) -> String {
+    (domain.derived(&format!("service:check:{}", e.port.entity))).map_or_else(
+        || format!("Check{}Store", super::type_ident(&e.port.entity)),
+        str::to_string,
+    )
 }
 
 /// `CheckStores` as the module declares it, in PascalCase; Rust's is snake_case.
@@ -1048,70 +1079,237 @@ pub(super) fn tag_enum(sum: &SumDecl) -> &str {
     }
 }
 
-/// Rows of `entity` to try its store with, in the traces' spelling, one value per column: per
-/// state two rows, one with every nullable column set and one with none. No two hold the same
-/// value in a key column. The printed check leaves out those that break a rule of the model.
+/// How the values of one row to try a store with are chosen.
+#[derive(Clone, Copy, PartialEq)]
+enum Fill {
+    /// The same whole number in every column, so a rule that orders two columns mostly holds.
+    Same { nulls: bool },
+    /// The same number too, but in the finest digits a column holds: cents, and a time of day.
+    Fine,
+    /// Another value in every column, rising along the columns or falling, for a store that takes
+    /// one column for another.
+    Apart { rising: bool },
+    /// The same number in every column but this one, which holds a larger one. Of two columns that
+    /// a rule orders, one can be the larger, whatever the rules on the others.
+    One { at: usize },
+}
+
+/// Rows of `entity` to try its store with, in the traces' spelling, one value per column. Per
+/// state: one row with every nullable column set and one with none, one with the finest digits
+/// where a column has some, and two with another value in every column where two columns could be
+/// taken for each other. Each such column is once the only one with its value. No two rows one
+/// after the other have one key, nor do the last and the first: the check takes the next row for
+/// one that is not there. No two at all have one where the store has finders, which the check
+/// tries on a store that holds every row. The printed check leaves out those that break a rule of
+/// the model.
 pub(super) fn sample_rows(domain: &DomainModel, entity: &EntityStore<'_>) -> Vec<Vec<String>> {
     let states: Vec<Option<&VariantDecl>> = match entity.sum {
         Some(sum) => sum.variants.iter().map(Some).collect(),
         None => vec![None],
     };
-    let mut rows = Vec::new();
-    for state in states {
-        for set in [true, false] {
-            let k = rows.len() + 1;
-            let row = entity.port.columns.iter().map(|c| {
-                if let (Some(sum), Some(state)) = (entity.sum, state) {
-                    if c.wire == sum.tag.wire {
-                        return state.value.wire.clone();
-                    }
-                    if state.always_null.iter().any(|f| f.wire == c.wire) {
-                        return "~".to_string();
-                    }
-                    if state.fields.iter().any(|f| f.wire == c.wire && !f.nullable) {
-                        return sample(domain, &c.ty, k);
-                    }
+    let tag = entity.sum.map(|sum| &sum.tag.wire);
+    // A key over several columns can hold another entity's key, which is several values too. Each
+    // with the place of its column in the row.
+    let values: Vec<(usize, Field)> = (entity.port.columns.iter().enumerate())
+        .flat_map(|(c, column)| flat(domain, column).into_iter().map(move |f| (c, f)))
+        .collect();
+    let wire = |c: usize| &entity.port.columns[c].wire;
+    // A store writes the text of an enum's value, which two enums may share.
+    let shares = |a: &FieldType, b: &FieldType| {
+        let of = |ty: &FieldType| match ty {
+            FieldType::Enum(name) => domain.enums.iter().find(|e| e.name == *name),
+            _ => None,
+        };
+        let (Some(a), Some(b)) = (of(a), of(b)) else {
+            return a == b;
+        };
+        (a.values.iter()).any(|v| b.values.iter().any(|w| v.wire == w.wire))
+    };
+    let alike = |i: usize| {
+        let (c, f) = &values[i];
+        let mut others = values.iter().enumerate();
+        Some(wire(*c)) != tag
+            && others.any(|(j, (d, g))| i != j && shares(&f.ty, &g.ty) && Some(wire(*d)) != tag)
+    };
+    let absent = |state: Option<&VariantDecl>, c: usize| {
+        state.is_some_and(|s| s.always_null.iter().any(|f| f.wire == *wire(c)))
+    };
+    let mut fills = vec![Fill::Same { nulls: false }, Fill::Same { nulls: true }];
+    if values.iter().any(|(_, f)| is_fine(domain, f)) {
+        fills.push(Fill::Fine);
+    }
+    if (0..values.len()).any(alike) {
+        fills.extend([true, false].map(|rising| Fill::Apart { rising }));
+    }
+    // A type of so few values that columns next to each other often hold one.
+    let of_few = |at: usize| {
+        let ty = &values[at].1.ty;
+        matches!(ty, FieldType::Enum(_) | FieldType::Scalar(Scalar::Bool))
+    };
+    let mut plan: Vec<(Option<&VariantDecl>, Fill)> = (states.iter())
+        .flat_map(|state| fills.iter().map(|fill| (*state, *fill)))
+        .collect();
+    let key = |c: usize| entity.port.key.parts.iter().any(|f| f.wire == *wire(c));
+    for (at, (c, _)) in values.iter().enumerate() {
+        // The store writes a column the same way in every state.
+        let state = states.iter().find(|s| !absent(**s, *c));
+        let own = entity.port.columns[*c].derived.is_none() && (!key(*c) || of_few(at));
+        if let Some(state) = state.filter(|_| alike(at) && own) {
+            plan.push((*state, Fill::One { at }));
+        }
+    }
+
+    // The key columns hold the values `past` further on.
+    let row = |k: usize, state: Option<&VariantDecl>, fill: Fill, past: usize| -> Vec<String> {
+        let value = |c: usize, column: &Field| {
+            let shifted = past;
+            let past = if key(c) { past } else { 0 };
+            if let (Some(sum), Some(state)) = (entity.sum, state) {
+                if column.wire == sum.tag.wire {
+                    return state.value.wire.clone();
                 }
-                if c.nullable && !set {
-                    "~".to_string()
-                } else {
-                    sample(domain, &c.ty, k)
+            }
+            let kept = state
+                .is_some_and(|s| (s.fields.iter()).any(|f| f.wire == column.wire && !f.nullable));
+            let null = column.nullable && !kept && fill == Fill::Same { nulls: true };
+            if absent(state, c) || null {
+                return "~".to_string();
+            }
+            let parts = values.iter().enumerate().filter(|(_, (d, _))| *d == c);
+            let texts = parts.map(|(i, (_, f))| match fill {
+                Fill::Same { .. } => sample(domain, f, k + past, false),
+                Fill::Fine => sample(domain, f, k + past, true),
+                // Beside a key, a value of few moves as the key does, so the two stay apart or alike.
+                Fill::One { at } if at != i && of_few(i) => sample(domain, f, k + shifted, false),
+                Fill::One { at } if at != i => sample(domain, f, k + past, false),
+                // A number no other row has, for a unique index; and the next one where the type
+                // has too few values for that.
+                Fill::One { .. } if of_few(i) => sample(domain, f, k + 1 + shifted, false),
+                Fill::One { .. } => sample(domain, f, plan.len() + k, false),
+                Fill::Apart { rising } => {
+                    let place = if rising { i } else { values.len() - i };
+                    // Past the numbers of the other rows.
+                    let n = 2 * plan.len() + k * (values.len() + 1) + place;
+                    sample(domain, f, n + past, true)
                 }
             });
-            rows.push(row.collect());
-        }
+            texts.collect::<Vec<_>>().join(",")
+        };
+        (entity.port.columns.iter().enumerate())
+            .map(|(c, column)| value(c, column))
+            .collect()
+    };
+    let columns = &entity.port.columns;
+    let same_key = |a: &Vec<String>, b: &Vec<String>| {
+        let mut keys = (0..columns.len()).filter(|c| key(*c)).peekable();
+        keys.peek().is_some() && keys.all(|c| same_value(domain, &columns[c], &a[c], &b[c]))
+    };
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    for (i, (state, fill)) in plan.iter().enumerate() {
+        let others = if entity.finders.is_empty() {
+            // The last row stands beside the first.
+            let first = rows.first().filter(|_| i + 1 == plan.len());
+            rows.last().into_iter().chain(first).collect()
+        } else {
+            rows.iter().collect::<Vec<_>>()
+        };
+        // A key of few values comes back to one soon.
+        let next = (0..others.len() + 4)
+            .map(|past| row(i + 1, *state, *fill, past))
+            .find(|row| !others.iter().any(|r| same_key(r, row)))
+            .and_then(|row| computed::compute(domain, columns, row));
+        rows.extend(next);
+    }
+    while rows.len() > 1 && same_key(&rows[0], &rows[rows.len() - 1]) {
+        rows.pop();
     }
     rows
 }
 
-/// Whether the column holds a decimal number, which a database may give back with more zeros than
-/// it was stored with: the check of the stores compares it without them.
-pub(super) fn is_decimal(domain: &DomainModel, column: &Field) -> bool {
-    let scalar = match &column.ty {
-        FieldType::Id(id) if domain.id_parts(id).is_none() => domain.id_repr(id),
-        FieldType::Scalar(s) => *s,
-        _ => return false,
+/// Whether the texts `a` and `b` are one value of `column`.
+fn same_value(domain: &DomainModel, column: &Field, a: &str, b: &str) -> bool {
+    let number = |text: &str| match text.split_once('.') {
+        Some((whole, fraction)) => (
+            whole.to_string(),
+            fraction.trim_end_matches('0').to_string(),
+        ),
+        None => (text.to_string(), String::new()),
     };
-    matches!(scalar, Scalar::Money | Scalar::Decimal)
+    a == b || domain.is_decimal(&column.ty) && number(a) == number(b)
 }
 
-/// Whether the check of the stores compares a column of [`is_decimal`].
-pub(super) fn checks_decimals(domain: &DomainModel, service: &Service<'_>) -> bool {
-    let mut columns = service.entities.iter().flat_map(|e| &e.port.columns);
-    columns.any(|c| is_decimal(domain, c))
+/// The columns `column` is: those of the key it holds, over several columns, or itself.
+fn flat(domain: &DomainModel, column: &Field) -> Vec<Field> {
+    match &column.ty {
+        FieldType::Id(id) => match domain.id_parts(id) {
+            Some(parts) => parts.iter().flat_map(|f| flat(domain, f)).collect(),
+            None => {
+                // A key to another entity stores what that entity's key declares.
+                let mut own = column.clone();
+                let key = (domain.port.iter().flat_map(|p| &p.entities))
+                    .find(|e| e.key.ty == *id)
+                    .and_then(|e| e.key.column());
+                if let Some(key) = key.filter(|_| own.detail == TypeDetail::default()) {
+                    own.detail = key.detail;
+                }
+                own.ty = FieldType::Scalar(domain.id_repr(id));
+                vec![own]
+            }
+        },
+        _ => vec![column.clone()],
+    }
 }
 
-/// The `k`-th value of `ty`, as the traces spell it.
-fn sample(domain: &DomainModel, ty: &FieldType, k: usize) -> String {
-    let FieldType::Id(id) = ty else {
-        return super::conformance::fuzzed(domain, ty, k);
+/// Whether a column holds more than whole numbers or whole days.
+fn is_fine(domain: &DomainModel, column: &Field) -> bool {
+    match column.ty {
+        FieldType::Scalar(Scalar::DateTime) => true,
+        _ => domain.is_decimal(&column.ty) && column.detail.scale != Some(0),
+    }
+}
+
+/// Whether the check of the stores compares a decimal number.
+pub(super) fn checks_decimals(domain: &DomainModel) -> bool {
+    let service = service(domain);
+    let mut columns = (service.iter().flat_map(|s| &s.entities)).flat_map(|e| &e.port.columns);
+    columns.any(|c| domain.is_decimal(&c.ty))
+}
+
+/// The `k`-th value of `column`, one of [`flat`], as the traces spell it, and in what the column
+/// declares it can hold; `fine` has its finest digits too: the third is `3.03`, or `0.03` where
+/// the column holds no whole number of that size.
+fn sample(domain: &DomainModel, column: &Field, k: usize, fine: bool) -> String {
+    let detail = &column.detail;
+    let day = || {
+        let (year, month, day) = (2026 + k / 336, 1 + k % 336 / 28, 1 + k % 28);
+        format!("{year}-{month:02}-{day:02}")
     };
-    match domain.id_parts(id) {
-        Some(parts) => (parts.iter())
-            .map(|f| sample(domain, &f.ty, k))
-            .collect::<Vec<_>>()
-            .join(","),
-        None => super::conformance::fuzzed(domain, &FieldType::Scalar(domain.id_repr(id)), k),
+    match &column.ty {
+        FieldType::Scalar(Scalar::Money | Scalar::Decimal) => {
+            let scale = detail.scale.unwrap_or(2);
+            let whole = detail.precision.map(|p| p.saturating_sub(scale));
+            let fits = whole.is_none_or(|n| k < 10usize.saturating_pow(n));
+            if scale == 0 || (!fine && fits) {
+                return k.to_string();
+            }
+            let unit = 10usize.saturating_pow(scale);
+            let digits = scale as usize;
+            let above = if fits { k } else { k / unit };
+            format!("{above}.{:0digits$}", k % unit)
+        }
+        FieldType::Scalar(Scalar::Date) => day(),
+        FieldType::Scalar(Scalar::DateTime) => {
+            format!("{}T{}Z", day(), if fine { "07:08:09" } else { "00:00:00" })
+        }
+        FieldType::Scalar(Scalar::String) => {
+            let text = format!("s{k}");
+            match detail.length.map(|n| n as usize) {
+                // The last digits, which tell the first rows apart.
+                Some(n) if n < text.len() => text[text.len() - n..].to_string(),
+                _ => text,
+            }
+        }
+        ty => super::conformance::fuzzed(domain, ty, k),
     }
 }
 
