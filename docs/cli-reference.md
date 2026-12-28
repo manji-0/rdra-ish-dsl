@@ -324,8 +324,26 @@ root it was found under; without one, the owner is the marker's own file. The ch
 obligation **has an owner**, never that it holds, and confirms the owning file exists.
 Markers are searched under each table's `root`, skipping hidden directories, `target`,
 `node_modules`, `vendor`, `dist`, the generated files, and files over 1 MiB. Until there is a
-marker or a `[code.obligations]` entry, `check --code` prints a note and checks no
+marker, a `[code.obligations]` entry, or a `schema`, `check --code` prints a note and checks no
 obligation.
+
+Two kinds of files own obligations without being listed. An owner you declare takes their place.
+
+- **The schema.** `schema = "<file>"` under `[code]` names the file of `export --kind sql` that the
+  database is made from. It owns each obligation one of its constraints keeps: foreign keys, unique
+  constraints and indexes, `CHECK`s, exclusion constraints, and columns the database computes. The
+  check compares the file with the schema the model gives, in the dialect of the first table with
+  database stores, else PostgreSQL. Statements and indexes of your own may be in the file too. A
+  line of a table, type or constraint that is missing or differs is `CodeSchemaStale`. If you keep the schema as
+  a series of migrations, leave the key out and name the migrations as owners.
+- **The generated stores.** With [`stores`](#the-skeletons), the generated `stores` file owns
+  `OneTransaction` and `CompleteRows_*`. It also owns `RuleChecks` and the obligations marked
+  `[checked]`, since the generated functions keep them, unless a use case has no generated
+  function. The code of that use case could then break them, so they need an owner; the finding's
+  `fix:` names the use case.
+
+`RunMarks_*`, `Fair_*` and `Timer_*` ask for something that runs beside the functions, so they always
+need an owner you declare.
 
 ```
 error[CodeObligationUnowned_Unique_Order_note]: no code owns the obligation Unique_Order_note
@@ -355,6 +373,8 @@ error[CodeObligationUnowned_Unique_Order_note]: no code owns the obligation Uniq
 | `CodeCoverageIncomplete` | warning; error with `--deny-incomplete` | `run`: the BFS of some use cases stopped at `conformance_states`, so their patterns past it are not run and none of their calls on an existing row is tried as refused; or the traces leave refusals of the model untried, or never run a use case of the port. |
 | `CodeObligationUnowned_<name>` | error | The obligation has no owner. |
 | `CodeObligationOwnerMissing_<name>` | error | Its owner names a file that does not exist. |
+| `CodeSchemaMissing` | error | `schema` under `[code]` names a file that does not exist. |
+| `CodeSchemaStale` | error | That file lacks a line of the schema the model gives. The `code:` line shows the first one, and `fix:` the command that writes the file. |
 | `CodeObligationUnknown_<name>` | warning | An owner names an obligation the model does not have. |
 | `CodeSkeletonMissing` | error | A file of [`skeletons`](#the-skeletons) or a validator of `validate` is not there. `codegen --code` writes it. |
 | `CodeSkeletonUnwritten` | warning | Files of `skeletons` with a function nobody has written. An error with `--deny-incomplete`. |
@@ -932,6 +952,7 @@ work = 1000000000
 | `[check]`, `[verify]` | `instances` | Per-entity slot counts, `1..=255`; see [Per-entity instance counts](#per-entity-instance-counts). |
 | `[verify]` | `work` | The symbolic engine's [work budget](#work-budget), a whole number of units above 0. Under `[check]` it is accepted but not read, and `verify` warns about it. |
 | `[code]` | `obligations`, `rust`, `go`, `ts` | See [The code tables](#the-code-tables). |
+| `[code]` | `schema` | The file of `export --kind sql` the database is made from; it owns the obligations its constraints keep. See [the obligation ledger](#check---code). |
 | `[code]` | `ceilings` | The ceiling constants of the generated code; see [Ceilings](#ceilings). |
 
 A flag overrides its key. Every loading command exits 1, naming `rdra.toml` and the line, on a
@@ -971,6 +992,9 @@ model, whose `[model]` name is that directory's. It exits 1 with nothing written
 there, or when a path holds a file, which `codegen --code` would overwrite.
 
 ```toml
+[code]
+schema = "../service/schema.sql"               # export --kind sql wrote it
+
 [code.rust]
 domain = "../service/src/domain.rs"
 traces = "../service/tests/traces.txt"
@@ -990,7 +1014,7 @@ service = "example.com/shop/svc.Service"       # <import path>.<Type>
 new = "svc.New()"
 
 [code.obligations]
-Unique_Payment_Order = "../service/migrations/003_payment.sql"
+OneTransaction = "../service/src/db.rs"
 ```
 
 | Key | Meaning |
@@ -1501,6 +1525,12 @@ For every database:
   level in `db` to `SERIALIZABLE` for the whole service: PostgreSQL finds a conflict only between
   transactions that all run at that level. Calls then also fail with `40001`, which `transaction` treats
   as it does `40P01`.
+- <a id="members-on-several-rows"></a>The PostgreSQL stores have members on several rows, for a use case with
+  [`.many()`](./language-reference.md#several-rows-in-one-call-many): `loadMany`, `readMany`, `insertMany`,
+  `updateMany` and `nextIds` (`load_many_<entity>` and `next_<entity>_ids` in Rust, `LoadMany` in Go). Each is one
+  statement whatever the number of rows, which go to it as one JSON parameter. A store of your own may leave them
+  out: `execute<UseCase>` then runs the member on one row for each. `check --code=run` tries those a store has.
+  SQLite runs in the process of the service, so its stores leave them out.
 - SQLite takes the write lock when a transaction begins, so transactions run one at a time.
 - A new row's id is the next value of a sequence in PostgreSQL, which leaves gaps, and one more than
   the highest id in SQLite. An id that is a `String` gets a UUID where the column has room for one.

@@ -311,6 +311,63 @@ fn the_ledger_wants_an_owner_per_obligation() {
     );
 }
 
+/// `[code] schema` and the generated stores own what they keep, so nothing is listed by hand; a
+/// schema file that is out of date or gone fails the check, with the command that writes it.
+#[test]
+fn the_schema_and_the_generated_stores_own_what_they_keep() {
+    let table = "[model]\nname = \"shop\"\n\n[code]\nschema = \"../schema.sql\"\n\n[code.ts]\n\
+                 domain = \"../src/domain.ts\"\nskeletons = \"../src/svc\"\nstores = \"sqlite\"\n";
+    let dir = project("schema", table);
+    let run = |args: &[&str]| outcome(&rdra(&dir, args));
+    let sql = [
+        "--kind",
+        "sql",
+        "--dialect",
+        "sqlite",
+        "--out",
+        "schema.sql",
+    ];
+    let export = [&["export", "model"][..], &sql].concat();
+    let (code, _, stderr) = run(&["codegen", "model", "--code"]);
+    assert_eq!(code, Some(0), "{stderr}");
+    let (code, _, stderr) = run(&["check", "model", "--code"]);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(stderr.contains("error[CodeSchemaMissing]"), "{stderr}");
+    assert_eq!(run(&export).0, Some(0));
+    let (code, stdout, stderr) = run(&["check", "model", "--code"]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    assert!(!stderr.contains("CodeObligation"), "{stderr}");
+
+    edit(
+        &dir.join("model/order.rdra"),
+        "  note: String\n",
+        "  note: String @unique\n",
+    );
+    assert_eq!(run(&["codegen", "model", "--code"]).0, Some(0));
+    let (code, _, stderr) = run(&["check", "model", "--code"]);
+    assert_eq!(code, Some(1), "{stderr}");
+    let stale = "error[CodeSchemaStale]: schema.sql lacks what the model asks of the database\n  \
+                 code:  no `CREATE TABLE \"Order\" ( UNIQUE (\"note\")`\n  \
+                 fix:   write it again: rdra-ish export model --kind sql --dialect sqlite --out schema.sql";
+    assert!(stderr.contains(stale), "{stderr}");
+    assert_eq!(run(&export).0, Some(0));
+    assert_eq!(run(&["check", "model", "--code"]).0, Some(0));
+
+    // Without the key, a missing owner's fix names it.
+    let markers = "\n[code.obligations]\nOneTransaction = \"../src/svc/db.ts\"\n";
+    let table = table.replace("schema = \"../schema.sql\"\n", "") + markers;
+    std::fs::write(dir.join("model/rdra.toml"), table).unwrap();
+    let (code, _, stderr) = run(&["check", "model", "--code"]);
+    assert_eq!(code, Some(1), "{stderr}");
+    let fix =
+        "<file that keeps it>` or list it under [code.obligations]; or set `schema` under [code] \
+               to the file of `export --kind sql`, which keeps it";
+    let unique = stderr
+        .split("CodeObligationUnowned_Unique_Order_note")
+        .nth(1);
+    assert!(unique.is_some_and(|u| u.contains(fix)), "{stderr}");
+}
+
 /// `--no-seal` and the `[code.ts]` keys `seal` and `tsconfig` are TypeScript's: on another
 /// language, `--no-seal` is a usage error (exit 2) and the keys an error naming the table.
 #[test]

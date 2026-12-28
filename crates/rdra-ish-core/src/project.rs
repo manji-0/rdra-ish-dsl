@@ -45,6 +45,9 @@ pub struct CodeSection {
     /// `[code.obligations]`: obligation name -> the file that owns it.
     #[serde(default)]
     pub obligations: BTreeMap<String, PathBuf>,
+    /// The file of `export --kind sql` the database is made from. It owns each obligation one of
+    /// its constraints keeps.
+    pub schema: Option<PathBuf>,
     /// `[code.ceilings]`: the ceiling constants of the generated code, `default` and
     /// `"Entity.column" = N` for a column a use case adds to (`sets(UC, E.col == E.col + k)`).
     /// Every `codegen` reads it, with or without `--code`.
@@ -181,6 +184,16 @@ pub enum StoreDialect {
 }
 
 impl CodeTarget {
+    /// The database the stores of the table are for, if it writes stores of one.
+    pub fn database(&self) -> Option<StoreDialect> {
+        match self.stores? {
+            StoreKind::Memory => None,
+            StoreKind::Postgres => Some(StoreDialect::Postgres),
+            StoreKind::Sqlite => Some(StoreDialect::Sqlite),
+            StoreKind::Sqlx | StoreKind::Sqlc | StoreKind::Reylo => self.dialect,
+        }
+    }
+
     /// The generated code file: `adapter`, else `domain`. A table with neither is refused
     /// before any command reads it ([`CodeTarget::problem`]).
     pub fn code_file(&self) -> &Path {

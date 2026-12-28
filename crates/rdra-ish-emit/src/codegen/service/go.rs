@@ -1,6 +1,8 @@
 //! The service layer in Go: `<Entity>Store` per entity, `Stores` and `Db` over them,
 //! `Execute<Action>` per action, the conformance port over a `TestDb`, and `CheckStores`.
 
+mod batch;
+
 use super::super::conformance::UNIMPLEMENTED_PORT;
 use super::super::go::{
     comment, doc, error_case, field_type, from_row, key_of, local, struct_decl, to_row, Line,
@@ -45,6 +47,7 @@ pub(in crate::codegen) fn print(domain: &DomainModel, out: &mut String) {
     };
     cx.print_stores(out);
     cx.print_helpers(out);
+    cx.print_batch(out);
     let mut errors: Vec<&str> = Vec::new();
     for a in &cx.service.actions {
         if !errors.contains(&a.contract.error.as_str()) {
@@ -210,14 +213,18 @@ impl Cx<'_> {
                 "Each method's error is the store's own, when the store fails.".to_string(),
             ]
             .into_iter()
-            .chain(self.locking_members(e).iter().map(|m| {
-                format!(
-                    "A store may also have {}{}. {}",
-                    m.name,
-                    signature(m),
-                    m.doc
-                )
-            }))
+            .chain(
+                (self.locking_members(e).iter())
+                    .chain(&self.several_members(e))
+                    .map(|m| {
+                        format!(
+                            "A store may also have {}{}. {}",
+                            m.name,
+                            signature(m),
+                            m.doc
+                        )
+                    }),
+            )
             .collect::<Vec<_>>(),
             "",
         ));
@@ -399,6 +406,7 @@ impl Cx<'_> {
                     e.port.key.ty
                 ));
             }
+            self.print_several(e, out);
             let types = || (e.domain_type().into_iter()).chain([&e.port.ty]);
             let loaders = types().flat_map(|ty| [(ty, true), (ty, false)]);
             for (ty, writes) in loaders {
@@ -689,6 +697,7 @@ impl Cx<'_> {
         if !a.more.is_empty() {
             lines.push("Each further row the values list runs in the same transaction, and a refused one rolls back the call.".to_string());
         }
+        lines.extend(super::batch::costs(self.domain, &self.service, a));
         out.push_str(&doc(&execute, &lines, ""));
         let db = free("db", &taken);
         let (keep, asked, added) =
@@ -756,20 +765,28 @@ impl Cx<'_> {
                 format!("\t\treturn out, {fail}({commit}(ctx, svcCommit{{{stores}}}, out))\n"),
             );
         }
-        let mut keep = String::new();
+        let usecase = string_literal(&a.method.usecase);
+        let store_failed = format!("{fail}(&StoreFailed{{UseCase: {usecase}, Cause: err}})");
+        let lists: Vec<(String, String)> = (a.more.iter())
+            .map(|more| {
+                let list = free(&local(&more.field(&self.service)), taken);
+                (list, more.ty(self.domain, &self.service))
+            })
+            .collect();
+        let held: Vec<String> = (taken.iter().cloned())
+            .chain(lists.iter().map(|(list, _)| list.clone()))
+            .collect();
+        let (batch, named) = (free("batch", &held), free("named", &held));
+        let mut keep = format!("\t\t{batch} := svcBatched({stores})\n\t\t{stores} = {batch}\n");
         let mut set = String::new();
         let mut added = format!(
             "\t\tif err := {commit}(ctx, svcCommit{{{stores}}}, out); err != nil {{\n\t\t\treturn out, {fail}(err)\n\t\t}}\n"
         );
-        for more in &a.more {
+        for (more, (list, ty)) in a.more.iter().zip(&lists) {
             let step = more.step(&self.service);
             let of = more.row(&self.service);
             let field = type_ident(&more.field(&self.service));
-            let list = free(&local(&more.field(&self.service)), taken);
-            keep.push_str(&format!(
-                "\t\tvar {list} []{}\n",
-                more.ty(self.domain, &self.service)
-            ));
+            keep.push_str(&format!("\t\tvar {list} []{ty}\n"));
             set.push_str(&format!("\t\t\t{list} = given.{field}\n"));
             let ids = self.call_params(step);
             let args: String = (ids.iter().enumerate())
@@ -793,6 +810,17 @@ impl Cx<'_> {
             } else {
                 String::new()
             };
+            for (e, rows, writes) in more.prefetched(&self.service) {
+                let e = &self.service.entities[e];
+                let rows: String = (rows.iter())
+                    .map(|r| format!(", row.{}", type_ident(name_of(&ids[*r]))))
+                    .collect();
+                added.push_str(&format!(
+                    "\t\tif len({list}) > 0 {{\n\t\t\tvar {named} []{}\n\t\t\tfor _, row := range {list} {{\n\t\t\t\t{named} = append({named}{rows})\n\t\t\t}}\n\t\t\tif _, err := {}(ctx, {named}); err != nil {{\n\t\t\t\treturn out, {store_failed}\n\t\t\t}}\n\t\t}}\n",
+                    e.port.key.ty,
+                    self.ahead(e, writes, &batch)
+                ));
+            }
             added.push_str(&format!(
                 "\t\tfor _, w := range out.{writes}().Rows {{\n\t\t\tcreated, ok := w.Id.({id})\n\t\t\tif !ok || !w.Expected.Absent {{\n\t\t\t\tcontinue\n\t\t\t}}\n\t\t\tfor _, row := range {list} {{\n\t\t\t\tnext, err := svcPrepare{name}(ctx, {stores}{by}{args}{given})\n\t\t\t\tif err != nil {{\n\t\t\t\t\treturn out, err\n\t\t\t\t}}\n\t\t\t\tif err := {commit}(ctx, svcCommit{{{stores}}}, next); err != nil {{\n\t\t\t\t\treturn out, {fail}(err)\n\t\t\t\t}}\n\t\t\t}}\n\t\t}}\n",
                 id = type_of(&ids[of.at]),
@@ -800,7 +828,15 @@ impl Cx<'_> {
                 writes = writes::go::writes_method(self.domain),
             ));
         }
-        added.push_str("\t\treturn out, nil\n");
+        added.push_str(&format!(
+            "\t\treturn out, {fail}({batch}.flush(ctx, {usecase}))\n"
+        ));
+        let numbered = self.numbered_ahead(a, &lists, &batch, &store_failed);
+        if !numbered.is_empty() {
+            set = format!(
+                "\t\t\tif err != nil {{\n\t\t\t\treturn given, err\n\t\t\t}}\n{set}{numbered}"
+            );
+        }
         let asked = format!(
             "func(ctx context.Context, cx {context}, stores {}) ({values_ty}, error) {{\n\t\t\tgiven, err := {values}(ctx, cx, stores)\n{set}\t\t\treturn given, err\n\t\t}}",
             self.stores
@@ -1290,8 +1326,20 @@ impl Cx<'_> {
     fn print_check(&self, out: &mut String) {
         let check = name(self.domain, "CheckStores");
         let (test_db, stores) = (&self.test_db, &self.stores);
+        let batched = self.service.entities.iter().any(|e| e.batch.is_some());
+        let (ty, member, several) = match batched {
+            true => (
+                batch::CHECK_TYPE,
+                "\tseveral svcSeveralCheck[R]\n",
+                batch::CHECK_SEVERAL,
+            ),
+            false => ("", "", ""),
+        };
         out.push_str(
             &CHECK
+                .replace("@type", ty)
+                .replace("@member", member)
+                .replace("@several", several)
                 .replace("@TestDb", test_db)
                 .replace("@Stores", stores)
                 .replace("@Check", &check),
@@ -1428,6 +1476,7 @@ impl Cx<'_> {
             }
             out.push_str("\t\t},\n");
         }
+        out.push_str(&self.several_checks(e, &id, &at));
         out.push_str("\t})\n");
     }
 }
@@ -1461,8 +1510,8 @@ type svcStoreCheck[R any] struct {
 	update  func(ctx context.Context, s @Stores, row R, from string) (bool, error)
 	remove  func(ctx context.Context, s @Stores, row R, from string) (bool, error)
 	finders []svcFinder[R]
-}
-
+@member}
+@type
 // svcFinder is one lookup: whether it finds other by the column of row, and the lookup itself.
 type svcFinder[R any] struct {
 	name  string
@@ -1612,7 +1661,7 @@ func svcCheckStore[R any](c *svcCheck, samples []R, k svcStoreCheck[R]) {
 		c.wrong = append(c.wrong, fmt.Sprintf("%s: Transaction: want the error its body returned, got %v", k.entity, err))
 	}
 	holds("after a transaction that failed", rows[0])
-	if len(k.finders) == 0 {
+@several	if len(k.finders) == 0 {
 		return
 	}
 	c.reset()

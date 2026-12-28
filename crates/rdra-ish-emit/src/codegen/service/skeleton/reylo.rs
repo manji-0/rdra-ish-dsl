@@ -11,10 +11,10 @@ use super::super::super::{camel, snake, string_literal, ts, type_ident, writes};
 use super::super::{EntityStore, Service};
 use super::database::{
     d_type, event_places, id_columns, padded, scalar_of, tables_of, title, ts_access, ts_list,
-    without_values, DatabaseParts, TS_MUST, TS_WHOLE,
+    ts_rows, without_values, DatabaseParts, TS_MUST, TS_WHOLE,
 };
 use super::sqlx::{laid_out, sql_file};
-use super::statements::{run_statements, statements, Own, RunStatements, Statements};
+use super::statements::{run_statements, statements, Own, RunStatements, SeveralQuery, Statements};
 use super::{d, d_val, row_reader, ts_store, Skeleton, TypeScript};
 use crate::sql::{name_apart, Dialect, Source, StoreTables, TypedQuery, ValueType, Wire};
 
@@ -676,8 +676,57 @@ impl ReyloStore<'_> {
                 ),
             );
         }
+        let many = &sql.several;
+        for (name, q) in [("loadMany", &many.load), ("readMany", &many.read)] {
+            if let Some(q) = q {
+                let found = self.several(q, "ids");
+                member(name, "ids", &format!("rows({found}).map({read})"));
+            }
+        }
+        if let Some(q) = &many.insert {
+            let all = format!("rows({}).length === all.length", self.several(q, "all"));
+            let inserted = match &many.reused {
+                None => all,
+                // The call rolls back what it stored when it answers false.
+                Some(reused) => format!("{all} && !wrote({})", self.several(reused, "all")),
+            };
+            member("insertMany", "all", &inserted);
+        }
+        if let Some(q) = &many.next_ids {
+            let count = [(q.params[0].name.clone(), "String(count)".to_string())];
+            let name = self.imports.name(q, &file_of(q));
+            let next = awaited(&name, over.connection(), &object(&count));
+            let ty = FieldType::Id(e.port.key.ty.clone());
+            let id = d_val(&ts::field_type(&ty));
+            let at = ts_access("next", &q.result[0].name);
+            let at = match scalar_of(domain, &ty) {
+                Scalar::Int => format!("whole({at})"),
+                _ => at,
+            };
+            member(
+                "nextIds",
+                "count",
+                &format!("rows({next}).map((next) => must({id}.parse({at})))"),
+            );
+        }
+        if let Some(q) = &many.update {
+            let all = self.several(q, "changes");
+            member(
+                "updateMany",
+                "changes",
+                &format!("rows({all}).length === changes.length"),
+            );
+        }
         out.push_str("});\n");
         out
+    }
+
+    /// The statement on several rows run with those of the list `all`.
+    fn several(&mut self, q: &SeveralQuery, all: &str) -> String {
+        let rows = ts_rows(self.ts.domain, self.e, q, all);
+        let name = self.imports.name(&q.query, &file_of(&q.query));
+        let given = [(q.query.params[0].name.clone(), rows)];
+        awaited(&name, self.over.connection(), &object(&given))
     }
 }
 
