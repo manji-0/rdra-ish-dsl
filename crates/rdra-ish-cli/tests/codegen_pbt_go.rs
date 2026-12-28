@@ -780,6 +780,7 @@ fn the_go_model_port_of_additions_and_of_a_domain_sample_passes_its_traces() {
     for (name, model) in [
         ("offsets", fixtures().join("offsets.rdra")),
         ("sum-columns", fixtures().join("sum_columns.rdra")),
+        ("created-copies", fixtures().join("created_copies.rdra")),
         ("value-limits", fixtures().join("value_limits.rdra")),
         ("value-formats", fixtures().join("value_formats.rdra")),
         ("deadlines", fixtures().join("deadlines.rdra")),

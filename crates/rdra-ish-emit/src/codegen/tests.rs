@@ -1819,8 +1819,8 @@ transitions(ParseOrderRow, Order.status, open -> done)
 }
 
 #[test]
-fn copying_from_a_created_row_is_not_a_nullability_mismatch() {
-    let domain = functions_of(
+fn a_copy_from_a_created_row_takes_the_value_the_step_writes_there() {
+    let ts = generated_from(
         r#"
 entity Parent "Parent" { id: Int @pk  version: Int @default(1) }
 entity ChangeLog "Log" { id: Int @pk  version: Int }
@@ -1833,7 +1833,11 @@ creates(Change, ChangeLog)
 chooses(Change, ChangeLog.version)
 sets(Change, Parent.version == ChangeLog.version)
 "#,
+        "copy.rdra",
+        Lang::TypeScript,
     );
+    // One input, which both rows hold.
+    assert_eq!(ts.matches("version: changeLogVersion,").count(), 2, "{ts}");
     let reason = |domain: &DomainModel, action: &str| {
         domain
             .skipped
@@ -1843,16 +1847,49 @@ sets(Change, Parent.version == ChangeLog.version)
             .reason
             .clone()
     };
-    assert_eq!(
-        reason(&domain, "Change"),
-        "a copy from ChangeLog.version on a row created in the same step"
-    );
     let nullable =
         functions_of(&VOCAB_SRC.replace("flag: Bool @default(false)", "flag: Bool @null"));
     assert_eq!(
         reason(&nullable, "Annotate"),
         "a copy between a column that holds null and one that does not"
     );
+}
+
+/// `chooses(UC, E.column, value)` lines hold the caller to their values, on a column a rule reads
+/// and on one none does; the only one listed is written, with no input.
+#[test]
+fn listed_choices_refuse_every_other_value() {
+    for rule in [
+        "",
+        "forbidden(Order, Order.why == other, Order.mark == other)",
+    ] {
+        let ts = generated_from(
+            &format!(
+                r#"
+variation Why "Why" {{ other "Other"  late "Late"  broken "Broken" }}
+entity Order "Order" {{ id: Int @pk  why: Why @null  mark: Why @null }}
+usecase Make "Make"
+usecase Refuse "Refuse"
+creates(Make, Order)
+sets(Make, Order.why == null)
+sets(Make, Order.mark == null)
+chooses(Refuse, Order.why, late)
+chooses(Refuse, Order.why, broken)
+chooses(Refuse, Order.mark, late)
+{rule}
+"#
+            ),
+            "listed.rdra",
+            Lang::TypeScript,
+        );
+        assert!(
+            ts.contains(r#"if (!((orderWhy === "late") || (orderWhy === "broken"))) {"#),
+            "{ts}"
+        );
+        assert!(ts.contains(r#"condition: "Choice_Order_why""#), "{ts}");
+        assert!(ts.contains(r#"mark: "late","#), "{ts}");
+        assert!(!ts.contains("orderMark"), "{ts}");
+    }
 }
 
 /// The use case vocabulary #335 prints: a created row's optional key left null, a `.when`
