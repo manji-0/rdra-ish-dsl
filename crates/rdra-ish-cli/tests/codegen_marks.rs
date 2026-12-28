@@ -112,6 +112,65 @@ fn typescript_prints_no_marked_value() {
     );
 }
 
+/// The stores over PostgreSQL take the values of a row out of the error the driver throws, which a
+/// service logs as the cause of its `StoreFailed`. A model with no mark keeps them.
+#[test]
+fn typescript_stores_fail_without_marked_values() {
+    if !tool("node", CODEGEN) {
+        return;
+    }
+    let marked = std::fs::read_to_string(fixtures().join("personal_data.rdra")).unwrap();
+    let plain = "entity Member \"M\" {\n  id: Int @pk\n  email: String @unique\n}\nusecase Join \"J\"\ncreates(Join, Member)\n";
+    for (name, model, shown) in [
+        ("marked", marked.as_str(), "[REDACTED]"),
+        ("plain", plain, "Key (email)=(LEAK) already exists."),
+    ] {
+        let dir = scratch(&format!("ts-stores-{name}"));
+        std::fs::create_dir_all(dir.join("model")).unwrap();
+        std::fs::write(dir.join("model/m.rdra"), model).unwrap();
+        std::fs::write(dir.join("package.json"), "{ \"type\": \"module\" }\n").unwrap();
+        std::fs::write(
+            dir.join("model/rdra.toml"),
+            "[model]\nname = \"m\"\n\n[code.ts]\ndomain = \"../src/domain.ts\"\nharness = \"../src/harness.ts\"\ntraces = \"../src/traces.txt\"\nskeletons = \"../src/service\"\nstores = \"postgres\"\n",
+        )
+        .unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
+            .args(["codegen", "model", "--code"])
+            .current_dir(&dir)
+            .output()
+            .expect("runs rdra-ish");
+        assert!(out.status.success(), "{}", text(&out));
+        std::fs::write(
+            dir.join("fail.ts"),
+            r#"import { stores } from "./src/service/stores.ts";
+import { MemberId } from "./src/domain.ts";
+const refused = Object.assign(new Error("duplicate key"), {
+  code: "23505",
+  constraint: "Member_email_key",
+  detail: "Key (email)=(LEAK) already exists.",
+  where: "unnamed portal parameter $1 = 'LEAK'",
+});
+const id = MemberId.parse(1);
+if (!id.ok) throw new Error("an id is refused");
+const out = await stores({ query: () => Promise.reject(refused) }).member.load(id.value);
+if (out.ok || out.error !== refused) throw new Error("the statement did not fail");
+console.log(refused.code, refused.constraint, refused.message, refused.detail, refused.where);
+"#,
+        )
+        .unwrap();
+        let out = Command::new("node")
+            .args(["--experimental-strip-types", "--no-warnings", "fail.ts"])
+            .current_dir(&dir)
+            .output()
+            .expect("runs node");
+        let said = text(&out);
+        assert!(out.status.success(), "{said}");
+        let kept = format!("23505 Member_email_key duplicate key {shown} ");
+        assert!(said.contains(&kept), "{said}");
+        assert_eq!(said.contains("LEAK"), name == "plain", "{said}");
+    }
+}
+
 /// The names the marks add are taken only when a column has one, and a clash is an error that
 /// names what to rename.
 #[test]

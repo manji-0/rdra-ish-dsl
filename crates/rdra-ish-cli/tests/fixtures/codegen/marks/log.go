@@ -4,12 +4,19 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 
 	"example.com/shop/domain"
 )
+
+// refused is an error of a database, as pgconn.PgError is one: its text names the constraint, and a
+// field holds the row.
+type refused struct{ Detail string }
+
+func (e *refused) Error() string { return "duplicate key" }
 
 func must[T any](v T, err error) T {
 	if err != nil {
@@ -49,6 +56,17 @@ func main() {
 	show("record", memo)
 	show("result", joined)
 	fmt.Println(string(must(json.Marshal(memo))))
+
+	cause := &refused{Detail: "Key (email)=(LEAK-email) already exists."}
+	failed := &domain.StoreFailed{UseCase: "Join", Cause: cause}
+	call := &domain.JoinError{Kind: domain.JoinErrorStoreFailed, Err: failed}
+	show("store failed", failed)
+	show("error of the call", call)
+	fmt.Println(string(must(json.Marshal(failed))), string(must(json.Marshal(call))))
+	var found *refused
+	if !errors.As(call, &found) || found != cause {
+		panic("the cause is not there")
+	}
 
 	if domain.MemberToRow(member).Email != "LEAK-email" || memo.Body.Expose() != "LEAK-body" {
 		panic("the values are not there")

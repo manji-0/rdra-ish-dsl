@@ -44,6 +44,8 @@
   `Bid`, the first bid became the winning one with no `links` line, no second bid could be made, and `verify`
   passed a rule that a listing has at most one bid. A model that relied on it writes
   `links(Place, Listing, Bid).role(top)` ([Relinking](docs/state-derivation.md#actions)).
+- In a model with a `@personal` or `@secret` column, `source()` of the Rust `StoreFailed` returns `None`, since the error
+  below it can print the row. Read the `cause` field where your code looks for the database's error.
 - In Rust the `NotEnabled` of the generated code has a field `conditions`, so `NotEnabled { usecase: "Place" }` in
   a service you write does not compile. Write `NotEnabled::new("Place")`. The field is optional in TypeScript, and
   empty in Go where a literal names only `UseCase`.
@@ -256,6 +258,10 @@
 - A column or a value named with a keyword, such as `goal`, `step` or `event`, can be written wherever one is
   expected: `chooses(Draft, Campaign.goal)`, `.by(goal)`, `@index(goal)`, `draft -> field`. The declaration
   passed and these were syntax errors.
+- A `StoreFailed` that is logged holds no `@personal` or `@secret` value. PostgreSQL puts the row it refused in the
+  `detail` of its error, so `console.log` in TypeScript, `{:?}` in Rust and `encoding/json` in Go wrote an email or an
+  address to the log. The code, the constraint and the message are still there, and a model with no mark keeps the
+  whole error ([Personal data and secrets](docs/codegen.md#personal-data-and-secrets)).
 - The conformance traces seed a row whose `@derived` columns hold what their expressions give. A column no state
   tracks held any value, such as `passed = false` beside `score = 3` under `@derived(score >= 3)`. A database computes
   the column, so the property test of `pbt` failed a correct service over the PostgreSQL and SQLite stores
