@@ -1,10 +1,12 @@
 //! A present instance at a state with a way out, from which no path moves it, is a deadlock:
 //! an error, or a warning when only the instance bound blocks the way out.
 
+use std::collections::BTreeSet;
+
 use super::cone::{load, SAMPLES};
 use super::witness::final_values;
 use super::*;
-use crate::lifecycle::{Blocked, GuardWhy, ModelRef, Need, ParamRole, Severity, Target};
+use crate::lifecycle::{Blocked, GuardWhy, ModelRef, Need, ParamRole, Severity, Target, Value};
 
 const DEADLOCK: &str = "samples/formal-verification/deadlock.rdra";
 
@@ -715,4 +717,60 @@ applies_to(Two, Assess)
 #[test]
 fn a_deleted_rows_slot_is_not_free_at_a_wider_bound() {
     check_open(TWO_ESTIMATES, Bounds::VERIFY, Severity::Error, "File");
+}
+
+/// Close creates a report by its first api and another by its second, which closes the ticket.
+/// Once the reports are full, a ticket whose own Close has not begun lacks room for the first,
+/// and one whose Close has begun lacks room for the second.
+const TWO_REPORTS: &str = r#"
+entity Ticket "チケット" { status: Enum(open, closed) @default(open) }
+entity Report "報告" { }
+usecase Close "閉じる"
+api Draft "下書き"
+api Send "送付"
+invokes(Close, Draft)
+invokes(Close, Send)
+creates(Draft, Report)
+creates(Send, Report)
+updates(Send, Ticket)
+transitions(Close, Ticket.status, open -> closed)
+usecase Note "記録"
+creates(Note, Report)
+"#;
+
+/// The states a stuck instance stays in can lack different bounds, and the engines list them in
+/// different orders. The reason once was that of the first state listed.
+#[test]
+fn what_blocks_a_way_out_does_not_depend_on_the_order_of_the_states() {
+    let bounds = Bounds::uniform(std::num::NonZeroU8::MIN, 1);
+    let ts = TransitionSystem::build(&model_from(TWO_REPORTS), bounds, &Scope::ALL).ts;
+    let run = ts.clone().run(Caps::for_instances(1));
+    assert!(run.complete);
+    let e = (ts.entity_ids().find(|&e| ts.entity(e).id == "Ticket")).expect("the ticket");
+    let exists = ts.entity(e).exists;
+    let mut firsts = BTreeSet::new();
+    let mut stuck = 0;
+    for (var, value, exits) in ts.open_states(e, &ts.state_model_values(e)) {
+        for at in 0..run.states.len() as u32 {
+            let held: Vec<_> = (run.graph().reach_from(at).iter())
+                .map(|&i| run.states.at(i as usize))
+                .collect();
+            if !(held.iter())
+                .all(|s| s.get(&ts, exists, 0) == Value::PRESENT && s.get(&ts, var, 0) == value)
+            {
+                continue;
+            }
+            stuck += 1;
+            let whole = ts.deadlock(e, var, value, 0, &exits, &held);
+            for k in 0..held.len() {
+                let mut turned = held.clone();
+                turned.rotate_left(k);
+                assert_eq!(ts.deadlock(e, var, value, 0, &exits, &turned), whole);
+                let alone = ts.deadlock(e, var, value, 0, &exits, &turned[..1]);
+                firsts.insert(alone.to_string());
+            }
+        }
+    }
+    assert!(stuck > 0);
+    assert!(firsts.len() > 1, "the states lack one bound: {firsts:?}");
 }

@@ -61,11 +61,7 @@ impl BoundTest<'_> {
     /// The entities one of which must have no free slot for the bound to block, by the cells of
     /// their existence; `None` where the bound is not one of slots.
     pub(crate) fn full(&self) -> Option<Vec<Range<usize>>> {
-        let act = match self.w {
-            Wider::Slots => self.wide.act,
-            Wider::Before(i) => self.wide.before[i].0,
-            Wider::Ints => return None,
-        };
+        let act = self.wide.creator(self.w)?;
         let mut new: Vec<EntId> = (self.ts.actions[act.index()].params.iter())
             .filter(|p| p.role == ParamRole::New)
             .map(|p| p.entity)
@@ -238,6 +234,7 @@ impl BoundSteps<'_> {
 
 impl WideExit {
     /// The bound that alone keeps the pinned row from taking this exit in state `s` of `ts`.
+    #[cfg(any(test, feature = "shadow"))]
     pub(crate) fn blocked_by(
         &self,
         ts: &TransitionSystem,
@@ -249,7 +246,79 @@ impl WideExit {
             .find_map(|w| self.blocked_at(w, ts, s, pin, to))
     }
 
-    /// The bounds `blocked_by` widens, in its order.
+    /// The bound that alone keeps the pinned row from taking this exit in some of `held`, the
+    /// states it stays in: the first of `wider` that blocks in any of them, where the fewest
+    /// rows lack a slot. Two states can lack different bounds, and the two engines list the
+    /// states in different orders, so the answer does not read the order.
+    pub(crate) fn blocked_over(
+        &self,
+        ts: &TransitionSystem,
+        held: &[impl std::borrow::Borrow<StateSlice>],
+        pin: (usize, u8),
+        to: (VarId, Option<Value>),
+    ) -> Option<Scan> {
+        self.wider().find_map(|w| {
+            // No state can lack less than the first row alone.
+            let least = self.creator(w).map(|act| {
+                let params = &ts.actions[act.index()].params;
+                Vec::from_iter(params.iter().position(|p| p.role == ParamRole::New))
+            });
+            let mut read = Distinct::on(self.cells_of(w, ts, pin, to.0));
+            let mut best: Option<(Vec<usize>, Scan)> = None;
+            for s in held {
+                let s = s.borrow();
+                if !read.is_new(s) {
+                    continue;
+                }
+                let Some(scan) = self.blocked_at(w, ts, s, pin, to) else {
+                    continue;
+                };
+                let missing = match &scan {
+                    Scan::Crowded(missing) | Scan::CrowdedBefore(_, missing) => missing.clone(),
+                    _ => return Some(scan),
+                };
+                if Some(&missing) == least.as_ref() {
+                    return Some(scan);
+                }
+                let fewer =
+                    |(than, _): &(Vec<usize>, Scan)| (missing.len(), &missing) < (than.len(), than);
+                if best.as_ref().is_none_or(fewer) {
+                    best = Some((missing, scan));
+                }
+            }
+            best.map(|(_, scan)| scan)
+        })
+    }
+
+    /// The action whose rows `w` makes room for; `None` where `w` is the Int range.
+    fn creator(&self, w: Wider) -> Option<ActId> {
+        match w {
+            Wider::Slots => Some(self.act),
+            Wider::Before(i) => Some(self.before[i].0),
+            Wider::Ints => None,
+        }
+    }
+
+    /// The cells `blocked_at` reads for `w`, ascending: what the steps read (`step_reads`), and
+    /// the pinned row, which `takes_exit` reads after them.
+    fn cells_of(
+        &self,
+        w: Wider,
+        ts: &TransitionSystem,
+        (param, slot): (usize, u8),
+        var: VarId,
+    ) -> Vec<usize> {
+        let row = ts.actions[self.act.index()].params[param].entity;
+        let slot = usize::from(slot);
+        let mut cells = ts.cells_read(self.acts_of(w));
+        cells.push(ts.offset(ts.entity(row).exists) + slot);
+        cells.push(ts.offset(var) + slot);
+        cells.sort_unstable();
+        cells.dedup();
+        cells
+    }
+
+    /// The bounds this exit is tried at, in the order they are named.
     fn wider(&self) -> impl Iterator<Item = Wider> + '_ {
         (self.slots.iter().map(|_| Wider::Slots))
             .chain(self.ints.iter().map(|_| Wider::Ints))
@@ -317,7 +386,7 @@ impl WideExit {
         }
     }
 
-    /// One test per bound `blocked_by` widens, each with the cells it reads: the pinned row at
+    /// One test per bound of `wider`, each with the cells it reads: the pinned row at
     /// `(param, k)` takes the exit to `to` once that bound is wider.
     pub(crate) fn tests<'a>(
         self,
@@ -326,25 +395,14 @@ impl WideExit {
         to: (VarId, Option<Value>),
     ) -> Vec<BoundTest<'a>> {
         let wide = Rc::new(self);
-        let row = ts.actions[wide.act.index()].params[pin.0].entity;
-        let slot = usize::from(pin.1);
         (wide.wider())
-            .map(|w| {
-                // What the steps read (`step_reads`), and the pinned row, which `takes_exit`
-                // reads after them.
-                let mut cells = ts.cells_read(wide.acts_of(w));
-                cells.push(ts.offset(ts.entity(row).exists) + slot);
-                cells.push(ts.offset(to.0) + slot);
-                cells.sort_unstable();
-                cells.dedup();
-                BoundTest {
-                    ts,
-                    wide: Rc::clone(&wide),
-                    w,
-                    pin,
-                    to,
-                    known: Answers::on(cells),
-                }
+            .map(|w| BoundTest {
+                ts,
+                wide: Rc::clone(&wide),
+                w,
+                pin,
+                to,
+                known: Answers::on(wide.cells_of(w, ts, pin, to.0)),
             })
             .collect()
     }
@@ -359,7 +417,7 @@ impl WideExit {
         self.slots.is_some() || self.ints.is_some() || !self.before.is_empty()
     }
 
-    /// The actions whose steps `blocked_by` runs, the way out first.
+    /// The actions whose steps `blocked_at` runs over all of `wider`, the way out first.
     pub(crate) fn acts(&self) -> impl Iterator<Item = ActId> + '_ {
         std::iter::once(self.act).chain(self.before.iter().map(|(act, _)| *act))
     }
