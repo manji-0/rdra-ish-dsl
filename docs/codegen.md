@@ -803,8 +803,10 @@ rdra-ish parses no service code. Each level includes the one before it.
   the model to name the service or rdra-ish's generator as wrong.
 
 At every level, each obligation needs an owner: a `rdra: obligation <name>` marker in the
-service code, or an entry under `[code.obligations]`. The check says that an obligation has
-an owner, never that it holds. Until the first owner exists, it prints a note and checks no
+service code, or an entry under `[code.obligations]`. Two files own theirs without being listed: the
+SQL schema that `schema` under `[code]` names, which the check compares with the model, and the
+generated stores ([the obligation ledger](./cli-reference.md#check---code)). The check says that an
+obligation has an owner, never that it holds. Until the first owner exists, it prints a note and checks no
 obligation.
 
 ### What a conformance run shows

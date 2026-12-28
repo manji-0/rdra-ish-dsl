@@ -1175,3 +1175,58 @@ fn sqlite_refuses_an_amount_past_its_floats() {
     assert_eq!(out.matches("CHECK (").count(), 2, "{out}");
     assert!(!sql(src, Dialect::Postgres).contains("CHECK ("));
 }
+
+/// An obligation is the schema's only where a constraint of it, or a column the database computes,
+/// keeps the rule; a schema file that lacks such a line is told from one that has more.
+#[test]
+fn the_schema_keeps_the_obligations_it_has_a_constraint_for() {
+    let model = model_from(
+        &(SHOP.replace(
+            "@derived(total - discount)",
+            "@derived(total - discount)\n  late: Bool @derived(paid_at > now)",
+        ) + "forbidden(Customer, Order, Order.status == paid).label(\"r\")\n"
+            + "invariant(Customer).at_most(1, Order.status == pending).label(\"q\")\n"),
+    );
+    let obligation = |name: &str, kind: &'static str, entity: &str, column: &str| Obligation {
+        name: name.to_string(),
+        checked: true,
+        text: String::new(),
+        site: None,
+        subject: crate::codegen::ir::ObligationSubject {
+            entity: Some(entity.to_string()),
+            columns: vec![column.to_string()],
+            ..crate::codegen::ir::ObligationSubject::of(kind)
+        },
+    };
+    let obligations = [
+        obligation("Ref_Order_customer_id", "reference", "Order", "customer_id"),
+        obligation("Unique_Customer_email", "unique", "Customer", "email"),
+        obligation("Forbidden_Order_0", "invariant", "Order", ""),
+        obligation("MultiForbidden_Customer_0", "invariant", "Customer", ""),
+        obligation("Quantifier_Customer_0", "invariant", "Customer", ""),
+        obligation("Derived_Order_net_total", "derived", "Order", "net_total"),
+        obligation("Derived_Order_late", "derived", "Order", "late"),
+        obligation("OneTransaction", "transaction", "", ""),
+    ];
+    for dialect in [Dialect::Postgres, Dialect::Sqlite] {
+        assert_eq!(
+            kept_obligations(&model, dialect, &obligations),
+            [
+                "Ref_Order_customer_id",
+                "Unique_Customer_email",
+                "Forbidden_Order_0",
+                "Quantifier_Customer_0",
+                "Derived_Order_net_total",
+            ],
+        );
+        let schema = Script::new(&model, dialect).document();
+        let own = format!("CREATE TABLE audit (at TEXT);\n{schema}\nCREATE INDEX a ON audit (at);");
+        assert_eq!(missing_lines(&model, dialect, &own), [""; 0]);
+        let unique = "  UNIQUE (\"email\")";
+        assert!(schema.contains(unique), "{schema}");
+        assert_eq!(
+            missing_lines(&model, dialect, &schema.replace(unique, "")),
+            ["CREATE TABLE \"Customer\" ( UNIQUE (\"email\")"]
+        );
+    }
+}
