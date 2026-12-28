@@ -195,6 +195,12 @@
 
 ### Fixed
 
+- The TypeScript that compares amounts and times takes time in proportion to their length. A fraction of 100,000
+  zeros and a last `1` in a request held the process for 6 seconds, where a `Decimal` has no scale or a `@range`,
+  a `@check` or a condition compares it.
+- The Go code of `codegen` compiles for a model with an entity that has no `@pk`, that of `--conformance` for one
+  whose use cases all get no function, and the test of `--pbt` for one where some do, or where an entity has the
+  name of a list of run marks.
 - The check of the stores at `check --code=run` fails a store that drops the cents of an amount or the
   time of a `DateTime`, or that takes a column for another of its type. Its rows held whole numbers
   and one number in every column, so both passed.

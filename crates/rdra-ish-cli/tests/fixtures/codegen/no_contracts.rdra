@@ -1,0 +1,6 @@
+// A model with a function and no contract: a row with no key cannot be named by a call.
+entity Log "Log" {
+    body: String
+}
+usecase Write "Write a line"
+creates(Write, Log)

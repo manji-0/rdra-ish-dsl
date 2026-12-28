@@ -217,9 +217,20 @@ const sign = (n: number): number => (n < 0 ? -1 : n > 0 ? 1 : 0);
 const show = <T>(ty: string, compare: (a: T, b: T) => number, a: T, b: T): void =>
   console.log(`${ty} ${a} ${b} ${sign(compare(a, b))} ${sign(compare(b, a))}`);
 CASES"#;
-    let (code, expected) = cases(
+    let (mut code, mut expected) = cases(
         "show(\"TYPE\", d.TYPE.compare, must(d.TYPE.parse(A_TEXT)), must(d.TYPE.parse(B_TEXT)));",
     );
+    // A request may hold as many zeros before a last digit as its size allows: the time to compare
+    // grows with the length, where a regular expression for the zeros takes about 25 s a text here.
+    code.push_str(
+        r#"const zeros = "0".repeat(200000);
+const start = Date.now();
+const long = must(d.Decimal.parse(`1.${zeros}1`));
+const late = must(d.DateTime.parse(`2026-01-02T00:00:00.${zeros}1Z`));
+console.log(`${sign(d.Decimal.compare(long, long))} ${sign(d.DateTime.compare(late, late))} ${Date.now() - start < 5000}`);
+"#,
+    );
+    expected.push_str("0 0 true\n");
     std::fs::write(dir.join("main.ts"), main.replace("CASES", &code)).unwrap();
     run(
         Command::new("tsc")
