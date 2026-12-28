@@ -2,7 +2,10 @@
 //! operations. The printers of the DTOs (`codegen::dto`) read it, so they
 //! agree on every name and type (docs/design/api-dto-codecs.md).
 
-use rdra_ish_core::model::{ColumnType, DtoKey, NodeRef, RelKind, TypeDetail};
+use rdra_ish_core::model::{
+    CheckExpr, CmpOpModel, CmpRhs, ColumnType, ComparisonProp, Dto, DtoKey, DtoOrder, EffectValue,
+    NodeRef, RelKind, TextFormat, TypeDetail, ValueRange,
+};
 use rdra_ish_core::SemanticModel;
 
 use super::ir::{DomainModel, Field, FieldType, RecordKind, Scalar};
@@ -23,6 +26,118 @@ pub struct DtoDecl {
     pub id: String,
     pub doc: Vec<String>,
     pub fields: Vec<DtoField>,
+    /// Its `@check`s, in field order.
+    pub checks: Vec<DtoCheck>,
+    /// The service has a validator of its own for it (`[code.<lang>] validate`).
+    pub validated: bool,
+}
+
+impl ApiBoundaryModel {
+    /// Marks the DTOs of these ids as validated by the service too, or says which cannot be.
+    pub fn validate(&mut self, ids: &[String]) -> Result<(), String> {
+        for id in ids {
+            match self.dtos.iter_mut().find(|dto| dto.id == *id) {
+                None => return Err(format!("{id} is no DTO of the model")),
+                Some(dto) if dto.fields.is_empty() => {
+                    return Err(format!(
+                        "{id} has no field, so there is no value to validate"
+                    ))
+                }
+                Some(dto) => dto.validated = true,
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A `@check` of a field, which a value whose fields are each right has to meet as well.
+#[derive(Clone, Debug)]
+pub struct DtoCheck {
+    /// The field it is written on.
+    pub field: String,
+    /// The expression as the model writes it.
+    pub text: String,
+    pub holds: Test,
+}
+
+impl DtoCheck {
+    /// Why a value that breaks it is refused. It holds names and literals of the model alone.
+    pub fn reason(&self) -> String {
+        format!("must hold: {}", self.text)
+    }
+}
+
+/// A condition on the fields of a DTO, by their place in [`DtoDecl::fields`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum Test {
+    /// Of no other `Not`.
+    Not(Box<Test>),
+    /// Two or more, none of them an `And`, each once.
+    And(Vec<Test>),
+    /// Two or more, none of them an `Or`, each once.
+    Or(Vec<Test>),
+    Null(usize),
+    /// Two-valued, as every rule reads it: a null operand meets `!=` and nothing else.
+    Compare {
+        order: DtoOrder,
+        left: usize,
+        /// Neither `In` nor `NotIn`.
+        op: CmpOpModel,
+        right: Operand,
+    },
+}
+
+impl Test {
+    /// Whether every one of `tests` holds; a test given twice counts once.
+    fn all(tests: impl IntoIterator<Item = Test>) -> Self {
+        let mut flat = Vec::new();
+        for test in tests {
+            match test {
+                Test::And(inner) => flat.extend(inner),
+                test => flat.push(test),
+            }
+        }
+        Self::one_or(flat, Test::And)
+    }
+
+    /// Whether one of `tests` holds; a test given twice counts once.
+    fn any(tests: impl IntoIterator<Item = Test>) -> Self {
+        let mut flat = Vec::new();
+        for test in tests {
+            match test {
+                Test::Or(inner) => flat.extend(inner),
+                test => flat.push(test),
+            }
+        }
+        Self::one_or(flat, Test::Or)
+    }
+
+    fn one_or(tests: Vec<Test>, many: fn(Vec<Test>) -> Test) -> Self {
+        let mut once: Vec<Test> = Vec::new();
+        for test in tests {
+            if !once.contains(&test) {
+                once.push(test);
+            }
+        }
+        match once.len() {
+            1 => once.remove(0),
+            _ => many(once),
+        }
+    }
+
+    pub fn negated(self) -> Self {
+        match self {
+            Test::Not(inner) => *inner,
+            test => Test::Not(Box::new(test)),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Operand {
+    Field(usize),
+    /// A value as the wire writes it, without the quotes of a text.
+    Literal(String),
 }
 
 /// A field of a DTO.
@@ -34,6 +149,10 @@ pub struct DtoField {
     /// What the wire holds: the scalar, or `String` for a value set.
     pub wire: Scalar,
     pub detail: TypeDetail,
+    /// The numbers it holds beside null: its own `@range` and that of the column it maps to.
+    pub range: Option<ValueRange>,
+    /// What its text spells beside null: its own `@format`, or that of the column it maps to.
+    pub format: Option<TextFormat>,
 }
 
 impl DtoField {
@@ -42,11 +161,6 @@ impl DtoField {
     pub fn digits(&self) -> Option<(u32, u32)> {
         let (p, s) = (self.detail.precision?, self.detail.scale?);
         Some((p.saturating_sub(s), s))
-    }
-
-    /// The most characters a `String(n)` holds.
-    pub fn max_length(&self) -> Option<u32> {
-        self.detail.length
     }
 
     pub fn marked(&self) -> bool {
@@ -86,9 +200,7 @@ pub fn build(model: &SemanticModel, domain: &DomainModel) -> ApiBoundaryModel {
         .filter(|r| r.kind == RecordKind::Dto)
         .filter_map(|record| {
             let (key, dto) = model.dtos.iter().find(|(_, d)| d.id == record.id)?;
-            let fields = dto
-                .fields
-                .iter()
+            let fields = (model.dto_fields(key).iter())
                 .zip(&record.fields)
                 .map(|(column, field)| DtoField {
                     field: Field {
@@ -100,6 +212,8 @@ pub fn build(model: &SemanticModel, domain: &DomainModel) -> ApiBoundaryModel {
                         _ => scalar_of(&field.ty),
                     },
                     detail: column.detail,
+                    range: column.range.clone(),
+                    format: column.format,
                 })
                 .collect();
             Some(DtoDecl {
@@ -107,6 +221,8 @@ pub fn build(model: &SemanticModel, domain: &DomainModel) -> ApiBoundaryModel {
                 id: record.id.clone(),
                 doc: record.doc.clone(),
                 fields,
+                checks: checks_of(model, dto),
+                validated: false,
             })
         })
         .collect();
@@ -155,6 +271,59 @@ pub fn build(model: &SemanticModel, domain: &DomainModel) -> ApiBoundaryModel {
         })
         .collect();
     ApiBoundaryModel { dtos, apis }
+}
+
+/// The `@check`s a reader can hold a value of `dto` to.
+fn checks_of(model: &SemanticModel, dto: &Dto) -> Vec<DtoCheck> {
+    (dto.fields.iter())
+        .flat_map(|field| field.check_constraints.iter().map(move |c| (field, c)))
+        .filter_map(|(field, check)| {
+            Some(DtoCheck {
+                field: field.name.clone(),
+                text: check.expr.display(),
+                holds: test_of(model, dto, &check.expr)?,
+            })
+        })
+        .collect()
+}
+
+/// `None` for an expression no reader decides, of which `check` warns (`DtoCheckNotRead`).
+fn test_of(model: &SemanticModel, dto: &Dto, expr: &CheckExpr) -> Option<Test> {
+    let of = |expr| test_of(model, dto, expr);
+    Some(match expr {
+        CheckExpr::Cmp(prop) => compare_of(model, dto, prop)?,
+        CheckExpr::Not(inner) => of(inner)?.negated(),
+        CheckExpr::And(a, b) => Test::all([of(a)?, of(b)?]),
+        CheckExpr::Or(a, b) => Test::any([of(a)?, of(b)?]),
+    })
+}
+
+fn compare_of(model: &SemanticModel, dto: &Dto, prop: &ComparisonProp) -> Option<Test> {
+    let order = model.dto_order(dto, prop).ok()?;
+    let at = |name: &str| dto.fields.iter().position(|f| f.name == name);
+    let left = at(&prop.lhs_column)?;
+    let compare = |op, right| Test::Compare {
+        order,
+        left,
+        op,
+        right,
+    };
+    let equal = |value: &EffectValue| match value {
+        EffectValue::Null => Test::Null(left),
+        EffectValue::Present => Test::Null(left).negated(),
+        value => compare(CmpOpModel::Eq, Operand::Literal(value.literal())),
+    };
+    Some(match (&prop.rhs, prop.op) {
+        (CmpRhs::Column(name), op) => compare(op, Operand::Field(at(name)?)),
+        (CmpRhs::IntLit(n), op) => compare(op, Operand::Literal(n.to_string())),
+        (CmpRhs::Value(value), CmpOpModel::Ne) => equal(value).negated(),
+        (CmpRhs::Value(value), _) => equal(value),
+        (CmpRhs::Values(values), CmpOpModel::NotIn) => {
+            Test::any(values.iter().map(equal)).negated()
+        }
+        (CmpRhs::Values(values), _) => Test::any(values.iter().map(equal)),
+        (CmpRhs::Now, _) => return None,
+    })
 }
 
 fn scalar_of(ty: &FieldType) -> Scalar {

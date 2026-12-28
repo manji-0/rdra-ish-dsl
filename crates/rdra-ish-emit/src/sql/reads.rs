@@ -6,8 +6,8 @@ use std::collections::BTreeSet;
 use super::at_most_one::Unique;
 use super::stores::StoreColumn;
 use super::{
-    ident, is_live, live_condition, string, Cardinality, Dialect, QueryBuilder, QueryParam,
-    ResultColumn, Script, Source, TypedQuery, ValueType, Wire,
+    ident, is_live, live_condition, made_name, string, Cardinality, Dialect, QueryBuilder,
+    QueryParam, ResultColumn, Script, Source, TypedQuery, ValueType, Wire,
 };
 use crate::codegen::snake;
 use rdra_ish_core::model::{
@@ -128,7 +128,7 @@ impl Script<'_> {
                 };
                 out.push_str(&format!(
                     "-- CREATE INDEX {} ON {} ({}){filter}; -- {}\n",
-                    ident(&format!("{}_{}_idx", entity.table_name(), name)),
+                    made_name(&format!("{}_{}_idx", entity.table_name(), name)),
                     ident(entity.table_name()),
                     sorted(&s.columns),
                     readers.join(", ")

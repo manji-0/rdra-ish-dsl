@@ -135,6 +135,7 @@ fn explain_guard(
         GuardWhy::Link => generic("the key is not in the required link state"),
         GuardWhy::Clock => generic("the clock reached the Int bound"),
         GuardWhy::Copy => generic("no successor can hold the copied value"),
+        GuardWhy::Range => generic("the value would leave the column's @range"),
         GuardWhy::Room => generic("the addition would exceed the Int bound"),
         GuardWhy::Sum { minus: true } => generic("the subtraction would go below zero"),
         GuardWhy::Sum { minus: false } => generic("the addition would exceed the Int bound"),

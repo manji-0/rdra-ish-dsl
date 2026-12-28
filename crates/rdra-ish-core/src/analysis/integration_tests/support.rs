@@ -36,6 +36,8 @@ pub(super) fn model_column(name: &str, col_type: ColumnType) -> ModelColumn {
         default_val: None,
         label: None,
         check_constraints: Vec::new(),
+        range: None,
+        format: None,
         is_soft_delete: false,
         is_history: false,
         is_tenant_scope: false,

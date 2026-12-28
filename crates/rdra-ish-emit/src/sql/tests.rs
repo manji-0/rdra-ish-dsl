@@ -236,6 +236,99 @@ fn sqlite_leaves_identity_to_the_rowid_and_uuid_to_the_application() {
     assert!(out.contains("  \"email\" VARCHAR(255) NOT NULL,"), "{out}");
 }
 
+const CONDITIONS: &str = r#"
+entity P "P" {
+  code: String(2..4) @pk
+  price: Decimal(8, 2) @range(0.01..9999.99)
+  debt: Money @null @range(*..-0.5)
+  memo: String(1..*) @null
+  name: String(5)
+}
+entity L "L" { id: Int @pk }
+relate(L, P, N:1)
+"#;
+
+/// A `@range` and a length are `CHECK`s where the type of the column does not hold them, and
+/// not on a foreign key, whose parent is held to them.
+#[test]
+fn value_conditions_are_checks() {
+    let shared = [
+        "CONSTRAINT \"Range_P_price\" CHECK (\"price\" >= 0.01 AND \"price\" <= 9999.99)",
+        "CONSTRAINT \"Range_P_debt\" CHECK (\"debt\" <= -0.5)",
+    ];
+    for (dialect, own) in [
+        (
+            Dialect::Postgres,
+            vec![
+                "CONSTRAINT \"Length_P_code\" CHECK (char_length(\"code\") >= 2)",
+                "CONSTRAINT \"Length_P_memo\" CHECK (char_length(\"memo\") >= 1)",
+            ],
+        ),
+        (
+            Dialect::Sqlite,
+            vec![
+                "CONSTRAINT \"Length_P_code\" CHECK (length(\"code\") >= 2 AND length(\"code\") <= 4)",
+                "CONSTRAINT \"Length_P_memo\" CHECK (length(\"memo\") >= 1)",
+                "CONSTRAINT \"Length_P_name\" CHECK (length(\"name\") <= 5)",
+            ],
+        ),
+    ] {
+        let out = sql(CONDITIONS, dialect);
+        for line in shared.iter().chain(&own) {
+            assert!(out.contains(line), "missing {line}\n{out}");
+        }
+        assert_eq!(out.matches("CHECK (").count(), shared.len() + own.len(), "{out}");
+    }
+}
+
+/// PostgreSQL checks an email address, quotes and all, and SQLite's script lists the rule.
+#[test]
+fn a_format_is_a_check_where_the_database_has_expressions() {
+    let model = "entity P \"P\" { id: Int @pk  mail: String(254) @format(email) @null }\n";
+    let postgres = sql(model, Dialect::Postgres);
+    assert!(
+        postgres.contains("CONSTRAINT \"Format_P_mail\" CHECK (\"mail\" ~ '^[a-zA-Z0-9.!#$%&''*+"),
+        "{postgres}"
+    );
+    let sqlite = sql(model, Dialect::Sqlite);
+    let (tables, listed) = sqlite.split_once("Not enforced by this schema").unwrap();
+    assert!(!tables.contains("Format_"), "{sqlite}");
+    assert!(
+        listed.contains("Format_P_mail") && listed.contains("mail is an email address"),
+        "{sqlite}"
+    );
+}
+
+/// PostgreSQL cuts a name at 63 bytes, so two that differ after that would be one.
+#[test]
+fn long_made_names_stay_apart() {
+    let column = "c".repeat(60);
+    let model = format!(
+        "entity P \"P\" {{\n  id: Int @pk\n  {column}a: Int @range(1..5) @index\n  {column}b: Int @range(1..5) @index\n}}\n"
+    );
+    let out = sql(&model, Dialect::Postgres);
+    let mut names: Vec<&str> = (out.split('"').skip(1).step_by(2))
+        .filter(|name| name.starts_with("Range_P_") || name.starts_with("P_c"))
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    assert_eq!(names.len(), 4, "{out}");
+    assert!(names.iter().all(|name| name.len() == 63), "{names:?}");
+}
+
+/// The numbers of an identity start inside the range of the column.
+#[test]
+fn an_identity_starts_in_its_range() {
+    for (range, clause) in [
+        ("@range(100..*)", "IDENTITY (START WITH 100 MINVALUE 100),"),
+        ("@range(-5..5)", "IDENTITY,"),
+    ] {
+        let model = format!("entity P \"P\" {{ id: Int @pk @generated(identity) {range} }}\n");
+        let out = sql(&model, Dialect::Postgres);
+        assert!(out.contains(clause), "{out}");
+    }
+}
+
 const SCHEMA_NAMES: &str = r#"
 entity Product "Product" table "products" {
   id: Int @pk

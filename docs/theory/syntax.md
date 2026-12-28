@@ -35,7 +35,7 @@ literal over `Ident` on a tie, the only tie there is (the reading `tests/lexer_t
 | Comment | `//[^\n]*`, and `/*` up to and including the first `*/` (`token.rs::block_comment`) |
 | Keywords | `module`, `import`, `as`, the 25 kind words (`actor` … `condition`), `property`, `and`, `or`, `not`, `now` |
 | Type words | `Int`, `String`, `Money`, `DateTime`, `Date`, `Bool`, `Decimal`, `Enum` |
-| Annotations | `@pk`, `@unique`, `@index`, `@check`, `@null`, `@default`, `@label`, `@soft_delete`, `@history`, `@tenant`, `@personal`, `@secret`, `@derived`, `@end`, `@generated`, `@on_update`, `@version`, `@per` |
+| Annotations | `@pk`, `@unique`, `@index`, `@check`, `@range`, `@format`, `@null`, `@default`, `@label`, `@soft_delete`, `@history`, `@tenant`, `@personal`, `@secret`, `@derived`, `@end`, `@generated`, `@on_update`, `@version`, `@per` |
 | Punctuation | `{` `}` `(` `)` `,` `::` `:` `..` `.` `*` `+` `-` `->` `<=` `>=` `==` `!=` `<` `>` `\/` `/\` `~` |
 | Identifier | `[A-Za-z_][A-Za-z0-9_]*`, unless it is a keyword or a type word |
 | String | `"[^"]*"`: no escapes, may span lines, the quotes are not part of its value |
@@ -73,7 +73,8 @@ per          ← "@per" "(" qref ")"                           instance_decl
 description  ← 'description' metavalue
 clause       ← CLAUSEWORD metavalue / 'required' ('true' / 'false')
                / 'acceptance' 'criteria'? metavalue              metadata.rs::metadata_clause
-metavalue    ← PATHWORD / INT ("." INT)? / STRING                metadata.rs::metadata_value
+metavalue    ← PATHWORD / number / STRING                        metadata.rs::metadata_value
+number       ← INT ("." INT)?                                    metadata.rs::number
 body         ← "{" ( column* "}" / varvalue+ "}" )
 varvalue     ← PATHWORD STRING?                                  variation_value
 column       ← PATHWORD ":" coltype typeargs? annotation*        column
@@ -81,14 +82,18 @@ coltype      ← "Enum" "(" sep(enumvalue, ",") ")"                col_type
                / "Int" / "String" / "Money" / "DateTime" / "Date" / "Bool" / "Decimal"
                / IDENT
 enumvalue    ← PATHWORD STRING?
-typeargs     ← "(" ((INT / IDENT) ("," (INT / IDENT))*)? ")"
+typeargs     ← "(" (typearg ("," typearg)*)? ")"
+typearg      ← INT (".." (INT / "*"))? / IDENT
 annotation   ← ("@pk" / "@unique" / "@index") ("(" sep(IDENT, ",") ")")?        annotation
                / ("@check" / "@derived") "(" (STRING / colexpr) ")"
+               / "@range" "(" bound ".." bound ")"
+               / "@format" "(" IDENT ")"
                / "@null" / "@soft_delete" / "@history" / "@tenant" / "@version"
                / "@personal" / "@secret"
                / "@default" "(" (call / STRING / IDENT / INT) ")"
                / "@generated" "(" IDENT ")" / "@on_update" "(" call ")"
                / "@label" "(" STRING ")" / "@end" "(" sep(IDENT, ",") ")"
+bound        ← "-"? number / "*"
 call         ← (IDENT / "now") "(" ")"
 colexpr      ← arithop / logical                                 column_expr
 arithop      ← (INT / PATHWORD) ("+" / "-" / "*") (INT / PATHWORD)

@@ -34,7 +34,7 @@ fn claimed(taken: &mut BTreeSet<String>, mut name: String) -> String {
 enum Returned {
     Count,
     /// The sum of the column.
-    Sum(Field, String),
+    Sum(Box<Field>, String),
     Rows,
 }
 
@@ -293,7 +293,7 @@ impl Reads<'_> {
             Some((entity, column)) => {
                 let mut f = self.sqlc.column(entity, column).0.clone();
                 f.nullable = true;
-                Returned::Sum(f, column.clone())
+                Returned::Sum(Box::new(f), column.clone())
             }
             None if matches!(first.result[..], [ref one] if one.ty == ValueType::Count) => {
                 Returned::Count

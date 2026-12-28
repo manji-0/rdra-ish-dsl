@@ -9,9 +9,10 @@ pub(in super::super) mod print;
 
 use std::cmp::Ordering;
 
-use rdra_ish_core::model::{Aggregate, CmpRhs, EffectValue, EntityCondition, Page};
+use rdra_ish_core::model::{Aggregate, CmpRhs, EffectValue, EntityCondition, Number, Page};
 
-use super::super::ir::{DomainModel, Field, FieldType, Scalar};
+use super::super::ir::{DomainModel, Field, FieldType, Limit, Scalar};
+use super::super::limit::LARGEST_INT;
 use super::computed::{self, NULL};
 use super::flat;
 use crate::sql::{DeclaredRead, Dialect, StoreColumn, StoreTable, StoreTables, Unique, ValueType};
@@ -24,6 +25,52 @@ const MOST_TRIED: usize = 20_000;
 
 /// The number of rows of a page that holds them all.
 const ALL: usize = 100;
+
+/// The number of values of a column that no row needs more of.
+const MOST_VALUES: i64 = 1_000;
+
+/// `units(k)`, a number of units of `scale` digits, or where the limit refuses some of those the
+/// `k`-th number it takes.
+fn within(limit: &Option<Limit>, scale: u32, units: impl Fn(i64) -> i64, k: usize) -> i64 {
+    let k = i64::try_from(k).expect("a row's number");
+    let Some(limit @ Limit::Range(range)) = limit else {
+        return units(k);
+    };
+    let takes = |n: i64| limit.takes(&in_units(n, scale));
+    if takes(units(0)) && takes(units(MOST_VALUES)) {
+        return units(k);
+    }
+    // The units a bound holds, and the next where the bound itself is between two.
+    let end = |bound: &Option<Number>, inside: i64| {
+        let text = bound.as_ref()?.to_string();
+        let (whole, digits) = text.split_once('.').unwrap_or((&text, ""));
+        let digits: String = digits
+            .chars()
+            .chain(std::iter::repeat('0'))
+            .take(scale as usize)
+            .collect();
+        let n: i64 = format!("{whole}{digits}").parse().ok()?;
+        [n, n.checked_add(inside)?].into_iter().find(|n| takes(*n))
+    };
+    let (low, high) = match (end(&range.min, 1), end(&range.max, -1)) {
+        (Some(low), Some(high)) => (low, high),
+        (Some(low), None) => (low, low.saturating_add(MOST_VALUES).min(LARGEST_INT)),
+        (None, Some(high)) => (high.saturating_sub(MOST_VALUES).max(-LARGEST_INT), high),
+        (None, None) => return units(k),
+    };
+    low + k % (high.saturating_sub(low).clamp(0, MOST_VALUES) + 1)
+}
+
+/// The text of a number of units of `scale` digits.
+fn in_units(units: i64, scale: u32) -> String {
+    if scale == 0 {
+        return units.to_string();
+    }
+    let unit = 10u64.pow(scale);
+    let (sign, n) = (if units < 0 { "-" } else { "" }, units.unsigned_abs());
+    let text = format!("{sign}{}.{:02$}", n / unit, n % unit, scale as usize);
+    text.trim_end_matches('0').trim_end_matches('.').to_string()
+}
 
 /// What a read is called with, and on what rows.
 pub(super) struct Case {
@@ -187,8 +234,8 @@ impl Plan<'_> {
         }
     }
 
-    /// The `k`-th value of the column, each above the one before. The order of the first ones is not
-    /// that of their texts.
+    /// The `k`-th value of the column, each above the one before, and starting over where its
+    /// `@range` holds no more. The order of the first ones is not that of their texts.
     fn value(&self, at: usize, k: usize) -> String {
         if let Some(few) = self.few(at) {
             return few[k % few.len()].clone();
@@ -196,19 +243,20 @@ impl Plan<'_> {
         let column = &self.columns[at];
         let detail = &column.detail;
         match &column.ty {
-            FieldType::Scalar(Scalar::Int) => (8 + k).to_string(),
+            FieldType::Scalar(Scalar::Int) => {
+                let units = |k| 8 + k;
+                in_units(within(&column.limit, 0, units, k), 0)
+            }
             FieldType::Scalar(Scalar::Money | Scalar::Decimal) => {
                 let scale = detail.scale.unwrap_or(2);
                 let small = detail.precision.is_some_and(|p| p < scale + 2);
-                let units = match scale {
+                let units = |k| match scale {
                     _ if small => 1 + k,
                     0 => 8 + k,
                     1 => 89 + 5 * k,
-                    _ => (890 + 55 * k) * 10usize.pow(scale - 2),
+                    _ => (890 + 55 * k) * 10i64.pow(scale - 2),
                 };
-                let unit = 10usize.pow(scale);
-                let text = format!("{}.{:02$}", units / unit, units % unit, scale as usize);
-                text.trim_end_matches('0').trim_end_matches('.').to_string()
+                in_units(within(&column.limit, scale, units, k), scale)
             }
             FieldType::Scalar(Scalar::Date) => {
                 let day = 8 + k;
@@ -226,11 +274,21 @@ impl Plan<'_> {
                 3 => "2026-01-10T00:00:00.500001Z".to_string(),
                 _ => format!("2026-01-10T00:{:02}:{:02}Z", (k - 3) / 60, (k - 3) % 60),
             },
-            _ => match detail.length {
-                Some(1) => (k % 10).to_string(),
-                Some(2) => format!("{:02}", (8 + k) % 100),
-                _ => format!("s{:02}", 8 + k),
-            },
+            ty => {
+                let is_format =
+                    matches!(&column.limit, Some(Limit::Text { format, .. }) if format.is_some());
+                let text = match detail.length {
+                    // One length for the texts an `@` ends: databases differ in where it sorts.
+                    _ if is_format => format!("s{:03}", 8 + k),
+                    Some(1) => (k % 10).to_string(),
+                    Some(2) => format!("{:02}", (8 + k) % 100),
+                    _ => format!("s{:02}", 8 + k),
+                };
+                match &column.limit {
+                    Some(limit) => limit.fit(ty, text, k),
+                    None => text,
+                }
+            }
         }
     }
 
@@ -273,9 +331,13 @@ impl Plan<'_> {
             .collect()
     }
 
-    /// With the values the database computes.
+    /// With the values the database computes, or `None` where it refuses one.
     fn computed(&self, row: Row) -> Option<Row> {
-        computed::compute(self.domain, self.fields, row)
+        let row = computed::compute(self.domain, self.fields, row)?;
+        let taken = |(c, v): (&Field, &String)| {
+            v == NULL || c.limit.as_ref().is_none_or(|limit| limit.takes(v))
+        };
+        self.columns.iter().zip(&row).all(taken).then_some(row)
     }
 
     /// The values to try in a column that says which rows the read is of.
@@ -296,6 +358,8 @@ impl Plan<'_> {
         if self.columns[at].nullable {
             out.push(NULL.to_string());
         }
+        let limit = &self.columns[at].limit;
+        out.retain(|v| v == NULL || limit.as_ref().is_none_or(|limit| limit.takes(v)));
         let mut seen = Vec::new();
         out.retain(|v| !seen.contains(v) && (seen.push(v.clone()), true).1);
         out
@@ -1010,5 +1074,25 @@ mod tests {
         let case = case_of("  rank: Int", ".where(rank > 5, rank < 3).count()");
         assert!(rows(&case).len() > 3);
         assert_eq!(case.answers, ["0"]);
+    }
+
+    /// The rows hold what the columns take, also where that is no value of the usual ones.
+    #[test]
+    fn rows_are_in_the_limits_of_the_columns() {
+        let case = case_of(
+            "  n: Int @range(-3..-1)\n  m: Money(8, 2) @range(1.005..1.03)\n  \
+             e: String @format(email)\n  t: String(5..6)",
+            ".order(n, m.desc).page(cursor)",
+        );
+        let rows = rows(&case);
+        assert!(rows.len() > 5, "{rows:?}");
+        for row in rows {
+            let [n, m] = [1, 2].map(|at| row[at].parse::<f64>().unwrap());
+            assert!((-3.0..=-1.0).contains(&n), "{row:?}");
+            assert!((1.01..=1.03).contains(&m), "{row:?}");
+            let [e, t] = [3, 4].map(|at| row[at].split('\'').nth(1).unwrap());
+            assert_eq!(e.len(), "s000@example.com".len(), "{row:?}");
+            assert_eq!(t.len(), 5, "{row:?}");
+        }
     }
 }

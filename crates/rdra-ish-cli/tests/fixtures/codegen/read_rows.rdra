@@ -1,6 +1,6 @@
 // Fixture of tests/codegen_stores.rs: declared reads for which `check --code=run` has to choose its
 // rows with care: keys over several columns, unique sets, computed columns, narrow types, and
-// conditions that few rows or none can meet.
+// conditions that few rows or none can meet. The last entity's columns hold few values.
 usecase Add "add"
 usecase List "list"
 
@@ -106,3 +106,22 @@ reads(List, Reading).where(d > nd).range(t).count()
 reads(List, Reading).by(f, e).order(id.desc).page(cursor)
 reads(List, Reading).by(s).count()
 reads(List, Reading).order(nt.desc).page(cursor)
+
+entity Parcel "parcel" {
+  id: Int @pk @range(100..*)
+  box: Int @range(1..5)
+  pair: Int @derived(box * 2)
+  below: Int @range(-9..-2) @null
+  share: Decimal(4, 3) @range(-0.005..0.012)
+  cost: Money(8, 2) @range(*..3.5)
+  sent_to: String(16..40) @format(email)
+  tag: String(2..4) @null
+  @unique(tag, box)
+}
+reads(List, Parcel).by(box).order(below.desc).page(cursor)
+reads(List, Parcel).range(below).order(sent_to).page(offset)
+reads(List, Parcel).range(share).order(cost.desc).page(cursor)
+reads(List, Parcel).by(tag, box)
+reads(List, Parcel).by(sent_to).sum(share)
+reads(List, Parcel).range(cost).order(tag, share.desc).page(cursor)
+reads(List, Parcel).where(pair > 5, box < 5).order(pair).page(cursor)

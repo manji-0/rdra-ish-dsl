@@ -5,11 +5,12 @@
 //! Their text is read only for the mark of a function nobody has written and for the first line
 //! `codegen` gave them.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 use rdra_ish_core::project::{CodeTarget, Manifest, StoreKind};
-use rdra_ish_emit::codegen::dto::{DtoBinding, GO_VERSION};
+use rdra_ish_emit::codegen::dto::{calls, is_validator, DtoBinding, GO_VERSION};
 use rdra_ish_emit::codegen::skeleton::{
     skeletons, unwritten_mark, Skeleton, SkeletonBinding, Stores, HEADER, SQL_HEADER,
 };
@@ -224,9 +225,12 @@ pub(crate) fn dto_binding(
     package: &str,
 ) -> Result<DtoBinding> {
     let dir = |p: &Path| p.parent().map(Path::to_path_buf).unwrap_or_default();
+    let stem = (dto.file_stem().unwrap_or_default().to_string_lossy()).into_owned();
     match lang {
         Lang::TypeScript => Ok(DtoBinding {
             domain: super::ts::specifier(&dir(dto), domain),
+            package: super::ts::specifier(&dir(dto), dto),
+            stem,
             ..DtoBinding::default()
         }),
         Lang::Rust => {
@@ -238,7 +242,8 @@ pub(crate) fn dto_binding(
             match (inner(dto), inner(domain)) {
                 (Some((a, _)), Some((b, module))) if a == b => Ok(DtoBinding {
                     domain: module,
-                    package: (dto.file_stem().unwrap_or_default().to_string_lossy()).into_owned(),
+                    package: stem.clone(),
+                    stem,
                     ..DtoBinding::default()
                 }),
                 _ => bail!("{table}: `dto` and `domain` are modules of one crate, under its src"),
@@ -268,6 +273,7 @@ pub(crate) fn dto_binding(
                 domain_package: package.to_string(),
                 domain: import,
                 package: own,
+                stem,
             })
         }
     }
@@ -314,9 +320,20 @@ pub(super) fn all(t: &Target<'_>) -> Vec<(PathBuf, Skeleton)> {
         .collect()
 }
 
-/// The skeletons: the files `codegen --code` writes once.
+/// The files `codegen --code` writes once: the skeletons, and the validators of DTOs.
 pub(super) fn once(t: &Target<'_>) -> Vec<(PathBuf, Skeleton)> {
-    all(t).into_iter().filter(|(_, s)| !s.generated).collect()
+    let mut files = all(t);
+    files.retain(|(_, s)| !s.generated);
+    if let Some(dir) = dto_dir(t) {
+        let validators = t.generated.validators.iter().cloned();
+        files.extend(validators.map(|s| (dir.join(&s.file), s)));
+    }
+    files
+}
+
+/// The directory of the DTOs' file, relative to rdra.toml: the validators are in it.
+fn dto_dir<'t>(t: &'t Target<'_>) -> Option<&'t Path> {
+    Some(t.target.dto.as_ref()?.parent().unwrap_or(Path::new("")))
 }
 
 /// The line of the coverage statement on the values functions: a trace holds the values of its
@@ -432,9 +449,10 @@ pub(super) fn generated(t: &Target<'_>) -> Vec<(PathBuf, String)> {
 /// missing (an error), not written yet (a warning; an error with `deny_incomplete`), and left
 /// over from an action or an entity the model no longer has (a warning).
 pub(super) fn check(t: &Target<'_>, deny_incomplete: bool) -> Result<Vec<CodeDiagnostic>> {
-    let Some(dir) = &t.target.skeletons else {
-        return Ok(Vec::new());
-    };
+    let dirs: BTreeSet<PathBuf> = (t.target.skeletons.as_deref().into_iter())
+        .chain(dto_dir(t))
+        .map(|dir| normalize(&t.path(dir)))
+        .collect();
     let files = once(t);
     let mark = unwritten_mark(t.request.lang);
     let (mut missing, mut unwritten, mut left_over) = (Vec::new(), Vec::new(), Vec::new());
@@ -451,19 +469,43 @@ pub(super) fn check(t: &Target<'_>, deny_incomplete: bool) -> Result<Vec<CodeDia
             unwritten.push(line);
         }
     }
-    let dir = t.path(dir);
-    if let Ok(entries) = std::fs::read_dir(&dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let known = (files.iter()).any(|(p, _)| Some(p.file_name()) == Some(path.file_name()));
-            if known || !path.is_file() {
+    let ext = match t.request.lang {
+        Lang::TypeScript => "ts",
+        Lang::Rust => "rs",
+        Lang::Go => "go",
+    };
+    let skeletons = t.target.skeletons.as_deref();
+    let skeletons = skeletons.map(|dir| normalize(&t.path(dir)));
+    for dir in &dirs {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        let paths: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+        // Another model can keep its DTOs, and so its validators, in the same directory.
+        let called = |file: &Path| {
+            let stem = file.file_stem().unwrap_or_default().to_string_lossy();
+            (paths.iter().filter(|p| *p != file))
+                .filter(|p| p.extension() == file.extension() && !by_hand(p))
+                .any(|p| std::fs::read_to_string(p).is_ok_and(|text| calls(&text, &stem)))
+        };
+        for path in &paths {
+            let known = (files.iter()).any(|(p, _)| normalize(&t.path(p)) == *path);
+            // Tables of two languages can share a directory.
+            let ours = path.extension().is_some_and(|e| e == ext);
+            if known || !ours || !path.is_file() {
                 continue;
             }
-            let first = std::fs::read_to_string(&path).ok();
+            let first = std::fs::read_to_string(path).ok();
             let first = first.as_deref().and_then(|text| text.lines().next());
             if let Some((_, about)) = first.and_then(|l| l.split_once(HEADER)) {
                 let about = about.split(':').next().unwrap_or(about);
-                left_over.push(format!("{} ({about})", shown(&path)));
+                let left = match is_validator(about) {
+                    true => !called(path),
+                    false => skeletons.as_ref() == Some(dir),
+                };
+                if left {
+                    left_over.push(format!("{} ({about})", shown(path)));
+                }
             }
         }
     }
@@ -487,7 +529,7 @@ pub(super) fn check(t: &Target<'_>, deny_incomplete: bool) -> Result<Vec<CodeDia
         finding(
             "Missing",
             missing,
-            "the model needs and the directory lacks",
+            "the model or the table needs and the directory lacks",
             "run `rdra-ish codegen --code`, which writes the missing ones and changes no other",
             false,
         ),
@@ -506,9 +548,9 @@ pub(super) fn check(t: &Target<'_>, deny_incomplete: bool) -> Result<Vec<CodeDia
             "LeftOver",
             left_over,
             if t.target.stores.is_some() {
-                "for a use case or an entity the model no longer has, or a store that `stores` generates"
+                "for a use case, an entity or a DTO that the model no longer has or the table no longer names, or a store that `stores` generates"
             } else {
-                "for a use case or an entity the model no longer has"
+                "for a use case, an entity or a DTO that the model no longer has or the table no longer names"
             },
             "move what is still needed to the file of the new name, and delete the old one",
             true,

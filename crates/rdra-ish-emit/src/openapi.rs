@@ -1,5 +1,5 @@
 use crate::{EmitError, Emitter, View};
-use rdra_ish_core::model::{ColumnType, DtoKey, NodeRef, RelKind, SemanticModel};
+use rdra_ish_core::model::{ColumnType, DtoKey, NodeRef, Number, RelKind, SemanticModel};
 use serde_json::{json, Map, Value};
 
 pub struct OpenApiJsonEmitter;
@@ -31,8 +31,8 @@ fn openapi_document(model: &SemanticModel) -> Value {
     let mut schemas = Map::new();
     let mut dtos: Vec<_> = model.dtos.iter().collect();
     dtos.sort_by_key(|(_, dto)| dto.id.as_str());
-    for (_, dto) in dtos {
-        schemas.insert(dto.id.clone(), dto_schema(model, dto));
+    for (key, dto) in dtos {
+        schemas.insert(dto.id.clone(), dto_schema(model, key));
     }
 
     let mut components = Map::new();
@@ -240,10 +240,10 @@ pub(crate) fn related_dtos(model: &SemanticModel, api: NodeRef, kind: RelKind) -
     dtos
 }
 
-fn dto_schema(model: &SemanticModel, dto: &rdra_ish_core::model::Dto) -> Value {
+fn dto_schema(model: &SemanticModel, dto: DtoKey) -> Value {
     let mut properties = Map::new();
     let mut required = Vec::new();
-    for field in &dto.fields {
+    for field in &model.dto_fields(dto) {
         properties.insert(field.name.clone(), column_schema(model, field));
         if !field.is_nullable {
             required.push(Value::String(field.name.clone()));
@@ -278,6 +278,12 @@ fn column_schema(model: &SemanticModel, col: &rdra_ish_core::model::ModelColumn)
     if col.is_nullable {
         schema["nullable"] = json!(true);
     }
+    for (name, value) in value_conditions(col) {
+        schema[name] = value;
+    }
+    if !col.check_constraints.is_empty() {
+        schema["x-rdra-ish-check-constraints"] = check_texts(col);
+    }
     if let Some(label) = &col.label {
         schema["title"] = json!(label);
     }
@@ -285,6 +291,41 @@ fn column_schema(model: &SemanticModel, col: &rdra_ish_core::model::ModelColumn)
         schema["x-rdra-ish-sensitivity"] = json!(kind.as_str());
     }
     schema
+}
+
+/// A column's length, `@format` and `@range` as JSON Schema writes them. A `Money` or `Decimal` is text, on
+/// which `minimum` says nothing, so its bounds are extensions, as decimal text.
+pub(crate) fn value_conditions(
+    col: &rdra_ish_core::model::ModelColumn,
+) -> Vec<(&'static str, Value)> {
+    let mut out = Vec::new();
+    let mut add = |name, value: Option<Value>| out.extend(value.map(|v| (name, v)));
+    add("minLength", col.detail.min_length.map(|n| json!(n)));
+    add("maxLength", col.detail.length.map(|n| json!(n)));
+    add("format", col.format.map(|format| json!(format.as_str())));
+    if let Some(range) = &col.range {
+        let bound = |n: &Option<Number>| {
+            n.as_ref().map(|n| match n.as_i64() {
+                Some(n) if col.col_type == ColumnType::Int => json!(n),
+                _ => json!(n.to_string()),
+            })
+        };
+        let names = match col.col_type {
+            ColumnType::Int => ["minimum", "maximum"],
+            _ => ["x-rdra-ish-minimum", "x-rdra-ish-maximum"],
+        };
+        add(names[0], bound(&range.min));
+        add(names[1], bound(&range.max));
+    }
+    out
+}
+
+/// The `@check`s of a column as the model writes them.
+pub(crate) fn check_texts(col: &rdra_ish_core::model::ModelColumn) -> Value {
+    col.check_constraints
+        .iter()
+        .map(|c| Value::String(c.expr.display()))
+        .collect()
 }
 
 /// The text of a `Money` or `Decimal`, `"1200.50"`, as the generated code reads and writes it: a
@@ -442,6 +483,43 @@ requires_permission(GetOrder, OrderRead)
     }
 
     #[test]
+    fn value_conditions_reach_both_exports() {
+        let model = model_from(
+            r#"
+entity E "E" {
+  id: Int @pk
+  name: String(1..50)
+  qty: Int @range(1..100)
+}
+dto D "D" {
+  name: String
+  qty: Int @range(*..10)
+  price: Money @range(0.50..*)
+}
+maps_field(D.name, E.name)
+maps_field(D.qty, E.qty)
+"#,
+        );
+        let openapi = &openapi_document(&model)["components"]["schemas"]["D"]["properties"];
+        let json: Value = serde_json::from_str(
+            &crate::json_schema::JsonSchemaEmitter
+                .emit(&model, &View::whole())
+                .unwrap(),
+        )
+        .unwrap();
+        for d in [openapi, &json["$defs"]["Dto.D"]["properties"]] {
+            assert_eq!(d["name"]["minLength"], json!(1));
+            assert_eq!(d["name"]["maxLength"], json!(50));
+            assert_eq!(d["qty"]["minimum"], json!(1));
+            assert_eq!(d["qty"]["maximum"], json!(10));
+            assert_eq!(d["price"]["x-rdra-ish-minimum"], json!("0.5"));
+            assert_eq!(d["price"]["minimum"], Value::Null);
+        }
+        let qty = &json["$defs"]["Entity.E"]["properties"]["qty"];
+        assert_eq!(qty["maximum"], json!(100));
+    }
+
+    #[test]
     fn path_parameters_extracts_multiple_segments() {
         let params = path_parameters("/tenants/{tenant_id}/orders/{id}");
         assert_eq!(params.len(), 2);
@@ -475,6 +553,20 @@ response(CreateOrder, AcceptedResponse)
                 .as_str()
                 .unwrap_or("")
                 .contains("oneOf")
+        );
+    }
+
+    #[test]
+    fn a_dto_field_has_its_length_and_the_text_of_its_checks() {
+        let model = model_from(
+            "dto D \"D\" {\n  code: String(8) @format(email)\n  n: Int @check(n >= 1) @check(n <= 100)\n}\n",
+        );
+        let fields = &openapi_document(&model)["components"]["schemas"]["D"]["properties"];
+        assert_eq!(fields["code"]["maxLength"], json!(8));
+        assert_eq!(fields["code"]["format"], json!("email"));
+        assert_eq!(
+            fields["n"]["x-rdra-ish-check-constraints"],
+            json!(["n >= 1", "n <= 100"])
         );
     }
 

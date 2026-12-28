@@ -7,13 +7,12 @@
 //! module's own `conform` holds the service to it. The core needs no test library; only this
 //! module names `proptest` and `proptest_state_machine`, as dev-dependencies of the service.
 
-use super::conformance::TRACES_FORMAT;
+use super::conformance::{absent_id, TRACES_FORMAT};
 use super::ir::{DomainModel, FieldType, InputType, PortArg, PortDecl, PortEntity, PortMethod};
 use super::rust::{allow_arguments, ident};
 use super::ts_pbt::{
-    absent_id, absent_key, band, composite_entities, created_entity, entity_of, every_column,
-    input_values, key_input, key_parts, list_entity, mark_decl, scalar_values, unsupported,
-    PartValues,
+    absent_key, band, composite_entities, created_entity, entity_of, every_column, input_values,
+    key_input, key_parts, list_entity, mark_decl, scalar_values, unsupported, Band, PartValues,
 };
 use super::{function_name, string_literal, Lang};
 
@@ -876,7 +875,7 @@ fn print_actions(
                         port,
                         &ty,
                         false,
-                        scalar_values(domain, &ty),
+                        scalar_values(domain, &ty, &None),
                     ));
                     keys.push(true);
                     i += 1;
@@ -905,7 +904,7 @@ fn id_domain(domain: &DomainModel, port: &PortDecl, id_ty: &str, absent: bool) -
     let Some(parts) = key_parts(domain, port, id_ty) else {
         let band = band(domain, port, id_ty);
         let list = if absent { "pbt_id" } else { "pbt_slots" };
-        return format!("{list}({band}, slots)");
+        return format!("{list}({})", band_args(&band));
     };
     let columns: Vec<String> = parts.iter().map(part_domain).collect();
     let none = absent_key(port, &parts)
@@ -918,10 +917,16 @@ fn id_domain(domain: &DomainModel, port: &PortDecl, id_ty: &str, absent: bool) -
     )
 }
 
+/// What `pbt_slots` and `pbt_id` take.
+fn band_args(band: &Band) -> String {
+    let suffix = string_literal(band.suffix);
+    format!("{}, {}, slots, {suffix}", band.before, band.width)
+}
+
 /// The values of one column of a key over several.
 fn part_domain(values: &PartValues) -> String {
     match values {
-        PartValues::Slots(band) => format!("pbt_slots({band}, slots)"),
+        PartValues::Slots(band) => format!("pbt_slots({})", band_args(band)),
         PartValues::Values(values) => {
             let quoted: Vec<String> = values.iter().map(|v| string_literal(v)).collect();
             format!("pbt_values(&[{}])", quoted.join(", "))
@@ -1036,14 +1041,15 @@ struct PbtAction {
     one_row: bool,
 }
 
-/// The ids of the rows of the entity at `band` in `slots` slots: `band + 1 ..`.
-fn pbt_slots(band: i64, slots: usize) -> ::std::vec::Vec<::std::string::String> {
-    (1_i64..).take(slots).map(|i| (band + i).to_string()).collect()
+/// The ids of the rows of the entity at `band` in `slots` slots: `band + 1 ..`, in `width` digits
+/// at least with `suffix` behind.
+fn pbt_slots(band: i64, width: usize, slots: usize, suffix: &str) -> ::std::vec::Vec<::std::string::String> {
+    (1_i64..).take(slots).map(|i| format!("{:0width$}{suffix}", band + i)).collect()
 }
 
 /// The ids a call can name for a row it loads: the slots, and one no row has.
-fn pbt_id(band: i64, slots: usize) -> ::std::vec::Vec<::std::string::String> {
-    let mut ids = pbt_slots(band, slots);
+fn pbt_id(band: i64, width: usize, slots: usize, suffix: &str) -> ::std::vec::Vec<::std::string::String> {
+    let mut ids = pbt_slots(band, width, slots, suffix);
     ids.push(PBT_ABSENT.to_string());
     ids
 }

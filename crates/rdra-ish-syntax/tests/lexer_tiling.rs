@@ -33,6 +33,8 @@ const PIECES: &[&str] = &[
     "@null",
     "@default",
     "@check",
+    "@range",
+    "@format",
     "@end",
     "@per",
     "now",

@@ -25,17 +25,20 @@ pub(crate) struct MetaValue {
 
 /// One quoted string or one bare token.
 pub(crate) fn metadata_value() -> impl Parser<Token, MetaValue, Error = SyntaxError> + Clone {
-    let int = select! { Token::IntLit(s) => s };
-    let number =
-        int.then(just(Token::Dot).ignore_then(int).or_not())
-            .map(|(whole, frac)| match frac {
-                Some(frac) => format!("{whole}.{frac}"),
-                None => whole,
-            });
     path_ident()
-        .or(number)
+        .or(number())
         .map(|text| MetaValue { text, bare: true })
         .or(string_lit().map(|text| MetaValue { text, bare: false }))
+}
+
+/// `99` or `99.9`, as written.
+pub(crate) fn number() -> impl Parser<Token, String, Error = SyntaxError> + Clone {
+    let int = select! { Token::IntLit(s) => s };
+    int.then(just(Token::Dot).ignore_then(int).or_not())
+        .map(|(whole, frac)| match frac {
+            Some(frac) => format!("{whole}.{frac}"),
+            None => whole,
+        })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

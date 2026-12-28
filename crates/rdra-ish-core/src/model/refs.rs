@@ -1,6 +1,8 @@
 use super::comparison::{ColumnCheck, DerivedExpr};
 use super::foreign_key::RefAction;
 use super::keys::*;
+use super::text_format::TextFormat;
+use super::value_range::ValueRange;
 use rdra_ish_syntax::ast::Kind;
 
 /// NodeRef: 異種ノード間関連を一様表現
@@ -258,6 +260,10 @@ pub struct ModelColumn {
     pub default_val: Option<std::string::String>,
     pub label: Option<std::string::String>,
     pub check_constraints: Vec<ColumnCheck>,
+    /// `@range(1..100)`: the numbers the column holds, beside null.
+    pub range: Option<ValueRange>,
+    /// `@format(email)`: what the text it holds beside null spells.
+    pub format: Option<TextFormat>,
     pub is_soft_delete: bool,
     pub is_history: bool,
     pub is_tenant_scope: bool,
@@ -284,13 +290,50 @@ pub struct ModelColumn {
 /// The storage detail a column type's arguments give.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct TypeDetail {
-    /// `String(n)`: at most `n` characters.
+    /// `String(n)` or `String(m..n)`: at most `n` characters.
     pub length: Option<u32>,
+    /// `String(m..n)`, or `String(m..*)`: at least `m` characters, never 0.
+    pub min_length: Option<u32>,
     /// `Decimal(p, s)` / `Money(p, s)`: `p` digits, `s` of them after the point.
     pub precision: Option<u32>,
     pub scale: Option<u32>,
     /// `DateTime(tz)` is `Some(true)`, `DateTime(local)` is `Some(false)`.
     pub time_zone: Option<bool>,
+}
+
+impl TypeDetail {
+    /// `String(50)` or `String(1..50)`, as the model writes it; `None` for text of any length.
+    pub fn length_display(&self) -> Option<std::string::String> {
+        match (self.min_length, self.length) {
+            (None, None) => None,
+            (None, Some(max)) => Some(format!("String({max})")),
+            (Some(min), Some(max)) => Some(format!("String({min}..{max})")),
+            (Some(min), None) => Some(format!("String({min}..*)")),
+        }
+    }
+
+    /// `from 1 to 50 characters`, `at least 1 character` or `at most 50 characters`.
+    pub fn length_words(&self) -> Option<std::string::String> {
+        let characters = |n: u32| match n {
+            1 => "1 character".to_string(),
+            n => format!("{n} characters"),
+        };
+        match (self.min_length, self.length) {
+            (None, None) => None,
+            (None, Some(max)) => Some(format!("at most {}", characters(max))),
+            (Some(min), None) => Some(format!("at least {}", characters(min))),
+            (Some(min), Some(max)) => Some(format!("from {min} to {}", characters(max))),
+        }
+    }
+
+    pub fn takes_length(&self, text: &str) -> bool {
+        self.takes_characters(text.chars().count())
+    }
+
+    pub fn takes_characters(&self, count: usize) -> bool {
+        self.min_length.is_none_or(|min| count >= min as usize)
+            && self.length.is_none_or(|max| count <= max as usize)
+    }
 }
 
 /// Why a column's value may not be shown.
@@ -363,11 +406,14 @@ impl ModelColumn {
         self.value_labels.get(index)?.as_deref()
     }
 
-    /// The `@check` expressions in canonical text, `|`-joined (CSV cells).
+    /// The `@check` expressions in canonical text, then a `@range` and a least length as
+    /// written, `|`-joined (CSV cells).
     pub fn checks_display(&self) -> std::string::String {
-        self.check_constraints
-            .iter()
+        (self.check_constraints.iter())
             .map(|c| c.expr.display())
+            .chain(self.range.iter().map(ValueRange::to_string))
+            .chain(self.detail.min_length.and(self.detail.length_display()))
+            .chain(self.format.map(TextFormat::display))
             .collect::<Vec<_>>()
             .join("|")
     }

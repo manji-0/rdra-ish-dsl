@@ -40,8 +40,9 @@ output may change in any release.
    to write. For a database set `stores` to `"postgres"` or `"sqlite"`, to `"sqlx"` in async Rust,
    to `"sqlc"` in Go, or to `"reylo"` in TypeScript. When the model has APIs with DTOs, add `dto`. Every key, and the table of a
    service that writes its own stores, are in `references/contracts.md`. When a use case adds to a column
-   (`sets(UC, E.col == E.col + 1)`), also set its ceiling under `[code.ceilings]`: without
-   one the generated code refuses to go past the checked Int range, 5 by default.
+   (`sets(UC, E.col == E.col + 1)`), give the column a `@range` in the model, or
+   set its ceiling under `[code.ceilings]`: without either the generated code refuses to go past the
+   checked Int range, 5 by default.
 
 3. Run `rdra-ish codegen model --code`. It writes every file the table names and prints
    `wrote <path>` for each. Never edit a generated file; regenerate it. The files of `skeletons`
@@ -67,7 +68,8 @@ output may change in any release.
      `fromRow`, call the dispatcher, and store each row in one transaction only where it still is
      what the result expects. See "A use case in the service" there.
 
-   In Rust, "Ownership and sharing in Rust" there says where `Arc`, `Box`, `dyn` and `clone`
+   To add a rule on a request that the model cannot state, name its DTO in `validate`
+   ("The DTOs of an API" there). In Rust, "Ownership and sharing in Rust" there says where `Arc`, `Box`, `dyn` and `clone`
    belong. Read and write the bodies of the APIs with the DTOs of `dto`, and serve a list screen
    from the generated reads, before you write either by hand.
 6. Give each obligation an owner: a line `// rdra: obligation <name> [file]` in the code

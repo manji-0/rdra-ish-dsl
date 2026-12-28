@@ -757,10 +757,8 @@ fn numbered<'d>(
             let own = |e: &PortEntity| {
                 (domain.ids.iter()).any(|id| id.name == *ty && id.entity == e.entity)
             };
-            // A store counts in numbers or their text: no other key has a next one.
-            if !matches!(domain.id_repr(ty), Scalar::Int | Scalar::String) {
-                return None;
-            }
+            // No key without a number, or its text, has a next one.
+            domain.numbering(ty)?;
             let e = (port.entities.iter()).find(|e| own(e))?;
             if e.key_given_in.contains(&method.usecase) {
                 return None;
@@ -1252,6 +1250,7 @@ fn flat(domain: &DomainModel, column: &Field) -> Vec<Field> {
                     .and_then(|e| e.key.column());
                 if let Some(key) = key.filter(|_| own.detail == TypeDetail::default()) {
                     own.detail = key.detail;
+                    own.limit = own.limit.or_else(|| key.limit.clone());
                 }
                 own.ty = FieldType::Scalar(domain.id_repr(id));
                 vec![own]
@@ -1278,8 +1277,18 @@ pub(super) fn checks_decimals(domain: &DomainModel) -> bool {
 
 /// The `k`-th value of `column`, one of [`flat`], as the traces spell it, and in what the column
 /// declares it can hold; `fine` has its finest digits too: the third is `3.03`, or `0.03` where
-/// the column holds no whole number of that size.
+/// the column holds no whole number of that size. One outside the column's `@range`, length or
+/// `@format` is another in it.
 fn sample(domain: &DomainModel, column: &Field, k: usize, fine: bool) -> String {
+    let text = open_sample(domain, column, k, fine);
+    match &column.limit {
+        Some(limit) => limit.fit(&column.ty, text, k),
+        None => text,
+    }
+}
+
+/// [`sample`] by the type of `column` alone.
+fn open_sample(domain: &DomainModel, column: &Field, k: usize, fine: bool) -> String {
     let detail = &column.detail;
     let day = || {
         let (year, month, day) = (2026 + k / 336, 1 + k % 336 / 28, 1 + k % 28);
@@ -1310,7 +1319,7 @@ fn sample(domain: &DomainModel, column: &Field, k: usize, fine: bool) -> String 
                 _ => text,
             }
         }
-        ty => super::conformance::fuzzed(domain, ty, k),
+        ty => super::conformance::fuzzed(domain, ty, &None, k),
     }
 }
 

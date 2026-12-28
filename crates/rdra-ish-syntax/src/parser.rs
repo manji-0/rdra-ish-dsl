@@ -6,7 +6,7 @@ use chumsky::prelude::*;
 use logos::Logos;
 
 use crate::ast::*;
-use crate::metadata::{metadata_clause, metadata_value, Metadata};
+use crate::metadata::{metadata_clause, metadata_value, number, Metadata};
 use crate::removed::{legacy_predicate, migration_hint, removed_when};
 use crate::syntax_error::{parse_recovery, SyntaxError};
 use crate::token::Token;
@@ -216,6 +216,30 @@ fn annotation() -> impl Parser<Token, Annotation, Error = SyntaxError> + Clone {
 
     let at_check = expr_annotation(Token::AtCheck, "@check", Annotation::Check);
 
+    // @range(1..100), @range(0.01..*), @range(*..-1)
+    let number = just(Token::Minus)
+        .or_not()
+        .then(number())
+        .map(|(minus, digits)| match minus {
+            Some(_) => format!("-{digits}"),
+            None => digits,
+        });
+    let bound = number.map(Some).or(just(Token::Star).to(None));
+    let at_range = just(Token::AtRange)
+        .ignore_then(just(Token::LParen))
+        .ignore_then(bound.clone())
+        .then_ignore(just(Token::DotDot))
+        .then(bound)
+        .then_ignore(just(Token::RParen))
+        .map(|(min, max)| Annotation::Range { min, max });
+
+    // @format(email)
+    let at_format = just(Token::AtFormat)
+        .ignore_then(just(Token::LParen))
+        .ignore_then(ident())
+        .then_ignore(just(Token::RParen))
+        .map(Annotation::Format);
+
     // @null
     let at_null = just(Token::AtNull).to(Annotation::Null);
 
@@ -295,6 +319,8 @@ fn annotation() -> impl Parser<Token, Annotation, Error = SyntaxError> + Clone {
         at_unique,
         at_index,
         at_check,
+        at_range,
+        at_format,
         at_null,
         at_default,
         at_label,
@@ -414,7 +440,15 @@ fn variation_value() -> impl Parser<Token, VariationValue, Error = SyntaxError> 
 
 /// `name: Type @ann1 @ann2 ...`
 fn column() -> impl Parser<Token, Column, Error = SyntaxError> + Clone {
-    let type_arg = select! { Token::IntLit(s) => TypeArg::Int(s) }.or(ident().map(TypeArg::Ident));
+    let int = select! { Token::IntLit(s) => s };
+    let max = just(Token::DotDot).ignore_then(int.map(Some).or(just(Token::Star).to(None)));
+    let type_arg = int
+        .then(max.or_not())
+        .map(|(n, max)| match max {
+            Some(max) => TypeArg::Range(n, max),
+            None => TypeArg::Int(n),
+        })
+        .or(ident().map(TypeArg::Ident));
     let type_args = just(Token::LParen)
         .ignore_then(type_arg.separated_by(just(Token::Comma)))
         .then_ignore(just(Token::RParen))

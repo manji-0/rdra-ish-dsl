@@ -1,0 +1,21 @@
+// Keys whose @range or length leaves out the numbers a store starts from by itself.
+entity Badge "Badge" {
+    id: Int @pk @range(100..*)
+    code: String(2)
+}
+entity Ticket "Ticket" {
+    id: String(4..8) @pk
+    price: Money(8, 2) @range(0.01..*) @null
+}
+entity Session "Session" {
+    id: String(20..40) @pk
+    note: String(0..200)
+}
+usecase IssueBadge "Issue a badge"
+creates(IssueBadge, Badge)
+usecase DropBadge "Drop a badge"
+deletes(DropBadge, Badge)
+usecase OpenTicket "Open a ticket"
+creates(OpenTicket, Ticket)
+usecase OpenSession "Open a session"
+creates(OpenSession, Session)

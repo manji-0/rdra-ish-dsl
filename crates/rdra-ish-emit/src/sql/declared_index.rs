@@ -1,7 +1,7 @@
 //! `index(...)` and `unique(...).where(...)` statements as indexes.
 
 use super::reads::sorted;
-use super::{ident, live_condition, Script};
+use super::{ident, live_condition, made_name, Script};
 use rdra_ish_core::model::EntityKey;
 
 impl Script<'_> {
@@ -25,7 +25,7 @@ impl Script<'_> {
             conds.extend(live);
             out.push(format!(
                 "CREATE UNIQUE INDEX {} ON {} ({}) WHERE {};",
-                ident(&name),
+                made_name(&name),
                 ident(table),
                 sorted(&unique.columns),
                 conds.join(" AND ")
@@ -48,7 +48,7 @@ impl Script<'_> {
             };
             out.push(format!(
                 "CREATE INDEX {} ON {} ({}){filter};",
-                ident(&format!("{table}_{stem}{number}_idx")),
+                made_name(&format!("{table}_{stem}{number}_idx")),
                 ident(table),
                 sorted(&index.columns),
             ));

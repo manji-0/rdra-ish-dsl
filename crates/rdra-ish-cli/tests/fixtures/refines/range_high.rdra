@@ -1,0 +1,12 @@
+// Refined by range.rdra, whose column starts at the lowest number of its range.
+entity O "O" {
+  id: Int @pk
+  a: Int
+}
+usecase Mk "d"
+creates(Mk, O)
+chooses(Mk, O.a)
+usecase Up "u"
+updates(Up, O)
+sets(Up, O.a == O.a + 1)
+forbidden(O, O.a == 4)

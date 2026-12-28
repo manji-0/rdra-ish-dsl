@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use super::super::super::ir::{DomainModel, Scalar};
+use super::super::super::ir::{DomainModel, Scalar, UUID_LENGTH};
 use super::super::{EntityStore, Service};
 use crate::codegen::snake;
 use crate::sql::{
@@ -207,7 +207,11 @@ impl Own {
         let sequences = service.entities.iter().filter_map(|e| {
             let (_, own) = sequence(domain, tables, e)?;
             let name = sequence_name(&tables.tables[&e.port.entity].name);
-            own.then(|| format!("CREATE SEQUENCE IF NOT EXISTS {name}"))
+            let start = match first(domain, e) {
+                1 => String::new(),
+                first => format!(" START WITH {first} MINVALUE {first}"),
+            };
+            own.then(|| format!("CREATE SEQUENCE IF NOT EXISTS {name}{start}"))
         });
         sequences.chain(own.into_iter().flatten()).collect()
     }
@@ -734,9 +738,10 @@ pub(super) fn statements(
     let sequence = sequence(domain, tables, e).map(|(name, _)| name);
     let sequence = sequence.as_deref();
     // An id the sequence did not give moves it on, and no other does: a `setval` on every insert
-    // would move it back where another call took an id since.
+    // would move it back where another call took an id since, and one below its first is an error.
+    let none = first(domain, e) - 1;
     let returned = sequence.map(|s| {
-        let moved = format!("(CASE WHEN {keys} > COALESCE(pg_sequence_last_value({s}::regclass), 0) THEN setval({s}, {keys}) END)");
+        let moved = format!("(CASE WHEN {keys} > COALESCE(pg_sequence_last_value({s}::regclass), {none}) THEN setval({s}, {keys}) END)");
         let moves = |ty, nullable| ResultColumn {
             name: "moved".to_string(),
             ty,
@@ -905,6 +910,11 @@ fn sequence(
     ))
 }
 
+/// The lowest number the store gives a row.
+fn first(domain: &DomainModel, e: &EntityStore<'_>) -> i64 {
+    domain.numbering(&e.port.key.ty).map_or(1, |n| n.first)
+}
+
 /// Of a quoted table name.
 fn sequence_name(table: &str) -> String {
     format!("{}_rdra_id\"", table.trim_end_matches('"'))
@@ -931,7 +941,8 @@ fn next_id(
     if let Some(sequence) = sequence {
         return format!("SELECT nextval({sequence})::{}", ty.to_lowercase());
     }
-    if !int && column.length.is_none_or(|n| n >= 36) {
+    let width = domain.numbering(&e.port.key.ty).map_or(1, |n| n.width);
+    if !int && width <= UUID_LENGTH && column.length.is_none_or(|n| n as usize >= UUID_LENGTH) {
         return match dialect {
             Dialect::Postgres => "SELECT gen_random_uuid()::text".to_string(),
             Dialect::Sqlite => "SELECT lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' || substr(hex(randomblob(2)), 2) || '-' || substr('89ab', 1 + (abs(random()) % 4), 1) || substr(hex(randomblob(2)), 2) || '-' || hex(randomblob(6)))".to_string(),
@@ -960,10 +971,22 @@ fn next_id(
             literal(&e.port.entity)
         ));
     }
+    if first(domain, e) > 1 {
+        after.push(first(domain, e).to_string());
+    }
     let next = match (after.as_slice(), dialect) {
         ([one], _) => one.clone(),
         (many, Dialect::Postgres) => format!("greatest({})", many.join(", ")),
         (many, Dialect::Sqlite) => format!("max({})", many.join(", ")),
+    };
+    let next = match dialect {
+        _ if width == 1 => next,
+        Dialect::Postgres => format!(
+            "to_char({next}, 'FM{}{}')",
+            "9".repeat(18 - width),
+            "0".repeat(width)
+        ),
+        Dialect::Sqlite => format!("printf('%0{width}d', {next})"),
     };
     format!("SELECT CAST({next} AS {ty})")
 }

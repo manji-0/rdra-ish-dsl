@@ -356,9 +356,9 @@ error[CodeObligationUnowned_Unique_Order_note]: no code owns the obligation Uniq
 | `CodeObligationUnowned_<name>` | error | The obligation has no owner. |
 | `CodeObligationOwnerMissing_<name>` | error | Its owner names a file that does not exist. |
 | `CodeObligationUnknown_<name>` | warning | An owner names an obligation the model does not have. |
-| `CodeSkeletonMissing` | error | A file of [`skeletons`](#the-skeletons) is not there. `codegen --code` writes it. |
+| `CodeSkeletonMissing` | error | A file of [`skeletons`](#the-skeletons) or a validator of `validate` is not there. `codegen --code` writes it. |
 | `CodeSkeletonUnwritten` | warning | Files of `skeletons` with a function nobody has written. An error with `--deny-incomplete`. |
-| `CodeSkeletonLeftOver` | warning | A file `codegen` once wrote in `skeletons` for a use case or an entity the model no longer has. |
+| `CodeSkeletonLeftOver` | warning | A file `codegen` once wrote for a use case or an entity the model no longer has, or a validator of a DTO that `validate` no longer names, which nothing calls. |
 | `CodeSqlcStale` | error | With [`stores = "sqlc"`](#generated-stores), `sqlcgen` lacks the Go code of a statement, holds the code of an older one or of older types, or has a file whose query file is gone. Run `sqlc generate`. |
 | `CodeSqlUntyped` | error | With [`stores = "reylo"`](#generated-stores), `reylo` refuses statements over the development database: a table or a column is not there, or the database is out of reach. The one finding of that build. Bring the database up to date with `export --kind sql` and `sql/schema`. |
 
@@ -1009,6 +1009,7 @@ Unique_Payment_Order = "../service/migrations/003_payment.sql"
 | `pbt_seed` | The seed of the `pbt` test's generated cases, `0` to `4294967295`; `--pbt-seed` overrides it. Default 0. Needs `pbt`. |
 | `serde` | Rust: `true` adds `::serde::Serialize` and `::serde::Deserialize` to the derives of the data types in `domain`, so the crate needs `serde` with its `derive` feature. Ids go over the wire as their value, and scalars and value sets in the model's spelling (`"paid"`, `"12.50"`); a scalar or value set comes back through its parser, so text the parser refuses fails to deserialize. Rows, records, DTOs, events and run marks are plain structs with each column under its model name. An entity with states goes over the wire as its `<Entity>Row` and comes back through `from_row`, so a row that fits no state fails; a state struct gets no derive, and stays made only by a transition function and `from_row`. The errors, results and dispatcher outcomes, and the conformance types, get none. Default `false`, which leaves the output as it was before the key. |
 | `dto` | Experimental: a file for the DTOs of the model's APIs, with what reads and writes them as JSON. See [The DTOs of an API](./codegen.md#the-dtos-of-an-api). Needs `domain`. Rust: a module of the same crate, which needs `serde` with `derive`. Go: in another directory than `domain`, with Go 1.27 or later in `go.mod`. |
+| `validate` | Experimental: the DTOs whose reader in `dto` also calls a validator of the service's own, such as `["CreateOrderRequest"]`. `codegen --code` writes `<dto>_validator` beside the `dto` file, in snake case, and never overwrites it. See [Validate a request](./extending-generated-code.md#validate-a-request). Needs `dto`. |
 | `skeletons` | Experimental: the directory of the files you write once, a store per entity and the open values per use case, which `codegen --code` creates and never overwrites. See [The skeletons](#the-skeletons). Needs `domain`, in another directory. |
 | `stores` | Experimental: generates the stores and the database of `skeletons` too, over `"memory"`, `"postgres"` or `"sqlite"`, or by `"sqlx"` in Rust, `"sqlc"` in Go and `"reylo"` in TypeScript, which leaves only the open values to you. See [Generated stores](#generated-stores). Needs `skeletons`. With `async`, `"memory"` or `"sqlx"`. |
 | `dialect` | The database of `stores = "sqlx"`, `"sqlc"` or `"reylo"`: `"postgres"` or `"sqlite"`. |
@@ -1048,7 +1049,10 @@ default = 1000000         # every column with a ceiling
 | Key | Meaning |
 |---|---|
 | `default` | The ceiling of every such column that no other key names. |
-| `"Entity.column"` | The ceiling of that column. |
+| `"Entity.column"` | The ceiling of that column. For a column with a `@range`, the smaller of this and the range's top is the limit. |
+
+A column with a [`@range`](./language-reference.md#value-conditions) has its limit in the model
+(`Range_<Entity>_<column>`) and needs no key here.
 
 Without a key, a ceiling is the top of the Int range `check` ran at (`0..5`). `codegen` exits
 1, naming `rdra.toml`, on a value below that top (the code would refuse values the model
@@ -2089,7 +2093,7 @@ command prints `wrote <path>`.
 
 | Kind | What it writes |
 |---|---|
-| `openapi` | OpenAPI 3.0 JSON. Only APIs with both `method` and `path` become operations. `{name}` path segments are required `in: path` string parameters. `auth` `bearer` / `api_key` map to standard schemes; another value is an `apiKey` header `X-Auth` with `x-rdra-ish-auth-scheme`. `requires_permission(Api, P)` is `x-rdra-ish-requires-permission`, not `security`. DTOs are `components.schemas`; a `Money` or `Decimal` is a `string` of `format: decimal` whose `pattern` holds the digits of `Decimal(p, s)`; a marked field has `x-rdra-ish-sensitivity`. |
+| `openapi` | OpenAPI 3.0 JSON. Only APIs with both `method` and `path` become operations. `{name}` path segments are required `in: path` string parameters. `auth` `bearer` / `api_key` map to standard schemes; another value is an `apiKey` header `X-Auth` with `x-rdra-ish-auth-scheme`. `requires_permission(Api, P)` is `x-rdra-ish-requires-permission`, not `security`. DTOs are `components.schemas`; a `Money` or `Decimal` is a `string` of `format: decimal` whose `pattern` holds the digits of `Decimal(p, s)`; a marked field has `x-rdra-ish-sensitivity`. A length is `minLength` and `maxLength`, and a `@range` is `minimum` and `maximum`, or on a `Money` or `Decimal`, which is text, `x-rdra-ish-minimum` and `x-rdra-ish-maximum`; `@format(email)` is `format: email`. A field has those of the column it maps to as well. A `@check` is text in `x-rdra-ish-check-constraints`. |
 | `asyncapi` | AsyncAPI 3.1. Each `event` is a channel and message. `raises` and `outbox` are `send` operations; `triggers` are `receive` operations listing the triggered use cases' `transitions`. An external system that raises the event is `x-publisher`; one it triggers, `x-subscriber` (each only when non-empty). Protocols, servers, and payloads are not modeled; other facts are `x-rdra-ish-*`. |
 | `dbml` | One table per `entity`, with its Enum types (one per inline Enum column, one per variation), indexes, unique sets, and a `Ref` per key (`-` for 1:1, the composite form `Ref: Stock.(bin_site, bin_shelf) > Bin.(site, shelf)`). `@check`, `@soft_delete`, `@history`, `@tenant`, `@personal`, `@secret`, and `@derived` are column notes; a table's rules are listed in its `Note` by name, label, and text (a multi-entity rule on its first entity). |
 | `sql` | SQL DDL; see [SQL export](#sql-export). |
@@ -2106,7 +2110,7 @@ sample's script loads into SQLite and PostgreSQL 16.
 | Model | PostgreSQL | SQLite |
 |---|---|---|
 | `Int` | `BIGINT` | `INTEGER` |
-| `String` / `String(n)` | `TEXT` / `VARCHAR(n)` | `TEXT` / `VARCHAR(n)` |
+| `String` / `String(n)` | `TEXT` / `VARCHAR(n)` | `TEXT` / `VARCHAR(n)` with a `CHECK`, since SQLite ignores the length |
 | `Money`, `Decimal` / with `(p, s)` | `NUMERIC` / `NUMERIC(p, s)` | `NUMERIC` / `NUMERIC(p, s)` |
 | `DateTime`, `DateTime(tz)` / `DateTime(local)` | `TIMESTAMPTZ` / `TIMESTAMP` | `TEXT` (ISO 8601) |
 | `Date` | `DATE` | `TEXT` (ISO 8601) |
@@ -2158,7 +2162,9 @@ sample's script loads into SQLite and PostgreSQL 16.
   a null operand as unknown, which a `CHECK` accepts, so each comparison on a nullable column
   spells out the [null](./language-reference.md#null) case: `qty: Int @null @check(qty >= 1)`
   is `CHECK (("qty" IS NOT NULL AND "qty" >= 1))`. `in` / `not in` are `IN` / `NOT IN` with the
-  same null case. A rule's `.label` is a comment above its `CHECK`.
+  same null case. A rule's `.label` is a comment above its `CHECK`. A
+  [value condition](./language-reference.md#value-conditions) is `Range_<E>_<column>`,
+  `Length_<E>_<column>` or `Format_<E>_<column>`, which a null passes. A foreign key has none: its parent is held to it.
 - **Reads.** The script ends with comments: first the indexes lookups want and nothing gives,
   as `-- CREATE INDEX ... ; -- <readers>` (the `reads` [query shapes](./language-reference.md#query-shapes),
   a timer-started use case that finds rows by state, a `.has` / `.none` over 1,000,000 or more
@@ -2173,7 +2179,7 @@ sample's script loads into SQLite and PostgreSQL 16.
   `.sum(col)` select `count(*) AS count` and `sum("col") AS sum`. A read by an API selects the columns its
   response DTO maps, any other read every column by name.
 - **Not enforced.** A multi-entity rule (`MultiForbidden_*`, `MultiInv_*`), a `.has` / `.none`
-  (`Quantifier_*`, but for **At most one child**), a minimum cardinality (`MinCard_*`), a rule with `.when(Condition)`, and a
+  (`Quantifier_*`, but for **At most one child**), a minimum cardinality (`MinCard_*`), a rule with `.when(Condition)`, for SQLite a `@format(email)`, and a
   rule that reads `now` have no `CHECK`. A closing comment lists each by name, reason, label,
   and rule, as an obligation of the application or a trigger.
 - **Layout.** `-- Types` (PostgreSQL), `-- Tables`, `-- Foreign keys` (PostgreSQL). A variation's

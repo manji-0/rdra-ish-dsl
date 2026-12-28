@@ -353,6 +353,9 @@ impl RefModel {
     /// This model as Lean's `Deep.Model`; `model` is the `SemanticModel` it was read from,
     /// for each key's shape and role. `Err` names a construct Lean's fragment does not hold.
     pub fn to_deep_json(&self, model: &SemanticModel) -> Result<Value, String> {
+        if (self.ents.iter()).any(|e| e.cols.iter().any(|c| c.range.is_some())) {
+            return Err("a column with a @range".into());
+        }
         let mut ents = Vec::new();
         for e in &self.ents {
             let cols: Vec<Value> = (e.cols.iter())

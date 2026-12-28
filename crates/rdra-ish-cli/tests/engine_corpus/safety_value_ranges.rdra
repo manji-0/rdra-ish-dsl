@@ -1,0 +1,40 @@
+// trap: `@range` holds a column to the numbers of its range. A step whose sum, copy or chosen
+// number is outside does not run, a null is in every range, and a row that no use case creates
+// starts at the lowest number, not at 0. The bounds of a range are the model's own, so the
+// prover reads them, though the explorer lists the numbers of a run.
+// expect Forbidden_Cart_0: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+// expect Forbidden_Cart_1: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+// expect Forbidden_Cart_2: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+// expect Forbidden_Cart_3: native=counterexample tlc=counterexample z3=refuted
+// expect Forbidden_Shelf_4: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+entity Cart "Cart" {
+  id: Int @pk
+  qty: Int @range(1..3)
+  note: Int @null @range(2..100)
+}
+usecase Open "open"
+creates(Open, Cart)
+chooses(Open, Cart.qty)
+chooses(Open, Cart.note)
+usecase More "more"
+updates(More, Cart)
+sets(More, Cart.qty == Cart.qty + 1)
+usecase Less "less"
+updates(Less, Cart)
+sets(Less, Cart.qty == Cart.qty - 1)
+usecase Note "note"
+updates(Note, Cart)
+sets(Note, Cart.note == Cart.qty)
+forbidden(Cart, Cart.qty == 0)
+forbidden(Cart, Cart.qty > 3)
+forbidden(Cart, Cart.note == 1)
+forbidden(Cart, Cart.note == null, Cart.qty == 3)
+
+entity Shelf "Shelf" {
+  id: Int @pk
+  held: Int @range(1..5)
+}
+usecase Fill "fill"
+updates(Fill, Shelf)
+sets(Fill, Shelf.held == Shelf.held + 2)
+forbidden(Shelf, Shelf.held == 0)

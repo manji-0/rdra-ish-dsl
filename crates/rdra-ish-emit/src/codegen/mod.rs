@@ -22,6 +22,7 @@ mod intent;
 pub use go_port::CONFORMANCE_TEST as GO_CONFORMANCE_TEST;
 pub mod ir;
 pub mod json;
+mod limit;
 pub mod probe;
 mod progress;
 mod rust;
@@ -48,8 +49,9 @@ use rdra_ish_core::model::{ColumnType, Entity, EntityKey, Max, Min, ModelColumn,
 use rdra_ish_core::SemanticModel;
 
 use ir::{
-    DomainModel, EnumDecl, EnumValue, Field, FieldType, IdDecl, Obligation, ObligationSubject,
-    RecordDecl, RecordKind, RowDecl, Scalar, SumDecl, UseCaseDecl, VariantDecl,
+    DomainModel, EnumDecl, EnumValue, Field, FieldType, IdDecl, Numbering, Obligation,
+    ObligationSubject, RecordDecl, RecordKind, RowDecl, Scalar, SumDecl, UseCaseDecl, VariantDecl,
+    UUID_LENGTH,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -121,6 +123,16 @@ impl Ceilings {
         let mut used = std::collections::BTreeSet::new();
         for f in &mut domain.fns {
             for c in &mut f.conditions {
+                let mut label = None;
+                for limit in c.expr.column_limits_mut() {
+                    let Some(n) = self.columns.get(&limit.key()).copied() else {
+                        continue;
+                    };
+                    limit.lower_to(n).map_err(CodegenError::Ceiling)?;
+                    used.insert(limit.key());
+                    label = Some(limit.label());
+                }
+                c.label = label.unwrap_or_else(|| std::mem::take(&mut c.label));
                 let (ir::Expr::Ceiling { ceiling, .. }
                 | ir::Expr::InputCeiling { ceiling, .. }
                 | ir::Expr::Amount {
@@ -797,6 +809,7 @@ pub fn build_for(
             alias: None,
             repr,
             column: Some(pk.clone()),
+            numbering: numbering(column),
             parts: Vec::new(),
         });
     }
@@ -927,6 +940,7 @@ pub fn build_for(
             alias: None,
             repr: Scalar::String,
             column: None,
+            numbering: None,
             parts,
         });
     }
@@ -1216,6 +1230,25 @@ fn value_type(model: &SemanticModel, col_type: &ColumnType) -> FieldType {
     }
 }
 
+/// How a store numbers new rows by the key `column`, within its range or length.
+fn numbering(column: &ModelColumn) -> Option<Numbering> {
+    match column.col_type {
+        ColumnType::Int => Some(Numbering {
+            first: column.range.clone().unwrap_or_default().first_positive()?,
+            width: 1,
+        }),
+        // No number is an email address.
+        ColumnType::String if column.format.is_some() => None,
+        ColumnType::String => {
+            let width = column.detail.min_length.unwrap_or(1) as usize;
+            // The database reads up to 18 digits back as a number.
+            (width <= 18 || column.detail.takes_characters(UUID_LENGTH))
+                .then_some(Numbering { first: 1, width })
+        }
+        _ => None,
+    }
+}
+
 fn scalar_of(col_type: &ColumnType) -> Option<Scalar> {
     Some(match col_type {
         ColumnType::Int => Scalar::Int,
@@ -1316,6 +1349,7 @@ fn field(column: &ModelColumn, ty: FieldType) -> Field {
         doc,
         mark: column.sensitivity,
         wrapped: false,
+        limit: ir::Limit::of(column),
         detail: column.detail,
         derived: column.derived_expr.clone().map(Box::new),
     }

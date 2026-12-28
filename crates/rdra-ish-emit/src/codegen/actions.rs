@@ -567,7 +567,7 @@ fn printable_guards(action: &Action) -> Result<(), String> {
             GuardWhy::Raised { .. } => {}
             GuardWhy::Clock => return Err("reads `now`".into()),
             GuardWhy::Copy => {}
-            GuardWhy::Room | GuardWhy::Floor | GuardWhy::Sum { .. } => {}
+            GuardWhy::Room | GuardWhy::Floor | GuardWhy::Range | GuardWhy::Sum { .. } => {}
             GuardWhy::ArmCondition { .. } => {}
             GuardWhy::Run { .. }
             | GuardWhy::Restrict { .. }

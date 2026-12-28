@@ -3,6 +3,9 @@
 
 use rdra_ish_core::model::{DerivedExpr, Sensitivity, TypeDetail};
 
+use super::limit::{email_domain, LARGEST_INT};
+pub use super::limit::{ColumnLimit, Limit};
+
 /// The type that holds the value of a `@personal` or `@secret` column in a domain type.
 pub const SENSITIVE: &str = "Sensitive";
 /// The function that makes one, in Go.
@@ -28,6 +31,11 @@ impl Scalar {
         Scalar::Date,
         Scalar::DateTime,
     ];
+
+    /// Whether a value of it is a number: what a `@range` is on.
+    pub fn is_number(self) -> bool {
+        matches!(self, Scalar::Int | Scalar::Money | Scalar::Decimal)
+    }
 
     /// Whether one value has several texts: `1` and `1.00`, or one time in two zones.
     pub fn has_several_texts(self) -> bool {
@@ -107,9 +115,23 @@ pub struct IdDecl {
     /// The column of a one-column key. A key of the entity to itself has the same id type, so
     /// the type alone does not tell which column this is.
     pub column: Option<String>,
+    /// How a store numbers a new row; `None` where no number, nor the text of one, is a key.
+    pub numbering: Option<Numbering>,
     /// The columns of a key over several columns, in key order, as the row type has them: the
     /// id is a struct of them. Empty for a one-column key, whose column has the id type.
     pub parts: Vec<Field>,
+}
+
+/// The characters of a UUID as text.
+pub const UUID_LENGTH: usize = 36;
+
+/// The ids a store gives new rows: `first`, or one more than the highest before it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Numbering {
+    /// 1, or the first positive number of the key's `@range`.
+    pub first: i64,
+    /// The fewest characters of a text key, which zeros in front of the number fill: 1 or more.
+    pub width: usize,
 }
 
 /// How a row names itself: its id type and the columns that hold the id.
@@ -162,6 +184,8 @@ pub struct Field {
     /// Whether the type that declares it holds the value of a marked column in the redacting
     /// wrapper [`SENSITIVE`]: a domain type does, a row or a DTO holds it as it is.
     pub wrapped: bool,
+    /// The column's `@range`, or the length of its text.
+    pub limit: Option<Limit>,
     /// The length, precision and scale the column declares.
     pub detail: TypeDetail,
     /// The expression of the column's `@derived`.
@@ -592,6 +616,8 @@ pub struct FnInput {
     /// The marks of the model's clock a Date or DateTime stands for in the traces: those the
     /// use case writes, or every mark for the current time. Empty for any other input.
     pub marks: Vec<i64>,
+    /// What every column the function writes it to takes.
+    pub limit: Option<Limit>,
 }
 
 #[derive(Clone, Debug)]
@@ -683,7 +709,26 @@ pub enum Expr {
         row: usize,
         field: Field,
         amount: Amount,
+        /// Whether the amount may be below 0, as a column whose `@range` holds such numbers.
+        signed: bool,
         ceiling: Option<Ceiling>,
+    },
+    /// A value the function writes is one its column takes (`@range`, or the length of its
+    /// text). A null one passes.
+    Takes {
+        value: Operand,
+        /// What the value is, or what the id holds.
+        ty: Scalar,
+        /// Whether the value is an id.
+        id: bool,
+        column: ColumnLimit,
+    },
+    /// The field plus `add` is in the `@range` of its column.
+    SumTaken {
+        row: usize,
+        field: Field,
+        add: Addend,
+        column: ColumnLimit,
     },
     /// A nullable input is null: a condition on a value the caller chooses.
     InputIsNull {
@@ -852,6 +897,26 @@ impl Expr {
         }
     }
 
+    /// Each limit of a column the condition holds a value in.
+    fn column_limits(&self) -> Vec<&ColumnLimit> {
+        match self {
+            Expr::Takes { column, .. } | Expr::SumTaken { column, .. } => vec![column],
+            Expr::And(items) => items.iter().flat_map(Expr::column_limits).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// [`Self::column_limits`], to lower.
+    pub(in crate::codegen) fn column_limits_mut(&mut self) -> Vec<&mut ColumnLimit> {
+        match self {
+            Expr::Takes { column, .. } | Expr::SumTaken { column, .. } => vec![column],
+            Expr::And(items) => (items.iter_mut())
+                .flat_map(Expr::column_limits_mut)
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
     /// Each comparison with the current time in it.
     pub fn time_cmps(&self) -> Vec<(&TimeOperand, usize)> {
         match self {
@@ -878,12 +943,19 @@ impl Expr {
             | Expr::BoolEq { row, .. }
             | Expr::IntCmp { row, .. }
             | Expr::Ceiling { row, .. }
+            | Expr::Takes {
+                value: Operand::Field { row, .. },
+                ..
+            }
             | Expr::TimeCmp {
                 left: TimeOperand::Field { row, .. },
                 ..
             } => *row == r,
             Expr::Compare { left, right, .. } => left.reads_row(r) || right.reads_row(r),
             Expr::Amount { row, amount, .. } => *row == r || amount.reads_row(r),
+            Expr::SumTaken { row, add, .. } => {
+                *row == r || matches!(add, Addend::Amount { amount, .. } if amount.reads_row(r))
+            }
             Expr::KeyEq { child, parent, .. } => *child == r || *parent == r,
             Expr::True
             | Expr::False
@@ -891,6 +963,7 @@ impl Expr {
             | Expr::InputEnumEq { .. }
             | Expr::InputBoolEq { .. }
             | Expr::InputCeiling { .. }
+            | Expr::Takes { .. }
             | Expr::TimeCmp {
                 left: TimeOperand::Input { .. },
                 ..
@@ -1078,13 +1151,91 @@ impl Ceiling {
     }
 }
 
+/// The bound of an amount: `end - own`, or for a subtraction `own - end`.
+fn left_of(own: &str, end: i64, minus: bool, lang: super::Lang) -> String {
+    // gofmt binds a sum tighter than the comparison it stands in.
+    let sp = if lang == super::Lang::Go { "" } else { " " };
+    match (minus, end) {
+        (true, 0) => own.to_string(),
+        (true, end) if end < 0 => format!("{own}{sp}+{sp}{}", end.unsigned_abs()),
+        (true, end) => format!("{own}{sp}-{sp}{end}"),
+        (false, 0) => format!("-{own}"),
+        (false, end) => format!("{end}{sp}-{sp}{own}"),
+    }
+}
+
+/// `Expr::SumTaken` as text, `own` being the field and `amount` how the language reads the
+/// amount. Both ends of the range are held, since a row loaded from a store may be outside it; an
+/// end the range leaves open only where the sum goes toward it.
+pub fn sum_taken(
+    own: &str,
+    add: &Addend,
+    amount: &dyn Fn(&Amount) -> String,
+    column: &ColumnLimit,
+    lang: super::Lang,
+) -> String {
+    let (min, max) = column.limit.ints();
+    let (min_open, max_open) = (min == -LARGEST_INT, max == LARGEST_INT);
+    let ends = |low: Option<String>, high: Option<String>| {
+        let ends: Vec<String> = low.into_iter().chain(high).collect();
+        ends.join(" && ")
+    };
+    match add {
+        Addend::Number(k) => {
+            let (low, high) = (min.saturating_sub(*k), max.saturating_sub(*k));
+            let (low_held, high_held) = (!min_open || *k < 0, !max_open || *k > 0);
+            if lang == super::Lang::Rust && low_held && high_held {
+                return format!("({low}..={high}).contains(&{own})");
+            }
+            // The order of a range where there are both, else the field first.
+            let least = match high_held {
+                true => format!("{low} <= {own}"),
+                false => format!("{own} >= {low}"),
+            };
+            ends(
+                low_held.then_some(least),
+                high_held.then(|| format!("{own} <= {high}")),
+            )
+        }
+        Addend::Amount {
+            amount: by,
+            minus,
+            signed,
+        } => {
+            let by = amount(by);
+            if lang == super::Lang::Rust {
+                let sum = if *minus { "checked_sub" } else { "checked_add" };
+                return format!(
+                    "i64::{sum}({own}, {by}).is_some_and(|n| ({min}..={max}).contains(&n))"
+                );
+            }
+            // The end a sum with an amount of 0 or more goes away from, and the other.
+            let (from, to, open) = match minus {
+                true => (max, min, max_open),
+                false => (min, max, min_open),
+            };
+            ends(
+                (*signed || !open).then(|| format!("{by} >= {}", left_of(own, from, *minus, lang))),
+                Some(format!("{by} <= {}", left_of(own, to, *minus, lang))),
+            )
+        }
+    }
+}
+
 /// `Expr::Amount` as text: `amount <= own`, or `amount <= CEILING - own`.
 pub fn amount_fits(
     amount: &str,
     own: &str,
+    signed: bool,
     ceiling: &Option<Ceiling>,
     lang: super::Lang,
 ) -> String {
+    // Rust's tests hold the sign of every amount.
+    let least = match lang {
+        super::Lang::Rust => String::new(),
+        _ if signed => format!("{amount} >= 0 && "),
+        _ => String::new(),
+    };
     match (ceiling, lang) {
         (None, super::Lang::Rust) => {
             format!("{amount} >= 0 && i64::checked_sub({own}, {amount}).is_some_and(|n| n >= 0)")
@@ -1093,10 +1244,10 @@ pub fn amount_fits(
             "{amount} >= 0 && i64::checked_add({own}, {amount}).is_some_and(|n| (0..={}).contains(&n))",
             c.name(lang)
         ),
-        (None, _) => format!("{amount} <= {own}"),
+        (None, _) => format!("{least}{amount} <= {own}"),
         // gofmt binds the subtraction tighter than the comparison.
-        (Some(c), super::Lang::Go) => format!("{amount} <= {}-{own}", c.name(lang)),
-        (Some(c), _) => format!("{amount} <= {} - {own}", c.name(lang)),
+        (Some(c), super::Lang::Go) => format!("{least}{amount} <= {}-{own}", c.name(lang)),
+        (Some(c), _) => format!("{least}{amount} <= {} - {own}", c.name(lang)),
     }
 }
 
@@ -1176,6 +1327,19 @@ pub enum Amount {
     /// The column of the row the step writes for action param `param`. Lowering replaces it by
     /// what the row's field holds, so no printer meets it.
     Written { param: usize, column: String },
+}
+
+/// What [`Expr::SumTaken`] adds to a column.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Addend {
+    Number(i64),
+    /// The amount, or with `minus` its opposite.
+    Amount {
+        amount: Amount,
+        minus: bool,
+        /// [`Expr::Amount`]'s: a sum with an amount of 0 or more goes toward one end alone.
+        signed: bool,
+    },
 }
 
 impl Amount {
@@ -1462,6 +1626,21 @@ impl DomainModel {
         out
     }
 
+    /// The columns a function writes under a `@range` whose ends, the least and the largest
+    /// number, meet `past`, as `Entity.column`.
+    pub(in crate::codegen) fn ranges_where(
+        &self,
+        past: impl Fn((i64, i64)) -> bool,
+    ) -> Vec<String> {
+        (self.fns.iter())
+            .flat_map(|f| &f.conditions)
+            .flat_map(|c| c.expr.column_limits())
+            .filter(|column| matches!(column.limit, Limit::Range(_)))
+            .filter(|column| past(column.limit.ints()))
+            .map(ColumnLimit::key)
+            .collect()
+    }
+
     /// The name a printer derived under `key`, as claimed (`crate::codegen::derived_names`).
     pub fn derived(&self, key: &str) -> Option<&str> {
         self.derived.get(key).map(String::as_str)
@@ -1508,6 +1687,11 @@ impl DomainModel {
     }
 
     /// The representation of the id type `id`; `Int` when the model declares no such id.
+    /// How a store numbers new rows by the id type.
+    pub fn numbering(&self, id: &str) -> Option<Numbering> {
+        self.ids.iter().find(|i| i.name == id)?.numbering
+    }
+
     pub fn id_repr(&self, id: &str) -> Scalar {
         self.ids
             .iter()
@@ -1738,45 +1922,120 @@ pub struct PortEntity {
     pub tracked: Vec<(Field, Track)>,
     /// The use cases whose caller gives a column of a new row's key: `chooses(UC, E.key)`.
     pub key_given_in: Vec<String>,
-    /// The ids the traces give its rows.
+    /// The ids the traces give its rows; for a key over several columns, each part's are
+    /// [`Self::part_ids`].
     pub ids: RowIds,
+    /// Per column of the key, what the traces write there where the system does not track it.
+    pub part_ids: Vec<RowIds>,
 }
 
-/// The ids the traces give the rows of one entity. For a key over several columns, the numbers
-/// of a column the transition system does not track.
+impl PortEntity {
+    /// The values the traces give the column `wire` of the key.
+    pub fn ids_in(&self, wire: &str) -> RowIds {
+        let part = self.key.parts.iter().position(|f| f.wire == wire);
+        part.and_then(|k| self.part_ids.get(k).copied())
+            .unwrap_or(self.ids)
+    }
+}
+
+/// The ids the traces give the rows of one entity, or the values of one column of its key over
+/// several.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RowIds {
-    /// This number for the row in slot 0, and the next ones for the others.
-    From(i64),
+    /// The number `first` for the row in slot 0, and the next ones for the others, each written
+    /// with zeros in front to `width` digits and with `suffix` behind: what makes an email
+    /// address of it where the column holds those.
+    From {
+        first: i64,
+        width: usize,
+        suffix: &'static str,
+    },
     /// The number the model writes to the key of each row: `sets(Open, Ledger.id == 1)`.
     Written(i64),
 }
 
 impl RowIds {
-    /// The id of the row in slot 0.
-    pub fn first(self) -> i64 {
-        match self {
-            Self::From(n) | Self::Written(n) => n,
+    /// The ids from `band`, or those the first rows take where `limit`, on the column, leaves
+    /// `band` out.
+    pub fn within(band: i64, limit: Option<&Limit>) -> Self {
+        // The rows of an entity a test counts on.
+        const ROWS: i64 = 9;
+        // The most digits every language pads to.
+        const WIDEST: usize = u16::MAX as usize;
+        let (mut first, mut width, mut suffix) = (band, 1, "");
+        if let Some(limit) = limit {
+            match limit {
+                Limit::Range(range) => {
+                    let fits = |n: i64| limit.takes(&n.to_string());
+                    if !(fits(first) && fits(first + ROWS)) {
+                        first = range.first_positive().unwrap_or(first);
+                    }
+                }
+                Limit::Text { min, max, format } => {
+                    let digits = |first: i64| (first + ROWS).to_string().len();
+                    let shortest = if format.is_some() { "@b".len() } else { 0 };
+                    if max.is_some_and(|max| digits(first) + shortest > max as usize) {
+                        first = 1;
+                    }
+                    if format.is_some() {
+                        suffix = email_domain(*max, digits(first));
+                    }
+                    let digits = (*min as usize).saturating_sub(suffix.len());
+                    width = digits.clamp(1, WIDEST);
+                }
+            }
+        }
+        Self::From {
+            first,
+            width,
+            suffix,
         }
     }
 
-    /// The id of the row at `slot`.
-    pub fn at(self, slot: usize) -> i64 {
+    /// The number of the id of the row in slot 0.
+    pub fn first(self) -> i64 {
         match self {
-            Self::From(n) => n + slot as i64,
-            Self::Written(n) => n,
+            Self::From { first: n, .. } | Self::Written(n) => n,
+        }
+    }
+
+    /// The fewest digits of an id.
+    pub fn width(self) -> usize {
+        match self {
+            Self::From { width, .. } => width,
+            Self::Written(_) => 1,
+        }
+    }
+
+    /// What an id has behind its digits.
+    pub fn suffix(self) -> &'static str {
+        match self {
+            Self::From { suffix, .. } => suffix,
+            Self::Written(_) => "",
+        }
+    }
+
+    /// The text of the id of the row at `slot`.
+    pub fn at(self, slot: usize) -> String {
+        match self {
+            Self::From {
+                first,
+                width,
+                suffix,
+            } => format!("{:0width$}{suffix}", first + slot as i64),
+            Self::Written(n) => n.to_string(),
         }
     }
 
     /// The slot `id` names, of the first `slots`.
     pub fn slot(self, id: &str, slots: usize) -> Option<usize> {
-        let n: i64 = id.parse().ok()?;
-        let slot = usize::try_from(n - self.first()).ok()?;
+        let n: i64 = id.strip_suffix(self.suffix())?.parse().ok()?;
+        let slot = usize::try_from(n.checked_sub(self.first())?).ok()?;
         let named = match self {
-            Self::From(_) => slot < slots,
+            Self::From { .. } => slot < slots,
             Self::Written(_) => slot == 0,
         };
-        named.then_some(slot)
+        (named && self.at(slot) == id).then_some(slot)
     }
 }
 
@@ -1861,6 +2120,8 @@ pub struct PortInput {
     pub marks: Vec<i64>,
     /// The current time, which the use case's conditions read as `now`.
     pub clock: bool,
+    /// [`FnInput::limit`] of every function of the action.
+    pub limit: Option<Limit>,
 }
 
 /// A port method's argument whose type the IR names.

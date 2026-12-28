@@ -877,10 +877,27 @@ impl Pair {
                     };
                     let decl_l = l.var(lv);
                     if decl_l.domain != decl_h.domain || decl_l.base != decl_h.base {
+                        let start = |model: &SemanticModel, entity: EntityKey, column: &str| {
+                            let columns = &model.entities[entity].columns;
+                            let ranged = columns.iter().any(|c| {
+                                c.name == column && c.range.is_some() && c.default_val.is_none()
+                            });
+                            ranged.then_some(
+                                ": a column with a `@range` starts at the lowest number of it, so give both the same lowest number",
+                            )
+                        };
+                        let ranged = (decl_l.domain == decl_h.domain)
+                            .then(|| {
+                                start(low, *lk, lc).or_else(|| {
+                                    start(high, h.entity(*entity).key, column)
+                                })
+                            })
+                            .flatten()
+                            .unwrap_or_default();
                         problems.push(at(
                             "RefinesDomainMismatch",
                             format!(
-                                "`{lid}.{lc}` ({}) and `{he}.{column}` ({}) have different domains or defaults",
+                                "`{lid}.{lc}` ({}) and `{he}.{column}` ({}) have different domains or defaults{ranged}",
                                 domain_text(&decl_l.domain, &l, decl_l.base),
                                 domain_text(&decl_h.domain, &h, decl_h.base)
                             ),

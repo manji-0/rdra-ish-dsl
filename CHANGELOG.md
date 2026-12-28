@@ -31,6 +31,33 @@
 
 ### Added
 
+- `@range(1..100)` on an `Int`, `Money` or `Decimal`, and `String(1..50)` beside `String(50)`, say which values a
+  column or a DTO field holds ([Value conditions](docs/language-reference.md#value-conditions)). The generated DTO
+  readers refuse a value outside, the SQL export writes a `CHECK`, and `openapi` and `json-schema` write `minimum`,
+  `maximum`, `minLength` and `maxLength`. A DTO field that `maps_field` ties to a column takes the column's
+  condition, `String(n)` included.
+  Generated stores and `@generated(identity)` number new rows from the first number of the range. A default the
+  condition refuses is an error, such as `String(20) @default(uuid())`. `check` and `verify` keep a number column in
+  its range, and a generated domain function returns `Rejected` (`Range_<E>_<col>`, `Length_<E>_<col>`) for a write
+  outside; such a column needs no key in `[code.ceilings]`.
+- `@format(email)` on a `String` says that a column or a DTO field holds an email address, as `<input type="email">`
+  takes it. The generated DTO readers and domain functions (`Format_<E>_<col>`) refuse other text, PostgreSQL holds it
+  with a `CHECK`, and `openapi` and `json-schema` write `format: email`. A DTO field takes the format of the column it
+  maps to.
+- A `sets` that copies between two columns whose ranges, lengths or formats no value meets together, such as
+  `String(4..8)` to `String(12..*)`, is the error `CopyOutsideCondition`.
+- The SQL export ends the name of a constraint or an index longer than 63 bytes in a hash. PostgreSQL cut two such
+  names to one, and refused the table.
+- The SQL export for SQLite holds a `String(n)` to its length with a `CHECK`; SQLite ignores the `n` of `VARCHAR(n)`.
+- `validate = ["CreateOrderRequest"]` beside `dto` in `[code.<lang>]` lets a service add a validator of its own
+  to the reader of a DTO, in a file that `codegen --code` writes once. A new guide,
+  [From Generated Code to a Production Service](docs/extending-generated-code.md), says where such code and the
+  rest of a service goes. Experimental.
+- A `@check` on a DTO field is held by the readers `dto` generates in TypeScript, Rust and Go: a request that
+  breaks `last_on: Date @check(last_on >= first_on)` is refused, naming `last_on`. It loaded and did nothing. The
+  warning `DtoCheckNotRead` names one no reader can decide, such as a comparison with `now`.
+- `export --kind openapi` writes `maxLength` for a `String(n)`, as `json-schema` does, and the text of a
+  `@check` in `x-rdra-ish-check-constraints`.
 - `dto = "<file>"` in `[code.ts]`, `[code.rust]` and `[code.go]` generates what reads and writes the
   DTOs of the model's APIs as JSON, and each operation's method, path and DTOs
   ([The DTOs of an API](docs/codegen.md#the-dtos-of-an-api)). A value read has passed `String(n)`,

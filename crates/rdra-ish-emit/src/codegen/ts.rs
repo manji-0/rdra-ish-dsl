@@ -4,11 +4,12 @@
 //! a self-contained `Result`, errors as values, and no `as` but `as const`.
 
 use super::ir::{
-    Amount, DomainModel, Field, FieldType, FnDecl, FnInput, InputType, RecordDecl, RecordKind,
-    RowKey, Scalar, SumDecl, SENSITIVE,
+    Amount, DomainModel, Field, FieldType, FnDecl, FnInput, InputType, Limit, RecordDecl,
+    RecordKind, RowKey, Scalar, SumDecl, SENSITIVE,
 };
+use super::limit::LARGEST_INT;
 use super::{header_lines, obligation_lines, one_line, string_literal, Options};
-use rdra_ish_core::model::SetValue;
+use rdra_ish_core::model::{SetValue, TextFormat};
 
 /// What the printers below read of the model.
 struct Cx<'a> {
@@ -356,9 +357,10 @@ pub(super) fn binding(name: String) -> String {
 /// What a parser holds the column `wire` by: `$` and the name, with a trailing `_` where a
 /// helper of the module has the name.
 pub(super) fn column_var(wire: &str) -> String {
-    const HELPERS: [&str; 12] = [
+    const HELPERS: [&str; 13] = [
         "isDate",
         "isDateTime",
+        "isEmail",
         "compareDateTimes",
         "compareDecimals",
         "invalidValue",
@@ -503,7 +505,7 @@ function $isDateTime(text: string): boolean {
 "#;
 
 /// The order of two DateTimes by instant: their texts have offsets and may leave out seconds.
-const COMPARE_DATE_TIMES: &str = r#"/** The order of two instants: negative when `a` is before `b`, 0 when they are the same, positive when `a` is after. */
+pub(super) const COMPARE_DATE_TIMES: &str = r#"/** The order of two instants: negative when `a` is before `b`, 0 when they are the same, positive when `a` is after. */
 function $compareDateTimes(a: DateTime, b: DateTime): number {
   const [x, xf] = $instant(a);
   const [y, yf] = $instant(b);
@@ -528,7 +530,7 @@ function $instant(text: string): readonly [number, string] {
 "#;
 
 /// The order of two decimal texts by the number each writes.
-const COMPARE_DECIMALS: &str = r#"/** The order of two decimal texts by number: negative when `a` is less than `b`, 0 when they are equal, positive when `a` is more. */
+pub(super) const COMPARE_DECIMALS: &str = r#"/** The order of two decimal texts by number: negative when `a` is less than `b`, 0 when they are equal, positive when `a` is more. */
 function $compareDecimals(a: string, b: string): number {
   const [x, xWhole, xFraction] = $decimal(a);
   const [y, yWhole, yFraction] = $decimal(b);
@@ -545,6 +547,23 @@ function $decimal(text: string): readonly [number, string, string] {
   const whole = digits.replace(/^0+/, "");
   const fraction = decimals.replace(/0+$/, "");
   return [whole === "" && fraction === "" ? 0 : text.startsWith("-") ? -1 : 1, whole, fraction];
+}
+
+"#;
+
+/// Whether text is an email address, by the grammar of HTML's `<input type="email">`.
+pub(super) const IS_EMAIL: &str = r#"/** Whether `text` is an email address as the HTML standard defines one for `<input type="email">`. */
+function $isEmail(text: string): boolean {
+  const at = text.indexOf("@");
+  const label = (part: string): boolean => /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/.test(part);
+  if (at < 1 || /[^a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]/.test(text.slice(0, at))) return false;
+  // One label at a time: a text of millions of dots makes no array of them.
+  let from = at + 1;
+  for (let dot = text.indexOf(".", from); dot >= 0; dot = text.indexOf(".", from)) {
+    if (!label(text.slice(from, dot))) return false;
+    from = dot + 1;
+  }
+  return label(text.slice(from));
 }
 
 "#;
@@ -570,9 +589,10 @@ fn names(body: &str, name: &str) -> bool {
 
 /// The private helpers `body` uses, so a strict `noUnusedLocals` build has none unused.
 fn helpers(body: &str) -> String {
-    const HELPERS: [(&str, &str); 11] = [
+    const HELPERS: [(&str, &str); 12] = [
         ("$isDate", IS_DATE),
         ("$isDateTime", IS_DATE_TIME),
+        ("$isEmail", IS_EMAIL),
         ("$compareDateTimes", COMPARE_DATE_TIMES),
         ("$compareDecimals", COMPARE_DECIMALS),
         ("$written", WRITTEN),
@@ -1956,6 +1976,7 @@ fn expr(
             row: r,
             field,
             amount,
+            signed,
             ceiling,
         } => {
             let by = match amount {
@@ -1963,7 +1984,13 @@ fn expr(
                 Amount::Input(i) => given(*i, false),
                 Amount::Written { .. } => unreachable!("lowering resolves it"),
             };
-            super::ir::amount_fits(&by, &read(*r, field), ceiling, super::Lang::TypeScript)
+            super::ir::amount_fits(
+                &by,
+                &read(*r, field),
+                *signed,
+                ceiling,
+                super::Lang::TypeScript,
+            )
         }
         Expr::InputCeiling {
             input: i,
@@ -2043,6 +2070,68 @@ fn expr(
                 .collect();
             parts.push(holds);
             parts.join(if *op == CmpOp::Ne { " || " } else { " && " })
+        }
+        Expr::Takes {
+            value: of,
+            ty,
+            column,
+            ..
+        } => {
+            let (at, x) = match of {
+                Operand::Field { row: r, field } => {
+                    let at = place(*r, field);
+                    let x = value(&at, false, field.wrapped);
+                    (at, x)
+                }
+                Operand::Input { input: i, .. } => (input(*i).0, given(*i, false)),
+                Operand::Number { .. } => unreachable!("a condition is on no literal"),
+            };
+            let bounds = match &column.limit {
+                Limit::Text {
+                    format: Some(TextFormat::Email),
+                    ..
+                } => [Some(format!("$isEmail({x})")), None],
+                Limit::Text { min, max, .. } => {
+                    // The characters, as the DTO and the database count them.
+                    let count = format!("[...{x}].length");
+                    let low = (*min > 0).then(|| format!("{min} <= {count}"));
+                    [low, max.map(|n| format!("{count} <= {n}"))]
+                }
+                Limit::Range(_) if *ty == Scalar::Int => {
+                    let (min, max) = column.limit.ints();
+                    let low = (min > -LARGEST_INT).then(|| format!("{min} <= {x}"));
+                    [
+                        low,
+                        (max < LARGEST_INT || min == -LARGEST_INT).then(|| format!("{x} <= {max}")),
+                    ]
+                }
+                Limit::Range(range) => {
+                    let side = |n: &Option<_>, op: &str| {
+                        n.as_ref()
+                            .map(|n| format!("$compareDecimals({x}, \"{n}\") {op} 0"))
+                    };
+                    [side(&range.min, ">="), side(&range.max, "<=")]
+                }
+            };
+            let within: Vec<String> = bounds.into_iter().flatten().collect();
+            match (of.nullable(), within.as_slice()) {
+                (false, _) => within.join(" && "),
+                (true, [one]) => format!("{at} === null || {one}"),
+                (true, _) => format!("{at} === null || ({})", within.join(" && ")),
+            }
+        }
+        Expr::SumTaken {
+            row: r,
+            field,
+            add,
+            column,
+        } => {
+            let by = |amount: &Amount| match amount {
+                Amount::Field { row, field } => read(*row, field),
+                Amount::Input(i) => given(*i, false),
+                Amount::Written { .. } => unreachable!("lowering resolves it"),
+            };
+            super::ir::sum_taken(&read(*r, field), add, &by, column, super::Lang::TypeScript)
         }
         Expr::InputIsNull { input: i } => format!("{} === null", input(*i).0),
         Expr::InputEnumEq {

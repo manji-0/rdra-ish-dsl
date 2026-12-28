@@ -46,6 +46,8 @@ const WORDS: &[&str] = &[
     "@null",
     "@default",
     "@check",
+    "@range",
+    "@format",
     "@derived",
     "@end",
     "@label",

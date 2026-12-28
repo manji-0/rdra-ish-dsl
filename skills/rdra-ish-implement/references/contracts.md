@@ -50,6 +50,7 @@ new = "svc.New()"
 | `async` | Rust: `true` makes the contracts async ([An async Rust service](#an-async-rust-service)). |
 | `serde` | Rust: `true` derives `::serde::Serialize` and `::serde::Deserialize` on ids, scalars, value sets, rows, records, events and run marks, in the model's spelling; an entity with states goes over the wire as its row and comes back through `from_row`. The crate needs `serde` with `derive`. Default `false`. |
 | `dto` | Experimental: a file for the DTOs of the model's APIs ([The DTOs of an API](#the-dtos-of-an-api)). Rust: a module of the same crate, which needs `serde` with `derive`. Go: in another directory than `domain`, with Go 1.27 or later in `go.mod`. |
+| `validate` | The DTOs whose generated reader also calls a validator of the service's own, such as `["CreateOrderRequest"]`. `codegen --code` writes `<dto>_validator` beside the `dto` file once. Needs `dto`. |
 | `root` | Where the build runs. Default: the nearest directory above `domain` with `Cargo.toml`, `go.mod`, `package.json`, or `tsconfig.json`. |
 | `build`, `run` | A command list replacing the language's default. |
 | `conformance_states` | The states the BFS of each cone (the part of the model behind one or more use cases) explores at most. Default `262144`. |
@@ -70,7 +71,7 @@ writes `"commonjs"`: `build` then fails with `CodeCommonJs`, or `run` with a
 
 <!-- derived-from ../../../docs/codegen.md#the-dtos-of-an-api -->
 
-With `dto` in the table, do not write a validator, a wire type or a schema for a request or response
+With `dto` in the table, do not write a wire type or a schema for a request or response
 body: read and write the DTO of the generated file. A value read has passed every check of the model,
 its ids have their types, and its marked fields are wrapped.
 
@@ -87,6 +88,10 @@ its ids have their types, and its marked fields are wrapped.
 - Go: always write `value.Wire()`. The DTO itself marshals its marked fields as `"[REDACTED]"`.
 - Writing checks no length and no digits, so round an amount to its scale before you write it.
 - An amount is decimal text on the wire (`"1200.50"`), as in the OpenAPI export.
+
+A rule on a request goes in the model where it can be said there (the type, `@check`). For one that cannot, and that
+reads the request alone, add the DTO to `validate`, run `codegen --code`, and write the function in the new file. A
+rule that needs a row or the caller goes in the values function or `allow`. Never put a value in a reason.
 
 Take the method and path from `CreateOrderContract` (Rust `create_order::PATH`), not from a string.
 
@@ -110,7 +115,10 @@ constant in the generated code, and an addition past it is `Rejected`
 (`Ceiling_Visit_count`). So does an `Int`, `Money` or `Decimal` column that the model compares and the caller
 passes a value for (`sets(Grant, Account.credit == present)`). Without a key the ceiling is the top of the Int range `check` ran
 at, 5 by default: a bound of the check, not of the business. The conformance run expects that
-refusal, so it passes with the wrong limit. Ask the user for the real one and set it:
+refusal, so it passes with the wrong limit. Ask the user for the real one. A limit of the business
+goes in the model as a `@range` on the column (`count: Int @range(0..99)`): the code then refuses a
+value outside as `Range_Visit_count`, and the SQL and the DTOs hold it too. For a limit that is only
+the implementation's, set the ceiling:
 
 ```toml
 [code.ceilings]
@@ -119,7 +127,7 @@ default = 1000000
 ```
 
 `default` covers every such column that no other key names. A value below the
-checked range is an error.
+checked range is an error. On a column with a `@range` a key can only lower the range's top.
 
 ## What `codegen` prints
 

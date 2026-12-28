@@ -1,6 +1,8 @@
 mod comparison;
 mod constraints;
 mod declared_index;
+mod dto_check;
+mod dto_condition;
 mod effects;
 mod foreign_key;
 mod instances;
@@ -9,10 +11,14 @@ mod query;
 mod refines;
 mod refs;
 mod symbol;
+mod text_format;
+mod value_range;
 
 pub use comparison::*;
 pub use constraints::*;
 pub use declared_index::*;
+pub use dto_check::*;
+pub use dto_condition::*;
 pub use effects::*;
 pub use foreign_key::*;
 pub use instances::*;
@@ -21,6 +27,8 @@ pub use query::*;
 pub use refines::*;
 pub use refs::*;
 pub use symbol::*;
+pub use text_format::*;
+pub use value_range::*;
 
 use slotmap::SlotMap;
 use std::collections::HashSet;
