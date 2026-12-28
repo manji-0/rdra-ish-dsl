@@ -1661,9 +1661,12 @@ states, in about 1 s.
 
 So `verify` takes a cone's system from `safety_cone_for`, `cone_decided` or `property_cone_for`:
 
-1. It reduces the cone, but gives up on an S past `COSTLY` (1,000,000): the units the engine
-   may spend on the set and the partition of S, or, once the cost guard stopped that, the
-   states explicit BFS may explore of S. Each is about a second (`Classified::Costly`).
+1. It reduces the cone, but gives up on an S past `COSTLY` (250,000): the units the engine
+   may spend on the set and the partition of S and, once the cost guard or that limit stopped
+   it, the states explicit BFS may explore of S. Each is about a quarter of a second
+   (`Classified::Costly`). BFS is left out where the engine already counted more states than
+   that. It is not left out for a small S, whose classes serve every cone that reduces by it:
+   insurance-claim-ops has one of 63,984 states that the engine spends the limit on.
 2. On such a stop the engine decides the unreduced cone whole, under its cost guard and
    `WHOLE` (20,000,000 units). It answers everything the cone's run will be asked: the
    findings of the targets, the property, or the lasso search of a liveness property. If it
@@ -1675,9 +1678,9 @@ which the engine spends its units before it closed the set, or compared it with 
 reads, costs too much for all of them. `QuotientCache` keeps that stop for the command, so only
 the first cone pays for it (`QuotientCache::unlearned`).
 
-A cone whose S stays within `COSTLY` prints what it printed. That holds for every sample at
-the default bounds. Both limits count work, and `--work` lowers them, so the choice does not
-depend on the machine. The one exception is a memory stop, which is not cached.
+A cone whose S stays within `COSTLY` prints its reduced count. Of the samples at the default
+bounds, seven cones of microblog-oidc and one_time_token do not. Both limits count work, and
+`--work` lowers them, so the choice does not depend on the machine. The one exception is a memory stop, which is not cached.
 
 The attempt drops its set and keeps its answer. An entity cone's run takes that answer, since
 the attempt decides the cone under the run's own caps and checks (`cone_decided`), and so does
@@ -1686,6 +1689,12 @@ the plain run of a liveness property that holds (`LiveHolds`). A safety cone's r
 cone does not hold. Two runs still decide their cone a second time: an `always`'s, and that of
 a liveness property with a counterexample, whose trace the run finds. A failed attempt costs at most `WHOLE` on top of
 the reduction.
+
+`COSTLY` was 1,000,000 until most of what `verify` spent on several models went to reductions
+that ended there, before the engine decided the unreduced cone in a fraction of the time. The
+gain is flat around the present value: over 27 models, 22 of them not samples, the CPU time
+at 250,000 was 34% lower, and at 100,000 with the same 250,000 states for BFS 41% lower, but
+there more cones lose their reduced count.
 
 Three runs never take this route: one that writes modules (`Caps::cell_budget`), since TLC
 checks the cone BFS explores, one with a deadline or entity views, which the engine does not

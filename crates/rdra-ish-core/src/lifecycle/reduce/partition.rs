@@ -500,7 +500,7 @@ impl Classes {
                     // has no cost stop.
                     Err(symbolic::Fallback::Explicit { crowded, work }) => {
                         clean &= !crowded;
-                        over_work |= work;
+                        over_work |= work.is_some();
                         break 'route;
                     }
                     Err(symbolic::Fallback::Cost) => break 'route,
