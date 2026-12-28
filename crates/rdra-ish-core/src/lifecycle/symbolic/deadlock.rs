@@ -23,14 +23,15 @@ use std::collections::HashMap;
 
 use crate::fasthash::FastMap;
 use crate::lifecycle::diag::StateDiag;
+use crate::lifecycle::explore::BoundSteps;
 use crate::lifecycle::expr::State;
-use crate::lifecycle::findings::{ExitArm, Progress, ValueProgress};
-use crate::lifecycle::narrow::id8;
+use crate::lifecycle::findings::{bound_tests, ExitArm, Progress, ValueProgress};
+use crate::lifecycle::narrow::{id32, id8};
 use crate::lifecycle::reduce::Step;
-use crate::lifecycle::types::{EntId, Value, VarId};
+use crate::lifecycle::types::{ActId, EntId, Value, VarId};
 use crate::lifecycle::TransitionSystem;
 
-use super::learn::Reached;
+use super::learn::{Reached, MOST_BINDINGS};
 use super::mdd::{Mdd, Row, EMPTY, ONE};
 use super::meter::{table_with, Memo, Part, Slot};
 use super::read::{project_rows, Reader, Stop, PRESENT};
@@ -39,6 +40,32 @@ use super::witness::{on_set, reached_from, Search};
 
 #[cfg(any(test, feature = "shadow"))]
 pub(super) mod reference;
+
+/// Rows as a tree by their values in order, equal subtrees shared.
+#[derive(Default)]
+struct RowTree {
+    kids: Vec<Vec<(u8, u32)>>,
+    ids: FastMap<Vec<(u8, u32)>, u32>,
+}
+
+impl RowTree {
+    /// The node of `rows`, which ascend and agree on their first `depth` values.
+    fn of(&mut self, rows: &[&[u8]], depth: usize) -> u32 {
+        let kids: Vec<(u8, u32)> = match depth == rows[0].len() {
+            true => Vec::new(),
+            false => (rows.chunk_by(|a, b| a[depth] == b[depth]))
+                .map(|same| (same[0][depth], self.of(same, depth + 1)))
+                .collect(),
+        };
+        if let Some(&id) = self.ids.get(&kids) {
+            return id;
+        }
+        let id = id32(self.kids.len());
+        self.kids.push(kids.clone());
+        self.ids.insert(kids, id);
+        id
+    }
+}
 
 /// The set operations of the reader, with their memos, on one diagram. The traces of
 /// `witness.rs` use them too.
@@ -54,6 +81,8 @@ pub(super) struct Ops<'a> {
     closed: FastMap<(u32, u32), u32>,
     closed_pre: FastMap<(u32, u32, u32), u32>,
     pre_in: FastMap<(u32, u32, u32), u32>,
+    /// `within`'s, of one call of `with_rows`.
+    within: FastMap<(u32, u32), u32>,
     /// What the memos hold of the engine's meter, as `Part::Memos`.
     slot: Option<Slot>,
 }
@@ -72,6 +101,7 @@ impl<'a> Ops<'a> {
             closed: HashMap::default(),
             closed_pre: HashMap::default(),
             pre_in: HashMap::default(),
+            within: HashMap::default(),
             slot,
         }
     }
@@ -82,7 +112,7 @@ impl<'a> Ops<'a> {
     fn fits(&mut self) -> bool {
         let (a, m, p, s) = (&self.and, &self.minus, &self.pre, &self.select);
         let (q, c, b) = (&self.post, &self.closed, &self.closed_pre);
-        let i = &self.pre_in;
+        let (i, w) = (&self.pre_in, &self.within);
         let room = |len: usize, cap: usize| len < cap;
         if room(a.len(), a.capacity())
             && room(m.len(), m.capacity())
@@ -92,6 +122,7 @@ impl<'a> Ops<'a> {
             && room(c.len(), c.capacity())
             && room(b.len(), b.capacity())
             && room(i.len(), i.capacity())
+            && room(w.len(), w.capacity())
         {
             return !self.m.full;
         }
@@ -102,7 +133,8 @@ impl<'a> Ops<'a> {
             + table_with::<((u32, usize, u8), u32)>(s.len(), s.capacity(), 1)
             + table_with::<((u32, u32), u32)>(c.len(), c.capacity(), 1)
             + table_with::<((u32, u32, u32), u32)>(b.len(), b.capacity(), 1)
-            + table_with::<((u32, u32, u32), u32)>(i.len(), i.capacity(), 1);
+            + table_with::<((u32, u32, u32), u32)>(i.len(), i.capacity(), 1)
+            + table_with::<((u32, u32), u32)>(w.len(), w.capacity(), 1);
         let fits = self.slot.as_mut().is_none_or(|s| s.set(bytes));
         self.m.full |= !fits;
         fits
@@ -183,6 +215,90 @@ impl<'a> Ops<'a> {
         let r = self.m.mk(l, &ch);
         if self.fits() {
             self.select.insert((a, level, value), r);
+        }
+        r
+    }
+
+    /// The rows of `a` that `holds`, a test that reads only `cells`, each a cell of the system
+    /// and where `state` holds it. The other cells of `state` keep what they hold.
+    fn those(
+        &mut self,
+        a: u32,
+        level_of: &[usize],
+        cells: &[(usize, usize)],
+        state: &mut State,
+        mut holds: impl FnMut(&State) -> bool,
+    ) -> Result<u32, Stop> {
+        let own: Vec<usize> = cells.iter().map(|c| c.0).collect();
+        let p = project_rows(self.m, a, level_of, &own)?;
+        let (own, rows) = &*p;
+        let at: Vec<usize> = (own.iter())
+            .map(|c| {
+                cells
+                    .iter()
+                    .find(|x| x.0 == *c)
+                    .expect("a cell of the test")
+                    .1
+            })
+            .collect();
+        let held: Vec<&[u8]> = (rows.iter())
+            .filter(|row| {
+                for (&c, &v) in at.iter().zip(*row) {
+                    state.0[c] = v;
+                }
+                holds(state)
+            })
+            .map(Vec::as_slice)
+            .collect();
+        if held.len() == rows.len() {
+            return Ok(a);
+        }
+        let levels: Vec<usize> = own.iter().map(|&c| level_of[c]).collect();
+        let out = self.with_rows(a, &levels, &held);
+        match self.m.full {
+            true => Err(Stop::Wide),
+            false => Ok(out),
+        }
+    }
+
+    /// The rows of `a` whose values at `levels`, which descend, are one of `rows`, which ascend.
+    fn with_rows(&mut self, a: u32, levels: &[usize], rows: &[&[u8]]) -> u32 {
+        if rows.is_empty() {
+            return EMPTY;
+        }
+        let mut tree = RowTree::default();
+        let root = tree.of(rows, 0);
+        self.within.clear();
+        self.within(a, levels, &tree, root)
+    }
+
+    /// `with_rows` below the first levels, whose values led to node `at` of `tree`.
+    fn within(&mut self, a: u32, levels: &[usize], tree: &RowTree, at: u32) -> u32 {
+        let Some((&level, below)) = levels.split_first() else {
+            return a;
+        };
+        if a == EMPTY || self.m.full {
+            return EMPTY;
+        }
+        if let Some(r) = self.within.get(&(a, at)) {
+            return *r;
+        }
+        let l = self.m.level(a);
+        let mut ch = vec![EMPTY; self.m.dom(l)];
+        if l == level {
+            for &(v, next) in &tree.kids[at as usize] {
+                let k = self.m.kid(a, usize::from(v));
+                ch[usize::from(v)] = self.within(k, below, tree, next);
+            }
+        } else {
+            for (i, c) in ch.iter_mut().enumerate() {
+                let k = self.m.kid(a, i);
+                *c = self.within(k, levels, tree, at);
+            }
+        }
+        let r = self.m.mk(l, &ch);
+        if self.fits() {
+            self.within.insert((a, at), r);
         }
         r
     }
@@ -430,7 +546,7 @@ pub(super) fn deadlocks_at(
                 let (mut any, mut errors) = (EMPTY, EMPTY);
                 for (k, &l) in levels.iter().enumerate() {
                     let set = stuck_set(ops, whole, &moves, l, value.0)?;
-                    let seeds = boundary_set(ts, ops, set, &level_of, &exits, var, id8(k))?;
+                    let seeds = boundary_states(ts, ops, set, &level_of, &exits, (var, id8(k)))?;
                     let permanent = if seeds == EMPTY {
                         set
                     } else {
@@ -492,45 +608,116 @@ fn exit_cells(ts: &TransitionSystem, x: &ExitArm) -> Vec<usize> {
     cells
 }
 
-/// Stuck states with a direct exit at a wider bound (`WideExit`). The added rows are fixed at
-/// base, so the same projection as `stuck_diag` determines whether the exit works.
+/// The most stuck states a bound is tested on at once, not a binding at a time.
+const FEW: u128 = 4096;
+
+/// `boundary_set`'s states, held to `reference::boundary_set` in a test or `shadow` build, with
+/// each bound tested both ways.
+fn boundary_states(
+    ts: &TransitionSystem,
+    ops: &mut Ops,
+    stuck: u32,
+    level_of: &[usize],
+    exits: &[ExitArm],
+    at: (VarId, u8),
+) -> Result<u32, Stop> {
+    let got = boundary_set(ts, ops, stuck, level_of, exits, at, FEW)?;
+    #[cfg(any(test, feature = "shadow"))]
+    reference::check_boundary_set(ts, ops, stuck, level_of, exits, at, got)?;
+    Ok(got)
+}
+
+/// Stuck states with a direct exit at a wider bound (`WideExit`). Each bound is tested on the
+/// rows of the cells its test reads, over the stuck states no earlier test took; past `few` of
+/// them a binding at a time, which reads fewer cells.
 fn boundary_set(
     ts: &TransitionSystem,
     ops: &mut Ops,
     stuck: u32,
     level_of: &[usize],
     exits: &[ExitArm],
-    var: VarId,
-    k: u8,
+    (var, k): (VarId, u8),
+    few: u128,
 ) -> Result<u32, Stop> {
-    let mut seeds = EMPTY;
+    let mut rest = stuck;
     if stuck == EMPTY {
-        return Ok(seeds);
+        return Ok(EMPTY);
     }
-    for x in exits {
-        let Some(boundary) = x.boundary(ts, var) else {
-            continue;
+    let mut state = ts.base_state();
+    for test in bound_tests(ts, exits, var, k) {
+        if rest == EMPTY {
+            break;
+        }
+        // A bound on rows blocks only where some entity the step creates has no free slot.
+        let tested = match test.full() {
+            None => rest,
+            Some(full) => {
+                let mut tested = EMPTY;
+                for cells in full {
+                    // A deleted row's slot is not free either.
+                    let full = cells.fold(rest, |s, c| {
+                        let free = ops.select(s, level_of[c], Value::ABSENT.0);
+                        ops.minus(s, free)
+                    });
+                    tested = ops.m.union(tested, full);
+                }
+                tested
+            }
         };
-        let p = project_rows(ops.m, stuck, level_of, &exit_cells(ts, x))?;
-        let (cells, rows) = &*p;
-        let mut state = ts.base_state();
-        for row in rows {
-            for (&c, &v) in cells.iter().zip(row) {
-                state.0[c] = v;
+        if tested == EMPTY {
+            continue;
+        }
+        let steps = match ops.m.count(tested) {
+            Some(n) if n <= few => None,
+            _ => test.steps(MOST_BINDINGS),
+        };
+        let left = match steps {
+            None => {
+                let cells: Vec<(usize, usize)> = test.cells().iter().map(|&c| (c, c)).collect();
+                let blocked =
+                    ops.those(tested, level_of, &cells, &mut state, |s| test.blocks(s))?;
+                ops.minus(tested, blocked)
             }
-            if boundary(&state, k) {
-                let mut matching = stuck;
-                for (&c, &v) in cells.iter().zip(row) {
-                    matching = ops.select(matching, level_of[c], v);
-                }
-                seeds = ops.m.union(seeds, matching);
-                if ops.m.full {
-                    return Err(Stop::Wide);
-                }
-            }
+            Some(steps) => not_taken(ops, tested, level_of, &steps)?,
+        };
+        let taken = ops.minus(tested, left);
+        rest = ops.minus(rest, taken);
+        if ops.m.full {
+            return Err(Stop::Wide);
         }
     }
-    Ok(seeds)
+    Ok(ops.minus(stuck, rest))
+}
+
+/// The states of `set` where no step of `steps` takes the way out.
+fn not_taken(ops: &mut Ops, set: u32, level_of: &[usize], steps: &BoundSteps) -> Result<u32, Stop> {
+    let mut left = set;
+    let mut state = steps.room.base_state();
+    let firsts: Vec<Option<(ActId, &[u8])>> = match &steps.first {
+        None => vec![None],
+        Some((act, all)) => all.iter().map(|b| Some((*act, b.as_slice()))).collect(),
+    };
+    for first in firsts {
+        let mut from = match first {
+            None => left,
+            Some(at) => {
+                let cells = steps.first_cells(at);
+                ops.those(left, level_of, &cells, &mut state, |s| steps.runs(at, s))?
+            }
+        };
+        for last in &steps.last {
+            if from == EMPTY {
+                break;
+            }
+            let cells = steps.cells(first, last);
+            let taken = ops.those(from, level_of, &cells, &mut state, |s| {
+                steps.takes(first, last, s)
+            })?;
+            from = ops.minus(from, taken);
+            left = ops.minus(left, taken);
+        }
+    }
+    Ok(left)
 }
 
 /// The `Deadlock` of slot `k` of `e` at `value` of `var` at the end of `path`, a path to a

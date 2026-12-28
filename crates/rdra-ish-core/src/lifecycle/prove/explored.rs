@@ -7,8 +7,8 @@
 //! states the miner's runs stored (`mine.rs`: each entity's cone and each rule's, at the run's
 //! bounds and on the twin at one instance, up to `STATE_CAP` states each), which `mine` hands
 //! over, so no cone runs again. It evaluates each formula of K, with the native evaluator, on
-//! the states of one run of each system whose cone holds every var it reads. A state that
-//! breaks one shows the encoding, the solver or the reading of its answers let a false formula
+//! the states of one run of each system whose cone holds every var it reads, once for the
+//! states that agree on those vars. A state that breaks one shows the encoding, the solver or the reading of its answers let a false formula
 //! survive Houdini. It sees only those states: a proof that is wrong past them, in states the
 //! capped runs never reached, passes.
 //!
@@ -22,6 +22,7 @@
 //! evenly allows.
 
 use crate::lifecycle::cone::{Target, VarSet};
+use crate::lifecycle::distinct::Distinct;
 use crate::lifecycle::expr::{Env, StateSlice};
 use crate::lifecycle::types::{EntId, Pred};
 use crate::lifecycle::TransitionSystem;
@@ -29,6 +30,9 @@ use crate::parallel::{in_parallel, jobs};
 
 use super::encode::Formula;
 use super::mine::Reached;
+
+#[cfg(feature = "shadow")]
+mod reference;
 
 /// The most evaluations of a formula of K on a stored state one proof makes. One costs 100 to
 /// 300 ns of CPU on the samples' formulas, so at the cap the check takes 65 to 280 ms on 4
@@ -80,9 +84,8 @@ pub(super) fn kept_faults(
         .collect();
     let ran = in_parallel(work, jobs(), |(r, held)| {
         let run = &reached[r];
-        let sub = &run.system;
         let map = &run.map;
-        let mapped: Vec<(usize, Vec<EntId>, Pred, bool)> = held
+        let mapped: Vec<OnRun> = held
             .iter()
             .map(|&k| {
                 let f = &kept[k].1;
@@ -90,24 +93,22 @@ pub(super) fn kept_faults(
                 (k, binders, map.pred(&f.body), f.all_rows)
             })
             .collect();
+        let (states, breaks) = first_breaks(run, &mapped, limit);
+        #[cfg(feature = "shadow")]
+        reference::check(run, &mapped, limit, (states, &breaks));
         let mut broken: Vec<String> = Vec::new();
         let mut read: Vec<(usize, usize)> = Vec::new();
         let mut evals = 0usize;
-        for (k, binders, body, all_rows) in &mapped {
-            let mut n = 0usize;
-            for s in run.states.iter().take(limit) {
-                n += 1;
-                if let Some(rows) = violation(sub, binders, body, &s, *all_rows) {
-                    broken.push(format!(
-                        "the kept formula `{}` fails on state {} the miner's BFS reached in the cone of {}{}, at rows {rows:?}",
-                        kept[*k].0,
-                        n - 1,
-                        target_name(ts, run.target),
-                        if run.twin { " at one instance per entity" } else { "" },
-                    ));
-                    break;
-                }
+        for ((k, ..), first) in mapped.iter().zip(&breaks) {
+            if let Some((at, rows)) = first {
+                broken.push(format!(
+                    "the kept formula `{}` fails on state {at} the miner's BFS reached in the cone of {}{}, at rows {rows:?}",
+                    kept[*k].0,
+                    target_name(ts, run.target),
+                    if run.twin { " at one instance per entity" } else { "" },
+                ));
             }
+            let n = first.as_ref().map_or(states, |(at, _)| at + 1);
             evals += n;
             read.push((*k, n));
         }
@@ -126,6 +127,63 @@ pub(super) fn kept_faults(
         out.evals += evals;
     }
     out
+}
+
+/// A formula of the kept set by its number there, in the ids of a run's system: its binders,
+/// its body, and whether it is over every row.
+type OnRun = (usize, Vec<EntId>, Pred, bool);
+
+/// The first state read that breaks a formula, by its place in the run, with the rows.
+type Break = Option<(usize, Vec<u8>)>;
+
+/// How many states of `run` were read, `limit` at most, and per formula of `formulas` the first
+/// of them that breaks it, with the rows.
+fn first_breaks(run: &Reached, formulas: &[OnRun], limit: usize) -> (usize, Vec<Break>) {
+    let sub = &run.system;
+    // The formulas that read the same cells, and whether a state shows them new values: a
+    // formula has one answer on all the states that agree there, so it is evaluated on the
+    // first of them.
+    let mut groups: Vec<(VarSet, Vec<usize>)> = Vec::new();
+    for (j, (_, binders, body, all_rows)) in formulas.iter().enumerate() {
+        let mut vars = VarSet::new();
+        sub.pred_reads(body, &mut vars);
+        if !all_rows {
+            vars.extend(binders.iter().map(|e| sub.entity(*e).exists));
+        }
+        match groups.iter_mut().find(|(v, _)| *v == vars) {
+            Some((_, of)) => of.push(j),
+            None => groups.push((vars, vec![j])),
+        }
+    }
+    let mut groups: Vec<(Distinct, Vec<usize>)> = (groups.into_iter())
+        .map(|(vars, of)| {
+            let cells = (vars.iter())
+                .flat_map(|v| {
+                    let at = sub.offset(*v);
+                    at..at + sub.slots_of(&sub.var(*v).kind)
+                })
+                .collect();
+            (Distinct::on(cells), of)
+        })
+        .collect();
+    let mut breaks: Vec<Break> = vec![None; formulas.len()];
+    let mut states = 0;
+    for s in run.states.iter().take(limit) {
+        for (new, of) in &mut groups {
+            if !new.is_new(&s) {
+                continue;
+            }
+            for &j in of.iter() {
+                if breaks[j].is_none() {
+                    let (_, binders, body, all_rows) = &formulas[j];
+                    breaks[j] =
+                        violation(sub, binders, body, &s, *all_rows).map(|rows| (states, rows));
+                }
+            }
+        }
+        states += 1;
+    }
+    (states, breaks)
 }
 
 /// Each formula (by what it `reads`) onto one of `runs` whose cone holds every var it reads,
