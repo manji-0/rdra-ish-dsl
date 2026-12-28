@@ -1069,7 +1069,7 @@ fn print_actions(
             "  {}: {{\n    args: ({}) => [{}],\n    keys: [{}],\n    creates: [{}],\n    clock: {clock},\n    loads: [{}],\n    prepare: async ({}) => {{\n      const r = await m.{prepare}({});\n      return r.ok ? {{ ok: true, value: (m2) => m2.{commit}(r.value) }} : r;\n    }},\n    oneRow: {one_row},\n  }},\n",
             string_literal(&m.action),
             // The slots, where a value depends on them.
-            if domains.iter().any(|d| d.contains(", k)")) { "k" } else { "" },
+            if domains.iter().any(|d| d.contains("$slots(") || d.contains("$id(")) { "k" } else { "" },
             domains.join(", "),
             keys.iter().map(bool::to_string).collect::<Vec<_>>().join(", "),
             creates.join(", "),
