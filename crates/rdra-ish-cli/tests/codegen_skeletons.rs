@@ -969,6 +969,7 @@ const MORE: [&str; 10] = [
     "many",
     "many_events",
     "many_stock",
+    "many_total",
     "helper_names",
     "numbered_ids",
     "value_limits",
@@ -1632,6 +1633,156 @@ func main() {
 "#;
     let run = ["go", "run", "./cmd/stock"];
     many_calls("many_stock", &GO, ("cmd/stock/main.go", main), &run, STOCKS);
+}
+
+/// A total starts at its `@default` of 1 and takes the amount of each line: the call returns the order
+/// as it stores it, and a line that takes the total past the customer's credit of 4 undoes the
+/// whole call. After each call the total returned, the totals stored and the number of lines.
+const TOTALS: &str = "4 [4] 2, WithinCredit [4] 2, 2 [4 2] 3";
+
+#[test]
+fn typescript_a_total_takes_every_line() {
+    let main = r#"import { CustomerId, executePlace } from "./domain.ts";
+import { openDb } from "./svc/db.ts";
+
+const db = openDb();
+const id = CustomerId.parse(1);
+if (!id.ok) throw new Error("no id");
+const parentCustomer = id.value;
+await db.transaction((s) => s.customer.insert({ id: parentCustomer, credit: 4 }));
+const said: string[] = [];
+const place = async (lineAmount: number, more: readonly number[]) => {
+  const r = await executePlace(db, { parentCustomer }, async () => ({
+    ok: true,
+    value: { lineAmount, moreLineRows: more.map((n) => ({ lineAmount: n })) },
+  }));
+  const now = await db.transaction(async (s) => {
+    const [orders, lines] = [await s.order.all(), await s.line.all()];
+    if (!orders.ok || !lines.ok) throw new Error("no rows");
+    return { ok: true, value: `[${orders.value.map((o) => o.total).join(" ")}] ${lines.value.length}` } as const;
+  });
+  const how = r.ok ? r.value.order.total : r.error.kind === "Rejected" ? r.error.condition : r.error.kind;
+  said.push(`${how} ${now.ok ? now.value : ""}`);
+};
+await place(2, [1]);
+await place(2, [2]);
+await place(1, []);
+console.log(said.join(", "));
+"#;
+    let run = ["node", "src/total.ts"];
+    many_calls("many_total", &TS, ("src/total.ts", main), &run, TOTALS);
+}
+
+#[test]
+fn rust_a_total_takes_every_line() {
+    let main = r#"use my_shop::domain::*;
+use my_shop::svc::db::Database;
+
+fn place(db: &mut Database, first: i64, more: &[i64]) -> String {
+    let r = execute_place::<_, PlaceError>(db, 1.into(), |_, _| {
+        Ok(PlaceValues {
+            line_id: None,
+            line_amount: first,
+            order_id: None,
+            more_line_rows: (more.iter())
+                .map(|n| PlaceMoreLineRow {
+                    values: PlaceMoreLineValues { line_id: None, line_amount: *n },
+                })
+                .collect(),
+        })
+    });
+    let how = match r {
+        Ok(placed) => placed.order.total().to_string(),
+        Err(PlaceError::Rejected(r)) => r.condition.to_string(),
+        Err(_) => "another error".to_string(),
+    };
+    let mut tx = db.begin().unwrap();
+    let totals: Vec<String> = (tx.all_order().unwrap().iter()).map(|o| o.total.to_string()).collect();
+    format!("{how} [{}] {}", totals.join(" "), tx.all_line().unwrap().len())
+}
+
+fn main() {
+    let mut db = Database::default();
+    let mut tx = db.begin().unwrap();
+    tx.insert_customer(&Customer { id: 1.into(), credit: 4 }).unwrap();
+    StoreTx::commit(tx).unwrap();
+    let said = [place(&mut db, 2, &[1]), place(&mut db, 2, &[2]), place(&mut db, 1, &[])];
+    println!("{}", said.join(", "));
+}
+"#;
+    let run = ["cargo", "run", "--quiet", "--offline", "--bin", "total"];
+    many_calls(
+        "many_total",
+        &RUST,
+        ("src/bin/total.rs", main),
+        &run,
+        TOTALS,
+    );
+}
+
+#[test]
+fn go_a_total_takes_every_line() {
+    let main = r#"package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"example.com/shop/domain"
+	"example.com/shop/src/svc"
+)
+
+func main() {
+	ctx := context.Background()
+	db := svc.NewDatabase()
+	in := func(body func(s domain.Stores) error) {
+		if err := db.Transaction(ctx, func(_ context.Context, s domain.Stores) error { return body(s) }); err != nil {
+			panic(err)
+		}
+	}
+	in(func(s domain.Stores) error {
+		_, err := s.Customer().Insert(ctx, domain.Customer{Id: 1, Credit: 4})
+		return err
+	})
+	var said []string
+	place := func(first int64, more ...int64) {
+		placed, err := domain.ExecutePlace(ctx, db, 1, func(context.Context, domain.PlaceContext, domain.Stores) (domain.PlaceValues, error) {
+			v := domain.NewPlaceValues(first)
+			for _, n := range more {
+				v.MoreLineRows = append(v.MoreLineRows, domain.PlaceMoreLineRow{Values: domain.NewPlaceMoreLineValues(n)})
+			}
+			return v, nil
+		})
+		var how string
+		var refused *domain.Rejected
+		if errors.As(err, &refused) {
+			how = refused.Condition
+		} else if err != nil {
+			how = err.Error()
+		} else {
+			how = fmt.Sprint(placed.Order.Total())
+		}
+		in(func(s domain.Stores) error {
+			orders, err1 := s.Order().All(ctx)
+			lines, err2 := s.Line().All(ctx)
+			var totals []int64
+			for _, o := range orders {
+				totals = append(totals, o.Total)
+			}
+			said = append(said, fmt.Sprintf("%s %v %d", how, totals, len(lines)))
+			return errors.Join(err1, err2)
+		})
+	}
+	place(2, 1)
+	place(2, 2)
+	place(1)
+	fmt.Println(strings.Join(said, ", "))
+}
+"#;
+    let run = ["go", "run", "./cmd/total"];
+    many_calls("many_total", &GO, ("cmd/total/main.go", main), &run, TOTALS);
 }
 
 /// `value_tests = true` writes a test beside each values function, once: it runs as written up to

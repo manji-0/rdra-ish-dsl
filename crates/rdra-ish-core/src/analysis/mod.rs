@@ -30,7 +30,7 @@ pub use condition::{
 };
 pub(crate) use condition::{body_condition_display, effect_value_display};
 use fk::{
-    check_join_selectors, check_key_column_sets, check_same_columns, resolve_along_links,
+    check_join_selectors, check_key_column_sets, check_peer_columns, resolve_along_links,
     resolve_foreign_keys,
 };
 use instance::register_instance;
@@ -120,7 +120,7 @@ pub fn build_model_layered(
     constraint::check_quantifier_rules(&mut model, &mut diags);
     resolve_along_links(&mut model, &mut diags);
     check_join_selectors(&model, &mut diags);
-    check_same_columns(&model, &mut diags);
+    check_peer_columns(&model, &mut diags);
     per::check(&mut model, &per_sites, &mut diags);
     diags.extend(crate::event_flow::api_route_diagnostics(&model));
     diags.extend(crate::publication::publication_diagnostics(&model));

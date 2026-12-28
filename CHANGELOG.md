@@ -101,6 +101,17 @@
   (`condition`, `label`, `site`) for each. An order from a closed shop and one of an unverified customer were refused
   alike, with no reason. The kind stays `NotEnabled`, so traces and HTTP statuses do not change
   ([The dispatchers](docs/codegen.md#transition-functions-dispatchers-and-contracts)).
+- `.below(col)` and `.above(col)` after `.has`, `.none` or a count in `holds` count the other rows of the entity with a
+  lower or a higher value: `holds(First, Entry.status == waiting).none(Entry.status == waiting).same(queue_id).below(ticket)`
+  lets a call take only the first in its queue. "No other row is lower" had no form. They take an `Int`,
+  `Money`, `Decimal`, `Date` or `DateTime` column, and `check`, `verify`, TLA+, z3 and the generated TypeScript, Rust
+  and Go read them ([Conditions](docs/language-reference.md#conditions)).
+- `sets(PlaceOrder, Order.total == Order.total + OrderLine.amount)` works on an order the use case creates, where
+  `total` has a `@default` to start from. It was the error `OffsetOnCreatedRow`, so an order could not hold the
+  total of its lines. With `creates(PlaceOrder, OrderLine).many()` each line adds its own, a condition such as
+  `Order.total <= Customer.credit` refuses the whole call at the line that passes it, and `executePlaceOrder` returns
+  the order with the last total. `check`, `verify`, TLA+, z3 and the generated TypeScript, Rust and Go read it
+  ([Adding to a column](docs/language-reference.md#adding-to-a-column)).
 - `given(Entity.column)` in a comparison of `holds` is the value the caller gives a column that the use case
   updates: `holds(Higher, given(Listing.price) > Listing.price)`. A condition reads such a row as it was before
   the step, so nothing could limit a price, a quantity or a time given on an update. `check`, `verify`, TLA+ and z3

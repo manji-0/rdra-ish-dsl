@@ -594,3 +594,51 @@ applies_to(Free, Add)
     let open = tree("");
     assert!(broken(&open), "{:?}", open.diags);
 }
+
+/// `.below` and `.above` count the other rows by order and never the row itself: the calls go in
+/// the order of the tickets, whichever entry joined first.
+#[test]
+fn below_and_above_count_the_other_rows_by_order() {
+    let queue = |join: &str, call: &str| {
+        at_verify(&format!(
+            r#"
+entity Queue "q" {{ id: Int @pk  last: Int @default(0) }}
+entity Entry "e" {{
+  id: Int @pk
+  ticket: Int
+  status: Enum(waiting, called) @default(waiting) @end(called)
+}}
+relate(Entry, Queue, N:1)
+usecase Open "o"
+usecase Join "j"
+usecase Call "c"
+creates(Open, Queue)
+creates(Join, Entry)
+chooses(Join, Entry.ticket)
+transitions(Call, Entry.status, waiting -> called)
+updates(Call, Queue)
+sets(Call, Queue.last == Entry.ticket)
+condition Newest "n"
+holds(Newest, Entry){join}
+applies_to(Newest, Join)
+condition First "f"
+holds(First, Entry.status == waiting){call}
+applies_to(First, Call)
+forbidden(Entry, Queue, Entry.status == waiting, Entry.ticket < Queue.last).along(Entry, Queue)
+"#
+        ))
+    };
+    let passed_by = |d: &Derived| {
+        d.diags.iter().any(|x| {
+            matches!(&x.diag, StateDiag::ConstraintViolated { name, .. } if name.starts_with("MultiForbidden"))
+        })
+    };
+    let above = ".none(Entry).same(queue_id).above(ticket)";
+    let below = ".none(Entry.status == waiting).same(queue_id).below(ticket)";
+    let first = queue(above, below);
+    assert!(!passed_by(&first), "{:?}", first.diags);
+    assert!(!never_runs(&first, "Call") && !never_runs(&first, "Join"));
+    let last = below.replace("below", "above");
+    assert!(passed_by(&queue(above, &last)));
+    assert!(passed_by(&queue(&above.replace("above", "below"), below)));
+}

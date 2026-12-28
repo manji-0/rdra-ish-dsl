@@ -566,8 +566,16 @@ fn print_action(
         true => ["stores", "written"],
         false => ["batch.stores", "flushed"],
     };
+    let changed = (a.more.iter()).any(|more| more.total(service).is_some());
+    let (start, returned) = match changed {
+        true => (
+            "    let result = out.value;\n",
+            "{ ok: true, value: result }",
+        ),
+        false => ("", "out"),
+    };
     out.push_str(&format!(
-        "export function {}<E, {refusal} = never>(db: {db}<E>{typed}): Promise<Result<{}, {error} | {refusal}>> {{\n  return $transact(db, {usecase}, async (stores): Promise<Result<{1}, {error} | {refusal}>> => {{\n{keep}    const out = await $prepare{}({over}{pass}{asked});\n    if (!out.ok) {{\n      return out;\n    }}\n    const written = await $commit({over}, {1}.writes(out.value));\n{added}    return {last}.ok ? out : {last};\n  }});\n}}\n\n",
+        "export function {}<E, {refusal} = never>(db: {db}<E>{typed}): Promise<Result<{}, {error} | {refusal}>> {{\n  return $transact(db, {usecase}, async (stores): Promise<Result<{1}, {error} | {refusal}>> => {{\n{keep}    const out = await $prepare{}({over}{pass}{asked});\n    if (!out.ok) {{\n      return out;\n    }}\n    const written = await $commit({over}, {1}.writes(out.value));\n{start}{added}    return {last}.ok ? {returned} : {last};\n  }});\n}}\n\n",
         fn_name(&execute),
         m.write,
         m.name,
@@ -634,11 +642,20 @@ fn more_rows(
         };
         let names = call_args(step);
         let args: Vec<String> = (names.iter().enumerate())
-            .map(|(r, (n, _))| match r == row.at {
-                true => format!("{n}: created.id"),
-                false => format!("{n}: row.{n}"),
+            .map(|(r, (n, _))| match more.of_call(service, r) {
+                _ if r == row.at => format!("{n}: created.id"),
+                Some(own) => format!("{n}: args.{}", call_args(a)[own].0),
+                None => format!("{n}: row.{n}"),
             })
             .collect();
+        let total = more.total(service).map(|total| {
+            let (_, from) = total.from[0];
+            format!(
+                "        result = {{ ...result, {}: next.value.{from} }};\n",
+                total.field
+            )
+        });
+        let total = total.unwrap_or_default();
         let given = if step.open() {
             ", async () => ({ ok: true, value: row })"
         } else {
@@ -666,7 +683,7 @@ fn more_rows(
             ));
         }
         added.push_str(&format!(
-            "    for (const created of {write}.writes(out.value).rows) {{\n      if (created.kind !== \"put\" || created.entity !== {parent} || created.expected.kind !== \"absent\") {{\n        continue;\n      }}\n      for (const row of ${list}) {{\n        const next = await $prepare{step}(batch.stores{by}, {{ {args} }}{given});\n        if (!next.ok) {{\n          return next;\n        }}\n        const stored = await $commit(batch.stores, {next_write}.writes(next.value));\n        if (!stored.ok) {{\n          return stored;\n        }}\n      }}\n    }}\n",
+            "    for (const created of {write}.writes(out.value).rows) {{\n      if (created.kind !== \"put\" || created.entity !== {parent} || created.expected.kind !== \"absent\") {{\n        continue;\n      }}\n      for (const row of ${list}) {{\n        const next = await $prepare{step}(batch.stores{by}, {{ {args} }}{given});\n        if (!next.ok) {{\n          return next;\n        }}\n        const stored = await $commit(batch.stores, {next_write}.writes(next.value));\n        if (!stored.ok) {{\n          return stored;\n        }}\n{total}      }}\n    }}\n",
             write = a.method.write,
             parent = string_literal(&row.parent),
             step = step.method.name,

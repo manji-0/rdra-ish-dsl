@@ -646,6 +646,11 @@ own (`placeOrderMoreOrderLine`) and a method on the conformance port, which the 
 no `execute` of its own. That function reads no event or run mark of the parent: no other call can
 raise or start one before the call that creates the parent commits.
 
+With `sets(PlaceOrder, Order.total == Order.total + OrderLine.amount)` the order that
+`executePlaceOrder` returns, and the one it stores, holds the total of all the lines. The first one adds to the
+column's `@default` and each further one to the total so far. Where the use case can create the order in one of
+several state types, the order returned is as the first line leaves it, and the stored one has the total.
+
 The number of SQL statements does not grow with the lines. `executePlaceOrder` keeps the rows the call
 reads and writes in memory, runs the function of each line over them, and stores what changed at the end:
 one `INSERT` or `UPDATE` for each table. The rows the further lines name, such as their products, are

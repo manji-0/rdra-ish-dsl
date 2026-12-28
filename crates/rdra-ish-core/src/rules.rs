@@ -6,7 +6,8 @@ use crate::analysis::{body_condition_display, condition_body_display, effect_val
 use crate::location::LocatedSpan;
 use crate::model::{
     values_display, CmpRhs, ComparisonProp, CrossConstraintScope, CrossEntityCondition,
-    EffectValue, EntityCondition, EntityKey, NodeRef, QuantifierKind, RelKind, SemanticModel,
+    EffectValue, EntityCondition, EntityKey, NodeRef, PeerCmp, PeerColumn, QuantifierKind, RelKind,
+    SemanticModel,
 };
 use rdra_ish_syntax::ast::Kind;
 
@@ -71,12 +72,20 @@ pub fn by_display(by: &[String]) -> String {
     by.iter().map(|role| format!(".role({role})")).collect()
 }
 
-/// `.same(a, b)` after a quantifier, empty without columns.
-pub fn same_display(columns: &[String]) -> String {
-    if columns.is_empty() {
-        return String::new();
+/// `.same(a, b).below(c)` after a quantifier, empty without columns.
+pub fn peers_display(peers: &[PeerColumn]) -> String {
+    let same: Vec<&str> = (peers.iter())
+        .filter(|p| p.cmp == PeerCmp::Same)
+        .map(|p| p.column.as_str())
+        .collect();
+    let mut text = match same.as_slice() {
+        [] => String::new(),
+        columns => format!(".same({})", columns.join(", ")),
+    };
+    for p in peers.iter().filter(|p| p.cmp != PeerCmp::Same) {
+        text.push_str(&format!(".{}({})", p.cmp.method(), p.column));
     }
-    format!(".same({})", columns.join(", "))
+    text
 }
 
 /// `.along(A, B).role(r)` for a statement's path with its hop selectors, empty without one.

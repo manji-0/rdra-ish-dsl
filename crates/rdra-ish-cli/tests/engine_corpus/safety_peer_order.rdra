@@ -1,0 +1,42 @@
+// trap: `.below(col)` and `.above(col)` count the other rows of one entity by order, the row itself
+// left out. Join takes a ticket that no other entry of the queue is above, and Call takes a waiting
+// entry with no lower one waiting, so no entry waits behind the last ticket called. Read the other
+// way round, or without `.same`, Call would pass one by. The order is strict: of two entries with
+// one ticket either can be called, and the other then waits at the last ticket. The proof needs to
+// know that some entry of the queue holds its last ticket, which the `invariant` states.
+// flags: --int-range-max 3
+// expect MultiForbidden_Entry_0: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+// expect MultiForbidden_Entry_1: native=counterexample tlc=counterexample z3=refuted bfs=ok,counterexample,counterexample
+// expect Quantifier_Queue_0: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+entity Queue "Queue" {
+  id: Int @pk
+  last: Int @default(0)
+}
+entity Entry "Entry" {
+  id: Int @pk
+  ticket: Int
+  status: Enum(waiting, called) @default(waiting) @end(called)
+}
+relate(Entry, Queue, N:1)
+
+usecase Open "Open"
+usecase Join "Join"
+usecase Call "Call the first"
+
+creates(Open, Queue)
+creates(Join, Entry)
+chooses(Join, Entry.ticket)
+transitions(Call, Entry.status, waiting -> called)
+sets(Call, Queue.last == Entry.ticket)
+updates(Call, Queue)
+
+condition Newest "No ticket of the queue is above it"
+holds(Newest, Entry).none(Entry).same(queue_id).above(ticket)
+applies_to(Newest, Join)
+condition First "Nobody waits with a lower ticket"
+holds(First, Entry.status == waiting).none(Entry.status == waiting).same(queue_id).below(ticket)
+applies_to(First, Call)
+
+invariant(Queue).when(Queue.last > 0).has(Entry.ticket == Queue.last)
+forbidden(Entry, Queue, Entry.status == waiting, Entry.ticket < Queue.last).along(Entry, Queue)
+forbidden(Entry, Queue, Entry.status == waiting, Entry.ticket == Queue.last, Queue.last > 0).along(Entry, Queue)

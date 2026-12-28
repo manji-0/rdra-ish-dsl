@@ -1,0 +1,38 @@
+// Conditions with `.below(..)`: a row that is updated and must not find itself (Entry), and a
+// nullable number under no key (Slot).
+entity Queue "Queue" {
+  id: Int @pk
+}
+
+entity Entry "Entry" {
+  id: Int @pk
+  ticket: Int
+  status: Enum(waiting, called) @default(waiting)
+}
+
+entity Slot "Slot" {
+  id: Int @pk
+  rank: Int @null
+  used: Bool @default(false)
+}
+
+relate(Entry, Queue, N:1)
+usecase OpenQueue "Open"
+usecase Join "Join"
+usecase Call "Call the first"
+usecase AddSlot "Add a slot"
+usecase UseSlot "Use the lowest"
+creates(OpenQueue, Queue)
+creates(Join, Entry)
+chooses(Join, Entry.ticket)
+transitions(Call, Entry.status, waiting -> called)
+condition First "nobody waits with a lower ticket"
+holds(First, Entry.status == waiting).none(Entry.status == waiting).same(queue_id).below(ticket)
+applies_to(First, Call)
+creates(AddSlot, Slot)
+chooses(AddSlot, Slot.rank)
+updates(UseSlot, Slot)
+sets(UseSlot, Slot.used == true)
+condition Lowest "no free slot is lower"
+holds(Lowest, Slot.used == false).none(Slot.used == false).below(rank)
+applies_to(Lowest, UseSlot)

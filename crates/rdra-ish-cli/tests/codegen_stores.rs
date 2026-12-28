@@ -37,6 +37,7 @@ const MODELS: [&str; 24] = [
     "three_steps",
     "many",
     "many_events",
+    "many_total",
     "races",
     "decimals",
     "store_names",

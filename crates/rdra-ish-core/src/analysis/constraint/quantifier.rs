@@ -262,7 +262,7 @@ fn related_quantifier(
         related,
         conditions: related_conditions,
         by,
-        same: Vec::new(),
+        peers: Vec::new(),
         site: Some(ctx.locate(cc.span.clone())),
     })
 }

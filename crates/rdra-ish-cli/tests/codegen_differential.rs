@@ -1907,6 +1907,8 @@ fn printed_code_compares_keys() {
     agree_on(vec![
         "crates/rdra-ish-cli/tests/fixtures/codegen/compare_keys".to_string(),
         "crates/rdra-ish-cli/tests/fixtures/codegen/same_columns".to_string(),
+        "crates/rdra-ish-cli/tests/fixtures/codegen/peer_order".to_string(),
+        "crates/rdra-ish-cli/tests/fixtures/codegen/peer_amount".to_string(),
     ]);
 }
 
@@ -1937,12 +1939,14 @@ fn printed_code_agrees_on_the_use_case_vocabulary() {
 /// (tests/fixtures/codegen/offsets.rdra). Additions of another row's column,
 /// `sets(UC, E.col == E.col - F.n)`: the amount is a value the caller gives a created row, for
 /// each row of a call with several, or one a loaded row holds
-/// (tests/fixtures/codegen/many_stock.rdra).
+/// (tests/fixtures/codegen/many_stock.rdra). Additions to a column of a row the call creates, from
+/// its `@default` up (tests/fixtures/codegen/many_total.rdra).
 #[test]
 fn printed_code_adds_to_a_column() {
     agree_on(vec![
         "crates/rdra-ish-cli/tests/fixtures/codegen/offsets.rdra".to_string(),
         "crates/rdra-ish-cli/tests/fixtures/codegen/many_stock.rdra".to_string(),
+        "crates/rdra-ish-cli/tests/fixtures/codegen/many_total.rdra".to_string(),
     ]);
 }
 

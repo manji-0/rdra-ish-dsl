@@ -1785,13 +1785,13 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
                                 Amount::Number(n) => n.to_string(),
                                 Amount::Written { .. } => unreachable!("lowering resolves it"),
                             };
-                            let op = if *minus { '-' } else { '+' };
-                            rewrap(
-                                format!("{} {op} {}", by(base), by(amount)),
-                                false,
-                                false,
-                                target.wrapped,
-                            )
+                            let v = super::ir::sum_text(
+                                &by(base),
+                                &by(amount),
+                                *minus,
+                                super::Lang::Go,
+                            );
+                            rewrap(v, false, false, target.wrapped)
                         }
                         Assigned::ParentId {
                             row: r,
@@ -1981,6 +1981,7 @@ fn print_local(
             Operand::Field { row, field } => (acc(*row, field), field.wrapped),
             Operand::Input { input: i, .. } | Operand::Choice { input: i, .. } => input(*i),
             Operand::Local { name, .. } => (local(name), false),
+            Operand::Sum { .. } => unreachable!("a local reads a sum by its parts"),
             Operand::Number { n, .. } if whole => return n.to_string(),
             Operand::Number { n, .. } => return format!("\"{n}\""),
         };
@@ -2256,6 +2257,22 @@ fn expr(
                     Operand::Input { input: i, .. } | Operand::Choice { input: i, .. } => input(*i),
                     Operand::Number { n, .. } => (n.to_string(), false),
                     Operand::Local { name, .. } => (local(name), false),
+                    Operand::Sum {
+                        base,
+                        amount,
+                        minus,
+                    } => {
+                        let by = |a: &Amount| match a {
+                            Amount::Field { row, field } => read(*row, field),
+                            Amount::Input(i) => given(*i),
+                            Amount::Number(n) => n.to_string(),
+                            Amount::Written { .. } => unreachable!("lowering resolves it"),
+                        };
+                        let sum =
+                            super::ir::sum_text(&by(base), &by(amount), *minus, super::Lang::Go);
+                        // gofmt binds it tighter than the comparison.
+                        (sum.replace(' ', ""), false)
+                    }
                 };
                 let read = if o.nullable() {
                     deref(&at, wrapped)
@@ -2304,7 +2321,7 @@ fn expr(
             let (at, wrapped) = match of {
                 Operand::Field { row: r, field } => (acc(*r, field), field.wrapped),
                 Operand::Input { input: i, .. } | Operand::Choice { input: i, .. } => input(*i),
-                Operand::Number { .. } | Operand::Local { .. } => {
+                Operand::Number { .. } | Operand::Local { .. } | Operand::Sum { .. } => {
                     unreachable!("a condition is on a column's value")
                 }
             };

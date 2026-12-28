@@ -288,6 +288,14 @@ impl<'a> Rows<'a> {
                     }
                     Operand::Input { input, .. } => self.given_number(*input),
                     Operand::Number { n, .. } => Some(Some(*n)),
+                    Operand::Sum {
+                        base,
+                        amount,
+                        minus,
+                    } => {
+                        let (base, by) = (self.side(base)?, self.side(amount)?);
+                        Some(Some(if *minus { base - by } else { base + by }))
+                    }
                     Operand::Choice { .. } | Operand::Local { .. } => None,
                 };
                 match (number(left)?, number(right)?) {
@@ -313,7 +321,9 @@ impl<'a> Rows<'a> {
                     Given::Bool(_) => return None,
                 },
                 Operand::Number { n, .. } => column.limit.takes(&n.to_string()),
-                Operand::Choice { .. } | Operand::Local { .. } => return None,
+                Operand::Choice { .. } | Operand::Local { .. } | Operand::Sum { .. } => {
+                    return None
+                }
             },
             Expr::SumTaken { base, add, column } => {
                 let by = match add {

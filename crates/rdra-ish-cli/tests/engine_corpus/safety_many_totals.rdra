@@ -1,0 +1,47 @@
+// trap: a value of each `.many()` row is added to a column of the row the same call creates. An
+// order starts at its `@default` of 1 and takes the amount of each line, so a total of 3 needs two
+// lines of the one amount there is, and no order is left at 1. The credit of the customer limits
+// the last total and not only the first. An invoice copies the total after the whole call: one made
+// between two lines would keep less than the order ends with.
+// flags: --int-range-max 4
+// expect Forbidden_Order_0: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+// expect Forbidden_Order_1: native=counterexample tlc=counterexample z3=refuted bfs=ok,counterexample,counterexample
+// expect MultiForbidden_Order_0: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+// expect MultiForbidden_Invoice_1: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+entity Customer "C" {
+  id: Int @pk
+  credit: Int @default(0)
+}
+entity Order "O" {
+  id: Int @pk
+  total: Int @default(1)
+}
+entity Line "L" {
+  id: Int @pk
+  amount: Int
+}
+entity Invoice "I" {
+  id: Int @pk
+  total: Int
+}
+relate(Order, Customer, N:1)
+relate(Line, Order, N:1)
+relate(Invoice, Order, N:1)
+usecase Join "join"
+usecase Place "place"
+usecase Bill "bill"
+creates(Join, Customer)
+chooses(Join, Customer.credit)
+creates(Place, Order)
+creates(Place, Line).many()
+sets(Place, Line.amount == 1)
+sets(Place, Order.total == Order.total + Line.amount)
+condition WithinCredit "within the credit"
+holds(WithinCredit, Order.total <= Customer.credit)
+applies_to(WithinCredit, Place)
+creates(Bill, Invoice)
+sets(Bill, Invoice.total == Order.total)
+forbidden(Order, total == 1)
+forbidden(Order, total == 3)
+forbidden(Order, Customer, Order.total > Customer.credit).along(Order, Customer)
+forbidden(Invoice, Order, Invoice.total != Order.total).along(Invoice, Order)
