@@ -18,20 +18,6 @@ use super::constraint::{
 use super::predicate_process::predicate_arg_display;
 use super::qref_util::qref_display;
 
-fn body_columns(condition: &CrossEntityCondition) -> Vec<&QualifiedModelColumnRef> {
-    match condition {
-        CrossEntityCondition::Equals { column, .. } => vec![column],
-        CrossEntityCondition::Mark { .. } | CrossEntityCondition::Row { .. } => Vec::new(),
-        CrossEntityCondition::Comparison(prop) => {
-            let mut columns = vec![&prop.lhs];
-            if let CrossCmpRhs::Column(rhs) = &prop.rhs {
-                columns.push(rhs);
-            }
-            columns
-        }
-    }
-}
-
 /// The variation and state-model links of `ck`, in first-mention order without duplicates.
 ///
 /// With a `holds` body, every operand column typed by a variation yields `Variation` and every
@@ -51,7 +37,10 @@ pub fn condition_edges(model: &SemanticModel, ck: ConditionKey) -> Vec<CombinesT
     };
     match &condition.body {
         Some(body) => {
-            for operand in body.read_conditions().flat_map(body_columns) {
+            for operand in body
+                .read_conditions()
+                .flat_map(CrossEntityCondition::columns)
+            {
                 let Some(entity) = model.entities.get(operand.entity) else {
                     continue;
                 };
@@ -126,7 +115,7 @@ pub(crate) fn effect_value_display(
 }
 
 fn column_display(model: &SemanticModel, column: &QualifiedModelColumnRef) -> std::string::String {
-    format!("{}.{}", model.entities[column.entity].id, column.column)
+    column.display(model)
 }
 
 pub(crate) fn body_condition_display(
@@ -569,6 +558,49 @@ pub(crate) fn check_choices(model: &SemanticModel, diags: &mut Vec<Diagnostic>) 
                 },
                 is_warning: false,
                 location: choice.site.clone(),
+            });
+        }
+    }
+}
+
+/// After every predicate is processed: each use case that a condition with `given(E.col)`
+/// guards takes the value, by a `chooses` of the column or by creating the row.
+pub(crate) fn check_givens(model: &SemanticModel, diags: &mut Vec<Diagnostic>) {
+    let whole = (applied_bodies(model).into_iter()).map(|b| (b.cond, b.usecase));
+    let writes = model
+        .relations
+        .iter()
+        .filter_map(|r| match (&r.kind, &r.from, &r.to) {
+            (RelKind::Guards, NodeRef::Condition(ck), NodeRef::UseCase(uc)) => Some((*ck, *uc)),
+            _ => None,
+        });
+    let mut seen = Vec::new();
+    for (ck, uc) in whole.chain(writes) {
+        let condition = &model.conditions[ck];
+        let Some(body) = condition
+            .body
+            .as_ref()
+            .filter(|_| !seen.contains(&(ck, uc)))
+        else {
+            continue;
+        };
+        seen.push((ck, uc));
+        let columns = body.conds.iter().flat_map(CrossEntityCondition::columns);
+        for column in columns.filter(|c| c.given) {
+            let chosen = (model.column_choices.iter())
+                .any(|c| (c.origin, c.entity, &c.column) == (uc, column.entity, &column.column));
+            if chosen || model.creators(column.entity).contains(&uc) {
+                continue;
+            }
+            diags.push(Diagnostic {
+                error: RdraError::GivenNotTaken {
+                    condition: condition.id.clone(),
+                    usecase: model.use_cases[uc].id.clone(),
+                    entity: model.entities[column.entity].id.clone(),
+                    col: column.column.clone(),
+                },
+                is_warning: false,
+                location: body.site.clone(),
             });
         }
     }

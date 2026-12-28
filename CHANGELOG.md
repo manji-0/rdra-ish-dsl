@@ -88,6 +88,11 @@
   (`condition`, `label`, `site`) for each. An order from a closed shop and one of an unverified customer were refused
   alike, with no reason. The kind stays `NotEnabled`, so traces and HTTP statuses do not change
   ([The dispatchers](docs/codegen.md#transition-functions-dispatchers-and-contracts)).
+- `given(Entity.column)` in a comparison of `holds` is the value the caller gives a column that the use case
+  updates: `holds(Higher, given(Listing.price) > Listing.price)`. A condition reads such a row as it was before
+  the step, so nothing could limit a price, a quantity or a time given on an update. `check`, `verify`, TLA+ and z3
+  read it, and the generated TypeScript, Rust and Go return `Rejected` for a value outside
+  ([The value a caller gives](docs/language-reference.md#the-value-a-caller-gives-given)).
 - The `rdra-ish-review` skill can have a second agent try to refute the findings that no command
   printed, by running a copy of the model. It does so when the user asks, or when a wrong rule would
   cost money, open access, or expose or lose personal data.
@@ -286,6 +291,8 @@
 
 ### Fixed
 
+- `codegen` prints a function for a use case whose condition compares two `Enum`, variation or `Bool` columns
+  (`Order.channel == Customer.channel`). It listed the use case under "Use cases with no function".
 - A page after a row (`.page(cursor)`) reads a range of the index at any depth where the first column of
   the sort can be null, or the sort runs both ways. It read every row before the page: 28,302 buffers near
   the end of a million rows, against 12 to 27 now.

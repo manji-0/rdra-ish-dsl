@@ -1490,6 +1490,66 @@ fn an_offset_outside_sets_is_an_error() {
 }
 
 #[test]
+fn given_reads_the_value_a_caller_gives_and_given_stays_a_name() {
+    let src =
+        "holds(C, given(E.n) > E.n, E.m <= given(E.n), given(E.k) == a, given(E.k) in (a, b))\n";
+    let (ast, errors) = parse(src);
+    assert!(errors.is_empty(), "{errors:?}");
+    let Some(Item::Predicate(call)) = ast.items.first() else {
+        panic!("expected a predicate");
+    };
+    let given = |o: &Operand| match o {
+        Operand::Given(q) => Some(q.column.clone()),
+        _ => None,
+    };
+    let sides: Vec<_> = (call.args.iter())
+        .filter_map(|arg| match arg {
+            PredicateArg::Expr(Expr::Cmp(c)) => Some((given(&c.lhs), given(&c.rhs))),
+            _ => None,
+        })
+        .collect();
+    let named = |s: &str| Some(s.to_string());
+    assert_eq!(
+        sides,
+        [
+            (named("n"), None),
+            (None, named("n")),
+            (named("k"), None),
+            (named("k"), None)
+        ]
+    );
+    assert_eq!(crate::format::format_source(src).unwrap(), src);
+    for (src, lhs) in [
+        ("forbidden(E, given > 3)", "given"),
+        ("forbidden(E, given in (1, 2))", "given"),
+    ] {
+        assert_eq!(first_cmp(src).lhs, Operand::Column(lhs.into()));
+    }
+}
+
+#[test]
+fn a_given_outside_a_holds_comparison_is_an_error() {
+    for src in [
+        "forbidden(E, given(E.n) > 1)",
+        "required(E, n == given(E.n))",
+        "sets(U, E.n == given(E.m))",
+        "holds(C, E.n == 1).has(given(F.n) == 2)",
+        "invariant(E).when(given(E.n) == 1).then(x == y)",
+        "property P always(not given(E.n) == 1)",
+        "property P eventually(E.n == 2).global(given(E.n) == 1)",
+        "property P unchanged(given(E.n))",
+        "entity E \"E\" { id: Int @pk  n: Int @check(given(E.n) > 1) }",
+    ] {
+        let (_, errors) = parse(src);
+        assert_eq!(errors.len(), 1, "{src}: {errors:?}");
+        assert!(
+            format!("{:?}", errors[0]).contains("only read in a comparison of `holds"),
+            "{src}: {errors:?}"
+        );
+    }
+}
+
+#[test]
 fn set_membership_reads_in_logical_expressions() {
     let ast = parse_ok("property P always(not E.status in (a) or E.status not in (b, c))");
     let Some(Item::Property(prop)) = ast.items.first() else {

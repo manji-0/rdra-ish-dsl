@@ -9,8 +9,8 @@ use crate::lifecycle::build::Builder;
 use crate::lifecycle::diag::StateDiag;
 use crate::lifecycle::types::{At, Guard, GuardWhy, ModelRef, Param, ParamRole, Pred, Site};
 use crate::model::{
-    along_hops, ApiKey, ConditionKey, CrossConstraintScope, EntityKey, FkId, HoldsBody, Join,
-    QuantifierKind, RelatedQuantifier, UseCaseKey,
+    along_hops, ApiKey, ConditionKey, CrossConstraintScope, CrossEntityCondition, EntityKey, FkId,
+    HoldsBody, Join, QualifiedModelColumnRef, QuantifierKind, RelatedQuantifier, UseCaseKey,
 };
 use crate::tx::{UcWrite, WriteKind};
 
@@ -148,6 +148,22 @@ impl<'m> Builder<'m> {
         }
     }
 
+    /// The first `given(E.col)` of `body` on an entity of which `params` writes no row: another
+    /// transaction of the use case takes the value.
+    fn unwritten_given<'b>(
+        &self,
+        body: &'b HoldsBody,
+        params: &[Param],
+    ) -> Option<&'b QualifiedModelColumnRef> {
+        let written = |ek: EntityKey| {
+            let mut rows = params.iter().filter(|p| p.role.is_written());
+            rows.any(|p| self.ts.entities[p.entity.index()].key == ek)
+        };
+        (body.conds.iter())
+            .flat_map(CrossEntityCondition::columns)
+            .find(|c| c.given && !written(c.entity))
+    }
+
     /// The `holds` body of `ck` over an action's params, as [`Self::condition_guards`] reads it.
     /// With `.along(..)`, the path's keys join its rows and only the hops link: a path entity
     /// the action does not bind is a witness, or, when a `.has`/`.none` counts it and the body
@@ -188,6 +204,16 @@ impl<'m> Builder<'m> {
                 | ParamRole::Triggered => At::Param(i),
             };
             binding.push((ek, at));
+        }
+        if let Some(given) = self.unwritten_given(body, params) {
+            let entity = &model.entities[given.entity].id;
+            let diag = StateDiag::UnsupportedComparison {
+                comparison: given.display(model),
+                reason: format!("the transaction of {} that checks {} does not write {entity}, so the caller gives it no value of {entity}; apply the condition to the API of the transaction that does", model.use_cases[uc].id, model.conditions[ck].id),
+                site: body_site,
+            };
+            self.diag(vec![given.entity], diag);
+            return Pred::False;
         }
         let read: Vec<EntityKey> = body.conds.iter().flat_map(cond_entities).collect();
         let (path, keys, branches): (&[EntityKey], &[Option<FkId>], usize) = match &body.along {
