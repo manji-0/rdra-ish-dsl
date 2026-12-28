@@ -2226,7 +2226,8 @@ sample's script loads into SQLite and PostgreSQL 16.
   `@generated(uuid)` and `@default(uuid())` are `DEFAULT gen_random_uuid()::text` in PostgreSQL.
   What a dialect cannot compute (a UUID in SQLite, a ULID, `@on_update(now())`) is a comment.
 - **Columns.** No `@null` is `NOT NULL`, except on a `@derived` column whose expression is null where
-  a column it reads is. `@default(v)` is `DEFAULT v`. `@derived` is `GENERATED ALWAYS AS (...)` (`STORED` in PostgreSQL, `VIRTUAL` in SQLite), and SQLite rounds a calculated amount
+  a column it reads is. `@default(v)` is `DEFAULT v`. `@derived` is `GENERATED ALWAYS AS (...)`
+  (`STORED` in PostgreSQL, `VIRTUAL` in SQLite), and SQLite rounds a calculated amount
   to the scale of its column, or to 8 digits. `@label`, `@soft_delete`,
   `@history`, `@tenant`, `@personal`, `@secret`, and `@derived` are comments.
 - **Indexes.** `@index` / `@index(a, b)` is `CREATE INDEX "<Entity>_<columns>_idx"`. Each
