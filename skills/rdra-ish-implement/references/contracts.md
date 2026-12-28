@@ -153,7 +153,8 @@ checked range is an error. On a column with a `@range` a key can only lower the 
 - A condition that compares a `Date` or `DateTime` column with `now` makes the function and its
   contract take the current time, `now`. Read the clock once per call, in the caller, and pass
   it. A `snapshot` returns a `DateTime` as the traces write it, in UTC with seconds and `Z`.
-- `<UseCase>Error` is `NotEnabled` (the use case does not run from these states),
+- `<UseCase>Error` is `NotEnabled` (the use case does not run from these states; its `conditions`
+  name the conditions a row's state breaks, to tell a user why),
   `NotFound` (a row the call names does not exist), `Rejected` (a condition applied to it
   fails), `InvalidArgument` (a row breaks what the model keeps), or `StoreFailed` (the store
   failed; it carries the store's error as its cause). Every use case has `NotFound` and
@@ -476,7 +477,8 @@ jq -r .model_hash contract.json
    `scope=event:EvPaymentAuthorized`.
 4. Join `screens.json` to the contract by use case id: an action's `usecase_id` is a
    `usecases[].id` of the contract. A `state_mismatch` blocker is a call the contract refuses
-   with `NotEnabled`, and a `condition_failed` blocker one it refuses with `Rejected`.
+   with `NotEnabled`, and a `condition_failed` blocker one it refuses with `Rejected`, or with a
+   `NotEnabled` that names the condition where the state of a row breaks it.
 
 The `.mmd` file carries no model hash. Make it in the same step as `verify.json`, so it
 reads the model the hash names. `jq` is a JSON tool outside rdra-ish.

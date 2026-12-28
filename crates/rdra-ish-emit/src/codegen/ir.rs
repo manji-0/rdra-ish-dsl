@@ -440,6 +440,8 @@ pub struct FnDecl {
     pub checks: Vec<ArgCheck>,
     /// The use case's condition guards: a failure returns `Rejected`.
     pub conditions: Vec<CondGuard>,
+    /// The conditions a state of a row breaks: the same for every function of the action.
+    pub state_conditions: Vec<StateCondition>,
     /// The numbers it calculates once the conditions hold, each after those it reads.
     pub locals: Vec<Local>,
     pub outputs: Vec<RowOut>,
@@ -675,6 +677,18 @@ pub struct CondGuard {
     pub label: String,
     pub expr: Expr,
     pub site: Option<String>,
+}
+
+/// A condition of the use case that the state of one row can break by itself. No function takes
+/// rows in such a state, so the dispatcher names the condition beside its `NotEnabled`.
+#[derive(Clone, Debug)]
+pub struct StateCondition {
+    pub id: String,
+    pub label: String,
+    pub site: Option<String>,
+    /// The states it fails in, whatever else holds: `(row, state)`, the row as the function
+    /// numbers it and the state's declared value.
+    pub fails: Vec<(usize, String)>,
 }
 
 /// A condition body read on the function's rows. Atoms whose value the source state fixes
@@ -1928,6 +1942,8 @@ pub struct DispatchDecl {
     /// Every input any of the functions takes, by name.
     pub inputs: Vec<FnInput>,
     pub cases: Vec<DispatchCase>,
+    /// The conditions a state of a row breaks, which a `NotEnabled` names.
+    pub unmet: Vec<UnmetDecl>,
     /// Whether some case can be rejected by a condition.
     pub rejects: bool,
 }
@@ -2349,6 +2365,16 @@ impl PortMethod {
             .chain(self.inputs.iter().map(PortArg::Input))
             .chain(self.choices.iter().map(PortArg::Choice))
     }
+}
+
+/// A condition of the use case, and the states of the dispatcher's rows it fails in.
+#[derive(Clone, Debug)]
+pub struct UnmetDecl {
+    pub id: String,
+    pub label: String,
+    pub site: Option<String>,
+    /// `(row, value of the row's state tag)`: any of them breaks the condition.
+    pub states: Vec<(usize, EnumValue)>,
 }
 
 #[derive(Clone, Debug)]

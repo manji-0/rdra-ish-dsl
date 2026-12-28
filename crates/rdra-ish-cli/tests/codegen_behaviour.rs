@@ -31,12 +31,16 @@ fn generate(lang: &str, out: &Path) {
 }
 
 fn generate_with(lang: &str, out: &Path, extra: &[&str]) {
+    generate_model("order.rdra", lang, out, extra);
+}
+
+fn generate_model(model: &str, lang: &str, out: &Path, extra: &[&str]) {
     let output = Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
         .args(["codegen", "--lang", lang])
         .args(extra)
         .arg("-o")
         .arg(out)
-        .arg(fixture().join("order.rdra"))
+        .arg(fixture().join(model))
         .output()
         .expect("runs rdra-ish");
     assert!(
@@ -813,4 +817,134 @@ fn main() {
     );
     let out = run(&mut Command::new(&bin), "rust overflow driver");
     assert_eq!(out.trim(), "ok");
+}
+
+/// What `Place` of `state_conditions.rdra` is refused with, by the states of its two parents:
+/// the labels of the conditions those states break.
+const UNMET: &str = "closed unverified: The shop is open, The customer is verified
+closed active: The shop is open
+open unverified: The customer is verified
+";
+
+#[test]
+fn rust_not_enabled_names_the_conditions_the_states_break() {
+    let dir = scratch("rust-unmet");
+    generate_model("state_conditions.rdra", "rust", &dir.join("domain.rs"), &[]);
+    let main = r#"#![allow(dead_code)]
+mod domain;
+use domain::*;
+fn main() {
+    for (shop, customer) in [("closed", "unverified"), ("closed", "active"), ("open", "unverified")] {
+        let s = Shop::from_row(ShopRow { id: 1.into(), status: shop.parse().unwrap() }).unwrap();
+        let c = Customer::from_row(CustomerRow { id: 1.into(), status: customer.parse().unwrap() }).unwrap();
+        let Err(PlaceError::NotEnabled(e)) = run_place(s, c, 1.into()) else { panic!("ran") };
+        let labels: Vec<&str> = e.conditions.iter().map(|c| c.label).collect();
+        assert!(labels.iter().all(|l| e.to_string().contains(l)), "{e}");
+        println!("{shop} {customer}: {}", labels.join(", "));
+    }
+}
+"#;
+    std::fs::write(dir.join("main.rs"), main).unwrap();
+    let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
+    let exe = dir.join(format!("main{}", std::env::consts::EXE_SUFFIX));
+    run(
+        Command::new(rustc)
+            .args(["--edition", "2021", "-D", "warnings", "-o"])
+            .arg(&exe)
+            .arg(dir.join("main.rs")),
+        "rustc",
+    );
+    assert_eq!(run(&mut Command::new(exe), "the program"), UNMET);
+}
+
+#[test]
+fn typescript_not_enabled_names_the_conditions_the_states_break() {
+    if !tools(&["tsc", "node"], CODEGEN) {
+        return;
+    }
+    let dir = scratch("ts-unmet");
+    generate_model("state_conditions.rdra", "ts", &dir.join("domain.ts"), &[]);
+    let main = r#"import * as d from "./domain";
+declare const console: { log: (line: string) => void };
+const ok = <T>(r: d.Result<T, unknown>): T => {
+  if (!r.ok) throw new Error("a row is refused");
+  return r.value;
+};
+for (const [shop, customer] of [["closed", "unverified"], ["closed", "active"], ["open", "unverified"]] as const) {
+  const parentShop = ok(d.Shop.fromRow({ id: ok(d.ShopId.parse(1)), status: shop }));
+  const parentCustomer = ok(d.Customer.fromRow({ id: ok(d.CustomerId.parse(1)), status: customer }));
+  const r = d.runPlace({ parentShop, parentCustomer, saleId: ok(d.SaleId.parse(1)) });
+  if (r.ok || r.error.kind !== "NotEnabled") throw new Error("not refused");
+  console.log(`${shop} ${customer}: ${(r.error.conditions ?? []).map((c) => c.label).join(", ")}`);
+}
+"#;
+    std::fs::write(dir.join("main.ts"), main).unwrap();
+    run(
+        Command::new("tsc")
+            .args([
+                "--strict", "--target", "es2020", "--module", "commonjs", "--outDir",
+            ])
+            .arg(dir.join("out"))
+            .arg(dir.join("main.ts")),
+        "tsc",
+    );
+    let out = run(Command::new("node").arg(dir.join("out/main.js")), "node");
+    assert_eq!(out, UNMET);
+}
+
+#[test]
+fn go_not_enabled_names_the_conditions_the_states_break() {
+    if !tool("go", CODEGEN) {
+        return;
+    }
+    let dir = scratch("go-unmet");
+    generate_model(
+        "state_conditions.rdra",
+        "go",
+        &dir.join("domain/domain.go"),
+        &[],
+    );
+    std::fs::write(dir.join("go.mod"), "module unmet\n\ngo 1.21\n").unwrap();
+    let main = r#"package main
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+
+	"unmet/domain"
+)
+
+func main() {
+	for _, states := range [][2]string{{"closed", "unverified"}, {"closed", "active"}, {"open", "unverified"}} {
+		shop, err := domain.ShopFromRow(domain.ShopRow{Id: 1, Status: domain.ShopStatus(states[0])})
+		if err != nil {
+			panic(err)
+		}
+		customer, err := domain.CustomerFromRow(domain.CustomerRow{Id: 1, Status: domain.CustomerStatus(states[1])})
+		if err != nil {
+			panic(err)
+		}
+		_, err = domain.RunPlace(shop, customer, 1)
+		var refused *domain.NotEnabled
+		if !errors.As(err, &refused) {
+			panic("not refused")
+		}
+		var labels []string
+		for _, c := range refused.Conditions {
+			labels = append(labels, c.Label)
+			if !strings.Contains(err.Error(), c.Label) {
+				panic(err)
+			}
+		}
+		fmt.Printf("%s %s: %s\n", states[0], states[1], strings.Join(labels, ", "))
+	}
+}
+"#;
+    std::fs::write(dir.join("main.go"), main).unwrap();
+    let out = run(
+        Command::new("go").args(["run", "."]).current_dir(&dir),
+        "go run",
+    );
+    assert_eq!(out, UNMET);
 }

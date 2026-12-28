@@ -426,6 +426,16 @@ pub(super) fn doc1(line: &str) -> String {
 }
 
 /// `return { ok: false, error: <error> };` at `indent`.
+/// The `Rejected` of a condition.
+fn rejected(id: &str, label: &str, site: Option<&str>) -> String {
+    format!(
+        "{{ kind: \"Rejected\", condition: {}, label: {}, site: {} }}",
+        string_literal(id),
+        string_literal(label),
+        site.map_or("null".to_string(), string_literal)
+    )
+}
+
 fn fail(indent: &str, error: &str) -> String {
     format!("{indent}return {{ ok: false, error: {error} }};\n")
 }
@@ -1407,10 +1417,10 @@ fn print_functions(cx: &Cx<'_>, out: &mut String) {
 /// `InvalidArgument`, `StoreFailed`.
 fn print_error_cases(out: &mut String) {
     out.push_str(&doc1(
-        "The rows are in states the use case does not run from. Only a dispatcher returns it.",
+        "The rows are in states the use case does not run from. A dispatcher returns it, with the conditions those states break, if any; so does a commit that finds a row changed, without them.",
     ));
     out.push_str(
-        "export type NotEnabled = Readonly<{ kind: \"NotEnabled\"; usecase: string }>;\n\n",
+        "export type NotEnabled = Readonly<{ kind: \"NotEnabled\"; usecase: string; conditions?: readonly Rejected[] }>;\n\n",
     );
     out.push_str(&doc1(
         "A row the call names does not exist. Only the service's load returns it; the functions take rows already loaded.",
@@ -1739,17 +1749,7 @@ fn print_function(cx: &Cx<'_>, f: &FnDecl, out: &mut String) {
         out.push_str(&format!(
             "  if (!({})) {{\n{}  }}\n",
             expr(cx.domain, &c.expr, &row, &compared_input),
-            fail(
-                "    ",
-                &format!(
-                    "{{ kind: \"Rejected\", condition: {}, label: {}, site: {} }}",
-                    string_literal(&c.id),
-                    string_literal(&c.label),
-                    c.site
-                        .as_ref()
-                        .map_or("null".to_string(), |s| string_literal(s))
-                )
-            )
+            fail("    ", &rejected(&c.id, &c.label, c.site.as_deref()))
         ));
     }
     for l in &f.locals {
@@ -2491,10 +2491,31 @@ fn print_dispatchers(cx: &Cx<'_>, out: &mut String) {
                 ));
             }
         }
+        let mut given = String::new();
+        if !d.unmet.is_empty() {
+            out.push_str("  const conditions: Rejected[] = [];\n");
+            given.push_str(", conditions");
+        }
+        for c in &d.unmet {
+            let fails: Vec<String> = (c.states.iter())
+                .map(|(r, v)| {
+                    format!(
+                        "{}.kind === {}",
+                        local(&d.rows[*r].0),
+                        string_literal(&v.ident)
+                    )
+                })
+                .collect();
+            out.push_str(&format!(
+                "  if ({}) {{\n    conditions.push({});\n  }}\n",
+                fails.join(" || "),
+                rejected(&c.id, &c.label, c.site.as_deref())
+            ));
+        }
         out.push_str(&fail(
             "  ",
             &format!(
-                "{{ kind: \"NotEnabled\", usecase: {} }}",
+                "{{ kind: \"NotEnabled\", usecase: {}{given} }}",
                 string_literal(&d.usecase)
             ),
         ));

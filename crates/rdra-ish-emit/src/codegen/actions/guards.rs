@@ -184,3 +184,59 @@ pub(super) fn reads_only_created(pred: &Pred, action: &Action) -> bool {
         Pred::Forall { .. } | Pred::Exists { .. } | Pred::Count { .. } => false,
     }
 }
+
+/// One param whose state tag holds a value, and nothing known of the rest of the store.
+pub(super) struct TagState<'a> {
+    pub(super) ts: &'a TransitionSystem,
+    pub(super) param: u8,
+    pub(super) tag: &'a str,
+    /// The declared value the tag holds before the step.
+    pub(super) value: &'a str,
+}
+
+impl TagState<'_> {
+    /// What the tag's value makes of `pred`: `None` where the rest of the store decides it.
+    pub(super) fn decides(&self, pred: &Pred) -> Option<bool> {
+        // One part that decides the whole, else the parts together when all are known.
+        let join = |parts: &[Pred], whole: bool| {
+            let parts: Vec<Option<bool>> = parts.iter().map(|p| self.decides(p)).collect();
+            if parts.contains(&Some(whole)) {
+                Some(whole)
+            } else {
+                parts.iter().all(Option::is_some).then_some(!whole)
+            }
+        };
+        match pred {
+            Pred::True => Some(true),
+            Pred::False => Some(false),
+            Pred::Cmp(a, TsCmp::Eq, b) => self.holds(a, b).or_else(|| self.holds(b, a)),
+            Pred::Cmp(a, TsCmp::Ne, b) => {
+                (self.holds(a, b).or_else(|| self.holds(b, a))).map(|same| !same)
+            }
+            Pred::In(a, values) => {
+                let same: Option<Vec<bool>> = values.iter().map(|b| self.holds(a, b)).collect();
+                same.map(|same| same.contains(&true))
+            }
+            Pred::Not(p) => self.decides(p).map(|holds| !holds),
+            Pred::And(ps) => join(ps, false),
+            Pred::Or(ps) => join(ps, true),
+            Pred::Cmp(..) | Pred::Forall { .. } | Pred::Exists { .. } | Pred::Count { .. } => None,
+        }
+    }
+
+    /// Whether `read`, the param's tag before the step, is the literal `value`.
+    fn holds(&self, read: &Term, value: &Term) -> Option<bool> {
+        let Term::Slot { var, at } = read else {
+            return None;
+        };
+        let Term::Lit(value) = value else {
+            return None;
+        };
+        let var = self.ts.var(*var);
+        let VarKind::Column { column, .. } = &var.kind else {
+            return None;
+        };
+        (*at == At::Param(self.param) && column == self.tag)
+            .then(|| var.domain.name(*value) == Some(self.value))
+    }
+}

@@ -288,14 +288,19 @@ type Mod struct {
 // ErrNotEnabled is what errors.Is matches a *NotEnabled with.
 var ErrNotEnabled = errors.New("the use case does not run from these states")
 
-// NotEnabled reports rows in states the use case does not run from, or a commit that found a row it writes changed since the read.
+// NotEnabled reports rows in states the use case does not run from, or a commit that found a row it writes changed since the read. Conditions are the conditions the states break, as the dispatcher finds them; none from a commit.
 type NotEnabled struct {
-	UseCase string
+	UseCase    string
+	Conditions []Rejected
 }
 
 // Error says what happened.
 func (e *NotEnabled) Error() string {
-	return "the use case " + e.UseCase + " does not run from these states"
+	text := "the use case " + e.UseCase + " does not run from these states"
+	for i := range e.Conditions {
+		text += "; " + e.Conditions[i].Error()
+	}
+	return text
 }
 
 // Is reports whether target is ErrNotEnabled.
