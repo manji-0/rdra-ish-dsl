@@ -1,0 +1,64 @@
+// Conditions on the value the caller gives a column that the step updates, `given(E.col)`, of an
+// enum, a `Bool`, an amount, a text and a time: against the value before the step, another column
+// of the row, a literal, a list and null (codegen_builds.rs, codegen_differential.rs,
+// codegen_pbt.rs, codegen_pbt_go.rs, codegen_pbt_rust.rs, codegen_replay.rs).
+variation Grade "Grade" {
+  low "Low"
+  mid "Middle"
+  high "High"
+}
+
+entity Card "Card" {
+  id: Int @pk
+  fee: Money @default(1)
+  grade: Grade
+  second: Grade @null
+  flag: Bool @default(false)
+  note: String @null
+}
+
+entity Shift "Shift" {
+  id: Int @pk
+  started: DateTime
+  ended: DateTime @null
+}
+
+usecase Issue "Issue a card"
+usecase Regrade "Grade again"
+usecase Flip "Flip the flag"
+usecase Annotate "Write a note"
+usecase ClockIn "Clock in"
+usecase ClockOut "Clock out"
+
+creates(Issue, Card)
+chooses(Regrade, Card.grade)
+chooses(Regrade, Card.fee)
+chooses(Flip, Card.flag)
+chooses(Flip, Card.second)
+chooses(Annotate, Card.note)
+creates(ClockIn, Shift)
+chooses(ClockIn, Shift.started)
+chooses(ClockOut, Shift.ended)
+
+condition Up "A better grade than low, and not the grade it has"
+holds(Up, given(Card.grade) in (mid, high), given(Card.grade) != Card.grade)
+applies_to(Up, Regrade)
+
+condition Paid "A fee"
+holds(Paid, given(Card.fee) >= 1)
+applies_to(Paid, Regrade)
+
+condition Turned "The other flag, and the second grade is the grade"
+holds(Turned, given(Card.flag) != Card.flag, given(Card.second) == Card.grade)
+applies_to(Turned, Flip)
+
+condition Written "Some note"
+holds(Written, given(Card.note) != null)
+applies_to(Written, Annotate)
+
+condition Later "Ends after it started, and only once"
+holds(Later, Shift.ended == null, given(Shift.ended) > Shift.started)
+applies_to(Later, ClockOut)
+
+forbidden(Card, Card.fee == 0)
+invariant(Shift).when(ended != null).then(ended > started)

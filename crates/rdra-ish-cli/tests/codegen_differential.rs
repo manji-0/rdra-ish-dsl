@@ -1871,11 +1871,12 @@ fn printed_code_copies_from_a_created_row() {
 }
 
 /// Conditions on the value the caller gives a column that the step updates
-/// (tests/fixtures/codegen/given_values.rdra).
+/// (tests/fixtures/codegen/given_values.rdra and given_fields.rdra).
 #[test]
 fn printed_code_checks_the_value_a_caller_gives() {
     agree_on(vec![
         "crates/rdra-ish-cli/tests/fixtures/codegen/given_values.rdra".to_string(),
+        "crates/rdra-ish-cli/tests/fixtures/codegen/given_fields.rdra".to_string(),
     ]);
 }
 
