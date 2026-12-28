@@ -251,7 +251,10 @@ A row the use case only takes the id of, such as the parent of the row it create
 state: a function per state of it would differ in that type alone.
 
 `Cancel` gets `cancel_from_pending` and `cancel_from_paid`. A dispatcher (`run_cancel`) takes
-an `Order` in any state, calls the function of its state, or returns `NotEnabled`. Each
+an `Order` in any state, calls the function of its state, or returns `NotEnabled`. A condition that
+the state of one row breaks, such as `holds(ShopOpen, Shop.status == open)` for a closed shop, is
+named in `conditions` of that `NotEnabled`: its id, label and site, as `Rejected` has them. The list
+is empty where the use case has no such condition, and in the `NotEnabled` of a commit. Each
 record and state type gets a rule check (`rule_violations`), which names the entity-local
 rules a row breaks. Each result lists what its commit writes, and `commit_writes` writes that list
 through a `CommitStore` the service implements.

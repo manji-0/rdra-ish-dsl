@@ -9,7 +9,7 @@ use rdra_ish_core::model::{ColumnChoice, LinkKind};
 use super::*;
 use crate::codegen::ir::{
     Addend, Ceiling, Chosen, ColumnLimit, EventIn, Limit, Local, MarkDecl, MarkIn, MarkOut,
-    MarkSource, RaisedEvent, RowKey,
+    MarkSource, RaisedEvent, RowKey, StateCondition,
 };
 
 /// What every combination of one action shares.
@@ -92,6 +92,7 @@ pub(super) fn function(
     let raised = f.raised(&effects.raised_at, &inputs, &outputs)?;
     let marks_out = f.marks_out(&effects.runs, &inputs, &outputs, marks)?;
     let chosen = f.chosen();
+    let state_conditions = f.state_conditions();
     Ok(FnDecl {
         name: name.to_string(),
         usecase: cx.usecase.to_string(),
@@ -106,6 +107,7 @@ pub(super) fn function(
         inputs,
         checks,
         conditions,
+        state_conditions,
         locals,
         outputs,
         raises: raised,
@@ -1293,6 +1295,58 @@ impl Frame<'_> {
             expr,
             site: guard.site.span.as_ref().and_then(self.cx.site),
         }
+    }
+
+    /// The use case's conditions that a state of one row breaks, whatever the other columns and
+    /// rows hold, each with those states.
+    fn state_conditions(&self) -> Vec<StateCondition> {
+        let cx = self.cx;
+        let mut out: Vec<StateCondition> = Vec::new();
+        for guard in &cx.action.guards {
+            let GuardWhy::Condition { cond, .. } = guard.why else {
+                continue;
+            };
+            let mut fails = Vec::new();
+            for (r, row) in self.rows.iter().enumerate() {
+                let Some(p) = row.param.and_then(|p| u8::try_from(p).ok()) else {
+                    continue;
+                };
+                let (Some(_), Some(Declared::Sum(sum))) =
+                    (&row.state, cx.declared.get(&row.entity))
+                else {
+                    continue;
+                };
+                for v in &sum.variants {
+                    let state = TagState {
+                        ts: cx.ts,
+                        param: p,
+                        tag: &sum.tag.wire,
+                        value: &v.value.wire,
+                    };
+                    if state.decides(&guard.pred) == Some(false) {
+                        fails.push((r, v.value.wire.clone()));
+                    }
+                }
+            }
+            if fails.is_empty() {
+                continue;
+            }
+            let c = &cx.model.conditions[cond];
+            // A condition over several rows is one guard for each binding of them.
+            match out.iter_mut().find(|s| s.id == c.id) {
+                Some(s) => {
+                    fails.retain(|f| !s.fails.contains(f));
+                    s.fails.extend(fails);
+                }
+                None => out.push(StateCondition {
+                    id: c.id.clone(),
+                    label: c.label.clone(),
+                    site: guard.site.span.as_ref().and_then(cx.site),
+                    fails,
+                }),
+            }
+        }
+        out
     }
 
     /// Where a mark's id comes from: the mark argument, else the row argument, else the id

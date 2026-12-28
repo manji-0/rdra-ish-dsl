@@ -838,8 +838,8 @@ export type Switch = Readonly<{
 
 // ── Use cases ──
 
-/** The rows are in states the use case does not run from. Only a dispatcher returns it. */
-export type NotEnabled = Readonly<{ kind: "NotEnabled"; usecase: string }>;
+/** The rows are in states the use case does not run from. A dispatcher returns it, with the conditions those states break, if any; so does a commit that finds a row changed, without them. */
+export type NotEnabled = Readonly<{ kind: "NotEnabled"; usecase: string; conditions?: readonly Rejected[] }>;
 
 /** A row the call names does not exist. Only the service's load returns it; the functions take rows already loaded. */
 export type NotFound = Readonly<{ kind: "NotFound"; usecase: string; entity: string; id: string }>;

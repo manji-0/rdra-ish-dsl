@@ -3322,7 +3322,7 @@ guarantees is left out; a rule over several rows is an obligation instead.
 
 **Dispatchers.** Each use case whose functions take a state type gets `runCancel` /
 `run_cancel` / `RunCancel`: it calls the function of the rows' states and returns its result
-as a `CancelOutcome` case, or `NotEnabled`.
+as a `CancelOutcome` case, or `NotEnabled`, whose `conditions` name the conditions those states break.
 
 **Contracts and callers.** Each use case with a function or entry point gets a contract:
 `<UseCase>UseCase` with `prepare_*` / `commit_*` (and `run_<action>` for an action with no

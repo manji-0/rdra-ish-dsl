@@ -28,7 +28,7 @@ struct Service {
 
 /// `NotEnabled` as the error of any use case.
 fn not_enabled<E: From<NotEnabled>>(usecase: &'static str) -> E {
-    NotEnabled { usecase }.into()
+    NotEnabled::new(usecase).into()
 }
 
 /// `NotFound` for the row `id` of `entity`.
@@ -89,7 +89,7 @@ impl Service {
         if order_ok && shipment_ok {
             Ok(())
         } else {
-            Err(NotEnabled { usecase })
+            Err(NotEnabled::new(usecase))
         }
     }
 }

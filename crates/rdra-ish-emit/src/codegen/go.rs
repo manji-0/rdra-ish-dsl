@@ -1237,6 +1237,16 @@ fn value_name(ty: &InputType) -> String {
     }
 }
 
+/// The `Rejected` of a condition.
+fn rejected(id: &str, label: &str, site: Option<&str>) -> String {
+    format!(
+        "Rejected{{Condition: {}, Label: {}, Site: {}}}",
+        string_literal(id),
+        string_literal(label),
+        string_literal(site.unwrap_or(""))
+    )
+}
+
 /// `&<UseCase>Error{Kind: .., Err: detail}`.
 fn use_case_error(domain: &DomainModel, usecase: &str, case: &str, detail: &str) -> String {
     format!(
@@ -1254,7 +1264,7 @@ fn print_error_details(out: &mut String) {
                   sentinel: &str,
                   doc: &str,
                   fields: &[(&str, &str)],
-                  message: &str| {
+                  body: &str| {
         out.push_str(&format!(
             "// Err{name} is what errors.Is matches a *{name} with.\nvar Err{name} = errors.New({})\n\n",
             string_literal(sentinel)
@@ -1266,7 +1276,7 @@ fn print_error_details(out: &mut String) {
             .collect();
         out.push_str(&struct_decl(name, &lines));
         out.push_str(&format!(
-            "// Error says what happened.\nfunc (e *{name}) Error() string {{\n\treturn {message}\n}}\n\n"
+            "// Error says what happened.\nfunc (e *{name}) Error() string {{\n{body}\n}}\n\n"
         ));
         out.push_str(&format!(
             "// Is reports whether target is Err{name}.\nfunc (e *{name}) Is(target error) bool {{\n\treturn target == Err{name}\n}}\n\n"
@@ -1276,9 +1286,9 @@ fn print_error_details(out: &mut String) {
         out,
         "NotEnabled",
         "the use case does not run from these states",
-        "reports rows in states the use case does not run from, or a commit that found a row it writes changed since the read.",
-        &[("UseCase", "string")],
-        "\"the use case \" + e.UseCase + \" does not run from these states\"",
+        "reports rows in states the use case does not run from, or a commit that found a row it writes changed since the read. Conditions are the conditions the states break, as the dispatcher finds them; none from a commit.",
+        &[("UseCase", "string"), ("Conditions", "[]Rejected")],
+        "\ttext := \"the use case \" + e.UseCase + \" does not run from these states\"\n\tfor i := range e.Conditions {\n\t\ttext += \"; \" + e.Conditions[i].Error()\n\t}\n\treturn text",
     );
     detail(
         out,
@@ -1286,7 +1296,7 @@ fn print_error_details(out: &mut String) {
         "no row has the id the call names",
         "reports a row the call names by id that does not exist: the service's load returns it, and the generated functions, which take rows already loaded, never do. Id is the id as text.",
         &[("UseCase", "string"), ("Entity", "string"), ("Id", "string")],
-        "\"the use case \" + e.UseCase + \" found no \" + e.Entity + \" row with the id \" + e.Id",
+        "\treturn \"the use case \" + e.UseCase + \" found no \" + e.Entity + \" row with the id \" + e.Id",
     );
     detail(
         out,
@@ -1298,7 +1308,7 @@ fn print_error_details(out: &mut String) {
             ("Label", "string"),
             ("Site", "string"),
         ],
-        "\"rejected by the condition \" + e.Condition + \": \" + e.Label",
+        "\treturn \"rejected by the condition \" + e.Condition + \": \" + e.Label",
     );
     detail(
         out,
@@ -1306,7 +1316,7 @@ fn print_error_details(out: &mut String) {
         "an argument the verified model never holds",
         "reports arguments that break what the verified model keeps: a nil state or one this package did not make, a text that is no value of its type, a row that does not name the row passed with it, a column the state keeps null that holds a value.",
         &[("Reason", "string")],
-        "\"invalid argument: \" + e.Reason",
+        "\treturn \"invalid argument: \" + e.Reason",
     );
     out.push_str("// ErrStoreFailed is what errors.Is matches a *StoreFailed with.\nvar ErrStoreFailed = errors.New(\"the store failed\")\n\n");
     out.push_str("// StoreFailed reports a failure of the store (a lost connection, a constraint the model does not\n// know), not an answer of the use case: the service's load or commit returns it, and the\n// generated functions never do. Unwrap returns Cause, so errors.Is and errors.As reach the\n// store's error.\n");
@@ -1692,12 +1702,7 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
             ),
             fail(
                 "Rejected",
-                format!(
-                    "&Rejected{{Condition: {}, Label: {}, Site: {}}}",
-                    string_literal(&c.id),
-                    string_literal(&c.label),
-                    string_literal(c.site.as_deref().unwrap_or(""))
-                ),
+                format!("&{}", rejected(&c.id, &c.label, c.site.as_deref())),
                 "\t"
             )
         ));
@@ -3187,6 +3192,30 @@ pub(super) fn print_dispatchers(domain: &DomainModel, out: &mut String) {
                 out.push_str(&format!("{}}}\n", "\t".repeat(k)));
             }
         }
+        let mut given = String::new();
+        if !d.unmet.is_empty() {
+            out.push_str("\tvar conditions []Rejected\n");
+            given.push_str(", Conditions: conditions");
+        }
+        for c in &d.unmet {
+            let fails: Vec<String> = (c.states.iter())
+                .filter_map(|(r, v)| {
+                    let (n, ty) = &d.rows[*r];
+                    let sum = domain.sums.iter().find(|s| s.name == *ty)?;
+                    let v = sum.variants.iter().find(|x| x.value.wire == v.wire)?;
+                    Some(format!(
+                        "{}.Kind() == {}",
+                        local(n),
+                        kind_const(domain, sum, v)
+                    ))
+                })
+                .collect();
+            out.push_str(&format!(
+                "\tif {} {{\n\t\tconditions = append(conditions, {})\n\t}}\n",
+                fails.join(" || "),
+                rejected(&c.id, &c.label, c.site.as_deref())
+            ));
+        }
         out.push_str(&format!(
             "\treturn {}{{}}, {}\n}}\n\n",
             d.outcome,
@@ -3194,7 +3223,10 @@ pub(super) fn print_dispatchers(domain: &DomainModel, out: &mut String) {
                 domain,
                 &d.usecase,
                 "NotEnabled",
-                &format!("&NotEnabled{{UseCase: {}}}", string_literal(&d.usecase))
+                &format!(
+                    "&NotEnabled{{UseCase: {}{given}}}",
+                    string_literal(&d.usecase)
+                )
             )
         ));
     }

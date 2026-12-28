@@ -32,9 +32,10 @@ use super::ir::{
     AddedRow, Addend, Amount, Arg, ArgCheck, Assigned, CallerDecl, CapabilityDecl, Ceiling,
     ContractDecl, DomainModel, EntryDecl, Expr, Field, FieldType, FnDecl, FnInput, InputType,
     Limit, OutKind, PortArg, PortDecl, PortEntity, PortEvent, PortInput, PortMethod, PortRun,
-    RowIds, Scalar, Spelling, Track,
+    RowIds, Scalar, Spelling, Track, VariantDecl,
 };
 use super::limit::LARGEST_INT;
+use super::service::computed;
 use super::snake;
 use super::{type_ident, CodegenError, Names};
 use eval::{column_var, enum_name, matching, Given, Rows};
@@ -1892,45 +1893,77 @@ impl<'a> Cx<'a> {
                     let name = enum_name(self.ts, var, state.get(self.ts, var, slot))?;
                     s.variants.iter().find(|v| v.value.wire == name)
                 });
-                let mut line = p.entity.clone();
-                for field in &p.columns {
-                    let required = variant.is_some_and(|v| {
-                        v.fields.iter().any(|f| f.wire == field.wire && !f.nullable)
-                    });
-                    let value = if p.key.has(&field.wire) {
-                        if self.key_resolves_parts(e, p) {
-                            self.key_part(e, slot, field, state)
-                        } else {
-                            self.id(e, slot)
-                        }
-                    } else {
-                        let v = self.concrete(e, slot, field, field.nullable && !required, state);
-                        let v = if v == "~" && required {
-                            self.default_of(&p.entity, field)
-                        } else {
-                            v
-                        };
-                        // Null stays null where the system tracks whether it is.
-                        let (value_tracked, null_tracked) = self
-                            .tracked
-                            .get(&(p.entity.clone(), field.wire.clone()))
-                            .copied()
-                            .unwrap_or((false, false));
-                        if fuzz == 0 || value_tracked {
-                            v
-                        } else if v != "~" || (fuzz % 2 == 1 && !null_tracked) {
-                            fuzzed(self.domain, &field.ty, &field.limit, fuzz)
-                        } else {
-                            v
-                        }
-                    };
-                    line.push(' ');
-                    line.push_str(&value);
-                }
+                let row = |fuzz: usize| -> Vec<String> {
+                    let text =
+                        |field: &Field| self.seed_value(p, (e, slot), field, variant, state, fuzz);
+                    p.columns.iter().map(text).collect()
+                };
+                // A `@derived` column no state tracks holds what its expression gives, as in a
+                // database, which computes it and takes no other value. Where the varied values
+                // give one the column does not hold, the row keeps the unvaried ones.
+                let computed = |given: Vec<String>| {
+                    let values = computed::compute(self.domain, &p.columns, given.clone())?;
+                    let kept = p.columns.iter().zip(given).zip(values);
+                    Some(
+                        kept.map(|((field, given), value)| {
+                            if self.is_tracked(&p.entity, field).0 {
+                                given
+                            } else {
+                                value
+                            }
+                        })
+                        .collect::<Vec<_>>(),
+                    )
+                };
+                let texts = computed(row(fuzz))
+                    .or_else(|| computed(row(0)))
+                    .unwrap_or_else(|| row(fuzz));
+                let line = format!("{} {}", p.entity, texts.join(" "));
                 lines.push(line);
             }
         }
         lines
+    }
+
+    /// Whether the states track the value of `field` of `entity`, and whether they track that it
+    /// is null.
+    fn is_tracked(&self, entity: &str, field: &Field) -> (bool, bool) {
+        let key = (entity.to_string(), field.wire.clone());
+        self.tracked.get(&key).copied().unwrap_or((false, false))
+    }
+
+    /// The text of the column `field` in the row [`Self::seed`] writes for a slot of `p`.
+    fn seed_value(
+        &self,
+        p: &PortEntity,
+        (e, slot): (EntId, usize),
+        field: &Field,
+        variant: Option<&VariantDecl>,
+        state: &StateSlice,
+        fuzz: usize,
+    ) -> String {
+        if p.key.has(&field.wire) {
+            return if self.key_resolves_parts(e, p) {
+                self.key_part(e, slot, field, state)
+            } else {
+                self.id(e, slot)
+            };
+        }
+        let required =
+            variant.is_some_and(|v| (v.fields.iter()).any(|f| f.wire == field.wire && !f.nullable));
+        let v = match self.concrete(e, slot, field, field.nullable && !required, state) {
+            v if v == "~" && required => self.default_of(&p.entity, field),
+            v => v,
+        };
+        // Null stays null where the system tracks whether it is.
+        let (value_tracked, null_tracked) = self.is_tracked(&p.entity, field);
+        if fuzz == 0 || value_tracked {
+            v
+        } else if v != "~" || (fuzz % 2 == 1 && !null_tracked) {
+            fuzzed(self.domain, &field.ty, &field.limit, fuzz)
+        } else {
+            v
+        }
     }
 
     /// The state as the harness abstracts a store: one line per present row with its tracked

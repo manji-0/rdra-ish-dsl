@@ -873,11 +873,28 @@ impl ::core::convert::From<OrderCancelled> for Order {
 pub struct NotEnabled {
     /// The use case.
     pub usecase: &'static str,
+    /// The conditions the states of the rows break, as the dispatcher finds them; none where a
+    /// store found a row changed.
+    pub conditions: ::std::vec::Vec<Rejected>,
+}
+
+impl NotEnabled {
+    /// `usecase` does not run from the states of its rows.
+    pub const fn new(usecase: &'static str) -> Self {
+        Self {
+            usecase,
+            conditions: ::std::vec::Vec::new(),
+        }
+    }
 }
 
 impl ::core::fmt::Display for NotEnabled {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        write!(f, "{} does not run from the states of its rows", self.usecase)
+        write!(f, "{} does not run from the states of its rows", self.usecase)?;
+        for unmet in &self.conditions {
+            write!(f, "; {unmet}")?;
+        }
+        ::core::result::Result::Ok(())
     }
 }
 
@@ -1402,7 +1419,7 @@ pub enum PayOutcome {
 pub fn run_pay(order: Order, order_paid_at: DateTime) -> ::core::result::Result<PayOutcome, PayError> {
     match (order,) {
         (Order::Pending(order),) => pay(order, order_paid_at).map(PayOutcome::Ran),
-        _ => ::core::result::Result::Err(PayError::NotEnabled(NotEnabled { usecase: "Pay" })),
+        _ => ::core::result::Result::Err(PayError::NotEnabled(NotEnabled::new("Pay"))),
     }
 }
 
@@ -1422,7 +1439,7 @@ pub enum CancelOrderOutcome {
 pub fn run_cancel_order(order: Order) -> ::core::result::Result<CancelOrderOutcome, CancelOrderError> {
     match (order,) {
         (Order::Pending(order),) => cancel_order(order).map(CancelOrderOutcome::Ran),
-        _ => ::core::result::Result::Err(CancelOrderError::NotEnabled(NotEnabled { usecase: "CancelOrder" })),
+        _ => ::core::result::Result::Err(CancelOrderError::NotEnabled(NotEnabled::new("CancelOrder"))),
     }
 }
 
@@ -1723,7 +1740,7 @@ where
     let writes = writes.into_writes();
     let usecase = writes.usecase;
     let store_failed = |e: S::Error| CommitFailed::StoreFailed(StoreFailed::new(usecase, e));
-    let not_enabled = NotEnabled { usecase };
+    let not_enabled = NotEnabled::new(usecase);
     for write in writes.rows {
         if !store.write_row(write).map_err(store_failed)? {
             return ::core::result::Result::Err(CommitFailed::NotEnabled(not_enabled));
