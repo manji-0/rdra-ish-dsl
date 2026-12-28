@@ -81,7 +81,12 @@ the first compares the enumeration whose param masks every action of a state sha
 (`each_masked`) with the one that computes each action's masks alone (`each_planned`),
 the second that one with a filter over all bindings, and the twin `Twin::Fork`
 (`explore/successor/reference.rs`), which compares the forks made in place with every
-combination built apart. The BFS takes an action's moves from a state from its step cache
+combination built apart. `Successor::fork` reads a post-state guard as soon as the choices of
+every effect that writes a var the guard reads are made (`Plan::post_after`): a guard reads no
+other choice, so it answers there what it answers of the whole successor, and a refused value
+drops only successors the guard refuses. The twin reads every guard on the whole successor. A guard
+that pins a column to a sum is read as the sum (`Compiled::guard`), which
+`tests::a_compiled_sum_says_what_its_cases_do` holds to `eval` of its cases. The BFS takes an action's moves from a state from its step cache
 (`explore/step_cache.rs`) when the cache holds them for the bytes of the cells the
 action reads (`step_reads`, `Plan::reads`), compared in full: the moves of an action are a
 function of those bytes, since every guard reads only the vars `pred_reads` returns (the

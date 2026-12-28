@@ -229,6 +229,9 @@
 
 ### Fixed
 
+- `verify` with z3 ran out of memory on a use case that leaves the caller three `Int` columns or more, such as
+  `chooses` of a length, a width and a height that rules read: a check of the system it builds for the proof listed
+  256^3 steps. A step with columns pinned to others, by a copy or a sum, also takes the time of its free columns alone.
 - `check --code=run` runs a model whose primary key is a `Date`, a `DateTime` or a decimal with few digits
   before the point, such as `Decimal(3, 2)`, over any store. The traces and the property test of `pbt`
   gave each row a number such as `101` as its key. No `Date` or `DateTime` is one, so those runs always

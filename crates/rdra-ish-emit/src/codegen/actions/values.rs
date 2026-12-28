@@ -25,8 +25,8 @@ pub(super) enum Write {
     /// A base less (or plus) an amount (`sets(UC, E.col == E.col - F.n)`).
     AddOf {
         /// The column's own value where there is none.
-        base: Option<Amount>,
-        amount: Amount,
+        base: Option<Box<Amount>>,
+        amount: Box<Amount>,
         minus: bool,
     },
 }

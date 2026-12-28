@@ -855,9 +855,9 @@ impl ActionCx<'_> {
                 let write = Write::AddOf {
                     base: match own {
                         true => None,
-                        false => Some(side(&sum.before)?),
+                        false => Some(Box::new(side(&sum.before)?)),
                     },
-                    amount: side(&sum.amount)?,
+                    amount: Box::new(side(&sum.amount)?),
                     minus: sum.minus,
                 };
                 writes.insert((p, to), write);
@@ -1779,7 +1779,7 @@ impl Frame<'_> {
                 minus,
             }) => {
                 let base = match base {
-                    Some(base) => base.clone(),
+                    Some(base) => base.as_ref().clone(),
                     None => {
                         let (row, field) = self.added_to(p, target)?;
                         Amount::Field { row, field }
@@ -1787,7 +1787,7 @@ impl Frame<'_> {
                 };
                 Assigned::SumOf {
                     base,
-                    amount: amount.clone(),
+                    amount: amount.as_ref().clone(),
                     minus: *minus,
                 }
             }

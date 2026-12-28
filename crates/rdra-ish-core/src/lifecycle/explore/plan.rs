@@ -5,7 +5,7 @@
 use std::sync::OnceLock;
 
 use crate::lifecycle::expr::{Env, StateSlice};
-use crate::lifecycle::types::{Action, At, ParamRole, Pred, Term, VarId, VarKind};
+use crate::lifecycle::types::{Action, At, Effect, ParamRole, Pred, Term, VarId, VarKind};
 use crate::lifecycle::TransitionSystem;
 
 use super::compiled::Compiled;
@@ -34,6 +34,9 @@ pub(crate) struct Plan {
     pub post: Box<[usize]>,
     /// The guards `post` names, compiled.
     pub post_compiled: Box<[Compiled]>,
+    /// Per guard of `post`, how many of the action's effects have to be applied before the guard
+    /// can be read: past the last effect that writes a var the guard reads in the successor.
+    pub post_after: Box<[usize]>,
     /// Per `pre` item, what it reads (`perf::Kind`), for the evaluator counts of #300.
     #[cfg(feature = "perf")]
     pub pre_kinds: Box<[super::perf::Kind]>,
@@ -218,6 +221,30 @@ impl Plan {
     }
 }
 
+/// The number of effects of `action` past which none writes a var that `pred` reads in the
+/// successor. An effect that deletes a row writes every column of it, and is applied before any
+/// choice is made (`each_successor`), so only effects that can be a choice are counted.
+fn read_after(action: &Action, pred: &Pred) -> usize {
+    let read: Vec<VarId> = (pred.terms())
+        .filter_map(|t| match t {
+            Term::Slot {
+                var,
+                at: At::Next(_),
+            } => Some(*var),
+            _ => None,
+        })
+        .collect();
+    let written = |eff: &Effect| match eff {
+        Effect::Transition { var, .. } | Effect::Choose { var, .. } => read.contains(var),
+        _ => false,
+    };
+    action
+        .effects
+        .iter()
+        .rposition(written)
+        .map_or(0, |i| i + 1)
+}
+
 impl TransitionSystem {
     /// The plan of every action, in action order.
     pub(crate) fn plans(&self) -> &[Plan] {
@@ -323,7 +350,10 @@ impl TransitionSystem {
             #[cfg(feature = "shadow")]
             pre: pre.into(),
             post_compiled: (post.iter())
-                .map(|&g| Compiled::of(self, &action.guards[g].pred))
+                .map(|&g| Compiled::guard(self, &action.guards[g]))
+                .collect(),
+            post_after: (post.iter())
+                .map(|&g| read_after(action, &action.guards[g].pred))
                 .collect(),
             post: post.into(),
             writes: self.written_cells(action),

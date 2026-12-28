@@ -708,6 +708,24 @@ impl Sum {
         }
         Pred::Or(cases)
     }
+
+    /// Where `pred` lists the case of `before` and `amount`; `None` where the range does not hold
+    /// their sum.
+    #[cfg(any(test, feature = "shadow"))]
+    pub(crate) fn case(&self, before: u8, amount: u8, bounds: &Bounds) -> Option<usize> {
+        let (before, amount) = (usize::from(before), usize::from(amount));
+        let top = usize::from(bounds.int_max);
+        // The amounts each `before` has a case for: 0 to what is taken from, or to the room left.
+        let amounts = |before: usize| {
+            if self.minus {
+                before + 1
+            } else {
+                top - before + 1
+            }
+        };
+        (before <= top && amount < amounts(before))
+            .then(|| (0..before).map(amounts).sum::<usize>() + amount)
+    }
 }
 
 impl Pred {
@@ -889,6 +907,15 @@ impl Action {
     /// Whether the action adds a row to a call of its use case (`.many()`).
     pub fn adds_a_row(&self) -> bool {
         matches!(self.origin, ActionOrigin::UseCase { more: Some(_), .. })
+    }
+
+    /// The combinations of the values its effects choose from, before a guard drops any; `None`
+    /// past `usize`.
+    pub(crate) fn choices(&self) -> Option<usize> {
+        (self.effects.iter()).try_fold(1usize, |n, eff| match eff {
+            Effect::Choose { values, .. } => n.checked_mul(values.len()),
+            _ => Some(n),
+        })
     }
 
     /// Each `(var, param)` slot that two of the action's effects write (`Assign`,

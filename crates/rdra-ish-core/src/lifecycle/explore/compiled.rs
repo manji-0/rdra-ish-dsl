@@ -22,7 +22,7 @@
 //! `eval` alone, in every build.
 
 use crate::lifecycle::expr::{compare, ordered, Env, Operand, StateSlice};
-use crate::lifecycle::types::{ActId, At, CmpOp, Domain, EntId, Pred, Term, Value};
+use crate::lifecycle::types::{ActId, At, CmpOp, Domain, EntId, Guard, Pred, Term, Value};
 use crate::lifecycle::TransitionSystem;
 
 /// The most binders a compiled predicate nests, the rule's own included. One with more is
@@ -50,6 +50,13 @@ enum Node {
         cells: [Cell; 2],
         cols: usize,
         values: Box<[bool]>,
+    },
+    /// The third cell reads the first plus the second, or less it, and the sum is at most `top`:
+    /// the cases of `Sum::pred`, which are some 32,000 at `--int-range-max 255`.
+    Sum {
+        cells: [Cell; 3],
+        minus: bool,
+        top: u8,
     },
     All(Box<[Node]>),
     Any(Box<[Node]>),
@@ -140,6 +147,14 @@ impl Node {
                 assert!(b < *cols, "a cell holds a value outside its domain");
                 values[a * cols + b]
             }
+            Node::Sum { cells, minus, top } => {
+                let [before, amount, after] = cells.map(|c| read.byte(c));
+                let sum = match minus {
+                    true => before.checked_sub(amount),
+                    false => before.checked_add(amount),
+                };
+                sum.is_some_and(|sum| sum <= *top && sum == after)
+            }
             Node::All(parts) => parts.iter().all(|p| p.holds(read)),
             Node::Any(parts) => parts.iter().any(|p| p.holds(read)),
             Node::Rows {
@@ -180,6 +195,7 @@ impl Node {
             Node::Const(_) => false,
             Node::Byte { cell, .. } => named(cell),
             Node::Pair { cells, .. } => cells.iter().any(named),
+            Node::Sum { cells, .. } => cells.iter().any(named),
             Node::All(parts) | Node::Any(parts) => parts.iter().any(|p| p.names(bound)),
             Node::Rows { body, .. } => body.names(bound),
         }
@@ -191,6 +207,7 @@ impl Node {
             Node::Const(_) => 0,
             Node::Byte { .. } => 1,
             Node::Pair { .. } => 2,
+            Node::Sum { .. } => 3,
             Node::All(parts) | Node::Any(parts) => 2 + parts.iter().map(Node::cost).sum::<usize>(),
             Node::Rows { slots, body, .. } => 4 + slots * body.cost(),
         }
@@ -411,7 +428,30 @@ fn negated(op: CmpOp) -> CmpOp {
 }
 
 impl Compiled {
-    /// `pred`, a guard of an action of `ts`.
+    /// The predicate of `guard`, a guard of an action of `ts`. A sum over Int slots is read as
+    /// one, not in its cases.
+    pub(crate) fn guard(ts: &TransitionSystem, guard: &Guard) -> Compiled {
+        let compiler = Compiler { ts };
+        let int = |t: &Term| match t {
+            Term::Slot { var, .. } if ts.var(*var).domain == Domain::Int => compiler.cell(t),
+            _ => None,
+        };
+        let sum = (guard.sum()).filter(|s| s.pred(&ts.bounds) == guard.pred);
+        let node = sum.and_then(|s| {
+            let cells = [int(&s.before)?.0, int(&s.amount)?.0, int(&s.after)?.0];
+            Some(Node::Sum {
+                cells,
+                minus: s.minus,
+                top: ts.bounds.int_max,
+            })
+        });
+        match node {
+            Some(node) => Compiled(Body::Node(node)),
+            None => Compiled::of(ts, &guard.pred),
+        }
+    }
+
+    /// `pred`, a part of a guard of an action of `ts`.
     pub(crate) fn of(ts: &TransitionSystem, pred: &Pred) -> Compiled {
         Compiled::rule(ts, &[], pred)
     }
@@ -459,6 +499,39 @@ impl Compiled {
             Body::Tree(binders, pred) => ts.find_violation(binders, pred, state, params).is_none(),
         }
     }
+}
+
+/// `TransitionSystem::eval` of a guard that reads the successor `next`. Of the cases of a sum it
+/// evaluates the one that names what the first two slots hold: every other names another value of
+/// one of them, and a sum has some 32,000 at `--int-range-max 255`.
+#[cfg(any(test, feature = "shadow"))]
+pub(super) fn eval_guard(
+    ts: &TransitionSystem,
+    guard: &Guard,
+    state: &StateSlice,
+    params: &[u8],
+    next: &StateSlice,
+) -> bool {
+    let mut env = Env {
+        next: Some(next),
+        ..Env::new(params)
+    };
+    let (Some(sum), Pred::Or(cases)) = (guard.sum(), &guard.pred) else {
+        return ts.eval(&guard.pred, state, &mut env);
+    };
+    let read = |t: &Term| match t {
+        Term::Slot {
+            var,
+            at: At::Param(p),
+        } => state.get(ts, *var, usize::from(params[usize::from(*p)])),
+        Term::Slot {
+            var,
+            at: At::Next(p),
+        } => next.get(ts, *var, usize::from(params[usize::from(*p)])),
+        _ => panic!("a sum reads slots of the step's rows"),
+    };
+    let case = sum.case(read(&sum.before).0, read(&sum.amount).0, &ts.bounds);
+    case.is_some_and(|i| ts.eval(&cases[i], state, &mut env))
 }
 
 /// `got`, what a compiled predicate said, held to `want`, what the tree says.

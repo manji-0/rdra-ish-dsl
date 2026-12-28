@@ -1,5 +1,6 @@
 //! The move generator against its definition.
 
+use crate::lifecycle::expr::Env;
 use crate::lifecycle::tests::model_from;
 use std::num::NonZeroU8;
 
@@ -796,4 +797,127 @@ fn a_lost_or_missed_row_of_the_state_table_stops_the_run() {
         };
         assert!(caught, "probes {probes}: {missed}");
     }
+}
+
+/// Columns that a sum, a copy and a range pin to the ones the caller picks.
+const PINNED: &str = r#"
+entity Shelf "S" { id: Int @pk  room: Int @default(3)  used: Int @default(0) }
+entity Box "B" {
+  id: Int @pk
+  net: Int
+  tare: Int
+  gross: Int
+  shown: Int
+  left: Int
+}
+relate(Box, Shelf, N:1)
+usecase Fit "fit"
+usecase Fill "fill"
+creates(Fit, Shelf)
+creates(Fill, Box)
+updates(Fill, Shelf)
+chooses(Fill, Box.net)
+chooses(Fill, Box.tare)
+sets(Fill, Box.gross == Box.net + Box.tare)
+sets(Fill, Box.shown == Box.gross)
+sets(Fill, Box.left == Shelf.room - Box.gross)
+sets(Fill, Shelf.used == Shelf.used + Box.net)
+forbidden(Box, Box.shown < Box.net)
+forbidden(Box, Box.left > Box.tare)
+forbidden(Shelf, used > 4)
+"#;
+
+/// `Successor::fork` reads a guard as soon as the columns it reads are written. The steps are
+/// those of the definition, in its order: every combination of the values the effects choose
+/// from, less those of which a post-state guard does not hold.
+#[test]
+fn a_step_is_every_combination_its_guards_admit() {
+    let build = |src: &str| {
+        TransitionSystem::build(
+            &model_from(src),
+            Bounds::uniform(NonZeroU8::new(2).unwrap(), 4),
+            &Scope::ALL,
+        )
+        .ts
+    };
+    let corpus = [
+        "classes_copied_column",
+        "classes_guarded_choice",
+        "safety_column_sums",
+    ];
+    let mut systems = vec![build(PINNED)];
+    systems.extend(corpus.map(crate::lifecycle::tests::corpus_case));
+    let mut dropped = 0;
+    for ts in &systems {
+        let mut states = ts.initial_states();
+        states.truncate(4);
+        for _ in 0..2 {
+            let more: Vec<_> = (states.iter())
+                .flat_map(|s| ts.moves(s).map(|m| m.next).step_by(7).take(6))
+                .collect();
+            states.extend(more);
+        }
+        for s in &states {
+            let mut want = Vec::new();
+            for (act, action) in ts.action_ids().zip(ts.actions()) {
+                for params in ts.bindings(action, s) {
+                    if !ts.pre_guards_hold(action, s, &params) {
+                        continue;
+                    }
+                    for next in ts.successors(act, &params, s) {
+                        let admitted =
+                            (action.guards.iter())
+                                .filter(|g| g.reads_successor())
+                                .all(|g| {
+                                    let mut env = Env {
+                                        next: Some(&next),
+                                        ..Env::new(&params)
+                                    };
+                                    ts.eval(&g.pred, s, &mut env)
+                                });
+                        match admitted {
+                            true => want.push((act, next)),
+                            false => dropped += 1,
+                        }
+                    }
+                }
+            }
+            let got: Vec<_> = ts.moves(s).map(|m| (m.act, m.next)).collect();
+            assert_eq!(got, want);
+        }
+    }
+    assert!(dropped > 1_000, "{dropped} combinations dropped");
+}
+
+/// A step costs its free columns' values, not the product with the columns pinned to them: at
+/// 255 the step below has 256 values of `net` and 256^5 combinations.
+#[test]
+fn a_pinned_column_does_not_multiply_a_step() {
+    let src = PINNED.replace("chooses(Fill, Box.tare)", "sets(Fill, Box.tare == 1)");
+    let src = src.replace("@default(3)", "@default(200)");
+    let ts = TransitionSystem::build(
+        &model_from(&src),
+        Bounds::uniform(NonZeroU8::MIN, 255),
+        &Scope::ALL,
+    )
+    .ts;
+    let s = ts.initial_states().remove(0);
+    let fitted = ts.moves(&s).next().expect("Fit runs").next;
+    let fills = ts.moves(&fitted).count();
+    assert_eq!(fills, 200, "net + 1 is at most the room of 200");
+}
+
+/// The build at 255, which the proof makes, does not list the 256^3 successors of a step whose
+/// caller picks three columns. The same system at the run's bounds is held to the reference.
+#[test]
+fn the_probe_leaves_out_a_step_of_too_many_successors() {
+    let picked = crate::lifecycle::tests::corpus_case("z3_three_free_columns");
+    assert_eq!(picked.actions()[0].choices(), Some(216));
+    let path = crate::lifecycle::tests::repo_root()
+        .join("crates/rdra-ish-cli/tests/engine_corpus/z3_three_free_columns.rdra");
+    let model = crate::load_project(&[path], None).unwrap().model;
+    let ts = TransitionSystem::build(&model, Bounds::uniform(NonZeroU8::MIN, 255), &Scope::ALL).ts;
+    assert_eq!(ts.actions()[0].choices(), Some(1 << 24));
+    assert!(ts.reference().is_some());
+    assert!(ts.probe_faults().is_empty());
 }
