@@ -360,6 +360,7 @@ error[CodeObligationUnowned_Unique_Order_note]: no code owns the obligation Uniq
 | `CodeSkeletonUnwritten` | warning | Files of `skeletons` with a function nobody has written. An error with `--deny-incomplete`. |
 | `CodeSkeletonLeftOver` | warning | A file `codegen` once wrote for a use case or an entity the model no longer has, or a validator of a DTO that `validate` no longer names, which nothing calls. |
 | `CodeSqlcStale` | error | With [`stores = "sqlc"`](#generated-stores), `sqlcgen` lacks the Go code of a statement, holds the code of an older one or of older types, or has a file whose query file is gone. Run `sqlc generate`. |
+| `CodeReyloEmpty` | error | `build`, with `stores = "reylo"`: `node_modules` has `reylo` 0.0.0, a placeholder with no code, which npm picks on a Node older than 24. |
 | `CodeSqlUntyped` | error | With [`stores = "reylo"`](#generated-stores) or `sqlx_checked = true`, `reylo` or `sqlx` refuses statements over the development database: a table or a column is not there or holds something else, or the database is out of reach. The one finding of that build. Bring the database up to date with `export --kind sql` and `sql/schema`, or `sql/store_schema.sql` for `sqlx`. |
 
 #### What a pass does not show
@@ -1378,11 +1379,14 @@ dialect = "postgres"
 It needs Node 24, TypeScript 7.1 and `reylo`; this is tested with `typescript` 7.1.2 and `reylo` 0.13.0.
 Set the project up once:
 
-1. Add the mapper to `tsconfig.json`: `"contentMappers": [{ "package": "reylo" }]`. `tsc` runs it only with
+1. On Node 24 or later, install the version by name: `npm install reylo@0.13 && npm install --save-dev typescript@7.1`.
+   On an older Node a bare `npm install reylo` installs 0.0.0, a placeholder with no code, since that release
+   alone does not ask for Node 24. `check --code=build` then reports `CodeReyloEmpty`.
+2. Add the mapper to `tsconfig.json`: `"contentMappers": [{ "package": "reylo" }]`. `tsc` runs it only with
    `--runExternalCode`.
-2. Make a development database from the schema and the files of `sql/schema` beside `stores.ts`, which hold
+3. Make a development database from the schema and the files of `sql/schema` beside `stores.ts`, which hold
    the stores' own tables, one statement each. `sql/schema` is there after the first `codegen --code`.
-3. Name that database in `DATABASE_URL`, or as `direct_url` in `.reylo.yaml`.
+4. Name that database in `DATABASE_URL`, or as `direct_url` in `.reylo.yaml`.
 
 ```console
 $ rdra-ish codegen model --code
