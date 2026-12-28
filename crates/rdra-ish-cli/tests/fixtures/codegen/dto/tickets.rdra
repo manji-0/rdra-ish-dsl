@@ -1,0 +1,17 @@
+// A model with a service and an API, whose generated code can share one directory.
+entity Ticket "Ticket" {
+  id: Int @pk
+  title: String(40)
+  status: Enum(open, done) @default(open)
+}
+usecase OpenTicket "Open a ticket"
+creates(OpenTicket, Ticket)
+usecase CloseTicket "Close a ticket"
+transitions(CloseTicket, Ticket.status, open -> done)
+
+dto OpenTicketRequest "What a new ticket says" {
+  title: String(40)
+}
+api PostTicket "Opens a ticket" method POST path "/tickets"
+request(PostTicket, OpenTicketRequest)
+invokes(OpenTicket, PostTicket)

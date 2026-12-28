@@ -183,6 +183,8 @@ The rest is yours. Go through this list, and keep what you find as tests of the 
    ([Obligations](./codegen.md#obligations)).
 3. **Values functions and validators.** Test each with ordinary, boundary and refused input. Use
    unequal numbers and more than one row: with a quantity of 1 a wrong total looks right.
+   `value_tests = true` writes a test of each function
+   [up to what you expect](./cli-reference.md#tests-of-the-values-functions).
 4. **The outside.** Start the service with its own entry point and migrations, and call it as a client
    does: a good request, one the DTO refuses, one the model refuses, one by the wrong caller.
 5. **Reads.** Call each past its first page.
