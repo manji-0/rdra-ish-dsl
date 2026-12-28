@@ -376,6 +376,14 @@ impl Extended {
             .map(ActId::at)
             .collect()
     }
+
+    /// Whether the inputs may take more than one value in a run: an action writes them, or
+    /// they start at several.
+    pub(super) fn inputs_vary(&self) -> bool {
+        let starts = self.system.initial_states();
+        let inputs = |s: &State| self.system.project(s, &self.inputs_local);
+        self.rise.contains(&true) || starts.iter().any(|s| inputs(s) != inputs(&starts[0]))
+    }
 }
 
 /// What two folds share to share a bit group. The two kinds never equal each other.

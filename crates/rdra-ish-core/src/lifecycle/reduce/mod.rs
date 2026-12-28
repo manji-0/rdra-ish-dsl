@@ -95,6 +95,10 @@ enum Unreduced {
     /// The printed tables would pass `TLA_CELL_BUDGET` under a split that had inputs, so the
     /// split without them is worth a try.
     OverBudgetWithInputs,
+    /// Nothing reads S, and its inputs take more than one value (`Extended::inputs_vary`). S
+    /// would be one class (`Classes::unobserved`), whose representative holds one value of
+    /// them, so no state with another has a class. The split without inputs is worth a try.
+    UnobservedWithInputs,
     /// Nothing reduces.
     Nothing,
     /// S has no classes because the symbolic engine stopped at its work budget on it.
@@ -826,7 +830,10 @@ impl TransitionSystem {
         }
         let mut clean = true;
         let mut out = self.reduced_with(seeds, caps, true, cache, &mut clean, over_cells);
-        if matches!(out, Err(Unreduced::OverBudgetWithInputs)) {
+        if matches!(
+            out,
+            Err(Unreduced::OverBudgetWithInputs | Unreduced::UnobservedWithInputs)
+        ) {
             out = self.reduced_with(seeds, caps, false, cache, &mut clean, over_cells);
         }
         match out {
@@ -910,6 +917,9 @@ impl TransitionSystem {
             return Err(Unreduced::Nothing);
         }
         let ext = Extended::of(self, &split);
+        if split.obs.is_empty() && ext.inputs_vary() {
+            return Err(Unreduced::UnobservedWithInputs);
+        }
         let stub_params = ext.stubs.shape;
         // Claim A8: a param on a stub that needs a present row never binds, so its action
         // never runs in the extended sub-lifecycle though it runs in the cone. No quotient is

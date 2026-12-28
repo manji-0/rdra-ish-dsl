@@ -337,7 +337,8 @@ impl Quotient {
 }
 
 impl Classes {
-    /// The one class of an unobserved S (`Quotient::of`).
+    /// The one class of an unobserved S (`Quotient::of`). Its inputs keep one value
+    /// (`Unreduced::UnobservedWithInputs`), so the class of a state is found by its key.
     fn unobserved(ext: &Extended) -> Self {
         let initial = ext.system.initial_states();
         let rep = initial.first().expect("an initial state").0.clone();

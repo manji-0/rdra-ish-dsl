@@ -1152,6 +1152,63 @@ fn a_class_move_of_a_folded_action_binds_the_cones_params() {
     }
 }
 
+/// Deleting a finished plan needs the plan's step at `x`, and the 1:1 key of the step reads
+/// nothing of the plan: the plan is a sub-lifecycle that nothing observes, with the step its
+/// input. `{STEP}` is the step's columns and `{USE}` what changes them.
+const UNOBSERVED_WITH_INPUT: &str = r#"
+variation Kind "種別" { k1 "一" k2 "二" }
+entity Plan "計画" { id: Int @pk  status: Enum(open, mid, done) @default(open) }
+entity Step "手順" { {STEP} }
+relate(Step, Plan, 1:1).on_delete(cascade)
+usecase Finish "完了"
+condition AtX "手順がx"
+holds(AtX, Step.st == x)
+transitions(Finish, Plan.status, mid -> done).when(AtX)
+usecase Discard "破棄"
+deletes(Discard, Plan)
+condition Done "完了している"
+holds(Done, Plan.status == done)
+applies_to(Done, Discard)
+{USE}
+"#;
+
+/// A sub-lifecycle that nothing observes is one class, which holds one value of its inputs. A
+/// cone whose inputs change (`Flip`), or start at several values (`kind`), once panicked at the
+/// first state with another value; it is split again without inputs and decides what the cone
+/// decides.
+#[test]
+fn an_unobserved_sub_lifecycle_whose_inputs_vary_is_split_without_them() {
+    let flips = (
+        "st: Enum(x, y) @default(x)",
+        "usecase Flip \"反転\"\ntransitions(Flip, Step.st, x -> y)",
+    );
+    let starts = (
+        "st: Enum(x, y) @default(y)  kind: Kind",
+        "condition OfK1 \"k1\"\nholds(OfK1, Step.kind == k1)\napplies_to(OfK1, Finish)",
+    );
+    for (step, uses) in [flips, starts] {
+        let src = UNOBSERVED_WITH_INPUT
+            .replace("{STEP}", step)
+            .replace("{USE}", uses);
+        let ts = TransitionSystem::build(&model_from(&src), Bounds::VERIFY, &Scope::ALL).ts;
+        let targets = ts.targets();
+        let caps = Caps::for_instances(2);
+        let mut left_out = 0;
+        for &target in &targets {
+            let (sys, seeds) = ts.cone_system(&ts.target_cone(target), [ts.target_seed(target)]);
+            let split = sys.split_with(&seeds, true);
+            left_out += usize::from(split.obs.is_empty() && !split.inputs.is_empty());
+        }
+        assert!(
+            left_out > 0,
+            "{step}: no cone has an unobserved S with inputs"
+        );
+        let plain = ts.explore_targets(&targets, caps);
+        let reduced = ts.explore_targets_reduced(&targets, caps);
+        assert_eq!(diag_names(&plain), diag_names(&reduced), "{step}");
+    }
+}
+
 /// A job starts only at an open gate. Crack raises `EvCracked` and Swing, which the event
 /// triggers, opens the gate; `{EDGE}` is `.counted(1)` or nothing (the latch). The job's view
 /// observes the gate's status only, so under the latch the gate is the job cone's independent

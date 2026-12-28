@@ -233,6 +233,10 @@
 
 ### Fixed
 
+- `verify` no longer ends with an internal error on some models where an entity waits for a value of
+  another and no check of the cone reads that entity. It happened when the value changed or could
+  start at several, and the message was "a reduced state holds a representative" or "a T step's rise
+  is a rise of the extended sub-lifecycle".
 - `verify` with z3 ran out of memory on a use case that leaves the caller three `Int` columns or more, such as
   `chooses` of a length, a width and a height that rules read: a check of the system it builds for the proof listed
   256^3 steps. The explorer also makes a step with columns pinned to others, by a copy or a sum, in the time of its
