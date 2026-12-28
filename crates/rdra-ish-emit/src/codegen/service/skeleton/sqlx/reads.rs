@@ -11,21 +11,17 @@ use super::super::super::super::{rust as rs, type_ident};
 use super::super::super::reads_check::{Answer, Called};
 use super::super::super::Service;
 use super::super::database::title;
-use super::super::{d, rs_head, Rust, Skeleton, CLOSE, OPEN};
+use super::super::{d, rs_head, Rust, Skeleton};
 use super::{
-    claimed, db_row, included, indented, names, query_file, store_names, UsedHelpers, Values,
-    RS_PARSED, RS_UTC,
+    claimed, db_row, names, store_names, Call, Run, UsedHelpers, Values, RS_PARSED, RS_UTC,
 };
-use crate::sql::{DeclaredRead, Dialect, QueryParam, Source, TypedQuery, ValueType};
+use crate::sql::{Cardinality, DeclaredRead, Dialect, QueryParam, Source, TypedQuery, ValueType};
 
 /// The file of a read's statement in `sql/`, apart from the stores', which may have one of its
 /// name.
 fn file_of(q: &TypedQuery) -> String {
     format!("reads/{}.sql", q.name)
 }
-
-/// Where the statement of `    let sum = ` begins.
-const LET: usize = 14;
 
 /// A field of a struct the file declares.
 struct Member {
@@ -94,7 +90,7 @@ impl Rust<'_> {
             format!("{helpers}{out}").trim_start(),
         );
         let files = (reads.iter().flat_map(|r| &r.statements))
-            .map(|q| query_file(&file_of(q), q))
+            .map(|q| self.sqlx_file(&file_of(q), q, dialect))
             .collect();
         (text, files, called)
     }
@@ -330,10 +326,7 @@ impl Reads<'_> {
             Returned::Count => (
                 format!("How many rows of `{entity}` `{source}` reads."),
                 "i64".to_string(),
-                format!(
-                    "    {}\n",
-                    self.fetched("sqlx::query_scalar::<_, i64>", first, "fetch_one", 4)
-                ),
+                self.fetched(4, "", Run::Scalar("i64"), first, &[".await"]),
             ),
             Returned::Sum(f) => {
                 let doc = format!(
@@ -344,30 +337,28 @@ impl Reads<'_> {
                     }
                 );
                 if self.values.scalar(&f.ty) == Scalar::Int {
-                    let of = "sqlx::query_scalar::<_, Option<i64>>";
-                    let body = format!("    {}\n", self.fetched(of, first, "fetch_one", 4));
+                    let of = Run::Scalar("Option<i64>");
+                    let body = self.fetched(4, "", of, first, &[".await"]);
                     (doc, "Option<i64>".to_string(), body)
                 } else {
-                    let of = "sqlx::query_scalar::<_, Option<String>>";
-                    let fetched = self.fetched(of, first, "fetch_one", LET);
+                    let of = Run::Scalar("Option<String>");
+                    let fetched = self.fetched(4, "let sum = ", of, first, &[".await?;"]);
                     let sum = self.values.read("sum", &f.ty, true);
                     let sum = (sum.strip_suffix('?')).map_or(format!("Ok({sum})"), str::to_string);
-                    let body =
-                        format!("    let sum = {fetched}?;\n    {sum}\n").replace("= \n", "=\n");
+                    let body = format!("{fetched}    {sum}\n");
                     (doc, Rust::typed(&rs::typed(&f)), body)
                 }
             }
             Returned::Rows => {
                 let (held, row) = self.row(read, &base);
                 self.called.last_mut().expect("this read").returns(&row);
-                let of = format!("sqlx::query_as::<_, {held}>");
+                let of = Run::Rows(&held);
                 let doc = format!("The rows of `{entity}` `{source}` reads.");
                 match &cursor_ty {
                     None => {
-                        let fetched = self.fetched(&of, first, "fetch_all", 4);
-                        let body = format!(
-                            "    {fetched}?\n        .into_iter()\n        .map({row}::try_from)\n        .collect()\n"
-                        );
+                        let into = format!(".map({row}::try_from)");
+                        let calls = [".await?", ".into_iter()", &into, ".collect()"];
+                        let body = self.fetched(4, "", of, first, &calls);
                         (doc, format!("Vec<{row}>"), body)
                     }
                     Some(cursor_ty) => {
@@ -390,7 +381,7 @@ impl Reads<'_> {
                                 },
                             ],
                         );
-                        let body = self.paged(read, &of, &after, cursor_ty, &cursor, &row, &page);
+                        let body = self.paged(read, of, &after, cursor_ty, &cursor, &row, &page);
                         (doc, page, body)
                     }
                 }
@@ -432,44 +423,42 @@ impl Reads<'_> {
         values.collect()
     }
 
-    /// The statement run on `db`, up to the `?`, which begins at the column `at`.
-    fn fetched(&mut self, of: &str, q: &TypedQuery, fetch: &str, at: usize) -> String {
-        let file = file_of(q);
-        let binds: String = (self.given(q).iter())
-            .map(|v| format!("        .bind({v})\n"))
-            .collect();
-        let calls = format!("{binds}        .{fetch}(db)\n        .await");
-        let line = format!("{of}({})", included(&file));
-        // As rustfmt breaks it.
-        let over = |at: usize| at + line.replace([OPEN, CLOSE], "").len() > 100;
-        if at == LET && over(at) && !over(8) {
-            format!(
-                "\n        {line}\n{}",
-                calls.replace("        .", "            .")
-            )
-        } else if over(at) {
-            let calls = calls.replace("        .", "    .");
-            format!("{of}(include_str!(\n        \"sql/{file}\"\n    ))\n{calls}")
-        } else {
-            format!("{line}\n{calls}")
-        }
+    /// `lead` and the statement run on `db`, then `calls`, from the column `at`.
+    fn fetched(
+        &mut self,
+        at: usize,
+        lead: &str,
+        run: Run<'_>,
+        q: &TypedQuery,
+        calls: &[&str],
+    ) -> String {
+        let fetch = match q.cardinality {
+            Cardinality::Many => ".fetch_all(db)",
+            _ => ".fetch_one(db)",
+        };
+        let call = Call {
+            at,
+            lead,
+            run,
+            file: file_of(q),
+            values: &self.given(q),
+            calls: &[&[fetch], calls].concat(),
+        };
+        call.text(self.values.rust.binding.checked.as_deref())
     }
 
     #[allow(clippy::too_many_arguments)]
     fn paged(
         &mut self,
         read: &DeclaredRead,
-        of: &str,
+        of: Run<'_>,
         after: &str,
         cursor_ty: &str,
         cursor: &[Field],
         row: &str,
         page: &str,
     ) -> String {
-        let arm = |q: &TypedQuery, reads: &mut Self| {
-            let fetched = reads.fetched(of, q, "fetch_all", 12);
-            indented(&indented(&format!("    {fetched}?")))
-        };
+        let arm = |q: &TypedQuery, reads: &mut Self| reads.fetched(12, "", of, q, &[".await?"]);
         let first = arm(&read.statements[0], self);
         let next = arm(&read.statements[1], self);
         let limit = (read.statements[0].params.iter()).find(|p| p.ty == ValueType::Count);

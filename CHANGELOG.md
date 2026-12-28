@@ -89,6 +89,11 @@
   [`reylo`](https://reylo.dev), with the types a development database gives them. `check --code` reports the
   statements it refuses as `CodeSqlUntyped`
   ([Generated stores](docs/cli-reference.md#generated-stores)). Experimental, as `stores` is.
+- `sqlx_checked = true` beside `stores = "sqlx"` has the macros of `sqlx` compare each statement with a
+  database when the crate compiles, so a table that drifted from the model stops the build. `check --code`
+  reports it as `CodeSqlUntyped`
+  ([Check the statements when the crate compiles](docs/cli-reference.md#check-the-statements-when-the-crate-compiles)).
+  Experimental, as `stores` is.
 - `check --code=run` calls the functions of the declared reads (`reads.rs`, `reads.go`, `reads.ts`) in the test
   database, on rows made for each, and compares the answers with the model's: conditions, sort, pages,
   counts and sums, and rows that are deleted or of another tenant

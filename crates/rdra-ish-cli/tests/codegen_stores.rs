@@ -86,6 +86,17 @@ async = true
 stores = "sqlx"
 "#;
 
+const SQLX_CHECKED: &str = r#"
+[code.rust]
+domain = "../src/domain.rs"
+traces = "../tests/traces.txt"
+probe = "../tests/probe.rs"
+skeletons = "../src/svc"
+async = true
+stores = "sqlx"
+sqlx_checked = true
+"#;
+
 const SQLC: &str = r#"
 [code.go]
 domain = "../src/go/domain/domain.go"
@@ -100,6 +111,13 @@ fn fixtures() -> PathBuf {
 }
 
 fn run(dir: &Path, program: &str, args: &[&str]) -> String {
+    let (passed, all) = ran(dir, program, args, &[]);
+    assert!(passed, "{program} {args:?}\n{all}");
+    all
+}
+
+/// Whether the program succeeds with `env`, and what it says.
+fn ran(dir: &Path, program: &str, args: &[&str], env: &[(&str, &str)]) -> (bool, String) {
     // What the project's packages pin, before what is installed.
     let path = std::env::var_os("PATH").unwrap_or_default();
     let bin = (dir.ancestors().take(2))
@@ -112,11 +130,11 @@ fn run(dir: &Path, program: &str, args: &[&str]) -> String {
         .env("CARGO_TARGET_DIR", dir.join("../target"))
         // The pinned Go drivers name the Go release they need.
         .env("GOTOOLCHAIN", "auto")
+        .env_remove("DATABASE_URL")
+        .envs(env.iter().copied())
         .output()
         .unwrap();
-    let all = text_slashed(&out);
-    assert!(out.status.success(), "{program} {args:?}\n{all}");
-    all
+    (out.status.success(), text_slashed(&out))
 }
 
 /// A project of the tables `languages`, with its generated code, over `model`.
@@ -188,19 +206,23 @@ fn project(model: &str, stores: &str, languages: &[&str]) -> PathBuf {
 
 /// A project of `model` with the one table `table`, whose stores are over the database `dialect`.
 fn project_of(model: &str, dialect: &str, table: &str) -> PathBuf {
-    let sqlx = table == SQLX;
-    let name = if sqlx { "sqlx" } else { "sqlc" };
+    let (name, pins) = match table {
+        SQLX => ("sqlx", "sqlx"),
+        SQLX_CHECKED => ("sqlx-checked", "sqlx/checked"),
+        _ => ("sqlc", ""),
+    };
+    let sqlx = !pins.is_empty();
     let dir = std::env::temp_dir()
         .join(format!("rdra-ish-code-stores-{}", std::process::id()))
-        .join(format!("{model}-{name}-{dialect}-one"));
+        .join(format!("{}-{name}-{dialect}-one", model.replace('/', "-")));
     for d in ["model", ".git", "src/svc", "src/bin", "src/go/svc", "tests"] {
         std::fs::create_dir_all(dir.join(d)).unwrap();
     }
     let stores = fixtures().join("stores");
     let files = if sqlx {
         [
-            format!("sqlx/{dialect}/Cargo.toml"),
-            format!("sqlx/{dialect}/Cargo.lock"),
+            format!("{pins}/{dialect}/Cargo.toml"),
+            format!("{pins}/{dialect}/Cargo.lock"),
         ]
     } else {
         [format!("{dialect}/go.mod"), format!("{dialect}/go.sum")]
@@ -225,17 +247,18 @@ fn project_of(model: &str, dialect: &str, table: &str) -> PathBuf {
 }
 
 /// The traces and the check of the stores pass in every language, with nothing filled in.
-fn check(dir: &Path, languages: usize) -> String {
+fn check(dir: &Path, languages: usize, env: &[(&str, &str)]) -> String {
     let args = ["check", "model", "--code=run"];
-    let all = run(dir, env!("CARGO_BIN_EXE_rdra-ish"), &args);
+    let (passed, all) = ran(dir, env!("CARGO_BIN_EXE_rdra-ish"), &args, env);
+    assert!(passed, "{all}");
     let tried = all.matches("  stores: each tried by itself").count();
     assert_eq!(tried, languages, "{all}");
     all
 }
 
 /// [`check`] of stores that have the declared reads, which calls every one.
-fn check_with_reads(dir: &Path) {
-    let all = check(dir, 1);
+fn check_with_reads(dir: &Path, env: &[(&str, &str)]) {
+    let all = check(dir, 1, env);
     let model = std::fs::read_to_string(dir.join("model/m.rdra")).unwrap();
     let declared = |l: &&str| l.starts_with("reads(") && l.contains(").");
     let called = match model.lines().filter(declared).count() {
@@ -316,7 +339,7 @@ fn typescript_sqlite_stores_pass_as_written() {
         let types = dir.join("node_modules/@types/node");
         std::fs::create_dir_all(&types).unwrap();
         std::fs::rename(dir.join("node_sqlite.d.ts"), types.join("index.d.ts")).unwrap();
-        check(&dir, 1);
+        check(&dir, 1, &[]);
         if *model == "numbered_ids" {
             // Each id meets the condition of its key, which the exported tables check.
             let driver = "stores/sqlite/numbered_ids.ts";
@@ -616,7 +639,7 @@ fn sqlx_passes_as_written(dialect: &str) {
         for (file, text) in texts {
             std::fs::write(file, text).unwrap();
         }
-        check_with_reads(&dir);
+        check_with_reads(&dir, &[]);
         if model == "reads" {
             broken_reads_fail(&files_of(dir.join("src/svc/sql/reads"), ".sql"), &|| {
                 let mut cargo = Command::new("cargo");
@@ -646,6 +669,127 @@ fn sqlx_passes_as_written(dialect: &str) {
             _ => RACES,
         };
         assert_eq!(run(&dir, "cargo", &args), expected);
+    }
+}
+
+#[test]
+fn sqlx_checked_sqlite_stores_pass_as_written() {
+    if drivers() {
+        sqlx_checks_when_it_compiles("sqlite");
+    }
+}
+
+#[test]
+fn sqlx_checked_postgres_stores_pass_as_written() {
+    if drivers() {
+        std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL names a PostgreSQL server");
+        sqlx_checks_when_it_compiles("postgres");
+    }
+}
+
+/// The stores of `sqlx_checked = true` compile and pass over a database of the exported schema and
+/// over what `sqlx` keeps of it, and do not compile over another.
+fn sqlx_checks_when_it_compiles(dialect: &str) {
+    let bin = env!("CARGO_BIN_EXE_rdra-ish");
+    let stores = fixtures().join("stores/sqlx/checked");
+    for model in [
+        "skeletons/shop",
+        "typed_queries",
+        "reads",
+        "read_rows",
+        "key_spellings",
+        "derived",
+        "own_names",
+    ] {
+        let dir = project_of(model, dialect, SQLX_CHECKED);
+        // A crate of its own: the project's does not compile before the database is there.
+        let tool = dir.join("apply");
+        std::fs::create_dir_all(tool.join("src")).unwrap();
+        for file in ["Cargo.toml", "Cargo.lock"] {
+            std::fs::copy(dir.join(file), tool.join(file)).unwrap();
+        }
+        let database_ty = match dialect {
+            "sqlite" => "Sqlite",
+            _ => "Postgres",
+        };
+        let source = std::fs::read_to_string(stores.join("apply.rs")).unwrap();
+        let source = source.replace("DATABASE", database_ty);
+        std::fs::write(tool.join("src/main.rs"), source).unwrap();
+        let (url, before) = database(&dir, dialect, &format!("ck_{}", model.replace('/', "_")));
+        let url = match dialect {
+            "sqlite" => format!("sqlite://{url}?mode=rwc"),
+            _ => url,
+        };
+        let apply = |files: &[&str]| {
+            let target = dir.join("../target");
+            let args = [
+                "run",
+                "--quiet",
+                "--manifest-path",
+                "apply/Cargo.toml",
+                "--",
+            ];
+            let args = [&args[..], &[&url], files].concat();
+            let target = target.to_str().unwrap();
+            let (passed, all) = ran(&dir, "cargo", &args, &[("CARGO_TARGET_DIR", target)]);
+            assert!(passed, "{files:?}\n{all}");
+        };
+        export_schema(&dir, dialect);
+        std::fs::write(dir.join("before.sql"), before).unwrap();
+        let mut files = vec!["before.sql", "schema.sql"];
+        let own = "src/svc/sql/store_schema.sql";
+        files.extend(dir.join(own).is_file().then_some(own));
+        apply(&files);
+
+        let kept = dir.join(".sqlx");
+        std::fs::create_dir_all(&kept).unwrap();
+        // What `cargo sqlx prepare` runs a build with.
+        let live = [
+            ("DATABASE_URL", url.as_str()),
+            ("SQLX_OFFLINE_DIR", kept.to_str().unwrap()),
+        ];
+        check_with_reads(&dir, &live);
+        let clippy = ["clippy", "--quiet", "--", "-D", "clippy::all"];
+        let (passed, all) = ran(&dir, "cargo", &clippy, &live);
+        assert!(passed && !all.contains("src/svc"), "{all}");
+        // No database: the build reads what the one before kept.
+        check_with_reads(&dir, &[]);
+        if model != "typed_queries" {
+            continue;
+        }
+
+        std::fs::remove_dir_all(&kept).unwrap();
+        let refused = |env: &[(&str, &str)], why: &str| {
+            let (passed, all) = ran(&dir, bin, &["check", "model", "--code=build"], env);
+            assert!(!passed, "{why}\n{all}");
+            let found = (all.lines()).find(|l| l.starts_with("error[CodeSqlUntyped]"));
+            assert!(found.is_some_and(|l| l.contains(why)), "{why}\n{all}");
+        };
+        refused(&[], "set `DATABASE_URL`");
+        let mut changes = vec![(
+            r#"ALTER TABLE "sales" RENAME COLUMN "note" TO "remark""#,
+            r#"ALTER TABLE "sales" RENAME COLUMN "remark" TO "note""#,
+            "note",
+        )];
+        if dialect == "postgres" {
+            changes.push((
+                r#"ALTER TABLE "sales" ALTER COLUMN "items" DROP NOT NULL"#,
+                r#"ALTER TABLE "sales" ALTER COLUMN "items" SET NOT NULL"#,
+                "Option<i64>",
+            ));
+        }
+        for (change, back, why) in changes {
+            std::fs::write(dir.join("change.sql"), change).unwrap();
+            apply(&["change.sql"]);
+            // No file changed since the build that passed.
+            refused(&live[..1], why);
+            std::fs::write(dir.join("change.sql"), back).unwrap();
+            apply(&["change.sql"]);
+        }
+        let manifest = std::fs::read_to_string(dir.join("Cargo.toml")).unwrap();
+        let without = manifest.replacen("\"macros\"", "\"derive\"", 1);
+        std::fs::write(dir.join("Cargo.toml"), without).unwrap();
+        refused(&live[..1], "no macros of `sqlx`");
     }
 }
 
@@ -701,7 +845,7 @@ fn sqlc_passes_as_written(dialect: &str) {
         assert!(!said.contains("run `sqlc generate`"), "{said}");
         run(&dir, "go", &["vet", "./src/go/domain", "./src/go/svc/..."]);
         assert_eq!(run(&dir, "gofmt", &["-l", "."]), "");
-        check_with_reads(&dir);
+        check_with_reads(&dir, &[]);
         if model == "reads" {
             broken_reads_fail(&[dir.join("src/go/svc/sqlcgen/reads.sql.go")], &|| {
                 let mut go = Command::new("go");
@@ -823,7 +967,7 @@ fn reylo_passes_as_written(dialect: &str) {
             _ => url,
         };
         std::fs::write(dir.join(".reylo.yaml"), format!("direct_url: {url}\n")).unwrap();
-        check_with_reads(&dir);
+        check_with_reads(&dir, &[]);
         if model == "reads" {
             broken_reads_fail(&files_of(dir.join("src/ts/svc/sql/reads"), ".sql"), &|| {
                 let mut node = Command::new("node");
@@ -922,7 +1066,7 @@ fn pass_as_written(stores: &str) {
         run(&dir, "tsc", &[]);
         run(&dir, "go", &["vet", "./..."]);
         assert_eq!(run(&dir, "gofmt", &["-l", "."]), "");
-        check(&dir, 3);
+        check(&dir, 3, &[]);
         if i == 0 {
             runs_over_the_exported_schema(&dir, stores);
         }
