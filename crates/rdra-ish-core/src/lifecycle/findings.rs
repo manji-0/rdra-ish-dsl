@@ -554,7 +554,7 @@ impl TransitionSystem {
     }
 
     /// The `Deadlock` of slot `k` at `value`, each exit with what blocks it over `held`, the
-    /// states the stuck instance stays in.
+    /// states the stuck instance stays in, in any order.
     pub(crate) fn deadlock(
         &self,
         e: EntId,
@@ -583,9 +583,7 @@ impl TransitionSystem {
         let pin = (x.param, id8(k));
         let wide = self.wide_exit(x.act);
         let bound = (wide.is_bounded())
-            .then(|| {
-                (held.iter()).find_map(|s| wide.blocked_by(self, s.borrow(), pin, (var, x.to)))
-            })
+            .then(|| wide.blocked_over(self, held, pin, (var, x.to)))
             .flatten();
         let scan = match (bound, wide.slots()) {
             (Some(bound), _) => bound,
