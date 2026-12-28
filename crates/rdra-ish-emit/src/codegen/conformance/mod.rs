@@ -134,6 +134,10 @@ pub(super) fn port(
             .filter(|x| model.entities[x.entity].primary_key.contains(&x.column))
             .map(|x| model.use_cases[x.origin].id.clone())
             .collect();
+        let marker = (model.entities.iter())
+            .find(|(_, e)| e.id == *entity)
+            .and_then(|(key, _)| model.delete_marker(key))
+            .map(|c| c.name.clone());
         let first = port.entities.len() * ID_BAND + 1;
         let (ids, part_ids) = match written_id(domain, entity, &key) {
             Ok(Some(n)) => (RowIds::Written(n), vec![RowIds::Written(n)]),
@@ -174,6 +178,7 @@ pub(super) fn port(
             key_given_in,
             ids,
             part_ids,
+            marker,
         });
     }
     let mut counted = BTreeSet::new();

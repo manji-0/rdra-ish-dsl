@@ -39,6 +39,21 @@
 - The `Date` and `DateTime` of the generated code refuse the year 0000, and `DateTime` an offset of 16
   hours or more. PostgreSQL refuses both. `DateTime` also refuses a time that is outside the years 1 to
   9999 in UTC, such as `9999-12-31T23:59:59-05:00`: a store could write its row and not read it again.
+  It takes at most nine digits of a second. PostgreSQL refused a longer text, so a request with 200 digits
+  passed the reader of its body and ended as `StoreFailed`.
+- `deletes` of an entity with a `@soft_delete` column marks the row in the generated stores, as the language
+  reference says: it sets a `Bool` to true, and a nullable `Date` or `DateTime` to the time of the database. They ran
+  `DELETE`, so the row was lost, or a child that named it failed the call with `StoreFailed`, and nothing in
+  `check` or `verify` said so. A marked row is not there for any store method. A 1:1 key, a junction pair and an
+  `.at_most(1, ..)` rule hold among the live rows of such an entity in `export --kind sql`, so a new row can take the
+  key: replace the constraint in a database you have. Rows deleted before stay deleted.
+- Where a use case writes the `@soft_delete` column itself (`sets(Trash, Draft.trashed_at == present)`), or the
+  column can hold no mark, `deletes` removes the row, as the stores did. `verify` now holds such a delete back while
+  a child names the row, and checks `DanglingKey_*`, as for any other delete that a key can reject
+  ([Deleting a parent](docs/language-reference.md#deleting-a-parent)).
+- `stores` over PostgreSQL refuses two columns of an entity that agree in their first 63 bytes, and `sqlx`, `sqlc`
+  and `reylo` any column over 63 bytes. PostgreSQL cuts the name there: the Rust stores failed on each read,
+  and `sqlc generate` or the Go build failed.
 - A use case that creates a row and updates its parent no longer links the parent back to the new row, where the
   parent has a key of its own to that entity. With `Bid` to `Listing` and `Listing` to its winning
   `Bid`, the first bid became the winning one with no `links` line, no second bid could be made, and `verify`
@@ -260,6 +275,11 @@
 
 ### Fixed
 
+- A page after a row (`.page(cursor)`) reads a range of the index at any depth where the first column of
+  the sort can be null, or the sort runs both ways. It read every row before the page: 28,302 buffers near
+  the end of a million rows, against 12 to 27 now.
+- `check --code` with `stores = "sqlc"` no longer reports `CodeSqlcStale` for good where a table or a column has a
+  backtick in its name.
 - `codegen` prints a function for a use case that copies a value from a row it creates, such as a bid
   that sets the price of its listing (`sets(PlaceBid, Listing.price == Bid.amount)`), and for one whose
   `chooses` lines offer some of a column's values. It left both to the service.

@@ -1090,6 +1090,50 @@ fn postgres_stores_hold_the_parent_of_rows_a_condition_finds_absent() {
     }
 }
 
+/// PostgreSQL keeps 63 bytes of a name. Stores that find a column by its name do not find a longer
+/// one, and two that agree in those bytes are one column to every store.
+#[test]
+fn a_name_that_postgresql_cuts_is_refused_where_it_breaks_the_stores() {
+    let long = "c".repeat(63);
+    let model = |columns: &str| {
+        format!("entity Item \"i\" {{\n  id: Int @pk\n{columns}}}\nusecase Add \"a\"\ncreates(Add, Item)\n")
+    };
+    let one = model(&format!("  {long}x: Int @default(1)\n"));
+    let two = model(&format!(
+        "  {long}x: Int @default(1)\n  {long}y: Int @default(1)\n"
+    ));
+    let fits = model(&format!("  {long}: Int @default(1)\n"));
+    let by_name = format!("shorten Item.{long}x");
+    let same = format!("Item.{long}x and Item.{long}y are one");
+    let cases = [
+        ("cut-pg", "stores = \"postgres\"\n", &one, None),
+        ("cut-pg2", "stores = \"postgres\"\n", &two, Some(&same)),
+        ("cut-lite", "stores = \"sqlite\"\n", &two, None),
+        (
+            "cut-reylo",
+            "stores = \"reylo\"\ndialect = \"postgres\"\n",
+            &one,
+            Some(&by_name),
+        ),
+        (
+            "cut-reylo-fits",
+            "stores = \"reylo\"\ndialect = \"postgres\"\n",
+            &fits,
+            None,
+        ),
+    ];
+    for (name, stores, model, why) in cases {
+        let dir = project(name, &TS, stores);
+        std::fs::write(dir.join("model/shop.rdra"), model).unwrap();
+        let (ok, all) = rdra(&dir, &["codegen", "model", "--code"], "");
+        assert_eq!(ok, why.is_none(), "{name}: {all}");
+        assert!(
+            why.is_none_or(|why| all.contains(why.as_str())),
+            "{name}: {all}"
+        );
+    }
+}
+
 /// The database computes a `@derived` column, so no statement writes it. One that could be null in
 /// a column with no room for it is refused.
 #[test]

@@ -178,7 +178,8 @@ fn a_cascade_set_null_or_set_default_delete_keeps_its_one_row_step() {
 
 /// A key's rule exists only where a step deletes its parent, so a model that deletes no
 /// parent keeps its checks as they were. A parent with a `@soft_delete` column is marked, not
-/// removed, so no key rejects its delete and its children keep naming a row.
+/// removed, so no key rejects its delete and its children keep naming a row. Where a use case
+/// writes that column itself, or it can hold no mark, the delete removes the row.
 #[test]
 fn only_a_deleted_hard_parent_has_a_guard_and_a_rule() {
     let rules = |src: &str| {
@@ -201,6 +202,11 @@ fn only_a_deleted_hard_parent_has_a_guard_and_a_rule() {
     );
     assert!(soft.contains("@soft_delete"));
     assert_eq!(rules(&soft), (0, Vec::new()));
+    let hard = (1, vec!["DanglingKey_OrderLine_Order".to_string()]);
+    let trash = "usecase Trash \"t\"\nsets(Trash, Order.deleted_at == present)";
+    assert_eq!(rules(&format!("{soft}\n{trash}")), hard);
+    let unmarkable = soft.replace("DateTime @null @soft_delete", "DateTime @soft_delete");
+    assert_eq!(rules(&unmarkable), hard);
     assert_eq!(rules(&order(".on_delete(cascade)", "")), (0, Vec::new()));
     let no_delete = order("", "").replace("deletes(CancelDraft, Order)", "");
     let ts = system(&no_delete, Bounds::STATES);

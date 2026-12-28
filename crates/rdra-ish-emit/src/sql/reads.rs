@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use super::at_most_one::Unique;
 use super::stores::StoreColumn;
 use super::{
-    ident, is_live, live_condition, made_name, string, Cardinality, Dialect, QueryBuilder,
+    cut, ident, is_live, live_condition, made_name, string, Cardinality, Dialect, QueryBuilder,
     QueryParam, ResultColumn, Script, Source, TypedQuery, ValueType, Wire,
 };
 use crate::codegen::snake;
@@ -234,8 +234,14 @@ impl Script<'_> {
         let ty = ValueType::column(&entity.id, column);
         let held = what.result.iter().find(|r| r.ty == ty);
         let result = held.map(|r| r.name.clone()).unwrap_or_else(|| {
+            let name = format!("after_{column}");
             what.add(
-                &format!("after_{column}"),
+                // PostgreSQL would cut a longer one, which the stores then do not find.
+                if cut(&name) == name {
+                    &name
+                } else {
+                    "after_key"
+                },
                 self.read_column(entity, column, wire),
                 ty,
                 self.nullable(entity, column),
@@ -279,16 +285,23 @@ impl Script<'_> {
             let at = b.argument(name, ValueType::column(&entity.id, column));
             self.stored(entity, column).given(wire, &at)
         };
+        let table = ident(entity.table_name());
+        // Over several parts, `sqlc` looks a column compared with a parameter up in each of them.
+        let splits = after && order.len() > 1 && self.nullable(entity, &order[0].column);
+        let of_row = |column: &str| match splits {
+            true => format!("{table}.{}", ident(column)),
+            false => ident(column),
+        };
         let mut conds: Vec<String> = equal
             .iter()
-            .map(|c| format!("{} = {}", ident(c), value(&mut b, c, c)))
+            .map(|c| format!("{} = {}", of_row(c), value(&mut b, c, c)))
             .collect();
         // Literals, so a planner can match them to a partial index.
         conds.extend(self.conjuncts(entity, &query.fixed).unwrap_or_default());
         if let Some(range) = &query.range {
             let from = value(&mut b, &format!("{range}_from"), range);
             let to = value(&mut b, &format!("{range}_to"), range);
-            let range = ident(range);
+            let range = of_row(range);
             conds.push(format!("{range} >= {from} AND {range} < {to}"));
         }
         let live = entity
@@ -298,6 +311,7 @@ impl Script<'_> {
             .and_then(live_condition);
         // A `.where` may ask for the live rows itself.
         conds.extend(live.filter(|l| !conds.contains(l)));
+        let mut parts = Vec::new();
         if after {
             let keys: Vec<Key> = (order.iter().enumerate())
                 .map(|(i, k)| {
@@ -309,7 +323,7 @@ impl Script<'_> {
                         nullable,
                     });
                     Key {
-                        column: ident(&k.column),
+                        column: of_row(&k.column),
                         desc: k.desc,
                         nullable,
                         last: match nullable {
@@ -319,15 +333,10 @@ impl Script<'_> {
                     }
                 })
                 .collect();
-            conds.push(keyset(&keys, self.dialect, wire));
-        }
-        let table = ident(entity.table_name());
-        let mut sql = format!("SELECT {} FROM {table}", what.text());
-        if !conds.is_empty() {
-            sql.push_str(&format!(" WHERE {}", conds.join(" AND ")));
-        }
-        if !order.is_empty() {
-            sql.push_str(&format!(" ORDER BY {}", what.sorted(&table, &order)));
+            parts = keyset(&keys, self.dialect, wire);
+            if parts.len() == 1 {
+                conds.append(&mut parts);
+            }
         }
         let rows = |b: &mut QueryBuilder, name: &str| {
             let at = b.argument(name, ValueType::Count);
@@ -337,9 +346,40 @@ impl Script<'_> {
                 _ => at,
             }
         };
-        if query.page.is_some() {
-            sql.push_str(&format!(" LIMIT {}", rows(&mut b, "limit")));
+        let limit = match query.page {
+            Some(_) => format!(" LIMIT {}", rows(&mut b, "limit")),
+            None => String::new(),
+        };
+        let from = if parts.is_empty() {
+            let conds = match conds.as_slice() {
+                [] => String::new(),
+                all => format!(" WHERE {}", all.join(" AND ")),
+            };
+            format!("{table}{conds}")
+        } else {
+            // Each part is a range of an index, which ends at the page's size.
+            let columns = what.read(&order);
+            let part = |(i, part): (usize, &String)| {
+                let conds = [conds.as_slice(), std::slice::from_ref(part)].concat();
+                let rows = format!(
+                    "SELECT {columns} FROM {table} WHERE {} ORDER BY {}{limit}",
+                    conds.join(" AND "),
+                    sorted(&order)
+                );
+                match self.dialect {
+                    Dialect::Postgres => format!("({rows})"),
+                    // It takes no parentheses there.
+                    Dialect::Sqlite => format!("SELECT {columns} FROM ({rows}) AS part_{i}"),
+                }
+            };
+            let parts: Vec<String> = parts.iter().enumerate().map(part).collect();
+            format!("({}) AS {table}", parts.join(" UNION ALL "))
+        };
+        let mut sql = format!("SELECT {} FROM {from}", what.text());
+        if !order.is_empty() {
+            sql.push_str(&format!(" ORDER BY {}", what.sorted(&table, &order)));
         }
+        sql.push_str(&limit);
         if query.page == Some(Page::Offset) {
             sql.push_str(&format!(" OFFSET {}", rows(&mut b, "offset")));
         }
@@ -459,6 +499,22 @@ impl Selection {
         }
     }
 
+    /// The columns of the table that it and the sort read, each once.
+    fn read(&self, order: &[OrderKey]) -> String {
+        let selected = self.result.iter().filter_map(|r| match &r.ty {
+            ValueType::Column { column, .. } => Some(column),
+            _ => None,
+        });
+        let mut names: Vec<&String> = Vec::new();
+        for name in selected.chain(order.iter().map(|k| &k.column)) {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        let names: Vec<String> = names.into_iter().map(|n| ident(n)).collect();
+        names.join(", ")
+    }
+
     /// The sort over the columns of `table`: `ORDER BY "total"` is the result column of that
     /// name, which may be another column or its text.
     fn sorted(&self, table: &str, order: &[OrderKey]) -> String {
@@ -492,7 +548,7 @@ fn direction(key: &OrderKey) -> String {
 
 /// A column of a cursor's sort.
 struct Key {
-    /// Quoted.
+    /// Quoted, with its table where the page has several parts.
     column: String,
     desc: bool,
     nullable: bool,
@@ -501,6 +557,25 @@ struct Key {
 }
 
 impl Key {
+    /// The comparison of a value with an earlier one of the sort.
+    fn beyond(&self) -> &'static str {
+        if self.desc {
+            "<"
+        } else {
+            ">"
+        }
+    }
+
+    /// Holds of every row from the last one on that has a value in the column.
+    fn bound(&self) -> String {
+        format!("{} {}= {}", self.column, self.beyond(), self.last)
+    }
+
+    /// `ORDER BY` puts a null above every value in PostgreSQL and below in SQLite.
+    fn nulls_last(&self, dialect: Dialect) -> bool {
+        self.desc == (dialect == Dialect::Sqlite)
+    }
+
     /// Whether a row holds the same value as the last one.
     fn same(&self, dialect: Dialect) -> String {
         let is = match (self.nullable, dialect) {
@@ -511,13 +586,11 @@ impl Key {
         format!("{} {is} {}", self.column, self.last)
     }
 
-    /// Whether a row comes after the last one by this column. A null compares with nothing, and
-    /// `ORDER BY` puts it above every value in PostgreSQL and below in SQLite.
+    /// Whether a row comes after the last one by this column. A null compares with nothing.
     fn past(&self, dialect: Dialect) -> String {
         let Self { column, last, .. } = self;
-        let past = format!("{column} {} {last}", if self.desc { "<" } else { ">" });
-        let nulls_last = self.desc == (dialect == Dialect::Sqlite);
-        match (self.nullable, nulls_last) {
+        let past = format!("{column} {} {last}", self.beyond());
+        match (self.nullable, self.nulls_last(dialect)) {
             (false, _) => past,
             (true, true) => format!("({past} OR {column} IS NULL AND {last} IS NOT NULL)"),
             (true, false) => format!("({past} OR {column} IS NOT NULL AND {last} IS NULL)"),
@@ -525,19 +598,50 @@ impl Key {
     }
 }
 
-/// The rows after the last one of the previous page: a row comparison when the sort runs one way
-/// over columns that hold no null, else one disjunct per key.
-fn keyset(keys: &[Key], dialect: Dialect, wire: Wire) -> String {
+/// The rows after the last one of the previous page: conditions that no row meets two of, each
+/// with a range of the first column that an index scan starts at. There is one, but where the first
+/// column of a longer sort holds nulls: no range is right both for a value and for a null, so the
+/// rows that hold a value there are apart from those that hold none.
+fn keyset(keys: &[Key], dialect: Dialect, wire: Wire) -> Vec<String> {
+    let [first, rest @ ..] = keys else {
+        return Vec::new();
+    };
+    if rest.is_empty() || !first.nullable {
+        return vec![keyset_of_one(keys, dialect, wire)];
+    }
+    let Key { column, last, .. } = first;
+    let rest = keyset_of_one(rest, dialect, wire);
+    let past = format!("{column} {} {last}", first.beyond());
+    let others = if first.nulls_last(dialect) {
+        format!("{last} IS NOT NULL AND {column} IS NULL")
+    } else {
+        format!("{last} IS NULL AND {column} IS NOT NULL")
+    };
+    vec![
+        // Compared with a null, no row meets it.
+        format!(
+            "{} AND ({past} OR {column} = {last} AND {rest})",
+            first.bound()
+        ),
+        format!("{last} IS NULL AND {column} IS NULL AND {rest}"),
+        others,
+    ]
+}
+
+/// [`keyset`] as one condition: a row comparison when the sort runs one way over columns that hold
+/// no null, else one disjunct per key, with a range of the first column where it holds none.
+fn keyset_of_one(keys: &[Key], dialect: Dialect, wire: Wire) -> String {
     if let [one] = keys {
         return one.past(dialect);
     }
     let one_way = keys.iter().all(|k| k.desc == keys[0].desc && !k.nullable);
+    // `sqlc` gives each value of a row comparison the type of the first.
     if one_way && wire != Wire::Sqlc {
         let list = |of: fn(&Key) -> &str| keys.iter().map(of).collect::<Vec<_>>().join(", ");
         return format!(
             "({}) {} ({})",
             list(|k| &k.column),
-            if keys[0].desc { "<" } else { ">" },
+            keys[0].beyond(),
             list(|k| &k.last)
         );
     }
@@ -549,14 +653,8 @@ fn keyset(keys: &[Key], dialect: Dialect, wire: Wire) -> String {
         })
         .collect();
     let terms = format!("({})", terms.join(" OR "));
-    if one_way {
-        // `sqlc` gives each value of a row comparison the type of the first. The bound on the
-        // first column keeps the range an index scan starts at.
-        let Key {
-            column, last, desc, ..
-        } = &keys[0];
-        let bound = if *desc { "<=" } else { ">=" };
-        return format!("{column} {bound} {last} AND {terms}");
+    if keys[0].nullable {
+        return terms;
     }
-    terms
+    format!("{} AND {terms}", keys[0].bound())
 }

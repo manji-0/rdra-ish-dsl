@@ -221,16 +221,16 @@ CASES"#;
         "show(\"TYPE\", d.TYPE.compare, must(d.TYPE.parse(A_TEXT)), must(d.TYPE.parse(B_TEXT)));",
     );
     // A request may hold as many zeros before a last digit as its size allows: the time to compare
-    // grows with the length, where a regular expression for the zeros takes about 25 s a text here.
+    // or refuse it grows with the length, where a regular expression for the zeros takes about 25 s a text here.
     code.push_str(
         r#"const zeros = "0".repeat(200000);
 const start = Date.now();
 const long = must(d.Decimal.parse(`1.${zeros}1`));
-const late = must(d.DateTime.parse(`2026-01-02T00:00:00.${zeros}1Z`));
-console.log(`${sign(d.Decimal.compare(long, long))} ${sign(d.DateTime.compare(late, late))} ${Date.now() - start < 5000}`);
+const late = d.DateTime.parse(`2026-01-02T00:00:00.${zeros}1Z`);
+console.log(`${sign(d.Decimal.compare(long, long))} ${late.ok} ${Date.now() - start < 5000}`);
 "#,
     );
-    expected.push_str("0 0 true\n");
+    expected.push_str("0 false true\n");
     std::fs::write(dir.join("main.ts"), main.replace("CASES", &code)).unwrap();
     run(
         Command::new("tsc")
@@ -437,7 +437,7 @@ const DATES: [(&str, bool); 19] = [
 ];
 
 /// A text, and whether it is a `DateTime`.
-const TIMES: [(&str, bool); 34] = [
+const TIMES: [(&str, bool); 36] = [
     // An instant outside the years 1 to 9999 in UTC cannot be read back from a database.
     ("0001-01-01T00:00:00Z", true),
     ("0001-01-01T09:00:00+09:00", true),
@@ -458,6 +458,9 @@ const TIMES: [(&str, bool); 34] = [
     ("2026-11-07T09:00", false),
     ("2026-11-07T09:00:00+09:00", true),
     ("2024-02-29T23:59:59.999Z", true),
+    // PostgreSQL refuses a text that is too long.
+    ("2024-02-29T23:59:59.123456789+09:00", true),
+    ("2024-02-29T23:59:59.1234567891+09:00", false),
     ("2026-01-01T00:00:00-23:59", false),
     ("2026-02-31T99:99Z", false),
     ("2026-02-31T00:00:00Z", false),
