@@ -774,3 +774,64 @@ fn what_blocks_a_way_out_does_not_depend_on_the_order_of_the_states() {
     assert!(stuck > 0);
     assert!(firsts.len() > 1, "the states lack one bound: {firsts:?}");
 }
+
+/// Exit needs an ok note, room for a report, and one more on the count. Spoil leaves the ticket
+/// stuck for want of another note. Fill goes on from there to a state with an ok note, where the
+/// report's slot is taken and the count is at the top of its range. Read keeps the reports in the
+/// ticket's cone.
+const TWO_BOUNDS_LATER: &str = r#"
+entity Ticket "チケット" { id: Int @pk  status: Enum(open, closed) @default(open)  n: Int @default(0)  read: Bool @default(false) }
+entity Report "報告" { id: Int @pk  st: Enum(draft, final) @default(draft) }
+entity Note "メモ" { id: Int @pk  ok: Bool @default(true) }
+relate(Report, Ticket, N:1)
+relate(Note, Ticket, N:1)
+usecase Open "開く"
+creates(Open, Ticket)
+usecase Write "書く"
+creates(Write, Note)
+condition Fine "よい"
+holds(Fine, Note.ok == true)
+condition Spoilt "悪い"
+holds(Spoilt, Note.ok == false)
+usecase Exit "閉じる"
+updates(Exit, Ticket)
+creates(Exit, Report)
+sets(Exit, Ticket.n == Ticket.n + 1)
+transitions(Exit, Ticket.status, open -> closed)
+applies_to(Fine, Exit)
+usecase Spoil "汚す"
+updates(Spoil, Note)
+sets(Spoil, Note.ok == false)
+usecase Fill "埋める"
+updates(Fill, Ticket)
+creates(Fill, Report)
+updates(Fill, Note)
+sets(Fill, Note.ok == true)
+sets(Fill, Ticket.n == Ticket.n + 1)
+applies_to(Spoilt, Fill)
+usecase Finish "仕上げる"
+transitions(Finish, Report.st, draft -> final)
+condition Final "仕上がった"
+holds(Final, Report.st == final)
+usecase Read "読む"
+updates(Read, Ticket)
+sets(Read, Ticket.read == true)
+applies_to(Final, Read)
+"#;
+
+/// A wider Int range alone does not free the state after Fill, so it is not the reason named
+/// while a state before it lacks one bound alone.
+#[test]
+fn a_state_that_lacks_two_bounds_gives_the_reason_only_where_none_lacks_one() {
+    let bounds = Bounds::uniform(std::num::NonZeroU8::MIN, 1);
+    let model = model_from(TWO_BOUNDS_LATER);
+    let caps = Caps::for_instances(1);
+    let (report, _) = super::super::states::derive_states_built(&model, &Scope::ALL, bounds, caps);
+    let found: Vec<String> = (deadlocks(&report.diags).into_iter())
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(
+        found,
+        ["deadlock at the bound: Ticket#1 stays at status = open forever; Exit needs another Note, and Write needs a free Note slot within the instance bound"]
+    );
+}

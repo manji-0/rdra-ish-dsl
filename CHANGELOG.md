@@ -262,6 +262,7 @@
   states an instance is stuck in lack different bounds, the reason was that of the first state
   listed, and the two engines list them in different orders. It is now the first that applies of a
   free slot for the way out itself, the Int range, and a free slot for an action before it.
+  A state that lacks two of them counts only where no state lacks one alone.
 - `check --code=run` runs a model whose primary key is a `Date`, a `DateTime` or a decimal with few digits
   before the point, such as `Decimal(3, 2)`, over any store. The traces and the property test of `pbt`
   gave each row a number such as `101` as its key. No `Date` or `DateTime` is one, so those runs always

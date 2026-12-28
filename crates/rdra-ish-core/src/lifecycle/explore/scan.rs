@@ -246,10 +246,14 @@ impl WideExit {
             .find_map(|w| self.blocked_at(w, ts, s, pin, to))
     }
 
-    /// The bound that alone keeps the pinned row from taking this exit in some of `held`, the
-    /// states it stays in: the first of `wider` that blocks in any of them, where the fewest
-    /// rows lack a slot. Two states can lack different bounds, and the two engines list the
-    /// states in different orders, so the answer does not read the order.
+    /// The bound that keeps the pinned row from taking this exit in some of `held`, the states
+    /// it stays in: the first of `wider` that blocks in any of them, where the fewest rows lack
+    /// a slot. Two states can lack different bounds, and the two engines list the states in
+    /// different orders, so the answer does not read the order.
+    ///
+    /// The systems of `ints` and `before` have free slots for the way out too. A state where it
+    /// lacks one lacks two bounds, and either alone leaves it stuck, so it counts only where no
+    /// state lacks one bound alone.
     pub(crate) fn blocked_over(
         &self,
         ts: &TransitionSystem,
@@ -257,14 +261,17 @@ impl WideExit {
         pin: (usize, u8),
         to: (VarId, Option<Value>),
     ) -> Option<Scan> {
-        self.wider().find_map(|w| {
+        let own = &ts.actions[self.act.index()];
+        let mut of_two = None;
+        for w in self.wider() {
             // No state can lack less than the first row alone.
             let least = self.creator(w).map(|act| {
                 let params = &ts.actions[act.index()].params;
                 Vec::from_iter(params.iter().position(|p| p.role == ParamRole::New))
             });
             let mut read = Distinct::on(self.cells_of(w, ts, pin, to.0));
-            let mut best: Option<(Vec<usize>, Scan)> = None;
+            // The least rows without a slot, in the states that lack `w` alone and in the others.
+            let mut best: [Option<(Vec<usize>, Scan)>; 2] = [None, None];
             for s in held {
                 let s = s.borrow();
                 if !read.is_new(s) {
@@ -275,19 +282,26 @@ impl WideExit {
                 };
                 let missing = match &scan {
                     Scan::Crowded(missing) | Scan::CrowdedBefore(_, missing) => missing.clone(),
-                    _ => return Some(scan),
+                    _ => Vec::new(),
                 };
-                if Some(&missing) == least.as_ref() {
+                let two = !matches!(w, Wider::Slots) && !ts.missing_slots(own, s).is_empty();
+                if !two && least.as_ref().is_none_or(|least| *least == missing) {
                     return Some(scan);
                 }
+                let best = &mut best[usize::from(two)];
                 let fewer =
                     |(than, _): &(Vec<usize>, Scan)| (missing.len(), &missing) < (than.len(), than);
                 if best.as_ref().is_none_or(fewer) {
-                    best = Some((missing, scan));
+                    *best = Some((missing, scan));
                 }
             }
-            best.map(|(_, scan)| scan)
-        })
+            let [alone, two] = best;
+            if let Some((_, scan)) = alone {
+                return Some(scan);
+            }
+            of_two = of_two.or(two);
+        }
+        of_two.map(|(_, scan)| scan)
     }
 
     /// The action whose rows `w` makes room for; `None` where `w` is the Int range.
