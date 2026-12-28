@@ -1042,7 +1042,7 @@ fn postgres_stores_lock_a_read_row_less_than_a_written_one() {
         let stores = dir.join(format!("src/svc/stores.{}", lang.ext));
         let stores = std::fs::read_to_string(stores).unwrap();
         let locks = |table: &str, lock: &str| {
-            let from = format!("FROM \"{table}\" WHERE ");
+            let from = format!("FROM \"{table}\" WHERE \"id\" = ");
             let loads = stores.lines().filter(|l| l.contains(&from));
             loads.filter(|l| l.contains(lock)).count()
         };
@@ -1190,6 +1190,90 @@ fn generated_stores_replace_no_hand_written_file() {
 fn a_call_takes_further_rows(lang: &Language, main: (&str, &str), run: &[&str]) {
     let said = "placed 1 3 2, RowsDiffer_Line 1 3 2, Open 1 3 2, placed 2 4 3";
     many_calls("many", lang, main, run, said);
+}
+
+/// `Open` ranges over the grants of its post's member through two keys, and `See` over the visits of
+/// one place, which no key links.
+const COSTLY: &str = r#"
+entity Member "M" {
+  id: Int @pk
+  open: Bool @default(true)
+}
+entity Session "S" {
+  id: Int @pk
+}
+entity Grant "G" {
+  id: Int @pk
+  state: Enum(live, gone) @default(live)
+}
+entity Post "P" {
+  id: Int @pk
+  state: Enum(draft, open) @default(draft)
+}
+entity Visit "V" {
+  id: Int @pk
+  place: Int
+  state: Enum(asked, booked) @default(asked)
+}
+relate(Session, Member, N:1)
+relate(Grant, Session, N:1)
+relate(Post, Member, N:1)
+usecase Join "join"
+creates(Join, Member)
+usecase Enter "enter"
+creates(Enter, Session)
+usecase Allow "allow"
+creates(Allow, Grant)
+usecase Revoke "revoke"
+transitions(Revoke, Grant.state, live -> gone)
+usecase Write "write"
+creates(Write, Post)
+usecase Open "open"
+transitions(Open, Post.state, draft -> open)
+condition Allowed "a"
+holds(Allowed, Member.open == true).none(Grant.state == live).along(Member, Session, Grant)
+applies_to(Allowed, Open)
+usecase Ask "ask"
+creates(Ask, Visit)
+chooses(Ask, Visit.place)
+usecase See "see"
+transitions(See, Visit.state, asked -> booked)
+condition Alone "g"
+holds(Alone, Visit).none(Visit).same(place)
+applies_to(Alone, See)
+"#;
+
+/// The comment of a call names each statement that grows with the table or runs for each row.
+#[test]
+fn a_call_says_what_it_costs() {
+    for (i, lang) in [&TS, &RUST, &GO].into_iter().enumerate() {
+        let dir = project(&format!("costs-{i}"), lang, "stores = \"memory\"\n");
+        std::fs::write(dir.join("model/shop.rdra"), COSTLY).unwrap();
+        generate(&dir);
+        let domain = ["src/domain.ts", "src/domain.rs", "domain/domain.go"][i];
+        let all = std::fs::read_to_string(dir.join(domain)).unwrap();
+        let costs: Vec<&str> = (all.lines())
+            .filter_map(|line| Some(line.split_once("SQL cost: ")?.1))
+            .collect();
+        let whole = |of: &str| {
+            [
+                format!("a call reads every {of} row, since no key links those its conditions range over to a row it loads. The time grows with the table."),
+                format!("a PostgreSQL store locks the {of} table against every other write until the call ends, since it loads no row whose lock keeps a {of} row from being added. Such calls run one at a time."),
+            ]
+        };
+        let each = |of: &str, by: &str, from: &str| {
+            format!(
+                "the {of} rows are looked up by `{by}` once for each {from} row, a statement each."
+            )
+        };
+        let expected = [
+            &whole("Member")[..],
+            &[each("Session", "member_id", "Member")],
+            &[each("Grant", "session_id", "Session")],
+            &whole("Visit"),
+        ];
+        assert_eq!(costs, expected.concat(), "{}", lang.ext);
+    }
 }
 
 /// The project of the fixture `name` over generated memory stores, with the program `main` in
