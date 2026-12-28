@@ -126,6 +126,8 @@ pub enum Token {
     AtCheck,
     #[token("@range")]
     AtRange,
+    #[token("@format")]
+    AtFormat,
     #[token("@null")]
     AtNull,
     #[token("@default")]

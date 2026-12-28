@@ -233,6 +233,13 @@ fn annotation() -> impl Parser<Token, Annotation, Error = SyntaxError> + Clone {
         .then_ignore(just(Token::RParen))
         .map(|(min, max)| Annotation::Range { min, max });
 
+    // @format(email)
+    let at_format = just(Token::AtFormat)
+        .ignore_then(just(Token::LParen))
+        .ignore_then(ident())
+        .then_ignore(just(Token::RParen))
+        .map(Annotation::Format);
+
     // @null
     let at_null = just(Token::AtNull).to(Annotation::Null);
 
@@ -313,6 +320,7 @@ fn annotation() -> impl Parser<Token, Annotation, Error = SyntaxError> + Clone {
         at_index,
         at_check,
         at_range,
+        at_format,
         at_null,
         at_default,
         at_label,

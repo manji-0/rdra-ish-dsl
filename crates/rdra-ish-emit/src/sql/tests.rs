@@ -281,6 +281,24 @@ fn value_conditions_are_checks() {
     }
 }
 
+/// PostgreSQL checks an email address, quotes and all, and SQLite's script lists the rule.
+#[test]
+fn a_format_is_a_check_where_the_database_has_expressions() {
+    let model = "entity P \"P\" { id: Int @pk  mail: String(254) @format(email) @null }\n";
+    let postgres = sql(model, Dialect::Postgres);
+    assert!(
+        postgres.contains("CONSTRAINT \"Format_P_mail\" CHECK (\"mail\" ~ '^[a-zA-Z0-9.!#$%&''*+"),
+        "{postgres}"
+    );
+    let sqlite = sql(model, Dialect::Sqlite);
+    let (tables, listed) = sqlite.split_once("Not enforced by this schema").unwrap();
+    assert!(!tables.contains("Format_"), "{sqlite}");
+    assert!(
+        listed.contains("Format_P_mail") && listed.contains("mail is an email address"),
+        "{sqlite}"
+    );
+}
+
 /// PostgreSQL cuts a name at 63 bytes, so two that differ after that would be one.
 #[test]
 fn long_made_names_stay_apart() {

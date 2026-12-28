@@ -187,6 +187,8 @@ pub enum Annotation {
         min: Option<std::string::String>,
         max: Option<std::string::String>,
     },
+    /// `@format(email)`
+    Format(std::string::String),
     /// `@null`
     Null,
     /// `@default(value)`: `quoted` when the value was written as a string, `@default("x")`.

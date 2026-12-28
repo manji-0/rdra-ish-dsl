@@ -379,7 +379,7 @@ impl ActionCx<'_> {
     }
 
     /// The conditions that each column the function writes holds a value of its `@range`, or a
-    /// text of its length.
+    /// text of its length and its `@format`.
     fn limit_conditions(
         &self,
         outputs: &[RowOut],
@@ -387,13 +387,19 @@ impl ActionCx<'_> {
     ) -> Result<Vec<CondGuard>, Skip> {
         let int_max = self.ts.bounds.int_max;
         let mut out: Vec<CondGuard> = Vec::new();
-        for (limit, target, assigned, entity) in self.limited(outputs) {
+        let parts = self
+            .limited(outputs)
+            .flat_map(|(limit, target, assigned, entity)| {
+                let of = move |part| (part, target, assigned, entity.clone());
+                limit.parts().into_iter().map(of)
+            });
+        for (limit, target, assigned, entity) in parts {
             let tracked = (self.ts.var_ids()).any(|v| {
                 matches!(&self.ts.var(v).kind, VarKind::Column { entity: e, column, .. }
                     if self.ts.entity(*e).id == entity && *column == target.wire
                         && matches!(self.ts.var(v).domain, Domain::Int | Domain::NullableInt))
             });
-            let checked = match limit {
+            let checked = match &limit {
                 Limit::Range(range) if tracked => match range.explored(int_max) {
                     Some((_, max)) => max.unwrap_or(i64::MAX).min(i64::from(int_max)),
                     // The model ran this step on numbers the column does not take.
@@ -409,7 +415,7 @@ impl ActionCx<'_> {
             let column = ColumnLimit {
                 entity,
                 column: target.wire.clone(),
-                limit: limit.clone(),
+                limit,
                 checked,
             };
             let (ty, id) = match &target.ty {

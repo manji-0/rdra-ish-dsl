@@ -112,6 +112,7 @@ pub fn build_model_layered(
     dto_condition::check(&model, &mut diags);
     effect::reject_key_copies(&model, &mut diags);
     effect::reject_sets_outside_range(&model, &mut diags);
+    effect::reject_copies_outside_condition(&model, &mut diags);
     constraint::check_quantifier_rules(&mut model, &mut diags);
     resolve_along_links(&mut model, &mut diags);
     check_join_selectors(&model, &mut diags);

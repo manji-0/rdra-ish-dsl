@@ -181,10 +181,12 @@ pub(super) fn absent_key(port: &PortDecl, parts: &[PartValues]) -> Option<String
     Some(texts.join(","))
 }
 
-/// The ids of an entity's rows: the number before the first one's, and the digits of each.
+/// The ids of an entity's rows: the number before the first one's, the digits of each, and what
+/// follows them.
 pub(super) struct Band {
     pub before: i64,
     pub width: usize,
+    pub suffix: &'static str,
 }
 
 impl Band {
@@ -192,6 +194,7 @@ impl Band {
         Band {
             before: ids.first() - 1,
             width: ids.width(),
+            suffix: ids.suffix(),
         }
     }
 }
@@ -1107,7 +1110,7 @@ fn id_domain(domain: &DomainModel, port: &PortDecl, id_ty: &str, absent: bool) -
     let Some(parts) = key_parts(domain, port, id_ty) else {
         let band = band(domain, port, id_ty);
         let list = if absent { "$id" } else { "$slots" };
-        return format!("{list}({}, {}, k)", band.before, band.width);
+        return format!("{list}({})", band_args(&band));
     };
     let mut args: Vec<String> = vec![format!(
         "[{}]",
@@ -1121,10 +1124,19 @@ fn id_domain(domain: &DomainModel, port: &PortDecl, id_ty: &str, absent: bool) -
     format!("$keys({})", args.join(", "))
 }
 
+/// What `$slots` and `$id` take.
+fn band_args(band: &Band) -> String {
+    let suffix = match band.suffix {
+        "" => String::new(),
+        suffix => format!(", {}", string_literal(suffix)),
+    };
+    format!("{}, {}, k{suffix}", band.before, band.width)
+}
+
 /// The values of one column of a key over several.
 fn part_domain(values: &PartValues) -> String {
     match values {
-        PartValues::Slots(band) => format!("$slots({}, {}, k)", band.before, band.width),
+        PartValues::Slots(band) => format!("$slots({})", band_args(band)),
         PartValues::Values(values) => {
             let quoted: Vec<String> = values.iter().map(|v| string_literal(v)).collect();
             format!("[{}]", quoted.join(", "))
@@ -1289,12 +1301,12 @@ const $v = (v: readonly string[], i: number): string => v[i] ?? "";
 export const $part = (id: string, i: number): string => id.split(",")[i] ?? "";
 
 /** The ids of the rows of the entity at `band` in `slots` slots: `band + 1 ..`. */
-const $slots = (band: number, width: number, slots: number): readonly string[] =>
-  $memo(`s ${band} ${width} ${slots}`, () => globalThis.Array.from({ length: slots }, (_, i) => globalThis.String(band + i + 1).padStart(width, "0")));
+const $slots = (band: number, width: number, slots: number, suffix = ""): readonly string[] =>
+  $memo(`s ${band} ${width} ${slots} ${suffix}`, () => globalThis.Array.from({ length: slots }, (_, i) => globalThis.String(band + i + 1).padStart(width, "0") + suffix));
 
 /** The ids a call can name for a row it loads: the slots, and one no row has. */
-const $id = (band: number, width: number, slots: number): readonly string[] =>
-  $memo(`i ${band} ${width} ${slots}`, () => [...$slots(band, width, slots), globalThis.String(ABSENT)]);
+const $id = (band: number, width: number, slots: number, suffix = ""): readonly string[] =>
+  $memo(`i ${band} ${width} ${slots} ${suffix}`, () => [...$slots(band, width, slots, suffix), globalThis.String(ABSENT)]);
 
 /** The ids of a key over several columns: every combination of its columns' values, and `absent`, which no row has. */
 export const $keys = (parts: readonly (readonly string[])[], ...absent: readonly string[]): readonly string[] =>

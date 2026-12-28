@@ -1332,7 +1332,7 @@ pub(super) fn absent_id(port: &PortDecl) -> usize {
 fn row_ids(domain: &DomainModel, entity: &str) -> RowIds {
     (domain.port.iter().flat_map(|p| &p.entities))
         .find(|x| x.entity == entity)
-        .map_or(RowIds::From { first: 1, width: 1 }, |x| x.ids)
+        .map_or(RowIds::within(1, None), |x| x.ids)
 }
 
 /// The text of the id of the first row of the entity whose id type is `ty`.
@@ -2544,12 +2544,14 @@ impl<'a> Cx<'a> {
             }
         }
         let mut out = Vec::new();
-        for i in 0..f.inputs.len() {
+        for (i, input) in f.inputs.iter().enumerate() {
             let Some(at) = at(i) else {
                 continue;
             };
             let mut tried = BTreeSet::new();
             for (ty, limit, _) in limited(i) {
+                let all = input.limit.as_ref();
+                let limit = all.map_or_else(|| limit.clone(), |all| limit.within(all));
                 tried.extend(limit.misses(&FieldType::Scalar(ty)));
             }
             for value in tried {
@@ -2756,16 +2758,20 @@ impl<'a> Cx<'a> {
             };
             let e = action.params[o.param].entity;
             let port = self.port_entity(&self.ts.entity(e).id)?;
+            let slot = usize::from(params[o.param]);
             fields
                 .iter()
-                .any(|(target, assigned)| {
+                .find(|(target, assigned)| {
                     port.key.has(&target.wire)
                         && !self.is_shared_key(e, port)
                         && (port.key.column().is_some()
                             || matches!(target.ty, FieldType::Scalar(Scalar::Int | Scalar::String)))
                         && matches!(assigned, super::ir::Assigned::Input { input: k, .. } if *k == i)
                 })
-                .then(|| self.id(e, usize::from(params[o.param])))
+                .map(|(target, _)| match port.key.column() {
+                    Some(_) => self.id(e, slot),
+                    None => port.ids_in(&target.wire).at(slot),
+                })
         })
     }
 

@@ -9,7 +9,7 @@ use super::ir::{
 };
 use super::limit::LARGEST_INT;
 use super::{header_lines, obligation_lines, one_line, string_literal, Options};
-use rdra_ish_core::model::SetValue;
+use rdra_ish_core::model::{SetValue, TextFormat};
 
 /// What the printers below read of the model.
 struct Cx<'a> {
@@ -357,9 +357,10 @@ pub(super) fn binding(name: String) -> String {
 /// What a parser holds the column `wire` by: `$` and the name, with a trailing `_` where a
 /// helper of the module has the name.
 pub(super) fn column_var(wire: &str) -> String {
-    const HELPERS: [&str; 12] = [
+    const HELPERS: [&str; 13] = [
         "isDate",
         "isDateTime",
+        "isEmail",
         "compareDateTimes",
         "compareDecimals",
         "invalidValue",
@@ -550,6 +551,23 @@ function $decimal(text: string): readonly [number, string, string] {
 
 "#;
 
+/// Whether text is an email address, by the grammar of HTML's `<input type="email">`.
+pub(super) const IS_EMAIL: &str = r#"/** Whether `text` is an email address as the HTML standard defines one for `<input type="email">`. */
+function $isEmail(text: string): boolean {
+  const at = text.indexOf("@");
+  const label = (part: string): boolean => /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/.test(part);
+  if (at < 1 || /[^a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]/.test(text.slice(0, at))) return false;
+  // One label at a time: a text of millions of dots makes no array of them.
+  let from = at + 1;
+  for (let dot = text.indexOf(".", from); dot >= 0; dot = text.indexOf(".", from)) {
+    if (!label(text.slice(from, dot))) return false;
+    from = dot + 1;
+  }
+  return label(text.slice(from));
+}
+
+"#;
+
 /// A number the model writes to an id, or to a Money or Decimal column. `type.parse` gives
 /// the brand, so there is no type assertion or type predicate, and 0 ends the other branch, so
 /// there is no throw.
@@ -571,9 +589,10 @@ fn names(body: &str, name: &str) -> bool {
 
 /// The private helpers `body` uses, so a strict `noUnusedLocals` build has none unused.
 fn helpers(body: &str) -> String {
-    const HELPERS: [(&str, &str); 11] = [
+    const HELPERS: [(&str, &str); 12] = [
         ("$isDate", IS_DATE),
         ("$isDateTime", IS_DATE_TIME),
+        ("$isEmail", IS_EMAIL),
         ("$compareDateTimes", COMPARE_DATE_TIMES),
         ("$compareDecimals", COMPARE_DECIMALS),
         ("$written", WRITTEN),
@@ -2068,10 +2087,14 @@ fn expr(
                 Operand::Number { .. } => unreachable!("a condition is on no literal"),
             };
             let bounds = match &column.limit {
-                Limit::Length { min, max } => {
+                Limit::Text {
+                    format: Some(TextFormat::Email),
+                    ..
+                } => [Some(format!("$isEmail({x})")), None],
+                Limit::Text { min, max, .. } => {
                     // The characters, as the DTO and the database count them.
                     let count = format!("[...{x}].length");
-                    let low = min.map(|n| format!("{n} <= {count}"));
+                    let low = (*min > 0).then(|| format!("{min} <= {count}"));
                     [low, max.map(|n| format!("{count} <= {n}"))]
                 }
                 Limit::Range(_) if *ty == Scalar::Int => {

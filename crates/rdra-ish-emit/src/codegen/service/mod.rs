@@ -1249,6 +1249,7 @@ fn flat(domain: &DomainModel, column: &Field) -> Vec<Field> {
                     .and_then(|e| e.key.column());
                 if let Some(key) = key.filter(|_| own.detail == TypeDetail::default()) {
                     own.detail = key.detail;
+                    own.limit = own.limit.or_else(|| key.limit.clone());
                 }
                 own.ty = FieldType::Scalar(domain.id_repr(id));
                 vec![own]
@@ -1275,8 +1276,8 @@ pub(super) fn checks_decimals(domain: &DomainModel) -> bool {
 
 /// The `k`-th value of `column`, one of [`flat`], as the traces spell it, and in what the column
 /// declares it can hold; `fine` has its finest digits too: the third is `3.03`, or `0.03` where
-/// the column holds no whole number of that size. One outside the column's `@range` or length is
-/// another in it.
+/// the column holds no whole number of that size. One outside the column's `@range`, length or
+/// `@format` is another in it.
 fn sample(domain: &DomainModel, column: &Field, k: usize, fine: bool) -> String {
     let text = open_sample(domain, column, k, fine);
     match &column.limit {

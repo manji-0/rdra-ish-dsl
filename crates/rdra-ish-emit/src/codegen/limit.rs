@@ -1,7 +1,7 @@
-//! The condition a column sets on its own values, `@range` or the length of its text, as the
-//! domain functions check it and as the tests pick values that meet it.
+//! The condition a column sets on its own values, `@range`, or the length and the `@format`
+//! of its text, as the domain functions check it and as the tests pick values that meet it.
 
-use rdra_ish_core::model::{Number, TypeDetail, ValueRange};
+use rdra_ish_core::model::{ModelColumn, Number, TextFormat, TypeDetail, ValueRange};
 
 use super::ir::{FieldType, Scalar};
 
@@ -13,34 +13,84 @@ pub const LARGEST_INT: i64 = (1 << 53) - 1;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Limit {
     Range(Box<ValueRange>),
-    /// The characters of a text; one bound at least is there.
-    Length {
-        min: Option<u32>,
+    /// The characters of a text, `min` being 0 where any few do, and what it spells; it asks for
+    /// one of the three at least.
+    Text {
+        min: u32,
         max: Option<u32>,
+        format: Option<TextFormat>,
     },
 }
 
 impl Limit {
-    pub fn of(range: Option<&ValueRange>, detail: TypeDetail) -> Option<Self> {
-        match (range, detail.min_length, detail.length) {
-            (Some(range), ..) => Some(Limit::Range(Box::new(range.clone()))),
-            (None, None, None) => None,
-            (None, min, max) => Some(Limit::Length { min, max }),
+    pub fn of(column: &ModelColumn) -> Option<Self> {
+        if let Some(range) = &column.range {
+            return Some(Limit::Range(Box::new(range.clone())));
         }
+        let (min, max, format) = (
+            column.detail.min_length.unwrap_or(0),
+            column.detail.length,
+            column.format,
+        );
+        (min > 0 || max.is_some() || format.is_some()).then_some(Limit::Text { min, max, format })
+    }
+
+    /// The conditions it stands for, each one a function names on its own: a range, a length, or
+    /// a format.
+    pub fn parts(&self) -> Vec<Self> {
+        let Limit::Text { min, max, format } = *self else {
+            return vec![self.clone()];
+        };
+        let length = (min > 0 || max.is_some()).then_some(Limit::Text {
+            min,
+            max,
+            format: None,
+        });
+        let format = format.map(|format| Limit::Text {
+            min: 0,
+            max: None,
+            format: Some(format),
+        });
+        length.into_iter().chain(format).collect()
     }
 
     /// What is in both limits. Two of different kinds are on columns of different types.
     pub fn and(&self, other: &Self) -> Self {
         match (self, other) {
             (Limit::Range(a), Limit::Range(b)) => Limit::Range(Box::new(a.and(b))),
-            (Limit::Length { min, max }, Limit::Length { min: m, max: n }) => Limit::Length {
+            (
+                Limit::Text { min, max, format },
+                Limit::Text {
+                    min: m,
+                    max: n,
+                    format: f,
+                },
+            ) => Limit::Text {
                 min: (*min).max(*m),
                 max: match (max, n) {
                     (Some(a), Some(b)) => Some(*a.min(b)),
                     (a, b) => a.or(*b),
                 },
+                format: format.or(*f),
             },
             _ => self.clone(),
+        }
+    }
+
+    /// One of [`Self::parts`], with what `all` asks of a text beside it, so that a miss of the one
+    /// condition meets the others: a length keeps its own ends and takes the format, and a format
+    /// takes the length.
+    pub fn within(&self, all: &Self) -> Self {
+        match (self, all) {
+            (Limit::Text { format: None, .. }, Limit::Text { format, .. }) => {
+                self.and(&Limit::Text {
+                    min: 0,
+                    max: None,
+                    format: *format,
+                })
+            }
+            (Limit::Text { .. }, _) => self.and(all),
+            (Limit::Range(_), _) => self.clone(),
         }
     }
 
@@ -49,27 +99,33 @@ impl Limit {
         matches!(self, Limit::Range(range) if range.takes_negatives())
     }
 
-    /// `from 1 to 100`, or `from 1 to 50 characters`.
+    /// `from 1 to 100`, `from 1 to 50 characters` or `an email address`.
     pub fn words(&self) -> String {
         match self {
             Limit::Range(range) => range.words(),
-            Limit::Length { min, max } => TypeDetail {
-                min_length: *min,
-                length: *max,
-                ..TypeDetail::default()
+            Limit::Text { min, max, format } => {
+                let detail = TypeDetail {
+                    min_length: Some(*min).filter(|min| *min > 0),
+                    length: *max,
+                    ..TypeDetail::default()
+                };
+                (format.map(|format| format.words().to_string()).into_iter())
+                    .chain(detail.length_words())
+                    .collect::<Vec<_>>()
+                    .join(" of ")
             }
-            .length_words()
-            .unwrap_or_else(|| "text".to_string()),
         }
     }
 
-    /// Whether `text` is in the limit: a number of a range, or a text of the length.
+    /// Whether `text` is in the limit: a number of a range, or a text of the length
+    /// and the format.
     pub fn takes(&self, text: &str) -> bool {
         match self {
             Limit::Range(range) => Number::parse(text).is_some_and(|n| range.contains(&n)),
-            Limit::Length { min, max } => {
+            Limit::Text { min, max, format } => {
                 let count = text.chars().count();
-                min.is_none_or(|min| count >= min as usize)
+                format.is_none_or(|format| format.takes(text))
+                    && count >= *min as usize
                     && max.is_none_or(|max| count <= max as usize)
             }
         }
@@ -100,9 +156,28 @@ impl Limit {
                 .find(|n| self.takes(n))
                 .unwrap_or(text)
             }
-            (Limit::Length { min, max }, FieldType::Scalar(Scalar::String)) => {
+            (
+                Limit::Text {
+                    min,
+                    max,
+                    format: Some(TextFormat::Email),
+                },
+                FieldType::Scalar(Scalar::String),
+            ) => {
+                let domain = email_domain(*max, text.chars().count());
+                let end = u32::try_from(domain.len()).unwrap_or(0);
+                let local = |c: &char| TextFormat::Email.takes(&format!("{c}@b"));
+                let kept: String = text.chars().filter(local).collect();
+                let of_length = Limit::Text {
+                    min: min.saturating_sub(end).max(1),
+                    max: max.map(|max| max.saturating_sub(end)),
+                    format: None,
+                };
+                of_length.fit(ty, kept, k) + domain
+            }
+            (Limit::Text { min, max, .. }, FieldType::Scalar(Scalar::String)) => {
                 let count = text.chars().count();
-                let (min, max) = (min.map_or(0, |n| n as usize), max.map(|n| n as usize));
+                let (min, max) = (*min as usize, max.map(|n| n as usize));
                 // The end of a sample tells it from the others.
                 let cut = max.map_or(0, |max| count.saturating_sub(max));
                 let kept = text.chars().skip(cut);
@@ -114,8 +189,8 @@ impl Limit {
         }
     }
 
-    /// The values of type `ty` just outside the limit, one for each end that has one: for calls
-    /// it refuses.
+    /// The values of type `ty` just outside the limit, one for each end that has one, and for a
+    /// format one with no `@` and one cut short: for calls it refuses.
     pub fn misses(&self, ty: &FieldType) -> Vec<String> {
         match (self, ty) {
             (Limit::Range(range), FieldType::Scalar(s)) if s.is_number() => {
@@ -130,11 +205,34 @@ impl Limit {
             }
             // A text of a length no test should print is no miss, nor an empty one, which a line
             // of the traces cannot hold.
-            (Limit::Length { min, max }, FieldType::Scalar(Scalar::String)) => {
-                let short = min.and_then(|n| n.checked_sub(1)).filter(|n| *n > 0);
+            (Limit::Text { min, max, format }, FieldType::Scalar(Scalar::String)) => {
+                let printed = |n: &u32| (1..=1000).contains(n);
+                let short = min.checked_sub(1);
                 let long = max.and_then(|n| n.checked_add(1));
-                let texts = short.into_iter().chain(long).filter(|n| *n <= 1000);
-                texts.map(|n| "x".repeat(n as usize)).collect()
+                let of_length = |n: u32| {
+                    let format = *format;
+                    let exact = Limit::Text {
+                        min: n,
+                        max: Some(n),
+                        format,
+                    };
+                    let text = exact.fit(ty, "x".to_string(), 0);
+                    // No text so short has the format.
+                    match exact.takes(&text) {
+                        true => text,
+                        false => "x".repeat(n as usize),
+                    }
+                };
+                let unlike = |end: &str| {
+                    let text = "x".repeat((*min as usize).saturating_sub(end.len()).max(1)) + end;
+                    let fits = text.len() <= max.map_or(1000, |max| max.min(1000) as usize);
+                    fits.then_some(text)
+                };
+                let unlike = format.map(|TextFormat::Email| ["", "@"].map(unlike));
+                (short.into_iter().chain(long).filter(printed))
+                    .map(of_length)
+                    .chain(unlike.into_iter().flatten().flatten())
+                    .collect()
             }
             _ => Vec::new(),
         }
@@ -157,11 +255,23 @@ impl Limit {
     }
 }
 
+/// The end of a sample email address with `local` characters before it: the longest of these that
+/// `max` characters leave room for.
+pub fn email_domain(max: Option<u32>, local: usize) -> &'static str {
+    let room = max.map_or(usize::MAX, |max| {
+        (max as usize).saturating_sub(local.max(1))
+    });
+    (["@example.com", "@b.c"].into_iter())
+        .find(|domain| domain.len() <= room)
+        .unwrap_or("@b")
+}
+
 /// The limit of the column a function writes, as its condition states it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ColumnLimit {
     pub entity: String,
     pub column: String,
+    /// One of [`Limit::parts`].
     pub limit: Limit,
     /// The largest number of the range the model was checked with.
     pub checked: i64,
@@ -196,11 +306,15 @@ impl ColumnLimit {
         Ok(())
     }
 
-    /// The condition's name: `Range_Order_quantity` or `Length_Order_email`.
+    /// The condition's name: `Range_Order_quantity`, `Length_Order_email` or
+    /// `Format_Order_email`.
     pub fn id(&self) -> String {
         let kind = match self.limit {
             Limit::Range(_) => "Range",
-            Limit::Length { .. } => "Length",
+            Limit::Text {
+                format: Some(_), ..
+            } => "Format",
+            Limit::Text { .. } => "Length",
         };
         format!("{kind}_{}_{}", self.entity, self.column)
     }
@@ -208,8 +322,11 @@ impl ColumnLimit {
     /// The condition in words: `Order.quantity is from 1 to 100`.
     pub fn label(&self) -> String {
         let verb = match self.limit {
-            Limit::Range(_) => "is",
-            Limit::Length { .. } => "has",
+            Limit::Range(_)
+            | Limit::Text {
+                format: Some(_), ..
+            } => "is",
+            Limit::Text { .. } => "has",
         };
         format!("{} {verb} {}", self.key(), self.limit.words())
     }
@@ -229,6 +346,11 @@ mod tests {
     const INT: FieldType = FieldType::Scalar(Scalar::Int);
     const TEXT: FieldType = FieldType::Scalar(Scalar::String);
 
+    fn email(min: u32, max: Option<u32>) -> Limit {
+        let format = Some(TextFormat::Email);
+        Limit::Text { min, max, format }
+    }
+
     #[test]
     fn a_sample_is_in_the_limit() {
         let fit = |l: &Limit, k: usize| l.fit(&INT, k.to_string(), k);
@@ -241,11 +363,21 @@ mod tests {
             ["9007199254740991"; 3]
         );
         assert_eq!(samples(range("0.01", "0.5")), ["0.01", "0.01", "0.01"]);
-        let length = |min, max| Limit::Length { min, max };
+        let length = |min, max| Limit::Text {
+            min,
+            max,
+            format: None,
+        };
         let text = |l: Limit, s: &str| l.fit(&TEXT, s.to_string(), 0);
-        assert_eq!(text(length(Some(4), None), "s1"), "xxs1");
-        assert_eq!(text(length(None, Some(2)), "s12"), "12");
-        assert_eq!(text(length(Some(1), Some(50)), "s"), "s");
+        assert_eq!(text(length(4, None), "s1"), "xxs1");
+        assert_eq!(text(length(0, Some(2)), "s12"), "12");
+        assert_eq!(text(length(1, Some(50)), "s"), "s");
+        assert_eq!(text(email(0, None), "s1"), "s1@example.com");
+        assert_eq!(text(email(0, None), "é'\"😀"), "'@example.com");
+        assert_eq!(text(email(0, None), "é"), "x@example.com");
+        assert_eq!(text(email(16, Some(20)), "s1"), "xxs1@example.com");
+        assert_eq!(text(email(0, Some(6)), "s1"), "s1@b.c");
+        assert_eq!(text(email(0, Some(3)), "s12"), "2@b");
     }
 
     #[test]
@@ -257,10 +389,18 @@ mod tests {
         assert_eq!(misses(range("-0.5", "2.5")), ["-1", "3"]);
         assert_eq!(misses(range("", "-2.5")), ["-2"]);
         assert!(misses(range("", "9007199254740991")).is_empty());
-        let length = |min, max| Limit::Length { min, max }.misses(&TEXT);
-        assert_eq!(length(Some(4), Some(5)), ["xxx", "xxxxxx"]);
+        let length = |min, max| {
+            let format = None;
+            Limit::Text { min, max, format }.misses(&TEXT)
+        };
+        assert_eq!(length(4, Some(5)), ["xxx", "xxxxxx"]);
         // An empty text is no value of a trace line.
-        assert_eq!(length(Some(1), Some(3)), ["xxxx"]);
-        assert!(length(Some(1), None).is_empty());
+        assert_eq!(length(1, Some(3)), ["xxxx"]);
+        assert!(length(1, None).is_empty());
+        assert_eq!(email(0, None).misses(&TEXT), ["x", "x@"]);
+        assert_eq!(
+            email(3, Some(5)).misses(&TEXT),
+            ["xx", "xx@b.c", "xxx", "xx@"]
+        );
     }
 }

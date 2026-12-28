@@ -680,9 +680,9 @@ impl<'m> Script<'m> {
         rules
     }
 
-    /// The column's `@range`, and its length where the type of the column does not hold it: a
-    /// `VARCHAR(n)` holds the longest in PostgreSQL alone. A foreign key has the values of its
-    /// parent, which is held to them.
+    /// The column's `@range`, its `@format`, and its length where the type of the column does not
+    /// hold it: a `VARCHAR(n)` holds the longest in PostgreSQL alone. A foreign key has the values
+    /// of its parent, which is held to them.
     fn value_rules(&self, key: EntityKey, entity: &Entity, column: &ModelColumn) -> Vec<Rule> {
         if self.model.column_fk(key, &column.name).is_some() {
             return Vec::new();
@@ -721,6 +721,19 @@ impl<'m> Script<'m> {
             bound(max),
         );
         rule("Length", check, column.detail.length_words());
+        if let Some(format) = column.format {
+            let matches = format!("{name} ~ {}", string(format.pattern()));
+            let mut format = self.rule(
+                (format!("Format_{}_{}", entity.id, column.name), None),
+                (self.dialect == Dialect::Postgres).then_some(matches),
+                format!("{} is {}", column.name, format.words()),
+                false,
+            );
+            if format.check.is_none() {
+                format.why = "SQLite has no regular expressions";
+            }
+            rules.push(format);
+        }
         rules
     }
 

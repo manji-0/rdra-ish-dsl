@@ -29,6 +29,7 @@ fn mapped(field: &str, column: &str) -> (Vec<String>, String) {
     let field = &model.dto_fields(key)[0];
     let conditions = (field.range.iter().map(|r| r.to_string()))
         .chain(field.detail.length_display())
+        .chain(field.format.map(|f| f.display()))
         .collect();
     (conditions, said.join(" "))
 }
@@ -51,13 +52,19 @@ fn a_field_takes_the_condition_of_its_column() {
         ("String", "String(1..9)", "String(1..9)", ""),
         ("String(5)", "String(1..9)", "String(1..5)", ""),
         ("String(20)", "String(9)", "String(9)", "Wider"),
+        ("String", "String @format(email)", "@format(email)", ""),
+        ("String @format(email)", "String", "@format(email)", ""),
+        (
+            "String(20)",
+            "String(9) @format(email)",
+            "String(9) @format(email)",
+            "Wider",
+        ),
+        ("Enum(ab, cd)", "String @format(email)", "", "NotInherited"),
         ("Enum(ab, cd)", "String(1..2)", "", ""),
         ("Enum(ab, cde)", "String(1..2)", "", "NotInherited"),
     ] {
-        let want: Vec<String> = (!held.is_empty())
-            .then(|| held.to_string())
-            .into_iter()
-            .collect();
+        let want: Vec<String> = held.split_whitespace().map(String::from).collect();
         assert_eq!(
             mapped(field, column),
             (want, said.to_string()),
@@ -73,6 +80,8 @@ fn a_field_no_value_can_fill_is_an_error() {
         ("String(10..20)", "String(1..9)"),
         ("String(3)", "String(4..*)"),
         ("Money(3, 2)", "Money(8, 2) @range(100..*)"),
+        ("String(2)", "String @format(email)"),
+        ("String @format(email)", "String(2)"),
     ] {
         assert_eq!(mapped(field, column).1, "Unmeetable", "{field} to {column}");
     }

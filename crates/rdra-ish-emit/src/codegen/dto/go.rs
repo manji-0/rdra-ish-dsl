@@ -3,13 +3,13 @@
 //! The file imports the standard library and the domain package alone. It reads with
 //! `encoding/json/v2`, so it needs [`GO_VERSION`]; the domain code does not.
 
-use rdra_ish_core::model::{DtoOrder, Number};
+use rdra_ish_core::model::{DtoOrder, Number, TextFormat};
 
 use super::super::api_ir::{ApiBoundaryModel, ApiDecl, DtoDecl, DtoField, Operand, Test};
 use super::super::go::{block, doc, import_group, scalar, struct_decl, Line, COMPARE_DECIMALS};
 use super::super::ir::{FieldType, Scalar};
 use super::super::{one_line, string_literal as quoted, type_ident, CodegenError, Names};
-use super::{called, claim, out_of_range, refusal, validators, DtoBinding};
+use super::{called, claim, not_spelled, out_of_range, refusal, validators, DtoBinding};
 
 /// The first Go release with `encoding/json/v2`.
 pub const GO_VERSION: (u32, u32) = (1, 27);
@@ -75,6 +75,9 @@ pub(super) fn print(
         .replace("decimalOf", "rdraDecimalOf");
     let mut all = HELPERS.to_vec();
     all.push(("rdraCompareDecimals", &decimals));
+    let is_email = (super::super::go::is_email().replace("emailText", "rdraEmail"))
+        .replace("isEmailText", "rdraIsEmail");
+    all.push(("rdraIsEmail", &is_email));
     let helpers = called(&all, &format!("{dtos}{apis}"));
 
     let mut out = header.to_string();
@@ -97,6 +100,7 @@ pub(super) fn print(
         ("fmt", "fmt"),
         ("log/slog", "slog"),
         ("math", "math"),
+        ("regexp", "regexp"),
         ("strconv", "strconv"),
         ("strings", "strings"),
         ("unicode/utf8", "utf8"),
@@ -574,6 +578,10 @@ fn read(f: &DtoField, domain: &str) -> String {
             "rdraHeld({read}, {within}, {})",
             quoted(&out_of_range(range))
         );
+    }
+    if let Some(TextFormat::Email) = f.format {
+        let reason = quoted(&not_spelled(TextFormat::Email));
+        read = format!("rdraHeld({read}, rdraIsEmail, {reason})");
     }
     if f.marked() {
         read = format!("rdraMarked({read})");

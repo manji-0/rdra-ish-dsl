@@ -5,7 +5,7 @@
 //! which checks it; transition functions that return new values or a `*<UseCase>Error`. No
 //! generated code calls `panic`, and the output is what `gofmt` prints.
 
-use rdra_ish_core::model::SetValue;
+use rdra_ish_core::model::{SetValue, TextFormat};
 use std::collections::BTreeSet;
 
 use super::ir::{
@@ -64,11 +64,28 @@ pub(super) fn print(
         _ => false,
     };
     let counts = |c: &super::ir::CondGuard| match &c.expr {
-        super::ir::Expr::Takes { column, .. } => matches!(column.limit, Limit::Length { .. }),
+        super::ir::Expr::Takes { column, .. } => {
+            matches!(column.limit, Limit::Text { format: None, .. })
+        }
         _ => false,
     };
     if (domain.fns.iter()).any(|f| f.conditions.iter().any(counts)) {
         imports.insert("unicode/utf8");
+    }
+    let emails = |c: &super::ir::CondGuard| match &c.expr {
+        super::ir::Expr::Takes { column, .. } => {
+            matches!(
+                column.limit,
+                Limit::Text {
+                    format: Some(_),
+                    ..
+                }
+            )
+        }
+        _ => false,
+    };
+    if (domain.fns.iter()).any(|f| f.conditions.iter().any(emails)) {
+        imports.insert("regexp");
     }
     if service.contains("strconv.")
         || (domain.fns.iter()).any(|f| f.conditions.iter().any(text_ceiling))
@@ -357,7 +374,7 @@ pub(super) fn doc(name: &str, lines: &[String], indent: &str) -> String {
 
 /// A Go identifier for a local name: camelCase, with a keyword given a trailing `_`.
 pub(super) fn local(snake_name: &str) -> String {
-    const TAKEN: [&str; 41] = [
+    const TAKEN: [&str; 47] = [
         "break",
         "case",
         "chan",
@@ -400,6 +417,12 @@ pub(super) fn local(snake_name: &str) -> String {
         "int64",
         "bool",
         "append",
+        "compareDateTimes",
+        "compareDecimals",
+        "isEmailText",
+        "regexp",
+        "strconv",
+        "utf8",
         // What the functions of the service layer hold beside the rows, the marks and the event.
         "out",
         "raised",
@@ -2169,10 +2192,14 @@ fn expr(
                 _ => format!("string({x})"),
             };
             let bounds = match &column.limit {
-                Limit::Length { min, max } => {
+                Limit::Text {
+                    format: Some(TextFormat::Email),
+                    ..
+                } => [Some(format!("isEmailText({text})")), None],
+                Limit::Text { min, max, .. } => {
                     // The characters, as the DTO and the database count them.
                     let count = format!("utf8.RuneCountInString({text})");
-                    let low = min.map(|n| format!("{n} <= {count}"));
+                    let low = (*min > 0).then(|| format!("{min} <= {count}"));
                     [low, max.map(|n| format!("{count} <= {n}"))]
                 }
                 Limit::Range(_) if *ty == Scalar::Int => {
@@ -2607,6 +2634,21 @@ func decimalOf(s string) (int, string, string) {
 
 "#;
 
+/// Whether text is an email address, by the grammar of HTML's `<input type="email">`.
+pub(super) fn is_email() -> String {
+    format!(
+        r#"// emailText is an email address as the HTML standard defines one for <input type="email">.
+var emailText = regexp.MustCompile("{}")
+
+func isEmailText(s string) bool {{
+	return emailText.MatchString(s)
+}}
+
+"#,
+        TextFormat::Email.pattern()
+    )
+}
+
 pub(super) fn print_helpers(out: &mut String) {
     out.push_str("// ── Helpers ──\n\n");
     out.push_str("func isDigits(s string) bool {\n\tif s == \"\" {\n\t\treturn false\n\t}\n\tfor i := 0; i < len(s); i++ {\n\t\tif s[i] < '0' || s[i] > '9' {\n\t\t\treturn false\n\t\t}\n\t}\n\treturn true\n}\n\n");
@@ -2614,7 +2656,9 @@ pub(super) fn print_helpers(out: &mut String) {
     out.push_str(DATE_TEXTS);
     // The generic helpers, each only where the code above calls it: staticcheck's U1000 names
     // an unused one.
+    let is_email = is_email();
     let helpers = [
+        ("isEmailText", is_email.as_str()),
         ("ptrTo", "func ptrTo[T any](v T) *T { return &v }\n\n"),
         ("copyOf", "// copyOf returns a pointer to a copy of *p, or nil: a state shares no value with a row.\nfunc copyOf[T any](p *T) *T {\n\tif p == nil {\n\t\treturn nil\n\t}\n\tv := *p\n\treturn &v\n}\n\n"),
         ("sensitivePtr", "// sensitivePtr returns a pointer to *p wrapped, or nil.\nfunc sensitivePtr[T any](p *T) *Sensitive[T] {\n\tif p == nil {\n\t\treturn nil\n\t}\n\tv := SensitiveOf(*p)\n\treturn &v\n}\n\n"),

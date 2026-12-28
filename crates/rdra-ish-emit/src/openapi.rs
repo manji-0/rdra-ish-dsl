@@ -293,7 +293,7 @@ fn column_schema(model: &SemanticModel, col: &rdra_ish_core::model::ModelColumn)
     schema
 }
 
-/// A column's length and `@range` as JSON Schema writes them. A `Money` or `Decimal` is text, on
+/// A column's length, `@format` and `@range` as JSON Schema writes them. A `Money` or `Decimal` is text, on
 /// which `minimum` says nothing, so its bounds are extensions, as decimal text.
 pub(crate) fn value_conditions(
     col: &rdra_ish_core::model::ModelColumn,
@@ -302,6 +302,7 @@ pub(crate) fn value_conditions(
     let mut add = |name, value: Option<Value>| out.extend(value.map(|v| (name, v)));
     add("minLength", col.detail.min_length.map(|n| json!(n)));
     add("maxLength", col.detail.length.map(|n| json!(n)));
+    add("format", col.format.map(|format| json!(format.as_str())));
     if let Some(range) = &col.range {
         let bound = |n: &Option<Number>| {
             n.as_ref().map(|n| match n.as_i64() {
@@ -558,10 +559,11 @@ response(CreateOrder, AcceptedResponse)
     #[test]
     fn a_dto_field_has_its_length_and_the_text_of_its_checks() {
         let model = model_from(
-            "dto D \"D\" {\n  code: String(8)\n  n: Int @check(n >= 1) @check(n <= 100)\n}\n",
+            "dto D \"D\" {\n  code: String(8) @format(email)\n  n: Int @check(n >= 1) @check(n <= 100)\n}\n",
         );
         let fields = &openapi_document(&model)["components"]["schemas"]["D"]["properties"];
         assert_eq!(fields["code"]["maxLength"], json!(8));
+        assert_eq!(fields["code"]["format"], json!("email"));
         assert_eq!(
             fields["n"]["x-rdra-ish-check-constraints"],
             json!(["n >= 1", "n <= 100"])

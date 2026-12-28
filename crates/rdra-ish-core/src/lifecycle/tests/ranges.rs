@@ -156,6 +156,46 @@ fn a_bound_no_run_reaches_is_no_guard() {
 }
 
 #[test]
+fn a_copy_between_conditions_no_value_meets_together_is_an_error() {
+    let errors = |from: &str, to: &str| -> Vec<String> {
+        let src = format!(
+            "entity A \"A\" {{\n  id: Int @pk\n  v: {from} @null\n}}\n\
+             entity B \"B\" {{\n  id: Int @pk\n  v: {to} @null\n}}\n\
+             usecase Copy \"copy\"\nreads(Copy, A)\ncreates(Copy, B)\nsets(Copy, B.v == A.v)\n"
+        );
+        let (ast, _) = parse(&src);
+        let (_, diags) = build_model(&ast);
+        diags.iter().map(|d| d.error.to_string()).collect()
+    };
+    for (from, to) in [
+        ("String(1..2)", "String @format(email)"),
+        ("String @format(email)", "String(2)"),
+        ("String(4..8)", "String(12..*)"),
+        ("Int @range(1..3)", "Int @range(4..*)"),
+        ("Decimal(3, 0)", "Decimal(8, 0) @range(1000..*)"),
+    ] {
+        let found = errors(from, to);
+        assert!(
+            matches!(&found[..], [e] if e.starts_with("CopyOutsideCondition: ")),
+            "{from} to {to}: {found:?}"
+        );
+    }
+    assert_eq!(
+        errors("String(1..2)", "String(3..9) @format(email)"),
+        ["CopyOutsideCondition: Copy sets B.v (String(3..9) @format(email)) to the value of A.v (String(1..2)), and no value meets both conditions"]
+    );
+    for (from, to) in [
+        ("String(1..3)", "String @format(email)"),
+        ("String(4..8)", "String(8..12)"),
+        ("String", "String(12..*)"),
+        ("Int @range(1..3)", "Int @range(3..*)"),
+        ("Int", "Money(8, 2) @range(0.01..*)"),
+    ] {
+        assert_eq!(errors(from, to), Vec::<String>::new(), "{from} to {to}");
+    }
+}
+
+#[test]
 fn a_literal_outside_the_range_is_an_error_of_its_line() {
     let src = CART.replace("chooses(Open, Cart.qty)", "sets(Open, Cart.qty == 0)");
     let (ast, _) = parse(&src);

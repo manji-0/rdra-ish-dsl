@@ -11,6 +11,7 @@ mod query;
 mod refines;
 mod refs;
 mod symbol;
+mod text_format;
 mod value_range;
 
 pub use comparison::*;
@@ -26,6 +27,7 @@ pub use query::*;
 pub use refines::*;
 pub use refs::*;
 pub use symbol::*;
+pub use text_format::*;
 pub use value_range::*;
 
 use slotmap::SlotMap;

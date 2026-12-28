@@ -12,7 +12,7 @@ use super::ir::{DomainModel, FieldType, InputType, PortArg, PortDecl, PortEntity
 use super::rust::{allow_arguments, ident};
 use super::ts_pbt::{
     absent_key, band, composite_entities, created_entity, entity_of, every_column, input_values,
-    key_input, key_parts, list_entity, mark_decl, scalar_values, unsupported, PartValues,
+    key_input, key_parts, list_entity, mark_decl, scalar_values, unsupported, Band, PartValues,
 };
 use super::{function_name, string_literal, Lang};
 
@@ -904,7 +904,7 @@ fn id_domain(domain: &DomainModel, port: &PortDecl, id_ty: &str, absent: bool) -
     let Some(parts) = key_parts(domain, port, id_ty) else {
         let band = band(domain, port, id_ty);
         let list = if absent { "pbt_id" } else { "pbt_slots" };
-        return format!("{list}({}, {}, slots)", band.before, band.width);
+        return format!("{list}({})", band_args(&band));
     };
     let columns: Vec<String> = parts.iter().map(part_domain).collect();
     let none = absent_key(port, &parts)
@@ -917,12 +917,16 @@ fn id_domain(domain: &DomainModel, port: &PortDecl, id_ty: &str, absent: bool) -
     )
 }
 
+/// What `pbt_slots` and `pbt_id` take.
+fn band_args(band: &Band) -> String {
+    let suffix = string_literal(band.suffix);
+    format!("{}, {}, slots, {suffix}", band.before, band.width)
+}
+
 /// The values of one column of a key over several.
 fn part_domain(values: &PartValues) -> String {
     match values {
-        PartValues::Slots(band) => {
-            format!("pbt_slots({}, {}, slots)", band.before, band.width)
-        }
+        PartValues::Slots(band) => format!("pbt_slots({})", band_args(band)),
         PartValues::Values(values) => {
             let quoted: Vec<String> = values.iter().map(|v| string_literal(v)).collect();
             format!("pbt_values(&[{}])", quoted.join(", "))
@@ -1038,14 +1042,14 @@ struct PbtAction {
 }
 
 /// The ids of the rows of the entity at `band` in `slots` slots: `band + 1 ..`, in `width` digits
-/// at least.
-fn pbt_slots(band: i64, width: usize, slots: usize) -> ::std::vec::Vec<::std::string::String> {
-    (1_i64..).take(slots).map(|i| format!("{:0width$}", band + i)).collect()
+/// at least with `suffix` behind.
+fn pbt_slots(band: i64, width: usize, slots: usize, suffix: &str) -> ::std::vec::Vec<::std::string::String> {
+    (1_i64..).take(slots).map(|i| format!("{:0width$}{suffix}", band + i)).collect()
 }
 
 /// The ids a call can name for a row it loads: the slots, and one no row has.
-fn pbt_id(band: i64, width: usize, slots: usize) -> ::std::vec::Vec<::std::string::String> {
-    let mut ids = pbt_slots(band, width, slots);
+fn pbt_id(band: i64, width: usize, slots: usize, suffix: &str) -> ::std::vec::Vec<::std::string::String> {
+    let mut ids = pbt_slots(band, width, slots, suffix);
     ids.push(PBT_ABSENT.to_string());
     ids
 }

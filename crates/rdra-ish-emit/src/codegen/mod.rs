@@ -1234,6 +1234,8 @@ fn numbering(column: &ModelColumn) -> Option<Numbering> {
             first: column.range.clone().unwrap_or_default().first_positive()?,
             width: 1,
         }),
+        // No number is an email address.
+        ColumnType::String if column.format.is_some() => None,
         ColumnType::String => {
             let width = column.detail.min_length.unwrap_or(1) as usize;
             // The database reads up to 18 digits back as a number.
@@ -1344,7 +1346,7 @@ fn field(column: &ModelColumn, ty: FieldType) -> Field {
         doc,
         mark: column.sensitivity,
         wrapped: false,
-        limit: ir::Limit::of(column.range.as_ref(), column.detail),
+        limit: ir::Limit::of(column),
         detail: column.detail,
         derived: column.derived_expr.clone().map(Box::new),
     }
