@@ -717,13 +717,14 @@ pub enum Expr {
         k: i64,
         ceiling: Ceiling,
     },
-    /// The amount a step takes from the field, or with a `ceiling` adds to it, leaves the
-    /// column in its range: `amount <= field`, or `amount <= CEILING - field`.
+    /// The amount a step takes from the base, or with a `ceiling` adds to it, leaves the column
+    /// written in its range: `amount <= base`, or `amount <= CEILING - base`.
     Amount {
-        row: usize,
-        field: Field,
+        base: Amount,
+        /// Whether the base may be below 0, as a column whose `@range` holds such numbers.
+        base_signed: bool,
         amount: Amount,
-        /// Whether the amount may be below 0, as a column whose `@range` holds such numbers.
+        /// Whether the amount may be.
         signed: bool,
         ceiling: Option<Ceiling>,
     },
@@ -737,10 +738,9 @@ pub enum Expr {
         id: bool,
         column: ColumnLimit,
     },
-    /// The field plus `add` is in the `@range` of its column.
+    /// The base plus `add` is in the `@range` of the column written.
     SumTaken {
-        row: usize,
-        field: Field,
+        base: Amount,
         add: Addend,
         column: ColumnLimit,
     },
@@ -1032,9 +1032,10 @@ impl Expr {
                 ..
             } => *row == r,
             Expr::Compare { left, right, .. } => left.reads_row(r) || right.reads_row(r),
-            Expr::Amount { row, amount, .. } => *row == r || amount.reads_row(r),
-            Expr::SumTaken { row, add, .. } => {
-                *row == r || matches!(add, Addend::Amount { amount, .. } if amount.reads_row(r))
+            Expr::Amount { base, amount, .. } => base.reads_row(r) || amount.reads_row(r),
+            Expr::SumTaken { base, add, .. } => {
+                base.reads_row(r)
+                    || matches!(add, Addend::Amount { amount, .. } if amount.reads_row(r))
             }
             Expr::KeyEq { child, parent, .. } => *child == r || *parent == r,
             Expr::True
@@ -1258,7 +1259,7 @@ fn left_of(own: &str, end: i64, minus: bool, lang: super::Lang) -> String {
     }
 }
 
-/// `Expr::SumTaken` as text, `own` being the field and `amount` how the language reads the
+/// `Expr::SumTaken` as text, `own` being the base and `amount` how the language reads the
 /// amount. Both ends of the range are held, since a row loaded from a store may be outside it; an
 /// end the range leaves open only where the sum goes toward it.
 pub fn sum_taken(
@@ -1318,24 +1319,31 @@ pub fn sum_taken(
 
 /// `Expr::Amount` as text: `amount <= own`, or `amount <= CEILING - own`.
 pub fn amount_fits(
-    amount: &str,
-    own: &str,
-    signed: bool,
+    (amount, signed): (&str, bool),
+    (own, own_signed): (&str, bool),
     ceiling: &Option<Ceiling>,
     lang: super::Lang,
 ) -> String {
-    // Rust's tests hold the sign of every amount.
-    let least = match lang {
-        super::Lang::Rust => String::new(),
-        _ if signed => format!("{amount} >= 0 && "),
+    // Rust's tests hold the sign of every amount but a number's.
+    let number = amount.parse::<i64>().is_ok_and(|n| n >= 0);
+    let mut least = match lang {
+        super::Lang::Rust if !number => format!("{amount} >= 0 && "),
+        super::Lang::TypeScript | super::Lang::Go if signed => format!("{amount} >= 0 && "),
         _ => String::new(),
     };
+    // With an amount of 0 or more only a base below 0 can leave the sum there.
+    if own_signed && ceiling.is_some() && lang != super::Lang::Rust {
+        least.push_str(&match lang {
+            super::Lang::Go => format!("{own}+{amount} >= 0 && "),
+            _ => format!("{own} + {amount} >= 0 && "),
+        });
+    }
     match (ceiling, lang) {
         (None, super::Lang::Rust) => {
-            format!("{amount} >= 0 && i64::checked_sub({own}, {amount}).is_some_and(|n| n >= 0)")
+            format!("{least}i64::checked_sub({own}, {amount}).is_some_and(|n| n >= 0)")
         }
         (Some(c), super::Lang::Rust) => format!(
-            "{amount} >= 0 && i64::checked_add({own}, {amount}).is_some_and(|n| (0..={}).contains(&n))",
+            "{least}i64::checked_add({own}, {amount}).is_some_and(|n| (0..={}).contains(&n))",
             c.name(lang)
         ),
         (None, _) => format!("{least}{amount} <= {own}"),
@@ -1411,7 +1419,7 @@ pub enum OutKind {
     Deleted { row: usize, id: Option<RowKey> },
 }
 
-/// The amount of a sum of two columns (`sets(UC, E.col == E.col - F.amount)`).
+/// A side of a sum of two columns (`sets(UC, E.col == B.base - F.amount)`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Amount {
     /// A field of an argument row.
@@ -1421,6 +1429,8 @@ pub enum Amount {
     /// The column of the row the step writes for action param `param`. Lowering replaces it by
     /// what the row's field holds, so no printer meets it.
     Written { param: usize, column: String },
+    /// The number the step writes to the column of a row it creates.
+    Number(i64),
 }
 
 /// What [`Expr::SumTaken`] adds to a column.
@@ -1472,10 +1482,9 @@ pub enum Assigned {
         field: Field,
         k: i64,
     },
-    /// The source row's Int field less `amount`, or plus it.
+    /// The `base` less `amount`, or plus it.
     SumOf {
-        row: usize,
-        field: Field,
+        base: Amount,
         amount: Amount,
         minus: bool,
     },

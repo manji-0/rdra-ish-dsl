@@ -92,7 +92,7 @@ pub(crate) fn format_effects(
 
     for e in &model.column_effects {
         let value = e.value.text(model, e.entity, &e.column);
-        let to = match e.value.source() {
+        let to = match e.value.sources().next() {
             Some(_) => format!("{value}{}", by_display(&e.by)),
             None => value,
         };

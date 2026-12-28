@@ -1865,18 +1865,18 @@ fn print_function(cx: &Cx<'_>, f: &FnDecl, out: &mut String) {
                             target.wrapped,
                         ),
                         Assigned::SumOf {
-                            row: r,
-                            field,
+                            base,
                             amount,
                             minus,
                         } => {
-                            let by = match amount {
+                            let by = |amount: &Amount| match amount {
                                 Amount::Field { row, field } => compared(*row, field),
                                 Amount::Input(i) => value(&input(*i), false, f.inputs[*i].wrapped),
+                                Amount::Number(n) => n.to_string(),
                                 Amount::Written { .. } => unreachable!("lowering resolves it"),
                             };
                             let op = if *minus { '-' } else { '+' };
-                            let v = format!("{} {op} {by}", compared(*r, field));
+                            let v = format!("{} {op} {}", by(base), by(amount));
                             rewrap(v, false, false, target.wrapped)
                         }
                         Assigned::Switch {
@@ -2125,21 +2125,21 @@ fn expr(
             ceiling,
         } => ceiling.holds(&read(*r, field), *k, super::Lang::TypeScript),
         Expr::Amount {
-            row: r,
-            field,
+            base,
+            base_signed,
             amount,
             signed,
             ceiling,
         } => {
-            let by = match amount {
+            let by = |amount: &Amount| match amount {
                 Amount::Field { row, field } => read(*row, field),
                 Amount::Input(i) => given(*i, false),
+                Amount::Number(n) => n.to_string(),
                 Amount::Written { .. } => unreachable!("lowering resolves it"),
             };
             super::ir::amount_fits(
-                &by,
-                &read(*r, field),
-                *signed,
+                (&by(amount), *signed),
+                (&by(base), *base_signed),
                 ceiling,
                 super::Lang::TypeScript,
             )
@@ -2275,18 +2275,14 @@ fn expr(
                 (true, _) => format!("{at} === null || ({})", within.join(" && ")),
             }
         }
-        Expr::SumTaken {
-            row: r,
-            field,
-            add,
-            column,
-        } => {
+        Expr::SumTaken { base, add, column } => {
             let by = |amount: &Amount| match amount {
                 Amount::Field { row, field } => read(*row, field),
                 Amount::Input(i) => given(*i, false),
+                Amount::Number(n) => n.to_string(),
                 Amount::Written { .. } => unreachable!("lowering resolves it"),
             };
-            super::ir::sum_taken(&read(*r, field), add, &by, column, super::Lang::TypeScript)
+            super::ir::sum_taken(&by(base), add, &by, column, super::Lang::TypeScript)
         }
         Expr::InputIsNull { input: i } => format!("{} === null", input(*i).0),
         Expr::LocalIsNull { name } => format!("{} === null", local(name)),

@@ -45,6 +45,12 @@
 - The `rdra-ish-review` skill can have a second agent try to refute the findings that no command
   printed, by running a copy of the model. It does so when the user asks, or when a wrong rule would
   cost money, open access, or expose or lose personal data.
+- `sets(IssueInvoice, Invoice.total == Invoice.net + Invoice.tax)`: one `Int` column plus or minus
+  another, left in a third, also on a row the use case creates. It was the error
+  `SetsOffsetUnsupported`. Each column is read as a copy's source is: an existing row before the step, a
+  created one as the step leaves it. `verify`, TLA+, z3 and the generated TypeScript, Rust and Go
+  read it, and the use case does not run where the result leaves the Int range
+  ([Adding to a column](docs/language-reference.md#adding-to-a-column)).
 - `value_tests = true` in `[code.<lang>]` writes a test beside each values function of `skeletons`, once: the rows and
   the calls of a trace, up to what the call must store, which you write. `check --code=run` calls no values
   function, so one that computes a wrong total passes it

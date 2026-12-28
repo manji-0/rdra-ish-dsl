@@ -2044,9 +2044,27 @@ Both columns are then an `Int` without `@null`, and the row of the amount is fou
 An amount on a row the use case creates is the value the row gets, such as the quantity the caller
 gives.
 
+One column plus or minus another can go to a third, also on a row the use case creates:
+
+```rdra
+sets(IssueInvoice, Invoice.total == Invoice.net + Invoice.tax)
+sets(OpenPeriod, Period.opening == Account.balance - Account.held)
+```
+
+- All three columns are an `Int` without `@null`, and each of the two is found and read as a copy's source is.
+- A row the step updates gives the values it held before the step, also where the same step writes one
+  of them: with `chooses(Correct, Invoice.net)`, `sets(Correct, Invoice.total == Invoice.net +
+  Invoice.tax)` adds the old `net`. For a value that always follows its columns, write
+  `@derived(net + tax)` on the column instead.
+- A number goes to the column itself only. `sets(Add, Line.no == Order.last_no + 1)` is
+  `SetsOffsetUnsupported`: in a step that adds two rows, both would get one number. Keep the next
+  number on the parent, copy it to the child, and add 1 to it in the same step.
+
 - **The range.** The column takes values in the Int range of the run (`0..5` by default,
   `--int-range-max`). A step whose result would leave the range is not enabled: `+ k` runs while
-  `E.col <= max - k`, and `- k` while `E.col >= k`. The value never wraps and never saturates.
+  `E.col <= max - k`, and `- k` while `E.col >= k`. Two columns read alike: `A.x - B.y` runs while
+  `A.x >= B.y`. Where the column written has a `@range` with numbers below 0, the run still explores
+  from 0 (`RangeNotExplored_*` says so), and the generated code takes the whole range. The value never wraps and never saturates.
 - **The top is the bound.** `- k`'s floor at 0 holds at every range, so z3 keeps it. `+ k`'s
   top moves with `--int-range-max`, so z3 reads `E.col + k` with no top. A rule that only the
   top keeps true (`forbidden(Counter, n > 5)`) is `ok` in BFS and TLC and z3 `unproved`; raise
@@ -2064,8 +2082,8 @@ gives.
 
 | Diagnostic | When |
 |---|---|
-| `SetsOffsetUnsupported` | The base is another column or another row, the operator is not `==`, the amount is a column and one of the two is not an `Int` without `@null`, the column is not an `Int`, `Money` or `Decimal`, it is `@null` or `@derived`, or the line has `.when` (guard the use case with `applies_to` instead). |
-| `OffsetOnCreatedRow` (error) | The use case creates the row: the column has no value before the step. Give the created row a value with `@default` or a literal `sets`. |
+| `SetsOffsetUnsupported` | A number is added to another column than the one written, the operator is not `==`, the amount is a column and one of the columns is not an `Int` without `@null` or is `@derived`, the column is not an `Int`, `Money` or `Decimal`, it is `@null` or `@derived`, or the line has `.when` (guard the use case with `applies_to` instead). |
+| `OffsetOnCreatedRow` (error) | The use case creates the row and the line adds to the column itself: it has no value before the step. Give the created row a value with `@default` or a literal `sets`. |
 | `ConflictingEffects` | An addition beside a literal, a copy or another addition of the same column. |
 | A parse error | `+` or `-` anywhere but the second argument of `sets`. |
 

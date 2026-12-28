@@ -1,0 +1,55 @@
+// trap: `sets(UC, E.c == A.x + B.y)` writes a sum to a third column. On a row the step creates
+// the two are what the step leaves there; on a row it updates they are what the row held before,
+// also where the same step writes one of them; and one of the parent's columns can stand beside
+// one of the child's. An engine that read a base after the step, or took the old value of the
+// column written for the base, would differ below.
+// - Forbidden_Bill_0 (total < net): an issued bill holds net + tax, so never.
+// - Forbidden_Bill_1 (left > 3): left is the balance of 3 at most less net, so never.
+// - Forbidden_Bill_2 (total == 5): the caller's 3 and the literal 2 reach it.
+// - Forbidden_Gauge_3 (sum == 3): Shift leaves high at 2 and sum at the old high + low, 1 the first
+//   time and 3 the second.
+// - Forbidden_Gauge_4 (sum == 2): an engine that read the new high of one Shift and the old low
+//   would reach it.
+// expect Forbidden_Bill_0: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+// expect Forbidden_Bill_1: native=ok tlc=ok z3=unproved bfs=ok,ok,ok
+// expect Forbidden_Bill_2: native=counterexample tlc=counterexample z3=refuted
+// expect Forbidden_Gauge_3: native=counterexample tlc=counterexample z3=refuted
+// expect Forbidden_Gauge_4: native=ok tlc=ok z3=unproved bfs=ok,ok,ok
+entity Account "A" {
+  id: Int @pk
+  balance: Int @default(3)
+}
+entity Bill "B" {
+  id: Int @pk
+  net: Int
+  tax: Int
+  total: Int
+  left: Int
+}
+relate(Bill, Account, N:1)
+usecase Open "open"
+usecase Issue "issue"
+creates(Open, Account)
+creates(Issue, Bill)
+chooses(Issue, Bill.net)
+sets(Issue, Bill.tax == 2)
+sets(Issue, Bill.total == Bill.net + Bill.tax)
+sets(Issue, Bill.left == Account.balance - Bill.net)
+forbidden(Bill, total < net)
+forbidden(Bill, left > 3)
+forbidden(Bill, total == 5)
+
+entity Gauge "G" {
+  id: Int @pk
+  high: Int @default(0)
+  low: Int @default(1)
+  sum: Int @default(0)
+}
+usecase Start "start"
+usecase Shift "shift"
+creates(Start, Gauge)
+updates(Shift, Gauge)
+sets(Shift, Gauge.high == 2)
+sets(Shift, Gauge.sum == Gauge.high + Gauge.low)
+forbidden(Gauge, sum == 3)
+forbidden(Gauge, sum == 2)

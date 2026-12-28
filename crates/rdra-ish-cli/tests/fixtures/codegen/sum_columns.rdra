@@ -1,0 +1,55 @@
+// `sets` of one column plus or minus another, to a third: of the row itself, of two other rows, and
+// of a row the step creates, a number among them (codegen_builds.rs, codegen_differential.rs,
+// codegen_equivalence.rs, codegen_pbt.rs, codegen_pbt_go.rs, codegen_pbt_rust.rs).
+entity Account "Account" {
+  id: Int @pk
+  balance: Int @default(3)
+  held: Int @default(1)
+  free: Int @default(0)
+}
+
+entity Swing "Swing" {
+  id: Int @pk
+  up: Int @default(1)
+  down: Int @default(2)
+  net: Int @default(0) @range(-5..5)
+}
+
+entity Bill "Bill" {
+  id: Int @pk
+  status: Enum(open, closed) @default(open)
+  net: Int
+  tax: Int
+  fee: Int
+  total: Int
+  charge: Int
+  left: Int
+}
+
+relate(Bill, Account, N:1)
+
+usecase OpenAccount "Open an account"
+usecase IssueBill "Issue a bill"
+usecase Refresh "Refresh what is free"
+usecase Close "Close the bill"
+usecase StartSwing "Start"
+usecase Measure "Measure"
+
+creates(OpenAccount, Account)
+creates(IssueBill, Bill)
+chooses(IssueBill, Bill.net)
+chooses(IssueBill, Bill.tax)
+sets(IssueBill, Bill.fee == 1)
+sets(IssueBill, Bill.total == Bill.net + Bill.tax)
+sets(IssueBill, Bill.charge == Bill.fee + Bill.net)
+sets(IssueBill, Bill.left == Account.balance - Bill.net)
+updates(Refresh, Account)
+sets(Refresh, Account.free == Account.balance - Account.held)
+transitions(Close, Bill.status, open -> closed)
+sets(Close, Account.balance == Account.held + Bill.total)
+creates(StartSwing, Swing)
+chooses(Measure, Swing.up)
+sets(Measure, Swing.net == Swing.down - Swing.up)
+
+forbidden(Bill, Bill.total < Bill.net)
+forbidden(Bill, Bill.charge < Bill.net)

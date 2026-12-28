@@ -117,6 +117,11 @@ nothing is `UnbindableCondition`.
 - Add or take the value of another row's column:
   `sets(PlaceOrder, Product.stock == Product.stock - OrderLine.qty)`. Both columns are an `Int`
   without `@null`; the row is found as a copy's source. A stock too low refuses the use case.
+- Leave one column plus or minus another in a third:
+  `sets(IssueInvoice, Invoice.total == Invoice.net + Invoice.tax)`, all three an `Int` without
+  `@null`. On an existing row both are read before the step, so a step that also writes `net` adds
+  the old one. For a value that always follows, write `@derived(net + tax)` on the column. A
+  number goes to the column itself only.
 - Give an existing row a parent with `links(Assign, Case, Handler)` (the key must be
   `.optional()`), move it with `relinks`, drop it with `unlinks`. A use case states one of
   the three per key (`ConflictingLinks`).

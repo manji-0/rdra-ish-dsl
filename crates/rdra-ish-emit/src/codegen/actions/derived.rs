@@ -406,21 +406,21 @@ impl RowValues<'_> {
                 self.hold(self.sum((name, None), of, k < 0, number(by), Scalar::Int))
             }
             Assigned::SumOf {
-                row,
-                field,
+                base,
                 amount,
                 minus,
             } => {
-                let by = match amount {
+                let side = |side: Amount| match side {
                     Amount::Field { row, field } => Operand::Field { row, field },
                     Amount::Input(input) => Operand::Input {
                         input,
                         nullable: self.inputs[input].nullable,
                         ty: Scalar::Int,
                     },
+                    Amount::Number(n) => number(n),
                     Amount::Written { .. } => unreachable!("lowering resolves it first"),
                 };
-                let of = Operand::Field { row, field };
+                let (of, by) = (side(base), side(amount));
                 self.hold(self.sum((name, None), of, minus, by, Scalar::Int))
             }
             Assigned::Switch {

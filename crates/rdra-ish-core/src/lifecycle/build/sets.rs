@@ -10,8 +10,8 @@ use crate::lifecycle::types::{
     ParamRole, Pred, Rhs, Site, Sum, Term, Value, VarId, VarKind,
 };
 use crate::model::{
-    CmpOpModel, CmpRhs, ConditionKey, CrossConstraintScope, EffectValue, EntityKey, FkId, Join,
-    SetValue, UseCaseKey,
+    CmpOpModel, CmpRhs, ColumnEffect, ConditionKey, CrossConstraintScope, EffectValue, EntityKey,
+    FkId, Join, QualifiedModelColumnRef, SetValue, UseCaseKey,
 };
 
 impl<'m> Builder<'m> {
@@ -278,7 +278,9 @@ impl<'m> Builder<'m> {
     ///
     /// `sets(UC, E.column == E.column - F.amount)` (or `+`) reads the row of `F` the same way:
     /// its guard (`GuardWhy::Sum`) pins the choice to the sum, and holds for no value where the
-    /// sum leaves the Int range, so the step does not run there.
+    /// sum leaves the Int range, so the step does not run there. With another column as the base
+    /// (`E.column == B.base - F.amount`) the sum starts at what the row of `B` holds, read the same
+    /// way, and the row may be one the step creates.
     pub(super) fn copy_effects(
         &mut self,
         uc: UseCaseKey,
@@ -287,10 +289,7 @@ impl<'m> Builder<'m> {
     ) {
         let model = self.model;
         for (idx, ce) in model.column_effects.iter().enumerate() {
-            let Some(source) = ce.value.source() else {
-                continue;
-            };
-            if ce.origin != uc {
+            if ce.origin != uc || ce.value.sources().next().is_none() {
                 continue;
             }
             let Some(&e) = self.ent_of.get(&ce.entity) else {
@@ -301,8 +300,8 @@ impl<'m> Builder<'m> {
                 continue;
             };
             let site = Site::new(ModelRef::ColumnEffect(idx), &ce.site);
-            let adds = matches!(ce.value, SetValue::AddColumn { .. });
-            if adds && a.params[usize::from(p)].role == ParamRole::New {
+            let on_own = matches!(ce.value, SetValue::AddColumn { base: None, .. });
+            if on_own && a.params[usize::from(p)].role == ParamRole::New {
                 let diag = StateDiag::OffsetOnCreatedRow {
                     usecase: model.use_cases[uc].id.clone(),
                     column: format!("{}.{}", model.entities[ce.entity].id, ce.column),
@@ -331,61 +330,41 @@ impl<'m> Builder<'m> {
                 );
                 continue;
             }
-            let source_at = match self.copy_source(a, p, source.entity, &ce.by, groups) {
-                Ok(at) => at,
-                Err(CopyMiss::Ambiguous(candidates)) => {
-                    let statement = format!(
-                        "sets({}, {}.{} == {})",
-                        model.use_cases[uc].id,
-                        model.entities[ce.entity].id,
-                        ce.column,
-                        ce.value.text(model, ce.entity, &ce.column)
-                    );
-                    let (a, b) = (ce.entity, source.entity);
-                    let diag =
-                        preds::ambiguous_owner_link(model, &statement, a, b, &candidates, &site);
-                    self.diag(vec![ce.entity], diag);
-                    continue;
-                }
-                Err(CopyMiss::Unbound(reason)) => {
-                    let source_id = &model.entities[source.entity].id;
-                    self.diag(
-                        vec![ce.entity],
-                        StateDiag::UnboundCopySource {
-                            usecase: model.use_cases[uc].id.clone(),
-                            column: format!("{}.{}", model.entities[ce.entity].id, ce.column),
-                            source: format!("{source_id}.{}", source.column),
-                            reason,
-                            site,
-                        },
-                    );
-                    continue;
-                }
-            };
-            let Some(&source_var) = self
-                .ent_of
-                .get(&source.entity)
-                .and_then(|s| self.col_var.get(&(*s, source.column.clone())))
-            else {
+            let mut read = Vec::new();
+            for source in ce.value.sources() {
+                let at = match self.copy_source(a, p, source.entity, &ce.by, groups) {
+                    Ok(at) => at,
+                    Err(miss) => {
+                        self.missed_source(uc, ce, source, miss, site.clone());
+                        break;
+                    }
+                };
+                let entity = self.ent_of.get(&source.entity);
+                let var = entity.and_then(|s| self.col_var.get(&(*s, source.column.clone())));
+                read.extend(var.map(|var| (*var, at)));
+            }
+            if read.len() < ce.value.sources().count() {
                 continue;
-            };
-            let slot = |var, at| Term::Slot { var, at };
-            let (target, from) = (slot(var, At::Next(p)), slot(source_var, source_at));
-            let (copy, why) = match ce.value {
-                SetValue::AddColumn { minus, .. } => {
+            }
+            let slot = |(var, at)| Term::Slot { var, at };
+            let target = slot((var, At::Next(p)));
+            let (copy, why) = match (&ce.value, read.as_slice()) {
+                (SetValue::AddColumn { minus, .. }, [base @ .., amount]) => {
+                    let base = base.first().copied().unwrap_or((var, At::Param(p)));
                     let sum = Sum {
-                        before: slot(var, At::Param(p)),
-                        amount: from,
+                        before: slot(base),
+                        amount: slot(*amount),
                         after: target,
-                        minus,
+                        minus: *minus,
                     };
-                    (sum.pred(&self.bounds), GuardWhy::Sum { minus })
+                    (sum.pred(&self.bounds), GuardWhy::Sum { minus: *minus })
                 }
-                _ => {
+                (_, [source, ..]) => {
                     let domain = |v: VarId| &self.ts.vars[v.index()].domain;
-                    let ends = ((target, domain(var)), (from, domain(source_var)));
+                    let ends = ((target, domain(var)), (slot(*source), domain(source.0)));
                     (slots_eq(ends.0, ends.1), GuardWhy::Copy)
                 }
+                (_, []) => unreachable!("the value has a source"),
             };
             if a.guards.iter().any(|g| g.pred == copy) {
                 continue;
@@ -442,6 +421,39 @@ impl<'m> Builder<'m> {
                 site,
             });
         }
+    }
+
+    /// Reports that `ce` reads `source`, of which the step binds no row.
+    fn missed_source(
+        &mut self,
+        uc: UseCaseKey,
+        ce: &ColumnEffect,
+        source: &QualifiedModelColumnRef,
+        miss: CopyMiss,
+        site: Site,
+    ) {
+        let model = self.model;
+        let entity = &model.entities[ce.entity].id;
+        let usecase = &model.use_cases[uc].id;
+        let diag = match miss {
+            CopyMiss::Ambiguous(candidates) => {
+                let statement = format!(
+                    "sets({usecase}, {entity}.{} == {})",
+                    ce.column,
+                    ce.value.text(model, ce.entity, &ce.column)
+                );
+                let (a, b) = (ce.entity, source.entity);
+                preds::ambiguous_owner_link(model, &statement, a, b, &candidates, &site)
+            }
+            CopyMiss::Unbound(reason) => StateDiag::UnboundCopySource {
+                usecase: usecase.clone(),
+                column: format!("{entity}.{}", ce.column),
+                source: format!("{}.{}", model.entities[source.entity].id, source.column),
+                reason,
+                site,
+            },
+        };
+        self.diag(vec![ce.entity], diag);
     }
 
     /// The step leaves each column with a `@range` that it writes inside it (`GuardWhy::Range`,

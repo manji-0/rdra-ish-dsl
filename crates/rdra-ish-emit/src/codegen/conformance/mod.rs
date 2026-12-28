@@ -2083,7 +2083,7 @@ impl<'a> Cx<'a> {
                         // A value the call gives: some value of it, 0, passes.
                         _ => None,
                     };
-                    let Term::Slot { var, .. } = sum.before else {
+                    let Term::Slot { var, .. } = sum.after else {
                         return false;
                     };
                     let VarKind::Column { entity, column, .. } = &ts.var(var).kind else {
@@ -2971,8 +2971,7 @@ fn given_value(expr: &Expr) -> Option<(usize, Scalar, &super::limit::ColumnLimit
 fn given_amount(expr: &Expr) -> Option<GivenAmount<'_>> {
     match expr {
         Expr::Amount {
-            row,
-            field,
+            base: Amount::Field { row, field },
             amount: Amount::Input(input),
             ceiling,
             ..
@@ -2984,8 +2983,7 @@ fn given_amount(expr: &Expr) -> Option<GivenAmount<'_>> {
             end: ceiling.as_ref().map_or(0, Ceiling::value),
         }),
         Expr::SumTaken {
-            row,
-            field,
+            base: Amount::Field { row, field },
             add:
                 Addend::Amount {
                     amount: Amount::Input(input),

@@ -1765,21 +1765,25 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
                             rewrap(v, false, false, target.wrapped)
                         }
                         Assigned::SumOf {
-                            row: r,
-                            field,
+                            base,
                             amount,
                             minus,
                         } => {
-                            let read = value(&acc(*r, field), field.wrapped);
-                            let by = match amount {
+                            let by = |amount: &Amount| match amount {
                                 Amount::Field { row, field } => {
                                     value(&acc(*row, field), field.wrapped)
                                 }
                                 Amount::Input(i) => value(&input(*i), f.inputs[*i].wrapped),
+                                Amount::Number(n) => n.to_string(),
                                 Amount::Written { .. } => unreachable!("lowering resolves it"),
                             };
                             let op = if *minus { '-' } else { '+' };
-                            rewrap(format!("{read} {op} {by}"), false, false, target.wrapped)
+                            rewrap(
+                                format!("{} {op} {}", by(base), by(amount)),
+                                false,
+                                false,
+                                target.wrapped,
+                            )
                         }
                         Assigned::ParentId {
                             row: r,
@@ -2157,18 +2161,24 @@ fn expr(
             ceiling,
         } => ceiling.holds(&read(*r, field), *k, super::Lang::Go),
         Expr::Amount {
-            row: r,
-            field,
+            base,
+            base_signed,
             amount,
             signed,
             ceiling,
         } => {
-            let by = match amount {
+            let by = |amount: &Amount| match amount {
                 Amount::Field { row, field } => read(*row, field),
                 Amount::Input(i) => given(*i),
+                Amount::Number(n) => n.to_string(),
                 Amount::Written { .. } => unreachable!("lowering resolves it"),
             };
-            super::ir::amount_fits(&by, &read(*r, field), *signed, ceiling, super::Lang::Go)
+            super::ir::amount_fits(
+                (&by(amount), *signed),
+                (&by(base), *base_signed),
+                ceiling,
+                super::Lang::Go,
+            )
         }
         Expr::InputCeiling {
             input: i,
@@ -2332,18 +2342,14 @@ fn expr(
                 (true, _) => format!("{at} == nil || ({})", within.join(" && ")),
             }
         }
-        Expr::SumTaken {
-            row: r,
-            field,
-            add,
-            column,
-        } => {
+        Expr::SumTaken { base, add, column } => {
             let by = |amount: &Amount| match amount {
                 Amount::Field { row, field } => read(*row, field),
                 Amount::Input(i) => given(*i),
+                Amount::Number(n) => n.to_string(),
                 Amount::Written { .. } => unreachable!("lowering resolves it"),
             };
-            super::ir::sum_taken(&read(*r, field), add, &by, column, super::Lang::Go)
+            super::ir::sum_taken(&by(base), add, &by, column, super::Lang::Go)
         }
         Expr::InputIsNull { input: i } => format!("{} == nil", input(*i).0),
         Expr::LocalIsNull { name } => format!("{} == nil", local(name)),

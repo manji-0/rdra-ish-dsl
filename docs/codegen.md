@@ -260,7 +260,8 @@ An addition, `sets(UC, E.col == E.col + k)`, writes the row's value plus `k` and
 `Rejected` when the sum would pass the column's ceiling (condition `Ceiling_<E>_<col>`). A
 subtraction returns `Rejected` below 0 (`Floor_<E>_<col>`). An addition of a column,
 `sets(UC, E.col == E.col - F.n)`, does the same with the value of `F.n`: the one the row holds, or
-the one the caller gives the row it creates. The ceiling is a constant of the
+the one the caller gives the row it creates. So does `sets(UC, E.col == A.x - B.y)`, one column plus
+or minus another. The ceiling is a constant of the
 module, one per column. By default it is the top of the Int range `check` ran at, Int `0..5`:
 
 ```rust

@@ -163,11 +163,11 @@ fn an_unsupported_addition_names_the_supported_form() {
     let cases = [
         (
             "entity Other \"他\" {\n  id: Int @pk\n  k: Int\n}\nsets(Visit, Counter.n == Other.k + 1)",
-            "adding to another column or another row is not supported",
+            "a number is added to `Counter.n` itself only",
         ),
         (
             "entity Counter2 \"他\" {\n  id: Int @pk\n}\nsets(Visit, Counter.n == Counter.id + 1)",
-            "adding to another column or another row is not supported",
+            "a number is added to `Counter.n` itself only",
         ),
         ("sets(Visit, Counter.n != Counter.n + 1)", "the operator is `==`"),
         ("sets(Visit, Counter.label == Counter.label + 1)", "not an `Int`, `Money` or `Decimal`"),
@@ -330,4 +330,83 @@ fn a_sum_on_a_created_row_or_beside_another_write_is_refused() {
             StateDiag::ConflictingEffects { usecase, .. } if usecase == "Take")),
         "{diags:?}"
     );
+}
+
+const BILLS: &str = r#"
+entity Bill "B" {
+  id: Int @pk
+  net: Int
+  tax: Int
+  total: Int @default(0)
+  status: Enum(open, closed) @default(open)
+}
+entity Receipt "R" { id: Int @pk  due: Int }
+relate(Receipt, Bill, N:1)
+usecase Open "open"
+usecase Close "close"
+usecase Charge "charge"
+creates(Open, Bill)
+chooses(Open, Bill.net)
+chooses(Open, Bill.tax)
+transitions(Close, Bill.status, open -> closed)
+sets(Close, Bill.total == Bill.net + Bill.tax)
+creates(Charge, Receipt)
+sets(Charge, Receipt.due == Bill.net - Bill.tax)
+"#;
+
+/// The base may be a column other than the one written, of the row itself or of another, and the
+/// row written may be one the step creates.
+#[test]
+fn a_sum_of_two_columns_goes_to_a_third() {
+    let rules = "forbidden(Bill, status == closed, total == 5)\nforbidden(Bill, status == closed, total > 5)\nforbidden(Bill, status == closed, Bill.total < Bill.net)\nforbidden(Receipt, due == 5)\nforbidden(Receipt, due > 5)\n";
+    assert_eq!(
+        violated(&format!("{BILLS}{rules}")),
+        ["Forbidden_Bill_0", "Forbidden_Receipt_3"]
+    );
+    let ts = system_from(BILLS, Bounds::VERIFY);
+    assert!(ts.reference().is_some());
+    assert_eq!(ts.probe_faults(), Vec::<String>::new());
+}
+
+/// On a row the step creates, both columns are what the step gives the row.
+#[test]
+fn a_sum_on_a_created_row_reads_what_the_step_gives_it() {
+    let src = BILLS.replace(
+        "sets(Close, Bill.total == Bill.net + Bill.tax)",
+        "sets(Open, Bill.total == Bill.net + Bill.tax)",
+    );
+    let rules = "forbidden(Bill, Bill.total < Bill.net)\nforbidden(Bill, total == 5)\n";
+    assert_eq!(violated(&format!("{src}{rules}")), ["Forbidden_Bill_1"]);
+    let ts = system_from(&src, Bounds::VERIFY);
+    assert!(ts.reference().is_some());
+    assert_eq!(ts.probe_faults(), Vec::<String>::new());
+}
+
+#[test]
+fn a_sum_of_two_columns_wants_ints_and_a_number_goes_to_its_own_column() {
+    for (from, to, why) in [
+        (
+            "net: Int",
+            "net: Int @null",
+            "the base `Bill.net` is Int @null",
+        ),
+        ("tax: Int", "tax: Money", "the amount `Bill.tax` is Money"),
+        (
+            "net: Int",
+            "net: Int @derived(tax + 1)",
+            "the base `Bill.net` is `@derived`",
+        ),
+        (
+            "Bill.net + Bill.tax",
+            "Bill.net + 1",
+            "a number is added to `Bill.total` itself only",
+        ),
+    ] {
+        let src = BILLS.replace(from, to);
+        let reasons = offset_reasons(&src);
+        assert!(
+            reasons.iter().any(|r| r.starts_with(why)),
+            "{why}: {reasons:?}"
+        );
+    }
 }

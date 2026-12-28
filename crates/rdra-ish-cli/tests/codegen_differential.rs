@@ -658,20 +658,21 @@ fn expected(
                                 .as_i64()
                                 .map_or(Json::Null, |n| json!(n + k)),
                             Assigned::SumOf {
-                                row,
-                                field,
+                                base,
                                 amount,
                                 minus,
                             } => {
-                                let by = match amount {
-                                    Amount::Field { row, field } => row_arg(*row, &field.wire),
-                                    Amount::Input(i) => input_arg(*i).clone(),
+                                let value = |of: &Amount| match of {
+                                    Amount::Number(n) => Some(*n),
+                                    Amount::Field { row, field } => {
+                                        row_arg(*row, &field.wire).as_i64()
+                                    }
+                                    Amount::Input(i) => input_arg(*i).as_i64(),
                                     Amount::Written { .. } => {
                                         panic!("{}: lowering replaces it", f.name)
                                     }
                                 };
-                                let before = row_arg(*row, &field.wire).as_i64();
-                                match (before, by.as_i64()) {
+                                match (value(base), value(amount)) {
                                     (Some(n), Some(by)) if *minus => json!(n - by),
                                     (Some(n), Some(by)) => json!(n + by),
                                     _ => Json::Null,
@@ -1823,6 +1824,14 @@ fn printed_code_writes_the_values_the_caller_gives() {
 fn printed_code_compares_dates_with_the_current_time() {
     agree_on(vec![
         "crates/rdra-ish-cli/tests/fixtures/codegen/deadlines.rdra".to_string(),
+    ]);
+}
+
+/// One column plus or minus another, written to a third (tests/fixtures/codegen/sum_columns.rdra).
+#[test]
+fn printed_code_adds_one_column_to_another() {
+    agree_on(vec![
+        "crates/rdra-ish-cli/tests/fixtures/codegen/sum_columns.rdra".to_string(),
     ]);
 }
 
