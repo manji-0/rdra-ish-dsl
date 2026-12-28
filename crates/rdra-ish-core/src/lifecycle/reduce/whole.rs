@@ -294,4 +294,18 @@ property Never always(Job.status != j2)
         assert_eq!(hold(&ts, whole), [true, true, false]);
         assert_eq!(hold(&ts, small), [true, true, false]);
     }
+
+    /// The engine spends 150,000 units on the S of `CHAIN` without its partition, and S has
+    /// fewer states than that: BFS partitions it, and every cone keeps its reduction.
+    #[test]
+    fn an_s_the_engine_gave_up_on_is_partitioned_by_bfs_where_its_states_fit() {
+        let ts = system();
+        let cache = QuotientCache::new();
+        let native = Caps::VERIFY.without_views().with_cell_budget(false);
+        let kept = cones(&ts, native, ("150000", "1000000"), &cache);
+        assert!(kept.iter().all(|c| c.reduction().is_some()));
+        assert_eq!(hold(&ts, kept), [true, true, false]);
+        let past = cones(&ts, native, ("60000", "1000000"), &cache);
+        assert!(!past.iter().any(|c| c.reduction().is_some()));
+    }
 }

@@ -83,8 +83,9 @@ pub(crate) fn s_work_of(caps: Caps) -> u128 {
 
 /// The work past which reducing a cone costs too much to go on before the engine was tried on the
 /// cone unreduced: the units the engine may spend on an S, and the states explicit BFS may
-/// explore of it, each about a second's (`TransitionSystem::cone_within`).
-const COSTLY: u64 = 1_000_000;
+/// explore of it, each about a quarter of a second's (`TransitionSystem::cone_within`). Where a
+/// reduction passes it, the engine most often decides the unreduced cone in less.
+const COSTLY: u64 = 250_000;
 
 /// The work the engine may spend on a cone unreduced whose reduction passed `COSTLY`.
 const WHOLE: u64 = 20_000_000;
