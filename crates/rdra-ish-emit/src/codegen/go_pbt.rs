@@ -253,10 +253,11 @@ fn print_model(
     }
     for r in &port.runs {
         out.push_str(&format!(
-            "\tfor _, k := range pbtM.marksOf({}, {}) {{\n\t\ts.{n}s = append(s.{n}s, {n}{{Id: k.id.({}), Step: pbtM.runs[k]}})\n\t}}\n",
+            "\tfor _, k := range pbtM.marksOf({}, {}) {{\n\t\ts.{plural} = append(s.{plural}, {n}{{Id: k.id.({}), Step: pbtM.runs[k]}})\n\t}}\n",
             string_literal(&r.usecase),
             string_literal(&r.entity),
             r.id_ty,
+            plural = r.plural,
             n = r.name
         ));
     }
@@ -286,11 +287,12 @@ fn print_model(
     // The entry points: the harness drives none, and the model runs none.
     for c in &port.contracts {
         for e in &c.entries {
-            let by = c.caller.iter().map(|caller| format!("_ {}", caller.name));
+            let first = std::iter::once("_ context.Context".to_string())
+                .chain(c.caller.iter().map(|caller| format!("_ {}", caller.name)));
             out.push_str(&format!(
                 "// {0} is an entry point the harness does not drive.\nfunc (pbtM *ModelPort) {0}({1}) error {{\n\treturn ErrUnimplemented\n}}\n\n",
                 go_port::entry_name(&e.name),
-                by.chain(go_port::entry_params(e)).collect::<Vec<_>>().join(", ")
+                first.chain(go_port::entry_params(e)).collect::<Vec<_>>().join(", ")
             ));
         }
     }

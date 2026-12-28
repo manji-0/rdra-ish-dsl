@@ -157,7 +157,7 @@ pub(super) fn first_params(c: &super::ir::ContractDecl) -> Vec<String> {
 /// "The unimplemented port"): every contract's method, and `Seed` and `Snapshot` with the
 /// harness, returning the sentinel, for a service to embed while it is unfinished.
 fn print_unimplemented(port: &PortDecl, out: &mut String) {
-    if port.contracts.is_empty() {
+    if port.contracts.is_empty() && !port.harness {
         return;
     }
     let ty = super::conformance::UNIMPLEMENTED_PORT;

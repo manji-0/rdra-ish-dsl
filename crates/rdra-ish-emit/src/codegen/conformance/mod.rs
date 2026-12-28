@@ -522,7 +522,7 @@ pub(super) fn claim_unimplemented(
     let Some(port) = &domain.port else {
         return Ok(());
     };
-    if port.contracts.is_empty() {
+    if port.contracts.is_empty() && !port.harness {
         return Ok(());
     }
     for name in [UNIMPLEMENTED_PORT, "ErrUnimplemented", "Unimplemented"] {

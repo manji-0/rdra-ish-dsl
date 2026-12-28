@@ -1,0 +1,16 @@
+// A model whose one use case gets no function: it creates two rows and copies a column between
+// them. Its contract holds an entry point alone.
+entity Account "Account" {
+    id: Int @pk
+    email: String @null
+}
+entity Profile "Profile" {
+    id: Int @pk
+    email: String @null
+}
+relate(Profile, Account, 1:1)
+usecase Register "Register"
+creates(Register, Account)
+chooses(Register, Account.email)
+creates(Register, Profile)
+sets(Register, Profile.email == Account.email)

@@ -380,7 +380,11 @@ const insert = <Row>(t: MemoryTable<Row>, id: unknown, row: Row): boolean => {
 const TS_AMOUNT: &str = r#"
 /** One text for every text of a number: `1` and `1.00`. */
 const oneAmount = (value: string): string => {
-  const [, sign = "", whole = "", fraction = ""] = /^(-?)0*([0-9]*)\.?([0-9]*?)0*$/.exec(value) ?? [];
+  const [, sign = "", whole = "", digits = ""] = /^(-?)0*([0-9]*)\.?([0-9]*)$/.exec(value) ?? [];
+  // A loop: a regular expression for the zeros takes quadratic time where a digit follows them.
+  let end = digits.length;
+  while (digits[end - 1] === "0") end -= 1;
+  const fraction = digits.slice(0, end);
   return whole === "" && fraction === "" ? "0" : `${sign}${whole}.${fraction}`;
 };
 "#;
@@ -388,9 +392,12 @@ const oneAmount = (value: string): string => {
 const TS_INSTANT: &str = r#"
 /** One text for every text of an instant, whatever its offset. */
 const oneInstant = (value: string): string => {
-  const [, minute = "", second = ":00", fraction = "", zone = ""] = /^(.{16})(:[0-9]{2})?(?:\.([0-9]*?)0*)?(Z|[+-].{5})$/.exec(value) ?? [];
+  const [, minute = "", second = ":00", digits = "", zone = ""] = /^(.{16})(:[0-9]{2})?(?:\.([0-9]*))?(Z|[+-].{5})$/.exec(value) ?? [];
   const at = Date.parse(`${minute}${second}${zone}`);
-  return Number.isNaN(at) ? value : `${at}.${fraction}`;
+  // A loop: a regular expression for the zeros takes quadratic time where a digit follows them.
+  let end = digits.length;
+  while (digits[end - 1] === "0") end -= 1;
+  return Number.isNaN(at) ? value : `${at}.${digits.slice(0, end)}`;
 };
 "#;
 

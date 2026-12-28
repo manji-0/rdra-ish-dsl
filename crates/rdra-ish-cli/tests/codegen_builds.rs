@@ -77,7 +77,8 @@ fn codegen(sample: &str, lang: &str, path: &Path, extra: &[&str]) -> std::proces
 
 /// The codegen output of `sample` in `lang`, written to `dir/file`; Rust and Go with the
 /// conformance harness, its traces from at most 4096 states. A sample `check` rejects is
-/// refused, and generated again with `--allow-failing` and no harness.
+/// refused, and generated again with `--allow-failing` and no harness; one no harness can drive is
+/// generated again without it.
 fn generate(sample: &str, lang: &str, dir: &Path, file: &str) -> PathBuf {
     std::fs::create_dir_all(dir).unwrap();
     let path = dir.join(file);
@@ -93,6 +94,9 @@ fn generate(sample: &str, lang: &str, dir: &Path, file: &str) -> PathBuf {
         && String::from_utf8_lossy(&output.stderr).contains("refusing to generate code")
     {
         output = codegen(sample, lang, &path, &["--allow-failing"]);
+    }
+    if String::from_utf8_lossy(&output.stderr).contains("no conformance harness for this model") {
+        output = codegen(sample, lang, &path, &[]);
     }
     assert!(
         output.status.success(),
@@ -442,6 +446,13 @@ fn go_builds() {
     let mut models = models();
     // Model types named like the names the Go printer derives: each of those takes a `_`.
     models.push("crates/rdra-ish-cli/tests/fixtures/codegen/go_names.rdra".to_string());
+    // Models with no function, whose harness still names the errors and the context, and one with
+    // a function and no contract, whose commit part takes a context.
+    for name in ["no_calls", "no_functions", "no_contracts"] {
+        models.push(format!(
+            "crates/rdra-ish-cli/tests/fixtures/codegen/{name}.rdra"
+        ));
+    }
     for sample in models {
         let dir = scratch("go", &sample);
         let path = generate(&sample, "go", &dir, "domain.go");
