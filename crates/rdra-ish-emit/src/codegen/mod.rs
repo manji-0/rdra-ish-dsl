@@ -333,6 +333,9 @@ pub struct ProbeBinding {
     /// The expression that makes the test database of the skeletons, whose stores the
     /// conformance test then tries each by itself.
     pub stores: Option<String>,
+    /// The generated reads, which the test then calls each: the module they are in, as the probe
+    /// names it, and what they are over.
+    pub reads: Option<(String, skeleton::Stores)>,
 }
 
 /// The probe of `domain` in `lang`: one line per contract stating the service implements it,
