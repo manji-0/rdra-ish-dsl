@@ -6,7 +6,9 @@ use super::super::super::ir::{EventDecl, Field, FieldType, Scalar};
 use super::super::super::{camel, go, rust as rs, snake, string_literal, ts, writes};
 use super::super::{name, EntityStore, Service};
 use super::memory::method;
-use super::statements::{empty_tables, id_width, run_statements, statements, test_tables, Own};
+use super::statements::{
+    empty_tables, id_width, run_statements, statements, test_tables, Own, SeveralQuery,
+};
 use super::{d, d_val, go_store, header, row_reader, ts_store, DomainModel, Go, Rust, TypeScript};
 use crate::sql::{Dialect, Source, StoreTables, TypedQuery, Wire};
 
@@ -156,6 +158,42 @@ fn ts_value(domain: &DomainModel, at: &str, ty: &FieldType, nullable: bool) -> S
             }
         }
     }
+}
+
+/// The one parameter of `q`, for the list `all`: ids, rows, or rows each with the state it must
+/// still be in.
+pub(super) fn ts_rows(
+    domain: &DomainModel,
+    e: &EntityStore<'_>,
+    q: &SeveralQuery,
+    all: &str,
+) -> String {
+    let ids = id_columns(domain, &e.port.key.ty);
+    let cells: Vec<String> = (q.cells.iter())
+        .map(|source| match source {
+            Source::Column(i) => {
+                let f = &e.port.columns[*i];
+                ts_cell(domain, &ts_access("row", &f.wire), &f.ty, f.nullable)
+            }
+            Source::Key(i) => {
+                let (ty, part) = &ids[*i];
+                let at = part.map_or("id".to_string(), |f| ts_access("id", &f.wire));
+                ts_cell(domain, &at, ty, false)
+            }
+            Source::From => "from".to_string(),
+            _ => unreachable!("a cell is of a row, of its id, or its state before"),
+        })
+        .collect();
+    let one = match (all, e.sum) {
+        ("ids", _) => "id",
+        ("changes", Some(_)) => "{ row, from }",
+        ("changes", None) => "{ row }",
+        _ => "row",
+    };
+    format!(
+        "JSON.stringify({all}.map(({one}) => [{}]))",
+        cells.join(", ")
+    )
 }
 
 /// A type, marked when it is one of the generated code's.
@@ -355,6 +393,41 @@ impl TypeScript<'_> {
                 "  delete: async (id{from}) => {{\n    const deleted = await run(tx, {}, wrote);\n    return deleted.ok && deleted.value ? run(tx, {}, () => true) : deleted;\n  }},\n",
                 given(&sql.delete, None),
                 given(&sql.bury, None)
+            ));
+        }
+        let text = |sql: &str, given: &str| format!("{}, [{given}]", ts_sql(sql));
+        let several = |q: &SeveralQuery, all: &str| text(&q.query.sql, &ts_rows(domain, e, q, all));
+        let many = &sql.several;
+        for (name, q) in [("loadMany", &many.load), ("readMany", &many.read)] {
+            if let Some(q) = q {
+                out.push_str(&format!(
+                    "  {name}: (ids) => run(tx, {}, (rows) => rows.map({read})),\n",
+                    several(q, "ids")
+                ));
+            }
+        }
+        if let Some(q) = &many.insert {
+            let insert = several(q, "rows");
+            out.push_str(&match &many.reused {
+                None => format!("  insertMany: (rows) => run(tx, {insert}, (stored) => stored.length === rows.length),\n"),
+                Some(reused) => format!(
+                    "  insertMany: async (rows) => {{\n    const inserted = await run(tx, {insert}, (stored) => stored.length === rows.length);\n    if (!inserted.ok || !inserted.value) {{\n      return inserted;\n    }}\n    // As in `insert`.\n    const reused = await run(tx, {}, wrote);\n    return reused.ok ? {{ ok: true, value: !reused.value }} : reused;\n  }},\n",
+                    several(reused, "rows")
+                ),
+            });
+        }
+        if let Some(q) = &many.next_ids {
+            let id = FieldType::Id(e.port.key.ty.clone());
+            out.push_str(&format!(
+                "  nextIds: (count) => run(tx, {}, (rows) => rows.map((cells) => {})),\n",
+                text(&q.sql, "String(count)"),
+                ts_value(domain, "cells[0]", &id, false)
+            ));
+        }
+        if let Some(q) = &many.update {
+            out.push_str(&format!(
+                "  updateMany: (changes) => run(tx, {}, (stored) => stored.length === changes.length),\n",
+                several(q, "changes")
             ));
         }
         out.push_str("});\n");

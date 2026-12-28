@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 
 use super::super::super::ir::{DomainModel, Scalar, UUID_LENGTH};
+use super::super::batch::Batch;
 use super::super::{EntityStore, Service};
 use crate::codegen::snake;
 use crate::sql::{
@@ -34,6 +35,53 @@ pub(super) struct Statements {
     pub delete: TypedQuery,
     /// Keeps the id of the row that `delete` deleted.
     pub bury: TypedQuery,
+    /// The ones on several rows, for a call that adds several: PostgreSQL's alone, since SQLite runs
+    /// in the process and a statement there takes no trip to a server.
+    pub several: Several,
+}
+
+/// One statement for several rows each. The rows are one parameter, a JSON array with an array of
+/// texts and nulls for each: every driver has a text, and few have an array that holds nulls.
+#[derive(Default)]
+pub(super) struct Several {
+    pub load: Option<SeveralQuery>,
+    pub read: Option<SeveralQuery>,
+    pub insert: Option<SeveralQuery>,
+    /// As [`Statements::reused`].
+    pub reused: Option<SeveralQuery>,
+    pub update: Option<SeveralQuery>,
+    /// The next ids. Its one parameter is their number, as a text.
+    pub next_ids: Option<TypedQuery>,
+}
+
+pub(super) struct SeveralQuery {
+    pub query: TypedQuery,
+    /// What the texts of one row are of, in order.
+    pub cells: Vec<Source>,
+}
+
+impl Several {
+    fn queries(&self) -> impl Iterator<Item = &TypedQuery> {
+        let rows = [
+            &self.load,
+            &self.read,
+            &self.insert,
+            &self.reused,
+            &self.update,
+        ];
+        (rows.into_iter().flatten().map(|q| &q.query)).chain(&self.next_ids)
+    }
+
+    fn queries_mut(&mut self) -> impl Iterator<Item = &mut TypedQuery> {
+        let rows = [
+            &mut self.load,
+            &mut self.read,
+            &mut self.insert,
+            &mut self.reused,
+            &mut self.update,
+        ];
+        (rows.into_iter().flatten().map(|q| &mut q.query)).chain(&mut self.next_ids)
+    }
 }
 
 impl Statements {
@@ -56,6 +104,7 @@ impl Statements {
         if e.delete {
             out.extend([&mut self.delete, &mut self.bury]);
         }
+        out.extend(self.several.queries_mut());
         out
     }
 
@@ -78,6 +127,7 @@ impl Statements {
         if e.delete {
             out.extend([&self.delete, &self.bury]);
         }
+        out.extend(self.several.queries());
         out
     }
 
@@ -574,6 +624,11 @@ impl EntityQueries<'_> {
             ty: ValueType::Text,
             nullable: false,
         });
+        self.own_text(i, &at)
+    }
+
+    /// The text at `at` of a column of the key, as the stores' own tables hold it.
+    fn own_text(&self, i: usize, at: &str) -> String {
         // The code over `sqlc` writes one text for every text of a value.
         let text = (self.key[i].canonical.as_deref()).filter(|_| self.wire != Wire::Sqlc);
         match text {
@@ -581,8 +636,29 @@ impl EntityQueries<'_> {
             Some(text) if self.wire == Wire::Reylo => text.replace("{}", &format!("{at}::text")),
             _ => text
                 .unwrap_or(own_text(self.dialect, self.wire))
-                .replace("{}", &at),
+                .replace("{}", at),
         }
+    }
+
+    /// `ORDER BY` the key. A column that is read by an expression keeps its name, which would
+    /// stand for the expression.
+    fn ordered(&self, table: &str) -> String {
+        let of = match self.wire {
+            Wire::Text | Wire::Native | Wire::Sqlc => String::new(),
+            Wire::Sqlx | Wire::Reylo => format!("{table}."),
+        };
+        let keys: Vec<String> = self.key.iter().map(|c| format!("{of}{}", c.name)).collect();
+        format!(" ORDER BY {}", keys.join(", "))
+    }
+
+    fn row(&self) -> Vec<ResultColumn> {
+        (self.e.port.columns.iter())
+            .map(|f| ResultColumn {
+                name: f.wire.clone(),
+                ty: self.value_type(&f.wire),
+                nullable: f.nullable,
+            })
+            .collect()
     }
 
     /// ` AND "status" = $3`: the state the row must still be in, for an entity with states.
@@ -605,6 +681,220 @@ impl EntityQueries<'_> {
         let at = self.e.port.columns.iter().position(|c| c.wire == wire);
         at.expect("a key or a state is a column of the row")
     }
+}
+
+/// What [`EntityQueries::several`] takes from the statements on one row.
+struct SeveralParts<'a> {
+    table: &'a str,
+    select: &'a str,
+    /// The columns of the key.
+    keys: &'a str,
+    /// The columns of an id in the stores' own tables.
+    own: &'a [String],
+    /// What an insert returns where the store numbers the rows.
+    moved: Option<&'a (String, ResultColumn)>,
+    /// The value of a next id, where one says nothing of another.
+    next: Option<String>,
+}
+
+/// The cells of one of several rows, in a statement on them.
+struct Cells(Vec<Source>);
+
+impl Cells {
+    /// The text of a row that is of `source`.
+    fn text(&mut self, source: Source) -> String {
+        let at = (self.0.iter().position(|s| *s == source)).unwrap_or_else(|| {
+            self.0.push(source);
+            self.0.len() - 1
+        });
+        format!("(rdra_row.cells->>{at})")
+    }
+}
+
+impl EntityQueries<'_> {
+    fn several(&self, batch: Batch, parts: SeveralParts<'_>) -> Several {
+        let SeveralParts { table, .. } = parts;
+        let keys = &self.e.port.key.parts;
+        // The statement `write` makes of the rows it is told to read from, and of their cells.
+        let query = |what: &str, result, write: &dyn Fn(&str, &mut Cells) -> String| {
+            let mut b = self.query();
+            let at = b.argument("rows", ValueType::Text);
+            let mut cells = Cells(Vec::new());
+            let from = format!("jsonb_array_elements({at}::text::jsonb) AS rdra_row(cells)");
+            let sql = write(&from, &mut cells);
+            let cardinality = match (self.wire, &result) {
+                (Wire::Sqlc, None) => Cardinality::Written,
+                _ => Cardinality::Many,
+            };
+            let result = result.unwrap_or_else(|| match self.wire {
+                Wire::Sqlc => Vec::new(),
+                _ => vec![found()],
+            });
+            SeveralQuery {
+                query: b.done(format!("{}_{what}", self.name), cardinality, sql, result),
+                cells: cells.0,
+            }
+        };
+        let returning = match self.wire {
+            Wire::Sqlc => String::new(),
+            _ => format!(" RETURNING {}", one(self.wire)),
+        };
+        // A cell is a text already.
+        let given =
+            |c: &StoreColumn, at: &str| c.write.replacen("{}::text", "{}", 1).replace("{}", at);
+        let find = |what: &str, lock: &str| {
+            query(what, Some(self.row()), &|from, cells| {
+                let ids: Vec<String> = (self.key.iter().enumerate())
+                    .map(|(i, c)| given(c, &cells.text(Source::Key(i))))
+                    .collect();
+                let found = match self.key.as_slice() {
+                    // An array, so that the planner looks each id up in the index.
+                    [c] => format!(
+                        "{table}.{} = ANY (ARRAY(SELECT {} FROM {from}))",
+                        c.name, ids[0]
+                    ),
+                    several => {
+                        let names: Vec<String> = several
+                            .iter()
+                            .map(|c| format!("{table}.{}", c.name))
+                            .collect();
+                        format!(
+                            "({}) IN (SELECT {} FROM {from})",
+                            names.join(", "),
+                            ids.join(", ")
+                        )
+                    }
+                };
+                format!(
+                    "{} WHERE {found}{}{lock}",
+                    parts.select,
+                    self.ordered(table)
+                )
+            })
+        };
+        let buried = |cells: &mut Cells, own: &dyn Fn(usize) -> Source| -> String {
+            let same: Vec<String> = (parts.own.iter().enumerate())
+                .map(|(i, column)| match i < keys.len() {
+                    true => {
+                        let text = self.key[i].canonical.as_deref().unwrap_or("{}");
+                        format!("{column} = {}", text.replace("{}", &cells.text(own(i))))
+                    }
+                    false => format!("{column} = ''"),
+                })
+                .collect();
+            format!(
+                "entity = {} AND {}",
+                literal(&self.e.port.entity),
+                same.join(" AND ")
+            )
+        };
+        let own = |i: usize| Source::Column(self.place(&keys[i].wire));
+        Several {
+            load: batch.load.then(|| find("load_many", for_write(self.dialect))),
+            read: (batch.read && self.e.read).then(|| find("read_many", for_read(self.dialect))),
+            insert: batch.insert.then(|| {
+                let result = parts.moved.map(|(_, moved)| vec![moved.clone()]);
+                query("insert_many", result, &|from, cells| {
+                    let written = (self.all.iter().enumerate()).filter(|(_, c)| c.computed.is_none());
+                    let (names, values): (Vec<&str>, Vec<String>) = written
+                        .map(|(i, c)| (c.name.as_str(), given(c, &cells.text(Source::Column(i)))))
+                        .unzip();
+                    let new = match self.e.delete {
+                        true => format!(
+                            " WHERE NOT EXISTS (SELECT 1 FROM rdra_deleted WHERE {})",
+                            buried(cells, &own)
+                        ),
+                        false => String::new(),
+                    };
+                    let returning = match parts.moved {
+                        Some((moved, _)) => format!(" RETURNING {moved}"),
+                        None => returning.clone(),
+                    };
+                    format!(
+                        "INSERT INTO {table} ({}) SELECT {} FROM {from}{new} ON CONFLICT ({}) DO NOTHING{returning}",
+                        names.join(", "),
+                        values.join(", "),
+                        parts.keys
+                    )
+                })
+            }),
+            reused: (batch.insert && self.e.delete).then(|| {
+                query("reused_many", Some(vec![found()]), &|from, cells| {
+                    format!(
+                        "SELECT {} FROM rdra_deleted, {from} WHERE {}",
+                        one(self.wire),
+                        buried(cells, &own)
+                    )
+                })
+            }),
+            update: (batch.update && self.e.update).then(|| {
+                query("update_many", None, &|from, cells| {
+                    let mut set: Vec<String> = Vec::new();
+                    for (i, f) in self.e.port.columns.iter().enumerate() {
+                        let c = self.all[i];
+                        if c.computed.is_none() && !keys.iter().any(|k| k.wire == f.wire) {
+                            let value = given(c, &cells.text(Source::Column(i)));
+                            set.push(format!("{} = {value}", c.name));
+                        }
+                    }
+                    if set.is_empty() {
+                        set.push(format!("{0} = {table}.{0}", self.key[0].name));
+                    }
+                    let mut same: Vec<String> = (self.key.iter().enumerate())
+                        .map(|(i, c)| {
+                            let id = given(c, &cells.text(own(i)));
+                            format!("{table}.{} = {id}", c.name)
+                        })
+                        .collect();
+                    if let Some(sum) = self.e.sum {
+                        let c = self.all[self.place(&sum.tag.wire)];
+                        let from = given(c, &cells.text(Source::From));
+                        same.push(format!("{table}.{} = {from}", c.name));
+                    }
+                    format!(
+                        "UPDATE {table} SET {} FROM {from} WHERE {}{returning}",
+                        set.join(", "),
+                        same.join(" AND ")
+                    )
+                })
+            }),
+            next_ids: parts.next.filter(|_| batch.number).map(|next| {
+                let mut b = self.query();
+                let count = b.argument("count", ValueType::Text);
+                let id = &self.e.port.key.parts[0].wire;
+                let sql = format!(
+                    "SELECT {next} AS {} FROM generate_series(1, {count}::text::integer)",
+                    self.key[0].name
+                );
+                let result = vec![ResultColumn {
+                    name: id.clone(),
+                    ty: self.value_type(id),
+                    nullable: false,
+                }];
+                b.done(format!("{}_next_ids", self.name), Cardinality::Many, sql, result)
+            }),
+        }
+    }
+}
+
+/// The value of [`next_id`] where one id says nothing of the next: a sequence's, or a UUID. The
+/// highest number plus one is the same for every row of a statement.
+fn next_ids(
+    domain: &DomainModel,
+    e: &EntityStore<'_>,
+    column: &StoreColumn,
+    sequence: Option<&str>,
+    wire: Wire,
+) -> Option<String> {
+    if !e.numbers {
+        return None;
+    }
+    let select = next_id(domain, Dialect::Postgres, "", column, sequence, e, wire);
+    let value = select.strip_prefix("SELECT ")?;
+    ["nextval(", "gen_random_uuid("]
+        .iter()
+        .any(|f| value.starts_with(f))
+        .then(|| value.to_string())
 }
 
 pub(super) fn statements(
@@ -632,24 +922,8 @@ pub(super) fn statements(
     let keys = keys.join(", ");
     let reads: Vec<String> = q.all.iter().map(|c| q.read(c)).collect();
     let select = format!("SELECT {} FROM {name}", reads.join(", "));
-    // A column that is read by an expression keeps its name, which `ORDER BY` would take for the
-    // expression's.
-    let ordered = match wire {
-        Wire::Text | Wire::Native | Wire::Sqlc => format!(" ORDER BY {keys}"),
-        Wire::Sqlx | Wire::Reylo => {
-            let keys: Vec<String> = q.key.iter().map(|c| format!("{name}.{}", c.name)).collect();
-            format!(" ORDER BY {}", keys.join(", "))
-        }
-    };
-    let row = || -> Vec<ResultColumn> {
-        (e.port.columns.iter())
-            .map(|f| ResultColumn {
-                name: f.wire.clone(),
-                ty: q.value_type(&f.wire),
-                nullable: f.nullable,
-            })
-            .collect()
-    };
+    let ordered = q.ordered(name);
+    let row = || q.row();
     let by_id = |what: &str, lock: &str| {
         let mut b = q.query();
         let at = q.by_id(&mut b);
@@ -777,6 +1051,20 @@ pub(super) fn statements(
         "INSERT INTO {name} ({}) {source} ON CONFLICT ({keys}) DO NOTHING",
         names.join(", ")
     );
+    let several = match (dialect, e.batch) {
+        (Dialect::Postgres, Some(batch)) => q.several(
+            batch,
+            SeveralParts {
+                table: name,
+                select: &select,
+                keys: &keys,
+                own: &own_ids(own, key.len()),
+                moved: returned.as_ref(),
+                next: next_ids(domain, e, q.key[0], sequence, wire),
+            },
+        ),
+        _ => Several::default(),
+    };
     let insert = match returned {
         None => writes(b, "insert", sql),
         Some((returning, returned)) => b.done(
@@ -863,6 +1151,7 @@ pub(super) fn statements(
         update,
         delete,
         bury,
+        several,
     }
 }
 
