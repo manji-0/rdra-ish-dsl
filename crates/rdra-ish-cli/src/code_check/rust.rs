@@ -170,6 +170,22 @@ impl Backend for Rust {
         Some((path, super::probe_of(t, Lang::Rust, domain, &binding)?))
     }
 
+    /// Cargo does not see that the database of `sqlx_checked` changed: an older build of the same
+    /// files would stand.
+    fn before_build(&self, t: &Target<'_>) {
+        let checked = t.target.sqlx_checked == Some(true);
+        let Some(dir) = t.target.skeletons.as_ref().filter(|_| checked) else {
+            return;
+        };
+        for file in ["stores.rs", "reads.rs"] {
+            let file = std::fs::File::options()
+                .append(true)
+                .open(t.path(&dir.join(file)));
+            // The build is right without it where nothing but the files changed.
+            let _ = file.and_then(|f| f.set_modified(std::time::SystemTime::now()));
+        }
+    }
+
     fn build_command(&self, t: &Target<'_>) -> Option<Vec<String>> {
         let command: &[&str] = match (&t.target.probe, &t.target.dto) {
             (Some(probe), _) => &["--test", &test_name(probe)?],
@@ -239,6 +255,41 @@ impl Backend for Rust {
         out
     }
 
+    /// `sqlx_checked`: the macros of `sqlx` refuse statements, or are not there. What calls them
+    /// then fails too, so the cause is named once.
+    fn build_cause(&self, messages: &[CompilerMessage]) -> Option<CodeDiagnostic> {
+        let refused: Vec<&CompilerMessage> = (messages.iter())
+            .filter(|m| m.code.as_deref().is_some_and(|c| c.starts_with(SQLX)))
+            .collect();
+        let missing = |m: &&CompilerMessage| {
+            m.code.as_deref() == Some("E0433") && m.text.contains("`query_file")
+        };
+        let first = *(refused.first()).or(messages.iter().find(missing).as_ref())?;
+        let (what, fix) = if refused.is_empty() {
+            (
+                "the crate has no macros of `sqlx`, which `sqlx_checked` calls".to_string(),
+                "name the feature `macros` of `sqlx` in Cargo.toml",
+            )
+        } else {
+            let said = first.text.lines().next().unwrap_or_default();
+            (
+                format!(
+                    "`sqlx` refuses {} statement(s) over the development database: {said}",
+                    refused.len()
+                ),
+                "make that database, which DATABASE_URL names, from `export --kind sql` and `sql/store_schema.sql`; where the build uses the files of `.sqlx/`, run `cargo sqlx prepare` after it",
+            )
+        };
+        Some(CodeDiagnostic {
+            name: "CodeSqlUntyped".to_string(),
+            message: what,
+            model: None,
+            code: Some(first.shown(&|f: &str| f.to_string())),
+            fix: Some(fix.to_string()),
+            warning: false,
+        })
+    }
+
     /// E0046: "not all trait items implemented, missing: `a`, `b`".
     fn missing_members(&self, m: &CompilerMessage) -> Option<(Vec<String>, usize)> {
         if m.code.as_deref() != Some("E0046") {
@@ -279,7 +330,11 @@ impl Backend for Rust {
     }
 }
 
-/// An error of cargo's `--message-format=json` line, at its primary span.
+/// What the code of an error begins with that a macro of `sqlx` gives of a statement.
+const SQLX: &str = "sqlx";
+
+/// An error of cargo's `--message-format=json` line, at its primary span, or where the project's
+/// code calls the macro that has the span.
 fn compiler_message(line: &str) -> Option<CompilerMessage> {
     let v: serde_json::Value = serde_json::from_str(line).ok()?;
     if v.get("reason")?.as_str()? != "compiler-message" {
@@ -294,15 +349,25 @@ fn compiler_message(line: &str) -> Option<CompilerMessage> {
         .iter()
         .find(|s| s.get("is_primary").and_then(|p| p.as_bool()) == Some(true))
         .or_else(|| spans.first())?;
+    let mut code = (msg.get("code").and_then(|c| c.get("code")))
+        .and_then(|c| c.as_str())
+        .map(str::to_string);
+    let mut span = span;
+    while let Some(call) = span.get("expansion").filter(|e| !e.is_null()) {
+        let of = call.get("macro_decl_name").and_then(|n| n.as_str());
+        if of.is_some_and(|n| n.starts_with("sqlx::query_file")) {
+            code = Some(match code {
+                Some(code) => format!("{SQLX} {code}"),
+                None => SQLX.to_string(),
+            });
+        }
+        span = call.get("span")?;
+    }
     Some(CompilerMessage {
         file: span.get("file_name")?.as_str()?.to_string(),
         line: span.get("line_start")?.as_u64()? as usize,
         column: span.get("column_start")?.as_u64()? as usize,
-        code: msg
-            .get("code")
-            .and_then(|c| c.get("code"))
-            .and_then(|c| c.as_str())
-            .map(str::to_string),
+        code,
         text: msg.get("message")?.as_str()?.to_string(),
     })
 }
@@ -339,5 +404,22 @@ mod tests {
                 0
             ))
         );
+    }
+
+    #[test]
+    fn a_statement_the_macros_of_sqlx_refuse_is_the_cause_at_its_call() {
+        let refused = r#"{"reason":"compiler-message","message":{"level":"error","code":null,"message":"error returned from database: column \"note\" does not exist","spans":[{"file_name":"/registry/sqlx-0.9.1/src/macros/mod.rs","line_start":9,"column_start":9,"is_primary":true,"expansion":{"macro_decl_name":"$crate::sqlx_macros::expand_query!","span":{"file_name":"/registry/sqlx-0.9.1/src/macros/mod.rs","line_start":5,"column_start":5,"expansion":{"macro_decl_name":"sqlx::query_file_as!","span":{"file_name":"src/svc/stores.rs","line_start":70,"column_start":9,"expansion":null}}}}}]}}"#;
+        let after = r#"{"reason":"compiler-message","message":{"level":"error","code":{"code":"E0599"},"message":"no method named `is_some` found for type `!`","spans":[{"file_name":"src/svc/stores.rs","line_start":71,"column_start":10,"is_primary":true,"expansion":null}]}}"#;
+        let messages = Rust.parse_messages(&format!("{after}\n{refused}\n"), "");
+        let cause = Rust.build_cause(&messages).unwrap();
+        assert_eq!(cause.name, "CodeSqlUntyped");
+        assert!(
+            cause.message.contains("1 statement(s)"),
+            "{}",
+            cause.message
+        );
+        let at = "src/svc/stores.rs:70:9  sqlx: error returned from database: column \"note\" does not exist";
+        assert_eq!(cause.code.as_deref(), Some(at));
+        assert!(Rust.build_cause(&messages[..1]).is_none());
     }
 }

@@ -201,6 +201,12 @@ fn crate_of(path: &Path) -> Option<(String, PathBuf)> {
     Some((name, root.join("src")))
 }
 
+/// `dir` from the directory of its crate's Cargo.toml: `src/svc`.
+fn in_crate(dir: &Path) -> String {
+    let src = crate_of(dir).map(|(_, src)| src).unwrap_or_default();
+    relative(src.parent().unwrap_or(Path::new("")), dir)
+}
+
 /// The path of the module `file` holds: `shop::svc::db` for `src/svc/db.rs`.
 fn rust_module(krate: &str, src: &Path, file: &Path) -> Option<String> {
     let rel = file.strip_prefix(src).ok()?.with_extension("");
@@ -301,6 +307,7 @@ pub(super) fn all(t: &Target<'_>) -> Vec<(PathBuf, Skeleton)> {
             let inner = module.split_once("::").map_or("", |(_, inner)| inner);
             SkeletonBinding {
                 module: format!("crate::{inner}"),
+                checked: (t.target.sqlx_checked == Some(true)).then(|| in_crate(&dir_at)),
                 beside: modules_in(t, &dir_at),
                 stores,
                 value_tests,
@@ -313,6 +320,7 @@ pub(super) fn all(t: &Target<'_>) -> Vec<(PathBuf, Skeleton)> {
             harness: String::new(),
             beside: BTreeSet::new(),
             stores,
+            checked: None,
             value_tests,
             own_module: go_import(&dir_at).unwrap_or_default(),
             own_package: crate::codegen_cmd::go_package_of(&dir_at, "").unwrap_or_else(|| {

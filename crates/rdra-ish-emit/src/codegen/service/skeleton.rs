@@ -51,6 +51,9 @@ pub struct SkeletonBinding {
     pub own_package: String,
     /// Go: the import path of that package.
     pub own_module: String,
+    /// `sqlx_checked`: the directory of the skeletons from that of the crate's Cargo.toml, as the
+    /// macros of `sqlx` find a file.
+    pub checked: Option<String>,
     /// Rust: the modules of the other code `codegen` writes in the directory, which `mod.rs`
     /// declares too.
     pub beside: BTreeSet<String>,
@@ -1199,6 +1202,7 @@ impl Go<'_> {
             own_package,
             own_module: _,
             harness: _,
+            checked: _,
             beside: _,
             stores: _,
             value_tests: _,
