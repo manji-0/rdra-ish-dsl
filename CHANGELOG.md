@@ -41,9 +41,16 @@
   9999 in UTC, such as `9999-12-31T23:59:59-05:00`: a store could write its row and not read it again.
 - In a model with a `@personal` or `@secret` column, `source()` of the Rust `StoreFailed` returns `None`, since the error
   below it can print the row. Read the `cause` field where your code looks for the database's error.
+- In Rust the `NotEnabled` of the generated code has a field `conditions`, so `NotEnabled { usecase: "Place" }` in
+  a service you write does not compile. Write `NotEnabled::new("Place")`. The field is optional in TypeScript, and
+  empty in Go where a literal names only `UseCase`.
 
 ### Added
 
+- A dispatcher's `NotEnabled` names the conditions that the states of the rows break: `conditions` holds a `Rejected`
+  (`condition`, `label`, `site`) for each. An order from a closed shop and one of an unverified customer were refused
+  alike, with no reason. The kind stays `NotEnabled`, so traces and HTTP statuses do not change
+  ([The dispatchers](docs/codegen.md#transition-functions-dispatchers-and-contracts)).
 - The `rdra-ish-review` skill can have a second agent try to refute the findings that no command
   printed, by running a copy of the model. It does so when the user asks, or when a wrong rule would
   cost money, open access, or expose or lose personal data.
@@ -239,6 +246,10 @@
   `detail` of its error, so `console.log` in TypeScript, `{:?}` in Rust and `encoding/json` in Go wrote an email or an
   address to the log. The code, the constraint and the message are still there, and a model with no mark keeps the
   whole error ([Personal data and secrets](docs/codegen.md#personal-data-and-secrets)).
+- The conformance traces seed a row whose `@derived` columns hold what their expressions give. A column no state
+  tracks held any value, such as `passed = false` beside `score = 3` under `@derived(score >= 3)`. A database computes
+  the column, so the property test of `pbt` failed a correct service over the PostgreSQL and SQLite stores
+  (`CodePbtService`), and passed it in memory. Write the traces again.
 - `verify` with z3 ran out of memory on a use case that leaves the caller three `Int` columns or more, such as
   `chooses` of a length, a width and a height that rules read: a check of the system it builds for the proof listed
   256^3 steps. The explorer also makes a step with columns pinned to others, by a copy or a sum, in the time of its

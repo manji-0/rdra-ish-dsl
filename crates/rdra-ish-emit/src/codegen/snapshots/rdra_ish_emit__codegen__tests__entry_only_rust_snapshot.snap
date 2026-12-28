@@ -563,11 +563,28 @@ impl ::core::convert::From<OrderShipped> for Order {
 pub struct NotEnabled {
     /// The use case.
     pub usecase: &'static str,
+    /// The conditions the states of the rows break, as the dispatcher finds them; none where a
+    /// store found a row changed.
+    pub conditions: ::std::vec::Vec<Rejected>,
+}
+
+impl NotEnabled {
+    /// `usecase` does not run from the states of its rows.
+    pub const fn new(usecase: &'static str) -> Self {
+        Self {
+            usecase,
+            conditions: ::std::vec::Vec::new(),
+        }
+    }
 }
 
 impl ::core::fmt::Display for NotEnabled {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        write!(f, "{} does not run from the states of its rows", self.usecase)
+        write!(f, "{} does not run from the states of its rows", self.usecase)?;
+        for unmet in &self.conditions {
+            write!(f, "; {unmet}")?;
+        }
+        ::core::result::Result::Ok(())
     }
 }
 
