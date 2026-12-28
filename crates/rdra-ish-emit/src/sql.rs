@@ -1436,15 +1436,26 @@ fn ident(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
 
+/// The bytes of a name that PostgreSQL keeps.
+const LONGEST_NAME: usize = 63;
+
+/// `name` as PostgreSQL keeps it: no character is cut in two.
+fn cut(name: &str) -> &str {
+    let mut end = LONGEST_NAME.min(name.len());
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    &name[..end]
+}
+
 /// The name of a constraint or an index that the export makes up. PostgreSQL cuts a name at 63
 /// bytes, where two of one table can meet; a longer one ends in a hash of the whole name.
 fn made_name(name: &str) -> String {
-    const LONGEST: usize = 63;
-    if name.len() <= LONGEST {
+    if name.len() <= LONGEST_NAME {
         return ident(name);
     }
     let hash = &rdra_ish_core::fingerprint::hash(name.as_bytes())[..8];
-    let mut end = LONGEST - 1 - hash.len();
+    let mut end = LONGEST_NAME - 1 - hash.len();
     while !name.is_char_boundary(end) {
         end -= 1;
     }
@@ -1476,7 +1487,7 @@ pub(crate) use at_most_one::Unique;
 pub(crate) use query::{name_apart, QueryBuilder};
 pub use query::{Cardinality, QueryParam, ResultColumn, Source, TypedQuery, ValueType, Wire};
 pub use reads::{declared_reads, read_queries, CursorColumn, DeclaredRead};
-pub use stores::StoreTables;
+pub use stores::{cut_result, StoreTables};
 pub(crate) use stores::{StoreColumn, StoreTable};
 
 #[cfg(test)]

@@ -94,11 +94,14 @@ impl Script<'_> {
         let (Some(fk), None) = (keys.next(), keys.next()) else {
             return None;
         };
-        let conditions: Vec<EntityCondition> = q
+        let mut conditions: Vec<EntityCondition> = q
             .conditions
             .iter()
             .map(|c| c.on_entity(q.related))
             .collect::<Option<_>>()?;
+        // The rule counts present rows, and a row that `deletes` marks is not one.
+        let live = self.model.delete_marker(q.related).and_then(is_live);
+        conditions.extend(live.filter(|l| !conditions.contains(l)));
         self.conjuncts(&self.model.entities[q.related], &conditions)?;
         Some((fk, conditions))
     }

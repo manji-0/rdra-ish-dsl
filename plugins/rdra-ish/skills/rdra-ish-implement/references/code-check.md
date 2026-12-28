@@ -89,6 +89,7 @@ FAIL: code: 1 error(s) at --code=build
 | `CodeSkeletonUnwritten` | Files of `skeletons` with a function nobody has written; a warning, an error with `--deny-incomplete` | Write each function that fails as not implemented |
 | `CodeSkeletonLeftOver` | A file of `skeletons` for a use case or an entity the model no longer has, or a validator nothing calls any more; a warning | Move what is still needed to the file of the new name; delete the old one |
 | `CodeSqlcStale` | With `stores = "sqlc"`, the Go code in `sqlcgen` is not of the generated statements | Run `sqlc generate` in the directory of `skeletons`; delete a file reported as left over |
+| `CodeReyloEmpty` | npm picked the empty `reylo` 0.0.0 on a Node older than 24 | Use Node 24, then `npm install reylo@0.13` |
 | `CodeSqlUntyped` | With `stores = "reylo"` or `sqlx_checked = true`, the development database lacks a table or a column of a statement, or is out of reach | Bring it up to date with `export --kind sql` and the files of `sql/schema`, or `sql/store_schema.sql` for `sqlx` |
 | `CodeConformance` with `the store check fails` | `run`: a store of `skeletons`, tried by itself, lost or changed a row | Fix the method of the store the line names |
 | `CodeConformance` with `the read check fails` | `run`: a declared read returned other rows than the model gives, or in another order; the line names the call | Where the statement is as generated, report it as a bug of rdra-ish; else restore it with `codegen model --code` |

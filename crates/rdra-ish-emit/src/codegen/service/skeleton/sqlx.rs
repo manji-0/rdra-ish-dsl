@@ -11,9 +11,10 @@ use super::super::super::ir::{Field, FieldType, Scalar, SENSITIVE};
 use super::super::super::{rust as rs, string_literal, writes};
 use super::super::{EntityStore, Service};
 use super::database::{
-    event_places, id_columns, padded, scalar_of, tables_from, tables_of, title, Tables,
+    event_places, id_columns, padded, rs_rows, scalar_of, tables_from, tables_of, title, Tables,
+    RS_ROWS,
 };
-use super::statements::{run_statements, statements, Own, RunStatements, Statements};
+use super::statements::{run_statements, statements, Own, RunStatements, SeveralQuery, Statements};
 use super::{d, Rust, Skeleton, CLOSE, OPEN};
 use crate::sql::{
     name_apart, Cardinality, Dialect, Source, StoreTables, TypedQuery, ValueType, Wire,
@@ -378,6 +379,7 @@ impl Rust<'_> {
         let mut used = UsedHelpers::default();
         let mut taken = store_names(service);
         let mut body = String::new();
+        let mut batched = false;
         for (e, sql) in stores {
             let mut values = Values {
                 rust: self,
@@ -390,9 +392,13 @@ impl Rust<'_> {
             let mut printer = SqlxStore { values, e, db_row };
             let bodies = printer.bodies(&sql);
             let mut members = cx.store_members(e);
-            members.extend(cx.locking_members(e));
-            // SQLite has no lock of a row, so its stores leave those out.
-            members.truncate(bodies.len());
+            if dialect == Dialect::Postgres {
+                // SQLite has no lock of a row and no round trip to save, so its stores leave
+                // these out.
+                members.extend(cx.locking_members(e));
+                members.extend(cx.several_members(e).into_iter().map(|(m, _)| m));
+                batched |= e.batch.is_some();
+            }
             body.push_str(&self.implemented(&d(&cx.store_name(e)), &members, &bodies));
             let queries = sql.into_queries(e);
             files.extend(
@@ -421,6 +427,9 @@ impl Rust<'_> {
         }
         if used.utc {
             helpers.push_str(RS_UTC);
+        }
+        if batched {
+            helpers.push_str(RS_ROWS);
         }
         out.push_str(helpers.trim_start());
         let text = self.generated_file(
@@ -939,6 +948,53 @@ impl SqlxStore<'_> {
         if let Some(q) = &sql.hold {
             let values = self.given(q, None);
             out.push(format!("{}        Ok(())\n", rust.executed(q, &values)));
+        }
+
+        let several = &sql.several;
+        let domain = rust.domain;
+        let given =
+            |q: &SeveralQuery, all: &str, paired: bool| vec![rs_rows(domain, e, q, all, paired)];
+        for q in several.load.iter().chain(&several.read) {
+            let calls = [".await?", ".into_iter()", &into, ".collect()"];
+            let run = Run::Rows(&db_row);
+            out.push(rust.run("", run, &q.query, &given(q, "ids", false), &calls));
+        }
+        // Runs `q`, which returns a row for each row it stored.
+        let stored = |name: &str, q: &SeveralQuery, paired: bool| {
+            let lead = format!("let {name} = ");
+            let values = given(q, "rows", paired);
+            rust.run(&lead, Run::Found, &q.query, &values, &[".await?;"])
+        };
+        if let Some(q) = &several.insert {
+            let insert = stored("stored", q, false);
+            out.push(match &several.reused {
+                None => format!("{insert}        Ok(stored.len() == rows.len())\n"),
+                Some(reused) => format!(
+                    "{insert}        if stored.len() != rows.len() {{\n            return Ok(false);\n        }}\n        // The insert may have waited for a call that deleted a row of these ids.\n{}        Ok(reused.is_empty())\n",
+                    stored("reused", reused, false)
+                ),
+            });
+        }
+        if let Some(q) = &several.next_ids {
+            let ty = FieldType::Id(e.port.key.ty.clone());
+            let held = held(self.values.scalar(&ty));
+            let read = self.values.read("id", &ty, false);
+            let read = match read.strip_suffix('?') {
+                Some(parsed) => format!("ids.into_iter().map(|id| {parsed}).collect()"),
+                None => match read.strip_suffix("(id)") {
+                    Some(of) => format!("Ok(ids.into_iter().map({of}).collect())"),
+                    None => format!("Ok(ids.into_iter().map(|id| {read}).collect())"),
+                },
+            };
+            let count = ["count.to_string()".to_string()];
+            let ids = rust.run("let ids = ", Run::Scalar(held), q, &count, &[".await?;"]);
+            out.push(format!("{ids}        {read}\n"));
+        }
+        if let Some(q) = &several.update {
+            out.push(format!(
+                "{}        Ok(stored.len() == rows.len())\n",
+                stored("stored", q, e.sum.is_some())
+            ));
         }
         out
     }

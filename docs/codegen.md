@@ -102,7 +102,8 @@ For it, `--lang ts` prints 713 lines, `--lang rust` 1,483 and `--lang go` 1,151.
 ### Types
 
 - **Scalars.** `Money`, `Decimal`, `Date` and `DateTime` are opaque. They are made only by
-  parsing text of the right shape; other text is `InvalidValue`. A project may replace them.
+  parsing text of the right shape; other text is `InvalidValue`. A `DateTime` has at most nine digits of
+  a second. A project may replace them.
   [How they are compared](#comparing-amounts-and-times) differs by language.
 - **Ids.** Each entity with a one-column primary key gets an id type (`OrderId`). A key
   column takes its parent's id type. A primary key over several columns gets an id type of
@@ -318,6 +319,10 @@ is not checked either: a row written before the condition was added still loads.
 leave its column outside is refused then too, so a sum on such a row holds both ends of the range
 (`cart.qty + 2` in `1..100` is `-1 <= cart.qty && cart.qty <= 98`).
 
+A use case that lists the values the caller picks from (`chooses(RejectOrder, Order.reason, sold_out)`
+and `chooses(RejectOrder, Order.reason, too_busy)`) returns `Rejected` for any other value of the type
+(`Choice_<E>_<col>`). Where it lists one value, the function writes it and takes no input.
+
 The traces and the property test give each input values that meet its conditions, one value past
 each end, and text without the format, which the function must refuse. On a column whose range goes below 0 or past the checked
 top, the calls the model refuses there and the code runs count as "calls past a raised ceiling".
@@ -381,11 +386,11 @@ its actions has:
   a key between rows an earlier step wrote
   (their marks carry ids, not keys); a link guard on a column that is not a key, on a created
   row, or with no `links` line.
-- **Writes.** A choice among some, not all, values of a column (a choice among all of them, or
-  among all but null, is an input), a passed value of something that is not a column; an assignment or a literal the types
+- **Writes.** A choice among some, not all, values of a number or a `Bool` column, or among null and
+  some values of an enum, as guarded `sets` lines make; a passed value of something that is not a column; an assignment or a literal the types
   cannot hold; a transition on a column that is not an enum; a created row with no start
-  state; a second lifecycle column on a created row, or one that is nullable; a copy from a
-  row that is not an argument, between columns of different types, or from a column that
+  state; a second lifecycle column on a created row, or one that is nullable; a copy
+  between columns of different types, or from a column that
   may be null into one that may not.
 - **Conditions.** A condition on what a later step of the use case writes, or on a second
   lifecycle column or a created row's own key after the use case; a comparison of columns
@@ -599,11 +604,32 @@ own (`placeOrderMoreOrderLine`) and a method on the conformance port, which the 
 no `execute` of its own. That function reads no event or run mark of the parent: no other call can
 raise or start one before the call that creates the parent commits.
 
+The number of SQL statements does not grow with the lines. `executePlaceOrder` keeps the rows the call
+reads and writes in memory, runs the function of each line over them, and stores what changed at the end:
+one `INSERT` or `UPDATE` for each table. The rows the further lines name, such as their products, are
+read by one statement, and the ids are numbered by one. An order that takes its lines from stock is
+seven statements for 2 lines and for 20. This needs the
+[members on several rows](./cli-reference.md#members-on-several-rows), which the generated PostgreSQL
+stores have; a store without them runs one statement a row.
+
 Where each line updates a row of its own, such as the stock of its product, give the lines in the
-order of the ids of those rows, the first line included. `executePlaceOrder` loads and locks them
-line by line, so two orders that name the same two products in opposite orders deadlock in
-PostgreSQL. The database ends one of them with `40P01` after its `deadlock_timeout`, 1 s by default,
-and the order has to run again.
+order of the ids of those rows, the first line included. The call locks the row of the first line
+before it knows the others, and then the others: the generated PostgreSQL stores in the order of
+their ids, and a store without `loadMany` in the order you give. Two orders that lock the same two
+products in opposite orders deadlock. The database ends one of them with `40P01` after its
+`deadlock_timeout`, 1 s by default, and the order has to run again.
+
+#### What a call costs
+
+Where the generated code cannot ask the database for less, the comment of `execute<UseCase>` says so in a
+line that starts with `SQL cost:`. It names the rows and the column, so search for it before a load test:
+
+| The line says | What to do |
+|---|---|
+| A call reads every row of a table | Link the rows of the condition to the call's own by a key, or keep the count on a parent row |
+| Rows are looked up once for each row of another list | Keep the state the condition asks for nearer to the row the call loads |
+| A store locks a table against every other write | As for the first line: a key gives the store one row to lock |
+| Each further row looks up, loads or locks a row by itself | Take the condition off the line, or keep the calls short |
 
 ### The Verus crate
 

@@ -184,6 +184,7 @@ fn the_generators_own_traces_replay_to_the_service() {
         ),
         ("deadlines", fixtures().join("deadlines.rdra")),
         ("sum_columns", fixtures().join("sum_columns.rdra")),
+        ("created_copies", fixtures().join("created_copies.rdra")),
         ("nullable_inputs", fixtures().join("nullable_inputs.rdra")),
         ("quorum", fixtures().join("quorum")),
         ("compare_keys", fixtures().join("compare_keys")),
@@ -226,6 +227,14 @@ fn the_generators_own_traces_replay_to_the_service() {
             "{name}: {}",
             text(&out)
         );
+        if name == "created_copies" {
+            // A value that the `chooses` lines leave out, on a column a rule reads and on one
+            // none does.
+            let text = std::fs::read_to_string(&traces).unwrap();
+            for row in ["X Rejected Refuse 101 other", "X Rejected Judge 101 unsure"] {
+                assert!(text.lines().any(|l| l == row), "no `{row}` in {text}");
+            }
+        }
     }
 }
 

@@ -1,0 +1,96 @@
+// `sets` of a column to one of a row the step creates: a value the caller gives, a literal, a key
+// to a parent, a sum, and a column that copies in its turn; and `chooses` lines that offer the
+// caller a part of a column's values (codegen_builds.rs, codegen_differential.rs,
+// codegen_pbt.rs, codegen_pbt_go.rs, codegen_pbt_rust.rs, codegen_replay.rs).
+variation Reason "Why" {
+  sold_out "Sold out"
+  too_busy "Too busy"
+  other "Something else"
+}
+
+variation Channel "Where it came from" {
+  web "Web"
+  phone "Phone"
+}
+
+variation Mood "How it goes" {
+  unsure "Unsure"
+  good "Good"
+  bad "Bad"
+}
+
+entity Seller "Seller" {
+  id: Int @pk
+  floor: Int @default(1)
+}
+
+entity Listing "Listing" {
+  id: Int @pk
+  status: Enum(live, refused) @default(live)
+  price: Int @default(0)
+  last: Int @null
+  source: Channel
+  sum: Int @default(0)
+  floor: Int @default(0)
+  why: Reason @null
+  mood: Mood
+  rate: Mood
+}
+
+entity Bid "Bid" {
+  id: Int @pk
+  amount: Int
+  fee: Int @default(2)
+  source: Channel
+  total: Int
+  floor: Int
+}
+
+relate(Bid, Listing, N:1)
+relate(Listing, Seller, N:1)
+
+usecase OpenSeller "Register"
+usecase Open "Open"
+usecase PlaceBid "Bid"
+usecase Refuse "Refuse the listing"
+usecase Judge "Judge"
+usecase Rate "Rate by the price"
+
+creates(OpenSeller, Seller)
+creates(Open, Listing)
+sets(Open, Listing.why == null)
+creates(PlaceBid, Bid)
+chooses(PlaceBid, Bid.amount)
+sets(PlaceBid, Bid.source == phone)
+sets(PlaceBid, Bid.total == Bid.amount + Bid.fee)
+sets(PlaceBid, Bid.floor == Listing.floor)
+sets(PlaceBid, Listing.price == Bid.amount)
+sets(PlaceBid, Listing.last == Bid.fee)
+sets(PlaceBid, Listing.source == Bid.source)
+sets(PlaceBid, Listing.sum == Bid.total)
+
+transitions(Refuse, Listing.status, live -> refused)
+chooses(Refuse, Listing.why, sold_out)
+chooses(Refuse, Listing.why, too_busy)
+updates(Judge, Listing)
+chooses(Judge, Listing.mood, good)
+chooses(Judge, Listing.mood, bad)
+updates(Rate, Listing)
+sets(Rate, Listing.rate == good).when(Dear)
+sets(Rate, Listing.rate == bad).when(Cheap)
+
+condition Higher "Higher than the price now, on a live listing"
+holds(Higher, Listing.status == live, Bid.amount > Listing.price)
+applies_to(Higher, PlaceBid)
+
+condition Dear "Costs more than 2"
+holds(Dear, Listing.price > 2)
+condition Cheap "Costs 2 or less"
+holds(Cheap, Listing.price <= 2)
+
+condition NotRefused "The listing is live"
+holds(NotRefused, Listing.why == null)
+applies_to(NotRefused, Judge)
+
+forbidden(Listing, Listing.why == other)
+forbidden(Listing, Listing.status == live, Listing.why != null)

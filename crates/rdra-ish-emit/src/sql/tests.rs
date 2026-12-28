@@ -835,19 +835,20 @@ reads(Browse, Item).by(after_id_1, sold_at_from, limit).range(sold_at).order(id_
     assert!(update_names.contains(&"from_status") && update_names.contains(&"from_status_2"));
 }
 
-/// A sort column that can be null is compared so that a null has its place, which is not the same
-/// in the two dialects, and its parameter can be null.
+/// The first column of a sort can be null: the rows after a value, those after a null, and the ones
+/// of the other kind are each a range of an index. A null has not the same place in the two
+/// dialects, and its parameter can be null.
 #[test]
 fn a_cursor_compares_a_nullable_column_with_its_nulls() {
     let src = "entity Task \"Task\" {\n  id: Int @pk\n  due: Date @null\n}\nusecase U \"u\"\nreads(U, Task).order(due.desc).page(cursor)\n";
     for (dialect, want) in [
         (
             Dialect::Postgres,
-            "((\"due\" < $1 OR \"due\" IS NOT NULL AND $1 IS NULL) OR \"due\" IS NOT DISTINCT FROM $1 AND \"id\" < $2)",
+            "SELECT \"id\", \"due\" FROM ((SELECT \"id\", \"due\" FROM \"Task\" WHERE \"Task\".\"due\" <= $1 AND (\"Task\".\"due\" < $1 OR \"Task\".\"due\" = $1 AND \"Task\".\"id\" < $2) ORDER BY \"due\" DESC, \"id\" DESC LIMIT $3) UNION ALL (SELECT \"id\", \"due\" FROM \"Task\" WHERE $1 IS NULL AND \"Task\".\"due\" IS NULL AND \"Task\".\"id\" < $2 ORDER BY \"due\" DESC, \"id\" DESC LIMIT $3) UNION ALL (SELECT \"id\", \"due\" FROM \"Task\" WHERE $1 IS NULL AND \"Task\".\"due\" IS NOT NULL ORDER BY \"due\" DESC, \"id\" DESC LIMIT $3)) AS \"Task\" ORDER BY \"due\" DESC, \"id\" DESC LIMIT $3",
         ),
         (
             Dialect::Sqlite,
-            "((\"due\" < ?1 OR \"due\" IS NULL AND ?1 IS NOT NULL) OR \"due\" IS ?1 AND \"id\" < ?2)",
+            "UNION ALL SELECT \"id\", \"due\" FROM (SELECT \"id\", \"due\" FROM \"Task\" WHERE ?1 IS NOT NULL AND \"Task\".\"due\" IS NULL ORDER BY \"due\" DESC, \"id\" DESC LIMIT ?3) AS part_2) AS \"Task\" ORDER BY",
         ),
     ] {
         let after = &read_queries(&model_from(src), dialect)[1];
@@ -855,6 +856,15 @@ fn a_cursor_compares_a_nullable_column_with_its_nulls() {
         let nullable: Vec<bool> = after.params.iter().map(|p| p.nullable).collect();
         assert_eq!(nullable, [true, false, false]);
     }
+}
+
+/// A sort that runs both ways over columns without nulls keeps the range an index scan starts at.
+#[test]
+fn a_cursor_of_a_mixed_sort_has_a_range_of_the_first_column() {
+    let src = "entity Post \"p\" {\n  id: Int @pk\n  views: Int\n  at: Int @null\n}\nusecase U \"u\"\nreads(U, Post).order(views.desc, at).page(cursor)\n";
+    let after = &read_queries(&model_from(src), Dialect::Postgres)[1];
+    let want = "FROM \"Post\" WHERE \"views\" <= $1 AND (\"views\" < $1 OR ";
+    assert!(after.sql.contains(want), "{}", after.sql);
 }
 
 /// A response may name one column as another: the sort is still by the model's column, and the

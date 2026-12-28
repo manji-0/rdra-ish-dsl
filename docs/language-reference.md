@@ -231,7 +231,11 @@ Predicates connect declared instances by id (kind-qualified when ambiguous).
 
 - A step removes one child row per run, so at two instances an Order with two lines still
   blocks the delete, where one SQL statement could remove both.
-- A parent with a `@soft_delete` column is marked, not removed: no guard, no `DanglingKey_*`.
+- A parent with a `@soft_delete` column is marked, not removed: no guard, no `DanglingKey_*`. The
+  generated stores set the column (a `Bool`, or a nullable `Date` or `DateTime`) and find the row no
+  more. Where a use case writes that column itself, such as `sets(Trash, Draft.trashed_at == present)`,
+  the marked row is still present, and `deletes(Purge, Draft)` removes it: it has the guard and the
+  rule of any other parent. So has a parent whose marker is of another type.
   Write the guard yourself where a child must keep a live parent.
   `samples/formal-verification/retire_room_soft_delete.rdra` breaks without it, and
   `cancel_trial_hard_delete.rdra` breaks the other way round, on a deleted row a guard needed.
@@ -245,8 +249,7 @@ Predicates connect declared instances by id (kind-qualified when ambiguous).
   and that database part. Generated Go, Rust, and TypeScript code implements no referential
   action either: it does what the model's delete does (one row) and lists the action as an
   unchecked `OnDelete_<Child>_<columns>` obligation for the implementation to meet.
-- A parent with a `@soft_delete` column draws neither warning: it is marked, so no SQL action
-  fires.
+- A parent that a delete marks draws neither warning: no SQL action fires.
 - **A deleted row keeps its keys.** Its columns reset to their base values and each key still
   names its parent. A use case that deletes a row writes none of its columns: a `sets`,
   `transitions` arm, `chooses`, or `drives` of the deleted row is `ConflictingEffects` (a
@@ -1038,7 +1041,7 @@ scale above the precision, a longest length below the shortest, or a `DateTime` 
 | `@generated(identity \| uuid \| ulid)` | How a key is made: `identity` (an `Int` the database numbers), `uuid` (a `String` with a random UUID), `ulid` (a `String` the application fills). A key column copies its parent column's type. `verify` takes a set with such a column as unique, unless a use case sets the column ([Unique column sets](./state-derivation.md#unique-column-sets)). A wrong type or value is `InvalidColumnFunction`. |
 | `@version` | An `Int` optimistic-lock version: each update checks it and adds 1. SQL starts it at `DEFAULT 1` unless it has a `@default`. Another type is `InvalidColumnFunction`; a second `@version`, or one on a `@derived` column, is an error. |
 | `@label("...")` | The column's display label. |
-| `@soft_delete` | The soft-delete marker (`deleted_at`, `is_deleted`). |
+| `@soft_delete` | The soft-delete marker (`deleted_at`, `is_deleted`). `deletes` sets it in place of removing the row, unless a use case writes it ([Deleting a parent](#deleting-a-parent)). |
 | `@history` | Part of history or versioning (`valid_from`, `version`). |
 | `@tenant` | The tenant discriminator. A key unique within a tenant is a composite set with it: `code: String @unique(tenant_id, code)`. |
 | `@personal`, `@secret` | The column holds personal data, or a credential such as a password hash. Outputs name the mark, and `check` follows the value ([Personal data and secrets](#personal-data-and-secrets)). |
@@ -1254,8 +1257,8 @@ holds one value in every row.
   each new row is issued one. `verify` takes both as unique
   ([Unique column sets](./state-derivation.md#unique-column-sets)), and the traces of
   `codegen --conformance` call the use case again with a taken key.
-- To offer some values of a variation, list them, one `chooses(UC, E.col, value)` each; to offer one only in
-  some states, guard it with `.when` (below).
+- To offer some values of a variation, list them, one `chooses(UC, E.col, value)` each, and the
+  generated function refuses the others (`Choice_<E>_<col>`); to offer one only in some states, guard it with `.when` (below).
 
 | Diagnostic | When |
 |---|---|

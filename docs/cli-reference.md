@@ -380,6 +380,7 @@ error[CodeObligationUnowned_Unique_Order_note]: no code owns the obligation Uniq
 | `CodeSkeletonUnwritten` | warning | Files of `skeletons` with a function nobody has written. An error with `--deny-incomplete`. |
 | `CodeSkeletonLeftOver` | warning | A file `codegen` once wrote for a use case or an entity the model no longer has, or a validator of a DTO that `validate` no longer names, which nothing calls. |
 | `CodeSqlcStale` | error | With [`stores = "sqlc"`](#generated-stores), `sqlcgen` lacks the Go code of a statement, holds the code of an older one or of older types, or has a file whose query file is gone. Run `sqlc generate`. |
+| `CodeReyloEmpty` | error | `build`, with `stores = "reylo"`: `node_modules` has `reylo` 0.0.0, a placeholder with no code, which npm picks on a Node older than 24. |
 | `CodeSqlUntyped` | error | With [`stores = "reylo"`](#generated-stores) or `sqlx_checked = true`, `reylo` or `sqlx` refuses statements over the development database: a table or a column is not there or holds something else, or the database is out of reach. The one finding of that build. Bring the database up to date with `export --kind sql` and `sql/schema`, or `sql/store_schema.sql` for `sqlx`. |
 
 #### What a pass does not show
@@ -1402,11 +1403,14 @@ dialect = "postgres"
 It needs Node 24, TypeScript 7.1 and `reylo`; this is tested with `typescript` 7.1.2 and `reylo` 0.13.0.
 Set the project up once:
 
-1. Add the mapper to `tsconfig.json`: `"contentMappers": [{ "package": "reylo" }]`. `tsc` runs it only with
+1. On Node 24 or later, install the version by name: `npm install reylo@0.13 && npm install --save-dev typescript@7.1`.
+   On an older Node a bare `npm install reylo` installs 0.0.0, a placeholder with no code, since that release
+   alone does not ask for Node 24. `check --code=build` then reports `CodeReyloEmpty`.
+2. Add the mapper to `tsconfig.json`: `"contentMappers": [{ "package": "reylo" }]`. `tsc` runs it only with
    `--runExternalCode`.
-2. Make a development database from the schema and the files of `sql/schema` beside `stores.ts`, which hold
+3. Make a development database from the schema and the files of `sql/schema` beside `stores.ts`, which hold
    the stores' own tables, one statement each. `sql/schema` is there after the first `codegen --code`.
-3. Name that database in `DATABASE_URL`, or as `direct_url` in `.reylo.yaml`.
+4. Name that database in `DATABASE_URL`, or as `direct_url` in `.reylo.yaml`.
 
 ```console
 $ rdra-ish codegen model --code
@@ -1521,6 +1525,12 @@ For every database:
   level in `db` to `SERIALIZABLE` for the whole service: PostgreSQL finds a conflict only between
   transactions that all run at that level. Calls then also fail with `40001`, which `transaction` treats
   as it does `40P01`.
+- <a id="members-on-several-rows"></a>The PostgreSQL stores have members on several rows, for a use case with
+  [`.many()`](./language-reference.md#several-rows-in-one-call-many): `loadMany`, `readMany`, `insertMany`,
+  `updateMany` and `nextIds` (`load_many_<entity>` and `next_<entity>_ids` in Rust, `LoadMany` in Go). Each is one
+  statement whatever the number of rows, which go to it as one JSON parameter. A store of your own may leave them
+  out: `execute<UseCase>` then runs the member on one row for each. `check --code=run` tries those a store has.
+  SQLite runs in the process of the service, so its stores leave them out.
 - SQLite takes the write lock when a transaction begins, so transactions run one at a time.
 - A new row's id is the next value of a sequence in PostgreSQL, which leaves gaps, and one more than
   the highest id in SQLite. An id that is a `String` gets a UUID where the column has room for one.
@@ -2240,8 +2250,8 @@ sample's script loads into SQLite and PostgreSQL 16.
   columns; PostgreSQL adds it by `ALTER TABLE`, SQLite in the table.
 - **Soft delete.** With a `@soft_delete` column, a declared unique set holds among live rows:
   `CREATE UNIQUE INDEX "<Entity>_<columns>_live_key" ... WHERE` the marker is null (or `FALSE`).
-  The primary key, a key a `relate` makes unique, and a set a foreign key refers to stay full
-  `UNIQUE`.
+  Where `deletes` marks the row, so do a key a `relate` makes unique and an `.at_most(1, ..)` rule.
+  Otherwise such a key stays full `UNIQUE`, as the primary key and a set a foreign key refers to always do.
 - **Names.** A table takes the entity's `table` name, else its id, and so do its key, index,
   and Enum-check names. Rule constraints keep the entity id.
 - **Computed values.** `@default(now())` is `DEFAULT CURRENT_TIMESTAMP` (`CURRENT_DATE` on a
@@ -2292,7 +2302,9 @@ sample's script loads into SQLite and PostgreSQL 16.
   parameters (`$1` / `?1`), `.where` with its values as literals, `.range` as `>= $1 AND < $2`, live rows only under `@soft_delete`, `ORDER BY`, and the page. A
   read that pages by a cursor is two statements: the first page, and the page after a row
   (`("created_at", "id") < ($2, $3)`; one disjunct per key for mixed directions,
-  and for a nullable key, whose parameter is null where the last row's column is). `.count()` and
+  and for a nullable key, whose parameter is null where the last row's column is). Where the first key is
+  nullable, the page is the `UNION ALL` of three ranges, so that an index serves each: after a value, after a
+  null, and the rows of the other kind. `.count()` and
   `.sum(col)` select `count(*) AS count` and `sum("col") AS sum`. A read by an API selects the columns its
   response DTO maps, any other read every column by name.
 - **Not enforced.** A multi-entity rule (`MultiForbidden_*`, `MultiInv_*`), a `.has` / `.none`
@@ -3329,7 +3341,8 @@ writes (`into_writes`, `Writes()`, `<Type>.writes`), and `commit_writes` / `Comm
 - **Links and copies.** `links` / `relinks` / `unlinks` is the condition
   `Links_<Child>_<role>` (`Relinks_..`, `Unlinks_..`) on the child's key, which the function
   then sets to the parent's id or to null; a created row's optional key nobody links is null.
-  `sets(UC, E.column == F.source)` copies the source row's value. A condition or `.when` on
+  `sets(UC, E.column == F.source)` copies the source row's value; from a row the use case creates,
+  what it writes there, so an input of both columns is one parameter. A condition or `.when` on
   what the step writes reads the value it writes: the parent a created row's key names, a
   literal, or the input a chosen value becomes (`caseScope === "free"`). A nullable Enum or
   Bool column compared with a value takes a present value (`== Some(..)`, `!= nil && *x ==

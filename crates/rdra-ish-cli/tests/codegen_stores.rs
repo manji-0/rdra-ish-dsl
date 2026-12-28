@@ -5,7 +5,7 @@
 //! TypeScript over SQLite needs only Node, so it runs in the test suite. The rest fetches the
 //! drivers that `fixtures/codegen/stores/` pins (npm, crates.io, the Go module proxy), so it runs
 //! only under `RDRA_STORE_DRIVERS=1`, and PostgreSQL only with a server in `TEST_DATABASE_URL`:
-//! CI's `sql-stores` job sets both. `stores = "sqlx"`, Rust's async stores, and `"sqlc"`, Go's,
+//! CI's `sql-stores` job sets both. `RDRA_STORE_MODEL=<name>,..` runs those models alone. `stores = "sqlx"`, Rust's async stores, and `"sqlc"`, Go's,
 //! run the same.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -29,7 +29,7 @@ use output::text_slashed;
 mod tools;
 use tools::{found_or_skip, tools, CODEGEN};
 
-const MODELS: [&str; 19] = [
+const MODELS: [&str; 22] = [
     "skeletons/shop",
     "composite_key",
     "nullable_enum_bool",
@@ -49,7 +49,16 @@ const MODELS: [&str; 19] = [
     "key_texts",
     "time_keys",
     "clock_keys",
+    "many_stock",
+    "soft_delete",
+    "many_soft_delete",
 ];
+
+/// Whether to run `model`: all of them, or those that `RDRA_STORE_MODEL=<name>,..` names.
+fn chosen(model: &&str) -> bool {
+    let names = std::env::var("RDRA_STORE_MODEL");
+    names.map_or(true, |names| names.split(',').any(|n| n == *model))
+}
 
 const TS: &str = r#"
 [code.ts]
@@ -164,11 +173,13 @@ fn project(model: &str, stores: &str, languages: &[&str]) -> PathBuf {
                 && !name.starts_with("raw.")
                 && !name.starts_with("rounding.")
                 && !name.starts_with("prepared.")
+                && !name.starts_with("lines.")
                 && ![
                     "keys.ts",
                     "numbered_ids.ts",
                     "key_order.ts",
                     "races.go",
+                    "retired.ts",
                     "typed_queries.go",
                 ]
                 .contains(&name)
@@ -364,6 +375,36 @@ fn rows_are_written_in_the_order_of_their_foreign_keys() {
     export_schema(&dir, "sqlite");
     let args = ["--no-warnings", "src/ts/key_order.ts", "schema.sql"];
     let said = "placed 1 1\nStoreFailed 1 1\n1200.5\ndropped 0 0\n";
+    assert_eq!(run(&dir, "node", &args), said);
+}
+
+/// A delete marks the row of an entity with a `@soft_delete` column, under the foreign keys of the
+/// exported schema: its child still names it, no call finds it again, and its unique values are
+/// free for a new row. A row that a use case marked is found, and a delete removes it.
+#[test]
+fn a_delete_marks_the_row_of_a_soft_deleted_entity() {
+    if !node_sqlite() {
+        return;
+    }
+    let dir = project("soft_delete", "sqlite", &[TS]);
+    let driver = "stores/sqlite/soft_delete.ts";
+    std::fs::copy(fixtures().join(driver), dir.join("src/ts/soft_delete.ts")).unwrap();
+    export_schema(&dir, "sqlite");
+    let args = ["--no-warnings", "src/ts/soft_delete.ts", "schema.sql"];
+    let said = "a second badge StoreFailed\n\
+                take the badge ok 9999-99-99\n\
+                another badge ok\n\
+                a second attic StoreFailed\n\
+                retire ok 9999-99-99T99:99:99.999999Z\n\
+                retire again NotFound\n\
+                book it NotFound\n\
+                another attic ok 9999-99-99T99:99:99.999999Z null\n\
+                call off ok 9999-99-99T99:99:99.999999Z\n\
+                tear ok 9\n\
+                trash ok 9999-99-99T99:99:99.999999Z\n\
+                trash again ok\n\
+                purge ok \n\
+                retire a restored room ok\n";
     assert_eq!(run(&dir, "node", &args), said);
 }
 
@@ -597,6 +638,7 @@ fn sqlx_passes_as_written(dialect: &str) {
         .iter()
         .copied()
         .chain(["typed_queries", "reads", "read_rows"])
+        .filter(chosen)
     {
         let dir = std::env::temp_dir()
             .join(format!("rdra-ish-code-stores-{}", std::process::id()))
@@ -818,13 +860,16 @@ fn sqlc_postgres_stores_pass_as_written() {
 /// their statements.
 fn sqlc_passes_as_written(dialect: &str) {
     let fixtures = fixtures();
-    for model in (MODELS.iter().copied()).chain([
-        "typed_queries",
-        "reads",
-        "read_rows",
-        "key_spellings",
-        "stores/sqlc/names",
-    ]) {
+    for model in (MODELS.iter().copied())
+        .chain([
+            "typed_queries",
+            "reads",
+            "read_rows",
+            "key_spellings",
+            "stores/sqlc/names",
+        ])
+        .filter(chosen)
+    {
         let dir = std::env::temp_dir()
             .join(format!("rdra-ish-code-stores-{}", std::process::id()))
             .join(format!("{}-sqlc-{dialect}", model.replace('/', "-")));
@@ -936,7 +981,7 @@ fn reylo_passes_as_written(dialect: &str) {
         "stores/sqlc/names",
         "stores/reylo/names",
     ];
-    for model in MODELS.iter().copied().chain(more) {
+    for model in MODELS.iter().copied().chain(more).filter(chosen) {
         let dir = root.join(model.replace('/', "-"));
         for d in ["model", ".git", "src/ts/svc"] {
             std::fs::create_dir_all(dir.join(d)).unwrap();
@@ -1065,7 +1110,7 @@ const RACES: &str = "first ok, second ok\n\
                      first ok, second ok inserted false\n";
 
 fn pass_as_written(stores: &str) {
-    for (i, model) in MODELS.iter().enumerate() {
+    for model in MODELS.iter().copied().filter(chosen) {
         let dir = project(model, stores, &[TS, RUST, GO]);
         std::fs::remove_file(dir.join("node_sqlite.d.ts")).unwrap();
         run(&dir, "npm", &["ci", "--silent", "--prefer-offline"]);
@@ -1073,10 +1118,20 @@ fn pass_as_written(stores: &str) {
         run(&dir, "go", &["vet", "./..."]);
         assert_eq!(run(&dir, "gofmt", &["-l", "."]), "");
         check(&dir, 3, &[]);
-        if i == 0 {
+        if model == MODELS[0] {
             runs_over_the_exported_schema(&dir, stores);
         }
-        if *model == "races" && stores == "postgres" {
+        if model == "many_stock" && stores == "postgres" {
+            more_lines_take_no_more_statements(&dir);
+        }
+        if model == "many_soft_delete" && stores == "postgres" {
+            let program = fixtures().join("stores/postgres/retired.ts");
+            std::fs::copy(program, dir.join("src/ts/retired.ts")).unwrap();
+            run(&dir, "tsc", &[]);
+            let said = run(&dir, "node", &["src/ts/retired.ts"]);
+            assert_eq!(said, "with 2 3 NotFound\nwith 3 ok\nchange all false\n");
+        }
+        if model == "races" && stores == "postgres" {
             calls_side_by_side_keep_the_conditions(&dir);
         }
     }
@@ -1230,6 +1285,73 @@ fn calls_side_by_side_keep_the_conditions(dir: &Path) {
     let said = run(dir, "go", &["run", "./src/go/cmd", "pgx", &url, &before]);
     assert_eq!(said, RACES);
 }
+
+/// An order of 20 lines takes the statements of one of 2, in every language: what the lines read
+/// is read by one statement a table, and so is what they write.
+fn more_lines_take_no_more_statements(dir: &Path) {
+    let said = |file: &str, at: &str, print: &str, program: (&str, &str), run_it: &[&str]| {
+        let db = dir.join(file);
+        let text = std::fs::read_to_string(&db).unwrap();
+        assert!(text.contains(at), "{text}");
+        std::fs::write(&db, text.replacen(at, &format!("{print}{at}"), 1)).unwrap();
+        let main = dir.join(program.1);
+        std::fs::create_dir_all(main.parent().unwrap()).unwrap();
+        std::fs::copy(fixtures().join("stores/postgres").join(program.0), main).unwrap();
+        let said = run(dir, run_it[0], &run_it[1..]);
+        let calls: Vec<Vec<String>> = (said.split("-- ").skip(1))
+            .map(|call| {
+                let statements = call.lines().skip(1);
+                // What a statement does, and the first table it names.
+                let brief = |sql: &str| {
+                    let verb = sql.split(' ').next().unwrap_or_default();
+                    let table = ["FROM \"", "INTO \"", "UPDATE \"", "nextval('\""].iter();
+                    let table = table.filter_map(|p| sql.split_once(p)?.1.split('"').next());
+                    format!("{verb} {}", table.into_iter().next().unwrap_or("?"))
+                };
+                statements.map(brief).collect()
+            })
+            .collect();
+        assert_eq!(calls.len(), 3, "{said}");
+        calls
+    };
+    let ts = said(
+        "src/ts/svc/db.ts",
+        "          try {\n            return (await client.query(",
+        "          console.log(text.replaceAll(\"\\n\", \" \"));\n",
+        ("lines.ts", "src/ts/lines.ts"),
+        &["node", "src/ts/lines.ts"],
+    );
+    let rust = said(
+        "src/svc/db.rs",
+        "        let params: Vec<&(dyn ToSql + Sync)>",
+        "        println!(\"{}\", sql.replace('\\n', \" \"));\n",
+        ("lines.rs", "src/bin/lines.rs"),
+        &["cargo", "run", "--quiet", "--bin", "lines"],
+    );
+    let go = said(
+        "src/go/svc/db.go",
+        "\trows, err := t.tx.QueryContext(",
+        "\tos.Stdout.WriteString(query + \"\\n\")\n",
+        ("lines.go", "src/go/lines/main.go"),
+        &["go", "run", "./src/go/lines"],
+    );
+    for (lang, calls) in [("TypeScript", ts), ("Rust", rust), ("Go", go)] {
+        assert_eq!(calls[1], calls[2], "{lang}");
+        assert_eq!(calls[1], ORDER_OF_LINES, "{lang}");
+    }
+}
+
+/// The statements of an order of several lines: the product of the first line, the ids of the
+/// lines and of the order, the products of the other lines, and what the call writes.
+const ORDER_OF_LINES: [&str; 7] = [
+    "SELECT Product",
+    "SELECT Line_rdra_id",
+    "SELECT Order_rdra_id",
+    "SELECT Product",
+    "INSERT Order",
+    "INSERT Line",
+    "UPDATE Product",
+];
 
 fn export_schema(dir: &Path, stores: &str) {
     let args = ["export", "--kind", "sql", "--dialect", stores, "model"];

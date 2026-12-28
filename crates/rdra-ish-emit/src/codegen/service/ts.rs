@@ -1,6 +1,8 @@
 //! The service layer in TypeScript: `<Entity>Store` per entity, `Stores` and `Db` over them,
 //! `execute<Action>` per action, the conformance port over a `TestDb`, and `checkStores`.
 
+mod batch;
+
 use super::super::ir::{DomainModel, EventIn, PortArg};
 use super::super::ts::column_var;
 use super::super::ts::{
@@ -64,6 +66,7 @@ pub(in crate::codegen) fn print(domain: &DomainModel, out: &mut String) {
         fn_name(&name(domain, "Unwritten"))
     ));
     print_helpers(domain, &service, &stores, out);
+    batch::print(domain, &service, out);
     for a in &service.actions {
         print_action(domain, &service, a, &db, &stores, out);
     }
@@ -134,7 +137,9 @@ fn optional_members(e: &EntityStore<'_>) -> Vec<Member> {
         Member::new(&super::read_doc("null", "`load`"), "read", &id, &row)
     });
     let hold = (e.hold).then(|| Member::new(super::HOLD_DOC, "hold", &id, "void"));
-    read.into_iter().chain(hold).collect()
+    (read.into_iter().chain(hold))
+        .chain(batch::members(e))
+        .collect()
 }
 
 /// The lines that hold the row with the id `at` of the store at `store`, in a block of their own.
@@ -536,6 +541,7 @@ fn print_action(
     if !a.more.is_empty() {
         lines.push("Each further row the values list runs in the same transaction, and a refused one rolls back the call.".to_string());
     }
+    lines.extend(super::batch::costs(domain, service, a));
     out.push_str(&doc(&lines, ""));
     let usecase = string_literal(&m.usecase);
     let pass: String = (shared.iter())
@@ -544,9 +550,14 @@ fn print_action(
             false => format!(", {}", n.trim_end_matches('?')),
         })
         .collect();
-    let (keep, asked, added) = more_rows(domain, service, a, &context, stores);
+    let (keep, asked, added) = more_rows(domain, service, a, [&context, &values_ty, refusal]);
+    // The rows of a call that adds several are stored at its end.
+    let [over, last] = match a.more.is_empty() {
+        true => ["stores", "written"],
+        false => ["batch.stores", "flushed"],
+    };
     out.push_str(&format!(
-        "export function {}<E, {refusal} = never>(db: {db}<E>{typed}): Promise<Result<{}, {error} | {refusal}>> {{\n  return $transact(db, {usecase}, async (stores): Promise<Result<{1}, {error} | {refusal}>> => {{\n{keep}    const out = await $prepare{}(stores{pass}{asked});\n    if (!out.ok) {{\n      return out;\n    }}\n    const written = await $commit(stores, {1}.writes(out.value));\n{added}    return written.ok ? out : written;\n  }});\n}}\n\n",
+        "export function {}<E, {refusal} = never>(db: {db}<E>{typed}): Promise<Result<{}, {error} | {refusal}>> {{\n  return $transact(db, {usecase}, async (stores): Promise<Result<{1}, {error} | {refusal}>> => {{\n{keep}    const out = await $prepare{}({over}{pass}{asked});\n    if (!out.ok) {{\n      return out;\n    }}\n    const written = await $commit({over}, {1}.writes(out.value));\n{added}    return {last}.ok ? out : {last};\n  }});\n}}\n\n",
         fn_name(&execute),
         m.write,
         m.name,
@@ -589,13 +600,12 @@ fn more_rows(
     domain: &DomainModel,
     service: &Service<'_>,
     a: &ActionPlan<'_>,
-    context: &str,
-    stores: &str,
+    [context, values_ty, refusal]: [&str; 3],
 ) -> (String, String, String) {
     if a.more.is_empty() {
         return Default::default();
     }
-    let mut keep = String::new();
+    let mut keep = String::from("    const batch = $batched(stores);\n");
     let mut set = String::new();
     let mut added = String::from("    if (!written.ok) {\n      return written;\n    }\n");
     for more in &a.more {
@@ -606,15 +616,14 @@ fn more_rows(
             "    let ${list}: readonly {}[] = [];\n",
             more.ty(domain, service)
         ));
-        set.push_str(&format!(
-            "      if (given.ok) {{\n        ${list} = given.value.{list} ?? [];\n      }}\n"
-        ));
+        set.push_str(&format!("      ${list} = given.value.{list} ?? [];\n"));
         let by = if a.contract.caller.is_some() {
             ", by"
         } else {
             ""
         };
-        let args: Vec<String> = (call_args(step).iter().enumerate())
+        let names = call_args(step);
+        let args: Vec<String> = (names.iter().enumerate())
             .map(|(r, (n, _))| match r == row.at {
                 true => format!("{n}: created.id"),
                 false => format!("{n}: row.{n}"),
@@ -625,8 +634,29 @@ fn more_rows(
         } else {
             ""
         };
+        for (e, rows, writes) in more.prefetched(service) {
+            let e = &service.entities[e];
+            let of: Vec<String> = rows
+                .iter()
+                .map(|r| format!("row.{}", names[*r].0))
+                .collect();
+            let ids = match of.as_slice() {
+                [one] => format!("${list}.map((row) => {one})"),
+                several => format!("${list}.flatMap((row) => [{}])", several.join(", ")),
+            };
+            let found = format!(
+                "${}{}",
+                local(&step.method.name),
+                type_ident(&e.port.entity)
+            );
+            added.push_str(&format!(
+                "    const {found} = await {}.prefetch({ids}, {writes});\n    if (!{found}.ok) {{\n      return $storeFailed({}, {found}.error);\n    }}\n",
+                batch::rows(e),
+                string_literal(&a.method.usecase)
+            ));
+        }
         added.push_str(&format!(
-            "    for (const created of {write}.writes(out.value).rows) {{\n      if (created.kind !== \"put\" || created.entity !== {parent} || created.expected.kind !== \"absent\") {{\n        continue;\n      }}\n      for (const row of ${list}) {{\n        const next = await $prepare{step}(stores{by}, {{ {args} }}{given});\n        if (!next.ok) {{\n          return next;\n        }}\n        const stored = await $commit(stores, {next_write}.writes(next.value));\n        if (!stored.ok) {{\n          return stored;\n        }}\n      }}\n    }}\n",
+            "    for (const created of {write}.writes(out.value).rows) {{\n      if (created.kind !== \"put\" || created.entity !== {parent} || created.expected.kind !== \"absent\") {{\n        continue;\n      }}\n      for (const row of ${list}) {{\n        const next = await $prepare{step}(batch.stores{by}, {{ {args} }}{given});\n        if (!next.ok) {{\n          return next;\n        }}\n        const stored = await $commit(batch.stores, {next_write}.writes(next.value));\n        if (!stored.ok) {{\n          return stored;\n        }}\n      }}\n    }}\n",
             write = a.method.write,
             parent = string_literal(&row.parent),
             step = step.method.name,
@@ -634,8 +664,13 @@ fn more_rows(
             next_write = step.method.write,
         ));
     }
+    added.push_str(&format!(
+        "    const flushed = await batch.flush({});\n",
+        string_literal(&a.method.usecase)
+    ));
     let asked = format!(
-        ", async (context: {context}, stores: {stores}<E>) => {{\n      const given = await values(context, stores);\n{set}      return given;\n    }}"
+        ", async (context: {context}): Promise<Result<{values_ty}, {refusal} | StoreFailed>> => {{\n      const given = await values(context, batch.stores);\n      if (!given.ok) {{\n        return given;\n      }}\n{set}{}      return given;\n    }}",
+        batch::ahead(service, a)
     );
     (keep, asked, added)
 }
@@ -1049,8 +1084,14 @@ fn print_service_port(domain: &DomainModel, service: &Service<'_>, out: &mut Str
 fn print_check(domain: &DomainModel, service: &Service<'_>, out: &mut String) {
     let [test_db, stores, check] = ["TestDb", "Stores", "CheckStores"].map(|n| name(domain, n));
     let check = fn_name(&check);
+    let (members, several) = match service.entities.iter().any(|e| e.batch.is_some()) {
+        true => (batch::CHECK_MEMBERS, batch::CHECK_SEVERAL),
+        false => ("", ""),
+    };
     out.push_str(
         &CHECK
+            .replace("@members", members)
+            .replace("@several", several)
             .replace("@TestDb", &test_db)
             .replace("@Stores", &stores)
             .replace("@check", &check),
@@ -1175,8 +1216,9 @@ fn print_check(domain: &DomainModel, service: &Service<'_>, out: &mut String) {
                 )
             })
             .collect();
+        let many = batch::checks(e, &at, &id);
         out.push_str(&format!(
-            "  await $checkStore<{}, {}, E>(db, wrong, {{\n    entity: {},\n    rows: rows.{}.filter((r) => {valid}),\n    text: (r) => globalThis.JSON.stringify([{}]),\n    rekey: (r, k) => ({{ ...r, {} }}),\n    states: {states},\n    state: {state},\n    load: (s, r) => {at}.load({id}),\n    all: (s) => {at}.all(),\n    insert: (s, r) => {at}.insert(r),\n    number: {number},\n    update: {update},\n    delete: {delete},\n    finders: [{}],\n  }});\n",
+            "  await $checkStore<{}, {}, E>(db, wrong, {{\n    entity: {},\n    rows: rows.{}.filter((r) => {valid}),\n    text: (r) => globalThis.JSON.stringify([{}]),\n    rekey: (r, k) => ({{ ...r, {} }}),\n    states: {states},\n    state: {state},\n    load: (s, r) => {at}.load({id}),\n    all: (s) => {at}.all(),\n    insert: (s, r) => {at}.insert(r),\n    number: {number},\n    update: {update},\n    delete: {delete},\n    finders: [{}],\n{many}  }});\n",
             e.port.ty,
             state_ty,
             string_literal(&e.port.entity),
@@ -1206,7 +1248,7 @@ type $StoreCheck<Row, State, E> = Readonly<{
   number: ((stores: @Stores<E>, row: Row) => Promise<Result<Row, E>>) | null;
   update: ((stores: @Stores<E>, row: Row, from: State) => Promise<Result<boolean, E>>) | null;
   delete: ((stores: @Stores<E>, row: Row, from: State) => Promise<Result<boolean, E>>) | null;
-  finders: readonly Readonly<{ name: string; value: (row: Row) => unknown; find: (stores: @Stores<E>, row: Row) => Promise<Result<readonly Row[], E>> }>[];
+@members  finders: readonly Readonly<{ name: string; value: (row: Row) => unknown; find: (stores: @Stores<E>, row: Row) => Promise<Result<readonly Row[], E>> }>[];
 }>;
 
 async function $checkStore<Row, State, E>(db: @TestDb<E>, wrong: string[], c: $StoreCheck<Row, State, E>): Promise<void> {
@@ -1300,7 +1342,7 @@ async function $checkStore<Row, State, E>(db: @TestDb<E>, wrong: string[], c: $S
     wrong.push(`${c.entity}: transaction: want the error its body returned, got ok`);
   }
   await holds("after a transaction that failed", null, first);
-  if (c.finders.length === 0) {
+@several  if (c.finders.length === 0) {
     return;
   }
   await db.reset();
