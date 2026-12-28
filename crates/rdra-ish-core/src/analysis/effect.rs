@@ -7,7 +7,7 @@ use crate::model::{
     ColumnType, EffectValue, EntityKey, ModelColumn, Number, QualifiedModelColumnRef,
     SemanticModel, SetValue, Variation, VariationKey,
 };
-use rdra_ish_syntax::ast::{ArithOp, CmpOp, Comparison, Operand};
+use rdra_ish_syntax::ast::{ArithOp, CmpOp, Comparison, Operand, QualifiedColumnRef};
 use slotmap::SlotMap;
 
 use super::comparison::type_category;
@@ -213,10 +213,10 @@ pub(crate) fn resolve_copy(
 
 /// `sets(UC, E.column == E.column + k)` or `- k`: the column and the addition (`k` negative for
 /// `- k`; a column of another row stands for `k` too), or `None` when the comparison has no
-/// offset. `Err` after reporting an unknown column, or any other form
-/// (`SetsOffsetUnsupported`): another operator, another column or row as the base, a column
-/// that is not an `Int`, `Money` or `Decimal`, one marked `@null` or `@derived`, or an amount
-/// column where either of the two is not an `Int`.
+/// offset. With two columns the base may be another column than the one written. `Err` after
+/// reporting an unknown column, or any other form (`SetsOffsetUnsupported`): another operator, a
+/// number added to another column, a column that is not an `Int`, `Money` or `Decimal`, one marked
+/// `@null` or `@derived`, or an amount column where one of the columns is not an `Int`.
 pub(crate) fn resolve_offset(
     model: &SemanticModel,
     entity: EntityKey,
@@ -248,44 +248,53 @@ pub(crate) fn resolve_offset(
             "a step leaves one value, so the operator is `==`".to_string(),
         );
     }
-    let same = match &cmp.rhs {
-        Operand::QualifiedColumn(q) => {
-            qref_id(&q.entity).as_ref() == Some(entity_id) && q.column == column
-        }
-        _ => false,
+    let Operand::QualifiedColumn(base) = &cmp.rhs else {
+        return refuse(
+            diags,
+            format!("the base is not `{entity_id}.{column}` or another column"),
+        );
     };
-    if !same {
-        return refuse(diags, format!(
-            "the base is not `{entity_id}.{column}` itself; adding to another column or another row is not supported"
-        ));
-    }
+    let own = qref_id(&base.entity).as_ref() == Some(entity_id) && base.column == column;
     let minus = offset.op == ArithOp::Sub;
+    // A column an addition reads: an `Int` that is never null.
+    let read = |q: &QualifiedColumnRef, what: &str, diags: &mut Vec<Diagnostic>| {
+        let Some(source) = resolve_entity_qref(model, "sets", &q.entity, ctx, diags) else {
+            return Err(());
+        };
+        let found = find_entity_column(model, source, &q.column, q.span.clone(), ctx, diags);
+        let Some(read) = found else {
+            return Err(());
+        };
+        let text = format!("{}.{}", model.entities[source].id, q.column);
+        if read.col_type != ColumnType::Int || read.is_nullable {
+            let ty = type_text(model, &read);
+            let reason = format!("the {what} `{text}` is {ty}, not an `Int` without `@null`");
+            let _ = refuse(diags, reason);
+            return Err(());
+        }
+        if read.derived_expr.is_some() {
+            let reason = format!("the {what} `{text}` is `@derived`, which no step holds");
+            let _ = refuse(diags, reason);
+            return Err(());
+        }
+        Ok(QualifiedModelColumnRef {
+            entity: source,
+            column: q.column.clone(),
+        })
+    };
     let value = match &offset.amount {
-        Operand::QualifiedColumn(q) => {
-            let Some(source) = resolve_entity_qref(model, "sets", &q.entity, ctx, diags) else {
-                return Err(());
-            };
-            let found = find_entity_column(model, source, &q.column, q.span.clone(), ctx, diags);
-            let Some(amount) = found else {
-                return Err(());
-            };
-            let text = format!("{}.{}", model.entities[source].id, q.column);
-            if amount.col_type != ColumnType::Int || amount.is_nullable {
-                let ty = type_text(model, &amount);
-                let reason = format!("the amount `{text}` is {ty}, not an `Int` without `@null`");
-                return refuse(diags, reason);
-            }
-            if amount.derived_expr.is_some() {
-                let reason = format!("the amount `{text}` is `@derived`, which no step holds");
-                return refuse(diags, reason);
-            }
-            SetValue::AddColumn {
-                amount: QualifiedModelColumnRef {
-                    entity: source,
-                    column: q.column.clone(),
-                },
-                minus,
-            }
+        Operand::QualifiedColumn(q) => SetValue::AddColumn {
+            base: match own {
+                true => None,
+                false => Some(read(base, "base", diags)?),
+            },
+            amount: read(q, "amount", diags)?,
+            minus,
+        },
+        Operand::IntLit(_) if !own => {
+            return refuse(diags, format!(
+                "a number is added to `{entity_id}.{column}` itself only; to number new rows, keep the next number on the row they belong to, copy it, and add 1 to it there"
+            ))
         }
         Operand::IntLit(text) => match text.parse::<i64>() {
             Ok(k) => SetValue::Add(if minus { -k } else { k }),
@@ -334,11 +343,12 @@ pub(crate) fn resolve_offset(
 /// is the relate's owner rather than a state column, is `EffectOnNonStateColumn`.
 pub(super) fn reject_key_copies(model: &SemanticModel, diags: &mut Vec<Diagnostic>) {
     for ce in &model.column_effects {
-        let Some(source) = ce.value.source() else {
+        let mut sources = ce.value.sources().peekable();
+        if sources.peek().is_none() {
             continue;
-        };
-        let key = [(ce.entity, &ce.column), (source.entity, &source.column)]
-            .into_iter()
+        }
+        let key = std::iter::once((ce.entity, &ce.column))
+            .chain(sources.map(|source| (source.entity, &source.column)))
             .find(|(ek, column)| model.column_fk(*ek, column).is_some());
         let Some((_, column)) = key else {
             continue;

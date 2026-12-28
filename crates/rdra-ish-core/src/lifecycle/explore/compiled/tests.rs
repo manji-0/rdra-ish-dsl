@@ -190,3 +190,54 @@ fn a_predicate_too_deep_to_compile_is_read_by_eval() {
         );
     }
 }
+
+/// A guard that pins a column to a sum is compiled to the sum. On every value of the three slots
+/// it says what `eval` says of the cases `Sum::pred` lists, and so does the one case `eval_guard`
+/// picks.
+#[test]
+fn a_compiled_sum_says_what_its_cases_do() {
+    let mut sums = 0;
+    for case in ["safety_two_column_sums", "safety_column_sums"] {
+        let ts = crate::lifecycle::tests::corpus_case(case);
+        let s = ts.initial_states().remove(0);
+        for action in ts.actions() {
+            let params = vec![0u8; action.params.len()];
+            for guard in &action.guards {
+                let Some(sum) = guard.sum() else { continue };
+                let compiled = Compiled::guard(&ts, guard);
+                assert!(matches!(compiled.0, Body::Node(Node::Sum { .. })));
+                assert_eq!(
+                    sum.cases(&ts.bounds),
+                    sum.pred(&ts.bounds)
+                        .nodes()
+                        .filter(|p| matches!(p, Pred::And(_)))
+                        .count()
+                );
+                let vars = [&sum.before, &sum.amount, &sum.after].map(|t| match t {
+                    Term::Slot { var, at } => (*var, matches!(at, At::Next(_))),
+                    _ => unreachable!("a sum reads slots"),
+                });
+                let top = ts.bounds.int_max;
+                for n in 0..(usize::from(top) + 1).pow(3) {
+                    let (mut state, mut next) = (s.clone(), s.clone());
+                    let mut left = n;
+                    for (var, in_next) in vars {
+                        let value = (left % (usize::from(top) + 1)) as u8;
+                        left /= usize::from(top) + 1;
+                        let at = if in_next { &mut next } else { &mut state };
+                        at.0[ts.offset(var)] = value;
+                    }
+                    let mut env = Env {
+                        next: Some(&next),
+                        ..Env::new(&params)
+                    };
+                    let want = ts.eval(&guard.pred, &state, &mut env);
+                    assert_eq!(compiled.holds(&ts, &state, &params, Some(&next)), want);
+                    assert_eq!(eval_guard(&ts, guard, &state, &params, &next), want);
+                }
+                sums += 1;
+            }
+        }
+    }
+    assert!(sums >= 5, "{sums} sums");
+}

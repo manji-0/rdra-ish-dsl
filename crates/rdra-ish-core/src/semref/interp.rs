@@ -443,10 +443,20 @@ struct Choice {
     /// otherwise, or the parent `Act::parents[j]` before the step), and the step has no
     /// successor when that value is outside the column's domain (D8).
     copy: Option<(At, usize)>,
-    /// A copy that is an amount (`sets(UC, E.c == E.c - F.d)`): the column takes its own value
-    /// before the step plus `.0` times what the copy reads, and the step has no successor when
-    /// the sum is outside `0..=.1` (D8).
-    times: Option<(i64, i64)>,
+    /// A copy that is an amount (`sets(UC, E.c == E.c - F.d)`): the column takes the value of the
+    /// base plus `times` times what the copy reads, and the step has no successor when the sum is
+    /// outside `0..=top` (D8).
+    sum: Option<Added>,
+}
+
+/// The rest of a `Choice` that adds an amount to a column.
+#[derive(Clone, Debug)]
+struct Added {
+    /// Where the sum starts, read as the amount is; the column's own value before the step
+    /// without one.
+    base: Option<(At, usize)>,
+    times: i64,
+    top: i64,
 }
 
 /// A row the step writes.
@@ -1115,26 +1125,31 @@ impl RefModel {
             .filter_map(|(mut rows, taken)| {
                 for ((i, c, _), o) in act.writes.iter().zip(&taken) {
                     let Some((at, sc)) = &o.copy else { continue };
-                    let v = match at {
+                    let source = |at: &At, sc: usize| match at {
                         At::Param(q) => match act.params[*q].kind {
-                            Kind::Create => rows[*q].vals[*sc].clone(),
-                            _ => pre[*q].vals[*sc].clone(),
+                            Kind::Create => rows[*q].vals[sc].clone(),
+                            _ => pre[*q].vals[sc].clone(),
                         },
                         At::Parent(j) => {
                             let pp = &act.parents[*j];
                             let p = self.ents[act.params[pp.param].ent].keys[pp.key].parent;
-                            s[p][read[*j]].vals[*sc].clone()
+                            s[p][read[*j]].vals[sc].clone()
                         }
                         _ => unreachable!("the reader binds a copy's source"),
                     };
-                    let v = match o.times {
+                    let v = source(at, *sc);
+                    let v = match &o.sum {
                         None => v,
-                        Some((times, top)) => {
-                            let (Val::Int(own), Val::Int(n)) = (&pre[*i].vals[*c], &v) else {
+                        Some(Added { base, times, top }) => {
+                            let before = match base {
+                                Some((at, bc)) => source(at, *bc),
+                                None => pre[*i].vals[*c].clone(),
+                            };
+                            let (Val::Int(before), Val::Int(n)) = (before, &v) else {
                                 unreachable!("the reader takes Int columns only");
                             };
-                            let sum = own + times * n;
-                            if !(0..=top).contains(&sum) {
+                            let sum = before + times * n;
+                            if !(0..=*top).contains(&sum) {
                                 return None;
                             }
                             Val::Int(sum)
@@ -2386,7 +2401,7 @@ impl Reader<'_> {
                 guard: g.clone(),
                 from: None,
                 copy: None,
-                times: None,
+                sum: None,
             }));
         }
         if sets
@@ -2425,7 +2440,7 @@ impl Reader<'_> {
                     guard: None,
                     from: Some(Val::Int(v)),
                     copy: None,
-                    times: None,
+                    sum: None,
                 })
             });
             writes.insert((i, col), arms.collect());
@@ -2456,7 +2471,7 @@ impl Reader<'_> {
                 guard: g,
                 from: Some(Val::Enum(from)),
                 copy: None,
-                times: None,
+                sum: None,
             });
         }
         // D8: `chooses` forks the column over the values it lists, each under its `.when`, or
@@ -2503,7 +2518,7 @@ impl Reader<'_> {
                     guard: None,
                     from: None,
                     copy: None,
-                    times: None,
+                    sum: None,
                 }));
             }
             for cv in &ch.values {
@@ -2523,7 +2538,7 @@ impl Reader<'_> {
                     guard: g,
                     from: None,
                     copy: None,
-                    times: None,
+                    sum: None,
                 });
             }
             writes.insert((i, col), options);
@@ -2532,15 +2547,9 @@ impl Reader<'_> {
         // is refused rather than ordered.
         let mut copied = Vec::new();
         for ce in (m.column_effects.iter()).filter(|ce| ce.origin == uc && in_step(ce.entity)) {
-            let Some(src) = ce.value.source() else {
+            if ce.value.sources().next().is_none() {
                 continue;
-            };
-            let times = match ce.value {
-                SetValue::AddColumn { minus, .. } => {
-                    Some((if minus { -1 } else { 1 }, self.int_max))
-                }
-                _ => None,
-            };
+            }
             if ce.guard.is_some() || !ce.by.is_empty() {
                 return out("a copy with .when or .role");
             }
@@ -2549,46 +2558,60 @@ impl Reader<'_> {
             if params[i].kind == Kind::Delete {
                 return out("a copy on a deleted row");
             }
-            if times.is_some() && params[i].kind == Kind::Create {
+            let on_own = matches!(ce.value, SetValue::AddColumn { base: None, .. });
+            if on_own && params[i].kind == Kind::Create {
                 return out("an addition on a created row");
             }
             let col = self.col_index(ents, e, &ce.column)?;
             if writes.contains_key(&(i, col)) {
                 return out("a copy beside another write of the column");
             }
-            let x = self.ent_of[&src.entity];
-            let had = b.parents.len();
-            let at = b.at(x)?;
-            let created_child = |pp: &ParentParam| params[pp.param].kind == Kind::Create;
-            match &at {
-                At::Param(_) => {}
-                // A created child's parent on an optional key is not bound to the step: the
-                // build refuses such a copy (`UnboundCopySource`).
-                At::Parent(j) if b.parents.len() > had && created_child(&b.parents[*j]) => {
-                    return out("a copy from the parent of a created child on an optional key")
+            let mut read = Vec::new();
+            for src in ce.value.sources() {
+                let x = self.ent_of[&src.entity];
+                let had = b.parents.len();
+                let at = b.at(x)?;
+                let created_child = |pp: &ParentParam| params[pp.param].kind == Kind::Create;
+                match &at {
+                    At::Param(_) => {}
+                    // A created child's parent on an optional key is not bound to the step: the
+                    // build refuses such a copy (`UnboundCopySource`).
+                    At::Parent(j) if b.parents.len() > had && created_child(&b.parents[*j]) => {
+                        return out("a copy from the parent of a created child on an optional key")
+                    }
+                    At::Parent(_) => {}
+                    _ => return out("a copy from a row the step does not bind"),
                 }
-                At::Parent(_) => {}
-                _ => return out("a copy from a row the step does not bind"),
+                let scol = self.col_index(ents, x, &src.column)?;
+                let (t, f) = (&ents[e].cols[col].ty, &ents[x].cols[scol].ty);
+                let same = match (t, f) {
+                    (Ty::Int, Ty::Int) | (Ty::Bool, Ty::Bool) | (Ty::Opaque, Ty::Opaque) => true,
+                    (Ty::Enum(a), Ty::Enum(b)) | (Ty::Variation(a), Ty::Variation(b)) => a == b,
+                    _ => false,
+                };
+                if !same {
+                    return out("a copy between columns of different types");
+                }
+                copied.push((i, col, at.clone(), scol));
+                read.push((at, scol));
             }
-            let scol = self.col_index(ents, x, &src.column)?;
-            let (t, f) = (&ents[e].cols[col].ty, &ents[x].cols[scol].ty);
-            let same = match (t, f) {
-                (Ty::Int, Ty::Int) | (Ty::Bool, Ty::Bool) | (Ty::Opaque, Ty::Opaque) => true,
-                (Ty::Enum(a), Ty::Enum(b)) | (Ty::Variation(a), Ty::Variation(b)) => a == b,
-                _ => false,
+            let from = read.pop();
+            let sum = match ce.value {
+                SetValue::AddColumn { minus, .. } => Some(Added {
+                    base: read.pop(),
+                    times: if minus { -1 } else { 1 },
+                    top: self.int_max,
+                }),
+                _ => None,
             };
-            if !same {
-                return out("a copy between columns of different types");
-            }
-            copied.push((i, col, at.clone(), scol));
             writes.insert(
                 (i, col),
                 vec![Choice {
                     val: Val::Null,
                     guard: None,
                     from: None,
-                    copy: Some((at, scol)),
-                    times,
+                    copy: from,
+                    sum,
                 }],
             );
         }
@@ -3181,9 +3204,11 @@ fn numbers(m: &SemanticModel) -> HashSet<(EntityKey, String)> {
         ) {
             num(ce.entity, &ce.column);
         }
-        if let SetValue::AddColumn { amount, .. } = &ce.value {
+        if let SetValue::AddColumn { .. } = &ce.value {
             num(ce.entity, &ce.column);
-            num(amount.entity, &amount.column);
+            for source in ce.value.sources() {
+                num(source.entity, &source.column);
+            }
         }
     }
     let rules = (m.forbidden_constraints.iter())

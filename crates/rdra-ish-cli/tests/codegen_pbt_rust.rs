@@ -683,6 +683,7 @@ fn the_rust_model_port_passes_the_edge_fixtures() {
         ("event-first", "replay/event-first.rdra"),
         ("mark-first", "replay/mark-first.rdra"),
         ("offsets", "offsets.rdra"),
+        ("sum-columns", "sum_columns.rdra"),
         ("value-limits", "value_limits.rdra"),
         ("value-formats", "value_formats.rdra"),
         ("nullable-inputs", "nullable_inputs.rdra"),

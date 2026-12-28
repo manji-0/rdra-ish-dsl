@@ -22,8 +22,13 @@ pub(super) enum Write {
     Copy(usize, String),
     /// The column's own value plus `k` (`sets(UC, E.col == E.col + k)`).
     Add(i64),
-    /// The column's own value less (or plus) an amount (`sets(UC, E.col == E.col - F.n)`).
-    AddOf(Amount, bool),
+    /// A base less (or plus) an amount (`sets(UC, E.col == E.col - F.n)`).
+    AddOf {
+        /// The column's own value where there is none.
+        base: Option<Box<Amount>>,
+        amount: Box<Amount>,
+        minus: bool,
+    },
 }
 
 /// The write of a literal value of `domain`.
@@ -73,7 +78,7 @@ pub(super) fn start_literal(
         | Write::Parent(..)
         | Write::Copy(..)
         | Write::Add(_)
-        | Write::AddOf(..)
+        | Write::AddOf { .. }
         | Write::Switch(_) => None,
     }
 }

@@ -92,10 +92,17 @@ fn write_label(
                         e.column,
                         SetValue::offset_text(*k).replace(' ', "")
                     ),
-                    SetValue::AddColumn { amount, minus } => format!(
+                    SetValue::AddColumn {
+                        base,
+                        amount,
+                        minus,
+                    } => format!(
                         "{}={}{}{}.{}",
                         e.column,
-                        e.column,
+                        base.as_ref().map_or_else(
+                            || e.column.clone(),
+                            |b| format!("{}.{}", model.entities[b.entity].id, b.column)
+                        ),
                         if *minus { '-' } else { '+' },
                         model.entities[amount.entity].id,
                         amount.column

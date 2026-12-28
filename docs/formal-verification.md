@@ -237,8 +237,9 @@ by BFS, side by side:
   rules, key rules and quantifier rules; claim I1 of
   [theory/claims.md](./theory/claims.md#0-the-build) lists it), checked at the whole scope
   without `now`, is read a second time without the builder. Every build of at most 1,024
-  initial states probes the system against it: the initial states and the steps from them
-  and from up to 64 of their successors must be the reference's. Every counterexample and lasso that prints, on an unreduced cone or the whole
+  initial states, whose steps each choose from at most 2^20 combinations of values, probes the
+  system against it: the initial states and the steps from them and from up to 64 of their
+  successors must be the reference's. Every counterexample and lasso that prints, on an unreduced cone or the whole
   model, must be a run of the reference too, and an invariant's last state must break its rule
   there. Either failure is a tool error. With `--certify`, the whole system and each exact
   cone of at most 20,000 states are explored again by both and compared state by state and

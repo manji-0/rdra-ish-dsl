@@ -267,7 +267,7 @@ impl<'m> Builder<'m> {
         let copies = model
             .column_effects
             .iter()
-            .filter(|ce| ce.origin == uc && ce.value.source().is_some())
+            .filter(|ce| ce.origin == uc && ce.value.sources().next().is_some())
             .flat_map(|ce| ce.by.iter());
         let named: Vec<FkId> = guards
             .chain(copies)
@@ -315,8 +315,8 @@ impl<'m> Builder<'m> {
             .iter()
             .enumerate()
             .find_map(|(idx, ce)| {
-                let source = ce.value.source()?;
-                (ce.origin == uc && ce.entity == child && source.entity == parent).then(|| {
+                let reads = ce.value.sources().any(|source| source.entity == parent);
+                (ce.origin == uc && ce.entity == child && reads).then(|| {
                     (
                         format!(
                             "sets({}, {}.{} == {})",

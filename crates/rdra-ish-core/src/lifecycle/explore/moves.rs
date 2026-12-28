@@ -295,10 +295,22 @@ impl TransitionSystem {
     }
 
     pub(super) fn successors(&self, act: ActId, params: &[u8], s: &StateSlice) -> Vec<State> {
-        let (action, plan) = (&self.actions[act.index()], &self.plans()[act.index()]);
+        self.successors_by(&self.actions[act.index()], act, params, s)
+    }
+
+    /// `successors` by the effects of `action`: `act`'s own, or some of its choices.
+    pub(super) fn successors_by(
+        &self,
+        action: &Action,
+        act: ActId,
+        params: &[u8],
+        s: &StateSlice,
+    ) -> Vec<State> {
+        let plan = &self.plans()[act.index()];
         let mut out = Vec::new();
         let mut scratch = s.to_owned();
-        let next = Successor::start(s, &mut scratch, action, plan, |next: &mut State| {
+        let every = |_: usize, _: &StateSlice| true;
+        let next = Successor::start(s, &mut scratch, action, plan, every, |next: &mut State| {
             out.push(next.clone())
         });
         self.each_successor(action, params, s, next);
@@ -306,15 +318,15 @@ impl TransitionSystem {
     }
 
     /// Applies the effects of `action` bound to `params` to `next`, a successor of `s`, and
-    /// hands it on before the post-guards: one, or one per value of each choice the effects
-    /// leave open. `next` is the only handle this function has that can write a state, and
+    /// hands it on: one, or one per value of each choice the effects leave open, less those a
+    /// post-guard given to `next` refuses. `next` is the only handle this function has that can write a state, and
     /// it holds every write to the cells of `action_writes` (`Successor`).
-    fn each_successor<'a, F: FnMut(&mut State)>(
+    fn each_successor<'a, G: Fn(usize, &StateSlice) -> bool, F: FnMut(&mut State)>(
         &self,
         action: &'a Action,
         params: &[u8],
         s: &StateSlice,
-        mut next: Successor<'_, F>,
+        mut next: Successor<'_, G, F>,
     ) {
         let slot = |p: u8| usize::from(params[usize::from(p)]);
         let deletes = || {
@@ -339,7 +351,7 @@ impl TransitionSystem {
             }
             count += 1;
         };
-        for eff in &action.effects {
+        for (effect, eff) in action.effects.iter().enumerate() {
             match eff {
                 Effect::Create { param } => {
                     let e = action.params[usize::from(*param)].entity;
@@ -365,6 +377,7 @@ impl TransitionSystem {
                         (Some(to), None) => next.set(self, *var, slot(*param), to),
                         // A choice forks after every other effect, so each arm carries them.
                         (Some(_), Some(_)) => choose(Fork {
+                            effect,
                             var: *var,
                             param: *param,
                             slot: slot(*param),
@@ -375,6 +388,7 @@ impl TransitionSystem {
                 Effect::Choose {
                     var, param, values, ..
                 } => choose(Fork {
+                    effect,
                     var: *var,
                     param: *param,
                     slot: slot(*param),
@@ -561,38 +575,28 @@ impl TransitionSystem {
         if let Some(log) = log {
             log.borrow_mut().clear();
         }
-        let next = Successor::start(s, scratch, action, plan, |next: &mut State| {
-            let next_state: &StateSlice = next;
-            let holds = plan
-                .post
-                .iter()
-                .zip(&plan.post_compiled)
-                .all(|(&g, guard)| {
-                    if let Some(holds) = over(g, s, Some(next_state)) {
-                        return holds;
-                    }
-                    let read = || guard.holds(self, s, params, Some(next_state));
-                    #[cfg(feature = "perf")]
-                    let holds = super::perf::evaluated(super::perf::Kind::Post, read);
-                    #[cfg(not(feature = "perf"))]
-                    let holds = read();
-                    #[cfg(feature = "shadow")]
-                    {
-                        let pred = &action.guards[g].pred;
-                        let mut env = Env {
-                            next: Some(next_state),
-                            ..Env::new(params)
-                        };
-                        let want = self.eval(pred, s, &mut env);
-                        super::compiled::check(holds, want, pred, s, params);
-                    }
-                    holds
-                });
-            if holds {
-                #[cfg(any(debug_assertions, feature = "shadow"))]
-                self.check_writes(act, s, next);
-                found(act, params, next);
+        // Whether the `i`th post-state guard holds of the successor `next`.
+        let admits = |i: usize, next: &StateSlice| {
+            let (g, guard) = (plan.post[i], &plan.post_compiled[i]);
+            if let Some(holds) = over(g, s, Some(next)) {
+                return holds;
             }
+            let read = || guard.holds(self, s, params, Some(next));
+            #[cfg(feature = "perf")]
+            let holds = super::perf::evaluated(super::perf::Kind::Post, read);
+            #[cfg(not(feature = "perf"))]
+            let holds = read();
+            #[cfg(feature = "shadow")]
+            {
+                let want = super::compiled::eval_guard(self, &action.guards[g], s, params, next);
+                super::compiled::check(holds, want, &action.guards[g].pred, s, params);
+            }
+            holds
+        };
+        let next = Successor::start(s, scratch, action, plan, admits, |next: &mut State| {
+            #[cfg(any(debug_assertions, feature = "shadow"))]
+            self.check_writes(act, s, next);
+            found(act, params, next);
         })
         .logged(log);
         self.each_successor(action, params, s, next);

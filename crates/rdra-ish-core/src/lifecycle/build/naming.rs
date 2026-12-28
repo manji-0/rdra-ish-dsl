@@ -38,9 +38,11 @@ impl Named {
         for ce in &model.column_effects {
             match &ce.value {
                 SetValue::Value(v) => n.value(ce.entity, &ce.column, v),
-                SetValue::Copy(source) | SetValue::AddColumn { amount: source, .. } => {
+                SetValue::Copy(_) | SetValue::AddColumn { .. } => {
                     n.typed(model, ce.entity, &ce.column);
-                    n.typed(model, source.entity, &source.column);
+                    for source in ce.value.sources() {
+                        n.typed(model, source.entity, &source.column);
+                    }
                 }
                 SetValue::Add(_) => n.typed(model, ce.entity, &ce.column),
             }

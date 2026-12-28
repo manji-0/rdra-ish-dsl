@@ -275,24 +275,11 @@ impl<'a> Rows<'a> {
                 Operand::Number { n, .. } => column.limit.takes(&n.to_string()),
                 Operand::Local { .. } => return None,
             },
-            Expr::SumTaken {
-                row,
-                field,
-                add,
-                column,
-            } => {
-                let number = |r: usize, wire: &str| {
-                    let (var, v) = self.get(r, wire)?;
-                    self.ts.var(var).domain.number(v)
-                };
+            Expr::SumTaken { base, add, column } => {
                 let by = match add {
                     Addend::Number(k) => *k,
                     Addend::Amount { amount, minus, .. } => {
-                        let by = match amount {
-                            Amount::Field { row, field } => number(*row, &field.wire)?,
-                            Amount::Input(input) => self.given_number(*input)??,
-                            Amount::Written { .. } => return None,
-                        };
+                        let by = self.side(amount)?;
                         if *minus {
                             -by
                         } else {
@@ -301,28 +288,18 @@ impl<'a> Rows<'a> {
                     }
                 };
                 let (min, max) = column.limit.ints();
-                (min..=max).contains(&(number(*row, &field.wire)? + by))
+                (min..=max).contains(&(self.side(base)? + by))
             }
             Expr::Amount {
-                row,
-                field,
+                base,
                 amount,
                 ceiling,
                 ..
             } => {
-                let number = |r: usize, wire: &str| {
-                    let (var, v) = self.get(r, wire)?;
-                    self.ts.var(var).domain.number(v)
-                };
-                let by = match amount {
-                    Amount::Field { row, field } => number(*row, &field.wire)?,
-                    Amount::Input(input) => self.given_number(*input)??,
-                    Amount::Written { .. } => return None,
-                };
-                let own = number(*row, &field.wire)?;
+                let (own, by) = (self.side(base)?, self.side(amount)?);
                 match ceiling {
-                    Some(c) => own + by <= c.top,
-                    None => by <= own,
+                    Some(c) => (0..=c.top).contains(&(own + by)),
+                    None => (0..=own).contains(&by),
                 }
             }
             Expr::Ceiling {
@@ -335,6 +312,19 @@ impl<'a> Rows<'a> {
                 self.ts.var(var).domain.number(v)? <= ceiling.top - k
             }
         })
+    }
+
+    /// The number a side of a sum holds.
+    fn side(&self, side: &Amount) -> Option<i64> {
+        match side {
+            Amount::Field { row, field } => {
+                let (var, v) = self.get(*row, &field.wire)?;
+                self.ts.var(var).domain.number(v)
+            }
+            Amount::Input(input) => self.given_number(*input)?,
+            Amount::Number(n) => Some(*n),
+            Amount::Written { .. } => None,
+        }
     }
 
     /// The owner var of the key column `wire` of function row `row`, and the row's slot.

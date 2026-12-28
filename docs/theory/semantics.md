@@ -412,6 +412,7 @@ parameter `p`, applied to the pre-state `s`:
 | `sets(UC, E.c == vᵢ).when(Cᵢ)`, one or more lines for `c` | the step has some successor | one successor per line whose body `Cᵢ` holds, with `c[p] := vᵢ`; the body is read on the post-state for a created row and on the pre-state for an updated row |
 | `sets(UC, E.c == E.c + k)`, `- k` (an addition; `k` an integer literal, so `k ≥ 0`; `c` an Int, Money, or Decimal column with no `@null`, on a row the step does not create; the line takes no `.when`) | `c[p] + k ≤ m` for `+ k`, `c[p] ≥ k` for `- k` | `c[p] := c[p] + k` (or `c[p] - k`); where the result would leave `[m+1]` the guard fails and the step has no successor, never a wrapped or a saturated value |
 | `sets(UC, E.c == E.c + F.d)`, `- F.d` (an addition of a column; both columns Int with no `@null`, `c` on a row the step does not create) | `F`'s row `q` is found as a copy's; `c[p] + d[q] ≤ m` for `+`, `d[q] ≤ c[p]` for `-` | `c[p] := c[p] + d[q]` (or `c[p] - d[q]`), with `c[p]` read before the step and `d[q]` read as a copy reads it |
+| `sets(UC, E.c == A.x + B.y)`, `- B.y` with `A.x` not `E.c` (an addition of two columns; the three Int with no `@null`) | The rows `q` of `A` and `r` of `B` are found as a copy's; `x[q] + y[r] ≤ m` for `+`, `y[r] ≤ x[q]` for `-` | `c[p] := x[q] + y[r]` (or `x[q] - y[r]`), each read as a copy reads it |
 | `sets(UC, E.c == F.d)` (copy) | `F`'s row `q` is a parameter of the step, an `Earlier` row, or `p`'s parent on the join key | `c[p] := d[q]`, with `d[q]` read before the step for an updated or earlier row and after it for a row the step creates |
 | `drives(UC, E.c op r, b)` | — | the proposition of `c op r` on `p` becomes `b` |
 | a created child under a parent the step binds | — | `owner[p] := q` |
@@ -447,11 +448,11 @@ API the use case invokes, are `ConflictingEffects`
 (`build/actions.rs::Builder::conflicting_writes`): D7 gives `E` one parameter, which cannot be
 a new row and an existing one, or a row kept and deleted.
 
-An addition reads the value the row holds before the step, so it has no meaning on a row the
-step creates (`OffsetOnCreatedRow`, an error). Every form but the row's own column plus or
-minus a literal or an Int column is an error of the model (`SetsOffsetUnsupported`): a `@null` or `@derived`
-column, a column that is not Int, Money, or Decimal (a Date or DateTime among them), another
-column or another row as the base, an operator other than `==`, a `k` too large to hold, or a
+An addition to the column itself reads the value the row holds before the step, so it has no
+meaning on a row the step creates (`OffsetOnCreatedRow`, an error). Every form but the row's own
+column plus or minus a literal or an Int column, and an Int column plus or minus another, is an error of the model (`SetsOffsetUnsupported`): a `@null` or `@derived`
+column, a column that is not Int, Money, or Decimal (a Date or DateTime among them), a literal added
+to another column, an operator other than `==`, a `k` too large to hold, or a
 `.when` on the line. Its column is read as a number (D2). The
 guard is the whole of its bound: an addition whose `k` is larger than `m` never runs, and
 `+ 0` has no guard and leaves the state as it is.

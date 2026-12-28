@@ -11,9 +11,9 @@
 //!   successors (depth 2) while the moves compared stay under `PROBE_MOVES`, equal the
 //!   reference's. The initial states are held to D4 by membership and count
 //!   (`RefModel::admits_initial`, `RefModel::initial_count`), since owners that start at any
-//!   parent slot multiply them, and a system of more than `PROBE_INITIAL` is not probed. A
-//!   probe, not a certificate: a fault the probe does not reach
-//!   within two steps passes it.
+//!   parent slot multiply them, and a system of more than `PROBE_INITIAL`, or with a step of more
+//!   than `PROBE_FORKS` choices, is not probed. A probe, not a certificate: a fault the
+//!   probe does not reach within two steps passes it.
 //! - `certify`, under `verify --certify`: the run of the whole system, and of every exact
 //!   cone, of at most `CERTIFY_STATES` states, equals the reference's graph projected onto
 //!   it: initial states, reachable states, labelled edges, the names of the rules and `after`
@@ -32,7 +32,7 @@ use std::sync::Arc;
 
 use super::expr::{State, StateSlice};
 use super::trace::ReplayError;
-use super::types::{ActId, Bounds, Domain, EntId, VarId, VarKind};
+use super::types::{ActId, Action, Bounds, Domain, EntId, VarId, VarKind};
 use super::{Caps, StateDiag, Target, TransitionSystem};
 use crate::model::SemanticModel;
 use crate::semref::{Ex, Explored, RState, RefModel, Row, Val};
@@ -51,6 +51,12 @@ pub(crate) const PROBE_MOVES: usize = 4_096;
 /// slot multiply them (`n_Parent ^ n_Child` per key), and a run whose cones leave the owners
 /// out never lists them, so the probe would cost what the run does not.
 pub(crate) const PROBE_INITIAL: usize = 1_024;
+
+/// The combinations of values a step's effects choose from past which the probe compares nothing.
+/// The proof builds the system at `--int-range-max 255`, where three columns the caller picks
+/// give 16,777,216 successors, and both sides would list them all. At Int `0..5` seven number
+/// columns stay below it.
+pub(crate) const PROBE_FORKS: usize = 1 << 20;
 
 /// What a build read of its model into the reference, which a cone restricted from the built
 /// system keeps. It is derived from the model, not part of the system: two systems are equal
@@ -457,7 +463,7 @@ impl TransitionSystem {
     /// state and from up to `PROBE_STATES` of their successors, until `PROBE_MOVES` moves are
     /// compared, are the reference's. Each
     /// difference is shown; empty when they agree, the system carries no reference, or it has
-    /// more than `PROBE_INITIAL` initial states. The
+    /// more than `PROBE_INITIAL` initial states or a step of more than `PROBE_FORKS` choices. The
     /// system's initial states equal the reference's when each is one of them and there are as
     /// many distinct ones: the reference's are never listed, since owners that start at any
     /// parent slot multiply them (`n_Parent ^ n_Child` per key).
@@ -465,7 +471,8 @@ impl TransitionSystem {
         let Some(r) = self.referenced() else {
             return Vec::new();
         };
-        if r.initial_count() > PROBE_INITIAL {
+        let forks = |a: &Action| a.choices().is_none_or(|n| n > PROBE_FORKS);
+        if r.initial_count() > PROBE_INITIAL || self.actions().iter().any(forks) {
             return Vec::new();
         }
         let dec = match Decoder::new(self, r, false) {

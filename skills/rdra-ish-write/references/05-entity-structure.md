@@ -68,7 +68,9 @@ relation, and whether a relation crosses systems.
    it, such as `holds(AmFree, Room.open == true).none(Booking.slot == am)`. Where both keys name one entity, as in
    `@unique(follower_id, followee_id)`, the guard is
    `holds(NotFollowing, Follow).none(Follow).same(follower_id, followee_id)`. A set with a
-   `String` column is left to the database. On a `@soft_delete` entity it holds among live rows.
+   `String` column is left to the database: write `@unique` and no condition, since `verify` keeps
+   no text (`UnsupportedComparison`). `verify` lists the set, and a generated store answers a second
+   row with `StoreFailed`. On a `@soft_delete` entity it holds among live rows.
    For a set over some rows only, write `unique(Lease, person_id).where(status == running)`. For
    ranges that must not overlap, write `no_overlap(Shift, start_at, end_at).by(room_id)`: the
    database holds it, and `verify` does not check it.

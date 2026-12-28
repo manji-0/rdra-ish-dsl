@@ -235,7 +235,7 @@ fn record_sets_effect(
             return true;
         }
         Ok(Some((column, value))) => {
-            if value.source().is_none() {
+            if value.sources().next().is_none() {
                 crate::analysis::constraint::report_leading_by(&pred.chain, ctx, diags);
             }
             push_column_effect(model, pred, origin, entity_key, column, value, guard, ctx);
