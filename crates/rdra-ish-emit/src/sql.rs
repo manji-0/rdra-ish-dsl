@@ -302,6 +302,15 @@ impl<'m> Script<'m> {
                             .join(", ")
                     ));
                 }
+                // SQLite holds a number past its floats as `Inf`, which the generated code
+                // cannot read back.
+                if matches!(column.col_type, ColumnType::Money | ColumnType::Decimal) {
+                    lines.push(format!(
+                        "CONSTRAINT {} CHECK ({} BETWEEN -1e308 AND 1e308)",
+                        made_name(&format!("{}_{}_finite", entity.table_name(), column.name)),
+                        ident(&column.name),
+                    ));
+                }
             }
             for fk in self.foreign_keys(key) {
                 lines.push(self.foreign_key_clause(entity, fk));

@@ -372,6 +372,9 @@ pub struct DomainModel {
     pub fns: Vec<FnDecl>,
     /// The columns creating functions fill and no line of the model gives a value.
     pub unstated: Vec<UnstatedColumn>,
+    /// The foreign keys of the model, by `(child, parent)` entity ids: whether a child always has
+    /// a parent.
+    pub keys: std::collections::BTreeMap<(String, String), bool>,
     pub skipped: Vec<Skipped>,
     pub validators: Vec<ValidatorDecl>,
     pub dispatchers: Vec<DispatchDecl>,

@@ -7,7 +7,7 @@ pub(super) mod go;
 pub(super) mod rust;
 pub(super) mod ts;
 
-use super::ir::{DomainModel, Field, FnDecl, OutKind, RecordKind, RowKey};
+use super::ir::{DomainModel, Expected, Field, FnDecl, OutKind, RecordKind, RowKey, RowOut};
 
 /// The names the commit part declares, claimed after the model's names (`_` appended on a
 /// collision): the types, Rust's trait and error, Go's interface, and the helper.
@@ -173,8 +173,53 @@ pub(super) fn model<'d>(domain: &'d DomainModel) -> Model<'d> {
     }
 }
 
-/// The writes of the result of `f`, in order: rows in the order of its fields, then marks,
-/// then events.
+/// The entity of the row `o` of `f`'s result.
+fn written_entity<'d>(domain: &'d DomainModel, f: &'d FnDecl, o: &'d RowOut) -> &'d str {
+    match &o.kind {
+        OutKind::Deleted { row, .. } => &f.row(*row).entity,
+        OutKind::Row { ty, .. } => (domain.sums.iter())
+            .find(|s| s.variants.iter().any(|v| v.name == *ty))
+            .map(|s| s.entity.as_str())
+            .or_else(|| {
+                (domain.records.iter())
+                    .find(|r| r.name == *ty)
+                    .map(|r| r.id.as_str())
+            })
+            .expect("a written row is of an entity's state or record"),
+    }
+}
+
+/// The rows of `f`'s result in an order a database with the model's foreign keys takes: a
+/// created row before the rows that may name it, and a deleted row after them. Otherwise they
+/// keep the order of the fields. Where the keys go round in a circle, the optional ones give way,
+/// and then the others.
+fn rows_in_order<'d>(domain: &'d DomainModel, f: &'d FnDecl) -> Vec<&'d RowOut> {
+    let names = |child: &RowOut, parent: &RowOut, optional: bool| {
+        let entity = |o| written_entity(domain, f, o).to_string();
+        let required = domain.keys.get(&(entity(child), entity(parent)));
+        required.is_some_and(|&required| required || optional)
+    };
+    let deleted = |o: &RowOut| matches!(o.kind, OutKind::Deleted { .. });
+    let created = |o: &RowOut| matches!(f.expected(o), Expected::Absent);
+    let before = |a: &RowOut, b: &RowOut, optional: bool| {
+        a.param != b.param
+            && (created(a) && !deleted(b) && names(b, a, optional)
+                || deleted(b) && names(a, b, optional))
+    };
+    let mut left: Vec<&RowOut> = f.outputs.iter().collect();
+    let mut rows = Vec::with_capacity(left.len());
+    while !left.is_empty() {
+        let first = |optional| {
+            (0..left.len()).find(|&i| !left.iter().any(|o| before(o, left[i], optional)))
+        };
+        let next = first(true).or_else(|| first(false)).unwrap_or(0);
+        rows.push(left.remove(next));
+    }
+    rows
+}
+
+/// The writes of the result of `f`, in order: rows in the order of its fields where no foreign
+/// key asks for another ([`rows_in_order`]), then marks, then events.
 pub(super) fn items(domain: &DomainModel, model: &Model<'_>, f: &FnDecl) -> Vec<Item> {
     let stored_of = |entity: &str| model.stored.iter().position(|s| s.entity == entity);
     let mark_of = |ty: &str| {
@@ -186,33 +231,19 @@ pub(super) fn items(domain: &DomainModel, model: &Model<'_>, f: &FnDecl) -> Vec<
         Some((at, decl.step))
     };
     let mut items = Vec::new();
-    for o in &f.outputs {
+    for o in rows_in_order(domain, f) {
         let expected = o.expected_name();
+        let stored =
+            stored_of(written_entity(domain, f, o)).expect("a written row's entity is stored");
         match &o.kind {
-            OutKind::Row { ty, .. } => {
-                let entity = domain
-                    .sums
-                    .iter()
-                    .find(|s| s.variants.iter().any(|v| v.name == *ty))
-                    .map(|s| s.entity.as_str())
-                    .or_else(|| {
-                        domain
-                            .records
-                            .iter()
-                            .find(|r| r.name == *ty)
-                            .map(|r| r.id.as_str())
-                    });
-                let stored = entity
-                    .and_then(stored_of)
-                    .expect("a written row is of an entity's state or record");
+            OutKind::Row { .. } => {
                 items.push(Item::Put {
                     field: o.name.clone(),
                     expected,
                     stored,
                 });
             }
-            OutKind::Deleted { row, id } => {
-                let stored = stored_of(&f.row(*row).entity).expect("a deleted row is of an entity");
+            OutKind::Deleted { id, .. } => {
                 items.push(Item::Delete {
                     field: id.as_ref().map(|_| o.name.clone()),
                     expected,

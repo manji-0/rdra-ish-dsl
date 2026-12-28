@@ -231,6 +231,11 @@ pub(super) fn add_functions(
     domain.events = events.into_values().collect();
     domain.fns = fns;
     domain.unstated = unstated::unstated_columns(model, ts, domain);
+    for (_, fk) in model.foreign_keys() {
+        let id = |entity| model.entities[entity].id.clone();
+        let required = domain.keys.entry((id(fk.child), id(fk.parent)));
+        *required.or_default() |= !fk.optional();
+    }
     domain.skipped = skipped;
     // One error type per use case with functions: what its functions, its dispatcher, and the
     // commit of its result can fail with.

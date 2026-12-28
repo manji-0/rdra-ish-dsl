@@ -194,6 +194,12 @@
 - The TypeScript that compares amounts and times takes time in proportion to their length. A fraction of 100,000
   zeros and a last `1` in a request held the process for 6 seconds, where a `Decimal` has no scale or a `@range`,
   a `@check` or a condition compares it.
+- A commit of the generated code writes a new row before the rows whose foreign keys may name it, and deletes a
+  row after them. It took the rows in the order of their entities' names, so a use case that creates an `Order`
+  and its `Item` failed on a foreign key of the tables `export --kind sql` writes, at every call.
+- `export --kind sql --dialect sqlite` writes a `CHECK` that a `Money` or a `Decimal` is within 1e308. SQLite holds
+  a larger number as `Inf`, and after one such row the generated store could read no row of the table. A table you
+  have gets the `CHECK` only when you make it again.
 - The Go code of `codegen` compiles for a model with an entity that has no `@pk`, that of `--conformance` for one
   whose use cases all get no function, and the test of `--pbt` for one where some do, or where an entity has the
   name of a list of run marks.
