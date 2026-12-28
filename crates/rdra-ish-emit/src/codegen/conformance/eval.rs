@@ -159,6 +159,8 @@ impl<'a> Rows<'a> {
                 any
             }
             Expr::InputIsNull { input } => *self.inputs.get(input)? == Given::Null,
+            // Only a `@derived` column's expression reads one, and the traces evaluate none.
+            Expr::LocalIsNull { .. } => return None,
             Expr::InputEnumEq { input, value, .. } => {
                 *self.inputs.get(input)? == Given::Text(value.wire.clone())
             }
@@ -246,6 +248,7 @@ impl<'a> Rows<'a> {
                     }
                     Operand::Input { input, .. } => self.given_number(*input),
                     Operand::Number { n, .. } => Some(Some(*n)),
+                    Operand::Local { .. } => None,
                 };
                 match (number(left)?, number(right)?) {
                     (Some(l), Some(r)) => op.holds(l, r),
@@ -270,6 +273,7 @@ impl<'a> Rows<'a> {
                     Given::Bool(_) => return None,
                 },
                 Operand::Number { n, .. } => column.limit.takes(&n.to_string()),
+                Operand::Local { .. } => return None,
             },
             Expr::SumTaken {
                 row,

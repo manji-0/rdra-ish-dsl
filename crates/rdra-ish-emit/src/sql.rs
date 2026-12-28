@@ -349,6 +349,10 @@ impl<'m> Script<'m> {
             self.column_type(entity, column)
         );
         if let Some(expr) = &column.derived_expr {
+            // Without `@null` it may be null still, where a column it reads is.
+            if !self.nullable(entity, &column.name) {
+                def.push_str(" NOT NULL");
+            }
             if let Some(sql) = self.computed_by(entity, column, expr) {
                 let storage = match self.dialect {
                     Dialect::Postgres => "STORED",
@@ -1395,6 +1399,7 @@ mod at_most_one;
 mod declared_index;
 mod no_overlap;
 mod nulls;
+pub(crate) use nulls::source as null_source;
 mod query;
 mod reads;
 mod stores;

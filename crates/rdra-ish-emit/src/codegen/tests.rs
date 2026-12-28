@@ -1262,6 +1262,7 @@ entity Item "Item" {
   bulk: Bool @derived(qty >= 3)
   closed: Bool @derived(status == done)
   total: Int @derived(qty * 2)
+  first: Bool @derived(id <= 5)
 }
 usecase Make "Make"
 usecase Finish "Finish"
@@ -1314,15 +1315,22 @@ sets(Grow, Item.qty == 4)
     );
     assert!(lit(true)(&field("Finish", "closed").1));
     // Grow writes qty 4.
-    let (grow, bulk) = field("GrowFromOpen", "bulk");
+    let (_, bulk) = field("GrowFromOpen", "bulk");
     assert!(lit(true)(&bulk), "{bulk:?}");
-    // An arithmetic expression is an input, and the doc says why.
-    let (_, total) = field("GrowFromOpen", "total");
-    assert!(matches!(total, ir::Assigned::Input { .. }), "{total:?}");
+    // A number is calculated before the result.
+    let (grow, total) = field("GrowFromOpen", "total");
+    assert!(matches!(total, ir::Assigned::Local { .. }), "{total:?}");
+    assert_eq!(grow.locals.len(), 1);
+    assert!(matches!(
+        field("Make", "total").1,
+        ir::Assigned::Local { .. }
+    ));
+    // The generated code compares no key with a number, and the doc says so.
+    let (_, first) = field("GrowFromOpen", "first");
+    assert!(matches!(first, ir::Assigned::Input { .. }), "{first:?}");
+    let why = "does not compare id with such a value (id <= 5)";
     assert!(
-        grow.doc
-            .iter()
-            .any(|l| l.contains("`item_total` is an input") && l.contains("arithmetic")),
+        (grow.doc.iter()).any(|l| l.contains("`item_first` is an input") && l.contains(why)),
         "{:?}",
         grow.doc
     );

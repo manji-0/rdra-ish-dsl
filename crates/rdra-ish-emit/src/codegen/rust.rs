@@ -8,9 +8,11 @@
 use rdra_ish_core::model::TextFormat;
 use std::collections::BTreeMap;
 
+use rdra_ish_syntax::ast::ArithOp;
+
 use super::ir::{
-    Amount, DomainModel, Field, FieldType, FnDecl, FnInput, InputType, Limit, RecordDecl,
-    RecordKind, RowDecl, RowKey, Scalar, UseCaseErrorDecl, SENSITIVE,
+    Amount, DomainModel, Field, FieldType, FnDecl, FnInput, InputType, Limit, Local, Operand,
+    RecordDecl, RecordKind, RowDecl, RowKey, Scalar, UseCaseErrorDecl, SENSITIVE,
 };
 use super::limit::LARGEST_INT;
 use super::{header_lines, obligation_lines, one_line, string_literal, Options};
@@ -92,6 +94,9 @@ pub(super) fn print(
     };
     if (domain.fns.iter()).any(|f| f.conditions.iter().any(emails)) {
         out.push_str(IS_EMAIL);
+    }
+    if (domain.fns.iter()).any(|f| f.locals.iter().any(|l| !l.is_whole())) {
+        out.push_str(CALCULATE);
     }
     out.push_str(ORDER_OF_SCALARS);
 
@@ -317,6 +322,47 @@ fn rdra_decimal(text: &str) -> (bool, &str, &str) {
     let (whole, fraction) = (whole.trim_start_matches('0'), fraction.trim_end_matches('0'));
     let zero = whole.is_empty() && fraction.is_empty();
     (text.starts_with('-') && !zero, whole, fraction)
+}
+
+"#;
+
+/// A `@derived` number, calculated on the digits: a binary fraction holds no cent exactly.
+const CALCULATE: &str = r#"/// `a` `op` `b`, rounded half away from zero to `scale` digits after the point, as a database rounds:
+/// `None` where it does not fit in `precision` digits, or a number in it has more than 38.
+fn rdra_calculate(
+    a: &str,
+    op: char,
+    b: &str,
+    precision: ::core::option::Option<usize>,
+    scale: ::core::option::Option<usize>,
+) -> ::core::option::Option<::std::string::String> {
+    let power = |n: usize| 10_i128.checked_pow(u32::try_from(n).ok()?).filter(|_| n <= 38);
+    let fits = |n: &i128| n.unsigned_abs() < 10_u128.pow(38);
+    let units = |text: &str| {
+        let (whole, fraction) = text.split_once('.').unwrap_or((text, ""));
+        let units = ::std::format!("{whole}{fraction}").parse::<i128>().ok().filter(fits)?;
+        (fraction.len() <= 38).then_some((units, fraction.len()))
+    };
+    let ((x, x_scale), (y, y_scale)) = (units(a)?, units(b)?);
+    let digits = if op == '*' { x_scale + y_scale } else { ::core::cmp::max(x_scale, y_scale) };
+    let aligned = |n: i128, scale: usize| n.checked_mul(power(digits - scale)?).filter(fits);
+    let exact = match op {
+        '*' => x.checked_mul(y),
+        '-' => aligned(x, x_scale)?.checked_sub(aligned(y, y_scale)?),
+        _ => aligned(x, x_scale)?.checked_add(aligned(y, y_scale)?),
+    }
+    .filter(fits)?;
+    let kept = scale.map_or(digits, |scale| ::core::cmp::min(scale, digits));
+    // A number of 38 digits is less than half of a larger power.
+    let rounded = power(digits - kept).map_or(0, |unit| (exact + exact.signum() * (unit / 2)) / unit);
+    let text = ::std::format!("{:0>1$}", rounded.unsigned_abs(), kept + 1);
+    let (whole, fraction) = text.split_at(text.len() - kept);
+    let after = scale.unwrap_or(0);
+    if precision.is_some_and(|most| whole != "0" && whole.len() + after > most) {
+        return ::core::option::Option::None;
+    }
+    let (sign, point) = (if rounded < 0 { "-" } else { "" }, if kept + after > 0 { "." } else { "" });
+    ::core::option::Option::Some(::std::format!("{sign}{whole}{point}{fraction:0<after$}"))
 }
 
 "#;
@@ -1146,7 +1192,8 @@ pub(super) fn fn_ident(pascal: &str) -> String {
 }
 
 /// The private functions of the module that are not named after something of the model.
-pub(super) const HELPERS: [&str; 34] = [
+pub(super) const HELPERS: [&str; 35] = [
+    "rdra_calculate",
     "rdra_check_stores_in",
     "rdra_commit_tx",
     "conf_abstract",
@@ -1632,6 +1679,83 @@ fn print_result(f: &FnDecl, out: &mut String) {
     out.push_str("}\n\n");
 }
 
+/// The number `l`, which returns the error `invalid` where it does not fit.
+fn local_value(
+    l: &Local,
+    // A row's column: a place expression.
+    read: &dyn Fn(usize, &Field) -> String,
+    // An input's name, and whether it is wrapped.
+    input: &dyn Fn(usize) -> (String, bool),
+    invalid: &str,
+) -> String {
+    let whole = l.is_whole();
+    let mut present = Vec::new();
+    let mut side = |o: &Operand, some: &str| {
+        let (at, wrapped) = match o {
+            Operand::Field { row, field } => (read(*row, field), field.wrapped),
+            Operand::Input { input: i, .. } => input(*i),
+            Operand::Local { name, .. } => (ident(name), false),
+            Operand::Number { n, .. } if whole => return n.to_string(),
+            Operand::Number { n, .. } => return format!("\"{n}\""),
+        };
+        let of = if o.nullable() {
+            present.push((
+                some.to_string(),
+                option_ref(at.trim_start_matches('*'), wrapped),
+            ));
+            some.to_string()
+        } else {
+            by_ref(&value(&at, wrapped))
+        };
+        match (o.scalar(), of.strip_prefix('&')) {
+            (Some(Scalar::Int), Some(place)) if whole => place.to_string(),
+            (Some(Scalar::Int), None) if whole => format!("*{of}"),
+            (Some(Scalar::Int), place) => format!("&{}.to_string()", place.unwrap_or(&of)),
+            (_, place) => format!("&{}.0", place.unwrap_or(&of)),
+        }
+    };
+    let (left, right) = (side(&l.left, "left_value"), side(&l.right, "right_value"));
+    let digits = |n: Option<u32>| match n {
+        Some(n) => format!("{OPTION}::Some({n})"),
+        None => format!("{OPTION}::None"),
+    };
+    let calculated = format!(
+        "self::rdra_calculate({left}, '{}', {right}, {}, {})",
+        l.op.as_str(),
+        digits(l.precision),
+        digits(l.scale)
+    );
+    let value = match l.ty {
+        _ if whole => {
+            let op = match l.op {
+                ArithOp::Add => "checked_add",
+                ArithOp::Sub => "checked_sub",
+                ArithOp::Mul => "checked_mul",
+            };
+            format!("i64::{op}({left}, {right})")
+        }
+        Scalar::Int => format!("{calculated}.and_then(|text| text.parse().ok())"),
+        ty => format!("{calculated}.map({})", ty.name()),
+    };
+    let value = format!("{value}.ok_or({invalid})?");
+    let some = match present.as_slice() {
+        [] => return value,
+        [(name, of)] => format!("{OPTION}::Some({name}) = {of}"),
+        both => {
+            let names = both
+                .iter()
+                .map(|(name, _)| format!("{OPTION}::Some({name})"));
+            let of = both.iter().map(|(_, of)| of.as_str());
+            format!(
+                "({}) = ({})",
+                names.collect::<Vec<_>>().join(", "),
+                of.collect::<Vec<_>>().join(", ")
+            )
+        }
+    };
+    format!("if let {some} {{ {OPTION}::Some({value}) }} else {{ {OPTION}::None }}")
+}
+
 /// The function `f`: its checks, conditions, and the result it builds.
 fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
     use super::ir::{Adapt, ArgCheck, Assigned, OutKind};
@@ -1790,6 +1914,10 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
         };
         body.push_str(&format!("    let out_{} = {value};\n", snake(&event.ty)));
     }
+    for l in &f.locals {
+        let value = local_value(l, &read, &compared_input, &invalid(&l.message));
+        body.push_str(&format!("    let {} = {value};\n", ident(&l.name)));
+    }
     // The derived columns too: their expressions read the rows the result moves.
     let derived = |o: &str, field: &str| ident(&format!("derived_{o}_{field}"));
     for o in &f.outputs {
@@ -1797,13 +1925,22 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
             continue;
         };
         for (target, assigned) in fields {
-            if let Assigned::Derived { expr: e, .. } = assigned {
-                let v = expr(e, &row, &compared_input);
-                body.push_str(&format!(
-                    "    let {} = {};\n",
-                    derived(&o.name, &target.name),
-                    rewrap(v, false, false, target.wrapped)
-                ));
+            if let Assigned::Derived { expr: e, fails, .. } = assigned {
+                let test = |e| expr(e, &row, &compared_input);
+                let v = match fails {
+                    Some(fails) => format!(
+                        "if {} {{ {OPTION}::Some(true) }} else if {} {{ {OPTION}::Some(false) }} else {{ {OPTION}::None }}",
+                        test(e),
+                        test(fails)
+                    ),
+                    None => test(e),
+                };
+                let name = derived(&o.name, &target.name);
+                body.push_str(&format!("    let {name} = {v};\n"));
+                if target.wrapped {
+                    let v = rewrap(name.clone(), fails.is_some(), false, true);
+                    body.push_str(&format!("    let {name} = {v};\n"));
+                }
             }
         }
     }
@@ -1988,8 +2125,16 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
                             )
                         }
                         Assigned::Null => format!("{OPTION}::None"),
-                        Assigned::Derived { wrap: w, .. } => {
-                            wrap(derived(&o.name, &target.name), *w)
+                        Assigned::Derived { fails, wrap: w, .. } => {
+                            wrap(derived(&o.name, &target.name), *w && fails.is_none())
+                        }
+                        Assigned::Local {
+                            name,
+                            nullable,
+                            wrap: w,
+                        } => {
+                            let v = rewrap(ident(name), *nullable, false, target.wrapped);
+                            wrap(v, *w)
                         }
                     };
                     result.push_str(&format!(
@@ -2353,6 +2498,7 @@ fn expr(
                 Operand::Field { row: r, field } => (place(r, field), field.wrapped),
                 Operand::Input { input: i, .. } => input(*i),
                 Operand::Number { n, ty } => (number_rust(*n, *ty), false),
+                Operand::Local { name, .. } => (ident(name), false),
             };
             let ((l, l_wrapped), (r, r_wrapped)) = (at(left), at(right));
             let opt = |x: &str, wrapped: bool| option_ref(x, wrapped);
@@ -2392,7 +2538,9 @@ fn expr(
             let (at, wrapped) = match of {
                 Operand::Field { row: r, field } => (place(r, field), field.wrapped),
                 Operand::Input { input: i, .. } => input(*i),
-                Operand::Number { .. } => unreachable!("a condition is on no literal"),
+                Operand::Number { .. } | Operand::Local { .. } => {
+                    unreachable!("a condition is on a column's value")
+                }
             };
             // `x` is a reference where the column takes null, and else a place.
             let within = |x: &str, reference: bool| {
@@ -2483,6 +2631,7 @@ fn expr(
             super::ir::sum_taken(&read(r, field), add, &by, column, super::Lang::Rust)
         }
         Expr::InputIsNull { input: i } => format!("{}.is_none()", input(*i).0),
+        Expr::LocalIsNull { name } => format!("{}.is_none()", ident(name)),
         Expr::InputEnumEq {
             input: i,
             nullable,

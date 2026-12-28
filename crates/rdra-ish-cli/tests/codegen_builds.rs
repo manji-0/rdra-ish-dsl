@@ -25,7 +25,7 @@ mod tools;
 use tools::{tool, CODEGEN};
 
 /// The models every language builds: the samples, a model whose names are keywords, one
-/// whose functions compute derived columns, two whose Enum, Bool and variation columns hold
+/// whose functions compute derived columns, one of every form of them over numbers, two whose Enum, Bool and variation columns hold
 /// null, one whose derived `in` reads a null Int, one whose use cases link, copy and choose (#335), and
 /// one whose every action is an entry point: it has no function, only use-case errors, one
 /// whose primary keys are over several columns, one with a foreign key to such a key, one
@@ -38,6 +38,7 @@ fn models() -> Vec<String> {
     models.push("crates/rdra-ish-cli/tests/fixtures/codegen/derived.rdra".to_string());
     models.push("crates/rdra-ish-cli/tests/fixtures/codegen/nullable_enum_bool.rdra".to_string());
     models.push("crates/rdra-ish-cli/tests/fixtures/codegen/nullable_inputs.rdra".to_string());
+    models.push("crates/rdra-ish-cli/tests/fixtures/codegen/derived_values.rdra".to_string());
     models.push("crates/rdra-ish-cli/tests/fixtures/codegen/nullable_variation.rdra".to_string());
     models.push("crates/rdra-ish-cli/tests/fixtures/codegen/caller_values.rdra".to_string());
     models.push("crates/rdra-ish-cli/tests/fixtures/codegen/deadlines.rdra".to_string());

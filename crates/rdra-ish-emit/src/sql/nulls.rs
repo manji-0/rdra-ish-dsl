@@ -21,7 +21,7 @@ const NULL: Outcomes = 4;
 const PRESENT: Outcomes = TRUE | FALSE;
 
 /// The first nullable column that is null where `expr` can be, or `None` where it never is null.
-pub(super) fn source<'e>(entity: &'e Entity, expr: &'e DerivedExpr) -> Option<&'e str> {
+pub(crate) fn source<'e>(entity: &'e Entity, expr: &'e DerivedExpr) -> Option<&'e str> {
     let mut read = Vec::new();
     nullable(entity, expr, &mut BTreeSet::new(), &mut read);
     if read.len() > MOST {

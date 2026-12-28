@@ -337,7 +337,8 @@ fn functions_agree_with_the_transition_system() {
                                 Assigned::ParentId { .. }
                                 | Assigned::MarkId { .. }
                                 | Assigned::EventId { .. }
-                                | Assigned::Derived { .. } => true,
+                                | Assigned::Derived { .. }
+                                | Assigned::Local { .. } => true,
                             };
                             if !ok {
                                 failures.push(format!(

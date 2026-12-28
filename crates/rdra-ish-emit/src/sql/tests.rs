@@ -92,12 +92,14 @@ fn entity_rules_become_two_valued_checks_with_the_names_check_reports() {
 fn a_derived_column_is_generated_and_the_foreign_key_is_indexed() {
     let out = sql(SHOP, Dialect::Postgres);
     assert!(
-        out.contains("  \"net_total\" NUMERIC GENERATED ALWAYS AS (\"total\" - \"discount\") STORED /* derived: total - discount */,"),
+        out.contains("  \"net_total\" NUMERIC NOT NULL GENERATED ALWAYS AS (\"total\" - \"discount\") STORED /* derived: total - discount */,"),
         "{out}"
     );
     assert!(out.contains("CREATE INDEX \"Order_customer_id_idx\" ON \"Order\" (\"customer_id\");"));
     let sqlite = sql(SHOP, Dialect::Sqlite);
-    assert!(sqlite.contains("GENERATED ALWAYS AS (round(\"total\" - \"discount\", 8)) VIRTUAL"));
+    assert!(sqlite.contains(
+        "NUMERIC NOT NULL GENERATED ALWAYS AS (round(\"total\" - \"discount\", 8)) VIRTUAL"
+    ));
 }
 
 /// A logical `@derived` `in` is SQL's `IN`, null on a null operand, unless it lists `null` or
@@ -1000,6 +1002,25 @@ fn a_generated_column_reads_the_expression_of_another() {
     let out = sql(COMPUTED, Dialect::Sqlite);
     let line = "\"big\" BOOLEAN GENERATED ALWAYS AS (\"bulk\" = TRUE) VIRTUAL";
     assert!(out.contains(line), "{out}");
+}
+
+/// A `@derived` column without `@null` is `NOT NULL`, but not one that a null operand makes null.
+#[test]
+fn a_derived_column_that_is_never_null_says_so() {
+    let source = COMPUTED.replace("bulk: Bool @null", "bulk: Bool");
+    for dialect in [Dialect::Postgres, Dialect::Sqlite] {
+        let out = sql(&source, dialect);
+        let declared = |column: &str| {
+            let name = format!("  \"{column}\" ");
+            let line = out.lines().find(|l| l.starts_with(&name));
+            line.expect("a column").contains(" NOT NULL")
+        };
+        assert!(
+            declared("net") && declared("late") && declared("small"),
+            "{out}"
+        );
+        assert!(!declared("bulk") && !declared("big"), "{out}");
+    }
 }
 
 /// The database computes a `@derived` column but one that reads `now`. A column that would hold

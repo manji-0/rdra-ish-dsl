@@ -36,7 +36,9 @@ use codegen_cases::{
 use rdra_ish_core::lifecycle::{
     Action, ActionOrigin, Domain, GuardWhy, ParamRole, StateSlice, TransitionSystem, Value, VarKind,
 };
-use rdra_ish_core::model::{CheckExpr, CmpOpModel, CmpRhs, DerivedExpr, EffectValue, ModelColumn};
+use rdra_ish_core::model::{
+    ArithOperand, CheckExpr, CmpOpModel, CmpRhs, DerivedExpr, EffectValue, ModelColumn,
+};
 use rdra_ish_core::SemanticModel;
 use rdra_ish_emit::codegen::conformance::eval::now;
 use rdra_ish_emit::codegen::ir::{
@@ -44,6 +46,7 @@ use rdra_ish_emit::codegen::ir::{
     MarkSource, OutKind, Scalar,
 };
 use rdra_ish_emit::codegen::{generate, CheckStatus, Lang, Options};
+use rdra_ish_syntax::ast::ArithOp;
 use serde_json::{json, Map, Value as Json};
 
 #[path = "common/tools.rs"]
@@ -596,14 +599,14 @@ fn expected(
                     .find(|e| e.id == entity)
                     .expect("entity")
                     .columns;
-                // A logical `@derived` column holds what its expression gives, whatever the
+                // A `@derived` column holds what its expression gives, whatever the
                 // IR writes there, unless the IR leaves it to an input.
                 let by_expression = |wire: &str| {
                     let assigned = fields.iter().find(|(t, _)| t.wire == wire).map(|(_, a)| a);
                     let column = columns.iter().find(|col| col.name == wire)?;
                     match (&column.derived_expr, assigned) {
                         (_, Some(Assigned::Input { .. })) => None,
-                        (Some(DerivedExpr::Logical(e)), Some(_)) => Some(e),
+                        (Some(e), Some(_)) => Some(e),
                         _ => None,
                     }
                 };
@@ -688,7 +691,7 @@ fn expected(
                                 .unwrap_or(Json::Null),
                             Assigned::MarkId { mark, .. } => args[n_rows + *mark].clone(),
                             Assigned::Null => Json::Null,
-                            Assigned::Derived { .. } => {
+                            Assigned::Derived { .. } | Assigned::Local { .. } => {
                                 panic!("{}: {entity}.{} is printed as derived", f.name, field.wire)
                             }
                         },
@@ -716,11 +719,7 @@ fn expected(
                             e.display()
                         )
                     });
-                    out.push((
-                        format!("{prefix}{}", target.wire),
-                        json!(value),
-                        Known::Derived,
-                    ));
+                    out.push((format!("{prefix}{}", target.wire), value, Known::Derived));
                 }
             }
         }
@@ -747,27 +746,68 @@ fn expected(
     out
 }
 
-/// A logical `@derived` expression on a row's columns, as the language reference reads it:
-/// `None` when an operand is missing or a comparison would read a null as unknown.
+/// A `@derived` expression on a row's columns, as SQL reads it: a null operand makes it null.
+/// `None` when an operand is missing or this test does not evaluate its type.
 fn derived(
+    model: &SemanticModel,
+    columns: &[ModelColumn],
+    e: &DerivedExpr,
+    row: &BTreeMap<String, Json>,
+) -> Option<Json> {
+    let e = match e {
+        DerivedExpr::Logical(e) => {
+            return Some(json!(truth(model, columns, e, row)?));
+        }
+        DerivedExpr::Arith(e) => e,
+    };
+    let number = |operand: &ArithOperand| match operand {
+        ArithOperand::Int(n) => Some(Some(*n)),
+        ArithOperand::Column(c) => match row.get(c)? {
+            Json::Null => Some(None),
+            n => n.as_i64().map(Some),
+        },
+    };
+    Some(match (number(&e.lhs)?, number(&e.rhs)?) {
+        (Some(l), Some(r)) => json!(match e.op {
+            ArithOp::Add => l + r,
+            ArithOp::Sub => l - r,
+            ArithOp::Mul => l * r,
+        }),
+        _ => Json::Null,
+    })
+}
+
+/// The value of a logical expression: `Some(None)` where it is neither true nor false.
+fn truth(
     model: &SemanticModel,
     columns: &[ModelColumn],
     e: &CheckExpr,
     row: &BTreeMap<String, Json>,
-) -> Option<bool> {
+) -> Option<Option<bool>> {
+    let not = |t: Option<bool>| t.map(|t| !t);
+    let any = |ts: &[Option<bool>]| match ts {
+        _ if ts.contains(&Some(true)) => Some(true),
+        _ if ts.contains(&None) => None,
+        _ => Some(false),
+    };
     Some(match e {
-        CheckExpr::Not(inner) => !derived(model, columns, inner, row)?,
+        CheckExpr::Not(inner) => not(truth(model, columns, inner, row)?),
         CheckExpr::And(a, b) => {
-            derived(model, columns, a, row)? && derived(model, columns, b, row)?
+            let both = [a, b].map(|e| truth(model, columns, e, row).map(not));
+            not(any(&[both[0]?, both[1]?]))
         }
-        CheckExpr::Or(a, b) => derived(model, columns, a, row)? || derived(model, columns, b, row)?,
+        CheckExpr::Or(a, b) => {
+            let both = [a, b].map(|e| truth(model, columns, e, row));
+            any(&[both[0]?, both[1]?])
+        }
         CheckExpr::Cmp(prop) => {
             let lhs = row.get(&prop.lhs_column)?;
             let column = columns.iter().find(|col| col.name == prop.lhs_column)?;
-            let eq = |v: &EffectValue| -> Option<bool> {
-                Some(match v {
+            let eq = |v: &EffectValue| -> Option<Option<bool>> {
+                Some(Some(match v {
                     EffectValue::Null => lhs.is_null(),
                     EffectValue::Present => !lhs.is_null(),
+                    _ if lhs.is_null() => return Some(None),
                     EffectValue::Bool(b) => lhs.as_bool()? == *b,
                     EffectValue::Int(n) => lhs.as_i64()? == *n,
                     EffectValue::EnumVariant(name) => {
@@ -778,37 +818,30 @@ fn derived(
                             .or_else(|| declared.iter().find(|d| d.eq_ignore_ascii_case(name)))?;
                         lhs.as_str()? == *spelled
                     }
-                })
+                }))
+            };
+            let of = |vs: &[EffectValue]| {
+                let each: Option<Vec<_>> = vs.iter().map(eq).collect();
+                each.map(|each| any(&each))
             };
             match (&prop.op, &prop.rhs) {
+                (CmpOpModel::In | CmpOpModel::NotIn, CmpRhs::IntLit(_)) => return None,
+                (_, CmpRhs::IntLit(_)) if lhs.is_null() => None,
                 (op, CmpRhs::IntLit(n)) => {
                     let v = lhs.as_i64()?;
-                    match op {
+                    Some(match op {
                         CmpOpModel::Eq => v == *n,
                         CmpOpModel::Ne => v != *n,
                         CmpOpModel::Lt => v < *n,
                         CmpOpModel::Le => v <= *n,
                         CmpOpModel::Gt => v > *n,
-                        CmpOpModel::Ge => v >= *n,
-                        CmpOpModel::In | CmpOpModel::NotIn => return None,
-                    }
+                        _ => v >= *n,
+                    })
                 }
                 (CmpOpModel::Eq | CmpOpModel::In, CmpRhs::Value(v)) => eq(v)?,
-                (CmpOpModel::Ne | CmpOpModel::NotIn, CmpRhs::Value(v)) => !eq(v)?,
-                (CmpOpModel::Eq | CmpOpModel::In, CmpRhs::Values(vs)) => {
-                    let mut any = false;
-                    for v in vs {
-                        any |= eq(v)?;
-                    }
-                    any
-                }
-                (CmpOpModel::Ne | CmpOpModel::NotIn, CmpRhs::Values(vs)) => {
-                    let mut none = true;
-                    for v in vs {
-                        none &= !eq(v)?;
-                    }
-                    none
-                }
+                (CmpOpModel::Ne | CmpOpModel::NotIn, CmpRhs::Value(v)) => not(eq(v)?),
+                (CmpOpModel::Eq | CmpOpModel::In, CmpRhs::Values(vs)) => of(vs)?,
+                (CmpOpModel::Ne | CmpOpModel::NotIn, CmpRhs::Values(vs)) => not(of(vs)?),
                 _ => return None,
             }
         }

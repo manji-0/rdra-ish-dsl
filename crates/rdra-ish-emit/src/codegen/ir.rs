@@ -2,6 +2,7 @@
 //! obligation) is made here once, so the three languages agree.
 
 use rdra_ish_core::model::{DerivedExpr, Sensitivity, TypeDetail};
+use rdra_ish_syntax::ast::ArithOp;
 
 use super::limit::{email_domain, LARGEST_INT};
 pub use super::limit::{ColumnLimit, Limit};
@@ -439,6 +440,8 @@ pub struct FnDecl {
     pub checks: Vec<ArgCheck>,
     /// The use case's condition guards: a failure returns `Rejected`.
     pub conditions: Vec<CondGuard>,
+    /// The numbers it calculates once the conditions hold, each after those it reads.
+    pub locals: Vec<Local>,
     pub outputs: Vec<RowOut>,
     /// The event types the use case raises.
     pub raises: Vec<RaisedEvent>,
@@ -745,6 +748,10 @@ pub enum Expr {
     InputIsNull {
         input: usize,
     },
+    /// A nullable [`Local`] is null.
+    LocalIsNull {
+        name: String,
+    },
     /// An enum input holds a value; a null input holds none (#359).
     InputEnumEq {
         input: usize,
@@ -829,13 +836,19 @@ pub enum Operand {
         n: i64,
         ty: Scalar,
     },
+    /// A [`Local`] of the function.
+    Local {
+        name: String,
+        nullable: bool,
+        ty: Scalar,
+    },
 }
 
 impl Operand {
     pub fn nullable(&self) -> bool {
         match self {
             Operand::Field { field, .. } => field.nullable,
-            Operand::Input { nullable, .. } => *nullable,
+            Operand::Input { nullable, .. } | Operand::Local { nullable, .. } => *nullable,
             Operand::Number { .. } => false,
         }
     }
@@ -848,7 +861,9 @@ impl Operand {
                 FieldType::Id(_) => None,
                 _ => unreachable!("a comparison reads a field of type {:?}", field.ty),
             },
-            Operand::Input { ty, .. } | Operand::Number { ty, .. } => Some(*ty),
+            Operand::Input { ty, .. } | Operand::Number { ty, .. } | Operand::Local { ty, .. } => {
+                Some(*ty)
+            }
         }
     }
 
@@ -856,16 +871,60 @@ impl Operand {
     pub fn compared(&self, domain: &DomainModel) -> Option<Scalar> {
         match self {
             Operand::Field { field, .. } => domain.scalar(&field.ty),
-            Operand::Input { ty, .. } | Operand::Number { ty, .. } => Some(*ty),
+            Operand::Input { ty, .. } | Operand::Number { ty, .. } | Operand::Local { ty, .. } => {
+                Some(*ty)
+            }
         }
     }
 
-    fn reads_row(&self, r: usize) -> bool {
+    pub(in crate::codegen) fn reads_row(&self, r: usize) -> bool {
         matches!(self, Operand::Field { row, .. } if *row == r)
     }
 
     pub(in crate::codegen) fn reads_input(&self, i: usize) -> bool {
         matches!(self, Operand::Input { input, .. } if *input == i)
+    }
+}
+
+/// A number the function calculates before it builds its result: a `@derived` column's value, or a
+/// sum another `@derived` column reads. It is null where an operand is.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Local {
+    /// snake_case.
+    pub name: String,
+    pub left: Operand,
+    pub op: ArithOp,
+    pub right: Operand,
+    /// `Int`, `Money` or `Decimal`.
+    pub ty: Scalar,
+    /// The digits the column holds, and those after the point, which the number is rounded to.
+    pub precision: Option<u32>,
+    pub scale: Option<u32>,
+    /// What the caller is told where the number does not fit.
+    pub message: String,
+}
+
+impl Local {
+    pub fn nullable(&self) -> bool {
+        self.left.nullable() || self.right.nullable()
+    }
+
+    /// Whether every number in it is an `Int`, so that no digit is after a point.
+    pub fn is_whole(&self) -> bool {
+        (self.left.scalar(), self.right.scalar(), self.ty)
+            == (Some(Scalar::Int), Some(Scalar::Int), Scalar::Int)
+    }
+
+    pub fn operand(&self) -> Operand {
+        Operand::Local {
+            name: self.name.clone(),
+            nullable: self.nullable(),
+            ty: self.ty,
+        }
+    }
+
+    pub(in crate::codegen) fn reads_row(&self, r: usize) -> bool {
+        self.left.reads_row(r) || self.right.reads_row(r)
     }
 }
 
@@ -971,6 +1030,7 @@ impl Expr {
             Expr::True
             | Expr::False
             | Expr::InputIsNull { .. }
+            | Expr::LocalIsNull { .. }
             | Expr::InputEnumEq { .. }
             | Expr::InputBoolEq { .. }
             | Expr::InputCeiling { .. }
@@ -979,6 +1039,18 @@ impl Expr {
                 left: TimeOperand::Input { .. },
                 ..
             } => false,
+        }
+    }
+
+    /// Whether it reads the [`Local`] `name`: a `@derived` column's expression has no quantifier.
+    pub(in crate::codegen) fn reads_local(&self, name: &str) -> bool {
+        let is = |o: &Operand| matches!(o, Operand::Local { name: n, .. } if n == name);
+        match self {
+            Expr::Not(x) => x.reads_local(name),
+            Expr::And(xs) | Expr::Or(xs) => xs.iter().any(|x| x.reads_local(name)),
+            Expr::LocalIsNull { name: n } => n == name,
+            Expr::Compare { left, right, .. } => is(left) || is(right),
+            _ => false,
         }
     }
 
@@ -996,6 +1068,7 @@ impl Expr {
                 row == r && field == f
             }
             (Expr::InputIsNull { input }, Operand::Input { input: i, .. }) => input == i,
+            (Expr::LocalIsNull { name }, Operand::Local { name: n, .. }) => name == n,
             _ => false,
         };
         *op != CmpOp::Ne && (reads(left) || reads(right))
@@ -1419,6 +1492,15 @@ pub enum Assigned {
     /// columns it names (an argument row's column it copies, or a value folded in).
     Derived {
         expr: Expr,
+        /// Where the expression is false, for one that a null operand can leave neither true nor
+        /// false: the column is null there.
+        fails: Option<Box<Expr>>,
+        wrap: bool,
+    },
+    /// A `@derived` number, which a [`Local`] holds.
+    Local {
+        name: String,
+        nullable: bool,
         wrap: bool,
     },
 }
@@ -1542,7 +1624,7 @@ impl RowOut {
             && fields.iter().all(|(to, from)| match from {
                 Assigned::From { row, field, .. } => *row == source && field.wire == to.wire,
                 // Read from the row's other columns.
-                Assigned::Derived { .. } => true,
+                Assigned::Derived { .. } | Assigned::Local { .. } => true,
                 _ => false,
             })
     }
@@ -1749,7 +1831,7 @@ impl DomainModel {
     /// check, a nullable column read as present, or a second lifecycle column in no `from`
     /// state of its arms.
     pub fn invalid_argument_possible(&self, f: &FnDecl) -> bool {
-        if !f.checks.is_empty() {
+        if !f.checks.is_empty() || !f.locals.is_empty() {
             return true;
         }
         f.outputs.iter().any(|o| match &o.kind {
