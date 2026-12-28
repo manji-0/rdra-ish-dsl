@@ -1901,6 +1901,36 @@ holds(OpenCase, Case.status == open).along(Note, Case)
 applies_to(OpenCase, Annotate)
 "#;
 
+/// A rule that says a key is null in a state takes the key's field out of the state's type. The
+/// `links` from that state is printed all the same, and has no key left to test.
+#[test]
+fn a_link_of_a_key_a_rule_keeps_null_is_printed() {
+    let src = r#"
+entity Staff "Staff" { id: Int @pk }
+entity Loan "Loan" { id: Int @pk  status: Enum(applied, approved) @default(applied)  approver_id: Int @null }
+relate(Loan, Staff, N:1).optional().role(approver).key(approver_id)
+usecase Hire "Hire"
+usecase Apply "Apply"
+usecase Approve "Approve"
+creates(Hire, Staff)
+creates(Apply, Loan)
+transitions(Approve, Loan.status, applied -> approved)
+links(Approve, Loan, Staff).role(approver)
+forbidden(Loan, status == applied, approver_id == present)
+"#;
+    let domain = functions_of(src);
+    assert!(domain.skipped.is_empty(), "{:?}", domain.skipped);
+    let approve = domain.fns.iter().find(|f| f.name == "Approve").unwrap();
+    let ir::OutKind::Row { fields, .. } = &approve.outputs[0].kind else {
+        panic!("Approve writes a row");
+    };
+    let key = fields
+        .iter()
+        .find(|(t, _)| t.wire == "approver_id")
+        .unwrap();
+    assert!(!matches!(key.1, ir::Assigned::Null), "{key:?}");
+}
+
 #[test]
 fn the_rest_of_the_use_case_vocabulary_is_printed() {
     let domain = functions_of(VOCAB_SRC);
