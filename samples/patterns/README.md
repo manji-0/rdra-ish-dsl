@@ -43,3 +43,12 @@ rdra-ish codegen samples/patterns/saga.rdra --lang rust
   (`event_sourcing.rdra`, `subscription_billing/subscription_billing.rdra`).
 - **Two rows of one entity in one step.** A step writes one row of an entity, or one for each line
   of a `.many()`. Give each row a step of its own and a state between them (`ledger.rdra`).
+- **All the lines of an order at once, after it was placed.** `.many()` writes the rows a step
+  creates, and no step changes every line that is there. Give the stock back a line at a time: the
+  order waits in a state of its own until no line has stock to give back
+  ([the model](../../skills/rdra-ish-write/references/06-lifecycle.md#example)).
+- **No two rows with the same text.** Write `@unique` on the `String` column. `verify` keeps no
+  text, so no condition can ask for it, and the database refuses the second row
+  (`idempotency_key.rdra`).
+- **An event that is handled a number of times, or until it succeeds.** An event that has happened
+  stays so. Keep each message as a row with a state (`outbox.rdra`, `webhook_inbox/`).
