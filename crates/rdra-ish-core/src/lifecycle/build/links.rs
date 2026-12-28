@@ -5,8 +5,8 @@ use crate::analysis::{applied_bodies, AppliedBody};
 use crate::lifecycle::build::preds;
 use crate::lifecycle::diag::StateDiag;
 use crate::lifecycle::types::{
-    Action, At, CmpOp, Domain, Effect, Guard, GuardWhy, ModelRef, ParamRole, Pred, Rhs, Site, Term,
-    Value, VarId, VarKind,
+    Action, At, CmpOp, Domain, Effect, EntId, Guard, GuardWhy, ModelRef, ParamRole, Pred, Rhs,
+    Site, Term, Value, VarId, VarKind,
 };
 use crate::model::{CrossConstraintScope, EntityKey, FkId, Join, LinkKind, UseCaseKey};
 use rdra_ish_syntax::ast::Kind;
@@ -55,6 +55,10 @@ impl<'m> Builder<'m> {
     /// [`Self::written_parent_key`] gives it; every other key is bound as if the action did
     /// not write the parent, and several keys none of which a `.by` or a `links` of the use case
     /// names are `AmbiguousOwnerLink`.
+    ///
+    /// Keys both ways: the created row belongs to the updated one by its own key, so the updated
+    /// row's key to it is not a relink and keeps its value. Without this, the first bid on a
+    /// listing would become the listing's winning bid, and no second bid could be made.
     ///
     /// Self key (a tree): the written row is a child and never its own parent for being
     /// written. A created child belongs to the row an earlier step of the run wrote, and
@@ -105,6 +109,9 @@ impl<'m> Builder<'m> {
             };
             let parent_is_new =
                 written.is_some_and(|p| a.params[usize::from(p)].role == ParamRole::New);
+            if parent_is_new && !child_is_new && self.has_key(parent, child) {
+                continue;
+            }
             if child_is_new || parent_is_new {
                 if optional && !child_is_new {
                     a.guards.push(Guard {
@@ -151,6 +158,12 @@ impl<'m> Builder<'m> {
                 });
             }
         }
+    }
+
+    fn has_key(&self, child: EntId, parent: EntId) -> bool {
+        self.owners
+            .iter()
+            .any(|&(_, c, p)| (c, p) == (child, parent))
     }
 
     /// Whether a `links`, `relinks` or `unlinks` of the use case follows key `fk`.

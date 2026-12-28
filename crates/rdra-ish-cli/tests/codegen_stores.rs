@@ -668,10 +668,13 @@ fn sqlx_passes_as_written(dialect: &str) {
             ("reads", _) => "reads.rs",
             _ => continue,
         };
-        copy(sqlx.join(program), "src/bin/program.rs");
+        // The projects share a target directory, where the test of the other database writes its
+        // program at the same time: each has a name of its own.
+        let bin = format!("program_{dialect}");
+        copy(sqlx.join(program), &format!("src/bin/{bin}.rs"));
         export_schema(&dir, dialect);
         let (url, before) = database(&dir, dialect, &format!("sqlx_{}", &program[..4]));
-        let args = ["run", "--quiet", "--bin", "program", "--", &url, &before];
+        let args = ["run", "--quiet", "--bin", &bin, "--", &url, &before];
         let expected = match program {
             "main.rs" => SHOP,
             "reads.rs" => READS,
@@ -714,9 +717,12 @@ fn sqlx_checks_when_it_compiles(dialect: &str) {
         // A crate of its own: the project's does not compile before the database is there.
         let tool = dir.join("apply");
         std::fs::create_dir_all(tool.join("src")).unwrap();
-        for file in ["Cargo.toml", "Cargo.lock"] {
-            std::fs::copy(dir.join(file), tool.join(file)).unwrap();
-        }
+        std::fs::copy(dir.join("Cargo.lock"), tool.join("Cargo.lock")).unwrap();
+        // A name of its own in the target directory that the test of the other database shares,
+        // or `cargo run` may start the program that one has just written.
+        let manifest = std::fs::read_to_string(dir.join("Cargo.toml")).unwrap();
+        let named = format!("[[bin]]\nname = \"apply_{dialect}\"\npath = \"src/main.rs\"\n");
+        std::fs::write(tool.join("Cargo.toml"), format!("{manifest}\n{named}")).unwrap();
         let database_ty = match dialect {
             "sqlite" => "Sqlite",
             _ => "Postgres",

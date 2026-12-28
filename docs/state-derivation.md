@@ -262,7 +262,9 @@ number of rows up to `--instance-count`.
 
 **Relinking.** An action that creates the parent and updates an existing child links the child
 to the new parent. An `.optional()` key adds the guard `owner == null`, so a linked child keeps
-its first parent; a mandatory key moves the child. `links` follows the same rule
+its first parent; a mandatory key moves the child. Where the two have keys both ways, as a `Bid`
+names its `Listing` and a `Listing` its winning `Bid`, the created row's own key joins them and the
+updated row's key keeps its value: write `links(Place, Listing, Bid).role(top)` to set it. `links` follows the same rule
 (`GuardWhy::Link`, "the child is not linked to a parent yet"), so no `links` moves a child.
 `relinks` moves one: guard `owner != null`, and the new owner is the parent row the step binds,
 the one it already has included. `unlinks` frees one. One use case states one of the three per
@@ -650,7 +652,9 @@ FAIL: 1 error, 1 warning within 1 instance per entity, Int 0..5
   `sets(Acquire, Lock.token == Lock.token + 1)` at `token = 5`, or a `Lease.until < now` once the
   clock is at the top. The message says `Acquire needs a number above 5, the top of the Int
   bound`. And of one that opens once another use case creates a row it has no slot for: `Approve
-  needs another User, and SignUp needs a free User slot within the instance bound`. A larger
+  needs another User, and SignUp needs a free User slot within the instance bound`. The way out need
+  not read that row: a contract signed at `left == 0` waits for `AddLine`, which lowers `left` as it
+  creates a `Line`. A larger
   `--int-range-max` moves such a state further away and does not remove it.
 - **Not decided.** A cone stopped at a cap, or a `--buc` run, lists each state with a way out
   under `not checked:`.

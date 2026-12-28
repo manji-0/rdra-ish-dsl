@@ -291,6 +291,27 @@ fn a_keyword_named_column_reads_in_an_expression() {
     }
 }
 
+/// A column and a value may be named with a kind keyword wherever the language takes one.
+#[test]
+fn a_keyword_names_a_column_or_a_value_everywhere() {
+    for word in ["goal", "step", "event", "field", "system", "property"] {
+        let src = format!(
+            "entity E \"e\" {{\n  id: Int @pk\n  {word}: Int @unique({word}, id) @index({word})\n\
+               s: Enum(a, {word}) @default({word}) @end({word})\n}}\n\
+             chooses(U, E.{word})\nchooses(U, E.s, {word})\nsets(U, E.{word} == 1)\n\
+             transitions(U, E.s, a -> {word})\ntransitions(U, E.s, ({word}, a) -> a)\n\
+             forbidden(E, s in (a, {word}))\n\
+             reads(U, E).by({word}).order({word}.desc, {word}).range({word})\nreads(U, E).sum({word})\n\
+             relate(E, F, N:1).key({word}).references({word})\n\
+             holds(C, E.id == 1).none(F).same({word})\n\
+             index(E, {word}).where(s == {word})\nunique(E, {word})\nno_overlap(E, {word}, id).by({word})\n"
+        );
+        let ast = parse_ok(&src);
+        let printed = crate::format::format_ast(&ast);
+        assert_eq!(crate::format::format_ast(&parse_ok(&printed)), printed);
+    }
+}
+
 #[test]
 fn test_parse_non_functional_elements() {
     let ast = parse_ok(

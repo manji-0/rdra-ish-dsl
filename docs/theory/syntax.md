@@ -84,15 +84,15 @@ coltype      ← "Enum" "(" sep(enumvalue, ",") ")"                col_type
 enumvalue    ← PATHWORD STRING?
 typeargs     ← "(" (typearg ("," typearg)*)? ")"
 typearg      ← INT (".." (INT / "*"))? / IDENT
-annotation   ← ("@pk" / "@unique" / "@index") ("(" sep(IDENT, ",") ")")?        annotation
+annotation   ← ("@pk" / "@unique" / "@index") ("(" sep(PATHWORD, ",") ")")?        annotation
                / ("@check" / "@derived") "(" (STRING / colexpr) ")"
                / "@range" "(" bound ".." bound ")"
                / "@format" "(" IDENT ")"
                / "@null" / "@soft_delete" / "@history" / "@tenant" / "@version"
                / "@personal" / "@secret"
-               / "@default" "(" (call / STRING / IDENT / INT) ")"
+               / "@default" "(" (call / STRING / PATHWORD / INT) ")"
                / "@generated" "(" IDENT ")" / "@on_update" "(" call ")"
-               / "@label" "(" STRING ")" / "@end" "(" sep(IDENT, ",") ")"
+               / "@label" "(" STRING ")" / "@end" "(" sep(PATHWORD, ",") ")"
 bound        ← "-"? number / "*"
 call         ← (IDENT / "now") "(" ")"
 colexpr      ← arithop / logical                                 column_expr
@@ -105,12 +105,13 @@ formula      ← 'leads_to' "(" logical "," logical ")"
                / 'unchanged' "(" operand ("," operand)* ")" ("." 'when' "(" logical ","? ")")?
                / 'precedes' "(" logical "," logical ")"
 
-predicate    ← IDENT "(" sep(arg, ",") ")" chain*                predicate_call
-chain        ← "." IDENT "(" sep(arg / ("actor" / "system") / branch, ",") ")"   chain_call
+predicate    ← IDENT "(" sep(arg / kwname, ",") ")" chain*       predicate_call
+chain        ← "." IDENT "(" sep(arg / kwname / branch, ",") ")"   chain_call
 arg          ← (mark / comparison) / transition / card / (STRING / qref) / INT   predicate_arg
-qref         ← KIND "::" IDENT / IDENT ("." IDENT)*              qref
+kwname       ← PATHWORD ("." PATHWORD)*                          keyword_name_arg
+qref         ← KIND "::" IDENT / IDENT ("." PATHWORD)*           qref
 branch       ← "{" qref ("," qref)* "}"                          branch_arg
-transition   ← (IDENT / "(" IDENT ("," IDENT)* ")") "->" IDENT   transition_arg
+transition   ← (PATHWORD / "(" PATHWORD ("," PATHWORD)* ")") "->" PATHWORD   transition_arg
 card         ← side ":" side                                     card_arg
 side         ← INT ".." (INT / "*") / 'N' / 'M' / "1"
 mark         ← IDENT "." ( 'in_run' "(" IDENT ("," INT)? ")"     mark_call
@@ -122,7 +123,7 @@ notexpr      ← ("not" / "~") atom / atom
 atom         ← comparison / "(" logical ")"
 comparison   ← operand ( cmpop operand offset? / membership )    comparison
 offset       ← ("+" / "-") ( INT / IDENT "." PATHWORD )
-membership   ← "not"? 'in' "(" ((IDENT / INT) ("," (IDENT / INT))*)? ")"   membership
+membership   ← "not"? 'in' "(" ((PATHWORD / INT) ("," (PATHWORD / INT))*)? ")"   membership
 cmpop        ← "<=" / ">=" / "==" / "!=" / "<" / ">"
 operand      ← "now" / INT / IDENT "." PATHWORD / PATHWORD       operand
 ```
@@ -149,12 +150,13 @@ each is safe:
   not a column followed by a stray `.`.
 - `colexpr`: `arithop` before `logical`; an arithmetic expression has `+`, `-` or `*` after its
   first operand, which no comparison does.
-- `annotation`'s `@default`: `call` before `IDENT`, so `@default(uuid())` is a call; a call needs
+- `annotation`'s `@default`: `call` before `PATHWORD`, so `@default(uuid())` is a call; a call needs
   `(` after its word, which a plain `@default(x)` lacks.
 - `side`: the range `INT ".." …` before `"1"`, so `1..*` is a range; a bare `1` is not
   followed by `..`.
-- `chain`: `arg` before the bare `actor` / `system`, so `actor` followed by `::` and a name is a typed reference; a bare
-  kind word is followed by `,` or `)`, never `::`.
+- `chain` and `predicate`: `arg` before `kwname`, so `actor` followed by `::` and a name is a typed
+  reference, and `goal == 1` a comparison. What `kwname` reads starts with a keyword, since `arg`
+  reads every name that starts with an identifier.
 
 - `formula`: the formula words are identifiers, distinct from each other, and each is followed by
   `(`.
@@ -174,7 +176,7 @@ The parser rejects some inputs the grammar above admits, with an error that name
 `instance`, is a `validate`, which keeps the parse and adds the error beside it, so the error
 is reported even when more of the file follows
 (`tests/grammar_conformance.rs::a_side_condition_names_its_rule_when_more_input_follows`
-holds seven cases of these checks to their own message); a `try_map` fails the parse, and a
+holds eight cases of these checks to their own message); a `try_map` fails the parse, and a
 later token's "unexpected" error can then stand in its place. The checks of `membership`, `offset` and
 `predicate` run over the parsed items after the parse, and the cut of deep parentheses before
 it.
@@ -187,7 +189,8 @@ it.
 | `instance` | a `variation` without values, with columns, or with a value twice; values on any other kind; `@per(...)` on any kind but `entity` | `parser.rs::instance_decl`, `check_variation_values` |
 | `instance` | `baseline` on a kind other than `goal`; `slo`, `availability`, `resilience`, `audit`, `logging`, `retention`, `privacy` on a `goal` | `parser.rs::check_goal_metadata` |
 | `clause` | `acceptance` and `acceptance criteria` (removed spellings) | `metadata.rs::metadata_clause` |
-| `chain` | `actor` / `system` as a bare word outside `.caller(...)`; a bare integer outside `.counted`, `.retries`, `.at_most`, `.at_least`, `.exactly`; a `branch` outside `.along(...)`, or before its last argument | `parser.rs::chain_call` |
+| `chain` | a `kwname` outside `.caller`, `.by`, `.order`, `.range`, `.sum`, `.same`, `.key` and `.references`; a bare integer outside `.counted`, `.retries`, `.at_most`, `.at_least`, `.exactly`; a `branch` outside `.along(...)`, or before its last argument | `parser.rs::chain_call` |
+| `predicate` | a `kwname` outside `index`, `unique`, `no_overlap` and `chooses` | `parser.rs::predicate_call` |
 | `membership` | `in ()`, an empty list | `parser.rs::empty_sets` |
 | `offset` | an `offset` anywhere but the second argument of `sets(...)` | `parser.rs::misplaced_offsets` |
 | `logical` | a tree depth past 256 (each `and`, `or` and `not` above a comparison is a level), or parentheses nested past 256 | `parser.rs::nested_expr`, `MAX_EXPR_DEPTH` |
@@ -648,7 +651,7 @@ one call whose second argument keeps an `offset`.
 A planted fault, a trailing comma allowed in `in (...)`, is caught. Points of the grammar the
 test holds this document to: a cardinality side `1` is an integer token, not a word; `in (...)`
 and a column's type arguments take no trailing comma and may be empty; `PATHWORD` admits
-`property`. `::a_side_condition_names_its_rule_when_more_input_follows` holds seven cases of the
+`property`. `::a_side_condition_names_its_rule_when_more_input_follows` holds eight cases of the
 side conditions that are a `validate` (those of `chain`, `@end`, `Enum` and a quoted `@check`)
 to their own message when more input follows (see "Side conditions").
 

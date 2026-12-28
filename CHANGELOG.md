@@ -39,6 +39,11 @@
 - The `Date` and `DateTime` of the generated code refuse the year 0000, and `DateTime` an offset of 16
   hours or more. PostgreSQL refuses both. `DateTime` also refuses a time that is outside the years 1 to
   9999 in UTC, such as `9999-12-31T23:59:59-05:00`: a store could write its row and not read it again.
+- A use case that creates a row and updates its parent no longer links the parent back to the new row, where the
+  parent has a key of its own to that entity. With `Bid` to `Listing` and `Listing` to its winning
+  `Bid`, the first bid became the winning one with no `links` line, no second bid could be made, and `verify`
+  passed a rule that a listing has at most one bid. A model that relied on it writes
+  `links(Place, Listing, Bid).role(top)` ([Relinking](docs/state-derivation.md#actions)).
 - In a model with a `@personal` or `@secret` column, `source()` of the Rust `StoreFailed` returns `None`, since the error
   below it can print the row. Read the `cause` field where your code looks for the database's error.
 - In Rust the `NotEnabled` of the generated code has a field `conditions`, so `NotEnabled { usecase: "Place" }` in
@@ -252,6 +257,17 @@
 
 ### Fixed
 
+- `codegen` prints the function of a use case that links a key which a rule keeps null in the state it leaves, such as
+  `forbidden(Loan, status == applied, approver_id == present)`. It left the use case out with "a key on a column
+  with no field".
+- A deadlock is the warning "at the bound" also where one more row opens the way out through a number of its
+  parent, such as a contract signed once its lines add up. It was an error at every `--instance-count`.
+- A timer's use case that moves two entities on columns of one name gets an index for each, by its own states.
+  `query-index-missing` and the index `export --kind sql` suggests mixed the states of both on one entity and
+  left the other out.
+- A column or a value named with a keyword, such as `goal`, `step` or `event`, can be written wherever one is
+  expected: `chooses(Draft, Campaign.goal)`, `.by(goal)`, `@index(goal)`, `draft -> field`. The declaration
+  passed and these were syntax errors.
 - A `StoreFailed` that is logged holds no `@personal` or `@secret` value. PostgreSQL puts the row it refused in the
   `detail` of its error, so `console.log` in TypeScript, `{:?}` in Rust and `encoding/json` in Go wrote an email or an
   address to the log. The code, the constraint and the message are still there, and a model with no mark keeps the
