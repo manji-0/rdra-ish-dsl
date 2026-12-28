@@ -1,6 +1,6 @@
 //! The stores of a call that adds several rows ([`super::super::batch`]), in Rust.
 
-use super::super::super::rust::{clone_of, doc, ident, key_of, OPTION, RESULT};
+use super::super::super::rust::{clone_of, doc, field_type, ident, key_of, OPTION, RESULT};
 use super::super::super::string_literal;
 use super::super::batch::by_text;
 use super::super::{tag_enum, ActionPlan, EntityStore, Member};
@@ -26,9 +26,7 @@ impl Cx<'_> {
     /// The methods on several rows of the store of `e`, each with the body of a store that has none
     /// of its own.
     pub(in super::super) fn several_members(&self, e: &EntityStore<'_>) -> Vec<(Member, String)> {
-        let Some(batch) = e.batch else {
-            return Vec::new();
-        };
+        let batch = e.batch.unwrap_or_default();
         let (id, row) = (&e.port.key.ty, &e.port.ty);
         let noun = noun(&e.port.entity);
         let mut out = Vec::new();
@@ -100,7 +98,41 @@ impl Cx<'_> {
                 all("rows", each, &call),
             ));
         }
+        out.extend(self.list_members(e));
         out
+    }
+
+    /// The methods of the store of `e` on the rows of a list, each with the body of a store that
+    /// has none of its own.
+    fn list_members(&self, e: &EntityStore<'_>) -> Vec<(Member, String)> {
+        let row = &e.port.ty;
+        let hold = e.hold_many.then(|| {
+            let hold = super::hold(e);
+            (
+                Member::new(
+                    &super::super::hold_many_doc(&hold),
+                    &many("hold", e),
+                    &[("ids", format!("&[{}]", e.port.key.ty))],
+                    "()",
+                ),
+                format!("for id in ids {{\n    self.{hold}(id)AWAIT?;\n}}\n{RESULT}::Ok(())"),
+            )
+        });
+        (e.lookups.iter())
+            .map(|f| {
+                let find = finder(e, f);
+                (
+                Member::new(
+                    &format!("Every row whose `{}` is one of the values, in one statement, held as `{find}` holds them. A store without it runs that for each value.", f.wire),
+                    &format!("{find}_many"),
+                    &[("values", format!("&[{}]", field_type(&f.ty)))],
+                    &format!("{VEC}<{row}>"),
+                ),
+                format!("let mut rows = {VEC}::new();\nfor value in values {{\n    rows.extend(self.{find}(value)AWAIT?);\n}}\n{RESULT}::Ok(rows)"),
+                )
+            })
+            .chain(hold)
+            .collect()
     }
 
     /// The methods of [`Self::several_members`] with their bodies.
@@ -270,6 +302,7 @@ impl Cx<'_> {
     fn over_batch(&self, e: &EntityStore<'_>, place: usize) -> String {
         let members: Vec<Member> = (self.store_members(e).into_iter())
             .chain(self.locking_members(e))
+            .chain(self.list_members(e).into_iter().map(|(m, _)| m))
             .collect();
         if e.batch.is_none() {
             return members
@@ -305,6 +338,10 @@ impl Cx<'_> {
                     format!("match {rows}.update(&{}, row, {from}) {{\n    {OPTION}::Some(there) => {{\n        if there {{\n            self.wrote({place}, false);\n        }}\n        {RESULT}::Ok(there)\n    }}\n    {OPTION}::None => {{\n        self.rdra_store()AWAIT?;\n        {}\n    }}\n}}", self.own_id(e, "row"), passed(m))
                 } else if name == format!("delete_{noun}") {
                     format!("self.rdra_store()AWAIT?;\nlet deleted = {}?;\nif deleted {{\n    {rows}.delete(id);\n}}\n{RESULT}::Ok(deleted)", passed(m))
+                } else if e.hold_many && name == many("hold", e) {
+                    format!("let ids: {VEC}<_> = ids.iter().filter(|id| {rows}.locks(id)).cloned().collect();\nif !ids.is_empty() {{\n    {}?;\n}}\n{RESULT}::Ok(())", passed(m).replace("(ids)", "(&ids)"))
+                } else if e.lookups.iter().any(|f| name == format!("{}_many", finder(e, f))) {
+                    format!("self.rdra_store()AWAIT?;\n{}", passed(m))
                 } else {
                     let f = (e.finders.iter())
                         .find(|f| finder(e, f) == name)
@@ -537,6 +574,19 @@ impl<I: ::core::clone::Clone + ::core::cmp::Eq + ::core::hash::Hash, R: ::core::
 
 "#;
 
+/// The lookup by the values of several rows, in the check of a store.
+pub(super) const CHECK_FIND_MANY: &str = r#"    /// The lookup by the columns of all of `rows`: `None` where no call uses it.
+    ASYNC fn find_many<@@S: @Stores>(tx: &mut @@S, finder: usize, rows: &[Self::Row]) -> @RESULT<@OPTION<@VEC<Self::Row>>, @@S::Error>;
+"#;
+
+/// The step on it, in `conf_check_store`.
+pub(super) const CHECK_LOOKED_UP: &str = r#"        let asked = &rows[1..];
+        let found = |r: &&C::Row| asked.iter().any(|a| C::finds(i, a, r));
+        let want = conf_rows_text::<C>(rows.iter().filter(found).cloned().collect(), &[]);
+        let shown = |r: @OPTION<@VEC<C::Row>>| r.map_or_else(|| want.clone(), |r| conf_rows_text::<C>(r, rows));
+        step!(format!("{finder}_many"), want.clone(), |tx| C::find_many(&mut tx, i, asked)AWAIT, shown);
+"#;
+
 /// What the check of a store needs of a store that a call adds several rows to.
 pub(super) const CHECK_MEMBERS: &str = r#"
     /// The members on several rows that a call of the model uses.
@@ -616,6 +666,38 @@ pub(super) const CHECK_SEVERAL: &str = r#"    macro_rules! many {
 "#;
 
 impl Cx<'_> {
+    /// Whether some call looks rows up below each row of a list.
+    pub(super) fn looks_up(&self) -> bool {
+        (self.service.entities.iter()).any(|e| !e.lookups.is_empty())
+    }
+
+    /// The member of [`CHECK_FIND_MANY`], for the store of `e`.
+    pub(super) fn lookup_checks(&self, e: &EntityStore<'_>) -> String {
+        if !self.looks_up() {
+            return String::new();
+        }
+        let finds: String = (e.finders.iter().enumerate())
+            .filter(|(_, f)| e.lookups.iter().any(|l| l.wire == f.wire))
+            .map(|(i, f)| {
+                let each = if f.nullable { "filter_map" } else { "map" };
+                format!(
+                    "            {i} => {{\n                let values: {VEC}<_> = rows.iter().{each}(|row| row.{}{}).collect();\n                tx.{}_many(&values)AWAIT.map({OPTION}::Some)\n            }}\n",
+                    ident(&f.wire),
+                    clone_of(self.domain, &f.ty),
+                    finder(e, f)
+                )
+            })
+            .collect();
+        let (unused, body) = match finds.is_empty() {
+            true => ("_", format!("{RESULT}::Ok({OPTION}::None)")),
+            false => ("", format!("match finder {{\n{finds}            _ => {RESULT}::Ok({OPTION}::None),\n        }}")),
+        };
+        let (row, stores) = (&e.port.ty, &self.names.stores);
+        format!(
+            "\n    ASYNC fn find_many<@@S: {stores}>({unused}tx: &mut @@S, {unused}finder: usize, {unused}rows: &[{row}]) -> {RESULT}<{OPTION}<{VEC}<{row}>>, @@S::Error> {{\n        {body}\n    }}\n"
+        )
+    }
+
     /// The members of [`CHECK_MEMBERS`], for the store of `e`. `id` is the id of `row`.
     pub(super) fn several_checks(&self, e: &EntityStore<'_>, id: &str) -> String {
         let batch = e.batch.unwrap_or_default();

@@ -435,14 +435,17 @@ impl Sqlc<'_> {
         };
         let one = |q: &TypedQuery| done(q, None, "nil, ", &format!("one({read})"));
         let mut out = vec![one(&sql.load)];
-        let every = |q: &TypedQuery, value: Option<&Field>, locks: bool| {
+        let locked = |locks: bool| {
             let lock = sql.lock.as_ref().filter(|_| locks);
-            let lock = lock.map_or(String::new(), |lock| {
+            lock.map_or(String::new(), |lock| {
                 let (_, call) = self.call("s.q", lock, &[], "", "");
                 format!("\tif err := {call}; err != nil {{\n\t\treturn nil, err\n\t}}\n")
-            });
+            })
+        };
+        let every = |q: &TypedQuery, value: Option<&Field>, locks: bool| {
             format!(
-                "{lock}{}",
+                "{}{}",
+                locked(locks),
                 done(q, value, "nil, ", &format!("many({read})"))
             )
         };
@@ -528,6 +531,17 @@ impl Sqlc<'_> {
                 call(q),
                 count(q)
             ));
+        }
+        for (f, q) in e.lookups.iter().zip(&several.lookups) {
+            let locks = e.guarded.contains(&f.wire);
+            out.push(format!(
+                "{}\treturn many({read})({})\n",
+                locked(locks),
+                call(q)
+            ));
+        }
+        if let Some(q) = &several.hold {
+            out.push(format!("\t_, err := {}\n\treturn err\n", call(q)));
         }
         out
     }

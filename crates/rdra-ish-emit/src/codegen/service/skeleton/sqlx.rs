@@ -397,7 +397,7 @@ impl Rust<'_> {
                 // these out.
                 members.extend(cx.locking_members(e));
                 members.extend(cx.several_members(e).into_iter().map(|(m, _)| m));
-                batched |= e.batch.is_some();
+                batched |= e.several();
             }
             body.push_str(&self.implemented(&d(&cx.store_name(e)), &members, &bodies));
             let queries = sql.into_queries(e);
@@ -994,6 +994,23 @@ impl SqlxStore<'_> {
             out.push(format!(
                 "{}        Ok(stored.len() == rows.len())\n",
                 stored("stored", q, e.sum.is_some())
+            ));
+        }
+        for (f, q) in e.lookups.iter().zip(&several.lookups) {
+            let locks = e.guarded.contains(&f.wire);
+            let lock = sql.lock.as_ref().filter(|_| locks);
+            let calls = [".await?", ".into_iter()", &into, ".collect()"];
+            let run = Run::Rows(&db_row);
+            out.push(format!(
+                "{}{}",
+                lock.map_or(String::new(), |lock| rust.executed(lock, &[])),
+                rust.run("", run, &q.query, &given(q, "values", false), &calls)
+            ));
+        }
+        if let Some(q) = &several.hold {
+            out.push(format!(
+                "{}        Ok(())\n",
+                rust.executed(&q.query, &given(q, "ids", false))
             ));
         }
         out

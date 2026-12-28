@@ -104,6 +104,16 @@ fn hold_call(e: &EntityStore<'_>, store: &str, at: &str, failed: &str, tab: &str
     format!("{tab}if err := {hold}(ctx, {store}, {at}); err != nil {{\n{tab}\t{failed}\n{tab}}}")
 }
 
+/// The lines that hold the rows `rows` of `e`, of the store at `store`. They declare `ids`.
+fn hold_rows(e: &EntityStore<'_>, store: &str, rows: &str, failed: &str, tab: &str) -> String {
+    let hold = batch::several("HoldMany", e);
+    format!(
+        "{tab}var ids []{}\n{tab}for _, row := range {rows} {{\n{tab}\tids = append(ids, row.{})\n{tab}}}\n{tab}if err := {hold}(ctx, {store}, ids); err != nil {{\n{tab}\t{failed}\n{tab}}}",
+        e.port.key.ty,
+        e.held_by().pascal
+    )
+}
+
 /// The call that loads the row with the id `at` of the store at `store`.
 fn load_call(e: &EntityStore<'_>, store: &str, at: &str, writes: bool) -> String {
     if writes {
@@ -1024,9 +1034,9 @@ impl Cx<'_> {
                     "\t{name}, err := {store}.All(ctx)\n\tif err != nil {{\n\t\t{store_failed}\n\t}}\n"
                 ));
                 if holds[i] {
-                    let id = format!("row.{}", e.held_by().pascal);
-                    let hold = hold_call(e, &store, &id, store_failed, "\t\t");
-                    b.push_str(&format!("\tfor _, row := range {name} {{\n{hold}\n\t}}\n"));
+                    let hold = hold_rows(e, &store, &name, store_failed, "\t\t");
+                    // A block of its own, for the name it declares.
+                    b.push_str(&format!("\t{{\n{hold}\n\t}}\n"));
                 }
                 continue;
             }
@@ -1057,8 +1067,26 @@ impl Cx<'_> {
                 };
                 let mut lines: Vec<String> = Vec::new();
                 let mut depth = 1;
+                // Of a list with more than one row, by all of its values at once.
+                let looked_up = (e.lookups.iter())
+                    .any(|f| matches!(source, Source::Column { column, .. } if *column == f.wire))
+                    && a.several(from);
                 let place = match from {
                     From::Row(r) => flat(*r).0,
+                    From::List(from) if looked_up => {
+                        let given = format!("from.{}", value.pascal);
+                        let add = match value.nullable {
+                            true => format!("\t\t\tif {given} != nil {{\n\t\t\t\tvalues = append(values, *{given})\n\t\t\t}}"),
+                            false => format!("\t\t\tvalues = append(values, {given})"),
+                        };
+                        lines.push(format!(
+                            "\t{{\n\t\tvar values []{}\n\t\tfor _, from := range {} {{\n{add}\n\t\t}}",
+                            field_type(&value.ty),
+                            list(*from)
+                        ));
+                        depth += 1;
+                        String::new()
+                    }
                     From::List(from) => {
                         lines.push(format!("\tfor _, from := range {} {{", list(*from)));
                         depth += 1;
@@ -1066,7 +1094,9 @@ impl Cx<'_> {
                     }
                 };
                 let mut value_at = format!("{place}.{}", value.pascal);
-                if value.nullable {
+                if looked_up {
+                    // The block of the values is open.
+                } else if value.nullable {
                     lines.push(format!("{}if {value_at} != nil {{", "\t".repeat(depth)));
                     value_at = format!("*{value_at}");
                     depth += 1;
@@ -1077,6 +1107,10 @@ impl Cx<'_> {
                 }
                 let tab = "\t".repeat(depth);
                 let call = match call {
+                    Some(finder) if looked_up => format!(
+                        "{}(ctx, {store}, values)",
+                        batch::several(&format!("{finder}Many"), e)
+                    ),
                     Some(finder) => format!("{store}.{finder}(ctx, {value_at})"),
                     None => load_call(e, &store, &value_at, a.writes(&self.service, e)),
                 };
@@ -1088,11 +1122,7 @@ impl Cx<'_> {
                     "{tab}found, err := {call}\n{tab}if err != nil {{\n{tab}\t{store_failed}\n{tab}}}"
                 ));
                 if holds[i] && !by_key {
-                    let id = format!("row.{}", e.held_by().pascal);
-                    let hold = hold_call(e, &store, &id, store_failed, &format!("{tab}\t"));
-                    lines.push(format!(
-                        "{tab}for _, row := range found {{\n{hold}\n{tab}}}"
-                    ));
+                    lines.push(hold_rows(e, &store, "found", store_failed, &tab));
                 }
                 let (row, id_of) = if by_key {
                     ("*found", "found")
@@ -1335,9 +1365,15 @@ impl Cx<'_> {
             ),
             false => ("", "", ""),
         };
+        let (looked_up_field, looked_up) = match self.looks_up() {
+            true => (batch::CHECK_LOOKED_UP_FIELD, batch::CHECK_LOOKED_UP),
+            false => ("", ""),
+        };
         out.push_str(
             &CHECK
                 .replace("@type", ty)
+                .replace("@looked_up_field", looked_up_field)
+                .replace("@looked_up", looked_up)
                 .replace("@member", member)
                 .replace("@several", several)
                 .replace("@TestDb", test_db)
@@ -1467,8 +1503,9 @@ impl Cx<'_> {
                 } else {
                     (String::new(), String::new(), "")
                 };
+                let many = self.lookup_check(e, f, &at);
                 out.push_str(&format!(
-                    "\t\t\t{{{}, func(row, other {row}) bool {{\n\t\t\t\treturn {guard}{star}row.{2} == {star}other.{2}\n\t\t\t}}, func(ctx context.Context, s {stores}, row {row}) ([]{row}, error) {{\n{find_guard}\t\t\t\treturn {at}.{1}(ctx, {star}row.{2})\n\t\t\t}}}},\n",
+                    "\t\t\t{{{}, func(row, other {row}) bool {{\n\t\t\t\treturn {guard}{star}row.{2} == {star}other.{2}\n\t\t\t}}, func(ctx context.Context, s {stores}, row {row}) ([]{row}, error) {{\n{find_guard}\t\t\t\treturn {at}.{1}(ctx, {star}row.{2})\n\t\t\t}}{many}}},\n",
                     string_literal(&finder(&f.wire)),
                     finder(&f.wire),
                     f.pascal
@@ -1517,7 +1554,7 @@ type svcFinder[R any] struct {
 	name  string
 	finds func(row, other R) bool
 	find  func(ctx context.Context, s @Stores, row R) ([]R, error)
-}
+@looked_up_field}
 
 func svcCheckStore[R any](c *svcCheck, samples []R, k svcStoreCheck[R]) {
 	var rows []R
@@ -1681,7 +1718,7 @@ func svcCheckStore[R any](c *svcCheck, samples []R, k svcStoreCheck[R]) {
 				return many(rows), err
 			})
 		}
-	}
+@looked_up	}
 }
 
 "##;

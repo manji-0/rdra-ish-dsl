@@ -1033,6 +1033,19 @@ impl Cx<'_> {
     ) {
         let mut taken: Vec<String> = rows.to_vec();
         taken.extend(a.lists.iter().map(|l| ident(&l.name)));
+        // Holds the rows `rows` of `e`, which are of a list.
+        let hold_rows = |e: &EntityStore<'_>, rows: &str, indent: &str| {
+            let (ids, row) = (free("ids", &taken), free("row", &taken));
+            let id = format!(
+                "{row}.{}{}",
+                key_column(e),
+                clone_of(self.domain, &e.held_by().ty)
+            );
+            format!(
+                "{indent}if !{rows}.is_empty() {{\n{indent}    let {ids}: {VEC}<_> = {rows}.iter().map(|{row}| {id}).collect();\n{indent}    {tx}.{}(&{ids})AWAIT.map_err({failed})?;\n{indent}}}\n",
+                batch::many("hold", e)
+            )
+        };
         // A state holds only its own columns: a key is read from the row as stored.
         let flat = |r: usize| {
             let row = &a.fns[0].rows[r];
@@ -1074,12 +1087,7 @@ impl Cx<'_> {
                     "    let {name} = {tx}.all_{noun}()AWAIT.map_err({failed})?;\n"
                 ));
                 if *held {
-                    let row = free("found", &taken);
-                    b.push_str(&format!(
-                        "    for {row} in &{name} {{\n        {tx}.{}(&{row}.{})AWAIT.map_err({failed})?;\n    }}\n",
-                        hold(e),
-                        key_column(e)
-                    ));
+                    b.push_str(&hold_rows(e, &name, "    "));
                 }
                 continue;
             }
@@ -1118,6 +1126,10 @@ impl Cx<'_> {
                     }
                     Source::All => unreachable!("a list loaded whole has no other source"),
                 };
+                // Of a list with more than one row, by all of its values at once.
+                let looked_up = (e.lookups.iter())
+                    .any(|f| matches!(source, Source::Column { column, .. } if *column == f.wire))
+                    && a.several(from);
                 let mut indent = "    ".to_string();
                 let mut close: Vec<String> = Vec::new();
                 // `before`: a statement that runs first.
@@ -1131,6 +1143,22 @@ impl Cx<'_> {
                 };
                 let place = match from {
                     From::Row(r) => flat(*r).0,
+                    From::List(i) if looked_up => {
+                        let start = free("start", &taken);
+                        let at = format!("{start}.{}", ident(&value.wire));
+                        let copy = clone_of(self.domain, &value.ty);
+                        let each = if value.nullable { "filter_map" } else { "map" };
+                        let values = free("values", &taken);
+                        enter(
+                            &format!(
+                                "let {values}: {VEC}<_> = {}.iter().{each}(|{start}| {at}{copy}).collect();",
+                                ident(&a.lists[*i].name)
+                            ),
+                            format!("if !{values}.is_empty()"),
+                            b,
+                        );
+                        values
+                    }
                     From::List(i) => {
                         let start = free("start", &taken);
                         enter(
@@ -1141,8 +1169,16 @@ impl Cx<'_> {
                         start
                     }
                 };
-                let mut at = format!("&{place}.{}", ident(&value.wire));
-                if value.nullable {
+                let mut at = match looked_up {
+                    true => format!("&{place}"),
+                    false => format!("&{place}.{}", ident(&value.wire)),
+                };
+                let call = if looked_up {
+                    format!("{call}_many")
+                } else {
+                    call
+                };
+                if value.nullable && !looked_up {
                     let v = free("value", &taken);
                     enter("", format!("if let {OPTION}::Some({v}) = {at}"), b);
                     at = v;
@@ -1152,15 +1188,20 @@ impl Cx<'_> {
                     true => format!("{tx}.{}({id})AWAIT.map_err({failed})?;", hold(e)),
                     false => String::new(),
                 };
-                enter(
-                    &if by_key { hold_at(&at) } else { String::new() },
-                    if by_key {
-                        format!("if let {OPTION}::Some({found}) = {tx}.{call}({at})AWAIT.map_err({failed})?")
-                    } else {
-                        format!("for {found} in {tx}.{call}({at})AWAIT.map_err({failed})?")
-                    },
-                    b,
-                );
+                let asked = format!("{tx}.{call}({at})AWAIT.map_err({failed})?");
+                if by_key {
+                    let line = format!("if let {OPTION}::Some({found}) = {asked}");
+                    enter(&hold_at(&at), line, b);
+                } else if *held {
+                    let all = free("rows", &taken);
+                    let nested = usize::from(matches!(from, From::List(_)))
+                        + usize::from(value.nullable && !looked_up);
+                    let indent = "    ".repeat(1 + nested);
+                    let before = format!("let {all} = {asked};\n{}", hold_rows(e, &all, &indent));
+                    enter(before.trim_end(), format!("for {found} in {all}"), b);
+                } else {
+                    enter("", format!("for {found} in {asked}"), b);
+                }
                 if !once {
                     let read = |f: &Field| {
                         format!("{found}.{}{}", ident(&f.wire), clone_of(self.domain, &f.ty))
@@ -1170,10 +1211,6 @@ impl Cx<'_> {
                         format!("if {seen}.insert({})", key_of(&e.port.key, read)),
                         b,
                     );
-                }
-                if *held && !by_key {
-                    let id = hold_at(&format!("&{found}.{}", key_column(e)));
-                    b.push_str(&format!("{indent}{id}\n"));
                 }
                 b.push_str(&format!("{indent}{name}.push({found});\n"));
                 for line in close.iter().rev() {
@@ -1408,8 +1445,14 @@ impl Cx<'_> {
             true => (batch::CHECK_MEMBERS, batch::CHECK_SEVERAL),
             false => ("", ""),
         };
+        let (find_many, looked_up) = match self.looks_up() {
+            true => (batch::CHECK_FIND_MANY, batch::CHECK_LOOKED_UP),
+            false => ("", ""),
+        };
         out.push_str(
             &CHECK
+                .replace("@find_many", find_many)
+                .replace("@looked_up", looked_up)
                 .replace("@members", members)
                 .replace("@several", several)
                 .replace("@TestDb", test_db)
@@ -1625,7 +1668,7 @@ impl Cx<'_> {
                 }
             })
             .collect();
-        let several = self.several_checks(e, &id);
+        let several = self.several_checks(e, &id) + &self.lookup_checks(e);
         out.push_str(&format!(
             "    ASYNC fn find<@@S: {stores}>({unused}tx: &mut @@S, {unused}finder: usize, {unused}row: &{row}) -> {RESULT}<{VEC}<{row}>, @@S::Error> {{\n        {}\n    }}\n{several}}}\n\n",
             if finds.is_empty() {
@@ -1712,7 +1755,7 @@ trait @@StoreCheck {
     ASYNC fn update<@@S: @Stores>(tx: &mut @@S, row: &Self::Row, from: &str) -> @RESULT<bool, @@S::Error>;
     ASYNC fn delete<@@S: @Stores>(tx: &mut @@S, row: &Self::Row, from: &str) -> @RESULT<bool, @@S::Error>;
     ASYNC fn find<@@S: @Stores>(tx: &mut @@S, finder: usize, row: &Self::Row) -> @RESULT<@VEC<Self::Row>, @@S::Error>;
-@members}
+@find_many@members}
 
 /// `rows` as one text, in no order. A row equal to one of `known` has its text: a database may
 /// give `1` back as `1.00`. One that differs from them only where `Debug` hides the value says so.
@@ -1832,7 +1875,7 @@ ASYNC fn conf_check_store<D: @TestDb, C: @@StoreCheck>(db: @REF, wrong: &mut @VE
             let want = rows.iter().filter(|r| C::finds(i, row, r)).cloned().collect();
             step!(finder, conf_rows_text::<C>(want, &[]), |tx| C::find(&mut tx, i, row)AWAIT, |r| conf_rows_text::<C>(r, rows));
         }
-    }
+@looked_up    }
 }
 
 "##;

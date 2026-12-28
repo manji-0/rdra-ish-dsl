@@ -66,6 +66,7 @@ pub(in crate::codegen) fn print(domain: &DomainModel, out: &mut String) {
         fn_name(&name(domain, "Unwritten"))
     ));
     print_helpers(domain, &service, &stores, out);
+    batch::print_of_lists(&service, out);
     batch::print(domain, &service, out);
     for a in &service.actions {
         print_action(domain, &service, a, &db, &stores, out);
@@ -146,6 +147,15 @@ fn optional_members(e: &EntityStore<'_>) -> Vec<Member> {
 fn hold_call(store: &str, at: &str, usecase: &str, indent: &str) -> String {
     format!(
         "{indent}{{\n{indent}  const held = await {store}.hold?.({at});\n{indent}  if (held?.ok === false) {{\n{indent}    return $storeFailed({usecase}, held.error);\n{indent}  }}\n{indent}}}\n"
+    )
+}
+
+/// The lines that hold the rows `rows` of `e`, of the store at `store`, in a block of their own.
+fn hold_rows(e: &EntityStore<'_>, store: &str, rows: &str, usecase: &str, indent: &str) -> String {
+    let id = property(&e.held_by().wire);
+    let hold = batch::hold_all(store, &format!("{rows}.map((row) => row.{id})"));
+    format!(
+        "{indent}{{\n{indent}  const held = await {hold};\n{indent}  if (!held.ok) {{\n{indent}    return $storeFailed({usecase}, held.error);\n{indent}  }}\n{indent}}}\n"
     )
 }
 
@@ -875,9 +885,7 @@ fn print_lists(
                 "  const ${name} = await {at}.all();\n  if (!${name}.ok) {{\n    return $storeFailed({usecase}, ${name}.error);\n  }}\n  const {name} = ${name}.value;\n"
             ));
             if holds[n] {
-                let id = format!("row.{}", property(&entity.held_by().wire));
-                let hold = hold_call(&at, &id, usecase, "    ");
-                b.push_str(&format!("  for (const row of {name}) {{\n{hold}  }}\n"));
+                b.push_str(&hold_rows(entity, &at, &name, usecase, "  "));
             }
             continue;
         }
@@ -903,8 +911,14 @@ fn print_lists(
                 } => (from, value, Some(finder(column))),
                 Source::All => unreachable!("a list loaded whole has no other source"),
             };
+            // Of a list with more than one row, by all of its values at once.
+            let looked_up = (entity.lookups.iter()).find(|f| {
+                matches!(source, Source::Column { column, .. } if *column == f.wire)
+                    && a.several(from)
+            });
             let (place, mut indent) = match from {
                 From::Row(r) => (row_at(*r), "  ".to_string()),
+                From::List(_) if looked_up.is_some() => (String::new(), "  ".to_string()),
                 From::List(i) => {
                     let of = held(&local(&a.lists[*i].name));
                     b.push_str(&format!("  for (const $from{n} of {of}) {{\n"));
@@ -913,15 +927,25 @@ fn print_lists(
             };
             let value_at = format!("{place}.{}", property(&value.wire));
             let closing = indent.clone();
-            if value.nullable {
+            if value.nullable && looked_up.is_none() {
                 b.push_str(&format!("{indent}if ({value_at} !== null) {{\n"));
             } else {
                 b.push_str(&format!("{indent}{{\n"));
             }
             indent.push_str("  ");
-            let call = match call {
-                Some(finder) => format!("{at}.{finder}({value_at})"),
-                None => load_call(&at, &value_at, a.writes(service, entity)),
+            let call = match (call, looked_up, from) {
+                (_, Some(f), From::List(i)) => {
+                    let of = held(&local(&a.lists[*i].name));
+                    let given = format!("from.{}", property(&value.wire));
+                    let values = if value.nullable {
+                        format!("{of}.flatMap((from) => ({given} === null ? [] : [{given}]))")
+                    } else {
+                        format!("{of}.map((from) => {given})")
+                    };
+                    batch::looked_up(f, &at, &values)
+                }
+                (Some(finder), ..) => format!("{at}.{finder}({value_at})"),
+                (None, ..) => load_call(&at, &value_at, a.writes(service, entity)),
             };
             let by_key = matches!(source, Source::Key { .. });
             if holds[n] && by_key {
@@ -936,19 +960,16 @@ fn print_lists(
                     key("found.value")
                 ));
             } else {
-                let hold = if holds[n] {
-                    let id = format!("row.{}", property(&entity.held_by().wire));
-                    hold_call(&at, &id, usecase, &format!("{indent}  "))
-                } else {
-                    String::new()
-                };
+                if holds[n] {
+                    b.push_str(&hold_rows(entity, &at, "found.value", usecase, &indent));
+                }
                 b.push_str(&format!(
-                    "{indent}for (const row of found.value) {{\n{hold}{indent}  ${name}.set({}, row);\n{indent}}}\n",
+                    "{indent}for (const row of found.value) {{\n{indent}  ${name}.set({}, row);\n{indent}}}\n",
                     key("row")
                 ));
             }
             b.push_str(&format!("{closing}}}\n"));
-            if matches!(from, From::List(_)) {
+            if matches!(from, From::List(_)) && looked_up.is_none() {
                 b.push_str("  }\n");
             }
         }
@@ -1088,8 +1109,11 @@ fn print_check(domain: &DomainModel, service: &Service<'_>, out: &mut String) {
         true => (batch::CHECK_MEMBERS, batch::CHECK_SEVERAL),
         false => ("", ""),
     };
+    let (looked_up_member, looked_up) = batch::looked_up_checks(service);
     out.push_str(
         &CHECK
+            .replace("@looked_up_member", looked_up_member)
+            .replace("@looked_up", looked_up)
             .replace("@members", members)
             .replace("@several", several)
             .replace("@TestDb", &test_db)
@@ -1210,8 +1234,21 @@ fn print_check(domain: &DomainModel, service: &Service<'_>, out: &mut String) {
                 } else {
                     format!("(s, r) => {at}.{}({v})", finder(&f.wire))
                 };
+                let many = match e.lookups.iter().any(|l| l.wire == f.wire) {
+                    true => {
+                        let values = match f.nullable {
+                            true => format!("rs.flatMap((r) => ({v} === null ? [] : [{v}]))"),
+                            false => format!("rs.map((r) => {v})"),
+                        };
+                        format!(
+                            ", findMany: async (s, rs) => {at}.{}Many?.({values})",
+                            finder(&f.wire)
+                        )
+                    }
+                    false => String::new(),
+                };
                 format!(
-                    "{{ name: {}, value: (r) => {v}, find: {find} }}",
+                    "{{ name: {}, value: (r) => {v}, find: {find}{many} }}",
                     string_literal(&finder(&f.wire))
                 )
             })
@@ -1248,7 +1285,7 @@ type $StoreCheck<Row, State, E> = Readonly<{
   number: ((stores: @Stores<E>, row: Row) => Promise<Result<Row, E>>) | null;
   update: ((stores: @Stores<E>, row: Row, from: State) => Promise<Result<boolean, E>>) | null;
   delete: ((stores: @Stores<E>, row: Row, from: State) => Promise<Result<boolean, E>>) | null;
-@members  finders: readonly Readonly<{ name: string; value: (row: Row) => unknown; find: (stores: @Stores<E>, row: Row) => Promise<Result<readonly Row[], E>> }>[];
+@members  finders: readonly Readonly<{ name: string; value: (row: Row) => unknown; find: (stores: @Stores<E>, row: Row) => Promise<Result<readonly Row[], E>>@looked_up_member }>[];
 }>;
 
 async function $checkStore<Row, State, E>(db: @TestDb<E>, wrong: string[], c: $StoreCheck<Row, State, E>): Promise<void> {
@@ -1356,7 +1393,7 @@ async function $checkStore<Row, State, E>(db: @TestDb<E>, wrong: string[], c: $S
         await step(f.name, (s) => f.find(s, row), many, many(c.rows.filter((r) => f.value(r) === value)));
       }
     }
-  }
+@looked_up  }
 }
 
 "##;

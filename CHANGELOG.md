@@ -86,6 +86,11 @@
   `CodeSchemaStale` when the model asks for a line it lacks. The generated stores own
   `OneTransaction`, `CompleteRows_*`, and, where every use case has a generated function,
   `RuleChecks` and the `[checked]` rules.
+- A condition that follows keys down through several tables (`.along(Member, Session, Grant)`) runs at most two SQL
+  statements a table in the generated service over PostgreSQL. It ran two for each row found: a lookup below it and a
+  lock. A member with 20 sessions, a grant and a token in each, took 84 and takes 8. The store types have optional
+  members for it, `by<Column>Many` and `holdMany`; a store of your own without them works as before
+  ([members on several rows](docs/cli-reference.md#members-on-several-rows)).
 - The comment of a generated `execute<UseCase>` says in a line that starts with `SQL cost:` where the call reads or locks
   a whole table, or runs a statement for each row of a list, and names the rows and the column
   ([What a call costs](docs/codegen.md#what-a-call-costs)).

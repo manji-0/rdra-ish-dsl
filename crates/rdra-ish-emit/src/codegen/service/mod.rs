@@ -117,9 +117,19 @@ pub(super) struct EntityStore<'d> {
     pub numbers: bool,
     /// What the calls that add several rows do with its rows.
     pub batch: Option<batch::Batch>,
+    /// The finders that a call asks for the rows below each row of a list: the store may have a
+    /// lookup of all the values in one statement.
+    pub lookups: Vec<&'d Field>,
+    /// Whether some action holds the rows of a list: the store may hold them in one statement.
+    pub hold_many: bool,
 }
 
 impl EntityStore<'_> {
+    /// Whether a store may have members on several rows.
+    pub fn several(&self) -> bool {
+        self.batch.is_some() || !self.lookups.is_empty() || self.hold_many
+    }
+
     /// The key a row is held by: the lists hold rows by a key of one column alone.
     pub fn held_by(&self) -> &Field {
         self.port
@@ -151,6 +161,11 @@ fn read_doc(none: &str, load: &str) -> String {
 
 /// The doc of the method that keeps rows from being added below a row.
 const HOLD_DOC: &str = "Keeps every other transaction from adding a row that refers to the row with this id, until the transaction ends (`SELECT .. FOR UPDATE`, where a foreign key refers to it): a condition reads all of them. A store may leave it out where transactions are serializable or run one at a time.";
+
+/// What a store's method that holds several rows does. `hold`: the one that holds a row.
+fn hold_many_doc(hold: &str) -> String {
+    format!("Holds the rows with these ids as `{hold}` holds one, in one statement, in the order of their ids. A store without it runs `{hold}` for each.")
+}
 
 /// One method of a store, as its language prints it.
 pub(super) struct Member {
@@ -645,6 +660,8 @@ pub(super) fn service(domain: &DomainModel) -> Option<Service<'_>> {
                 read: false,
                 numbers: (actions.iter().flat_map(|a| &a.numbered)).any(|n| n.entity == e.entity),
                 batch: None,
+                lookups: Vec::new(),
+                hold_many: false,
             };
             let lists = actions.iter().flat_map(|a| &a.lists);
             for source in lists
@@ -659,6 +676,18 @@ pub(super) fn service(domain: &DomainModel) -> Option<Service<'_>> {
                 }
             }
             store.finders.sort_by(|a, b| a.wire.cmp(&b.wire));
+            store.lookups = (store.finders.iter().copied())
+                .filter(|f| {
+                    actions.iter().any(|a| {
+                        (a.lists.iter().filter(|l| l.entity == e.entity))
+                            .flat_map(|l| &l.sources)
+                            .any(|s| {
+                                matches!(s, Source::Column { column, from, .. }
+                                    if *column == f.wire && a.several(from))
+                            })
+                    })
+                })
+                .collect();
             for (f, o) in domain
                 .fns
                 .iter()
@@ -709,6 +738,7 @@ pub(super) fn service(domain: &DomainModel) -> Option<Service<'_>> {
 /// Marks what the stores need to keep the lists' rows from changing in number.
 fn guard_lists(service: &mut Service<'_>) {
     let mut hold = BTreeSet::new();
+    let mut hold_many = BTreeSet::new();
     let mut whole = BTreeSet::new();
     let mut guarded = BTreeSet::new();
     for a in &service.actions {
@@ -720,6 +750,10 @@ fn guard_lists(service: &mut Service<'_>) {
         for (l, held) in a.lists.iter().zip(&holds.lists) {
             if *held {
                 hold.insert(l.entity.clone());
+                // A row of a key is held before it is loaded, by itself.
+                if l.sources.iter().any(|s| !matches!(s, Source::Key { .. })) {
+                    hold_many.insert(l.entity.clone());
+                }
             }
             for source in &l.sources {
                 match source {
@@ -741,6 +775,7 @@ fn guard_lists(service: &mut Service<'_>) {
     for e in &mut service.entities {
         let entity = &e.port.entity;
         e.hold = hold.contains(entity);
+        e.hold_many = hold_many.contains(entity);
         e.whole = whole.contains(entity);
         e.guarded = (guarded.iter())
             .filter(|(of, _)| of == entity)

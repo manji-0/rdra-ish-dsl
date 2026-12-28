@@ -1261,16 +1261,10 @@ fn a_call_says_what_it_costs() {
                 format!("a PostgreSQL store locks the {of} table against every other write until the call ends, since it loads no row whose lock keeps a {of} row from being added. Such calls run one at a time."),
             ]
         };
-        let each = |of: &str, by: &str, from: &str| {
-            format!(
-                "the {of} rows are looked up by `{by}` once for each {from} row, a statement each."
-            )
-        };
         let expected = [
-            &whole("Member")[..],
-            &[each("Session", "member_id", "Member")],
-            &[each("Grant", "session_id", "Session")],
-            &whole("Visit"),
+            // The Session rows below them are looked up by one statement, and so are the Grant rows.
+            whole("Member"),
+            whole("Visit"),
         ];
         assert_eq!(costs, expected.concat(), "{}", lang.ext);
     }
