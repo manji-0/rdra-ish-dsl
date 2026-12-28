@@ -28,10 +28,12 @@ pub(super) fn told(
     let (from, to) = returned(&q.sql);
     let columns = split(&q.sql[from..to], ", ");
     assert_eq!(columns.len(), q.result.len(), "{}", q.sql);
+    // A database says nothing of the nulls of a column that comes out of a `UNION`.
+    let table = !q.sql[to..].starts_with(" FROM (");
     let columns = columns.iter().zip(&q.result).map(|(sql, result)| {
         let told = of(result);
         let expression = split(sql, " AS ")[0];
-        let column = is_column(expression);
+        let column = table && is_column(expression);
         let mut name = told.field.trim_start_matches("r#").to_string();
         if !column || told.unsure {
             name.push(if result.nullable { '?' } else { '!' });
@@ -138,6 +140,15 @@ mod tests {
             r#"SELECT "id", "o, FROM ""x"""."type", "self" AS "self_", "sum" AS "sum!", to_char("on", 'a, b FROM') AS "on!", "no"::text AS "no?" FROM "o" ORDER BY "o"."on""#
         );
         assert!(rewritten(sql, &columns, Dialect::Sqlite).contains(r#" AS "no?: String" FROM "#));
+    }
+
+    #[test]
+    fn a_column_of_a_union_says_what_it_is() {
+        let sql = r#"SELECT "id", "at" FROM ((SELECT 1) UNION ALL (SELECT 2)) AS "o""#;
+        assert_eq!(
+            rewritten(sql, &["id", "at?"], Dialect::Postgres),
+            sql.replacen(r#""id", "at""#, r#""id" AS "id!", "at" AS "at?""#, 1)
+        );
     }
 
     #[test]

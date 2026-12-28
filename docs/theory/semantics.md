@@ -481,8 +481,9 @@ children or clears their key where `T_β(M)` keeps them. Generated Go, Rust, and
 code executes no action either: it lists an unchecked `OnDelete_*` obligation. The warning
 `DeleteLeavesChildren` (`cascade`) and the warning `DeleteLeavesChildKeys` (`set_null`,
 `set_default`) name each use case that deletes such a parent and neither deletes the child
-nor, for the latter two, moves its key (claim I3). An `E` with a `@soft_delete` column gets no
-guard and neither warning.
+nor, for the latter two, moves its key (claim I3). An `E` whose delete marks its row gets no
+guard and neither warning: it has a `@soft_delete` column that is a `Bool` or a nullable date or
+time, and no `sets`, `chooses` or `drives` writes it (`SemanticModel::delete_marker`).
 
 *Implemented by* `GuardWhy::Restrict`; the warnings by
 `build/preds/entity_rules.rs::cascade_deletes`.
@@ -738,7 +739,7 @@ one, its parent's id. Every slot below is present, and an unlinked owner (`⊥`)
 | a child-side maximum `hi` from 2 to 255 | `MaxCard_<Child>_<role>` | no parent slot has more than `hi` children that name it |
 | `.on_delete` unset, `restrict` or `no_action`, whose parent some use case deletes | `DanglingKey_<Child>_<role>` | every child names a present parent slot, or none under `.optional()` |
 
-A key has no `DanglingKey_*` when its parent has a `@soft_delete` column, or when it is
+A key has no `DanglingKey_*` when a delete marks its parent (D9), or when it is
 mandatory, its child pre-existing and its parent created: that child starts naming a parent
 slot that is absent (D4). Under `.optional()` such a child starts unlinked, and the key has
 the rule.

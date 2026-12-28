@@ -1,0 +1,53 @@
+// Fixture of tests/codegen_stores.rs: `deletes` of an entity with a `@soft_delete` column marks the
+// row. Its children keep naming it, a 1:1 key and a unique set take a new row, and the stores find
+// the row no more. The marks are a DateTime, a DateTime(local), a Date and a Bool. A row that a use
+// case marks itself is still there, and `deletes` removes it.
+entity Room "Room" {
+  id: Int @pk @generated(identity)
+  name: String(20) @unique
+  retired_at: DateTime @null @soft_delete
+}
+entity Booking "Booking" {
+  id: Int @pk @generated(identity)
+  status: Enum(held, done) @default(held)
+  gone_at: DateTime(local) @null @soft_delete
+}
+entity Badge "Badge" {
+  id: Int @pk @generated(identity)
+  gone_on: Date @null @soft_delete
+}
+entity Note "Note" {
+  id: Int @pk @generated(identity)
+  text: String(20)
+  is_gone: Bool @default(false) @soft_delete
+}
+entity Draft "Draft" {
+  id: Int @pk @generated(identity)
+  trashed_at: DateTime @null @soft_delete
+}
+relate(Booking, Room, N:1)
+relate(Badge, Room, 1:1)
+usecase AddRoom "add a room"
+usecase Book "book a room"
+usecase Finish "finish a booking"
+usecase CallOff "call a booking off"
+usecase Retire "retire a room"
+usecase GiveBadge "give a room a badge"
+usecase TakeBadge "take the badge"
+usecase Write "write a note"
+usecase Tear "tear a note up"
+usecase Start "start a draft"
+usecase Trash "trash a draft"
+usecase Purge "purge a draft"
+creates(AddRoom, Room)
+creates(Book, Booking)
+transitions(Finish, Booking.status, held -> done)
+deletes(CallOff, Booking)
+deletes(Retire, Room)
+creates(GiveBadge, Badge)
+deletes(TakeBadge, Badge)
+creates(Write, Note)
+deletes(Tear, Note)
+creates(Start, Draft)
+sets(Trash, Draft.trashed_at == present)
+deletes(Purge, Draft)

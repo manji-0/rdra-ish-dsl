@@ -28,7 +28,7 @@ use rdra_ish_emit::codegen::{
     generate_all, generate_json, rust_module, Ceilings, CheckStatus, CodegenError, JsonSlice, Lang,
     Options,
 };
-use rdra_ish_emit::sql::{declared_reads, Dialect, StoreTables, Wire};
+use rdra_ish_emit::sql::{cut_result, declared_reads, Dialect, StoreTables, Wire};
 use rdra_ish_syntax::ast::Kind;
 
 use crate::cli::CodegenLang;
@@ -575,12 +575,17 @@ pub(crate) fn generate(loaded: &Loaded, request: &Request) -> Result<Generated> 
                 Some(StoreDialect::Sqlite) => Dialect::Sqlite,
                 _ => Dialect::Postgres,
             };
-            StoreTables::new(model, dialect).map(|tables| match kind {
-                StoreKind::Sqlc => Stores::Sqlc(tables, declared_reads(model, dialect, Wire::Sqlc)),
-                StoreKind::Reylo => {
-                    Stores::Reylo(tables, declared_reads(model, dialect, Wire::Reylo))
+            let (wire, stores): (_, fn(_, _) -> _) = match kind {
+                StoreKind::Sqlc => (Wire::Sqlc, Stores::Sqlc),
+                StoreKind::Reylo => (Wire::Reylo, Stores::Reylo),
+                _ => (Wire::Sqlx, Stores::Sqlx),
+            };
+            StoreTables::new(model, dialect).and_then(|tables| {
+                let reads = declared_reads(model, dialect, wire);
+                match cut_result(model, &tables, &reads) {
+                    Some(why) => Err(why),
+                    None => Ok(stores(tables, reads)),
                 }
-                _ => Stores::Sqlx(tables, declared_reads(model, dialect, Wire::Sqlx)),
             })
         }
     };
