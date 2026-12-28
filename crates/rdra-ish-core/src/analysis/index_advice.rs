@@ -142,8 +142,9 @@ impl SemanticModel {
             }
             // The arms of one use case on one column are one lookup, by every state they leave.
             let same = |w: &&mut Want| {
-                matches!(&w.reader, Reader::Batch { usecase, column, .. }
-                    if *usecase == t.usecase && *column == t.column)
+                w.entity == t.entity
+                    && matches!(&w.reader, Reader::Batch { usecase, column, .. }
+                        if *usecase == t.usecase && *column == t.column)
             };
             if let Some(w) = wants.iter_mut().find(same) {
                 if let Reader::Batch { from, .. } = &mut w.reader {

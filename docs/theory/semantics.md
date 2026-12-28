@@ -416,7 +416,7 @@ parameter `p`, applied to the pre-state `s`:
 | `sets(UC, E.c == F.d)` (copy) | `F`'s row `q` is a parameter of the step, an `Earlier` row, or `p`'s parent on the join key | `c[p] := d[q]`, with `d[q]` read before the step for an updated or earlier row and after it for a row the step creates |
 | `drives(UC, E.c op r, b)` | — | the proposition of `c op r` on `p` becomes `b` |
 | a created child under a parent the step binds | — | `owner[p] := q` |
-| an existing child the step updates, under a parent the step creates | `owner[p] = ⊥` under `.optional()` | `owner[p] := q` |
+| an existing child the step updates, under a parent the step creates, when no key makes that parent a child of it | `owner[p] = ⊥` under `.optional()` | `owner[p] := q` |
 | `links(UC, Child, Parent)` | `owner[p] = ⊥` | `owner[p] := q` |
 | `relinks(UC, Child, Parent)` | `owner[p] ≠ ⊥` (none on a mandatory key) | `owner[p] := q` |
 | `unlinks(UC, Child, Parent)` | `owner[p] = q` for the parent row the step or an earlier step of its run wrote, else `owner[p] ≠ ⊥` | `owner[p] := ⊥` |

@@ -176,13 +176,17 @@ fn import_decl() -> impl Parser<Token, ImportDecl, Error = SyntaxError> + Clone 
 /// An ident, string-lit, or int-lit used as an annotation argument value.
 fn ann_value() -> impl Parser<Token, String, Error = SyntaxError> + Clone {
     let int_lit = select! { Token::IntLit(s) => s };
-    ident().or(string_lit()).or(int_lit)
+    column_name().or(string_lit()).or(int_lit)
 }
 
 fn annotation() -> impl Parser<Token, Annotation, Error = SyntaxError> + Clone {
     let annotation_args = || {
         just(Token::LParen)
-            .ignore_then(ident().separated_by(just(Token::Comma)).allow_trailing())
+            .ignore_then(
+                column_name()
+                    .separated_by(just(Token::Comma))
+                    .allow_trailing(),
+            )
             .then_ignore(just(Token::RParen))
             .or_not()
     };
@@ -300,7 +304,11 @@ fn annotation() -> impl Parser<Token, Annotation, Error = SyntaxError> + Clone {
     // @end(a, b): at least one value
     let at_end = just(Token::AtEnd)
         .ignore_then(just(Token::LParen))
-        .ignore_then(ident().separated_by(just(Token::Comma)).allow_trailing())
+        .ignore_then(
+            column_name()
+                .separated_by(just(Token::Comma))
+                .allow_trailing(),
+        )
         .then_ignore(just(Token::RParen))
         // `validate`, not `try_map`: the annotation still parses, so the error names the rule
         // instead of the column backtracking and the next token being reported unexpected.
@@ -662,9 +670,9 @@ fn qref() -> impl Parser<Token, QRef, Error = SyntaxError> + Clone {
             span,
         });
 
-    // Plain form: `ident ("." ident)*`
+    // Plain form: `ident ("." name)*`, whose last name may be a column (`Campaign.goal`).
     let plain = ident()
-        .then(just(Token::Dot).ignore_then(ident()).repeated())
+        .then(just(Token::Dot).ignore_then(path_ident()).repeated())
         .map_with_span(|(head, tail), span| {
             let mut parts = vec![head];
             parts.extend(tail);
@@ -708,14 +716,14 @@ fn card_arg() -> impl Parser<Token, PredicateArg, Error = SyntaxError> + Clone {
 
 /// `pending -> paid` 遷移端点, or `(pending, held) -> paid`: one arm per listed source.
 fn transition_arg() -> impl Parser<Token, PredicateArg, Error = SyntaxError> + Clone {
-    let one = ident().map(|from| vec![from]);
-    let many = ident()
+    let one = column_name().map(|from| vec![from]);
+    let many = column_name()
         .separated_by(just(Token::Comma))
         .at_least(1)
         .delimited_by(just(Token::LParen), just(Token::RParen));
     one.or(many)
         .then_ignore(just(Token::Arrow))
-        .then(ident())
+        .then(column_name())
         .map(|(from, to)| PredicateArg::Transition { from, to })
 }
 
@@ -832,10 +840,8 @@ fn chained_exprs(prop: &PropertyDecl) -> impl Iterator<Item = &Expr> {
 /// read as one only here, so a column may still be named `in`.
 fn membership() -> impl Parser<Token, (CmpOp, Operand), Error = SyntaxError> + Clone {
     let in_word = select! { Token::Ident(s) if s == "in" => () };
-    let value = select! {
-        Token::Ident(s) => s,
-        Token::IntLit(s) => s,
-    };
+    let int = select! { Token::IntLit(s) => s };
+    let value = column_name().or(int);
     just(Token::Not)
         .or_not()
         .then_ignore(in_word)
@@ -1214,18 +1220,41 @@ fn predicate_arg() -> impl Parser<Token, PredicateArg, Error = SyntaxError> + Cl
         .or(int)
 }
 
-fn kind_word_arg() -> impl Parser<Token, PredicateArg, Error = SyntaxError> + Clone {
-    select! {
-        Token::Actor => "actor".to_string(),
-        Token::System => "system".to_string(),
-    }
-    .map_with_span(|word, span| {
-        PredicateArg::Ref(QRef {
-            kind_qualifier: None,
-            parts: vec![word],
-            span,
+/// A name that starts with a keyword, read after `predicate_arg` failed on it: a column or a
+/// value (`.by(goal)`, `.order(goal.desc)`), or the `actor` of `.caller(actor)`. A declaration
+/// has no such name, so the callers refuse it where they take none of these.
+fn keyword_name_arg() -> impl Parser<Token, PredicateArg, Error = SyntaxError> + Clone {
+    path_ident()
+        .then(just(Token::Dot).ignore_then(path_ident()).repeated())
+        .map_with_span(|(head, tail), span| {
+            let mut parts = vec![head];
+            parts.extend(tail);
+            PredicateArg::Ref(QRef {
+                kind_qualifier: None,
+                parts,
+                span,
+            })
         })
-    })
+}
+
+/// An error at each of `args` that `keyword_name_arg` read, unless the call takes columns or
+/// values (`takes_columns`).
+fn refuse_keyword_names(
+    takes_columns: bool,
+    args: &[(PredicateArg, bool)],
+    emit: &mut dyn FnMut(SyntaxError),
+) {
+    for (arg, keyword) in args {
+        if let (PredicateArg::Ref(name), true, false) = (arg, keyword, takes_columns) {
+            emit(SyntaxError::custom(
+                name.span.clone(),
+                format!(
+                    "`{}` is a keyword: it names a column or a value, never a declaration",
+                    name.parts[0]
+                ),
+            ));
+        }
+    }
 }
 
 /// `{A, B}`: the sibling entities that end an `.along(..)` path.
@@ -1237,8 +1266,8 @@ fn branch_arg() -> impl Parser<Token, PredicateArg, Error = SyntaxError> + Clone
         .map(PredicateArg::Branches)
 }
 
-/// `.method(args...)` のチェーン呼び出し1件。`.caller(...)` alone also takes the kind keywords
-/// `actor` and `system` as bare words, and `.along(...)` alone a brace as its last argument.
+/// `.method(args...)` のチェーン呼び出し1件。`.along(...)` alone takes a brace, as its last
+/// argument.
 fn chain_call() -> impl Parser<Token, ChainCall, Error = SyntaxError> + Clone {
     just(Token::Dot)
         .ignore_then(ident())
@@ -1246,7 +1275,7 @@ fn chain_call() -> impl Parser<Token, ChainCall, Error = SyntaxError> + Clone {
         .then(
             predicate_arg()
                 .map(|arg| (arg, false))
-                .or(kind_word_arg().map(|arg| (arg, true)))
+                .or(keyword_name_arg().map(|arg| (arg, true)))
                 .or(branch_arg().map(|arg| (arg, false)))
                 .separated_by(just(Token::Comma))
                 .allow_trailing(),
@@ -1255,12 +1284,11 @@ fn chain_call() -> impl Parser<Token, ChainCall, Error = SyntaxError> + Clone {
         // `validate`, not `try_map`: the call still parses, so the error names the rule instead
         // of the chain backtracking and its `.` being reported unexpected.
         .validate(|(name, args): (String, Vec<(PredicateArg, bool)>), span, emit| {
-            if name != "caller" && args.iter().any(|(_, bare)| *bare) {
-                emit(SyntaxError::custom(
-                    span.clone(),
-                    "`actor` and `system` are bare words only in `.caller(...)`",
-                ));
-            }
+            let takes_columns = matches!(
+                name.as_str(),
+                "caller" | "by" | "order" | "range" | "sum" | "same" | "key" | "references"
+            );
+            refuse_keyword_names(takes_columns, &args, emit);
             let int = |(arg, _): &(PredicateArg, bool)| matches!(arg, PredicateArg::Int(_));
             // A bare integer is the `k` of `.counted(k)`, the `n` of `.retries(n)`, or the count of a counted quantifier.
             let takes_int = matches!(name.as_str(), "counted" | "retries" | "at_most" | "at_least" | "exactly");
@@ -1292,10 +1320,23 @@ fn predicate_call() -> impl Parser<Token, PredicateCall, Error = SyntaxError> + 
         .then_ignore(just(Token::LParen))
         .then(
             predicate_arg()
+                .map(|arg| (arg, false))
+                .or(keyword_name_arg().map(|arg| (arg, true)))
                 .separated_by(just(Token::Comma))
                 .allow_trailing(),
         )
         .then_ignore(just(Token::RParen))
+        .validate(
+            |(name, args): (String, Vec<(PredicateArg, bool)>), _, emit| {
+                let takes_columns =
+                    matches!(name.as_str(), "index" | "unique" | "no_overlap" | "chooses");
+                refuse_keyword_names(takes_columns, &args, emit);
+                (
+                    name,
+                    args.into_iter().map(|(arg, _)| arg).collect::<Vec<_>>(),
+                )
+            },
+        )
         .then(chain_call().repeated())
         .map_with_span(|((name, args), chain), span| PredicateCall {
             name,

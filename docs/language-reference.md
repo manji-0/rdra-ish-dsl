@@ -1165,7 +1165,8 @@ entity PaymentTransaction "Payment Transaction" {
 A variation lists the values an actor chooses from: at least one, each an identifier with an
 optional label, unique within the variation. RDRA keeps them apart from the state model: a
 payment method is picked, an order status is driven. A value, an `Enum` variant, or a column
-may be named with a kind keyword (`field`, `screen`, `goal`, ...). Any entity or DTO column may
+may be named with a kind keyword (`field`, `screen`, `goal`, ...), and is written so wherever a
+column or a value is expected (`Campaign.goal`, `.by(goal)`, `draft -> field`). Any entity or DTO column may
 take the variation as its type; `@default` and `sets` values are checked against its values
 (`InvalidVariationValue`). The type name resolves through the file's imports, like a reference.
 
