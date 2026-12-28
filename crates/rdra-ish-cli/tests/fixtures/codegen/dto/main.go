@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"slices"
+	"strconv"
 	"strings"
 
 	"example.com/shop/api"
@@ -54,6 +56,33 @@ func main() {
 		}
 	}
 
+	lists, err := os.ReadFile(os.Args[3])
+	if err != nil {
+		panic(err)
+	}
+	for line := range strings.Lines(string(lists)) {
+		var v api.OrderLinesRequest
+		if err := json.Unmarshal([]byte(line), &v); err != nil {
+			fmt.Println("list refused", strings.ReplaceAll(err.Error(), "\n", "; "))
+			continue
+		}
+		text, err := json.Marshal(v.Wire())
+		if err != nil {
+			panic(err)
+		}
+		fmt.Println("list ok", string(text))
+		var log strings.Builder
+		slog.New(slog.NewJSONHandler(&log, nil)).Info("read", "request", v, "wire", v.Wire())
+		fmt.Printf("list shown %v %+v %v %s\n", v, &v, v.Wire(), strings.TrimSpace(log.String()))
+	}
+	var bag api.Bag
+	if err := json.Unmarshal([]byte(`{"items":[`+strings.Repeat("null,", 999)+`null]}`), &bag); err == nil || strings.Count(err.Error(), "\n") != 9 {
+		panic("the first ten items that are none are named")
+	}
+	if text, err := json.Marshal(bag.Wire()); err != nil || string(text) != `{"items":[]}` {
+		panic("a list of no items is no null")
+	}
+
 	paid, err := api.ParseCreateOrderResponseBody([]byte(`{"order_id":1,"customer_id":2,"status":"paid"}`))
 	if _, ok := paid.(api.OrderResponse); err != nil || !ok {
 		panic("a response with every field is an OrderResponse")
@@ -65,13 +94,37 @@ func main() {
 	if _, err := api.ParseCreateOrderResponseBody([]byte(`{"order_id":"1"}`)); err == nil {
 		panic("one with a wrong id is neither")
 	}
-	at, err := api.ReadCreateOrderPathParams(func(name string) string { return "<" + name + ">" })
-	if err != nil || at.TenantId != "<tenant-id>" || at.Id != "<id>" {
+	at, err := api.ReadCreateOrderPathParams(func(name string) string { return strconv.Itoa(len(name)) })
+	if err != nil || at.TenantId != "9" || at.Id != 2 {
 		panic("the path's parameters by their names")
 	}
 	for _, text := range []string{"a\x00", "a\xff"} {
 		if _, err := api.ReadCreateOrderPathParams(func(string) string { return text }); err == nil {
 			panic("a path's parameter is text")
+		}
+	}
+	for text, answer := range map[string]string{
+		"abc|paid|2026-11-07|3|1.50|1|x": "abc|paid|2026-11-07|3|1.50|1|x",
+		"a|Paid|2026-13-07|4|1.5.0|0|x":  "code status day tier amount size",
+		"abc|paid|2026-11-07|03|1|+1|x":  "tier size",
+		"abc|paid|2026-11-07|3.0||1e0|x": "tier amount size",
+		"abc|paid|2026-11-07||1| 1|":     "tier size",
+		"a\x00b|paid|2026-11-07|1|1|1|x": "code",
+	} {
+		parts := strings.Split(text, "|")
+		names := []string{"code", "status", "day", "tier", "amount", "size", "type"}
+		path, err := api.ReadTypedPathParams(func(name string) string { return parts[slices.Index(names, name)] })
+		said := fmt.Sprintf("%v|%v|%v|%v|%v|%v|%v", path.Code, path.Status, path.Day, path.Tier, path.Amount, path.Size, path.Type)
+		if err != nil {
+			said = ""
+			for _, line := range strings.Split(err.Error(), "\n") {
+				field, _, _ := strings.Cut(line, ":")
+				said += " " + field
+			}
+			said = said[1:]
+		}
+		if said != answer {
+			panic(text + ": " + said)
 		}
 	}
 	var names api.Names

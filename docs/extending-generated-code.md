@@ -74,7 +74,7 @@ export function validateCreateOrderRequest(value: CreateOrderRequest): readonly 
 pub(super) fn validate(value: &CreateOrderRequest) -> Result<(), DtoError> {
     match &value.note {
         Some(note) if note.contains("http") => Err(DtoError {
-            field: "note",
+            field: "note".into(),
             reason: "holds a link",
         }),
         _ => Ok(()),

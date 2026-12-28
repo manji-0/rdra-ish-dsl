@@ -213,6 +213,15 @@ of a date, the values of an `Enum`, and the
 `last_on: Date @check(last_on >= first_on)` refuses `last_on` with `must hold: last_on >= first_on`. A field the DTO lacks is refused, and so is text with a NUL character, which PostgreSQL cannot hold. A field that `maps_field` ties to a key has the id type of
 the key, and a `@personal` or `@secret` field is `Sensitive`. No error holds the value of a marked field.
 
+`lines: List(OrderLineRequest, 1..50)` reads into a list of the inner DTO, each item with the same checks. An error names the
+item by its place: `lines[2].qty` in Rust and Go, the path `["lines", 2, "qty"]` in TypeScript. TypeScript and Go name the
+faults of the first ten wrong items, Rust the first fault. The reader looks at the size after the whole
+body is in memory, so limit the size of a body in the framework too.
+
+A path parameter is text, unless `maps_field(ViewOrderApi.order_id, Order.id)` maps it to a column: it is an `OrderId`
+then, and `/orders/abc` is refused where the parameters are read. An integer has one spelling in a path, so `007`, `7.0` and `+7` are
+refused.
+
 | | TypeScript | Rust | Go |
 |---|---|---|---|
 | Read | `CreateOrderRequest.parseJson(text)`, `CreateOrderRequest.parse(json)` | `serde_json::from_str::<CreateOrderRequest>(text)` | `json.Unmarshal(data, &request)` |

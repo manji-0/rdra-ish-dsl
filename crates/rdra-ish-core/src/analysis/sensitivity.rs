@@ -64,6 +64,13 @@ pub(super) fn check(model: &SemanticModel, diags: &mut Vec<Diagnostic>) {
             report_unmarked(model, from, &reader, mapping.site.as_ref(), diags);
         }
     }
+
+    // A path is in the logs of every server it passes, so no mark keeps its value from them.
+    for mapping in &model.path_mappings {
+        let reader = format!("{}.{}", model.apis[mapping.api].id, mapping.param);
+        let from = (mapping.entity, mapping.column.as_str());
+        report_unmarked(model, from, &reader, mapping.site.as_ref(), diags);
+    }
 }
 
 fn mark_of(model: &SemanticModel, entity: EntityKey, column: &str) -> Option<Sensitivity> {

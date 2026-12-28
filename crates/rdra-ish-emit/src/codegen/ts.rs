@@ -1104,10 +1104,18 @@ fn print_records(cx: &Cx<'_>, out: &mut String) {
             out.push_str(&doc(&record.doc, ""));
             out.push_str(&format!("export type {} = Readonly<{{\n", record.name));
             out.push_str(&properties(&record.fields));
+            for list in &record.lists {
+                out.push_str(&doc(&list.doc, "  "));
+                let ty = or_null(format!("readonly {}[]", list.of), list.nullable);
+                out.push_str(&format!("  {}: {ty};\n", property(&list.wire)));
+            }
             out.push_str("}>;\n\n");
             print_record_row(record, &mut *out);
-            let (row, fields) = record.stored();
-            out.push_str(&row_parser(cx, row, &record.id, fields));
+            // A store's row holds no list; the `dto` file reads such a DTO.
+            if record.lists.is_empty() {
+                let (row, fields) = record.stored();
+                out.push_str(&row_parser(cx, row, &record.id, fields));
+            }
         }
     }
 }

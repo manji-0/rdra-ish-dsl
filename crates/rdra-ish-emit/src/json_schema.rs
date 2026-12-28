@@ -28,6 +28,18 @@ fn json_schema_document(model: &SemanticModel) -> Value {
             &[],
             &[],
         );
+        for list in &dto.lists {
+            let items = json!({ "$ref": format!("#/$defs/Dto.{}", model.dtos[list.of].id) });
+            let mut array = crate::openapi::list_schema(list, items);
+            if list.is_nullable {
+                array["type"] = json!(["array", "null"]);
+            } else if let Some(required) = schema["required"].as_array_mut() {
+                required.push(json!(list.name));
+            } else {
+                schema["required"] = json!([list.name]);
+            }
+            schema["properties"][&list.name] = array;
+        }
         // `maps_field(Dto.field, Entity.column)`: the column the field carries.
         for m in model.dto_mappings.iter().filter(|m| m.dto == dto_key) {
             if let Some(field) = schema["properties"].get_mut(&m.field) {

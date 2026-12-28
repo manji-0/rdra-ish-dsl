@@ -89,6 +89,10 @@ its ids have their types, and its marked fields are wrapped.
   `allowImportingTsExtensions`.
 - Go: always write `value.Wire()`. The DTO itself marshals its marked fields as `"[REDACTED]"`.
 - Writing checks no length and no digits, so round an amount to its scale before you write it.
+- A list of a DTO, `lines: List(OrderLineRequest, 1..50)`, reads into a list of values that are checked. Map each to
+  the row of a `.many()` use case.
+- A path parameter that `maps_field(ViewOrderApi.order_id, Order.id)` maps is an `OrderId`. Without it, it is text: add the line to the
+  model rather than a parse to the handler.
 - An amount is decimal text on the wire (`"1200.50"`), as in the OpenAPI export.
 
 A rule on a request goes in the model where it can be said there (the type, `@check`). For one that cannot, and that

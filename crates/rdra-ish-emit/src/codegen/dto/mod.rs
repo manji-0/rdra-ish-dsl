@@ -100,7 +100,7 @@ fn claim(
 }
 
 /// Why text is no value of the type of `field`.
-fn refusal(field: &DtoField) -> String {
+pub(super) fn refusal(field: &DtoField) -> String {
     if let Some(reason) = wrong_length(field) {
         return reason;
     }

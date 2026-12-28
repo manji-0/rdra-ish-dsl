@@ -258,6 +258,7 @@ fn close_types<'a>(
                 }
                 names.insert(&record.name);
                 names.extend(record.fields.iter().filter_map(|f| reference(&f.ty)));
+                names.extend(record.lists.iter().map(|list| list.of.as_str()));
             }
         }
         for s in &domain.sums {

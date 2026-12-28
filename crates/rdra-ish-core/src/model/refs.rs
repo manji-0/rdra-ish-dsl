@@ -204,6 +204,17 @@ pub struct DtoMapping {
     pub site: Option<crate::location::LocatedSpan>,
 }
 
+/// `maps_field(Api.param, Entity.column)`: a segment of the API's path that carries a column's value.
+#[derive(Debug, Clone)]
+pub struct PathMapping {
+    pub api: ApiKey,
+    pub param: std::string::String,
+    pub entity: EntityKey,
+    pub column: std::string::String,
+    /// The `maps_field` line.
+    pub site: Option<crate::location::LocatedSpan>,
+}
+
 /// `raises(raiser, event)` の第1引数。
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Raiser {

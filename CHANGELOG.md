@@ -52,6 +52,14 @@
 
 ### Added
 
+- A DTO field can hold a list of another DTO: `lines: List(OrderLineRequest, 1..50)`. The OpenAPI and JSON Schema
+  exports write an `array`, and the readers of `dto` in TypeScript, Rust and Go check the number of items and each
+  item. An error says which one is wrong (`lines[2].qty`). `DtoIssue.path` in TypeScript can hold a number, and `DtoError.field` in Rust is a
+  `Cow<'static, str>`, so a validator writes `field: "note".into()`. A request with lines could not be modelled
+  ([API contracts](docs/language-reference.md#api-contracts)).
+- `maps_field(ViewOrderApi.order_id, Order.id)` gives the `{order_id}` of an API's path the type of a column:
+  `integer` in the OpenAPI export, and `OrderId` in the path parameters `dto` generates, which refuse `/orders/abc`.
+  They were text.
 - A dispatcher's `NotEnabled` names the conditions that the states of the rows break: `conditions` holds a `Rejected`
   (`condition`, `label`, `site`) for each. An order from a closed shop and one of an unverified customer were refused
   alike, with no reason. The kind stays `NotEnabled`, so traces and HTTP statuses do not change

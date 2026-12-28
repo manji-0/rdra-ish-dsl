@@ -11,8 +11,8 @@ use std::collections::BTreeMap;
 use rdra_ish_syntax::ast::ArithOp;
 
 use super::ir::{
-    Amount, DomainModel, Field, FieldType, FnDecl, FnInput, InputType, Limit, Local, Operand,
-    RecordDecl, RecordKind, RowDecl, RowKey, Scalar, UseCaseErrorDecl, SENSITIVE,
+    Amount, DomainModel, Field, FieldType, FnDecl, FnInput, InputType, Limit, ListDecl, Local,
+    Operand, RecordDecl, RecordKind, RowDecl, RowKey, Scalar, UseCaseErrorDecl, SENSITIVE,
 };
 use super::limit::LARGEST_INT;
 use super::{header_lines, obligation_lines, one_line, string_literal, Options};
@@ -165,7 +165,10 @@ pub(super) fn print(
                 }
                 None => out.push_str(&flat_derive(&record.fields, serde)),
             }
-            out.push_str(&allow_names(&record.fields));
+            let fields = record.fields.iter().map(|f| &f.wire);
+            out.push_str(allow_spellings(
+                fields.chain(record.lists.iter().map(|l| &l.wire)),
+            ));
             out.push_str(&format!("pub struct {} {{\n", record.name));
             for field in &record.fields {
                 out.push_str(&field_doc(field, "    "));
@@ -176,10 +179,23 @@ pub(super) fn print(
                     typed(field)
                 ));
             }
+            for list in &record.lists {
+                out.push_str(&list_doc(list));
+                out.push_str(&serde_rename(&list.wire, serde));
+                out.push_str(&format!(
+                    "    pub {}: {},\n",
+                    ident(&list.wire),
+                    list_type(list, "")
+                ));
+            }
             out.push_str("}\n\n");
             match &record.row {
                 Some(row) => print_record_row(record, row, serde, &mut out),
-                None => out.push_str(&redacted_debug(&record.name, &record.fields)),
+                None => out.push_str(&redacted_debug_with(
+                    &record.name,
+                    &record.fields,
+                    &record.lists,
+                )),
             }
         }
     }
@@ -996,6 +1012,11 @@ pub(super) fn flat_derive(fields: &[Field], serde: bool) -> String {
 /// `Debug` of the flat type `ty`, with the values of its marked columns as `[REDACTED]`;
 /// nothing where no column has a mark.
 pub(super) fn redacted_debug(ty: &str, fields: &[Field]) -> String {
+    redacted_debug_with(ty, fields, &[])
+}
+
+/// A list prints as its items do.
+fn redacted_debug_with(ty: &str, fields: &[Field], lists: &[ListDecl]) -> String {
     if fields.iter().all(|f| f.mark.is_none()) {
         return String::new();
     }
@@ -1009,6 +1030,10 @@ pub(super) fn redacted_debug(ty: &str, fields: &[Field]) -> String {
             };
             format!("            .field({}, {value})\n", string_literal(&f.wire))
         })
+        .chain(lists.iter().map(|l| {
+            let name = string_literal(&l.wire);
+            format!("            .field({name}, &self.{})\n", ident(&l.wire))
+        }))
         .collect();
     format!(
         "/// The values of the marked columns print as `[REDACTED]`.\nimpl {FMT}::Debug for {ty} {{\n    fn fmt(&self, f: &mut {FMT}::Formatter<'_>) -> {FMT}::Result {{\n        f.debug_struct({})\n{shown}            .finish()\n    }}\n}}\n\n",
@@ -1057,6 +1082,24 @@ fn print_record_row(record: &RecordDecl, row: &RowDecl, serde: bool, out: &mut S
 }
 
 /// A field's doc lines, or a line naming its column when it has none.
+/// `Vec<OrderLineRequest>`, whose item has the name of the list's DTO with `suffix`.
+pub(super) fn list_type(list: &ListDecl, suffix: &str) -> String {
+    let ty = format!("{VEC}<{}{suffix}>", list.of);
+    if list.nullable {
+        format!("{OPTION}<{ty}>")
+    } else {
+        ty
+    }
+}
+
+pub(super) fn list_doc(list: &ListDecl) -> String {
+    if list.doc.is_empty() {
+        format!("    /// The list `{}`.\n", list.wire)
+    } else {
+        doc(&list.doc, "    ")
+    }
+}
+
 fn field_doc(field: &Field, indent: &str) -> String {
     if field.doc.is_empty() {
         format!("{indent}/// The column `{}`.\n", field.wire)
@@ -1087,10 +1130,14 @@ fn serde_rename(wire: &str, serde: bool) -> String {
 /// `#[allow(non_snake_case)]` before a struct or an impl whose field names the model spells
 /// otherwise; nothing when they are all snake_case.
 pub(super) fn allow_names(fields: &[Field]) -> String {
-    if fields.iter().all(|f| is_snake(&ident(&f.wire))) {
-        String::new()
+    allow_spellings(fields.iter().map(|f| &f.wire)).to_string()
+}
+
+fn allow_spellings<'a>(mut names: impl Iterator<Item = &'a String>) -> &'static str {
+    if names.all(|name| is_snake(&ident(name))) {
+        ""
     } else {
-        "#[allow(non_snake_case)] // the model's spelling of a column\n".to_string()
+        "#[allow(non_snake_case)] // the model's spelling of a column\n"
     }
 }
 

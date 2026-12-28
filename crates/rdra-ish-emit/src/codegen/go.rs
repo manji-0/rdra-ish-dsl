@@ -9,8 +9,9 @@ use rdra_ish_core::model::{SetValue, TextFormat};
 use std::collections::BTreeSet;
 
 use super::ir::{
-    Amount, DomainModel, Field, FieldType, FnDecl, FnInput, InputType, Limit, Local, Operand,
-    RecordDecl, RecordKind, RowDecl, RowKey, Scalar, SumDecl, VariantDecl, SENSITIVE, SENSITIVE_OF,
+    Amount, DomainModel, Field, FieldType, FnDecl, FnInput, InputType, Limit, ListDecl, Local,
+    Operand, RecordDecl, RecordKind, RowDecl, RowKey, Scalar, SumDecl, VariantDecl, SENSITIVE,
+    SENSITIVE_OF,
 };
 use super::limit::LARGEST_INT;
 use super::{header_lines, obligation_lines, one_line, string_literal, Options};
@@ -962,14 +963,24 @@ fn print_records(domain: &DomainModel, out: &mut String) {
                     Some(&field.wire),
                 );
             }
+            for list in &record.lists {
+                field_lines(
+                    &mut lines,
+                    &list.doc,
+                    list.pascal.clone(),
+                    pointer_if(format!("[]{}", list.of), list.nullable),
+                    Some(&list.wire),
+                );
+            }
             out.push_str(&struct_decl(&record.name, &lines));
             match &record.row {
                 Some(row) => print_record_row(domain, record, row, out),
                 None => {
-                    print_log_methods(
+                    print_log_methods_with(
                         &record.name,
                         &record.name,
                         &record.fields,
+                        &record.lists,
                         |f| f.pascal.clone(),
                         out,
                     );
@@ -2555,11 +2566,24 @@ fn print_log_methods(
     member: impl Fn(&Field) -> String,
     out: &mut String,
 ) {
-    if fields.iter().all(|f| f.mark.is_none()) {
+    print_log_methods_with(ty, shown, fields, &[], member, out);
+}
+
+/// `print_log_methods` of a type that also holds `lists`, each of which prints as its items do.
+fn print_log_methods_with(
+    ty: &str,
+    shown: &str,
+    fields: &[Field],
+    lists: &[ListDecl],
+    member: impl Fn(&Field) -> String,
+    out: &mut String,
+) {
+    if fields.iter().all(|f| f.mark.is_none()) && !lists.iter().any(|l| l.redacts) {
         return;
     }
     let format: Vec<String> = (fields.iter())
         .map(|f| format!("{}:%v", f.domain_pascal()))
+        .chain(lists.iter().map(|l| format!("{}:%v", l.pascal)))
         .collect();
     let args: String = (fields.iter())
         .map(|f| {
@@ -2571,6 +2595,10 @@ fn print_log_methods(
                 format!(", {place}")
             }
         })
+        .chain(lists.iter().map(|l| match l.nullable {
+            true => format!(", pointed(v.{})", l.pascal),
+            false => format!(", v.{}", l.pascal),
+        }))
         .collect();
     out.push_str(&format!(
         "// Format prints v with the values of its marked columns as [REDACTED].\nfunc (v {ty}) Format(f fmt.State, _ rune) {{\n\t_, _ = fmt.Fprintf(f, {}{args})\n}}\n\n",

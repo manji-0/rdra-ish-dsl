@@ -72,6 +72,28 @@ requires_medium(PlaceOrder, CustomerDevice)
 has_permission(Customer, OrderWrite)
 ```
 
+A request with lines holds a list of another DTO, and `maps_field` with an API gives a path parameter the type
+of a key:
+
+```rdra
+api ChangeOrderApi "Change Order API"
+  method PUT
+  path "/orders/{order_id}"
+
+maps_field(ChangeOrderApi.order_id, Order.id)
+
+dto OrderLineRequest "Order Line Request" {
+  product_id: Int
+  qty: Int @range(1..99)
+}
+
+dto ChangeOrderRequest "Change Order Request" {
+  lines: List(OrderLineRequest, 1..50)
+}
+
+request(ChangeOrderApi, ChangeOrderRequest)
+```
+
 ## Validate
 
 <!-- stage-spec: review api-access-boundary -->
