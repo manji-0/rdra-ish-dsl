@@ -22,6 +22,7 @@ mod intent;
 pub use go_port::CONFORMANCE_TEST as GO_CONFORMANCE_TEST;
 pub mod ir;
 pub mod json;
+mod limit;
 pub mod probe;
 mod progress;
 mod rust;
@@ -122,6 +123,16 @@ impl Ceilings {
         let mut used = std::collections::BTreeSet::new();
         for f in &mut domain.fns {
             for c in &mut f.conditions {
+                let mut label = None;
+                for limit in c.expr.column_limits_mut() {
+                    let Some(n) = self.columns.get(&limit.key()).copied() else {
+                        continue;
+                    };
+                    limit.lower_to(n).map_err(CodegenError::Ceiling)?;
+                    used.insert(limit.key());
+                    label = Some(limit.label());
+                }
+                c.label = label.unwrap_or_else(|| std::mem::take(&mut c.label));
                 let (ir::Expr::Ceiling { ceiling, .. }
                 | ir::Expr::InputCeiling { ceiling, .. }
                 | ir::Expr::Amount {
@@ -1223,6 +1234,8 @@ fn numbering(column: &ModelColumn) -> Option<Numbering> {
             first: column.range.clone().unwrap_or_default().first_positive()?,
             width: 1,
         }),
+        // No number is an email address.
+        ColumnType::String if column.format.is_some() => None,
         ColumnType::String => {
             let width = column.detail.min_length.unwrap_or(1) as usize;
             // The database reads up to 18 digits back as a number.
@@ -1333,6 +1346,7 @@ fn field(column: &ModelColumn, ty: FieldType) -> Field {
         doc,
         mark: column.sensitivity,
         wrapped: false,
+        limit: ir::Limit::of(column),
         detail: column.detail,
         derived: column.derived_expr.clone().map(Box::new),
     }

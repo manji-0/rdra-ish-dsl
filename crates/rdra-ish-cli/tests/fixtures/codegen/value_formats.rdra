@@ -1,0 +1,52 @@
+// Email addresses in every place a function writes one: a key the store or the caller gives, a
+// column of a key over two, a value beside a length, a marked one, and a copy.
+entity Member "Member" {
+    email: String(6..40) @pk @format(email)
+    backup: String @format(email) @null @personal
+    active: Bool
+}
+entity Guest "Guest" {
+    email: String @pk @format(email)
+}
+entity Seat "Seat" {
+    room: Int @pk
+    holder: String(3..5) @pk @format(email)
+}
+entity Notice "Notice" {
+    id: Int @pk
+    sent_to: String(8..60) @format(email) @null @personal
+    reply_to: String @format(email)
+}
+// The parameters of these two spell the check of an address in Go and in Rust.
+entity Is "Is" {
+    id: Int @pk
+    email_text: String(5..12) @format(email)
+}
+entity Rdra "Rdra" {
+    id: Int @pk
+    is_email: String @format(email)
+}
+relate(Notice, Member, N:1)
+usecase Join "Join"
+creates(Join, Member)
+chooses(Join, Member.backup)
+usecase Leave "Leave"
+updates(Leave, Member)
+sets(Leave, Member.active == false)
+chooses(Leave, Member.backup)
+usecase Welcome "Welcome a guest"
+creates(Welcome, Guest)
+chooses(Welcome, Guest.email)
+usecase Sit "Take a seat"
+creates(Sit, Seat)
+usecase Notify "Notify a member"
+reads(Notify, Member)
+creates(Notify, Notice)
+sets(Notify, Notice.sent_to == Member.backup)
+chooses(Notify, Notice.reply_to)
+usecase AddIs "Add Is"
+creates(AddIs, Is)
+chooses(AddIs, Is.email_text)
+usecase AddRdra "Add Rdra"
+creates(AddRdra, Rdra)
+chooses(AddRdra, Rdra.is_email)

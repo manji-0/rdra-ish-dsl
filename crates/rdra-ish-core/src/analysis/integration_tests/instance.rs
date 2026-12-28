@@ -457,7 +457,7 @@ fn type_arguments_set_the_column_detail() {
 
 #[test]
 fn a_column_holds_a_range_and_lengths() {
-    let src = "entity E \"E\" {\n  id: String(2..4) @pk\n  a: Int @range(-5..*) @default(1)\n  b: Decimal(8, 2) @range(0.010..9.5) @default(\"0.01\")\n  c: String(0..9)\n  d: String(1..*)\n}\nentity C \"C\" { id: Int @pk }\nrelate(C, E, N:1)\n";
+    let src = "entity E \"E\" {\n  id: String(2..4) @pk\n  a: Int @range(-5..*) @default(1)\n  b: Decimal(8, 2) @range(0.010..9.5) @default(\"0.01\")\n  c: String(0..9)\n  d: String(1..*) @format(email)\n}\nentity C \"C\" { id: Int @pk }\nrelate(C, E, N:1)\n";
     let of = |name: &str| {
         let (column, errors) = column_of(src, name);
         assert!(errors.is_empty(), "{errors:?}");
@@ -473,7 +473,7 @@ fn a_column_holds_a_range_and_lengths() {
     assert_eq!(lengths("d"), (Some(1), None));
     // A key column holds what the parent's holds.
     assert_eq!(lengths("e_id"), (Some(2), Some(4)));
-    assert_eq!(of("d").checks_display(), "String(1..*)");
+    assert_eq!(of("d").checks_display(), "String(1..*)|@format(email)");
 }
 
 #[test]
@@ -532,6 +532,27 @@ fn a_type_argument_or_function_the_column_cannot_take_is_an_error() {
             "x: Int @pk @generated(identity) @range(*..0)",
             "the default `@generated(identity)` breaks the column's own condition, at most 0",
         ),
+        (
+            "x: String @format(phone)",
+            "`@format(phone)` is not one of `@format(email)`",
+        ),
+        ("x: Int @format(email)", "needs a `String` column"),
+        (
+            "x: String @format(email) @format(email)",
+            "is the second on the column",
+        ),
+        (
+            "x: String(2) @format(email)",
+            "`@format(email)` holds no value of `String(2)`",
+        ),
+        (
+            "x: String @format(email) @default(\"a@\")",
+            "the default `a@` breaks the column's own condition, an email address",
+        ),
+        (
+            "x: String @format(email) @pk @generated(uuid)",
+            "the default `@generated(uuid)` breaks the column's own condition, an email address",
+        ),
         ("x: Decimal(2, 3)", "no larger than the precision"),
         ("x: DateTime(utc)", "`DateTime` takes `tz` or `local`"),
         (
@@ -557,6 +578,7 @@ fn a_default_that_meets_the_condition_is_no_error() {
         "x: String(3) @null @default(null)",
         "x: Int @range(1..5) @null @default(null)",
         "x: String(36) @default(uuid())",
+        "x: String(3) @format(email) @default(\"a@b\")",
         "x: String(26) @pk @generated(ulid)",
         "x: Int @pk @generated(identity) @range(100..200)",
         "x: Int @version @range(1..*)",

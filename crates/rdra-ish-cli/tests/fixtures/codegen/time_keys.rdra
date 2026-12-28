@@ -21,6 +21,18 @@ entity Band "Band" {
   twice: Decimal(4, 2) @derived(pct + pct)
   status: Enum(open, done) @default(open)
 }
+// The condition of the column leaves out the numbers the rows of another entity would have.
+entity Tier "Tier" {
+  rate: Decimal(3, 2) @pk @range(5..9)
+  status: Enum(open, done) @default(open)
+}
+entity Seat "Seat" {
+  mail: String(12) @format(email)
+  day: Date
+  row: Int @range(3..60)
+  @pk(mail, day, row)
+  status: Enum(free, sold) @default(free)
+}
 entity Visit "Visit" {
   id: Int @pk
   status: Enum(asked, booked) @default(asked)
@@ -49,3 +61,12 @@ usecase Ask "Ask for a visit"
 creates(Ask, Visit)
 usecase Book "Book a visit"
 transitions(Book, Visit.status, asked -> booked)
+
+usecase AddTier "Open a tier"
+creates(AddTier, Tier)
+usecase EndTier "End a tier"
+transitions(EndTier, Tier.status, open -> done)
+usecase AddSeat "Offer a seat"
+creates(AddSeat, Seat)
+usecase Sell "Sell a seat"
+transitions(Sell, Seat.status, free -> sold)

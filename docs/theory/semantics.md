@@ -181,7 +181,10 @@ part of the semantics.
 - for a column, its `@default`; else `⊥` under `@null`; else the first declared Enum or
   variation value, `false`, or `0`. On a `{⊥, present}` column, a non-null `@default` or a
   default function (`now()`, `uuid()`) gives `present`. On a number column, a `@default` that
-  is no integer (`9.99`, a date) is schema text and gives the unset value;
+  is no integer (`9.99`, a date) is schema text and gives the unset value. On a number column
+  with a `@range` whose integers from 0 up are `l … h` (`h = ∞` where the range is open), and
+  `l ≤ m`, `l` stands for the `0`; a use case that creates a row and leaves the column at an `l > 0`
+  no `@default` names is the error `StartOutsideRange`;
 - for `Exists`, `absent`;
 - for a run mark, a latch, and a counter: `none`, `false`, and `0`;
 - for a proposition of `drives`, `false`;
@@ -421,10 +424,11 @@ parameter `p`, applied to the pre-state `s`:
 | `.when(C)` on an arm | — | the arm's successor is kept only when the body of `C` holds, read as for `sets … .when` |
 | `chooses(UC, E.c)` | — | one successor per value of `c`'s domain (D2), `null` among them when `c` is `@null`; `c` is no inline Enum, no foreign key column, and a primary key column only where the use case creates the row |
 | `chooses(UC, E.c, v₁, …)` with `.when(Cᵢ)` on values | — | one successor per listed value, a guarded value kept only when its body holds |
+| any line above but a literal `sets`, on a number column `c` whose `@range` holds the integers `l … h` from 0 up, `l ≤ m` | `c[p]` is `⊥` or in `l … h` after the step | — (a literal outside the range is the error `ValueOutsideRange`; a range with no integer in `0 … m` guards nothing, `RangeNotExplored`) |
 | a variable no line of the step writes | — | unchanged |
 
 The effects other than choices apply together to the pre-state. Then every choice forks the
-post-state, and two choices multiply. Arm, value, and copy guards filter the forked
+post-state, and two choices multiply. Arm, value, range, and copy guards filter the forked
 successors. `Post_a(s, p)` is the set of successors of `s` under `(a, p)`. It is empty when
 a pre-state guard fails or every successor is filtered out. A use case leaves one value per
 column. Two unguarded values, a copy beside a value, an addition beside a value, a copy, or

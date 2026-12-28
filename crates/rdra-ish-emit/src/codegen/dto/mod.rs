@@ -5,7 +5,7 @@
 //! The three languages take and refuse the same JSON, save the differences the design lists
 //! under "Limits". What they say of a refusal never holds the value of a marked field.
 
-use rdra_ish_core::model::ValueRange;
+use rdra_ish_core::model::{TextFormat, ValueRange};
 
 mod go;
 mod rust;
@@ -130,6 +130,11 @@ fn wrong_length(field: &DtoField) -> Option<String> {
         (None, Some(max)) => format!("longer than {max} characters"),
         _ => format!("not {words}"),
     })
+}
+
+/// Why text does not spell what `format` asks.
+fn not_spelled(format: TextFormat) -> String {
+    format!("not {}", format.words())
 }
 
 /// Why a number is none that `field` takes.

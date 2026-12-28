@@ -208,6 +208,130 @@ fn an_addition_checks_a_named_ceiling_and_a_subtraction_the_floor() {
     }
 }
 
+/// Every write to a column with a `@range` or a length is held to it, in every language: a value
+/// the caller gives, a sum on the row's own value, and a copy. Such a column has no ceiling.
+#[test]
+fn a_write_outside_a_columns_range_or_length_is_refused() {
+    let src = include_str!("../../../rdra-ish-cli/tests/fixtures/codegen/value_limits.rdra");
+    for (lang, texts) in [
+        (
+            Lang::TypeScript,
+            [
+                "1 <= cartQty && cartQty <= 100",
+                "$compareDecimals(cartPrice, \"0.01\") >= 0",
+                "cartNote === null || (1 <= [...cartNote].length && [...cartNote].length <= 20)",
+                "-1 <= cart.qty && cart.qty <= 98",
+                "2 <= cart.qty && cart.qty <= 101",
+                "1 <= parentCart.qty && parentCart.qty <= 4",
+            ],
+        ),
+        (
+            Lang::Rust,
+            [
+                "(1..=100).contains(&cart_qty)",
+                "cart_price >= ",
+                "cart_note.as_ref().is_none_or(|x| (1..=20).contains(&x.chars().count()))",
+                "(-1..=98).contains(&cart.qty)",
+                "(2..=101).contains(&cart.qty)",
+                "(1..=4).contains(&parent_cart.qty)",
+            ],
+        ),
+        (
+            Lang::Go,
+            [
+                "1 <= cartQty && cartQty <= 100",
+                "compareDecimals(string(cartPrice), \"0.01\") >= 0",
+                "cartNote == nil || (1 <= utf8.RuneCountInString(*cartNote) && utf8.RuneCountInString(*cartNote) <= 20)",
+                "-1 <= cart.Qty && cart.Qty <= 98",
+                "2 <= cart.Qty && cart.Qty <= 101",
+                "1 <= parentCart.Qty && parentCart.Qty <= 4",
+            ],
+        ),
+    ] {
+        let code = generated_from(src, "value_limits.rdra", lang);
+        for text in texts
+            .into_iter()
+            .chain(["Range_Cart_qty", "Length_Cart_note", "Range_Label_copied"])
+        {
+            assert!(code.contains(text), "{lang:?}: no {text:?}");
+        }
+        assert!(!code.contains("Ceiling_"), "{lang:?}");
+    }
+}
+
+/// A function refuses text without the `@format` of its column on its own condition, beside the
+/// length's.
+#[test]
+fn a_write_without_a_columns_format_is_refused() {
+    let src = include_str!("../../../rdra-ish-cli/tests/fixtures/codegen/value_formats.rdra");
+    for (lang, texts) in [
+        (
+            Lang::TypeScript,
+            [
+                "if (!($isEmail(memberEmail))) {",
+                "memberBackup === null || $isEmail(memberBackup.expose())",
+                "$isEmail(parentMember.backup.expose())",
+            ],
+        ),
+        (
+            Lang::Rust,
+            [
+                "if !(self::rdra_is_email(member_email.get())) {",
+                ".is_none_or(|x| self::rdra_is_email(x))",
+                "parent_member.backup.as_ref()",
+            ],
+        ),
+        (
+            Lang::Go,
+            [
+                "if !(isEmailText(string(memberEmail))) {",
+                "memberBackup == nil || isEmailText(memberBackup.Expose())",
+                "isEmailText(parentMember.Backup.Expose())",
+            ],
+        ),
+    ] {
+        let code = generated_from(src, "value_formats.rdra", lang);
+        for text in texts.into_iter().chain([
+            "Length_Member_email",
+            "Format_Member_email",
+            "Format_Notice_sent_to",
+            "Member.email is an email address",
+        ]) {
+            assert!(code.contains(text), "{lang:?}: no {text:?}");
+        }
+    }
+}
+
+/// Each value the traces have a service refuse for a column with a length and a `@format` breaks
+/// one of the two alone, so a service that lost either check fails them.
+#[test]
+fn a_refused_text_breaks_the_length_or_the_format_alone() {
+    let src = include_str!("../../../rdra-ish-cli/tests/fixtures/codegen/value_formats.rdra");
+    let model = model_from(src);
+    let domain = build_with(&model, Some(&CheckRun::DEFAULT), true, &|_| None).expect("builds");
+    let states = conformance::DEFAULT_STATES;
+    let traces = conformance::traces(&model, &domain, &Bounds::STATES, states, &[]).unwrap();
+    let refused: std::collections::BTreeSet<&str> = (traces.text.lines())
+        .filter(|line| line.starts_with("X Rejected AddIs "))
+        .filter_map(|line| line.split(' ').next_back())
+        .collect();
+    let found: Vec<(&str, bool, bool)> = (refused.into_iter())
+        .map(|text| {
+            let format = rdra_ish_core::model::TextFormat::Email.takes(text);
+            (text, (5..=12).contains(&text.len()), format)
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("x@example.com", false, true),
+            ("xx@b", false, true),
+            ("xxxx@", true, false),
+            ("xxxxx", true, false),
+        ]
+    );
+}
+
 /// A number the caller passes for a nullable Int is refused past the column's ceiling, and a
 /// null satisfies no ordering and no `==`, in every language.
 #[test]
@@ -3084,4 +3208,31 @@ sets(Bump, Product.stock == Product.stock + 1)
         !pbt.contains("as_nanos() as u64"),
         "generated Rust PBT default seed should not use lossy `as u64` cast:\n{pbt}"
     );
+}
+
+/// The rows' ids are values of their key's type, in its range, that fit its column.
+#[test]
+fn row_ids_fit_the_type_and_the_range_of_the_key() {
+    let first = |key: &str| {
+        let model = model_from(&format!(
+            "entity E \"E\" {{\n  k: {key} @pk\n  s: Enum(a, b) @default(a)\n}}\nusecase Add \"Add\"\ncreates(Add, E)\n"
+        ));
+        let domain = build_with(&model, Some(&CheckRun::DEFAULT), true, &|_| None).expect("builds");
+        let ids = domain.port.expect("a port").entities[0].ids;
+        assert_eq!(ids.slot(&ids.at(1), 2), Some(1), "{key}");
+        ids.at(0)
+    };
+    for (key, id) in [
+        ("Int", "1"),
+        ("Int @range(20..90)", "20"),
+        ("Decimal(3, 2)", "0.01"),
+        ("Decimal(3, 2) @range(1..9)", "1.00"),
+        ("Decimal(3, 2) @range(5..9)", "5.00"),
+        ("Decimal(10, 2) @range(5..90)", "5"),
+        ("Date", "2100-01-11"),
+        ("DateTime", "2100-01-11T00:00:00Z"),
+        ("String(4..9)", "0001"),
+    ] {
+        assert_eq!(first(key), id, "{key}");
+    }
 }

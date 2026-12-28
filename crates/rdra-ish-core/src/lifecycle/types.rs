@@ -824,6 +824,9 @@ pub enum GuardWhy {
     /// `sets(UC, E.col == E.col - F.amount)` (`+` unless `minus`): the successor's column holds
     /// the sum, which stays in the Int range. `Guard::sum` gives its terms. It reads the bound.
     Sum { minus: bool },
+    /// The successor's column is in its `@range`, or null. Its numbers are the range's own, so
+    /// it reads no bound.
+    Range,
     /// The run mark of the bound row is `step`: `0` on a row step 1 takes (in no run), `i`
     /// on an `Earlier` row step `i + 1` continues.
     Run { step: u8 },

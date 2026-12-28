@@ -14,7 +14,8 @@ use super::go::{from_row, key_of, local};
 use super::ir::{DomainModel, FieldType, InputType, PortArg, PortDecl, PortMethod, Spelling};
 use super::ts_pbt::{
     absent_key, band, composite_entities, created_entity, entity_of, every_column, input_values,
-    key_input, key_parts, list_entity, mark_decl, scalar_values, unsupported, PartValues, Pbt,
+    key_input, key_parts, list_entity, mark_decl, scalar_values, unsupported, Band, PartValues,
+    Pbt,
 };
 use super::{go_port, string_literal, type_ident, writes};
 
@@ -572,7 +573,10 @@ fn print_actions(
                 }
                 PortArg::Choice(a) => {
                     let ty = FieldType::Enum(a.ty.clone());
-                    domains.push(string_list(&values(scalar_values(domain, &ty), false)));
+                    domains.push(string_list(&values(
+                        scalar_values(domain, &ty, &None),
+                        false,
+                    )));
                     keys.push(true);
                     i += 1;
                 }
@@ -610,7 +614,7 @@ fn print_actions(
 fn id_domain(domain: &DomainModel, port: &PortDecl, id_ty: &str, absent: bool) -> String {
     let Some(parts) = key_parts(domain, port, id_ty) else {
         let band = band(domain, port, id_ty);
-        return format!("pbtIds({band}, k, {absent})");
+        return ids_call(&band, absent);
     };
     let none = absent_key(port, &parts)
         .filter(|_| absent)
@@ -620,13 +624,21 @@ fn id_domain(domain: &DomainModel, port: &PortDecl, id_ty: &str, absent: bool) -
     format!("pbtKeys({})", args.join(", "))
 }
 
+fn ids_call(band: &Band, absent: bool) -> String {
+    let suffix = string_literal(band.suffix);
+    format!(
+        "pbtIds({}, {}, k, {suffix}, {absent})",
+        band.before, band.width
+    )
+}
+
 /// The values of one column of a key over several.
 fn part_domain(values: &PartValues) -> String {
     match values {
-        PartValues::Slots(band, spelling) => {
-            let slots = format!("pbtIds({}, k, false)", band + spelling.offset());
-            let spell = match spelling {
-                Spelling::Number => return slots,
+        PartValues::Slots(band) => {
+            let slots = ids_call(band, false);
+            let spell = match band.spelling {
+                Spelling::Digits { .. } => return slots,
                 Spelling::Date => "pbtSpelledDay".to_string(),
                 Spelling::DateTime => "pbtSpelledInstant".to_string(),
                 Spelling::Decimal(scale) => format!("pbtSpelledDecimal({scale})"),
@@ -731,12 +743,12 @@ func pbtOk[T any](v T, err error) T {
 	return v
 }
 
-// pbtIds is the ids of the rows of the entity at band in slots slots, band+1 .., and, with
-// absent, one id no row has.
-func pbtIds(band, slots int, absent bool) []string {
+// pbtIds is the ids of the rows of the entity at band in slots slots, band+1 .. in width digits
+// at least with suffix behind, and, with absent, one id no row has.
+func pbtIds(band, width, slots int, suffix string, absent bool) []string {
 	out := make([]string, 0, slots+1)
 	for i := 1; i <= slots; i++ {
-		out = append(out, strconv.Itoa(band+i))
+		out = append(out, fmt.Sprintf("%0*d", width, band+i)+suffix)
 	}
 	if absent {
 		out = append(out, strconv.Itoa(pbtAbsent))

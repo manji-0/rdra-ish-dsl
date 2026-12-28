@@ -35,7 +35,7 @@ literal over `Ident` on a tie, the only tie there is (the reading `tests/lexer_t
 | Comment | `//[^\n]*`, and `/*` up to and including the first `*/` (`token.rs::block_comment`) |
 | Keywords | `module`, `import`, `as`, the 25 kind words (`actor` … `condition`), `property`, `and`, `or`, `not`, `now` |
 | Type words | `Int`, `String`, `Money`, `DateTime`, `Date`, `Bool`, `Decimal`, `Enum` |
-| Annotations | `@pk`, `@unique`, `@index`, `@check`, `@range`, `@null`, `@default`, `@label`, `@soft_delete`, `@history`, `@tenant`, `@personal`, `@secret`, `@derived`, `@end`, `@generated`, `@on_update`, `@version`, `@per` |
+| Annotations | `@pk`, `@unique`, `@index`, `@check`, `@range`, `@format`, `@null`, `@default`, `@label`, `@soft_delete`, `@history`, `@tenant`, `@personal`, `@secret`, `@derived`, `@end`, `@generated`, `@on_update`, `@version`, `@per` |
 | Punctuation | `{` `}` `(` `)` `,` `::` `:` `..` `.` `*` `+` `-` `->` `<=` `>=` `==` `!=` `<` `>` `\/` `/\` `~` |
 | Identifier | `[A-Za-z_][A-Za-z0-9_]*`, unless it is a keyword or a type word |
 | String | `"[^"]*"`: no escapes, may span lines, the quotes are not part of its value |
@@ -87,6 +87,7 @@ typearg      ← INT (".." (INT / "*"))? / IDENT
 annotation   ← ("@pk" / "@unique" / "@index") ("(" sep(IDENT, ",") ")")?        annotation
                / ("@check" / "@derived") "(" (STRING / colexpr) ")"
                / "@range" "(" bound ".." bound ")"
+               / "@format" "(" IDENT ")"
                / "@null" / "@soft_delete" / "@history" / "@tenant" / "@version"
                / "@personal" / "@secret"
                / "@default" "(" (call / STRING / IDENT / INT) ")"

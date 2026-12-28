@@ -377,7 +377,7 @@ pub enum RdraError {
     },
 
     #[error("column '{col}' of '{entity}': `{written}` {reason}")]
-    InvalidColumnRange {
+    InvalidColumnCondition {
         entity: String,
         col: String,
         written: String,
@@ -390,6 +390,22 @@ pub enum RdraError {
         col: String,
         value: String,
         condition: String,
+    },
+
+    #[error("ValueOutsideRange: {usecase} sets {column} to {value}, outside its `{range}`")]
+    ValueOutsideRange {
+        usecase: String,
+        column: String,
+        value: i64,
+        range: String,
+    },
+
+    #[error("CopyOutsideCondition: {usecase} sets {target} to the value of {copied}, and no value meets both conditions")]
+    CopyOutsideCondition {
+        usecase: String,
+        /// The column with its conditions, `B.v (String(3..9))`, as `copied` is.
+        target: String,
+        copied: String,
     },
 
     #[error("column '{col}' of '{entity}': `{written}` {reason}")]

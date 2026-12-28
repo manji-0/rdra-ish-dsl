@@ -29,11 +29,12 @@ use rdra_ish_core::SemanticModel;
 
 use super::actions::reads_a_mark;
 use super::ir::{
-    AddedRow, Amount, Arg, ArgCheck, CallerDecl, CapabilityDecl, Ceiling, ContractDecl,
-    DomainModel, EntryDecl, Expr, Field, FieldType, FnDecl, FnInput, InputType, OutKind, PortArg,
-    PortDecl, PortEntity, PortEvent, PortInput, PortMethod, PortRun, RowIds, Scalar, Spelling,
-    Track,
+    AddedRow, Addend, Amount, Arg, ArgCheck, Assigned, CallerDecl, CapabilityDecl, Ceiling,
+    ContractDecl, DomainModel, EntryDecl, Expr, Field, FieldType, FnDecl, FnInput, InputType,
+    Limit, OutKind, PortArg, PortDecl, PortEntity, PortEvent, PortInput, PortMethod, PortRun,
+    RowIds, Scalar, Spelling, Track,
 };
+use super::limit::LARGEST_INT;
 use super::snake;
 use super::{type_ident, CodegenError, Names};
 use eval::{column_var, enum_name, matching, Given, Rows};
@@ -133,20 +134,32 @@ pub(super) fn port(
             .map(|x| model.use_cases[x.origin].id.clone())
             .collect();
         let first = port.entities.len() * ID_BAND + 1;
-        let ids = match written_id(domain, entity, &key) {
-            Ok(Some(n)) => RowIds::Written(n),
+        let (ids, part_ids) = match written_id(domain, entity, &key) {
+            Ok(Some(n)) => (RowIds::Written(n), vec![RowIds::Written(n)]),
             _ => {
-                let spelling = (key.column())
-                    .and_then(|c| Spelling::of(id.repr, &c.detail, first as i64))
-                    .unwrap_or(Spelling::Number);
-                match key.column() {
+                let own = |f: &&Field| {
+                    !model.foreign_keys().any(|(_, fk)| {
+                        model.entities[fk.child].id == *entity
+                            && fk.columns.iter().any(|(c, _)| *c == f.wire)
+                    })
+                };
+                let parts: Vec<RowIds> = (key.parts.iter())
+                    .map(|f| {
+                        let limit = Some(f).filter(own).and_then(|f| f.limit.as_ref());
+                        RowIds::within(first as i64, domain.scalar(&f.ty), &f.detail, limit)
+                    })
+                    .collect();
+                // An absent id is past the values of every part.
+                let ids = parts.iter().copied().max_by_key(|ids| ids.first());
+                let ids = ids.unwrap_or(RowIds::From(first as i64, Spelling::NUMBER));
+                match (ids, key.column()) {
                     // The time the state holds names the row.
-                    Some(c)
+                    (RowIds::From(n, spelling), Some(c))
                         if is_time(domain, &c.ty) && column_var(ts, entity, &c.wire).is_some() =>
                     {
-                        RowIds::Tracked(first as i64, spelling)
+                        (RowIds::Tracked(n, spelling), parts)
                     }
-                    _ => RowIds::From(first as i64, spelling),
+                    _ => (ids, parts),
                 }
             }
         };
@@ -159,6 +172,7 @@ pub(super) fn port(
             tracked,
             key_given_in,
             ids,
+            part_ids,
         });
     }
     let mut counted = BTreeSet::new();
@@ -288,6 +302,7 @@ pub(super) fn port(
                         known.marks.extend(&input.marks);
                         known.marks.sort_unstable();
                         known.marks.dedup();
+                        known.limit = both(known.limit.take(), input.limit.as_ref());
                     }
                     None => inputs.push(PortInput {
                         name: input.name.clone(),
@@ -296,6 +311,7 @@ pub(super) fn port(
                         wrapped: input.wrapped,
                         marks: input.marks.clone(),
                         clock,
+                        limit: input.limit.clone(),
                     }),
                 }
             }
@@ -342,6 +358,7 @@ pub(super) fn port(
         });
     }
     port.contracts = contracts(domain, &port.methods, names)?;
+    narrow_limits(domain, &mut port);
     Ok(port)
 }
 
@@ -1173,9 +1190,10 @@ fn traces_at(
     // Nor does a create take a key its caller gives and a row has: once per action, in the first
     // state it runs from but for that row.
     let mut untaken: Vec<&PortMethod> = port.methods.iter().collect();
-    // Nor does a sum take an amount past the range from its caller (`sum_misses`): once per
-    // action, in the first state it runs from.
-    let mut unsummed = untaken.clone();
+    // Nor does a function take from its caller a value outside a column's limit, or an amount that
+    // brings a sum past its range (`value_misses`): once per action, in the first state it runs
+    // from.
+    let mut unheld = untaken.clone();
     let mut looked: HashSet<State> = HashSet::new();
     // The first states a call reached and another left, for the traces seeded there.
     let mut seedable: Vec<(State, ActId, Box<[u8]>, State)> = Vec::new();
@@ -1219,13 +1237,13 @@ fn traces_at(
                 writer.refuse(refused, &state);
             }
         }
-        let looking = !(unmissed.is_empty() && untaken.is_empty() && unsummed.is_empty());
+        let looking = !(unmissed.is_empty() && untaken.is_empty() && unheld.is_empty());
         if let Some(state) = here.as_ref().filter(|_| looking) {
             if looked.insert(state.clone()) {
                 let missed = cx.near_misses(port, &mut unmissed, state, absent_id);
                 let taken = cx.taken_keys(&mut untaken, state);
-                let summed = cx.sum_misses(&mut unsummed, state);
-                for refused in missed.into_iter().chain(taken).chain(summed) {
+                let held = cx.value_misses(&mut unheld, state);
+                for refused in missed.into_iter().chain(taken).chain(held) {
                     writer.refuse(refused, state);
                 }
             }
@@ -1310,25 +1328,24 @@ fn joined(args: &[String]) -> String {
 /// names a row that does not exist.
 pub(super) const ID_BAND: usize = 100;
 
-/// How the traces spell the number of a row in `field`, a column of a key over several, of an entity
-/// whose rows have the numbers from `first` on; `None` for a column that takes no number.
-pub(super) fn part_spelling(field: &Field, first: i64) -> Option<Spelling> {
-    match field.ty {
-        FieldType::Scalar(ty) => Spelling::of(ty, &field.detail, first),
-        _ => None,
-    }
+/// Whether the traces number `field`, a column of a key over several that the system does not track.
+pub(super) fn is_numbered(field: &Field) -> bool {
+    matches!(field.ty, FieldType::Scalar(ty) if ty != Scalar::Bool)
 }
 
-/// The number of an id no row of the traces has: past the last entity's band.
+/// The number of an id no row of the traces has: past every entity's band.
 pub(super) fn absent_number(port: &PortDecl) -> i64 {
-    (port.entities.len() * ID_BAND + 1) as i64
+    let band = ID_BAND as i64;
+    let past = |e: &PortEntity| e.ids.first().saturating_add(band);
+    let last = port.entities.iter().map(past).max().unwrap_or(0);
+    last.max(port.entities.len() as i64 * band + 1)
 }
 
 /// The ids the traces give the rows of `entity`, in every id type the harness parses.
 fn row_ids(domain: &DomainModel, entity: &str) -> RowIds {
     (domain.port.iter().flat_map(|p| &p.entities))
         .find(|x| x.entity == entity)
-        .map_or(RowIds::From(1, Spelling::Number), |x| x.ids)
+        .map_or(RowIds::From(1, Spelling::NUMBER), |x| x.ids)
 }
 
 /// The text of the id of the first row of the entity whose id type is `ty`.
@@ -1339,7 +1356,7 @@ fn first_id(domain: &DomainModel, ty: &str) -> String {
         .and_then(|p| p.entities.iter().find(|x| x.key.ty == ty))
         .map(|x| x.entity.clone())
         .unwrap_or_default();
-    row_ids(domain, &entity).text(0)
+    row_ids(domain, &entity).at(0)
 }
 
 struct Cx<'a> {
@@ -1474,9 +1491,8 @@ impl<'a> Cx<'a> {
         }
         let tracked =
             owner.is_some() || column_var(self.ts, &self.ts.entity(e).id, &field.wire).is_some();
-        let ids = self.ids[e.index()];
-        match part_spelling(field, ids.first()) {
-            Some(spelling) if !tracked => spelling.text(ids.at(slot)),
+        match field.ty {
+            _ if !tracked && is_numbered(field) => self.ids_in(e, field).at(slot),
             _ => self.concrete_rec(e, slot, field, false, state, seen),
         }
     }
@@ -1486,9 +1502,15 @@ impl<'a> Cx<'a> {
     fn absent_part(&self, e: EntId, field: &Field, absent: i64) -> Option<String> {
         if let FieldType::Id(ty) = &field.ty {
             let entity = &(self.domain.ids.iter()).find(|i| i.name == *ty)?.entity;
-            return Some(row_ids(self.domain, entity).spelling().text(absent));
+            return Some(row_ids(self.domain, entity).spelling().absent(absent));
         }
-        Some(part_spelling(field, self.ids[e.index()].first())?.text(absent))
+        is_numbered(field).then(|| self.ids_in(e, field).spelling().absent(absent))
+    }
+
+    /// The values the traces give `field`, a column of the key of entity `e`.
+    fn ids_in(&self, e: EntId, field: &Field) -> RowIds {
+        let port = self.port_entity(&self.ts.entity(e).id);
+        port.map_or(self.ids[e.index()], |p| p.ids_in(&field.wire))
     }
 
     /// The text of an id no row of entity `e` has, `absent` being a number none has.
@@ -1504,14 +1526,14 @@ impl<'a> Cx<'a> {
                 })
                 .collect::<Vec<_>>()
                 .join(","),
-            _ => self.ids[e.index()].spelling().text(absent),
+            _ => self.ids[e.index()].spelling().absent(absent),
         }
     }
 
     /// The text of the id of entity `e`'s row at `slot`.
     fn id(&self, e: EntId, slot: usize) -> String {
         match self.rename.get(e.index()) {
-            None => self.ids[e.index()].text(slot),
+            None => self.ids[e.index()].at(slot),
             Some(names) => names
                 .get(slot)
                 .cloned()
@@ -1661,7 +1683,7 @@ impl<'a> Cx<'a> {
                     .iter()
                     .position(|p| self.ts.entity(p.entity).id == field.entity)
                     .map_or_else(
-                        || row_ids(self.domain, &field.entity).text(0),
+                        || row_ids(self.domain, &field.entity).at(0),
                         |p| key(act.params[p].entity, usize::from(params[p])),
                     )
             })
@@ -1817,7 +1839,7 @@ impl<'a> Cx<'a> {
                 Domain::Int => v.0.to_string(),
                 Domain::NullableInt => (v.0 - 1).to_string(),
                 Domain::Nullable if v == Value::NULL => "~".to_string(),
-                _ => default_value(self.domain, &field.ty),
+                _ => self.default_of(entity, field),
             };
         }
         if let Some(var) = owner_var(self.model, ts, e, &field.wire) {
@@ -1832,8 +1854,16 @@ impl<'a> Cx<'a> {
         if nullable {
             "~".to_string()
         } else {
-            default_value(self.domain, &field.ty)
+            self.default_of(entity, field)
         }
+    }
+
+    /// [`default_value`] of the column `field` of `entity`, in what the column takes.
+    fn default_of(&self, entity: &str, field: &Field) -> String {
+        let port = self.port_entity(entity);
+        let column = port.and_then(|p| p.columns.iter().find(|c| c.wire == field.wire));
+        let text = default_value(self.domain, &field.ty);
+        fit(&column.unwrap_or(field).limit, &field.ty, text, 0)
     }
 
     /// The rows of a state, every column of each row type in order. A value the model does
@@ -1870,7 +1900,7 @@ impl<'a> Cx<'a> {
                     } else {
                         let v = self.concrete(e, slot, field, field.nullable && !required, state);
                         let v = if v == "~" && required {
-                            default_value(self.domain, &field.ty)
+                            self.default_of(&p.entity, field)
                         } else {
                             v
                         };
@@ -1883,7 +1913,7 @@ impl<'a> Cx<'a> {
                         if fuzz == 0 || value_tracked {
                             v
                         } else if v != "~" || (fuzz % 2 == 1 && !null_tracked) {
-                            fuzzed(self.domain, &field.ty, fuzz)
+                            fuzzed(self.domain, &field.ty, &field.limit, fuzz)
                         } else {
                             v
                         }
@@ -1980,8 +2010,41 @@ impl<'a> Cx<'a> {
         lines
     }
 
-    /// Whether a `Room` guard of `action` fails on the rows `params` binds in `state`, on a
-    /// column whose ceiling `[code.ceilings]` raises past the checked top.
+    /// The columns, as `Entity.column`, that the code lets go below 0, and past the top of the
+    /// Int range the model was checked at: by a `@range`, or a ceiling `[code.ceilings]` raises.
+    fn past_checked(&self) -> (Vec<String>, Vec<String>) {
+        let top = i64::from(self.ts.bounds.int_max);
+        let raised = (self.domain.ceilings().into_iter())
+            .filter(|c| c.value() > c.top)
+            .map(|c| c.key())
+            .chain(self.domain.ranges_where(|(_, max)| max > top))
+            .collect();
+        (self.domain.ranges_where(|(min, _)| min < 0), raised)
+    }
+
+    /// The column a store in the state `lines` holds a number in that the model was not checked
+    /// at, and that the code lets it hold: `Entity.column at -1`.
+    fn number_past_checked(&self, port: &PortDecl, lines: &[String]) -> Option<String> {
+        let (lowered, raised) = self.past_checked();
+        lines.iter().find_map(|line| {
+            let mut words = line.split(' ');
+            let entity = words.next()?;
+            let p = port.entities.iter().find(|p| p.entity == entity)?;
+            words.find_map(|word| {
+                let (name, value) = word.split_once('=')?;
+                let n: i64 = value.parse().ok()?;
+                let (field, _) = p.tracked.iter().find(|(f, _)| f.wire == name)?;
+                let key = format!("{entity}.{}", field.wire);
+                let past = (n < 0 && lowered.contains(&key))
+                    || (n > i64::from(self.ts.bounds.int_max) && raised.contains(&key));
+                past.then(|| format!("{key} at {n}"))
+            })
+        })
+    }
+
+    /// Whether a guard of `action` that keeps a sum in the checked range `0..=int_max` fails on
+    /// the rows `params` binds in `state`, on a column that goes further there: its ceiling by
+    /// `[code.ceilings]`, or its own `@range`, past the top or below 0.
     fn past_raised_ceiling(
         &self,
         action: &rdra_ish_core::lifecycle::Action,
@@ -1990,15 +2053,17 @@ impl<'a> Cx<'a> {
     ) -> bool {
         use rdra_ish_core::lifecycle::{At, CmpOp, GuardWhy, Pred, Term};
         let ts = self.ts;
-        let raised: Vec<String> = (self.domain.ceilings().into_iter())
-            .filter(|c| c.value() > c.top)
-            .map(|c| c.key())
-            .collect();
-        if raised.is_empty() {
+        let (lowered, raised) = self.past_checked();
+        if raised.is_empty() && lowered.is_empty() {
             return false;
         }
         (action.guards.iter())
-            .filter(|g| matches!(g.why, GuardWhy::Room | GuardWhy::Sum { minus: false }))
+            .filter(|g| {
+                matches!(
+                    g.why,
+                    GuardWhy::Room | GuardWhy::Floor | GuardWhy::Sum { .. }
+                )
+            })
             .any(|g| match &g.pred {
                 Pred::Or(_) => g.sum().is_some_and(|sum| {
                     let read = |t: &Term| match t {
@@ -2018,26 +2083,37 @@ impl<'a> Cx<'a> {
                     let VarKind::Column { entity, column, .. } = &ts.var(var).kind else {
                         return false;
                     };
-                    let past = (read(&sum.before).zip(read(&sum.amount)))
-                        .is_some_and(|(own, by)| own + by > i64::from(ts.bounds.int_max));
-                    past && raised.contains(&format!("{}.{column}", ts.entity(*entity).id))
+                    let minus = g.why == GuardWhy::Sum { minus: true };
+                    let past =
+                        (read(&sum.before).zip(read(&sum.amount))).is_some_and(|(own, by)| {
+                            match minus {
+                                true => own < by,
+                                false => own + by > i64::from(ts.bounds.int_max),
+                            }
+                        });
+                    let further = if minus { &lowered } else { &raised };
+                    past && further.contains(&format!("{}.{column}", ts.entity(*entity).id))
                 }),
                 Pred::Cmp(
                     Term::Slot {
                         var,
                         at: At::Param(p),
                     },
-                    CmpOp::Le,
-                    Term::Int(top),
+                    op @ (CmpOp::Le | CmpOp::Ge),
+                    Term::Int(end),
                 ) => {
                     let VarKind::Column { entity, column, .. } = &ts.var(*var).kind else {
                         return false;
                     };
                     let key = format!("{}.{column}", ts.entity(*entity).id);
                     let slot = usize::from(params[usize::from(*p)]);
-                    raised.contains(&key)
-                        && (ts.var(*var).domain.number(state.get(ts, *var, slot)))
-                            .is_some_and(|n| n > *top)
+                    let Some(n) = ts.var(*var).domain.number(state.get(ts, *var, slot)) else {
+                        return false;
+                    };
+                    match op {
+                        CmpOp::Ge => n < *end && lowered.contains(&key),
+                        _ => n > *end && raised.contains(&key),
+                    }
                 }
                 _ => false,
             })
@@ -2352,12 +2428,13 @@ impl<'a> Cx<'a> {
         out
     }
 
-    /// The calls whose amount takes a column out of its range where the caller gives the amount
-    /// (`sets(UC, E.col == E.col - New.amount)`): one more than the row holds, or than its
-    /// ceiling leaves, refused with `Rejected`. The model picks the amount, so it counts the
-    /// call as one that runs. One per action still in `methods` and per such sum; an action
+    /// The calls that give a value the function refuses with `Rejected`: one just outside each
+    /// end of a column's limit, and, where the caller gives the amount of a sum
+    /// (`sets(UC, E.col == E.col - New.amount)`), one more than the row holds, or than its
+    /// ceiling leaves. The model picks both, so it counts the
+    /// call as one that runs. Some per action still in `methods`; an action
     /// tried here leaves it, and so does one that has none to try in any state.
-    fn sum_misses(&self, methods: &mut Vec<&PortMethod>, state: &StateSlice) -> Vec<Refused> {
+    fn value_misses(&self, methods: &mut Vec<&PortMethod>, state: &StateSlice) -> Vec<Refused> {
         let ts = self.ts;
         let mut out = Vec::new();
         methods.retain(|m| {
@@ -2367,7 +2444,10 @@ impl<'a> Cx<'a> {
             let fns: Vec<&FnDecl> = (self.domain.fns.iter())
                 .filter(|f| f.action == m.action)
                 .collect();
-            let given = |f: &FnDecl| f.conditions.iter().any(|c| given_amount(&c.expr).is_some());
+            let given = |f: &FnDecl| {
+                (f.conditions.iter())
+                    .any(|c| given_amount(&c.expr).is_some() || given_value(&c.expr).is_some())
+            };
             if !fns.iter().any(|f| given(f))
                 || (fns.iter()).any(|f| !f.marks_in.is_empty() || f.event_in.is_some())
             {
@@ -2396,7 +2476,7 @@ impl<'a> Cx<'a> {
                         slot
                     })
                     .collect();
-                let refused = self.sum_misses_at(m, &fns, action, &params, state);
+                let refused = self.value_misses_at(m, &fns, action, &params, state);
                 if !refused.is_empty() {
                     out.extend(refused);
                     return false;
@@ -2407,9 +2487,9 @@ impl<'a> Cx<'a> {
         out
     }
 
-    /// [`Self::sum_misses`] of `m` at `params`: none where the call is refused whatever the
+    /// [`Self::value_misses`] of `m` at `params`: none where the call is refused whatever the
     /// amount, or where the rows leave more than one function.
-    fn sum_misses_at(
+    fn value_misses_at(
         &self,
         m: &PortMethod,
         fns: &[&FnDecl],
@@ -2424,29 +2504,89 @@ impl<'a> Cx<'a> {
         };
         let key = |e: EntId, slot: usize| self.key(e, slot, state);
         let args = self.refused_args(m, first, action, params, &key, Some(state));
-        (f.conditions.iter())
-            .filter_map(|c| {
-                let (row, field, input, ceiling) = given_amount(&c.expr)?;
-                let p = f.rows[row].param?;
-                let var = column_var(ts, &ts.entity(action.params[p].entity).id, &field.wire)?;
-                let own = state.get(ts, var, usize::from(params[p]));
-                let own = ts.var(var).domain.number(own)?;
-                let over = match ceiling {
-                    None => own + 1,
-                    Some(c) => c.value().checked_sub(own)?.checked_add(1)?,
-                };
-                let name = &f.inputs[input].name;
-                let at = m.inputs.iter().position(|i| i.name == *name)?;
+        let mut out = self.limit_misses(m, f, action, params, state, &args);
+        out.extend((f.conditions.iter()).filter_map(|c| {
+            let sum = given_amount(&c.expr)?;
+            let p = f.rows[sum.row].param?;
+            let var = column_var(ts, &ts.entity(action.params[p].entity).id, &sum.field.wire)?;
+            let own = state.get(ts, var, usize::from(params[p]));
+            let own = ts.var(var).domain.number(own)?;
+            let over = sum.past(own)?;
+            let name = &f.inputs[sum.input].name;
+            let at = m.inputs.iter().position(|i| i.name == *name)?;
+            let mut args = args.clone();
+            args[f.rows.len() + at] = over.to_string();
+            Some(Refused {
+                kind: "Rejected",
+                conditions: vec![c.id.clone()],
+                action: m.action.clone(),
+                args,
+            })
+        }));
+        out
+    }
+
+    /// The calls of `f` at `params` that give one input a value just outside the limit of a
+    /// column it is written to, and every other one a value no condition refuses. `args` are
+    /// [`Self::refused_args`].
+    fn limit_misses(
+        &self,
+        m: &PortMethod,
+        f: &FnDecl,
+        action: &rdra_ish_core::lifecycle::Action,
+        params: &[u8],
+        state: &StateSlice,
+        args: &[String],
+    ) -> Vec<Refused> {
+        let limited = |i: usize| {
+            (f.conditions.iter()).filter_map(move |c| {
+                let (input, ty, column) = given_value(&c.expr)?;
+                (input == i).then_some((ty, &column.limit, &c.id))
+            })
+        };
+        if (0..f.inputs.len()).all(|i| limited(i).next().is_none()) {
+            return Vec::new();
+        }
+        let Some(passing) = self.passing_inputs(f, action, params, state) else {
+            return Vec::new();
+        };
+        let at = |i: usize| {
+            let k = m.inputs.iter().position(|x| x.name == f.inputs[i].name)?;
+            Some(args.len() - m.choices.len() - m.inputs.len() + k)
+        };
+        let mut args = args.to_vec();
+        for (i, value) in passing {
+            if let (Some(at), InputType::Value(ty)) = (at(i), &f.inputs[i].ty) {
+                args[at] = given_text(self.domain, ty, &value);
+            }
+        }
+        let mut out = Vec::new();
+        for (i, input) in f.inputs.iter().enumerate() {
+            let Some(at) = at(i) else {
+                continue;
+            };
+            let mut tried = BTreeSet::new();
+            for (ty, limit, _) in limited(i) {
+                let all = input.limit.as_ref();
+                let limit = all.map_or_else(|| limit.clone(), |all| limit.within(all));
+                tried.extend(limit.misses(&FieldType::Scalar(ty)));
+            }
+            for value in tried {
+                let conditions = limited(i)
+                    .filter(|(_, limit, _)| !limit.takes(&value))
+                    .map(|(.., id)| id.clone())
+                    .collect();
                 let mut args = args.clone();
-                args[f.rows.len() + at] = over.to_string();
-                Some(Refused {
+                args[at] = value;
+                out.push(Refused {
                     kind: "Rejected",
-                    conditions: vec![c.id.clone()],
+                    conditions,
                     action: m.action.clone(),
                     args,
-                })
-            })
-            .collect()
+                });
+            }
+        }
+        out
     }
 
     /// The function a call of `m` at `params` with the choices of [`Self::refused_choice`] runs,
@@ -2512,9 +2652,21 @@ impl<'a> Cx<'a> {
             }
             FieldType::Scalar(
                 Scalar::Int | Scalar::Money | Scalar::Decimal | Scalar::Date | Scalar::DateTime,
-            ) => (0..=i64::from(self.ts.bounds.int_max))
-                .map(Given::Number)
-                .collect(),
+            ) => {
+                let taken = |n: &i64| {
+                    (input.limit.as_ref()).is_none_or(|limit| limit.takes(&n.to_string()))
+                };
+                let numbers: Vec<Given> = (0..=i64::from(self.ts.bounds.int_max))
+                    .filter(taken)
+                    .map(Given::Number)
+                    .collect();
+                if numbers.is_empty() {
+                    let text = default_value(self.domain, ty);
+                    vec![Given::Text(fit(&input.limit, ty, text, 0))]
+                } else {
+                    numbers
+                }
+            }
             FieldType::Scalar(Scalar::Bool) => [false, true].map(Given::Bool).to_vec(),
             FieldType::Enum(name) => (self.domain.enums.iter())
                 .find(|e| e.name == *name)?
@@ -2523,7 +2675,8 @@ impl<'a> Cx<'a> {
                 .map(|v| Given::Text(v.wire.clone()))
                 .collect(),
             FieldType::Scalar(Scalar::String) | FieldType::Id(_) => {
-                vec![Given::Text(default_value(self.domain, ty))]
+                let text = default_value(self.domain, ty);
+                vec![Given::Text(fit(&input.limit, ty, text, 0))]
             }
         };
         Some(null.into_iter().chain(values).collect())
@@ -2622,16 +2775,20 @@ impl<'a> Cx<'a> {
             };
             let e = action.params[o.param].entity;
             let port = self.port_entity(&self.ts.entity(e).id)?;
+            let slot = usize::from(params[o.param]);
             fields
                 .iter()
-                .any(|(target, assigned)| {
+                .find(|(target, assigned)| {
                     port.key.has(&target.wire)
                         && !self.key_is_value(e, port)
                         && (port.key.column().is_some()
                             || matches!(target.ty, FieldType::Scalar(Scalar::Int | Scalar::String)))
                         && matches!(assigned, super::ir::Assigned::Input { input: k, .. } if *k == i)
                 })
-                .then(|| self.id(e, usize::from(params[o.param])))
+                .map(|(target, _)| match port.key.column() {
+                    Some(_) => self.id(e, slot),
+                    None => port.ids_in(&target.wire).at(slot),
+                })
         })
     }
 
@@ -2767,15 +2924,79 @@ fn given_text(domain: &DomainModel, ty: &FieldType, value: &Given) -> String {
     }
 }
 
-/// The row, the field, the input and the ceiling of a sum whose amount the caller gives.
-fn given_amount(expr: &Expr) -> Option<(usize, &Field, usize, Option<&Ceiling>)> {
+/// A sum whose amount the caller gives.
+struct GivenAmount<'e> {
+    row: usize,
+    field: &'e Field,
+    input: usize,
+    /// Whether the step takes the amount from the field.
+    minus: bool,
+    /// The end of the column's range the sum goes toward.
+    end: i64,
+}
+
+impl GivenAmount<'_> {
+    /// The least amount that takes a field that holds `own` past the end; `None` for one that
+    /// not every language holds.
+    fn past(&self, own: i64) -> Option<i64> {
+        let left = if self.minus {
+            own.checked_sub(self.end)?
+        } else {
+            self.end.checked_sub(own)?
+        };
+        Some(left.checked_add(1)?).filter(|n| *n <= LARGEST_INT)
+    }
+}
+
+/// The input the condition `expr` holds to a column's limit, with its type and the column.
+fn given_value(expr: &Expr) -> Option<(usize, Scalar, &super::limit::ColumnLimit)> {
+    match expr {
+        Expr::Takes {
+            value: super::ir::Operand::Input { input, .. },
+            ty,
+            column,
+            ..
+        } => Some((*input, *ty, column)),
+        _ => None,
+    }
+}
+
+/// The sum of the condition `expr` whose amount the caller gives.
+fn given_amount(expr: &Expr) -> Option<GivenAmount<'_>> {
     match expr {
         Expr::Amount {
             row,
             field,
             amount: Amount::Input(input),
             ceiling,
-        } => Some((*row, field, *input, ceiling.as_ref())),
+            ..
+        } => Some(GivenAmount {
+            row: *row,
+            field,
+            input: *input,
+            minus: ceiling.is_none(),
+            end: ceiling.as_ref().map_or(0, Ceiling::value),
+        }),
+        Expr::SumTaken {
+            row,
+            field,
+            add:
+                Addend::Amount {
+                    amount: Amount::Input(input),
+                    minus,
+                    ..
+                },
+            column,
+        } => {
+            let (min, max) = column.limit.ints();
+            Some(GivenAmount {
+                row: *row,
+                field,
+                input: *input,
+                minus: *minus,
+                end: if *minus { min } else { max },
+            })
+        }
         _ => None,
     }
 }
@@ -2805,7 +3026,7 @@ pub struct Untried {
     /// A method with more bindings in a state than the traces try.
     pub capped: usize,
     /// A call the model refuses only past the top of its Int range, on a column whose ceiling
-    /// `[code.ceilings]` raises: the code runs it, so it is no refusal to try, and `total`
+    /// `[code.ceilings]` raises, or whose `@range` goes on: the code runs it, so it is no refusal to try, and `total`
     /// leaves it out.
     pub past_ceiling: usize,
 }
@@ -2824,7 +3045,77 @@ fn default_input(domain: &DomainModel, input: &PortInput) -> String {
     if input.nullable {
         "~".to_string()
     } else {
-        default_value(domain, &input.ty)
+        fit(&input.limit, &input.ty, default_value(domain, &input.ty), 0)
+    }
+}
+
+/// `text`, the `k`-th sample of a value of type `ty`, or another where `limit` leaves it out.
+fn fit(limit: &Option<Limit>, ty: &FieldType, text: String, k: usize) -> String {
+    match limit {
+        Some(limit) => limit.fit(ty, text, k),
+        None => text,
+    }
+}
+
+/// What meets both limits; `None` where neither column has one.
+fn both(a: Option<Limit>, b: Option<&Limit>) -> Option<Limit> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(a.and(b)),
+        (a, b) => a.or_else(|| b.cloned()),
+    }
+}
+
+/// Narrows the limit of each column of the port to what every column a use case copies it to
+/// takes, and every column written with the same input: the rows and the inputs of the tests
+/// then hold values each call may write.
+fn narrow_limits(domain: &DomainModel, port: &mut PortDecl) {
+    let entity_of = |port: &PortDecl, ty: &str| {
+        (port.entities.iter()).position(|e| super::ts_pbt::is_type_of(domain, e, ty))
+    };
+    // A copy of a copy takes a pass each.
+    for _ in 0..port.entities.len() {
+        let mut narrowed = false;
+        for f in &domain.fns {
+            for o in &f.outputs {
+                let OutKind::Row { ty, fields, .. } = &o.kind else {
+                    continue;
+                };
+                let Some(to) = entity_of(port, ty) else {
+                    continue;
+                };
+                for (target, assigned) in fields {
+                    let (e, wire, limit) = match assigned {
+                        Assigned::Input { input, .. } => {
+                            (Some(to), &target.wire, f.inputs[*input].limit.clone())
+                        }
+                        Assigned::From { row, field, .. } => {
+                            let from =
+                                (port.entities.iter()).position(|e| e.entity == f.row(*row).entity);
+                            let limit = (port.entities[to].columns.iter())
+                                .find(|c| c.wire == target.wire)
+                                .and_then(|c| c.limit.clone());
+                            (from, &field.wire, limit)
+                        }
+                        _ => continue,
+                    };
+                    let (Some(e), Some(limit)) = (e, limit) else {
+                        continue;
+                    };
+                    let column = port.entities[e]
+                        .columns
+                        .iter_mut()
+                        .find(|c| c.wire == *wire);
+                    if let Some(column) = column {
+                        let next = both(column.limit.clone(), Some(&limit));
+                        narrowed |= next != column.limit;
+                        column.limit = next;
+                    }
+                }
+            }
+        }
+        if !narrowed {
+            break;
+        }
     }
 }
 
@@ -2859,9 +3150,14 @@ fn slot8(s: usize) -> u8 {
     u8::try_from(s).expect("an entity has at most 255 slots")
 }
 
-pub(super) fn fuzzed(domain: &DomainModel, ty: &FieldType, k: usize) -> String {
+pub(super) fn fuzzed(
+    domain: &DomainModel,
+    ty: &FieldType,
+    limit: &Option<Limit>,
+    k: usize,
+) -> String {
     let day = 1 + k % 28;
-    match ty {
+    let text = match ty {
         FieldType::Scalar(Scalar::Int | Scalar::Money | Scalar::Decimal) => k.to_string(),
         FieldType::Scalar(Scalar::Bool) => (k % 2 == 1).to_string(),
         FieldType::Scalar(Scalar::String) => format!("s{k}"),
@@ -2875,7 +3171,8 @@ pub(super) fn fuzzed(domain: &DomainModel, ty: &FieldType, k: usize) -> String {
             .map(|e| e.values[k % e.values.len()].wire.clone())
             .unwrap_or_default(),
         FieldType::Id(ty) => first_id(domain, ty),
-    }
+    };
+    fit(limit, ty, text, k)
 }
 
 /// A value of a type the model leaves open, as the traces spell it.

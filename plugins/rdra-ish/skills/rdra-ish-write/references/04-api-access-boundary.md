@@ -27,8 +27,8 @@ contract, and which actors hold each permission.
    `request`, `response`, and `error_response`. Map a response field to its column with
    `maps_field(PlaceOrderResponse.order_id, Order.id)`; mapping one field twice is
    `DuplicateFieldMapping`. The mapping also gives the field its id type and its `@personal` or
-   `@secret` mark in the generated DTOs, and holds it to the `@range` and the length of the
-   column. A `Money` or `Decimal(p, s)` field is
+   `@secret` mark in the generated DTOs, and holds it to the `@range`, the length and the
+   `@format` of the column. A `Money` or `Decimal(p, s)` field is
    decimal text (`"1200.50"`) in the exports and on the wire.
 4. Group each API in its system with `contains(System, Api)`. A system's entities derive
    from its APIs' CRUD.

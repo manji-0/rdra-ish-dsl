@@ -323,6 +323,7 @@ impl<'m> Builder<'m> {
         self.owner_bindings(uc, bodies, &mut a);
         self.link_effects(uc, &mut a);
         self.copy_effects(uc, &mut a, groups);
+        self.range_guards(uc, &mut a);
         self.run_marks(uc, &mut a, step, groups.len());
         let guards = self.condition_guards(bodies, &a.params);
         a.guards.extend(guards);

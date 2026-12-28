@@ -9,7 +9,9 @@ use std::collections::BTreeMap;
 use rdra_ish_core::lifecycle::{Domain, StateSlice, TransitionSystem, Value, VarId, VarKind};
 use rdra_ish_core::SemanticModel;
 
-use crate::codegen::ir::{Amount, ArgCheck, CmpOp, Expr, FieldType, FnDecl, Operand, TimeOperand};
+use crate::codegen::ir::{
+    Addend, Amount, ArgCheck, CmpOp, Expr, FieldType, FnDecl, Operand, TimeOperand,
+};
 
 /// The var of `entity.column` in `ts`.
 pub fn column_var(ts: &TransitionSystem, entity: &str, column: &str) -> Option<VarId> {
@@ -250,11 +252,59 @@ impl<'a> Rows<'a> {
                     _ => *op == CmpOp::Ne,
                 }
             }
+            // An unknown value, such as one of a column the system does not track, is a sample
+            // the traces pick inside the limit.
+            Expr::Takes { value, column, .. } => match value {
+                Operand::Field { row, field } => {
+                    let (var, v) = self.get(*row, &field.wire)?;
+                    match self.ts.var(var).domain.number(v) {
+                        Some(n) => column.limit.takes(&n.to_string()),
+                        None if v == Value::NULL => true,
+                        None => return None,
+                    }
+                }
+                Operand::Input { input, .. } => match self.inputs.get(input)? {
+                    Given::Null => true,
+                    Given::Number(n) => column.limit.takes(&n.to_string()),
+                    Given::Text(text) => column.limit.takes(text),
+                    Given::Bool(_) => return None,
+                },
+                Operand::Number { n, .. } => column.limit.takes(&n.to_string()),
+            },
+            Expr::SumTaken {
+                row,
+                field,
+                add,
+                column,
+            } => {
+                let number = |r: usize, wire: &str| {
+                    let (var, v) = self.get(r, wire)?;
+                    self.ts.var(var).domain.number(v)
+                };
+                let by = match add {
+                    Addend::Number(k) => *k,
+                    Addend::Amount { amount, minus, .. } => {
+                        let by = match amount {
+                            Amount::Field { row, field } => number(*row, &field.wire)?,
+                            Amount::Input(input) => self.given_number(*input)??,
+                            Amount::Written { .. } => return None,
+                        };
+                        if *minus {
+                            -by
+                        } else {
+                            by
+                        }
+                    }
+                };
+                let (min, max) = column.limit.ints();
+                (min..=max).contains(&(number(*row, &field.wire)? + by))
+            }
             Expr::Amount {
                 row,
                 field,
                 amount,
                 ceiling,
+                ..
             } => {
                 let number = |r: usize, wire: &str| {
                     let (var, v) = self.get(r, wire)?;

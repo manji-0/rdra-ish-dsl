@@ -52,6 +52,8 @@ pub(super) fn owning_stage(model: &SemanticModel, diag: &StateDiag) -> StageId {
         | StateDiag::UnbindableCondition { .. }
         | StateDiag::UnboundCopySource { .. }
         | StateDiag::OffsetOnCreatedRow { .. }
+        | StateDiag::StartOutsideRange { .. }
+        | StateDiag::RangeNotExplored { .. }
         | StateDiag::AmbiguousOwnerLink { .. }
         | StateDiag::DerivedColumnRead { .. }
         | StateDiag::UnjoinedGuardRead { .. }

@@ -1549,9 +1549,9 @@ fn a_column_type_takes_arguments_and_columns_take_computed_defaults() {
 }
 
 #[test]
-fn a_range_has_a_number_or_a_star_at_each_end() {
+fn a_value_condition_has_its_arguments() {
     let ast = parse_ok(
-        "entity E \"E\" {\n  a: Int @range(1..100)\n  b: Decimal(8, 2) @range(-0.50..*)\n  c: String(1..50) @range(*..-1)\n  d: String(1..*)\n}\n",
+        "entity E \"E\" {\n  a: Int @range(1..100)\n  b: Decimal(8, 2) @range(-0.50..*)\n  c: String(1..50) @range(*..-1)\n  d: String(1..*) @format(email)\n}\n",
     );
     let Item::Instance(inst) = &ast.items[0] else {
         panic!("expected instance");
@@ -1569,11 +1569,14 @@ fn a_range_has_a_number_or_a_star_at_each_end() {
         [TypeArg::Range("1".into(), Some("50".into()))]
     );
     assert_eq!(cols[3].type_args, [TypeArg::Range("1".into(), None)]);
+    assert_eq!(cols[3].annotations, [Annotation::Format("email".into())]);
     for bad in [
         "Int @range(1)",
         "Int @range(1..)",
         "Int @range()",
         "String(*..5)",
+        "String @format",
+        "String @format()",
     ] {
         let (_, errors) = parse(&format!("entity E \"E\" {{ a: {bad} }}\n"));
         assert!(!errors.is_empty(), "must reject: {bad}");

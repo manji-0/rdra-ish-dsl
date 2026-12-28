@@ -115,7 +115,10 @@ constant in the generated code, and an addition past it is `Rejected`
 (`Ceiling_Visit_count`). So does an `Int`, `Money` or `Decimal` column that the model compares and the caller
 passes a value for (`sets(Grant, Account.credit == present)`). Without a key the ceiling is the top of the Int range `check` ran
 at, 5 by default: a bound of the check, not of the business. The conformance run expects that
-refusal, so it passes with the wrong limit. Ask the user for the real one and set it:
+refusal, so it passes with the wrong limit. Ask the user for the real one. A limit of the business
+goes in the model as a `@range` on the column (`count: Int @range(0..99)`): the code then refuses a
+value outside as `Range_Visit_count`, and the SQL and the DTOs hold it too. For a limit that is only
+the implementation's, set the ceiling:
 
 ```toml
 [code.ceilings]
@@ -124,7 +127,7 @@ default = 1000000
 ```
 
 `default` covers every such column that no other key names. A value below the
-checked range is an error.
+checked range is an error. On a column with a `@range` a key can only lower the range's top.
 
 ## What `codegen` prints
 

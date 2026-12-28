@@ -108,7 +108,8 @@ nothing is `UnbindableCondition`.
   same column of the same row, an `Int`, `Money` or `Decimal` without `@null`, on a row the
   use case updates. The step runs only while the result stays in the Int range; z3 has no
   top, so a rule only the top keeps true stays unproved. Generated code keeps the same top
-  until `[code.ceilings]` raises it (skill `rdra-ish-implement`).
+  unless the column has a `@range`, whose top it takes, or `[code.ceilings]` raises it (skill
+  `rdra-ish-implement`).
 - Add or take the value of another row's column:
   `sets(PlaceOrder, Product.stock == Product.stock - OrderLine.qty)`. Both columns are an `Int`
   without `@null`; the row is found as a copy's source. A stock too low refuses the use case.

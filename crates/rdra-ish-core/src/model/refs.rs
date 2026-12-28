@@ -1,6 +1,7 @@
 use super::comparison::{ColumnCheck, DerivedExpr};
 use super::foreign_key::RefAction;
 use super::keys::*;
+use super::text_format::TextFormat;
 use super::value_range::ValueRange;
 use rdra_ish_syntax::ast::Kind;
 
@@ -261,6 +262,8 @@ pub struct ModelColumn {
     pub check_constraints: Vec<ColumnCheck>,
     /// `@range(1..100)`: the numbers the column holds, beside null.
     pub range: Option<ValueRange>,
+    /// `@format(email)`: what the text it holds beside null spells.
+    pub format: Option<TextFormat>,
     pub is_soft_delete: bool,
     pub is_history: bool,
     pub is_tenant_scope: bool,
@@ -410,6 +413,7 @@ impl ModelColumn {
             .map(|c| c.expr.display())
             .chain(self.range.iter().map(ValueRange::to_string))
             .chain(self.detail.min_length.and(self.detail.length_display()))
+            .chain(self.format.map(TextFormat::display))
             .collect::<Vec<_>>()
             .join("|")
     }

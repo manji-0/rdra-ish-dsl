@@ -5,12 +5,14 @@
 //! panics. Standard types are written by path, so a model type named `String`, `Option` or
 //! `Error` shadows nothing.
 
+use rdra_ish_core::model::TextFormat;
 use std::collections::BTreeMap;
 
 use super::ir::{
-    Amount, DomainModel, Field, FieldType, FnDecl, FnInput, InputType, RecordDecl, RecordKind,
-    RowDecl, RowKey, Scalar, UseCaseErrorDecl, SENSITIVE,
+    Amount, DomainModel, Field, FieldType, FnDecl, FnInput, InputType, Limit, RecordDecl,
+    RecordKind, RowDecl, RowKey, Scalar, UseCaseErrorDecl, SENSITIVE,
 };
+use super::limit::LARGEST_INT;
 use super::{header_lines, obligation_lines, one_line, string_literal, Options};
 
 pub(super) const OPTION: &str = "::core::option::Option";
@@ -76,6 +78,21 @@ pub(super) fn print(
     }
 
     out.push_str(COMPARE_DECIMALS);
+    let emails = |c: &super::ir::CondGuard| match &c.expr {
+        super::ir::Expr::Takes { column, .. } => {
+            matches!(
+                column.limit,
+                Limit::Text {
+                    format: Some(_),
+                    ..
+                }
+            )
+        }
+        _ => false,
+    };
+    if (domain.fns.iter()).any(|f| f.conditions.iter().any(emails)) {
+        out.push_str(IS_EMAIL);
+    }
     out.push_str(ORDER_OF_SCALARS);
 
     let ceilings = domain.ceilings();
@@ -303,6 +320,22 @@ fn rdra_decimal(text: &str) -> (bool, &str, &str) {
 }
 
 "#;
+
+/// Whether text is an email address, by the grammar of HTML's `<input type="email">`.
+pub(super) const IS_EMAIL: &str = r##"/// Whether `text` is an email address as the HTML standard defines one for `<input type="email">`.
+fn rdra_is_email(text: &str) -> bool {
+    let atom = |b: u8| b.is_ascii_alphanumeric() || b".!#$%&'*+/=?^_`{|}~-".contains(&b);
+    let label = |label: &str| {
+        (1..=63).contains(&label.len())
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    };
+    text.split_once('@')
+        .is_some_and(|(local, domain)| !local.is_empty() && local.bytes().all(atom) && domain.split('.').all(label))
+}
+
+"##;
 
 /// What `Money`, `Decimal` and `DateTime` are compared and hashed by: the value, since several
 /// texts write one value and the order of the texts is not the order of the values.
@@ -1113,7 +1146,7 @@ pub(super) fn fn_ident(pascal: &str) -> String {
 }
 
 /// The private functions of the module that are not named after something of the model.
-pub(super) const HELPERS: [&str; 33] = [
+pub(super) const HELPERS: [&str; 34] = [
     "rdra_check_stores_in",
     "rdra_commit_tx",
     "conf_abstract",
@@ -1144,6 +1177,7 @@ pub(super) const HELPERS: [&str; 33] = [
     "rdra_is_date_time",
     "rdra_is_decimal",
     "rdra_is_digits",
+    "rdra_is_email",
     "rdra_is_groups",
     "rdra_pbt",
     "rdra_scaled",
@@ -2223,6 +2257,7 @@ fn expr(
             row: r,
             field,
             amount,
+            signed,
             ceiling,
         } => {
             let by = match amount {
@@ -2230,7 +2265,7 @@ fn expr(
                 Amount::Input(i) => given(i),
                 Amount::Written { .. } => unreachable!("lowering resolves it"),
             };
-            super::ir::amount_fits(&by, &read(r, field), ceiling, super::Lang::Rust)
+            super::ir::amount_fits(&by, &read(r, field), *signed, ceiling, super::Lang::Rust)
         }
         Expr::InputCeiling {
             input: i,
@@ -2347,6 +2382,105 @@ fn expr(
                     opt(&r, r_wrapped)
                 ),
             }
+        }
+        Expr::Takes {
+            value: of,
+            ty,
+            id,
+            column,
+        } => {
+            let (at, wrapped) = match of {
+                Operand::Field { row: r, field } => (place(r, field), field.wrapped),
+                Operand::Input { input: i, .. } => input(*i),
+                Operand::Number { .. } => unreachable!("a condition is on no literal"),
+            };
+            // `x` is a reference where the column takes null, and else a place.
+            let within = |x: &str, reference: bool| {
+                let int = match (id, reference) {
+                    (true, _) => format!("{x}.get()"),
+                    (false, true) => format!("*{x}"),
+                    (false, false) => x.to_string(),
+                };
+                match &column.limit {
+                    Limit::Text {
+                        format: Some(TextFormat::Email),
+                        ..
+                    } => {
+                        let text = match (id, reference) {
+                            (true, _) => format!("{x}.get()"),
+                            (false, true) => x.to_string(),
+                            (false, false) => format!("&{x}"),
+                        };
+                        format!("self::rdra_is_email({text})")
+                    }
+                    Limit::Text { min, max, .. } => {
+                        // The characters, as the DTO and the database count them.
+                        let chars = match id {
+                            true => format!("{x}.get().chars().count()"),
+                            false => format!("{x}.chars().count()"),
+                        };
+                        match (min, max) {
+                            (0, None) => "true".to_string(),
+                            (0, Some(max)) => format!("{chars} <= {max}"),
+                            (min, Some(max)) => format!("({min}..={max}).contains(&{chars})"),
+                            (1, None) => format!(
+                                "!{}.is_empty()",
+                                chars.trim_end_matches(".chars().count()")
+                            ),
+                            (min, None) => format!("{chars} >= {min}"),
+                        }
+                    }
+                    Limit::Range(_) if *ty == Scalar::Int => match column.limit.ints() {
+                        (min, LARGEST_INT) => format!("{int} >= {min}"),
+                        (min, max) if min == -LARGEST_INT => format!("{int} <= {max}"),
+                        (min, max) => format!("({min}..={max}).contains({})", self::by_ref(&int)),
+                    },
+                    Limit::Range(range) => {
+                        let ty = ty.name();
+                        let bound = |n: &_| format!("{ty}({STRING}::from(\"{n}\"))");
+                        let x = match (id, reference) {
+                            (true, _) => format!("*{x}.get()"),
+                            (false, true) => format!("*{x}"),
+                            (false, false) => x.to_string(),
+                        };
+                        match (&range.min, &range.max) {
+                            (Some(min), Some(max)) => format!(
+                                "({}..={}).contains({})",
+                                bound(min),
+                                bound(max),
+                                self::by_ref(&x)
+                            ),
+                            (Some(min), None) => format!("{x} >= {}", bound(min)),
+                            (None, Some(max)) => format!("{x} <= {}", bound(max)),
+                            (None, None) => "true".to_string(),
+                        }
+                    }
+                }
+            };
+            if of.nullable() {
+                format!(
+                    "{}.is_none_or(|x| {})",
+                    option_ref(&at, wrapped),
+                    within("x", true)
+                )
+            } else if wrapped {
+                within(&format!("{at}.expose()"), true)
+            } else {
+                within(&at, false)
+            }
+        }
+        Expr::SumTaken {
+            row: r,
+            field,
+            add,
+            column,
+        } => {
+            let by = |amount: &Amount| match amount {
+                Amount::Field { row, field } => read(row, field),
+                Amount::Input(i) => given(i),
+                Amount::Written { .. } => unreachable!("lowering resolves it"),
+            };
+            super::ir::sum_taken(&read(r, field), add, &by, column, super::Lang::Rust)
         }
         Expr::InputIsNull { input: i } => format!("{}.is_none()", input(*i).0),
         Expr::InputEnumEq {

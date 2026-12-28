@@ -1,0 +1,16 @@
+// The range of `a` is narrower from below than the one of range_high.rdra.
+entity O "O" {
+  id: Int @pk
+  a: Int @range(1..3)
+}
+usecase Mk "d"
+creates(Mk, O)
+chooses(Mk, O.a)
+usecase Up "u"
+updates(Up, O)
+sets(Up, O.a == O.a + 1)
+refines("range_high.rdra")
+  .maps(O, O)
+  .maps(O.a, O.a)
+  .maps(Mk, Mk)
+  .maps(Up, Up)

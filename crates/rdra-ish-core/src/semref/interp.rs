@@ -114,8 +114,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use crate::model::{
     CheckExpr, CmpOpModel, CmpRhs, ColumnType, ComparisonProp, ConditionKey, CrossCmpRhs,
     CrossConstraintScope, CrossEntityCondition, EffectValue, EntityCondition, EntityKey, Max, Min,
-    NodeRef, RelKind, RuleRef, SemanticModel, SetValue, TemporalExpr, TemporalFormula, TemporalRhs,
-    UseCaseKey,
+    NodeRef, Number, RelKind, RuleRef, SemanticModel, SetValue, TemporalExpr, TemporalFormula,
+    TemporalRhs, UseCaseKey,
 };
 
 /// One value of a column.
@@ -185,9 +185,20 @@ pub struct Col {
     pub ty: Ty,
     pub nullable: bool,
     pub base: Val,
+    /// The integers of `0..=int_max` in the column's `@range`: the ones a step leaves it with.
+    /// `None` without a range, and for one with no such integer, which the run leaves out.
+    pub range: Option<Vec<i64>>,
 }
 
 impl Col {
+    /// Whether a step may leave the column with `v`: a null is in every range.
+    fn takes(&self, v: &Val) -> bool {
+        match (&self.range, v) {
+            (Some(range), Val::Int(n)) => range.contains(n),
+            _ => true,
+        }
+    }
+
     /// The values of a variation column, null first under `@null` (D2); `None` for any other.
     fn variation_vals(&self) -> Option<Vec<Val>> {
         let Ty::Variation(vs) = &self.ty else {
@@ -1130,7 +1141,7 @@ impl RefModel {
                         }
                     };
                     let col = &self.ents[act.params[*i].ent].cols[*c];
-                    if v == Val::Null && !col.nullable {
+                    if (v == Val::Null && !col.nullable) || !col.takes(&v) {
                         return None;
                     }
                     rows[*i].vals[*c] = v;
@@ -1503,6 +1514,7 @@ impl Reader<'_> {
                         ty: Ty::Unread,
                         nullable: c.is_nullable,
                         base: Val::Null,
+                        range: None,
                     });
                     continue;
                 }
@@ -1974,16 +1986,27 @@ impl Reader<'_> {
                         ty: Ty::Variation(values),
                         nullable: c.is_nullable,
                         base,
+                        range: None,
                     });
                 }
             }
         };
+        let range = (c.range.as_ref())
+            .filter(|_| ty == Ty::Int)
+            .map(|range| {
+                (0..=self.int_max)
+                    .filter(|n| range.contains(&Number::from(*n)))
+                    .collect::<Vec<_>>()
+            })
+            .filter(|held| !held.is_empty());
+        // D3: an unset number is the lowest of its range.
+        let unset = Val::Int(range.as_ref().map_or(0, |held| held[0]));
         let base = match (&c.default_val, c.is_nullable) {
             _ if ty == Ty::Unread => Val::Null,
             (Some(d), true) if d == "null" => Val::Null,
             // D3: a `@default` that is no integer gives the unset value; the front end
             // refuses `@default(null)` on a non-null Enum and Bool.
-            (Some(d), false) if d == "null" && ty == Ty::Int => Val::Int(0),
+            (Some(d), false) if d == "null" && ty == Ty::Int => unset,
             (Some(_), _) if ty == Ty::Opaque => Val::Present,
             (Some(d), _) => self
                 .literal(&ty, c.is_nullable, &parse_default(d))?
@@ -1992,7 +2015,7 @@ impl Reader<'_> {
             (None, false) => match &ty {
                 Ty::Enum(vs) => Val::Enum(vs[0].clone()),
                 Ty::Bool => Val::Bool(false),
-                Ty::Int => Val::Int(0),
+                Ty::Int => unset,
                 Ty::Opaque | Ty::Unread | Ty::Variation(_) => Val::Null,
             },
         };
@@ -2004,6 +2027,7 @@ impl Reader<'_> {
             ty,
             nullable: c.is_nullable,
             base,
+            range,
         })
     }
 
@@ -2575,6 +2599,10 @@ impl Reader<'_> {
                     return out("a copy from a column the step copies");
                 }
             }
+        }
+        for ((i, col), options) in &mut writes {
+            let c = &ents[params[*i].ent].cols[*col];
+            options.retain(|o| o.copy.is_some() || c.takes(&o.val));
         }
         b.check()?;
         let copies_parent = |j: usize| copied.iter().any(|(.., at, _)| *at == At::Parent(j));

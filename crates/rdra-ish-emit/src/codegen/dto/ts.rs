@@ -3,14 +3,18 @@
 //! (<https://standardschema.dev>), the interface frameworks take a validator of any library by.
 //! The file imports the domain code alone.
 
-use rdra_ish_core::model::DtoOrder;
+use rdra_ish_core::model::{DtoOrder, TextFormat};
 
 use super::super::api_ir::{ApiBoundaryModel, ApiDecl, DtoDecl, DtoField, Operand, Test};
 use super::super::ir::{FieldType, Scalar};
 use super::super::string_literal as quoted;
-use super::super::ts::{doc, property as plain_property, COMPARE_DATE_TIMES, COMPARE_DECIMALS};
+use super::super::ts::{
+    doc, property as plain_property, COMPARE_DATE_TIMES, COMPARE_DECIMALS, IS_EMAIL,
+};
 use super::super::{CodegenError, Names};
-use super::{called, claim, out_of_range, refusal, validators, wrong_length, DtoBinding};
+use super::{
+    called, claim, not_spelled, out_of_range, refusal, validators, wrong_length, DtoBinding,
+};
 
 pub(super) fn print(
     api: &ApiBoundaryModel,
@@ -52,6 +56,7 @@ pub(super) fn print(
     let mut helpers = HELPERS.to_vec();
     helpers.push(("$compareDateTimes)", &times));
     helpers.push(("$compareDecimals", COMPARE_DECIMALS));
+    helpers.push(("$isEmail", IS_EMAIL));
     out.push_str(&called(&helpers, &body));
     out.push_str(&body);
     Ok(out)
@@ -292,7 +297,7 @@ function $text<T>(read: $Read<T>, min: number, max: number, reason: string): $Re
 function $held<T>(read: $Read<T>, holds: (value: T) => boolean, reason: string): $Read<T> {
   return (value) => {
     const parsed = read(value);
-    return parsed.ok && !holds(parsed.value) ? $refused("Range", reason) : parsed;
+    return parsed.ok && !holds(parsed.value) ? $refused("Value", reason) : parsed;
   };
 }
 
@@ -495,6 +500,10 @@ fn read(f: &DtoField) -> String {
             f.detail.min_length.unwrap_or(0),
             quoted(&reason)
         );
+    }
+    if let Some(TextFormat::Email) = f.format {
+        let reason = quoted(&not_spelled(TextFormat::Email));
+        read = format!("$held({read}, $isEmail, {reason})");
     }
     if f.marked() {
         read = format!("$marked({read})");

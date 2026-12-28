@@ -4,8 +4,8 @@ use crate::analysis_diag::{push_error, push_error_cmp};
 use crate::diagnostics::{Diagnostic, RdraError};
 use crate::location::DiagCtxt;
 use crate::model::{
-    ColumnType, EffectValue, EntityKey, ModelColumn, QualifiedModelColumnRef, SemanticModel,
-    SetValue, Variation, VariationKey,
+    ColumnType, EffectValue, EntityKey, ModelColumn, Number, QualifiedModelColumnRef,
+    SemanticModel, SetValue, Variation, VariationKey,
 };
 use rdra_ish_syntax::ast::{ArithOp, CmpOp, Comparison, Operand};
 use slotmap::SlotMap;
@@ -354,6 +354,76 @@ pub(super) fn reject_key_copies(model: &SemanticModel, diags: &mut Vec<Diagnosti
     }
 }
 
+/// `sets(UC, E.col == 0)` on a column whose `@range` leaves the number out is
+/// `ValueOutsideRange`.
+pub(super) fn reject_sets_outside_range(model: &SemanticModel, diags: &mut Vec<Diagnostic>) {
+    for ce in &model.column_effects {
+        let SetValue::Value(EffectValue::Int(n)) = ce.value else {
+            continue;
+        };
+        let entity = &model.entities[ce.entity];
+        let column = entity.columns.iter().find(|c| c.name == ce.column);
+        let Some(range) = column.and_then(|c| c.range.as_ref()) else {
+            continue;
+        };
+        if range.contains(&Number::from(n)) {
+            continue;
+        }
+        let err = RdraError::ValueOutsideRange {
+            usecase: model.use_cases[ce.origin].id.clone(),
+            column: format!("{}.{}", entity.id, ce.column),
+            value: n,
+            range: range.to_string(),
+        };
+        diags.push(match &ce.site {
+            Some(site) => Diagnostic::error_at(err, site.clone()),
+            None => Diagnostic::error(err),
+        });
+    }
+}
+
+/// `sets(UC, E.col == F.source)` between columns whose conditions no value meets together is
+/// `CopyOutsideCondition`: no call could write one.
+pub(super) fn reject_copies_outside_condition(model: &SemanticModel, diags: &mut Vec<Diagnostic>) {
+    for ce in &model.column_effects {
+        let SetValue::Copy(source) = &ce.value else {
+            continue;
+        };
+        let find = |entity, name: &str| {
+            let columns: &[ModelColumn] = &model.entities[entity].columns;
+            columns.iter().find(|c| c.name == name)
+        };
+        let (Some(to), Some(from)) = (
+            find(ce.entity, &ce.column),
+            find(source.entity, &source.column),
+        ) else {
+            continue;
+        };
+        if to.shares_a_value_with(from) {
+            continue;
+        }
+        let named = |entity, column: &ModelColumn| {
+            let conditions = column.conditions_display();
+            match conditions.is_empty() {
+                true => format!("{}.{}", model.entities[entity].id, column.name),
+                false => format!(
+                    "{}.{} ({conditions})",
+                    model.entities[entity].id, column.name
+                ),
+            }
+        };
+        let err = RdraError::CopyOutsideCondition {
+            usecase: model.use_cases[ce.origin].id.clone(),
+            target: named(ce.entity, to),
+            copied: named(source.entity, from),
+        };
+        diags.push(match &ce.site {
+            Some(site) => Diagnostic::error_at(err, site.clone()),
+            None => Diagnostic::error(err),
+        });
+    }
+}
+
 /// A column's type as the DSL writes it, `@null` included.
 fn type_text(model: &SemanticModel, col: &ModelColumn) -> String {
     let base = match &col.col_type {
@@ -418,6 +488,7 @@ mod tests {
             label: None,
             check_constraints: Vec::new(),
             range: None,
+            format: None,
             is_soft_delete: false,
             is_history: false,
             is_tenant_scope: false,

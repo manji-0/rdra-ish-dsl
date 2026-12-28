@@ -1030,6 +1030,7 @@ scale above the precision, a longest length below the shortest, or a `DateTime` 
 | `@index`, `@index(a, b)` | An index, single or composite. One with a sort direction or over some rows is an [`index(...)`](#indexes-over-some-rows-index-unique) statement. |
 | `@check(expr)` | A check over the entity's own columns (`and`, `or`, `not` over comparisons), typed like a `forbidden` comparison. A missing column is `UnknownColumn`; arithmetic is `ArithNotInCheck`. Checked as `Check_<Entity>_<column>_<n>` ([Checks](./state-derivation.md#checks)). |
 | `@range(a..b)` | The numbers an `Int`, `Money` or `Decimal` holds, both ends included, with `*` for an open end: `@range(1..100)`, `@range(0.01..*)`, `@range(-5..5)` ([Value conditions](#value-conditions)). |
+| `@format(email)` | The text of a `String` is an email address ([Value conditions](#value-conditions)). |
 | `@null` | Nullable: `null` is one of the column's values. A nullable `Int`, `String`, ... is an axis `{null, present}`; a nullable `Enum`, `Bool` or variation column holds `null` beside its values (see [Null](#null)). |
 | `@default(v)` | The start value. On an `Enum`, one of its values (else `InvalidEnumVariant`); on a `Bool`, `true` or `false` (else `InvalidBoolValue`); on a variation column, one of its values (else `InvalidVariationValue`); `@default(null)` is none of these. An integer default on a numeric or date column a rule reads lies in `0..--int-range-max` (else `IntLiteralOutOfBounds_<Entity>_<value>`). A variation column starts at any value unless the creating use case sets it; its `@default` does not pick the start (info `DefaultOnVariationIgnored`, see [Actions](./state-derivation.md#actions)). |
 | `@default(now())`, `@default(uuid())` | A database-computed default: the current date or time on a `Date` / `DateTime`, a random UUID on a `String`. The lifecycle reads such a `@null` column as present at creation. Another type is `InvalidColumnFunction`. |
@@ -1056,7 +1057,7 @@ scale above the precision, a longest length below the shortest, or a `DateTime` 
 
 #### Value conditions
 
-`@range(1..100)` and the lengths of `String(1..50)` say which values a column of an entity or a field
+`@range(1..100)`, the lengths of `String(1..50)` and `@format(email)` say which values a column of an entity or a field
 of a DTO holds. They are about a value, so a null breaks none:
 
 ```rdra
@@ -1065,13 +1066,19 @@ entity OrderLine "Order line" {
   quantity: Int @range(1..100)
   price: Decimal(8, 2) @range(0.01..*)
   memo: String(1..200) @null
+  receipt_to: String(254) @format(email)
 }
 ```
 
 - The [generated DTO readers](./codegen.md#the-dtos-of-an-api) refuse a value outside, the SQL export
-  writes a `CHECK`, and the OpenAPI and JSON Schema exports write `minimum`, `maximum`, `minLength`
-  and `maxLength`.
+  writes a `CHECK`, and the OpenAPI and JSON Schema exports write `minimum`, `maximum`, `minLength`,
+  `maxLength` and `format`.
 - A length counts characters (Unicode code points). A space is one, so `String(1..50)` takes `" "`.
+- **`@format(email)`** takes what a browser takes in `<input type="email">`: `ann@example.com` and
+  `ann@localhost`, and neither `Ann <ann@example.com>`, a quoted part before the `@`, nor a letter
+  past ASCII. It says nothing of whether the address exists, and has no longest length: give the
+  column one, `String(254)`. `email` is the one format there is. SQLite has no regular expressions,
+  so its schema lists the condition as not enforced.
 - **A DTO field takes the condition of its column.** With `maps_field(AddLineRequest.quantity,
   OrderLine.quantity)` the readers hold the field to `@range(1..100)`, and to its own condition as
   well. A bound of its own that lies outside the column's has no effect, which is the warning
@@ -1081,16 +1088,28 @@ entity OrderLine "Order line" {
 - A `@check` compares columns, and a null meets none of its comparisons but `!=`; it stays with the
   entity or the DTO it is written on.
 - A range that holds no number of the column's type, has no bound, or has a fraction on an `Int` is
-  an error. So is a first value outside the column's own condition: a `@default`, the 1 of a
-  `@version`, the 36 characters of a `uuid`, the 26 of a `ulid`.
+  an error, and so is `@format(email)` on a `String(2)`. So is a first value outside the column's own
+  condition: a `@default`, the 1 of a `@version`, the 36 characters of a `uuid`, the 26 of a `ulid`.
+  Neither a `uuid` nor a `ulid` is an email address.
 - **New ids start in the range.** The generated stores and `@generated(identity)` number the rows of
   `id: Int @pk @range(100..*)` from 100, and the text ids of `String(4..8)` from `0001`. SQLite's own
-  numbering of an `INTEGER` key does not read the range.
+  numbering of an `INTEGER` key does not read the range. No number is an email address, so the
+  caller of a use case gives the key of a new row where that has the format.
 - A database can take a value that the readers refuse. SQLite compares numbers as floating point, so
   a digit past the 15th can pass; PostgreSQL cuts spaces at the end of a text that is too long, and
   takes `NaN` above a lower bound.
-- `check`, `states` and `verify` do not read a value condition: write a `@check` for what a rule
-  relies on.
+- **`check`, `states` and `verify` keep a number column in its range.** A step that would leave it
+  outside does not run: a sum, a copy, or a number the caller chooses. A `sets` of a number outside
+  is the error `ValueOutsideRange`, a `sets` that copies between two columns whose ranges, lengths or
+  formats no value meets together is `CopyOutsideCondition`, and a use case that creates a row and gives the column no value,
+  where 0 is outside, is `StartOutsideRange`. The numbers explored are still `0..5`
+  (`--int-range-max`): a range with none of them, with numbers below 0, or with a fraction as a
+  bound among them (`0.01..*` is explored from 1) draws the warning `RangeNotExplored`, and a column no rule or step reads as a number is not explored, as without a
+  range. A length and a format are not read.
+- **The generated domain functions refuse a value outside**, with `Rejected` and the condition
+  `Range_<Entity>_<column>`, `Length_<Entity>_<column>` or `Format_<Entity>_<column>` ([Code
+  generation](./codegen.md#transition-functions-dispatchers-and-contracts)). The generated tests give
+  them values inside, and one value past each end.
 
 #### Personal data and secrets
 
@@ -2039,7 +2058,8 @@ gives.
   addition checks `Ceiling_<Entity>_<column>` and returns `Rejected` past the column's ceiling,
   a named constant of the module (`CEILING_VISIT_COUNT`, Go `CeilingVisitCount`) set to the top
   of the Int range the model was checked at. The ceiling is a bound of the check, not a
-  business limit: the project raises it to its own ([Code generation](./codegen.md#transition-functions-dispatchers-and-contracts)).
+  business limit: state the limit as a `@range` on the column ([Value conditions](#value-conditions)),
+  or raise the ceiling in `rdra.toml` ([Code generation](./codegen.md#transition-functions-dispatchers-and-contracts)).
   The conformance traces try the calls the model refuses at the top, as `Rejected`.
 
 | Diagnostic | When |

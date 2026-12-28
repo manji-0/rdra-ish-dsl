@@ -2,14 +2,14 @@
 //! value of it has passed every check, and a module per operation with its method, path and
 //! bodies.
 
-use rdra_ish_core::model::{CmpOpModel, DtoOrder, Number};
+use rdra_ish_core::model::{CmpOpModel, DtoOrder, Number, TextFormat};
 
 use super::super::api_ir::{ApiBoundaryModel, ApiDecl, DtoDecl, DtoField, Operand, Test};
 use super::super::ir::{FieldType, Scalar};
-use super::super::rust::{doc, fn_ident, ident, COMPARE_DECIMALS};
+use super::super::rust::{doc, fn_ident, ident, COMPARE_DECIMALS, IS_EMAIL};
 use super::super::string_literal as quoted;
 use super::super::{snake, CodegenError, Names};
-use super::{called, claim, out_of_range, refusal, validators, DtoBinding};
+use super::{called, claim, not_spelled, out_of_range, refusal, validators, DtoBinding};
 
 const STRING: &str = "::std::string::String";
 const OPTION: &str = "::core::option::Option";
@@ -291,7 +291,21 @@ fn rdra_order<T: ?Sized>(
 
 "#,
     ),
+    (
+        "rdra_email(",
+        r#"/// `text`, when it is an email address.
+fn rdra_email(text: ::std::string::String, error: DtoError) -> ::core::result::Result<::std::string::String, DtoError> {
+    if rdra_is_email(&text) {
+        ::core::result::Result::Ok(text)
+    } else {
+        ::core::result::Result::Err(error)
+    }
+}
+
+"#,
+    ),
     ("rdra_compare_decimals", COMPARE_DECIMALS),
+    ("rdra_is_email", IS_EMAIL),
 ];
 
 /// `test` over the fields of `wire`, whose texts need not be of their types yet: it panics on none.
@@ -595,7 +609,12 @@ fn read(f: &DtoField, domain: &str) -> String {
         },
         (_, Scalar::String) => {
             let size = span(f.detail.min_length.as_ref(), f.detail.length.as_ref());
-            (format!("rdra_text({{v}}, {size}, {})", error()), true)
+            let mut text = format!("rdra_text({{v}}, {size}, {})", error());
+            if let Some(TextFormat::Email) = f.format {
+                let error = because(&not_spelled(TextFormat::Email));
+                text += &format!(".and_then(|text| rdra_email(text, {error}))");
+            }
+            (text, true)
         }
         _ => {
             let parsed = match f.digits() {

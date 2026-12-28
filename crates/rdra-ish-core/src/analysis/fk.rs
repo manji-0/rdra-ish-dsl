@@ -225,8 +225,8 @@ fn generate_key_columns(
         .map(|(pk, _)| parent.columns.iter().find(|c| c.name == *pk).cloned())
         .collect();
     for ((name, (_, col_type)), copied) in names.iter().zip(pk).zip(copied) {
-        let (detail, range, value_labels, sensitivity) = copied
-            .map(|c| (c.detail, c.range, c.value_labels, c.sensitivity))
+        let (detail, range, format, value_labels, sensitivity) = copied
+            .map(|c| (c.detail, c.range, c.format, c.value_labels, c.sensitivity))
             .unwrap_or_default();
         model.entities[child_key].columns.push(ModelColumn {
             name: name.clone(),
@@ -239,6 +239,7 @@ fn generate_key_columns(
             label: None,
             check_constraints: Vec::new(),
             range,
+            format,
             is_soft_delete: false,
             is_history: false,
             is_tenant_scope: false,

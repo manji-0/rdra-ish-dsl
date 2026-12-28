@@ -8,7 +8,8 @@ use rdra_ish_core::model::{ColumnChoice, LinkKind};
 
 use super::*;
 use crate::codegen::ir::{
-    Ceiling, Chosen, EventIn, MarkDecl, MarkIn, MarkOut, MarkSource, RaisedEvent, RowKey,
+    Addend, Ceiling, Chosen, ColumnLimit, EventIn, Limit, MarkDecl, MarkIn, MarkOut, MarkSource,
+    RaisedEvent, RowKey,
 };
 
 /// What every combination of one action shares.
@@ -80,10 +81,12 @@ pub(super) fn function(
     let mut doc = cx.doc();
     let mut outputs = f.outputs(&effects, &mut inputs, &mut checks, &mut doc)?;
     f.resolve_amounts(&mut outputs)?;
+    cx.limit_inputs(&outputs, &mut inputs);
     let targets = cx.targets(&outputs);
     let (mut conditions, elems) = f.conditions(&targets, &mut inputs, &mut checks)?;
     conditions.extend(cx.number_ceilings(&effects.numbers, &inputs, &outputs)?);
-    conditions.extend(f.sum_conditions(&outputs));
+    conditions.extend(f.sum_conditions(&outputs, &inputs));
+    conditions.extend(cx.limit_conditions(&outputs, &inputs)?);
     f.raised_on_checks(&mut checks)?;
     let raised = f.raised(&effects.raised_at, &inputs, &outputs)?;
     let marks_out = f.marks_out(&effects.runs, &inputs, &outputs, marks)?;
@@ -273,6 +276,10 @@ impl ActionCx<'_> {
     ) -> Result<Vec<CondGuard>, Skip> {
         let mut out = Vec::new();
         for (p, column) in numbers {
+            // Its own range is the condition, and no bound of the check is one.
+            if self.has_range(&self.entity_id(*p), column) {
+                continue;
+            }
             let input = outputs.iter().find_map(|o| match &o.kind {
                 OutKind::Row { fields, .. } if o.param == *p => {
                     fields.iter().find_map(|(t, a)| match a {
@@ -310,6 +317,168 @@ impl ActionCx<'_> {
                 },
                 site: None,
             });
+        }
+        Ok(out)
+    }
+
+    /// Whether the column `column` of `entity` has a `@range`.
+    fn has_range(&self, entity: &str, column: &str) -> bool {
+        (self.model.entities.iter().filter(|(_, e)| e.id == entity))
+            .flat_map(|(_, e)| &e.columns)
+            .any(|c| c.name == column && c.range.is_some())
+    }
+
+    /// Whether `pred` bounds a column with a `@range`.
+    fn on_range(&self, pred: &Pred) -> bool {
+        pred.terms().any(|t| match t {
+            Term::Slot { var, .. } => match &self.ts.var(*var).kind {
+                VarKind::Column { entity, column, .. } => {
+                    self.has_range(&self.ts.entity(*entity).id, column)
+                }
+                _ => false,
+            },
+            _ => false,
+        })
+    }
+
+    /// The columns the function writes that have a limit of their own, each with what it gets.
+    /// A foreign key has none: the row it names meets its key's.
+    fn limited<'o>(
+        &'o self,
+        outputs: &'o [RowOut],
+    ) -> impl Iterator<Item = (&'o Limit, &'o Field, &'o Assigned, String)> {
+        outputs.iter().flat_map(move |o| {
+            let fields: &[(Field, Assigned)] = match &o.kind {
+                OutKind::Row { fields, .. } => fields,
+                OutKind::Deleted { .. } => &[],
+            };
+            let entity = self.entity_id(o.param);
+            let key = self.ts.entity(self.action.params[o.param].entity).key;
+            fields.iter().filter_map(move |(target, assigned)| {
+                let foreign = (self.model.foreign_keys()).any(|(_, fk)| {
+                    fk.child == key && fk.columns.iter().any(|(c, _)| *c == target.wire)
+                });
+                let limit = target.limit.as_ref().filter(|_| !foreign)?;
+                Some((limit, target, assigned, entity.clone()))
+            })
+        })
+    }
+
+    /// Says what each input takes: what every column it is written to does.
+    fn limit_inputs(&self, outputs: &[RowOut], inputs: &mut [FnInput]) {
+        for (limit, _, assigned, _) in self.limited(outputs) {
+            if let Assigned::Input { input, .. } = assigned {
+                let known = &mut inputs[*input].limit;
+                *known = Some(
+                    known
+                        .as_ref()
+                        .map_or_else(|| limit.clone(), |l| l.and(limit)),
+                );
+            }
+        }
+    }
+
+    /// The conditions that each column the function writes holds a value of its `@range`, or a
+    /// text of its length and its `@format`.
+    fn limit_conditions(
+        &self,
+        outputs: &[RowOut],
+        inputs: &[FnInput],
+    ) -> Result<Vec<CondGuard>, Skip> {
+        let int_max = self.ts.bounds.int_max;
+        let mut out: Vec<CondGuard> = Vec::new();
+        let parts = self
+            .limited(outputs)
+            .flat_map(|(limit, target, assigned, entity)| {
+                let of = move |part| (part, target, assigned, entity.clone());
+                limit.parts().into_iter().map(of)
+            });
+        for (limit, target, assigned, entity) in parts {
+            let tracked = (self.ts.var_ids()).any(|v| {
+                matches!(&self.ts.var(v).kind, VarKind::Column { entity: e, column, .. }
+                    if self.ts.entity(*e).id == entity && *column == target.wire
+                        && matches!(self.ts.var(v).domain, Domain::Int | Domain::NullableInt))
+            });
+            let checked = match &limit {
+                Limit::Range(range) if tracked => match range.explored(int_max) {
+                    Some((_, max)) => max.unwrap_or(i64::MAX).min(i64::from(int_max)),
+                    // The model ran this step on numbers the column does not take.
+                    None => {
+                        return Err(Skip::Action(format!(
+                            "a write to {entity}.{}, whose {range} holds none of the numbers 0..{int_max} the model was checked at (raise --int-range-max)",
+                            target.wire
+                        )))
+                    }
+                },
+                _ => i64::MIN,
+            };
+            let column = ColumnLimit {
+                entity,
+                column: target.wire.clone(),
+                limit,
+                checked,
+            };
+            let (ty, id) = match &target.ty {
+                FieldType::Scalar(s) => (*s, false),
+                FieldType::Id(name) => (self.domain.id_repr(name), true),
+                FieldType::Enum(_) => continue,
+            };
+            let takes = |value| Expr::Takes {
+                value,
+                ty,
+                id,
+                column: column.clone(),
+            };
+            let expr = match assigned {
+                Assigned::Input { input, .. } => takes(Operand::Input {
+                    input: *input,
+                    nullable: inputs[*input].nullable,
+                    ty,
+                }),
+                // Also from a column of a narrower limit: a row loaded from a store may be
+                // outside it, and `[code.ceilings]` may lower this one.
+                Assigned::From { row, field, .. } => takes(Operand::Field {
+                    row: *row,
+                    field: field.clone(),
+                }),
+                Assigned::Sum { row, field, k } => Expr::SumTaken {
+                    row: *row,
+                    field: field.clone(),
+                    add: Addend::Number(*k),
+                    column: column.clone(),
+                },
+                Assigned::SumOf {
+                    row,
+                    field,
+                    amount,
+                    minus,
+                } => Expr::SumTaken {
+                    row: *row,
+                    field: field.clone(),
+                    add: Addend::Amount {
+                        amount: amount.clone(),
+                        minus: *minus,
+                        signed: signed(amount, inputs),
+                    },
+                    column: column.clone(),
+                },
+                // `check` refuses a literal outside the limit.
+                _ => continue,
+            };
+            let id = column.id();
+            match out.iter_mut().find(|c| c.id == id) {
+                // Two rows of one entity.
+                Some(known) => {
+                    let first = std::mem::replace(&mut known.expr, Expr::True);
+                    known.expr = Expr::And(vec![first, expr]);
+                }
+                None => out.push(CondGuard {
+                    id,
+                    label: column.label(),
+                    expr,
+                    site: None,
+                }),
+            }
         }
         Ok(out)
     }
@@ -1384,7 +1553,7 @@ impl Frame<'_> {
     }
 
     /// The range each sum of two columns keeps its column in, as a condition on the amount.
-    fn sum_conditions(&self, outputs: &[RowOut]) -> Vec<CondGuard> {
+    fn sum_conditions(&self, outputs: &[RowOut], inputs: &[FnInput]) -> Vec<CondGuard> {
         let cx = self.cx;
         let mut out = Vec::new();
         for guard in &cx.action.guards {
@@ -1407,6 +1576,10 @@ impl Frame<'_> {
                 _ => None,
             });
             let entity = cx.entity_id(usize::from(p));
+            // `limit_conditions` holds the sum in the column's own range.
+            if cx.has_range(&entity, column) {
+                continue;
+            }
             let ceiling = (!sum.minus).then(|| Ceiling {
                 entity: entity.clone(),
                 column: column.clone(),
@@ -1420,6 +1593,7 @@ impl Frame<'_> {
                     }),
                     ceiling,
                 ) => Expr::Amount {
+                    signed: signed(&amount, inputs),
                     row,
                     field,
                     amount,
@@ -1789,6 +1963,9 @@ impl Frame<'_> {
                 GuardWhy::Copy => {}
                 // `sum_conditions` reads the amount off the outputs.
                 GuardWhy::Sum { .. } => {}
+                // `limit_conditions` reads the range off the column each output writes.
+                GuardWhy::Range => {}
+                GuardWhy::Room | GuardWhy::Floor if cx.on_range(&guard.pred) => {}
                 // The top of the model's Int range: the sum stays at or below the column's
                 // ceiling, a constant of the module the project raises to its own limit.
                 GuardWhy::Room => {
@@ -2265,4 +2442,14 @@ impl Frame<'_> {
         }
         Ok(marks_out)
     }
+}
+
+/// Whether an amount may be below 0: one its column's `@range` lets be.
+fn signed(amount: &Amount, inputs: &[FnInput]) -> bool {
+    let limit = match amount {
+        Amount::Field { field, .. } => &field.limit,
+        Amount::Input(input) => &inputs[*input].limit,
+        Amount::Written { .. } => return false,
+    };
+    limit.as_ref().is_some_and(Limit::takes_negatives)
 }
