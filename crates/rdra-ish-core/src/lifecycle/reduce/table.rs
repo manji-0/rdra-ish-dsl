@@ -108,8 +108,9 @@ impl TransitionSystem {
                 .collect());
         };
         // The inner table, by inner class: every state of the inner extended sub-lifecycle
-        // the inner class holds. A class keeps the inputs, so each shares the inputs of the
-        // state that stands for it, and only its inner S part is written.
+        // the inner class holds. Only its inner S part is written, into a state with the
+        // same inputs: a class keeps the inputs, but the one class of an unobserved S holds
+        // states under every value of them.
         let mut by_inner: HashMap<u32, Vec<Box<[u8]>>> = HashMap::new();
         for (key, c) in sub.class_table()? {
             by_inner.entry(c).or_default().push(key);
@@ -123,6 +124,9 @@ impl TransitionSystem {
             for key in by_inner.get(&k).map_or(&[][..], Vec::as_slice) {
                 let mut x = state.clone();
                 inner.write(&mut x, key);
+                if *inner.key(&sub, &x) != **key {
+                    continue;
+                }
                 out.push((Box::<[u8]>::from(&x.0[..]), c));
                 if out.len() > CLASS_TABLE_CAP {
                     return Err(NoClassTable::TooLarge(out.len()));

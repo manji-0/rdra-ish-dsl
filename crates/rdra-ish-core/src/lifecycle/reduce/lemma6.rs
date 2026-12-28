@@ -141,6 +141,38 @@ impl Reduction {
     }
 }
 
+/// Checks that `class_table` of `reduced` lists each state `X` reaches once, and nothing else.
+/// `nested` counts the reductions over an inner one that nothing observes and that has inputs.
+pub(crate) fn check_table(
+    cone: &TransitionSystem,
+    _: &ComponentRun,
+    reduced: &TransitionSystem,
+    caps: Caps,
+) -> Result<StepCheck, String> {
+    let red = reduced.reduction().expect("a reduced cone");
+    let x = Extended::rebuild(cone, red).system;
+    let xrun = x.run_checking(caps.without_views(), Checks::none());
+    assert!(xrun.complete, "X is small enough to run");
+    let mut reached: Vec<Box<[u8]>> = xrun.states.iter().map(|s| s.0.into()).collect();
+    let table = reduced.class_table().map_err(|_| "no class table")?;
+    let mut listed: Vec<Box<[u8]>> = table.into_iter().map(|(key, _)| key).collect();
+    reached.sort();
+    listed.sort();
+    if listed != reached {
+        return Err(format!(
+            "the class table lists {} states, and X reaches {}",
+            listed.len(),
+            reached.len()
+        ));
+    }
+    let unobserved = |r: &Reduction| r.obs.is_empty() && !r.inputs.is_empty();
+    Ok(StepCheck {
+        reductions: 1,
+        nested: usize::from(red.inner().is_some_and(unobserved)),
+        ..StepCheck::default()
+    })
+}
+
 /// Checks Lemma 6 and then the class level on `reduced`, the reduced cone `R`, against `run`,
 /// the complete run of `cone`, the unreduced cone `C`. Every run of `X` and of `R` goes under
 /// `caps`; `R` runs after Lemma 6 holds, since a missing rise panics in its run. Returns what
