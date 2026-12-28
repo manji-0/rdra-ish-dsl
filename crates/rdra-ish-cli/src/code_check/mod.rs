@@ -156,6 +156,11 @@ pub(crate) trait Backend {
         None
     }
 
+    /// What the project lacks for any build of it to say something of use, as a finding in its place.
+    fn build_setup_failure(&self, _target: &Target<'_>) -> Option<CodeDiagnostic> {
+        None
+    }
+
     /// The compiler's errors in its output.
     fn parse_messages(&self, _stdout: &str, _stderr: &str) -> Vec<CompilerMessage> {
         Vec::new()
@@ -234,6 +239,9 @@ fn build(backend: &dyn Backend, t: &Target<'_>) -> Option<Result<Stepped>> {
         .build
         .clone()
         .or_else(|| backend.build_command(t))?;
+    if let Some(finding) = backend.build_setup_failure(t) {
+        return Some(Ok((vec![finding], Vec::new())));
+    }
     backend.before_build(t);
     Some(compile(backend, t, &command).map(|found| (found, Vec::new())))
 }
