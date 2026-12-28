@@ -32,8 +32,9 @@ pub(crate) struct WideExit {
     /// `slots`, or the run's own system, with a wider Int range; `None` when the action reads
     /// no number.
     ints: Option<TransitionSystem>,
-    /// The actions that create a row the action reads, each with a system that has one more
-    /// absent row for it and for the action, and the wider Int range of `ints`.
+    /// The actions that create a row and in that step write what the action reads (the row
+    /// itself, or a number its parent counts down), each with a system that has one more absent
+    /// row for it and for the action, and the wider Int range of `ints`.
     before: Vec<(ActId, TransitionSystem)>,
 }
 
@@ -564,10 +565,10 @@ impl TransitionSystem {
         let before = (0..self.actions.len())
             .map(ActId::at)
             .filter(|b| {
+                let action = &self.actions[b.index()];
                 *b != act
-                    && (self.actions[b.index()].params.iter()).any(|p| {
-                        p.role == ParamRole::New && reads.contains(&self.entity(p.entity).exists)
-                    })
+                    && action.params.iter().any(|p| p.role == ParamRole::New)
+                    && !self.action_writes(action).is_disjoint(&reads)
             })
             .filter_map(|b| {
                 let room = self.with_free_slots(&[act, b])?;
