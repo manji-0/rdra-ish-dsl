@@ -930,6 +930,37 @@ transitions(Finish, RdraEvent.st, open -> done)
     assert_eq!(names.len(), store.len());
 }
 
+/// A condition over the children of a row reads the ones it can depend on, now or after another
+/// use case: a hold that is over for good is left out, and a trip that can go on is not. A column
+/// that a `sets` moves is no state, so every row is read.
+#[test]
+fn a_finder_leaves_out_the_rows_no_condition_can_depend_on() {
+    let src = include_str!("../../../rdra-ish-cli/tests/fixtures/codegen/past_rows.rdra");
+    let of = |src: &str, name: &str| {
+        let model = model_from(src);
+        let check = rdra_ish_core::lifecycle::CheckRun::DEFAULT;
+        let domain = crate::codegen::build_with(&model, Some(&check), true, &|_| None).unwrap();
+        let tables = StoreTables::new(&model, Dialect::Postgres).unwrap();
+        let (_, store) = crate::codegen::skeleton::store_queries(&domain, &tables, Wire::Native);
+        let q = store.into_iter().find(|q| q.name == name).unwrap();
+        let (_, conds) = q.sql.split_once(" WHERE ").unwrap();
+        conds.split_once(" ORDER").unwrap().0.to_string()
+    };
+    let by_room = r#""room_id" = $1"#;
+    let active = format!("{by_room} AND \"status\" = 'active'");
+    assert_eq!(of(src, "hold_by_room_id"), active);
+    let trips = format!("{by_room} AND \"status\" IN ('active', 'paused')");
+    assert_eq!(of(src, "trip_by_room_id"), trips);
+    assert_eq!(of(src, "pass_by_room_id"), by_room);
+    // Two conditions share the finder: what one of them reads, stays.
+    let both = src.replace(
+        "applies_to(OnePass, GivePass)",
+        "applies_to(OnePass, GivePass)\ncondition Kept \"no hold expired\"\nholds(Kept, Room.status == open).none(Hold.status == expired)\napplies_to(Kept, GivePass)",
+    );
+    let both_states = format!("{by_room} AND \"status\" IN ('active', 'expired')");
+    assert_eq!(of(&both, "hold_by_room_id"), both_states);
+}
+
 /// Under `Wire::Text`, every parameter and result column of the store queries crosses the driver
 /// as `ValueType::Text`, matching the casts in the SQL; under `Wire::Native`, entity values carry
 /// their column types.

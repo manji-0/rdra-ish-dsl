@@ -65,6 +65,14 @@
   a service you write does not compile. Write `NotEnabled::new("Place")`. The field is optional in TypeScript, and
   empty in Go where a literal names only `UseCase`.
 
+- The generated stores over a database leave out of a lookup of a row's children the ones no condition of the
+  model can depend on: those in a state that no condition reads and from which no use case leads to one that it
+  does, such as the `released` holds of a room under `.none(Hold.status == active)`. Each call read and locked every
+  past row of the parent: with 100,000 of them a call took about 120 ms and wrote 7 MB of WAL. `values` and `allow` get
+  the shorter list, so count past rows with a statement of your own. SQL of your own must not take a row back from
+  such a state. A store you wrote may go on returning every row
+  ([What a lookup leaves out](docs/extending-generated-code.md#what-a-lookup-leaves-out)).
+
 ### Added
 
 - `check --code=build` with `stores = "reylo"` reports `CodeReyloEmpty` where npm installed `reylo` 0.0.0, a

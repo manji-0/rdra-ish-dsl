@@ -165,8 +165,9 @@ pub(super) fn store_members(e: &EntityStore<'_>) -> Vec<Member> {
     for f in &e.finders {
         out.push(Member::new(
             &format!(
-                "Every row whose `{}` is the value. Hold them until the transaction ends.",
-                f.wire
+                "Every row whose `{}` is the value. Hold them until the transaction ends.{}",
+                f.wire,
+                e.left_out_doc(f)
             ),
             &finder(&f.wire),
             &[("value", super::super::ts::field_type(&f.ty))],
@@ -1169,9 +1170,30 @@ fn print_check(domain: &DomainModel, service: &Service<'_>, out: &mut String) {
                 } else {
                     format!("(s, r) => {at}.{}({v})", finder(&f.wire))
                 };
+                let left_out = e.left_out(f);
+                let Some(sum) = e.sum.filter(|_| !left_out.is_empty()) else {
+                    return format!(
+                        "{{ name: {}, value: (r) => {v}, find: {find} }}",
+                        string_literal(&finder(&f.wire))
+                    );
+                };
+                // A store may leave these rows out, or not.
+                let counts = |row: &str| {
+                    let tag = format!("{row}.{}", property(&sum.tag.wire));
+                    let each = (left_out.iter()).map(|s| format!("{tag} !== {}", string_literal(s)));
+                    each.collect::<Vec<_>>().join(" && ")
+                };
                 format!(
-                    "{{ name: {}, value: (r) => {v}, find: {find} }}",
-                    string_literal(&finder(&f.wire))
+                    "{{ name: {}, value: (r) => ({} ? {v} : null), find: async (s, r) => {{ {}const found = await {at}.{}({v}); return found.ok ? {{ ok: true, value: found.value.filter((f) => {}) }} : found; }} }}",
+                    string_literal(&finder(&f.wire)),
+                    counts("r"),
+                    if f.nullable {
+                        format!("if ({v} === null) return {{ ok: true, value: [] }}; ")
+                    } else {
+                        String::new()
+                    },
+                    finder(&f.wire),
+                    counts("f")
                 )
             })
             .collect();

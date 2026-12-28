@@ -2058,6 +2058,16 @@ pub struct PortEntity {
     /// The column that marks a deleted row (`SemanticModel::delete_marker`): a store holds no row
     /// that has the mark.
     pub marker: Option<String>,
+    /// Every way a use case moves a row that is there from one value of a column to another.
+    pub moves: Vec<Move>,
+}
+
+/// A use case takes a row whose `column` holds `from` to `to`, `None` where that is any value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Move {
+    pub column: String,
+    pub from: Option<String>,
+    pub to: Option<String>,
 }
 
 impl PortEntity {

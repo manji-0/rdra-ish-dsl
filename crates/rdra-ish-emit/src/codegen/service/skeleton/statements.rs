@@ -692,8 +692,20 @@ pub(super) fn statements(
                 ty: q.value_type(&f.wire),
                 nullable: false,
             });
+            // Literals, so that a partial index over these rows serves it.
+            let counting = match (e.sum, e.counting.get(&f.wire)) {
+                (Some(sum), Some(states)) => {
+                    let states: Vec<String> = states.iter().map(|s| literal(s)).collect();
+                    let tag = &of(&sum.tag.wire).name;
+                    match states.as_slice() {
+                        [one] => format!(" AND {tag} = {one}"),
+                        some => format!(" AND {tag} IN ({})", some.join(", ")),
+                    }
+                }
+                _ => String::new(),
+            };
             let sql = format!(
-                "{select} WHERE {} = {}{live}{ordered}{}",
+                "{select} WHERE {} = {}{counting}{live}{ordered}{}",
                 c.name,
                 c.given(q.wire, &at),
                 for_read(dialect)

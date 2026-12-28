@@ -259,8 +259,9 @@ impl Cx<'_> {
         for f in &e.finders {
             out.push(Member::new(
                 &format!(
-                    "returns every row whose {} is the value. Hold them until the transaction ends.",
-                    f.wire
+                    "returns every row whose {} is the value. Hold them until the transaction ends.{}",
+                    f.wire,
+                    e.left_out_doc(f).replace('`', "")
                 ),
                 &finder(&f.wire),
                 &[("value", field_type(&f.ty))],
@@ -1419,10 +1420,35 @@ impl Cx<'_> {
                 } else {
                     (String::new(), String::new(), "")
                 };
+                let left_out = e.left_out(f);
+                let (counts, found) = match e.sum.filter(|_| !left_out.is_empty()) {
+                    None => (
+                        String::new(),
+                        format!(
+                            "\t\t\t\treturn {at}.{}(ctx, {star}row.{})\n",
+                            finder(&f.wire),
+                            f.pascal
+                        ),
+                    ),
+                    Some(sum) => {
+                        let each: Vec<String> = (left_out.iter())
+                            .map(|s| format!("other.{} != {}", sum.tag.pascal, string_literal(s)))
+                            .collect();
+                        let each = each.join(" && ");
+                        (
+                            format!(" && {each}"),
+                            // A store may leave these rows out, or not.
+                            format!(
+                                "\t\t\t\tfound, err := {at}.{}(ctx, {star}row.{})\n\t\t\t\tvar counts []{row}\n\t\t\t\tfor _, other := range found {{\n\t\t\t\t\tif {each} {{\n\t\t\t\t\t\tcounts = append(counts, other)\n\t\t\t\t\t}}\n\t\t\t\t}}\n\t\t\t\treturn counts, err\n",
+                                finder(&f.wire),
+                                f.pascal
+                            ),
+                        )
+                    }
+                };
                 out.push_str(&format!(
-                    "\t\t\t{{{}, func(row, other {row}) bool {{\n\t\t\t\treturn {guard}{star}row.{2} == {star}other.{2}\n\t\t\t}}, func(ctx context.Context, s {stores}, row {row}) ([]{row}, error) {{\n{find_guard}\t\t\t\treturn {at}.{1}(ctx, {star}row.{2})\n\t\t\t}}}},\n",
+                    "\t\t\t{{{}, func(row, other {row}) bool {{\n\t\t\t\treturn {guard}{star}row.{1} == {star}other.{1}{counts}\n\t\t\t}}, func(ctx context.Context, s {stores}, row {row}) ([]{row}, error) {{\n{find_guard}{found}\t\t\t}}}},\n",
                     string_literal(&finder(&f.wire)),
-                    finder(&f.wire),
                     f.pascal
                 ));
             }

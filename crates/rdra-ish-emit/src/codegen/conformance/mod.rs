@@ -24,14 +24,14 @@ use rdra_ish_core::lifecycle::{
     ActId, ActionOrigin, Bounds, CallCones, CallRules, Domain, EntId, Param, ParamRole, State,
     StateSlice, TransitionSystem, Value, VarId, VarKind, WalkFault, WalkStep,
 };
-use rdra_ish_core::model::{NodeRef, RelKind};
+use rdra_ish_core::model::{EffectValue, EntityKey, NodeRef, RelKind, UseCaseKey};
 use rdra_ish_core::SemanticModel;
 
 use super::actions::reads_a_mark;
 use super::ir::{
     AddedRow, Addend, Amount, Arg, ArgCheck, Assigned, CallerDecl, CapabilityDecl, Ceiling,
     ContractDecl, DomainModel, EntryDecl, Expr, Field, FieldType, FnDecl, FnInput, InputType,
-    Limit, OutKind, PortArg, PortDecl, PortEntity, PortEvent, PortInput, PortMethod, PortRun,
+    Limit, Move, OutKind, PortArg, PortDecl, PortEntity, PortEvent, PortInput, PortMethod, PortRun,
     RowIds, Scalar, Spelling, Track, VariantDecl,
 };
 use super::limit::LARGEST_INT;
@@ -67,6 +67,43 @@ pub(super) fn snapshot_field(
         base.push('_');
     }
     base
+}
+
+/// Each [`Move`] of the rows of `entity`. A use case that creates the row says what it starts with,
+/// and moves none.
+fn moves(model: &SemanticModel, entity: EntityKey) -> Vec<Move> {
+    let creates = |uc: UseCaseKey| {
+        (model.relations.iter()).any(|r| {
+            r.kind == RelKind::Creates
+                && r.from == NodeRef::UseCase(uc)
+                && r.to == NodeRef::Entity(entity)
+        })
+    };
+    let to = |column: &str, to: Option<String>| Move {
+        column: column.to_string(),
+        from: None,
+        to,
+    };
+    let arms = (model.state_transitions.iter())
+        .filter(|t| t.entity == entity)
+        .map(|t| Move {
+            column: t.column.clone(),
+            from: Some(t.from.clone()),
+            to: Some(t.to.clone()),
+        });
+    let sets = (model.column_effects.iter())
+        .filter(|e| e.entity == entity && !creates(e.origin))
+        .map(|e| {
+            let value = match e.value.literal() {
+                Some(EffectValue::EnumVariant(v)) => Some(v.clone()),
+                _ => None,
+            };
+            to(&e.column, value)
+        });
+    let chooses = (model.column_choices.iter())
+        .filter(|c| c.entity == entity && !creates(c.origin))
+        .map(|c| to(&c.column, None));
+    arms.chain(sets).chain(chooses).collect()
 }
 
 /// The port of `domain`'s functions over the system `ts`, or why the harness cannot name a
@@ -134,10 +171,9 @@ pub(super) fn port(
             .filter(|x| model.entities[x.entity].primary_key.contains(&x.column))
             .map(|x| model.use_cases[x.origin].id.clone())
             .collect();
-        let marker = (model.entities.iter())
-            .find(|(_, e)| e.id == *entity)
-            .and_then(|(key, _)| model.delete_marker(key))
-            .map(|c| c.name.clone());
+        let of = (model.entities.iter()).find(|(_, e)| e.id == *entity);
+        let marker = (of.and_then(|(key, _)| model.delete_marker(key))).map(|c| c.name.clone());
+        let moves = of.map_or(Vec::new(), |(key, _)| moves(model, key));
         let first = port.entities.len() * ID_BAND + 1;
         let (ids, part_ids) = match written_id(domain, entity, &key) {
             Ok(Some(n)) => (RowIds::Written(n), vec![RowIds::Written(n)]),
@@ -179,6 +215,7 @@ pub(super) fn port(
             ids,
             part_ids,
             marker,
+            moves,
         });
     }
     let mut counted = BTreeSet::new();
