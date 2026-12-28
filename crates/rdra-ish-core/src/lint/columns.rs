@@ -28,8 +28,9 @@ pub(super) fn lint_column_names(model: &SemanticModel, issues: &mut Vec<LintIssu
     }
 
     for (_, dto) in &model.dtos {
-        for field in &dto.fields {
-            if !is_snake_caseish(&field.name) {
+        let names = dto.fields.iter().map(|f| &f.name);
+        for name in names.chain(dto.lists.iter().map(|l| &l.name)) {
+            if !is_snake_caseish(name) {
                 push_element_lint(
                     model,
                     issues,
@@ -38,8 +39,7 @@ pub(super) fn lint_column_names(model: &SemanticModel, issues: &mut Vec<LintIssu
                     &dto.id,
                     "naming-dto-field",
                     format!(
-                        "DTO field '{}' does not follow snake_case project convention",
-                        field.name
+                        "DTO field '{name}' does not follow snake_case project convention"
                     ),
                     "rename the DTO field to snake_case or document the external contract constraint",
                 );

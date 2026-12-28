@@ -67,6 +67,14 @@
 
 ### Added
 
+- A DTO field can hold a list of another DTO: `lines: List(OrderLineRequest, 1..50)`. The OpenAPI and JSON Schema
+  exports write an `array`, and the readers of `dto` in TypeScript, Rust and Go check the number of items and each
+  item. An error says which one is wrong (`lines[2].qty`). `DtoIssue.path` in TypeScript can hold a number, and `DtoError.field` in Rust is a
+  `Cow<'static, str>`, so a validator writes `field: "note".into()`. A request with lines could not be modelled
+  ([API contracts](docs/language-reference.md#api-contracts)).
+- `maps_field(ViewOrderApi.order_id, Order.id)` gives the `{order_id}` of an API's path the type of a column:
+  `integer` in the OpenAPI export, and `OrderId` in the path parameters `dto` generates, which refuse `/orders/abc`.
+  They were text.
 - The `dto` file has the routes of the model's APIs: `apiRoutes` in TypeScript, `api_routes` in Rust and
   `ApiRoutes` in Go take `ApiHandlers`, one handler for each API with a `method` and a `path`, and return each with
   its method and path. A service that leaves an API out does not compile. `check --code` warns

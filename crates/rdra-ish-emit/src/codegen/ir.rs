@@ -234,6 +234,8 @@ pub struct RecordDecl {
     pub kind: RecordKind,
     pub doc: Vec<String>,
     pub fields: Vec<Field>,
+    /// The fields of a DTO that hold others, after `fields`; an entity has none.
+    pub lists: Vec<ListDecl>,
     /// The flat row type `<Entity>Row` of an entity with a marked column, which holds the
     /// values as they are: the shape a store or the wire holds. `None` when the record is its
     /// own row.
@@ -246,6 +248,36 @@ impl RecordDecl {
         self.row
             .as_ref()
             .map_or((&self.name, &self.fields), |r| (&r.name, &r.fields))
+    }
+}
+
+/// A field of a DTO that holds a list of another DTO.
+#[derive(Clone, Debug)]
+pub struct ListDecl {
+    pub wire: String,
+    pub pascal: String,
+    /// The type name of the DTO it holds.
+    pub of: String,
+    pub nullable: bool,
+    pub min: Option<u32>,
+    pub max: Option<u32>,
+    /// That DTO has a marked field, or holds one that has.
+    pub redacts: bool,
+    pub doc: Vec<String>,
+}
+
+impl ListDecl {
+    /// Why a list is not as long as this one is; `(None, None)` takes every length.
+    pub fn wrong_size(&self) -> String {
+        let items = |n: u32| format!("{n} item{}", if n == 1 { "" } else { "s" });
+        match (self.min, self.max) {
+            (Some(min), Some(max)) if min == max => format!("not {}", items(min)),
+            (Some(min), Some(max)) => format!("not {min} to {}", items(max)),
+            (Some(1), None) => "an empty list".to_string(),
+            (Some(min), None) => format!("fewer than {}", items(min)),
+            (None, Some(max)) => format!("more than {}", items(max)),
+            (None, None) => "not a list".to_string(),
+        }
     }
 }
 

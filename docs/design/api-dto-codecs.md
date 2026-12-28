@@ -44,6 +44,8 @@ gives each of them the same 61 requests.
 | `Enum(..)`, a variation | the model's spelling | one of the values |
 | a field `maps_field` ties to a key | the key's value | read into the key's id type, `OrderId` |
 | a field `maps_field` ties to a column | | the `@range`, the length and the `@format` of the column as well |
+| `List(D, m..n)` | an array | `m` to `n` items, each a `D` |
+| a `{param}` `maps_field` ties to a column | text of a path | as a field tied to it; an integer in its one spelling, not `007` or `7.0` |
 | `@null` | `null`, or left out | written as `null` |
 | `@check(..)` on a field | | once every field is right; a null operand meets no comparison but `!=`, as in a rule |
 | `@personal`, `@secret` | the bare value | read into `Sensitive` |
@@ -215,8 +217,9 @@ comparison of a field with itself or of two value sets that share no value (`Dto
   fields of one name, and nothing after it can tell. `parseJson` reads the text and refuses them.
 - Rust refuses an integer written with a point or an exponent past 2^53 / 10, about 9 * 10^14.
   `serde_json` read `9007199254740991.0` as `9007199254740990`, and a visitor sees only that.
-- `serde` names no field for a value of another JSON type.
-- The language has no query parameters, headers or status codes, and no DTO in a DTO or list of them.
+- `serde` names no field for a value of another JSON type, and no place in a list for one or for a field left out.
+- The language has no query parameters, headers or status codes. A DTO holds another only in a list, and a list holds
+  only DTOs.
 - `dto` needs `domain`, and not `adapter`.
 - No route is generated: the contracts hold what a framework needs to declare one.
 

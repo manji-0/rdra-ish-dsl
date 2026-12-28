@@ -191,7 +191,7 @@ Predicates connect declared instances by id (kind-qualified when ambiguous).
 | `displays` | `(UseCase, Screen)` | The use case displays the screen. |
 | `shows` | `(Screen, Entity)` | The screen shows the entity's information. |
 | `navigates` | `(Screen, Screen)` | The user moves between screens; see [Screen transitions](#screen-transitions). |
-| `maps_field` | `(Field \| Dto.field, Entity.column)` | Maps a field to a column; see [Screen fields](#screen-fields-and-inputoutput-mapping) and [Mapping DTO fields](#mapping-dto-fields-to-columns). |
+| `maps_field` | `(Field \| Dto.field \| Api.param, Entity.column)` | Maps a field, or a `{param}` of a path, to a column; see [Screen fields](#screen-fields-and-inputoutput-mapping) and [Mapping DTO fields](#mapping-dto-fields-to-columns). |
 | `raises` | `(UseCase \| ExtSystem, Event)` | Raises the event. From an external system, the inbound direction. |
 | `triggers` | `(Event \| Timer, UseCase \| Buc \| ExtSystem)` | Starts the use case or BUC, or delivers the event to the external system (outbound). A timer triggers only a use case or BUC. |
 | `outbox` | `(Event)` | The event is published outside the model; silences the raised-but-unconsumed warning only. |
@@ -896,6 +896,24 @@ only one of `method` and `path` is `lint` `api-contract-incomplete`, with neithe
 `api-contract-missing`. [`export`](./cli-reference.md#export) says how `openapi`, `asyncapi`, and
 `json-schema` project these; event protocols, servers, and payload schemas are not modeled.
 
+A DTO field can hold a list of another DTO, such as the lines of an order:
+
+```rdra
+dto OrderLineRequest "Order line" {
+  product_id: Int
+  qty: Int @range(1..99)
+}
+dto CreateOrderRequest "Create order request" {
+  note: String(200) @null
+  lines: List(OrderLineRequest, 1..50)
+}
+```
+
+`List(D)` holds any number, `List(D, 50)` at most 50, and `List(D, 1..*)` at least one. It takes `@null` and
+`@label` alone: a condition goes on a field of the inner DTO. A list of a DTO that names none or that would hold itself, or of a size with no
+value, is `InvalidDtoList`. A list is of a DTO, and stands in a DTO: a list of numbers is a DTO of one field, and an
+entity has a `relate` instead. The readers and the exports write a DTO's lists after its other fields.
+
 #### Mapping DTO fields to columns
 
 ```rdra
@@ -905,7 +923,10 @@ maps_field(OrderResponse.customer_id, Order.customer_id)
 
 A DTO field maps to one column, which may be a generated key column. A second `maps_field` for
 it is `DuplicateFieldMapping`; a field or column that does not exist is `UnknownColumn`. Types
-are not compared. `export --kind json-schema` marks the field `x-rdra-ish-maps-to: "Order.id"`.
+are not compared. With an API in place of the DTO, `maps_field(ViewOrderApi.order_id, Order.id)` maps the
+`{order_id}` of the API's path: `export --kind openapi` gives the parameter the type of the column, and the
+[generated readers](./codegen.md#the-dtos-of-an-api) take it as an `OrderId`. A name that is not in the path, that is mapped
+already, or a `Bool` column is `InvalidPathMapping`; a segment whose name is no identifier, `{order-id}`, stays text. `export --kind json-schema` marks the field `x-rdra-ish-maps-to: "Order.id"`.
 A read by an API with a [query shape](#query-shapes) selects the columns its `response` fields
 map, in field order, each under its field name (`SELECT "id" AS "order_id", "customer_id" FROM
 "Order" ...`); a read by a use case, or one whose response maps no column, selects every column.
@@ -1016,6 +1037,7 @@ relate(AccessToken, Grant, 1:1)
 | `Date` | Date. |
 | `Bool` | Boolean; a state axis. |
 | `Enum(a, b, c)` | Inline value set; a state axis, and a state model when `transitions` drive it. A value may carry a label: `Enum(pending "受付前", paid "支払済")`, which diagrams and the `states` table show. `lint` `enum-attribute` warns on one nothing moves. |
+| `List(<DtoId>)`, `List(<DtoId>, 1..50)` | In a DTO alone: a [list of another DTO](#api-contracts). |
 | `<VariationId>` | A [variation](#variations): one of its values. An attribute, never a state axis or lifecycle. An id that names no variation is `UnknownColumnType`. |
 
 Type arguments are for the schema: `export --kind sql`, `dbml`, and `json-schema` print them.

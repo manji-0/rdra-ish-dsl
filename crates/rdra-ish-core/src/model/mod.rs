@@ -335,6 +335,8 @@ pub struct SemanticModel {
     pub field_mappings: Vec<FieldMapping>,
     /// `maps_field(Dto.field, Entity.column)`, in source order.
     pub dto_mappings: Vec<DtoMapping>,
+    /// `maps_field(Api.param, Entity.column)`, in source order.
+    pub path_mappings: Vec<PathMapping>,
     /// Events intentionally published outside the local model boundary.
     pub outbox_events: HashSet<EventKey>,
     /// `creates/updates/deletes(UseCase, Entity).apart()`: the use case writes a row of the

@@ -1,7 +1,12 @@
 //! Reads each line of the file as a CreateOrderRequest: `ok <its JSON>` or `refused <why>`, then
 //! what printing the value and its wire form shows.
 
-use shop::api::dto::{api_routes, create_order, ApiHandlers, CreateOrderRequestWire, Keys, Names, Ranges, Rules};
+use shop::api::dto::{
+    api_routes, create_order, typed, ApiHandlers, Bag, CreateOrderRequestWire, Keys, Names,
+    OrderLinesRequest, OrderLinesRequestWire, Ranges, Rules,
+};
+
+use shop::domain;
 
 fn main() {
     let path = std::env::args().nth(1).expect("a file");
@@ -31,6 +36,21 @@ fn main() {
         }
     }
 
+    let path = std::env::args().nth(3).expect("a third file");
+    for line in std::fs::read_to_string(path).expect("reads").lines() {
+        match serde_json::from_str::<OrderLinesRequest>(line) {
+            Ok(v) => {
+                println!("list ok {}", serde_json::to_string(&v).expect("writes"));
+                println!(
+                    "list shown {v:?} {:?}",
+                    OrderLinesRequestWire::from(v.clone())
+                );
+            }
+            Err(e) => println!("list refused {e}"),
+        }
+    }
+    assert!(serde_json::from_str::<Bag>(r#"{"items":[]}"#).is_ok());
+
     let read = |text: &str| serde_json::from_str::<create_order::Response>(text);
     assert!(matches!(
         read(r#"{"order_id":1,"customer_id":2,"status":"paid"}"#),
@@ -47,7 +67,39 @@ fn main() {
         r#"{"tenant-id":"a\u0000","id":"7"}"#
     )
     .is_err());
-    assert_eq!((at.tenant_id.as_str(), at.id.as_str()), ("t", "7"));
+    assert_eq!(
+        (at.tenant_id.as_str(), at.id),
+        ("t", domain::OrderId::from(7))
+    );
+    for (text, answer) in [
+        (
+            "abc|paid|2026-11-07|3|1.50|1|x",
+            "abc|paid|2026-11-07|3|1.50|1|x",
+        ),
+        ("a|Paid|2026-13-07|4|1.5.0|0|x", "code"),
+        ("abc|paid|2026-11-07|03|1|+1|x", "tier"),
+        ("abc|paid|2026-11-07|3.0||1e0|x", "tier"),
+        ("abc|paid|2026-11-07||1| 1|", "tier"),
+        ("a\0b|paid|2026-11-07|1|1|1|x", "code"),
+    ] {
+        let parts: Vec<&str> = text.split('|').collect();
+        let names = ["code", "status", "day", "tier", "amount", "size", "type"];
+        let json: std::collections::BTreeMap<_, _> = names.into_iter().zip(parts).collect();
+        let json = serde_json::to_string(&json).expect("writes");
+        match serde_json::from_str::<typed::PathParams>(&json) {
+            Ok(path) => {
+                assert_eq!(path.tier, domain::TierId::from(3));
+                let back = typed::PathTexts::from(path);
+                assert_eq!((back.amount.as_str(), back.tier.as_str()), ("1.50", "3"));
+                assert_eq!(text, answer);
+            }
+            // A NUL is refused before any field is read.
+            Err(e) => assert!(
+                e.to_string().starts_with(answer) || text.contains('\0'),
+                "{e}"
+            ),
+        }
+    }
     let names = r#"{"string":"a","object":"b","value":"c","error":null,"text":"abc","self_":true,"match":true,"func":true,"camelCase":1,"__proto__":2,"a_name_far_longer_than_the_forty_characters_gofmt_aligns":3,"last":4}"#;
     let nul = names.replace(r#""string":"a""#, r#""string":"\u0000""#);
     assert!(serde_json::from_str::<Names>(&nul).is_err());
@@ -57,7 +109,7 @@ fn main() {
     let read: Keys = serde_json::from_str(keys).expect("the keys");
     assert_eq!(serde_json::to_string(&read).expect("writes"), keys);
     assert_eq!(create_order::PATH, "/tenants/{tenant-id}/orders/{id}");
-    let served = api_routes(ApiHandlers { create_order: 1, cancel_order: 2, open_orders: 3, dto: 4 });
+    let served = api_routes(ApiHandlers { create_order: 1, cancel_order: 2, open_orders: 3, dto: 4, typed: 5 });
     let served: Vec<_> = served.iter().map(|r| (r.method, r.path, r.handler)).collect();
     assert_eq!(
         served,
@@ -66,6 +118,7 @@ fn main() {
             ("DELETE", "/strings.json/open", 3),
             ("DELETE", "/strings.json/{id}", 2),
             ("POST", "/tenants/{tenant-id}/orders/{id}", 1),
+            ("GET", "/{code}/{status}/{day}/{tier}/{amount}/{size}/{type}", 5),
         ]
     );
     println!("contract holds");

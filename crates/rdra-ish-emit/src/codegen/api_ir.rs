@@ -3,14 +3,14 @@
 //! agree on every name and type (docs/design/api-dto-codecs.md).
 
 use rdra_ish_core::model::{
-    CheckExpr, CmpOpModel, CmpRhs, ColumnType, ComparisonProp, Dto, DtoKey, DtoOrder, EffectValue,
-    NodeRef, RelKind, TextFormat, TypeDetail, ValueRange,
+    ApiKey, CheckExpr, CmpOpModel, CmpRhs, ColumnType, ComparisonProp, Dto, DtoKey, DtoOrder,
+    EffectValue, EntityKey, NodeRef, RelKind, TextFormat, TypeDetail, ValueRange,
 };
 use rdra_ish_core::SemanticModel;
 
-use super::ir::{DomainModel, Field, FieldType, RecordKind, Scalar};
+use super::ir::{DomainModel, Field, FieldType, ListDecl, RecordKind, Scalar};
 use super::type_ident;
-use crate::openapi::{path_param_names, related_dtos, required_permissions};
+use crate::openapi::{related_dtos, required_permissions};
 
 /// Every DTO, and every API that has a `method` and a `path`, both in model order.
 #[derive(Clone, Debug, Default)]
@@ -26,10 +26,24 @@ pub struct DtoDecl {
     pub id: String,
     pub doc: Vec<String>,
     pub fields: Vec<DtoField>,
+    /// The fields that hold lists of other DTOs, after `fields`.
+    pub lists: Vec<ListDecl>,
     /// Its `@check`s, in field order.
     pub checks: Vec<DtoCheck>,
     /// The service has a validator of its own for it (`[code.<lang>] validate`).
     pub validated: bool,
+}
+
+impl DtoDecl {
+    /// It has no field at all.
+    pub fn is_empty(&self) -> bool {
+        self.fields.is_empty() && self.lists.is_empty()
+    }
+
+    /// Whether a value of it holds a marked one, in itself or in a DTO it holds.
+    pub fn redacts(&self) -> bool {
+        self.fields.iter().any(DtoField::marked) || self.lists.iter().any(|l| l.redacts)
+    }
 }
 
 impl ApiBoundaryModel {
@@ -38,7 +52,7 @@ impl ApiBoundaryModel {
         for id in ids {
             match self.dtos.iter_mut().find(|dto| dto.id == *id) {
                 None => return Err(format!("{id} is no DTO of the model")),
-                Some(dto) if dto.fields.is_empty() => {
+                Some(dto) if dto.is_empty() => {
                     return Err(format!(
                         "{id} has no field, so there is no value to validate"
                     ))
@@ -168,6 +182,25 @@ impl DtoField {
     }
 }
 
+/// A `{name}` segment of an operation's path.
+#[derive(Clone, Debug)]
+pub struct PathParam {
+    pub name: String,
+    /// What its text has to spell, where `maps_field` ties it to a column: a field of the name
+    /// `name` that is never null and has no mark. Any text does for another.
+    pub typed: Option<DtoField>,
+}
+
+impl PathParam {
+    /// Why text spells no value of `typed`, before its range, length and format.
+    pub fn refusal(typed: &DtoField) -> String {
+        match &typed.field.ty {
+            FieldType::Scalar(Scalar::Int) => "not an integer".to_string(),
+            _ => super::dto::refusal(typed),
+        }
+    }
+}
+
 /// An HTTP operation.
 #[derive(Clone, Debug)]
 pub struct ApiDecl {
@@ -178,7 +211,7 @@ pub struct ApiDecl {
     pub method: String,
     pub path: String,
     /// The `{name}` segments of `path`, in order, each once.
-    pub path_params: Vec<String>,
+    pub path_params: Vec<PathParam>,
     pub auth: Option<String>,
     pub idempotency: Option<String>,
     pub mode: Option<String>,
@@ -221,6 +254,7 @@ pub fn build(model: &SemanticModel, domain: &DomainModel) -> ApiBoundaryModel {
                 id: record.id.clone(),
                 doc: record.doc.clone(),
                 fields,
+                lists: record.lists.clone(),
                 checks: checks_of(model, dto),
                 validated: false,
             })
@@ -254,9 +288,11 @@ pub fn build(model: &SemanticModel, domain: &DomainModel) -> ApiBoundaryModel {
                 name: type_ident(&api.id),
                 doc: super::doc_of(&api.label, api.description.as_deref()),
                 method: api.method.clone()?.to_ascii_uppercase(),
-                path_params: path_param_names(&path)
-                    .into_iter()
-                    .map(str::to_string)
+                path_params: (api.path_params().into_iter())
+                    .map(|name| PathParam {
+                        name: name.to_string(),
+                        typed: typed_param(model, domain, key, name),
+                    })
                     .collect(),
                 path,
                 auth: api.auth_scheme.clone(),
@@ -345,7 +381,63 @@ fn mapped_id(
         .dto_mappings
         .iter()
         .find(|m| m.dto == dto && m.field == field.wire)?;
-    let entity = &model.entities[mapping.entity].id;
+    let ty = &column_field(model, domain, mapping.entity, &mapping.column)?.ty;
+    id_type(domain, ty)
+        .filter(|(_, repr)| field.ty == FieldType::Scalar(*repr))
+        .map(|(ty, _)| ty)
+}
+
+/// The id type `ty` is of one column, by the name the API gives it, and the scalar it holds.
+fn id_type(domain: &DomainModel, ty: &FieldType) -> Option<(FieldType, Scalar)> {
+    let FieldType::Id(name) = ty else {
+        return None;
+    };
+    let id = domain.ids.iter().find(|id| id.name == *name)?;
+    let name = id.alias.clone().unwrap_or_else(|| name.clone());
+    id.parts
+        .is_empty()
+        .then_some((FieldType::Id(name), id.repr))
+}
+
+/// What the segment `name` of the API's path has to spell.
+fn typed_param(
+    model: &SemanticModel,
+    domain: &DomainModel,
+    api: ApiKey,
+    name: &str,
+) -> Option<DtoField> {
+    let column = model.path_column(api, name)?;
+    let mapping = (model.path_mappings.iter()).find(|m| m.api == api && m.param == name)?;
+    let field = column_field(model, domain, mapping.entity, &mapping.column)?;
+    let (ty, wire) = match id_type(domain, &field.ty) {
+        Some(id) => id,
+        None => (field.ty.clone(), scalar_of(&field.ty)),
+    };
+    Some(DtoField {
+        field: Field {
+            name: name.to_string(),
+            wire: name.to_string(),
+            ty,
+            nullable: false,
+            wrapped: false,
+            mark: None,
+            ..field.clone()
+        },
+        wire,
+        detail: column.detail,
+        range: column.range,
+        format: column.format,
+    })
+}
+
+/// The field the domain code gives the column of the entity.
+fn column_field<'a>(
+    model: &SemanticModel,
+    domain: &'a DomainModel,
+    entity: EntityKey,
+    column: &str,
+) -> Option<&'a Field> {
+    let entity = &model.entities[entity].id;
     let columns = match domain.sums.iter().find(|s| s.entity == *entity) {
         Some(sum) => &sum.row_fields,
         None => {
@@ -356,10 +448,5 @@ fn mapped_id(
                 .fields
         }
     };
-    let FieldType::Id(name) = &columns.iter().find(|c| c.wire == mapping.column)?.ty else {
-        return None;
-    };
-    let id = domain.ids.iter().find(|id| id.name == *name)?;
-    (id.parts.is_empty() && field.ty == FieldType::Scalar(id.repr))
-        .then(|| FieldType::Id(id.alias.clone().unwrap_or_else(|| name.clone())))
+    columns.iter().find(|c| c.wire == column)
 }

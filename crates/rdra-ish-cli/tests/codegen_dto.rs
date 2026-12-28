@@ -262,6 +262,138 @@ const OUTSIDE: [Case; 64] = [
     (",\"contact\":\"LEAK@b.c\"", "", &[]),
 ];
 
+/// An `OrderLinesRequest`, whose marked values hold `LEAK`.
+const LINES: &str = r#"{"lines":[{"product_id":1,"qty":2,"options":[{"name":"blue","gift_message":"LEAK1"}]},{"product_id":2,"qty":1.0,"options":null}],"coupon":null,"camelLines":[{"name":"x","gift_message":null}]}"#;
+
+/// `LINES` with one text in it replaced, and the fields that are wrong then.
+const LISTS: [Case; 24] = [
+    ("", "", &[]),
+    (",\"options\":null", "", &[]),
+    (
+        "[{\"name\":\"blue\",\"gift_message\":\"LEAK1\"}]",
+        "[]",
+        &[],
+    ),
+    (
+        ",\"camelLines\":[{\"name\":\"x\",\"gift_message\":null}]",
+        "",
+        &[],
+    ),
+    ("[{\"name\":\"x\",\"gift_message\":null}]", "null", &[]),
+    (
+        "[{\"name\":\"x\",\"gift_message\":null}]",
+        "[]",
+        &["camelLines"],
+    ),
+    ("\"qty\":2", "\"qty\":0", &["lines[0].qty"]),
+    ("\"qty\":1.0", "\"qty\":100", &["lines[1].qty"]),
+    ("\"qty\":1.0", "\"qty\":\"LEAK\"", &["lines[1].qty"]),
+    ("\"qty\":2,", "", &["lines[0].qty"]),
+    ("\"qty\":2", "\"qty\":2,\"price\":1", &["lines[0].price"]),
+    ("\"qty\":2", "\"qty\":2,\"qty\":2", &["lines[0].qty"]),
+    (
+        "\"name\":\"blue\"",
+        "\"name\":\"b\",\"n\\u0061me\":\"b\"",
+        &["lines[0].options[0].name"],
+    ),
+    ("\"blue\"", "\"123456789\"", &["lines[0].options[0].name"]),
+    (
+        "LEAK1",
+        "LEAKLEAKLEAKLEAKLEAKLEAK",
+        &["lines[0].options[0].gift_message"],
+    ),
+    (
+        "\"LEAK1\"}",
+        "\"\"},{\"name\":\"\"},{\"name\":\"\"}",
+        &["lines[0].options"],
+    ),
+    (
+        "{\"product_id\":2",
+        "{\"product_id\":3,\"qty\":3},{\"product_id\":2",
+        &[],
+    ),
+    (
+        "{\"product_id\":2",
+        "{\"product_id\":3,\"qty\":3},{},{\"product_id\":2",
+        &["lines"],
+    ),
+    (
+        "{\"product_id\":2,\"qty\":1.0,\"options\":null}",
+        "null",
+        &["lines[1]"],
+    ),
+    (
+        "{\"product_id\":2,\"qty\":1.0,\"options\":null}",
+        "[2,1,null]",
+        &["lines[1]"],
+    ),
+    (
+        "{\"name\":\"x\",\"gift_message\":null}",
+        "[\"x\",null]",
+        &["camelLines[0]"],
+    ),
+    (
+        "[{\"name\":\"x\",\"gift_message\":null}]",
+        "{}",
+        &["camelLines"],
+    ),
+    ("\"lines\":[", "\"lines\":[],\"lines\":[", &["lines"]),
+    ("\"coupon\":null", "\"coupon\":\"\\\"},{,:[\"", &[]),
+];
+
+/// The JSON of every `LISTS` case.
+fn lists() -> Vec<String> {
+    (LISTS.iter())
+        .map(|(from, to, _)| {
+            assert!(LINES.contains(from), "{from}");
+            LINES.replacen(from, to, 1)
+        })
+        .collect()
+}
+
+/// What the reader says of each `LISTS` case: a value comes back with each field, and a refusal
+/// says in which item of which list the field is. serde says so of what the DTO checks alone, not
+/// of the JSON's shape.
+fn lists_agree(out: &str, typed: bool) {
+    let mut lines = out.lines().filter_map(|l| l.strip_prefix("list "));
+    for (json, (_, _, broken)) in lists().iter().zip(LISTS) {
+        let answer = lines.next().unwrap();
+        let context = format!("{json}\n{answer}");
+        let Some(written) = answer.strip_prefix("ok ") else {
+            assert!(!broken.is_empty(), "{context}");
+            assert!(!answer.contains("LEAK"), "{context}");
+            let shape = ["missing", "unknown", "duplicate", "invalid type", "integer"];
+            if typed || !shape.iter().any(|w| answer.contains(w)) {
+                let named = |field: &&str| answer.contains(&format!("{field}: "));
+                assert!(broken.iter().all(named), "{context}");
+            }
+            continue;
+        };
+        assert!(broken.is_empty(), "{context}");
+        let written: serde_json::Value = serde_json::from_str(written).unwrap();
+        assert_eq!(written, full_lines(json), "{context}");
+        let shown = lines.next().unwrap();
+        assert!(!shown.contains("LEAK"), "{shown}");
+        assert_eq!(shown.contains("REDACTED"), json.contains("LEAK"), "{shown}");
+    }
+    assert_eq!(lines.next(), None);
+}
+
+/// `json` with a `null` for each field left out, and each integer written as one.
+fn full_lines(json: &str) -> serde_json::Value {
+    let mut v: serde_json::Value = serde_json::from_str(json).unwrap();
+    let null = serde_json::Value::Null;
+    let fields = v.as_object_mut().unwrap();
+    fields.entry("camelLines").or_insert(null.clone());
+    for line in fields["lines"].as_array_mut().unwrap() {
+        let line = line.as_object_mut().unwrap();
+        line.entry("options").or_insert(null.clone());
+        let qty = line["qty"].as_f64().unwrap();
+        line["qty"] = (qty as i64).into();
+    }
+    v
+}
+
 /// A text of a JSON object, what stands in its place, and the fields that are wrong then.
 type Case = (&'static str, &'static str, &'static [&'static str]);
 
@@ -324,6 +456,7 @@ fn project(name: &str, table: &str) -> PathBuf {
     write("cases.jsonl", &cases().join("\n"));
     let rules: Vec<String> = broken().into_iter().map(|(json, _)| json).collect();
     write("rules.jsonl", &rules.join("\n"));
+    write("lists.jsonl", &lists().join("\n"));
     if table.starts_with("[code.ts]") {
         write("package.json", "{ \"type\": \"module\" }");
         write("tsconfig.json", TSCONFIG);
@@ -358,7 +491,8 @@ fn project(name: &str, table: &str) -> PathBuf {
 /// value. A case it takes comes back with the same values. serde names no field for a value of
 /// another JSON type (`typed`).
 fn agrees(out: &str, typed: bool) {
-    let lines: Vec<&str> = out.lines().collect();
+    lists_agree(out, typed);
+    let lines: Vec<&str> = (out.lines()).filter(|l| !l.starts_with("list ")).collect();
     assert_eq!(lines.last(), Some(&"contract holds"), "{out}");
     let rules: Vec<&str> = lines
         .iter()
@@ -479,6 +613,7 @@ fn typescript_reads_the_dtos_of_an_api() {
                 "src/main.ts",
                 "cases.jsonl",
                 "rules.jsonl",
+                "lists.jsonl",
             ],
         ),
         true,
@@ -496,7 +631,15 @@ fn rust_reads_the_dtos_of_an_api() {
         &run(
             &dir,
             "cargo",
-            &["run", "-q", "--offline", "--", "cases.jsonl", "rules.jsonl"],
+            &[
+                "run",
+                "-q",
+                "--offline",
+                "--",
+                "cases.jsonl",
+                "rules.jsonl",
+                "lists.jsonl",
+            ],
         ),
         false,
     );
@@ -517,7 +660,11 @@ fn go_reads_the_dtos_of_an_api() {
     assert_eq!(run(&dir, "gofmt", &["-l", "api", "data"]), "");
     run(&dir, "go", &["vet", "./..."]);
     agrees(
-        &run(&dir, "go", &["run", "./cmd", "cases.jsonl", "rules.jsonl"]),
+        &run(
+            &dir,
+            "go",
+            &["run", "./cmd", "cases.jsonl", "rules.jsonl", "lists.jsonl"],
+        ),
         true,
     );
     is_checked(&dir, "api/dto.go");
@@ -604,6 +751,7 @@ fn typescript_agrees_with_zod() {
                 main,
                 "cases.jsonl",
                 "rules.jsonl",
+                "lists.jsonl",
             ],
         )
         .lines()

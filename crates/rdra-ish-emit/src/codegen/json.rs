@@ -187,6 +187,14 @@ fn types(
                 }
                 v
             })
+            .chain(r.lists.iter().map(|list| {
+                json!({
+                    "name": list.wire,
+                    "ident": list.pascal,
+                    "type": { "kind": "list", "of": list.of, "min": list.min, "max": list.max },
+                    "nullable": list.nullable,
+                })
+            }))
             .collect::<Vec<_>>();
         let mut v = json!({
             "kind": match r.kind { RecordKind::Entity => "entity", RecordKind::Dto => "dto" },

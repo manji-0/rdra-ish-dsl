@@ -11,6 +11,7 @@ mod constraint;
 mod declared_index;
 mod dto_check;
 mod dto_condition;
+mod dto_list;
 mod effect;
 mod fk;
 mod index_advice;
@@ -78,6 +79,8 @@ pub fn build_model_layered(
             }
         }
     }
+
+    dto_list::resolve(&mut model, items, &mut diags);
 
     for (source_id, ext) in extensions {
         instance::register_extension(&mut model, ext, DiagCtxt::new(*source_id), &mut diags);

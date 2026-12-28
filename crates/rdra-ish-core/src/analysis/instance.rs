@@ -324,12 +324,21 @@ pub(crate) fn register_instance(
         }
         Kind::Dto => {
             report_duplicate_columns(inst, "dto", ctx, diags);
-            let fields = model_columns(model, inst, ctx, diags);
+            let scalars = InstanceDecl {
+                columns: (inst.columns.iter())
+                    .filter(|c| super::dto_list::written(c).is_none())
+                    .cloned()
+                    .collect(),
+                ..inst.clone()
+            };
+            let fields = model_columns(model, &scalars, ctx, diags);
             let k = model.dtos.insert(Dto {
                 id: inst.id.clone(),
                 label: inst.label.clone(),
                 description: inst.description.clone(),
                 fields,
+                // `dto_list::resolve`, once every DTO is there.
+                lists: Vec::new(),
             });
             NodeRef::Dto(k)
         }

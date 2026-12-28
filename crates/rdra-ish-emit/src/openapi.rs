@@ -1,5 +1,7 @@
 use crate::{EmitError, Emitter, View};
-use rdra_ish_core::model::{ColumnType, DtoKey, NodeRef, Number, RelKind, SemanticModel};
+use rdra_ish_core::model::{
+    ApiKey, ColumnType, DtoKey, DtoList, NodeRef, Number, RelKind, SemanticModel,
+};
 use serde_json::{json, Map, Value};
 
 pub struct OpenApiJsonEmitter;
@@ -91,11 +93,9 @@ fn openapi_operation(model: &SemanticModel, api: rdra_ish_core::model::ApiKey) -
         );
     }
 
-    if let Some(path) = &api_model.path {
-        let params = path_parameters(path);
-        if !params.is_empty() {
-            operation.insert("parameters".to_string(), Value::Array(params));
-        }
+    let params = path_parameters(model, api);
+    if !params.is_empty() {
+        operation.insert("parameters".to_string(), Value::Array(params));
     }
 
     if let Some(schema) = dto_content_schema(model, &request) {
@@ -170,35 +170,18 @@ fn dto_content_schema(model: &SemanticModel, dtos: &[DtoKey]) -> Option<Value> {
     }
 }
 
-/// The `{param}` segments of an OpenAPI-style path template as required string parameters.
-fn path_parameters(path: &str) -> Vec<Value> {
-    path_param_names(path)
-        .into_iter()
+/// The `{param}` segments of the API's path as required parameters, each of the type of the column
+/// that `maps_field` ties it to, or a string.
+fn path_parameters(model: &SemanticModel, api: ApiKey) -> Vec<Value> {
+    (model.apis[api].path_params().into_iter())
         .map(|name| {
-            json!({
-                "name": name,
-                "in": "path",
-                "required": true,
-                "schema": { "type": "string" }
-            })
+            let schema = match model.path_column(api, name) {
+                Some(column) => column_schema(model, &column),
+                None => json!({ "type": "string" }),
+            };
+            json!({ "name": name, "in": "path", "required": true, "schema": schema })
         })
         .collect()
-}
-
-/// The names of the `{param}` segments of `path`, in order, each once.
-pub(crate) fn path_param_names(path: &str) -> Vec<&str> {
-    let mut names: Vec<&str> = Vec::new();
-    let mut rest = path;
-    while let Some((_, after)) = rest.split_once('{') {
-        let Some((name, tail)) = after.split_once('}') else {
-            break;
-        };
-        if !name.is_empty() && !names.contains(&name) {
-            names.push(name);
-        }
-        rest = tail;
-    }
-    names
 }
 
 pub(crate) fn required_permissions(
@@ -240,6 +223,21 @@ pub(crate) fn related_dtos(model: &SemanticModel, api: NodeRef, kind: RelKind) -
     dtos
 }
 
+/// The array of `items` that `list` is.
+pub(crate) fn list_schema(list: &DtoList, items: Value) -> Value {
+    let mut schema = json!({ "type": "array", "items": items });
+    if let Some(min) = list.min {
+        schema["minItems"] = json!(min);
+    }
+    if let Some(max) = list.max {
+        schema["maxItems"] = json!(max);
+    }
+    if let Some(label) = &list.label {
+        schema["description"] = json!(label);
+    }
+    schema
+}
+
 fn dto_schema(model: &SemanticModel, dto: DtoKey) -> Value {
     let mut properties = Map::new();
     let mut required = Vec::new();
@@ -248,6 +246,15 @@ fn dto_schema(model: &SemanticModel, dto: DtoKey) -> Value {
         if !field.is_nullable {
             required.push(Value::String(field.name.clone()));
         }
+    }
+    for list in &model.dtos[dto].lists {
+        let mut schema = list_schema(list, schema_ref(&model.dtos[list.of].id));
+        if list.is_nullable {
+            schema["nullable"] = json!(true);
+        } else {
+            required.push(Value::String(list.name.clone()));
+        }
+        properties.insert(list.name.clone(), schema);
     }
 
     let mut schema = Map::new();
@@ -521,7 +528,9 @@ maps_field(D.qty, E.qty)
 
     #[test]
     fn path_parameters_extracts_multiple_segments() {
-        let params = path_parameters("/tenants/{tenant_id}/orders/{id}");
+        let model =
+            model_from(r#"api A "A" method GET path "/tenants/{tenant_id}/orders/{id}/{id}""#);
+        let params = path_parameters(&model, model.apis.iter().next().unwrap().0);
         assert_eq!(params.len(), 2);
         assert_eq!(params[0]["name"], "tenant_id");
         assert_eq!(params[1]["name"], "id");
@@ -591,5 +600,51 @@ request(Place, PlaceRequest)
             doc["components"]["schemas"]["PlaceRequest"]["properties"]["channel"]["enum"],
             json!(["web", "phone"])
         );
+    }
+
+    #[test]
+    fn a_list_and_a_mapped_path_parameter_have_their_types() {
+        let model = model_from(
+            r#"
+entity Order "Order" {
+  id: Int @pk @range(1..*)
+}
+dto Line "Line" {
+  qty: Int
+}
+dto Place "Place" {
+  note: String @null
+  lines: List(Line, 1..50) @label("What is ordered")
+  gifts: List(Line) @null
+}
+api Change "Change" method PUT path "/orders/{id}"
+request(Change, Place)
+maps_field(Change.id, Order.id)
+"#,
+        );
+        let json = OpenApiJsonEmitter.emit(&model, &View::whole()).unwrap();
+        let doc: Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            doc["paths"]["/orders/{id}"]["put"]["parameters"][0]["schema"],
+            json!({ "type": "integer", "format": "int64", "minimum": 1 })
+        );
+        let place = &doc["components"]["schemas"]["Place"];
+        assert_eq!(place["required"], json!(["lines"]));
+        let lines = &place["properties"]["lines"];
+        assert_eq!(lines["type"], "array");
+        assert_eq!(lines["items"]["$ref"], "#/components/schemas/Line");
+        assert_eq!(
+            (&lines["minItems"], &lines["maxItems"]),
+            (&json!(1), &json!(50))
+        );
+        assert_eq!(place["properties"]["gifts"]["nullable"], true);
+
+        let json = crate::json_schema::JsonSchemaEmitter
+            .emit(&model, &View::whole())
+            .unwrap();
+        let doc: Value = serde_json::from_str(&json).unwrap();
+        let lines = &doc["$defs"]["Dto.Place"]["properties"]["lines"];
+        assert_eq!(lines["items"]["$ref"], "#/$defs/Dto.Line");
+        assert_eq!(lines["minItems"], 1);
     }
 }

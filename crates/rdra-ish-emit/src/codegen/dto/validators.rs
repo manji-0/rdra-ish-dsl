@@ -77,7 +77,11 @@ pub fn validators(api: &ApiBoundaryModel, binding: &DtoBinding, lang: Lang) -> V
 /// A field to show in the example: one whose value the example may name in a message, if any.
 fn example(dto: &DtoDecl) -> &str {
     let field = dto.fields.iter().find(|f| !f.marked());
-    (field.or(dto.fields.first())).map_or("field", |f| &f.field.wire)
+    let list = dto.lists.first().map(|l| l.wire.as_str());
+    (field.map(|f| f.field.wire.as_str()))
+        .or(list)
+        .or(dto.fields.first().map(|f| f.field.wire.as_str()))
+        .unwrap_or("field")
 }
 
 /// The function's comment, a line each. It has to stay true once the function is written.
@@ -127,7 +131,7 @@ fn rust(dto: &DtoDecl) -> String {
         "use super::{{{}}};
 
 {doc}pub(super) fn validate(_value: &{n}) -> {result}<(), DtoError> {{
-    // For example: Err(DtoError {{ field: {}, reason: \"why it is refused\" }})
+    // For example: Err(DtoError {{ field: {}.into(), reason: \"why it is refused\" }})
     Ok(())
 }}
 ",

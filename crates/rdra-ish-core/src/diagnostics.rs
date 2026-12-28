@@ -348,6 +348,13 @@ pub enum RdraError {
     #[error("'{dto}.{field}' already maps to a column\n  hint: a DTO field carries one column; delete the second `maps_field`")]
     DuplicateFieldMapping { dto: String, field: String },
 
+    #[error("InvalidPathMapping: '{api}.{param}' maps to no column: {reason}\n  hint: write `maps_field(Api.param, Entity.column)` once for a `{{param}}` in the path of the `api`")]
+    InvalidPathMapping {
+        api: String,
+        param: String,
+        reason: String,
+    },
+
     #[error("CountedTriggerInvalid: {detail}\n  hint: write `triggers(Event, UseCase).counted(k)` with a whole number k from 1 to {max}")]
     CountedTriggerInvalid { detail: String, max: u8 },
 
@@ -524,6 +531,9 @@ pub enum RdraError {
         value: String,
         allowed: String,
     },
+
+    #[error("InvalidDtoList: '{field}' cannot hold that list: {reason}\n  hint: a list field of a `dto` is `lines: List(OrderLineRequest, 1..50)`, where OrderLineRequest is another `dto`")]
+    InvalidDtoList { field: String, reason: String },
 
     #[error("column '{col}' of '{entity}' is typed by '{name}', which names no variation\n  hint: declare `variation {name} \"Label\" {{ value ... }}` and import it, or use an inline `Enum(...)`")]
     UnknownColumnType {

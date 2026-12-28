@@ -4,9 +4,11 @@
 
 use rdra_ish_core::model::{CmpOpModel, DtoOrder, Number, TextFormat};
 
-use super::super::api_ir::{ApiBoundaryModel, ApiDecl, DtoDecl, DtoField, Operand, Test};
-use super::super::ir::{FieldType, Scalar};
-use super::super::rust::{doc, fn_ident, ident, COMPARE_DECIMALS, IS_EMAIL};
+use super::super::api_ir::{
+    ApiBoundaryModel, ApiDecl, DtoDecl, DtoField, Operand, PathParam, Test,
+};
+use super::super::ir::{FieldType, ListDecl, Scalar};
+use super::super::rust::{doc, fn_ident, ident, list_doc, list_type, COMPARE_DECIMALS, IS_EMAIL};
 use super::super::string_literal as quoted;
 use super::super::{snake, CodegenError, Lang, Names};
 use super::{called, claim, not_spelled, out_of_range, refusal, routes, validators, DtoBinding};
@@ -36,7 +38,7 @@ pub(super) fn print(
     }
     for op in &api.apis {
         claim(&mut names, &format!("api {}", op.id), [fn_ident(&op.id)])?;
-        print_api(op, &binding.package, &mut body);
+        print_api(op, binding, &mut body);
     }
     if !api.apis.is_empty() {
         let taken = routes::names(Lang::Rust).map(String::from);
@@ -55,7 +57,7 @@ pub(super) fn print(
         // From this file's directory, whatever module it is.
         out.push_str(&format!("#[path = \"{module}.rs\"]\nmod {module};\n\n"));
     }
-    if !api.dtos.is_empty() {
+    if body.contains("DtoError") {
         out.push_str(ERROR);
     }
     out.push_str(&called(HELPERS, &body));
@@ -64,10 +66,10 @@ pub(super) fn print(
 }
 
 const ERROR: &str = r#"/// Why a value from the wire is no value of a DTO. It never holds the value.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DtoError {
-    /// The field, as the wire names it.
-    pub field: &'static str,
+    /// The field, as the wire names it: `note`, or `lines[0].note` for one of an item in a list.
+    pub field: ::std::borrow::Cow<'static, str>,
     /// What is wrong with it.
     pub reason: &'static str,
 }
@@ -197,6 +199,71 @@ where
 "#,
     ),
     (
+        "RdraItem<",
+        r#"/// An item of a list, which is an object like the DTO that holds it.
+struct RdraItem<T>(T);
+
+impl<'de, T: ::serde::Deserialize<'de>> ::serde::Deserialize<'de> for RdraItem<T> {
+    fn deserialize<D: ::serde::Deserializer<'de>>(from: D) -> ::core::result::Result<Self, D::Error> {
+        rdra_object(from).map(Self)
+    }
+}
+
+"#,
+    ),
+    (
+        "\"rdra_items\"",
+        r#"fn rdra_items<'de, T, D>(from: D) -> ::core::result::Result<::std::vec::Vec<T>, D::Error>
+where
+    T: ::serde::Deserialize<'de>,
+    D: ::serde::Deserializer<'de>,
+{
+    let items = <::std::vec::Vec<RdraItem<T>> as ::serde::Deserialize>::deserialize(from)?;
+    ::core::result::Result::Ok(items.into_iter().map(|item| item.0).collect())
+}
+
+"#,
+    ),
+    (
+        "\"rdra_items_or_null\"",
+        r#"fn rdra_items_or_null<'de, T, D>(from: D) -> ::core::result::Result<::core::option::Option<::std::vec::Vec<T>>, D::Error>
+where
+    T: ::serde::Deserialize<'de>,
+    D: ::serde::Deserializer<'de>,
+{
+    let items = <::core::option::Option<::std::vec::Vec<RdraItem<T>>> as ::serde::Deserialize>::deserialize(from)?;
+    ::core::result::Result::Ok(items.map(|items| items.into_iter().map(|item| item.0).collect()))
+}
+
+"#,
+    ),
+    (
+        "rdra_list(",
+        r#"/// The items of `wire`, when `size` holds how many there are. The error of one names it by its place.
+fn rdra_list<W, T>(
+    wire: ::std::vec::Vec<W>,
+    size: impl ::core::ops::RangeBounds<usize>,
+    error: DtoError,
+) -> ::core::result::Result<::std::vec::Vec<T>, DtoError>
+where
+    T: ::core::convert::TryFrom<W, Error = DtoError>,
+{
+    if !size.contains(&wire.len()) {
+        return ::core::result::Result::Err(error);
+    }
+    (wire.into_iter().enumerate())
+        .map(|(i, item)| {
+            T::try_from(item).map_err(|of| DtoError {
+                field: ::std::format!("{}[{i}].{}", error.field, of.field).into(),
+                reason: of.reason,
+            })
+        })
+        .collect()
+}
+
+"#,
+    ),
+    (
         "rdra_text(",
         r#"/// `text`, when it has no NUL, which PostgreSQL holds in no text, and `size` holds its number of characters.
 fn rdra_text(text: ::std::string::String, size: impl ::core::ops::RangeBounds<usize>, error: DtoError) -> ::core::result::Result<::std::string::String, DtoError> {
@@ -220,6 +287,18 @@ fn rdra_segment<'de, D: ::serde::Deserializer<'de>>(from: D) -> ::core::result::
         ::core::result::Result::Err(::serde::de::Error::custom("holds a NUL character"))
     } else {
         ::core::result::Result::Ok(text)
+    }
+}
+
+"#,
+    ),
+    (
+        "rdra_digits(",
+        r#"/// The integer `text` spells, in the one way a path spells it.
+fn rdra_digits(text: &str, error: DtoError) -> ::core::result::Result<i64, DtoError> {
+    match text.parse::<i64>() {
+        ::core::result::Result::Ok(value) if value.to_string() == text => ::core::result::Result::Ok(value),
+        _ => ::core::result::Result::Err(error),
     }
 }
 
@@ -421,7 +500,9 @@ fn optional(ty: String, f: &DtoField) -> String {
 
 /// `#[allow(non_snake_case)]` before a type with a field the model spells otherwise.
 fn allow_names(dto: &DtoDecl) -> &'static str {
-    if (dto.fields.iter()).any(|f| f.field.wire.chars().any(char::is_uppercase)) {
+    let fields = dto.fields.iter().map(|f| &f.field.wire);
+    let mut names = fields.chain(dto.lists.iter().map(|l| &l.wire));
+    if names.any(|name| name.chars().any(char::is_uppercase)) {
         "#[allow(non_snake_case)] // the model's spelling of a field\n"
     } else {
         ""
@@ -449,12 +530,20 @@ fn print_dto(dto: &DtoDecl, domain: &str, out: &mut String) {
             field_type(f, domain)
         ));
     }
+    for list in &dto.lists {
+        out.push_str(&list_doc(list));
+        out.push_str(&format!(
+            "    pub {}: {},\n",
+            ident(&list.wire),
+            list_type(list, "")
+        ));
+    }
     out.push_str("}\n\n");
 
     let marked = dto.fields.iter().any(DtoField::marked);
     out.push_str(&format!(
         "/// [`{n}`] as JSON holds it{}.\n#[derive({}Clone, PartialEq, Eq, {SERDE})]\n#[serde(deny_unknown_fields)]\n{}pub struct {wire} {{\n",
-        if marked {
+        if dto.redacts() {
             ", with the values of its marked fields bare"
         } else {
             ""
@@ -484,6 +573,19 @@ fn print_dto(dto: &DtoDecl, domain: &str, out: &mut String) {
             wire_type(f)
         ));
     }
+    for list in &dto.lists {
+        out.push_str(&list_doc(list));
+        out.push_str(&rename(&list.wire, &ident(&list.wire), "    "));
+        out.push_str(match list.nullable {
+            true => "    #[serde(default, deserialize_with = \"rdra_items_or_null\")]\n",
+            false => "    #[serde(deserialize_with = \"rdra_items\")]\n",
+        });
+        out.push_str(&format!(
+            "    pub {}: {},\n",
+            ident(&list.wire),
+            list_type(list, "Wire")
+        ));
+    }
     out.push_str("}\n\n");
     if marked {
         print_debug(&wire, dto, domain, out);
@@ -492,11 +594,12 @@ fn print_dto(dto: &DtoDecl, domain: &str, out: &mut String) {
     out.push_str(&format!(
         "impl<'de> ::serde::Deserialize<'de> for {n} {{\n    fn deserialize<D: ::serde::Deserializer<'de>>(from: D) -> {RESULT}<Self, D::Error> {{\n        let wire: {wire} = rdra_object(from)?;\n        wire.try_into().map_err(::serde::de::Error::custom)\n    }}\n}}\n\n"
     ));
-    let place = if dto.fields.is_empty() { "_" } else { "" };
+    let place = if dto.is_empty() { "_" } else { "" };
     let read: String = dto
         .fields
         .iter()
-        .map(|f| assign(f, read(f, domain)))
+        .map(|f| assign(&f.field.wire, read(f, domain)))
+        .chain(dto.lists.iter().map(|l| assign(&l.wire, read_list(l))))
         .collect();
     let done = if dto.validated {
         format!("{}::validate(&dto).map(|()| dto)", validators::stem(dto))
@@ -513,10 +616,9 @@ fn print_dto(dto: &DtoDecl, domain: &str, out: &mut String) {
         let checks: String = (dto.checks.iter())
             .map(|c| {
                 format!(
-                    "            (\n                {},\n                DtoError {{ field: {}, reason: {} }},\n            ),\n",
+                    "            (\n                {},\n                {},\n            ),\n",
                     holds(&c.holds, &dto.fields, domain),
-                    quoted(&c.field),
-                    quoted(&c.reason())
+                    error(&c.field, &c.reason())
                 )
             })
             .collect();
@@ -533,7 +635,10 @@ fn print_dto(dto: &DtoDecl, domain: &str, out: &mut String) {
     out.push_str(&format!(
         "impl ::core::convert::TryFrom<{wire}> for {n} {{\n    type Error = DtoError;\n\n    /// The value of `wire`, or the first field that is not of its type{or}.\n    fn try_from({place}wire: {wire}) -> {RESULT}<Self, DtoError> {{\n{body}    }}\n}}\n\n"
     ));
-    let write: String = dto.fields.iter().map(|f| assign(f, write(f))).collect();
+    let write: String = (dto.fields.iter())
+        .map(|f| assign(&f.field.wire, write(f)))
+        .chain(dto.lists.iter().map(|l| assign(&l.wire, write_list(l))))
+        .collect();
     out.push_str(&format!(
         "impl ::core::convert::From<{n}> for {wire} {{\n    /// The value as the wire holds it. It checks nothing.\n    fn from({place}dto: {n}) -> Self {{\n        Self {{\n{write}        }}\n    }}\n}}\n\n"
     ));
@@ -568,6 +673,10 @@ fn print_debug(wire: &str, dto: &DtoDecl, domain: &str, out: &mut String) {
             };
             format!("            .field({}, {value})\n", quoted(&f.field.wire))
         })
+        .chain(dto.lists.iter().map(|l| {
+            let name = quoted(&l.wire);
+            format!("            .field({name}, &self.{})\n", ident(&l.wire))
+        }))
         .collect();
     out.push_str(&format!(
         "/// The values of the marked fields print as `[REDACTED]`.\nimpl {FMT}::Debug for {wire} {{\n    fn fmt(&self, f: &mut {FMT}::Formatter<'_>) -> {FMT}::Result {{\n        f.debug_struct(\"{wire}\")\n{shown}            .finish()\n    }}\n}}\n\n"
@@ -575,8 +684,43 @@ fn print_debug(wire: &str, dto: &DtoDecl, domain: &str, out: &mut String) {
 }
 
 /// The line that sets the field to `value`; the short form where that is the same place.
-fn assign(f: &DtoField, value: String) -> String {
-    format!("            {}: {value},\n", ident(&f.field.wire))
+fn assign(wire: &str, value: String) -> String {
+    format!("            {}: {value},\n", ident(wire))
+}
+
+/// The expression of a `DtoError`.
+fn error(field: &str, reason: &str) -> String {
+    format!(
+        "DtoError {{ field: {}.into(), reason: {} }}",
+        quoted(field),
+        quoted(reason)
+    )
+}
+
+/// The list of the DTO, read from the wire's.
+fn read_list(list: &ListDecl) -> String {
+    let at = format!("wire.{}", ident(&list.wire));
+    let of = |v: &str| {
+        format!(
+            "rdra_list({v}, {}, {})",
+            span(list.min, list.max),
+            error(&list.wire, &list.wrong_size())
+        )
+    };
+    match list.nullable {
+        false => format!("{}?", of(&at)),
+        true => format!("{at}.map(|v| {}).transpose()?", of("v")),
+    }
+}
+
+/// The list of the wire, written from the DTO's.
+fn write_list(list: &ListDecl) -> String {
+    let at = format!("dto.{}", ident(&list.wire));
+    let of = |v: &str| format!("{v}.into_iter().map(::core::convert::Into::into).collect()");
+    match list.nullable {
+        false => of(&at),
+        true => format!("{at}.map(|v| {})", of("v")),
+    }
 }
 
 /// `1..=100`, `1..`, `..=100` or `..`.
@@ -590,13 +734,12 @@ fn span<T: std::fmt::Display>(min: Option<T>, max: Option<T>) -> String {
 
 /// The field of the DTO, read from the wire's.
 fn read(f: &DtoField, domain: &str) -> String {
-    let because = |reason: &str| {
-        format!(
-            "DtoError {{ field: {}, reason: {} }}",
-            quoted(&f.field.wire),
-            quoted(reason)
-        )
-    };
+    read_from(f, domain, format!("wire.{}", ident(&f.field.wire)))
+}
+
+/// The field of the DTO, read from the wire value `at`.
+fn read_from(f: &DtoField, domain: &str, at: String) -> String {
+    let because = |reason: &str| error(&f.field.wire, reason);
     let error = || because(&refusal(f));
     // What the check makes of the wire's value `v`, and whether it can refuse it.
     let (checked, fails) = match (&f.field.ty, f.wire) {
@@ -662,7 +805,6 @@ fn read(f: &DtoField, domain: &str) -> String {
             }
         })
     };
-    let at = format!("wire.{}", ident(&f.field.wire));
     match (f.field.nullable, fails) {
         (false, false) => of(&at),
         (false, true) => format!("{}?", of(&at)),
@@ -676,7 +818,10 @@ fn read(f: &DtoField, domain: &str) -> String {
 
 /// The field of the wire, written from the DTO's.
 fn write(f: &DtoField) -> String {
-    let at = format!("dto.{}", ident(&f.field.wire));
+    write_from(f, format!("dto.{}", ident(&f.field.wire)))
+}
+
+fn write_from(f: &DtoField, at: String) -> String {
     let of = |v: &str| {
         let bare = if f.marked() {
             format!("{v}.into_exposed()")
@@ -698,12 +843,12 @@ fn write(f: &DtoField) -> String {
     }
 }
 
-fn print_api(op: &ApiDecl, module: &str, out: &mut String) {
+fn print_api(op: &ApiDecl, binding: &DtoBinding, out: &mut String) {
     let mut lines = op.doc.clone();
     lines.push(format!("The operation of the API {}.", op.id));
     out.push_str(&doc(&lines, ""));
     let name = fn_ident(&op.id);
-    if name == module {
+    if name == binding.package {
         out.push_str("#[allow(clippy::module_inception)] // the file has the API's name\n");
     }
     out.push_str(&format!("pub mod {name} {{\n"));
@@ -751,22 +896,7 @@ fn print_api(op: &ApiDecl, module: &str, out: &mut String) {
         ));
     }
     if !op.path_params.is_empty() {
-        out.push_str(&format!(
-            "\n    /// The parameters in the path.\n    #[derive(Debug, Clone, PartialEq, Eq, {SERDE})]\n    #[serde(deny_unknown_fields)]\n    pub struct PathParams {{\n"
-        ));
-        let mut taken = Vec::new();
-        for p in &op.path_params {
-            let mut name = path_param(p);
-            while taken.contains(&name) {
-                name.push('_');
-            }
-            out.push_str(&format!("        /// The segment `{{{p}}}`.\n"));
-            out.push_str(&rename(p, &name, "        "));
-            out.push_str("        #[serde(deserialize_with = \"super::rdra_segment\")]\n");
-            out.push_str(&format!("        pub {name}: {STRING},\n"));
-            taken.push(name);
-        }
-        out.push_str("    }\n");
+        print_path_params(op, &binding.domain, out);
     }
     for (what, name, dtos) in [
         ("The body of the request", "Request", &op.request),
@@ -795,6 +925,73 @@ fn print_api(op: &ApiDecl, module: &str, out: &mut String) {
 }
 
 /// A path parameter as a Rust name: snake_case, with `_` for what no name holds.
+/// `PathParams`, which holds each segment as the type its text has to spell. serde reads it from the
+/// texts, through `PathTexts` where one of them has a type.
+fn print_path_params(op: &ApiDecl, domain: &str, out: &mut String) {
+    let mut names: Vec<String> = Vec::new();
+    for p in &op.path_params {
+        let mut name = path_param(&p.name);
+        while names.contains(&name) {
+            name.push('_');
+        }
+        names.push(name);
+    }
+    let params = || op.path_params.iter().zip(&names);
+    let texts: String = params()
+        .map(|(p, name)| {
+            format!(
+                "        /// The segment `{{{}}}`.\n{}        #[serde(deserialize_with = \"super::rdra_segment\")]\n        pub {name}: {STRING},\n",
+                p.name,
+                rename(&p.name, name, "        ")
+            )
+        })
+        .collect();
+    let derive = format!("    #[derive(Debug, Clone, PartialEq, Eq, {SERDE})]\n");
+    if op.path_params.iter().all(|p| p.typed.is_none()) {
+        out.push_str(&format!(
+            "\n    /// The parameters in the path.\n{derive}    #[serde(deny_unknown_fields)]\n    pub struct PathParams {{\n{texts}    }}\n"
+        ));
+        return;
+    }
+    let typed: String = params()
+        .map(|(p, name)| {
+            let ty = (p.typed.as_ref()).map_or(STRING.to_string(), |f| field_type(f, domain));
+            format!(
+                "        /// The segment `{{{}}}`.\n        pub {name}: {ty},\n",
+                p.name
+            )
+        })
+        .collect();
+    let read: String = params()
+        .map(|(p, name)| {
+            let at = format!("wire.{name}");
+            let value = match &p.typed {
+                None => at,
+                Some(f) if f.wire == Scalar::Int => {
+                    let error = error(&p.name, &PathParam::refusal(f));
+                    read_from(f, domain, format!("rdra_digits(&{at}, {error})?"))
+                }
+                Some(f) => read_from(f, domain, at),
+            };
+            format!("                {name}: {value},\n")
+        })
+        .collect();
+    let write: String = params()
+        .map(|(p, name)| {
+            let at = format!("path.{name}");
+            let value = match &p.typed {
+                None => at,
+                Some(f) if f.wire == Scalar::Int => format!("{}.to_string()", write_from(f, at)),
+                Some(f) => write_from(f, at),
+            };
+            format!("                {name}: {value},\n")
+        })
+        .collect();
+    out.push_str(&format!(
+        "\n    use super::*;\n\n    /// The parameters in the path.\n{derive}    #[serde(try_from = \"PathTexts\", into = \"PathTexts\")]\n    pub struct PathParams {{\n{typed}    }}\n\n    /// [`PathParams`] as the path holds them.\n{derive}    #[serde(deny_unknown_fields)]\n    pub struct PathTexts {{\n{texts}    }}\n\n    impl ::core::convert::TryFrom<PathTexts> for PathParams {{\n        type Error = DtoError;\n\n        /// The value of `wire`, or the first segment that is not of its type.\n        fn try_from(wire: PathTexts) -> {RESULT}<Self, DtoError> {{\n            {RESULT}::Ok(Self {{\n{read}            }})\n        }}\n    }}\n\n    impl ::core::convert::From<PathParams> for PathTexts {{\n        fn from(path: PathParams) -> Self {{\n            Self {{\n{write}            }}\n        }}\n    }}\n"
+    ));
+}
+
 fn path_param(wire: &str) -> String {
     let mut name: String = snake(wire)
         .chars()
