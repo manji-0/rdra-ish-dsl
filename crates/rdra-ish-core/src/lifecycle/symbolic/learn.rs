@@ -316,7 +316,7 @@ pub(super) enum Refine {
 
 /// The most bindings an action has for the engine to give it a group per binding: every group
 /// projects the set once a round, and once more in the certificate.
-const MOST_BINDINGS: usize = 729;
+pub(super) const MOST_BINDINGS: usize = 729;
 
 /// The projections of the set onto an action's reads past which the engine weighs splitting
 /// its group, and again each time they double. Below it the action keeps its one group: the
@@ -415,7 +415,7 @@ const MOST_WAYS: usize = 128;
 
 /// Every binding of params with `sizes` slots each, the last param varying fastest, as
 /// `TransitionSystem::bindings` lists them.
-pub(super) fn every_binding(sizes: &[usize]) -> Vec<Vec<u8>> {
+pub(crate) fn every_binding(sizes: &[usize]) -> Vec<Vec<u8>> {
     let mut out: Vec<Vec<u8>> = vec![Vec::new()];
     for &n in sizes {
         out = (out.into_iter())

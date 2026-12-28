@@ -1,10 +1,16 @@
 //! Scans a set of states for the guard checks that hold in none of them.
 
 use crate::lifecycle::expr::{Env, State, StateSlice};
+use crate::lifecycle::symbolic::every_binding;
 use crate::lifecycle::types::{
-    ActId, Action, Arm, Choice, Domain, Effect, Guard, GuardWhy, ParamRole, Value, VarId,
+    ActId, Action, Arm, Choice, Domain, Effect, EntId, Guard, GuardWhy, ParamRole, Value, VarId,
 };
 use crate::lifecycle::TransitionSystem;
+
+use crate::fasthash::FastMap;
+use crate::lifecycle::distinct::Distinct;
+use std::ops::Range;
+use std::rc::Rc;
 
 use super::plan::Masks;
 use super::Scan;
@@ -29,6 +35,209 @@ pub(crate) struct WideExit {
     before: Vec<(ActId, TransitionSystem)>,
 }
 
+/// One bound that `WideExit` widens: the rows the action creates, the Int range, or the rows
+/// of the action `before[i]`.
+#[derive(Clone, Copy)]
+enum Wider {
+    Slots,
+    Ints,
+    Before(usize),
+}
+
+/// The most answers a `BoundTest` keeps.
+const MOST_KNOWN: usize = 1 << 18;
+
+/// `WideExit::blocked_at` for one bound and one pinned row, asked once per distinct value of
+/// the cells it reads.
+pub(crate) struct BoundTest<'a> {
+    ts: &'a TransitionSystem,
+    wide: Rc<WideExit>,
+    w: Wider,
+    pin: (usize, u8),
+    to: (VarId, Option<Value>),
+    pub(crate) cells: Vec<usize>,
+    key: Vec<u8>,
+    known: FastMap<Vec<u8>, bool>,
+}
+
+impl BoundTest<'_> {
+    /// The entities one of which must have no free slot for the bound to block, by the cells of
+    /// their existence; `None` where the bound is not one of slots.
+    pub(crate) fn full(&self) -> Option<Vec<Range<usize>>> {
+        let act = match self.w {
+            Wider::Slots => self.wide.act,
+            Wider::Before(i) => self.wide.before[i].0,
+            Wider::Ints => return None,
+        };
+        let mut new: Vec<EntId> = (self.ts.actions[act.index()].params.iter())
+            .filter(|p| p.role == ParamRole::New)
+            .map(|p| p.entity)
+            .collect();
+        new.sort_unstable();
+        new.dedup();
+        let cells = |e: EntId| {
+            let at = self.ts.offset(self.ts.entity(e).exists);
+            at..at + self.ts.slots(e)
+        };
+        Some(new.into_iter().map(cells).collect())
+    }
+
+    /// The test a binding at a time (`BoundSteps`), its states already among those `full`
+    /// leaves; `None` past `most` bindings of an action.
+    pub(crate) fn steps(&self, most: usize) -> Option<BoundSteps<'_>> {
+        let (first, room) = match self.w {
+            Wider::Slots => (None, self.wide.slots.as_ref()?),
+            Wider::Ints => (None, self.wide.ints.as_ref()?),
+            Wider::Before(i) => (Some(self.wide.before[i].0), &self.wide.before[i].1),
+        };
+        let bindings = |act: ActId| {
+            let params = &room.actions[act.index()].params;
+            let sizes: Vec<usize> = params.iter().map(|p| room.slots(p.entity)).collect();
+            (sizes.iter().product::<usize>() <= most).then(|| every_binding(&sizes))
+        };
+        let mut last = bindings(self.wide.act)?;
+        last.retain(|b| b[self.pin.0] == self.pin.1);
+        // The cells of `room` that are cells of `ts`, by both offsets.
+        let mut back = vec![None; room.width];
+        for v in self.ts.var_ids() {
+            for slot in 0..self.ts.slots_of(&self.ts.var(v).kind) {
+                back[room.offset(v) + slot] = Some(self.ts.offset(v) + slot);
+            }
+        }
+        Some(BoundSteps {
+            test: self,
+            room,
+            first: match first {
+                Some(act) => Some((act, bindings(act)?)),
+                None => None,
+            },
+            last,
+            back,
+        })
+    }
+
+    /// Whether the bound alone keeps the pinned row from its exit in `s`.
+    pub(crate) fn blocks(&self, s: &StateSlice) -> bool {
+        (self.wide.blocked_at(self.w, self.ts, s, self.pin, self.to)).is_some()
+    }
+
+    /// `blocks`, read off an earlier state that agrees with `s` on `cells` where there is one.
+    pub(crate) fn blocks_kept(&mut self, s: &StateSlice) -> bool {
+        self.key.clear();
+        self.key.extend(self.cells.iter().map(|&c| s.0[c]));
+        if let Some(&known) = self.known.get(&self.key) {
+            #[cfg(feature = "shadow")]
+            {
+                assert!(
+                    known == self.blocks(s),
+                    "shadow: BoundTest::blocks_kept({}): {known} on an earlier state, not on {:?}",
+                    self.ts.actions[self.wide.act.index()].name,
+                    &s.0
+                );
+                crate::shadow::compared(crate::shadow::Twin::BoundTest);
+            }
+            return known;
+        }
+        let blocks = self.blocks(s);
+        if self.known.len() < MOST_KNOWN {
+            self.known.insert(self.key.clone(), blocks);
+        }
+        blocks
+    }
+}
+
+/// A `BoundTest` as the steps of its wider system, each at one binding, which reads far fewer
+/// cells than the step at any (`TransitionSystem::step_cells`).
+pub(crate) struct BoundSteps<'a> {
+    test: &'a BoundTest<'a>,
+    pub(crate) room: &'a TransitionSystem,
+    /// The action that creates the missing row, with its bindings.
+    pub(crate) first: Option<(ActId, Vec<Vec<u8>>)>,
+    /// The bindings of the way out that hold the pinned row.
+    pub(crate) last: Vec<Vec<u8>>,
+    back: Vec<Option<usize>>,
+}
+
+impl BoundSteps<'_> {
+    /// The cells `cells` of the wider system that the run's has, by the run's offset and the
+    /// wider's.
+    fn both(&self, mut cells: Vec<usize>) -> Vec<(usize, usize)> {
+        cells.sort_unstable();
+        cells.dedup();
+        (cells.into_iter())
+            .filter_map(|c| Some((self.back[c]?, c)))
+            .collect()
+    }
+
+    /// The cells the first step reads at `first`.
+    pub(crate) fn first_cells(&self, first: (ActId, &[u8])) -> Vec<(usize, usize)> {
+        let action = &self.room.actions[first.0.index()];
+        self.both(self.room.step_cells(action, first.1))
+    }
+
+    /// The cells the way out reads at `last`, after the step `first` where there is one.
+    pub(crate) fn cells(&self, first: Option<(ActId, &[u8])>, last: &[u8]) -> Vec<(usize, usize)> {
+        let (room, test) = (self.room, self.test);
+        let action = &room.actions[test.wide.act.index()];
+        let mut cells = room.step_cells(action, last);
+        if let Some((act, b)) = first {
+            cells.extend(room.step_cells(&room.actions[act.index()], b));
+        }
+        let slot = usize::from(test.pin.1);
+        cells.push(room.offset(room.entity(action.params[test.pin.0].entity).exists) + slot);
+        cells.push(room.offset(test.to.0) + slot);
+        self.both(cells)
+    }
+
+    /// Whether the first step runs at `first` in `s`, a state of the wider system.
+    pub(crate) fn runs(&self, (act, b): (ActId, &[u8]), s: &State) -> bool {
+        let mut runs = false;
+        self.room
+            .each_bound_move(act, b, s, &mut s.clone(), |_, _| runs = true);
+        runs
+    }
+
+    /// Whether the way out runs at `last` in `s`, a state of the wider system, after the step
+    /// `first` where there is one.
+    pub(crate) fn takes(&self, first: Option<(ActId, &[u8])>, last: &[u8], s: &State) -> bool {
+        let Some((act, b)) = first else {
+            if self.leaves(last, s) {
+                return true;
+            }
+            // As `WideExit::blocked_at`: a later tick.
+            return match (self.test.w, self.room.now) {
+                (Wider::Ints, Some(now)) => {
+                    let mut s = s.clone();
+                    s.0[self.room.offset(now)] += 1;
+                    self.leaves(last, &s)
+                }
+                _ => false,
+            };
+        };
+        let mut takes = false;
+        self.room
+            .each_bound_move(act, b, s, &mut s.clone(), |_, next| {
+                takes = takes || self.leaves(last, next);
+            });
+        takes
+    }
+
+    fn leaves(&self, last: &[u8], s: &StateSlice) -> bool {
+        let (room, test) = (self.room, self.test);
+        let entity = room.actions[test.wide.act.index()].params[test.pin.0].entity;
+        let slot = usize::from(test.pin.1);
+        let mut leaves = false;
+        room.each_bound_move(test.wide.act, last, s, &mut s.to_owned(), |_, next| {
+            let present = next.is_present(room, entity, slot);
+            leaves |= match test.to.1 {
+                Some(v) => present && next.get(room, test.to.0, slot) == v,
+                None => !present,
+            };
+        });
+        leaves
+    }
+}
+
 impl WideExit {
     /// The bound that alone keeps the pinned row from taking this exit in state `s` of `ts`.
     pub(crate) fn blocked_by(
@@ -38,46 +247,110 @@ impl WideExit {
         pin: (usize, u8),
         to: (VarId, Option<Value>),
     ) -> Option<Scan> {
-        if let Some(room) = &self.slots {
-            let missing = ts.missing_slots(&ts.actions[self.act.index()], s);
-            if !missing.is_empty()
-                && room.takes_exit(self.act, &ts.with_absent_rows(room, s), pin, to)
-            {
-                return Some(Scan::Crowded(missing));
+        self.wider()
+            .find_map(|w| self.blocked_at(w, ts, s, pin, to))
+    }
+
+    /// The bounds `blocked_by` widens, in its order.
+    fn wider(&self) -> impl Iterator<Item = Wider> + '_ {
+        (self.slots.iter().map(|_| Wider::Slots))
+            .chain(self.ints.iter().map(|_| Wider::Ints))
+            .chain((0..self.before.len()).map(Wider::Before))
+    }
+
+    /// The actions whose steps `blocked_at` runs for `w`.
+    fn acts_of(&self, w: Wider) -> impl Iterator<Item = ActId> {
+        let before = match w {
+            Wider::Before(i) => Some(self.before[i].0),
+            Wider::Slots | Wider::Ints => None,
+        };
+        std::iter::once(self.act).chain(before)
+    }
+
+    /// Whether the bound `w` alone keeps the pinned row from taking this exit.
+    fn blocked_at(
+        &self,
+        w: Wider,
+        ts: &TransitionSystem,
+        s: &StateSlice,
+        pin: (usize, u8),
+        to: (VarId, Option<Value>),
+    ) -> Option<Scan> {
+        match w {
+            Wider::Slots => {
+                let room = self.slots.as_ref()?;
+                let missing = ts.missing_slots(&ts.actions[self.act.index()], s);
+                (!missing.is_empty()
+                    && room.takes_exit(self.act, &ts.with_absent_rows(room, s), pin, to))
+                .then_some(Scan::Crowded(missing))
             }
-        }
-        if let Some(room) = &self.ints {
-            let mut state = ts.with_absent_rows(room, s);
-            if room.takes_exit(self.act, &state, pin, to) {
-                return Some(Scan::OutOfRange);
-            }
-            // The clock stops at the top of the range, so a way out that waits for a later
-            // time is tried one tick on.
-            if let Some(now) = room.now {
-                state.0[room.offset(now)] += 1;
+            Wider::Ints => {
+                let room = self.ints.as_ref()?;
+                let mut state = ts.with_absent_rows(room, s);
                 if room.takes_exit(self.act, &state, pin, to) {
                     return Some(Scan::OutOfRange);
                 }
+                // The clock stops at the top of the range, so a way out that waits for a later
+                // time is tried one tick on.
+                let now = room.now?;
+                state.0[room.offset(now)] += 1;
+                room.takes_exit(self.act, &state, pin, to)
+                    .then_some(Scan::OutOfRange)
+            }
+            // One more row that some action would create, if it had a slot for it.
+            Wider::Before(i) => {
+                let (act, room) = &self.before[i];
+                let missing = ts.missing_slots(&ts.actions[act.index()], s);
+                if missing.is_empty() {
+                    return None;
+                }
+                let state = ts.with_absent_rows(room, s);
+                let mut takes = false;
+                room.each_step(
+                    *act,
+                    &mut Masks::new(room.planned()),
+                    &state,
+                    &mut state.clone(),
+                    None,
+                    |_, _, next| takes = takes || room.takes_exit(self.act, next, pin, to),
+                );
+                takes.then_some(Scan::CrowdedBefore(*act, missing))
             }
         }
-        // One more row that some action would create, if it had a slot for it.
-        self.before.iter().find_map(|(act, room)| {
-            let missing = ts.missing_slots(&ts.actions[act.index()], s);
-            if missing.is_empty() {
-                return None;
-            }
-            let state = ts.with_absent_rows(room, s);
-            let mut takes = false;
-            room.each_step(
-                *act,
-                &mut Masks::new(room.planned()),
-                &state,
-                &mut state.clone(),
-                None,
-                |_, _, next| takes = takes || room.takes_exit(self.act, next, pin, to),
-            );
-            takes.then_some(Scan::CrowdedBefore(*act, missing))
-        })
+    }
+
+    /// One test per bound `blocked_by` widens, each with the cells it reads: the pinned row at
+    /// `(param, k)` takes the exit to `to` once that bound is wider.
+    pub(crate) fn tests<'a>(
+        self,
+        ts: &'a TransitionSystem,
+        pin: (usize, u8),
+        to: (VarId, Option<Value>),
+    ) -> Vec<BoundTest<'a>> {
+        let wide = Rc::new(self);
+        let row = ts.actions[wide.act.index()].params[pin.0].entity;
+        let slot = usize::from(pin.1);
+        (wide.wider())
+            .map(|w| {
+                // What the steps read (`step_reads`), and the pinned row, which `takes_exit`
+                // reads after them.
+                let mut cells = ts.cells_read(wide.acts_of(w));
+                cells.push(ts.offset(ts.entity(row).exists) + slot);
+                cells.push(ts.offset(to.0) + slot);
+                cells.sort_unstable();
+                cells.dedup();
+                BoundTest {
+                    ts,
+                    wide: Rc::clone(&wide),
+                    w,
+                    pin,
+                    to,
+                    cells,
+                    key: Vec::new(),
+                    known: FastMap::default(),
+                }
+            })
+            .collect()
     }
 
     /// The system a guard scan of the way out runs on, for an action that creates rows.
@@ -154,8 +427,19 @@ impl TransitionSystem {
         let mut any_binding = false;
         let mut crowded = vec![false; action.params.len()];
         let creates = action.params.iter().any(|p| p.role == ParamRole::New);
+        // Every check below reads only what a step of `act` reads, and only ever adds to what
+        // has held, so a state that agrees with an earlier one there shows nothing new.
+        let mut read = Distinct::on(self.cells_read([act]));
         for s in states {
             let s: &StateSlice = s.borrow();
+            let repeated = !read.is_new(s);
+            #[cfg(not(feature = "shadow"))]
+            if repeated {
+                continue;
+            }
+            #[cfg(feature = "shadow")]
+            let before =
+                repeated.then(|| (bound.clone(), held.clone(), any_binding, crowded.clone()));
             for (p, param) in action.params.iter().enumerate() {
                 let exists = self.entity(param.entity).exists;
                 // Any slot binds an `Earlier` param; its run guard says whether a run reached it.
@@ -194,6 +478,16 @@ impl TransitionSystem {
                     crowded[p] = true;
                 }
             }
+            #[cfg(feature = "shadow")]
+            if let Some(before) = before {
+                assert!(
+                    before == (bound.clone(), held.clone(), any_binding, crowded.clone()),
+                    "shadow: scan_guards({}): a state passed over shows a check to hold: {:?}",
+                    action.name,
+                    &s.0
+                );
+                crate::shadow::compared(crate::shadow::Twin::GuardScan);
+            }
             // A creation keeps scanning: a later state may show the bound as what blocks it.
             if !creates && any_binding && held.iter().all(|b| *b) {
                 return Scan::EachHeld;
@@ -225,6 +519,17 @@ impl TransitionSystem {
         } else {
             Scan::NeverHeld(never)
         }
+    }
+
+    /// The cells a step of any of `acts` reads (`Plan::reads`), ascending.
+    fn cells_read(&self, acts: impl IntoIterator<Item = ActId>) -> Vec<usize> {
+        let mut cells: Vec<usize> = (acts.into_iter())
+            .flat_map(|act| self.plans()[act.index()].reads.iter())
+            .flat_map(|&(at, len)| at..at + len)
+            .collect();
+        cells.sort_unstable();
+        cells.dedup();
+        cells
     }
 
     /// The wider bounds a deadlock's way out by `act` is tried at (`WideExit`). Only the raw

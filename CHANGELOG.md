@@ -209,6 +209,10 @@
   unchanged, and 2 run 30 to 36% more. The verdicts do not change. The `Cone_` line of such a cone
   prints the count of the unreduced cone, a counterexample may take other steps, and the closure of
   a cone of more than 1,048,576 states is not checked.
+- `verify` is faster on models where many states are stuck, and in the proof. It asked in every stuck
+  state whether a wider bound would free it, and read every state for lemmas. It now asks once for
+  the states that agree on the cells the answer reads. Over 186 models it runs a fifth fewer
+  instructions, and a model of 3 instances that took 1190 G takes 65 G. The output does not change.
 
 ### Fixed
 

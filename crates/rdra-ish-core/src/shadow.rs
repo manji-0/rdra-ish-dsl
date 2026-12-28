@@ -69,6 +69,11 @@
 //! | the class a T step's change of the inputs moves a class to, the rises looked up in a table by class and the stages not listed (`Reduction::recanon`, `Rises`, `reduce/rises.rs`) | `reduce/reference.rs`: the stages one by one, each rise found by a scan of the class's, counted as `recanon` |
 //! | the class part of an event's relation, the rows of the key side by side and each row's class read once (`Split::parts`, `symbolic/learn/split.rs`) | each pair of a row and written values on its own (`Split::part`), counted as `class_parts` |
 //! | the input bits of a reduction read from a table by the cells their folds read (`Reduction::push_bits`, `reduce/bits.rs`) | the same bits by `Fold::holds`, on every read, counted as `bit_table` |
+//! | a guard scan's states that agree with an earlier one on what the action reads passed over (`scan_guards`, `explore/scan.rs`) | each such state scanned as before: it adds nothing to what has held, counted as `guard_scan` |
+//! | the test of a deadlock's way out at a wider bound answered from an earlier state that agrees on the cells it reads (`BoundTest::blocks_kept`, `explore/scan.rs`) | the test run on the state itself, on every such answer, counted as `bound_test` |
+//! | the stuck states of the engine's set that a wider bound frees, tested on the rows of the cells each bound's test reads, on a large set a binding at a time (`boundary_set`, `symbolic/deadlock.rs`) | `symbolic/deadlock/reference.rs`: every bound tested at once on each row of all a way out reads, up to 16,384 rows, held to both ways, counted as `symbolic_bounds` |
+//! | the miner's states that agree with an earlier one on an entity's rows, or on a key and its two entities' rows, passed over (`record`, `prove/mine.rs`) | each such state read as before: it adds no pattern, counted as `mined_rows` |
+//! | the kept set's formulas read once per distinct value of what they read (`kept_faults`, `prove/explored.rs`) | `prove/explored/reference.rs`: each formula read on every state, the faults and the counts equal, counted as `kept_faults` |
 //! | every step of an action changes only the vars `action_writes` names, which the cones read as `Wr(a)` (claims A1 and B6 of docs/theory/claims.md) | the bytes the step changed, against `Plan::writes`; not a fast path but the over-approximation Lemma 2 of docs/theory/cones.md rests on, also checked by a debug build |
 //!
 //! A `shadow` build also runs the checks `shadow_assert!` makes, as a debug build does: each
@@ -181,9 +186,19 @@ pub(crate) enum Twin {
     DraftMoves,
     /// A guard or a rule read compiled (`explore/compiled.rs`).
     CompiledPred,
+    /// A state a guard scan passed over (`explore/scan.rs`).
+    GuardScan,
+    /// A bound's test answered from an earlier state (`explore/scan.rs`).
+    BoundTest,
+    /// The stuck states a wider bound frees, on the engine's set (`symbolic/deadlock.rs`).
+    SymbolicBounds,
+    /// A state the miner passed over (`prove/mine.rs`).
+    MinedRows,
+    /// The kept set read on the miner's states (`prove/explored.rs`).
+    KeptFaults,
 }
 
-const TWINS: [(Twin, &str); 77] = [
+const TWINS: [(Twin, &str); 82] = [
     (Twin::EachEnabled, "each_enabled"),
     (Twin::EnableMask, "enable_mask"),
     (Twin::Seen, "seen"),
@@ -261,6 +276,11 @@ const TWINS: [(Twin, &str); 77] = [
     (Twin::Stable, "stable"),
     (Twin::DraftMoves, "draft_moves"),
     (Twin::CompiledPred, "compiled_pred"),
+    (Twin::GuardScan, "guard_scan"),
+    (Twin::BoundTest, "bound_test"),
+    (Twin::SymbolicBounds, "symbolic_bounds"),
+    (Twin::MinedRows, "mined_rows"),
+    (Twin::KeptFaults, "kept_faults"),
 ];
 
 static COMPARED: [AtomicU64; TWINS.len()] = [const { AtomicU64::new(0) }; TWINS.len()];

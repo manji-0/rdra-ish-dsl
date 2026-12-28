@@ -14,6 +14,7 @@ mod classes;
 mod cone;
 mod cone_check;
 mod diag;
+mod distinct;
 mod explore;
 mod expr;
 mod findings;

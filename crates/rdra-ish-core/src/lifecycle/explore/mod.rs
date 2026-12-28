@@ -23,7 +23,7 @@ mod probe;
 mod properties;
 mod reach;
 mod scan;
-pub(crate) use scan::FailedAction;
+pub(crate) use scan::{BoundSteps, BoundTest, FailedAction};
 mod segments;
 mod step_cache;
 mod store;

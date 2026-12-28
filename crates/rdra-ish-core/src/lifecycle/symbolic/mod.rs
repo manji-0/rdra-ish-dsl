@@ -19,6 +19,7 @@ mod deadlock;
 mod decide;
 mod fit;
 mod learn;
+pub(crate) use learn::every_binding;
 mod lift;
 mod liveness;
 mod mdd;

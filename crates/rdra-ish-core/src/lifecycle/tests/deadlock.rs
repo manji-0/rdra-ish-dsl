@@ -689,3 +689,30 @@ fn a_way_out_that_needs_a_row_nothing_creates_stays_an_error() {
     let found = deadlocks_at_one_row(&src);
     assert!(matches!(&found[..], [(Severity::Error, _)]), "{found:?}");
 }
+
+/// An order needs two estimates of its own, and `Drop` deletes one for good: its slot is taken
+/// from then on, as a present row's is.
+const TWO_ESTIMATES: &str = r#"
+entity Order "請求" { id: Int @pk  status: Enum(open, done) @default(open) }
+entity Estimate "見積" { id: Int @pk }
+relate(Estimate, Order, N:1)
+usecase File "請求登録"
+usecase AddEstimate "見積追加"
+usecase Drop "見積取消"
+usecase Assess "査定"
+creates(File, Order)
+creates(AddEstimate, Estimate)
+updates(AddEstimate, Order)
+deletes(Drop, Estimate)
+transitions(Assess, Order.status, open -> done)
+condition Two "見積が2件以上"
+holds(Two, Order.status == open).at_least(2, Estimate)
+applies_to(Two, Assess)
+"#;
+
+/// With both slots gone to one order, one more slot gives the other a single estimate, so its
+/// deadlock is permanent: not only at the bound, however few states a test of the bound sees.
+#[test]
+fn a_deleted_rows_slot_is_not_free_at_a_wider_bound() {
+    check_open(TWO_ESTIMATES, Bounds::VERIFY, Severity::Error, "File");
+}

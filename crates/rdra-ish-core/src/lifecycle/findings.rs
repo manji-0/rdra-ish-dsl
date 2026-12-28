@@ -2,7 +2,7 @@
 //! the graph, so any engine that produces the graph gets the same findings.
 
 use super::diag::{Blocked, Entry, Exit, StateDiag};
-use super::explore::{Adjacency, Edges, Graph, Scan, States, Unpacked};
+use super::explore::{Adjacency, BoundTest, Edges, Graph, Scan, States, Unpacked};
 use super::expr::StateSlice;
 use super::trace::Trace;
 use super::types::{
@@ -125,6 +125,7 @@ impl ExitArm {
         self.act
     }
 
+    #[cfg(any(test, feature = "shadow"))]
     pub(crate) fn boundary<'a>(
         &'a self,
         ts: &'a TransitionSystem,
@@ -136,6 +137,26 @@ impl ExitArm {
                 .is_some()
         })
     }
+
+    /// Whether `other` leaves by the same action and row to the same state, so that the same
+    /// bounds block both.
+    fn same_way(&self, other: &ExitArm) -> bool {
+        (self.act, self.param, self.to) == (other.act, other.param, other.to)
+    }
+}
+
+/// The tests of the bounds that alone keep slot `k` from one of `exits`, ways out of a value of
+/// `var` (`WideExit::tests`).
+pub(crate) fn bound_tests<'a>(
+    ts: &'a TransitionSystem,
+    exits: &[ExitArm],
+    var: VarId,
+    k: u8,
+) -> Vec<BoundTest<'a>> {
+    (exits.iter().enumerate())
+        .filter(|(i, x)| !exits[..*i].iter().any(|y| y.same_way(x)))
+        .flat_map(|(_, x)| ts.wide_exit(x.act).tests(ts, (x.param, k), (var, x.to)))
+        .collect()
 }
 
 /// One state of a state model, with the names of the findings `state_model_findings` gives it.
@@ -490,12 +511,18 @@ impl TransitionSystem {
                 }
                 first[i] = (0..present.len()).find(|&at| holds(at, *value) && !leave[at]);
                 let Some(start) = first[i] else { continue };
-                for boundary in exits.iter().filter_map(|x| x.boundary(self, var)) {
-                    for (at, marked) in leave.iter_mut().enumerate().skip(start) {
-                        if !*marked && holds(at, *value) && boundary(&g.states.at(at), id8(k)) {
-                            *marked = true;
-                            seeded = true;
-                        }
+                let mut tests = bound_tests(self, exits, var, id8(k));
+                if tests.is_empty() {
+                    continue;
+                }
+                for (at, marked) in leave.iter_mut().enumerate().skip(start) {
+                    if *marked || !holds(at, *value) {
+                        continue;
+                    }
+                    let s = g.states.at(at);
+                    if tests.iter_mut().any(|t| t.blocks_kept(&s)) {
+                        *marked = true;
+                        seeded = true;
                     }
                 }
             }

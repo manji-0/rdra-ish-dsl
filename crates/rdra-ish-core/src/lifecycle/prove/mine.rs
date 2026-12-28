@@ -14,7 +14,8 @@ use crate::lifecycle::narrow::id8;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::lifecycle::cone::{Cone, Target};
-use crate::lifecycle::explore::{Caps, ComponentRun, States};
+use crate::lifecycle::distinct::Distinct;
+use crate::lifecycle::explore::{Caps, Checks, ComponentRun, States};
 use crate::lifecycle::restrict::Remap;
 use crate::lifecycle::types::{
     At, CmpOp, Domain, Effect, EntId, GuardWhy, Pred, Rhs, Term, Value, VarId, VarKind,
@@ -134,7 +135,9 @@ pub(super) fn mine(
     // so the candidates do not depend on the threads.
     let runs = in_parallel(cones, jobs(), |(k, target, cone)| {
         let (sub, map) = systems[k].restrict_to_mapped(&cone.vars, &cone.keep, true);
-        let run = sub.run(Caps::new(usize::MAX, STATE_CAP));
+        // Only the states are read.
+        let caps = Caps::new(usize::MAX, STATE_CAP).without_views();
+        let run = sub.run_checking(caps, Checks::none());
         // At one row per entity, every row value goes with the one row of each other entity,
         // so the twin's ∀∃ guesses would be many and mostly false: they come from the run's.
         let part = record(systems[k], &map, &run, &counted, k == 0);
@@ -193,6 +196,18 @@ pub(super) struct Reached {
     pub map: Remap,
     /// The states the run stored, in discovery order.
     pub states: States,
+}
+
+/// Panics when a state `record` passes over, whose sets held `before` patterns, adds one.
+#[cfg(feature = "shadow")]
+fn held_back(before: usize, after: usize, s: &crate::lifecycle::expr::StateSlice) {
+    assert!(
+        before == after,
+        "shadow: mine::record: a state passed over adds {} patterns: {:?}",
+        after - before,
+        &s.0
+    );
+    crate::shadow::compared(crate::shadow::Twin::MinedRows);
 }
 
 /// What one cone's run reached, in `ts`'s ids, as sets of its own for `Seen::merge`. Families
@@ -278,6 +293,28 @@ fn record(
     let mut siblings: Vec<BTreeSet<Pattern>> = vec![BTreeSet::new(); owners.len()];
     let mut keys: Vec<BTreeSet<Pattern>> = vec![BTreeSet::new(); owners.len()];
     let mut families: Vec<BTreeSet<(Pattern, Vec<Pattern>)>> = vec![BTreeSet::new(); owners.len()];
+    // What the sets below take from a state is read off the cells of the entity's rows, or of
+    // the key and both its entities' rows: a state that shows nothing new there is passed over.
+    let cells = |vars: &mut dyn Iterator<Item = VarId>| -> Vec<usize> {
+        vars.flat_map(|v| {
+            let at = sys.offset(v);
+            at..at + sys.slots_of(&sys.var(v).kind)
+        })
+        .collect()
+    };
+    let of_rows = |i: usize| {
+        let (e, _, vars, _) = &entities[i];
+        std::iter::once(sys.entity(*e).exists).chain(vars.iter().copied())
+    };
+    let mut new_rows: Vec<Distinct> = (0..entities.len())
+        .map(|i| Distinct::on(cells(&mut of_rows(i))))
+        .collect();
+    let mut new_owners: Vec<Distinct> = (owners.iter())
+        .map(|&(o, c, p)| {
+            let vars = std::iter::once(o).chain(of_rows(c)).chain(of_rows(p));
+            Distinct::on(cells(&mut { vars }))
+        })
+        .collect();
     let mut bits = vec![0u64; words];
     let mut buf: Pattern = Vec::new();
     let mut linked: Vec<(usize, u8)> = Vec::new();
@@ -307,14 +344,31 @@ fn record(
                 }
             }
         }
-        for ((se, _, sub_vars, _), set) in entities.iter().zip(&mut rows) {
+        for (((se, _, sub_vars, _), set), new) in entities.iter().zip(&mut rows).zip(&mut new_rows)
+        {
+            let repeated = !new.is_new(&s);
+            if repeated && !cfg!(feature = "shadow") {
+                continue;
+            }
+            #[cfg(feature = "shadow")]
+            let before = set.len();
             for slot in (0..sys.slots(*se)).filter(|&k| s.is_present(sys, *se, k)) {
                 buf.clear();
                 write(&mut buf, &s, sub_vars, slot);
                 add(set, &buf);
             }
+            #[cfg(feature = "shadow")]
+            if repeated {
+                held_back(before, set.len(), &s);
+            }
         }
         for (j, &(o, ci, pi)) in owners.iter().enumerate() {
+            let repeated = !new_owners[j].is_new(&s);
+            if repeated && !cfg!(feature = "shadow") {
+                continue;
+            }
+            #[cfg(feature = "shadow")]
+            let before = siblings[j].len() + families[j].len() + keys[j].len();
             let (c, p) = (&entities[ci], &entities[pi]);
             let (child, parent) = (c.0, p.0);
             linked.clear();
@@ -361,6 +415,11 @@ fn record(
                 write(&mut buf, &s, &c.2, slot);
                 write(&mut buf, &s, &p.2, ps);
                 add(&mut keys[j], &buf);
+            }
+            #[cfg(feature = "shadow")]
+            if repeated {
+                let after = siblings[j].len() + families[j].len() + keys[j].len();
+                held_back(before, after, &s);
             }
         }
     }
