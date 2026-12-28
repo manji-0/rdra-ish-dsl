@@ -105,6 +105,17 @@ pub(super) fn costs(
         .collect()
 }
 
+/// Whether there may be more than one row of `from`.
+fn several(a: &ActionPlan<'_>, from: &super::From) -> bool {
+    let super::From::List(l) = from else {
+        return false;
+    };
+    match a.lists[*l].sources.as_slice() {
+        [Source::Key { from, .. }] => several(a, from),
+        _ => true,
+    }
+}
+
 fn reads_more(
     service: &Service<'_>,
     a: &ActionPlan<'_>,
@@ -123,7 +134,7 @@ fn reads_more(
             e.whole
         }
         Source::Key { from, value } => {
-            if let super::From::List(_) = from {
+            if several(a, from) {
                 out.push(format!(
                     "the {of} rows that `{}` of the {} rows names are loaded one by one, a statement each.",
                     value.wire,
@@ -133,7 +144,7 @@ fn reads_more(
             false
         }
         Source::Column { column, from, .. } => {
-            if let super::From::List(_) = from {
+            if several(a, from) {
                 out.push(format!(
                     "the {of} rows are looked up by `{column}` once for each {} row, a statement each.",
                     a.entity_of(*from)
@@ -144,7 +155,7 @@ fn reads_more(
     };
     if locked {
         out.push(format!(
-            "a PostgreSQL store locks the {of} table against every other write until the call ends, since no row the call loads stands for a {of} row that must not be added. Such calls run one at a time."
+            "a PostgreSQL store locks the {of} table against every other write until the call ends, since it loads no row whose lock keeps a {of} row from being added. Such calls run one at a time."
         ));
     }
     out

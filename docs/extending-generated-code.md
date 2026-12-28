@@ -167,6 +167,11 @@ const timed = <E>(db: Db<E>, seen: (ms: number, ok: boolean) => void): Db<E> => 
 - To add to one store, such as a line in an audit log, wrap the stores that `transaction` hands to its
   body: `body({ ...stores, order: { ...stores.order, update } })`. `stores` itself is generated. In Rust the
   transaction is the stores, so a wrapper is a `Tx` of its own that implements each store trait.
+  In TypeScript a store with `.many()` may also have `insertMany` and `updateMany`, which a spread carries along
+  and which do not call your `update`: replace them too, or take them out with
+  `const { updateMany, ...order } = stores.order`.
+- Search the generated code for `SQL cost:`. Each such line names a statement that grows with the table or runs once
+  for each row, and that the generated code cannot avoid ([What a call costs](./codegen.md#what-a-call-costs)).
 - A column the model does not have, such as `updated_at`, belongs to the database: give it a default or a
   trigger in your migration. The generated statements name their columns and leave it alone.
 - An index or a constraint that the model cannot state goes in your migration too. A write that breaks

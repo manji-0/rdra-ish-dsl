@@ -47,6 +47,9 @@
 
 ### Added
 
+- The comment of a generated `execute<UseCase>` says in a line that starts with `SQL cost:` where the call reads or locks
+  a whole table, or runs a statement for each row of a list, and names the rows and the column
+  ([What a call costs](docs/codegen.md#what-a-call-costs)).
 - A dispatcher's `NotEnabled` names the conditions that the states of the rows break: `conditions` holds a `Rejected`
   (`condition`, `label`, `site`) for each. An order from a closed shop and one of an unverified customer were refused
   alike, with no reason. The kind stays `NotEnabled`, so traces and HTTP statuses do not change
@@ -178,6 +181,13 @@
 
 ### Changed
 
+- A call of a `.many()` use case takes the same number of SQL statements for any number of rows. An order that lowers the
+  stock of each line's product was 2 + 4n statements for n lines, and is 7 for two or more. `execute<UseCase>` keeps the
+  rows of the call in memory and stores them at its end, one `INSERT` or `UPDATE` for each table. The generated
+  PostgreSQL stores (`postgres`, `sqlx`, `sqlc`, `reylo`) have members on several rows for it, such as `insertMany`, and
+  `checkStores` tries them. A store of your own works as it is, with a statement for each row, until it has them. In
+  TypeScript a wrapper that spreads a generated store and replaces `insert` or `update` has to replace or drop
+  `insertMany` and `updateMany` too ([Observe and tune](docs/extending-generated-code.md#observe-and-tune)).
 - The reads at the end of `export --kind sql` name every column instead of `SELECT *`, and a read
   with `.page(cursor)` is two statements, the first page and the page after a row, instead of one
   whose parameters the first page could not give. Over a sort column that is `@null`, the next

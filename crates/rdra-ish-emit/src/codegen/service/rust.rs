@@ -764,7 +764,9 @@ impl Cx<'_> {
             ],
         };
         let mutable = if a.more.is_empty() { "mut " } else { "" };
-        out.push_str(&doc(&[&lines[..], &costs].concat(), ""));
+        // `execute_.._if` links the function whose comment has them.
+        let costs = if open { &costs[..] } else { &[] };
+        out.push_str(&doc(&[&lines[..], costs].concat(), ""));
         out.push_str(&errors(&format!(", and what `{asked}` returns")));
         out.push_str(&allow_arguments(count, ""));
         out.push_str(&format!(

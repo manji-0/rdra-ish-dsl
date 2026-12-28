@@ -1497,6 +1497,12 @@ For every database:
   level in `db` to `SERIALIZABLE` for the whole service: PostgreSQL finds a conflict only between
   transactions that all run at that level. Calls then also fail with `40001`, which `transaction` treats
   as it does `40P01`.
+- <a id="members-on-several-rows"></a>The PostgreSQL stores have members on several rows, for a use case with
+  [`.many()`](./language-reference.md#several-rows-in-one-call-many): `loadMany`, `readMany`, `insertMany`,
+  `updateMany` and `nextIds` (`load_many_<entity>` and `next_<entity>_ids` in Rust, `LoadMany` in Go). Each is one
+  statement whatever the number of rows, which go to it as one JSON parameter. A store of your own may leave them
+  out: `execute<UseCase>` then runs the member on one row for each. `check --code=run` tries those a store has.
+  SQLite runs in the process of the service, so its stores leave them out.
 - SQLite takes the write lock when a transaction begins, so transactions run one at a time.
 - A new row's id is the next value of a sequence in PostgreSQL, which leaves gaps, and one more than
   the highest id in SQLite. An id that is a `String` gets a UUID where the column has room for one.
