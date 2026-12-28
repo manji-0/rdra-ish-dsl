@@ -80,13 +80,79 @@ pub(super) fn by_text(domain: &DomainModel, ty: &FieldType) -> bool {
     matches!(scalar, Scalar::Int | Scalar::Bool | Scalar::String)
 }
 
-/// The statements that each further row of a call still runs, one line each: none can be asked for
-/// all of the rows at once.
-pub(super) fn per_row(
+/// What the statements of a call cost beyond its rows, one line each, where the service layer has no
+/// cheaper way to ask: `// SQL cost:` in the generated code.
+pub(super) fn costs(
     domain: &DomainModel,
     service: &Service<'_>,
     a: &ActionPlan<'_>,
 ) -> Vec<String> {
+    let mut out = Vec::new();
+    for step in std::iter::once(a).chain(a.more.iter().map(|m| m.step(service))) {
+        for source in step
+            .lists
+            .iter()
+            .flat_map(|l| l.sources.iter().map(move |s| (l, s)))
+        {
+            out.extend(reads_more(service, step, source));
+        }
+    }
+    out.extend(per_row(domain, service, a));
+    let mut seen = std::collections::BTreeSet::new();
+    out.retain(|line| seen.insert(line.clone()));
+    (out.into_iter())
+        .map(|line| format!("SQL cost: {line}"))
+        .collect()
+}
+
+fn reads_more(
+    service: &Service<'_>,
+    a: &ActionPlan<'_>,
+    (list, source): (&RowList, &Source),
+) -> Vec<String> {
+    let of = &list.entity;
+    let e = (service.entities.iter())
+        .find(|e| e.port.entity == *of)
+        .expect("a list is of an entity of the port");
+    let mut out = Vec::new();
+    let locked = match source {
+        Source::All => {
+            out.push(format!(
+                "a call reads every {of} row, since no key links those its conditions range over to a row it loads. The time grows with the table."
+            ));
+            e.whole
+        }
+        Source::Key { from, value } => {
+            if let super::From::List(_) = from {
+                out.push(format!(
+                    "the {of} rows that `{}` of the {} rows names are loaded one by one, a statement each.",
+                    value.wire,
+                    a.entity_of(*from)
+                ));
+            }
+            false
+        }
+        Source::Column { column, from, .. } => {
+            if let super::From::List(_) = from {
+                out.push(format!(
+                    "the {of} rows are looked up by `{column}` once for each {} row, a statement each.",
+                    a.entity_of(*from)
+                ));
+            }
+            e.guarded.contains(column)
+        }
+    };
+    if locked {
+        out.push(format!(
+            "a PostgreSQL store locks the {of} table against every other write until the call ends, since no row the call loads stands for a {of} row that must not be added. Such calls run one at a time."
+        ));
+    }
+    out
+}
+
+/// The statements that each further row of a call still runs, one line each: none can be asked for
+/// all of the rows at once.
+fn per_row(domain: &DomainModel, service: &Service<'_>, a: &ActionPlan<'_>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for more in &a.more {
         let step = more.step(service);
@@ -99,7 +165,7 @@ pub(super) fn per_row(
             }
             if *held {
                 out.push(format!(
-                    "Each further {child} row locks the {} rows its conditions read, one statement a row.",
+                    "each further {child} row locks the {} rows its conditions read, one statement a row.",
                     l.entity
                 ));
             }
@@ -111,13 +177,11 @@ pub(super) fn per_row(
             .filter(|(r, held)| **held && *r != parent)
         {
             out.push(format!(
-                "Each further {child} row locks its {} row, one statement for each distinct one.",
+                "each further {child} row locks its {} row, one statement for each distinct one.",
                 step.fns[0].rows[r].entity
             ));
         }
     }
-    let mut seen = std::collections::BTreeSet::new();
-    out.retain(|line| seen.insert(line.clone()));
     out
 }
 
@@ -138,13 +202,13 @@ fn looks_up(
         }
         Source::All => return None,
         Source::Column { column, value, .. } if by_text(domain, &value.ty) => format!(
-            "Each further {child} row looks up the {of} rows by `{column}`, one statement for each distinct value: its conditions read them."
+            "each further {child} row looks up the {of} rows by `{column}`, one statement for each distinct value: its conditions read them."
         ),
         Source::Column { column, .. } => format!(
-            "Each further {child} row looks up the {of} rows by `{column}`, one statement each, after what the rows before it wrote: its conditions read them."
+            "each further {child} row looks up the {of} rows by `{column}`, one statement each, after what the rows before it wrote: its conditions read them."
         ),
         Source::Key { value, .. } => format!(
-            "Each further {child} row loads the {of} row its `{}` names, one statement for each distinct one: its conditions read it.",
+            "each further {child} row loads the {of} row its `{}` names, one statement for each distinct one: its conditions read it.",
             value.wire
         ),
     })

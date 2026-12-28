@@ -171,6 +171,7 @@ fn project(model: &str, stores: &str, languages: &[&str]) -> PathBuf {
                 && !name.starts_with("raw.")
                 && !name.starts_with("rounding.")
                 && !name.starts_with("prepared.")
+                && !name.starts_with("lines.")
                 && ![
                     "keys.ts",
                     "numbered_ids.ts",
@@ -1081,6 +1082,9 @@ fn pass_as_written(stores: &str) {
         if model == MODELS[0] {
             runs_over_the_exported_schema(&dir, stores);
         }
+        if model == "many_stock" && stores == "postgres" {
+            more_lines_take_no_more_statements(&dir);
+        }
         if model == "races" && stores == "postgres" {
             calls_side_by_side_keep_the_conditions(&dir);
         }
@@ -1235,6 +1239,73 @@ fn calls_side_by_side_keep_the_conditions(dir: &Path) {
     let said = run(dir, "go", &["run", "./src/go/cmd", "pgx", &url, &before]);
     assert_eq!(said, RACES);
 }
+
+/// An order of 20 lines takes the statements of one of 2, in every language: what the lines read
+/// is read by one statement a table, and so is what they write.
+fn more_lines_take_no_more_statements(dir: &Path) {
+    let said = |file: &str, at: &str, print: &str, program: (&str, &str), run_it: &[&str]| {
+        let db = dir.join(file);
+        let text = std::fs::read_to_string(&db).unwrap();
+        assert!(text.contains(at), "{text}");
+        std::fs::write(&db, text.replacen(at, &format!("{print}{at}"), 1)).unwrap();
+        let main = dir.join(program.1);
+        std::fs::create_dir_all(main.parent().unwrap()).unwrap();
+        std::fs::copy(fixtures().join("stores/postgres").join(program.0), main).unwrap();
+        let said = run(dir, run_it[0], &run_it[1..]);
+        let calls: Vec<Vec<String>> = (said.split("-- ").skip(1))
+            .map(|call| {
+                let statements = call.lines().skip(1);
+                // What a statement does, and the first table it names.
+                let brief = |sql: &str| {
+                    let verb = sql.split(' ').next().unwrap_or_default();
+                    let table = ["FROM \"", "INTO \"", "UPDATE \"", "nextval('\""].iter();
+                    let table = table.filter_map(|p| Some(sql.split_once(p)?.1.split('"').next()?));
+                    format!("{verb} {}", table.into_iter().next().unwrap_or("?"))
+                };
+                statements.map(brief).collect()
+            })
+            .collect();
+        assert_eq!(calls.len(), 3, "{said}");
+        calls
+    };
+    let ts = said(
+        "src/ts/svc/db.ts",
+        "          try {\n            return (await client.query(",
+        "          console.log(text.replaceAll(\"\\n\", \" \"));\n",
+        ("lines.ts", "src/ts/lines.ts"),
+        &["node", "src/ts/lines.ts"],
+    );
+    let rust = said(
+        "src/svc/db.rs",
+        "        let params: Vec<&(dyn ToSql + Sync)>",
+        "        println!(\"{}\", sql.replace('\\n', \" \"));\n",
+        ("lines.rs", "src/bin/lines.rs"),
+        &["cargo", "run", "--quiet", "--bin", "lines"],
+    );
+    let go = said(
+        "src/go/svc/db.go",
+        "\trows, err := t.tx.QueryContext(",
+        "\tos.Stdout.WriteString(query + \"\\n\")\n",
+        ("lines.go", "src/go/lines/main.go"),
+        &["go", "run", "./src/go/lines"],
+    );
+    for (lang, calls) in [("TypeScript", ts), ("Rust", rust), ("Go", go)] {
+        assert_eq!(calls[1], calls[2], "{lang}");
+        assert_eq!(calls[1], ORDER_OF_LINES, "{lang}");
+    }
+}
+
+/// The statements of an order of several lines: the product of the first line, the ids of the
+/// lines and of the order, the products of the other lines, and what the call writes.
+const ORDER_OF_LINES: [&str; 7] = [
+    "SELECT Product",
+    "SELECT Line_rdra_id",
+    "SELECT Order_rdra_id",
+    "SELECT Product",
+    "INSERT Order",
+    "INSERT Line",
+    "UPDATE Product",
+];
 
 fn export_schema(dir: &Path, stores: &str) {
     let args = ["export", "--kind", "sql", "--dialect", stores, "model"];

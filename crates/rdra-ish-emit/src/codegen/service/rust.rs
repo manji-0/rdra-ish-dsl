@@ -713,6 +713,7 @@ impl Cx<'_> {
             "`{asked}` runs inside the transaction, and an error it returns rolls back and is returned"
         );
         let d = self.db_param();
+        let costs = super::batch::costs(self.domain, &self.service, a);
         let (entry, lines, answer, ask, given) = if open {
             (
                 &execute,
@@ -721,9 +722,7 @@ impl Cx<'_> {
                     if a.more.is_empty() {
                         format!("{inside}.")
                     } else {
-                        let costs = super::batch::per_row(self.domain, &self.service, a);
-                        let costs: String = costs.iter().map(|c| format!(" {c}")).collect();
-                        format!("{inside}. Each further row the values list runs in the same transaction, and a refused one rolls back the call.{costs}")
+                        format!("{inside}. Each further row the values list runs in the same transaction, and a refused one rolls back the call.")
                     },
                 ],
                 values_ty.as_str(),
@@ -735,10 +734,8 @@ impl Cx<'_> {
                 ", given",
             )
         } else {
-            out.push_str(&doc(
-                &[runs(""), "The model leaves no value open.".to_string()],
-                "",
-            ));
+            let lines = [runs(""), "The model leaves no value open.".to_string()];
+            out.push_str(&doc(&[&lines[..], &costs].concat(), ""));
             out.push_str(&errors(""));
             out.push_str(&allow_arguments(count - 1, ""));
             out.push_str(&format!(
@@ -767,7 +764,7 @@ impl Cx<'_> {
             ],
         };
         let mutable = if a.more.is_empty() { "mut " } else { "" };
-        out.push_str(&doc(&lines, ""));
+        out.push_str(&doc(&[&lines[..], &costs].concat(), ""));
         out.push_str(&errors(&format!(", and what `{asked}` returns")));
         out.push_str(&allow_arguments(count, ""));
         out.push_str(&format!(

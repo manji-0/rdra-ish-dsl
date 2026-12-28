@@ -696,8 +696,8 @@ impl Cx<'_> {
         ));
         if !a.more.is_empty() {
             lines.push("Each further row the values list runs in the same transaction, and a refused one rolls back the call.".to_string());
-            lines.extend(super::batch::per_row(self.domain, &self.service, a));
         }
+        lines.extend(super::batch::costs(self.domain, &self.service, a));
         out.push_str(&doc(&execute, &lines, ""));
         let db = free("db", &taken);
         let (keep, asked, added) =

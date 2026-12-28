@@ -540,8 +540,8 @@ fn print_action(
     }
     if !a.more.is_empty() {
         lines.push("Each further row the values list runs in the same transaction, and a refused one rolls back the call.".to_string());
-        lines.extend(super::batch::per_row(domain, service, a));
     }
+    lines.extend(super::batch::costs(domain, service, a));
     out.push_str(&doc(&lines, ""));
     let usecase = string_literal(&m.usecase);
     let pass: String = (shared.iter())
