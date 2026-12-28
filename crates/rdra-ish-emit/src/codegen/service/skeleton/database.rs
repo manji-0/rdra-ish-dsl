@@ -1212,7 +1212,8 @@ impl Drop for TestDatabase {
 }
 
 impl TestDatabase {
-    fn database(&mut self) -> &mut Database {
+    /// The database itself, which a test gives the functions of the service.
+    pub fn database(&mut self) -> &mut Database {
         self.0.as_mut().expect("it is taken only when dropped")
     }
 }
@@ -1323,6 +1324,13 @@ impl @Db for Database {
 const RS_SQLITE_TEST: &str = r#"
 /// A database the tests may empty: in memory.
 pub struct TestDatabase(Database);
+
+impl TestDatabase {
+    /// The database itself, which a test gives the functions of the service.
+    pub fn database(&mut self) -> &mut Database {
+        &mut self.0
+    }
+}
 
 impl @Db for TestDatabase {
     type Tx<'t> = Tx<'t>;

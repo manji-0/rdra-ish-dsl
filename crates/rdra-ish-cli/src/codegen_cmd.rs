@@ -10,6 +10,7 @@
 //! relative to the directory of `rdra.toml`, so `check --code` (crate::code_check) generates
 //! the same text wherever it runs.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -22,9 +23,10 @@ use rdra_ish_emit::codegen::conformance::replay::{Replayed, Verdict};
 use rdra_ish_emit::codegen::conformance::{Traces, DEFAULT_STATES};
 use rdra_ish_emit::codegen::dto::DtoBinding;
 use rdra_ish_emit::codegen::ir::{DomainModel, Lit};
-use rdra_ish_emit::codegen::skeleton::{Skeleton, Stores};
+use rdra_ish_emit::codegen::skeleton::{cases, Case, Skeleton, Stores};
 use rdra_ish_emit::codegen::{
-    generate_all, generate_json, Ceilings, CheckStatus, CodegenError, JsonSlice, Lang, Options,
+    generate_all, generate_json, rust_module, Ceilings, CheckStatus, CodegenError, JsonSlice, Lang,
+    Options,
 };
 use rdra_ish_emit::sql::{declared_reads, Dialect, StoreTables, Wire};
 use rdra_ish_syntax::ast::Kind;
@@ -60,6 +62,8 @@ pub(crate) struct Request {
     pub stores: Option<StoreKind>,
     /// The database of [`StoreKind::Sqlx`], [`StoreKind::Sqlc`] and [`StoreKind::Reylo`].
     pub dialect: Option<StoreDialect>,
+    /// A test beside each values function (`[code.<lang>] value_tests`).
+    pub value_tests: bool,
     /// The harness goes to a file of its own (`[code.<lang>] harness`): how that file and the
     /// domain code name each other (`codegen::harness::split`).
     pub harness: Option<String>,
@@ -68,6 +72,9 @@ pub(crate) struct Request {
     pub dto: Option<DtoBinding>,
     /// The DTOs with a validator of the service's own (`[code.<lang>] validate`).
     pub validate: Vec<String>,
+    /// Rust: the modules of the other files that are below the domain code's, which only it can
+    /// declare.
+    pub modules: BTreeSet<String>,
     /// The code is the model adapter (`--adapter`, `[code.<lang>] adapter`), not the domain.
     pub adapter: bool,
     /// The inputs as the header names them.
@@ -91,6 +98,8 @@ pub(crate) struct Generated {
     /// The domain model the code was printed from (its contracts); none for JSON.
     pub domain: Option<DomainModel>,
     pub stores: Stores,
+    /// What the tests of the values functions call, by action, when the table asks for them.
+    pub value_tests: Option<BTreeMap<String, Case>>,
 }
 
 /// The model loaded for generating, with the hash of its source text.
@@ -188,9 +197,11 @@ pub fn run_codegen(args: CodegenArgs<'_>) -> Result<()> {
         skeletons: false,
         stores: None,
         dialect: None,
+        value_tests: false,
         harness: None,
         dto: None,
         validate: Vec::new(),
+        modules: BTreeSet::new(),
         adapter: args.adapter,
         model_path: args
             .inputs
@@ -515,6 +526,7 @@ pub(crate) fn generate(loaded: &Loaded, request: &Request) -> Result<Generated> 
             model_hash,
             domain: None,
             stores: Stores::ByHand,
+            value_tests: None,
         });
     }
     let generated = generate_all(model, &options, &site).map_err(in_manifest)?;
@@ -529,6 +541,16 @@ pub(crate) fn generate(loaded: &Loaded, request: &Request) -> Result<Generated> 
             (code, Some(stamp(&harness, &model_hash)))
         }
         None => (code, None),
+    };
+    let code = if request.modules.is_empty() {
+        code
+    } else {
+        let modules = request.modules.iter().map(|m| rust_module(m));
+        format!(
+            "{}\n\n{}",
+            code.trim_end(),
+            modules.collect::<Vec<_>>().join("\n")
+        )
     };
     let dto = request.dto.as_ref().map(|binding| {
         let mut api = rdra_ish_emit::codegen::api_ir::build(model, &generated.domain);
@@ -564,6 +586,9 @@ pub(crate) fn generate(loaded: &Loaded, request: &Request) -> Result<Generated> 
     };
     let stores =
         stores.map_err(|why| anyhow::anyhow!("`stores`: {why}: write the stores by hand"))?;
+    let value_tests = (generated.traces.as_ref())
+        .filter(|_| request.value_tests)
+        .map(|t| cases(&t.text));
     Ok(Generated {
         code: stamp(&code, &model_hash),
         harness,
@@ -575,6 +600,7 @@ pub(crate) fn generate(loaded: &Loaded, request: &Request) -> Result<Generated> 
         model_hash,
         domain: Some(generated.domain),
         stores,
+        value_tests,
     })
 }
 
@@ -726,6 +752,18 @@ fn without_base(text: String, bases: &[String]) -> String {
     }
 }
 
+/// The module of the file `domain` that `file` is, or is in: Rust looks for them in the directory
+/// of a `mod.rs`, and in the one named as any other file.
+fn module_below(domain: &Path, file: &Path) -> Option<String> {
+    let dir = match domain.file_name()?.to_str()? {
+        "mod.rs" | "lib.rs" | "main.rs" => domain.parent()?.to_path_buf(),
+        _ => domain.with_extension(""),
+    };
+    let first = file.strip_prefix(dir).ok()?.components().next()?;
+    let module = Path::new(first.as_os_str()).file_stem()?;
+    Some(module.to_string_lossy().into_owned())
+}
+
 /// The request `[code.<name>]` makes: paths and sites relative to the directory of
 /// `rdra.toml`, and the inputs as seen from there, so the text does not depend on where the
 /// command runs.
@@ -769,6 +807,7 @@ pub(crate) fn configured_request(
         skeletons: target.skeletons.is_some(),
         stores: target.stores,
         dialect: target.dialect,
+        value_tests: target.value_tests == Some(true),
         harness: target.harness.as_ref().map(|harness| {
             let (domain, harness) = (at(target.code_file()), at(harness));
             match lang {
@@ -778,6 +817,12 @@ pub(crate) fn configured_request(
         }),
         dto: dto.transpose()?,
         validate: target.validate.clone(),
+        modules: match lang {
+            Lang::Rust => (target.dto.iter().chain(&target.skeletons))
+                .filter_map(|file| module_below(&at(target.code_file()), &at(file)))
+                .collect(),
+            _ => BTreeSet::new(),
+        },
         adapter: target.adapter.is_some(),
         model_path: inputs
             .iter()
@@ -803,6 +848,19 @@ fn write_configured(loaded: &Loaded, inputs: &[PathBuf], probe_only: bool) -> Re
             warn_unstated(&generated);
         }
         let dir = manifest.dir();
+        // What cannot be written is said before anything is.
+        let (extra, generated) =
+            crate::code_check::extra_files(name, target, manifest, request, generated)?;
+        // Such as the values of a use case `Reads`, before the model declared a read.
+        for path in extra.generated.iter().map(|(p, _)| dir.join(p)) {
+            if crate::code_check::skeletons::by_hand(&path) {
+                bail!(
+                    "[code.{name}] in {}: `codegen --code` generates {}, and a hand-written file is there: move it first",
+                    shown(&manifest.path),
+                    shown(&path)
+                );
+            }
+        }
         if !probe_only {
             write_file(&dir.join(target.code_file()), &generated.code)?;
             if let (Some(path), Some(text)) = (&target.harness, &generated.harness) {
@@ -812,16 +870,7 @@ fn write_configured(loaded: &Loaded, inputs: &[PathBuf], probe_only: bool) -> Re
                 write_traces(&dir.join(path), text, stats, unchecked(&generated))?;
             }
         }
-        let extra = crate::code_check::extra_files(name, target, manifest, request, generated);
         for (path, text) in &extra.generated {
-            // Such as the values of a use case `Reads`, before the model declared a read.
-            if crate::code_check::skeletons::by_hand(&dir.join(path)) {
-                bail!(
-                    "[code.{name}] in {}: `codegen --code` generates {}, and a hand-written file is there: move it first",
-                    shown(&manifest.path),
-                    shown(&dir.join(path))
-                );
-            }
             write_file(&dir.join(path), text)?;
         }
         write_statements(dir, &extra.sql)?;
