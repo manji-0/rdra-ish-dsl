@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(super) mod batch;
 pub(super) mod computed;
 pub(super) mod go;
 pub(super) mod reads_check;
@@ -21,7 +22,7 @@ use super::ir::{
 };
 
 /// The names the service layer declares once per module, claimed after the model's names.
-const NAMES: [&str; 10] = [
+const NAMES: [&str; 14] = [
     "Db",
     "StoreTx",
     "TestDb",
@@ -34,6 +35,11 @@ const NAMES: [&str; 10] = [
     // Rust's commit store over a transaction, and what the check of the stores needs of one.
     "TxCommit",
     "StoreCheck",
+    // Rust's stores of a call that adds several rows.
+    "TxBatch",
+    "TxRows",
+    "TxHeld",
+    "TxWrite",
 ];
 
 /// The section of what only tests call.
@@ -113,6 +119,8 @@ pub(super) struct EntityStore<'d> {
     pub read: bool,
     /// Whether some action creates a row whose id the store numbers ([`ActionPlan::numbered`]).
     pub numbers: bool,
+    /// What the calls that add several rows do with its rows.
+    pub batch: Option<batch::Batch>,
 }
 
 impl EntityStore<'_> {
@@ -245,6 +253,27 @@ impl MoreRows {
         (0..self.step(service).method.rows.len())
             .filter(|r| *r != at)
             .collect()
+    }
+
+    /// The rows it names of each entity, by their places among the step's rows, in the order the
+    /// step loads them, with whether it writes them.
+    pub fn prefetched(&self, service: &Service<'_>) -> Vec<(usize, Vec<usize>, bool)> {
+        let step = self.step(service);
+        let given = self.given_rows(service);
+        let mut out: Vec<(usize, Vec<usize>, bool)> = Vec::new();
+        for r in step.load_order(service) {
+            if !given.contains(&r) {
+                continue;
+            }
+            let of = (service.entities.iter())
+                .position(|e| e.port.entity == step.fns[0].rows[r].entity)
+                .expect("the port names every entity of its methods");
+            match out.iter_mut().find(|(e, ..)| *e == of) {
+                Some((_, rows, _)) => rows.push(r),
+                None => out.push((of, vec![r], step.writes(service, &service.entities[of]))),
+            }
+        }
+        out
     }
 
     pub fn doc(&self, service: &Service<'_>) -> String {
@@ -646,6 +675,7 @@ pub(super) fn service(domain: &DomainModel) -> Option<Service<'_>> {
                 delete: false,
                 read: false,
                 numbers: (actions.iter().flat_map(|a| &a.numbered)).any(|n| n.entity == e.entity),
+                batch: None,
             };
             let lists = actions.iter().flat_map(|a| &a.lists);
             for source in lists
@@ -710,6 +740,10 @@ pub(super) fn service(domain: &DomainModel) -> Option<Service<'_>> {
         e.read = read;
     }
     guard_lists(&mut service);
+    let batches = batch::plan(&service);
+    for (e, batch) in service.entities.iter_mut().zip(batches) {
+        e.batch = batch;
+    }
     Some(service)
 }
 

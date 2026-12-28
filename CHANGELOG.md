@@ -75,6 +75,15 @@
 
 ### Added
 
+- `check --code`: generated files own the obligations they keep, so `[code.obligations]` lists only the
+  rest. `schema` under `[code]` names the file of `export --kind sql` the database is made from. It owns
+  every key, unique constraint, `CHECK` and computed column in it, and the check fails with
+  `CodeSchemaStale` when the model asks for a line it lacks. The generated stores own
+  `OneTransaction`, `CompleteRows_*`, and, where every use case has a generated function,
+  `RuleChecks` and the `[checked]` rules.
+- The comment of a generated `execute<UseCase>` says in a line that starts with `SQL cost:` where the call reads or locks
+  a whole table, or runs a statement for each row of a list, and names the rows and the column
+  ([What a call costs](docs/codegen.md#what-a-call-costs)).
 - `check --code=build` with `stores = "reylo"` reports `CodeReyloEmpty` where npm installed `reylo` 0.0.0, a
   placeholder that it picks on a Node older than 24. The type check said only that its `package.json`
   declares no content mapper. The setup steps now name the version to install.
@@ -82,6 +91,11 @@
   (`condition`, `label`, `site`) for each. An order from a closed shop and one of an unverified customer were refused
   alike, with no reason. The kind stays `NotEnabled`, so traces and HTTP statuses do not change
   ([The dispatchers](docs/codegen.md#transition-functions-dispatchers-and-contracts)).
+- `given(Entity.column)` in a comparison of `holds` is the value the caller gives a column that the use case
+  updates: `holds(Higher, given(Listing.price) > Listing.price)`. A condition reads such a row as it was before
+  the step, so nothing could limit a price, a quantity or a time given on an update. `check`, `verify`, TLA+ and z3
+  read it, and the generated TypeScript, Rust and Go return `Rejected` for a value outside
+  ([The value a caller gives](docs/language-reference.md#the-value-a-caller-gives-given)).
 - The `rdra-ish-review` skill can have a second agent try to refute the findings that no command
   printed, by running a copy of the model. It does so when the user asks, or when a wrong rule would
   cost money, open access, or expose or lose personal data.
@@ -209,6 +223,13 @@
 
 ### Changed
 
+- A call of a `.many()` use case takes the same number of SQL statements for any number of rows. An order that lowers the
+  stock of each line's product was 2 + 4n statements for n lines, and is 7 for two or more. `execute<UseCase>` keeps the
+  rows of the call in memory and stores them at its end, one `INSERT` or `UPDATE` for each table. The generated
+  PostgreSQL stores (`postgres`, `sqlx`, `sqlc`, `reylo`) have members on several rows for it, such as `insertMany`, and
+  `checkStores` tries them. A store of your own works as it is, with a statement for each row, until it has them. In
+  TypeScript a wrapper that spreads a generated store and replaces `insert` or `update` has to replace or drop
+  `insertMany` and `updateMany` too ([Observe and tune](docs/extending-generated-code.md#observe-and-tune)).
 - The reads at the end of `export --kind sql` name every column instead of `SELECT *`, and a read
   with `.page(cursor)` is two statements, the first page and the page after a row, instead of one
   whose parameters the first page could not give. Over a sort column that is `@null`, the next
@@ -273,6 +294,8 @@
 
 ### Fixed
 
+- `codegen` prints a function for a use case whose condition compares two `Enum`, variation or `Bool` columns
+  (`Order.channel == Customer.channel`). It listed the use case under "Use cases with no function".
 - A page after a row (`.page(cursor)`) reads a range of the index at any depth where the first column of
   the sort can be null, or the sort runs both ways. It read every row before the page: 28,302 buffers near
   the end of a million rows, against 12 to 27 now.

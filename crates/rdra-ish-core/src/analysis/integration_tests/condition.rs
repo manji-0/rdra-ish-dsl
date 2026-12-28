@@ -363,3 +363,51 @@ fn condition_takes_no_chain_methods() {
         "{diags:?}"
     );
 }
+
+/// Each use case a condition with `given(E.col)` guards takes the value; a rule reads no call.
+#[test]
+fn a_given_value_is_one_the_guarded_use_case_takes() {
+    let holds = "condition Some \"some\"\nholds(Some, given(Payment.amount) >= 1)\n";
+    let (model, diags) = with(&format!(
+        "{holds}chooses(Collect, Payment.amount)\napplies_to(Some, Collect)\n"
+    ));
+    assert!(errors(&diags).is_empty(), "{diags:?}");
+    let (ck, _) = model.conditions.iter().next().unwrap();
+    assert_eq!(
+        condition_body_display(&model, ck).as_deref(),
+        Some("given(Payment.amount) >= 1")
+    );
+    let (_, diags) = with(&format!(
+        "{holds}creates(Collect, Payment)\napplies_to(Some, Collect)\n"
+    ));
+    assert!(errors(&diags).is_empty(), "{diags:?}");
+
+    let not_taken = |diags: &[crate::Diagnostic]| match errors(diags).as_slice() {
+        [RdraError::GivenNotTaken {
+            usecase,
+            entity,
+            col,
+            ..
+        }] => (usecase.clone(), entity.clone(), col.clone()),
+        other => panic!("{other:?}"),
+    };
+    let missing = |uc: &str| (uc.to_string(), "Payment".to_string(), "amount".to_string());
+    let (_, diags) = with(&format!(
+        "{holds}updates(Collect, Payment)\napplies_to(Some, Collect)\n"
+    ));
+    assert_eq!(not_taken(&diags), missing("Collect"));
+    // As the `.when` of an arm.
+    let (_, diags) = with(&format!(
+        "{holds}transitions(Collect, Appointment.status, checkedin -> booked).when(Some)\n"
+    ));
+    assert_eq!(not_taken(&diags), missing("Collect"));
+
+    let (_, diags) = with(&format!(
+        "{holds}forbidden(Payment, method == cash).when(Some)\n"
+    ));
+    assert!(
+        matches!(errors(&diags).as_slice(), [RdraError::RuleWhenConditionScope { reason, .. }]
+            if reason.contains("given(Payment.amount)")),
+        "{diags:?}"
+    );
+}

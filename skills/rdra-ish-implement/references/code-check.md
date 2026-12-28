@@ -108,6 +108,17 @@ table's `root`, or an entry under `[code.obligations]`:
 Unique_Payment_Order = "../service/migrations/003_payment.sql"
 ```
 
+Do not list what a generated file keeps. `schema` under `[code]` names the file of
+`export --kind sql` the database is made from, and that file owns each foreign key, unique constraint,
+`CHECK` and computed column in it. The generated stores (`stores`) own `OneTransaction` and
+`CompleteRows_*`, and `RuleChecks` and the `[checked]` rules unless a use case has no generated
+function. List the rest: `Timer_*`, `RunMarks_*`, `Fair_*`, and the rules a hand-written use case can break.
+
+```toml
+[code]
+schema = "../schema.sql"
+```
+
 A name is letters, digits, and `_`; a marker inside a string literal (after an odd number of
 `"` or `` ` `` on its line) is not one, so a script that prints markers owns nothing.
 
@@ -120,6 +131,7 @@ optimistic write passes (`UPDATE .. WHERE id = ? AND status = ?`, no row matched
 |---|---|
 | `CodeObligationUnowned_<name>` (error) | Add the marker or the entry |
 | `CodeObligationOwnerMissing_<name>` (error) | Point the owner at a file that exists |
+| `CodeSchemaMissing`, `CodeSchemaStale` (error) | Run the `export --kind sql` command of the `fix:` line, and migrate the database |
 | `CodeObligationUnknown_<name>` (warning) | Remove the owner of an obligation the model no longer has |
 
 ## What a pass does not show

@@ -733,7 +733,20 @@ fn operand() -> impl Parser<Token, Operand, Error = SyntaxError> + Clone {
     let now = just(Token::Now).map(|_| Operand::Now);
     let col = column_name().map(Operand::Column);
     // `now` must come before generic ident because logos lexes it as Token::Now
-    now.or(int_lit()).or(qualified_column()).or(col)
+    now.or(int_lit()).or(given()).or(qualified_column()).or(col)
+}
+
+/// `given(Entity.column)`. `given` is no keyword: the `(` after it tells it from a column or an
+/// entity named so.
+fn given() -> impl Parser<Token, Operand, Error = SyntaxError> + Clone {
+    let word = select! { Token::Ident(s) if s == "given" => () };
+    word.ignore_then(just(Token::LParen))
+        .ignore_then(qualified_column())
+        .then_ignore(just(Token::RParen))
+        .map(|column| match column {
+            Operand::QualifiedColumn(column) => Operand::Given(column),
+            other => other,
+        })
 }
 
 fn int_lit() -> impl Parser<Token, Operand, Error = SyntaxError> + Clone {
@@ -776,37 +789,43 @@ fn cmp_op() -> impl Parser<Token, CmpOp, Error = SyntaxError> + Clone {
     }
 }
 
-/// The span of each `in ()` / `not in ()`, which names no value.
-fn empty_sets(items: &[Item]) -> Vec<Span> {
-    fn expr(e: &Expr, out: &mut Vec<Span>) {
+/// The predicate a comparison is itself an argument of, with its place among the arguments.
+type Place<'a> = Option<(&'a str, usize)>;
+
+/// Runs `visit` on every comparison of the parsed items: those of predicates, properties and
+/// column expressions, and of their chain calls. A comparison that is itself an argument of a
+/// predicate comes with its place.
+fn each_comparison(items: &[Item], visit: &mut dyn FnMut(&Comparison, Place)) {
+    fn expr(e: &Expr, visit: &mut dyn FnMut(&Comparison, Place)) {
         match e {
-            Expr::Cmp(cmp) => {
-                if matches!(&cmp.rhs, Operand::Values(values) if values.is_empty()) {
-                    out.push(cmp.span.clone());
-                }
-            }
-            Expr::Not(inner) => expr(inner, out),
+            Expr::Cmp(cmp) => visit(cmp, None),
+            Expr::Not(inner) => expr(inner, visit),
             Expr::And(a, b) | Expr::Or(a, b) => {
-                expr(a, out);
-                expr(b, out);
+                expr(a, visit);
+                expr(b, visit);
             }
             Expr::Mark(_) => {}
         }
     }
-    let mut out = Vec::new();
     for item in items {
         match item {
             Item::Predicate(call) => {
-                let chained = call.chain.iter().flat_map(|c| c.args.iter());
-                for arg in call.args.iter().chain(chained) {
+                for (i, arg) in call.args.iter().enumerate() {
+                    match arg {
+                        PredicateArg::Expr(Expr::Cmp(cmp)) => visit(cmp, Some((&call.name, i))),
+                        PredicateArg::Expr(e) => expr(e, visit),
+                        _ => {}
+                    }
+                }
+                for arg in call.chain.iter().flat_map(|c| c.args.iter()) {
                     if let PredicateArg::Expr(e) = arg {
-                        expr(e, &mut out);
+                        expr(e, visit);
                     }
                 }
             }
             Item::Property(prop) => {
                 for e in prop.formula.exprs().into_iter().chain(chained_exprs(prop)) {
-                    expr(e, &mut out);
+                    expr(e, visit);
                 }
             }
             Item::Instance(inst) => {
@@ -814,11 +833,47 @@ fn empty_sets(items: &[Item]) -> Vec<Span> {
                     if let Annotation::Check(ColumnExpr::Logical(e))
                     | Annotation::Derived(ColumnExpr::Logical(e)) = ann
                     {
-                        expr(e, &mut out);
+                        expr(e, visit);
                     }
                 }
             }
             Item::Module(..) | Item::Import(_) => {}
+        }
+    }
+}
+
+/// The span of each `in ()` / `not in ()`, which names no value.
+fn empty_sets(items: &[Item]) -> Vec<Span> {
+    let mut out = Vec::new();
+    each_comparison(items, &mut |cmp, _| {
+        if matches!(&cmp.rhs, Operand::Values(values) if values.is_empty()) {
+            out.push(cmp.span.clone());
+        }
+    });
+    out
+}
+
+/// The span of each comparison that reads `given(...)` anywhere but directly in a `holds(...)`:
+/// only a condition is read in a call, where the caller gives a value.
+fn misplaced_givens(items: &[Item]) -> Vec<Span> {
+    let mut out = Vec::new();
+    each_comparison(items, &mut |cmp, place| {
+        let given = |o: &Operand| matches!(o, Operand::Given(_));
+        let held = matches!(place, Some(("holds", _)));
+        if !held && (given(&cmp.lhs) || given(&cmp.rhs)) {
+            out.push(cmp.span.clone());
+        }
+    });
+    for item in items {
+        if let Item::Property(PropertyDecl {
+            formula: AstTemporalFormula::Unchanged { columns, .. },
+            ..
+        }) = item
+        {
+            out.extend(columns.iter().filter_map(|o| match o {
+                Operand::Given(column) => Some(column.span.clone()),
+                _ => None,
+            }));
         }
     }
     out
@@ -889,50 +944,12 @@ fn comparison() -> impl Parser<Token, Expr, Error = SyntaxError> + Clone {
 /// The span of each `+ k` / `- k` after a comparison outside the second argument of `sets`,
 /// the one place a step leaves a column at its own value plus or minus an amount.
 fn misplaced_offsets(items: &[Item]) -> Vec<Span> {
-    fn expr(e: &Expr, out: &mut Vec<Span>) {
-        match e {
-            Expr::Cmp(cmp) => out.extend(cmp.offset.iter().map(|o| o.span.clone())),
-            Expr::Not(inner) => expr(inner, out),
-            Expr::And(a, b) | Expr::Or(a, b) => {
-                expr(a, out);
-                expr(b, out);
-            }
-            Expr::Mark(_) => {}
-        }
-    }
     let mut out = Vec::new();
-    for item in items {
-        match item {
-            Item::Predicate(call) => {
-                let effect =
-                    |i: usize, e: &Expr| call.name == "sets" && i == 1 && matches!(e, Expr::Cmp(_));
-                let own = call.args.iter().enumerate();
-                let chained = call.chain.iter().flat_map(|c| c.args.iter());
-                let args = own.chain(chained.map(|arg| (usize::MAX, arg)));
-                for (i, arg) in args {
-                    match arg {
-                        PredicateArg::Expr(e) if !effect(i, e) => expr(e, &mut out),
-                        _ => {}
-                    }
-                }
-            }
-            Item::Property(prop) => {
-                for e in prop.formula.exprs().into_iter().chain(chained_exprs(prop)) {
-                    expr(e, &mut out);
-                }
-            }
-            Item::Instance(inst) => {
-                for ann in inst.columns.iter().flat_map(|c| c.annotations.iter()) {
-                    if let Annotation::Check(ColumnExpr::Logical(e))
-                    | Annotation::Derived(ColumnExpr::Logical(e)) = ann
-                    {
-                        expr(e, &mut out);
-                    }
-                }
-            }
-            Item::Module(..) | Item::Import(_) => {}
+    each_comparison(items, &mut |cmp, place| {
+        if place != Some(("sets", 1)) {
+            out.extend(cmp.offset.iter().map(|o| o.span.clone()));
         }
-    }
+    });
     out
 }
 
@@ -1490,6 +1507,13 @@ pub fn parse_with_deprecations(src: &str) -> Parsed {
         errors.push(Simple::custom(
             span,
             "`+ k` / `- k` after a comparison is only `sets(UC, E.col == E.col + k)`: a step that leaves a column at its own value plus or minus a constant or an `Int` column",
+        ));
+    }
+
+    for span in misplaced_givens(&items) {
+        errors.push(Simple::custom(
+            span,
+            "`given(E.col)` is only read in a comparison of `holds(Cond, ...)`, the condition of a use case that takes the value; a rule reads the column itself",
         ));
     }
 

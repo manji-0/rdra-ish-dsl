@@ -10,7 +10,7 @@ use rdra_ish_core::lifecycle::{Domain, StateSlice, TransitionSystem, Value, VarI
 use rdra_ish_core::SemanticModel;
 
 use crate::codegen::ir::{
-    Addend, Amount, ArgCheck, CmpOp, Expr, FieldType, FnDecl, Operand, TimeOperand,
+    Addend, Amount, ArgCheck, CmpOp, Expr, FieldType, FnDecl, Operand, Scalar, TimeOperand,
 };
 
 /// The var of `entity.column` in `ts`.
@@ -231,6 +231,46 @@ impl<'a> Rows<'a> {
                     None => *op == CmpOp::Ne,
                 }
             }
+            Expr::Compare { left, op, right } if left.is_enum() => {
+                // The value's name; `None` in it for null.
+                let name = |o: &Operand| match o {
+                    Operand::Field { row, field } => {
+                        let (var, v) = self.get(*row, &field.wire)?;
+                        match self.ts.var(var).domain {
+                            Domain::NullableEnum(_) if v == Value::NULL => Some(None),
+                            _ => Some(Some(enum_name(self.ts, var, v)?.to_string())),
+                        }
+                    }
+                    Operand::Choice { input, .. } => match self.inputs.get(input)? {
+                        Given::Null => Some(None),
+                        Given::Text(text) => Some(Some(text.clone())),
+                        Given::Number(_) | Given::Bool(_) => None,
+                    },
+                    _ => None,
+                };
+                match (name(left)?, name(right)?) {
+                    (Some(l), Some(r)) => (l == r) == (*op == CmpOp::Eq),
+                    _ => *op == CmpOp::Ne,
+                }
+            }
+            Expr::Compare { left, op, right } if left.scalar() == Some(Scalar::Bool) => {
+                let truth = |o: &Operand| match o {
+                    Operand::Field { row, field } => {
+                        let (var, v) = self.get(*row, &field.wire)?;
+                        Some(self.ts.var(var).domain.truth(v))
+                    }
+                    Operand::Input { input, .. } => match self.inputs.get(input)? {
+                        Given::Null => Some(None),
+                        Given::Bool(b) => Some(Some(*b)),
+                        Given::Number(_) | Given::Text(_) => None,
+                    },
+                    _ => None,
+                };
+                match (truth(left)?, truth(right)?) {
+                    (Some(l), Some(r)) => (l == r) == (*op == CmpOp::Eq),
+                    _ => *op == CmpOp::Ne,
+                }
+            }
             Expr::Compare { left, op, right } => {
                 let number = |o: &Operand| match o {
                     Operand::Field { row, field } if matches!(field.ty, FieldType::Id(_)) => {
@@ -248,7 +288,7 @@ impl<'a> Rows<'a> {
                     }
                     Operand::Input { input, .. } => self.given_number(*input),
                     Operand::Number { n, .. } => Some(Some(*n)),
-                    Operand::Local { .. } => None,
+                    Operand::Choice { .. } | Operand::Local { .. } => None,
                 };
                 match (number(left)?, number(right)?) {
                     (Some(l), Some(r)) => op.holds(l, r),
@@ -273,7 +313,7 @@ impl<'a> Rows<'a> {
                     Given::Bool(_) => return None,
                 },
                 Operand::Number { n, .. } => column.limit.takes(&n.to_string()),
-                Operand::Local { .. } => return None,
+                Operand::Choice { .. } | Operand::Local { .. } => return None,
             },
             Expr::SumTaken { base, add, column } => {
                 let by = match add {

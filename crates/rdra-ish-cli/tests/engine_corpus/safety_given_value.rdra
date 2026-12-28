@@ -1,0 +1,37 @@
+// trap: `given(E.col)` read on the state before the step.
+// Raise takes a price above the present one and up to the reserve, and Drop one below the
+// present one. A guard that read `given(Lot.price)` as the row holds it before the step would
+// compare the price with itself: Raise would never run, or take any price, past the reserve.
+// The first rule holds since every raise stays within the reserve. The second is broken by a
+// raise to 2, and the third by a drop back to 0 after a raise.
+// flags: --int-range-max 3
+// expect Forbidden_Lot_0: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+// expect Forbidden_Lot_1: native=counterexample tlc=counterexample z3=refuted
+// expect Forbidden_Lot_2: native=counterexample tlc=counterexample z3=refuted
+entity Lot "Lot" {
+  id: Int @pk
+  price: Int @default(0)
+  reserve: Int @default(2)
+  raised: Bool @default(false)
+}
+
+usecase Enter "Enter"
+usecase Raise "Raise"
+usecase Drop "Drop"
+
+creates(Enter, Lot)
+chooses(Raise, Lot.price)
+sets(Raise, Lot.raised == true)
+chooses(Drop, Lot.price)
+
+condition Higher "Above the present price, up to the reserve"
+holds(Higher, given(Lot.price) > Lot.price, given(Lot.price) <= Lot.reserve)
+applies_to(Higher, Raise)
+
+condition Lower "Below the present price"
+holds(Lower, given(Lot.price) < Lot.price)
+applies_to(Lower, Drop)
+
+forbidden(Lot, price > reserve)
+forbidden(Lot, price == 2)
+forbidden(Lot, raised == true, price == 0)

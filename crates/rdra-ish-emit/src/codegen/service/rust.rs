@@ -4,6 +4,8 @@
 //! The text is written once, with `.await` and `async` marked: `ASYNC` before a function or a
 //! closure, `AWAIT` after a call. [`print`] resolves both.
 
+mod batch;
+
 use super::super::ir::{DomainModel, Field, FieldType, PortArg};
 use super::super::rust::{allow_arguments, clone_of, doc, field_type, fn_ident, ident, key_of};
 use super::super::rust::{sum_from, sum_try_from, variant_ident, OPTION, RESULT, STRING};
@@ -71,6 +73,7 @@ pub(in crate::codegen) fn print(domain: &DomainModel, out: &mut String) {
     let mut part = String::new();
     cx.print_stores(&mut part);
     cx.print_helpers(&mut part);
+    cx.print_batch(&mut part);
     for a in &cx.service.actions {
         cx.print_action(a, &mut part);
     }
@@ -83,7 +86,15 @@ pub(in crate::codegen) fn print(domain: &DomainModel, out: &mut String) {
     } else {
         part.replace("ASYNC ", "").replace("AWAIT", "")
     };
-    let resolved = ["TxCommit", "StoreCheck"].iter().fold(resolved, |text, n| {
+    let own = [
+        "TxCommit",
+        "StoreCheck",
+        "TxBatch",
+        "TxRows",
+        "TxHeld",
+        "TxWrite",
+    ];
+    let resolved = own.iter().fold(resolved, |text, n| {
         text.replace(&format!("@@{n}"), &name(domain, n))
     });
     out.push_str(&resolved.replace("@@S", &writes::name(domain, "S")));
@@ -230,7 +241,9 @@ impl Cx<'_> {
         self.print_members(
             &self.store_name(e),
             &self.store_members(e),
-            &(read.into_iter().chain(hold).collect::<String>()),
+            &((read.into_iter().chain(hold))
+                .chain([self.provided_several(e)])
+                .collect::<String>()),
             out,
         );
     }
@@ -701,6 +714,7 @@ impl Cx<'_> {
             "`{asked}` runs inside the transaction, and an error it returns rolls back and is returned"
         );
         let d = self.db_param();
+        let costs = super::batch::costs(self.domain, &self.service, a);
         let (entry, lines, answer, ask, given) = if open {
             (
                 &execute,
@@ -721,10 +735,8 @@ impl Cx<'_> {
                 ", given",
             )
         } else {
-            out.push_str(&doc(
-                &[runs(""), "The model leaves no value open.".to_string()],
-                "",
-            ));
+            let lines = [runs(""), "The model leaves no value open.".to_string()];
+            out.push_str(&doc(&[&lines[..], &costs].concat(), ""));
             out.push_str(&errors(""));
             out.push_str(&allow_arguments(count - 1, ""));
             out.push_str(&format!(
@@ -744,11 +756,22 @@ impl Cx<'_> {
             )
         };
         let (keep, commit) = self.more_rows(a, &taken, &tx);
-        out.push_str(&doc(&lines, ""));
+        // The rows of a call that adds several are stored at its end.
+        let [begun, over] = match a.more.is_empty() {
+            true => [String::new(), format!("&mut {tx}")],
+            false => [
+                format!("    let mut {tx} = @@TxBatch::new({tx});\n"),
+                format!("&mut {tx}.tx"),
+            ],
+        };
+        let mutable = if a.more.is_empty() { "mut " } else { "" };
+        // `execute_.._if` links the function whose comment has them.
+        let costs = if open { &costs[..] } else { &[] };
+        out.push_str(&doc(&[&lines[..], costs].concat(), ""));
         out.push_str(&errors(&format!(", and what `{asked}` returns")));
         out.push_str(&allow_arguments(count, ""));
         out.push_str(&format!(
-            "pub ASYNC fn {entry}<{life}{d}: {db}, E: ::core::convert::From<{error}>>({db_arg}: {hooked}{d}{shared}, {asked}: impl ::core::ops::{hook}(&{context}, &mut {d}::Tx{at}) -> {RESULT}<{answer}, E>) -> {RESULT}<{}, E> {{\n    let mut {tx} = {db_arg}.begin()AWAIT.map_err(|e| {error}::from(StoreFailed::new({usecase}, e)))?;\n    let {cx} = self::load_{action}_in(&mut {tx}{pass})AWAIT?;\n    {ask}{asked}(&{cx}, &mut {tx})AWAIT?;\n{keep}    let out = run_{action}_in(&mut {tx}, {cx}{given})AWAIT?;\n{commit}    {RESULT}::Ok(out)\n}}\n\n",
+            "pub ASYNC fn {entry}<{life}{d}: {db}, E: ::core::convert::From<{error}>>({db_arg}: {hooked}{d}{shared}, {asked}: impl ::core::ops::{hook}(&{context}, &mut {d}::Tx{at}) -> {RESULT}<{answer}, E>) -> {RESULT}<{}, E> {{\n    let {mutable}{tx} = {db_arg}.begin()AWAIT.map_err(|e| {error}::from(StoreFailed::new({usecase}, e)))?;\n{begun}    let {cx} = self::load_{action}_in(&mut {tx}{pass})AWAIT?;\n    {ask}{asked}(&{cx}, {over})AWAIT?;\n{keep}    let out = run_{action}_in(&mut {tx}, {cx}{given})AWAIT?;\n{commit}    {RESULT}::Ok(out)\n}}\n\n",
             m.write
         ));
     }
@@ -812,7 +835,9 @@ impl Cx<'_> {
                 "self::{commit}(&mut @@TxCommit(&mut {tx}), {at})AWAIT.map_err({error}::from)?;\n"
             )
         };
+        let failed = format!("|e| {error}::from(StoreFailed::new({usecase}, e))");
         let mut keep = String::new();
+        let mut lists = Vec::new();
         let mut added = format!("    {}", into("out.clone()"));
         for more in &a.more {
             let step = more.step(&self.service);
@@ -839,14 +864,29 @@ impl Cx<'_> {
                 ""
             };
             let given = if step.open() { ", row.values" } else { "" };
+            for (e, rows, writes) in more.prefetched(&self.service) {
+                let e = &self.service.entities[e];
+                let ids: Vec<String> = rows.iter().map(|r| format!("&row.{}", names[*r])).collect();
+                let ids = match ids.as_slice() {
+                    [one] => format!("map(|row| {one})"),
+                    several => format!("flat_map(|row| [{}])", several.join(", ")),
+                };
+                added.push_str(&format!(
+                    "    {tx}.rdra_{}_ahead_{}(&{list}.iter().{ids}.collect::<{VEC}<_>>())AWAIT.map_err({failed})?;\n",
+                    if writes { "load" } else { "read" },
+                    noun(&e.port.entity)
+                ));
+            }
+            lists.push(list.clone());
             added.push_str(&format!(
                 "    let created = out.clone().into_writes().rows.into_iter().find_map(|w| match w {{\n        {row_write}::Put {{ id: {stored_id}::{case}(id), expected: ExpectedSource::Absent, .. }} => {OPTION}::Some(id),\n        _ => {OPTION}::None,\n    }});\n    if let {OPTION}::Some(created) = created {{\n        for row in {list} {{\n            let cx = self::load_{action}_in(&mut {tx}{by}{args})AWAIT?;\n            let next = run_{action}_in(&mut {tx}, cx{given})AWAIT?;\n            {}        }}\n    }}\n",
                 into("next"),
                 case = parent.domain_type().unwrap_or(&parent.port.ty),
             ));
         }
+        keep.push_str(&self.numbered_ahead(a, &lists, tx, &failed));
         added.push_str(&format!(
-            "    {tx}.commit()AWAIT.map_err(|e| {error}::from(StoreFailed::new({usecase}, e)))?;\n"
+            "    {tx}.rdra_flush({usecase})AWAIT.map_err({error}::from)?;\n    {tx}.commit()AWAIT.map_err({failed})?;\n"
         ));
         (keep, added)
     }
@@ -1365,8 +1405,14 @@ impl Cx<'_> {
             check,
             ..
         } = &self.names;
+        let (members, several) = match self.batches() {
+            true => (batch::CHECK_MEMBERS, batch::CHECK_SEVERAL),
+            false => ("", ""),
+        };
         out.push_str(
             &CHECK
+                .replace("@members", members)
+                .replace("@several", several)
                 .replace("@TestDb", test_db)
                 .replace("@Stores", stores)
                 .replace("@StoreTx", tx)
@@ -1597,8 +1643,9 @@ impl Cx<'_> {
                 }
             })
             .collect();
+        let several = self.several_checks(e, &id);
         out.push_str(&format!(
-            "    ASYNC fn find<@@S: {stores}>({unused}tx: &mut @@S, {unused}finder: usize, {unused}row: &{row}) -> {RESULT}<{VEC}<{row}>, @@S::Error> {{\n        {}\n    }}\n}}\n\n",
+            "    ASYNC fn find<@@S: {stores}>({unused}tx: &mut @@S, {unused}finder: usize, {unused}row: &{row}) -> {RESULT}<{VEC}<{row}>, @@S::Error> {{\n        {}\n    }}\n{several}}}\n\n",
             if finds.is_empty() {
                 format!("{RESULT}::Ok({VEC}::new())")
             } else {
@@ -1689,7 +1736,7 @@ trait @@StoreCheck {
     ASYNC fn update<@@S: @Stores>(tx: &mut @@S, row: &Self::Row, from: &str) -> @RESULT<bool, @@S::Error>;
     ASYNC fn delete<@@S: @Stores>(tx: &mut @@S, row: &Self::Row, from: &str) -> @RESULT<bool, @@S::Error>;
     ASYNC fn find<@@S: @Stores>(tx: &mut @@S, finder: usize, row: &Self::Row) -> @RESULT<@VEC<Self::Row>, @@S::Error>;
-}
+@members}
 
 /// `rows` as one text, in no order. A row equal to one of `known` has its text: a database may
 /// give `1` back as `1.00`. One that differs from them only where `Debug` hides the value says so.
@@ -1797,7 +1844,7 @@ ASYNC fn conf_check_store<D: @TestDb, C: @@StoreCheck>(db: @REF, wrong: &mut @VE
         conf_stored(C::insert(&mut tx, first)AWAIT, "insert");
     }
     holds!("after a transaction that was dropped", @OPTION::None, first);
-    if C::FINDERS.is_empty() {
+@several    if C::FINDERS.is_empty() {
         return;
     }
     db.reset()AWAIT;

@@ -1610,7 +1610,7 @@ fn print_local(
     let mut side = |o: &Operand| {
         let (at, wrapped) = match o {
             Operand::Field { row, field } => (place(*row, field), field.wrapped),
-            Operand::Input { input: i, .. } => input(*i),
+            Operand::Input { input: i, .. } | Operand::Choice { input: i, .. } => input(*i),
             Operand::Local { name, .. } => (local(name), false),
             Operand::Number { n, .. } if whole => return n.to_string(),
             Operand::Number { n, .. } => return format!("\"{n}\""),
@@ -2194,7 +2194,9 @@ fn expr(
                     let read = value(&at, false, field.wrapped);
                     (at, read)
                 }
-                Operand::Input { input: i, .. } => (input(*i).0, given(*i, false)),
+                Operand::Input { input: i, .. } | Operand::Choice { input: i, .. } => {
+                    (input(*i).0, given(*i, false))
+                }
                 Operand::Number { n, ty } => {
                     let text = match ty {
                         Scalar::Int => n.to_string(),
@@ -2236,7 +2238,9 @@ fn expr(
                     let x = value(&at, false, field.wrapped);
                     (at, x)
                 }
-                Operand::Input { input: i, .. } => (input(*i).0, given(*i, false)),
+                Operand::Input { input: i, .. } | Operand::Choice { input: i, .. } => {
+                    (input(*i).0, given(*i, false))
+                }
                 Operand::Number { .. } | Operand::Local { .. } => {
                     unreachable!("a condition is on a column's value")
                 }

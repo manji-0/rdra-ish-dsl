@@ -67,6 +67,9 @@ nothing is `UnbindableCondition`.
   A quantifier counts the rows linked to the rows its own body compares, or its `.along` path
   names, not to every row the use case binds: name the row you mean, alone when no column
   matters: `holds(Free, Seat).none(Hold.status == held)`.
+- A body reads an updated row as it was before the step. Limit the value the caller gives with
+  `given(Entity.col)`: `holds(Higher, given(Listing.price) > Listing.price)`, on a use case with
+  `chooses(RaisePrice, Listing.price)`.
 - Compare keys to say who may act: `holds(NotOwn, Employee.id != Request.requester_id)`, with
   `requester_id` a declared column the relate adopts with `.key(requester_id)`. The same
   comparison in a quantifier finds the row of a pair:

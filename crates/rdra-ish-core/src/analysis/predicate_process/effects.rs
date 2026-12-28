@@ -331,7 +331,7 @@ fn record_drives_effect(
             let value = match &cmp.rhs {
                 Operand::Column(v) | Operand::IntLit(v) => v.clone(),
                 Operand::Now => "now".into(),
-                Operand::QualifiedColumn(q) => q.column.clone(),
+                Operand::QualifiedColumn(q) | Operand::Given(q) => q.column.clone(),
                 Operand::Values(vs) => format!("({})", vs.join(", ")),
             };
             push_error(

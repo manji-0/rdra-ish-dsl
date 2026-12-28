@@ -1,0 +1,30 @@
+// Fixture of tests/codegen_stores.rs: the lines of an order take from the stock of products that a
+// delete only marks. The statements on several rows find and change no product that is marked.
+entity Product "P" {
+  id: Int @pk
+  stock: Int @default(0)
+  retired_at: DateTime @null @soft_delete
+}
+entity Order "O" {
+  id: Int @pk
+  status: Enum(pending, paid) @default(pending)
+}
+entity Line "L" {
+  id: Int @pk
+  qty: Int
+}
+relate(Line, Order, N:1)
+relate(Line, Product, N:1)
+usecase AddProduct "Add a product"
+usecase Place "Place"
+usecase Pay "Pay"
+usecase Retire "Retire"
+creates(AddProduct, Product)
+chooses(AddProduct, Product.stock)
+creates(Place, Order)
+creates(Place, Line).many()
+chooses(Place, Line.qty)
+updates(Place, Product)
+sets(Place, Product.stock == Product.stock - Line.qty)
+transitions(Pay, Order.status, pending -> paid)
+deletes(Retire, Product)
