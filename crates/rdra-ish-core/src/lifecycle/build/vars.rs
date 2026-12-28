@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::Builder;
 use crate::lifecycle::build::naming;
-use crate::lifecycle::diag::StateDiag;
+use crate::lifecycle::diag::{RangeLeftOut, StateDiag};
 use crate::lifecycle::types::{
     Action, ActionOrigin, Birth, CmpOp, Domain, Effect, EntId, EntityDecl, Guard, GuardWhy,
     ModelRef, Pred, Site, Start, Term, Value, VarId, VarKind,
@@ -160,10 +160,11 @@ impl Builder<'_> {
                 } else {
                     Domain::Int
                 };
+                let lowest = self.explored_range(e, ek, col).map_or(0, |(min, _)| min);
                 let unset = if col.is_nullable {
                     Value::NULL
                 } else {
-                    Value(0)
+                    domain.of_number(lowest, &self.bounds).unwrap_or(Value(0))
                 };
                 // A default that is no integer (`"9.99"`, a date) is schema text; it starts unset.
                 let base = match col.default_val.as_deref().map(str::parse::<i64>) {
@@ -239,6 +240,42 @@ impl Builder<'_> {
         }
         self.col_var.insert((e, col.name.clone()), var);
         Some(var)
+    }
+
+    /// The integers the steps keep the column `col` of `e` in: its `@range` within the numbers
+    /// a run explores. `RangeNotExplored` says what the run leaves out.
+    fn explored_range(
+        &mut self,
+        e: EntId,
+        ek: EntityKey,
+        col: &ModelColumn,
+    ) -> Option<(i64, Option<i64>)> {
+        let range = col.range.as_ref()?;
+        let int_max = self.bounds.int_max;
+        let explored = range.explored(int_max);
+        let left_out = if explored.is_none() {
+            Some(RangeLeftOut::All)
+        } else if range.takes_negatives() {
+            Some(RangeLeftOut::Negative)
+        } else {
+            (range.cuts_fractions(int_max)).then_some(RangeLeftOut::Fractions)
+        };
+        if let Some(left_out) = left_out {
+            let diag = StateDiag::RangeNotExplored {
+                column: format!("{}.{}", self.model.entities[ek].id, col.name),
+                range: range.to_string(),
+                max: int_max,
+                left_out,
+                site: Site::bare(ModelRef::Column {
+                    entity: ek,
+                    column: col.name.clone(),
+                }),
+            };
+            self.diag(vec![ek], diag);
+        }
+        let explored = explored?;
+        self.ranges.insert((e, col.name.clone()), explored);
+        Some(explored)
     }
 
     /// `DefaultOnVariationIgnored` for a variation column with a `@default`, whose start is

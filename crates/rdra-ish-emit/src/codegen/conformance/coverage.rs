@@ -89,7 +89,7 @@ impl Traces {
         }
         if self.untried.past_ceiling > 0 {
             lines.push(format!(
-                "  calls past a raised ceiling: {} not tried (the model, checked at Int 0..{}, refuses them; [code.ceilings] lets the code run them)",
+                "  calls past a raised ceiling: {} not tried (the model, checked at Int 0..{}, refuses them; [code.ceilings] or a @range lets the code run them)",
                 self.untried.past_ceiling, self.int_max
             ));
         }
@@ -250,7 +250,7 @@ mod tests {
         let mut t = stats(true);
         t.untried.past_ceiling = 4;
         let lines = t.coverage("[code.ts]", &[]);
-        let line = "  calls past a raised ceiling: 4 not tried (the model, checked at Int 0..5, refuses them; [code.ceilings] lets the code run them)";
+        let line = "  calls past a raised ceiling: 4 not tried (the model, checked at Int 0..5, refuses them; [code.ceilings] or a @range lets the code run them)";
         assert!(lines.contains(&line.to_string()), "{lines:?}");
         assert_eq!(t.incomplete("[code.ts]"), None);
     }

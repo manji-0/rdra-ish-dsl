@@ -79,6 +79,7 @@ safety_unique_filtered
 safety_unique_live_rows
 safety_unique_sets
 safety_vacuity
+safety_value_ranges
 sym_arm_reorders
 sym_deleted_row_owner
 sym_first_absent

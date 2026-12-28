@@ -27,8 +27,8 @@ use rdra_ish_core::SemanticModel;
 use super::eval::{self, column_var};
 use super::{mark_text, owner_var, Cx, ID_BAND, TRACES_FORMAT};
 use crate::codegen::ir::{
-    Assigned, DomainModel, Expr, Field, FieldType, FnDecl, Lit, OutKind, PortArg, PortDecl,
-    PortEntity, PortMethod, RowIds, RowOut, TimeOperand,
+    Addend, Amount, Assigned, CondGuard, DomainModel, Expr, Field, FieldType, FnDecl, Lit, OutKind,
+    PortArg, PortDecl, PortEntity, PortMethod, RowIds, RowOut, TimeOperand,
 };
 
 /// Who a failing service run of the case points at.
@@ -535,7 +535,7 @@ impl<'a> Trace<'a> {
                 continue;
             };
             for s in slots {
-                names[e.index()][*s] = Some(self.port.entities[k].ids.at(*s).to_string());
+                names[e.index()][*s] = Some(self.port.entities[k].ids.at(*s));
             }
         }
         let starts = match self.starts(&ts, &mut cx, &names, &seed_lines, seed_bounds) {
@@ -1088,6 +1088,9 @@ impl<'a> Trace<'a> {
                     continue;
                 }
             }
+            if self.outside_limit(m, f, args) {
+                continue;
+            }
             // A refused call whose function reads an input the model does not track: the
             // core may refuse this value where the model moves on another.
             if target.is_none() {
@@ -1127,16 +1130,38 @@ impl<'a> Trace<'a> {
                 m.action
             )));
         }
+        if let Some(at) = target.and_then(|t| cx.number_past_checked(self.port, t)) {
+            return Err(CallFault::Outside(format!(
+                "{} leaves {at}, and the model was checked at the numbers 0..{} alone",
+                m.action, ts.bounds.int_max
+            )));
+        }
         Err(match elsewhere {
             Some(lines) => CallFault::Elsewhere(lines),
             None => CallFault::NoMove,
         })
     }
 
-    /// The name of an input of `f` a condition reads whose argument the move leaves free.
+    /// Whether `args` give an input of `f` a value outside the limit of a column it is written
+    /// to, which `f` refuses, also where the model does not track the column.
+    fn outside_limit(&self, m: &PortMethod, f: &FnDecl, args: &[String]) -> bool {
+        let first_input = args.len() - m.inputs.len() - m.choices.len();
+        f.conditions.iter().any(|c| {
+            let limited = super::given_value(&c.expr);
+            limited.is_some_and(|(i, _, column)| {
+                let k = m.inputs.iter().position(|x| x.name == f.inputs[i].name);
+                k.and_then(|k| args.get(first_input + k))
+                    .is_some_and(|arg| arg != "~" && !column.limit.takes(arg))
+            })
+        })
+    }
+
+    /// The name of an input of `f` a condition reads whose argument the move leaves free, but
+    /// for the conditions [`Self::outside_limit`] answers.
     fn untracked_condition(&self, m: &PortMethod, f: &FnDecl, pins: &[Pin]) -> Option<String> {
         let first_input = pins.len() - m.inputs.len() - m.choices.len();
-        f.conditions.iter().find_map(|c| {
+        let open = |c: &&CondGuard| super::given_value(&c.expr).is_none();
+        f.conditions.iter().filter(open).find_map(|c| {
             f.inputs.iter().enumerate().find_map(|(i, input)| {
                 let k = m.inputs.iter().position(|x| x.name == input.name)?;
                 (matches!(pins.get(first_input + k), Some(Pin::Free)) && reads_input(&c.expr, i))
@@ -1590,7 +1615,7 @@ fn referenced(ts: &TransitionSystem, names: &Names, s: &StateSlice, ids: &[RowId
             let Some(p) = ts.var(v).domain.slot(s.get(ts, v, slot)) else {
                 continue;
             };
-            let id = ids[parent.index()].at(usize::from(p)).to_string();
+            let id = ids[parent.index()].at(usize::from(p));
             let at = &mut out[parent.index()];
             if at[usize::from(p)].is_none() && !at.contains(&Some(id.clone())) {
                 at[usize::from(p)] = Some(id);
@@ -1612,6 +1637,10 @@ pub(super) fn reads_input(e: &Expr, i: usize) -> bool {
             ..
         } => *input == i,
         Expr::Compare { left, right, .. } => left.reads_input(i) || right.reads_input(i),
+        Expr::Takes { value, .. } => value.reads_input(i),
+        Expr::SumTaken { add, .. } => {
+            matches!(add, Addend::Amount { amount: Amount::Input(input), .. } if *input == i)
+        }
         Expr::Not(x) => reads_input(x, i),
         Expr::And(xs) | Expr::Or(xs) => xs.iter().any(|x| reads_input(x, i)),
         Expr::Exists { body, .. } | Expr::Forall { body, .. } | Expr::Count { body, .. } => {

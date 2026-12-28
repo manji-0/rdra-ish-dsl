@@ -4,8 +4,8 @@ use crate::analysis_diag::{push_error, push_error_cmp};
 use crate::diagnostics::{Diagnostic, RdraError};
 use crate::location::DiagCtxt;
 use crate::model::{
-    ColumnType, EffectValue, EntityKey, ModelColumn, QualifiedModelColumnRef, SemanticModel,
-    SetValue, Variation, VariationKey,
+    ColumnType, EffectValue, EntityKey, ModelColumn, Number, QualifiedModelColumnRef,
+    SemanticModel, SetValue, Variation, VariationKey,
 };
 use rdra_ish_syntax::ast::{ArithOp, CmpOp, Comparison, Operand};
 use slotmap::SlotMap;
@@ -346,6 +346,34 @@ pub(super) fn reject_key_copies(model: &SemanticModel, diags: &mut Vec<Diagnosti
         let err = RdraError::EffectOnNonStateColumn {
             col: column.clone(),
             col_type: "a relate's foreign key".to_string(),
+        };
+        diags.push(match &ce.site {
+            Some(site) => Diagnostic::error_at(err, site.clone()),
+            None => Diagnostic::error(err),
+        });
+    }
+}
+
+/// `sets(UC, E.col == 0)` on a column whose `@range` leaves the number out is
+/// `ValueOutsideRange`.
+pub(super) fn reject_sets_outside_range(model: &SemanticModel, diags: &mut Vec<Diagnostic>) {
+    for ce in &model.column_effects {
+        let SetValue::Value(EffectValue::Int(n)) = ce.value else {
+            continue;
+        };
+        let entity = &model.entities[ce.entity];
+        let column = entity.columns.iter().find(|c| c.name == ce.column);
+        let Some(range) = column.and_then(|c| c.range.as_ref()) else {
+            continue;
+        };
+        if range.contains(&Number::from(n)) {
+            continue;
+        }
+        let err = RdraError::ValueOutsideRange {
+            usecase: model.use_cases[ce.origin].id.clone(),
+            column: format!("{}.{}", entity.id, ce.column),
+            value: n,
+            range: range.to_string(),
         };
         diags.push(match &ce.site {
             Some(site) => Diagnostic::error_at(err, site.clone()),

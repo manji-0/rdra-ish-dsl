@@ -153,3 +153,64 @@ fn the_traces_leave_out_refusals_past_a_raised_ceiling() {
     let traces = std::fs::read_to_string(dir.join("traces.txt")).unwrap();
     assert!(traces.contains("X Rejected Enter"), "{traces}");
 }
+
+/// The code of a model whose `Cart.qty` has the range `range`, with `ceilings` in `rdra.toml`.
+fn ranged(name: &str, range: &str, ceilings: &str) -> Output {
+    let dir = project(name, ceilings);
+    let model = format!(
+        "entity Cart \"Cart\" {{\n  id: Int @pk\n  qty: Int @range({range})\n}}\n\
+         usecase Open \"Open\"\ncreates(Open, Cart)\nchooses(Open, Cart.qty)\n\
+         usecase More \"More\"\nupdates(More, Cart)\nsets(More, Cart.qty == Cart.qty + 1)\n"
+    );
+    std::fs::write(dir.join("offsets.rdra"), model).unwrap();
+    codegen(&dir, &["--lang", "ts"])
+}
+
+/// The top of a `@range` is the column's limit, and a key of the manifest can only lower it.
+#[test]
+fn a_ceiling_lowers_the_top_of_a_range_and_never_raises_it() {
+    for (name, ceilings, top) in [
+        ("range-alone", "", 100),
+        ("range-lowered", "\"Cart.qty\" = 50\n", 50),
+        ("range-kept", "\"Cart.qty\" = 1000\n", 100),
+    ] {
+        let out = ranged(name, "1..100", ceilings);
+        assert!(out.status.success(), "{}", stderr(&out));
+        let code = String::from_utf8_lossy(&out.stdout);
+        for text in [
+            format!("1 <= cartQty && cartQty <= {top}"),
+            format!("0 <= cart.qty && cart.qty <= {}", top - 1),
+            format!("Cart.qty is from 1 to {top}"),
+        ] {
+            assert!(code.contains(&text), "{name}: no {text:?}");
+        }
+    }
+}
+
+/// `check` runs no step that writes a column whose range holds none of the explored numbers, so
+/// there is no function to print for one, and the reason says why.
+#[test]
+fn a_range_past_the_explored_numbers_leaves_the_function_out() {
+    let out = ranged("range-unexplored", "10..100", "");
+    let all = format!("{}{}", String::from_utf8_lossy(&out.stdout), stderr(&out));
+    assert!(!all.contains("export function more("), "{all}");
+    assert!(all.contains("int-range-max"), "{all}");
+}
+
+/// A lowered top reaches a copy from a column of the same range too.
+#[test]
+fn a_ceiling_lowers_what_a_copy_may_write() {
+    let dir = project("range-copy", "\"Box.n\" = 10\n");
+    let model = "entity Src \"Src\" {\n  id: Int @pk\n  n: Int @range(1..100)\n}\n\
+                 entity Box \"Box\" {\n  id: Int @pk\n  n: Int @range(1..100)\n}\n\
+                 usecase Copy \"Copy\"\nreads(Copy, Src)\ncreates(Copy, Box)\n\
+                 sets(Copy, Box.n == Src.n)\nrelate(Box, Src, N:1)\n";
+    std::fs::write(dir.join("offsets.rdra"), model).unwrap();
+    let out = codegen(&dir, &["--lang", "ts"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let code = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        code.contains("1 <= parentSrc.n && parentSrc.n <= 10"),
+        "{code}"
+    );
+}

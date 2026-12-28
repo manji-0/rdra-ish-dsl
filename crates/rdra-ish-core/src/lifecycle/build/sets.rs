@@ -444,6 +444,73 @@ impl<'m> Builder<'m> {
         }
     }
 
+    /// The step leaves each column with a `@range` that it writes inside it (`GuardWhy::Range`,
+    /// on the successor), so a sum, a copy or a chosen number outside it runs no step. A literal
+    /// outside is an error of its line. `StartOutsideRange` for a column of a created row that
+    /// nothing writes, where the 0 it would start at is outside.
+    pub(super) fn range_guards(&mut self, uc: UseCaseKey, a: &mut ActionDraft) {
+        let model = self.model;
+        for p in 0..a.params.len() {
+            let Param { entity, role, .. } = a.params[p];
+            let p = id8(p);
+            if a.effects.contains(&Effect::Delete { param: p }) {
+                continue;
+            }
+            let key = self.ts.entities[entity.index()].key;
+            for col in &model.entities[key].columns {
+                let of = (entity, col.name.clone());
+                let (Some(&(min, max)), Some(&var)) = (self.ranges.get(&of), self.col_var.get(&of))
+                else {
+                    continue;
+                };
+                let site = self.ts.vars[var.index()].site.clone();
+                if !a.writes(var, p) {
+                    // A number the database gives starts at the lowest of the range, as the column does.
+                    let given = col.default_val.is_some() || col.generated.is_some();
+                    let unset = !given && !col.is_nullable && !col.is_version;
+                    if role == ParamRole::New && min > 0 && unset {
+                        let diag = StateDiag::StartOutsideRange {
+                            usecase: model.use_cases[uc].id.clone(),
+                            column: format!("{}.{}", model.entities[key].id, col.name),
+                            range: (col.range.as_ref())
+                                .map(ToString::to_string)
+                                .unwrap_or_default(),
+                            site,
+                        };
+                        self.diag(vec![key], diag);
+                    }
+                    continue;
+                }
+                let slot = Term::Slot {
+                    var,
+                    at: At::Next(p),
+                };
+                let bound = |op, n| Pred::Cmp(slot.clone(), op, Term::Int(n));
+                let bounds: Vec<Pred> = (min > 0)
+                    .then(|| bound(CmpOp::Ge, min))
+                    .into_iter()
+                    .chain(max.map(|max| bound(CmpOp::Le, max)))
+                    .collect();
+                let literal = |eff: &Effect| matches!(eff, Effect::Assign { var: v, param, .. } if (*v, *param) == (var, p));
+                if bounds.is_empty() || a.effects.iter().any(literal) {
+                    continue;
+                }
+                let within = Pred::And(bounds);
+                let pred = if self.ts.vars[var.index()].domain.has_null() {
+                    let null = Pred::Cmp(slot.clone(), CmpOp::Eq, Term::Lit(Value::NULL));
+                    Pred::Or(vec![null, within])
+                } else {
+                    within
+                };
+                a.guards.push(Guard {
+                    pred,
+                    why: GuardWhy::Range,
+                    site,
+                });
+            }
+        }
+    }
+
     /// The row of `source` a copy into param `p` reads, by the rule a condition atom follows:
     /// a param of the action (on the pre-state, or in the successor when the action creates
     /// it), else the parent `p` belongs to through the key [`SemanticModel::join_key`] picks

@@ -40,8 +40,9 @@ output may change in any release.
    to write. For a database set `stores` to `"postgres"` or `"sqlite"`, to `"sqlx"` in async Rust,
    to `"sqlc"` in Go, or to `"reylo"` in TypeScript. When the model has APIs with DTOs, add `dto`. Every key, and the table of a
    service that writes its own stores, are in `references/contracts.md`. When a use case adds to a column
-   (`sets(UC, E.col == E.col + 1)`), also set its ceiling under `[code.ceilings]`: without
-   one the generated code refuses to go past the checked Int range, 5 by default.
+   (`sets(UC, E.col == E.col + 1)`), give the column a `@range` in the model, or
+   set its ceiling under `[code.ceilings]`: without either the generated code refuses to go past the
+   checked Int range, 5 by default.
 
 3. Run `rdra-ish codegen model --code`. It writes every file the table names and prints
    `wrote <path>` for each. Never edit a generated file; regenerate it. The files of `skeletons`

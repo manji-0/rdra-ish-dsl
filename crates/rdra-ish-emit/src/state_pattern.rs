@@ -221,6 +221,8 @@ violation_message(text, pattern_desc)
         | StateDiag::UnbindableCondition { .. }
         | StateDiag::UnboundCopySource { .. }
         | StateDiag::OffsetOnCreatedRow { .. }
+        | StateDiag::StartOutsideRange { .. }
+        | StateDiag::RangeNotExplored { .. }
         | StateDiag::AmbiguousOwnerLink { .. }
         | StateDiag::UnwrittenConstrainedVar { .. }
         | StateDiag::PreExistingChildOfCreatedParent { .. }

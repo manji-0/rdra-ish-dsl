@@ -1049,7 +1049,10 @@ default = 1000000         # every column with a ceiling
 | Key | Meaning |
 |---|---|
 | `default` | The ceiling of every such column that no other key names. |
-| `"Entity.column"` | The ceiling of that column. |
+| `"Entity.column"` | The ceiling of that column. For a column with a `@range`, the smaller of this and the range's top is the limit. |
+
+A column with a [`@range`](./language-reference.md#value-conditions) has its limit in the model
+(`Range_<Entity>_<column>`) and needs no key here.
 
 Without a key, a ceiling is the top of the Int range `check` ran at (`0..5`). `codegen` exits
 1, naming `rdra.toml`, on a value below that top (the code would refuse values the model

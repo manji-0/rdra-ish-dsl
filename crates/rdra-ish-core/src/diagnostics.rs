@@ -392,6 +392,14 @@ pub enum RdraError {
         condition: String,
     },
 
+    #[error("ValueOutsideRange: {usecase} sets {column} to {value}, outside its `{range}`")]
+    ValueOutsideRange {
+        usecase: String,
+        column: String,
+        value: i64,
+        range: String,
+    },
+
     #[error("column '{col}' of '{entity}': `{written}` {reason}")]
     InvalidColumnFunction {
         entity: String,

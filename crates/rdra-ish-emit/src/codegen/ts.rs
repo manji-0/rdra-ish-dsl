@@ -4,9 +4,10 @@
 //! a self-contained `Result`, errors as values, and no `as` but `as const`.
 
 use super::ir::{
-    Amount, DomainModel, Field, FieldType, FnDecl, FnInput, InputType, RecordDecl, RecordKind,
-    RowKey, Scalar, SumDecl, SENSITIVE,
+    Amount, DomainModel, Field, FieldType, FnDecl, FnInput, InputType, Limit, RecordDecl,
+    RecordKind, RowKey, Scalar, SumDecl, SENSITIVE,
 };
+use super::limit::LARGEST_INT;
 use super::{header_lines, obligation_lines, one_line, string_literal, Options};
 use rdra_ish_core::model::SetValue;
 
@@ -1956,6 +1957,7 @@ fn expr(
             row: r,
             field,
             amount,
+            signed,
             ceiling,
         } => {
             let by = match amount {
@@ -1963,7 +1965,13 @@ fn expr(
                 Amount::Input(i) => given(*i, false),
                 Amount::Written { .. } => unreachable!("lowering resolves it"),
             };
-            super::ir::amount_fits(&by, &read(*r, field), ceiling, super::Lang::TypeScript)
+            super::ir::amount_fits(
+                &by,
+                &read(*r, field),
+                *signed,
+                ceiling,
+                super::Lang::TypeScript,
+            )
         }
         Expr::InputCeiling {
             input: i,
@@ -2043,6 +2051,64 @@ fn expr(
                 .collect();
             parts.push(holds);
             parts.join(if *op == CmpOp::Ne { " || " } else { " && " })
+        }
+        Expr::Takes {
+            value: of,
+            ty,
+            column,
+            ..
+        } => {
+            let (at, x) = match of {
+                Operand::Field { row: r, field } => {
+                    let at = place(*r, field);
+                    let x = value(&at, false, field.wrapped);
+                    (at, x)
+                }
+                Operand::Input { input: i, .. } => (input(*i).0, given(*i, false)),
+                Operand::Number { .. } => unreachable!("a condition is on no literal"),
+            };
+            let bounds = match &column.limit {
+                Limit::Length { min, max } => {
+                    // The characters, as the DTO and the database count them.
+                    let count = format!("[...{x}].length");
+                    let low = min.map(|n| format!("{n} <= {count}"));
+                    [low, max.map(|n| format!("{count} <= {n}"))]
+                }
+                Limit::Range(_) if *ty == Scalar::Int => {
+                    let (min, max) = column.limit.ints();
+                    let low = (min > -LARGEST_INT).then(|| format!("{min} <= {x}"));
+                    [
+                        low,
+                        (max < LARGEST_INT || min == -LARGEST_INT).then(|| format!("{x} <= {max}")),
+                    ]
+                }
+                Limit::Range(range) => {
+                    let side = |n: &Option<_>, op: &str| {
+                        n.as_ref()
+                            .map(|n| format!("$compareDecimals({x}, \"{n}\") {op} 0"))
+                    };
+                    [side(&range.min, ">="), side(&range.max, "<=")]
+                }
+            };
+            let within: Vec<String> = bounds.into_iter().flatten().collect();
+            match (of.nullable(), within.as_slice()) {
+                (false, _) => within.join(" && "),
+                (true, [one]) => format!("{at} === null || {one}"),
+                (true, _) => format!("{at} === null || ({})", within.join(" && ")),
+            }
+        }
+        Expr::SumTaken {
+            row: r,
+            field,
+            add,
+            column,
+        } => {
+            let by = |amount: &Amount| match amount {
+                Amount::Field { row, field } => read(*row, field),
+                Amount::Input(i) => given(*i, false),
+                Amount::Written { .. } => unreachable!("lowering resolves it"),
+            };
+            super::ir::sum_taken(&read(*r, field), add, &by, column, super::Lang::TypeScript)
         }
         Expr::InputIsNull { input: i } => format!("{} === null", input(*i).0),
         Expr::InputEnumEq {

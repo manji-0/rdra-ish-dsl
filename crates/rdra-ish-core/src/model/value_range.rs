@@ -54,6 +54,11 @@ impl Number {
         Number::parse(&text).expect("the digits of a number")
     }
 
+    /// The digits before the point, with the sign, when an `i64` holds them.
+    pub fn whole(&self) -> Option<i64> {
+        self.cut(0).as_i64()
+    }
+
     /// The integer, when it is one that an `i64` holds.
     pub fn as_i64(&self) -> Option<i64> {
         self.is_integer().then(|| self.to_string().parse().ok())?
@@ -151,6 +156,39 @@ impl ValueRange {
         held.contains(&Number::from(0)) || bounds.map(|n| n.cut(scale)).any(|n| held.contains(&n))
     }
 
+    /// The integers from 0 up that the range holds, as the lowest and, where there is one, the
+    /// highest: what `check` and `verify` keep the column in. `None` where none is in
+    /// `0..=int_max`, the numbers they explore.
+    pub fn explored(&self, int_max: u8) -> Option<(i64, Option<i64>)> {
+        let zero = Number::from(0);
+        let lowest = match &self.min {
+            Some(min) if *min > zero => min.whole()?.checked_add(i64::from(!min.is_integer()))?,
+            _ => 0,
+        };
+        let highest = match &self.max {
+            Some(max) if *max < zero => return None,
+            // Past every `--int-range-max`, it bounds no number a run holds, and TLC reads none
+            // past 32 bits.
+            Some(max) => max.whole().filter(|n| *n <= i64::from(u8::MAX)),
+            None => None,
+        };
+        let held = lowest <= i64::from(int_max) && highest.is_none_or(|max| lowest <= max);
+        held.then_some((lowest, highest))
+    }
+
+    /// Whether the range holds a number below 0, which `check` and `verify` do not explore.
+    pub fn takes_negatives(&self) -> bool {
+        self.min.as_ref().is_none_or(|min| min.negative)
+    }
+
+    /// Whether a bound among the numbers `0..=int_max` is no integer, so that `explored` leaves
+    /// out the fractions between it and the next one: `0.5` of `0.01..*`.
+    pub fn cuts_fractions(&self, int_max: u8) -> bool {
+        let (zero, top) = (Number::from(0), Number::from(i64::from(int_max)));
+        let mut bounds = [&self.min, &self.max].into_iter().flatten();
+        bounds.any(|n| !n.is_integer() && *n > zero && *n < top)
+    }
+
     /// The first integer above 0 in the range: where the ids of new rows start.
     pub fn first_positive(&self) -> Option<i64> {
         let first = match &self.min {
@@ -242,6 +280,46 @@ mod tests {
         assert_eq!(range(Some("-1"), None).first_positive(), Some(1));
         assert_eq!(range(Some("100"), None).first_positive(), Some(100));
         assert_eq!(range(None, Some("0")).first_positive(), None);
+    }
+
+    #[test]
+    fn a_run_explores_the_integers_of_a_range() {
+        for (min, max, held) in [
+            (Some("1"), Some("3"), Some((1, Some(3)))),
+            (Some("-5"), Some("5"), Some((0, Some(5)))),
+            (None, Some("100"), Some((0, Some(100)))),
+            (Some("0.01"), None, Some((1, None))),
+            (Some("0.5"), Some("2.5"), Some((1, Some(2)))),
+            (Some("0.1"), Some("0.9"), None),
+            (Some("6"), None, None),
+            (None, Some("-1"), None),
+            (None, Some("255"), Some((0, Some(255)))),
+            (None, Some("256"), Some((0, None))),
+            (None, Some("99999999999999999999"), Some((0, None))),
+        ] {
+            let range = ValueRange {
+                min: min.map(n),
+                max: max.map(n),
+            };
+            assert_eq!(range.explored(5), held, "{range}");
+        }
+    }
+
+    #[test]
+    fn a_fraction_bound_among_the_explored_numbers_cuts_some_off() {
+        for (min, max, cuts) in [
+            (Some("0.01"), None, true),
+            (Some("0"), Some("2.5"), true),
+            (Some("0"), Some("99.99"), false),
+            (Some("-0.5"), Some("5"), false),
+            (Some("1"), Some("3"), false),
+        ] {
+            let range = ValueRange {
+                min: min.map(n),
+                max: max.map(n),
+            };
+            assert_eq!(range.cuts_fractions(5), cuts, "{range}");
+        }
     }
 
     #[test]

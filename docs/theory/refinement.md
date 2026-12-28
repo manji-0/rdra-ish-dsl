@@ -678,7 +678,8 @@ between the two entities `L`'s rows are read from, with the same role. That is D
 with no variable (one nothing reads or writes) holds its base value in every state of `H`,
 and needs no map. Either model's lifecycle not building, a variable of `H` nothing maps or that
 two names map, a column of `L` mapped into an entity of `H` that another entity maps, two
-columns of different domains or defaults (or a column of `L` with no variable for one of `H`
+columns of different domains or defaults (a `@range` from 1 up starts its column at the range's
+lowest number, so it counts as one) (or a column of `L` with no variable for one of `H`
 with one), a key `.optional()` on one side only, a key of `H` with no matching key of `L` or
 several, a use case of `L` with a step and no map, and a name `H` does not have are errors before any state is
 explored, and so are the constructs the projection does not cover: a `drives` proposition,

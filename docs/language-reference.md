@@ -1089,8 +1089,17 @@ entity OrderLine "Order line" {
 - A database can take a value that the readers refuse. SQLite compares numbers as floating point, so
   a digit past the 15th can pass; PostgreSQL cuts spaces at the end of a text that is too long, and
   takes `NaN` above a lower bound.
-- `check`, `states` and `verify` do not read a value condition: write a `@check` for what a rule
-  relies on.
+- **`check`, `states` and `verify` keep a number column in its range.** A step that would leave it
+  outside does not run: a sum, a copy, or a number the caller chooses. A `sets` of a number outside
+  is the error `ValueOutsideRange`, and a use case that creates a row and gives the column no value,
+  where 0 is outside, is `StartOutsideRange`. The numbers explored are still `0..5`
+  (`--int-range-max`): a range with none of them, with numbers below 0, or with a fraction as a
+  bound among them (`0.01..*` is explored from 1) draws the warning `RangeNotExplored`, and a column no rule or step reads as a number is not explored, as without a
+  range. A length is not read.
+- **The generated domain functions refuse a value outside**, with `Rejected` and the condition
+  `Range_<Entity>_<column>` or `Length_<Entity>_<column>` ([Code
+  generation](./codegen.md#transition-functions-dispatchers-and-contracts)). The generated tests give
+  them values inside, and one value past each end.
 
 #### Personal data and secrets
 
@@ -2039,7 +2048,8 @@ gives.
   addition checks `Ceiling_<Entity>_<column>` and returns `Rejected` past the column's ceiling,
   a named constant of the module (`CEILING_VISIT_COUNT`, Go `CeilingVisitCount`) set to the top
   of the Int range the model was checked at. The ceiling is a bound of the check, not a
-  business limit: the project raises it to its own ([Code generation](./codegen.md#transition-functions-dispatchers-and-contracts)).
+  business limit: state the limit as a `@range` on the column ([Value conditions](#value-conditions)),
+  or raise the ceiling in `rdra.toml` ([Code generation](./codegen.md#transition-functions-dispatchers-and-contracts)).
   The conformance traces try the calls the model refuses at the top, as `Rejected`.
 
 | Diagnostic | When |

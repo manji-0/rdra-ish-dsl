@@ -54,7 +54,7 @@ pub use classes::{FromSet, Lumped, ValueClasses};
 pub use cone::{Cone, Seed, Target, VarSet};
 pub use diag::{
     created_via_apis, has_errors, label_prefix, Blocked, CapGrowth, Diag, Entry, Exit, Need,
-    Severity, StateDiag, UnmetPremise, VarSpread,
+    RangeLeftOut, Severity, StateDiag, UnmetPremise, VarSpread,
 };
 #[cfg(feature = "perf")]
 pub use explore::perf_evals_line;

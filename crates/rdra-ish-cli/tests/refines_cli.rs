@@ -482,6 +482,11 @@ fn mapping_errors_are_reported_before_the_search() {
         stderr.contains("`Order.status` (draft | placed | confirmed | cancelled, default draft) and `Order.status` (draft | placed | confirmed, default draft) have different domains or defaults"),
         "{stderr}"
     );
+    let (_, _, stderr) = refines(&fixture("range"), &[]);
+    assert!(
+        stderr.contains("`O.a` (0..5, default 1) and `O.a` (0..5, default 0) have different domains or defaults: a column with a `@range` starts at the lowest number of it, so give both the same lowest number"),
+        "{stderr}"
+    );
 }
 
 /// Names of this model are resolved when it is read, so `check` reports them too.

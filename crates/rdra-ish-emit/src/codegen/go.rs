@@ -9,9 +9,10 @@ use rdra_ish_core::model::SetValue;
 use std::collections::BTreeSet;
 
 use super::ir::{
-    Amount, DomainModel, Field, FieldType, FnDecl, FnInput, InputType, RecordDecl, RecordKind,
-    RowDecl, RowKey, Scalar, SumDecl, VariantDecl, SENSITIVE, SENSITIVE_OF,
+    Amount, DomainModel, Field, FieldType, FnDecl, FnInput, InputType, Limit, RecordDecl,
+    RecordKind, RowDecl, RowKey, Scalar, SumDecl, VariantDecl, SENSITIVE, SENSITIVE_OF,
 };
+use super::limit::LARGEST_INT;
 use super::{header_lines, obligation_lines, one_line, string_literal, Options};
 
 pub(super) fn print(
@@ -62,6 +63,13 @@ pub(super) fn print(
         super::ir::Expr::InputCeiling { ty, .. } => *ty != Scalar::Int,
         _ => false,
     };
+    let counts = |c: &super::ir::CondGuard| match &c.expr {
+        super::ir::Expr::Takes { column, .. } => matches!(column.limit, Limit::Length { .. }),
+        _ => false,
+    };
+    if (domain.fns.iter()).any(|f| f.conditions.iter().any(counts)) {
+        imports.insert("unicode/utf8");
+    }
     if service.contains("strconv.")
         || (domain.fns.iter()).any(|f| f.conditions.iter().any(text_ceiling))
     {
@@ -2025,6 +2033,7 @@ fn expr(
             row: r,
             field,
             amount,
+            signed,
             ceiling,
         } => {
             let by = match amount {
@@ -2032,7 +2041,7 @@ fn expr(
                 Amount::Input(i) => given(*i),
                 Amount::Written { .. } => unreachable!("lowering resolves it"),
             };
-            super::ir::amount_fits(&by, &read(*r, field), ceiling, super::Lang::Go)
+            super::ir::amount_fits(&by, &read(*r, field), *signed, ceiling, super::Lang::Go)
         }
         Expr::InputCeiling {
             input: i,
@@ -2139,6 +2148,68 @@ fn expr(
                 .collect();
             parts.push(holds);
             parts.join(if *op == CmpOp::Ne { " || " } else { " && " })
+        }
+        Expr::Takes {
+            value: of,
+            ty,
+            id,
+            column,
+        } => {
+            let (at, wrapped) = match of {
+                Operand::Field { row: r, field } => (acc(*r, field), field.wrapped),
+                Operand::Input { input: i, .. } => input(*i),
+                Operand::Number { .. } => unreachable!("a condition is on no literal"),
+            };
+            let x = match of.nullable() {
+                true => deref(&at, wrapped),
+                false => value(&at, wrapped),
+            };
+            let text = match (ty, id) {
+                (Scalar::String, false) => x.clone(),
+                _ => format!("string({x})"),
+            };
+            let bounds = match &column.limit {
+                Limit::Length { min, max } => {
+                    // The characters, as the DTO and the database count them.
+                    let count = format!("utf8.RuneCountInString({text})");
+                    let low = min.map(|n| format!("{n} <= {count}"));
+                    [low, max.map(|n| format!("{count} <= {n}"))]
+                }
+                Limit::Range(_) if *ty == Scalar::Int => {
+                    let (min, max) = column.limit.ints();
+                    let low = (min > -LARGEST_INT).then(|| format!("{min} <= {x}"));
+                    [
+                        low,
+                        (max < LARGEST_INT || min == -LARGEST_INT).then(|| format!("{x} <= {max}")),
+                    ]
+                }
+                Limit::Range(range) => {
+                    let side = |n: &Option<_>, op: &str| {
+                        n.as_ref()
+                            .map(|n| format!("compareDecimals({text}, \"{n}\") {op} 0"))
+                    };
+                    [side(&range.min, ">="), side(&range.max, "<=")]
+                }
+            };
+            let within: Vec<String> = bounds.into_iter().flatten().collect();
+            match (of.nullable(), within.as_slice()) {
+                (false, _) => within.join(" && "),
+                (true, [one]) => format!("{at} == nil || {one}"),
+                (true, _) => format!("{at} == nil || ({})", within.join(" && ")),
+            }
+        }
+        Expr::SumTaken {
+            row: r,
+            field,
+            add,
+            column,
+        } => {
+            let by = |amount: &Amount| match amount {
+                Amount::Field { row, field } => read(*row, field),
+                Amount::Input(i) => given(*i),
+                Amount::Written { .. } => unreachable!("lowering resolves it"),
+            };
+            super::ir::sum_taken(&read(*r, field), add, &by, column, super::Lang::Go)
         }
         Expr::InputIsNull { input: i } => format!("{} == nil", input(*i).0),
         Expr::InputEnumEq {
