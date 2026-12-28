@@ -231,11 +231,14 @@ pub(super) fn add_functions(
     domain.events = events.into_values().collect();
     domain.fns = fns;
     domain.unstated = unstated::unstated_columns(model, ts, domain);
-    for (_, fk) in model.foreign_keys() {
-        let id = |entity| model.entities[entity].id.clone();
-        let required = domain.keys.entry((id(fk.child), id(fk.parent)));
-        *required.or_default() |= !fk.optional();
-    }
+    domain.keys = (model.foreign_keys())
+        .map(|(_, fk)| super::ir::KeyDecl {
+            child: model.entities[fk.child].id.clone(),
+            parent: model.entities[fk.parent].id.clone(),
+            columns: fk.columns.iter().map(|(child, _)| child.clone()).collect(),
+            cascade: fk.on_delete == Some(rdra_ish_core::model::RefAction::Cascade),
+        })
+        .collect();
     domain.skipped = skipped;
     // One error type per use case with functions: what its functions, its dispatcher, and the
     // commit of its result can fail with.

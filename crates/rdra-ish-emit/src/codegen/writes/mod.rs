@@ -7,7 +7,9 @@ pub(super) mod go;
 pub(super) mod rust;
 pub(super) mod ts;
 
-use super::ir::{DomainModel, Expected, Field, FnDecl, OutKind, RecordKind, RowKey, RowOut};
+use super::ir::{
+    Assigned, DomainModel, Expected, Field, FnDecl, KeyDecl, OutKind, RecordKind, RowKey, RowOut,
+};
 
 /// The names the commit part declares, claimed after the model's names (`_` appended on a
 /// collision): the types, Rust's trait and error, Go's interface, and the helper.
@@ -105,10 +107,10 @@ pub(super) enum Item {
     Event { field: String, ty: String },
 }
 
-/// What `items` writes, by field and target: the cases of one dispatcher must agree on it,
+/// What `items` writes, by field and target, in no order: the cases of one dispatcher must agree on it,
 /// since a TypeScript outcome reads their union's fields without telling them apart.
 pub(super) fn shape(items: &[Item]) -> Vec<String> {
-    items
+    let mut shape: Vec<String> = items
         .iter()
         .map(|i| match i {
             Item::Put { field, stored, .. } => format!("put {field} {stored}"),
@@ -122,7 +124,9 @@ pub(super) fn shape(items: &[Item]) -> Vec<String> {
             } => format!("mark {field} {mark} {step} {from:?} {delete}"),
             Item::Event { field, ty } => format!("event {field} {ty}"),
         })
-        .collect()
+        .collect();
+    shape.sort();
+    shape
 }
 
 /// The entities, marks, and events of `domain`.
@@ -190,29 +194,47 @@ fn written_entity<'d>(domain: &'d DomainModel, f: &'d FnDecl, o: &'d RowOut) -> 
 }
 
 /// The rows of `f`'s result in an order a database with the model's foreign keys takes: a
-/// created row before the rows that may name it, and a deleted row after them. Otherwise they
-/// keep the order of the fields. Where the keys go round in a circle, the optional ones give way,
-/// and then the others.
+/// created row before the rows that may name it, and a deleted row after them. Otherwise, and
+/// where the keys go round in a circle, they keep the order of the fields.
+///
+/// A row that may still name a deleted one through an `on_delete(cascade)` comes after it, so
+/// that the call fails: written first, it would be deleted along with it and the call pass.
 fn rows_in_order<'d>(domain: &'d DomainModel, f: &'d FnDecl) -> Vec<&'d RowOut> {
-    let names = |child: &RowOut, parent: &RowOut, optional: bool| {
-        let entity = |o| written_entity(domain, f, o).to_string();
-        let required = domain.keys.get(&(entity(child), entity(parent)));
-        required.is_some_and(|&required| required || optional)
-    };
     let deleted = |o: &RowOut| matches!(o.kind, OutKind::Deleted { .. });
     let created = |o: &RowOut| matches!(f.expected(o), Expected::Absent);
-    let before = |a: &RowOut, b: &RowOut, optional: bool| {
+    let keeps = |o: &RowOut, key: &KeyDecl| match &o.kind {
+        OutKind::Deleted { .. } => false,
+        OutKind::Row { fields, .. } => {
+            created(o)
+                || fields.iter().any(|(to, assigned)| {
+                    key.columns.contains(&to.wire)
+                        && matches!(assigned, Assigned::From { field, .. } if field.wire == to.wire)
+                })
+        }
+    };
+    let keys = |child: &RowOut, parent: &RowOut| -> Vec<&KeyDecl> {
+        let [child, parent] = [child, parent].map(|o| written_entity(domain, f, o).to_string());
+        (domain.keys.iter())
+            .filter(|k| k.child == child && k.parent == parent)
+            .collect()
+    };
+    let cascades = |child: &RowOut, parent: &RowOut| {
+        (keys(child, parent).iter()).any(|k| k.cascade && keeps(child, k))
+    };
+    let before = |a: &RowOut, b: &RowOut| {
         a.param != b.param
-            && (created(a) && !deleted(b) && names(b, a, optional)
-                || deleted(b) && names(a, b, optional))
+            && match (deleted(a), deleted(b)) {
+                (true, false) => cascades(b, a),
+                (_, true) => !keys(a, b).is_empty() && !cascades(a, b),
+                (false, false) => created(a) && !keys(b, a).is_empty(),
+            }
     };
     let mut left: Vec<&RowOut> = f.outputs.iter().collect();
     let mut rows = Vec::with_capacity(left.len());
     while !left.is_empty() {
-        let first = |optional| {
-            (0..left.len()).find(|&i| !left.iter().any(|o| before(o, left[i], optional)))
-        };
-        let next = first(true).or_else(|| first(false)).unwrap_or(0);
+        let next = (0..left.len())
+            .find(|&i| !left.iter().any(|o| before(o, left[i])))
+            .unwrap_or(0);
         rows.push(left.remove(next));
     }
     rows

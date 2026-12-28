@@ -1408,8 +1408,9 @@ For every database:
 - SQLite has no exact decimal type: a `Money` or `Decimal` of more than 15 digits is rounded. The tables of
   `export --kind sql` refuse one past 1e308, which SQLite holds as `Inf` and no store can read back.
 - A commit writes a new row before the rows whose keys may name it, and deletes a row after them, as the
-  foreign keys of `export --kind sql` need. Where two entities have keys to each other, an
-  `.optional()` one gives way.
+  foreign keys of `export --kind sql` need. Two rows whose keys name each other cannot be created in one
+  call: create one, and link it to the other in a later use case. A call that deletes a row and writes
+  one that still names it through `.on_delete(cascade)` fails.
 - The database computes a `@derived` column, as `export --kind sql` declares it: the stores read it
   and never write it. Where a function takes such a value from its caller, the row it returns holds
   the caller's value until the row is read again. A column that reads `now` cannot be computed there,

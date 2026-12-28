@@ -3211,7 +3211,7 @@ sets(Bump, Product.stock == Product.stock + 1)
 }
 
 /// A commit writes a row before those whose keys name it and deletes it after them, whatever
-/// their names; in a circle of keys the optional one gives way.
+/// their names. One that a cascade would delete comes after the delete, unless it moves away.
 #[test]
 fn a_commit_writes_rows_in_the_order_of_their_foreign_keys() {
     let commit = |keys: &str, usecase: &str| -> Vec<String> {
@@ -3246,5 +3246,13 @@ relate(Batch, Item, N:1).key(item_id)
     assert_eq!(commit("", &all("deletes")), ["Batch", "Item", "Order"]);
     let two = "usecase U \"U\"\ncreates(U, Order)\ncreates(U, Item)";
     let circle = "relate(Order, Item, N:1).key(item_id).optional()";
-    assert_eq!(commit(circle, two), ["Order", "Item"]);
+    assert_eq!(commit(circle, two), ["Item", "Order"]);
+    let cascade = r#"
+entity Cart "Cart" { id: Int @pk }
+entity Bag "Bag" { id: Int @pk  cart_id: Int @null  n: Int }
+relate(Bag, Cart, N:1).key(cart_id).optional().on_delete(cascade)"#;
+    let sell = "usecase U \"U\"\ndeletes(U, Cart)\nsets(U, Bag.n == 1)";
+    assert_eq!(commit(cascade, sell), ["Cart", "Bag"]);
+    let leave = "usecase U \"U\"\ndeletes(U, Cart)\nunlinks(U, Bag, Cart)";
+    assert_eq!(commit(cascade, leave), ["Bag", "Cart"]);
 }
