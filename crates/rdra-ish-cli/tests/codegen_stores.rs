@@ -29,7 +29,7 @@ use output::text_slashed;
 mod tools;
 use tools::{found_or_skip, tools, CODEGEN};
 
-const MODELS: [&str; 23] = [
+const MODELS: [&str; 24] = [
     "skeletons/shop",
     "composite_key",
     "nullable_enum_bool",
@@ -37,6 +37,7 @@ const MODELS: [&str; 23] = [
     "three_steps",
     "many",
     "many_events",
+    "many_total",
     "races",
     "decimals",
     "store_names",

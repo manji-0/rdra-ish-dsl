@@ -412,7 +412,7 @@ parameter `p`, applied to the pre-state `s`:
 | `sets(UC, E.c == present)`, `c` a nullable Enum, Bool, or number column | — | one successor per non-null value of `c`'s domain, which for a number column is `[m+1]` (a choice) |
 | `sets(UC, E.c == vᵢ).when(Cᵢ)`, one or more lines for `c` | the step has some successor | one successor per line whose body `Cᵢ` holds, with `c[p] := vᵢ`; the body is read on the post-state for a created row and on the pre-state for an updated row, but for a `given(E.d)`, read on the post-state |
 | `sets(UC, E.c == E.c + k)`, `- k` (an addition; `k` an integer literal, so `k ≥ 0`; `c` an Int, Money, or Decimal column with no `@null`, on a row the step does not create; the line takes no `.when`) | `c[p] + k ≤ m` for `+ k`, `c[p] ≥ k` for `- k` | `c[p] := c[p] + k` (or `c[p] - k`); where the result would leave `[m+1]` the guard fails and the step has no successor, never a wrapped or a saturated value |
-| `sets(UC, E.c == E.c + F.d)`, `- F.d` (an addition of a column; both columns Int with no `@null`, `c` on a row the step does not create) | `F`'s row `q` is found as a copy's; `c[p] + d[q] ≤ m` for `+`, `d[q] ≤ c[p]` for `-` | `c[p] := c[p] + d[q]` (or `c[p] - d[q]`), with `c[p]` read before the step and `d[q]` read as a copy reads it |
+| `sets(UC, E.c == E.c + F.d)`, `- F.d` (an addition of a column; both columns Int with no `@null`; on a row the step creates `c` has a `@default`) | `F`'s row `q` is found as a copy's; `c[p] + d[q] ≤ m` for `+`, `d[q] ≤ c[p]` for `-` | `c[p] := c[p] + d[q]` (or `c[p] - d[q]`), with `c[p]` read before the step, where the slot of a row the step creates holds the base value of `c`, its `@default` (D3), and `d[q]` read as a copy reads it |
 | `sets(UC, E.c == A.x + B.y)`, `- B.y` with `A.x` not `E.c` (an addition of two columns; the three Int with no `@null`) | The rows `q` of `A` and `r` of `B` are found as a copy's; `x[q] + y[r] ≤ m` for `+`, `y[r] ≤ x[q]` for `-` | `c[p] := x[q] + y[r]` (or `x[q] - y[r]`), each read as a copy reads it |
 | `sets(UC, E.c == F.d)` (copy) | `F`'s row `q` is a parameter of the step, an `Earlier` row, or `p`'s parent on the join key | `c[p] := d[q]`, with `d[q]` read before the step for an updated or earlier row and after it for a row the step creates |
 | `drives(UC, E.c op r, b)` | — | the proposition of `c op r` on `p` becomes `b` |
@@ -449,8 +449,9 @@ API the use case invokes, are `ConflictingEffects`
 (`build/actions.rs::Builder::conflicting_writes`): D7 gives `E` one parameter, which cannot be
 a new row and an existing one, or a row kept and deleted.
 
-An addition to the column itself reads the value the row holds before the step, so it has no
-meaning on a row the step creates (`OffsetOnCreatedRow`, an error). Every form but the row's own
+An addition to the column itself reads the value the row holds before the step. On a row the step
+creates that is the `@default`, which only `E.c + F.d` and `E.c - F.d` read; a literal added there, a
+column with no `@default`, and `F.d - E.c` are the error `OffsetOnCreatedRow`. Every form but the row's own
 column plus or minus a literal or an Int column, and an Int column plus or minus another, is an error of the model (`SetsOffsetUnsupported`): a `@null` or `@derived`
 column, a column that is not Int, Money, or Decimal (a Date or DateTime among them), a literal added
 to another column, an operator other than `==`, a `k` too large to hold, or a
@@ -514,18 +515,27 @@ transaction group that creates a parent `P` of `C` under an N:1 key `κ`, adds t
 other key of `C` that `UC` binds one for. Where `UC` updates that row (`U`) and the row of `P` has no key
 to it, the row is `Existing` and `UC_more_C` applies the updates of `UC` to it. Its effects on `c` are those of `UC` on its row of `C`,
 with `p` for the row of `P` that `UC` creates. Both actions also choose the mark of their row of
-`P` from `{none, 1}`. The guards of `UC_more_C` are:
+`P` from `{none, 1}`. Where `UC` adds a value of its row of `C` to a column `t` of its row of `P` (a *total*), `UC_more_C` writes
+`t[p] := t[p] + d[c]` (or `-`) too, with the guard of that addition (D8). The guards of `UC_more_C` are:
 
 - the mark of `p` is `1`;
-- every other variable of `p` holds a value `UC` can give a row it creates, where that is one value
+- every other variable of `p` but the totals holds a value `UC` can give a row it creates, where that is one value
   or a listed choice (`GuardWhy::AsCreated`);
-- each guard of `UC` with no quantifier that reads only rows `UC_more_C` binds;
+- each guard of `UC` with no quantifier that reads only rows `UC_more_C` binds, where a row of another
+  entity that a guard on a total reads is bound as the `Parent` of `p`;
 - for each unique set over `C` that holds `κ` and a column or key `UC` gives by choice, no present
   row agrees with `c` on the set (`GuardWhy::RowsDiffer`).
 
 An action other than these two with a guard that quantifies over `C` (`Forall`, `Exists`, `Count`)
 sets the mark of each row of `P` it binds to `none`: it reads which children the row has, so it
-runs after the call.
+runs after the call. So does an action that reads a total in a guard or writes one.
+
+A guard of `UC` on a total `t` is read after each row, and the call reads it after the last. A comparison
+`t ≤ b` or `t < b`, with `b` one value for the whole call, that fails after a row fails after every
+later one, since each row adds `d[c] ≥ 0`; so the guard holds after the last row exactly when it holds after
+each. The same goes for `≥` and `>` when the rows take from `t`, and for `∧` and `∨` of such comparisons and
+of atoms that read no total. Every other guard that reads a total is the error `UnsupportedMany`
+(`build/many.rs::Builder::one_value_per_call`).
 
 *What it decides.* Let `call_k` be the step a call of `k` rows is: the parent and `k` children
 created together. `UC` and `k - 1` runs of `UC_more_C` in a row reach every state `call_k` reaches, so
@@ -537,7 +547,7 @@ takes on a unique set, and one that writes a row `UC_more_C` updates, such as st
 between two lines. There the run can report a state a real call does not reach, never miss one.
 
 *Implemented by* `build/many.rs`. The reference interpreter leaves `.many()` out, so claim I1 has no
-independent evidence for it; `engine_corpus/safety_many_rows` states the verdicts by hand.
+independent evidence for it; `engine_corpus/safety_many_rows` and `safety_many_totals` state the verdicts by hand.
 
 <a id="d11"></a>**D11 (Triggers).** `raises(UC, Ev)` and `triggers(Ev, UC2)` order the two
 use cases. An event is *tracked* when every `raises` of it names a use case with an action.

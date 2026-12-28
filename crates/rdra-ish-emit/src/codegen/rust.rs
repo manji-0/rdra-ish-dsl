@@ -1819,6 +1819,7 @@ fn local_value(
             Operand::Field { row, field } => (read(*row, field), field.wrapped),
             Operand::Input { input: i, .. } | Operand::Choice { input: i, .. } => input(*i),
             Operand::Local { name, .. } => (ident(name), false),
+            Operand::Sum { .. } => unreachable!("a local reads a sum by its parts"),
             Operand::Number { n, .. } if whole => return n.to_string(),
             Operand::Number { n, .. } => return format!("\"{n}\""),
         };
@@ -2168,12 +2169,12 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
                                 Amount::Number(n) => n.to_string(),
                                 Amount::Written { .. } => unreachable!("lowering resolves it"),
                             };
-                            let op = if *minus {
-                                "saturating_sub"
-                            } else {
-                                "saturating_add"
-                            };
-                            let v = format!("i64::{op}({}, {})", by(base), by(amount));
+                            let v = super::ir::sum_text(
+                                &by(base),
+                                &by(amount),
+                                *minus,
+                                super::Lang::Rust,
+                            );
                             rewrap(v, false, false, target.wrapped)
                         }
                         Assigned::ParentId {
@@ -2629,6 +2630,23 @@ fn expr(
                 Operand::Input { input: i, .. } | Operand::Choice { input: i, .. } => input(*i),
                 Operand::Number { n, ty } => (number_rust(*n, *ty), false),
                 Operand::Local { name, .. } => (ident(name), false),
+                Operand::Sum {
+                    base,
+                    amount,
+                    minus,
+                } => {
+                    let by = |a: &Amount| match a {
+                        Amount::Field { row, field } => read(row, field),
+                        Amount::Input(i) => given(i),
+                        Amount::Number(n) => n.to_string(),
+                        Amount::Written { .. } => unreachable!("lowering resolves it"),
+                    };
+                    let lang = super::Lang::Rust;
+                    (
+                        super::ir::sum_text(&by(base), &by(amount), *minus, lang),
+                        false,
+                    )
+                }
             };
             let ((l, l_wrapped), (r, r_wrapped)) = (at(left), at(right));
             let opt = |x: &str, wrapped: bool| option_ref(x, wrapped);
@@ -2674,7 +2692,7 @@ fn expr(
             let (at, wrapped) = match of {
                 Operand::Field { row: r, field } => (place(r, field), field.wrapped),
                 Operand::Input { input: i, .. } | Operand::Choice { input: i, .. } => input(*i),
-                Operand::Number { .. } | Operand::Local { .. } => {
+                Operand::Number { .. } | Operand::Local { .. } | Operand::Sum { .. } => {
                     unreachable!("a condition is on a column's value")
                 }
             };

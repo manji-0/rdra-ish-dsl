@@ -800,9 +800,10 @@ impl Cx<'_> {
             set.push_str(&format!("\t\t\t{list} = given.{field}\n"));
             let ids = self.call_params(step);
             let args: String = (ids.iter().enumerate())
-                .map(|(r, p)| match r == of.at {
-                    true => ", created".to_string(),
-                    false => format!(", row.{}", type_ident(name_of(p))),
+                .map(|(r, p)| match more.of_call(&self.service, r) {
+                    _ if r == of.at => ", created".to_string(),
+                    Some(own) => format!(", {}", name_of(&self.call_params(a)[own])),
+                    None => format!(", row.{}", type_ident(name_of(p))),
                 })
                 .collect();
             let by = if a.contract.caller.is_some() {
@@ -831,8 +832,20 @@ impl Cx<'_> {
                     self.ahead(e, writes, &batch)
                 ));
             }
+            let total: String = (more.total(&self.service).iter())
+                .flat_map(|total| total.from.iter().map(move |(f, from)| (total.field, f, from)))
+                .map(|(field, f, from)| {
+                    let (field, from) = (type_ident(field), type_ident(from));
+                    match self.domain.outcome_case(f) {
+                        Some(case) => format!(
+                            "\t\t\t\tif next.{case} != nil {{\n\t\t\t\t\tout.{field} = next.{case}.{from}\n\t\t\t\t}}\n"
+                        ),
+                        None => format!("\t\t\t\tout.{field} = next.{from}\n"),
+                    }
+                })
+                .collect();
             added.push_str(&format!(
-                "\t\tfor _, w := range out.{writes}().Rows {{\n\t\t\tcreated, ok := w.Id.({id})\n\t\t\tif !ok || !w.Expected.Absent {{\n\t\t\t\tcontinue\n\t\t\t}}\n\t\t\tfor _, row := range {list} {{\n\t\t\t\tnext, err := svcPrepare{name}(ctx, {stores}{by}{args}{given})\n\t\t\t\tif err != nil {{\n\t\t\t\t\treturn out, err\n\t\t\t\t}}\n\t\t\t\tif err := {commit}(ctx, svcCommit{{{stores}}}, next); err != nil {{\n\t\t\t\t\treturn out, {fail}(err)\n\t\t\t\t}}\n\t\t\t}}\n\t\t}}\n",
+                "\t\tfor _, w := range out.{writes}().Rows {{\n\t\t\tcreated, ok := w.Id.({id})\n\t\t\tif !ok || !w.Expected.Absent {{\n\t\t\t\tcontinue\n\t\t\t}}\n\t\t\tfor _, row := range {list} {{\n\t\t\t\tnext, err := svcPrepare{name}(ctx, {stores}{by}{args}{given})\n\t\t\t\tif err != nil {{\n\t\t\t\t\treturn out, err\n\t\t\t\t}}\n\t\t\t\tif err := {commit}(ctx, svcCommit{{{stores}}}, next); err != nil {{\n\t\t\t\t\treturn out, {fail}(err)\n\t\t\t\t}}\n{total}\t\t\t}}\n\t\t}}\n",
                 id = type_of(&ids[of.at]),
                 name = step.method.name,
                 writes = writes::go::writes_method(self.domain),

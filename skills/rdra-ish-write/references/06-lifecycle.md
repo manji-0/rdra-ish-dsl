@@ -139,6 +139,9 @@ nothing is `UnbindableCondition`.
   has orders of one line only, and a rule that a second line breaks reads `ok`. Both `creates` go
   in the same use case, or it is `UnsupportedMany`. `updates(PlaceOrder, Product)` beside it updates
   the product of each line.
+- The total of those lines is `sets(PlaceOrder, Order.total == Order.total + OrderLine.amount)` with
+  `total: Int @default(0)`. A condition of the same use case can limit it from above
+  (`Order.total <= Customer.credit`); check a least total in the next use case.
 - `drives(UC, E.col op rhs, true|false)` makes a comparison a Bool when the model does not
   track the values. Prefer Int columns and `sets(UC, E.col == N)` when the quantity matters.
 

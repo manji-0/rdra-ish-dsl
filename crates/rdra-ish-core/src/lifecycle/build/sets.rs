@@ -280,7 +280,8 @@ impl<'m> Builder<'m> {
     /// its guard (`GuardWhy::Sum`) pins the choice to the sum, and holds for no value where the
     /// sum leaves the Int range, so the step does not run there. With another column as the base
     /// (`E.column == B.base - F.amount`) the sum starts at what the row of `B` holds, read the same
-    /// way, and the row may be one the step creates.
+    /// way, and the row may be one the step creates. On a row the step creates the column itself
+    /// is its `@default`.
     pub(super) fn copy_effects(
         &mut self,
         uc: UseCaseKey,
@@ -300,17 +301,20 @@ impl<'m> Builder<'m> {
                 continue;
             };
             let site = Site::new(ModelRef::ColumnEffect(idx), &ce.site);
-            // The column itself, on either side: a created row holds nothing there before the step.
-            let on_own = match &ce.value {
+            let own = |c: &QualifiedModelColumnRef| c.entity == ce.entity && c.column == ce.column;
+            let created = a.params[usize::from(p)].role == ParamRole::New;
+            // The column itself on a created row starts at its `@default`, which an absent slot
+            // holds (`Var::base`). Without one it holds nothing before the step.
+            let no_start = match &ce.value {
                 SetValue::AddColumn { base, amount, .. } => {
-                    let own = |c: &QualifiedModelColumnRef| {
-                        c.entity == ce.entity && c.column == ce.column
-                    };
-                    base.as_ref().is_none_or(own) || own(amount)
+                    let columns = &model.entities[ce.entity].columns;
+                    let starts =
+                        (columns.iter()).any(|c| c.name == ce.column && c.default_val.is_some());
+                    own(amount) || (base.as_ref().is_none_or(own) && !starts)
                 }
                 _ => false,
             };
-            if on_own && a.params[usize::from(p)].role == ParamRole::New {
+            if created && no_start {
                 let diag = StateDiag::OffsetOnCreatedRow {
                     usecase: model.use_cases[uc].id.clone(),
                     column: format!("{}.{}", model.entities[ce.entity].id, ce.column),

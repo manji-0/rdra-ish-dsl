@@ -17,6 +17,8 @@ pub(in crate::codegen) struct Quant<'a> {
     /// The input a written row's column was chosen into, by the column's var: a read of the
     /// successor `fold_next` leaves reads it.
     pub next_input: &'a dyn Fn(VarId) -> Option<(usize, FnInput)>,
+    /// The sum the function writes to a column, by the column's var.
+    pub next_sum: &'a dyn Fn(VarId) -> Option<Operand>,
     /// The `Bound` index of the first quantifier's row.
     pub base: usize,
     /// The function's rows: a quantifier's row is numbered after them.
@@ -533,6 +535,9 @@ fn compare_atom(
             return Err(unsupported());
         };
         if let At::Next(_) = at {
+            if let Some(sum) = quant.as_deref().and_then(|q| (q.next_sum)(*var)) {
+                return Ok(Some(sum));
+            }
             let (input, decl) = quant
                 .as_deref()
                 .and_then(|q| (q.next_input)(*var))

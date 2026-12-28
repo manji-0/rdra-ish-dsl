@@ -88,11 +88,15 @@ pub(super) fn function(
     // First, so that a value the model does not list is refused as one, not by the `.when` of
     // another.
     let mut conditions = cx.choice_conditions(&effects.choices, &mut inputs, &outputs)?;
-    let (guards, elems) = f.conditions(&targets, &mut inputs, &mut checks)?;
+    let (guards, elems) = f.conditions(&targets, &outputs, &mut inputs, &mut checks)?;
+    // A sum is tested once it is known to be in its column's range, which every language holds.
+    let (of_sums, guards): (Vec<_>, Vec<_>) =
+        (guards.into_iter()).partition(|c| c.expr.reads_sum());
     conditions.extend(guards);
     conditions.extend(cx.number_ceilings(&effects.numbers, &inputs, &outputs)?);
     conditions.extend(f.sum_conditions(&outputs, &inputs));
     conditions.extend(cx.limit_conditions(&outputs, &inputs)?);
+    conditions.extend(of_sums);
     f.raised_on_checks(&mut checks)?;
     let raised = f.raised(&effects.raised_at, &inputs, &outputs)?;
     let marks_out = f.marks_out(&effects.runs, &inputs, &outputs, marks)?;
@@ -944,10 +948,19 @@ impl ActionCx<'_> {
                 };
                 let (p, to, _) = column(&sum.after)?;
                 let own = column(&sum.before)? == (p, to.clone(), false);
+                let created = self.action.params[p].role == ParamRole::New;
                 let write = Write::AddOf {
-                    base: match own {
-                        true => None,
-                        false => Some(Box::new(side(&sum.before)?)),
+                    base: match (own, &sum.before) {
+                        // A created row starts at its `@default`.
+                        (true, Term::Slot { var, .. }) if created => {
+                            let var = ts.var(*var);
+                            let start = (var.domain.number(var.base)).ok_or_else(|| {
+                                unsupported("a sum of a column that is no number")
+                            })?;
+                            Some(Box::new(Amount::Number(start)))
+                        }
+                        (true, _) => None,
+                        (false, before) => Some(Box::new(side(before)?)),
                     },
                     amount: Box::new(side(&sum.amount)?),
                     minus: sum.minus,
@@ -2242,6 +2255,7 @@ impl Frame<'_> {
     fn conditions(
         &self,
         targets: &BTreeMap<usize, (VarId, Value)>,
+        outputs: &[RowOut],
         inputs: &mut Vec<FnInput>,
         checks: &mut Vec<ArgCheck>,
     ) -> Result<(Vec<CondGuard>, Vec<RowParam>), Skip> {
@@ -2265,10 +2279,42 @@ impl Frame<'_> {
             let i = chosen.iter().position(|x| x.name == name)?;
             Some((i, chosen[i].clone()))
         };
+        let next_sum = |var: VarId| -> Option<Operand> {
+            let VarKind::Column { entity, column, .. } = &cx.ts.var(var).kind else {
+                return None;
+            };
+            let fields = outputs.iter().find_map(|o| match &o.kind {
+                OutKind::Row { fields, .. } if cx.action.params[o.param].entity == *entity => {
+                    Some(fields)
+                }
+                _ => None,
+            })?;
+            match &fields.iter().find(|(f, _)| f.wire == *column)?.1 {
+                Assigned::SumOf {
+                    base,
+                    amount,
+                    minus,
+                } => Some(Operand::Sum {
+                    base: Box::new(base.clone()),
+                    amount: Box::new(amount.clone()),
+                    minus: *minus,
+                }),
+                Assigned::Sum { row, field, k } => Some(Operand::Sum {
+                    base: Box::new(Amount::Field {
+                        row: *row,
+                        field: field.clone(),
+                    }),
+                    amount: Box::new(Amount::Number(k.abs())),
+                    minus: *k < 0,
+                }),
+                _ => None,
+            }
+        };
         let mut quant = Quant {
             model: cx.model,
             row_type: &row_type,
             next_input: &next_input,
+            next_sum: &next_sum,
             base: 0,
             n_rows: self.rows.len(),
             elems: Vec::new(),

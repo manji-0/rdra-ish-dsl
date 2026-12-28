@@ -651,7 +651,21 @@ impl Cx<'_> {
             "by.clone()"
         };
         pass.extend(caller.map(|_| by.to_string()));
-        pass.extend(id_names.iter().cloned());
+        // So do those that limit a total of the call.
+        pass.extend(id_names.iter().enumerate().map(|(own, n)| {
+            let again = (a.more.iter()).any(|more| {
+                let rows = 0..more.step(&self.service).method.rows.len();
+                rows.into_iter()
+                    .any(|r| more.of_call(&self.service, r) == Some(own))
+            });
+            match again {
+                true => {
+                    let id = FieldType::Id(m.rows[own].ty.clone());
+                    format!("{n}{}", clone_of(self.domain, &id))
+                }
+                false => n.clone(),
+            }
+        }));
         let shared = shared.concat();
         let (load, run) = self.prepare_bodies(a, &tx, &cx, &context);
         // `tx`, or `_tx` where the body asks the store nothing.
@@ -755,6 +769,8 @@ impl Cx<'_> {
             )
         };
         let (keep, commit) = self.more_rows(a, &taken, &tx);
+        let changed = (a.more.iter()).any(|more| more.total(&self.service).is_some());
+        let out_is = if changed { "let mut out" } else { "let out" };
         // The rows of a call that adds several are stored at its end.
         let [begun, over] = match a.more.is_empty() {
             true => [String::new(), format!("&mut {tx}")],
@@ -770,7 +786,7 @@ impl Cx<'_> {
         out.push_str(&errors(&format!(", and what `{asked}` returns")));
         out.push_str(&allow_arguments(count, ""));
         out.push_str(&format!(
-            "pub ASYNC fn {entry}<{life}{d}: {db}, E: ::core::convert::From<{error}>>({db_arg}: {hooked}{d}{shared}, {asked}: impl ::core::ops::{hook}(&{context}, &mut {d}::Tx{at}) -> {RESULT}<{answer}, E>) -> {RESULT}<{}, E> {{\n    let {mutable}{tx} = {db_arg}.begin()AWAIT.map_err(|e| {error}::from(StoreFailed::new({usecase}, e)))?;\n{begun}    let {cx} = self::load_{action}_in(&mut {tx}{pass})AWAIT?;\n    {ask}{asked}(&{cx}, {over})AWAIT?;\n{keep}    let out = run_{action}_in(&mut {tx}, {cx}{given})AWAIT?;\n{commit}    {RESULT}::Ok(out)\n}}\n\n",
+            "pub ASYNC fn {entry}<{life}{d}: {db}, E: ::core::convert::From<{error}>>({db_arg}: {hooked}{d}{shared}, {asked}: impl ::core::ops::{hook}(&{context}, &mut {d}::Tx{at}) -> {RESULT}<{answer}, E>) -> {RESULT}<{}, E> {{\n    let {mutable}{tx} = {db_arg}.begin()AWAIT.map_err(|e| {error}::from(StoreFailed::new({usecase}, e)))?;\n{begun}    let {cx} = self::load_{action}_in(&mut {tx}{pass})AWAIT?;\n    {ask}{asked}(&{cx}, {over})AWAIT?;\n{keep}    {out_is} = run_{action}_in(&mut {tx}, {cx}{given})AWAIT?;\n{commit}    {RESULT}::Ok(out)\n}}\n\n",
             m.write
         ));
     }
@@ -838,6 +854,7 @@ impl Cx<'_> {
         let mut keep = String::new();
         let mut lists = Vec::new();
         let mut added = format!("    {}", into("out.clone()"));
+        let (_, own_names) = self.call_params(a);
         for more in &a.more {
             let step = more.step(&self.service);
             let of = more.row(&self.service);
@@ -852,11 +869,35 @@ impl Cx<'_> {
             let action = snake(&step.method.name);
             let (_, names) = self.call_params(step);
             let args: String = (names.iter().enumerate())
-                .map(|(r, n)| match r == of.at {
-                    true => format!(", created{copied}"),
-                    false => format!(", row.{n}"),
+                .map(|(r, n)| match more.of_call(&self.service, r) {
+                    _ if r == of.at => format!(", created{copied}"),
+                    Some(own) => {
+                        let id = FieldType::Id(step.method.rows[r].ty.clone());
+                        format!(", {}{}", own_names[own], clone_of(self.domain, &id))
+                    }
+                    None => format!(", row.{n}"),
                 })
                 .collect();
+            let total = more.total(&self.service).map(|total| {
+                let field = ident(total.field);
+                let arms: Vec<String> = (total.from.iter())
+                    .map(|(f, from)| {
+                        let from = ident(from);
+                        match self.domain.outcome_case(f) {
+                            Some(case) => format!(
+                                "                {}::{case}(next) => out.{field} = next.{from}.clone(),\n",
+                                step.method.write
+                            ),
+                            None => format!("            out.{field} = next.{from}.clone();\n"),
+                        }
+                    })
+                    .collect();
+                match self.domain.outcome_case(total.from[0].0) {
+                    Some(_) => format!("            match &next {{\n{}            }}\n", arms.concat()),
+                    None => arms.concat(),
+                }
+            });
+            let total = total.unwrap_or_default();
             let by = if a.contract.caller.is_some() {
                 ", by"
             } else {
@@ -878,7 +919,7 @@ impl Cx<'_> {
             }
             lists.push(list.clone());
             added.push_str(&format!(
-                "    let created = out.clone().into_writes().rows.into_iter().find_map(|w| match w {{\n        {row_write}::Put {{ id: {stored_id}::{case}(id), expected: ExpectedSource::Absent, .. }} => {OPTION}::Some(id),\n        _ => {OPTION}::None,\n    }});\n    if let {OPTION}::Some(created) = created {{\n        for row in {list} {{\n            let cx = self::load_{action}_in(&mut {tx}{by}{args})AWAIT?;\n            let next = run_{action}_in(&mut {tx}, cx{given})AWAIT?;\n            {}        }}\n    }}\n",
+                "    let created = out.clone().into_writes().rows.into_iter().find_map(|w| match w {{\n        {row_write}::Put {{ id: {stored_id}::{case}(id), expected: ExpectedSource::Absent, .. }} => {OPTION}::Some(id),\n        _ => {OPTION}::None,\n    }});\n    if let {OPTION}::Some(created) = created {{\n        for row in {list} {{\n            let cx = self::load_{action}_in(&mut {tx}{by}{args})AWAIT?;\n            let next = run_{action}_in(&mut {tx}, cx{given})AWAIT?;\n{total}            {}        }}\n    }}\n",
                 into("next"),
                 case = parent.domain_type().unwrap_or(&parent.port.ty),
             ));
