@@ -11,7 +11,7 @@ use super::super::super::{camel, snake, string_literal, ts, type_ident, writes};
 use super::super::{EntityStore, Service};
 use super::database::{
     d_type, event_places, id_columns, padded, scalar_of, tables_of, title, ts_access, ts_list,
-    DatabaseParts, TS_MUST, TS_WHOLE,
+    without_values, DatabaseParts, TS_MUST, TS_WHOLE,
 };
 use super::sqlx::{laid_out, sql_file};
 use super::statements::{run_statements, statements, Own, RunStatements, Statements};
@@ -208,8 +208,9 @@ impl TypeScript<'_> {
         let lists = tables_of(domain, tables, service, &own);
         files.extend(schema_files(&lists.own));
         let mut out = match tables.dialect {
-            Dialect::Postgres => REYLO_POSTGRES_TX,
-            Dialect::Sqlite => REYLO_SQLITE_TX,
+            Dialect::Postgres if domain.has_marks() => without_values(REYLO_POSTGRES_TX),
+            Dialect::Postgres => REYLO_POSTGRES_TX.to_string(),
+            Dialect::Sqlite => REYLO_SQLITE_TX.to_string(),
         }
         .replace("@Result", &d("Result"));
         out.push_str(REYLO_ROWS);
