@@ -29,7 +29,7 @@ use output::text_slashed;
 mod tools;
 use tools::{found_or_skip, tools, CODEGEN};
 
-const MODELS: [&str; 19] = [
+const MODELS: [&str; 20] = [
     "skeletons/shop",
     "composite_key",
     "nullable_enum_bool",
@@ -49,6 +49,7 @@ const MODELS: [&str; 19] = [
     "key_texts",
     "time_keys",
     "clock_keys",
+    "soft_delete",
 ];
 
 const TS: &str = r#"
@@ -364,6 +365,36 @@ fn rows_are_written_in_the_order_of_their_foreign_keys() {
     export_schema(&dir, "sqlite");
     let args = ["--no-warnings", "src/ts/key_order.ts", "schema.sql"];
     let said = "placed 1 1\nStoreFailed 1 1\n1200.5\ndropped 0 0\n";
+    assert_eq!(run(&dir, "node", &args), said);
+}
+
+/// A delete marks the row of an entity with a `@soft_delete` column, under the foreign keys of the
+/// exported schema: its child still names it, no call finds it again, and its unique values are
+/// free for a new row. A row that a use case marked is found, and a delete removes it.
+#[test]
+fn a_delete_marks_the_row_of_a_soft_deleted_entity() {
+    if !node_sqlite() {
+        return;
+    }
+    let dir = project("soft_delete", "sqlite", &[TS]);
+    let driver = "stores/sqlite/soft_delete.ts";
+    std::fs::copy(fixtures().join(driver), dir.join("src/ts/soft_delete.ts")).unwrap();
+    export_schema(&dir, "sqlite");
+    let args = ["--no-warnings", "src/ts/soft_delete.ts", "schema.sql"];
+    let said = "a second badge StoreFailed\n\
+                take the badge ok 9999-99-99\n\
+                another badge ok\n\
+                a second attic StoreFailed\n\
+                retire ok 9999-99-99T99:99:99.999999Z\n\
+                retire again NotFound\n\
+                book it NotFound\n\
+                another attic ok 9999-99-99T99:99:99.999999Z null\n\
+                call off ok 9999-99-99T99:99:99.999999Z\n\
+                tear ok 9\n\
+                trash ok 9999-99-99T99:99:99.999999Z\n\
+                trash again ok\n\
+                purge ok \n\
+                retire a restored room ok\n";
     assert_eq!(run(&dir, "node", &args), said);
 }
 

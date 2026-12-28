@@ -10,8 +10,8 @@ use rdra_ish_core::model::{
 };
 
 use super::{
-    columns_read, cut, ident, inlined_reads, nulls, string, DeclaredRead, Dialect, Script, Wire,
-    LONGEST_NAME, MOST_INLINED,
+    columns_read, cut, ident, inlined_reads, live_condition, nulls, string, DeclaredRead, Dialect,
+    Script, Wire, LONGEST_NAME, MOST_INLINED,
 };
 
 /// The tables of the model's entities, by entity id.
@@ -28,6 +28,17 @@ pub(crate) struct StoreTable {
     /// Quoted.
     pub name: String,
     pub columns: BTreeMap<String, StoreColumn>,
+    /// Where a delete marks the row and does not remove it.
+    pub marker: Option<Marker>,
+}
+
+/// The `@soft_delete` column that a delete of its row marks.
+#[derive(Clone, Debug)]
+pub(crate) struct Marker {
+    /// The condition of a row that is not deleted: `"deleted_at" IS NULL`.
+    pub live: String,
+    /// What deletes a row: `"deleted_at" = CURRENT_TIMESTAMP`.
+    pub set: String,
 }
 
 #[derive(Clone, Debug)]
@@ -207,6 +218,7 @@ impl StoreTables {
                 StoreTable {
                     name: ident(entity.table_name()),
                     columns,
+                    marker: (model.delete_marker(key)).and_then(|c| script.marker(entity, c)),
                 },
             );
         }
@@ -307,6 +319,25 @@ impl Script<'_> {
                     a.name, b.name
                 )
             })
+        })
+    }
+
+    /// The time of the mark is the database's, in the form the stores write a time.
+    fn marker(&self, entity: &Entity, column: &ModelColumn) -> Option<Marker> {
+        let utc = "CURRENT_TIMESTAMP AT TIME ZONE 'UTC'";
+        let mark = match (&column.col_type, self.dialect) {
+            (ColumnType::Bool, _) => "TRUE".to_string(),
+            (ColumnType::Date, Dialect::Postgres) => format!("({utc})::date"),
+            (ColumnType::Date, Dialect::Sqlite) => "date('now')".to_string(),
+            (_, Dialect::Postgres) if self.column_type(entity, column) == "TIMESTAMP" => {
+                format!("({utc})")
+            }
+            (_, Dialect::Postgres) => "CURRENT_TIMESTAMP".to_string(),
+            (_, Dialect::Sqlite) => "strftime('%Y-%m-%dT%H:%M:%f000Z', 'now')".to_string(),
+        };
+        Some(Marker {
+            live: live_condition(column)?,
+            set: format!("{} = {mark}", ident(&column.name)),
         })
     }
 

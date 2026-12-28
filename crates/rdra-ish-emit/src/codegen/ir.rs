@@ -2055,6 +2055,9 @@ pub struct PortEntity {
     pub ids: RowIds,
     /// Per column of the key, what the traces write there where the system does not track it.
     pub part_ids: Vec<RowIds>,
+    /// The column that marks a deleted row (`SemanticModel::delete_marker`): a store holds no row
+    /// that has the mark.
+    pub marker: Option<String>,
 }
 
 impl PortEntity {

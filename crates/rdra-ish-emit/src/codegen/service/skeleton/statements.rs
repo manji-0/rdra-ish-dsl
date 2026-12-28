@@ -615,7 +615,14 @@ pub(super) fn statements(
     wire: Wire,
 ) -> Statements {
     let dialect = tables.dialect;
-    let StoreTable { name, columns } = &tables.tables[&e.port.entity];
+    let StoreTable {
+        name,
+        columns,
+        marker,
+    } = &tables.tables[&e.port.entity];
+    let marker = marker.as_ref();
+    // A row that a delete marked is gone for every statement but the insert, which its id stops.
+    let live = marker.map_or(String::new(), |m| format!(" AND {}", m.live));
     let of = |wire: &str| -> &StoreColumn { &columns[wire] };
     let key = &e.port.key.parts;
     let one = one(wire);
@@ -653,7 +660,7 @@ pub(super) fn statements(
     let by_id = |what: &str, lock: &str| {
         let mut b = q.query();
         let at = q.by_id(&mut b);
-        let sql = format!("{select} WHERE {at}{lock}");
+        let sql = format!("{select} WHERE {at}{live}{lock}");
         b.done(named(what), Cardinality::Optional, sql, row())
     };
 
@@ -662,7 +669,10 @@ pub(super) fn statements(
     let hold = (e.hold && dialect == Dialect::Postgres).then(|| {
         let mut b = q.query();
         let at = q.by_id(&mut b);
-        let sql = format!("SELECT {one} FROM {name} WHERE {at}{}", for_update(dialect));
+        let sql = format!(
+            "SELECT {one} FROM {name} WHERE {at}{live}{}",
+            for_update(dialect)
+        );
         b.done(named("hold"), Cardinality::Optional, sql, vec![found()])
     });
     let lock = (e.whole || !e.guarded.is_empty())
@@ -683,7 +693,7 @@ pub(super) fn statements(
                 nullable: false,
             });
             let sql = format!(
-                "{select} WHERE {} = {}{ordered}{}",
+                "{select} WHERE {} = {}{live}{ordered}{}",
                 c.name,
                 c.given(q.wire, &at),
                 for_read(dialect)
@@ -801,7 +811,7 @@ pub(super) fn statements(
         .map(|(k, c)| format!("{} = {}", c.name, q.column(&mut b, q.place(&k.wire))))
         .collect();
     let sql = format!(
-        "UPDATE {name} SET {} WHERE {}{}",
+        "UPDATE {name} SET {} WHERE {}{live}{}",
         set.join(", "),
         same.join(" AND "),
         q.still(&mut b)
@@ -809,7 +819,11 @@ pub(super) fn statements(
     let update = writes(b, "update", sql);
     let mut b = q.query();
     let at = q.by_id(&mut b);
-    let sql = format!("DELETE FROM {name} WHERE {at}{}", q.still(&mut b));
+    let gone = match marker {
+        Some(m) => format!("UPDATE {name} SET {} WHERE {at}{live}", m.set),
+        None => format!("DELETE FROM {name} WHERE {at}"),
+    };
+    let sql = format!("{gone}{}", q.still(&mut b));
     let delete = writes(b, "delete", sql);
     let mut b = q.query();
     let ids: Vec<String> = (0..own.deleted.unwrap_or(0))
@@ -822,9 +836,11 @@ pub(super) fn statements(
         named("bury"),
         Cardinality::Exec,
         format!(
-            "INSERT INTO rdra_deleted (entity, {}) VALUES ({entity}, {})",
+            "INSERT INTO rdra_deleted (entity, {}) VALUES ({entity}, {}){}",
             id_columns(own.deleted.unwrap_or(0)),
-            ids.join(", ")
+            ids.join(", "),
+            // A row whose mark was cleared by hand can be deleted again.
+            marker.map_or("", |_| " ON CONFLICT DO NOTHING")
         ),
         Vec::new(),
     );
@@ -854,7 +870,10 @@ pub(super) fn statements(
         all: q.query().done(
             named("all"),
             Cardinality::Many,
-            format!("{select}{ordered}"),
+            match marker {
+                Some(m) => format!("{select} WHERE {}{ordered}", m.live),
+                None => format!("{select}{ordered}"),
+            },
             row(),
         ),
         insert,
@@ -1001,7 +1020,7 @@ fn next_id(
 pub(super) fn test_tables(tables: &StoreTables, service: &Service<'_>) -> Vec<String> {
     let mut out = tables.types.clone();
     for e in &service.entities {
-        let StoreTable { name, columns } = &tables.tables[&e.port.entity];
+        let StoreTable { name, columns, .. } = &tables.tables[&e.port.entity];
         let mut lines: Vec<String> = (e.port.columns.iter())
             .map(|f| {
                 let c = &columns[&f.wire];
@@ -1034,7 +1053,7 @@ pub(in super::super) fn test_table(
     tables: &StoreTables,
     entity: &str,
 ) -> String {
-    let StoreTable { name, columns } = &tables.tables[entity];
+    let StoreTable { name, columns, .. } = &tables.tables[entity];
     let lines = domain.flat_row(entity).1.iter().map(|f| {
         let c = &columns[&f.wire];
         match &c.computed {

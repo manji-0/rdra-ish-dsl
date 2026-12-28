@@ -102,7 +102,8 @@ For it, `--lang ts` prints 713 lines, `--lang rust` 1,483 and `--lang go` 1,151.
 ### Types
 
 - **Scalars.** `Money`, `Decimal`, `Date` and `DateTime` are opaque. They are made only by
-  parsing text of the right shape; other text is `InvalidValue`. A project may replace them.
+  parsing text of the right shape; other text is `InvalidValue`. A `DateTime` has at most nine digits of
+  a second. A project may replace them.
   [How they are compared](#comparing-amounts-and-times) differs by language.
 - **Ids.** Each entity with a one-column primary key gets an id type (`OrderId`). A key
   column takes its parent's id type. A primary key over several columns gets an id type of

@@ -2216,8 +2216,8 @@ sample's script loads into SQLite and PostgreSQL 16.
   columns; PostgreSQL adds it by `ALTER TABLE`, SQLite in the table.
 - **Soft delete.** With a `@soft_delete` column, a declared unique set holds among live rows:
   `CREATE UNIQUE INDEX "<Entity>_<columns>_live_key" ... WHERE` the marker is null (or `FALSE`).
-  The primary key, a key a `relate` makes unique, and a set a foreign key refers to stay full
-  `UNIQUE`.
+  Where `deletes` marks the row, so do a key a `relate` makes unique and an `.at_most(1, ..)` rule.
+  Otherwise such a key stays full `UNIQUE`, as the primary key and a set a foreign key refers to always do.
 - **Names.** A table takes the entity's `table` name, else its id, and so do its key, index,
   and Enum-check names. Rule constraints keep the entity id.
 - **Computed values.** `@default(now())` is `DEFAULT CURRENT_TIMESTAMP` (`CURRENT_DATE` on a
@@ -2268,7 +2268,9 @@ sample's script loads into SQLite and PostgreSQL 16.
   parameters (`$1` / `?1`), `.where` with its values as literals, `.range` as `>= $1 AND < $2`, live rows only under `@soft_delete`, `ORDER BY`, and the page. A
   read that pages by a cursor is two statements: the first page, and the page after a row
   (`("created_at", "id") < ($2, $3)`; one disjunct per key for mixed directions,
-  and for a nullable key, whose parameter is null where the last row's column is). `.count()` and
+  and for a nullable key, whose parameter is null where the last row's column is). Where the first key is
+  nullable, the page is the `UNION ALL` of three ranges, so that an index serves each: after a value, after a
+  null, and the rows of the other kind. `.count()` and
   `.sum(col)` select `count(*) AS count` and `sum("col") AS sum`. A read by an API selects the columns its
   response DTO maps, any other read every column by name.
 - **Not enforced.** A multi-entity rule (`MultiForbidden_*`, `MultiInv_*`), a `.has` / `.none`
