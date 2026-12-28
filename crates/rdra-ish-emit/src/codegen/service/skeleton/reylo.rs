@@ -298,7 +298,7 @@ impl TypeScript<'_> {
             _ => "string",
         };
         // The text of an amount is null for a null, which `reylo` sees no column rule out, and a
-        // column the database computes has no `NOT NULL`.
+        // table made with rdra-ish 6.0 or earlier has no `NOT NULL` on a column it computes.
         let text =
             over.dialect == Dialect::Sqlite && matches!(scalar, Scalar::Money | Scalar::Decimal);
         ts::or_null(ty.to_string(), f.nullable || text || f.derived.is_some())

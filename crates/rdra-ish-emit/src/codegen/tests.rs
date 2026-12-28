@@ -590,6 +590,33 @@ applies_to(Taking, RequestSeat)
 
 /// A name the Go printer derives from a model name steps aside, with a trailing `_`, for a
 /// model type that has it already; the model's type keeps its name.
+/// A column named as another one's number of another type keeps a number of its own, and a literal
+/// TypeScript's numbers do not hold is calculated with as text.
+#[test]
+fn a_derived_number_is_the_one_its_column_asks_for() {
+    let src = r#"
+entity Calc "C" {
+  id: Int @pk
+  a: Int
+  b: Money(10, 2)
+  a_as_money: Money(10, 1) @derived(b + 1)
+  bigger: Bool @derived(a > b)
+  far: Int @derived(a + 9007199254740993)
+}
+usecase Calculate "C"
+creates(Calculate, Calc)
+"#;
+    let ts = generated_from(src, "names.rdra", Lang::TypeScript);
+    for line in [
+        "a_as_money: $written(Money, writtenCalcAAsMoney),",
+        "const writtenCalcAAsMoney2 = $calculate(globalThis.String(calcA), \"+\", \"0\", null, null);",
+        "bigger: $compareDecimals(writtenCalcAAsMoney2, writtenCalcB) > 0,",
+        "$calculate(globalThis.String(calcA), \"+\", \"9007199254740993\", null, 0)",
+    ] {
+        assert!(ts.contains(line), "{line}\n{ts}");
+    }
+}
+
 #[test]
 fn go_derived_names_step_aside_for_model_types() {
     let src = r#"
@@ -1262,6 +1289,7 @@ entity Item "Item" {
   bulk: Bool @derived(qty >= 3)
   closed: Bool @derived(status == done)
   total: Int @derived(qty * 2)
+  first: Bool @derived(id <= 5)
 }
 usecase Make "Make"
 usecase Finish "Finish"
@@ -1314,15 +1342,22 @@ sets(Grow, Item.qty == 4)
     );
     assert!(lit(true)(&field("Finish", "closed").1));
     // Grow writes qty 4.
-    let (grow, bulk) = field("GrowFromOpen", "bulk");
+    let (_, bulk) = field("GrowFromOpen", "bulk");
     assert!(lit(true)(&bulk), "{bulk:?}");
-    // An arithmetic expression is an input, and the doc says why.
-    let (_, total) = field("GrowFromOpen", "total");
-    assert!(matches!(total, ir::Assigned::Input { .. }), "{total:?}");
+    // A number is calculated before the result.
+    let (grow, total) = field("GrowFromOpen", "total");
+    assert!(matches!(total, ir::Assigned::Local { .. }), "{total:?}");
+    assert_eq!(grow.locals.len(), 1);
+    assert!(matches!(
+        field("Make", "total").1,
+        ir::Assigned::Local { .. }
+    ));
+    // The generated code compares no key with a number, and the doc says so.
+    let (_, first) = field("GrowFromOpen", "first");
+    assert!(matches!(first, ir::Assigned::Input { .. }), "{first:?}");
+    let why = "does not compare id with such a value (id <= 5)";
     assert!(
-        grow.doc
-            .iter()
-            .any(|l| l.contains("`item_total` is an input") && l.contains("arithmetic")),
+        (grow.doc.iter()).any(|l| l.contains("`item_first` is an input") && l.contains(why)),
         "{:?}",
         grow.doc
     );

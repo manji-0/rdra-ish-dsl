@@ -8,8 +8,8 @@ use rdra_ish_core::model::{ColumnChoice, LinkKind};
 
 use super::*;
 use crate::codegen::ir::{
-    Addend, Ceiling, Chosen, ColumnLimit, EventIn, Limit, MarkDecl, MarkIn, MarkOut, MarkSource,
-    RaisedEvent, RowKey,
+    Addend, Ceiling, Chosen, ColumnLimit, EventIn, Limit, Local, MarkDecl, MarkIn, MarkOut,
+    MarkSource, RaisedEvent, RowKey,
 };
 
 /// What every combination of one action shares.
@@ -79,8 +79,9 @@ pub(super) fn function(
     let mut checks: Vec<ArgCheck> = Vec::new();
     f.mark_row_checks(&mut checks)?;
     let mut doc = cx.doc();
-    let mut outputs = f.outputs(&effects, &mut inputs, &mut checks, &mut doc)?;
+    let mut outputs = f.outputs(&effects, &mut inputs, &mut checks)?;
     f.resolve_amounts(&mut outputs)?;
+    let locals = f.derive(&mut outputs, &mut inputs, &mut doc);
     cx.limit_inputs(&outputs, &mut inputs);
     let targets = cx.targets(&outputs);
     let (mut conditions, elems) = f.conditions(&targets, &mut inputs, &mut checks)?;
@@ -105,11 +106,29 @@ pub(super) fn function(
         inputs,
         checks,
         conditions,
+        locals,
         outputs,
         raises: raised,
         event_in,
         result: format!("{name}Result"),
     })
+}
+
+/// Whether a row of `outputs`, or one of `locals`, reads the local `name`.
+fn read_local(name: &str, outputs: &[RowOut], locals: &[Local]) -> bool {
+    let is = |o: &Operand| matches!(o, Operand::Local { name: n, .. } if n == name);
+    let rows = outputs.iter().flat_map(|o| match &o.kind {
+        OutKind::Row { fields, .. } => fields.as_slice(),
+        OutKind::Deleted { .. } => &[],
+    });
+    locals.iter().any(|l| is(&l.left) || is(&l.right))
+        || rows.into_iter().any(|(_, a)| match a {
+            Assigned::Local { name: n, .. } => n == name,
+            Assigned::Derived { expr, fails, .. } => {
+                expr.reads_local(name) || fails.as_ref().is_some_and(|e| e.reads_local(name))
+            }
+            _ => false,
+        })
 }
 
 /// Why a use case that raises or handles a counted event is not printed: a pending count is
@@ -362,6 +381,22 @@ impl ActionCx<'_> {
                 Some((limit, target, assigned, entity.clone()))
             })
         })
+    }
+
+    /// What the names of the numbers a function calculates begin with. No row, input or event of
+    /// any function begins with it, since those are named after the names of the model.
+    fn local_prefix(&self) -> String {
+        let entities = self.model.entities.values();
+        let columns = (entities.clone()).flat_map(|e| e.columns.iter().map(|c| c.name.as_str()));
+        let names: Vec<String> = (entities.map(|e| e.id.as_str()))
+            .chain(self.model.events.values().map(|e| e.id.as_str()))
+            .chain(columns)
+            .map(|name| type_ident(name).to_lowercase())
+            .collect();
+        std::iter::once("written".to_string())
+            .chain((2..).map(|n| format!("written{n}")))
+            .find(|prefix| !names.iter().any(|name| name.starts_with(prefix)))
+            .expect("the numbers do not end")
     }
 
     /// Says what each input takes: what every column it is written to does.
@@ -1298,7 +1333,6 @@ impl Frame<'_> {
         effects: &Effects,
         inputs: &mut Vec<FnInput>,
         checks: &mut Vec<ArgCheck>,
-        doc: &mut Vec<String>,
     ) -> Result<Vec<RowOut>, Skip> {
         let mut outputs: Vec<RowOut> = Vec::new();
         for (p, param) in self.cx.action.params.iter().enumerate() {
@@ -1321,66 +1355,15 @@ impl Frame<'_> {
                 continue;
             }
             let target = self.target(p, param, &effects.writes)?;
-            let entity_key = self.cx.ts.entity(self.cx.action.params[p].entity).key;
-            let columns = &self.cx.model.entities[entity_key].columns;
-            // A derived column the effects do not write: computed below, from what the
-            // other fields hold.
-            let derived = |wire: &str| {
-                columns.iter().find(|c| {
-                    c.name == wire
-                        && c.derived_expr.is_some()
-                        && !effects.writes.contains_key(&(p, wire.to_string()))
-                })
-            };
             let mut fields = Vec::new();
             for field in &target.fields {
-                let assigned = if derived(&field.wire).is_some() {
+                // `derive` gives a derived column its value, from what the others hold.
+                let assigned = if field.derived.is_some() {
                     Assigned::Null
                 } else {
                     self.assign(p, param, &entity, field, &effects.writes, inputs)?
                 };
                 fields.push((field.clone(), assigned));
-            }
-            for i in 0..fields.len() {
-                let field = fields[i].0.clone();
-                let Some(column) = derived(&field.wire) else {
-                    continue;
-                };
-                let values = derived::RowValues {
-                    model: self.cx.model,
-                    entity: entity_key,
-                    columns,
-                    fields: &fields,
-                    tag: target.tag.as_ref(),
-                    null: &target.null,
-                };
-                fields[i].1 = match derived::derived_value(&values, column) {
-                    Ok(assigned) => assigned,
-                    Err(why) => {
-                        let name = self.input_name(&entity, &field.wire);
-                        let k = input_index(
-                            inputs,
-                            name.clone(),
-                            InputType::Value(field.ty.clone()),
-                            format!("{entity}.{} of the written row.", field.wire),
-                        );
-                        inputs[k].nullable = field.nullable;
-                        inputs[k].wrapped = field.wrapped;
-                        doc.push(format!(
-                            "`{name}` is an input: {entity}.{} is derived ({}), and this function does not compute it because {why}. Pass the value it has on the written row.",
-                            field.wire,
-                            column
-                                .derived_expr
-                                .as_ref()
-                                .map(|e| e.display())
-                                .unwrap_or_default()
-                        ));
-                        Assigned::Input {
-                            input: k,
-                            wrap: false,
-                        }
-                    }
-                };
             }
             self.check_null(p, param, &entity, &target.null, &effects.writes, checks)?;
             // Every effect on this param lands on a field of the target type.
@@ -1405,6 +1388,77 @@ impl Frame<'_> {
             });
         }
         Ok(outputs)
+    }
+
+    /// Gives each `@derived` column of the rows its value, computed from what the function writes
+    /// to the others, or an input where it cannot be. Returns the numbers it calculates for them.
+    fn derive(
+        &self,
+        outputs: &mut [RowOut],
+        inputs: &mut Vec<FnInput>,
+        doc: &mut Vec<String>,
+    ) -> Vec<Local> {
+        let mut locals = Vec::new();
+        let prefix = self.cx.local_prefix();
+        for o in outputs.iter_mut() {
+            let OutKind::Row {
+                tag,
+                fields,
+                always_null,
+                ..
+            } = &mut o.kind
+            else {
+                continue;
+            };
+            let entity = self.cx.entity_id(o.param);
+            let key = self.cx.ts.entity(self.cx.action.params[o.param].entity).key;
+            let columns = &self.cx.model.entities[key].columns;
+            for i in 0..fields.len() {
+                let field = fields[i].0.clone();
+                let Some(expr) = &field.derived else { continue };
+                let column = (columns.iter())
+                    .find(|c| c.name == field.wire)
+                    .expect("a field has a column");
+                let mut values = derived::RowValues {
+                    model: self.cx.model,
+                    domain: self.cx.domain,
+                    key,
+                    row: &o.name,
+                    prefix: &prefix,
+                    fields,
+                    tag: tag.as_ref(),
+                    null: always_null,
+                    inputs,
+                    locals: std::mem::take(&mut locals),
+                };
+                let value = values.value(column);
+                locals = values.locals;
+                fields[i].1 = value.unwrap_or_else(|why| {
+                    let name = self.input_name(&entity, &field.wire);
+                    let input = input_index(
+                        inputs,
+                        name.clone(),
+                        InputType::Value(field.ty.clone()),
+                        format!("{entity}.{} of the written row.", field.wire),
+                    );
+                    inputs[input].nullable = field.nullable;
+                    inputs[input].wrapped = field.wrapped;
+                    doc.push(format!(
+                        "`{name}` is an input: {entity}.{} is derived ({}), and this function does not compute it because {why}. Pass the value it has on the written row.",
+                        field.wire,
+                        expr.display()
+                    ));
+                    Assigned::Input { input, wrap: false }
+                });
+            }
+        }
+        // A test may have folded without one it was to read.
+        while let Some(unread) =
+            (locals.iter()).position(|l| !read_local(&l.name, outputs, &locals))
+        {
+            locals.remove(unread);
+        }
+        locals
     }
 
     /// The state and type row `p` ends in.

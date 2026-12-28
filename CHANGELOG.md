@@ -25,6 +25,17 @@
   column and each key to one. Drop a `@derived` column that reads one first, and add it again after.
   The `sqlx` stores read a column of their own width alone, so move the database and deploy the new
   stores together.
+- A generated domain function computes the `@derived` columns it took from its caller: an arithmetic one
+  (`@derived(total - discount)`), and one that reads an input, two columns, a column with `@null` or another derived
+  column. It rounds an amount and reads a null as a database does, and returns `InvalidArgument` for a number the
+  column does not hold ([Derived columns](docs/codegen.md#derived-columns)). The function has one parameter less for
+  each such column, and a values function of `skeletons` one field less: drop the argument, or the field, where your
+  code gives it.
+- `export --kind sql` writes `NOT NULL` on a `@derived` column without `@null` whose expression is never null, as on
+  any other column. A tool that reads the types of the database, such as `sqlx` or `reylo`, took it for one that can
+  be null. One that reads `now`, which the database does not compute, has it too, so an `INSERT` has to
+  give it. A table you have works as it is; `ALTER TABLE "<Table>" ALTER COLUMN "<column>" SET NOT NULL` gives it the
+  same declaration in PostgreSQL.
 - The `Date` and `DateTime` of the generated code refuse the year 0000, and `DateTime` an offset of 16
   hours or more. PostgreSQL refuses both. `DateTime` also refuses a time that is outside the years 1 to
   9999 in UTC, such as `9999-12-31T23:59:59-05:00`: a store could write its row and not read it again.

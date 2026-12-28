@@ -101,13 +101,17 @@ fn reads_shared_keys(f: &FnDecl, p: usize, sum: &SumDecl) -> bool {
             | Assigned::Sum { row, .. }
             | Assigned::Switch { row, .. } => *row != at,
             Assigned::SumOf { row, amount, .. } => *row != at && !amount.reads_row(at),
-            Assigned::Derived { expr, .. } => !expr.reads_row(at),
+            Assigned::Derived { expr, fails, .. } => {
+                !expr.reads_row(at) && !fails.as_ref().is_some_and(|e| e.reads_row(at))
+            }
             Assigned::Lit { .. }
             | Assigned::Input { .. }
             | Assigned::EventId { .. }
             | Assigned::MarkId { .. }
+            | Assigned::Local { .. }
             | Assigned::Null => true,
         }),
     });
-    checks && sources && outputs && !f.conditions.iter().any(|c| c.expr.reads_row(at))
+    let locals = !f.locals.iter().any(|l| l.reads_row(at));
+    checks && sources && outputs && locals && !f.conditions.iter().any(|c| c.expr.reads_row(at))
 }
