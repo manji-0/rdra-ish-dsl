@@ -11,6 +11,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::codegen::ir::Obligation;
 use crate::{EmitError, Emitter, View};
 use rdra_ish_core::lifecycle::{Bounds, InvKind, Invariant, ModelRef, Scope, TransitionSystem};
 use rdra_ish_core::model::{
@@ -53,6 +54,76 @@ pub fn unenforced_rules(model: &SemanticModel, dialect: Dialect) -> Vec<(String,
         .into_iter()
         .map(|r| (r.name, r.why))
         .collect()
+}
+
+/// Which of `obligations` the constraints of a schema of `dialect` keep.
+pub fn kept_obligations<'o>(
+    model: &SemanticModel,
+    dialect: Dialect,
+    obligations: &'o [Obligation],
+) -> Vec<&'o str> {
+    let script = Script::new(model, dialect);
+    let schema = script.document();
+    let named: String = statement_lines(&schema)
+        .into_iter()
+        .map(|(head, line)| if line.is_empty() { head } else { line })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let computed = |entity: &str, column: &str| {
+        let (_, entity) = model.entities.iter().find(|(_, e)| e.id == entity)?;
+        let column = entity.columns.iter().find(|c| c.name == column)?;
+        script.computed_by(entity, column, column.derived_expr.as_ref()?)
+    };
+    let kept = |o: &&Obligation| match o.subject.kind {
+        // Every key and every unique set of the model has its constraint or index.
+        "reference" | "unique" | "on-delete" | "on-update" => true,
+        // A constraint of a rule has the rule's name.
+        "check" | "invariant" | "min-children" | "max-children" | "no-overlap" => {
+            named.contains(&ident(&o.name))
+        }
+        "derived" => {
+            let of = o.subject.entity.iter().zip(&o.subject.columns).next();
+            of.is_some_and(|(entity, column)| computed(entity, column).is_some())
+        }
+        _ => false,
+    };
+    let kept = obligations.iter().filter(kept);
+    kept.map(|o| o.name.as_str()).collect()
+}
+
+/// The lines of the schema `export --kind sql` writes that `text`, a schema file, lacks, each with
+/// the first line of its statement. Comments do not count, and neither does an index that keeps no
+/// rule. What `text` has besides is its own.
+pub fn missing_lines(model: &SemanticModel, dialect: Dialect, text: &str) -> Vec<String> {
+    let schema = Script::new(model, dialect).document();
+    let held: BTreeSet<_> = statement_lines(text).into_iter().collect();
+    let mut missing = statement_lines(&schema);
+    missing.retain(|line| !held.contains(line));
+    let shown = missing.into_iter().map(|(head, line)| match line {
+        "" => head.to_string(),
+        line => format!("{head} {line}"),
+    });
+    shown.collect()
+}
+
+/// Each line of `sql` with the first line of its statement, and that line with an empty one.
+fn statement_lines(sql: &str) -> Vec<(&str, &str)> {
+    let mut head = "";
+    let mut lines = Vec::new();
+    for line in sql.lines() {
+        let line = line.split(" /*").next().unwrap_or_default().trim();
+        let line = line.trim_end_matches([',', ';']);
+        if line.is_empty() || line.starts_with("--") || line.starts_with("CREATE INDEX ") {
+            continue;
+        }
+        if ["CREATE ", "ALTER "].iter().any(|w| line.starts_with(w)) {
+            head = line;
+            lines.push((line, ""));
+        } else {
+            lines.push((head, line));
+        }
+    }
+    lines
 }
 
 impl Emitter for SqlEmitter {
