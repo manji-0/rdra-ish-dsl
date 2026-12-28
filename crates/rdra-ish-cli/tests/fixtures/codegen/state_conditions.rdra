@@ -1,0 +1,40 @@
+// The states of a parent row rule a use case out: `Place` names the condition each state breaks.
+business B "B"
+buc Bu "Bu"
+belongs(Bu, B)
+actor A "A"
+entity Shop "Shop" {
+  id: Int @pk @generated(identity)
+  status: Enum(closed, open) @default(closed) @end(closed, open)
+}
+entity Customer "Customer" {
+  id: Int @pk @generated(identity)
+  status: Enum(unverified, active) @default(unverified) @end(unverified, active)
+}
+entity Sale "Sale" {
+  id: Int @pk @generated(identity)
+}
+relate(Sale, Shop, N:1)
+relate(Sale, Customer, N:1)
+usecase AddShop "Add a shop"
+usecase AddCustomer "Add a customer"
+usecase OpenShop "Open"
+usecase Verify "Verify"
+usecase Place "Place"
+contains(Bu, AddShop)
+contains(Bu, AddCustomer)
+contains(Bu, OpenShop)
+contains(Bu, Verify)
+contains(Bu, Place)
+performs(A, Bu)
+creates(AddShop, Shop)
+creates(AddCustomer, Customer)
+transitions(OpenShop, Shop.status, closed -> open)
+transitions(Verify, Customer.status, unverified -> active)
+creates(Place, Sale)
+condition ShopOpen "The shop is open"
+holds(ShopOpen, Shop.status == open)
+applies_to(ShopOpen, Place)
+condition Verified "The customer is verified"
+holds(Verified, Customer.status == active)
+applies_to(Verified, Place)

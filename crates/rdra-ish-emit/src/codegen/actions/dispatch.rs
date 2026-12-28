@@ -83,6 +83,20 @@ pub(super) fn dispatchers(fns: &[FnDecl], domain: &DomainModel) -> Vec<DispatchD
                 choice,
             });
         }
+        let unmet = (first.state_conditions.iter())
+            .map(|c| UnmetDecl {
+                id: c.id.clone(),
+                label: c.label.clone(),
+                site: c.site.clone(),
+                states: (c.fails.iter())
+                    .filter_map(|(r, value)| {
+                        let sum = sum_of(&first.rows[*r].entity)?;
+                        let v = sum.variants.iter().find(|v| v.value.wire == *value)?;
+                        Some((*r, v.value.clone()))
+                    })
+                    .collect(),
+            })
+            .collect();
         // The arguments after the rows: the run marks, then the event.
         let mut marks: Vec<(String, String)> = first
             .marks_in
@@ -100,6 +114,7 @@ pub(super) fn dispatchers(fns: &[FnDecl], domain: &DomainModel) -> Vec<DispatchD
             outcome: format!("{pascal}Outcome"),
             rows,
             inputs,
+            unmet,
             rejects: cases.iter().any(|c| c.rejects),
             cases,
         });

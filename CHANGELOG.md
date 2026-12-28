@@ -44,9 +44,16 @@
   `Bid`, the first bid became the winning one with no `links` line, no second bid could be made, and `verify`
   passed a rule that a listing has at most one bid. A model that relied on it writes
   `links(Place, Listing, Bid).role(top)` ([Relinking](docs/state-derivation.md#actions)).
+- In Rust the `NotEnabled` of the generated code has a field `conditions`, so `NotEnabled { usecase: "Place" }` in
+  a service you write does not compile. Write `NotEnabled::new("Place")`. The field is optional in TypeScript, and
+  empty in Go where a literal names only `UseCase`.
 
 ### Added
 
+- A dispatcher's `NotEnabled` names the conditions that the states of the rows break: `conditions` holds a `Rejected`
+  (`condition`, `label`, `site`) for each. An order from a closed shop and one of an unverified customer were refused
+  alike, with no reason. The kind stays `NotEnabled`, so traces and HTTP statuses do not change
+  ([The dispatchers](docs/codegen.md#transition-functions-dispatchers-and-contracts)).
 - The `rdra-ish-review` skill can have a second agent try to refute the findings that no command
   printed, by running a copy of the model. It does so when the user asks, or when a wrong rule would
   cost money, open access, or expose or lose personal data.

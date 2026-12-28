@@ -229,7 +229,7 @@ impl ShipUseCase for Service {
     fn prepare_ship1(&mut self, order: OrderId) -> Result<Ship1Outcome, ShipError> {
         let out = run_ship1(self.order(order, "Ship")?)?;
         if self.store.marks.contains_key(&("Ship", "Order", order.get())) {
-            return Err(NotEnabled { usecase: "Ship" }.into());
+            return Err(NotEnabled::new("Ship").into());
         }
         Ok(out)
     }
@@ -242,7 +242,7 @@ impl ShipUseCase for Service {
     fn prepare_ship2(&mut self, order_mark: OrderId, shipment_id: ShipmentId) -> Result<Ship2Result, ShipError> {
         let out = ship2(ShipOrderMark1 { id: order_mark }, shipment_id)?;
         if self.store.marks.get(&("Ship", "Order", order_mark.get())) != Some(&1) {
-            return Err(NotEnabled { usecase: "Ship" }.into());
+            return Err(NotEnabled::new("Ship").into());
         }
         Ok(out)
     }
@@ -260,7 +260,7 @@ impl SendUseCase for Service {
         let raised = self.store.ev_shipped.contains(&ev_shipped);
         let out = run_send(Shipment::from_row(row).expect("the store holds valid rows"), ev_shipped)?;
         if !raised {
-            return Err(NotEnabled { usecase: "Send" }.into());
+            return Err(NotEnabled::new("Send").into());
         }
         Ok(out)
     }

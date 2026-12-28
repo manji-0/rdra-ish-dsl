@@ -1474,11 +1474,28 @@ pub struct Switch {
 pub struct NotEnabled {
     /// The use case.
     pub usecase: &'static str,
+    /// The conditions the states of the rows break, as the dispatcher finds them; none where a
+    /// store found a row changed.
+    pub conditions: ::std::vec::Vec<Rejected>,
+}
+
+impl NotEnabled {
+    /// `usecase` does not run from the states of its rows.
+    pub const fn new(usecase: &'static str) -> Self {
+        Self {
+            usecase,
+            conditions: ::std::vec::Vec::new(),
+        }
+    }
 }
 
 impl ::core::fmt::Display for NotEnabled {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        write!(f, "{} does not run from the states of its rows", self.usecase)
+        write!(f, "{} does not run from the states of its rows", self.usecase)?;
+        for unmet in &self.conditions {
+            write!(f, "; {unmet}")?;
+        }
+        ::core::result::Result::Ok(())
     }
 }
 
@@ -2658,7 +2675,7 @@ pub enum ReturnOutcome {
 pub fn run_return(r#match: Match) -> ::core::result::Result<ReturnOutcome, ReturnError> {
     match (r#match,) {
         (Match::New(r#match),) => r#return(r#match).map(ReturnOutcome::Ran),
-        _ => ::core::result::Result::Err(ReturnError::NotEnabled(NotEnabled { usecase: "Return" })),
+        _ => ::core::result::Result::Err(ReturnError::NotEnabled(NotEnabled::new("Return"))),
     }
 }
 
@@ -2678,7 +2695,7 @@ pub enum DeleteOutcome {
 pub fn run_delete(r#match: Match, switch: Switch) -> ::core::result::Result<DeleteOutcome, DeleteError> {
     match (r#match,) {
         (Match::Return(r#match),) => delete(r#match, switch).map(DeleteOutcome::Ran),
-        _ => ::core::result::Result::Err(DeleteError::NotEnabled(NotEnabled { usecase: "Delete" })),
+        _ => ::core::result::Result::Err(DeleteError::NotEnabled(NotEnabled::new("Delete"))),
     }
 }
 
@@ -2698,7 +2715,7 @@ pub enum SuperOutcome {
 pub fn run_super(r#match: Match) -> ::core::result::Result<SuperOutcome, SuperError> {
     match (r#match,) {
         (Match::Self_(r#match),) => super_(r#match).map(SuperOutcome::Ran),
-        _ => ::core::result::Result::Err(SuperError::NotEnabled(NotEnabled { usecase: "Super" })),
+        _ => ::core::result::Result::Err(SuperError::NotEnabled(NotEnabled::new("Super"))),
     }
 }
 
@@ -2718,7 +2735,7 @@ pub enum CrateOutcome {
 pub fn run_crate(r#match: Match) -> ::core::result::Result<CrateOutcome, CrateError> {
     match (r#match,) {
         (Match::Super(r#match),) => crate_(r#match).map(CrateOutcome::Ran),
-        _ => ::core::result::Result::Err(CrateError::NotEnabled(NotEnabled { usecase: "Crate" })),
+        _ => ::core::result::Result::Err(CrateError::NotEnabled(NotEnabled::new("Crate"))),
     }
 }
 
@@ -2738,7 +2755,7 @@ pub enum DefaultOutcome {
 pub fn run_default(r#match: Match) -> ::core::result::Result<DefaultOutcome, DefaultError> {
     match (r#match,) {
         (Match::Crate(r#match),) => default(r#match).map(DefaultOutcome::Ran),
-        _ => ::core::result::Result::Err(DefaultError::NotEnabled(NotEnabled { usecase: "Default" })),
+        _ => ::core::result::Result::Err(DefaultError::NotEnabled(NotEnabled::new("Default"))),
     }
 }
 
@@ -2758,7 +2775,7 @@ pub enum TypeOutcome {
 pub fn run_type(func: Func) -> ::core::result::Result<TypeOutcome, TypeError> {
     match (func,) {
         (Func::New(func),) => r#type(func).map(TypeOutcome::Ran),
-        _ => ::core::result::Result::Err(TypeError::NotEnabled(NotEnabled { usecase: "Type" })),
+        _ => ::core::result::Result::Err(TypeError::NotEnabled(NotEnabled::new("Type"))),
     }
 }
 
@@ -2778,7 +2795,7 @@ pub enum ClassOutcome {
 pub fn run_class(func: Func) -> ::core::result::Result<ClassOutcome, ClassError> {
     match (func,) {
         (Func::Return(func),) => class(func).map(ClassOutcome::Ran),
-        _ => ::core::result::Result::Err(ClassError::NotEnabled(NotEnabled { usecase: "Class" })),
+        _ => ::core::result::Result::Err(ClassError::NotEnabled(NotEnabled::new("Class"))),
     }
 }
 
@@ -3268,7 +3285,7 @@ where
     let writes = writes.into_writes();
     let usecase = writes.usecase;
     let store_failed = |e: S::Error| CommitFailed::StoreFailed(StoreFailed::new(usecase, e));
-    let not_enabled = NotEnabled { usecase };
+    let not_enabled = NotEnabled::new(usecase);
     for write in writes.rows {
         if !store.write_row(write).map_err(store_failed)? {
             return ::core::result::Result::Err(CommitFailed::NotEnabled(not_enabled));

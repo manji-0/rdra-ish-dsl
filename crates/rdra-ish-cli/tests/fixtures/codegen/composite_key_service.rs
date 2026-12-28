@@ -250,7 +250,7 @@ impl GreetUseCase for Service {
     fn prepare_greet(&mut self, enrollment: EnrollmentId, event: EvEnrolled, text: String) -> Result<GreetOutcome, GreetError> {
         let raised = self.store.enrolled.contains(&event);
         let out = run_greet(self.enrollment(enrollment, "Greet")?, event, text)?;
-        if raised { Ok(out) } else { Err(NotEnabled { usecase: "Greet" }.into()) }
+        if raised { Ok(out) } else { Err(NotEnabled::new("Greet").into()) }
     }
 
     fn commit_greet(&mut self, write: GreetOutcome) -> Result<(), GreetError> {
@@ -262,7 +262,7 @@ impl ArchiveUseCase for Service {
     fn prepare_archive(&mut self, enrollment: EnrollmentId, event: EvDropped) -> Result<ArchiveOutcome, ArchiveError> {
         let raised = self.store.dropped.contains(&event);
         let out = run_archive(self.enrollment(enrollment, "Archive")?, event)?;
-        if raised { Ok(out) } else { Err(NotEnabled { usecase: "Archive" }.into()) }
+        if raised { Ok(out) } else { Err(NotEnabled::new("Archive").into()) }
     }
 
     fn commit_archive(&mut self, write: ArchiveOutcome) -> Result<(), ArchiveError> {
@@ -274,7 +274,7 @@ impl CertifyUseCase for Service {
     fn prepare_certify1(&mut self, enrollment: EnrollmentId) -> Result<Certify1Outcome, CertifyError> {
         let running = self.store.certifying.contains_key(&enrollment);
         let out = run_certify1(self.enrollment(enrollment, "Certify")?)?;
-        if running { Err(NotEnabled { usecase: "Certify" }.into()) } else { Ok(out) }
+        if running { Err(NotEnabled::new("Certify").into()) } else { Ok(out) }
     }
 
     fn commit_certify1(&mut self, write: Certify1Outcome) -> Result<(), CertifyError> {
@@ -284,7 +284,7 @@ impl CertifyUseCase for Service {
     fn prepare_certify2(&mut self, enrollment: EnrollmentId, id: CertificateId) -> Result<Certify2Result, CertifyError> {
         let step = self.store.certifying.get(&enrollment).copied();
         let out = certify2(CertifyEnrollmentMark1 { id: enrollment }, id)?;
-        if step == Some(1) { Ok(out) } else { Err(NotEnabled { usecase: "Certify" }.into()) }
+        if step == Some(1) { Ok(out) } else { Err(NotEnabled::new("Certify").into()) }
     }
 
     fn commit_certify2(&mut self, write: Certify2Result) -> Result<(), CertifyError> {

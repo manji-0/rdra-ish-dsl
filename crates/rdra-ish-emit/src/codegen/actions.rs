@@ -21,7 +21,8 @@ use rdra_ish_core::SemanticModel;
 use super::ir::{
     Adapt, Amount, ArgCheck, Assigned, CmpOp, CondGuard, DispatchCase, DispatchDecl, DomainModel,
     EnumValue, EventDecl, Expr, Field, FieldType, FnDecl, FnInput, InputType, Lit, Operand,
-    OutKind, RecordDecl, RowOut, RowParam, Scalar, Skipped, SumDecl, TimeOperand, VariantDecl,
+    OutKind, RecordDecl, RowOut, RowParam, Scalar, Skipped, SumDecl, TimeOperand, UnmetDecl,
+    VariantDecl,
 };
 use super::{snake, type_ident, CodegenError, Lang, Names};
 
@@ -37,7 +38,7 @@ mod values;
 
 use dispatch::dispatchers;
 pub(super) use guards::reads_a_mark;
-use guards::{arm_conditions, fold_next, reads_only_created, NextRead};
+use guards::{arm_conditions, fold_next, reads_only_created, NextRead, TagState};
 use input_names::InputNames;
 use lower::{function, ActionCx, ColumnArms, TagArms};
 pub(super) use pred::expr;
