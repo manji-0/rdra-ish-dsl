@@ -1257,8 +1257,8 @@ holds one value in every row.
   each new row is issued one. `verify` takes both as unique
   ([Unique column sets](./state-derivation.md#unique-column-sets)), and the traces of
   `codegen --conformance` call the use case again with a taken key.
-- To offer some values of a variation, list them, one `chooses(UC, E.col, value)` each; to offer one only in
-  some states, guard it with `.when` (below).
+- To offer some values of a variation, list them, one `chooses(UC, E.col, value)` each, and the
+  generated function refuses the others (`Choice_<E>_<col>`); to offer one only in some states, guard it with `.when` (below).
 
 | Diagnostic | When |
 |---|---|
