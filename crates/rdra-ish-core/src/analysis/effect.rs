@@ -207,6 +207,7 @@ pub(crate) fn resolve_copy(
         QualifiedModelColumnRef {
             entity: source_entity,
             column: source.column.clone(),
+            given: false,
         },
     )))
 }
@@ -280,6 +281,7 @@ pub(crate) fn resolve_offset(
         Ok(QualifiedModelColumnRef {
             entity: source,
             column: q.column.clone(),
+            given: false,
         })
     };
     let value = match &offset.amount {

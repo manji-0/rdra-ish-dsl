@@ -7,7 +7,19 @@ use crate::lifecycle::diag::StateDiag;
 use crate::lifecycle::types::{At, CmpOp, Pred, Site, Term, VarId, VarKind};
 use crate::lifecycle::types::{Domain, Value};
 use crate::lifecycle::EntId;
-use crate::model::{CrossCmpRhs, CrossEntityCondition, EntityKey, FkId, Join, RowMark};
+use crate::model::{
+    CrossCmpRhs, CrossEntityCondition, EntityKey, FkId, Join, QualifiedModelColumnRef, RowMark,
+};
+
+/// Where an atom reads `column`: the row `binding` gives its entity, and for `given(E.col)`
+/// that row as the action leaves it, which holds the value the caller gave.
+fn column_at(binding: &Binding, column: &QualifiedModelColumnRef) -> Option<At> {
+    let at = at_of(binding, column.entity)?;
+    Some(match at {
+        At::Param(p) if column.given => At::Next(p),
+        at => at,
+    })
+}
 
 impl Builder<'_> {
     /// `E.in_run(UC)`, `E.in_run(UC, k)`, or `E.raised(Ev)` on the row at `at`: its run mark
@@ -83,7 +95,7 @@ impl Builder<'_> {
     ) -> Pred {
         match cond {
             CrossEntityCondition::Equals { column, value } => {
-                let Some(at) = at_of(binding, column.entity) else {
+                let Some(at) = column_at(binding, column) else {
                     return Pred::False;
                 };
                 self.eq_atom(column.entity, at, &column.column, value, site)
@@ -101,13 +113,12 @@ impl Builder<'_> {
             }
             CrossEntityCondition::Comparison(prop) => {
                 let what = format!(
-                    "{}.{} {} {}",
-                    self.model.entities[prop.lhs.entity].id,
-                    prop.lhs.column,
+                    "{} {} {}",
+                    prop.lhs.display(self.model),
                     prop.op.as_str(),
                     cross_rhs_display(self.model, &prop.rhs)
                 );
-                let Some(lat) = at_of(binding, prop.lhs.entity) else {
+                let Some(lat) = column_at(binding, &prop.lhs) else {
                     return Pred::False;
                 };
                 if let CrossCmpRhs::Values(values) = &prop.rhs {
@@ -122,7 +133,7 @@ impl Builder<'_> {
                         self.value_atom(prop.lhs.entity, lat, &prop.lhs.column, op, v, site)
                     }
                     CrossCmpRhs::Column(rc) => {
-                        let Some(rat) = at_of(binding, rc.entity) else {
+                        let Some(rat) = column_at(binding, rc) else {
                             return Pred::False;
                         };
                         let lhs = (prop.lhs.entity, prop.lhs.column.as_str(), lat);

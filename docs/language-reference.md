@@ -1233,6 +1233,9 @@ updates(UpdateProfile, PersonalInfo)
 chooses(UpdateProfile, PersonalInfo.phone)
 ```
 
+To limit what the caller may give, compare it in a condition as
+[`given(Entity.column)`](#the-value-a-caller-gives-given).
+
 A created row is the same: a `Bool` column with no `@default` is false and a `@null` column
 null until some use case writes it. `codegen` warns of a column that none writes, since it
 holds one value in every row.
@@ -1286,7 +1289,7 @@ chooses(DraftResponse, OfficeAction.amendment, limited)
   `ChoosesMixedForms`.
 - A guarded value is a choice only while its guard holds, read as an arm's guard is
   ([Guard one arm](#guard-one-arm-when)): on the state the use case starts from (a guard on the
-  chosen column sees the old value), and on a created row after the step. Among enabled values
+  chosen column sees the old value, unless it writes `given(..)`), and on a created row after the step. Among enabled values
   the choice is free.
 - No enabled value, no run. A value listed twice is enabled by either line (an unguarded line
   lifts the guard).
@@ -1414,6 +1417,41 @@ condition Free "予約のない席"
 holds(Free, Seat).none(Reservation.status == held)
 applies_to(Free, Reserve)
 ```
+
+#### The value a caller gives: `given`
+
+A condition reads a row that the use case updates as it was before the step. `given(Entity.column)`
+in a comparison of `holds` is the value the caller gives the column in this call:
+
+```rdra
+entity Listing "Listing" { id: Int @pk  price: Int @default(0)  most: Int @default(5) }
+usecase RaisePrice "Raise the price"
+chooses(RaisePrice, Listing.price)
+
+condition Higher "Above the present price, up to the most it may be"
+holds(Higher, given(Listing.price) > Listing.price, given(Listing.price) <= Listing.most)
+applies_to(Higher, RaisePrice)
+```
+
+- It stands on either side of a comparison, with every operator, and the other side may be a
+  column of the row or of another entity the body reads, a value, a list, `null` or `now`.
+- `check`, `verify`, TLA+ and z3 let the caller give only such values. A generated function returns
+  `Rejected` for any other.
+- Each use case the condition guards takes the value: it `chooses` the column, or creates the row.
+  On a created row `given(E.col)` and `E.col` are one value, since a condition reads that row as the
+  step leaves it.
+- As the `.when(Cond)` of a `transitions` arm, a `sets` or a `chooses` value, it picks the arm or the
+  value by what the caller gives: `transitions(Settle, Lot.status, open -> sold).when(Enough)`.
+- A rule reads rows, not calls, so `forbidden`, `invariant`, `required`, a `property` and a `@check`
+  take no `given(..)`, and neither does a `.has(..)`, `.none(..)` or count.
+- `given` is no reserved word: a column may still have the name.
+
+| Diagnostic | When |
+|---|---|
+| `GivenNotTaken` | A use case the condition guards neither `chooses` the column nor creates the row. |
+| `RuleWhenConditionScope` | A rule's `.when(Cond)` names a condition that reads `given(..)`. |
+| `UnsupportedComparison` | A use case of several transactions checks the condition in one that does not write the row; apply it to the API of the one that does. |
+| a syntax error | `given(..)` outside a comparison of `holds`. |
 
 **Quantified bodies.** A body may end in `.has(Related.col == v)` or `.none(Related.col == v)`:
 some, or no, related row matches. A bare entity, `.has(Related)` / `.none(Related)`, reads only

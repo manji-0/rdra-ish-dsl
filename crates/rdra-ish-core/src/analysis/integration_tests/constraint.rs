@@ -34,6 +34,7 @@ fn add_condition_entities_to_scope_adds_equals_and_comparison_entities_once() {
             column: QualifiedModelColumnRef {
                 entity: order,
                 column: "status".to_string(),
+                given: false,
             },
             value: EffectValue::EnumVariant("closed".to_string()),
         },
@@ -41,17 +42,20 @@ fn add_condition_entities_to_scope_adds_equals_and_comparison_entities_once() {
             lhs: QualifiedModelColumnRef {
                 entity: payment,
                 column: "amount".to_string(),
+                given: false,
             },
             op: CmpOpModel::Gt,
             rhs: CrossCmpRhs::Column(QualifiedModelColumnRef {
                 entity: invoice,
                 column: "amount".to_string(),
+                given: false,
             }),
         }),
         CrossEntityCondition::Comparison(CrossComparisonProp {
             lhs: QualifiedModelColumnRef {
                 entity: order,
                 column: "amount".to_string(),
+                given: false,
             },
             op: CmpOpModel::Ge,
             rhs: CrossCmpRhs::IntLit(1),
