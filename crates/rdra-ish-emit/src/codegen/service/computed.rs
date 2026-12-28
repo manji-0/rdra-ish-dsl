@@ -23,7 +23,7 @@ pub(super) const NULL: &str = "~";
 /// Puts into `row`, one text per column, the value of every column a database computes. `None`
 /// where a column does not hold its value: it has too many digits before the point, or after it
 /// where the column declares no scale.
-pub(super) fn compute(
+pub(in crate::codegen) fn compute(
     domain: &DomainModel,
     columns: &[Field],
     mut row: Vec<String>,

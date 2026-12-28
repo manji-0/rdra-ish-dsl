@@ -5,7 +5,7 @@
 
 use std::collections::BTreeSet;
 
-mod computed;
+pub(super) mod computed;
 pub(super) mod go;
 pub(super) mod reads_check;
 pub(super) mod rust;
