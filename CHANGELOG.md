@@ -247,6 +247,13 @@
 
 ### Fixed
 
+- `codegen` prints a function for a use case that copies a value from a row it creates, such as a bid
+  that sets the price of its listing (`sets(PlaceBid, Listing.price == Bid.amount)`), and for one whose
+  `chooses` lines offer some of a column's values. It left both to the service.
+- A generated function takes only the values that `chooses(UC, E.column, value)` lines list, also on a
+  column no rule reads, and returns `Rejected` (`Choice_<E>_<column>`) for others. It took every value of
+  the type there. Where one value is listed the function writes it and has no parameter for it: drop the
+  argument where your code gives it.
 - `codegen` prints the function of a use case that links a key which a rule keeps null in the state it leaves, such as
   `forbidden(Loan, status == applied, approver_id == present)`. It left the use case out with "a key on a column
   with no field".

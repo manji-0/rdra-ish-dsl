@@ -313,6 +313,7 @@ pub(super) fn port(
                         marks: input.marks.clone(),
                         clock,
                         limit: input.limit.clone(),
+                        listed: input.listed.clone(),
                     }),
                 }
             }
@@ -1737,7 +1738,12 @@ impl<'a> Cx<'a> {
                         self.id(e, slot)
                     });
                 }
-                return Some(self.concrete(e, slot, target, input.nullable, post));
+                let value = self.concrete(e, slot, target, input.nullable, post);
+                // The state holds no value of a column no rule reads: any the caller may pass.
+                return Some(match input.listed.first() {
+                    Some(listed) if !input.listed.contains(&value) => listed.clone(),
+                    _ => value,
+                });
             }
         }
         None
@@ -2489,10 +2495,10 @@ impl<'a> Cx<'a> {
     }
 
     /// The calls that give a value the function refuses with `Rejected`: one just outside each
-    /// end of a column's limit, and, where the caller gives the amount of a sum
-    /// (`sets(UC, E.col == E.col - New.amount)`), one more than the row holds, or than its
-    /// ceiling leaves. The model picks both, so it counts the
-    /// call as one that runs. Some per action still in `methods`; an action
+    /// end of a column's limit, one that the use case's `chooses` lines leave out, and, where the
+    /// caller gives the amount of a sum (`sets(UC, E.col == E.col - New.amount)`), one more than
+    /// the row holds, or than its ceiling leaves. The model picks them all, so it counts the call
+    /// as one that runs. Some per action still in `methods`; an action
     /// tried here leaves it, and so does one that has none to try in any state.
     fn value_misses(&self, methods: &mut Vec<&PortMethod>, state: &StateSlice) -> Vec<Refused> {
         let ts = self.ts;
@@ -2505,8 +2511,11 @@ impl<'a> Cx<'a> {
                 .filter(|f| f.action == m.action)
                 .collect();
             let given = |f: &FnDecl| {
-                (f.conditions.iter())
-                    .any(|c| given_amount(&c.expr).is_some() || given_value(&c.expr).is_some())
+                (f.conditions.iter()).any(|c| {
+                    given_amount(&c.expr).is_some()
+                        || given_value(&c.expr).is_some()
+                        || listed_input(&c.expr).is_some()
+                })
             };
             if !fns.iter().any(|f| given(f))
                 || (fns.iter()).any(|f| !f.marks_in.is_empty() || f.event_in.is_some())
@@ -2587,8 +2596,8 @@ impl<'a> Cx<'a> {
     }
 
     /// The calls of `f` at `params` that give one input a value just outside the limit of a
-    /// column it is written to, and every other one a value no condition refuses. `args` are
-    /// [`Self::refused_args`].
+    /// column it is written to, or one the use case's `chooses` lines do not list, and every other
+    /// one a value no condition refuses. `args` are [`Self::refused_args`].
     fn limit_misses(
         &self,
         m: &PortMethod,
@@ -2604,7 +2613,8 @@ impl<'a> Cx<'a> {
                 (input == i).then_some((ty, &column.limit, &c.id))
             })
         };
-        if (0..f.inputs.len()).all(|i| limited(i).next().is_none()) {
+        let listed = f.inputs.iter().any(|i| !i.listed.is_empty());
+        if !listed && (0..f.inputs.len()).all(|i| limited(i).next().is_none()) {
             return Vec::new();
         }
         let Some(passing) = self.passing_inputs(f, action, params, state) else {
@@ -2630,6 +2640,26 @@ impl<'a> Cx<'a> {
                 let all = input.limit.as_ref();
                 let limit = all.map_or_else(|| limit.clone(), |all| limit.within(all));
                 tried.extend(limit.misses(&FieldType::Scalar(ty)));
+            }
+            if let (false, InputType::Value(FieldType::Enum(name))) =
+                (input.listed.is_empty(), &input.ty)
+            {
+                let declared = self.domain.enums.iter().find(|e| e.name == *name);
+                let values = declared.into_iter().flat_map(|e| &e.values);
+                let other = values.map(|v| &v.wire).find(|v| !input.listed.contains(v));
+                out.extend(other.map(|other| {
+                    let mut args = args.clone();
+                    args[at] = other.clone();
+                    Refused {
+                        kind: "Rejected",
+                        conditions: (f.conditions.iter())
+                            .filter(|c| listed_input(&c.expr) == Some(i))
+                            .map(|c| c.id.clone())
+                            .collect(),
+                        action: m.action.clone(),
+                        args,
+                    }
+                }));
             }
             for value in tried {
                 let conditions = limited(i)
@@ -3021,6 +3051,18 @@ fn given_value(expr: &Expr) -> Option<(usize, Scalar, &super::limit::ColumnLimit
     }
 }
 
+/// The input the condition `expr` holds to the values its use case lists
+/// (`ActionCx::choice_conditions`).
+fn listed_input(expr: &Expr) -> Option<usize> {
+    let Expr::Or(values) = expr else { return None };
+    let of = |e: &Expr| match e {
+        Expr::InputEnumEq { input, .. } => Some(*input),
+        _ => None,
+    };
+    let input = of(values.first()?)?;
+    (values.iter().all(|e| of(e) == Some(input))).then_some(input)
+}
+
 /// The sum of the condition `expr` whose amount the caller gives.
 fn given_amount(expr: &Expr) -> Option<GivenAmount<'_>> {
     match expr {
@@ -3102,6 +3144,8 @@ fn default_input(domain: &DomainModel, input: &PortInput) -> String {
     }
     if input.nullable {
         "~".to_string()
+    } else if let Some(listed) = input.listed.first() {
+        listed.clone()
     } else {
         fit(&input.limit, &input.ty, default_value(domain, &input.ty), 0)
     }
