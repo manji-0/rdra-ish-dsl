@@ -21,6 +21,10 @@ use super::{Reduction, Step};
 
 /// The class moves from `s`: the last action, its params, and the successor.
 fn moves_from(r: &Reduction, ts: &TransitionSystem, s: &StateSlice) -> Vec<Step> {
+    // The one class of an unobserved S has no moves (`Classes::unobserved`).
+    if r.obs.is_empty() {
+        return Vec::new();
+    }
     let class = *r
         .class_of
         .get(key(r, ts, s).as_slice())

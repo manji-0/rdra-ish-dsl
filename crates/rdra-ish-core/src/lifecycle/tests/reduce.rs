@@ -1172,12 +1172,12 @@ applies_to(Done, Discard)
 {USE}
 "#;
 
-/// A sub-lifecycle that nothing observes is one class, which holds one value of its inputs. A
-/// cone whose inputs change (`Flip`), or start at several values (`kind`), once panicked at the
-/// first state with another value; it is split again without inputs and decides what the cone
-/// decides.
+/// A sub-lifecycle that nothing observes is one class under any value of its inputs. A cone
+/// whose inputs change (`Flip`), or start at several values (`kind`), once panicked at the first
+/// state with another value than the class's representative. It reduces, decides what the cone
+/// decides, and each path of it lifts to one of the cone.
 #[test]
-fn an_unobserved_sub_lifecycle_whose_inputs_vary_is_split_without_them() {
+fn an_unobserved_sub_lifecycle_is_one_class_under_any_inputs() {
     let flips = (
         "st: Enum(x, y) @default(x)",
         "usecase Flip \"反転\"\ntransitions(Flip, Step.st, x -> y)",
@@ -1193,19 +1193,35 @@ fn an_unobserved_sub_lifecycle_whose_inputs_vary_is_split_without_them() {
         let ts = TransitionSystem::build(&model_from(&src), Bounds::VERIFY, &Scope::ALL).ts;
         let targets = ts.targets();
         let caps = Caps::for_instances(2);
-        let mut left_out = 0;
-        for &target in &targets {
-            let (sys, seeds) = ts.cone_system(&ts.target_cone(target), [ts.target_seed(target)]);
-            let split = sys.split_with(&seeds, true);
-            left_out += usize::from(split.obs.is_empty() && !split.inputs.is_empty());
-        }
-        assert!(
-            left_out > 0,
-            "{step}: no cone has an unobserved S with inputs"
-        );
         let plain = ts.explore_targets(&targets, caps);
         let reduced = ts.explore_targets_reduced(&targets, caps);
         assert_eq!(diag_names(&plain), diag_names(&reduced), "{step}");
+        let mut seen = 0;
+        for &target in &targets {
+            let cone = reduced.cone_of(target);
+            let Some(red) = cone.run.system.reduction() else {
+                continue;
+            };
+            if !red.obs().is_empty() || red.inputs().is_empty() {
+                continue;
+            }
+            assert_eq!(red.classes(), 1);
+            // The engine decides the cone without a run, whose paths the lift is held to.
+            let run = cone.run.system.clone().run(caps);
+            let inputs: BTreeSet<Vec<u8>> = (run.states.iter())
+                .map(|s| red.input_bytes(&run.system, &s))
+                .collect();
+            let unreduced = ts.restrict_to(&cone.cone.vars, &cone.cone.keep);
+            for at in 0..run.states.len() as u32 {
+                let (start, steps) = lifted_path(&run, at);
+                assert_real_path(&unreduced, &start, &steps);
+            }
+            seen += usize::from(inputs.len() > 1);
+        }
+        assert!(
+            seen > 0,
+            "{step}: no cone has an unobserved S whose inputs vary"
+        );
     }
 }
 

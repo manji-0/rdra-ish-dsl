@@ -96,6 +96,9 @@ impl TransitionSystem {
                 steps.iter().map(|s| vec![s.clone()]).collect(),
             ));
         };
+        if !r.observed() {
+            return self.lift_unobserved(start, steps);
+        }
         let ext = Extended::rebuild_checked(self, r).ok_or(ReplayError::Rebuilt)?;
         let mut sub = ext.system.clone();
         sub.reduction = r.inner.clone();
@@ -199,6 +202,30 @@ impl TransitionSystem {
         // The lifted start is an initial state of the unreduced cone, in every build.
         crate::lifecycle::vouch::lifted_start(self, &mut out_start)?;
         Ok((out_start, out))
+    }
+}
+
+impl TransitionSystem {
+    /// `lift` where nothing observes S. The path holds T steps alone, and S keeps the part it
+    /// starts with, one an initial state holds: it is a path of the unreduced cone as it is.
+    fn lift_unobserved(
+        &self,
+        start: &State,
+        steps: &[Step],
+    ) -> Result<(State, Vec<Vec<Step>>), ReplayError> {
+        let mut cur = start;
+        for (k, step) in steps.iter().enumerate() {
+            if !self.plain_moves(cur).contains(step) {
+                return Err(ReplayError::NoMove {
+                    state: k + 2,
+                    action: step.0,
+                });
+            }
+            cur = &step.2;
+        }
+        let mut start = start.clone();
+        crate::lifecycle::vouch::lifted_start(self, &mut start)?;
+        Ok((start, steps.iter().map(|s| vec![s.clone()]).collect()))
     }
 }
 

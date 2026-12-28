@@ -95,10 +95,6 @@ enum Unreduced {
     /// The printed tables would pass `TLA_CELL_BUDGET` under a split that had inputs, so the
     /// split without them is worth a try.
     OverBudgetWithInputs,
-    /// Nothing reads S, and its inputs take more than one value (`Extended::inputs_vary`). S
-    /// would be one class (`Classes::unobserved`), whose representative holds one value of
-    /// them, so no state with another has a class. The split without inputs is worth a try.
-    UnobservedWithInputs,
     /// Nothing reduces.
     Nothing,
     /// S has no classes because the symbolic engine stopped at its work budget on it.
@@ -288,10 +284,16 @@ impl Reduction {
         self.steady[act.index()]
     }
 
-    /// Whether a T step can move the class: S has raw inputs or input bits. Without either,
-    /// every T step leaves the class where it is.
-    pub(crate) fn rises(&self) -> bool {
-        !self.inputs.is_empty() || !self.bits.is_empty()
+    /// Whether a T step or a check reads S. Where none does, S is one class whatever its inputs
+    /// hold (`Classes::unobserved`), and its cells never change.
+    fn observed(&self) -> bool {
+        !self.obs.is_empty()
+    }
+
+    /// Whether a T step can move the class: S is observed and has raw inputs or input bits.
+    /// Otherwise every T step leaves the class where it is.
+    pub fn rises(&self) -> bool {
+        self.observed() && (!self.inputs.is_empty() || !self.bits.is_empty())
     }
 
     /// The cells of a state its class depends on (`key`): those of S and the raw inputs, and
@@ -439,6 +441,12 @@ impl Reduction {
 
     /// `class`, with the key built in `key`, which keeps its allocation.
     fn class_into(&self, ts: &TransitionSystem, s: &StateSlice, key: &mut Vec<u8>) -> Option<u32> {
+        if !self.observed() {
+            // The one class holds the representative's S part under any inputs.
+            let held =
+                |&(at, i, w): &(usize, usize, usize)| s.0[at..at + w] == self.reps[0][i..i + w];
+            return self.runs.s.iter().all(held).then_some(0);
+        }
         self.key_into(ts, s, key);
         self.class_of.get(key.as_slice()).copied()
     }
@@ -830,10 +838,7 @@ impl TransitionSystem {
         }
         let mut clean = true;
         let mut out = self.reduced_with(seeds, caps, true, cache, &mut clean, over_cells);
-        if matches!(
-            out,
-            Err(Unreduced::OverBudgetWithInputs | Unreduced::UnobservedWithInputs)
-        ) {
+        if matches!(out, Err(Unreduced::OverBudgetWithInputs)) {
             out = self.reduced_with(seeds, caps, false, cache, &mut clean, over_cells);
         }
         match out {
@@ -917,9 +922,6 @@ impl TransitionSystem {
             return Err(Unreduced::Nothing);
         }
         let ext = Extended::of(self, &split);
-        if split.obs.is_empty() && ext.inputs_vary() {
-            return Err(Unreduced::UnobservedWithInputs);
-        }
         let stub_params = ext.stubs.shape;
         // Claim A8: a param on a stub that needs a present row never binds, so its action
         // never runs in the extended sub-lifecycle though it runs in the cone. No quotient is

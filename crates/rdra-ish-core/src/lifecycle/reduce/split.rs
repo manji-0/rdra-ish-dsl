@@ -14,7 +14,7 @@ pub(in crate::lifecycle) struct Split {
     pub(in crate::lifecycle) s: VarSet,
     pub(super) t_actions: BTreeSet<ActId>,
     pub(in crate::lifecycle) s_actions: BTreeSet<ActId>,
-    pub(in crate::lifecycle) obs: VarSet,
+    pub(super) obs: VarSet,
     /// T vars the S actions read raw (#112), each monotone, with the existence of each one's
     /// entity: the raw inputs of S.
     pub(in crate::lifecycle) inputs: VarSet,
