@@ -257,8 +257,9 @@ fn reduction(ts: &TransitionSystem, names: &TlaNames, out: &mut String) {
             cells.join(", ")
         ));
     }
+    // The refinement module reads the bits with or without a `Rise` table (`refine.rs`).
+    bits(ts, names, out);
     if let Some(rise) = names.rise_table() {
-        bits(ts, names, out);
         let inputs: Vec<String> = r
             .inputs()
             .iter()
@@ -712,9 +713,11 @@ fn action(ts: &TransitionSystem, names: &TlaNames, id: ActId, latches: &[Latch],
     let (assigns, written) = effects(ts, names, a);
     conj.extend(assigns);
     // A step that writes no input of the sub-lifecycle and nothing a bit reads leaves the
-    // class alone: it gets `UNCHANGED`, not the `Rise` lookup, whose bits TLC would evaluate
+    // class alone, as every step does where nothing observes the sub-lifecycle: it gets `UNCHANGED`, not the `Rise` lookup, whose bits TLC would evaluate
     // before and after every such step.
-    let rises = ts.reduction().is_some_and(|r| !r.is_steady(id));
+    let rises = ts
+        .reduction()
+        .is_some_and(|r| r.rises() && !r.is_steady(id));
     conj.extend(unchanged(&tuple_items(
         ts,
         names,

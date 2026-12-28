@@ -284,10 +284,16 @@ impl Reduction {
         self.steady[act.index()]
     }
 
-    /// Whether a T step can move the class: S has raw inputs or input bits. Without either,
-    /// every T step leaves the class where it is.
-    pub(crate) fn rises(&self) -> bool {
-        !self.inputs.is_empty() || !self.bits.is_empty()
+    /// Whether a T step or a check reads S. Where none does, S is one class whatever its inputs
+    /// hold (`Classes::unobserved`), and its cells never change.
+    fn observed(&self) -> bool {
+        !self.obs.is_empty()
+    }
+
+    /// Whether a T step can move the class: S is observed and has raw inputs or input bits.
+    /// Otherwise every T step leaves the class where it is.
+    pub fn rises(&self) -> bool {
+        self.observed() && (!self.inputs.is_empty() || !self.bits.is_empty())
     }
 
     /// The cells of a state its class depends on (`key`): those of S and the raw inputs, and
@@ -435,6 +441,12 @@ impl Reduction {
 
     /// `class`, with the key built in `key`, which keeps its allocation.
     fn class_into(&self, ts: &TransitionSystem, s: &StateSlice, key: &mut Vec<u8>) -> Option<u32> {
+        if !self.observed() {
+            // The one class holds the representative's S part under any inputs.
+            let held =
+                |&(at, i, w): &(usize, usize, usize)| s.0[at..at + w] == self.reps[0][i..i + w];
+            return self.runs.s.iter().all(held).then_some(0);
+        }
         self.key_into(ts, s, key);
         self.class_of.get(key.as_slice()).copied()
     }
