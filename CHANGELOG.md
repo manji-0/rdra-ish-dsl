@@ -39,9 +39,16 @@
 - The `Date` and `DateTime` of the generated code refuse the year 0000, and `DateTime` an offset of 16
   hours or more. PostgreSQL refuses both. `DateTime` also refuses a time that is outside the years 1 to
   9999 in UTC, such as `9999-12-31T23:59:59-05:00`: a store could write its row and not read it again.
+- In Rust the `NotEnabled` of the generated code has a field `conditions`, so `NotEnabled { usecase: "Place" }` in
+  a service you write does not compile. Write `NotEnabled::new("Place")`. The field is optional in TypeScript, and
+  empty in Go where a literal names only `UseCase`.
 
 ### Added
 
+- A dispatcher's `NotEnabled` names the conditions that the states of the rows break: `conditions` holds a `Rejected`
+  (`condition`, `label`, `site`) for each. An order from a closed shop and one of an unverified customer were refused
+  alike, with no reason. The kind stays `NotEnabled`, so traces and HTTP statuses do not change
+  ([The dispatchers](docs/codegen.md#transition-functions-dispatchers-and-contracts)).
 - The `rdra-ish-review` skill can have a second agent try to refute the findings that no command
   printed, by running a copy of the model. It does so when the user asks, or when a wrong rule would
   cost money, open access, or expose or lose personal data.

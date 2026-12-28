@@ -349,7 +349,7 @@ fn print_model(
         ));
     }
     // any
-    out.push_str("    /// A refusal the model makes that its functions do not give: any kind.\n    fn pbt_any(&mut self, usecase: &'static str) -> NotEnabled {\n        self.kind = ::core::option::Option::Some(\"-\");\n        NotEnabled { usecase }\n    }\n\n");
+    out.push_str("    /// A refusal the model makes that its functions do not give: any kind.\n    fn pbt_any(&mut self, usecase: &'static str) -> NotEnabled {\n        self.kind = ::core::option::Option::Some(\"-\");\n        NotEnabled::new(usecase)\n    }\n\n");
     // commit
     let marks_check = if port.runs.is_empty() {
         ""
@@ -678,7 +678,7 @@ fn print_method(
                 Some(v) => {
                     // A function of one state: from another state the model does not run it.
                     body.push_str(&format!(
-                        "        let pbt_s{i} = match pbt_ok({}::from_row(pbt_r{i})) {{\n            {}::{}(s) => s,\n            _ => return ::core::result::Result::Err(NotEnabled {{ usecase: {u} }}.into()),\n        }};\n",
+                        "        let pbt_s{i} = match pbt_ok({}::from_row(pbt_r{i})) {{\n            {}::{}(s) => s,\n            _ => return ::core::result::Result::Err(NotEnabled::new({u}).into()),\n        }};\n",
                         sum.name,
                         sum.name,
                         super::rust::variant_ident(&v.value.ident)

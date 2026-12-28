@@ -21,6 +21,7 @@ pub(super) const OPTION: &str = "::core::option::Option";
 pub(super) const STRING: &str = "::std::string::String";
 
 pub(super) const RESULT: &str = "::core::result::Result";
+const VEC: &str = "::std::vec::Vec";
 const FMT: &str = "::core::fmt";
 
 /// `From::from` of the state type `sum`, as a path to call.
@@ -1268,6 +1269,19 @@ pub(super) fn allow_arguments(count: usize, indent: &str) -> String {
 
 // ── Errors ───────────────────────────────────────────────────────────────────
 
+/// The `Rejected` of a condition.
+fn rejected(id: &str, label: &str, site: Option<&str>) -> String {
+    format!(
+        "Rejected {{ condition: {}, label: {}, site: {} }}",
+        string_literal(id),
+        string_literal(label),
+        site.map_or(format!("{OPTION}::None"), |s| format!(
+            "{OPTION}::Some({})",
+            string_literal(s)
+        ))
+    )
+}
+
 /// The error types every use case shares, and one `<UseCase>Error` per use case.
 fn print_errors(domain: &DomainModel, out: &mut String) {
     out.push_str(&format!(
@@ -1277,11 +1291,28 @@ fn print_errors(domain: &DomainModel, out: &mut String) {
 pub struct NotEnabled {{
     /// The use case.
     pub usecase: &'static str,
+    /// The conditions the states of the rows break, as the dispatcher finds them; none where a
+    /// store found a row changed.
+    pub conditions: {VEC}<Rejected>,
+}}
+
+impl NotEnabled {{
+    /// `usecase` does not run from the states of its rows.
+    pub const fn new(usecase: &'static str) -> Self {{
+        Self {{
+            usecase,
+            conditions: {VEC}::new(),
+        }}
+    }}
 }}
 
 impl {FMT}::Display for NotEnabled {{
     fn fmt(&self, f: &mut {FMT}::Formatter<'_>) -> {FMT}::Result {{
-        write!(f, "{{}} does not run from the states of its rows", self.usecase)
+        write!(f, "{{}} does not run from the states of its rows", self.usecase)?;
+        for unmet in &self.conditions {{
+            write!(f, "; {{unmet}}")?;
+        }}
+        {RESULT}::Ok(())
     }}
 }}
 
@@ -3059,10 +3090,41 @@ pub(super) fn print_dispatchers(domain: &DomainModel, out: &mut String) {
         // A guarded arm never counts as covering its states.
         let guarded = d.cases.iter().any(|c| !c.choice.is_empty());
         if guarded || d.cases.len() < combos {
-            out.push_str(&format!(
-                "        _ => {RESULT}::Err({error}::NotEnabled(NotEnabled {{ usecase: {} }})),\n",
-                string_literal(&d.usecase)
-            ));
+            let usecase = string_literal(&d.usecase);
+            if d.unmet.is_empty() {
+                out.push_str(&format!(
+                    "        _ => {RESULT}::Err({error}::NotEnabled(NotEnabled::new({usecase}))),\n"
+                ));
+            } else {
+                let read = |r: usize| d.unmet.iter().any(|c| c.states.iter().any(|s| s.0 == r));
+                let pats: Vec<String> = (d.rows.iter().enumerate())
+                    .map(|(r, (n, _))| if read(r) { ident(n) } else { "_".to_string() })
+                    .collect();
+                out.push_str(&format!(
+                    "        ({},) => {{\n            let mut refused = NotEnabled::new({usecase});\n",
+                    pats.join(", ")
+                ));
+                for c in &d.unmet {
+                    let fails: Vec<String> = (c.states.iter())
+                        .map(|(r, v)| {
+                            let (n, ty) = &d.rows[*r];
+                            format!(
+                                "matches!({}, {ty}::{}(_))",
+                                ident(n),
+                                variant_ident(&v.ident)
+                            )
+                        })
+                        .collect();
+                    out.push_str(&format!(
+                        "            if {} {{\n                refused.conditions.push({});\n            }}\n",
+                        fails.join(" || "),
+                        rejected(&c.id, &c.label, c.site.as_deref())
+                    ));
+                }
+                out.push_str(&format!(
+                    "            {RESULT}::Err({error}::NotEnabled(refused))\n        }}\n"
+                ));
+            }
         }
         out.push_str("    }\n}\n\n");
     }

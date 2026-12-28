@@ -68,7 +68,7 @@ impl PlaceUseCase for FaultyService {
                 .values()
                 .any(|o| o.customer_id == parent_customer)
         {
-            return Err(NotEnabled { usecase: "Place" }.into());
+            return Err(NotEnabled::new("Place").into());
         }
         self.base
             .prepare_place(parent_customer, order_id, order_method, order_note)

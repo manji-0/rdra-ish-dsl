@@ -863,7 +863,7 @@ impl Cx<'_> {
         let first = a.fns[0];
         let error = &a.contract.error;
         let usecase = string_literal(&m.usecase);
-        let not_enabled = format!("{error}::NotEnabled(NotEnabled {{ usecase: {usecase} }})");
+        let not_enabled = format!("{error}::NotEnabled(NotEnabled::new({usecase}))");
         let failed = format!("|e| {error}::from(StoreFailed::new({usecase}, e))");
         let mut b = String::new();
         let rows: Vec<String> = m.rows.iter().map(|r| ident(&r.name)).collect();
