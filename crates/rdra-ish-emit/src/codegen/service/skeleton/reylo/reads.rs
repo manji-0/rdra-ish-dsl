@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::super::super::ir::{Field, Scalar};
 use super::super::super::super::{ts, type_ident};
+use super::super::super::reads_check::{Answer, Called};
 use super::super::super::Service;
 use super::super::database::{scalar_of, title, ts_access};
 use super::super::{d, Skeleton, TypeScript};
@@ -26,13 +27,13 @@ struct Member {
 }
 
 impl TypeScript<'_> {
-    /// `reads.ts`, and its files of `sql/`.
+    /// `reads.ts`, its files of `sql/`, and how each function is called.
     pub(in super::super) fn reylo_reads(
         &self,
         service: &Service<'_>,
         dialect: Dialect,
         reads: &[DeclaredRead],
-    ) -> (String, Vec<Skeleton>) {
+    ) -> (String, Vec<Skeleton>, Vec<Called>) {
         // The mappers of `stores.ts`, as it names them.
         let stored: BTreeMap<&str, (String, String)> = (service.entities.iter())
             .map(|e| (e.port.entity.as_str(), mapper_names(&e.port.ty)))
@@ -66,6 +67,7 @@ impl TypeScript<'_> {
             imported: BTreeSet::from(["type DbError".to_string(), "ran".to_string()]),
             mappers: BTreeMap::new(),
             out: String::new(),
+            called: Vec::new(),
         };
         for read in reads {
             printer.read(read);
@@ -74,6 +76,7 @@ impl TypeScript<'_> {
             imports,
             mut imported,
             out,
+            called,
             ..
         } = printer;
         for helper in ["instant", "must", "rows", "utc", "whole"] {
@@ -104,7 +107,7 @@ impl TypeScript<'_> {
         let files = (reads.iter().flat_map(|r| &r.statements))
             .map(|q| query_file(&file_of(q), q))
             .collect();
-        (text, files)
+        (text, files, called)
     }
 }
 
@@ -121,6 +124,7 @@ struct Reads<'a> {
     mappers: BTreeMap<String, (String, String)>,
     taken: BTreeSet<String>,
     out: String,
+    called: Vec<Called>,
 }
 
 impl Reads<'_> {
@@ -276,6 +280,26 @@ impl Reads<'_> {
             name
         });
 
+        let given = first.params.iter().map(|p| {
+            let field = match &p.ty {
+                ValueType::Column { entity, column } => {
+                    Some(self.field(entity, column, &p.name, false))
+                }
+                _ => None,
+            };
+            (ts::property(&p.name), field)
+        });
+        self.called.push(Called {
+            fun: fun.clone(),
+            query: query.clone(),
+            given: given.collect(),
+            after: (cursor_ty.clone()).map(|ty| (ts::property(&after), ty)),
+            answer: Answer::of(read, self.ts.domain, |entity, column, name, nullable| {
+                let f = self.field(entity, column, name, nullable);
+                (ts::property(&f.wire), f)
+            }),
+        });
+
         let (doc, ok, body) =
             self.returned(read, &fun, &base, &cursor, cursor_ty.as_deref(), &after);
         let query = query.map_or(String::new(), |ty| format!(", query: {ty}"));
@@ -358,6 +382,7 @@ impl Reads<'_> {
             _ => {}
         }
         let (found, mapper, row) = self.row(read, fun, base);
+        self.called.last_mut().expect("this read").returns(&row);
         let doc = format!("The rows of `{entity}` `{source}` reads.");
         let Some(cursor_ty) = cursor_ty else {
             let call = self.call(first);

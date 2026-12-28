@@ -23,8 +23,8 @@ use rdra_ish_core::project::{CodeTarget, Manifest};
 use rdra_ish_emit::codegen::adapter::{Ran, REPORT};
 use rdra_ish_emit::codegen::conformance::replay::{Replayed, Verdict};
 use rdra_ish_emit::codegen::conformance::{
-    mutants, Mutant, MutantKind, PBT_CASE_END, PBT_REPORT, PBT_RUNS_ENV, PBT_SEED_ENV, STORES_OK,
-    TRACES_ENV, UNIMPLEMENTED_REPORT,
+    mutants, Mutant, MutantKind, PBT_CASE_END, PBT_REPORT, PBT_RUNS_ENV, PBT_SEED_ENV, READS_OK,
+    STORES_OK, TRACES_ENV, UNIMPLEMENTED_REPORT,
 };
 use rdra_ish_emit::codegen::ir::{ContractDecl, PortMethod};
 use rdra_ish_emit::codegen::probe::{ContractIndex, Probe};
@@ -418,6 +418,13 @@ fn run_step(backend: &dyn Backend, t: &Target<'_>) -> Option<Result<Stepped>> {
                     } else {
                         "  stores: not tried by themselves: the run printed no result of it".to_string()
                     });
+                    let all = format!("{stdout}\n{stderr}");
+                    let called = all
+                        .split_once(READS_OK)
+                        .and_then(|(_, rest)| rest.lines().next());
+                    if let Some(covers) = called {
+                        lines.push(format!("  reads: {covers} declared reads called on rows made for each (conditions, sort, pages, totals)"));
+                    }
                     lines.extend(skeletons::not_run(t));
                 }
             }

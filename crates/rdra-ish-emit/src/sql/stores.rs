@@ -51,6 +51,8 @@ pub(crate) struct StoreColumn {
     /// Whether `reylo` holds its values as the generated TypeScript does: all but a time without a
     /// zone, and an amount in SQLite, which is a number there.
     pub alike: bool,
+    /// `read` of a column that holds no null, where `reylo` cannot tell so from the expression.
+    pub present: Option<String>,
     /// Whether it is of a database that has a type for a truth value.
     pub truth: bool,
     /// The text the stores' own tables hold for the value of the parameter `{}` in place of the
@@ -95,7 +97,7 @@ impl StoreColumn {
         match wire {
             Wire::Text => &self.read,
             Wire::Sqlx if !self.plain => &self.read,
-            Wire::Reylo if !self.alike => &self.read,
+            Wire::Reylo if !self.alike => self.present.as_ref().unwrap_or(&self.read),
             Wire::Native | Wire::Sqlc | Wire::Sqlx | Wire::Reylo => &self.name,
         }
     }
@@ -350,6 +352,8 @@ impl Script<'_> {
         };
         let amount = matches!(column.col_type, ColumnType::Money | ColumnType::Decimal);
         StoreColumn {
+            present: (pg && declared == "TIMESTAMP" && !column.is_nullable)
+                .then(|| format!("coalesce({read}, '')")),
             canonical,
             name,
             read,

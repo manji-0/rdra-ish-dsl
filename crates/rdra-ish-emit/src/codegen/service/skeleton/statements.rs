@@ -1028,6 +1028,28 @@ pub(super) fn test_tables(tables: &StoreTables, service: &Service<'_>) -> Vec<St
     out
 }
 
+/// The table of an entity that no store is of, for a test that reads it. It has no key.
+pub(in super::super) fn test_table(
+    domain: &DomainModel,
+    tables: &StoreTables,
+    entity: &str,
+) -> String {
+    let StoreTable { name, columns } = &tables.tables[entity];
+    let lines = domain.flat_row(entity).1.iter().map(|f| {
+        let c = &columns[&f.wire];
+        match &c.computed {
+            Some(sql) => format!("{} {} GENERATED ALWAYS AS ({sql}) STORED", c.name, c.bare),
+            None => format!("{} {}", c.name, c.bare),
+        }
+    });
+    let lines: Vec<String> = lines.collect();
+    let kind = match tables.dialect {
+        Dialect::Postgres => "TEMPORARY TABLE",
+        Dialect::Sqlite => "TABLE",
+    };
+    format!("CREATE {kind} {name} ({})", lines.join(", "))
+}
+
 /// What empties them and the stores' own.
 pub(super) fn empty_tables(tables: &StoreTables, service: &Service<'_>, own: &Own) -> Vec<String> {
     // PostgreSQL's are the session's temporary tables, so nothing else can be meant.

@@ -85,6 +85,10 @@
   [`reylo`](https://reylo.dev), with the types a development database gives them. `check --code` reports the
   statements it refuses as `CodeSqlUntyped`
   ([Generated stores](docs/cli-reference.md#generated-stores)). Experimental, as `stores` is.
+- `check --code=run` calls the functions of the declared reads (`reads.rs`, `reads.go`, `reads.ts`) in the test
+  database, on rows made for each, and compares the answers with the model's: conditions, sort, pages,
+  counts and sums, and rows that are deleted or of another tenant
+  ([Generated stores](docs/cli-reference.md#generated-stores)).
 - `holds(NotFollowing, Follow).none(Follow).same(follower_id, followee_id)`: no other row of the
   entity holds the same values in these columns. It is the guard of `@unique(follower_id,
   followee_id)`, which no condition could state when both keys name one entity. `.has` and the
@@ -202,6 +206,12 @@
   leaves out, such as one on an entity with a `Bool` in its key.
 - The property test that `codegen --lang ts --pbt` writes has no unused declaration, so it passes
   `noUnusedLocals` and `noUnusedParameters` whatever the keys of the model are.
+- The TypeScript that compares amounts and times takes time in proportion to their length. A fraction of 100,000
+  zeros and a last `1` in a request held the process for 6 seconds, where a `Decimal` has no scale or a `@range`,
+  a `@check` or a condition compares it.
+- The Go code of `codegen` compiles for a model with an entity that has no `@pk`, that of `--conformance` for one
+  whose use cases all get no function, and the test of `--pbt` for one where some do, or where an entity has the
+  name of a list of run marks.
 - The check of the stores at `check --code=run` fails a store that drops the cents of an amount or the
   time of a `DateTime`, or that takes a column for another of its type. Its rows held whole numbers
   and one number in every column, so both passed.

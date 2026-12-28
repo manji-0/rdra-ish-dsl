@@ -253,10 +253,11 @@ fn print_model(
     }
     for r in &port.runs {
         out.push_str(&format!(
-            "\tfor _, k := range pbtM.marksOf({}, {}) {{\n\t\ts.{n}s = append(s.{n}s, {n}{{Id: k.id.({}), Step: pbtM.runs[k]}})\n\t}}\n",
+            "\tfor _, k := range pbtM.marksOf({}, {}) {{\n\t\ts.{plural} = append(s.{plural}, {n}{{Id: k.id.({}), Step: pbtM.runs[k]}})\n\t}}\n",
             string_literal(&r.usecase),
             string_literal(&r.entity),
             r.id_ty,
+            plural = r.plural,
             n = r.name
         ));
     }

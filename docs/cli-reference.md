@@ -1369,13 +1369,29 @@ if (page.ok && page.value.next !== null) {                                // nul
   values as they are. In TypeScript a query and an item are plain objects, which print every value.
 - A second read of one entity by the same source has `_2` after its name (`2` in Go and TypeScript), in the order of the
   model.
-- `check --code=run` does not run the reads: test the ones you call.
 - SQLite holds a `DateTime` as text and compares it as text. The generated stores write each one in UTC with
   six digits after the second (`2026-12-27T09:00:00.000000Z`), so a key, a sort and a range go by the time
   whatever the offset it was given with. SQL of your own that writes a `DateTime` has to use that form.
 - SQLite does not round an amount to the scale of its column, so the generated stores do before they write
   it. Round an amount that SQL of your own writes: a page that begins after a finer one can skip a row or
   repeat one.
+
+`check --code=run` calls each of these functions in the test database, on rows made for the read, and
+compares what it returns with what the model says. It works the answer out without SQL. The rows
+hold one that meets every condition, and others that differ from it in one column each: another
+tenant, both edges of a range, a null, a deleted row. The rest tie in the columns of the sort or hold
+nulls there. Each function is called on no rows, with another value of each argument, and page by page
+at one row, three rows and all of them. A pass prints how many reads it called:
+
+```
+  reads: 15 of 15 declared reads called on rows made for each (conditions, sort, pages, totals)
+```
+
+A failure is `CodeConformance`, and names the call and the first line that differs: `listOrdersOrder(customer_id:
+10, status: paid, limit: 3): line 2 of the answer: want .., got ..`. The rows are rolled back after each read.
+The check does not see who calls the function: that a screen passes the right tenant is for the
+service's own tests. The names in the rows sort alike in every collation, so the check says nothing of how
+your database sorts other text.
 
 For every database:
 

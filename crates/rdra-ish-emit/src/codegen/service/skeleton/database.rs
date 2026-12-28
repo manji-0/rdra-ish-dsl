@@ -94,6 +94,8 @@ pub(super) struct DatabaseParts {
     pub given: &'static str,
     /// The type `openDb` returns.
     pub opened: String,
+    /// What more the type of the test database has: the connection of the reads.
+    pub reader: &'static str,
     /// More lines about it.
     pub about: &'static str,
     /// Its last lines.
@@ -467,6 +469,7 @@ impl TypeScript<'_> {
                 tx: TS_POSTGRES_TX,
                 given: "tx",
                 opened: format!("{db}<DbError>"),
+                reader: "",
                 about: "",
                 end: "  return over(pool);\n",
             },
@@ -474,6 +477,7 @@ impl TypeScript<'_> {
                 tx: TS_SQLITE_TX,
                 given: "tx",
                 opened: format!("{db}<DbError>"),
+                reader: "",
                 about: "",
                 end: "  return over(connection);\n",
             },
@@ -511,7 +515,21 @@ impl TypeScript<'_> {
                 "type Tx, stores }",
                 "type Tx, emptyTestTables, stores, testTables }",
             );
-            out.push_str(&test.replace("@TestDb", &self.name("TestDb")));
+            // Tests run the reads on it, too.
+            let [about, reader] = match (parts.reader, dialect) {
+                ("", _) => ["", ""],
+                (_, Dialect::Postgres) => [
+                    "\n * The reads of `reads.ts` run on its `reader`, once `reset` has made the tables.",
+                    "\n    reader: connect(),",
+                ],
+                (_, Dialect::Sqlite) => ["", "\n    reader: connection,"],
+            };
+            let opened = format!("{}<DbError>{}", self.name("TestDb"), parts.reader);
+            out.push_str(
+                &(test.replace("@ABOUT", about))
+                    .replace("@OPENED", &opened)
+                    .replace("@READER", reader),
+            );
             out.push_str(&format!(
                 "\n/** What `check --code` drives along the model's traces. */\nexport type Port = {};\nexport const testPort = (): Port => {}(openTestDb());\n",
                 d("ConformancePort"),
@@ -676,15 +694,18 @@ const TS_POSTGRES_TEST: &str = r#"
 let testPool: Pool | undefined;
 let emptied: Promise<Pool> | undefined;
 
-const empty = (): Promise<Pool> => {
-  const made = testPool !== undefined;
-  const pool = (testPool ??= new Pool({
+const connect = (): Pool =>
+  (testPool ??= new Pool({
     connectionString: testUrl(),
     options: "-c search_path=pg_temp",
     max: 1,
     idleTimeoutMillis: 0,
     allowExitOnIdle: true,
   }));
+
+const empty = (): Promise<Pool> => {
+  const made = testPool !== undefined;
+  const pool = connect();
   const prev = emptied ?? Promise.resolve();
   emptied = prev.then(async () => {
     for (const sql of made ? emptyTestTables : testTables) {
@@ -706,15 +727,15 @@ const testUrl = (): string => {
 
 /**
  * A database the tests may empty, one at a time: temporary tables of one connection to the server
- * at `TEST_DATABASE_URL`, which no other connection sees and which end with it.
+ * at `TEST_DATABASE_URL`, which no other connection sees and which end with it.@ABOUT
  */
-export const openTestDb = (): @TestDb<DbError> => {
+export const openTestDb = (): @OPENED => {
   const initial = empty();
   return {
     transaction: async (body) => over(await (emptied ?? initial)).transaction(body),
     reset: async () => {
       await empty();
-    },
+    },@READER
   };
 };
 "#;
@@ -757,7 +778,7 @@ export const openDb = (path: string): @OPENED => {
 
 const TS_SQLITE_TEST: &str = r#"
 /** A database the tests may empty: in memory. */
-export const openTestDb = (): @TestDb<DbError> => {
+export const openTestDb = (): @OPENED => {
   const connection = new DatabaseSync(":memory:");
   for (const sql of testTables) {
     connection.exec(sql);
@@ -768,7 +789,7 @@ export const openTestDb = (): @TestDb<DbError> => {
       for (const sql of emptyTestTables) {
         connection.exec(sql);
       }
-    },
+    },@READER
   };
 };
 "#;

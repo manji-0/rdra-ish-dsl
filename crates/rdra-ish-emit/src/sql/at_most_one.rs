@@ -1,12 +1,19 @@
 //! `invariant(Parent).at_most(1, Child...)` as a unique index over the child's key: one row
 //! per parent among the rows the condition holds for.
 
-use super::{ident, idents, made_name, one_line, Rule, Script};
+use super::{ident, idents, is_live, made_name, one_line, Rule, Script};
 use rdra_ish_core::lifecycle::ModelRef;
 use rdra_ish_core::model::{
     CountBound, CrossConstraintScope, EntityCondition, EntityKey, ForeignKey, QuantifierConstraint,
     QuantifierKind,
 };
+
+/// Columns that no two of the rows that meet `filter` hold the same values in.
+#[derive(Clone, Debug)]
+pub(crate) struct Unique {
+    pub columns: Vec<String>,
+    pub filter: Vec<EntityCondition>,
+}
 
 impl Script<'_> {
     /// The `CREATE UNIQUE INDEX` of each `.at_most(1, ...)` rule that counts rows of `key`,
@@ -19,7 +26,8 @@ impl Script<'_> {
             .enumerate()
             .filter(|(_, c)| c.quantifier.related == key)
             .filter_map(|(i, c)| {
-                let (fk, filter) = self.at_most_one(c)?;
+                let (fk, conditions) = self.at_most_one(c)?;
+                let filter = self.conjuncts(&self.model.entities[key], &conditions)?;
                 let columns: Vec<String> = fk.columns.iter().map(|(c, _)| c.clone()).collect();
                 let anchor = &self.model.entities[c.anchor].id;
                 let (name, label) =
@@ -61,7 +69,10 @@ impl Script<'_> {
     /// parent, over one key, for every parent (no `.when`), with conditions that read the
     /// child's own columns and not `now`. `None` for any other rule, `.exactly(1, ...)`
     /// included, since no index requires a row.
-    fn at_most_one(&self, rule: &QuantifierConstraint) -> Option<(&ForeignKey, Vec<String>)> {
+    fn at_most_one(
+        &self,
+        rule: &QuantifierConstraint,
+    ) -> Option<(&ForeignKey, Vec<EntityCondition>)> {
         let q = &rule.quantifier;
         let at_most_one = QuantifierKind::Count {
             bound: CountBound::AtMost,
@@ -83,12 +94,38 @@ impl Script<'_> {
         let (Some(fk), None) = (keys.next(), keys.next()) else {
             return None;
         };
-        let conditions: Option<Vec<EntityCondition>> = q
+        let conditions: Vec<EntityCondition> = q
             .conditions
             .iter()
             .map(|c| c.on_entity(q.related))
-            .collect();
-        let filter = self.conjuncts(&self.model.entities[q.related], &conditions?)?;
-        Some((fk, filter))
+            .collect::<Option<_>>()?;
+        self.conjuncts(&self.model.entities[q.related], &conditions)?;
+        Some((fk, conditions))
+    }
+
+    /// Every set of columns that an index of `key`'s table keeps unique, with the conditions of the
+    /// rows it holds. The primary key is not one of them.
+    pub(super) fn uniques(&self, key: EntityKey) -> Vec<Unique> {
+        let entity = &self.model.entities[key];
+        let live = |columns: &[String]| self.model.live_marker(key, columns).and_then(is_live);
+        let whole = self.unique_sets(key, entity).into_iter().map(|columns| {
+            let filter = live(&columns).into_iter().collect();
+            Unique { columns, filter }
+        });
+        let of_rules = self.model.quantifier_constraints.iter();
+        let of_rules = of_rules.filter(|c| c.quantifier.related == key);
+        let of_rules = of_rules.filter_map(|c| {
+            let (fk, filter) = self.at_most_one(c)?;
+            let columns = fk.columns.iter().map(|(c, _)| c.clone()).collect();
+            Some(Unique { columns, filter })
+        });
+        let declared = self.model.filtered_uniques(key).map(|(_, _, unique)| {
+            let columns = unique.column_names();
+            let marker = live(&columns);
+            let marker = marker.filter(|m| unique.filter.iter().all(|c| c.column() != m.column()));
+            let filter = unique.filter.iter().cloned().chain(marker).collect();
+            Unique { columns, filter }
+        });
+        whole.chain(of_rules).chain(declared).collect()
     }
 }

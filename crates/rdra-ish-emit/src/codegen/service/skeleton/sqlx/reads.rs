@@ -8,6 +8,7 @@ use rdra_ish_core::model::TypeDetail;
 
 use super::super::super::super::ir::{Field, FieldType, Scalar};
 use super::super::super::super::{rust as rs, type_ident};
+use super::super::super::reads_check::{Answer, Called};
 use super::super::super::Service;
 use super::super::database::title;
 use super::super::{d, rs_head, Rust, Skeleton, CLOSE, OPEN};
@@ -34,13 +35,13 @@ struct Member {
 }
 
 impl Rust<'_> {
-    /// `reads.rs`, and its files of `sql/`.
+    /// `reads.rs`, its files of `sql/`, and how each function is called.
     pub(in super::super) fn sqlx_reads(
         &self,
         service: &Service<'_>,
         dialect: Dialect,
         reads: &[DeclaredRead],
-    ) -> (String, Vec<Skeleton>) {
+    ) -> (String, Vec<Skeleton>, Vec<Called>) {
         // The structs of `stores.rs`, as it names them.
         let mut taken = store_names(service);
         let stored: BTreeMap<&str, String> = (service.entities.iter())
@@ -60,11 +61,17 @@ impl Rust<'_> {
             imported: BTreeSet::new(),
             rows: BTreeMap::new(),
             out: String::new(),
+            called: Vec::new(),
         };
         for read in reads {
             printer.read(read);
         }
-        let Reads { imported, out, .. } = printer;
+        let Reads {
+            imported,
+            out,
+            called,
+            ..
+        } = printer;
         let mut uses = used.allowed();
         let mut helpers = String::new();
         if used.parsed {
@@ -89,7 +96,7 @@ impl Rust<'_> {
         let files = (reads.iter().flat_map(|r| &r.statements))
             .map(|q| query_file(&file_of(q), q))
             .collect();
-        (text, files)
+        (text, files, called)
     }
 }
 
@@ -102,6 +109,7 @@ struct Reads<'a> {
     rows: BTreeMap<String, String>,
     taken: BTreeSet<String>,
     out: String,
+    called: Vec<Called>,
 }
 
 impl Reads<'_> {
@@ -283,6 +291,30 @@ impl Reads<'_> {
             name
         });
 
+        let given = first.params.iter().map(|p| {
+            let field = match &p.ty {
+                ValueType::Column { entity, column } => {
+                    Some(self.field(entity, column, &p.name, false))
+                }
+                _ => None,
+            };
+            (rs::ident(&p.name), field)
+        });
+        self.called.push(Called {
+            fun: fun.clone(),
+            query: query.clone(),
+            given: given.collect(),
+            after: cursor_ty.clone().map(|ty| (after.clone(), ty)),
+            answer: Answer::of(
+                read,
+                self.values.rust.domain,
+                |entity, column, name, nullable| {
+                    let f = self.field(entity, column, name, nullable);
+                    (rs::ident(&f.wire), f)
+                },
+            ),
+        });
+
         let returned = match &first.result[..] {
             [one] if matches!(one.ty, ValueType::Count) => Returned::Count,
             [one] => match &one.ty {
@@ -327,6 +359,7 @@ impl Reads<'_> {
             }
             Returned::Rows => {
                 let (held, row) = self.row(read, &base);
+                self.called.last_mut().expect("this read").returns(&row);
                 let of = format!("sqlx::query_as::<_, {held}>");
                 let doc = format!("The rows of `{entity}` `{source}` reads.");
                 match &cursor_ty {

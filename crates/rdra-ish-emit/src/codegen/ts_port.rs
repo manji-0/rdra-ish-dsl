@@ -5,12 +5,14 @@
 //! service reads its store asynchronously; the Rust and Go ones are sync.
 
 use super::conformance::{
-    id_types, STORES_OK, STORES_REPORT, STORES_UNWRITTEN, TRACES_ENV, TRACES_FORMAT,
+    id_types, READS_OK, READS_REPORT, STORES_OK, STORES_REPORT, STORES_UNWRITTEN, TRACES_ENV,
+    TRACES_FORMAT,
 };
 use super::ir::{
     ContractDecl, DomainModel, Field, FieldType, PortArg, PortDecl, PortMethod, Scalar, Track,
 };
 use super::probe::{Probe, ProbeWriter};
+use super::service::reads_check::print::{reads_check, Places};
 use super::string_literal;
 use super::ts::{
     args_type, args_value, doc, doc1, field_type, local, or_null, property, rewrap, wrapped_type,
@@ -209,6 +211,23 @@ pub(super) fn probe(domain: &DomainModel, binding: &super::ProbeBinding) -> Opti
         "{import} * as service from {};",
         string_literal(specifier)
     ));
+    let reads = (binding.reads.as_ref())
+        .filter(|_| test.is_some() && binding.stores.is_some())
+        .and_then(|(module, stores)| {
+            let places = Places {
+                domain: "domain.",
+                reads: "reads.",
+                db: binding.stores.as_deref()?,
+            };
+            let check = reads_check(super::Lang::TypeScript, domain, stores, &places)?;
+            Some((module, check))
+        });
+    if let Some((module, _)) = &reads {
+        w.line(&format!(
+            "import * as reads from {};",
+            string_literal(module)
+        ));
+    }
     w.line("");
     w.line(&format!("type Service = service.{ty};"));
     w.line("");
@@ -229,6 +248,11 @@ pub(super) fn probe(domain: &DomainModel, binding: &super::ProbeBinding) -> Opti
         w.line("// Node is declared here, so the probe builds with or without @types/node.");
         for line in probe_traces(traces) {
             w.line(&line);
+        }
+        if let Some((_, check)) = &reads {
+            for line in check.text.lines() {
+                w.line(line);
+            }
         }
         w.line(&format!(
             "domain.conform((): Service => {new}, traces).then("
@@ -274,6 +298,32 @@ pub(super) fn probe(domain: &DomainModel, binding: &super::ProbeBinding) -> Opti
                 w.line(&format!(
                     "      console.error(`{STORES_REPORT}${{first}}`);"
                 ));
+                w.line("      process.exitCode = 1;");
+                w.line("    }");
+                w.line("  },");
+                threw(&mut w);
+                let Some((_, check)) = &reads else {
+                    w.line(");");
+                    return Some(w.finish());
+                };
+                w.line(&format!(
+                    ").then(async () => (process.env[{}] || process.exitCode ? null : checkReads())).then(",
+                    string_literal(TRACES_ENV)
+                ));
+                w.line("  // Each declared read by itself.");
+                w.line("  (wrong) => {");
+                w.line("    if (wrong === null) {");
+                w.line("      return;");
+                w.line("    }");
+                w.line("    const [first] = wrong;");
+                w.line("    if (first === undefined) {");
+                w.line(&format!(
+                    "      console.log(\"{READS_OK}{}\");",
+                    check.covers
+                ));
+                w.line("    } else {");
+                w.line("      console.error(wrong.join(\"\\n\"));");
+                w.line(&format!("      console.error(`{READS_REPORT}${{first}}`);"));
                 w.line("      process.exitCode = 1;");
                 w.line("    }");
                 w.line("  },");
