@@ -240,6 +240,10 @@
 
 ### Fixed
 
+- The conformance traces seed a row whose `@derived` columns hold what their expressions give. A column no state
+  tracks held any value, such as `passed = false` beside `score = 3` under `@derived(score >= 3)`. A database computes
+  the column, so the property test of `pbt` failed a correct service over the PostgreSQL and SQLite stores
+  (`CodePbtService`), and passed it in memory. Write the traces again.
 - `verify` with z3 ran out of memory on a use case that leaves the caller three `Int` columns or more, such as
   `chooses` of a length, a width and a height that rules read: a check of the system it builds for the proof listed
   256^3 steps. The explorer also makes a step with columns pinned to others, by a copy or a sum, in the time of its
