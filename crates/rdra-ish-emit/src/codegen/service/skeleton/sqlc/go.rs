@@ -6,9 +6,11 @@ use super::super::super::super::ir::{Field, FieldType, Scalar};
 use super::super::super::super::{go, string_literal, type_ident, writes};
 use super::super::super::go as service_go;
 use super::super::super::{EntityStore, Service};
-use super::super::database::{event_places, go_list, tables_from, tables_of, title};
+use super::super::database::{
+    event_places, go_list, go_rows, tables_from, tables_of, title, GO_CELLS, GO_ROWS,
+};
 use super::super::memory::method;
-use super::super::statements::{RunStatements, Statements};
+use super::super::statements::{RunStatements, SeveralQuery, Statements};
 use super::super::{d, go_store, header, resolve, row_reader};
 use super::{id_columns, query_name, scalar_of, Kind, Row, Sqlc, PACKAGE};
 use crate::sql::{Dialect, Source, StoreColumn, TypedQuery};
@@ -290,8 +292,13 @@ impl Sqlc<'_> {
             ));
             let bodies = self.store(e, sql, &read);
             let mut members = cx.store_members(e);
-            members.extend(cx.locking_members(e));
-            // SQLite has no lock of a row, so its stores leave those out.
+            if self.dialect() == Dialect::Postgres {
+                // SQLite has no lock of a row and no round trip to save, so its stores leave
+                // these out.
+                members.extend(cx.locking_members(e));
+                members.extend(cx.several_members(e));
+            }
+            assert_eq!(members.len(), bodies.len(), "a body per member of {ty}");
             let methods = members.iter().zip(&bodies);
             out.extend(methods.map(|(m, body)| method(&ty, m, body)));
         }
@@ -482,6 +489,44 @@ impl Sqlc<'_> {
             out.push(format!(
                 "{before}\t_, err {}= found({call})\n\treturn err\n",
                 if before.is_empty() { ":" } else { "" }
+            ));
+        }
+
+        let several = &sql.several;
+        let call = |q: &SeveralQuery| {
+            let rows = go_rows(domain, e, q);
+            self.call("s.q", &q.query, &[rows], "", "\t").1
+        };
+        for q in several.load.iter().chain(&several.read) {
+            out.push(format!("\treturn many({read})({})\n", call(q)));
+        }
+        let count = |q: &SeveralQuery| match q.query.result.is_empty() {
+            true => "stored == int64(len(rows))",
+            false => "len(stored) == len(rows)",
+        };
+        if let Some(q) = &several.insert {
+            let (stored, all) = (format!("\tstored, err := {}\n", call(q)), count(q));
+            out.push(match &several.reused {
+                None => format!("{stored}\treturn err == nil && {all}, err\n"),
+                Some(reused) => format!(
+                    "{stored}\tif err != nil || !({all}) {{\n\t\treturn false, err\n\t}}\n\t// The insert may have waited for a call that deleted a row of these ids.\n\treused, err := {}\n\treturn err == nil && len(reused) == 0, err\n",
+                    call(reused)
+                ),
+            });
+        }
+        if let Some(q) = &several.next_ids {
+            let id = d(&e.port.key.ty);
+            let count = ["strconv.Itoa(count)".to_string()];
+            let (_, call) = self.call("s.q", q, &count, "", "\t");
+            out.push(format!(
+                "\tids, err := {call}\n\tvar out []{id}\n\tfor _, id := range ids {{\n\t\tout = append(out, {id}(id))\n\t}}\n\treturn out, err\n"
+            ));
+        }
+        if let Some(q) = &several.update {
+            out.push(format!(
+                "\tstored, err := {}\n\treturn err == nil && {}, err\n",
+                call(q),
+                count(q)
             ));
         }
         out
@@ -805,6 +850,8 @@ fn helpers(dialect: Dialect, body: &str) -> String {
             Dialect::Postgres => POSTGRES.split_inclusive("\n}\n"),
             Dialect::Sqlite => SQLITE.split_inclusive("\n}\n"),
         })
+        .chain(GO_CELLS.split_inclusive("\n}\n"))
+        .chain(GO_ROWS.split_inclusive("\n}\n"))
         .collect();
     let name = |helper: &str| -> String {
         let (_, rest) = helper.split_once("\nfunc ").expect("a function");

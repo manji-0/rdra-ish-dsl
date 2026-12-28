@@ -1671,7 +1671,12 @@ impl Go<'_> {
         let cx = super::super::go::cx(self.domain).expect("a skeleton is of a service");
         let own = Own::new(self.domain, service, tables);
         let lists = tables_of(self.domain, tables, service, &own);
-        let mut out = String::from(GO_QUERY);
+        let mut out = GO_QUERY.replace("@CELLS", GO_CELLS);
+        let batched = tables.dialect == Dialect::Postgres
+            && service.entities.iter().any(|e| e.batch.is_some());
+        if batched {
+            out.push_str(GO_ROWS);
+        }
         out.push_str(&go_list(
             "creates the stores' own tables where they are not there: run it beside the schema.",
             "StoreTables",
@@ -1722,14 +1727,15 @@ impl Go<'_> {
                 e.port.entity
             ));
             let bodies = self.database_store(e, tables, &own, &read);
-            out.push_str(
-                &(cx.store_members(e)
-                    .iter()
-                    .chain(&cx.locking_members(e))
-                    .zip(&bodies))
-                .map(|(m, body)| method(&ty, m, body))
-                .collect::<String>(),
-            );
+            let mut members = cx.store_members(e);
+            if tables.dialect == Dialect::Postgres {
+                // SQLite has no lock of a row and no round trip to save, so its stores leave
+                // these out.
+                members.extend(cx.locking_members(e));
+                members.extend(cx.several_members(e));
+            }
+            assert_eq!(members.len(), bodies.len(), "a body per member of {ty}");
+            out.extend((members.iter().zip(&bodies)).map(|(m, body)| method(&ty, m, body)));
         }
         if self.domain.keeps_runs() {
             let (helpers, bodies) = self.database_runs(tables.dialect, &own);
@@ -1744,8 +1750,11 @@ impl Go<'_> {
             );
         }
         let mut std = vec!["context", "strconv"];
-        if own.marks.is_some() || own.events.is_some() {
+        if own.marks.is_some() || own.events.is_some() || batched {
             std.push("fmt");
+        }
+        if batched {
+            std.push("strings");
         }
         std.sort_unstable();
         self.file_with(&generated(tables.dialect), &std, &out)
@@ -1839,6 +1848,35 @@ impl Go<'_> {
         out.extend(sql.read.iter().map(one));
         let hold = sql.hold.iter().map(|s| given(s, None));
         out.extend(hold.map(|held| format!("\t_, err := {held}\n\treturn err\n")));
+
+        let many = &sql.several;
+        let several = |q: &SeveralQuery| Self::query(&q.query.sql, &[go_rows(domain, e, q)]);
+        for q in many.load.iter().chain(&many.read) {
+            out.push(format!("\treturn read({read})({})\n", several(q)));
+        }
+        let count = "\treturn err == nil && len(stored) == len(rows), err\n";
+        if let Some(q) = &many.insert {
+            let stored = format!("\tstored, err := {}\n", several(q));
+            out.push(match &many.reused {
+                None => format!("{stored}{count}"),
+                Some(reused) => format!(
+                    "{stored}\tif err != nil || len(stored) != len(rows) {{\n\t\treturn false, err\n\t}}\n\t// The insert may have waited for a call that deleted a row of these ids.\n\treused, err := wrote({})\n\treturn err == nil && !reused, err\n",
+                    several(reused)
+                ),
+            });
+        }
+        if let Some(q) = &many.next_ids {
+            let ty = FieldType::Id(e.port.key.ty.clone());
+            out.push(format!(
+                "\treturn read(func(cells []*string) {} {{\n\t\treturn {}\n\t}})({})\n",
+                d(&e.port.key.ty),
+                go_value(domain, "cells[0]", &ty, false),
+                Self::query(&q.sql, &["strconv.Itoa(count)".to_string()])
+            ));
+        }
+        if let Some(q) = &many.update {
+            out.push(format!("\tstored, err := {}\n{count}", several(q)));
+        }
         out
     }
 
@@ -1985,24 +2023,87 @@ impl Go<'_> {
     }
 }
 
-const GO_QUERY: &str = r#"// read makes the result of Query rows of one type.
-func read[Row any](of func([]*string) Row) func([][]*string, error) ([]Row, error) {
-	return func(cells [][]*string, err error) ([]Row, error) {
-		var out []Row
-		for _, row := range cells {
-			out = append(out, of(row))
+/// The one parameter of `q`: a text of the rows of its list, `ids` or `rows`.
+pub(super) fn go_rows(domain: &DomainModel, e: &EntityStore<'_>, q: &SeveralQuery) -> String {
+    let ids = id_columns(domain, &e.port.key.ty);
+    let of_ids = (q.cells.iter()).all(|c| matches!(c, Source::Key(_)));
+    let cells: Vec<String> = (q.cells.iter())
+        .map(|source| match source {
+            Source::Column(i) => {
+                let f = &e.port.columns[*i];
+                go_cell(domain, &format!("row.{}", f.pascal), &f.ty, f.nullable)
+            }
+            Source::Key(i) => {
+                let (ty, part) = &ids[*i];
+                let at = part.map_or("id".to_string(), |f| format!("id.{}", f.pascal));
+                go_cell(domain, &at, ty, false)
+            }
+            Source::From => "textCell(from[i])".to_string(),
+            _ => unreachable!("a cell is of a row, of its id, or its state before"),
+        })
+        .collect();
+    let (list, one) = if of_ids {
+        ("ids", "id")
+    } else {
+        ("rows", "row")
+    };
+    format!(
+        "rowsText(len({list}), func(i int) []any {{\n\t\t{one} := {list}[i]\n\t\treturn []any{{{}}}\n\t}})",
+        cells.join(", ")
+    )
+}
+
+/// The function that [`go_rows`] calls.
+pub(super) const GO_ROWS: &str = r#"
+// rowsText makes several rows one parameter: a JSON array, with an array of texts and nulls for
+// each.
+func rowsText(count int, cells func(i int) []any) string {
+	var out strings.Builder
+	out.WriteByte('[')
+	for i := 0; i < count; i++ {
+		if i > 0 {
+			out.WriteByte(',')
 		}
-		return out, err
+		out.WriteByte('[')
+		for j, cell := range cells(i) {
+			if j > 0 {
+				out.WriteByte(',')
+			}
+			textInto(&out, cell)
+		}
+		out.WriteByte(']')
 	}
+	out.WriteByte(']')
+	return out.String()
 }
 
-// wrote reports whether the statement wrote or found a row.
-func wrote(cells [][]*string, err error) (bool, error) {
-	return len(cells) > 0, err
+// textInto writes a cell as JSON.
+func textInto(out *strings.Builder, cell any) {
+	text, ok := cell.(string)
+	if !ok {
+		out.WriteString("null")
+		return
+	}
+	out.WriteByte('"')
+	for _, c := range []byte(text) {
+		switch {
+		case c == '"' || c == '\\':
+			out.WriteByte('\\')
+			out.WriteByte(c)
+		case c < ' ':
+			fmt.Fprintf(out, "\\u%04x", c)
+		default:
+			out.WriteByte(c)
+		}
+	}
+	out.WriteByte('"')
 }
+"#;
 
-// A cell is a value on its way to the database: a text, or nil for a null.
-
+/// What makes a value of the generated code a cell.
+pub(super) const GO_CELLS: &str = r#"
+// textCell makes a value a cell, which is a value on its way to the database: a text, or nil for a
+// null.
 func textCell[T ~string](v T) any {
 	return string(v)
 }
@@ -2021,7 +2122,24 @@ func optionalCell[T any](v *T, cell func(T) any) any {
 	}
 	return cell(*v)
 }
+"#;
 
+const GO_QUERY: &str = r#"// read makes the result of Query rows of one type.
+func read[Row any](of func([]*string) Row) func([][]*string, error) ([]Row, error) {
+	return func(cells [][]*string, err error) ([]Row, error) {
+		var out []Row
+		for _, row := range cells {
+			out = append(out, of(row))
+		}
+		return out, err
+	}
+}
+
+// wrote reports whether the statement wrote or found a row.
+func wrote(cells [][]*string, err error) (bool, error) {
+	return len(cells) > 0, err
+}
+@CELLS
 func textOf[T ~string](cell *string) T {
 	return T(*cell)
 }
