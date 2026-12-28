@@ -52,6 +52,9 @@
 
 ### Added
 
+- `check --code=build` with `stores = "reylo"` reports `CodeReyloEmpty` where npm installed `reylo` 0.0.0, a
+  placeholder that it picks on a Node older than 24. The type check said only that its `package.json`
+  declares no content mapper. The setup steps now name the version to install.
 - A dispatcher's `NotEnabled` names the conditions that the states of the rows break: `conditions` holds a `Rejected`
   (`condition`, `label`, `site`) for each. An order from a closed shop and one of an unverified customer were refused
   alike, with no reason. The kind stays `NotEnabled`, so traces and HTTP statuses do not change
