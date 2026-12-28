@@ -82,6 +82,7 @@ its ids have their types, and its marked fields are wrapped.
 | Read | `CreateOrderRequest.parseJson(text)`, or `.parse(json)` | `serde_json::from_str::<CreateOrderRequest>(text)` | `json.Unmarshal(data, &request)`, of `encoding/json/v2` |
 | Write | `CreateOrderRequest.encode(value)` | `serde_json::to_string(&value)` | `json.Marshal(value.Wire())` |
 | Path parameters | `CreateOrderPathParams.parse(params)` | `create_order::PathParams` | `ReadCreateOrderPathParams(r.PathValue)` |
+| The routes | `apiRoutes(handlers)` | `api_routes(ApiHandlers { .. })` | `ApiRoutes(handlers)` |
 | One of several bodies | `CreateOrderContract.response.parse(json)` | the enum `create_order::Response` | `ParseCreateOrderResponseBody(data)` |
 
 - TypeScript: prefer `parseJson`, which refuses a field given twice. The DTO itself is a Standard
@@ -95,7 +96,9 @@ A rule on a request goes in the model where it can be said there (the type, `@ch
 reads the request alone, add the DTO to `validate`, run `codegen --code`, and write the function in the new file. A
 rule that needs a row or the caller goes in the values function or `allow`. Never put a value in a reason.
 
-Take the method and path from `CreateOrderContract` (Rust `create_order::PATH`), not from a string.
+Make every route with `apiRoutes` (Rust `api_routes`, Go `ApiRoutes`), not from strings: its `ApiHandlers` has a
+handler for each API of the model, so one you leave out does not compile. `check --code` warns
+`CodeRoutesUnchecked` while no file calls it. A path writes a parameter as `{id}`; Hono and Express want `:id`.
 
 ### Personal data and secrets
 

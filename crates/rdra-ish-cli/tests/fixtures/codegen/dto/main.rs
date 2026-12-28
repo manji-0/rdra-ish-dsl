@@ -1,7 +1,7 @@
 //! Reads each line of the file as a CreateOrderRequest: `ok <its JSON>` or `refused <why>`, then
 //! what printing the value and its wire form shows.
 
-use shop::api::dto::{create_order, CreateOrderRequestWire, Keys, Names, Ranges, Rules};
+use shop::api::dto::{api_routes, create_order, ApiHandlers, CreateOrderRequestWire, Keys, Names, Ranges, Rules};
 
 fn main() {
     let path = std::env::args().nth(1).expect("a file");
@@ -57,5 +57,16 @@ fn main() {
     let read: Keys = serde_json::from_str(keys).expect("the keys");
     assert_eq!(serde_json::to_string(&read).expect("writes"), keys);
     assert_eq!(create_order::PATH, "/tenants/{tenant-id}/orders/{id}");
+    let served = api_routes(ApiHandlers { create_order: 1, cancel_order: 2, open_orders: 3, dto: 4 });
+    let served: Vec<_> = served.iter().map(|r| (r.method, r.path, r.handler)).collect();
+    assert_eq!(
+        served,
+        [
+            ("GET", "/dto", 4),
+            ("DELETE", "/strings.json/open", 3),
+            ("DELETE", "/strings.json/{id}", 2),
+            ("POST", "/tenants/{tenant-id}/orders/{id}", 1),
+        ]
+    );
     println!("contract holds");
 }

@@ -80,4 +80,11 @@ if (dto.ReadonlyMap.parse(inherited).value?.note !== null) {
 if (request !== dto.CreateOrderRequest || path !== "/tenants/{tenant-id}/orders/{id}") {
   throw new Error("the contract names its request");
 }
+const { CreateOrder, CancelOrder, OpenOrders, Dto } = { CreateOrder: 1, CancelOrder: 2, OpenOrders: 3, Dto: 4 };
+const served = dto.apiRoutes({ CreateOrder, CancelOrder, OpenOrders, Dto }).map(({ api, handler }) => `${api.method} ${api.path} ${handler}`);
+if (served.join() !== "GET /dto 4,DELETE /strings.json/open 3,DELETE /strings.json/{id} 2,POST /tenants/{tenant-id}/orders/{id} 1") {
+  throw new Error(served.join());
+}
+// @ts-expect-error: no handler serves Dto
+dto.apiRoutes({ CreateOrder, CancelOrder, OpenOrders });
 console.log("contract holds");

@@ -371,6 +371,7 @@ error[CodeObligationUnowned_Unique_Order_note]: no code owns the obligation Uniq
 | `CodePbtError` | error | `run`: the property test failed with no case to replay (it threw), or passed and printed no `rdra-ish pbt: ok` line. |
 | `CodeUnimplemented` | warning; error with `--deny-incomplete` | `run`: the run passed, but calls reached the [unimplemented port](#the-unimplemented-port) (the message names their use cases and calls), or the run printed no line saying whether any did. |
 | `CodeCoverageIncomplete` | warning; error with `--deny-incomplete` | `run`: the BFS of some use cases stopped at `conformance_states`, so their patterns past it are not run and none of their calls on an existing row is tried as refused; or the traces leave refusals of the model untried, or never run a use case of the port. |
+| `CodeRoutesUnchecked` | warning | `dto` has the [routes](./codegen.md#the-dtos-of-an-api) of the model's APIs, and no file under `root` calls `apiRoutes` (`api_routes`, `ApiRoutes`): a route that the service lacks would go unseen. |
 | `CodeObligationUnowned_<name>` | error | The obligation has no owner. |
 | `CodeObligationOwnerMissing_<name>` | error | Its owner names a file that does not exist. |
 | `CodeSchemaMissing` | error | `schema` under `[code]` names a file that does not exist. |

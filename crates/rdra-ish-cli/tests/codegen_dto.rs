@@ -537,6 +537,32 @@ fn go_reads_the_dtos_of_an_api() {
     }
 }
 
+/// A service that does not make its routes by the generated function could lack one unseen, which
+/// the check says, without failing.
+#[test]
+fn routes_made_by_hand_are_a_warning() {
+    let dir = project("routes", TS);
+    let check = || {
+        let out = Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
+            .current_dir(&dir)
+            .args(["check", "model", "--code"])
+            .output()
+            .unwrap();
+        outcome(&out)
+    };
+    let app = |text: &str| std::fs::write(dir.join("src/app.ts"), text).unwrap();
+    app("app.get(\"/dto\", serve);\n");
+    let (code, _, stderr) = check();
+    assert_eq!(code, Some(0), "{stderr}");
+    let warning = "warning[CodeRoutesUnchecked]: [code.ts]: nothing checks that the service has a route for each API of the model\n  \
+                   fix:   make the routes with `apiRoutes` of src/api/dto.ts: ";
+    assert!(stderr.contains(warning), "{stderr}");
+    app("for (const { api, handler } of apiRoutes(handlers)) {}\n");
+    let (code, _, stderr) = check();
+    assert_eq!(code, Some(0), "{stderr}");
+    assert!(!stderr.contains("CodeRoutesUnchecked"), "{stderr}");
+}
+
 /// The generated reader and a Zod schema of the same DTO take the same JSON: every case, and
 /// every pair of one case's text in place of another's.
 #[test]

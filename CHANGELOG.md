@@ -67,6 +67,11 @@
 
 ### Added
 
+- The `dto` file has the routes of the model's APIs: `apiRoutes` in TypeScript, `api_routes` in Rust and
+  `ApiRoutes` in Go take `ApiHandlers`, one handler for each API with a `method` and a `path`, and return each with
+  its method and path. A service that leaves an API out does not compile. `check --code` warns
+  `CodeRoutesUnchecked` when the service does not call the function. A DTO or API named `ApiHandlers`,
+  `ApiRoute` or `ApiRoutes` now collides with them.
 - `check --code`: generated files own the obligations they keep, so `[code.obligations]` lists only the
   rest. `schema` under `[code]` names the file of `export --kind sql` the database is made from. It owns
   every key, unique constraint, `CHECK` and computed column in it, and the check fails with
