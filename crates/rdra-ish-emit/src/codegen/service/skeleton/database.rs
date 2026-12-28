@@ -211,7 +211,10 @@ impl TypeScript<'_> {
             body.push_str(&self.database_runs(tables.dialect, &own));
             stores.push_str("  runs: runStore(tx),\n");
         }
-        let mut out = String::from(TS_QUERY);
+        let mut out = match tables.dialect {
+            Dialect::Postgres if domain.has_marks() => without_values(TS_QUERY),
+            _ => TS_QUERY.to_string(),
+        };
         if body.contains("cell(") {
             out.push_str(TS_CELL);
         }
@@ -562,6 +565,36 @@ pub(super) fn event_places<'d>(
         })
         .collect()
 }
+
+/// `tx`, whose `catch` takes the values of a row out of what PostgreSQL fails with: a marked column's
+/// can be among them, and the error goes to logs as the cause of a `StoreFailed`.
+pub(super) fn without_values(tx: &str) -> String {
+    let caught = "  } catch (error) {\n";
+    let at = tx.find(caught).expect("a statement can fail") + caught.len();
+    let first = (tx.find("/** What `body` returns"))
+        .or_else(|| tx.find("const run = "))
+        .expect("the function that runs a statement");
+    format!(
+        "{}{TS_WITHOUT_VALUES}\n{}    withoutValues(error);\n{}",
+        &tx[..first],
+        &tx[first..at],
+        &tx[at..]
+    )
+}
+
+const TS_WITHOUT_VALUES: &str = r#"/** Redacts the parts of an error of PostgreSQL that hold values of a row: a `@personal` or `@secret` one can be among them. */
+const withoutValues = (error: unknown): void => {
+  if (typeof error !== "object" || error === null) {
+    return;
+  }
+  if ("detail" in error && typeof error.detail === "string") {
+    error.detail = "[REDACTED]";
+  }
+  if ("where" in error && typeof error.where === "string") {
+    error.where = "[REDACTED]";
+  }
+};
+"#;
 
 const TS_QUERY: &str = r#"/** A value as the database gives and takes it. */
 export type Cells = readonly (string | null)[];

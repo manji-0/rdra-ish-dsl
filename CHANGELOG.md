@@ -39,6 +39,8 @@
 - The `Date` and `DateTime` of the generated code refuse the year 0000, and `DateTime` an offset of 16
   hours or more. PostgreSQL refuses both. `DateTime` also refuses a time that is outside the years 1 to
   9999 in UTC, such as `9999-12-31T23:59:59-05:00`: a store could write its row and not read it again.
+- In a model with a `@personal` or `@secret` column, `source()` of the Rust `StoreFailed` returns `None`, since the error
+  below it can print the row. Read the `cause` field where your code looks for the database's error.
 - In Rust the `NotEnabled` of the generated code has a field `conditions`, so `NotEnabled { usecase: "Place" }` in
   a service you write does not compile. Write `NotEnabled::new("Place")`. The field is optional in TypeScript, and
   empty in Go where a literal names only `UseCase`.
@@ -240,6 +242,10 @@
 
 ### Fixed
 
+- A `StoreFailed` that is logged holds no `@personal` or `@secret` value. PostgreSQL puts the row it refused in the
+  `detail` of its error, so `console.log` in TypeScript, `{:?}` in Rust and `encoding/json` in Go wrote an email or an
+  address to the log. The code, the constraint and the message are still there, and a model with no mark keeps the
+  whole error ([Personal data and secrets](docs/codegen.md#personal-data-and-secrets)).
 - The conformance traces seed a row whose `@derived` columns hold what their expressions give. A column no state
   tracks held any value, such as `passed = false` beside `score = 3` under `@derived(score >= 3)`. A database computes
   the column, so the property test of `pbt` failed a correct service over the PostgreSQL and SQLite stores
