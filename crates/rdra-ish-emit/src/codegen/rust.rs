@@ -270,7 +270,7 @@ fn rdra_is_date(text: &str) -> bool {{
 }}
 
 /// Whether `text` is an ISO 8601 date and time with an offset:
-/// `YYYY-MM-DDTHH:MM`, optionally `:SS`, and then `.` and digits, then `Z` or `+HH:MM` / `-HH:MM`,
+/// `YYYY-MM-DDTHH:MM`, optionally `:SS`, and then `.` and up to nine digits, then `Z` or `+HH:MM` / `-HH:MM`,
 /// under 16 hours, in the years 1 to 9999 also in UTC: a database holds no other.
 fn rdra_is_date_time(text: &str) -> bool {{
     let {OPTION}::Some((date, time)) = text.split_once('T') else {{
@@ -285,7 +285,7 @@ fn rdra_is_date_time(text: &str) -> bool {{
     }};
     let clock_ok = match clock.split_once('.') {{
         {OPTION}::Some((whole, fraction)) => {{
-            rdra_is_groups(whole, ':', &["23", "59", "59"]) && rdra_is_digits(fraction)
+            rdra_is_groups(whole, ':', &["23", "59", "59"]) && rdra_is_digits(fraction) && fraction.len() <= 9
         }}
         {OPTION}::None => rdra_is_groups(clock, ':', &["23", "59", "59"]) || rdra_is_groups(clock, ':', &["23", "59"]),
     }};

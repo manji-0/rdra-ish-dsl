@@ -311,6 +311,14 @@ For a `.many()` use case whose lines each update a row of their own, such as a p
 return the lines in the order of the ids of those rows, the first line included. Two calls that
 lock the same rows in opposite orders deadlock.
 
+A values function that reads a row for each further line, such as its price, reads them in one statement:
+`stores.menuItem.readMany` or `loadMany` in TypeScript where the store has it, else a query of your own. The generated
+part of the call takes the same number of statements for any number of lines.
+
+Search the generated code for `SQL cost:` before a load test. Each line names a statement that grows with the table or
+runs once for each row. Report it to the user with the change of the model that avoids it, such as a key that links the
+rows of the condition; do not edit the generated file.
+
 `check --code=run` calls no values function, so a wrong total or sign passes. `value_tests = true` in the
 table writes a test beside each function, once: replace its last line with what the call must store, change
 the rows to unequal numbers, and run it with `node --test`, `cargo test` or `go test`. Run the service too
@@ -344,7 +352,8 @@ functions are left. Without it, it writes a file for each store to fill in.
 - With `"sqlc"`, run `sqlc generate` in the directory of `skeletons` after each `codegen --code` that
   asks for it, commit `sqlcgen`, and do not edit it. Put a query of your own in another file of
   `sql/queries`.
-- With `"reylo"` the statements are typed `.sql` files. Add `"contentMappers": [{ "package": "reylo" }]` to
+- With `"reylo"` the statements are typed `.sql` files. Use Node 24 and install `reylo@0.13`: on an older Node
+  `npm install reylo` picks 0.0.0, which is empty. Add `"contentMappers": [{ "package": "reylo" }]` to
   `tsconfig.json`, and run the service with `node --import reylo/register`. Make the development database
   from the exported schema and the files of `sql/schema`, name it in `DATABASE_URL` or as `direct_url` in
   `.reylo.yaml`, and bring it up to date before `check --code` when the model changes.

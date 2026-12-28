@@ -5,7 +5,7 @@
 //! Their text is read only for the mark of a function nobody has written and for the first line
 //! `codegen` gave them.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
@@ -414,6 +414,41 @@ pub(super) fn sql(t: &Target<'_>) -> Vec<(PathBuf, String)> {
         .filter(|(path, _)| unstamped(path))
         .map(|(path, s)| (path, s.text))
         .collect()
+}
+
+/// Adds the obligations the generated stores and `execute..` functions keep to `kept`, each with
+/// their file: a call is one transaction that reads every row a condition ranges over, and the
+/// rules hold after it. The rules hold in every state only where the service writes nothing else,
+/// so while a use case has no function they go to `hints` with its name.
+pub(super) fn keeps(
+    t: &Target<'_>,
+    kept: &mut BTreeMap<String, PathBuf>,
+    hints: &mut BTreeMap<String, String>,
+) {
+    let Some(domain) = t.generated.domain.as_ref() else {
+        return;
+    };
+    if t.target.stores.is_none() {
+        return;
+    }
+    let mut files = all(t).into_iter().map(|(path, _)| t.path(&path));
+    let Some(file) = files.find(|p| p.file_stem().is_some_and(|s| s == "stores")) else {
+        return;
+    };
+    let mut others: Vec<&str> = domain.skipped.iter().map(|s| s.usecase.as_str()).collect();
+    others.dedup();
+    for o in &domain.obligations {
+        let every_call = matches!(o.subject.kind, "transaction" | "complete-rows");
+        if every_call || (others.is_empty() && (o.checked || o.subject.kind == "rule-checks")) {
+            kept.insert(o.name.clone(), file.clone());
+        } else if o.checked || o.subject.kind == "rule-checks" {
+            let others = others.join(", ");
+            hints.insert(
+                o.name.clone(),
+                format!("the generated functions keep it, and {others} has none"),
+            );
+        }
+    }
 }
 
 /// Whether `file` is one that `codegen --code` wrote once, for its owner to fill in.

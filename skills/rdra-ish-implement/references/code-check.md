@@ -89,6 +89,7 @@ FAIL: code: 1 error(s) at --code=build
 | `CodeSkeletonUnwritten` | Files of `skeletons` with a function nobody has written; a warning, an error with `--deny-incomplete` | Write each function that fails as not implemented |
 | `CodeSkeletonLeftOver` | A file of `skeletons` for a use case or an entity the model no longer has, or a validator nothing calls any more; a warning | Move what is still needed to the file of the new name; delete the old one |
 | `CodeSqlcStale` | With `stores = "sqlc"`, the Go code in `sqlcgen` is not of the generated statements | Run `sqlc generate` in the directory of `skeletons`; delete a file reported as left over |
+| `CodeReyloEmpty` | npm picked the empty `reylo` 0.0.0 on a Node older than 24 | Use Node 24, then `npm install reylo@0.13` |
 | `CodeSqlUntyped` | With `stores = "reylo"` or `sqlx_checked = true`, the development database lacks a table or a column of a statement, or is out of reach | Bring it up to date with `export --kind sql` and the files of `sql/schema`, or `sql/store_schema.sql` for `sqlx` |
 | `CodeConformance` with `the store check fails` | `run`: a store of `skeletons`, tried by itself, lost or changed a row | Fix the method of the store the line names |
 | `CodeConformance` with `the read check fails` | `run`: a declared read returned other rows than the model gives, or in another order; the line names the call | Where the statement is as generated, report it as a bug of rdra-ish; else restore it with `codegen model --code` |
@@ -107,6 +108,17 @@ table's `root`, or an entry under `[code.obligations]`:
 Unique_Payment_Order = "../service/migrations/003_payment.sql"
 ```
 
+Do not list what a generated file keeps. `schema` under `[code]` names the file of
+`export --kind sql` the database is made from, and that file owns each foreign key, unique constraint,
+`CHECK` and computed column in it. The generated stores (`stores`) own `OneTransaction` and
+`CompleteRows_*`, and `RuleChecks` and the `[checked]` rules unless a use case has no generated
+function. List the rest: `Timer_*`, `RunMarks_*`, `Fair_*`, and the rules a hand-written use case can break.
+
+```toml
+[code]
+schema = "../schema.sql"
+```
+
 A name is letters, digits, and `_`; a marker inside a string literal (after an odd number of
 `"` or `` ` `` on its line) is not one, so a script that prints markers owns nothing.
 
@@ -119,6 +131,7 @@ optimistic write passes (`UPDATE .. WHERE id = ? AND status = ?`, no row matched
 |---|---|
 | `CodeObligationUnowned_<name>` (error) | Add the marker or the entry |
 | `CodeObligationOwnerMissing_<name>` (error) | Point the owner at a file that exists |
+| `CodeSchemaMissing`, `CodeSchemaStale` (error) | Run the `export --kind sql` command of the `fix:` line, and migrate the database |
 | `CodeObligationUnknown_<name>` (warning) | Remove the owner of an obligation the model no longer has |
 
 ## What a pass does not show

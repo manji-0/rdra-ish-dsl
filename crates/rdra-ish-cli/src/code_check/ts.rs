@@ -16,6 +16,7 @@ use super::skeletons::is_sql;
 use super::{Backend, CodeDiagnostic, Target};
 use crate::generated_file::stamp;
 use crate::paths::relative;
+use crate::paths::shown;
 
 pub(crate) struct TypeScript;
 
@@ -58,6 +59,24 @@ pub(crate) fn normal(path: &Path) -> PathBuf {
 fn service(t: &Target<'_>) -> Option<(PathBuf, String)> {
     let (file, ty) = t.target.service.as_deref()?.rsplit_once('#')?;
     Some((normal(&t.path(Path::new(file))), ty.to_string()))
+}
+
+/// `reylo` 0.0.0, a placeholder with no code, which `npm install reylo` picks without a word on a
+/// Node older than the 24 that every later release asks for.
+fn empty_reylo(root: &Path) -> Option<CodeDiagnostic> {
+    let manifest = (root.ancestors())
+        .map(|dir| dir.join("node_modules/reylo/package.json"))
+        .find(|file| file.is_file())?;
+    let text = std::fs::read_to_string(&manifest).ok()?;
+    (!text.contains("\"contentMapper\"")).then(|| CodeDiagnostic {
+        name: "CodeReyloEmpty".to_string(),
+        message: "the `reylo` installed is its empty first release, 0.0.0, which npm picks on a Node older than 24"
+            .to_string(),
+        model: None,
+        code: Some(shown(&manifest)),
+        fix: Some("install Node 24 or later, then `npm install reylo@0.13`".to_string()),
+        warning: false,
+    })
 }
 
 /// Whether the stores import `.sql` files, whose types and code are `reylo`'s.
@@ -304,6 +323,10 @@ impl Backend for TypeScript {
         })
     }
 
+    fn build_setup_failure(&self, t: &Target<'_>) -> Option<CodeDiagnostic> {
+        by_reylo(t).then(|| empty_reylo(&t.root()))?
+    }
+
     fn build_command(&self, t: &Target<'_>) -> Option<Vec<String>> {
         t.target.probe.as_ref().or(t.target.dto.as_ref())?;
         let mut command = vec!["tsc", "--noEmit", "--pretty", "false", "-p", TSCONFIG];
@@ -528,6 +551,24 @@ mod tests {
         assert!(ms[0].text.contains("'preparePlace(...)'"), "{}", ms[0].text);
         assert_eq!(TypeScript.classify(&ms[0]), Finding::Signature);
         assert_eq!(TypeScript.classify(&ms[1]), Finding::Other);
+    }
+
+    #[test]
+    fn the_placeholder_of_reylo_is_told_from_a_release() {
+        let dir = std::env::temp_dir().join(format!("rdra-ish-reylo-{}", std::process::id()));
+        let package = dir.join("node_modules/reylo");
+        std::fs::create_dir_all(&package).unwrap();
+        std::fs::create_dir_all(dir.join("service")).unwrap();
+        let found = |text: &str| {
+            std::fs::write(package.join("package.json"), text).unwrap();
+            empty_reylo(&dir.join("service")).map(|d| d.name)
+        };
+        let empty = r#"{ "name": "reylo", "version": "0.0.0", "files": ["README.md"] }"#;
+        assert_eq!(found(empty).as_deref(), Some("CodeReyloEmpty"));
+        let release =
+            r#"{ "name": "reylo", "version": "0.13.0", "typescript": { "contentMapper": {} } }"#;
+        assert_eq!(found(release), None);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

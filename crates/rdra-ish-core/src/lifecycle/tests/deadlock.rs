@@ -1,10 +1,12 @@
 //! A present instance at a state with a way out, from which no path moves it, is a deadlock:
 //! an error, or a warning when only the instance bound blocks the way out.
 
+use std::collections::BTreeSet;
+
 use super::cone::{load, SAMPLES};
 use super::witness::final_values;
 use super::*;
-use crate::lifecycle::{Blocked, GuardWhy, ModelRef, Need, ParamRole, Severity, Target};
+use crate::lifecycle::{Blocked, GuardWhy, ModelRef, Need, ParamRole, Severity, Target, Value};
 
 const DEADLOCK: &str = "samples/formal-verification/deadlock.rdra";
 
@@ -749,4 +751,121 @@ applies_to(Two, Assess)
 #[test]
 fn a_deleted_rows_slot_is_not_free_at_a_wider_bound() {
     check_open(TWO_ESTIMATES, Bounds::VERIFY, Severity::Error, "File");
+}
+
+/// Close creates a report by its first api and another by its second, which closes the ticket.
+/// Once the reports are full, a ticket whose own Close has not begun lacks room for the first,
+/// and one whose Close has begun lacks room for the second.
+const TWO_REPORTS: &str = r#"
+entity Ticket "チケット" { status: Enum(open, closed) @default(open) }
+entity Report "報告" { }
+usecase Close "閉じる"
+api Draft "下書き"
+api Send "送付"
+invokes(Close, Draft)
+invokes(Close, Send)
+creates(Draft, Report)
+creates(Send, Report)
+updates(Send, Ticket)
+transitions(Close, Ticket.status, open -> closed)
+usecase Note "記録"
+creates(Note, Report)
+"#;
+
+/// The states a stuck instance stays in can lack different bounds, and the engines list them in
+/// different orders. The reason once was that of the first state listed.
+#[test]
+fn what_blocks_a_way_out_does_not_depend_on_the_order_of_the_states() {
+    let bounds = Bounds::uniform(std::num::NonZeroU8::MIN, 1);
+    let ts = TransitionSystem::build(&model_from(TWO_REPORTS), bounds, &Scope::ALL).ts;
+    let run = ts.clone().run(Caps::for_instances(1));
+    assert!(run.complete);
+    let e = (ts.entity_ids().find(|&e| ts.entity(e).id == "Ticket")).expect("the ticket");
+    let exists = ts.entity(e).exists;
+    let mut firsts = BTreeSet::new();
+    let mut stuck = 0;
+    for (var, value, exits) in ts.open_states(e, &ts.state_model_values(e)) {
+        for at in 0..run.states.len() as u32 {
+            let held: Vec<_> = (run.graph().reach_from(at).iter())
+                .map(|&i| run.states.at(i as usize))
+                .collect();
+            if !(held.iter())
+                .all(|s| s.get(&ts, exists, 0) == Value::PRESENT && s.get(&ts, var, 0) == value)
+            {
+                continue;
+            }
+            stuck += 1;
+            let whole = ts.deadlock(e, var, value, 0, &exits, &held);
+            for k in 0..held.len() {
+                let mut turned = held.clone();
+                turned.rotate_left(k);
+                assert_eq!(ts.deadlock(e, var, value, 0, &exits, &turned), whole);
+                let alone = ts.deadlock(e, var, value, 0, &exits, &turned[..1]);
+                firsts.insert(alone.to_string());
+            }
+        }
+    }
+    assert!(stuck > 0);
+    assert!(firsts.len() > 1, "the states lack one bound: {firsts:?}");
+}
+
+/// Exit needs an ok note, room for a report, and one more on the count. Spoil leaves the ticket
+/// stuck for want of another note. Fill goes on from there to a state with an ok note, where the
+/// report's slot is taken and the count is at the top of its range. Read keeps the reports in the
+/// ticket's cone.
+const TWO_BOUNDS_LATER: &str = r#"
+entity Ticket "チケット" { id: Int @pk  status: Enum(open, closed) @default(open)  n: Int @default(0)  read: Bool @default(false) }
+entity Report "報告" { id: Int @pk  st: Enum(draft, final) @default(draft) }
+entity Note "メモ" { id: Int @pk  ok: Bool @default(true) }
+relate(Report, Ticket, N:1)
+relate(Note, Ticket, N:1)
+usecase Open "開く"
+creates(Open, Ticket)
+usecase Write "書く"
+creates(Write, Note)
+condition Fine "よい"
+holds(Fine, Note.ok == true)
+condition Spoilt "悪い"
+holds(Spoilt, Note.ok == false)
+usecase Exit "閉じる"
+updates(Exit, Ticket)
+creates(Exit, Report)
+sets(Exit, Ticket.n == Ticket.n + 1)
+transitions(Exit, Ticket.status, open -> closed)
+applies_to(Fine, Exit)
+usecase Spoil "汚す"
+updates(Spoil, Note)
+sets(Spoil, Note.ok == false)
+usecase Fill "埋める"
+updates(Fill, Ticket)
+creates(Fill, Report)
+updates(Fill, Note)
+sets(Fill, Note.ok == true)
+sets(Fill, Ticket.n == Ticket.n + 1)
+applies_to(Spoilt, Fill)
+usecase Finish "仕上げる"
+transitions(Finish, Report.st, draft -> final)
+condition Final "仕上がった"
+holds(Final, Report.st == final)
+usecase Read "読む"
+updates(Read, Ticket)
+sets(Read, Ticket.read == true)
+applies_to(Final, Read)
+"#;
+
+/// A wider Int range alone does not free the state after Fill, so it is not the reason named
+/// while a state before it lacks one bound alone.
+#[test]
+fn a_state_that_lacks_two_bounds_gives_the_reason_only_where_none_lacks_one() {
+    let bounds = Bounds::uniform(std::num::NonZeroU8::MIN, 1);
+    let model = model_from(TWO_BOUNDS_LATER);
+    let caps = Caps::for_instances(1);
+    let (report, _) = super::super::states::derive_states_built(&model, &Scope::ALL, bounds, caps);
+    let found: Vec<String> = (deadlocks(&report.diags).into_iter())
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(
+        found,
+        ["deadlock at the bound: Ticket#1 stays at status = open forever; Exit needs another Note, and Write needs a free Note slot within the instance bound"]
+    );
 }

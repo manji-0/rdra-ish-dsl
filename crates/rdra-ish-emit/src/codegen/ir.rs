@@ -634,6 +634,9 @@ pub struct FnInput {
     pub marks: Vec<i64>,
     /// What every column the function writes it to takes.
     pub limit: Option<Limit>,
+    /// The values the use case's `chooses(UC, E.column, value)` lines offer: a condition refuses
+    /// any other. Empty where the caller may pass each value of the type.
+    pub listed: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -2055,6 +2058,9 @@ pub struct PortEntity {
     pub ids: RowIds,
     /// Per column of the key, what the traces write there where the system does not track it.
     pub part_ids: Vec<RowIds>,
+    /// The column that marks a deleted row (`SemanticModel::delete_marker`): a store holds no row
+    /// that has the mark.
+    pub marker: Option<String>,
 }
 
 impl PortEntity {
@@ -2322,6 +2328,8 @@ pub struct PortInput {
     pub clock: bool,
     /// [`FnInput::limit`] of every function of the action.
     pub limit: Option<Limit>,
+    /// [`FnInput::listed`], the same in every function of the action.
+    pub listed: Vec<String>,
 }
 
 /// A port method's argument whose type the IR names.

@@ -121,6 +121,7 @@ pub(super) fn input_index(
         doc,
         marks: Vec::new(),
         limit: None,
+        listed: Vec::new(),
     });
     inputs.len() - 1
 }
