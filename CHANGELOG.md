@@ -39,6 +39,11 @@
 - The `Date` and `DateTime` of the generated code refuse the year 0000, and `DateTime` an offset of 16
   hours or more. PostgreSQL refuses both. `DateTime` also refuses a time that is outside the years 1 to
   9999 in UTC, such as `9999-12-31T23:59:59-05:00`: a store could write its row and not read it again.
+- A use case that creates a row and updates its parent no longer links the parent back to the new row, where the
+  parent has a key of its own to that entity. With `Bid` to `Listing` and `Listing` to its winning
+  `Bid`, the first bid became the winning one with no `links` line, no second bid could be made, and `verify`
+  passed a rule that a listing has at most one bid. A model that relied on it writes
+  `links(Place, Listing, Bid).role(top)` ([Relinking](docs/state-derivation.md#actions)).
 
 ### Added
 
@@ -233,6 +238,17 @@
 
 ### Fixed
 
+- `codegen` prints the function of a use case that links a key which a rule keeps null in the state it leaves, such as
+  `forbidden(Loan, status == applied, approver_id == present)`. It left the use case out with "a key on a column
+  with no field".
+- A deadlock is the warning "at the bound" also where one more row opens the way out through a number of its
+  parent, such as a contract signed once its lines add up. It was an error at every `--instance-count`.
+- A timer's use case that moves two entities on columns of one name gets an index for each, by its own states.
+  `query-index-missing` and the index `export --kind sql` suggests mixed the states of both on one entity and
+  left the other out.
+- A column or a value named with a keyword, such as `goal`, `step` or `event`, can be written wherever one is
+  expected: `chooses(Draft, Campaign.goal)`, `.by(goal)`, `@index(goal)`, `draft -> field`. The declaration
+  passed and these were syntax errors.
 - `verify` with z3 ran out of memory on a use case that leaves the caller three `Int` columns or more, such as
   `chooses` of a length, a width and a height that rules read: a check of the system it builds for the proof listed
   256^3 steps. The explorer also makes a step with columns pinned to others, by a copy or a sum, in the time of its
