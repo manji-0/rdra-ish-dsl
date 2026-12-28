@@ -1,0 +1,127 @@
+// Fixture of tests/codegen_stores.rs: declared reads for which `check --code=run` has to choose its
+// rows with care: keys over several columns, unique sets, computed columns, narrow types, and
+// conditions that few rows or none can meet. The last entity's columns hold few values.
+usecase Add "add"
+usecase List "list"
+
+entity Cart "cart" {
+  id: Int @pk
+  qty: Int
+  price: Int
+  total: Int @derived(qty * price)
+  bulk: Bool @derived(qty >= 3)
+  list: Money(10, 2)
+  off: Money(10, 2) @null
+  net: Money(10, 2) @null @derived(list - off)
+  twice: Money(10, 2) @derived(list + list)
+}
+creates(Add, Cart)
+reads(List, Cart).order(total.desc, twice).page(cursor)
+reads(List, Cart).order(net).page(cursor)
+reads(List, Cart).by(bulk).sum(total)
+reads(List, Cart).by(total).sum(net)
+
+entity Shift "shift" {
+  id: String(36) @pk @generated(uuid)
+  start_at: DateTime
+  end_at: DateTime
+  low: Int
+  high: Int
+  code: String(1)
+  zone: String(2) @null
+  rate: Decimal(3, 2)
+  whole: Money(5, 0)
+  tiny: Decimal(2, 2) @null
+  dead: Bool @soft_delete
+  @check(start_at <= end_at)
+}
+reads(List, Shift).by(code).order(start_at).page(cursor)
+reads(List, Shift).range(end_at).order(rate.desc).page(offset)
+reads(List, Shift).where(low < high).order(whole).page(cursor)
+reads(List, Shift).where(low > 5, low < 7).count()
+reads(List, Shift).where(low > 5, low < 3).count()
+reads(List, Shift).where(dead == true).order(tiny.desc)
+reads(List, Shift).range(tiny).sum(whole)
+reads(List, Shift).by(zone).sum(tiny)
+
+entity Seat "seat" {
+  hall: Int @pk
+  row: Int @pk
+  number: Int @pk
+  side: Enum(right, left)
+  rank: Int @null
+  @unique(side, rank)
+}
+reads(List, Seat).order(row, rank.desc).page(cursor)
+reads(List, Seat).by(hall, row).order(number.desc).page(cursor)
+reads(List, Seat).by(side).order(rank).page(offset)
+reads(List, Seat).by(side, rank)
+reads(List, Seat).range(hall).sum(rank)
+
+entity Booking "booking" {
+  id: Int @pk
+  hall: Int
+  row: Int
+  number: Int
+  on: Date
+  gone_on: Date @null @soft_delete
+  @unique(hall, on)
+}
+relate(Booking, Seat, N:1).key(hall, row, number)
+reads(List, Booking).by(hall, row, number).order(on).page(cursor)
+reads(List, Booking).by(hall)
+reads(List, Booking).by(hall, on)
+reads(List, Booking).range(hall).order(on, hall).page(cursor)
+
+entity Reading "reading" {
+  id: Int @pk
+  i: Int
+  ni: Int @null
+  nj: Int @null
+  e: Enum(b, a, c)
+  ne: Enum(b, a, c) @null
+  m: Money(8, 2)
+  nm: Money(8, 2) @null
+  d: Date
+  nd: Date @null
+  t: DateTime(local)
+  nt: DateTime(local) @null
+  s: String
+  f: Bool @null
+}
+reads(List, Reading).where(ni != i).order(i).page(cursor)
+reads(List, Reading).where(ni != nj).count()
+reads(List, Reading).where(ni == nj).count()
+reads(List, Reading).where(ni >= i).count()
+reads(List, Reading).where(ne != a).order(ne).page(cursor)
+reads(List, Reading).where(ne not in (a, c)).count()
+reads(List, Reading).where(ne in (a, c)).order(ne.desc, e)
+reads(List, Reading).where(e not in (a, c), f != true).order(t.desc).page(cursor)
+reads(List, Reading).where(ni != 10).sum(ni)
+reads(List, Reading).where(ni not in (10, 11)).sum(nm)
+reads(List, Reading).where(nm > m).sum(m)
+reads(List, Reading).where(f == false).by(ne).order(nd.desc, t).page(offset)
+reads(List, Reading).by(t).range(m).order(m.desc).page(cursor)
+reads(List, Reading).where(d > nd).range(t).count()
+reads(List, Reading).by(f, e).order(id.desc).page(cursor)
+reads(List, Reading).by(s).count()
+reads(List, Reading).order(nt.desc).page(cursor)
+
+entity Parcel "parcel" {
+  id: Int @pk @range(100..*)
+  box: Int @range(1..5)
+  pair: Int @derived(box * 2)
+  below: Int @range(-9..-2) @null
+  share: Decimal(4, 3) @range(-0.005..0.012)
+  cost: Money(8, 2) @range(*..3.5)
+  sent_to: String(16..40) @format(email)
+  tag: String(2..4) @null
+  @unique(tag, box)
+}
+reads(List, Parcel).by(box).order(below.desc).page(cursor)
+reads(List, Parcel).range(below).order(sent_to).page(offset)
+reads(List, Parcel).range(share).order(cost.desc).page(cursor)
+reads(List, Parcel).by(tag, box)
+reads(List, Parcel).by(sent_to).sum(share)
+reads(List, Parcel).range(cost).order(tag, share.desc).page(cursor)
+reads(List, Parcel).where(pair > 5, box < 5).order(pair).page(cursor)

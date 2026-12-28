@@ -354,7 +354,8 @@ query.after = page.next;
 - A read by an API whose `response` maps columns returns those alone; a read by a use case returns the
   rows of `domain`.
 - It takes no lock. A use case that decides on a row reads it through its store.
-- `check --code=run` does not run the reads: test the ones you call.
+- `check --code=run` calls every one on rows made for it and compares the answer with the model's. It does
+  not check who calls it, with what values.
 
 ## An async Rust service
 <!-- derived-from ../../../docs/cli-reference.md#an-async-rust-service -->

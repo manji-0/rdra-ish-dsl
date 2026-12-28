@@ -822,11 +822,11 @@ impl<'m> Script<'m> {
     }
 
     fn nullable(&self, entity: &Entity, column: &str) -> bool {
-        entity
-            .columns
-            .iter()
-            .find(|c| c.name == column)
-            .is_none_or(|c| c.is_nullable || c.derived_expr.is_some())
+        let column = entity.columns.iter().find(|c| c.name == column);
+        column.is_none_or(|c| {
+            let computed = c.derived_expr.as_ref();
+            c.is_nullable || computed.is_some_and(|e| nulls::source(entity, e).is_some())
+        })
     }
 
     /// `lhs op rhs` as a rule reads it: a null operand satisfies `!=` and nothing else.
@@ -1334,6 +1334,17 @@ fn live_condition(marker: &ModelColumn) -> Option<String> {
     }
 }
 
+/// [`live_condition`] as the model writes conditions.
+fn is_live(marker: &ModelColumn) -> Option<EntityCondition> {
+    live_condition(marker).map(|_| EntityCondition::Equals {
+        column: marker.name.clone(),
+        value: match marker.col_type {
+            ColumnType::Bool => EffectValue::Bool(false),
+            _ => EffectValue::Null,
+        },
+    })
+}
+
 fn same_set(a: &[String], b: &[String]) -> bool {
     let a: BTreeSet<&String> = a.iter().collect();
     let b: BTreeSet<&String> = b.iter().collect();
@@ -1379,6 +1390,7 @@ mod query;
 mod reads;
 mod stores;
 
+pub(crate) use at_most_one::Unique;
 pub(crate) use query::{name_apart, QueryBuilder};
 pub use query::{Cardinality, QueryParam, ResultColumn, Source, TypedQuery, ValueType, Wire};
 pub use reads::{declared_reads, read_queries, CursorColumn, DeclaredRead};

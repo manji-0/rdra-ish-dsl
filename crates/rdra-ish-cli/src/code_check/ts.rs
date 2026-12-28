@@ -209,6 +209,7 @@ impl Backend for TypeScript {
             conformance: traces.map(|traces| (new, traces)),
             package: None,
             stores: super::skeletons::test_db(t),
+            reads: super::skeletons::reads(t, &probe_dir),
         };
         Some((
             path,

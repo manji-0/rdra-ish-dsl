@@ -8,7 +8,7 @@
 //! CI's `sql-stores` job sets both. `stores = "sqlx"`, Rust's async stores, and `"sqlc"`, Go's,
 //! run the same.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -148,11 +148,69 @@ fn project(model: &str, stores: &str, languages: &[&str]) -> PathBuf {
 }
 
 /// The traces and the check of the stores pass in every language, with nothing filled in.
-fn check(dir: &Path, languages: usize) {
+fn check(dir: &Path, languages: usize) -> String {
     let args = ["check", "model", "--code=run"];
     let all = run(dir, env!("CARGO_BIN_EXE_rdra-ish"), &args);
     let tried = all.matches("  stores: each tried by itself").count();
     assert_eq!(tried, languages, "{all}");
+    all
+}
+
+/// [`check`] of stores that have the declared reads, which calls every one.
+fn check_with_reads(dir: &Path) {
+    let all = check(dir, 1);
+    let model = std::fs::read_to_string(dir.join("model/m.rdra")).unwrap();
+    let declared = |l: &&str| l.starts_with("reads(") && l.contains(").");
+    let called = match model.lines().filter(declared).count() {
+        0 => return assert!(!all.contains("declared reads called"), "{all}"),
+        n => format!("  reads: {n} of {n} declared reads called"),
+    };
+    assert!(all.contains(&called), "{called}\n{all}");
+}
+
+/// The check of the reads fails each of `faults`, written into the statements of every file of
+/// `files` at once, for as many reads as the fault says. `probe` runs what `check --code=run` does:
+/// that stops at a generated file that was edited.
+fn broken_reads_fail(files: &[PathBuf], probe: &dyn Fn() -> Command) {
+    let written: Vec<String> = (files.iter())
+        .map(|f| std::fs::read_to_string(f).unwrap())
+        .collect();
+    // Of the model `reads`: a sort the other way, both edges of the ranges, the pages after the
+    // first, a row of a null, and the rows that are not deleted.
+    let faults = [
+        (" DESC", "", 7),
+        ("\" >= ", "\" > ", 2),
+        ("\" < ", "\" <= ", 5),
+        ("\"rank\" IS NULL", "\"rank\" IS NOT NULL", 1),
+        ("\"gone_at\" IS NULL", "\"gone_at\" IS NOT NULL", 1),
+    ];
+    for (from, to, least) in faults {
+        let mut edited = 0;
+        for (file, text) in files.iter().zip(&written) {
+            edited += text.matches(from).count();
+            std::fs::write(file, text.replace(from, to)).unwrap();
+        }
+        assert!(edited > 0, "no statement has {from}");
+        let out = probe().output().unwrap();
+        let said = String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).into_owned();
+        assert!(said.contains("the read check fails"), "{from}\n{said}");
+        let wrong: BTreeSet<&str> = (said.lines())
+            .filter(|l| l.contains(" of the answer: want ") && !l.contains("conformance: "))
+            .filter_map(|l| l.trim().split('(').next())
+            .collect();
+        assert!(wrong.len() >= least, "{from}: {wrong:?}\n{said}");
+    }
+    for (file, text) in files.iter().zip(&written) {
+        std::fs::write(file, text).unwrap();
+    }
+}
+
+/// The files of `dir` whose names end with `end`.
+fn files_of(dir: PathBuf, end: &str) -> Vec<PathBuf> {
+    let files = std::fs::read_dir(dir).unwrap().map(|f| f.unwrap().path());
+    files
+        .filter(|f| f.to_str().unwrap().ends_with(end))
+        .collect()
 }
 
 /// Whether TypeScript's stores over SQLite, which need only Node, can run here.
@@ -319,7 +377,11 @@ fn sqlx_postgres_stores_pass_as_written() {
 fn sqlx_passes_as_written(dialect: &str) {
     let fixtures = fixtures();
     let sqlx = fixtures.join("stores/sqlx");
-    for model in MODELS.iter().copied().chain(["typed_queries", "reads"]) {
+    for model in MODELS
+        .iter()
+        .copied()
+        .chain(["typed_queries", "reads", "read_rows"])
+    {
         let dir = std::env::temp_dir()
             .join(format!("rdra-ish-code-stores-{}", std::process::id()))
             .join(format!("{}-sqlx-{dialect}", model.replace('/', "-")));
@@ -361,7 +423,16 @@ fn sqlx_passes_as_written(dialect: &str) {
         for (file, text) in texts {
             std::fs::write(file, text).unwrap();
         }
-        check(&dir, 1);
+        check_with_reads(&dir);
+        if model == "reads" {
+            broken_reads_fail(&files_of(dir.join("src/svc/sql/reads"), ".sql"), &|| {
+                let mut cargo = Command::new("cargo");
+                cargo.current_dir(&dir);
+                cargo.env("CARGO_TARGET_DIR", dir.join("../target"));
+                cargo.args(["test", "--quiet", "--test", "probe"]);
+                cargo
+            });
+        }
 
         let program = match (model, dialect) {
             ("skeletons/shop", _) => {
@@ -407,6 +478,7 @@ fn sqlc_passes_as_written(dialect: &str) {
     for model in (MODELS.iter().copied()).chain([
         "typed_queries",
         "reads",
+        "read_rows",
         "key_spellings",
         "stores/sqlc/names",
     ]) {
@@ -438,7 +510,15 @@ fn sqlc_passes_as_written(dialect: &str) {
         assert_eq!(run(&dir, "gofmt", &["-l", "."]), "");
         // Those traces name rows by numbers, which are no times.
         if model != "key_spellings" {
-            check(&dir, 1);
+            check_with_reads(&dir);
+        }
+        if model == "reads" {
+            broken_reads_fail(&[dir.join("src/go/svc/sqlcgen/reads.sql.go")], &|| {
+                let mut go = Command::new("go");
+                go.current_dir(&dir).args(["test", "./src/go/svc"]);
+                go.env("GOTOOLCHAIN", "auto");
+                go
+            });
         }
 
         let (program, expected) = match (model, dialect) {
@@ -510,6 +590,7 @@ fn reylo_passes_as_written(dialect: &str) {
     let more = [
         "typed_queries",
         "reads",
+        "read_rows",
         "covered_types",
         "key_spellings",
         "stores/sqlc/names",
@@ -554,7 +635,15 @@ fn reylo_passes_as_written(dialect: &str) {
         std::fs::write(dir.join(".reylo.yaml"), format!("direct_url: {url}\n")).unwrap();
         // Those traces name rows by numbers, which are no times.
         if model != "key_spellings" {
-            check(&dir, 1);
+            check_with_reads(&dir);
+        }
+        if model == "reads" {
+            broken_reads_fail(&files_of(dir.join("src/ts/svc/sql/reads"), ".sql"), &|| {
+                let mut node = Command::new("node");
+                let probe = ["--import", "reylo/register", "src/ts/probe.ts"];
+                node.current_dir(&dir).args(probe);
+                node
+            });
         }
 
         let (program, expected) = match (model, dialect) {

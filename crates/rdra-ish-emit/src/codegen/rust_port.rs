@@ -1,11 +1,14 @@
 //! The Rust conformance port and harness: `StoreSnapshot`, `ConformancePort`, and `conform`,
 //! which drives a port along the traces `conformance::traces` writes.
 
-use super::conformance::{STORES_OK, STORES_REPORT, STORES_UNWRITTEN, TRACES_ENV, TRACES_FORMAT};
+use super::conformance::{
+    READS_OK, READS_REPORT, STORES_OK, STORES_REPORT, STORES_UNWRITTEN, TRACES_ENV, TRACES_FORMAT,
+};
 use super::ir::{
     DomainModel, Field, FieldType, PortArg, PortDecl, PortMethod, Scalar, Track, SENSITIVE,
 };
 use super::rust::{doc, field_type, ident, wrapped_type, OPTION, STRING};
+use super::service::reads_check::print::{reads_check, Places};
 use super::snake;
 use super::string_literal;
 
@@ -737,6 +740,14 @@ pub(super) fn probe(
         );
     }
     if let (Some((new, traces)), true) = (&binding.conformance, domain.harness().is_some()) {
+        let reads = binding.reads.as_ref().and_then(|(reads, stores)| {
+            let places = Places {
+                domain: &format!("{module}::"),
+                reads: &format!("{reads}::"),
+                db: binding.stores.as_deref()?,
+            };
+            reads_check(super::Lang::Rust, domain, stores, &places)
+        });
         w.line("");
         w.line("/// The service against the model's traces, by the generated harness.");
         w.line("#[test]");
@@ -781,9 +792,29 @@ pub(super) fn probe(
             w.line("        if wrong.is_empty() {");
             w.line(&format!("            println!(\"{STORES_OK}\");"));
             w.line("        }");
+            if let Some(check) = &reads {
+                w.line("        // Each declared read by itself.");
+                w.line("        let wrong = check_reads();");
+                w.line("        if !wrong.is_empty() {");
+                w.line("            println!(\"{}\", wrong.join(\"\\n\"));");
+                w.line(&format!(
+                    "            panic!(\"{READS_REPORT}{{}}\", wrong[0]);"
+                ));
+                w.line("        }");
+                w.line(&format!(
+                    "        println!(\"{READS_OK}{}\");",
+                    check.covers
+                ));
+            }
             w.line("    }");
         }
         w.line("}");
+        if let Some(check) = &reads {
+            w.line("");
+            for line in check.text.lines() {
+                w.line(line);
+            }
+        }
     }
     Some(w.finish())
 }
