@@ -372,6 +372,7 @@ pub struct DomainModel {
     pub fns: Vec<FnDecl>,
     /// The columns creating functions fill and no line of the model gives a value.
     pub unstated: Vec<UnstatedColumn>,
+    pub keys: Vec<KeyDecl>,
     pub skipped: Vec<Skipped>,
     pub validators: Vec<ValidatorDecl>,
     pub dispatchers: Vec<DispatchDecl>,
@@ -395,6 +396,16 @@ pub struct DomainModel {
     /// Why there is no port, and so no contract, when `check` passed and it could not be
     /// built.
     pub no_port: Option<String>,
+}
+
+/// A foreign key: rows of `child` name one of `parent` in `columns`.
+#[derive(Clone, Debug)]
+pub struct KeyDecl {
+    pub child: String,
+    pub parent: String,
+    pub columns: Vec<String>,
+    /// Deleting the parent deletes the child.
+    pub cascade: bool,
 }
 
 /// A column that holds the same in every row, since no line of the model gives it a value.

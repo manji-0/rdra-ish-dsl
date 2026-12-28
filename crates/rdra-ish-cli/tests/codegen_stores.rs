@@ -120,7 +120,14 @@ fn project(model: &str, stores: &str, languages: &[&str]) -> PathBuf {
             if file.is_file()
                 && !name.starts_with("main.")
                 && !name.starts_with("raw.")
-                && !["keys.ts", "numbered_ids.ts", "races.go", "typed_queries.go"].contains(&name)
+                && ![
+                    "keys.ts",
+                    "numbered_ids.ts",
+                    "key_order.ts",
+                    "races.go",
+                    "typed_queries.go",
+                ]
+                .contains(&name)
             {
                 std::fs::copy(&file, dir.join(name)).unwrap();
             }
@@ -249,6 +256,22 @@ fn typescript_sqlite_stores_pass_as_written() {
             assert_eq!(run(&dir, "node", &args), "100 101\n0001 0002\n36 36\n");
         }
     }
+}
+
+/// One call writes a row and one whose key names it, and deletes both, with the foreign keys on;
+/// an amount SQLite holds as `Inf` is refused, and the table is read after.
+#[test]
+fn rows_are_written_in_the_order_of_their_foreign_keys() {
+    if !node_sqlite() {
+        return;
+    }
+    let dir = project("key_order", "sqlite", &[TS]);
+    let driver = "stores/sqlite/key_order.ts";
+    std::fs::copy(fixtures().join(driver), dir.join("src/ts/key_order.ts")).unwrap();
+    export_schema(&dir, "sqlite");
+    let args = ["--no-warnings", "src/ts/key_order.ts", "schema.sql"];
+    let said = "placed 1 1\nStoreFailed 1 1\n1200.5\ndropped 0 0\n";
+    assert_eq!(run(&dir, "node", &args), said);
 }
 
 /// The check of the stores fails one that writes a column into another of its type, or a value
