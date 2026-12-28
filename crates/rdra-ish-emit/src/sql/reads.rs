@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use super::at_most_one::Unique;
 use super::stores::StoreColumn;
 use super::{
-    ident, is_live, live_condition, made_name, string, Cardinality, Dialect, QueryBuilder,
+    cut, ident, is_live, live_condition, made_name, string, Cardinality, Dialect, QueryBuilder,
     QueryParam, ResultColumn, Script, Source, TypedQuery, ValueType, Wire,
 };
 use crate::codegen::snake;
@@ -234,8 +234,14 @@ impl Script<'_> {
         let ty = ValueType::column(&entity.id, column);
         let held = what.result.iter().find(|r| r.ty == ty);
         let result = held.map(|r| r.name.clone()).unwrap_or_else(|| {
+            let name = format!("after_{column}");
             what.add(
-                &format!("after_{column}"),
+                // PostgreSQL would cut a longer one, which the stores then do not find.
+                if cut(&name) == name {
+                    &name
+                } else {
+                    "after_key"
+                },
                 self.read_column(entity, column, wire),
                 ty,
                 self.nullable(entity, column),

@@ -10,7 +10,8 @@ use rdra_ish_core::model::{
 };
 
 use super::{
-    columns_read, ident, inlined_reads, nulls, string, Dialect, Script, Wire, MOST_INLINED,
+    columns_read, cut, ident, inlined_reads, nulls, string, DeclaredRead, Dialect, Script, Wire,
+    LONGEST_NAME, MOST_INLINED,
 };
 
 /// The tables of the model's entities, by entity id.
@@ -166,6 +167,12 @@ impl StoreTables {
         let script = Script::new(model, dialect);
         let mut tables = BTreeMap::new();
         for (key, entity) in script.entities() {
+            if let Some((a, b)) = same_when_cut(entity).filter(|_| dialect == Dialect::Postgres) {
+                return Err(format!(
+                    "PostgreSQL cuts a name at {LONGEST_NAME} bytes, where {0}.{a} and {0}.{b} are one: shorten one",
+                    entity.id
+                ));
+            }
             for c in &entity.columns {
                 let Some(expr) =
                     (c.derived_expr.as_ref()).filter(|expr| script.derived(entity, expr).is_some())
@@ -216,6 +223,46 @@ impl StoreTables {
             types,
         })
     }
+}
+
+/// Two columns of `entity` that PostgreSQL takes for one.
+fn same_when_cut(entity: &Entity) -> Option<(&str, &str)> {
+    let mut seen: BTreeMap<&str, &str> = BTreeMap::new();
+    (entity.columns.iter()).find_map(|c| {
+        let held = seen.insert(cut(&c.name), &c.name)?;
+        Some((held, c.name.as_str()))
+    })
+}
+
+/// Why stores that find a result column by its name cannot run these statements: PostgreSQL gives
+/// the column the first [`LONGEST_NAME`] bytes of a longer name.
+pub fn cut_result(
+    model: &SemanticModel,
+    tables: &StoreTables,
+    reads: &[DeclaredRead],
+) -> Option<String> {
+    if tables.dialect != Dialect::Postgres {
+        return None;
+    }
+    let long = |name: &str| cut(name) != name;
+    let column = (model.entities.values())
+        .filter(|e| tables.tables.contains_key(&e.id))
+        .flat_map(|e| e.columns.iter().map(move |c| (e, c)))
+        .find(|(_, c)| long(&c.name))
+        .map(|(e, c)| format!("{}.{}", e.id, c.name));
+    let field = || {
+        let mut results = reads.iter().flat_map(|r| {
+            r.statements
+                .iter()
+                .flat_map(move |q| q.result.iter().map(move |c| (r, c)))
+        });
+        let (read, c) = results.find(|(_, c)| long(&c.name))?;
+        Some(format!("the field {} that {} reads", c.name, read.source))
+    };
+    let name = column.or_else(field)?;
+    Some(format!(
+        "PostgreSQL cuts a name at {LONGEST_NAME} bytes, and the stores find a column by its name: shorten {name}"
+    ))
 }
 
 impl Script<'_> {
