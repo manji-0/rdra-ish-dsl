@@ -102,6 +102,20 @@ pub struct EntityInvariant {
 pub struct QualifiedModelColumnRef {
     pub entity: EntityKey,
     pub column: std::string::String,
+    /// Written `given(Entity.column)`: the value the caller gives the column in the call, not
+    /// the one the row holds before it. Only a `holds` comparison writes it.
+    pub given: bool,
+}
+
+impl QualifiedModelColumnRef {
+    /// The reference as written: `Entity.column`, or `given(Entity.column)`.
+    pub fn display(&self, model: &super::SemanticModel) -> std::string::String {
+        let name = format!("{}.{}", model.entities[self.entity].id, self.column);
+        match self.given {
+            true => format!("given({name})"),
+            false => name,
+        }
+    }
 }
 
 /// Right-hand side of a cross-entity comparison.
@@ -146,9 +160,25 @@ pub enum CrossEntityCondition {
 }
 
 impl CrossEntityCondition {
+    /// The columns the condition compares, the left one first.
+    pub fn columns(&self) -> impl Iterator<Item = &QualifiedModelColumnRef> {
+        let (left, right) = match self {
+            CrossEntityCondition::Equals { column, .. } => (Some(column), None),
+            CrossEntityCondition::Comparison(prop) => match &prop.rhs {
+                CrossCmpRhs::Column(c) => (Some(&prop.lhs), Some(c)),
+                _ => (Some(&prop.lhs), None),
+            },
+            CrossEntityCondition::Mark { .. } | CrossEntityCondition::Row { .. } => (None, None),
+        };
+        left.into_iter().chain(right)
+    }
+
     /// The condition as a rule of `entity` alone reads it, or `None` when it names another
-    /// entity or reads a mark.
+    /// entity, reads a mark, or reads what a caller gives.
     pub fn on_entity(&self, entity: EntityKey) -> Option<EntityCondition> {
+        if self.columns().any(|c| c.given) {
+            return None;
+        }
         match self {
             CrossEntityCondition::Equals { column, value } if column.entity == entity => {
                 Some(EntityCondition::Equals {

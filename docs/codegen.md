@@ -102,7 +102,8 @@ For it, `--lang ts` prints 713 lines, `--lang rust` 1,483 and `--lang go` 1,151.
 ### Types
 
 - **Scalars.** `Money`, `Decimal`, `Date` and `DateTime` are opaque. They are made only by
-  parsing text of the right shape; other text is `InvalidValue`. A project may replace them.
+  parsing text of the right shape; other text is `InvalidValue`. A `DateTime` has at most nine digits of
+  a second. A project may replace them.
   [How they are compared](#comparing-amounts-and-times) differs by language.
 - **Ids.** Each entity with a one-column primary key gets an id type (`OrderId`). A key
   column takes its parent's id type. A primary key over several columns gets an id type of
@@ -213,14 +214,52 @@ of a date, the values of an `Enum`, and the
 `last_on: Date @check(last_on >= first_on)` refuses `last_on` with `must hold: last_on >= first_on`. A field the DTO lacks is refused, and so is text with a NUL character, which PostgreSQL cannot hold. A field that `maps_field` ties to a key has the id type of
 the key, and a `@personal` or `@secret` field is `Sensitive`. No error holds the value of a marked field.
 
+`lines: List(OrderLineRequest, 1..50)` reads into a list of the inner DTO, each item with the same checks. An error names the
+item by its place: `lines[2].qty` in Rust and Go, the path `["lines", 2, "qty"]` in TypeScript. TypeScript and Go name the
+faults of the first ten wrong items, Rust the first fault. The reader looks at the size after the whole
+body is in memory, so limit the size of a body in the framework too.
+
+A path parameter is text, unless `maps_field(ViewOrderApi.order_id, Order.id)` maps it to a column: it is an `OrderId`
+then, and `/orders/abc` is refused where the parameters are read. An integer has one spelling in a path, so `007`, `7.0` and `+7` are
+refused.
+
 | | TypeScript | Rust | Go |
 |---|---|---|---|
 | Read | `CreateOrderRequest.parseJson(text)`, `CreateOrderRequest.parse(json)` | `serde_json::from_str::<CreateOrderRequest>(text)` | `json.Unmarshal(data, &request)` |
 | Write | `CreateOrderRequest.encode(value)` | `serde_json::to_string(&value)` | `json.Marshal(value.Wire())` |
 | An operation | `CreateOrderContract` | `create_order::{METHOD, PATH, Request, ..}` | `CreateOrderContract` |
 | Path parameters | `CreateOrderPathParams.parse(params)` | `create_order::PathParams` | `ReadCreateOrderPathParams(r.PathValue)`, with an error |
+| The routes | `apiRoutes(handlers)` | `api_routes(ApiHandlers { .. })` | `ApiRoutes(handlers)` |
 | One of several bodies | `CreateOrderContract.response.parse(json)` | the enum `create_order::Response` | `ParseCreateOrderResponseBody(data)` |
 | Needs | `allowImportingTsExtensions` in the tsconfig | `serde` with `derive` | Go 1.27, for `encoding/json/v2` |
+
+Make the routes of the service with the function in the table. It takes `ApiHandlers`, which has a handler for each
+API that has a `method` and a `path`, so a service that leaves one out does not compile, nor does one that
+serves an API the model dropped. A handler is what your framework takes: `apiRoutes` and `api_routes` are generic over it,
+and in Go it is a method of `net/http`. They return each API with its handler, `/orders/open` before
+`/orders/{id}`, for a router that takes the first match. Paths write a parameter as `{id}`, as axum 0.8 and
+`net/http` do:
+
+```ts
+// Hono writes a parameter as :id.
+for (const { api, handler } of apiRoutes<Handler>({ CreateOrder: createOrder, CancelOrder: cancelOrder })) {
+  app.on(api.method, api.path.replace(/\{([^}]+)\}/g, ":$1"), handler);
+}
+```
+
+```rust
+// axum: H is a MethodRouter.
+let handlers = ApiHandlers { create_order: post(create_order), cancel_order: delete(cancel_order) };
+let app = api_routes(handlers).into_iter().fold(Router::new(), |app, r| app.route(r.path, r.handler));
+```
+
+```go
+for _, route := range api.ApiRoutes(server) {
+	mux.HandleFunc(route.Api.Method+" "+route.Api.Path, route.Handler)
+}
+```
+
+`check --code` warns `CodeRoutesUnchecked` when no file of the service calls it.
 
 In TypeScript each DTO is a [Standard Schema](https://standardschema.dev), so a framework that takes one
 (Hono, tRPC) takes the DTO itself. `encode` and its Rust and Go counterparts check nothing. Prefer `parseJson`: it
@@ -318,6 +357,14 @@ is not checked either: a row written before the condition was added still loads.
 leave its column outside is refused then too, so a sum on such a row holds both ends of the range
 (`cart.qty + 2` in `1..100` is `-1 <= cart.qty && cart.qty <= 98`).
 
+A condition that compares `given(Listing.price)` compares the parameter: a call that breaks it returns
+`Rejected` with the name of the condition
+([The value a caller gives](language-reference.md#the-value-a-caller-gives-given)).
+
+A use case that lists the values the caller picks from (`chooses(RejectOrder, Order.reason, sold_out)`
+and `chooses(RejectOrder, Order.reason, too_busy)`) returns `Rejected` for any other value of the type
+(`Choice_<E>_<col>`). Where it lists one value, the function writes it and takes no input.
+
 The traces and the property test give each input values that meet its conditions, one value past
 each end, and text without the format, which the function must refuse. On a column whose range goes below 0 or past the checked
 top, the calls the model refuses there and the code runs count as "calls past a raised ceiling".
@@ -381,11 +428,11 @@ its actions has:
   a key between rows an earlier step wrote
   (their marks carry ids, not keys); a link guard on a column that is not a key, on a created
   row, or with no `links` line.
-- **Writes.** A choice among some, not all, values of a column (a choice among all of them, or
-  among all but null, is an input), a passed value of something that is not a column; an assignment or a literal the types
+- **Writes.** A choice among some, not all, values of a number or a `Bool` column, or among null and
+  some values of an enum, as guarded `sets` lines make; a passed value of something that is not a column; an assignment or a literal the types
   cannot hold; a transition on a column that is not an enum; a created row with no start
-  state; a second lifecycle column on a created row, or one that is nullable; a copy from a
-  row that is not an argument, between columns of different types, or from a column that
+  state; a second lifecycle column on a created row, or one that is nullable; a copy
+  between columns of different types, or from a column that
   may be null into one that may not.
 - **Conditions.** A condition on what a later step of the use case writes, or on a second
   lifecycle column or a created row's own key after the use case; a comparison of columns
@@ -824,8 +871,10 @@ rdra-ish parses no service code. Each level includes the one before it.
   the model to name the service or rdra-ish's generator as wrong.
 
 At every level, each obligation needs an owner: a `rdra: obligation <name>` marker in the
-service code, or an entry under `[code.obligations]`. The check says that an obligation has
-an owner, never that it holds. Until the first owner exists, it prints a note and checks no
+service code, or an entry under `[code.obligations]`. Two files own theirs without being listed: the
+SQL schema that `schema` under `[code]` names, which the check compares with the model, and the
+generated stores ([the obligation ledger](./cli-reference.md#check---code)). The check says that an
+obligation has an owner, never that it holds. Until the first owner exists, it prints a note and checks no
 obligation.
 
 ### What a conformance run shows

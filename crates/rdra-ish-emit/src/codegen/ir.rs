@@ -234,6 +234,8 @@ pub struct RecordDecl {
     pub kind: RecordKind,
     pub doc: Vec<String>,
     pub fields: Vec<Field>,
+    /// The fields of a DTO that hold others, after `fields`; an entity has none.
+    pub lists: Vec<ListDecl>,
     /// The flat row type `<Entity>Row` of an entity with a marked column, which holds the
     /// values as they are: the shape a store or the wire holds. `None` when the record is its
     /// own row.
@@ -246,6 +248,36 @@ impl RecordDecl {
         self.row
             .as_ref()
             .map_or((&self.name, &self.fields), |r| (&r.name, &r.fields))
+    }
+}
+
+/// A field of a DTO that holds a list of another DTO.
+#[derive(Clone, Debug)]
+pub struct ListDecl {
+    pub wire: String,
+    pub pascal: String,
+    /// The type name of the DTO it holds.
+    pub of: String,
+    pub nullable: bool,
+    pub min: Option<u32>,
+    pub max: Option<u32>,
+    /// That DTO has a marked field, or holds one that has.
+    pub redacts: bool,
+    pub doc: Vec<String>,
+}
+
+impl ListDecl {
+    /// Why a list is not as long as this one is; `(None, None)` takes every length.
+    pub fn wrong_size(&self) -> String {
+        let items = |n: u32| format!("{n} item{}", if n == 1 { "" } else { "s" });
+        match (self.min, self.max) {
+            (Some(min), Some(max)) if min == max => format!("not {}", items(min)),
+            (Some(min), Some(max)) => format!("not {min} to {}", items(max)),
+            (Some(1), None) => "an empty list".to_string(),
+            (Some(min), None) => format!("fewer than {}", items(min)),
+            (None, Some(max)) => format!("more than {}", items(max)),
+            (None, None) => "not a list".to_string(),
+        }
     }
 }
 
@@ -634,6 +666,9 @@ pub struct FnInput {
     pub marks: Vec<i64>,
     /// What every column the function writes it to takes.
     pub limit: Option<Limit>,
+    /// The values the use case's `chooses(UC, E.column, value)` lines offer: a condition refuses
+    /// any other. Empty where the caller may pass each value of the type.
+    pub listed: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -845,6 +880,11 @@ pub enum Operand {
         nullable: bool,
         ty: Scalar,
     },
+    /// One value of an enum the caller chooses.
+    Choice {
+        input: usize,
+        nullable: bool,
+    },
     /// A number of the model, written as the type of the other side.
     Number {
         n: i64,
@@ -862,19 +902,21 @@ impl Operand {
     pub fn nullable(&self) -> bool {
         match self {
             Operand::Field { field, .. } => field.nullable,
-            Operand::Input { nullable, .. } | Operand::Local { nullable, .. } => *nullable,
+            Operand::Input { nullable, .. }
+            | Operand::Choice { nullable, .. }
+            | Operand::Local { nullable, .. } => *nullable,
             Operand::Number { .. } => false,
         }
     }
 
-    /// The type of its value; `None` for a key.
+    /// The type of its value; `None` for a key and for a value of an enum.
     pub fn scalar(&self) -> Option<Scalar> {
         match self {
             Operand::Field { field, .. } => match field.ty {
                 FieldType::Scalar(s) => Some(s),
-                FieldType::Id(_) => None,
-                _ => unreachable!("a comparison reads a field of type {:?}", field.ty),
+                FieldType::Id(_) | FieldType::Enum(_) => None,
             },
+            Operand::Choice { .. } => None,
             Operand::Input { ty, .. } | Operand::Number { ty, .. } | Operand::Local { ty, .. } => {
                 Some(*ty)
             }
@@ -885,9 +927,19 @@ impl Operand {
     pub fn compared(&self, domain: &DomainModel) -> Option<Scalar> {
         match self {
             Operand::Field { field, .. } => domain.scalar(&field.ty),
+            Operand::Choice { .. } => None,
             Operand::Input { ty, .. } | Operand::Number { ty, .. } | Operand::Local { ty, .. } => {
                 Some(*ty)
             }
+        }
+    }
+
+    /// Whether it holds a value of an enum.
+    pub fn is_enum(&self) -> bool {
+        match self {
+            Operand::Field { field, .. } => matches!(field.ty, FieldType::Enum(_)),
+            Operand::Choice { .. } => true,
+            _ => false,
         }
     }
 
@@ -896,7 +948,7 @@ impl Operand {
     }
 
     pub(in crate::codegen) fn reads_input(&self, i: usize) -> bool {
-        matches!(self, Operand::Input { input, .. } if *input == i)
+        matches!(self, Operand::Input { input, .. } | Operand::Choice { input, .. } if *input == i)
     }
 }
 
@@ -1092,7 +1144,10 @@ impl Expr {
             (Expr::IsNull { row, field }, Operand::Field { row: r, field: f }) => {
                 row == r && field == f
             }
-            (Expr::InputIsNull { input }, Operand::Input { input: i, .. }) => input == i,
+            (
+                Expr::InputIsNull { input },
+                Operand::Input { input: i, .. } | Operand::Choice { input: i, .. },
+            ) => input == i,
             (Expr::LocalIsNull { name }, Operand::Local { name: n, .. }) => name == n,
             _ => false,
         };
@@ -2055,6 +2110,9 @@ pub struct PortEntity {
     pub ids: RowIds,
     /// Per column of the key, what the traces write there where the system does not track it.
     pub part_ids: Vec<RowIds>,
+    /// The column that marks a deleted row (`SemanticModel::delete_marker`): a store holds no row
+    /// that has the mark.
+    pub marker: Option<String>,
 }
 
 impl PortEntity {
@@ -2322,6 +2380,8 @@ pub struct PortInput {
     pub clock: bool,
     /// [`FnInput::limit`] of every function of the action.
     pub limit: Option<Limit>,
+    /// [`FnInput::listed`], the same in every function of the action.
+    pub listed: Vec<String>,
 }
 
 /// A port method's argument whose type the IR names.

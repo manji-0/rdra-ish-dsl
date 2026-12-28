@@ -1146,24 +1146,31 @@ impl<'a> Trace<'a> {
     }
 
     /// Whether `args` give an input of `f` a value outside the limit of a column it is written
-    /// to, which `f` refuses, also where the model does not track the column.
+    /// to, or one the use case does not list, which `f` refuses, also where the model does not track
+    /// the column.
     fn outside_limit(&self, m: &PortMethod, f: &FnDecl, args: &[String]) -> bool {
         let first_input = args.len() - m.inputs.len() - m.choices.len();
-        f.conditions.iter().any(|c| {
-            let limited = super::given_value(&c.expr);
-            limited.is_some_and(|(i, _, column)| {
-                let k = m.inputs.iter().position(|x| x.name == f.inputs[i].name);
-                k.and_then(|k| args.get(first_input + k))
-                    .is_some_and(|arg| arg != "~" && !column.limit.takes(arg))
+        let unlisted = m.inputs.iter().enumerate().any(|(k, input)| {
+            !input.listed.is_empty() && !input.listed.contains(&args[first_input + k])
+        });
+        unlisted
+            || f.conditions.iter().any(|c| {
+                let limited = super::given_value(&c.expr);
+                limited.is_some_and(|(i, _, column)| {
+                    let k = m.inputs.iter().position(|x| x.name == f.inputs[i].name);
+                    k.and_then(|k| args.get(first_input + k))
+                        .is_some_and(|arg| arg != "~" && !column.limit.takes(arg))
+                })
             })
-        })
     }
 
     /// The name of an input of `f` a condition reads whose argument the move leaves free, but
     /// for the conditions [`Self::outside_limit`] answers.
     fn untracked_condition(&self, m: &PortMethod, f: &FnDecl, pins: &[Pin]) -> Option<String> {
         let first_input = pins.len() - m.inputs.len() - m.choices.len();
-        let open = |c: &&CondGuard| super::given_value(&c.expr).is_none();
+        let open = |c: &&CondGuard| {
+            super::given_value(&c.expr).is_none() && super::listed_input(&c.expr).is_none()
+        };
         f.conditions.iter().filter(open).find_map(|c| {
             f.inputs.iter().enumerate().find_map(|(i, input)| {
                 let k = m.inputs.iter().position(|x| x.name == input.name)?;

@@ -1,6 +1,9 @@
 //! The key facts `relate` yields. `analysis::fk` writes them once; every consumer reads them.
 
-use super::{ColumnType, EffectValue, EntityKey, ModelColumn, SemanticModel, SetValue, UseCaseKey};
+use super::{
+    ColumnType, EffectValue, EntityKey, ModelColumn, NodeRef, RelKind, SemanticModel, SetValue,
+    UseCaseKey,
+};
 use crate::location::LocatedSpan;
 use crate::tx::{infer_usecase_transactions, WriteKind};
 use std::collections::BTreeSet;
@@ -315,8 +318,31 @@ impl SemanticModel {
         keys
     }
 
+    /// The `@soft_delete` column that a `deletes` of `entity` marks, where the row stays in the
+    /// database: a `Bool`, or a nullable date or time. `None` where the delete removes the row:
+    /// without such a column, and where some use case writes the column itself. There the mark is
+    /// that use case's, a row that has it is still present, and `deletes` is what removes it for
+    /// good. `None` too where nothing deletes `entity`.
+    pub fn delete_marker(&self, entity: EntityKey) -> Option<&ModelColumn> {
+        let marker = (self.entities[entity].columns.iter()).find(|c| c.is_soft_delete)?;
+        let markable = match marker.col_type {
+            ColumnType::Bool => true,
+            ColumnType::Date | ColumnType::DateTime => marker.is_nullable,
+            _ => false,
+        };
+        let is = |e: EntityKey, column: &str| e == entity && column == marker.name;
+        let written = marker.derived_expr.is_some()
+            || (self.column_effects.iter()).any(|e| is(e.entity, &e.column))
+            || (self.column_choices.iter()).any(|c| is(c.entity, &c.column))
+            || (self.proposition_effects.iter()).any(|p| is(p.entity, &p.prop.lhs_column));
+        let deleted = (self.relations.iter())
+            .any(|r| r.kind == RelKind::Deletes && r.to == NodeRef::Entity(entity));
+        (deleted && markable && !written).then_some(marker)
+    }
+
     /// The `@soft_delete` column of `entity`, when the unique set `columns` holds only among
-    /// the rows it does not mark: a declared set. A key a relate makes (1:1, junction), one a
+    /// the rows it does not mark: a declared set, and a key a relate makes (1:1, junction) where
+    /// `deletes` marks the row (`delete_marker`), whose key a new row may then take. One a
     /// foreign key references, and every set of an entity without a marker that tells a live
     /// row (a `Bool`, or a nullable column) hold over all rows: `None`.
     pub fn live_marker(&self, entity: EntityKey, columns: &[String]) -> Option<&ModelColumn> {
@@ -324,14 +350,16 @@ impl SemanticModel {
             set.collect::<BTreeSet<_>>() == columns.iter().collect::<BTreeSet<_>>()
         };
         let marker = (self.entities[entity].columns.iter()).find(|c| c.is_soft_delete)?;
+        let referenced = (self.foreign_keys())
+            .any(|(_, fk)| fk.parent == entity && same(&mut fk.columns.iter().map(|(_, p)| p)));
         let relate = self.foreign_keys().any(|(_, fk)| {
-            (fk.child == entity && fk.unique() && same(&mut fk.columns.iter().map(|(c, _)| c)))
-                || (fk.parent == entity && same(&mut fk.columns.iter().map(|(_, p)| p)))
+            fk.child == entity && fk.unique() && same(&mut fk.columns.iter().map(|(c, _)| c))
         });
         let junction = (self.unique_keys(entity).iter())
             .any(|u| u.source != UniqueSource::Declared && same(&mut u.columns.iter()));
         let tells = marker.is_nullable || marker.col_type == ColumnType::Bool;
-        (tells && !relate && !junction).then_some(marker)
+        let every_row = (relate || junction) && self.delete_marker(entity).is_none();
+        (tells && !referenced && !every_row).then_some(marker)
     }
 
     /// Whether the lifecycle can check the primary key of `entity` as a unique set: every

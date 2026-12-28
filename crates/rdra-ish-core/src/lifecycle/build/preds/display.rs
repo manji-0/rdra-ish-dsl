@@ -21,7 +21,7 @@ pub(super) fn local_displays(conds: &[EntityCondition]) -> Vec<String> {
 
 pub(super) fn cross_rhs_display(model: &crate::model::SemanticModel, rhs: &CrossCmpRhs) -> String {
     match rhs {
-        CrossCmpRhs::Column(c) => format!("{}.{}", model.entities[c.entity].id, c.column),
+        CrossCmpRhs::Column(c) => c.display(model),
         CrossCmpRhs::IntLit(n) => n.to_string(),
         CrossCmpRhs::Now => "now".to_string(),
         CrossCmpRhs::Value(v) => v.literal(),
@@ -85,16 +85,12 @@ pub(super) fn cross_displays(
     conds
         .iter()
         .map(|c| match c {
-            CrossEntityCondition::Equals { column, value } => format!(
-                "{}.{}={}",
-                model.entities[column.entity].id,
-                column.column,
-                value.literal()
-            ),
+            CrossEntityCondition::Equals { column, value } => {
+                format!("{}={}", column.display(model), value.literal())
+            }
             CrossEntityCondition::Comparison(p) => format!(
-                "{}.{} {} {}",
-                model.entities[p.lhs.entity].id,
-                p.lhs.column,
+                "{} {} {}",
+                p.lhs.display(model),
                 p.op.as_str(),
                 cross_rhs_display(model, &p.rhs)
             ),

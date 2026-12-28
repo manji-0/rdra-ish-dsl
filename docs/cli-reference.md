@@ -324,8 +324,26 @@ root it was found under; without one, the owner is the marker's own file. The ch
 obligation **has an owner**, never that it holds, and confirms the owning file exists.
 Markers are searched under each table's `root`, skipping hidden directories, `target`,
 `node_modules`, `vendor`, `dist`, the generated files, and files over 1 MiB. Until there is a
-marker or a `[code.obligations]` entry, `check --code` prints a note and checks no
+marker, a `[code.obligations]` entry, or a `schema`, `check --code` prints a note and checks no
 obligation.
+
+Two kinds of files own obligations without being listed. An owner you declare takes their place.
+
+- **The schema.** `schema = "<file>"` under `[code]` names the file of `export --kind sql` that the
+  database is made from. It owns each obligation one of its constraints keeps: foreign keys, unique
+  constraints and indexes, `CHECK`s, exclusion constraints, and columns the database computes. The
+  check compares the file with the schema the model gives, in the dialect of the first table with
+  database stores, else PostgreSQL. Statements and indexes of your own may be in the file too. A
+  line of a table, type or constraint that is missing or differs is `CodeSchemaStale`. If you keep the schema as
+  a series of migrations, leave the key out and name the migrations as owners.
+- **The generated stores.** With [`stores`](#the-skeletons), the generated `stores` file owns
+  `OneTransaction` and `CompleteRows_*`. It also owns `RuleChecks` and the obligations marked
+  `[checked]`, since the generated functions keep them, unless a use case has no generated
+  function. The code of that use case could then break them, so they need an owner; the finding's
+  `fix:` names the use case.
+
+`RunMarks_*`, `Fair_*` and `Timer_*` ask for something that runs beside the functions, so they always
+need an owner you declare.
 
 ```
 error[CodeObligationUnowned_Unique_Order_note]: no code owns the obligation Unique_Order_note
@@ -353,13 +371,17 @@ error[CodeObligationUnowned_Unique_Order_note]: no code owns the obligation Uniq
 | `CodePbtError` | error | `run`: the property test failed with no case to replay (it threw), or passed and printed no `rdra-ish pbt: ok` line. |
 | `CodeUnimplemented` | warning; error with `--deny-incomplete` | `run`: the run passed, but calls reached the [unimplemented port](#the-unimplemented-port) (the message names their use cases and calls), or the run printed no line saying whether any did. |
 | `CodeCoverageIncomplete` | warning; error with `--deny-incomplete` | `run`: the BFS of some use cases stopped at `conformance_states`, so their patterns past it are not run and none of their calls on an existing row is tried as refused; or the traces leave refusals of the model untried, or never run a use case of the port. |
+| `CodeRoutesUnchecked` | warning | `dto` has the [routes](./codegen.md#the-dtos-of-an-api) of the model's APIs, and no file under `root` calls `apiRoutes` (`api_routes`, `ApiRoutes`): a route that the service lacks would go unseen. |
 | `CodeObligationUnowned_<name>` | error | The obligation has no owner. |
 | `CodeObligationOwnerMissing_<name>` | error | Its owner names a file that does not exist. |
+| `CodeSchemaMissing` | error | `schema` under `[code]` names a file that does not exist. |
+| `CodeSchemaStale` | error | That file lacks a line of the schema the model gives. The `code:` line shows the first one, and `fix:` the command that writes the file. |
 | `CodeObligationUnknown_<name>` | warning | An owner names an obligation the model does not have. |
 | `CodeSkeletonMissing` | error | A file of [`skeletons`](#the-skeletons) or a validator of `validate` is not there. `codegen --code` writes it. |
 | `CodeSkeletonUnwritten` | warning | Files of `skeletons` with a function nobody has written. An error with `--deny-incomplete`. |
 | `CodeSkeletonLeftOver` | warning | A file `codegen` once wrote for a use case or an entity the model no longer has, or a validator of a DTO that `validate` no longer names, which nothing calls. |
 | `CodeSqlcStale` | error | With [`stores = "sqlc"`](#generated-stores), `sqlcgen` lacks the Go code of a statement, holds the code of an older one or of older types, or has a file whose query file is gone. Run `sqlc generate`. |
+| `CodeReyloEmpty` | error | `build`, with `stores = "reylo"`: `node_modules` has `reylo` 0.0.0, a placeholder with no code, which npm picks on a Node older than 24. |
 | `CodeSqlUntyped` | error | With [`stores = "reylo"`](#generated-stores) or `sqlx_checked = true`, `reylo` or `sqlx` refuses statements over the development database: a table or a column is not there or holds something else, or the database is out of reach. The one finding of that build. Bring the database up to date with `export --kind sql` and `sql/schema`, or `sql/store_schema.sql` for `sqlx`. |
 
 #### What a pass does not show
@@ -931,6 +953,7 @@ work = 1000000000
 | `[check]`, `[verify]` | `instances` | Per-entity slot counts, `1..=255`; see [Per-entity instance counts](#per-entity-instance-counts). |
 | `[verify]` | `work` | The symbolic engine's [work budget](#work-budget), a whole number of units above 0. Under `[check]` it is accepted but not read, and `verify` warns about it. |
 | `[code]` | `obligations`, `rust`, `go`, `ts` | See [The code tables](#the-code-tables). |
+| `[code]` | `schema` | The file of `export --kind sql` the database is made from; it owns the obligations its constraints keep. See [the obligation ledger](#check---code). |
 | `[code]` | `ceilings` | The ceiling constants of the generated code; see [Ceilings](#ceilings). |
 
 A flag overrides its key. Every loading command exits 1, naming `rdra.toml` and the line, on a
@@ -970,6 +993,9 @@ model, whose `[model]` name is that directory's. It exits 1 with nothing written
 there, or when a path holds a file, which `codegen --code` would overwrite.
 
 ```toml
+[code]
+schema = "../service/schema.sql"               # export --kind sql wrote it
+
 [code.rust]
 domain = "../service/src/domain.rs"
 traces = "../service/tests/traces.txt"
@@ -989,7 +1015,7 @@ service = "example.com/shop/svc.Service"       # <import path>.<Type>
 new = "svc.New()"
 
 [code.obligations]
-Unique_Payment_Order = "../service/migrations/003_payment.sql"
+OneTransaction = "../service/src/db.rs"
 ```
 
 | Key | Meaning |
@@ -1378,11 +1404,14 @@ dialect = "postgres"
 It needs Node 24, TypeScript 7.1 and `reylo`; this is tested with `typescript` 7.1.2 and `reylo` 0.13.0.
 Set the project up once:
 
-1. Add the mapper to `tsconfig.json`: `"contentMappers": [{ "package": "reylo" }]`. `tsc` runs it only with
+1. On Node 24 or later, install the version by name: `npm install reylo@0.13 && npm install --save-dev typescript@7.1`.
+   On an older Node a bare `npm install reylo` installs 0.0.0, a placeholder with no code, since that release
+   alone does not ask for Node 24. `check --code=build` then reports `CodeReyloEmpty`.
+2. Add the mapper to `tsconfig.json`: `"contentMappers": [{ "package": "reylo" }]`. `tsc` runs it only with
    `--runExternalCode`.
-2. Make a development database from the schema and the files of `sql/schema` beside `stores.ts`, which hold
+3. Make a development database from the schema and the files of `sql/schema` beside `stores.ts`, which hold
    the stores' own tables, one statement each. `sql/schema` is there after the first `codegen --code`.
-3. Name that database in `DATABASE_URL`, or as `direct_url` in `.reylo.yaml`.
+4. Name that database in `DATABASE_URL`, or as `direct_url` in `.reylo.yaml`.
 
 ```console
 $ rdra-ish codegen model --code
@@ -2195,7 +2224,7 @@ command prints `wrote <path>`.
 
 | Kind | What it writes |
 |---|---|
-| `openapi` | OpenAPI 3.0 JSON. Only APIs with both `method` and `path` become operations. `{name}` path segments are required `in: path` string parameters. `auth` `bearer` / `api_key` map to standard schemes; another value is an `apiKey` header `X-Auth` with `x-rdra-ish-auth-scheme`. `requires_permission(Api, P)` is `x-rdra-ish-requires-permission`, not `security`. DTOs are `components.schemas`; a `Money` or `Decimal` is a `string` of `format: decimal` whose `pattern` holds the digits of `Decimal(p, s)`; a marked field has `x-rdra-ish-sensitivity`. A length is `minLength` and `maxLength`, and a `@range` is `minimum` and `maximum`, or on a `Money` or `Decimal`, which is text, `x-rdra-ish-minimum` and `x-rdra-ish-maximum`; `@format(email)` is `format: email`. A field has those of the column it maps to as well. A `@check` is text in `x-rdra-ish-check-constraints`. |
+| `openapi` | OpenAPI 3.0 JSON. Only APIs with both `method` and `path` become operations. `{name}` path segments are required `in: path` parameters, strings but where `maps_field(Api.name, Entity.column)` gives one the type of a column. A `List(D, 1..50)` of a DTO is an `array` with `minItems` and `maxItems`. `auth` `bearer` / `api_key` map to standard schemes; another value is an `apiKey` header `X-Auth` with `x-rdra-ish-auth-scheme`. `requires_permission(Api, P)` is `x-rdra-ish-requires-permission`, not `security`. DTOs are `components.schemas`; a `Money` or `Decimal` is a `string` of `format: decimal` whose `pattern` holds the digits of `Decimal(p, s)`; a marked field has `x-rdra-ish-sensitivity`. A length is `minLength` and `maxLength`, and a `@range` is `minimum` and `maximum`, or on a `Money` or `Decimal`, which is text, `x-rdra-ish-minimum` and `x-rdra-ish-maximum`; `@format(email)` is `format: email`. A field has those of the column it maps to as well. A `@check` is text in `x-rdra-ish-check-constraints`. |
 | `asyncapi` | AsyncAPI 3.1. Each `event` is a channel and message. `raises` and `outbox` are `send` operations; `triggers` are `receive` operations listing the triggered use cases' `transitions`. An external system that raises the event is `x-publisher`; one it triggers, `x-subscriber` (each only when non-empty). Protocols, servers, and payloads are not modeled; other facts are `x-rdra-ish-*`. |
 | `dbml` | One table per `entity`, with its Enum types (one per inline Enum column, one per variation), indexes, unique sets, and a `Ref` per key (`-` for 1:1, the composite form `Ref: Stock.(bin_site, bin_shelf) > Bin.(site, shelf)`). `@check`, `@soft_delete`, `@history`, `@tenant`, `@personal`, `@secret`, and `@derived` are column notes; a table's rules are listed in its `Note` by name, label, and text (a multi-entity rule on its first entity). |
 | `sql` | SQL DDL; see [SQL export](#sql-export). |
@@ -2226,8 +2255,8 @@ sample's script loads into SQLite and PostgreSQL 16.
   columns; PostgreSQL adds it by `ALTER TABLE`, SQLite in the table.
 - **Soft delete.** With a `@soft_delete` column, a declared unique set holds among live rows:
   `CREATE UNIQUE INDEX "<Entity>_<columns>_live_key" ... WHERE` the marker is null (or `FALSE`).
-  The primary key, a key a `relate` makes unique, and a set a foreign key refers to stay full
-  `UNIQUE`.
+  Where `deletes` marks the row, so do a key a `relate` makes unique and an `.at_most(1, ..)` rule.
+  Otherwise such a key stays full `UNIQUE`, as the primary key and a set a foreign key refers to always do.
 - **Names.** A table takes the entity's `table` name, else its id, and so do its key, index,
   and Enum-check names. Rule constraints keep the entity id.
 - **Computed values.** `@default(now())` is `DEFAULT CURRENT_TIMESTAMP` (`CURRENT_DATE` on a
@@ -2278,7 +2307,9 @@ sample's script loads into SQLite and PostgreSQL 16.
   parameters (`$1` / `?1`), `.where` with its values as literals, `.range` as `>= $1 AND < $2`, live rows only under `@soft_delete`, `ORDER BY`, and the page. A
   read that pages by a cursor is two statements: the first page, and the page after a row
   (`("created_at", "id") < ($2, $3)`; one disjunct per key for mixed directions,
-  and for a nullable key, whose parameter is null where the last row's column is). `.count()` and
+  and for a nullable key, whose parameter is null where the last row's column is). Where the first key is
+  nullable, the page is the `UNION ALL` of three ranges, so that an index serves each: after a value, after a
+  null, and the rows of the other kind. `.count()` and
   `.sum(col)` select `count(*) AS count` and `sum("col") AS sum`. A read by an API selects the columns its
   response DTO maps, any other read every column by name.
 - **Not enforced.** A multi-entity rule (`MultiForbidden_*`, `MultiInv_*`), a `.has` / `.none`
@@ -3315,7 +3346,8 @@ writes (`into_writes`, `Writes()`, `<Type>.writes`), and `commit_writes` / `Comm
 - **Links and copies.** `links` / `relinks` / `unlinks` is the condition
   `Links_<Child>_<role>` (`Relinks_..`, `Unlinks_..`) on the child's key, which the function
   then sets to the parent's id or to null; a created row's optional key nobody links is null.
-  `sets(UC, E.column == F.source)` copies the source row's value. A condition or `.when` on
+  `sets(UC, E.column == F.source)` copies the source row's value; from a row the use case creates,
+  what it writes there, so an input of both columns is one parameter. A condition or `.when` on
   what the step writes reads the value it writes: the parent a created row's key names, a
   literal, or the input a chosen value becomes (`caseScope === "free"`). A nullable Enum or
   Bool column compared with a value takes a present value (`== Some(..)`, `!= nil && *x ==
@@ -3441,7 +3473,7 @@ without changing them. `check` and `model_hash` still describe the whole model.
 | `generator`, `model`, `check` | The rdra-ish version, the input paths as a single string, and whether `check` passed (`passed`, and `bounds` or `errors`). |
 | `model_hash` | The whole-model fingerprint, identical to `model=<hash>` in generated code (16 hexadecimal digits). |
 | `scope` | `null` for the whole-model contract. Otherwise the requested IDs as four arrays: `bucs`, `usecases`, `entities`, and `events`. |
-| `types` | Value sets (`kind: "enum"`, with `variation` and `site` for a variation), id types (`"id"`, with `entity`, and `repr`, or `fields` for a primary key over several columns), records (`"entity"` or `"dto"`, with `id`, `site`, `fields`). A field has `name` (the column as the model and the row spell it), `domain_name` (the field's name in the generated state and record types, from which each language derives its own spelling; today the same as `name`), `ident` (PascalCase), `type` (`{"kind": "scalar" \| "enum" \| "id" \| "rows", "name"}`), and `nullable`. A field of an entity record also has `primary_key` and `unique` (`@unique` on the column; a key spanning several columns is a `unique` obligation). A column marked `@personal` or `@secret` has `sensitivity` (`"personal"` or `"secret"`), a record with one has `row`, the name of its row type, and a function's input that the code takes as `Sensitive` has `sensitive: true`. |
+| `types` | Value sets (`kind: "enum"`, with `variation` and `site` for a variation), id types (`"id"`, with `entity`, and `repr`, or `fields` for a primary key over several columns), records (`"entity"` or `"dto"`, with `id`, `site`, `fields`). A field has `name` (the column as the model and the row spell it), `domain_name` (the field's name in the generated state and record types, from which each language derives its own spelling; today the same as `name`), `ident` (PascalCase), `type` (`{"kind": "scalar" \| "enum" \| "id" \| "rows", "name"}`, or for a list of a DTO `{"kind": "list", "of", "min", "max"}`), and `nullable`. A field of an entity record also has `primary_key` and `unique` (`@unique` on the column; a key spanning several columns is a `unique` obligation). A column marked `@personal` or `@secret` has `sensitivity` (`"personal"` or `"secret"`), a record with one has `row`, the name of its row type, and a function's input that the code takes as `Sensitive` has `sensitive: true`. |
 | `states` | Each state type: `name`, `entity`, `site`, `row`, `tag`, and `variants` with their `fields` and `always_null` columns. |
 | `events` | Each generated event type: `id` (the DSL event ID), `name`, `doc`, and `fields`, the id of each row the raise marks (`name`, `entity`, `type`). |
 | `usecases` | The selected use cases in model order: `id`, `label`, `site`, `kind` (`functions`, `unprinted`, or `read-only`), `actors` (the ids of the actors that perform it, whose capabilities its `Caller` takes; empty for one an event or a timer starts), and `actions`, each with its `functions`, `dispatcher`, and why it is `unprinted`. |

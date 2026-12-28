@@ -407,6 +407,9 @@ pub enum Operand {
     Column(std::string::String),
     /// An entity-qualified column reference (e.g. `Order.status`).
     QualifiedColumn(QualifiedColumnRef),
+    /// `given(Entity.column)`: the value the caller gives the column in the call a condition
+    /// guards. The parser reports it anywhere but in a comparison of `holds(...)`.
+    Given(QualifiedColumnRef),
     /// An integer literal (stored as string to avoid lossy conversion).
     IntLit(std::string::String),
     /// The built-in temporal reference `now`.

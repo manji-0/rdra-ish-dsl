@@ -191,7 +191,7 @@ Predicates connect declared instances by id (kind-qualified when ambiguous).
 | `displays` | `(UseCase, Screen)` | The use case displays the screen. |
 | `shows` | `(Screen, Entity)` | The screen shows the entity's information. |
 | `navigates` | `(Screen, Screen)` | The user moves between screens; see [Screen transitions](#screen-transitions). |
-| `maps_field` | `(Field \| Dto.field, Entity.column)` | Maps a field to a column; see [Screen fields](#screen-fields-and-inputoutput-mapping) and [Mapping DTO fields](#mapping-dto-fields-to-columns). |
+| `maps_field` | `(Field \| Dto.field \| Api.param, Entity.column)` | Maps a field, or a `{param}` of a path, to a column; see [Screen fields](#screen-fields-and-inputoutput-mapping) and [Mapping DTO fields](#mapping-dto-fields-to-columns). |
 | `raises` | `(UseCase \| ExtSystem, Event)` | Raises the event. From an external system, the inbound direction. |
 | `triggers` | `(Event \| Timer, UseCase \| Buc \| ExtSystem)` | Starts the use case or BUC, or delivers the event to the external system (outbound). A timer triggers only a use case or BUC. |
 | `outbox` | `(Event)` | The event is published outside the model; silences the raised-but-unconsumed warning only. |
@@ -231,7 +231,11 @@ Predicates connect declared instances by id (kind-qualified when ambiguous).
 
 - A step removes one child row per run, so at two instances an Order with two lines still
   blocks the delete, where one SQL statement could remove both.
-- A parent with a `@soft_delete` column is marked, not removed: no guard, no `DanglingKey_*`.
+- A parent with a `@soft_delete` column is marked, not removed: no guard, no `DanglingKey_*`. The
+  generated stores set the column (a `Bool`, or a nullable `Date` or `DateTime`) and find the row no
+  more. Where a use case writes that column itself, such as `sets(Trash, Draft.trashed_at == present)`,
+  the marked row is still present, and `deletes(Purge, Draft)` removes it: it has the guard and the
+  rule of any other parent. So has a parent whose marker is of another type.
   Write the guard yourself where a child must keep a live parent.
   `samples/formal-verification/retire_room_soft_delete.rdra` breaks without it, and
   `cancel_trial_hard_delete.rdra` breaks the other way round, on a deleted row a guard needed.
@@ -245,8 +249,7 @@ Predicates connect declared instances by id (kind-qualified when ambiguous).
   and that database part. Generated Go, Rust, and TypeScript code implements no referential
   action either: it does what the model's delete does (one row) and lists the action as an
   unchecked `OnDelete_<Child>_<columns>` obligation for the implementation to meet.
-- A parent with a `@soft_delete` column draws neither warning: it is marked, so no SQL action
-  fires.
+- A parent that a delete marks draws neither warning: no SQL action fires.
 - **A deleted row keeps its keys.** Its columns reset to their base values and each key still
   names its parent. A use case that deletes a row writes none of its columns: a `sets`,
   `transitions` arm, `chooses`, or `drives` of the deleted row is `ConflictingEffects` (a
@@ -893,6 +896,24 @@ only one of `method` and `path` is `lint` `api-contract-incomplete`, with neithe
 `api-contract-missing`. [`export`](./cli-reference.md#export) says how `openapi`, `asyncapi`, and
 `json-schema` project these; event protocols, servers, and payload schemas are not modeled.
 
+A DTO field can hold a list of another DTO, such as the lines of an order:
+
+```rdra
+dto OrderLineRequest "Order line" {
+  product_id: Int
+  qty: Int @range(1..99)
+}
+dto CreateOrderRequest "Create order request" {
+  note: String(200) @null
+  lines: List(OrderLineRequest, 1..50)
+}
+```
+
+`List(D)` holds any number, `List(D, 50)` at most 50, and `List(D, 1..*)` at least one. It takes `@null` and
+`@label` alone: a condition goes on a field of the inner DTO. A list of a DTO that names none or that would hold itself, or of a size with no
+value, is `InvalidDtoList`. A list is of a DTO, and stands in a DTO: a list of numbers is a DTO of one field, and an
+entity has a `relate` instead. The readers and the exports write a DTO's lists after its other fields.
+
 #### Mapping DTO fields to columns
 
 ```rdra
@@ -902,7 +923,10 @@ maps_field(OrderResponse.customer_id, Order.customer_id)
 
 A DTO field maps to one column, which may be a generated key column. A second `maps_field` for
 it is `DuplicateFieldMapping`; a field or column that does not exist is `UnknownColumn`. Types
-are not compared. `export --kind json-schema` marks the field `x-rdra-ish-maps-to: "Order.id"`.
+are not compared. With an API in place of the DTO, `maps_field(ViewOrderApi.order_id, Order.id)` maps the
+`{order_id}` of the API's path: `export --kind openapi` gives the parameter the type of the column, and the
+[generated readers](./codegen.md#the-dtos-of-an-api) take it as an `OrderId`. A name that is not in the path, that is mapped
+already, or a `Bool` column is `InvalidPathMapping`; a segment whose name is no identifier, `{order-id}`, stays text. `export --kind json-schema` marks the field `x-rdra-ish-maps-to: "Order.id"`.
 A read by an API with a [query shape](#query-shapes) selects the columns its `response` fields
 map, in field order, each under its field name (`SELECT "id" AS "order_id", "customer_id" FROM
 "Order" ...`); a read by a use case, or one whose response maps no column, selects every column.
@@ -1013,6 +1037,7 @@ relate(AccessToken, Grant, 1:1)
 | `Date` | Date. |
 | `Bool` | Boolean; a state axis. |
 | `Enum(a, b, c)` | Inline value set; a state axis, and a state model when `transitions` drive it. A value may carry a label: `Enum(pending "受付前", paid "支払済")`, which diagrams and the `states` table show. `lint` `enum-attribute` warns on one nothing moves. |
+| `List(<DtoId>)`, `List(<DtoId>, 1..50)` | In a DTO alone: a [list of another DTO](#api-contracts). |
 | `<VariationId>` | A [variation](#variations): one of its values. An attribute, never a state axis or lifecycle. An id that names no variation is `UnknownColumnType`. |
 
 Type arguments are for the schema: `export --kind sql`, `dbml`, and `json-schema` print them.
@@ -1038,7 +1063,7 @@ scale above the precision, a longest length below the shortest, or a `DateTime` 
 | `@generated(identity \| uuid \| ulid)` | How a key is made: `identity` (an `Int` the database numbers), `uuid` (a `String` with a random UUID), `ulid` (a `String` the application fills). A key column copies its parent column's type. `verify` takes a set with such a column as unique, unless a use case sets the column ([Unique column sets](./state-derivation.md#unique-column-sets)). A wrong type or value is `InvalidColumnFunction`. |
 | `@version` | An `Int` optimistic-lock version: each update checks it and adds 1. SQL starts it at `DEFAULT 1` unless it has a `@default`. Another type is `InvalidColumnFunction`; a second `@version`, or one on a `@derived` column, is an error. |
 | `@label("...")` | The column's display label. |
-| `@soft_delete` | The soft-delete marker (`deleted_at`, `is_deleted`). |
+| `@soft_delete` | The soft-delete marker (`deleted_at`, `is_deleted`). `deletes` sets it in place of removing the row, unless a use case writes it ([Deleting a parent](#deleting-a-parent)). |
 | `@history` | Part of history or versioning (`valid_from`, `version`). |
 | `@tenant` | The tenant discriminator. A key unique within a tenant is a composite set with it: `code: String @unique(tenant_id, code)`. |
 | `@personal`, `@secret` | The column holds personal data, or a credential such as a password hash. Outputs name the mark, and `check` follows the value ([Personal data and secrets](#personal-data-and-secrets)). |
@@ -1233,6 +1258,9 @@ updates(UpdateProfile, PersonalInfo)
 chooses(UpdateProfile, PersonalInfo.phone)
 ```
 
+To limit what the caller may give, compare it in a condition as
+[`given(Entity.column)`](#the-value-a-caller-gives-given).
+
 A created row is the same: a `Bool` column with no `@default` is false and a `@null` column
 null until some use case writes it. `codegen` warns of a column that none writes, since it
 holds one value in every row.
@@ -1254,8 +1282,8 @@ holds one value in every row.
   each new row is issued one. `verify` takes both as unique
   ([Unique column sets](./state-derivation.md#unique-column-sets)), and the traces of
   `codegen --conformance` call the use case again with a taken key.
-- To offer some values of a variation, list them, one `chooses(UC, E.col, value)` each; to offer one only in
-  some states, guard it with `.when` (below).
+- To offer some values of a variation, list them, one `chooses(UC, E.col, value)` each, and the
+  generated function refuses the others (`Choice_<E>_<col>`); to offer one only in some states, guard it with `.when` (below).
 
 | Diagnostic | When |
 |---|---|
@@ -1286,7 +1314,7 @@ chooses(DraftResponse, OfficeAction.amendment, limited)
   `ChoosesMixedForms`.
 - A guarded value is a choice only while its guard holds, read as an arm's guard is
   ([Guard one arm](#guard-one-arm-when)): on the state the use case starts from (a guard on the
-  chosen column sees the old value), and on a created row after the step. Among enabled values
+  chosen column sees the old value, unless it writes `given(..)`), and on a created row after the step. Among enabled values
   the choice is free.
 - No enabled value, no run. A value listed twice is enabled by either line (an unguarded line
   lifts the guard).
@@ -1414,6 +1442,41 @@ condition Free "予約のない席"
 holds(Free, Seat).none(Reservation.status == held)
 applies_to(Free, Reserve)
 ```
+
+#### The value a caller gives: `given`
+
+A condition reads a row that the use case updates as it was before the step. `given(Entity.column)`
+in a comparison of `holds` is the value the caller gives the column in this call:
+
+```rdra
+entity Listing "Listing" { id: Int @pk  price: Int @default(0)  most: Int @default(5) }
+usecase RaisePrice "Raise the price"
+chooses(RaisePrice, Listing.price)
+
+condition Higher "Above the present price, up to the most it may be"
+holds(Higher, given(Listing.price) > Listing.price, given(Listing.price) <= Listing.most)
+applies_to(Higher, RaisePrice)
+```
+
+- It stands on either side of a comparison, with every operator, and the other side may be a
+  column of the row or of another entity the body reads, a value, a list, `null` or `now`.
+- `check`, `verify`, TLA+ and z3 let the caller give only such values. A generated function returns
+  `Rejected` for any other.
+- Each use case the condition guards takes the value: it `chooses` the column, or creates the row.
+  On a created row `given(E.col)` and `E.col` are one value, since a condition reads that row as the
+  step leaves it.
+- As the `.when(Cond)` of a `transitions` arm, a `sets` or a `chooses` value, it picks the arm or the
+  value by what the caller gives: `transitions(Settle, Lot.status, open -> sold).when(Enough)`.
+- A rule reads rows, not calls, so `forbidden`, `invariant`, `required`, a `property` and a `@check`
+  take no `given(..)`, and neither does a `.has(..)`, `.none(..)` or count.
+- `given` is no reserved word: a column may still have the name.
+
+| Diagnostic | When |
+|---|---|
+| `GivenNotTaken` | A use case the condition guards neither `chooses` the column nor creates the row. |
+| `RuleWhenConditionScope` | A rule's `.when(Cond)` names a condition that reads `given(..)`. |
+| `UnsupportedComparison` | A use case of several transactions checks the condition in one that does not write the row; apply it to the API of the one that does. |
+| a syntax error | `given(..)` outside a comparison of `holds`. |
 
 **Quantified bodies.** A body may end in `.has(Related.col == v)` or `.none(Related.col == v)`:
 some, or no, related row matches. A bare entity, `.has(Related)` / `.none(Related)`, reads only

@@ -1230,6 +1230,9 @@ pub(super) fn sample_rows(domain: &DomainModel, entity: &EntityStore<'_>) -> Vec
     // The key columns hold the values `past` further on.
     let row = |k: usize, state: Option<&VariantDecl>, fill: Fill, past: usize| -> Vec<String> {
         let value = |c: usize, column: &Field| {
+            if entity.port.marker.as_ref() == Some(&column.wire) {
+                return if column.nullable { "~" } else { "false" }.to_string();
+            }
             let shifted = past;
             let past = if key(c) { past } else { 0 };
             if let (Some(sum), Some(state)) = (entity.sum, state) {

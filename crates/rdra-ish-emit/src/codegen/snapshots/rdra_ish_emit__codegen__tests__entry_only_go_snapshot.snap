@@ -507,7 +507,7 @@ func isDateText(s string) bool {
 	return isUpTo(s[8:10], days) && s[8:10] != "00"
 }
 
-// isDateTimeText reports whether s is YYYY-MM-DDTHH:MM, then :SS and a fraction if given,
+// isDateTimeText reports whether s is YYYY-MM-DDTHH:MM, then :SS and a fraction of up to nine digits if given,
 // then Z or an offset ±HH:MM under 16 hours, in the years 1 to 9999 also in UTC: a database
 // holds no other.
 func isDateTimeText(s string) bool {
@@ -522,7 +522,7 @@ func isDateTimeText(s string) bool {
 			for i < len(rest) && rest[i] >= '0' && rest[i] <= '9' {
 				i++
 			}
-			if i == 1 {
+			if i == 1 || i > 10 {
 				return false
 			}
 			rest = rest[i:]

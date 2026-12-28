@@ -91,10 +91,10 @@ const RUST: Lang = Lang {
     validator: "src/api/create_order_request_validator.rs",
     accepts: "    Ok(())",
     rule: "    if _value.note.as_ref().is_some_and(|note| note.contains(\"http\")) {
-        return Err(DtoError { field: \"note\", reason: \"holds a link\" });
+        return Err(DtoError { field: \"note\".into(), reason: \"holds a link\" });
     }
     if !_value.email.expose().ends_with(\"@example.com\") {
-        return Err(DtoError { field: \"email\", reason: \"is of another company\" });
+        return Err(DtoError { field: \"email\".into(), reason: \"is of another company\" });
     }
     Ok(())",
     files: &[

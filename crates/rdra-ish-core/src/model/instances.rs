@@ -215,12 +215,57 @@ pub struct Api {
     pub auth_scheme: Option<std::string::String>,
 }
 
+impl Api {
+    /// The names of the `{param}` segments of its path, in order, each once.
+    pub fn path_params(&self) -> Vec<&str> {
+        let mut names: Vec<&str> = Vec::new();
+        let mut rest = self.path.as_deref().unwrap_or_default();
+        while let Some((_, after)) = rest.split_once('{') {
+            let Some((name, tail)) = after.split_once('}') else {
+                break;
+            };
+            if !name.is_empty() && !names.contains(&name) {
+                names.push(name);
+            }
+            rest = tail;
+        }
+        names
+    }
+}
+
+/// A field that holds a list of another DTO: `lines: List(OrderLineRequest, 1..50)`.
+#[derive(Debug, Clone)]
+pub struct DtoList {
+    pub name: std::string::String,
+    /// Never a DTO that holds this one again.
+    pub of: super::DtoKey,
+    pub min: Option<u32>,
+    pub max: Option<u32>,
+    pub is_nullable: bool,
+    pub label: Option<std::string::String>,
+}
+
+impl DtoList {
+    /// `List(OrderLineRequest, 1..50)`.
+    pub fn display(&self, model: &super::SemanticModel) -> std::string::String {
+        let of = &model.dtos[self.of].id;
+        match (self.min, self.max) {
+            (None, None) => format!("List({of})"),
+            (None, Some(max)) => format!("List({of}, {max})"),
+            (Some(min), None) => format!("List({of}, {min}..*)"),
+            (Some(min), Some(max)) => format!("List({of}, {min}..{max})"),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Dto {
     pub id: std::string::String,
     pub label: std::string::String,
     pub description: Option<std::string::String>,
     pub fields: Vec<ModelColumn>,
+    /// The fields that hold other DTOs, after `fields` wherever both are written.
+    pub lists: Vec<DtoList>,
 }
 
 /// An RDRA 条件: a variation x state-model combination that selects a business rule.

@@ -503,9 +503,9 @@ function $isDate(text: string): boolean {
 "#;
 
 /// The check of a DateTime's text.
-const IS_DATE_TIME: &str = r#"/** Whether `text` is a date, a time of day (`THH:MM`, then `:SS` and a fraction if given), and `Z` or an offset under 16 hours, in the years 1 to 9999 also in UTC: a database holds no other. */
+const IS_DATE_TIME: &str = r#"/** Whether `text` is a date, a time of day (`THH:MM`, then `:SS` and a fraction of up to nine digits if given), and `Z` or an offset under 16 hours, in the years 1 to 9999 also in UTC: a database holds no other. */
 function $isDateTime(text: string): boolean {
-  const time = /^T([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9](\.[0-9]+)?)?(Z|[+-](0[0-9]|1[0-5]):[0-5][0-9])$/;
+  const time = /^T([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9](\.[0-9]{1,9})?)?(Z|[+-](0[0-9]|1[0-5]):[0-5][0-9])$/;
   if (!$isDate(text.slice(0, 10)) || !time.test(text.slice(10))) return false;
   if (!/^(0001|9999)/.test(text)) return true;
   const [at, fraction] = $instant(text);
@@ -1104,10 +1104,18 @@ fn print_records(cx: &Cx<'_>, out: &mut String) {
             out.push_str(&doc(&record.doc, ""));
             out.push_str(&format!("export type {} = Readonly<{{\n", record.name));
             out.push_str(&properties(&record.fields));
+            for list in &record.lists {
+                out.push_str(&doc(&list.doc, "  "));
+                let ty = or_null(format!("readonly {}[]", list.of), list.nullable);
+                out.push_str(&format!("  {}: {ty};\n", property(&list.wire)));
+            }
             out.push_str("}>;\n\n");
             print_record_row(record, &mut *out);
-            let (row, fields) = record.stored();
-            out.push_str(&row_parser(cx, row, &record.id, fields));
+            // A store's row holds no list; the `dto` file reads such a DTO.
+            if record.lists.is_empty() {
+                let (row, fields) = record.stored();
+                out.push_str(&row_parser(cx, row, &record.id, fields));
+            }
         }
     }
 }
@@ -1610,7 +1618,7 @@ fn print_local(
     let mut side = |o: &Operand| {
         let (at, wrapped) = match o {
             Operand::Field { row, field } => (place(*row, field), field.wrapped),
-            Operand::Input { input: i, .. } => input(*i),
+            Operand::Input { input: i, .. } | Operand::Choice { input: i, .. } => input(*i),
             Operand::Local { name, .. } => (local(name), false),
             Operand::Number { n, .. } if whole => return n.to_string(),
             Operand::Number { n, .. } => return format!("\"{n}\""),
@@ -2194,7 +2202,9 @@ fn expr(
                     let read = value(&at, false, field.wrapped);
                     (at, read)
                 }
-                Operand::Input { input: i, .. } => (input(*i).0, given(*i, false)),
+                Operand::Input { input: i, .. } | Operand::Choice { input: i, .. } => {
+                    (input(*i).0, given(*i, false))
+                }
                 Operand::Number { n, ty } => {
                     let text = match ty {
                         Scalar::Int => n.to_string(),
@@ -2236,7 +2246,9 @@ fn expr(
                     let x = value(&at, false, field.wrapped);
                     (at, x)
                 }
-                Operand::Input { input: i, .. } => (input(*i).0, given(*i, false)),
+                Operand::Input { input: i, .. } | Operand::Choice { input: i, .. } => {
+                    (input(*i).0, given(*i, false))
+                }
                 Operand::Number { .. } | Operand::Local { .. } => {
                     unreachable!("a condition is on a column's value")
                 }

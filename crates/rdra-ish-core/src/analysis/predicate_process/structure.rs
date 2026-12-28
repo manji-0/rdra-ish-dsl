@@ -7,7 +7,7 @@ use crate::model::*;
 use rdra_ish_syntax::ast::*;
 
 use super::predicate_arg_display;
-use crate::analysis::arg_resolve::resolve_arg;
+use crate::analysis::arg_resolve::{resolve_api, resolve_arg, resolve_dto};
 
 pub(super) fn process_maps_field_predicate(
     model: &mut SemanticModel,
@@ -39,7 +39,8 @@ pub(super) fn process_maps_field_predicate(
     });
 }
 
-/// `maps_field(Dto.field, Entity.column)`: the DTO field carries the column's value.
+/// `maps_field(Dto.field, Entity.column)`: the DTO field carries the column's value. With an API
+/// in place of the DTO, a segment of its path does.
 pub(crate) fn process_dto_maps_predicate(
     model: &mut SemanticModel,
     pred: &PredicateCall,
@@ -52,6 +53,12 @@ pub(crate) fn process_dto_maps_predicate(
     let [dto_id, field] = qref.parts.as_slice() else {
         return;
     };
+    if resolve_dto(model, dto_id, ctx).is_none() {
+        if let Some(api) = resolve_api(model, dto_id, ctx) {
+            map_path_param(model, pred, (api, field), ctx, diags);
+            return;
+        }
+    }
     let head = PredicateArg::Ref(QRef {
         kind_qualifier: None,
         parts: vec![dto_id.clone()],
@@ -105,6 +112,50 @@ pub(crate) fn process_dto_maps_predicate(
     model.dto_mappings.push(DtoMapping {
         dto,
         field: field.clone(),
+        entity,
+        column,
+        site: Some(ctx.locate(pred.span.clone())),
+    });
+}
+
+fn map_path_param(
+    model: &mut SemanticModel,
+    pred: &PredicateCall,
+    (api, param): (ApiKey, &str),
+    ctx: DiagCtxt,
+    diags: &mut Vec<Diagnostic>,
+) {
+    let id = model.apis[api].id.clone();
+    let mut refuse = |reason: String| {
+        let err = RdraError::InvalidPathMapping {
+            api: id.clone(),
+            param: param.to_string(),
+            reason,
+        };
+        push_error(ctx, diags, pred.span.clone(), err);
+    };
+    if !model.apis[api].path_params().contains(&param) {
+        return refuse(format!("the path of {id} has no `{{{param}}}`"));
+    }
+    let twice = |m: &PathMapping| m.api == api && m.param == param;
+    if model.path_mappings.iter().any(twice) {
+        return refuse("another `maps_field` maps it already".to_string());
+    }
+    let Some((entity, column)) = mapped_column(model, pred, ctx, diags) else {
+        return;
+    };
+    let mut columns = model.entities[entity].columns.iter();
+    if columns.any(|c| c.name == column && c.col_type == ColumnType::Bool) {
+        let err = RdraError::InvalidPathMapping {
+            api: id,
+            param: param.to_string(),
+            reason: format!("{column} is a Bool, which no path spells"),
+        };
+        return push_error(ctx, diags, pred.span.clone(), err);
+    }
+    model.path_mappings.push(PathMapping {
+        api,
+        param: param.to_string(),
         entity,
         column,
         site: Some(ctx.locate(pred.span.clone())),

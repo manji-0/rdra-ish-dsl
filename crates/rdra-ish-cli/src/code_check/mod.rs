@@ -10,24 +10,28 @@ mod go;
 mod ledger;
 pub(crate) mod map;
 mod rust;
+mod schema;
 pub(crate) mod skeletons;
 pub(crate) mod sqlc;
 pub(crate) mod ts;
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{bail, Context, Result};
-use rdra_ish_core::project::{CodeTarget, Manifest};
+use rdra_ish_core::project::{CodeTarget, Manifest, StoreDialect};
 use rdra_ish_emit::codegen::adapter::{Ran, REPORT};
 use rdra_ish_emit::codegen::conformance::replay::{Replayed, Verdict};
 use rdra_ish_emit::codegen::conformance::{
     mutants, Mutant, MutantKind, PBT_CASE_END, PBT_REPORT, PBT_RUNS_ENV, PBT_SEED_ENV, READS_OK,
     STORES_OK, TRACES_ENV, UNIMPLEMENTED_REPORT,
 };
+use rdra_ish_emit::codegen::dto::route_names;
 use rdra_ish_emit::codegen::ir::{ContractDecl, PortMethod};
 use rdra_ish_emit::codegen::probe::{ContractIndex, Probe};
+use rdra_ish_emit::sql::{kept_obligations, Dialect};
 
 use crate::cli::CodeLevel;
 use crate::codegen_cmd::{configured_request, generate, Generated, Loaded, Request};
@@ -156,6 +160,11 @@ pub(crate) trait Backend {
         None
     }
 
+    /// What the project lacks for any build of it to say something of use, as a finding in its place.
+    fn build_setup_failure(&self, _target: &Target<'_>) -> Option<CodeDiagnostic> {
+        None
+    }
+
     /// The compiler's errors in its output.
     fn parse_messages(&self, _stdout: &str, _stderr: &str) -> Vec<CompilerMessage> {
         Vec::new()
@@ -234,6 +243,9 @@ fn build(backend: &dyn Backend, t: &Target<'_>) -> Option<Result<Stepped>> {
         .build
         .clone()
         .or_else(|| backend.build_command(t))?;
+    if let Some(finding) = backend.build_setup_failure(t) {
+        return Some(Ok((vec![finding], Vec::new())));
+    }
     backend.before_build(t);
     Some(compile(backend, t, &command).map(|found| (found, Vec::new())))
 }
@@ -1166,6 +1178,53 @@ fn survived(m: &Mutant, command: &[String], what: String, harness_runs: bool) ->
     }
 }
 
+/// A table whose `dto` has the routes of the model's APIs, while no file of the service calls the
+/// function that lists them: nothing then says that the service serves each.
+struct Unrouted {
+    table: &'static str,
+    function: &'static str,
+    dto: PathBuf,
+}
+
+impl Unrouted {
+    fn of(t: &Target<'_>) -> Option<Self> {
+        let function = route_names(t.request.lang)[2];
+        let has_apis = t.generated.dto.as_ref()?.contains(function);
+        has_apis.then_some(Self {
+            table: t.name,
+            function,
+            dto: t.path(t.target.dto.as_ref()?),
+        })
+    }
+
+    fn routed_by(&self, file: &Path, text: &str) -> bool {
+        let extension = match self.table {
+            "rust" => "rs",
+            other => other,
+        };
+        file.extension().is_some_and(|e| e == extension)
+            && text.contains(&format!("{}(", self.function))
+    }
+
+    fn finding(&self) -> CodeDiagnostic {
+        CodeDiagnostic {
+            name: "CodeRoutesUnchecked".to_string(),
+            message: format!(
+                "[code.{}]: nothing checks that the service has a route for each API of the model",
+                self.table
+            ),
+            model: None,
+            code: None,
+            fix: Some(format!(
+                "make the routes with `{}` of {}: it takes a handler for each API, so one that is missing does not compile",
+                self.function,
+                shown(&self.dto)
+            )),
+            warning: true,
+        }
+    }
+}
+
 /// Checks the code `manifest`'s `[code]` names at `level`; prints the findings on stderr and
 /// a summary line on stdout, after the coverage statement of each conformance run. With
 /// `deny_incomplete`, traces whose BFS stopped at its cap fail the run. Whether it passed.
@@ -1187,8 +1246,13 @@ pub(crate) fn run(
     // The ledger's inputs: the model's obligations (sites as the check shows them), the
     // roots to scan for markers, and the generated files, which are not scanned.
     let mut obligations: Option<Vec<rdra_ish_emit::codegen::ir::Obligation>> = None;
+    // What the generated stores keep, and the first database a table has stores for.
+    let mut kept: BTreeMap<String, PathBuf> = BTreeMap::new();
+    let mut hints: BTreeMap<String, String> = BTreeMap::new();
+    let mut database = None;
     let mut roots: Vec<PathBuf> = Vec::new();
     let mut generated_files: Vec<PathBuf> = Vec::new();
+    let mut unrouted: Vec<Unrouted> = Vec::new();
     for (name, target) in code.targets() {
         let target = &skeletons::bound(name, target, manifest)?;
         let request = configured_request(manifest, name, target, inputs)?;
@@ -1212,11 +1276,14 @@ pub(crate) fn run(
                     .collect()
             });
         }
+        skeletons::keeps(&t, &mut kept, &mut hints);
+        database = database.or(target.database());
         let root = t.root();
         if !roots.contains(&root) {
             roots.push(root);
         }
         let extra = generated_extra(backend.as_ref(), &t);
+        unrouted.extend(Unrouted::of(&t));
         generated_files.push(t.path(target.code_file()));
         generated_files.extend(target.harness.as_ref().map(|p| t.path(p)));
         generated_files.extend(target.traces.as_ref().map(|p| t.path(p)));
@@ -1333,6 +1400,7 @@ pub(crate) fn run(
             let Ok(text) = std::fs::read_to_string(&file) else {
                 continue;
             };
+            unrouted.retain(|u| !u.routed_by(&file, &text));
             if !text.contains(ledger::MARKER) {
                 continue;
             }
@@ -1341,13 +1409,36 @@ pub(crate) fn run(
             }
         }
     }
+    findings.extend(unrouted.iter().map(Unrouted::finding));
     let shown_path = |p: &Path| shown(p);
     let site = |s: &str| s.to_string();
     let obligations = obligations.unwrap_or_default();
+    let dialect = match database {
+        Some(StoreDialect::Sqlite) => Dialect::Sqlite,
+        Some(StoreDialect::Postgres) | None => Dialect::Postgres,
+    };
+    let in_schema: Vec<String> = kept_obligations(&loaded.model, dialect, &obligations)
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+    if let Some(schema) = &code.schema {
+        let path = manifest.dir().join(schema);
+        let found = schema::check(&loaded.model, dialect, &path, inputs);
+        failed += found.iter().filter(|d| !d.warning).count();
+        findings.extend(found);
+        kept.extend(in_schema.iter().map(|name| (name.clone(), path.clone())));
+    } else {
+        let hint =
+            "or set `schema` under [code] to the file of `export --kind sql`, which keeps it";
+        hints.extend(in_schema.into_iter().map(|name| (name, hint.to_string())));
+    }
     let book = ledger::Ledger {
         obligations: &obligations,
         markers: &markers,
         table: &code.obligations,
+        kept: &kept,
+        schema: code.schema.is_some(),
+        hints: &hints,
         manifest_dir: manifest.dir(),
         shown: &shown_path,
         site: &site,
@@ -1358,7 +1449,7 @@ pub(crate) fn run(
         findings.extend(found);
     } else if !obligations.is_empty() {
         eprintln!(
-            "note: no obligation has an owner yet: mark one with `// rdra: obligation <name> [file]` or list it under [code.obligations] to keep the ledger"
+            "note: no obligation has an owner yet: mark one with `// rdra: obligation <name> [file]` list it under [code.obligations], or set `schema` under [code] to keep the ledger"
         );
     }
     for d in &findings {

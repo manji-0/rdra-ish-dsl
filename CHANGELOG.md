@@ -39,6 +39,21 @@
 - The `Date` and `DateTime` of the generated code refuse the year 0000, and `DateTime` an offset of 16
   hours or more. PostgreSQL refuses both. `DateTime` also refuses a time that is outside the years 1 to
   9999 in UTC, such as `9999-12-31T23:59:59-05:00`: a store could write its row and not read it again.
+  It takes at most nine digits of a second. PostgreSQL refused a longer text, so a request with 200 digits
+  passed the reader of its body and ended as `StoreFailed`.
+- `deletes` of an entity with a `@soft_delete` column marks the row in the generated stores, as the language
+  reference says: it sets a `Bool` to true, and a nullable `Date` or `DateTime` to the time of the database. They ran
+  `DELETE`, so the row was lost, or a child that named it failed the call with `StoreFailed`, and nothing in
+  `check` or `verify` said so. A marked row is not there for any store method. A 1:1 key, a junction pair and an
+  `.at_most(1, ..)` rule hold among the live rows of such an entity in `export --kind sql`, so a new row can take the
+  key: replace the constraint in a database you have. Rows deleted before stay deleted.
+- Where a use case writes the `@soft_delete` column itself (`sets(Trash, Draft.trashed_at == present)`), or the
+  column can hold no mark, `deletes` removes the row, as the stores did. `verify` now holds such a delete back while
+  a child names the row, and checks `DanglingKey_*`, as for any other delete that a key can reject
+  ([Deleting a parent](docs/language-reference.md#deleting-a-parent)).
+- `stores` over PostgreSQL refuses two columns of an entity that agree in their first 63 bytes, and `sqlx`, `sqlc`
+  and `reylo` any column over 63 bytes. PostgreSQL cuts the name there: the Rust stores failed on each read,
+  and `sqlc generate` or the Go build failed.
 - A use case that creates a row and updates its parent no longer links the parent back to the new row, where the
   parent has a key of its own to that entity. With `Bid` to `Listing` and `Listing` to its winning
   `Bid`, the first bid became the winning one with no `links` line, no second bid could be made, and `verify`
@@ -52,6 +67,25 @@
 
 ### Added
 
+- A DTO field can hold a list of another DTO: `lines: List(OrderLineRequest, 1..50)`. The OpenAPI and JSON Schema
+  exports write an `array`, and the readers of `dto` in TypeScript, Rust and Go check the number of items and each
+  item. An error says which one is wrong (`lines[2].qty`). `DtoIssue.path` in TypeScript can hold a number, and `DtoError.field` in Rust is a
+  `Cow<'static, str>`, so a validator writes `field: "note".into()`. A request with lines could not be modelled
+  ([API contracts](docs/language-reference.md#api-contracts)).
+- `maps_field(ViewOrderApi.order_id, Order.id)` gives the `{order_id}` of an API's path the type of a column:
+  `integer` in the OpenAPI export, and `OrderId` in the path parameters `dto` generates, which refuse `/orders/abc`.
+  They were text.
+- The `dto` file has the routes of the model's APIs: `apiRoutes` in TypeScript, `api_routes` in Rust and
+  `ApiRoutes` in Go take `ApiHandlers`, one handler for each API with a `method` and a `path`, and return each with
+  its method and path. A service that leaves an API out does not compile. `check --code` warns
+  `CodeRoutesUnchecked` when the service does not call the function. A DTO or API named `ApiHandlers`,
+  `ApiRoute` or `ApiRoutes` now collides with them.
+- `check --code`: generated files own the obligations they keep, so `[code.obligations]` lists only the
+  rest. `schema` under `[code]` names the file of `export --kind sql` the database is made from. It owns
+  every key, unique constraint, `CHECK` and computed column in it, and the check fails with
+  `CodeSchemaStale` when the model asks for a line it lacks. The generated stores own
+  `OneTransaction`, `CompleteRows_*`, and, where every use case has a generated function,
+  `RuleChecks` and the `[checked]` rules.
 - A condition that follows keys down through several tables (`.along(Member, Session, Grant)`) runs at most two SQL
   statements a table in the generated service over PostgreSQL. It ran two for each row found: a lookup below it and a
   lock. A member with 20 sessions, a grant and a token in each, took 84 and takes 8. The store types have optional
@@ -60,10 +94,18 @@
 - The comment of a generated `execute<UseCase>` says in a line that starts with `SQL cost:` where the call reads or locks
   a whole table, or runs a statement for each row of a list, and names the rows and the column
   ([What a call costs](docs/codegen.md#what-a-call-costs)).
+- `check --code=build` with `stores = "reylo"` reports `CodeReyloEmpty` where npm installed `reylo` 0.0.0, a
+  placeholder that it picks on a Node older than 24. The type check said only that its `package.json`
+  declares no content mapper. The setup steps now name the version to install.
 - A dispatcher's `NotEnabled` names the conditions that the states of the rows break: `conditions` holds a `Rejected`
   (`condition`, `label`, `site`) for each. An order from a closed shop and one of an unverified customer were refused
   alike, with no reason. The kind stays `NotEnabled`, so traces and HTTP statuses do not change
   ([The dispatchers](docs/codegen.md#transition-functions-dispatchers-and-contracts)).
+- `given(Entity.column)` in a comparison of `holds` is the value the caller gives a column that the use case
+  updates: `holds(Higher, given(Listing.price) > Listing.price)`. A condition reads such a row as it was before
+  the step, so nothing could limit a price, a quantity or a time given on an update. `check`, `verify`, TLA+ and z3
+  read it, and the generated TypeScript, Rust and Go return `Rejected` for a value outside
+  ([The value a caller gives](docs/language-reference.md#the-value-a-caller-gives-given)).
 - The `rdra-ish-review` skill can have a second agent try to refute the findings that no command
   printed, by running a copy of the model. It does so when the user asks, or when a wrong rule would
   cost money, open access, or expose or lose personal data.
@@ -262,6 +304,20 @@
 
 ### Fixed
 
+- `codegen` prints a function for a use case whose condition compares two `Enum`, variation or `Bool` columns
+  (`Order.channel == Customer.channel`). It listed the use case under "Use cases with no function".
+- A page after a row (`.page(cursor)`) reads a range of the index at any depth where the first column of
+  the sort can be null, or the sort runs both ways. It read every row before the page: 28,302 buffers near
+  the end of a million rows, against 12 to 27 now.
+- `check --code` with `stores = "sqlc"` no longer reports `CodeSqlcStale` for good where a table or a column has a
+  backtick in its name.
+- `codegen` prints a function for a use case that copies a value from a row it creates, such as a bid
+  that sets the price of its listing (`sets(PlaceBid, Listing.price == Bid.amount)`), and for one whose
+  `chooses` lines offer some of a column's values. It left both to the service.
+- A generated function takes only the values that `chooses(UC, E.column, value)` lines list, also on a
+  column no rule reads, and returns `Rejected` (`Choice_<E>_<column>`) for others. It took every value of
+  the type there. Where one value is listed the function writes it and has no parameter for it: drop the
+  argument where your code gives it.
 - `codegen` prints the function of a use case that links a key which a rule keeps null in the state it leaves, such as
   `forbidden(Loan, status == applied, approver_id == present)`. It left the use case out with "a key on a column
   with no field".

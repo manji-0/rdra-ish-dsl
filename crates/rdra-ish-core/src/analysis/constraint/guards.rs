@@ -192,6 +192,22 @@ pub(crate) fn resolve_rule_guards(model: &mut SemanticModel, diags: &mut Vec<Dia
             );
             continue;
         }
+        if let Some(column) = (body.conds.iter())
+            .flat_map(CrossEntityCondition::columns)
+            .find(|c| c.given)
+        {
+            let given = column.display(model);
+            report(
+                diags,
+                RdraError::RuleWhenConditionScope {
+                    pred: pred.to_string(),
+                    condition: id,
+                    reason: format!("`{given}` is the value a caller gives in one call, and a rule reads rows, not calls"),
+                    fix: format!("write a condition that compares {}.{} itself for the rule", model.entities[column.entity].id, column.column),
+                },
+            );
+            continue;
+        }
         let conds = body.conds.clone();
         match g.rule {
             RuleRef::Forbidden(_) | RuleRef::Invariant(_) => {

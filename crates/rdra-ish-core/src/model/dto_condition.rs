@@ -87,6 +87,18 @@ impl SemanticModel {
         fields
     }
 
+    /// The column whose value the segment `param` of the API's path carries, as a path has to
+    /// spell it: never null, and with no mark.
+    pub fn path_column(&self, api: ApiKey, param: &str) -> Option<ModelColumn> {
+        let mut mappings = self.path_mappings.iter();
+        let mapping = mappings.find(|m| m.api == api && m.param == param)?;
+        let mut columns = self.entities[mapping.entity].columns.iter();
+        let mut column = columns.find(|c| c.name == mapping.column)?.clone();
+        column.is_nullable = false;
+        column.sensitivity = None;
+        Some(column)
+    }
+
     fn mapped_column(&self, mapping: &DtoMapping) -> Option<&ModelColumn> {
         let columns = &self.entities[mapping.entity].columns;
         columns.iter().find(|c| c.name == mapping.column)

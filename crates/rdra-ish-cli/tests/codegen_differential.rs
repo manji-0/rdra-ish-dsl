@@ -42,8 +42,8 @@ use rdra_ish_core::model::{
 use rdra_ish_core::SemanticModel;
 use rdra_ish_emit::codegen::conformance::eval::now;
 use rdra_ish_emit::codegen::ir::{
-    Adapt, Amount, Assigned, DomainModel, Field, FieldType, FnDecl, FnInput, InputType, Lit,
-    MarkSource, OutKind, Scalar,
+    Adapt, Amount, Assigned, DomainModel, Expr, Field, FieldType, FnDecl, FnInput, InputType, Lit,
+    MarkSource, Operand, OutKind, Scalar,
 };
 use rdra_ish_emit::codegen::{generate, CheckStatus, Lang, Options};
 use rdra_ish_syntax::ast::ArithOp;
@@ -485,12 +485,38 @@ fn arguments(
             InputType::Value(ty) if f.clock() == Some(i) => {
                 json!(date_of(ty, now(ts, pre).expect("a clock"), true))
             }
-            InputType::Value(ty) => input_value(c, f, action, params, post, i)
-                .unwrap_or_else(|| sentinel(c.domain, ty, &format!("input {}", input.name))),
+            // Of a refusal a value of the test's own, or the one the row holds where a condition
+            // compares it: BFS refuses the values of its range alone, and a function may well
+            // take one past it.
+            InputType::Value(ty) => {
+                let compared = f.conditions.iter().any(|c| compares_input(&c.expr, i));
+                let held = compared.then_some(pre);
+                input_value(c, f, action, params, post.or(held), i)
+                    .filter(|v| post.is_some() || input.nullable || !v.is_null())
+                    // A column BFS does not track holds a value of the test's own, which the caller
+                    // may not pass where the use case lists others.
+                    .filter(|v| {
+                        input.listed.is_empty()
+                            || input.listed.iter().any(|l| v.as_str() == Some(l))
+                    })
+                    .or_else(|| input.listed.first().map(|l| json!(l)))
+                    .unwrap_or_else(|| sentinel(c.domain, ty, &format!("input {}", input.name)))
+            }
         };
         args.push(value);
     }
     args
+}
+
+/// Whether `expr` compares the value of input `i` with a column or another input.
+fn compares_input(expr: &Expr, i: usize) -> bool {
+    let is = |o: &Operand| matches!(o, Operand::Input { input, .. } | Operand::Choice { input, .. } if *input == i);
+    match expr {
+        Expr::Not(x) => compares_input(x, i),
+        Expr::And(xs) | Expr::Or(xs) => xs.iter().any(|x| compares_input(x, i)),
+        Expr::Compare { left, right, .. } => is(left) || is(right),
+        _ => false,
+    }
 }
 
 /// The entity whose rows a list of `ty` holds: a record's, or a flat row's.
@@ -1832,6 +1858,24 @@ fn printed_code_compares_dates_with_the_current_time() {
 fn printed_code_adds_one_column_to_another() {
     agree_on(vec![
         "crates/rdra-ish-cli/tests/fixtures/codegen/sum_columns.rdra".to_string(),
+    ]);
+}
+
+/// Columns copied from a row the step creates, and a caller that picks from a part of a column's
+/// values (tests/fixtures/codegen/created_copies.rdra).
+#[test]
+fn printed_code_copies_from_a_created_row() {
+    agree_on(vec![
+        "crates/rdra-ish-cli/tests/fixtures/codegen/created_copies.rdra".to_string(),
+    ]);
+}
+
+/// Conditions on the value the caller gives a column that the step updates
+/// (tests/fixtures/codegen/given_values.rdra).
+#[test]
+fn printed_code_checks_the_value_a_caller_gives() {
+    agree_on(vec![
+        "crates/rdra-ish-cli/tests/fixtures/codegen/given_values.rdra".to_string(),
     ]);
 }
 

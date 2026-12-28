@@ -1,0 +1,60 @@
+// Fixture of tests/codegen_stores.rs: the lines of an order take from the stock of products that a
+// delete only marks. The statements on several rows find and change no product that is marked, and
+// a shop closes when the labels on all its shelves are.
+entity Product "P" {
+  id: Int @pk
+  stock: Int @default(0)
+  retired_at: DateTime @null @soft_delete
+}
+entity Order "O" {
+  id: Int @pk
+  status: Enum(pending, paid) @default(pending)
+}
+entity Line "L" {
+  id: Int @pk
+  qty: Int
+}
+relate(Line, Order, N:1)
+relate(Line, Product, N:1)
+usecase AddProduct "Add a product"
+usecase Place "Place"
+usecase Pay "Pay"
+usecase Retire "Retire"
+creates(AddProduct, Product)
+chooses(AddProduct, Product.stock)
+creates(Place, Order)
+creates(Place, Line).many()
+chooses(Place, Line.qty)
+updates(Place, Product)
+sets(Place, Product.stock == Product.stock - Line.qty)
+transitions(Pay, Order.status, pending -> paid)
+deletes(Retire, Product)
+entity Shop "S" {
+  id: Int @pk
+  status: Enum(open, closed) @default(open)
+}
+entity Shelf "F" {
+  id: Int @pk
+}
+entity Label "B" {
+  id: Int @pk
+  status: Enum(shown, turned) @default(shown)
+  peeled_at: DateTime @null @soft_delete
+}
+relate(Shelf, Shop, N:1)
+relate(Label, Shelf, N:1)
+usecase OpenShop "Open a shop"
+usecase AddShelf "Add a shelf"
+usecase Stick "Stick a label on"
+usecase Turn "Turn a label"
+usecase Peel "Peel a label off"
+usecase Close "Close the shop"
+creates(OpenShop, Shop)
+creates(AddShelf, Shelf)
+creates(Stick, Label)
+transitions(Turn, Label.status, shown -> turned)
+deletes(Peel, Label)
+transitions(Close, Shop.status, open -> closed)
+condition NoLabel "No label is shown"
+holds(NoLabel, Shop.status == open).none(Label.status == shown).along(Shop, Shelf, Label)
+applies_to(NoLabel, Close)

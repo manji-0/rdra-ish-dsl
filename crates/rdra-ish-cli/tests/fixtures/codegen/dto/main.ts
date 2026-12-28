@@ -26,12 +26,44 @@ for (const line of readFileSync(process.argv[3] ?? "", "utf8").split("\n")) {
   console.log(read.ok ? "rule ok" : `rule refused ${read.error.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`);
 }
 
+for (const line of readFileSync(process.argv[4] ?? "", "utf8").split("\n")) {
+  const read = dto.OrderLinesRequest.parseJson(line);
+  if (read.ok) {
+    console.log(`list ok ${JSON.stringify(dto.OrderLinesRequest.encode(read.value))}`);
+    console.log(`list shown ${inspect(read.value, { depth: 9, breakLength: Infinity })}`);
+  } else {
+    const at = (path: readonly (string | number)[]) => path.map((p) => (typeof p === "number" ? `[${p}]` : `.${p}`)).join("").slice(1);
+    console.log(`list refused ${read.error.map((i) => `${at(i.path)}: ${i.message}`).join("; ")}`);
+  }
+}
+const faults = dto.Bag.parse({ items: Array.from({ length: 1000 }, () => null) });
+if (faults.error?.length !== 10 || !dto.Bag.parse({ items: [] }).ok) {
+  throw new Error("the first ten items that are none are named, and a list of no bound can be empty");
+}
+
 const { response, params, request, path } = dto.CreateOrderContract;
 const paid = response.parse({ order_id: 1, customer_id: 2, status: "paid" });
 const accepted = response.parseJson('{"order_id": 1.0}');
 const none = response.parse({ order_id: "1" });
 const at = params.parse({ "tenant-id": "t", id: "7" });
 const namesText = '{"string":"a","object":"b","value":"c","error":null,"text":"abc","self_":true,"match":true,"func":true,"camelCase":1,"__proto__":2,"a_name_far_longer_than_the_forty_characters_gofmt_aligns":3,"last":4}';
+const typed = (text: string): string => {
+  const [code = "", status = "", day = "", tier = "", amount = "", size = "", type = ""] = text.split("|");
+  const read = dto.TypedPathParams.parse({ code, status, day, tier, amount, size, type });
+  return read.ok ? Object.values(read.value).join("|") : read.error.map((i) => i.path.join(".")).join(" ");
+};
+for (const [text, answer] of [
+  ["abc|paid|2026-11-07|3|1.50|1|x", "abc|paid|2026-11-07|3|1.50|1|x"],
+  ["a|Paid|2026-13-07|4|1.5.0|0|x", "code status day tier amount size"],
+  ["abc|paid|2026-11-07|03|1|+1|x", "tier size"],
+  ["abc|paid|2026-11-07|3.0||1e0|x", "tier amount size"],
+  ["abc|paid|2026-11-07||1| 1|", "tier size"],
+  ["a\0b|paid|2026-11-07|1|1|1|x", "code"],
+] as const) {
+  if (typed(text) !== answer) {
+    throw new Error(`the path ${text}: ${typed(text)}`);
+  }
+}
 const names = dto.Names.parseJson(namesText);
 const keysText = '{"day":"2026-11-07","factor":"1.25","at":"2026-11-07T09:00:00Z","amount":"3.50","is_on":true,"was_on":false}';
 const keys = dto.Keys.parseJson(keysText);
@@ -80,4 +112,11 @@ if (dto.ReadonlyMap.parse(inherited).value?.note !== null) {
 if (request !== dto.CreateOrderRequest || path !== "/tenants/{tenant-id}/orders/{id}") {
   throw new Error("the contract names its request");
 }
+const { CreateOrder, CancelOrder, OpenOrders, Dto, Typed } = { CreateOrder: 1, CancelOrder: 2, OpenOrders: 3, Dto: 4, Typed: 5 };
+const served = dto.apiRoutes({ CreateOrder, CancelOrder, OpenOrders, Dto, Typed }).map(({ api, handler }) => `${api.method} ${api.path} ${handler}`);
+if (served.join() !== "GET /dto 4,DELETE /strings.json/open 3,DELETE /strings.json/{id} 2,POST /tenants/{tenant-id}/orders/{id} 1,GET /{code}/{status}/{day}/{tier}/{amount}/{size}/{type} 5") {
+  throw new Error(served.join());
+}
+// @ts-expect-error: no handler serves Dto
+dto.apiRoutes({ CreateOrder, CancelOrder, OpenOrders, Typed });
 console.log("contract holds");

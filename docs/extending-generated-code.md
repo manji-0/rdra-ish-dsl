@@ -74,7 +74,7 @@ export function validateCreateOrderRequest(value: CreateOrderRequest): readonly 
 pub(super) fn validate(value: &CreateOrderRequest) -> Result<(), DtoError> {
     match &value.note {
         Some(note) if note.contains("http") => Err(DtoError {
-            field: "note",
+            field: "note".into(),
             reason: "holds a link",
         }),
         _ => Ok(()),
@@ -184,7 +184,8 @@ const timed = <E>(db: Db<E>, seen: (ms: number, ok: boolean) => void): Db<E> => 
 The rest is yours. Go through this list, and keep what you find as tests of the service:
 
 1. **Ceilings.** Set `[code.ceilings]`. Without it a counter stops at the top of the checked range, 5.
-2. **Obligations.** Give each an owner, and check that the owner keeps it
+2. **Obligations.** Set `schema` under `[code]` to the file of `export --kind sql`: it and the
+   generated stores own what they keep. Give each of the rest an owner, and check that the owner keeps it
    ([Obligations](./codegen.md#obligations)).
 3. **Values functions and validators.** Test each with ordinary, boundary and refused input. Use
    unequal numbers and more than one row: with a quantity of 1 a wrong total looks right.
