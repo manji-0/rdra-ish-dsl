@@ -52,6 +52,11 @@
 
 ### Added
 
+- The `dto` file has the routes of the model's APIs: `apiRoutes` in TypeScript, `api_routes` in Rust and
+  `ApiRoutes` in Go take `ApiHandlers`, one handler for each API with a `method` and a `path`, and return each with
+  its method and path. A service that leaves an API out does not compile. `check --code` warns
+  `CodeRoutesUnchecked` when the service does not call the function. A DTO or API named `ApiHandlers`,
+  `ApiRoute` or `ApiRoutes` now collides with them.
 - A dispatcher's `NotEnabled` names the conditions that the states of the rows break: `conditions` holds a `Rejected`
   (`condition`, `label`, `site`) for each. An order from a closed shop and one of an unverified customer were refused
   alike, with no reason. The kind stays `NotEnabled`, so traces and HTTP statuses do not change

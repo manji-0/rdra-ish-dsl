@@ -26,6 +26,7 @@ use rdra_ish_emit::codegen::conformance::{
     mutants, Mutant, MutantKind, PBT_CASE_END, PBT_REPORT, PBT_RUNS_ENV, PBT_SEED_ENV, READS_OK,
     STORES_OK, TRACES_ENV, UNIMPLEMENTED_REPORT,
 };
+use rdra_ish_emit::codegen::dto::route_names;
 use rdra_ish_emit::codegen::ir::{ContractDecl, PortMethod};
 use rdra_ish_emit::codegen::probe::{ContractIndex, Probe};
 
@@ -1166,6 +1167,53 @@ fn survived(m: &Mutant, command: &[String], what: String, harness_runs: bool) ->
     }
 }
 
+/// A table whose `dto` has the routes of the model's APIs, while no file of the service calls the
+/// function that lists them: nothing then says that the service serves each.
+struct Unrouted {
+    table: &'static str,
+    function: &'static str,
+    dto: PathBuf,
+}
+
+impl Unrouted {
+    fn of(t: &Target<'_>) -> Option<Self> {
+        let function = route_names(t.request.lang)[2];
+        let has_apis = t.generated.dto.as_ref()?.contains(function);
+        has_apis.then_some(Self {
+            table: t.name,
+            function,
+            dto: t.path(t.target.dto.as_ref()?),
+        })
+    }
+
+    fn routed_by(&self, file: &Path, text: &str) -> bool {
+        let extension = match self.table {
+            "rust" => "rs",
+            other => other,
+        };
+        file.extension().is_some_and(|e| e == extension)
+            && text.contains(&format!("{}(", self.function))
+    }
+
+    fn finding(&self) -> CodeDiagnostic {
+        CodeDiagnostic {
+            name: "CodeRoutesUnchecked".to_string(),
+            message: format!(
+                "[code.{}]: nothing checks that the service has a route for each API of the model",
+                self.table
+            ),
+            model: None,
+            code: None,
+            fix: Some(format!(
+                "make the routes with `{}` of {}: it takes a handler for each API, so one that is missing does not compile",
+                self.function,
+                shown(&self.dto)
+            )),
+            warning: true,
+        }
+    }
+}
+
 /// Checks the code `manifest`'s `[code]` names at `level`; prints the findings on stderr and
 /// a summary line on stdout, after the coverage statement of each conformance run. With
 /// `deny_incomplete`, traces whose BFS stopped at its cap fail the run. Whether it passed.
@@ -1189,6 +1237,7 @@ pub(crate) fn run(
     let mut obligations: Option<Vec<rdra_ish_emit::codegen::ir::Obligation>> = None;
     let mut roots: Vec<PathBuf> = Vec::new();
     let mut generated_files: Vec<PathBuf> = Vec::new();
+    let mut unrouted: Vec<Unrouted> = Vec::new();
     for (name, target) in code.targets() {
         let target = &skeletons::bound(name, target, manifest)?;
         let request = configured_request(manifest, name, target, inputs)?;
@@ -1217,6 +1266,7 @@ pub(crate) fn run(
             roots.push(root);
         }
         let extra = generated_extra(backend.as_ref(), &t);
+        unrouted.extend(Unrouted::of(&t));
         generated_files.push(t.path(target.code_file()));
         generated_files.extend(target.harness.as_ref().map(|p| t.path(p)));
         generated_files.extend(target.traces.as_ref().map(|p| t.path(p)));
@@ -1333,6 +1383,7 @@ pub(crate) fn run(
             let Ok(text) = std::fs::read_to_string(&file) else {
                 continue;
             };
+            unrouted.retain(|u| !u.routed_by(&file, &text));
             if !text.contains(ledger::MARKER) {
                 continue;
             }
@@ -1341,6 +1392,7 @@ pub(crate) fn run(
             }
         }
     }
+    findings.extend(unrouted.iter().map(Unrouted::finding));
     let shown_path = |p: &Path| shown(p);
     let site = |s: &str| s.to_string();
     let obligations = obligations.unwrap_or_default();

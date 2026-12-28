@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 
@@ -83,8 +85,35 @@ func main() {
 	if api.CreateOrderContract.Path != "/tenants/{tenant-id}/orders/{id}" || api.CancelOrderContract.Auth != "" {
 		panic("the contract holds what the model says")
 	}
+	mux := http.NewServeMux()
+	for _, route := range api.ApiRoutes(server{}) {
+		if route.Api.ID == "CreateOrder" {
+			continue // net/http takes no parameter named tenant-id
+		}
+		mux.HandleFunc(route.Api.Method+" "+route.Api.Path, route.Handler)
+	}
+	for path, name := range map[string]string{"/strings.json/open": "OpenOrders", "/strings.json/7": "CancelOrder 7"} {
+		answer := httptest.NewRecorder()
+		mux.ServeHTTP(answer, httptest.NewRequest("DELETE", path, nil))
+		if answer.Body.String() != name {
+			panic(path + " is served by " + answer.Body.String())
+		}
+	}
 	fmt.Println("contract holds")
 }
+
+// server writes the name of the API it serves.
+type server struct{}
+
+func (server) CreateOrder(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "CreateOrder") }
+
+func (server) CancelOrder(w http.ResponseWriter, r *http.Request) {
+	fmt.Fprint(w, "CancelOrder ", r.PathValue("id"))
+}
+
+func (server) OpenOrders(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "OpenOrders") }
+
+func (server) Dto(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "Dto") }
 
 // again panics unless a T reads text and writes the same.
 func again[T interface{ Wire() W }, W any](text string) {

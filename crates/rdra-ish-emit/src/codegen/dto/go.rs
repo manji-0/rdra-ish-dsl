@@ -8,8 +8,8 @@ use rdra_ish_core::model::{DtoOrder, Number, TextFormat};
 use super::super::api_ir::{ApiBoundaryModel, ApiDecl, DtoDecl, DtoField, Operand, Test};
 use super::super::go::{block, doc, import_group, scalar, struct_decl, Line, COMPARE_DECIMALS};
 use super::super::ir::{FieldType, Scalar};
-use super::super::{one_line, string_literal as quoted, type_ident, CodegenError, Names};
-use super::{called, claim, not_spelled, out_of_range, refusal, validators, DtoBinding};
+use super::super::{one_line, string_literal as quoted, type_ident, CodegenError, Lang, Names};
+use super::{called, claim, not_spelled, out_of_range, refusal, routes, validators, DtoBinding};
 
 /// The first Go release with `encoding/json/v2`.
 pub const GO_VERSION: (u32, u32) = (1, 27);
@@ -70,6 +70,11 @@ pub(super) fn print(
         claim(&mut names, &format!("api {}", op.id), taken)?;
         print_api(op, &mut apis);
     }
+    if !api.apis.is_empty() {
+        let taken = routes::names(Lang::Go).map(String::from);
+        claim(&mut names, "the routes of the APIs", taken)?;
+        apis.push_str(&routes::print(Lang::Go, &api.apis));
+    }
     // The names of the domain package's own, with the prefix of this file's.
     let decimals = (COMPARE_DECIMALS.replace("compareDecimals", "rdraCompareDecimals"))
         .replace("decimalOf", "rdraDecimalOf");
@@ -90,8 +95,14 @@ pub(super) fn print(
         .filter(|line| !line.trim_start().starts_with("//"))
         .collect();
     let segments = api.apis.iter().any(|op| !op.path_params.is_empty());
-    let uses =
-        |package: &str| code.contains(&format!("{package}.")) || (package == "errors" && segments);
+    let uses = |package: &str| {
+        code.contains(&format!("{package}."))
+            || match package {
+                "errors" => segments,
+                "http" => !api.apis.is_empty(),
+                _ => false,
+            }
+    };
     let std: Vec<(&str, String)> = [
         ("cmp", "cmp"),
         ("encoding/json/jsontext", "jsontext"),
@@ -100,6 +111,7 @@ pub(super) fn print(
         ("fmt", "fmt"),
         ("log/slog", "slog"),
         ("math", "math"),
+        ("net/http", "http"),
         ("regexp", "regexp"),
         ("strconv", "strconv"),
         ("strings", "strings"),

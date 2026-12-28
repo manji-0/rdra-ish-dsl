@@ -219,8 +219,37 @@ the key, and a `@personal` or `@secret` field is `Sensitive`. No error holds the
 | Write | `CreateOrderRequest.encode(value)` | `serde_json::to_string(&value)` | `json.Marshal(value.Wire())` |
 | An operation | `CreateOrderContract` | `create_order::{METHOD, PATH, Request, ..}` | `CreateOrderContract` |
 | Path parameters | `CreateOrderPathParams.parse(params)` | `create_order::PathParams` | `ReadCreateOrderPathParams(r.PathValue)`, with an error |
+| The routes | `apiRoutes(handlers)` | `api_routes(ApiHandlers { .. })` | `ApiRoutes(handlers)` |
 | One of several bodies | `CreateOrderContract.response.parse(json)` | the enum `create_order::Response` | `ParseCreateOrderResponseBody(data)` |
 | Needs | `allowImportingTsExtensions` in the tsconfig | `serde` with `derive` | Go 1.27, for `encoding/json/v2` |
+
+Make the routes of the service with the function in the table. It takes `ApiHandlers`, which has a handler for each
+API that has a `method` and a `path`, so a service that leaves one out does not compile, nor does one that
+serves an API the model dropped. A handler is what your framework takes: `apiRoutes` and `api_routes` are generic over it,
+and in Go it is a method of `net/http`. They return each API with its handler, `/orders/open` before
+`/orders/{id}`, for a router that takes the first match. Paths write a parameter as `{id}`, as axum 0.8 and
+`net/http` do:
+
+```ts
+// Hono writes a parameter as :id.
+for (const { api, handler } of apiRoutes<Handler>({ CreateOrder: createOrder, CancelOrder: cancelOrder })) {
+  app.on(api.method, api.path.replace(/\{([^}]+)\}/g, ":$1"), handler);
+}
+```
+
+```rust
+// axum: H is a MethodRouter.
+let handlers = ApiHandlers { create_order: post(create_order), cancel_order: delete(cancel_order) };
+let app = api_routes(handlers).into_iter().fold(Router::new(), |app, r| app.route(r.path, r.handler));
+```
+
+```go
+for _, route := range api.ApiRoutes(server) {
+	mux.HandleFunc(route.Api.Method+" "+route.Api.Path, route.Handler)
+}
+```
+
+`check --code` warns `CodeRoutesUnchecked` when no file of the service calls it.
 
 In TypeScript each DTO is a [Standard Schema](https://standardschema.dev), so a framework that takes one
 (Hono, tRPC) takes the DTO itself. `encode` and its Rust and Go counterparts check nothing. Prefer `parseJson`: it
