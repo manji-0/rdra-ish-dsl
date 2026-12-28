@@ -1265,7 +1265,7 @@ fn more_lines_take_no_more_statements(dir: &Path) {
                 let brief = |sql: &str| {
                     let verb = sql.split(' ').next().unwrap_or_default();
                     let table = ["FROM \"", "INTO \"", "UPDATE \"", "nextval('\""].iter();
-                    let table = table.filter_map(|p| Some(sql.split_once(p)?.1.split('"').next()?));
+                    let table = table.filter_map(|p| sql.split_once(p)?.1.split('"').next());
                     format!("{verb} {}", table.into_iter().next().unwrap_or("?"))
                 };
                 statements.map(brief).collect()
