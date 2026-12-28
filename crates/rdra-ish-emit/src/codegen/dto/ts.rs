@@ -11,9 +11,9 @@ use super::super::string_literal as quoted;
 use super::super::ts::{
     doc, property as plain_property, COMPARE_DATE_TIMES, COMPARE_DECIMALS, IS_EMAIL,
 };
-use super::super::{CodegenError, Names};
+use super::super::{CodegenError, Lang, Names};
 use super::{
-    called, claim, not_spelled, out_of_range, refusal, validators, wrong_length, DtoBinding,
+    called, claim, not_spelled, out_of_range, refusal, routes, validators, wrong_length, DtoBinding,
 };
 
 pub(super) fn print(
@@ -43,6 +43,11 @@ pub(super) fn print(
         }
         claim(&mut names, &format!("api {}", op.id), taken)?;
         print_api(op, &mut body);
+    }
+    if !api.apis.is_empty() {
+        let taken = routes::names(Lang::TypeScript).map(String::from);
+        claim(&mut names, "the routes of the APIs", taken)?;
+        body.push_str(&routes::print(Lang::TypeScript, &api.apis));
     }
 
     let mut out = header.to_string();

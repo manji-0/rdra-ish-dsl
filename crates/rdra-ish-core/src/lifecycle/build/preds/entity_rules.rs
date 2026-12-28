@@ -268,13 +268,11 @@ impl Builder<'_> {
     }
 
     /// Whether deleting a row of the key's parent removes the row in the database, where the
-    /// key can reject it. A parent with a `@soft_delete` column is deleted by an update that
-    /// marks the row, which no key rejects and after which its children still name a row.
+    /// key can reject it. A parent whose `@soft_delete` column the delete marks
+    /// (`SemanticModel::delete_marker`) is deleted by an update, which no key rejects and after
+    /// which its children still name a row.
     fn hard_deleted_parent(&self, fk: &ForeignKey) -> bool {
-        !self.model.entities[fk.parent]
-            .columns
-            .iter()
-            .any(|c| c.is_soft_delete)
+        self.model.delete_marker(fk.parent).is_none()
     }
 
     /// A `Restrict` guard per row the draft deletes and per key of that row's entity whose

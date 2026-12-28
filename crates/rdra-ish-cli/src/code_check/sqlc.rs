@@ -125,9 +125,10 @@ fn of_sql(text: &str) -> Vec<(String, String)> {
 }
 
 /// The statements in the Go code `sqlc` made: raw strings, with each backtick of the SQL in a
-/// string of its own.
+/// string of its own. Whether spaces stand around the `+` depends on the version of `sqlc`.
 fn of_go(text: &str) -> Vec<(String, String)> {
-    (text.replace("`+\"`\"+`", "\0").split(&format!("`{NAME}")))
+    let text = (text.replace("` + \"`\" + `", "\0")).replace("`+\"`\"+`", "\0");
+    (text.split(&format!("`{NAME}")))
         .skip(1)
         .filter_map(|q| {
             let (raw, _) = q.split_once('`')?;
@@ -191,6 +192,10 @@ mod tests {
                   WHERE x = $1 OR y > $2 OR z = $1\n`\n\ntype A struct{}\n\n\
                   const b = `-- name: B :exec\nDELETE FROM t\n`\n";
         assert_eq!(of_sql(sql), of_go(go));
+        assert_eq!(
+            of_sql(sql),
+            of_go(&go.replace("`+\"`\"+`", "` + \"`\" + `"))
+        );
         assert_eq!(of_sql(sql).len(), 2);
         assert_ne!(of_sql(sql), of_go(&go.replace("z = $1", "z = $2")));
         assert_ne!(of_sql(sql), of_go(&go.replace(":exec", ":execrows")));

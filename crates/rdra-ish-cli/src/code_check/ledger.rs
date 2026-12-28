@@ -68,6 +68,12 @@ pub(crate) struct Ledger<'a> {
     pub markers: &'a [(PathBuf, Marker)],
     /// `[code.obligations]`: name -> path relative to rdra.toml.
     pub table: &'a BTreeMap<String, PathBuf>,
+    /// What generated files keep, each with its file: an owner where none is declared.
+    pub kept: &'a BTreeMap<String, PathBuf>,
+    /// Whether `[code] schema` names the schema of the database.
+    pub schema: bool,
+    /// What else would own an obligation, for the fix of one with no owner.
+    pub hints: &'a BTreeMap<String, String>,
     /// The directory of rdra.toml.
     pub manifest_dir: &'a Path,
     /// A path as the check shows it.
@@ -77,9 +83,9 @@ pub(crate) struct Ledger<'a> {
 }
 
 impl Ledger<'_> {
-    /// Whether the project keeps a ledger: a marker or a `[code.obligations]` entry.
+    /// Whether the project keeps a ledger: a marker, a `[code.obligations]` entry or a `schema`.
     pub fn active(&self) -> bool {
-        !self.markers.is_empty() || !self.table.is_empty()
+        !self.markers.is_empty() || !self.table.is_empty() || self.schema
     }
 }
 
@@ -134,9 +140,11 @@ pub(crate) fn check(ledger: &Ledger<'_>) -> Vec<CodeDiagnostic> {
         }
     }
     for o in ledger.obligations {
-        if owners.iter().any(|(name, _, _)| *name == o.name) {
+        if owners.iter().any(|(name, _, _)| *name == o.name) || ledger.kept.contains_key(&o.name) {
             continue;
         }
+        let hint = ledger.hints.get(&o.name);
+        let hint = hint.map(|h| format!("; {h}")).unwrap_or_default();
         let text = o.text.lines().next().unwrap_or_default();
         out.push(CodeDiagnostic {
             name: format!("CodeObligationUnowned_{}", o.name),
@@ -147,7 +155,7 @@ pub(crate) fn check(ledger: &Ledger<'_>) -> Vec<CodeDiagnostic> {
             }),
             code: None,
             fix: Some(format!(
-                "add `// rdra: obligation {} <file that keeps it>` or list it under [code.obligations]",
+                "add `// rdra: obligation {} <file that keeps it>` or list it under [code.obligations]{hint}",
                 o.name
             )),
             warning: false,
@@ -236,6 +244,7 @@ mod tests {
             obligation("B"),
             obligation("C"),
             obligation("D"),
+            obligation("K"),
         ];
         let markers = [
             (
@@ -268,6 +277,9 @@ mod tests {
             obligations: &obligations,
             markers: &markers,
             table: &table,
+            kept: &[("K".to_string(), PathBuf::from("schema.sql"))].into(),
+            schema: false,
+            hints: &[("D".to_string(), "or else".to_string())].into(),
             manifest_dir: &dir,
             shown: &shown,
             site: &site,
@@ -287,7 +299,7 @@ mod tests {
             found[2].to_string(),
             "error[CodeObligationUnowned_D]: no code owns the obligation D\n  \
              model: model/m.rdra:3:1  D text\n  \
-             fix:   add `// rdra: obligation D <file that keeps it>` or list it under [code.obligations]"
+             fix:   add `// rdra: obligation D <file that keeps it>` or list it under [code.obligations]; or else"
         );
         let none = Ledger {
             markers: &[],

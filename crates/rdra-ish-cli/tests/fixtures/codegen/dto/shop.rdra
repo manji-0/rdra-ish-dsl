@@ -37,6 +37,7 @@ permission OrderWrite "Order write"
 api CreateOrder "Create order" method POST path "/tenants/{tenant-id}/orders/{id}" idempotency idempotent mode sync auth bearer
 api CancelOrder "Cancel: see fmt.Sprint and domain.Order" method DELETE path "/strings.json/{id}"
 api Ping "Ping"
+api OpenOrders "Before CancelOrder, which would take its calls" method DELETE path "/strings.json/open"
 api Dto "Named as the file is" method GET path "/dto"
 requires_permission(CreateOrder, OrderWrite)
 dto CreateOrderRequest "Create order request: domain.Money and strings.Cut" {

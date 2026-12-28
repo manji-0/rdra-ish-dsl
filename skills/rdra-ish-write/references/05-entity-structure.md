@@ -141,6 +141,8 @@ rdra-ish diagram src/ --kind er --format mermaid --buc BucOrder
 Also `rdra-ish lint src/`, `rdra-ish csv src/ --kind business-inputs`, and
 `rdra-ish export src/ --kind sql --dialect postgres --out out/schema.sql`. On a
 `@soft_delete` entity the SQL export makes each unique set a partial index over live rows.
+`deletes(UC, E)` on it marks the row, unless a use case writes the marker column itself: then it
+removes the row.
 
 ## Done when
 

@@ -1,6 +1,7 @@
 //! Lowering one action combination to a function: its inputs, rows, assignments, guards, and
 //! the event payload it raises.
 
+use std::collections::btree_map::Entry;
 use std::collections::BTreeSet;
 
 use rdra_ish_core::lifecycle::{Guard, ModelRef, Param};
@@ -84,7 +85,11 @@ pub(super) fn function(
     let locals = f.derive(&mut outputs, &mut inputs, &mut doc);
     cx.limit_inputs(&outputs, &mut inputs);
     let targets = cx.targets(&outputs);
-    let (mut conditions, elems) = f.conditions(&targets, &mut inputs, &mut checks)?;
+    // First, so that a value the model does not list is refused as one, not by the `.when` of
+    // another.
+    let mut conditions = cx.choice_conditions(&effects.choices, &mut inputs, &outputs)?;
+    let (guards, elems) = f.conditions(&targets, &mut inputs, &mut checks)?;
+    conditions.extend(guards);
     conditions.extend(cx.number_ceilings(&effects.numbers, &inputs, &outputs)?);
     conditions.extend(f.sum_conditions(&outputs, &inputs));
     conditions.extend(cx.limit_conditions(&outputs, &inputs)?);
@@ -113,6 +118,28 @@ pub(super) fn function(
         raises: raised,
         event_in,
         result: format!("{name}Result"),
+    })
+}
+
+/// The value `wire` of a column's enum.
+fn enum_value(wire: &str) -> EnumValue {
+    EnumValue {
+        ident: type_ident(wire),
+        wire: wire.to_string(),
+        label: None,
+    }
+}
+
+/// The input that `outputs` write to `column` of row `param`, where they write one.
+fn written_input(outputs: &[RowOut], param: usize, column: &str) -> Option<usize> {
+    outputs.iter().find_map(|o| match &o.kind {
+        OutKind::Row { fields, .. } if o.param == param => {
+            fields.iter().find_map(|(t, a)| match a {
+                Assigned::Input { input, .. } if t.wire == column => Some(*input),
+                _ => None,
+            })
+        }
+        _ => None,
     })
 }
 
@@ -161,8 +188,17 @@ struct Effects {
     runs: Vec<(usize, u8)>,
     /// The Int columns whose value the caller passes.
     numbers: Vec<(usize, String)>,
+    /// The columns whose value the caller passes from a part of the values.
+    choices: Vec<ListedChoice>,
     /// The rows each raise marks: `(event id, param)`.
     raised_at: Vec<(String, usize)>,
+}
+
+/// A column the caller gives one of some listed values (`chooses(UC, E.column, value)` lines).
+struct ListedChoice {
+    param: usize,
+    column: String,
+    values: Vec<String>,
 }
 
 /// `(param, event field holding its id)` per row an event was raised on.
@@ -287,6 +323,51 @@ impl ActionCx<'_> {
             .collect()
     }
 
+    /// The conditions on the values the caller picks from a list: each is one the model lists.
+    /// Notes the list on the input.
+    fn choice_conditions(
+        &self,
+        choices: &[ListedChoice],
+        inputs: &mut [FnInput],
+        outputs: &[RowOut],
+    ) -> Result<Vec<CondGuard>, Skip> {
+        let mut out = Vec::new();
+        for choice in choices {
+            // A copy into the column takes the place of the choice.
+            let Some(input) = written_input(outputs, choice.param, &choice.column) else {
+                continue;
+            };
+            let entity = self.entity_id(choice.param);
+            let InputType::Value(FieldType::Enum(enum_ty)) = &inputs[input].ty else {
+                return Err(unsupported("listed values of a column that has no values"));
+            };
+            let declared = self.domain.enums.iter().find(|e| e.name == *enum_ty);
+            if declared.is_some_and(|e| e.values.len() == choice.values.len()) {
+                continue;
+            }
+            let one_of = (choice.values.iter())
+                .map(|wire| Expr::InputEnumEq {
+                    input,
+                    nullable: inputs[input].nullable,
+                    enum_ty: enum_ty.clone(),
+                    value: enum_value(wire),
+                })
+                .collect();
+            out.push(CondGuard {
+                id: format!("Choice_{entity}_{}", choice.column),
+                label: format!(
+                    "{entity}.{} is {}",
+                    choice.column,
+                    choice.values.join(" or ")
+                ),
+                expr: Expr::Or(one_of),
+                site: None,
+            });
+            inputs[input].listed = choice.values.clone();
+        }
+        Ok(out)
+    }
+
     /// The conditions on the numbers the caller passes: each is a value the model was checked
     /// with, or at most what the project raises the column's ceiling to.
     fn number_ceilings(
@@ -301,16 +382,7 @@ impl ActionCx<'_> {
             if self.has_range(&self.entity_id(*p), column) {
                 continue;
             }
-            let input = outputs.iter().find_map(|o| match &o.kind {
-                OutKind::Row { fields, .. } if o.param == *p => {
-                    fields.iter().find_map(|(t, a)| match a {
-                        Assigned::Input { input, .. } if t.wire == *column => Some(*input),
-                        _ => None,
-                    })
-                }
-                _ => None,
-            });
-            let Some(input) = input else {
+            let Some(input) = written_input(outputs, *p, column) else {
                 continue;
             };
             let InputType::Value(FieldType::Scalar(
@@ -683,6 +755,7 @@ impl ActionCx<'_> {
         let mut deleted: Vec<usize> = Vec::new();
         let mut runs: Vec<(usize, u8)> = Vec::new();
         let mut numbers: Vec<(usize, String)> = Vec::new();
+        let mut choices: Vec<ListedChoice> = Vec::new();
         let mut raised_at: Vec<(String, usize)> = Vec::new();
         for effect in &self.action.effects {
             match effect {
@@ -823,6 +896,23 @@ impl ActionCx<'_> {
                         {
                             Write::InputOrNull
                         }
+                        // The one value on offer is what the function writes.
+                        _ if values.len() == 1 => literal(domain, values[0].value)
+                            .ok_or_else(|| unsupported("a value the generator does not print"))?,
+                        // The values of `chooses(UC, E.column, value)` lines, none of them null.
+                        Domain::Enum(_) | Domain::NullableEnum(_)
+                            if values.iter().all(|c| domain.name(c.value).is_some()) =>
+                        {
+                            choices.push(ListedChoice {
+                                param: usize::from(*param),
+                                column: column.clone(),
+                                values: (values.iter())
+                                    .filter_map(|c| domain.name(c.value))
+                                    .map(str::to_string)
+                                    .collect(),
+                            });
+                            Write::Input
+                        }
                         _ => return Err(unsupported("a choice among some values of a column")),
                     };
                     writes.insert((usize::from(*param), column.clone()), w);
@@ -830,7 +920,7 @@ impl ActionCx<'_> {
                 Effect::Tick => return Err(unsupported("reads `now`")),
             }
         }
-        self.untracked_choices(&mut writes);
+        self.untracked_choices(&mut writes, &mut choices);
         // `sets(UC, E.column == F.source)`: the column takes the source row's value, in place
         // of the choice the effect forks.
         for guard in &self.action.guards {
@@ -889,13 +979,8 @@ impl ActionCx<'_> {
                 return Err(unsupported("a copy of a var that is not a column"));
             };
             let s = match at {
-                At::Param(s) => *s,
-                At::Next(s) => {
-                    let entity = self.entity_id(usize::from(*s));
-                    return Err(Skip::Action(format!(
-                        "a copy from {entity}.{from} on a row created in the same step"
-                    )));
-                }
+                // A row the step creates holds what the step writes to it (`copied`).
+                At::Param(s) | At::Next(s) => *s,
                 At::Bound(_) => return Err(unsupported("a copy from a quantified row")),
             };
             writes.insert(
@@ -908,13 +993,18 @@ impl ActionCx<'_> {
             deleted,
             runs,
             numbers,
+            choices,
             raised_at,
         })
     }
 
     /// `chooses(UC, E.column)` on a column no rule reads: the system has no var for it, and no
     /// effect, but the caller still gives its value.
-    fn untracked_choices(&self, writes: &mut BTreeMap<(usize, String), Write>) {
+    fn untracked_choices(
+        &self,
+        writes: &mut BTreeMap<(usize, String), Write>,
+        choices: &mut Vec<ListedChoice>,
+    ) {
         let chosen = |c: &&ColumnChoice| self.model.use_cases[c.origin].id == self.usecase;
         for choice in self.model.column_choices.iter().filter(chosen) {
             let written = self.action.params.iter().position(|param| {
@@ -925,13 +1015,28 @@ impl ActionCx<'_> {
             let (Some(p), Some(column)) = (written, column) else {
                 continue;
             };
-            writes
-                .entry((p, column.name.clone()))
-                .or_insert(if column.is_nullable {
-                    Write::InputOrNull
-                } else {
+            let Entry::Vacant(entry) = writes.entry((p, column.name.clone())) else {
+                continue;
+            };
+            let mut listed: Vec<&str> = Vec::new();
+            for value in &choice.values {
+                if !listed.contains(&value.value.as_str()) {
+                    listed.push(&value.value);
+                }
+            }
+            entry.insert(match listed.as_slice() {
+                [] if column.is_nullable => Write::InputOrNull,
+                [] => Write::Input,
+                [one] => Write::Enum(enum_value(one)),
+                listed => {
+                    choices.push(ListedChoice {
+                        param: p,
+                        column: column.name.clone(),
+                        values: listed.iter().map(|v| v.to_string()).collect(),
+                    });
                     Write::Input
-                });
+                }
+            });
         }
     }
 
@@ -1131,18 +1236,25 @@ impl Frame<'_> {
                     at: At::Next(c),
                 },
                 TsCmp::Eq,
-                source @ Term::Slot {
-                    var: from,
-                    at: At::Param(_),
-                },
+                source @ Term::Slot { var: from, at },
             ) = &guard.pred
             {
                 // A literal compared with the read is of the target's domain: only a source
                 // of the same domain reads it the same way.
                 if *target == var && *c == p {
                     let ts = self.cx.ts;
-                    return (ts.var(*from).domain == ts.var(var).domain)
-                        .then(|| NextRead::Term(source.clone()));
+                    if ts.var(*from).domain != ts.var(var).domain {
+                        return None;
+                    }
+                    return match at {
+                        At::Param(_) => Some(NextRead::Term(source.clone())),
+                        // A created row's column: the value the step writes there, or its input.
+                        At::Next(_) => self.next_read(source, targets).map(|read| match read {
+                            NextRead::Input => NextRead::Term(source.clone()),
+                            read => read,
+                        }),
+                        At::Bound(_) => None,
+                    };
                 }
             }
         }
@@ -1761,6 +1873,73 @@ impl Frame<'_> {
         out
     }
 
+    /// What `target` holds when it copies column `from.1` of row `from.0`, which the step
+    /// creates: the value the step writes there.
+    fn copied(
+        &self,
+        mut from: (usize, String),
+        target: &Field,
+        writes: &BTreeMap<(usize, String), Write>,
+        inputs: &mut Vec<FnInput>,
+    ) -> Result<Assigned, Skip> {
+        let mut seen = BTreeSet::new();
+        while let Some(Write::Copy(s, column)) = writes.get(&from) {
+            if self.row_of.contains_key(s) {
+                break;
+            }
+            if !seen.insert(from) {
+                return Err(unsupported("a cycle of copies between created rows"));
+            }
+            from = (*s, column.clone());
+        }
+        let (s, column) = from;
+        let param = &self.cx.action.params[s];
+        if param.role != ParamRole::New {
+            return Err(unsupported("a copy from a row that is not an argument"));
+        }
+        let row = self.target(s, param, writes)?;
+        if row.null.iter().any(|f| f.wire == column) {
+            return if target.nullable {
+                Ok(Assigned::Null)
+            } else {
+                Err(Skip::Combination)
+            };
+        }
+        let source = (row.fields.iter().find(|f| f.wire == column))
+            .ok_or_else(|| unsupported("a copy from a column with no field"))?;
+        if source.derived.is_some() {
+            return Err(unsupported(
+                "a copy from a @derived column of a created row",
+            ));
+        }
+        if source.ty != target.ty {
+            return Err(unsupported("a copy between columns of different types"));
+        }
+        let mut value = self.assign(s, param, &self.cx.entity_id(s), source, writes, inputs)?;
+        match (source.nullable, target.nullable) {
+            (a, b) if a == b => Ok(value),
+            (false, true) => {
+                match &mut value {
+                    Assigned::Lit { wrap, .. }
+                    | Assigned::Input { wrap, .. }
+                    | Assigned::ParentId { wrap, .. }
+                    | Assigned::EventId { wrap, .. }
+                    | Assigned::MarkId { wrap, .. } => *wrap = true,
+                    Assigned::From { adapt, .. } if *adapt == Adapt::Same => *adapt = Adapt::Wrap,
+                    _ => {
+                        return Err(unsupported(
+                            "a copy of a calculated value to a column that may be null",
+                        ))
+                    }
+                }
+                Ok(value)
+            }
+            _ => Err(unsupported(
+                "a copy from a column that may be null to one that may not",
+            )),
+        }
+    }
+
     /// What row `p` of `entity` holds in `target` after the action; may add an input.
     fn assign(
         &self,
@@ -1853,10 +2032,9 @@ impl Frame<'_> {
                 }
             }
             Some(Write::Copy(s, from)) => {
-                let r = *self
-                    .row_of
-                    .get(s)
-                    .ok_or_else(|| unsupported("a copy from a row that is not an argument"))?;
+                let Some(&r) = self.row_of.get(s) else {
+                    return self.copied((*s, from.clone()), target, writes, inputs);
+                };
                 let source = self
                     .field(r, from)
                     .cloned()
