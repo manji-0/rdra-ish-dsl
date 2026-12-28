@@ -59,6 +59,7 @@ new = "svc.New()"
 | `skeletons` | Experimental: a directory for the files you write once, a store per entity and the open values per use case; the rest of the service layer is generated ([The skeletons](#the-skeletons)). |
 | `stores` | Experimental: `"memory"`, `"postgres"` or `"sqlite"`, or `"sqlx"` for async Rust, `"sqlc"` for Go and `"reylo"` for TypeScript, generates the stores and the database of `skeletons` too. |
 | `dialect` | The database of `stores = "sqlx"`, `"sqlc"` or `"reylo"`: `"postgres"` or `"sqlite"`. |
+| `sqlx_checked` | Experimental: `true` checks the statements of `stores = "sqlx"` against a database when the crate compiles. Default `false`. |
 | `adapter` | In place of `domain`, with `traces`: for a project that renamed or rewrote the domain code it took, a file of plain data with the `ModelAdapter` interface the service implements over its own code. `fresh` then leaves the domain code alone. |
 
 `[code.typescript]` is another spelling of `[code.ts]`. An unknown key fails every loading
@@ -328,6 +329,11 @@ functions are left. Without it, it writes a file for each store to fill in.
   the locks of a condition that counts rows go through them.
 - On PostgreSQL set `TEST_DATABASE_URL` for `check --code=run`. It makes temporary tables there.
 - With `"sqlx"` the statements are files in `sql/queries`. Read them there, and do not edit them.
+- With `sqlx_checked = true`, a build needs a database: name the feature `macros` of `sqlx` in place of
+  `derive`, make a development database from the exported schema and `sql/store_schema.sql`, name it in
+  `DATABASE_URL`, and bring it up to date before `check --code` when the model changes. Commit what
+  `cargo sqlx prepare` writes to `.sqlx/` for the builds that have no database. Set the key only where the user
+  wants it, such as for a database with migrations of its own.
 - With `"sqlc"`, run `sqlc generate` in the directory of `skeletons` after each `codegen --code` that
   asks for it, commit `sqlcgen`, and do not edit it. Put a query of your own in another file of
   `sql/queries`.

@@ -312,6 +312,22 @@ The plan was:
 - `ORDER BY` names the table: a column read by an expression keeps its name, which `ORDER BY` takes for
   the expression, and an enum's text does not sort as the enum.
 
+`sqlx_checked = true` writes mode 2, over the same statements. Where it differs from the plan below:
+
+- The macros resolve a file from the crate's `Cargo.toml`, not from the source: the generated paths begin
+  with `src/`.
+- `query_file_scalar!` runs each statement that returns one column, and `query_file!` those that return none.
+- The name of a result column is the only place where a macro takes an override, so the files of the two
+  modes differ in the select lists alone. `checked.rs` rewrites those of the finished statements. A column
+  that is read as it is keeps its bare name, and the macro compares its type and nullability with the
+  struct's field. An expression, for which PostgreSQL and SQLite report no nullability, gets `!` or `?`, and in
+  SQLite the type too.
+- `sqlx` treats an `INTEGER` of a SQLite primary key as one that may be null, also with `NOT NULL`: those
+  get `!`.
+- The run marks and the events are read into structs in both modes, where mode 1 read them by position.
+- Cargo follows neither `DATABASE_URL` nor the database, so `check --code` marks `stores.rs` and `reads.rs` as
+  changed before it builds.
+
 Rust supports two `sqlx` modes via configuration so teams can choose between zero-DB builds and
 compile-time SQL verification without changing any store/mapper API:
 
@@ -514,7 +530,7 @@ How `check --code` verifies each stage:
   - `stores = "postgres" | "sqlite"` print the same statements as before.
   - Left: the `@derived` columns, and `store_schema.sql`, which Phase 2 writes.
 - **Phase 2 — End-to-end PoC of one backend per language family**
-  - **Milestone 2a (Rust `sqlx`; the stores and the reads in the default mode are done)**: emit `sql/queries/*.sql`, `stores_sqlx.rs`, and
+  - **Milestone 2a (Rust `sqlx`; done)**: emit `sql/queries/*.sql`, `stores_sqlx.rs`, and
     `reads_sqlx.rs` in both default `FromRow` mode and `sqlx_checked = true` mode; lift the
     `async = true` restriction in `CodeTarget::problem`; pass `codegen_stores.rs` including
     `races.rdra` on PostgreSQL and SQLite.

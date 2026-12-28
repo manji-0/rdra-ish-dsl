@@ -130,6 +130,9 @@ pub(crate) trait Backend {
             .collect()
     }
 
+    /// What makes the build see what it does not follow by itself.
+    fn before_build(&self, _target: &Target<'_>) {}
+
     /// The command `build` runs in [`Target::root`] when rdra.toml gives none.
     fn build_command(&self, _target: &Target<'_>) -> Option<Vec<String>> {
         None
@@ -231,6 +234,7 @@ fn build(backend: &dyn Backend, t: &Target<'_>) -> Option<Result<Stepped>> {
         .build
         .clone()
         .or_else(|| backend.build_command(t))?;
+    backend.before_build(t);
     Some(compile(backend, t, &command).map(|found| (found, Vec::new())))
 }
 

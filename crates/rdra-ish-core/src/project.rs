@@ -126,6 +126,9 @@ pub struct CodeTarget {
     pub stores: Option<StoreKind>,
     /// The database of `stores = "sqlx"`, `"sqlc"` or `"reylo"`.
     pub dialect: Option<StoreDialect>,
+    /// `stores = "sqlx"`: the macros of `sqlx` check each statement against a database when the
+    /// crate compiles.
+    pub sqlx_checked: Option<bool>,
     /// TypeScript: the project's tsconfig that the generated `tsconfig.rdra.json` extends.
     /// Default: `tsconfig.json` in `root`, when it exists.
     pub tsconfig: Option<PathBuf>,
@@ -214,6 +217,9 @@ impl CodeTarget {
             }
             _ if self.stores == Some(StoreKind::Sqlx) && self.asynchronous != Some(true) => {
                 Some("names `\"sqlx\"` as `stores` without `async = true`: it is for [code.rust], and its calls are async")
+            }
+            _ if self.sqlx_checked.is_some() && self.stores != Some(StoreKind::Sqlx) => {
+                Some("names `sqlx_checked` without `stores = \"sqlx\"`: the macros of `sqlx` check its statements alone")
             }
             _ if self.stores == Some(StoreKind::Sqlc) && self.dialect.is_none() => {
                 Some("names `\"sqlc\"` as `stores` without `dialect`: `\"postgres\"` or `\"sqlite\"`")
