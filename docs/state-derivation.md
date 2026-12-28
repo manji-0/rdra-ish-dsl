@@ -178,8 +178,8 @@ would act on one row. The effects apply together to the pre-state:
 | `deletes(UC, E)` | The slot becomes `deleted` and its columns return to the base value; its keys keep the rows they name. A `sets`, `transitions` arm, `chooses` (of a column something reads), or `drives` of the slot in the same use case is `ConflictingEffects`. A deleted slot is never reused. Per key to `E` whose `.on_delete` is unset, `restrict`, or `no_action`, a guard: no present child names the slot, apart from a child the same step deletes, unlinks, or relinks. A child of a `cascade`, `set_null`, or `set_default` key stays present and names the deleted slot, since the lifecycle does not run those actions; such a key gets no `DanglingKey_*`, the warning `DeleteLeavesChildren` names each use case that deletes a `cascade` parent and not the child, and the warning `DeleteLeavesChildKeys` each that deletes a `set_null` or `set_default` parent and neither deletes the child nor moves its key. An `E` whose `@soft_delete` column the delete marks gets no guard: a `Bool` or a nullable date or time that no use case writes. |
 | `sets(UC, E.col == val)` | `col := val`. A `sets` counts as a write even without a CRUD edge. |
 | `sets(UC, E.col == F.src)` | `col` takes the value of `F.src` in the row of `F` the step binds (see Copies below). |
-| `sets(UC, E.col == E.col + k)`, `- k` | One arm `v -> v + k` per value `v` of the column whose sum stays in the Int range, and a guard: `col <= max - k` for `+ k` (`GuardWhy::Room`, which reads the bound), `col >= k` for `- k` (`GuardWhy::Floor`). No wrap, no saturation: past the range the use case does not run. The effect is a transition that also carries `k` (`Effect::Transition::offset`), so z3 reads `col' = col + k` with no top and keeps only the floor. On a row the use case creates it is the error `OffsetOnCreatedRow`. |
-| `sets(UC, E.col == E.col + F.n)`, `- F.n` | A choice of the column's value, pinned to the sum by a guard (`GuardWhy::Sum`) that reads `F.n` in the row a copy would read (see Copies below): the created row after the step, so an amount the use case `chooses` there counts. The use case does not run where the sum leaves the Int range. z3 reads the equation `col' = col + n` with no top. |
+| `sets(UC, E.col == E.col + k)`, `- k` | One arm `v -> v + k` per value `v` of the column whose sum stays in the Int range, and a guard: `col <= max - k` for `+ k` (`GuardWhy::Room`, which reads the bound), `col >= k` for `- k` (`GuardWhy::Floor`). No wrap, no saturation: past the range the use case does not run. The effect is a transition that also carries `k` (`Effect::Transition::offset`), so z3 reads `col' = col + k` with no top and keeps only the floor. On a row the use case creates it is the error `OffsetOnCreatedRow`: the value is one to write there. |
+| `sets(UC, E.col == E.col + F.n)`, `- F.n` | A choice of the column's value, pinned to the sum by a guard (`GuardWhy::Sum`) that reads `F.n` in the row a copy would read (see Copies below): the created row after the step, so an amount the use case `chooses` there counts. The use case does not run where the sum leaves the Int range. z3 reads the equation `col' = col + n` with no top. On a row the use case creates `col` is the column's `@default`, and without one it is the error `OffsetOnCreatedRow`. |
 | `sets(UC, E.col == A.x + B.y)`, `- B.y` | The same, with both numbers read in the rows a copy of each would read, on a created row too. |
 | `drives(UC, E.col op rhs, bool)` | The comparison variable becomes `bool`. |
 | `links(UC, Child, Parent)` | Guard: the owner is unlinked. Effect: the owner becomes the parent row the step binds (see Relinking). Counts as a write of the child. |
@@ -244,7 +244,15 @@ number of rows up to `--instance-count`.
   one for each child. Each action binds its own and applies the updates to it, so two children of
   one row update it one after the other. When the row of one child refuses the update, no call has
   that child.
-- Another use case can write such a row between two children, such as stock that arrives. The next
+- A column of the parent that a value of the child is added to, such as the total of an order, takes
+  that of each child: the added action adds its own to what the parent holds. A condition reads it after each
+  child, and the call after the last. Both give one verdict for an upper limit of a column that is
+  added to and for a lower limit of one that is taken from, on a value that is the same for the whole
+  call. Any other condition, copy or `@range` that reads the column is `UnsupportedMany`. A limit on another
+  row, such as the credit of the order's customer, is read on the row the parent has a key to.
+- A step of another use case that reads or writes such a column ends the call as a count of the
+  children does: an invoice copies the total of all the lines.
+- Another use case can write a row each child updates between two children, such as stock that arrives. The next
   child may then pass where a call in one transaction is refused. So the system can have more
   states than the calls give, never fewer: a finding can be such a state, and nothing is missed.
 - A step of another use case can run between the rows, as long as it leaves the parent as it was
@@ -302,7 +310,8 @@ action:
   linked through the key [Joins](#joins) picks. `.has(Related)` and `.none(Related)` read the
   owner and the existence only. `.same(col, ..)` adds that the counted row is not the body's row
   of that entity and equals it in each column, a key column by its owner; no key of the entity
-  to itself links the two.
+  to itself links the two. `.below(col)` and `.above(col)` add in its place that the counted row's value is less,
+  or greater, than the body's row's.
 - `applies_to(Condition, System)` adds no guard, and a condition with no body is a trace link.
   A body applied to a use case that writes nothing is `UnbindableCondition`.
 
@@ -796,7 +805,7 @@ headers of the samples list these names
 | `TriggerNeverRuns { usecase, event, site }` | `TriggerNeverRuns_<E>_<usecase>_<event>` | info | A use case several events trigger never runs after this event, while it runs after another. |
 | `UncountedTrigger { event, usecase, why, site }` | `UncountedTrigger_<E>_<event>_<usecase>` | error | A `.counted(k)` edge has no counter; `why` names the reason ([Counted triggers](#counted-triggers)). |
 | `UnboundCopySource { usecase, column, source, reason }` | `UnboundCopySource_<E>_<usecase>_<column>` | error | A copy names an `F` the step binds to no one row. The copy is not applied. |
-| `OffsetOnCreatedRow { usecase, column }` | `OffsetOnCreatedRow_<E>_<usecase>_<column>` | error | `sets(UC, E.col == E.col + k)` or `+ F.n` on a row the use case creates: the column has no value before the step. The addition is not applied. |
+| `OffsetOnCreatedRow { usecase, column }` | `OffsetOnCreatedRow_<E>_<usecase>_<column>` | error | `sets(UC, E.col == E.col + k)` on a row the use case creates, or `+ F.n` where the column has no `@default`, or `F.n - E.col`: the column has no value before the step. The addition is not applied. |
 | `AmbiguousOwnerLink { statement, a, b, roles, rewrite }` | `AmbiguousOwnerLink_<E>_<a>_<b>` | error | A join between entities several keys join names no `.role`. The message gives the statement with the `.role` to add. |
 | `DerivedColumnRead { column }` | `DerivedColumnRead_<entity>_<column>` | error | A rule, condition, assertion, or property reads an arithmetic `@derived` column. |
 | `ConstraintViolated { name, ... }` | the rule's name, such as `Forbidden_Order_0` | error | A reachable state breaks a rule, a unique set, or a counted trigger's `EventOverflow_<E>_<Ev>_<UC>`. |

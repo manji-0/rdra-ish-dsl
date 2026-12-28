@@ -29,7 +29,7 @@ use output::text_slashed;
 mod tools;
 use tools::{found_or_skip, tools, CODEGEN};
 
-const MODELS: [&str; 23] = [
+const MODELS: [&str; 25] = [
     "skeletons/shop",
     "composite_key",
     "nullable_enum_bool",
@@ -37,6 +37,7 @@ const MODELS: [&str; 23] = [
     "three_steps",
     "many",
     "many_events",
+    "many_total",
     "races",
     "decimals",
     "store_names",
@@ -53,6 +54,7 @@ const MODELS: [&str; 23] = [
     "soft_delete",
     "past_rows",
     "many_soft_delete",
+    "lookups",
 ];
 
 /// Whether to run `model`: all of them, or those that `RDRA_STORE_MODEL=<name>,..` names.
@@ -175,6 +177,7 @@ fn project(model: &str, stores: &str, languages: &[&str]) -> PathBuf {
                 && !name.starts_with("rounding.")
                 && !name.starts_with("prepared.")
                 && !name.starts_with("lines.")
+                && !name.starts_with("lookups.")
                 && ![
                     "keys.ts",
                     "numbered_ids.ts",
@@ -1123,14 +1126,19 @@ fn pass_as_written(stores: &str) {
             runs_over_the_exported_schema(&dir, stores);
         }
         if model == "many_stock" && stores == "postgres" {
-            more_lines_take_no_more_statements(&dir);
+            more_rows_take_no_more_statements(&dir, "lines", &ORDER_OF_LINES);
+        }
+        if model == "lookups" && stores == "postgres" {
+            more_rows_take_no_more_statements(&dir, "lookups", &LEAVE);
         }
         if model == "many_soft_delete" && stores == "postgres" {
             let program = fixtures().join("stores/postgres/retired.ts");
             std::fs::copy(program, dir.join("src/ts/retired.ts")).unwrap();
             run(&dir, "tsc", &[]);
             let said = run(&dir, "node", &["src/ts/retired.ts"]);
-            assert_eq!(said, "with 2 3 NotFound\nwith 3 ok\nchange all false\n");
+            let expected = "with 2 3 NotFound\nwith 3 ok\nchange all false\n\
+                            close Rejected\nclose Rejected\nclose ok\n";
+            assert_eq!(said, expected);
         }
         if model == "races" && stores == "postgres" {
             calls_side_by_side_keep_the_conditions(&dir);
@@ -1287,9 +1295,10 @@ fn calls_side_by_side_keep_the_conditions(dir: &Path) {
     assert_eq!(said, RACES);
 }
 
-/// An order of 20 lines takes the statements of one of 2, in every language: what the lines read
-/// is read by one statement a table, and so is what they write.
-fn more_lines_take_no_more_statements(dir: &Path) {
+/// The program `name` of `fixtures/codegen/stores/postgres/` makes a call over 1, 2 and 20 rows. One
+/// over 20 takes the statements of one over 2, `expected`, in every language: what the rows read is
+/// read by one statement a table, and so is what they write.
+fn more_rows_take_no_more_statements(dir: &Path, name: &str, expected: &[&str]) {
     let said = |file: &str, at: &str, print: &str, program: (&str, &str), run_it: &[&str]| {
         let db = dir.join(file);
         let text = std::fs::read_to_string(&db).unwrap();
@@ -1297,7 +1306,11 @@ fn more_lines_take_no_more_statements(dir: &Path) {
         std::fs::write(&db, text.replacen(at, &format!("{print}{at}"), 1)).unwrap();
         let main = dir.join(program.1);
         std::fs::create_dir_all(main.parent().unwrap()).unwrap();
-        std::fs::copy(fixtures().join("stores/postgres").join(program.0), main).unwrap();
+        std::fs::copy(
+            fixtures().join(format!("stores/postgres/{name}.{}", program.0)),
+            main,
+        )
+        .unwrap();
         let said = run(dir, run_it[0], &run_it[1..]);
         let calls: Vec<Vec<String>> = (said.split("-- ").skip(1))
             .map(|call| {
@@ -1319,26 +1332,26 @@ fn more_lines_take_no_more_statements(dir: &Path) {
         "src/ts/svc/db.ts",
         "          try {\n            return (await client.query(",
         "          console.log(text.replaceAll(\"\\n\", \" \"));\n",
-        ("lines.ts", "src/ts/lines.ts"),
-        &["node", "src/ts/lines.ts"],
+        ("ts", &format!("src/ts/{name}.ts")),
+        &["node", &format!("src/ts/{name}.ts")],
     );
     let rust = said(
         "src/svc/db.rs",
         "        let params: Vec<&(dyn ToSql + Sync)>",
         "        println!(\"{}\", sql.replace('\\n', \" \"));\n",
-        ("lines.rs", "src/bin/lines.rs"),
-        &["cargo", "run", "--quiet", "--bin", "lines"],
+        ("rs", &format!("src/bin/{name}.rs")),
+        &["cargo", "run", "--quiet", "--bin", name],
     );
     let go = said(
         "src/go/svc/db.go",
         "\trows, err := t.tx.QueryContext(",
         "\tos.Stdout.WriteString(query + \"\\n\")\n",
-        ("lines.go", "src/go/lines/main.go"),
-        &["go", "run", "./src/go/lines"],
+        ("go", &format!("src/go/{name}/main.go")),
+        &["go", "run", &format!("./src/go/{name}")],
     );
     for (lang, calls) in [("TypeScript", ts), ("Rust", rust), ("Go", go)] {
         assert_eq!(calls[1], calls[2], "{lang}");
-        assert_eq!(calls[1], ORDER_OF_LINES, "{lang}");
+        assert_eq!(calls[1], expected, "{lang}");
     }
 }
 
@@ -1352,6 +1365,19 @@ const ORDER_OF_LINES: [&str; 7] = [
     "INSERT Order",
     "INSERT Line",
     "UPDATE Product",
+];
+
+/// The statements of a member that leaves: a table is read by one, and the rows that others refer to
+/// are locked by one more; then the write.
+const LEAVE: [&str; 8] = [
+    "SELECT Member",
+    "SELECT Member",
+    "SELECT Session",
+    "SELECT Session",
+    "SELECT Grant",
+    "SELECT Grant",
+    "SELECT Token",
+    "UPDATE Member",
 ];
 
 fn export_schema(dir: &Path, stores: &str) {

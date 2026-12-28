@@ -1,0 +1,5 @@
+[model]
+name = "peer_order"
+
+[check]
+instances = { Entry = 2, Slot = 2 }

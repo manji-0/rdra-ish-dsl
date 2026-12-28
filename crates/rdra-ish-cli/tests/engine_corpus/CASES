@@ -62,6 +62,7 @@ safety_given_value
 safety_keys_compared
 safety_literal_keys
 safety_many_rows
+safety_many_totals
 safety_max_card_range
 safety_null_columns_cross
 safety_null_columns_eq
@@ -70,6 +71,7 @@ safety_null_derived_chain
 safety_null_derived_in
 safety_null_enum_bool_columns
 safety_null_enum_bool_literals
+safety_peer_order
 safety_precedes_latch
 safety_primary_keys
 safety_self_key

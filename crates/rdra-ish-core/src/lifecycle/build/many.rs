@@ -15,6 +15,11 @@
 //! each child: the added step binds its own and applies the updates to it. A step of another use
 //! case that writes that row between two children may let the next one run where a call in one
 //! transaction is refused, so the system can have states no such call gives. It misses none.
+//!
+//! A column of the parent that a value of the child is added to (`sets(PlaceOrder, Order.total ==
+//! Order.total + Line.amount)`) takes that of each child: the added step adds its own to what the
+//! parent holds. A step of another use case that reads or writes that column ends the call, as a
+//! count of the children does.
 
 use std::collections::HashMap;
 
@@ -72,22 +77,36 @@ impl Builder<'_> {
 
     /// A step that reads which rows of the child a parent has, as a count does, runs after the
     /// call and not between two of its rows: it ends the call on each parent it binds, which
-    /// then has all the rows it gets.
+    /// then has all the rows it gets. So does a step that reads or writes a total the rows add
+    /// to, which would change after it.
     fn readers_end_calls(&mut self) {
         let mut calls = Vec::new();
         for id in self.more_actions.values().flatten() {
             let a = &self.ts.actions[id.index()];
             let mark = a.effects.iter().find_map(|eff| match eff {
-                Effect::Choose { var, param: 1, .. } => Some(*var),
+                Effect::Choose { var, param: 1, .. }
+                    if matches!(self.ts.vars[var.index()].kind, VarKind::Run { .. }) =>
+                {
+                    Some(*var)
+                }
                 _ => None,
             });
             if let Some(mark) = mark {
-                calls.push((a.params[0].entity, a.params[1].entity, mark, a.site.clone()));
+                let entities = (a.params[0].entity, a.params[1].entity);
+                calls.push((entities, mark, totals(a, 1, 0), a.site.clone()));
             }
         }
-        calls.sort_by_key(|(child, _, mark, _)| (mark.index(), child.index()));
-        for (child, parent, mark, site) in calls {
+        calls.sort_by_key(|((child, _), mark, ..)| (mark.index(), child.index()));
+        for ((child, parent), mark, totals, site) in calls {
             for a in &mut self.ts.actions {
+                let of_total = (a.guards.iter().flat_map(|g| g.pred.terms()))
+                    .any(|t| is_slot_of(t, &totals))
+                    || a.effects.iter().any(|eff| match eff {
+                        Effect::Assign { var, .. }
+                        | Effect::Transition { var, .. }
+                        | Effect::Choose { var, .. } => totals.contains(var),
+                        _ => false,
+                    });
                 let counts = (a.guards.iter().flat_map(|g| g.pred.nodes())).any(|p| {
                     matches!(
                         p,
@@ -96,7 +115,7 @@ impl Builder<'_> {
                         | Pred::Count { entity, .. } if *entity == child
                     )
                 });
-                if !counts {
+                if !counts && !of_total {
                     continue;
                 }
                 for p in 0..id8(a.params.len()) {
@@ -215,13 +234,16 @@ impl Builder<'_> {
         let mut kept: HashMap<u8, u8> = HashMap::new();
         kept.insert(row, added.param(e, ParamRole::New));
         added.params[0].via_api = whole.params[usize::from(row)].via_api;
-        // The step writes the parent's mark, and without one only reads the parent.
+        let totals = totals(&whole, parent, row);
+        self.one_value_per_call(uc, child, (&whole, parent, row), &totals)?;
+        // The step writes the parent's mark and its totals, and without either only reads the
+        // parent.
         let VarKind::Owner { fk, .. } = self.ts.vars[link.index()].kind else {
             unreachable!("a key links the child");
         };
-        let role = match mark {
-            Some(_) => ParamRole::Existing,
-            None => ParamRole::Parent { key: fk },
+        let role = match (mark, totals.is_empty()) {
+            (None, true) => ParamRole::Parent { key: fk },
+            _ => ParamRole::Existing,
         };
         kept.insert(parent, added.param(parent_entity, role));
         // The rows the call updates once for each child: the child's other parents.
@@ -267,7 +289,53 @@ impl Builder<'_> {
             }
             added.effects.push(rebind_effect(eff, &kept));
         }
+        for eff in &whole.effects {
+            if matches!(eff, Effect::Choose { var, param, .. } if *param == parent && totals.contains(var))
+            {
+                added.effects.push(rebind_effect(eff, &kept));
+            }
+        }
+        // A limit of a total that another row holds, such as the credit of the order's customer.
+        let limits = (whole.guards.iter())
+            .filter(|g| g.pred.terms().any(|t| is_slot_of(t, &totals)))
+            .flat_map(|g| g.pred.terms().filter_map(row_read));
+        let mut limited = Vec::new();
+        for q in limits {
+            if kept.contains_key(&q) {
+                continue;
+            }
+            let p = whole.params[usize::from(q)];
+            let key = whole.effects.iter().find_map(|eff| match eff {
+                Effect::Assign {
+                    var,
+                    param,
+                    rhs: Rhs::Param(to),
+                    ..
+                } if (*param, *to) == (parent, q) => Some(*var),
+                _ => None,
+            });
+            let (Some(var), ParamRole::Parent { .. }) = (key, p.role) else {
+                return Err(format!(
+                    "a total of the call is limited by a {} row that the call writes or that the {} it creates has no key to",
+                    self.ts.entities[p.entity.index()].id,
+                    self.ts.entities[parent_entity.index()].id,
+                ));
+            };
+            let bound = added.param(p.entity, p.role);
+            kept.insert(q, bound);
+            limited.push(Guard {
+                pred: Pred::Cmp(
+                    slot(var, kept[&parent]),
+                    CmpOp::Eq,
+                    Term::Index(At::Param(bound)),
+                ),
+                why: GuardWhy::Owner,
+                site: self.ts.vars[var.index()].site.clone(),
+            });
+        }
         added.guards = (whole.guards.iter())
+            // What the call adds to the parent once is in it when the first row is.
+            .filter(|g| own_sum(g, parent).is_none_or(|var| totals.contains(&var)))
             .filter_map(|g| {
                 let binds = |t: &Term| match t {
                     Term::Slot { at, .. } | Term::Index(at) => match at {
@@ -295,6 +363,7 @@ impl Builder<'_> {
                 })
             })
             .collect();
+        added.guards.extend(limited);
         let at = kept[&parent];
         added
             .guards
@@ -327,6 +396,54 @@ impl Builder<'_> {
             guards: added.guards,
             effects: added.effects,
         });
+        Ok(())
+    }
+
+    /// A guard or a copy of the call reads a total after the last row, and each step here after
+    /// its own. The two agree on an upper limit of a total that only grows, and on a lower limit
+    /// of one that only shrinks. Any other read is refused.
+    fn one_value_per_call(
+        &self,
+        uc: UseCaseKey,
+        child: EntityKey,
+        (whole, parent, row): (&Action, u8, u8),
+        totals: &[VarId],
+    ) -> Result<(), String> {
+        // One value for the whole call.
+        let fixed = |t: &Term| {
+            !is_slot_of(t, totals)
+                && row_read(t).is_none_or(|q| !differs_per_row(whole, parent, row, q))
+        };
+        for total in totals {
+            let is_own = |g: &Guard| g.sum().is_some_and(|s| is_slot_of(&s.after, &[*total]));
+            let minus =
+                (whole.guards.iter()).any(|g| is_own(g) && g.why == GuardWhy::Sum { minus: true });
+            let early = (whole.guards.iter())
+                .find(|g| !is_own(g) && !holds_until_last(&g.pred, *total, minus, &fixed));
+            let Some(g) = early else { continue };
+            let model = self.model;
+            let (usecase, child) = (&model.use_cases[uc].id, &model.entities[child].id);
+            let order = whole.params[usize::from(parent)].entity;
+            let total = format!(
+                "{}.{}",
+                self.ts.entities[order.index()].id,
+                self.ts.var_name(*total)
+            );
+            let what = match g.why {
+                GuardWhy::Condition { cond, .. } | GuardWhy::ArmCondition { cond } => {
+                    format!("the condition `{}` reads", model.conditions[cond].id)
+                }
+                GuardWhy::Range => "a `@range` limits".to_string(),
+                _ => format!("another column of {usecase} takes"),
+            };
+            let (limit, side) = match minus {
+                true => ("a lower limit", "subtracts from"),
+                false => ("an upper limit", "adds to"),
+            };
+            return Err(format!(
+                "{what} `{total}`, which each {child} row {side}, before the last row is in: only {limit} can be checked in the call. Check it in the use case that comes next"
+            ));
+        }
         Ok(())
     }
 
@@ -469,6 +586,84 @@ fn open_or_done(var: VarId, param: u8, site: &Site) -> Effect {
             })
             .to_vec(),
         numbers: None,
+    }
+}
+
+/// The columns of the row `parent`, which `whole` creates, that a value of its row `row` is
+/// added to, or one of another row that `row` has a key to, such as the price of a line's
+/// product: each row of the call adds its own.
+fn totals(whole: &Action, parent: u8, row: u8) -> Vec<VarId> {
+    let per_row = |t: &Term| row_read(t).is_some_and(|q| differs_per_row(whole, parent, row, q));
+    (whole.guards.iter())
+        .filter_map(|g| Some((own_sum(g, parent)?, g.sum()?.amount)))
+        .filter_map(|(var, amount)| per_row(&amount).then_some(var))
+        .collect()
+}
+
+/// The column of the created row `parent` that `g` adds a value to, from where it starts.
+fn own_sum(g: &Guard, parent: u8) -> Option<VarId> {
+    let sum = g.sum()?;
+    match (sum.before, sum.after) {
+        (
+            Term::Slot {
+                var: before,
+                at: At::Param(from),
+            },
+            Term::Slot {
+                var,
+                at: At::Next(to),
+            },
+        ) if (before, from, to) == (var, parent, parent) => Some(var),
+        _ => None,
+    }
+}
+
+/// Whether the param `q` of `whole` may be another row for each row `row` of the call: `row`
+/// itself, or one it has a key to, but for the `parent` they share.
+fn differs_per_row(whole: &Action, parent: u8, row: u8, q: u8) -> bool {
+    q == row
+        || q != parent
+            && whole.effects.iter().any(|eff| {
+                matches!(eff, Effect::Assign { param, rhs: Rhs::Param(to), .. }
+                    if (*param, *to) == (row, q))
+            })
+}
+
+/// Whether `pred`, once false for a value of `total`, stays false as the rows of a call add to it
+/// (take from it, for `minus`), so that checking it at each row is checking it at the last.
+/// `fixed` says which terms have one value for the whole call.
+fn holds_until_last(pred: &Pred, total: VarId, minus: bool, fixed: &dyn Fn(&Term) -> bool) -> bool {
+    let reads = |t: &Term| is_slot_of(t, &[total]);
+    match pred {
+        Pred::And(parts) | Pred::Or(parts) => {
+            (parts.iter()).all(|p| holds_until_last(p, total, minus, fixed))
+        }
+        // `total < b` limits it from above, and `a < total` from below.
+        Pred::Cmp(a, op, b) if reads(a) && fixed(b) => match minus {
+            false => matches!(op, CmpOp::Lt | CmpOp::Le),
+            true => matches!(op, CmpOp::Gt | CmpOp::Ge),
+        },
+        Pred::Cmp(a, op, b) if reads(b) && fixed(a) => match minus {
+            false => matches!(op, CmpOp::Gt | CmpOp::Ge),
+            true => matches!(op, CmpOp::Lt | CmpOp::Le),
+        },
+        other => !other.terms().any(reads),
+    }
+}
+
+fn is_slot_of(term: &Term, vars: &[VarId]) -> bool {
+    matches!(term, Term::Slot { var, .. } if vars.contains(var))
+}
+
+/// The param of the step whose row `term` reads.
+fn row_read(term: &Term) -> Option<u8> {
+    match term {
+        Term::Slot {
+            at: At::Param(q) | At::Next(q),
+            ..
+        }
+        | Term::Index(At::Param(q) | At::Next(q)) => Some(*q),
+        _ => None,
     }
 }
 

@@ -214,14 +214,52 @@ of a date, the values of an `Enum`, and the
 `last_on: Date @check(last_on >= first_on)` refuses `last_on` with `must hold: last_on >= first_on`. A field the DTO lacks is refused, and so is text with a NUL character, which PostgreSQL cannot hold. A field that `maps_field` ties to a key has the id type of
 the key, and a `@personal` or `@secret` field is `Sensitive`. No error holds the value of a marked field.
 
+`lines: List(OrderLineRequest, 1..50)` reads into a list of the inner DTO, each item with the same checks. An error names the
+item by its place: `lines[2].qty` in Rust and Go, the path `["lines", 2, "qty"]` in TypeScript. TypeScript and Go name the
+faults of the first ten wrong items, Rust the first fault. The reader looks at the size after the whole
+body is in memory, so limit the size of a body in the framework too.
+
+A path parameter is text, unless `maps_field(ViewOrderApi.order_id, Order.id)` maps it to a column: it is an `OrderId`
+then, and `/orders/abc` is refused where the parameters are read. An integer has one spelling in a path, so `007`, `7.0` and `+7` are
+refused.
+
 | | TypeScript | Rust | Go |
 |---|---|---|---|
 | Read | `CreateOrderRequest.parseJson(text)`, `CreateOrderRequest.parse(json)` | `serde_json::from_str::<CreateOrderRequest>(text)` | `json.Unmarshal(data, &request)` |
 | Write | `CreateOrderRequest.encode(value)` | `serde_json::to_string(&value)` | `json.Marshal(value.Wire())` |
 | An operation | `CreateOrderContract` | `create_order::{METHOD, PATH, Request, ..}` | `CreateOrderContract` |
 | Path parameters | `CreateOrderPathParams.parse(params)` | `create_order::PathParams` | `ReadCreateOrderPathParams(r.PathValue)`, with an error |
+| The routes | `apiRoutes(handlers)` | `api_routes(ApiHandlers { .. })` | `ApiRoutes(handlers)` |
 | One of several bodies | `CreateOrderContract.response.parse(json)` | the enum `create_order::Response` | `ParseCreateOrderResponseBody(data)` |
 | Needs | `allowImportingTsExtensions` in the tsconfig | `serde` with `derive` | Go 1.27, for `encoding/json/v2` |
+
+Make the routes of the service with the function in the table. It takes `ApiHandlers`, which has a handler for each
+API that has a `method` and a `path`, so a service that leaves one out does not compile, nor does one that
+serves an API the model dropped. A handler is what your framework takes: `apiRoutes` and `api_routes` are generic over it,
+and in Go it is a method of `net/http`. They return each API with its handler, `/orders/open` before
+`/orders/{id}`, for a router that takes the first match. Paths write a parameter as `{id}`, as axum 0.8 and
+`net/http` do:
+
+```ts
+// Hono writes a parameter as :id.
+for (const { api, handler } of apiRoutes<Handler>({ CreateOrder: createOrder, CancelOrder: cancelOrder })) {
+  app.on(api.method, api.path.replace(/\{([^}]+)\}/g, ":$1"), handler);
+}
+```
+
+```rust
+// axum: H is a MethodRouter.
+let handlers = ApiHandlers { create_order: post(create_order), cancel_order: delete(cancel_order) };
+let app = api_routes(handlers).into_iter().fold(Router::new(), |app, r| app.route(r.path, r.handler));
+```
+
+```go
+for _, route := range api.ApiRoutes(server) {
+	mux.HandleFunc(route.Api.Method+" "+route.Api.Path, route.Handler)
+}
+```
+
+`check --code` warns `CodeRoutesUnchecked` when no file of the service calls it.
 
 In TypeScript each DTO is a [Standard Schema](https://standardschema.dev), so a framework that takes one
 (Hono, tRPC) takes the DTO itself. `encode` and its Rust and Go counterparts check nothing. Prefer `parseJson`: it
@@ -608,6 +646,11 @@ own (`placeOrderMoreOrderLine`) and a method on the conformance port, which the 
 no `execute` of its own. That function reads no event or run mark of the parent: no other call can
 raise or start one before the call that creates the parent commits.
 
+With `sets(PlaceOrder, Order.total == Order.total + OrderLine.amount)` the order that
+`executePlaceOrder` returns, and the one it stores, holds the total of all the lines. The first one adds to the
+column's `@default` and each further one to the total so far. Where the use case can create the order in one of
+several state types, the order returned is as the first line leaves it, and the stored one has the total.
+
 The number of SQL statements does not grow with the lines. `executePlaceOrder` keeps the rows the call
 reads and writes in memory, runs the function of each line over them, and stores what changed at the end:
 one `INSERT` or `UPDATE` for each table. The rows the further lines name, such as their products, are
@@ -631,7 +674,7 @@ line that starts with `SQL cost:`. It names the rows and the column, so search f
 | The line says | What to do |
 |---|---|
 | A call reads every row of a table | Link the rows of the condition to the call's own by a key, or keep the count on a parent row |
-| Rows are looked up once for each row of another list | Keep the state the condition asks for nearer to the row the call loads |
+| Rows that another list names are loaded one by one | Keep the state the condition asks for nearer to the row the call loads |
 | A store locks a table against every other write | As for the first line: a key gives the store one row to lock |
 | Each further row looks up, loads or locks a row by itself | Take the condition off the line, or keep the calls short |
 

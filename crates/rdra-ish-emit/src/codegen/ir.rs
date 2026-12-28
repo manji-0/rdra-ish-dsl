@@ -234,6 +234,8 @@ pub struct RecordDecl {
     pub kind: RecordKind,
     pub doc: Vec<String>,
     pub fields: Vec<Field>,
+    /// The fields of a DTO that hold others, after `fields`; an entity has none.
+    pub lists: Vec<ListDecl>,
     /// The flat row type `<Entity>Row` of an entity with a marked column, which holds the
     /// values as they are: the shape a store or the wire holds. `None` when the record is its
     /// own row.
@@ -246,6 +248,36 @@ impl RecordDecl {
         self.row
             .as_ref()
             .map_or((&self.name, &self.fields), |r| (&r.name, &r.fields))
+    }
+}
+
+/// A field of a DTO that holds a list of another DTO.
+#[derive(Clone, Debug)]
+pub struct ListDecl {
+    pub wire: String,
+    pub pascal: String,
+    /// The type name of the DTO it holds.
+    pub of: String,
+    pub nullable: bool,
+    pub min: Option<u32>,
+    pub max: Option<u32>,
+    /// That DTO has a marked field, or holds one that has.
+    pub redacts: bool,
+    pub doc: Vec<String>,
+}
+
+impl ListDecl {
+    /// Why a list is not as long as this one is; `(None, None)` takes every length.
+    pub fn wrong_size(&self) -> String {
+        let items = |n: u32| format!("{n} item{}", if n == 1 { "" } else { "s" });
+        match (self.min, self.max) {
+            (Some(min), Some(max)) if min == max => format!("not {}", items(min)),
+            (Some(min), Some(max)) => format!("not {min} to {}", items(max)),
+            (Some(1), None) => "an empty list".to_string(),
+            (Some(min), None) => format!("fewer than {}", items(min)),
+            (None, Some(max)) => format!("more than {}", items(max)),
+            (None, None) => "not a list".to_string(),
+        }
     }
 }
 
@@ -864,6 +896,12 @@ pub enum Operand {
         nullable: bool,
         ty: Scalar,
     },
+    /// The sum the function writes to an Int column ([`Assigned::SumOf`]).
+    Sum {
+        base: Box<Amount>,
+        amount: Box<Amount>,
+        minus: bool,
+    },
 }
 
 impl Operand {
@@ -873,7 +911,7 @@ impl Operand {
             Operand::Input { nullable, .. }
             | Operand::Choice { nullable, .. }
             | Operand::Local { nullable, .. } => *nullable,
-            Operand::Number { .. } => false,
+            Operand::Number { .. } | Operand::Sum { .. } => false,
         }
     }
 
@@ -888,6 +926,7 @@ impl Operand {
             Operand::Input { ty, .. } | Operand::Number { ty, .. } | Operand::Local { ty, .. } => {
                 Some(*ty)
             }
+            Operand::Sum { .. } => Some(Scalar::Int),
         }
     }
 
@@ -899,6 +938,7 @@ impl Operand {
             Operand::Input { ty, .. } | Operand::Number { ty, .. } | Operand::Local { ty, .. } => {
                 Some(*ty)
             }
+            Operand::Sum { .. } => Some(Scalar::Int),
         }
     }
 
@@ -912,11 +952,21 @@ impl Operand {
     }
 
     pub(in crate::codegen) fn reads_row(&self, r: usize) -> bool {
-        matches!(self, Operand::Field { row, .. } if *row == r)
+        match self {
+            Operand::Field { row, .. } => *row == r,
+            Operand::Sum { base, amount, .. } => base.reads_row(r) || amount.reads_row(r),
+            _ => false,
+        }
     }
 
     pub(in crate::codegen) fn reads_input(&self, i: usize) -> bool {
-        matches!(self, Operand::Input { input, .. } | Operand::Choice { input, .. } if *input == i)
+        match self {
+            Operand::Input { input, .. } | Operand::Choice { input, .. } => *input == i,
+            Operand::Sum { base, amount, .. } => {
+                [base, amount].iter().any(|a| ***a == Amount::Input(i))
+            }
+            _ => false,
+        }
     }
 }
 
@@ -1084,6 +1134,22 @@ impl Expr {
                 left: TimeOperand::Input { .. },
                 ..
             } => false,
+        }
+    }
+
+    /// Whether it reads a sum the function writes.
+    pub(in crate::codegen) fn reads_sum(&self) -> bool {
+        match self {
+            Expr::Not(x) => x.reads_sum(),
+            Expr::And(xs) | Expr::Or(xs) => xs.iter().any(Expr::reads_sum),
+            Expr::Exists { body, .. } | Expr::Forall { body, .. } | Expr::Count { body, .. } => {
+                body.reads_sum()
+            }
+            Expr::Compare { left, right, .. } => {
+                let sum = |o: &Operand| matches!(o, Operand::Sum { .. });
+                sum(left) || sum(right)
+            }
+            _ => false,
         }
     }
 
@@ -1354,6 +1420,20 @@ pub fn sum_taken(
     }
 }
 
+/// `base + amount`, or `base - amount`, as text. A sum on a created row often starts at 0, and is
+/// then the amount.
+pub fn sum_text(base: &str, amount: &str, minus: bool, lang: super::Lang) -> String {
+    if base == "0" && !minus {
+        return amount.to_string();
+    }
+    match (lang, minus) {
+        (super::Lang::Rust, true) => format!("i64::saturating_sub({base}, {amount})"),
+        (super::Lang::Rust, false) => format!("i64::saturating_add({base}, {amount})"),
+        (_, true) => format!("{base} - {amount}"),
+        (_, false) => format!("{base} + {amount}"),
+    }
+}
+
 /// `Expr::Amount` as text: `amount <= own`, or `amount <= CEILING - own`.
 pub fn amount_fits(
     (amount, signed): (&str, bool),
@@ -1361,6 +1441,15 @@ pub fn amount_fits(
     ceiling: &Option<Ceiling>,
     lang: super::Lang,
 ) -> String {
+    // Added to 0, the sum is the amount.
+    if let (Some(c), "0") = (ceiling, own) {
+        let top = c.name(lang);
+        return match lang {
+            super::Lang::Rust => format!("(0..={top}).contains(&{amount})"),
+            _ if signed => format!("{amount} >= 0 && {amount} <= {top}"),
+            _ => format!("{amount} <= {top}"),
+        };
+    }
     // Rust's tests hold the sign of what is taken away but of no number's.
     let number = amount.parse::<i64>().is_ok_and(|n| n >= 0);
     let least = match (ceiling, lang) {
@@ -1687,6 +1776,14 @@ impl RowOut {
 }
 
 impl DomainModel {
+    /// The case of its dispatcher's outcome that holds what `f` returns; `None` for a function
+    /// with no dispatcher.
+    pub(in crate::codegen) fn outcome_case(&self, f: &FnDecl) -> Option<&str> {
+        (self.dispatchers.iter().flat_map(|d| &d.cases))
+            .find(|c| c.function == f.name)
+            .map(|c| c.case.as_str())
+    }
+
     /// The use cases and entities whose updates leave every column of the row as it was,
     /// whatever the state: the model names no value for the update to write.
     pub fn unchanged_updates(&self) -> Vec<(String, String)> {

@@ -16,9 +16,9 @@ pub(super) mod ts;
 use rdra_ish_core::model::TypeDetail;
 
 use super::ir::{
-    AddedRow, Assigned, CmpOp, ContractDecl, DomainModel, Expected, Expr, Field, FieldType, FnDecl,
-    InputType, Move, OutKind, PortDecl, PortEntity, PortMethod, RecordDecl, Scalar, SumDecl,
-    VariantDecl,
+    AddedRow, ArgCheck, Assigned, CmpOp, ContractDecl, DomainModel, Expected, Expr, Field,
+    FieldType, FnDecl, InputType, Move, OutKind, PortDecl, PortEntity, PortMethod, RecordDecl,
+    Scalar, SumDecl, VariantDecl,
 };
 
 /// The names the service layer declares once per module, claimed after the model's names.
@@ -121,6 +121,11 @@ pub(super) struct EntityStore<'d> {
     pub numbers: bool,
     /// What the calls that add several rows do with its rows.
     pub batch: Option<batch::Batch>,
+    /// The finders that a call asks for the rows below each row of a list: the store may have a
+    /// lookup of all the values in one statement.
+    pub lookups: Vec<&'d Field>,
+    /// Whether some action holds the rows of a list: the store may hold them in one statement.
+    pub hold_many: bool,
 }
 
 impl EntityStore<'_> {
@@ -146,6 +151,11 @@ impl EntityStore<'_> {
             sum.tag.wire,
             or(&states)
         )
+    }
+
+    /// Whether a store may have members on several rows.
+    pub fn several(&self) -> bool {
+        self.batch.is_some() || !self.lookups.is_empty() || self.hold_many
     }
 
     /// The key a row is held by: the lists hold rows by a key of one column alone.
@@ -179,6 +189,11 @@ fn read_doc(none: &str, load: &str) -> String {
 
 /// The doc of the method that keeps rows from being added below a row.
 const HOLD_DOC: &str = "Keeps every other transaction from adding a row that refers to the row with this id, until the transaction ends (`SELECT .. FOR UPDATE`, where a foreign key refers to it): a condition reads all of them. A store may leave it out where transactions are serializable or run one at a time.";
+
+/// What a store's method that holds several rows does. `hold`: the one that holds a row.
+fn hold_many_doc(hold: &str) -> String {
+    format!("Holds the rows with these ids as `{hold}` holds one, in one statement, in the order of their ids. A store without it runs `{hold}` for each.")
+}
 
 /// One method of a store, as its language prints it.
 pub(super) struct Member {
@@ -225,6 +240,17 @@ pub(super) struct ActionPlan<'d> {
 #[derive(Clone, Copy)]
 pub(super) struct MoreRows {
     pub plan: usize,
+    /// The place of the call's own action.
+    pub of: usize,
+}
+
+/// The parent row of a call, which each further row adds to: the call returns it as the last
+/// row leaves it.
+pub(super) struct Total<'d> {
+    /// The field of the call's result, snake_case.
+    pub field: &'d str,
+    /// Per function of the step, the field of its result.
+    pub from: Vec<(&'d FnDecl, &'d str)>,
 }
 
 impl MoreRows {
@@ -247,11 +273,12 @@ impl MoreRows {
         name(domain, &format!("{}Row", self.step(service).method.name))
     }
 
-    /// The rows the step loads but the parent, by their place among its rows.
+    /// The rows the step loads but the parent and the rows the parent belongs to, by their place
+    /// among its rows.
     pub fn given_rows(&self, service: &Service<'_>) -> Vec<usize> {
         let at = self.row(service).at;
         (0..self.step(service).method.rows.len())
-            .filter(|r| *r != at)
+            .filter(|r| *r != at && self.of_call(service, *r).is_none())
             .collect()
     }
 
@@ -274,6 +301,66 @@ impl MoreRows {
             }
         }
         out
+    }
+
+    /// The row of the call's own action that the step's row `r` is: one the parent has a key to,
+    /// such as the customer whose credit limits an order's total.
+    pub fn of_call(&self, service: &Service<'_>, r: usize) -> Option<usize> {
+        let at = self.row(service).at;
+        let step = self.step(service).fns[0];
+        let key = step.checks.iter().find_map(|c| match c {
+            ArgCheck::Link {
+                child,
+                child_field,
+                parent,
+                ..
+            } if (*child, *parent) == (at, r) => Some(&child_field.wire),
+            _ => None,
+        })?;
+        let call = service.actions[self.of].fns[0];
+        (call.outputs.iter())
+            .filter_map(|o| match &o.kind {
+                OutKind::Row { fields, .. } => Some(fields),
+                OutKind::Deleted { .. } => None,
+            })
+            .flatten()
+            .find_map(|(f, a)| match a {
+                Assigned::ParentId { row, .. }
+                    if f.wire == *key && call.rows[*row].entity == step.rows[r].entity =>
+                {
+                    Some(*row)
+                }
+                _ => None,
+            })
+    }
+
+    /// Where the step writes the parent row, which it does to add to it. `None` too where the
+    /// call can leave the parent in one of several state types.
+    pub fn total<'d>(&self, service: &Service<'d>) -> Option<Total<'d>> {
+        let (step, at) = (self.step(service), self.row(service).at);
+        let written = |f: &'d FnDecl, param: Option<usize>| {
+            (f.outputs.iter()).find_map(|o| match &o.kind {
+                OutKind::Row { ty, .. } if Some(o.param) == param => Some((o.name.as_str(), ty)),
+                _ => None,
+            })
+        };
+        let from: Vec<(&FnDecl, &str, &String)> = (step.fns.iter())
+            .map(|f| written(f, f.rows[at].param).map(|(name, ty)| (*f, name, ty)))
+            .collect::<Option<_>>()?;
+        let [call] = service.actions[self.of].fns[..] else {
+            return None;
+        };
+        let ty = from.first()?.2;
+        let (field, _) = (call.outputs.iter())
+            .filter(|o| call.expected(o) == Expected::Absent)
+            .find_map(|o| match &o.kind {
+                OutKind::Row { ty: t, .. } if t == ty => Some((o.name.as_str(), t)),
+                _ => None,
+            })?;
+        (from.iter().all(|(.., t)| *t == ty)).then(|| Total {
+            field,
+            from: from.into_iter().map(|(f, name, _)| (f, name)).collect(),
+        })
     }
 
     pub fn doc(&self, service: &Service<'_>) -> String {
@@ -652,7 +739,7 @@ pub(super) fn service(domain: &DomainModel) -> Option<Service<'_>> {
                 more: (port.methods.iter().enumerate())
                     .filter(|(_, m)| m.adds.is_some() && m.usecase == method.usecase)
                     .filter(|_| method.adds.is_none())
-                    .map(|(plan, _)| MoreRows { plan })
+                    .map(|(plan, _)| MoreRows { plan, of: i })
                     .collect(),
                 fns,
             }
@@ -676,6 +763,8 @@ pub(super) fn service(domain: &DomainModel) -> Option<Service<'_>> {
                 read: false,
                 numbers: (actions.iter().flat_map(|a| &a.numbered)).any(|n| n.entity == e.entity),
                 batch: None,
+                lookups: Vec::new(),
+                hold_many: false,
             };
             let lists = actions.iter().flat_map(|a| &a.lists);
             for source in lists
@@ -698,6 +787,18 @@ pub(super) fn service(domain: &DomainModel) -> Option<Service<'_>> {
                     };
                     let lists = actions.iter().flat_map(|a| &a.lists).filter(of);
                     Some((f.wire.clone(), counting(e, store.sum?, lists)?))
+                })
+                .collect();
+            store.lookups = (store.finders.iter().copied())
+                .filter(|f| {
+                    actions.iter().any(|a| {
+                        (a.lists.iter().filter(|l| l.entity == e.entity))
+                            .flat_map(|l| &l.sources)
+                            .any(|s| {
+                                matches!(s, Source::Column { column, from, .. }
+                                    if *column == f.wire && a.several(from))
+                            })
+                    })
                 })
                 .collect();
             for (f, o) in domain
@@ -791,6 +892,7 @@ fn or(names: &[&str]) -> String {
 /// Marks what the stores need to keep the lists' rows from changing in number.
 fn guard_lists(service: &mut Service<'_>) {
     let mut hold = BTreeSet::new();
+    let mut hold_many = BTreeSet::new();
     let mut whole = BTreeSet::new();
     let mut guarded = BTreeSet::new();
     for a in &service.actions {
@@ -802,6 +904,10 @@ fn guard_lists(service: &mut Service<'_>) {
         for (l, held) in a.lists.iter().zip(&holds.lists) {
             if *held {
                 hold.insert(l.entity.clone());
+                // A row of a key is held before it is loaded, by itself.
+                if l.sources.iter().any(|s| !matches!(s, Source::Key { .. })) {
+                    hold_many.insert(l.entity.clone());
+                }
             }
             for source in &l.sources {
                 match source {
@@ -823,6 +929,7 @@ fn guard_lists(service: &mut Service<'_>) {
     for e in &mut service.entities {
         let entity = &e.port.entity;
         e.hold = hold.contains(entity);
+        e.hold_many = hold_many.contains(entity);
         e.whole = whole.contains(entity);
         e.guarded = (guarded.iter())
             .filter(|(of, _)| of == entity)

@@ -201,7 +201,7 @@ pub(super) fn lint_structural_coverage(model: &SemanticModel, issues: &mut Vec<L
                 rel.kind,
                 RelKind::Request | RelKind::Response | RelKind::ErrorResponse
             ) && rel.to == NodeRef::Dto(dto_key)
-        });
+        }) || (model.dtos.values()).any(|d| d.lists.iter().any(|l| l.of == dto_key));
         if !used {
             push_element_lint(
                 model,

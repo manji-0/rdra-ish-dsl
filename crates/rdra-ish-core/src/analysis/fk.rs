@@ -727,19 +727,30 @@ pub fn ambiguous_owner_link(
     }
 }
 
-/// Each column a `.same(..)` names is a column of the counted entity or a key column a relate
-/// generates on it; another name is `UnknownColumn`.
-pub(crate) fn check_same_columns(model: &SemanticModel, diags: &mut Vec<Diagnostic>) {
+/// Each column a `.same(..)`, `.below(..)` or `.above(..)` names is a column of the counted
+/// entity or a key column a relate generates on it; another name is `UnknownColumn`. The last two
+/// take one with an order.
+pub(crate) fn check_peer_columns(model: &SemanticModel, diags: &mut Vec<Diagnostic>) {
     let bodies = model.conditions.values().filter_map(|c| c.body.as_ref());
     for q in bodies.flat_map(|b| &b.quantifiers) {
         let entity = &model.entities[q.related];
-        for column in &q.same {
-            let known = entity.columns.iter().any(|c| c.name == *column)
-                || model.column_fk(q.related, column).is_some();
-            if !known {
+        for PeerColumn { cmp, column } in &q.peers {
+            let own = entity.columns.iter().find(|c| c.name == *column);
+            let key = model.column_fk(q.related, column).is_some();
+            let ordered = !key && own.is_some_and(|c| c.col_type.is_ordered());
+            if own.is_none() && !key {
                 let err = RdraError::UnknownColumn {
                     entity: entity.id.clone(),
                     col: column.clone(),
+                };
+                diags.push(Diagnostic::error_at_opt(err, q.site.clone()));
+            } else if *cmp != PeerCmp::Same && !ordered {
+                let err = RdraError::SameColumns {
+                    method: cmp.method().to_string(),
+                    reason: format!(
+                        "{}.{column} has no order: it takes an Int, Money, Decimal, Date or DateTime column that is no key",
+                        entity.id
+                    ),
                 };
                 diags.push(Diagnostic::error_at_opt(err, q.site.clone()));
             }

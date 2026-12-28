@@ -8,11 +8,13 @@
 use rdra_ish_core::model::{TextFormat, ValueRange};
 
 mod go;
+mod routes;
 mod rust;
 mod ts;
 mod validators;
 
 pub use go::GO_VERSION;
+pub use routes::names as route_names;
 pub use validators::{calls, is_validator, validators};
 
 use super::api_ir::{ApiBoundaryModel, DtoField};
@@ -100,7 +102,7 @@ fn claim(
 }
 
 /// Why text is no value of the type of `field`.
-fn refusal(field: &DtoField) -> String {
+pub(super) fn refusal(field: &DtoField) -> String {
     if let Some(reason) = wrong_length(field) {
         return reason;
     }

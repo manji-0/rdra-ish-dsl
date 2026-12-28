@@ -348,6 +348,13 @@ pub enum RdraError {
     #[error("'{dto}.{field}' already maps to a column\n  hint: a DTO field carries one column; delete the second `maps_field`")]
     DuplicateFieldMapping { dto: String, field: String },
 
+    #[error("InvalidPathMapping: '{api}.{param}' maps to no column: {reason}\n  hint: write `maps_field(Api.param, Entity.column)` once for a `{{param}}` in the path of the `api`")]
+    InvalidPathMapping {
+        api: String,
+        param: String,
+        reason: String,
+    },
+
     #[error("CountedTriggerInvalid: {detail}\n  hint: write `triggers(Event, UseCase).counted(k)` with a whole number k from 1 to {max}")]
     CountedTriggerInvalid { detail: String, max: u8 },
 
@@ -456,8 +463,8 @@ pub enum RdraError {
     #[error("`.role(...)` on `{pred}` takes the names of keys\n  hint: write `.role(ship_to)`: a key's role, or its parent id when it has none; an expression, a dotted name or an empty `.role()` names no key")]
     RoleArguments { pred: String },
 
-    #[error("`.same(...)`: {reason}\n  hint: write `holds(Cond, Follow).none(Follow).same(follower_id, followee_id)`: no other Follow row holds the values of the body's row in these columns")]
-    SameColumns { reason: String },
+    #[error("`.{method}(...)`: {reason}\n  hint: write {}", peer_hint(method))]
+    SameColumns { method: String, reason: String },
 
     #[error("`@end` on column '{col}' of '{entity}': only an `Enum` or variation column has states to end at\n  hint: delete `@end`, or type the column as `Enum(...)`")]
     EndOnNonEnumColumn { entity: String, col: String },
@@ -524,6 +531,9 @@ pub enum RdraError {
         value: String,
         allowed: String,
     },
+
+    #[error("InvalidDtoList: '{field}' cannot hold that list: {reason}\n  hint: a list field of a `dto` is `lines: List(OrderLineRequest, 1..50)`, where OrderLineRequest is another `dto`")]
+    InvalidDtoList { field: String, reason: String },
 
     #[error("column '{col}' of '{entity}' is typed by '{name}', which names no variation\n  hint: declare `variation {name} \"Label\" {{ value ... }}` and import it, or use an inline `Enum(...)`")]
     UnknownColumnType {
@@ -1060,6 +1070,15 @@ fn relate_option_takes(method: &str) -> &'static str {
         "references" => "one or more names of the parent's columns",
         "on_delete" | "on_update" => "one action",
         _ => "one name",
+    }
+}
+
+/// What a `.same`, `.below` or `.above` looks like in full.
+fn peer_hint(method: &str) -> &'static str {
+    match method {
+        "same" => "`holds(Cond, Follow).none(Follow).same(follower_id, followee_id)`: no other Follow row holds the values of the body's row in these columns",
+        "above" => "`holds(Cond, Bid).none(Bid).same(listing_id).above(amount)`: no other Bid row of the listing holds a higher amount than the body's row",
+        _ => "`holds(Cond, Entry.status == waiting).none(Entry.status == waiting).same(queue_id).below(ticket)`: no other waiting Entry row of the queue holds a lower ticket than the body's row",
     }
 }
 

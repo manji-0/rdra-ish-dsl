@@ -1,6 +1,7 @@
 //! The stores of a call that adds several rows ([`super::super::batch`]), in Go.
 
-use super::super::super::go::{doc, key_of};
+use super::super::super::go::{doc, field_type, key_of};
+use super::super::super::ir::Field;
 use super::super::super::{string_literal, type_ident};
 use super::super::batch::by_text;
 use super::super::{tag_enum, ActionPlan, EntityStore, Member};
@@ -14,10 +15,13 @@ enum Several {
     Insert,
     NextIds,
     Update,
+    /// By the values of the column at this place of [`EntityStore::lookups`].
+    Lookup(usize),
+    Hold,
 }
 
 /// The function that runs `name` on a store of `e` that may not have it.
-fn several(name: &str, e: &EntityStore<'_>) -> String {
+pub(super) fn several(name: &str, e: &EntityStore<'_>) -> String {
     format!("svc{name}{}", type_ident(&e.port.entity))
 }
 
@@ -36,6 +40,17 @@ fn rows(e: &EntityStore<'_>) -> String {
     format!("rows{}", type_ident(&e.port.entity))
 }
 
+/// Whether the row `other` is in a state whose rows the lookup of `e` by `f` finds, in Go; `None`
+/// where every state is one.
+pub(super) fn counts(e: &EntityStore<'_>, f: &Field) -> Option<String> {
+    let left_out = e.left_out(f);
+    let sum = e.sum.filter(|_| !left_out.is_empty())?;
+    let each = left_out
+        .iter()
+        .map(|s| format!("other.{} != {}", sum.tag.pascal, string_literal(s)));
+    Some(each.collect::<Vec<_>>().join(" && "))
+}
+
 impl Cx<'_> {
     fn batched(&self) -> impl Iterator<Item = &EntityStore<'_>> {
         self.service.entities.iter().filter(|e| e.batch.is_some())
@@ -47,9 +62,7 @@ impl Cx<'_> {
     }
 
     fn several(&self, e: &EntityStore<'_>) -> Vec<(Several, Member)> {
-        let Some(batch) = e.batch else {
-            return Vec::new();
-        };
+        let batch = e.batch.unwrap_or_default();
         let ids = [("ids", format!("[]{}", e.port.key.ty))];
         let list = format!("[]{}", e.port.ty);
         let mut out = Vec::new();
@@ -119,6 +132,29 @@ impl Cx<'_> {
                 ),
             ));
         }
+        for (i, f) in e.lookups.iter().enumerate() {
+            let find = finder(&f.wire);
+            out.push((
+                Several::Lookup(i),
+                Member::new(
+                    &format!("returns every row whose {} is one of the values in one statement, held as {find} holds them.", f.wire),
+                    &format!("{find}Many"),
+                    &[("values", format!("[]{}", field_type(&f.ty)))],
+                    &format!("[]{}", e.port.ty),
+                ),
+            ));
+        }
+        if e.hold_many {
+            out.push((
+                Several::Hold,
+                Member::new(
+                    "holds the rows with these ids as Hold holds one, in one statement, in the order of their ids.",
+                    "HoldMany",
+                    &ids,
+                    "",
+                ),
+            ));
+        }
         out
     }
 
@@ -145,14 +181,28 @@ impl Cx<'_> {
                     "\treturn svcAll(len(rows), func(i int) (bool, error) {{\n\t\treturn store.Update(ctx, rows[i]{})\n\t}})\n",
                     if e.sum.is_some() { ", from[i]" } else { "" }
                 ),
+                Several::Hold => format!(
+                    "\tfor _, id := range ids {{\n\t\tif err := {}(ctx, store, id); err != nil {{\n\t\t\treturn err\n\t\t}}\n\t}}\n\treturn nil\n",
+                    holder(e)
+                ),
+                Several::Lookup(i) => format!(
+                    "\tvar rows []{row}\n\tfor _, value := range values {{\n\t\tfound, err := store.{}(ctx, value)\n\t\tif err != nil {{\n\t\t\treturn nil, err\n\t\t}}\n\t\trows = append(rows, found...)\n\t}}\n\treturn rows, nil\n",
+                    finder(&e.lookups[i].wire)
+                ),
+            };
+            let has = match kind {
+                Several::Hold => "ok && len(ids) > 1",
+                Several::Lookup(_) => "ok && len(values) > 1",
+                _ => "ok",
             };
             let what = match kind {
                 Several::NextIds => "returns none where store has no NextIds: it numbers each row when it is written.".to_string(),
+                Several::Lookup(_) => format!("runs {} of store, or one statement a value where it has none.", m.name),
                 _ => format!("runs {} of store, or one statement a row where it has none.", m.name),
             };
             out.push_str(&doc(&fun, &[what], ""));
             out.push_str(&format!(
-                "func {fun}{sig} {{\n\tif s, ok := store.(interface {{\n\t\t{0}{1}\n\t}}); ok {{\n\t\treturn s.{0}(ctx{args})\n\t}}\n{each}}}\n\n",
+                "func {fun}{sig} {{\n\tif s, ok := store.(interface {{\n\t\t{0}{1}\n\t}}); {has} {{\n\t\treturn s.{0}(ctx{args})\n\t}}\n{each}}}\n\n",
                 m.name,
                 signature(&m)
             ));
@@ -303,6 +353,24 @@ impl Cx<'_> {
             let (lock, one) = match kind {
                 Several::Load => (true, "Load"),
                 Several::Read => (false, "Read"),
+                Several::Hold => {
+                    let body = format!(
+                        "\tvar free []{}\n\tfor _, id := range ids {{\n\t\tif {kept}.locks(id) {{\n\t\t\tfree = append(free, id)\n\t\t}}\n\t}}\n\treturn {}(ctx, {raw}, free)\n",
+                        e.port.key.ty,
+                        several(&m.name, e)
+                    );
+                    method(m, body);
+                    continue;
+                }
+                Several::Lookup(_) => {
+                    let body = format!(
+                        "{}\treturn {}(ctx, {raw}, values)\n",
+                        stored("nil"),
+                        several(&m.name, e)
+                    );
+                    method(m, body);
+                    continue;
+                }
                 _ => continue,
             };
             method(m, format!(
@@ -407,6 +475,44 @@ impl Cx<'_> {
         )
     }
 
+    /// Whether some call looks rows up below each row of a list.
+    pub(super) fn looks_up(&self) -> bool {
+        (self.service.entities.iter()).any(|e| !e.lookups.is_empty())
+    }
+
+    /// The value of [`CHECK_LOOKED_UP_FIELD`] for the finder `f` of the store `at` of `e`, after
+    /// those before it.
+    pub(super) fn lookup_check(&self, e: &EntityStore<'_>, f: &Field, at: &str) -> String {
+        if !self.looks_up() {
+            return String::new();
+        }
+        if e.lookups.iter().all(|l| l.wire != f.wire) {
+            return ", nil".to_string();
+        }
+        let value = format!("row.{}", f.pascal);
+        let add = match f.nullable {
+            true => format!("\t\t\t\t\tif {value} != nil {{\n\t\t\t\t\t\tvalues = append(values, *{value})\n\t\t\t\t\t}}\n"),
+            false => format!("\t\t\t\t\tvalues = append(values, {value})\n"),
+        };
+        let row = &e.port.ty;
+        let call = format!(
+            "{}(ctx, {at}, values)",
+            several(&format!("{}Many", finder(&f.wire)), e)
+        );
+        let found = match counts(e, f) {
+            None => format!("\t\t\t\treturn {call}\n"),
+            // A store may leave the others out, or not; nil is a store without the member.
+            Some(counts) => format!(
+                "\t\t\t\tfound, err := {call}\n\t\t\t\tif found == nil {{\n\t\t\t\t\treturn nil, err\n\t\t\t\t}}\n\t\t\t\tcounts := []{row}{{}}\n\t\t\t\tfor _, other := range found {{\n\t\t\t\t\tif {counts} {{\n\t\t\t\t\t\tcounts = append(counts, other)\n\t\t\t\t\t}}\n\t\t\t\t}}\n\t\t\t\treturn counts, err\n"
+            ),
+        };
+        format!(
+            ", func(ctx context.Context, s {}, rows []{row}) ([]{row}, error) {{\n\t\t\t\tvar values []{}\n\t\t\t\tfor _, row := range rows {{\n{add}\t\t\t\t}}\n{found}\t\t\t}}",
+            self.stores,
+            field_type(&f.ty),
+        )
+    }
+
     /// The field `several` of the store check of `e`. `id` is the id of `row`, `at` its store.
     pub(super) fn several_checks(&self, e: &EntityStore<'_>, id: &str, at: &str) -> String {
         let (row, stores) = (&e.port.ty, &self.stores);
@@ -425,6 +531,10 @@ impl Cx<'_> {
                     let key = e.port.key.column().expect("a numbered id is of one column");
                     format!("\t\t\tnumber: func{list}) ([]{row}, error) {{\n\t\t\t\tids, err := {fun}(ctx, {at}, len(rows))\n\t\t\t\tif err != nil || len(ids) == 0 {{\n\t\t\t\t\treturn nil, err\n\t\t\t\t}}\n\t\t\t\tif len(ids) != len(rows) {{\n\t\t\t\t\treturn nil, fmt.Errorf(\"%d ids for %d rows\", len(ids), len(rows))\n\t\t\t\t}}\n\t\t\t\tvar out []{row}\n\t\t\t\tfor i, row := range rows {{\n\t\t\t\t\trow.{} = ids[i]\n\t\t\t\t\tout = append(out, row)\n\t\t\t\t}}\n\t\t\t\treturn out, nil\n\t\t\t}},\n", key.pascal)
                 }
+                // Beside its lookup, in `finders`.
+                Several::Lookup(_) => String::new(),
+                // What a lock does shows between two transactions alone.
+                Several::Hold => String::new(),
                 Several::Update => match e.sum {
                     Some(sum) => format!("\t\t\tupdate: func{list}, from []string) (bool, error) {{\n\t\t\t\tvar states []{0}\n\t\t\t\tfor _, f := range from {{\n\t\t\t\t\tstates = append(states, {0}(f))\n\t\t\t\t}}\n\t\t\t\treturn {fun}(ctx, {at}, rows, states)\n\t\t\t}},\n", tag_enum(sum)),
                     None => format!("\t\t\tupdate: func{list}, from []string) (bool, error) {{\n\t\t\t\treturn {fun}(ctx, {at}, rows)\n\t\t\t}},\n"),
@@ -712,6 +822,31 @@ func (b *svcBatch) flush(ctx context.Context, usecase string) error {
 	return nil
 }
 
+"#;
+
+/// The field of `svcFinder` for a lookup by the values of several rows.
+pub(super) const CHECK_LOOKED_UP_FIELD: &str = r#"	// The lookup by the values of several rows, nil where no call uses it.
+	many func(ctx context.Context, s @Stores, rows []R) ([]R, error)
+"#;
+
+/// The step on it, in `svcCheckStore`.
+pub(super) const CHECK_LOOKED_UP: &str = r#"		if f.many == nil {
+			continue
+		}
+		asked := rows[1:]
+		var want []R
+		for _, other := range rows {
+			for _, row := range asked {
+				if f.finds(row, other) {
+					want = append(want, other)
+					break
+				}
+			}
+		}
+		step(f.name+"Many", many(want), func(ctx context.Context, s @Stores) (string, error) {
+			rows, err := f.many(ctx, s, asked)
+			return many(rows), err
+		})
 "#;
 
 /// The type of the field `several` of a store check.

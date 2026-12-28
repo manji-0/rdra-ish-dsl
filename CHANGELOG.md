@@ -75,12 +75,30 @@
 
 ### Added
 
+- A DTO field can hold a list of another DTO: `lines: List(OrderLineRequest, 1..50)`. The OpenAPI and JSON Schema
+  exports write an `array`, and the readers of `dto` in TypeScript, Rust and Go check the number of items and each
+  item. An error says which one is wrong (`lines[2].qty`). `DtoIssue.path` in TypeScript can hold a number, and `DtoError.field` in Rust is a
+  `Cow<'static, str>`, so a validator writes `field: "note".into()`. A request with lines could not be modelled
+  ([API contracts](docs/language-reference.md#api-contracts)).
+- `maps_field(ViewOrderApi.order_id, Order.id)` gives the `{order_id}` of an API's path the type of a column:
+  `integer` in the OpenAPI export, and `OrderId` in the path parameters `dto` generates, which refuse `/orders/abc`.
+  They were text.
+- The `dto` file has the routes of the model's APIs: `apiRoutes` in TypeScript, `api_routes` in Rust and
+  `ApiRoutes` in Go take `ApiHandlers`, one handler for each API with a `method` and a `path`, and return each with
+  its method and path. A service that leaves an API out does not compile. `check --code` warns
+  `CodeRoutesUnchecked` when the service does not call the function. A DTO or API named `ApiHandlers`,
+  `ApiRoute` or `ApiRoutes` now collides with them.
 - `check --code`: generated files own the obligations they keep, so `[code.obligations]` lists only the
   rest. `schema` under `[code]` names the file of `export --kind sql` the database is made from. It owns
   every key, unique constraint, `CHECK` and computed column in it, and the check fails with
   `CodeSchemaStale` when the model asks for a line it lacks. The generated stores own
   `OneTransaction`, `CompleteRows_*`, and, where every use case has a generated function,
   `RuleChecks` and the `[checked]` rules.
+- A condition that follows keys down through several tables (`.along(Member, Session, Grant)`) runs at most two SQL
+  statements a table in the generated service over PostgreSQL. It ran two for each row found: a lookup below it and a
+  lock. A member with 20 sessions, a grant and a token in each, took 84 and takes 8. The store types have optional
+  members for it, `by<Column>Many` and `holdMany`; a store of your own without them works as before
+  ([members on several rows](docs/cli-reference.md#members-on-several-rows)).
 - The comment of a generated `execute<UseCase>` says in a line that starts with `SQL cost:` where the call reads or locks
   a whole table, or runs a statement for each row of a list, and names the rows and the column
   ([What a call costs](docs/codegen.md#what-a-call-costs)).
@@ -91,6 +109,17 @@
   (`condition`, `label`, `site`) for each. An order from a closed shop and one of an unverified customer were refused
   alike, with no reason. The kind stays `NotEnabled`, so traces and HTTP statuses do not change
   ([The dispatchers](docs/codegen.md#transition-functions-dispatchers-and-contracts)).
+- `.below(col)` and `.above(col)` after `.has`, `.none` or a count in `holds` count the other rows of the entity with a
+  lower or a higher value: `holds(First, Entry.status == waiting).none(Entry.status == waiting).same(queue_id).below(ticket)`
+  lets a call take only the first in its queue. "No other row is lower" had no form. They take an `Int`,
+  `Money`, `Decimal`, `Date` or `DateTime` column, and `check`, `verify`, TLA+, z3 and the generated TypeScript, Rust
+  and Go read them ([Conditions](docs/language-reference.md#conditions)).
+- `sets(PlaceOrder, Order.total == Order.total + OrderLine.amount)` works on an order the use case creates, where
+  `total` has a `@default` to start from. It was the error `OffsetOnCreatedRow`, so an order could not hold the
+  total of its lines. With `creates(PlaceOrder, OrderLine).many()` each line adds its own, a condition such as
+  `Order.total <= Customer.credit` refuses the whole call at the line that passes it, and `executePlaceOrder` returns
+  the order with the last total. `check`, `verify`, TLA+, z3 and the generated TypeScript, Rust and Go read it
+  ([Adding to a column](docs/language-reference.md#adding-to-a-column)).
 - `given(Entity.column)` in a comparison of `holds` is the value the caller gives a column that the use case
   updates: `holds(Higher, given(Listing.price) > Listing.price)`. A condition reads such a row as it was before
   the step, so nothing could limit a price, a quantity or a time given on an update. `check`, `verify`, TLA+ and z3

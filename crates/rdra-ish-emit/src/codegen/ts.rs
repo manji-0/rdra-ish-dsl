@@ -1104,10 +1104,18 @@ fn print_records(cx: &Cx<'_>, out: &mut String) {
             out.push_str(&doc(&record.doc, ""));
             out.push_str(&format!("export type {} = Readonly<{{\n", record.name));
             out.push_str(&properties(&record.fields));
+            for list in &record.lists {
+                out.push_str(&doc(&list.doc, "  "));
+                let ty = or_null(format!("readonly {}[]", list.of), list.nullable);
+                out.push_str(&format!("  {}: {ty};\n", property(&list.wire)));
+            }
             out.push_str("}>;\n\n");
             print_record_row(record, &mut *out);
-            let (row, fields) = record.stored();
-            out.push_str(&row_parser(cx, row, &record.id, fields));
+            // A store's row holds no list; the `dto` file reads such a DTO.
+            if record.lists.is_empty() {
+                let (row, fields) = record.stored();
+                out.push_str(&row_parser(cx, row, &record.id, fields));
+            }
         }
     }
 }
@@ -1612,6 +1620,7 @@ fn print_local(
             Operand::Field { row, field } => (place(*row, field), field.wrapped),
             Operand::Input { input: i, .. } | Operand::Choice { input: i, .. } => input(*i),
             Operand::Local { name, .. } => (local(name), false),
+            Operand::Sum { .. } => unreachable!("a local reads a sum by its parts"),
             Operand::Number { n, .. } if whole => return n.to_string(),
             Operand::Number { n, .. } => return format!("\"{n}\""),
         };
@@ -1875,8 +1884,12 @@ fn print_function(cx: &Cx<'_>, f: &FnDecl, out: &mut String) {
                                 Amount::Number(n) => n.to_string(),
                                 Amount::Written { .. } => unreachable!("lowering resolves it"),
                             };
-                            let op = if *minus { '-' } else { '+' };
-                            let v = format!("{} {op} {}", by(base), by(amount));
+                            let v = super::ir::sum_text(
+                                &by(base),
+                                &by(amount),
+                                *minus,
+                                super::Lang::TypeScript,
+                            );
                             rewrap(v, false, false, target.wrapped)
                         }
                         Assigned::Switch {
@@ -2205,6 +2218,21 @@ fn expr(
                     (text.clone(), text)
                 }
                 Operand::Local { name, .. } => (local(name), local(name)),
+                Operand::Sum {
+                    base,
+                    amount,
+                    minus,
+                } => {
+                    let by = |a: &Amount| match a {
+                        Amount::Field { row, field } => read(*row, field),
+                        Amount::Input(i) => given(*i, false),
+                        Amount::Number(n) => n.to_string(),
+                        Amount::Written { .. } => unreachable!("lowering resolves it"),
+                    };
+                    let lang = super::Lang::TypeScript;
+                    let sum = super::ir::sum_text(&by(base), &by(amount), *minus, lang);
+                    (sum.clone(), sum)
+                }
             };
             let ((l, l_value), (r, r_value)) = (at(left), at(right));
             let holds = match left.compared(domain) {
@@ -2241,7 +2269,7 @@ fn expr(
                 Operand::Input { input: i, .. } | Operand::Choice { input: i, .. } => {
                     (input(*i).0, given(*i, false))
                 }
-                Operand::Number { .. } | Operand::Local { .. } => {
+                Operand::Number { .. } | Operand::Local { .. } | Operand::Sum { .. } => {
                     unreachable!("a condition is on a column's value")
                 }
             };

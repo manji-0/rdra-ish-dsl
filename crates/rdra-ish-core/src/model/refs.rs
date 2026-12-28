@@ -204,6 +204,17 @@ pub struct DtoMapping {
     pub site: Option<crate::location::LocatedSpan>,
 }
 
+/// `maps_field(Api.param, Entity.column)`: a segment of the API's path that carries a column's value.
+#[derive(Debug, Clone)]
+pub struct PathMapping {
+    pub api: ApiKey,
+    pub param: std::string::String,
+    pub entity: EntityKey,
+    pub column: std::string::String,
+    /// The `maps_field` line.
+    pub site: Option<crate::location::LocatedSpan>,
+}
+
 /// `raises(raiser, event)` の第1引数。
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Raiser {
@@ -246,6 +257,20 @@ pub enum ColumnType {
     Enum(Vec<std::string::String>),
     /// Attribute column typed by a `variation`. Never a lifecycle column, never a state axis.
     Variation(VariationKey),
+}
+
+impl ColumnType {
+    /// Whether two values of the column compare with `<`.
+    pub fn is_ordered(&self) -> bool {
+        matches!(
+            self,
+            ColumnType::Int
+                | ColumnType::Money
+                | ColumnType::Decimal
+                | ColumnType::Date
+                | ColumnType::DateTime
+        )
+    }
 }
 
 /// カラム

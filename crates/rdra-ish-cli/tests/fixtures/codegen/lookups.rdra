@@ -1,0 +1,55 @@
+// Fixture of tests/codegen_stores.rs: a condition that follows two keys down from the row a call
+// loads, so the call looks rows up below each row of a list. `Token.grant_id` may be null, and
+// `Order` adds several rows to its call.
+entity Member "M" {
+  id: Int @pk
+  status: Enum(open, closed) @default(open)
+}
+entity Session "S" {
+  id: Int @pk
+}
+entity Grant "G" {
+  id: String @pk
+  status: Enum(live, gone) @default(live)
+}
+entity Token "T" {
+  id: Int @pk
+  status: Enum(live, gone) @default(live)
+}
+entity Order "O" {
+  id: Int @pk
+}
+entity Line "L" {
+  id: Int @pk
+  qty: Int
+}
+relate(Session, Member, N:1)
+relate(Grant, Session, N:1)
+relate(Token, Grant, N:1).optional()
+relate(Order, Member, N:1)
+relate(Line, Order, N:1)
+usecase Join "Join"
+usecase Enter "Enter"
+usecase Allow "Allow"
+usecase Revoke "Revoke"
+usecase Issue "Issue"
+usecase Expire "Expire"
+usecase Leave "Leave"
+usecase Place "Place"
+creates(Join, Member)
+creates(Enter, Session)
+creates(Allow, Grant)
+transitions(Revoke, Grant.status, live -> gone)
+creates(Issue, Token)
+transitions(Expire, Token.status, live -> gone)
+transitions(Leave, Member.status, open -> closed)
+creates(Place, Order)
+creates(Place, Line).many()
+chooses(Place, Line.qty)
+condition NoGrant "No live grant"
+holds(NoGrant, Member.status == open).none(Grant.status == live).along(Member, Session, Grant)
+applies_to(NoGrant, Leave)
+applies_to(NoGrant, Place)
+condition NoToken "No live token"
+holds(NoToken, Member.status == open).none(Token.status == live).along(Member, Session, Grant, Token)
+applies_to(NoToken, Leave)

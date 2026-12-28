@@ -181,11 +181,16 @@ pub(super) fn ts_rows(
                 ts_cell(domain, &at, ty, false)
             }
             Source::From => "from".to_string(),
+            Source::Value => {
+                let i = q.looked_up.expect("a value is of a lookup");
+                ts_cell(domain, "value", &e.port.columns[i].ty, false)
+            }
             _ => unreachable!("a cell is of a row, of its id, or its state before"),
         })
         .collect();
     let one = match (all, e.sum) {
         ("ids", _) => "id",
+        ("values", _) => "value",
         ("changes", Some(_)) => "{ row, from }",
         ("changes", None) => "{ row }",
         _ => "row",
@@ -349,8 +354,8 @@ impl TypeScript<'_> {
             ));
         }
         let lock = |locks: bool| sql.lock.as_ref().filter(|_| locks);
-        let every = |name: &str, param: &str, s: &TypedQuery, value: Option<&Field>, locks| {
-            let found = format!("run(tx, {}, (rows) => rows.map({read}))", given(s, value));
+        let found_by = |name: &str, param: &str, statement: String, locks| {
+            let found = format!("run(tx, {statement}, (rows) => rows.map({read}))");
             match lock(locks) {
                 None => format!("  {name}: ({param}) => {found},\n"),
                 Some(lock) => format!(
@@ -358,6 +363,9 @@ impl TypeScript<'_> {
                     ts_sql(&lock.sql)
                 ),
             }
+        };
+        let every = |name: &str, param: &str, s: &TypedQuery, value: Option<&Field>, locks| {
+            found_by(name, param, given(s, value), locks)
         };
         for (f, s) in e.finders.iter().zip(&sql.finders) {
             let name = super::super::ts::finder(&f.wire);
@@ -428,6 +436,17 @@ impl TypeScript<'_> {
             out.push_str(&format!(
                 "  updateMany: (changes) => run(tx, {}, (stored) => stored.length === changes.length),\n",
                 several(q, "changes")
+            ));
+        }
+        for (f, q) in e.lookups.iter().zip(&many.lookups) {
+            let name = format!("{}Many", super::super::ts::finder(&f.wire));
+            let locks = e.guarded.contains(&f.wire);
+            out.push_str(&found_by(&name, "values", several(q, "values"), locks));
+        }
+        if let Some(q) = &many.hold {
+            out.push_str(&format!(
+                "  holdMany: (ids) => run(tx, {}, () => undefined),\n",
+                several(q, "ids")
             ));
         }
         out.push_str("});\n");
@@ -951,12 +970,14 @@ pub(super) fn rs_rows(
                 None => "Some(id.to_string())".to_string(),
             },
             Source::From => "Some(from.to_string())".to_string(),
+            Source::Value => "Some(value.to_string())".to_string(),
             _ => unreachable!("a cell is of a row, of its id, or its state before"),
         })
         .map(|cell| format!("            {cell},\n"))
         .collect();
     let one = match (all, paired) {
         ("ids", _) => "id",
+        ("values", _) => "value",
         (_, true) if q.cells.contains(&Source::From) => "(row, from)",
         (_, true) => "(row, _)",
         _ => "row",
@@ -1041,7 +1062,7 @@ impl Rust<'_> {
         let own = Own::new(self.domain, service, tables);
         let lists = tables_of(self.domain, tables, service, &own);
         let mut out = String::from(RS_QUERY);
-        if tables.dialect == Dialect::Postgres && service.entities.iter().any(|e| e.batch.is_some())
+        if tables.dialect == Dialect::Postgres && service.entities.iter().any(EntityStore::several)
         {
             out.push_str(RS_ROWS);
         }
@@ -1210,6 +1231,16 @@ impl Rust<'_> {
                 "        let stored = {};\n        Ok(stored.len() == rows.len())\n",
                 several(q, "rows")
             ));
+        }
+        for (f, q) in e.lookups.iter().zip(&many.lookups) {
+            out.push(format!(
+                "{}        let rows = {};\n        read(rows, {read})\n",
+                locked(e.guarded.contains(&f.wire)),
+                several(q, "values")
+            ));
+        }
+        if let Some(q) = &many.hold {
+            out.push(format!("        {};\n        Ok(())\n", several(q, "ids")));
         }
         out
     }
@@ -1673,7 +1704,7 @@ impl Go<'_> {
         let lists = tables_of(self.domain, tables, service, &own);
         let mut out = GO_QUERY.replace("@CELLS", GO_CELLS);
         let batched = tables.dialect == Dialect::Postgres
-            && service.entities.iter().any(|e| e.batch.is_some());
+            && service.entities.iter().any(EntityStore::several);
         if batched {
             out.push_str(GO_ROWS);
         }
@@ -1799,7 +1830,7 @@ impl Go<'_> {
             )
         };
         let mut out = vec![one(&sql.load)];
-        let every = |s: &TypedQuery, value: Option<&Field>, locks: bool| {
+        let found_by = |statement: String, locks: bool| {
             let lock = sql.lock.as_ref().filter(|_| locks);
             let lock = lock.map_or(String::new(), |lock| {
                 format!(
@@ -1807,8 +1838,10 @@ impl Go<'_> {
                     given(lock, None)
                 )
             });
-            format!("{lock}\treturn read({read})({})\n", given(s, value))
+            format!("{lock}\treturn read({read})({statement})\n")
         };
+        let every =
+            |s: &TypedQuery, value: Option<&Field>, locks: bool| found_by(given(s, value), locks);
         for (f, s) in e.finders.iter().zip(&sql.finders) {
             out.push(every(s, Some(f), e.guarded.contains(&f.wire)));
         }
@@ -1876,6 +1909,12 @@ impl Go<'_> {
         }
         if let Some(q) = &many.update {
             out.push(format!("\tstored, err := {}\n{count}", several(q)));
+        }
+        for (f, q) in e.lookups.iter().zip(&many.lookups) {
+            out.push(found_by(several(q), e.guarded.contains(&f.wire)));
+        }
+        if let Some(q) = &many.hold {
+            out.push(format!("\t_, err := {}\n\treturn err\n", several(q)));
         }
         out
     }
@@ -2023,7 +2062,7 @@ impl Go<'_> {
     }
 }
 
-/// The one parameter of `q`: a text of the rows of its list, `ids` or `rows`.
+/// The one parameter of `q`: a text of the rows of its list, `ids`, `values` or `rows`.
 pub(super) fn go_rows(domain: &DomainModel, e: &EntityStore<'_>, q: &SeveralQuery) -> String {
     let ids = id_columns(domain, &e.port.key.ty);
     let of_ids = (q.cells.iter()).all(|c| matches!(c, Source::Key(_)));
@@ -2039,10 +2078,16 @@ pub(super) fn go_rows(domain: &DomainModel, e: &EntityStore<'_>, q: &SeveralQuer
                 go_cell(domain, &at, ty, false)
             }
             Source::From => "textCell(from[i])".to_string(),
+            Source::Value => {
+                let i = q.looked_up.expect("a value is of a lookup");
+                go_cell(domain, "value", &e.port.columns[i].ty, false)
+            }
             _ => unreachable!("a cell is of a row, of its id, or its state before"),
         })
         .collect();
-    let (list, one) = if of_ids {
+    let (list, one) = if q.looked_up.is_some() {
+        ("values", "value")
+    } else if of_ids {
         ("ids", "id")
     } else {
         ("rows", "row")

@@ -91,6 +91,30 @@ pub(crate) fn resolve_variation(
     found
 }
 
+/// The DTO that `name` names where `ctx` is, unless it names several.
+pub(crate) fn resolve_dto(model: &SemanticModel, name: &str, ctx: DiagCtxt) -> Option<DtoKey> {
+    match only_of(model, name, &Kind::Dto, ctx)? {
+        NodeRef::Dto(key) => Some(key),
+        _ => None,
+    }
+}
+
+/// The API that `name` names where `ctx` is, unless it names several.
+pub(crate) fn resolve_api(model: &SemanticModel, name: &str, ctx: DiagCtxt) -> Option<ApiKey> {
+    match only_of(model, name, &Kind::Api, ctx)? {
+        NodeRef::Api(key) => Some(key),
+        _ => None,
+    }
+}
+
+fn only_of(model: &SemanticModel, name: &str, kind: &Kind, ctx: DiagCtxt) -> Option<NodeRef> {
+    let bindings = (model.import_scopes).resolve_flat_bindings(ctx.source_id, name);
+    let mut found =
+        (bindings.iter()).filter_map(|binding| resolve_binding(model, binding, Some(kind)));
+    let node = found.next()?;
+    found.next().is_none().then_some(node)
+}
+
 /// Resolve `alias.Name` to a `variation` through the import scope, without reporting.
 pub(crate) fn resolve_namespaced_variation(
     model: &SemanticModel,

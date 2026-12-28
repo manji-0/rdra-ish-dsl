@@ -7,8 +7,8 @@ use std::collections::HashSet;
 use crate::analysis::applied_bodies;
 use crate::model::{
     CheckExpr, CmpRhs, ColumnType, ComparisonProp, ConditionKey, CrossCmpRhs, CrossEntityCondition,
-    DeclaredIndex, DerivedExpr, EffectValue, EntityCondition, EntityKey, EntityRule, SemanticModel,
-    SetValue, TemporalExpr, TemporalRhs,
+    DeclaredIndex, DerivedExpr, EffectValue, EntityCondition, EntityKey, EntityRule, PeerColumn,
+    SemanticModel, SetValue, TemporalExpr, TemporalRhs,
 };
 
 /// The conditions of every `.when(Cond)` guard, on a `transitions` arm, a `chooses` value or a
@@ -97,11 +97,11 @@ impl Named {
         for cond in cross {
             n.cross(model, cond);
         }
-        // `.same(col, ..)` compares a column of two rows; a key column is read off its owner.
+        // `.same(col, ..)`, `.below(col)` and `.above(col)` compare a column of two rows; a key column is read off its owner.
         let bodies = (applied_bodies(model).into_iter().map(|b| b.body))
             .chain(when_guards(model).filter_map(|ck| model.conditions[ck].body.as_ref()));
         for q in bodies.flat_map(|body| &body.quantifiers) {
-            for column in &q.same {
+            for PeerColumn { column, .. } in &q.peers {
                 if model.column_fk(q.related, column).is_none() {
                     n.typed(model, q.related, column);
                 }
@@ -246,17 +246,10 @@ impl Named {
     /// A column compared with or copied from another column: an Int var when it is Int- or
     /// Date-typed.
     fn typed(&mut self, model: &SemanticModel, ek: EntityKey, column: &str) {
-        let numeric = model.entities[ek].columns.iter().any(|c| {
-            c.name == column
-                && matches!(
-                    c.col_type,
-                    ColumnType::Int
-                        | ColumnType::Money
-                        | ColumnType::Decimal
-                        | ColumnType::Date
-                        | ColumnType::DateTime
-                )
-        });
+        let numeric = model.entities[ek]
+            .columns
+            .iter()
+            .any(|c| c.name == column && c.col_type.is_ordered());
         if numeric {
             self.number(ek, column);
         } else {

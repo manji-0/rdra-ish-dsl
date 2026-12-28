@@ -467,7 +467,7 @@ pub(crate) fn format_dtos(
     ];
     let mut rows: Vec<[String; 6]> = Vec::new();
     for (_, dto) in dtos {
-        if dto.fields.is_empty() {
+        if dto.fields.is_empty() && dto.lists.is_empty() {
             rows.push([
                 dto.id.clone(),
                 dto.label.clone(),
@@ -486,6 +486,16 @@ pub(crate) fn format_dtos(
                 col_type_s(model, &field.col_type),
                 bool_cell(!field.is_nullable),
                 field.sensitivity.map_or("", |s| s.as_str()).to_string(),
+            ]);
+        }
+        for list in &dto.lists {
+            rows.push([
+                dto.id.clone(),
+                dto.label.clone(),
+                list.name.clone(),
+                list.display(model),
+                bool_cell(!list.is_nullable),
+                String::new(),
             ]);
         }
     }

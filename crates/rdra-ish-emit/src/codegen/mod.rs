@@ -45,11 +45,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rdra_ish_core::lifecycle::{ActionOrigin, CheckRun};
 use rdra_ish_core::location::LocatedSpan;
-use rdra_ish_core::model::{ColumnType, Entity, EntityKey, Max, Min, ModelColumn, RefAction};
+use rdra_ish_core::model::{
+    ColumnType, DtoKey, DtoList, Entity, EntityKey, Max, Min, ModelColumn, RefAction,
+};
 use rdra_ish_core::SemanticModel;
 
 use ir::{
-    DomainModel, EnumDecl, EnumValue, Field, FieldType, IdDecl, Numbering, Obligation,
+    DomainModel, EnumDecl, EnumValue, Field, FieldType, IdDecl, ListDecl, Numbering, Obligation,
     ObligationSubject, RecordDecl, RecordKind, RowDecl, Scalar, SumDecl, UseCaseDecl, VariantDecl,
     UUID_LENGTH,
 };
@@ -868,6 +870,7 @@ pub fn build_for(
                     kind: RecordKind::Entity,
                     doc,
                     fields: fields.into_iter().map(Field::domain).collect(),
+                    lists: Vec::new(),
                     row,
                 });
             }
@@ -886,12 +889,15 @@ pub fn build_for(
             };
             fields.push(field(column, ty));
         }
+        let lists = (dto.lists.iter()).map(|list| list_decl(model, list));
+        let (fields, lists) = distinct_members(fields, lists.collect());
         domain.records.push(RecordDecl {
             name,
             id: dto.id.clone(),
             kind: RecordKind::Dto,
             doc: doc_of(&dto.label, dto.description.as_deref()),
-            fields: distinct(fields, |f| &mut f.pascal),
+            fields,
+            lists,
             row: None,
         });
     }
@@ -1318,6 +1324,38 @@ fn distinct<T>(mut items: Vec<T>, name: fn(&mut T) -> &mut String) -> Vec<T> {
         *name(item) = candidate;
     }
     items
+}
+
+/// `fields` and `lists` of one DTO, no two of a PascalCase name.
+fn distinct_members(
+    mut fields: Vec<Field>,
+    mut lists: Vec<ListDecl>,
+) -> (Vec<Field>, Vec<ListDecl>) {
+    let names: Vec<&mut String> = (fields.iter_mut().map(|f| &mut f.pascal))
+        .chain(lists.iter_mut().map(|l| &mut l.pascal))
+        .collect();
+    distinct(names, |name| name);
+    (fields, lists)
+}
+
+fn list_decl(model: &SemanticModel, list: &DtoList) -> ListDecl {
+    ListDecl {
+        wire: list.name.clone(),
+        pascal: type_ident(&list.name),
+        of: type_ident(&model.dtos[list.of].id),
+        nullable: list.is_nullable,
+        min: list.min,
+        max: list.max,
+        redacts: redacts(model, list.of),
+        doc: list.label.iter().cloned().collect(),
+    }
+}
+
+/// Whether a value of `dto` holds a marked field, in itself or in a DTO it holds.
+fn redacts(model: &SemanticModel, dto: DtoKey) -> bool {
+    let dto = &model.dtos[dto];
+    dto.fields.iter().any(|f| f.sensitivity.is_some())
+        || dto.lists.iter().any(|list| redacts(model, list.of))
 }
 
 fn enum_value(wire: &str, label: Option<String>) -> EnumValue {

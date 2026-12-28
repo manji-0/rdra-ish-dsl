@@ -1,0 +1,25 @@
+// Conditions with `.above(..)` over a decimal amount, on a created row and on an updated one.
+entity Listing "Listing" {
+  id: Int @pk
+}
+
+entity Bid "Bid" {
+  id: Int @pk
+  amount: Decimal(9, 2)
+  state: Enum(open, won) @default(open)
+}
+
+relate(Bid, Listing, N:1)
+usecase List "List"
+usecase PlaceBid "Bid"
+usecase Award "Award the highest"
+creates(List, Listing)
+creates(PlaceBid, Bid)
+chooses(PlaceBid, Bid.amount)
+condition Higher "no bid of the listing is as high"
+holds(Higher, Bid).none(Bid).same(listing_id).above(amount)
+applies_to(Higher, PlaceBid)
+transitions(Award, Bid.state, open -> won)
+condition Highest "one bid at most is higher"
+holds(Highest, Bid.state == open).at_most(1, Bid.state == open).same(listing_id).above(amount)
+applies_to(Highest, Award)

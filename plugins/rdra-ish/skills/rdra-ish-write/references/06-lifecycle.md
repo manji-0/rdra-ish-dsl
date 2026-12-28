@@ -77,6 +77,10 @@ nothing is `UnbindableCondition`.
   compare the other rows with the new one: `.none(Follow).same(follower_id, followee_id)` counts
   only other rows with the same values in these columns. `.has` and the counts take `.same` too.
   A `String` column in it is `UnsupportedComparison`.
+- To act on the first or the last of several rows, compare the others by order:
+  `holds(First, Entry.status == waiting).none(Entry.status == waiting).same(queue_id).below(ticket)`
+  lets `Call` take the lowest waiting ticket of its queue. `.above(amount)` is the other way round, for the
+  highest bid or the latest version.
 - An entity two hops away needs the path:
   `holds(SettlementSigned, Settlement.status == agreed).along(Claim, ClaimCase, Settlement)`.
   Without it the guard reads any row, and `check` warns `UnjoinedGuardRead`.
@@ -139,6 +143,9 @@ nothing is `UnbindableCondition`.
   has orders of one line only, and a rule that a second line breaks reads `ok`. Both `creates` go
   in the same use case, or it is `UnsupportedMany`. `updates(PlaceOrder, Product)` beside it updates
   the product of each line.
+- The total of those lines is `sets(PlaceOrder, Order.total == Order.total + OrderLine.amount)` with
+  `total: Int @default(0)`. A condition of the same use case can limit it from above
+  (`Order.total <= Customer.credit`); check a least total in the next use case.
 - `drives(UC, E.col op rhs, true|false)` makes a comparison a Bool when the model does not
   track the values. Prefer Int columns and `sets(UC, E.col == N)` when the quantity matters.
 

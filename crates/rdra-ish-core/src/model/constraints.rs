@@ -422,6 +422,43 @@ impl CountBound {
     }
 }
 
+/// How a counted row compares in a column with the body's own row of that entity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PeerCmp {
+    Same,
+    Below,
+    Above,
+}
+
+impl PeerCmp {
+    /// Every chain call that compares the counted row with the body's own.
+    pub const METHODS: &'static [&'static str] = &["same", "below", "above"];
+
+    pub fn of(method: &str) -> Option<Self> {
+        match method {
+            "same" => Some(PeerCmp::Same),
+            "below" => Some(PeerCmp::Below),
+            "above" => Some(PeerCmp::Above),
+            _ => None,
+        }
+    }
+
+    pub fn method(self) -> &'static str {
+        match self {
+            PeerCmp::Same => "same",
+            PeerCmp::Below => "below",
+            PeerCmp::Above => "above",
+        }
+    }
+}
+
+/// One column of a `.same(col, ..)`, `.below(col)` or `.above(col)`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PeerColumn {
+    pub cmp: PeerCmp,
+    pub column: String,
+}
+
 /// One `.has(...)` / `.none(...)` chain call: whether some, or no, row of `related` matches
 /// `conditions`. The rows are the ones linked to the entity the chain hangs off. No
 /// conditions (`.none(Related)`) asks whether any linked row exists.
@@ -432,9 +469,9 @@ pub struct RelatedQuantifier {
     pub conditions: Vec<CrossEntityCondition>,
     /// `.role(role)` after the call: the key a link to `related` follows where several could.
     pub by: Vec<String>,
-    /// `.same(col, ..)` after the call: the counted row holds the same values in these columns
-    /// of `related` as the row of `related` the body reads, and is another row.
-    pub same: Vec<String>,
+    /// `.same(col, ..)`, `.below(col)` and `.above(col)` after the call: how the counted row,
+    /// which is another row, compares in these columns with the row of `related` the body reads.
+    pub peers: Vec<PeerColumn>,
 
     /// Source site of the chain call.
     pub site: Option<crate::location::LocatedSpan>,

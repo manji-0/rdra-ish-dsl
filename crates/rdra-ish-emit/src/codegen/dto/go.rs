@@ -5,11 +5,13 @@
 
 use rdra_ish_core::model::{DtoOrder, Number, TextFormat};
 
-use super::super::api_ir::{ApiBoundaryModel, ApiDecl, DtoDecl, DtoField, Operand, Test};
+use super::super::api_ir::{
+    ApiBoundaryModel, ApiDecl, DtoDecl, DtoField, Operand, PathParam, Test,
+};
 use super::super::go::{block, doc, import_group, scalar, struct_decl, Line, COMPARE_DECIMALS};
-use super::super::ir::{FieldType, Scalar};
-use super::super::{one_line, string_literal as quoted, type_ident, CodegenError, Names};
-use super::{called, claim, not_spelled, out_of_range, refusal, validators, DtoBinding};
+use super::super::ir::{FieldType, ListDecl, Scalar};
+use super::super::{one_line, string_literal as quoted, type_ident, CodegenError, Lang, Names};
+use super::{called, claim, not_spelled, out_of_range, refusal, routes, validators, DtoBinding};
 
 /// The first Go release with `encoding/json/v2`.
 pub const GO_VERSION: (u32, u32) = (1, 27);
@@ -49,9 +51,17 @@ pub(super) fn print(
                 [f.field.pascal.clone()],
             )?;
         }
+        for list in &dto.lists {
+            claim(
+                &mut members,
+                &format!("field {}.{}", dto.id, list.wire),
+                [list.pascal.clone()],
+            )?;
+        }
         print_dto(dto, domain, &mut dtos);
     }
     let mut apis = String::new();
+    let mut paths = String::new();
     if !api.apis.is_empty() {
         apis.push_str(CONTRACT);
     }
@@ -69,6 +79,14 @@ pub(super) fn print(
         }
         claim(&mut names, &format!("api {}", op.id), taken)?;
         print_api(op, &mut apis);
+        if !op.path_params.is_empty() {
+            print_path_params(op, domain, &mut paths);
+        }
+    }
+    if !api.apis.is_empty() {
+        let taken = routes::names(Lang::Go).map(String::from);
+        claim(&mut names, "the routes of the APIs", taken)?;
+        paths.push_str(&routes::print(Lang::Go, &api.apis));
     }
     // The names of the domain package's own, with the prefix of this file's.
     let decimals = (COMPARE_DECIMALS.replace("compareDecimals", "rdraCompareDecimals"))
@@ -78,7 +96,7 @@ pub(super) fn print(
     let is_email = (super::super::go::is_email().replace("emailText", "rdraEmail"))
         .replace("isEmailText", "rdraIsEmail");
     all.push(("rdraIsEmail", &is_email));
-    let helpers = called(&all, &format!("{dtos}{apis}"));
+    let helpers = called(&all, &format!("{dtos}{apis}{paths}"));
 
     let mut out = header.to_string();
     out.push_str(&format!(
@@ -86,12 +104,18 @@ pub(super) fn print(
         binding.package
     ));
     // The operations name no package, and a comment or a path of the model may look as if.
-    let code: String = (helpers.lines().chain(dtos.lines()))
+    let code: String = (helpers.lines().chain(dtos.lines()).chain(paths.lines()))
         .filter(|line| !line.trim_start().starts_with("//"))
         .collect();
     let segments = api.apis.iter().any(|op| !op.path_params.is_empty());
-    let uses =
-        |package: &str| code.contains(&format!("{package}.")) || (package == "errors" && segments);
+    let uses = |package: &str| {
+        code.contains(&format!("{package}."))
+            || match package {
+                "errors" => segments,
+                "http" => !api.apis.is_empty(),
+                _ => false,
+            }
+    };
     let std: Vec<(&str, String)> = [
         ("cmp", "cmp"),
         ("encoding/json/jsontext", "jsontext"),
@@ -100,6 +124,7 @@ pub(super) fn print(
         ("fmt", "fmt"),
         ("log/slog", "slog"),
         ("math", "math"),
+        ("net/http", "http"),
         ("regexp", "regexp"),
         ("strconv", "strconv"),
         ("strings", "strings"),
@@ -141,6 +166,7 @@ pub(super) fn print(
     out.push_str(&helpers);
     out.push_str(&dtos);
     out.push_str(&apis);
+    out.push_str(&paths);
     Ok(out)
 }
 
@@ -161,8 +187,9 @@ type ApiContract struct {
 const HELPERS: &[(&str, &str)] = &[
     (
         "DtoError{",
-        r#"// DtoError is why a value from the wire is no value of a DTO: the field, empty for the whole
-// value, and a reason that never holds the value. errors.As finds the first of several.
+        r#"// DtoError is why a value from the wire is no value of a DTO: the field, such as note, or
+// lines[0].note for one of an item in a list, empty for the whole value, and a reason that never
+// holds the value. errors.As finds the first of several.
 type DtoError struct {
 	Field  string
 	Reason string
@@ -196,11 +223,117 @@ func rdraDecode(data []byte, wire any) error {
 	case errors.Is(err, json.ErrUnknownName) && errors.As(err, &semantic):
 		return &DtoError{Field: semantic.JSONPointer.LastToken(), Reason: "not a field"}
 	case errors.Is(err, jsontext.ErrDuplicateName) && errors.As(err, &syntactic):
-		return &DtoError{Field: syntactic.JSONPointer.LastToken(), Reason: "given twice"}
+		return &DtoError{Field: rdraPath(syntactic.JSONPointer), Reason: "given twice"}
 	case errors.As(err, &semantic):
 		return &DtoError{Field: semantic.JSONPointer.LastToken(), Reason: "a value of another JSON type"}
 	}
 	return &DtoError{Reason: "not JSON"}
+}
+
+"#,
+    ),
+    (
+        "rdraPath(",
+        r#"// rdraPath is the place in the JSON that p points at as a DtoError names it.
+func rdraPath(p jsontext.Pointer) string {
+	var path strings.Builder
+	for token := range p.Tokens() {
+		switch _, err := strconv.Atoi(token); {
+		case err == nil:
+			path.WriteString("[" + token + "]")
+		case path.Len() > 0:
+			path.WriteString("." + token)
+		default:
+			path.WriteString(token)
+		}
+	}
+	return path.String()
+}
+
+"#,
+    ),
+    (
+        "rdraList[",
+        r#"// rdraList reads the items of *wire, of which there have to be min to max. It adds to errs that
+// there is no list, that there are more or fewer items, or what is wrong with the first ten that
+// are none: a request can hold a million.
+func rdraList[T any, P interface {
+	*T
+	UnmarshalJSON([]byte) error
+}](errs *[]error, field string, wire *[]jsontext.Value, min, max int, reason string) []T {
+	if wire == nil {
+		*errs = append(*errs, &DtoError{Field: field, Reason: "missing"})
+		return nil
+	}
+	if len(*wire) < min || len(*wire) > max {
+		*errs = append(*errs, &DtoError{Field: field, Reason: reason})
+		return nil
+	}
+	items := make([]T, len(*wire))
+	faults := 0
+	for i, data := range *wire {
+		err := P(&items[i]).UnmarshalJSON(data)
+		if err == nil {
+			continue
+		}
+		each := []error{err}
+		if several, ok := err.(interface{ Unwrap() []error }); ok {
+			each = several.Unwrap()
+		}
+		for _, err := range each {
+			at := &DtoError{Field: fmt.Sprintf("%s[%d]", field, i), Reason: err.Error()}
+			if own, ok := err.(*DtoError); ok {
+				at.Reason = own.Reason
+				if own.Field != "" {
+					at.Field += "." + own.Field
+				}
+			}
+			*errs = append(*errs, at)
+		}
+		if faults++; faults == 10 {
+			break
+		}
+	}
+	return items
+}
+
+"#,
+    ),
+    (
+        "rdraOptionalList[",
+        r#"// rdraOptionalList is rdraList for a field that can be left out or null: nil then.
+func rdraOptionalList[T any, P interface {
+	*T
+	UnmarshalJSON([]byte) error
+}](errs *[]error, field string, wire *[]jsontext.Value, min, max int, reason string) *[]T {
+	if wire == nil {
+		return nil
+	}
+	return new(rdraList[T, P](errs, field, wire, min, max, reason))
+}
+
+"#,
+    ),
+    (
+        "rdraWires(",
+        r#"// rdraWires is what to write as JSON for items: [] for none, a nil slice too.
+func rdraWires[T interface{ Wire() W }, W any](items []T) []W {
+	wires := make([]W, len(items))
+	for i, item := range items {
+		wires[i] = item.Wire()
+	}
+	return wires
+}
+
+"#,
+    ),
+    (
+        "rdraOptionalWires(",
+        r#"func rdraOptionalWires[T interface{ Wire() W }, W any](items *[]T) *[]W {
+	if items == nil {
+		return nil
+	}
+	return new(rdraWires(*items))
 }
 
 "#,
@@ -282,6 +415,31 @@ func rdraSegment(errs *[]error, name, text string) string {
 		*errs = append(*errs, &DtoError{Field: name, Reason: "holds a NUL character"})
 	}
 	return text
+}
+
+"#,
+    ),
+    (
+        "rdraUnicode",
+        r#"// rdraUnicode takes text of a path, which a %ff can leave none.
+func rdraUnicode(text string) (string, error) {
+	if !utf8.ValidString(text) {
+		return "", &DtoError{Reason: "not Unicode text"}
+	}
+	return text, nil
+}
+
+"#,
+    ),
+    (
+        "rdraNumber",
+        r#"// rdraNumber takes the text of an integer in the one way a path spells it.
+func rdraNumber(text string) (jsontext.Value, error) {
+	value, err := strconv.ParseInt(text, 10, 64)
+	if err != nil || strconv.FormatInt(value, 10) != text {
+		return nil, errors.New("not an integer")
+	}
+	return jsontext.Value(text), nil
 }
 
 "#,
@@ -524,8 +682,8 @@ fn wire_type(f: &DtoField) -> &'static str {
     }
 }
 
-/// The expression that makes a field of the DTO from the one of `wire`.
-fn read(f: &DtoField, domain: &str) -> String {
+/// The function that makes a field of the DTO, null aside, from the one of `wire`.
+fn parse(f: &DtoField, domain: &str) -> String {
     let most = || match f.detail.length {
         Some(max) => max.to_string(),
         None => "math.MaxInt".to_string(),
@@ -586,6 +744,12 @@ fn read(f: &DtoField, domain: &str) -> String {
     if f.marked() {
         read = format!("rdraMarked({read})");
     }
+    read
+}
+
+/// The expression that makes a field of the DTO from the one of `wire`.
+fn read(f: &DtoField, domain: &str) -> String {
+    let read = parse(f, domain);
     let how = if f.field.nullable {
         "rdraOptional"
     } else {
@@ -686,8 +850,41 @@ fn keyed(lines: &[Line]) -> String {
     out + &nested(&lines[start..])
 }
 
+/// `[]OrderLineRequest`, whose item has the name of the list's DTO with `suffix`.
+fn list_type(list: &ListDecl, suffix: &str) -> String {
+    let pointer = if list.nullable { "*" } else { "" };
+    format!("{pointer}[]{}{suffix}", list.of)
+}
+
+fn read_list(list: &ListDecl) -> String {
+    format!(
+        "{}[{}](&errs, {}, wire.{}, {}, {}, {})",
+        if list.nullable {
+            "rdraOptionalList"
+        } else {
+            "rdraList"
+        },
+        list.of,
+        quoted(&list.wire),
+        list.pascal,
+        list.min.unwrap_or(0),
+        list.max
+            .map_or("math.MaxInt".to_string(), |n| n.to_string()),
+        quoted(&list.wrong_size())
+    )
+}
+
 fn print_dto(dto: &DtoDecl, domain: &str, out: &mut String) {
     let n = &dto.name;
+    // The list fields of a struct, each of the type `ty` gives.
+    let lists = |ty: &dyn Fn(&ListDecl) -> String| -> Vec<Line> {
+        (dto.lists.iter())
+            .map(|l| {
+                let tag = format!("`json:{}`", quoted(&l.wire));
+                Line::Cells(vec![l.pascal.clone(), ty(l), tag])
+            })
+            .collect()
+    };
     out.push_str(&doc(
         n,
         &[
@@ -711,27 +908,31 @@ fn print_dto(dto: &DtoDecl, domain: &str, out: &mut String) {
             tag(f),
         ]));
     }
+    for list in &dto.lists {
+        fields.extend(list.doc.iter().map(|d| Line::Comment(one_line(d))));
+        let tag = format!("`json:{}`", quoted(&list.wire));
+        let cells = vec![list.pascal.clone(), list_type(list, ""), tag];
+        fields.push(Line::Cells(cells));
+    }
     out.push_str(&struct_decl(n, &fields));
 
-    let assigned = |value: &dyn Fn(&DtoField) -> String| -> Vec<Line> {
+    let assigned = |value: &dyn Fn(&DtoField) -> String, list: &dyn Fn(&ListDecl) -> String| {
+        let member =
+            |name: &str, value: String| Line::Cells(vec![format!("{name}:"), format!("{value},")]);
         (dto.fields.iter())
-            .map(|f| {
-                Line::Cells(vec![
-                    format!("{}:", f.field.pascal),
-                    format!("{},", value(f)),
-                ])
-            })
-            .collect()
+            .map(|f| member(&f.field.pascal, value(f)))
+            .chain(dto.lists.iter().map(|l| member(&l.pascal, list(l))))
+            .collect::<Vec<Line>>()
     };
     let intro = format!(
         "// UnmarshalJSON reads v, or leaves it as it is and says what is wrong in a *DtoError, one for each\n// field when the JSON has the DTO's shape.\nfunc (v *{n}) UnmarshalJSON(data []byte) error {{\n"
     );
-    if dto.fields.is_empty() {
+    if dto.is_empty() {
         out.push_str(&format!(
             "{intro}\treturn rdraDecode(data, &struct{{}}{{}})\n}}\n\n"
         ));
     } else {
-        let wire: Vec<Line> = (dto.fields.iter())
+        let mut wire: Vec<Line> = (dto.fields.iter())
             .map(|f| {
                 Line::Cells(vec![
                     f.field.pascal.clone(),
@@ -740,6 +941,7 @@ fn print_dto(dto: &DtoDecl, domain: &str, out: &mut String) {
                 ])
             })
             .collect();
+        wire.extend(lists(&|_| "*[]jsontext.Value".to_string()));
         let mut checks: String = (dto.checks.iter())
             .map(|c| {
                 format!(
@@ -764,11 +966,11 @@ fn print_dto(dto: &DtoDecl, domain: &str, out: &mut String) {
         out.push_str(&format!(
             "{intro}\tvar wire struct {{\n{}\t}}\n\tif err := rdraDecode(data, &wire); err != nil {{\n\t\treturn err\n\t}}\n\tvar errs []error\n\tread := {n}{{\n{}\t}}\n\tif len(errs) > 0 {{\n\t\treturn errors.Join(errs...)\n\t}}\n{checks}{validated}\t*v = read\n\treturn nil\n}}\n\n",
             nested(&wire),
-            keyed(&assigned(&|f| read(f, domain)))
+            keyed(&assigned(&|f| read(f, domain), &read_list))
         ));
     }
 
-    let marked = dto.fields.iter().any(DtoField::marked);
+    let marked = dto.redacts();
     let wire = format!("{n}Wire");
     out.push_str(&format!(
         "// {wire} is {n} as JSON holds it{}.\n",
@@ -778,7 +980,7 @@ fn print_dto(dto: &DtoDecl, domain: &str, out: &mut String) {
             ""
         }
     ));
-    let types: Vec<Line> = (dto.fields.iter())
+    let mut types: Vec<Line> = (dto.fields.iter())
         .map(|f| {
             Line::Cells(vec![
                 f.field.pascal.clone(),
@@ -787,18 +989,23 @@ fn print_dto(dto: &DtoDecl, domain: &str, out: &mut String) {
             ])
         })
         .collect();
+    types.extend(lists(&|l| list_type(l, "Wire")));
     out.push_str(&struct_decl(&wire, &types));
     out.push_str(&format!(
         "// Wire is what to write as JSON. It checks nothing.\nfunc (v {n}) Wire() {wire} {{\n\treturn {wire}{{"
     ));
-    if !dto.fields.is_empty() {
-        let values = assigned(&|f| {
+    if !dto.is_empty() {
+        let value = |f: &DtoField| {
             let at = format!("v.{}", f.field.pascal);
             match (f.marked(), f.field.nullable) {
                 (false, _) => at,
                 (true, false) => format!("{at}.Expose()"),
                 (true, true) => format!("rdraExposed({at})"),
             }
+        };
+        let values = assigned(&value, &|l| match l.nullable {
+            false => format!("rdraWires(v.{})", l.pascal),
+            true => format!("rdraOptionalWires(v.{})", l.pascal),
         });
         out.push_str(&format!("\n{}\t", keyed(&values)));
     }
@@ -817,7 +1024,9 @@ fn tag(f: &DtoField) -> String {
 /// `bare`: fmt prints the address in a pointer, and `slog` would log the JSON.
 fn print_log_methods(dto: &DtoDecl, ty: &str, bare: bool, out: &mut String) {
     let shown: Vec<String> = (dto.fields.iter())
-        .map(|f| format!("{}:%v", f.field.pascal))
+        .map(|f| &f.field.pascal)
+        .chain(dto.lists.iter().map(|l| &l.pascal))
+        .map(|name| format!("{name}:%v"))
         .collect();
     let args: String = (dto.fields.iter())
         .map(|f| {
@@ -829,6 +1038,10 @@ fn print_log_methods(dto: &DtoDecl, ty: &str, bare: bool, out: &mut String) {
                 (true, true) => format!(", rdraHidden({at})"),
             }
         })
+        .chain(dto.lists.iter().map(|l| match l.nullable {
+            false => format!(", v.{}", l.pascal),
+            true => format!(", rdraPointed(v.{})", l.pascal),
+        }))
         .collect();
     out.push_str(&format!(
         "// Format prints v with the values of its marked fields as [REDACTED].\nfunc (v {ty}) Format(f fmt.State, _ rune) {{\n\t_, _ = fmt.Fprintf(f, {}{args})\n}}\n\n// LogValue is what log/slog logs: the text Format prints.\nfunc (v {ty}) LogValue() slog.Value {{\n\treturn slog.StringValue(fmt.Sprint(v))\n}}\n\n",
@@ -885,41 +1098,6 @@ fn print_api(op: &ApiDecl, out: &mut String) {
         block(&set)
     ));
 
-    if !op.path_params.is_empty() {
-        let name = format!("{n}PathParams");
-        let mut fields: Vec<(String, &str)> = Vec::new();
-        for p in &op.path_params {
-            let plain: String = (p.chars())
-                .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-                .collect();
-            let mut field = type_ident(&plain);
-            while fields.iter().any(|(taken, _)| *taken == field) {
-                field.push('_');
-            }
-            fields.push((field, p));
-        }
-        out.push_str(&format!(
-            "// {name} holds the parameters in the path of {}.\n",
-            op.id
-        ));
-        let types: Vec<Line> = (fields.iter())
-            .map(|(field, _)| Line::Cells(vec![field.clone(), "string".to_string()]))
-            .collect();
-        out.push_str(&struct_decl(&name, &types));
-        let values: Vec<Line> = (fields.iter())
-            .map(|(field, p)| {
-                Line::Cells(vec![
-                    format!("{field}:"),
-                    format!("rdraSegment(&errs, {0}, value({0})),", quoted(p)),
-                ])
-            })
-            .collect();
-        out.push_str(&format!(
-            "// Read{name} reads them with value, such as the PathValue of an *http.Request.\nfunc Read{name}(value func(name string) string) ({name}, error) {{\n\tvar errs []error\n\tread := {name}{{\n{}\t}}\n\tif len(errs) > 0 {{\n\t\treturn {name}{{}}, errors.Join(errs...)\n\t}}\n\treturn read, nil\n}}\n\n",
-            keyed(&values)
-        ));
-    }
-
     for (name, dtos) in alternatives(op) {
         if dtos.len() < 2 {
             continue;
@@ -941,4 +1119,55 @@ fn print_api(op: &ApiDecl, out: &mut String) {
             quoted(&format!("not one of {}", dtos.join(", ")))
         ));
     }
+}
+
+/// `<Api>PathParams`, each segment of the type its text has to spell, and what reads it.
+fn print_path_params(op: &ApiDecl, domain: &str, out: &mut String) {
+    let name = format!("{}PathParams", op.name);
+    let mut fields: Vec<(String, &PathParam)> = Vec::new();
+    for p in &op.path_params {
+        let plain: String = (p.name.chars())
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect();
+        let mut field = type_ident(&plain);
+        while fields.iter().any(|(taken, _)| *taken == field) {
+            field.push('_');
+        }
+        fields.push((field, p));
+    }
+    out.push_str(&format!(
+        "// {name} holds the parameters in the path of {}.\n",
+        op.id
+    ));
+    let types: Vec<Line> = (fields.iter())
+        .map(|(field, p)| {
+            let ty = (p.typed.as_ref()).map_or("string".to_string(), |f| bare_type(f, domain));
+            Line::Cells(vec![field.clone(), ty])
+        })
+        .collect();
+    out.push_str(&struct_decl(&name, &types));
+    let values: Vec<Line> = (fields.iter())
+            .map(|(field, p)| {
+                let name = quoted(&p.name);
+                let read = match &p.typed {
+                    None => format!("rdraSegment(&errs, {name}, value({name})),"),
+                    Some(f) => {
+                        let text = match f.wire {
+                            Scalar::Int => "rdraNumber",
+                            _ => "rdraUnicode",
+                        };
+                        format!(
+                            "rdraRequired(&errs, {name}, new(value({name})), rdraThen({text}, {}), {}),",
+                            parse(f, domain),
+                            quoted(&PathParam::refusal(f))
+                        )
+                    }
+                };
+                Line::Cells(vec![format!("{field}:"), read])
+            })
+            .collect();
+    out.push_str(&format!(
+            "// Read{name} reads them with value, such as the PathValue of an *http.Request.\nfunc Read{name}(value func(name string) string) ({name}, error) {{\n\tvar errs []error\n\tread := {name}{{\n{}\t}}\n\tif len(errs) > 0 {{\n\t\treturn {name}{{}}, errors.Join(errs...)\n\t}}\n\treturn read, nil\n}}\n\n",
+            keyed(&values)
+        ));
 }

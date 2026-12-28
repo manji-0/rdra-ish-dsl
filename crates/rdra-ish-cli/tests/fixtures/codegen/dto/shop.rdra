@@ -37,6 +37,7 @@ permission OrderWrite "Order write"
 api CreateOrder "Create order" method POST path "/tenants/{tenant-id}/orders/{id}" idempotency idempotent mode sync auth bearer
 api CancelOrder "Cancel: see fmt.Sprint and domain.Order" method DELETE path "/strings.json/{id}"
 api Ping "Ping"
+api OpenOrders "Before CancelOrder, which would take its calls" method DELETE path "/strings.json/open"
 api Dto "Named as the file is" method GET path "/dto"
 requires_permission(CreateOrder, OrderWrite)
 dto CreateOrderRequest "Create order request: domain.Money and strings.Cut" {
@@ -167,3 +168,32 @@ request(CreateOrder, CreateOrderRequest)
 response(CreateOrder, OrderResponse)
 response(CreateOrder, AcceptedResponse)
 error_response(CreateOrder, Names)
+// Segments of a path, each of a type of its own.
+api Typed "Typed path" method GET path "/{code}/{status}/{day}/{tier}/{amount}/{size}/{type}"
+maps_field(Typed.code, Badge.code)
+maps_field(Typed.status, Order.status)
+maps_field(Typed.day, Holiday.day)
+maps_field(Typed.tier, Tier.id)
+maps_field(Typed.amount, Price.amount)
+maps_field(Typed.size, Badge.level)
+maps_field(CreateOrder.id, Order.id)
+// Lists of other DTOs: of each size, one inside another, left out, and of items with marks.
+dto OrderLineRequest "Order line" {
+  product_id: Int
+  qty: Int @range(1..99) @label("How many")
+  options: List(LineOption, 2) @null
+}
+dto LineOption "Line option" {
+  name: String(8)
+  gift_message: String(20) @null @personal
+}
+dto OrderLinesRequest "Order with lines" {
+  lines: List(OrderLineRequest, 1..3) @label("What is ordered")
+  coupon: String(8) @null
+  camelLines: List(LineOption, 1..*) @null
+}
+dto Bag "Only a list" {
+  items: List(LineOption)
+}
+request(Dto, OrderLinesRequest)
+response(Dto, Bag)

@@ -166,3 +166,163 @@ chooses(Place, Line.kind)
         assert!(why.contains(says), "{why}");
     }
 }
+
+/// Each line adds its amount to the total of the order the call creates, within the credit of
+/// the order's customer.
+const TOTAL: &str = r#"
+entity Customer "C" { id: Int @pk  credit: Int @default(0) }
+entity Order "O" { id: Int @pk  status: Enum(open, paid) @default(open)  total: Int @default(1) }
+entity Line "L" { id: Int @pk  amount: Int }
+relate(Order, Customer, N:1)
+relate(Line, Order, N:1)
+usecase Join "join"
+usecase Place "place"
+usecase Pay "pay"
+creates(Join, Customer)
+chooses(Join, Customer.credit)
+creates(Place, Order)
+creates(Place, Line).many()
+chooses(Place, Line.amount)
+sets(Place, Order.total == Order.total + Line.amount)
+transitions(Pay, Order.status, open -> paid)
+"#;
+
+fn total_model(lines: &str) -> TransitionSystem {
+    let model = model_from(&format!("{TOTAL}{lines}"));
+    let built = TransitionSystem::build(&model, Bounds::VERIFY, &Scope::ALL);
+    assert!(built.diags.is_empty(), "{:?}", built.diags);
+    built.ts
+}
+
+#[test]
+fn each_row_adds_to_a_total_of_the_created_parent() {
+    let ts = total_model("");
+    let more = (ts.actions.iter())
+        .find(|a| a.name == "Place_more_Line")
+        .expect("the added step");
+    assert!(more.guards.iter().any(|g| g.sum().is_some()));
+    let broken = |rule: &str| {
+        let model = model_from(&format!("{TOTAL}{rule}\n"));
+        let names = findings(&model);
+        names.iter().any(|n| n.contains("Forbidden_"))
+    };
+    // The default counts, so no order holds less, and a line of 1 beside a total of 5 has another.
+    assert!(!broken("forbidden(Order, total == 0)"));
+    assert!(broken(
+        "forbidden(Order, Line, Order.total == 5, Line.amount == 1).along(Line, Order)"
+    ));
+}
+
+/// What a line adds may be on another row it has a key to, as the price of its product. A value
+/// of the order or of its customer is added once, however many lines come.
+#[test]
+fn a_row_adds_a_value_of_its_other_parent() {
+    let found = |amount: &str, rule: &str| {
+        findings(&model_from(&format!(
+            r#"
+entity Customer "C" {{ id: Int @pk  fee: Int @default(1) }}
+entity Product "P" {{ id: Int @pk  price: Int @default(1) }}
+entity Order "O" {{ id: Int @pk  own: Int @default(1)  total: Int @default(0) }}
+entity Line "L" {{ id: Int @pk }}
+relate(Order, Customer, N:1)
+relate(Line, Order, N:1)
+relate(Line, Product, N:1)
+usecase Place "place"
+usecase Join "join"
+usecase Stock "stock"
+creates(Join, Customer)
+creates(Stock, Product)
+creates(Place, Order)
+creates(Place, Line).many()
+sets(Place, Order.total == Order.total + {amount})
+{rule}
+"#
+        )))
+    };
+    let broken = |amount: &str, rule: &str| {
+        let names = found(amount, rule);
+        assert!(
+            !names.iter().any(|n| n.contains("Unsupported")),
+            "{names:?}"
+        );
+        names
+            .iter()
+            .any(|n| n.contains("Forbidden_") || n.contains("Quantifier_"))
+    };
+    let two = "forbidden(Order, total == 2)";
+    assert!(broken("Product.price", two));
+    // A limit of the total is checked with each line's price in it.
+    let limited =
+        "condition Cap \"c\"\nholds(Cap, Order.total <= Order.own)\napplies_to(Cap, Place)";
+    assert!(!broken("Product.price", &format!("{limited}\n{two}")));
+    // Two lines come, and the total holds the value once.
+    let both = "invariant(Order).at_most(1, Line)";
+    for once in ["Customer.fee", "Order.own"] {
+        assert!(!broken(once, two), "{once}");
+        assert!(broken(once, both), "{once}");
+        let by_customer =
+            "condition Cap \"c\"\nholds(Cap, Order.total <= Customer.fee)\napplies_to(Cap, Place)";
+        assert!(broken(once, &format!("{by_customer}\n{both}")), "{once}");
+    }
+}
+
+/// The limit is on the customer of the order, whom the line has no key to: the added step
+/// binds the order's own.
+#[test]
+fn a_limit_of_the_total_holds_after_every_row() {
+    let within = "condition Within \"w\"\nholds(Within, Order.total <= Customer.credit)\n\
+                  applies_to(Within, Place)\n";
+    let rule = "forbidden(Order, Customer, Order.total > Customer.credit).along(Order, Customer)\n";
+    let found = |lines: &str| findings(&model_from(&format!("{TOTAL}{lines}")));
+    let names = found(&format!("{within}{rule}"));
+    assert!(!names.iter().any(|n| n.contains("Forbidden_")), "{names:?}");
+    let names = found(rule);
+    assert!(names.iter().any(|n| n.contains("Forbidden_")), "{names:?}");
+}
+
+/// A step that reads the total runs after the call: what it copies stays what the order holds.
+#[test]
+fn a_step_that_reads_the_total_runs_after_the_call() {
+    let bill = r#"
+entity Invoice "I" { id: Int @pk  total: Int }
+relate(Invoice, Order, N:1)
+usecase Bill "bill"
+creates(Bill, Invoice)
+sets(Bill, Invoice.total == Order.total)
+forbidden(Invoice, Order, Invoice.total != Order.total).along(Invoice, Order)
+"#;
+    let names = findings(&model_from(&format!("{TOTAL}{bill}")));
+    assert!(!names.iter().any(|n| n.contains("Forbidden_")), "{names:?}");
+}
+
+/// The steps check a condition after each row and the call after the last. The two agree only
+/// on an upper limit of what the rows add to.
+#[test]
+fn a_condition_that_needs_the_last_total_is_refused() {
+    let why = |cond: &str| {
+        let lines = format!("condition C \"c\"\nholds(C, {cond})\napplies_to(C, Place)\n");
+        let model = model_from(&format!("{TOTAL}{lines}"));
+        let built = TransitionSystem::build(&model, Bounds::VERIFY, &Scope::ALL);
+        built.diags.into_iter().find_map(|x| match x.diag {
+            StateDiag::UnsupportedMany { why, .. } => Some(why),
+            _ => None,
+        })
+    };
+    for cond in [
+        "Order.total >= 3",
+        "Order.total == 3",
+        "Order.total != 3",
+        "Order.total <= Line.amount",
+        "Order.total >= Customer.credit",
+    ] {
+        let why = why(cond).unwrap_or_else(|| panic!("no refusal: {cond}"));
+        assert!(why.contains("only an upper limit"), "{cond}: {why}");
+    }
+    for cond in [
+        "Order.total <= 4",
+        "Order.total < Customer.credit",
+        "Line.amount >= 1",
+    ] {
+        assert_eq!(why(cond), None, "{cond}");
+    }
+}

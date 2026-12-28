@@ -959,6 +959,12 @@ fn a_finder_leaves_out_the_rows_no_condition_can_depend_on() {
     );
     let both_states = format!("{by_room} AND \"status\" IN ('active', 'expired')");
     assert_eq!(of(&both, "hold_by_room_id"), both_states);
+    // The lookups below each row of a list: a token that is gone counts nowhere, and one below a
+    // grant that is gone does.
+    let below = include_str!("../../../rdra-ish-cli/tests/fixtures/codegen/lookups.rdra");
+    let live = |name: &str| of(below, name).contains("\"status\" = 'live'");
+    assert!(live("token_by_grant_id") && live("token_by_grant_id_many"));
+    assert!(!live("grant_by_session_id") && !live("grant_by_session_id_many"));
 }
 
 /// Under `Wire::Text`, every parameter and result column of the store queries crosses the driver

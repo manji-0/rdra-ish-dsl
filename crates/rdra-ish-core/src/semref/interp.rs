@@ -2222,8 +2222,8 @@ impl Reader<'_> {
         if !q.by.is_empty() {
             return out("a quantifier with .role");
         }
-        if !q.same.is_empty() {
-            return out("a quantifier with .same");
+        if !q.peers.is_empty() {
+            return out("a quantifier with .same, .below or .above");
         }
         let r = self.ent_of[&q.related];
         let down = ents[r].keys.iter().position(|k| k.parent == x);

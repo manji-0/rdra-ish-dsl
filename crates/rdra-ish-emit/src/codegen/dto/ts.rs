@@ -6,14 +6,14 @@
 use rdra_ish_core::model::{DtoOrder, TextFormat};
 
 use super::super::api_ir::{ApiBoundaryModel, ApiDecl, DtoDecl, DtoField, Operand, Test};
-use super::super::ir::{FieldType, Scalar};
+use super::super::ir::{FieldType, ListDecl, Scalar};
 use super::super::string_literal as quoted;
 use super::super::ts::{
     doc, property as plain_property, COMPARE_DATE_TIMES, COMPARE_DECIMALS, IS_EMAIL,
 };
-use super::super::{CodegenError, Names};
+use super::super::{CodegenError, Lang, Names};
 use super::{
-    called, claim, not_spelled, out_of_range, refusal, validators, wrong_length, DtoBinding,
+    called, claim, not_spelled, out_of_range, refusal, routes, validators, wrong_length, DtoBinding,
 };
 
 pub(super) fn print(
@@ -44,6 +44,11 @@ pub(super) fn print(
         claim(&mut names, &format!("api {}", op.id), taken)?;
         print_api(op, &mut body);
     }
+    if !api.apis.is_empty() {
+        let taken = routes::names(Lang::TypeScript).map(String::from);
+        claim(&mut names, "the routes of the APIs", taken)?;
+        body.push_str(&routes::print(Lang::TypeScript, &api.apis));
+    }
 
     let mut out = header.to_string();
     out.push_str(&format!(
@@ -62,8 +67,11 @@ pub(super) fn print(
     Ok(out)
 }
 
-const INTERFACE: &str = r#"/** Why a value from the wire is no value of a DTO: the field, and a reason that never holds the value. */
-export type DtoIssue = Readonly<{ message: string; path: readonly string[] }>;
+const INTERFACE: &str = r#"/**
+ * Why a value from the wire is no value of a DTO: the field, and a reason that never holds the value. The path of a
+ * field in a list has the place of its item: `["lines", 0, "note"]`.
+ */
+export type DtoIssue = Readonly<{ message: string; path: readonly (string | number)[] }>;
 
 /**
  * What reads a `T` from its JSON value `Wire`: with `parse` or `parseJson`, or through any framework that takes
@@ -123,7 +131,7 @@ type $Object = Readonly<{ fields: globalThis.ReadonlyMap<string, unknown>; issue
     ),
     (
         "$json(",
-        r#"/** The value of a JSON text whose object gives no field twice. */
+        r#"/** The value of a JSON text in which no object gives a field twice. */
 function $json(text: string): domain.Result<unknown, readonly DtoIssue[]> {
   let value: unknown;
   try {
@@ -135,16 +143,14 @@ function $json(text: string): domain.Result<unknown, readonly DtoIssue[]> {
   if (typeof text !== "string") {
     return { ok: false, error: [{ message: "not a string", path: [] }] };
   }
-  if (globalThis.Array.isArray(value)) {
-    return { ok: true, value };
-  }
-  const seen = new globalThis.Set<string>();
-  let depth = 0;
+  // The objects and lists that are open, each with the names it has had and where in it the text is.
+  const open: { names: globalThis.Set<string> | null; at: string | number }[] = [];
   let name = false;
   // The text is JSON, so a string after a brace or a comma of its object is a name. No regular
   // expression: one overflows the stack on a string of some megabytes.
   for (let i = 0; i < text.length; i++) {
     const char = text[i];
+    const inside = open[open.length - 1];
     if (char === '"') {
       const start = i;
       for (i++; text[i] !== '"'; i++) {
@@ -152,17 +158,22 @@ function $json(text: string): domain.Result<unknown, readonly DtoIssue[]> {
           i++;
         }
       }
-      if (name && depth === 1) {
+      if (name && inside?.names) {
         const field = globalThis.String(globalThis.JSON.parse(text.slice(start, i + 1)));
-        if (seen.has(field)) {
-          return { ok: false, error: [{ message: "given twice", path: [field] }] };
+        inside.at = field;
+        if (inside.names.has(field)) {
+          return { ok: false, error: [{ message: "given twice", path: open.map((outer) => outer.at) }] };
         }
-        seen.add(field);
+        inside.names.add(field);
       }
-    } else if (char === "{" || char === "[") {
-      depth++;
+    } else if (char === "{") {
+      open.push({ names: new globalThis.Set(), at: "" });
+    } else if (char === "[") {
+      open.push({ names: null, at: 0 });
     } else if (char === "}" || char === "]") {
-      depth--;
+      open.pop();
+    } else if (char === "," && typeof inside?.at === "number") {
+      inside.at++;
     }
     if (char === "{" || char === "," || char === ":") {
       name = char !== ":";
@@ -222,6 +233,63 @@ function $object(value: unknown, names: readonly string[]): domain.Result<$Objec
     object.issues.push({ message: object.fields.has(name) ? parsed.error.reason : "missing", path: [name] });
   }
   return parsed;
+}
+
+"#,
+    ),
+    (
+        "$list(",
+        r#"/**
+ * A field that holds `min` to `max` items, each of which `item` reads. An issue names an item by its place, and only the
+ * first ten that are none have any.
+ */
+function $list<T, Wire>(
+  object: $Object,
+  name: string,
+  item: DtoSchema<T, Wire>,
+  min: number,
+  max: number,
+  reason: string,
+): domain.Result<readonly T[], domain.InvalidValue> {
+  const value = object.fields.get(name);
+  const wires: readonly unknown[] | null = globalThis.Array.isArray(value) ? value : null;
+  if (wires === null || wires.length < min || wires.length > max) {
+    const message = !object.fields.has(name) ? "missing" : wires === null ? "not a list" : reason;
+    object.issues.push({ message, path: [name] });
+    return $refused("List", message);
+  }
+  const items: T[] = [];
+  let faults = 0;
+  for (const [i, wire] of wires.entries()) {
+    const parsed = item.parse(wire);
+    if (parsed.ok) {
+      items.push(parsed.value);
+      continue;
+    }
+    object.issues.push(...parsed.error.map((issue) => ({ message: issue.message, path: [name, i, ...issue.path] })));
+    if (++faults === 10) {
+      break;
+    }
+  }
+  return faults === 0 ? { ok: true, value: items } : $refused("List", reason);
+}
+
+"#,
+    ),
+    (
+        "$optionalList(",
+        r#"/** `$list`, or null for a field left out or null. */
+function $optionalList<T, Wire>(
+  object: $Object,
+  name: string,
+  item: DtoSchema<T, Wire>,
+  min: number,
+  max: number,
+  reason: string,
+): domain.Result<readonly T[] | null, domain.InvalidValue> {
+  return (object.fields.get(name) ?? null) === null
+    ? { ok: true, value: null }
+    : $list(object, name, item, min, max, reason);
 }
 
 "#,
@@ -373,6 +441,16 @@ function $digits(value: number | null): string | null {
         r#"/** Whether `value` is null. It narrows no type, so a check that never holds compiles as well. */
 function $null(value: unknown): boolean {
   return value === null;
+}
+
+"#,
+    ),
+    (
+        "$ofDigits(",
+        r#"/** `read`, for the text of an integer, as a path holds one. */
+function $ofDigits<T>(read: $Read<T>): $Read<T> {
+  return (value) =>
+    read(typeof value === "string" && /^(0|-?[1-9][0-9]*)$/.test(value) ? globalThis.Number(value) : value);
 }
 
 "#,
@@ -538,6 +616,34 @@ fn types(f: &DtoField) -> (String, String) {
     (format!("{ty}{null}"), format!("{wire}{null}"))
 }
 
+/// The type of a list of the DTO, and of its JSON value.
+fn list_types(list: &ListDecl) -> (String, String) {
+    let null = if list.nullable { " | null" } else { "" };
+    let of = |suffix: &str| format!("readonly {}{suffix}[]{null}", list.of);
+    (of(""), of("Wire"))
+}
+
+fn read_list(list: &ListDecl) -> String {
+    format!(
+        "{}(object.value, {}, {}, {}, {}, {})",
+        if list.nullable {
+            "$optionalList"
+        } else {
+            "$list"
+        },
+        quoted(&list.wire),
+        list.of,
+        list.min.unwrap_or(0),
+        (list.max).map_or("globalThis.Infinity".to_string(), |n| n.to_string()),
+        quoted(&list.wrong_size())
+    )
+}
+
+/// What reads the field `name` of `object`, by `read`.
+fn read_field(name: &str, read: &str) -> String {
+    format!("$field(object.value, {}, {read})", quoted(name))
+}
+
 /// `(value) => { .. }`, which parses an object of `fields`: each its name and what reads it.
 /// The value has to meet `checks` as well: the field of each, why it refuses, and the condition it
 /// refuses on.
@@ -553,11 +659,8 @@ fn parser(
         "(value) => {{\n    const object = $object(value, [{}]);\n    if (!object.ok) {{\n      return object;\n    }}\n",
         names.join(", ")
     ));
-    for (i, (name, read)) in fields.iter().enumerate() {
-        out.push_str(&format!(
-            "    const ${i} = $field(object.value, {}, {read});\n",
-            quoted(name)
-        ));
+    for (i, (_, read)) in fields.iter().enumerate() {
+        out.push_str(&format!("    const ${i} = {read};\n"));
     }
     let refused: String = (0..fields.len()).map(|i| format!(" || !${i}.ok")).collect();
     let values: Vec<String> = fields
@@ -597,6 +700,17 @@ fn object_literal(members: &[String]) -> String {
     }
 }
 
+/// The key of a field in an object, and the field of `value`.
+fn member(name: &str) -> (String, String) {
+    let key = property(name);
+    let at = match key.chars().next() {
+        Some('"') => format!("value[{key}]"),
+        Some('[') => format!("value{key}"),
+        _ => format!("value.{key}"),
+    };
+    (key, at)
+}
+
 fn print_dto(dto: &DtoDecl, out: &mut String) {
     let n = &dto.name;
     let mut lines = dto.doc.clone();
@@ -607,9 +721,17 @@ fn print_dto(dto: &DtoDecl, out: &mut String) {
         out.push_str(&doc(&f.field.doc, "  "));
         out.push_str(&format!("  {}: {};\n", property(&f.field.wire), types(f).0));
     }
+    for list in &dto.lists {
+        out.push_str(&doc(&list.doc, "  "));
+        out.push_str(&format!(
+            "  {}: {};\n",
+            property(&list.wire),
+            list_types(list).0
+        ));
+    }
     out.push_str("}>;\n\n");
 
-    let bare = if dto.fields.iter().any(DtoField::marked) {
+    let bare = if dto.redacts() {
         ", with the values of its marked fields bare: do not log one"
     } else {
         ""
@@ -624,6 +746,14 @@ fn print_dto(dto: &DtoDecl, out: &mut String) {
             types(f).1
         ));
     }
+    for list in &dto.lists {
+        out.push_str(&format!(
+            "  {}{}: {};\n",
+            property(&list.wire),
+            if list.nullable { "?" } else { "" },
+            list_types(list).1
+        ));
+    }
     out.push_str("}>;\n\n");
 
     out.push_str(&doc(
@@ -633,7 +763,8 @@ fn print_dto(dto: &DtoDecl, out: &mut String) {
         "",
     ));
     let fields: Vec<(&str, String)> = (dto.fields.iter())
-        .map(|f| (f.field.wire.as_str(), read(f)))
+        .map(|f| (f.field.wire.as_str(), read_field(&f.field.wire, &read(f))))
+        .chain((dto.lists.iter()).map(|l| (l.wire.as_str(), read_list(l))))
         .collect();
     out.push_str(&format!(
         "export const {n}: DtoSchema<{n}, {n}Wire> & Readonly<{{ encode: (value: {n}) => {n}Wire }}> = {{\n  ...$schema<{n}, {n}Wire>("
@@ -648,17 +779,12 @@ fn print_dto(dto: &DtoDecl, out: &mut String) {
         })
         .collect();
     parser(&fields, &checks, dto.validated.then_some(dto), out);
-    let arg = if dto.fields.is_empty() { "" } else { "value" };
+    let arg = if dto.is_empty() { "" } else { "value" };
     let members: Vec<String> = dto
         .fields
         .iter()
         .map(|f| {
-            let key = property(&f.field.wire);
-            let at = match key.chars().next() {
-                Some('"') => format!("value[{key}]"),
-                Some('[') => format!("value{key}"),
-                _ => format!("value.{key}"),
-            };
+            let (key, at) = member(&f.field.wire);
             let bare = match (f.marked(), f.field.nullable) {
                 (false, _) => at,
                 (true, false) => format!("{at}.expose()"),
@@ -666,6 +792,14 @@ fn print_dto(dto: &DtoDecl, out: &mut String) {
             };
             format!("{key}: {bare}")
         })
+        .chain(dto.lists.iter().map(|l| {
+            let (key, at) = member(&l.wire);
+            let of = &l.of;
+            match l.nullable {
+                false => format!("{key}: {at}.map((item) => {of}.encode(item))"),
+                true => format!("{key}: {at}?.map((item) => {of}.encode(item)) ?? null"),
+            }
+        }))
         .collect();
     out.push_str(&format!(
         "),\n  encode: ({arg}) => ({}),\n}};\n\n",
@@ -683,14 +817,33 @@ fn print_api(op: &ApiDecl, out: &mut String) {
         out.push_str(&doc(&lines, ""));
         out.push_str(&format!("export type {name} = Readonly<{{\n"));
         for p in &op.path_params {
-            out.push_str(&format!("  {}: string;\n", property(p)));
+            let ty = p
+                .typed
+                .as_ref()
+                .map_or("string".to_string(), |f| types(f).0);
+            out.push_str(&format!("  {}: {ty};\n", property(&p.name)));
         }
+        let wire = if op.path_params.iter().any(|p| p.typed.is_some()) {
+            let texts: Vec<String> = (op.path_params.iter())
+                .map(|p| format!("{}: string", property(&p.name)))
+                .collect();
+            format!("Readonly<{{ {} }}>", texts.join("; "))
+        } else {
+            name.clone()
+        };
         out.push_str(&format!(
-            "}}>;\n\n{}export const {name}: DtoSchema<{name}, {name}> = $schema<{name}, {name}>(",
+            "}}>;\n\n{}export const {name}: DtoSchema<{name}, {wire}> = $schema<{name}, {wire}>(",
             doc(&lines, "")
         ));
         let fields: Vec<(&str, String)> = (op.path_params.iter())
-            .map(|p| (p.as_str(), "$string".to_string()))
+            .map(|p| {
+                let read = match &p.typed {
+                    None => "$string".to_string(),
+                    Some(f) if f.wire == Scalar::Int => format!("$ofDigits({})", read(f)),
+                    Some(f) => read(f),
+                };
+                (p.name.as_str(), read_field(&p.name, &read))
+            })
             .collect();
         parser(&fields, &[], None, out);
         out.push_str(");\n\n");

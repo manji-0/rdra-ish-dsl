@@ -1303,7 +1303,7 @@ fn chain_call() -> impl Parser<Token, ChainCall, Error = SyntaxError> + Clone {
         .validate(|(name, args): (String, Vec<(PredicateArg, bool)>), span, emit| {
             let takes_columns = matches!(
                 name.as_str(),
-                "caller" | "by" | "order" | "range" | "sum" | "same" | "key" | "references"
+                "caller" | "by" | "order" | "range" | "sum" | "same" | "below" | "above" | "key" | "references"
             );
             refuse_keyword_names(takes_columns, &args, emit);
             let int = |(arg, _): &(PredicateArg, bool)| matches!(arg, PredicateArg::Int(_));

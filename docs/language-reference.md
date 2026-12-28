@@ -191,7 +191,7 @@ Predicates connect declared instances by id (kind-qualified when ambiguous).
 | `displays` | `(UseCase, Screen)` | The use case displays the screen. |
 | `shows` | `(Screen, Entity)` | The screen shows the entity's information. |
 | `navigates` | `(Screen, Screen)` | The user moves between screens; see [Screen transitions](#screen-transitions). |
-| `maps_field` | `(Field \| Dto.field, Entity.column)` | Maps a field to a column; see [Screen fields](#screen-fields-and-inputoutput-mapping) and [Mapping DTO fields](#mapping-dto-fields-to-columns). |
+| `maps_field` | `(Field \| Dto.field \| Api.param, Entity.column)` | Maps a field, or a `{param}` of a path, to a column; see [Screen fields](#screen-fields-and-inputoutput-mapping) and [Mapping DTO fields](#mapping-dto-fields-to-columns). |
 | `raises` | `(UseCase \| ExtSystem, Event)` | Raises the event. From an external system, the inbound direction. |
 | `triggers` | `(Event \| Timer, UseCase \| Buc \| ExtSystem)` | Starts the use case or BUC, or delivers the event to the external system (outbound). A timer triggers only a use case or BUC. |
 | `outbox` | `(Event)` | The event is published outside the model; silences the raised-but-unconsumed warning only. |
@@ -284,7 +284,7 @@ method` error (`UnknownChainMethod`), including the removed `.where(...)` and `.
 | `forbidden` | `.when(Condition)`, `.along(...)`, `.role(...)`, `.label("...")`, `.global()`, `.lemma()` |
 | `invariant` | `.when(...)`, `.then(...)`, `.has(...)`, `.none(...)`, `.at_most(n, ...)`, `.at_least(n, ...)`, `.exactly(n, ...)`, `.along(...)`, `.role(...)`, `.label("...")`, `.global()`, `.lemma()` |
 | `required`, `exclusive` | `.label("...")` |
-| `holds` | `.has(...)`, `.none(...)`, `.at_most(n, ...)`, `.at_least(n, ...)`, `.exactly(n, ...)`, `.same(col, ...)`, `.along(...)`, `.role(...)` |
+| `holds` | `.has(...)`, `.none(...)`, `.at_most(n, ...)`, `.at_least(n, ...)`, `.exactly(n, ...)`, `.same(col, ...)`, `.below(col)`, `.above(col)`, `.along(...)`, `.role(...)` |
 | `sets` | `.role(...)` on a copy; `.when(Condition)`, once, on a literal value |
 | `after` | `.assert(...)`, `.label("...")` |
 | `property` | `.along(...)`, `.role(...)`, `.global()`, `.fair(UseCase, ...)`; `.when(...)` directly after `unchanged(...)` |
@@ -896,6 +896,24 @@ only one of `method` and `path` is `lint` `api-contract-incomplete`, with neithe
 `api-contract-missing`. [`export`](./cli-reference.md#export) says how `openapi`, `asyncapi`, and
 `json-schema` project these; event protocols, servers, and payload schemas are not modeled.
 
+A DTO field can hold a list of another DTO, such as the lines of an order:
+
+```rdra
+dto OrderLineRequest "Order line" {
+  product_id: Int
+  qty: Int @range(1..99)
+}
+dto CreateOrderRequest "Create order request" {
+  note: String(200) @null
+  lines: List(OrderLineRequest, 1..50)
+}
+```
+
+`List(D)` holds any number, `List(D, 50)` at most 50, and `List(D, 1..*)` at least one. It takes `@null` and
+`@label` alone: a condition goes on a field of the inner DTO. A list of a DTO that names none or that would hold itself, or of a size with no
+value, is `InvalidDtoList`. A list is of a DTO, and stands in a DTO: a list of numbers is a DTO of one field, and an
+entity has a `relate` instead. The readers and the exports write a DTO's lists after its other fields.
+
 #### Mapping DTO fields to columns
 
 ```rdra
@@ -905,7 +923,10 @@ maps_field(OrderResponse.customer_id, Order.customer_id)
 
 A DTO field maps to one column, which may be a generated key column. A second `maps_field` for
 it is `DuplicateFieldMapping`; a field or column that does not exist is `UnknownColumn`. Types
-are not compared. `export --kind json-schema` marks the field `x-rdra-ish-maps-to: "Order.id"`.
+are not compared. With an API in place of the DTO, `maps_field(ViewOrderApi.order_id, Order.id)` maps the
+`{order_id}` of the API's path: `export --kind openapi` gives the parameter the type of the column, and the
+[generated readers](./codegen.md#the-dtos-of-an-api) take it as an `OrderId`. A name that is not in the path, that is mapped
+already, or a `Bool` column is `InvalidPathMapping`; a segment whose name is no identifier, `{order-id}`, stays text. `export --kind json-schema` marks the field `x-rdra-ish-maps-to: "Order.id"`.
 A read by an API with a [query shape](#query-shapes) selects the columns its `response` fields
 map, in field order, each under its field name (`SELECT "id" AS "order_id", "customer_id" FROM
 "Order" ...`); a read by a use case, or one whose response maps no column, selects every column.
@@ -1016,6 +1037,7 @@ relate(AccessToken, Grant, 1:1)
 | `Date` | Date. |
 | `Bool` | Boolean; a state axis. |
 | `Enum(a, b, c)` | Inline value set; a state axis, and a state model when `transitions` drive it. A value may carry a label: `Enum(pending "受付前", paid "支払済")`, which diagrams and the `states` table show. `lint` `enum-attribute` warns on one nothing moves. |
+| `List(<DtoId>)`, `List(<DtoId>, 1..50)` | In a DTO alone: a [list of another DTO](#api-contracts). |
 | `<VariationId>` | A [variation](#variations): one of its values. An attribute, never a state axis or lifecycle. An id that names no variation is `UnknownColumnType`. |
 
 Type arguments are for the schema: `export --kind sql`, `dbml`, and `json-schema` print them.
@@ -1209,6 +1231,14 @@ chooses(PlaceOrder, OrderLine.quantity)
   and a line the stock does not cover refuses the whole call. An order that is cancelled gives its
   stock back in a use case of its own, one line per call
   (`samples/formal-verification/order_stock.rdra`).
+- A value of each line can be added to a column of the parent, which starts at its `@default`:
+  `sets(PlaceOrder, Order.total == Order.total + OrderLine.amount)`. The order the call returns and
+  stores holds the sum of all its lines. The value may be on another parent of the line, such as
+  `Product.price`; one of the order itself or of its customer is added once per call. A condition can limit that total from above, as in
+  `holds(WithinCredit, Order.total <= Customer.credit)`: the line that passes the limit refuses the
+  whole call. A condition that only the last line can meet, such as `Order.total >= 100`, is the error
+  `UnsupportedMany`: check it in the use case that comes next. For a column that the lines take from
+  (`- OrderLine.amount`) it is the lower limit that can be checked.
 - Rows of one list differ on a `@unique` set, or a primary key, that names the parent and a value
   the caller gives: `@unique(order_id, product_id)` makes the call refuse two lines of one
   product.
@@ -1494,6 +1524,23 @@ Without the guard on `Revoke`, the invariant fails
   key column compares the row the key names, and a key over several columns is listed whole. A
   null equals nothing, as in `@unique`. A `String` column has no value in `verify`, so naming one
   is `UnsupportedComparison`.
+- `.below(col)` and `.above(col)` count only the other rows whose value in the column is lower, or
+  higher, than that of the body's row. They stand where `.same` does, and beside it:
+
+  ```rdra
+  // Call the first in the queue: nobody waits in it with a lower ticket.
+  holds(First, Entry.status == waiting).none(Entry.status == waiting).same(queue_id).below(ticket)
+  applies_to(First, Call)
+
+  // A bid beats every other of its listing.
+  holds(Highest, Bid).none(Bid).same(listing_id).above(amount)
+  applies_to(Highest, Award)
+  ```
+
+  Each takes one `Int`, `Money`, `Decimal`, `Date` or `DateTime` column. Without `.same` the rows of
+  the whole table count. Two rows of one value are neither below nor above each other, so either of two
+  entries with one ticket can be called; `@unique(queue_id, ticket)` leaves one. A null is neither lower
+  nor higher.
 - A `.has` / `.none` whose entity a `.along` path names, and the body does not compare, counts
   along the path: the rows of that entity, and of every path entity back to the nearest bound or
   compared one, that the hops' keys chain to. `.none` holds when no chain reaches a matching row
@@ -1687,7 +1734,7 @@ forbidden(BusinessPermit, PermitApplication, BusinessPermit.business_type != Per
 | Diagnostic | When |
 |---|---|
 | `AmbiguousOwnerLink` | Several keys join two entities and no `.role` names one. The lifecycle reports it for a guard, quantifier, copy, or written parent and child (per guarded use case); the analysis for `.along`. |
-| `SameColumns` | `.same(...)` after no `.has`, `.none` or count, with no column name, or on an entity the body does not name. |
+| `SameColumns` | `.same(...)`, `.below(...)` or `.above(...)` after no `.has`, `.none` or count, with no column name, or on an entity the body does not name; `.below` or `.above` with several columns, or with one that has no order. |
 | `UnknownOwnerRole` | `.role(role)` names no key on the path, of the counted entity, of a compared entity, between a copy's target and source, or between a link's child and parent. |
 | `UnjoinedGuardRead` (warning) | See [Conditions](#conditions). |
 | `UnjoinedWrite` (warning) | A use case writes two entities related only through entities it does not write or bind. `check` at one instance cannot show it; `verify` at two can. |
@@ -2086,6 +2133,21 @@ Both columns are then an `Int` without `@null`, and the row of the amount is fou
 An amount on a row the use case creates is the value the row gets, such as the quantity the caller
 gives.
 
+On a row the use case creates, a column with a `@default` starts there, and the amount is added to it:
+
+```rdra
+entity Order "Order" {
+  id: Int @pk
+  total: Int @default(0)
+}
+sets(PlaceOrder, Order.total == Order.total + OrderLine.amount)
+```
+
+With `creates(PlaceOrder, OrderLine).many()` each line adds its own
+([Several rows in one call](#several-rows-in-one-call-many)). A column without `@default` has no value
+to add to, and a number written in the model needs no addition there: both are the error
+`OffsetOnCreatedRow`.
+
 One column plus or minus another can go to a third, also on a row the use case creates:
 
 ```rdra
@@ -2128,7 +2190,7 @@ sets(OpenPeriod, Period.opening == Account.balance - Account.held)
 | Diagnostic | When |
 |---|---|
 | `SetsOffsetUnsupported` | A number is added to another column than the one written, the operator is not `==`, the amount is a column and one of the columns is not an `Int` without `@null` or is `@derived`, the column is not an `Int`, `Money` or `Decimal`, it is `@null` or `@derived`, or the line has `.when` (guard the use case with `applies_to` instead). |
-| `OffsetOnCreatedRow` (error) | The use case creates the row and the column itself is on the right, as either of the two: it has no value before the step. Give the created row a value with `@default` or a literal `sets`. |
+| `OffsetOnCreatedRow` (error) | The use case creates the row and adds to its own column, which has no `@default` to start from; or it adds a number there, or takes the column from another. Give the column a `@default` and add a column to it, or write the value with a literal `sets`. |
 | `ConflictingEffects` | An addition beside a literal, a copy or another addition of the same column. |
 | A parse error | `+` or `-` anywhere but the second argument of `sets`. |
 
