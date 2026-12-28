@@ -360,7 +360,7 @@ error[CodeObligationUnowned_Unique_Order_note]: no code owns the obligation Uniq
 | `CodeSkeletonUnwritten` | warning | Files of `skeletons` with a function nobody has written. An error with `--deny-incomplete`. |
 | `CodeSkeletonLeftOver` | warning | A file `codegen` once wrote for a use case or an entity the model no longer has, or a validator of a DTO that `validate` no longer names, which nothing calls. |
 | `CodeSqlcStale` | error | With [`stores = "sqlc"`](#generated-stores), `sqlcgen` lacks the Go code of a statement, holds the code of an older one or of older types, or has a file whose query file is gone. Run `sqlc generate`. |
-| `CodeSqlUntyped` | error | With [`stores = "reylo"`](#generated-stores), `reylo` refuses statements over the development database: a table or a column is not there, or the database is out of reach. The one finding of that build. Bring the database up to date with `export --kind sql` and `sql/schema`. |
+| `CodeSqlUntyped` | error | With [`stores = "reylo"`](#generated-stores) or `sqlx_checked = true`, `reylo` or `sqlx` refuses statements over the development database: a table or a column is not there or holds something else, or the database is out of reach. The one finding of that build. Bring the database up to date with `export --kind sql` and `sql/schema`, or `sql/store_schema.sql` for `sqlx`. |
 
 #### What a pass does not show
 
@@ -1018,6 +1018,7 @@ Unique_Payment_Order = "../service/migrations/003_payment.sql"
 | `stores` | Experimental: generates the stores and the database of `skeletons` too, over `"memory"`, `"postgres"` or `"sqlite"`, or by `"sqlx"` in Rust, `"sqlc"` in Go and `"reylo"` in TypeScript, which leaves only the open values to you. See [Generated stores](#generated-stores). Needs `skeletons`. With `async`, `"memory"` or `"sqlx"`. |
 | `value_tests` | Experimental: `true` writes a test beside each values function of `skeletons`, once, for you to fill in. See [Tests of the values functions](#tests-of-the-values-functions). Needs `skeletons` and `traces`. |
 | `dialect` | The database of `stores = "sqlx"`, `"sqlc"` or `"reylo"`: `"postgres"` or `"sqlite"`. |
+| `sqlx_checked` | Experimental: `true` has the macros of `sqlx` check each statement against a database when the crate compiles. See [Check the statements when the crate compiles](#check-the-statements-when-the-crate-compiles). Needs `stores = "sqlx"`. Default `false`. |
 | `async` | Rust: `true` makes the contracts, `ConformancePort` and `CommitStore` async, on `&self` with `Send` futures. See [An async Rust service](#an-async-rust-service). Needs `domain`. Default `false`. |
 
 An unknown key fails every loading command, as under `[check]`. `seal` or `tsconfig` under
@@ -1027,7 +1028,8 @@ table with `adapter`, `skeletons` in a table with `adapter` or naming the direct
 `stores` without `skeletons`, or `"postgres"` or `"sqlite"` with `async`, `stores = "sqlx"` without
 `dialect` or without `async = true`, `stores = "sqlc"` without `dialect` or outside `[code.go]`,
 `stores = "reylo"` without `dialect` or outside `[code.ts]`,
-`dialect` with other `stores`, `value_tests` without `skeletons` or `traces`,
+`dialect` with other `stores`, `sqlx_checked` without `stores = "sqlx"`, `value_tests` without
+`skeletons` or `traces`,
 `harness` in a table with `adapter`, without `traces`, or naming the file of `domain`,
 `dto` in a table with `adapter`, naming the file of `domain` or `harness`, or in Go the directory of
 `domain` or a `go.mod` that asks for less than Go 1.27,
@@ -1282,6 +1284,50 @@ one, `sqlx` connects unencrypted unless the URL asks for TLS, and then fails.
 A build needs no database: the statements are checked when they run, which `check --code=run` does.
 `check --code=fresh` fails on a file in `sql` that was edited, or that the code no longer runs. An amount,
 a date and an enum's value cross as text, as `domain` holds them.
+
+<a id="check-the-statements-when-the-crate-compiles"></a>
+**Check the statements when the crate compiles.** With `sqlx_checked = true` beside `stores = "sqlx"`,
+`stores.rs` and `reads.rs` call `sqlx::query_file_as!` and `sqlx::query_file_scalar!`, which compare each
+statement with a development database. The crate then compiles only where the tables, the columns, their
+types and their nullability are what the model says. Use it where the database has migrations of its own, which can
+drift from the model.
+
+```toml
+[code.rust]
+async        = true
+stores       = "sqlx"
+dialect      = "postgres"
+sqlx_checked = true
+```
+
+1. Name the feature `macros` of `sqlx` in place of `derive` in `Cargo.toml`.
+2. Make a development database from the schema and `sql/store_schema.sql` beside `stores.rs`, which holds
+   the stores' own tables. The file is there after the first `codegen --code`, where the model needs one.
+3. Name that database in `DATABASE_URL`, in the environment or in a `.env` file beside `Cargo.toml`:
+   `postgres://..`, or `sqlite://` and the path of the file.
+
+```console
+$ rdra-ish codegen model --code
+$ rdra-ish export model --kind sql --dialect postgres -o schema.sql
+$ cat schema.sql src/shop/sql/store_schema.sql | psql -v ON_ERROR_STOP=1 "$DATABASE_URL"
+$ rdra-ish check model --code=run
+$ cargo sqlx prepare
+```
+
+`cargo sqlx prepare`, of `sqlx-cli`, writes what the database said into `.sqlx/`. Commit that directory, and a
+build without `DATABASE_URL`, such as one in CI or in an image, reads it in place of a database. Run it
+again after each change of a statement or of the database.
+
+- A build that the database does not fit fails with `CodeSqlUntyped` in `check --code`. A column of another
+  number type can show as a plain type error of `stores.rs` instead.
+- Cargo does not see that a database changed. `check --code` compiles the stores again on every run; with
+  `cargo check` alone, run `touch src/lib.rs` first.
+- The database does not say whether a value it computes can be null: an enum, an amount, a date or a time read
+  as text, a `@derived` column, and in SQLite an integer of the key. The statement states it from the
+  model there (`AS "total!"`), so the build does not notice a column of these that became nullable. A null in
+  it is an error when it is read. On PostgreSQL the name of such a column has at most 62 bytes, since the
+  `!` counts.
+- SQLite gives no types for the parameters. The build compares their number alone.
 
 **By `sqlc`.** `stores = "sqlc"` with `dialect = "postgres"` or `"sqlite"` in `[code.go]` puts the stores
 over the Go code that [`sqlc`](https://sqlc.dev) makes of the statements, on the same tables and with the

@@ -302,6 +302,12 @@ fn a_table_that_cannot_hold_skeletons_is_refused() {
         "skeletons = \"../src/svc\"\nstores = \"sqlite\"\ndialect = \"sqlite\"",
         "names `dialect` without `stores = \"sqlx\"`",
     );
+    refuse(
+        &RUST,
+        "skeletons = \"../src/svc\"",
+        "skeletons = \"../src/svc\"\nstores = \"postgres\"\nsqlx_checked = true",
+        "names `sqlx_checked` without `stores = \"sqlx\"`",
+    );
     for (language, more, why) in [
         (&GO, "", "without `dialect`"),
         (&TS, "dialect = \"sqlite\"\n", "is for [code.go] only"),
