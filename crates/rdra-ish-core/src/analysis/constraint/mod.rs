@@ -11,6 +11,7 @@ mod temporal;
 use crate::analysis_diag::*;
 use crate::diagnostics::*;
 use crate::location::DiagCtxt;
+use crate::model::{PeerCmp, PeerColumn};
 use rdra_ish_syntax::ast::*;
 
 pub(crate) use self::cross::{
@@ -65,51 +66,59 @@ pub(crate) fn selectors(chain: &[ChainCall], owner: Option<usize>) -> Vec<String
         .collect()
 }
 
-/// The columns the `.same(col, ..)` calls directly after the `.has`/`.none`/counting call at
-/// `at` of a `holds` body name (`.role(..)` may stand between). A `.same` after nothing that
-/// counts, with no column, or with an argument that is not a plain name is `SameColumns`.
-pub(crate) fn same_columns(
+/// The columns the `.same(col, ..)`, `.below(col)` and `.above(col)` calls directly after the
+/// `.has`/`.none`/counting call at `at` of a `holds` body name (`.role(..)` may stand between).
+/// One after nothing that counts, with no column, or with an argument that is not a plain name
+/// is `SameColumns`, and so is a `.below` or `.above` with several.
+pub(crate) fn peer_columns(
     chain: &[ChainCall],
     at: usize,
     ctx: DiagCtxt,
     diags: &mut Vec<Diagnostic>,
-) -> Vec<String> {
+) -> Vec<PeerColumn> {
     let mut columns = Vec::new();
-    for (_, cc) in chain
-        .iter()
-        .enumerate()
-        .filter(|(i, cc)| cc.name == "same" && by_owner(chain, *i) == Some(at))
-    {
-        let names: Vec<String> = cc.args.iter().filter_map(arg_as_str).collect();
-        if names.is_empty() || names.len() != cc.args.len() {
-            let reason = "it takes the names of columns".to_string();
-            push_error(
-                ctx,
-                diags,
-                cc.span.clone(),
-                RdraError::SameColumns { reason },
-            );
+    for (i, cc) in chain.iter().enumerate() {
+        let Some(cmp) = PeerCmp::of(&cc.name).filter(|_| by_owner(chain, i) == Some(at)) else {
             continue;
-        }
-        columns.extend(names);
+        };
+        let names: Vec<String> = cc.args.iter().filter_map(arg_as_str).collect();
+        let plain = !names.is_empty() && names.len() == cc.args.len();
+        let reason = match cmp {
+            PeerCmp::Same if !plain => "it takes the names of columns",
+            PeerCmp::Below | PeerCmp::Above if !plain || names.len() > 1 => {
+                "it takes the name of one column"
+            }
+            _ => {
+                columns.extend(names.into_iter().map(|column| PeerColumn { cmp, column }));
+                continue;
+            }
+        };
+        push_peer_error(ctx, diags, cc, reason.to_string());
     }
     columns
 }
 
-/// `SameColumns` for each `.same(..)` that follows no `.has`, `.none` or counting call.
-pub(crate) fn report_leading_same(chain: &[ChainCall], ctx: DiagCtxt, diags: &mut Vec<Diagnostic>) {
-    for (at, cc) in chain.iter().enumerate().filter(|(_, cc)| cc.name == "same") {
+/// `SameColumns` for each `.same(..)`, `.below(..)` and `.above(..)` that follows no `.has`,
+/// `.none` or counting call.
+pub(crate) fn report_leading_peers(
+    chain: &[ChainCall],
+    ctx: DiagCtxt,
+    diags: &mut Vec<Diagnostic>,
+) {
+    let peers = |cc: &ChainCall| PeerCmp::of(&cc.name).is_some();
+    for (at, cc) in chain.iter().enumerate().filter(|(_, cc)| peers(cc)) {
         let counts = by_owner(chain, at).is_some_and(|i| chain[i].name != "along");
         if !counts {
             let reason = "it follows no `.none(...)`, `.has(...)` or count".to_string();
-            push_error(
-                ctx,
-                diags,
-                cc.span.clone(),
-                RdraError::SameColumns { reason },
-            );
+            push_peer_error(ctx, diags, cc, reason);
         }
     }
+}
+
+fn push_peer_error(ctx: DiagCtxt, diags: &mut Vec<Diagnostic>, cc: &ChainCall, reason: String) {
+    let method = cc.name.clone();
+    let err = RdraError::SameColumns { method, reason };
+    push_error(ctx, diags, cc.span.clone(), err);
 }
 
 /// `RoleArguments` for each `.role(..)` of `chain` that picks a key (on any statement but a

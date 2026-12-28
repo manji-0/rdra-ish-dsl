@@ -369,6 +369,11 @@ body reads or compares, where a key joins the two entities, or every present row
 joins any of them. The body reads one row of each entity the step binds, as the atoms above
 do: none of a parent the step binds on two keys when no `.role` on the `holds` names one. A
 row of the quantifier's entity that the step binds or the body compares is counted too.
+After a quantifier over `E`, `.same(c, …)`, `.below(c)` and `.above(c)` read the row `p` of `E` the body
+reads, on the post-state where the step creates it. A counted row `r` is then not `p`, and
+`c[r] = c[p]`, `c[r] < c[p]` or `c[r] > c[p]` holds in each column named; each is false when either side is
+`⊥`. A key column under `.same` compares owners
+(`core/build/preds/cross_rules.rs::Builder::peer_values`).
 `applies_to(Cond, System)` adds no guard.
 
 *Implemented by* `lifecycle::types::Action` (`ActionOrigin::UseCase`, `Action::guards`,

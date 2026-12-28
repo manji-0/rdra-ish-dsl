@@ -9,7 +9,8 @@ use crate::lifecycle::narrow::id8;
 use crate::lifecycle::types::{At, Domain, InvText, ModelRef, Pred, Site, Term, Value};
 use crate::lifecycle::types::{CmpOp, Premise};
 use crate::model::{
-    CountBound, CrossConstraintScope, EntityKey, FkId, QuantifierKind, RelatedQuantifier,
+    CountBound, CrossConstraintScope, EntityKey, FkId, PeerCmp, PeerColumn, QuantifierKind,
+    RelatedQuantifier,
 };
 
 impl Builder<'_> {
@@ -183,13 +184,13 @@ impl Builder<'_> {
         let conds = self.cross_all(&q.conditions, &inner, site);
         let statement = quantifier_display(self.model, q);
         let peers = match at_of(binding, q.related) {
-            Some(own) => self.same_values(q, own, At::Bound(depth), site),
+            Some(own) => self.peer_values(q, own, At::Bound(depth), site),
             None => Vec::new(),
         };
         let links: Vec<Pred> = binding
             .iter()
-            // A row `.same` compares with is its peer, not its parent: a self key links nothing.
-            .filter(|(ek, _)| q.same.is_empty() || *ek != q.related)
+            // A row `.same`, `.below` or `.above` compares with is its peer, not its parent: a self key links nothing.
+            .filter(|(ek, _)| q.peers.is_empty() || *ek != q.related)
             .filter_map(|&owner| {
                 let related = (q.related, At::Bound(depth));
                 self.owner_link(owner, related, &q.by, &statement, site)
@@ -220,23 +221,30 @@ impl Builder<'_> {
         }
     }
 
-    /// `.same(col, ..)` of `q`: the counted row at `other` is not the body's row at `own`, and
-    /// the two hold equal values in each column, as two rows that break
-    /// `@unique(col, ..)` do. A key's columns compare the row the key names, so a key over
-    /// several columns is listed whole. A null equals nothing. Empty without a `.same`.
-    fn same_values(&mut self, q: &RelatedQuantifier, own: At, other: At, site: &Site) -> Vec<Pred> {
+    /// `.same(col, ..)`, `.below(col)` and `.above(col)` of `q`: the counted row at `other` is not
+    /// the body's row at `own`, and it holds an equal, a lower or a higher value in each column.
+    /// Under `.same` alone the two are as two rows that break `@unique(col, ..)`. A key's columns
+    /// compare the row the key names, so a key over several columns is listed whole. A null
+    /// equals nothing and is neither lower nor higher. Empty without such a call.
+    fn peer_values(&mut self, q: &RelatedQuantifier, own: At, other: At, site: &Site) -> Vec<Pred> {
         let model = self.model;
         let ek = q.related;
         let mut parts = Vec::new();
         // A new row is not present before the step, so no counted row is it.
-        if !q.same.is_empty() && !matches!(own, At::Next(_)) {
+        if !q.peers.is_empty() && !matches!(own, At::Next(_)) {
             parts.push(Pred::Cmp(Term::Index(other), CmpOp::Ne, Term::Index(own)));
         }
         let mut keys: Vec<FkId> = Vec::new();
-        for column in &q.same {
+        let same = |c: &String| (q.peers.iter()).any(|p| p.cmp == PeerCmp::Same && p.column == *c);
+        for PeerColumn { cmp, column } in &q.peers {
+            let op = match cmp {
+                PeerCmp::Same => CmpOp::Eq,
+                PeerCmp::Below => CmpOp::Lt,
+                PeerCmp::Above => CmpOp::Gt,
+            };
             let key = model
                 .column_fk(ek, column)
-                .filter(|(_, fk)| fk.columns.iter().all(|(c, _)| q.same.contains(c)));
+                .filter(|(_, fk)| fk.columns.iter().all(|(c, _)| same(c)));
             if let Some((fk, _)) = key {
                 if keys.contains(&fk) {
                     continue;
@@ -256,13 +264,13 @@ impl Builder<'_> {
             let there = self.read_slot(ek, column, other, site);
             let here = self.read_slot(ek, column, own, site);
             if let (Some(there), Some(here)) = (there, here) {
-                parts.push(columns_cmp(there, CmpOp::Eq, here));
+                parts.push(columns_cmp(there, op, here));
             } else {
                 let entity = &model.entities[ek].id;
                 self.diag(
                     vec![ek],
                     StateDiag::UnsupportedComparison {
-                        comparison: format!(".same({column}) on {entity}"),
+                        comparison: format!(".{}({column}) on {entity}", cmp.method()),
                         reason: format!("{column} has no value the checks keep, or is one column of a key over several, which `.same` lists whole"),
                         site: site.clone(),
                     },

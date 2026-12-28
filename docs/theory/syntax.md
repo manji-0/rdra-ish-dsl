@@ -190,7 +190,7 @@ it.
 | `instance` | a `variation` without values, with columns, or with a value twice; values on any other kind; `@per(...)` on any kind but `entity` | `parser.rs::instance_decl`, `check_variation_values` |
 | `instance` | `baseline` on a kind other than `goal`; `slo`, `availability`, `resilience`, `audit`, `logging`, `retention`, `privacy` on a `goal` | `parser.rs::check_goal_metadata` |
 | `clause` | `acceptance` and `acceptance criteria` (removed spellings) | `metadata.rs::metadata_clause` |
-| `chain` | a `kwname` outside `.caller`, `.by`, `.order`, `.range`, `.sum`, `.same`, `.key` and `.references`; a bare integer outside `.counted`, `.retries`, `.at_most`, `.at_least`, `.exactly`; a `branch` outside `.along(...)`, or before its last argument | `parser.rs::chain_call` |
+| `chain` | a `kwname` outside `.caller`, `.by`, `.order`, `.range`, `.sum`, `.same`, `.below`, `.above`, `.key` and `.references`; a bare integer outside `.counted`, `.retries`, `.at_most`, `.at_least`, `.exactly`; a `branch` outside `.along(...)`, or before its last argument | `parser.rs::chain_call` |
 | `predicate` | a `kwname` outside `index`, `unique`, `no_overlap` and `chooses` | `parser.rs::predicate_call` |
 | `membership` | `in ()`, an empty list | `parser.rs::empty_sets` |
 | `offset` | an `offset` anywhere but the second argument of `sets(...)` | `parser.rs::misplaced_offsets` |

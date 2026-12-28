@@ -71,6 +71,7 @@ safety_null_derived_chain
 safety_null_derived_in
 safety_null_enum_bool_columns
 safety_null_enum_bool_literals
+safety_peer_order
 safety_precedes_latch
 safety_primary_keys
 safety_self_key

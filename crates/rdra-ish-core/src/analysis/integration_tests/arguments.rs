@@ -97,6 +97,15 @@ fn same_takes_columns_of_a_row_the_body_reads() {
         ("holds(C, Order).along(Order, Address).same(status)", true),
         ("holds(C, Address).none(Order).same(status)", true),
         ("holds(C, Order).none(Order).same(nope)", false),
+        ("holds(C, Order).none(Order).below()", true),
+        ("holds(C, Order).none(Order).above(Order.status)", true),
+        ("holds(C, Order).below(rank)", true),
+        ("holds(C, Address).none(Order).below(rank)", true),
+        ("holds(C, Order).none(Order).below(rank, id)", true),
+        // An `Enum` and a key have no order.
+        ("holds(C, Order).none(Order).below(status)", true),
+        ("holds(C, Order).none(Order).above(ship_to_id)", true),
+        ("holds(C, Order).none(Order).above(nope)", false),
     ] {
         let (_, errors) = build(&format!("{ONE_ADDRESS}\ncondition C \"c\"\n{body}\n"));
         let found = match errors.as_slice() {

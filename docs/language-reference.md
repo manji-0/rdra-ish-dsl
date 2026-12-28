@@ -284,7 +284,7 @@ method` error (`UnknownChainMethod`), including the removed `.where(...)` and `.
 | `forbidden` | `.when(Condition)`, `.along(...)`, `.role(...)`, `.label("...")`, `.global()`, `.lemma()` |
 | `invariant` | `.when(...)`, `.then(...)`, `.has(...)`, `.none(...)`, `.at_most(n, ...)`, `.at_least(n, ...)`, `.exactly(n, ...)`, `.along(...)`, `.role(...)`, `.label("...")`, `.global()`, `.lemma()` |
 | `required`, `exclusive` | `.label("...")` |
-| `holds` | `.has(...)`, `.none(...)`, `.at_most(n, ...)`, `.at_least(n, ...)`, `.exactly(n, ...)`, `.same(col, ...)`, `.along(...)`, `.role(...)` |
+| `holds` | `.has(...)`, `.none(...)`, `.at_most(n, ...)`, `.at_least(n, ...)`, `.exactly(n, ...)`, `.same(col, ...)`, `.below(col)`, `.above(col)`, `.along(...)`, `.role(...)` |
 | `sets` | `.role(...)` on a copy; `.when(Condition)`, once, on a literal value |
 | `after` | `.assert(...)`, `.label("...")` |
 | `property` | `.along(...)`, `.role(...)`, `.global()`, `.fair(UseCase, ...)`; `.when(...)` directly after `unchanged(...)` |
@@ -1524,6 +1524,23 @@ Without the guard on `Revoke`, the invariant fails
   key column compares the row the key names, and a key over several columns is listed whole. A
   null equals nothing, as in `@unique`. A `String` column has no value in `verify`, so naming one
   is `UnsupportedComparison`.
+- `.below(col)` and `.above(col)` count only the other rows whose value in the column is lower, or
+  higher, than that of the body's row. They stand where `.same` does, and beside it:
+
+  ```rdra
+  // Call the first in the queue: nobody waits in it with a lower ticket.
+  holds(First, Entry.status == waiting).none(Entry.status == waiting).same(queue_id).below(ticket)
+  applies_to(First, Call)
+
+  // A bid beats every other of its listing.
+  holds(Highest, Bid).none(Bid).same(listing_id).above(amount)
+  applies_to(Highest, Award)
+  ```
+
+  Each takes one `Int`, `Money`, `Decimal`, `Date` or `DateTime` column. Without `.same` the rows of
+  the whole table count. Two rows of one value are neither below nor above each other, so either of two
+  entries with one ticket can be called; `@unique(queue_id, ticket)` leaves one. A null is neither lower
+  nor higher.
 - A `.has` / `.none` whose entity a `.along` path names, and the body does not compare, counts
   along the path: the rows of that entity, and of every path entity back to the nearest bound or
   compared one, that the hops' keys chain to. `.none` holds when no chain reaches a matching row
@@ -1717,7 +1734,7 @@ forbidden(BusinessPermit, PermitApplication, BusinessPermit.business_type != Per
 | Diagnostic | When |
 |---|---|
 | `AmbiguousOwnerLink` | Several keys join two entities and no `.role` names one. The lifecycle reports it for a guard, quantifier, copy, or written parent and child (per guarded use case); the analysis for `.along`. |
-| `SameColumns` | `.same(...)` after no `.has`, `.none` or count, with no column name, or on an entity the body does not name. |
+| `SameColumns` | `.same(...)`, `.below(...)` or `.above(...)` after no `.has`, `.none` or count, with no column name, or on an entity the body does not name; `.below` or `.above` with several columns, or with one that has no order. |
 | `UnknownOwnerRole` | `.role(role)` names no key on the path, of the counted entity, of a compared entity, between a copy's target and source, or between a link's child and parent. |
 | `UnjoinedGuardRead` (warning) | See [Conditions](#conditions). |
 | `UnjoinedWrite` (warning) | A use case writes two entities related only through entities it does not write or bind. `check` at one instance cannot show it; `verify` at two can. |

@@ -789,6 +789,8 @@ fn the_go_model_port_of_additions_and_of_a_domain_sample_passes_its_traces() {
         ("quorum", fixtures().join("quorum")),
         ("compare_keys", fixtures().join("compare_keys")),
         ("same_columns", fixtures().join("same_columns")),
+        ("peer_order", fixtures().join("peer_order")),
+        ("peer_amount", fixtures().join("peer_amount")),
         ("written_values", fixtures().join("written_values.rdra")),
         ("compare-columns", fixtures().join("compare_columns.rdra")),
         ("compare-amounts", fixtures().join("compare_amounts.rdra")),

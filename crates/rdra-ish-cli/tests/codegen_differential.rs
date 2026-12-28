@@ -1907,6 +1907,8 @@ fn printed_code_compares_keys() {
     agree_on(vec![
         "crates/rdra-ish-cli/tests/fixtures/codegen/compare_keys".to_string(),
         "crates/rdra-ish-cli/tests/fixtures/codegen/same_columns".to_string(),
+        "crates/rdra-ish-cli/tests/fixtures/codegen/peer_order".to_string(),
+        "crates/rdra-ish-cli/tests/fixtures/codegen/peer_amount".to_string(),
     ]);
 }
 
