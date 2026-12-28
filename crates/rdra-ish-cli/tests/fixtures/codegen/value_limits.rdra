@@ -15,6 +15,8 @@ entity Label "Label" {
     copied: Int @range(1..4)
     left: Int @range(0..*)
     taken: Int @range(1..3)
+    slack: Decimal(4, 3) @range(-0.0005..*)
+    gap: Decimal(4, 3) @range(0.0005..0.5)
 }
 // Numbers below 0, which no run explores, and a key over two columns of a limit each.
 entity Shelf "Shelf" {

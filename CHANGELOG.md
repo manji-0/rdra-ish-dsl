@@ -31,6 +31,10 @@
 
 ### Added
 
+- `value_tests = true` in `[code.<lang>]` writes a test beside each values function of `skeletons`, once: the rows and
+  the calls of a trace, up to what the call must store, which you write. `check --code=run` calls no values
+  function, so one that computes a wrong total passes it
+  ([Tests of the values functions](docs/cli-reference.md#tests-of-the-values-functions)). Experimental.
 - `@range(1..100)` on an `Int`, `Money` or `Decimal`, and `String(1..50)` beside `String(50)`, say which values a
   column or a DTO field holds ([Value conditions](docs/language-reference.md#value-conditions)). The generated DTO
   readers refuse a value outside, the SQL export writes a `CHECK`, and `openapi` and `json-schema` write `minimum`,
@@ -199,9 +203,15 @@
   before the point, such as `Decimal(3, 2)`, over any store. The traces and the property test of `pbt`
   gave each row a number such as `101` as its key. No `Date` or `DateTime` is one, so those runs always
   failed, and a table of the exported schema refused it for such a decimal.
+- `mod.rs` in the `skeletons` directory of `[code.rust]` declares the `dto` file that is beside the skeletons. It
+  left the file out, so the DTOs were never compiled and `check --code` passed. The `domain` file declares a `dto` or `skeletons`
+  in its own directory of modules, such as `src/domain/dto.rs`. `codegen --code` and `check --code` also refuse a
+  table that gives two generated files one path, such as `dto = "../src/svc/db.rs"`, which was written over.
 - The generated stores round alike what has more digits than a column holds. `stores = "sqlite"` kept an
   amount finer than its scale and cut a time to six digits of a second, and `stores = "memory"` kept both as
   given, where PostgreSQL rounds.
+- The check of the stores passes a correct store whose column has a `@range` that ends in more digits than the
+  column holds, such as `Decimal(4, 3) @range(0.0005..)`. It wrote that end, which every store rounds.
 - The property test that `codegen --lang go --pbt` writes compiles for a model with a step the generator
   leaves out, such as one on an entity with a `Bool` in its key.
 - The property test that `codegen --lang ts --pbt` writes has no unused declaration, so it passes

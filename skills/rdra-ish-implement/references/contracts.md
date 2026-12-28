@@ -58,6 +58,7 @@ new = "svc.New()"
 | `pbt_cases`, `pbt_seed` | The number of generated cases (default 200) and their seed (default 0). Need `pbt`. |
 | `skeletons` | Experimental: a directory for the files you write once, a store per entity and the open values per use case; the rest of the service layer is generated ([The skeletons](#the-skeletons)). |
 | `stores` | Experimental: `"memory"`, `"postgres"` or `"sqlite"`, or `"sqlx"` for async Rust, `"sqlc"` for Go and `"reylo"` for TypeScript, generates the stores and the database of `skeletons` too. |
+| `value_tests` | Experimental: `true` writes a test beside each values function of `skeletons`, for you to fill in. |
 | `dialect` | The database of `stores = "sqlx"`, `"sqlc"` or `"reylo"`: `"postgres"` or `"sqlite"`. |
 | `adapter` | In place of `domain`, with `traces`: for a project that renamed or rewrote the domain code it took, a file of plain data with the `ModelAdapter` interface the service implements over its own code. `fresh` then leaves the domain code alone. |
 
@@ -305,7 +306,9 @@ For a `.many()` use case whose lines each update a row of their own, such as a p
 return the lines in the order of the ids of those rows, the first line included. Two calls that
 lock the same rows in opposite orders deadlock.
 
-`check --code=run` calls no values function, so a wrong total or sign passes: run the service
+`check --code=run` calls no values function, so a wrong total or sign passes. `value_tests = true` in the
+table writes a test beside each function, once: replace its last line with what the call must store, change
+the rows to unequal numbers, and run it with `node --test`, `cargo test` or `go test`. Run the service too
 (`code-check.md`, "Run the service"). Compare amounts and times by value: the operators in Rust,
 `a.Compare(b)` in Go, `Money.compare(a, b)` in TypeScript, where `<` compares the text.
 

@@ -189,6 +189,37 @@ impl Limit {
         }
     }
 
+    /// The number `text`, or one in the limit in its place where a column rounds it to `scale`
+    /// digits after the point, as it does an end of the range like `0.0005`: another for each `k`
+    /// as long as the limit holds as many.
+    pub fn to_scale(&self, text: String, scale: u32, k: usize) -> String {
+        let (whole, fraction) = text.split_once('.').unwrap_or((&text, ""));
+        let digits = scale as usize;
+        let Some((kept, cut)) = fraction.split_at_checked(digits) else {
+            return text;
+        };
+        if cut.trim_end_matches('0').is_empty() {
+            return text;
+        }
+        let Ok(units) = format!("{whole}{kept}").parse::<i128>() else {
+            return text;
+        };
+        let of = |units: i128| {
+            let sign = if units < 0 { "-" } else { "" };
+            let all = format!("{:0width$}", units.unsigned_abs(), width = digits + 1);
+            let (whole, fraction) = all.split_at(all.len() - digits);
+            let point = if digits == 0 { "" } else { "." };
+            format!("{sign}{whole}{point}{fraction}")
+        };
+        let takes = |units: &i128| self.takes(&of(*units));
+        let step = i128::try_from(k).unwrap_or(0);
+        let Some(first) = [units, units + 1, units - 1].into_iter().find(takes) else {
+            return text;
+        };
+        let others = [first + step, first - step];
+        of(others.into_iter().find(takes).unwrap_or(first))
+    }
+
     /// The values of type `ty` just outside the limit, one for each end that has one, and for a
     /// format one with no `@` and one cut short: for calls it refuses.
     pub fn misses(&self, ty: &FieldType) -> Vec<String> {
@@ -349,6 +380,24 @@ mod tests {
     fn email(min: u32, max: Option<u32>) -> Limit {
         let format = Some(TextFormat::Email);
         Limit::Text { min, max, format }
+    }
+
+    #[test]
+    fn a_sample_has_the_digits_of_its_column() {
+        let all = |l: Limit, text: &str| [0, 1, 2].map(|k| l.to_scale(text.to_string(), 3, k));
+        assert_eq!(
+            all(range("0.0005", "0.5"), "0.0005"),
+            ["0.001", "0.002", "0.003"]
+        );
+        assert_eq!(
+            all(range("", "-0.0005"), "-0.0005"),
+            ["-0.001", "-0.002", "-0.003"]
+        );
+        assert_eq!(
+            all(range("-0.0005", "0.001"), "-0.0005"),
+            ["0.000", "0.001", "0.000"]
+        );
+        assert_eq!(all(range("0.01", "0.5"), "0.0100"), ["0.0100"; 3]);
     }
 
     #[test]
