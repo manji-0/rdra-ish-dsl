@@ -2470,6 +2470,54 @@ links(Nest, Task, Task)
     assert!(one.text.contains(" Nest 1 1\n"), "{}", one.text);
 }
 
+/// A row the traces seed holds in a `@derived` column no state tracks what its expression gives of
+/// the row's other columns, also where those vary from trace to trace: a database computes the
+/// column and takes no other value.
+#[test]
+fn seeded_rows_hold_their_derived_values() {
+    let src = r#"
+entity Attempt "A" {
+  id: Int @pk @generated(identity)
+  score: Int @range(0..100)
+  bonus: Int @range(0..100)
+  passed: Bool @derived(score >= 3)
+  total: Int @derived(score + bonus)
+  status: Enum(open, used) @default(open)
+}
+usecase Take "t"
+creates(Take, Attempt)
+chooses(Take, Attempt.score)
+usecase Use "u"
+transitions(Use, Attempt.status, open -> used)
+condition Passed "p"
+holds(Passed, Attempt.passed == true)
+applies_to(Passed, Use)
+"#;
+    let model = model_from(src);
+    let domain = build_with(&model, Some(&CheckRun::DEFAULT), true, &|_| None).expect("builds");
+    let traces = conformance::traces(
+        &model,
+        &domain,
+        &Bounds::STATES,
+        conformance::DEFAULT_STATES,
+        &[],
+    )
+    .unwrap();
+    let mut bonuses = std::collections::BTreeSet::new();
+    let rows = traces.text.lines().filter(|l| l.starts_with("R Attempt "));
+    for row in rows {
+        let words: Vec<&str> = row.split(' ').collect();
+        let [_, _, _, score, bonus, passed, total, _] = words[..] else {
+            panic!("{row}")
+        };
+        let number = |text: &str| text.parse::<i64>().expect(row);
+        assert_eq!(passed, (number(score) >= 3).to_string(), "{row}");
+        assert_eq!(number(total), number(score) + number(bonus), "{row}");
+        bonuses.insert(bonus);
+    }
+    assert!(bonuses.len() > 1, "{}", traces.text);
+}
+
 const PARENT_SRC: &str = r#"
 entity Account "Account" {
   id: Int @pk
