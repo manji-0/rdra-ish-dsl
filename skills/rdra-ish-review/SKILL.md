@@ -27,10 +27,16 @@ license: MIT
 6. Write the findings in the shape of `references/output-format.md`. Mark each finding
    with the command and diagnostic that printed it, or `(review)` when you concluded it
    yourself.
+7. Have a second agent try to refute the `(review)` findings, as `references/refute.md` says,
+   when the user asks for it, or when a wrong rule in the reviewed part would cost money,
+   open access, or expose or lose personal data. It costs about a second review, so skip it
+   for any other model, and do not offer it for a review without `(review)` findings.
 
 ## References
 
 - `references/checklist.md`: what to look for in each area, with links to the analysis
   references that explain each diagnostic.
 - `references/output-format.md`: the template, severities, and evidence rules.
+- `references/refute.md`: which findings to have refuted, what the second agent gets and
+  runs, and how its verdicts change the report.
 - `../rdra-ish-write/references/syntax.md`: predicate signatures.
