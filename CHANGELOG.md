@@ -31,6 +31,9 @@
 
 ### Added
 
+- The `rdra-ish-review` skill can have a second agent try to refute the findings that no command
+  printed, by running a copy of the model. It does so when the user asks, or when a wrong rule would
+  cost money, open access, or expose or lose personal data.
 - `value_tests = true` in `[code.<lang>]` writes a test beside each values function of `skeletons`, once: the rows and
   the calls of a trace, up to what the call must store, which you write. `check --code=run` calls no values
   function, so one that computes a wrong total passes it
