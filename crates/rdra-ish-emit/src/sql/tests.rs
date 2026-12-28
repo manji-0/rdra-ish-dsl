@@ -270,6 +270,8 @@ fn value_conditions_are_checks() {
                 "CONSTRAINT \"Length_P_code\" CHECK (length(\"code\") >= 2 AND length(\"code\") <= 4)",
                 "CONSTRAINT \"Length_P_memo\" CHECK (length(\"memo\") >= 1)",
                 "CONSTRAINT \"Length_P_name\" CHECK (length(\"name\") <= 5)",
+                "CONSTRAINT \"P_debt_finite\" CHECK (\"debt\" BETWEEN -1e308 AND 1e308)",
+                "CONSTRAINT \"P_price_finite\" CHECK (\"price\" BETWEEN -1e308 AND 1e308)",
             ],
         ),
     ] {
@@ -1120,4 +1122,20 @@ fn an_expression_no_database_computes_is_refused() {
     }
     assert_eq!(refused(enums, Dialect::Sqlite), None);
     assert_eq!(refused(&chain, Dialect::Sqlite), None);
+}
+
+/// SQLite holds a number past its floats as `Inf`, so its tables refuse one; PostgreSQL's
+/// `NUMERIC` holds or refuses it by itself.
+#[test]
+fn sqlite_refuses_an_amount_past_its_floats() {
+    let src = "entity P \"P\" { id: Int @pk\n cost: Money @null\n rate: Decimal\n n: Int }";
+    let out = sql(src, Dialect::Sqlite);
+    for column in ["cost", "rate"] {
+        let line = format!(
+            "CONSTRAINT \"P_{column}_finite\" CHECK (\"{column}\" BETWEEN -1e308 AND 1e308)"
+        );
+        assert!(out.contains(&line), "missing {line}\n{out}");
+    }
+    assert_eq!(out.matches("CHECK (").count(), 2, "{out}");
+    assert!(!sql(src, Dialect::Postgres).contains("CHECK ("));
 }

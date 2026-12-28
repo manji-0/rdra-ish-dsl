@@ -1,0 +1,19 @@
+// Children whose names sort before their parent's, and an amount SQLite cannot hold.
+entity Order "Order" {
+    id: Int @pk @generated(identity)
+    total: Money
+}
+entity Item "Item" {
+    id: Int @pk @generated(identity)
+    order_id: Int
+}
+relate(Item, Order, N:1).key(order_id)
+
+usecase Place "Place an order with its item"
+creates(Place, Order)
+creates(Place, Item)
+chooses(Place, Order.total)
+
+usecase Drop "Drop an order and its item"
+deletes(Drop, Order)
+deletes(Drop, Item)
