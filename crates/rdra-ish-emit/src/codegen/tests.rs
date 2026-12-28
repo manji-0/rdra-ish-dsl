@@ -617,6 +617,43 @@ creates(Calculate, Calc)
     }
 }
 
+/// A key has a type of its own, and a sum of a sum would be read before it is made: a step that
+/// adds either gets no function, with the reason, in place of code that does not compile.
+#[test]
+fn a_sum_with_a_key_or_a_sum_of_the_step_gets_no_function() {
+    let src = |sets: &str| {
+        format!(
+            r#"
+entity Bill "B" {{
+  id: Int @pk
+  net: Int @default(1)
+  tax: Int @default(1)
+  total: Int
+  grand: Int
+}}
+usecase Issue "I"
+creates(Issue, Bill)
+{sets}
+"#
+        )
+    };
+    for (sets, why) in [
+        (
+            "sets(Issue, Bill.id == Bill.net + Bill.tax)",
+            "a sum in a column that is a key",
+        ),
+        (
+            "sets(Issue, Bill.total == Bill.net + Bill.tax)\nsets(Issue, Bill.grand == Bill.total + Bill.tax)",
+            "a sum of a column the function does not hold as a number: a key, or a sum of the same step",
+        ),
+    ] {
+        for lang in [Lang::TypeScript, Lang::Rust, Lang::Go] {
+            let code = generated_from(&src(sets), "key.rdra", lang);
+            assert!(code.contains(&format!("// - Issue: {why}")), "{lang:?} {sets}\n{code}");
+        }
+    }
+}
+
 #[test]
 fn go_derived_names_step_aside_for_model_types() {
     let src = r#"

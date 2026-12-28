@@ -2057,7 +2057,7 @@ impl<'a> Cx<'a> {
         params: &[u8],
         state: &StateSlice,
     ) -> bool {
-        use rdra_ish_core::lifecycle::{At, CmpOp, GuardWhy, Pred, Term};
+        use rdra_ish_core::lifecycle::{At, CmpOp, Effect, GuardWhy, Pred, Rhs, Term};
         let ts = self.ts;
         let (lowered, raised) = self.past_checked();
         if raised.is_empty() && lowered.is_empty() {
@@ -2080,7 +2080,28 @@ impl<'a> Cx<'a> {
                             let slot = usize::from(params[usize::from(*p)]);
                             ts.var(*var).domain.number(state.get(ts, *var, slot))
                         }
-                        // A value the call gives: some value of it, 0, passes.
+                        // What the step leaves a row it creates: the number it gives, else the
+                        // default. A value the call gives is none: some value of it, 0, passes.
+                        Term::Slot {
+                            var,
+                            at: At::Next(p),
+                        } => {
+                            let given = action.effects.iter().find(|eff| match eff {
+                                Effect::Assign { var: v, param, .. }
+                                | Effect::Transition { var: v, param, .. }
+                                | Effect::Choose { var: v, param, .. } => (v, param) == (var, p),
+                                _ => false,
+                            });
+                            let value = match given {
+                                None => ts.var(*var).base,
+                                Some(Effect::Assign {
+                                    rhs: Rhs::Lit(value),
+                                    ..
+                                }) => *value,
+                                Some(_) => return None,
+                            };
+                            ts.var(*var).domain.number(value)
+                        }
                         _ => None,
                     };
                     let Term::Slot { var, .. } = sum.after else {

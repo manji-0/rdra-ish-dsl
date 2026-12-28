@@ -907,6 +907,40 @@ fn a_pinned_column_does_not_multiply_a_step() {
     assert_eq!(fills, 200, "net + 1 is at most the room of 200");
 }
 
+/// What keeps a step from running is found without the product of its columns: at 255 the step
+/// below has 256^4 combinations, and its one sum never fits.
+#[test]
+fn a_step_that_never_runs_does_not_list_its_combinations() {
+    let src = r#"
+entity Big "Big" {
+  id: Int @pk
+  a: Int
+  b: Int
+  c: Int
+  high: Int @default(200)
+  total: Int
+}
+usecase Fill "Fill"
+creates(Fill, Big)
+chooses(Fill, Big.a)
+chooses(Fill, Big.b)
+chooses(Fill, Big.c)
+sets(Fill, Big.total == Big.high + Big.high)
+"#;
+    let ts = TransitionSystem::build(
+        &model_from(src),
+        Bounds::uniform(NonZeroU8::MIN, 255),
+        &Scope::ALL,
+    )
+    .ts;
+    let s = ts.initial_states().remove(0);
+    let super::Scan::NeverHeld(never) = ts.scan_guards(crate::lifecycle::ActId(0), [s], None)
+    else {
+        panic!("a sum of 400 never fits");
+    };
+    assert_eq!(never.len(), 1);
+}
+
 /// The build at 255, which the proof makes, does not list the 256^3 successors of a step whose
 /// caller picks three columns. The same system at the run's bounds is held to the reference.
 #[test]

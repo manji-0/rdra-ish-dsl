@@ -13,6 +13,15 @@ entity Swing "Swing" {
   up: Int @default(1)
   down: Int @default(2)
   net: Int @default(0) @range(-5..5)
+  mix: Int @default(0)
+}
+
+// The sum of two numbers past what the column takes: Fill never runs.
+entity Tank "Tank" {
+  id: Int @pk
+  first: Int @default(2)
+  second: Int @default(3)
+  level: Int @range(0..4)
 }
 
 entity Bill "Bill" {
@@ -34,6 +43,8 @@ usecase Refresh "Refresh what is free"
 usecase Close "Close the bill"
 usecase StartSwing "Start"
 usecase Measure "Measure"
+usecase Mix "Mix"
+usecase Fill "Fill"
 
 creates(OpenAccount, Account)
 creates(IssueBill, Bill)
@@ -50,6 +61,10 @@ sets(Close, Account.balance == Account.held + Bill.total)
 creates(StartSwing, Swing)
 chooses(Measure, Swing.up)
 sets(Measure, Swing.net == Swing.down - Swing.up)
+updates(Mix, Swing)
+sets(Mix, Swing.mix == Swing.up + Swing.net)
+creates(Fill, Tank)
+sets(Fill, Tank.level == Tank.first + Tank.second)
 
 forbidden(Bill, Bill.total < Bill.net)
 forbidden(Bill, Bill.charge < Bill.net)

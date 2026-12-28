@@ -1033,7 +1033,7 @@ the sections it cites, and carries the tag of the statements it rests on.
    ([print-time checks](#terms)) [runtime], so what remains of those two is a wrong
    `Reduction` and a renaming that the printer and the decoder share. A value the build wrapped past a
    byte, or a cone whose over-approximation reports a state the event order forbids as the
-   model's ([cones.md](./cones.md#safety-cones)), would be a fault of this kind. The 113 corpus cases with 275 `expect` lines, all hand-written, see these on the traps they name.
+   model's ([cones.md](./cones.md#safety-cones)), would be a fault of this kind. The 113 corpus cases with 283 `expect` lines, all hand-written, see these on the traps they name.
 
    For the builder, the reference interpreter (`crates/rdra-ish-core/src/semref/`) is a second check
    [test, runtime]. It reads a subset of the language from the `SemanticModel` without

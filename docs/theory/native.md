@@ -86,7 +86,10 @@ every effect that writes a var the guard reads are made (`Plan::post_after`): a 
 other choice, so it answers there what it answers of the whole successor, and a refused value
 drops only successors the guard refuses. The twin reads every guard on the whole successor. A guard
 that pins a column to a sum is read as the sum (`Compiled::guard`), which
-`tests::a_compiled_sum_says_what_its_cases_do` holds to `eval` of its cases. The BFS takes an action's moves from a state from its step cache
+`tests::a_compiled_sum_says_what_its_cases_do` holds to `eval` of its cases. What explains a step that never runs
+reads each post-guard on its own (`some_successor`, `explore/scan.rs`), with one value of every choice the
+guard does not read, which gives the guard no other answer; the twin `Twin::ReadChoices` reads it on
+every successor. The BFS takes an action's moves from a state from its step cache
 (`explore/step_cache.rs`) when the cache holds them for the bytes of the cells the
 action reads (`step_reads`, `Plan::reads`), compared in full: the moves of an action are a
 function of those bytes, since every guard reads only the vars `pred_reads` returns (the

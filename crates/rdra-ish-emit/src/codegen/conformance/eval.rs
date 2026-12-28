@@ -298,8 +298,8 @@ impl<'a> Rows<'a> {
             } => {
                 let (own, by) = (self.side(base)?, self.side(amount)?);
                 match ceiling {
-                    Some(c) => own + by <= c.top,
-                    None => by <= own,
+                    Some(c) => (0..=c.top).contains(&(own + by)),
+                    None => (0..=own).contains(&by),
                 }
             }
             Expr::Ceiling {

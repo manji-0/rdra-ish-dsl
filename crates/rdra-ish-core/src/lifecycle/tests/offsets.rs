@@ -410,3 +410,23 @@ fn a_sum_of_two_columns_wants_ints_and_a_number_goes_to_its_own_column() {
         );
     }
 }
+
+/// The column written has no value on a created row, on whichever side it stands; on a row the
+/// step updates it is what the row held.
+#[test]
+fn a_created_row_adds_nothing_to_its_own_column() {
+    let line = "sets(Charge, Receipt.due == Bill.net - Bill.tax)";
+    for own in ["Bill.net - Receipt.due", "Receipt.due + Bill.net"] {
+        let src = BILLS.replace(line, &format!("sets(Charge, Receipt.due == {own})"));
+        assert!(
+            (build_diags(&src).iter()).any(|d| matches!(d,
+                StateDiag::OffsetOnCreatedRow { column, .. } if column == "Receipt.due")),
+            "{own}"
+        );
+    }
+    let src = BILLS.replace(
+        "Bill.total == Bill.net + Bill.tax",
+        "Bill.net == Bill.tax - Bill.net",
+    );
+    assert!(build_diags(&src).is_empty());
+}

@@ -1583,6 +1583,7 @@ impl Frame<'_> {
                 let found = if params[*param].role == ParamRole::New {
                     (written.iter())
                         .find(|(p, f, _)| p == param && f.wire == *column)
+                        .filter(|(_, f, _)| f.ty == FieldType::Scalar(Scalar::Int))
                         .map(|(_, _, a)| a.clone())
                 } else {
                     self.row_of.get(param).and_then(|r| {
@@ -1595,26 +1596,29 @@ impl Frame<'_> {
                 };
                 match found {
                     Some(Assigned::Input { input, .. }) => Ok(Amount::Input(input)),
-                    Some(Assigned::From { row, field, .. }) if !field.nullable => {
+                    Some(Assigned::From { row, field, .. })
+                        if !field.nullable && field.ty == FieldType::Scalar(Scalar::Int) =>
+                    {
                         Ok(Amount::Field { row, field })
                     }
                     Some(Assigned::Lit {
                         lit: Lit::Int(n), ..
                     }) => Ok(Amount::Number(n)),
-                    _ => Err(unsupported("a sum of a column the function does not hold")),
+                    _ => Err(unsupported("a sum of a column the function does not hold as a number: a key, or a sum of the same step")),
                 }
             };
             let (base, amount, minus) = (resolved(base)?, resolved(amount)?, *minus);
             let signed = |n: i64| if minus { -n } else { n };
             *assigned = match (base, amount) {
-                (Amount::Number(a), Amount::Number(b)) => {
-                    let sum = a + signed(b);
-                    let top = i64::from(self.cx.ts.bounds.int_max);
-                    if !(0..=top).contains(&sum) {
-                        return Err(unsupported("a sum of two numbers outside the Int range"));
-                    }
+                // Past the checked range, or on a column with a limit of its own, it stays a sum,
+                // which `sum_conditions` or `limit_conditions` holds to what the column takes.
+                (Amount::Number(a), Amount::Number(b))
+                    if target.limit.is_none()
+                        && (0..=i64::from(self.cx.ts.bounds.int_max))
+                            .contains(&(a + signed(b))) =>
+                {
                     Assigned::Lit {
-                        lit: Lit::Int(sum),
+                        lit: Lit::Int(a + signed(b)),
                         wrap: target.nullable,
                     }
                 }
@@ -1779,6 +1783,9 @@ impl Frame<'_> {
                 minus,
             }) => {
                 let base = match base {
+                    Some(_) if target.ty != FieldType::Scalar(Scalar::Int) => {
+                        return Err(unsupported("a sum in a column that is a key"));
+                    }
                     Some(base) => base.as_ref().clone(),
                     None => {
                         let (row, field) = self.added_to(p, target)?;

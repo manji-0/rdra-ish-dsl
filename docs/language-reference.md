@@ -2056,6 +2056,9 @@ sets(OpenPeriod, Period.opening == Account.balance - Account.held)
   of them: with `chooses(Correct, Invoice.net)`, `sets(Correct, Invoice.total == Invoice.net +
   Invoice.tax)` adds the old `net`. For a value that always follows its columns, write
   `@derived(net + tax)` on the column instead.
+- The generated code reads no sum of a sum: `total == net + tax` beside `grand == total + fee` on one row the
+  use case creates is checked, and gets no function (a comment in the output says so). Write `grand` as
+  `@derived(total + fee)`, which no rule can read, or in a second use case that updates the row.
 - A number goes to the column itself only. `sets(Add, Line.no == Order.last_no + 1)` is
   `SetsOffsetUnsupported`: in a step that adds two rows, both would get one number. Keep the next
   number on the parent, copy it to the child, and add 1 to it in the same step.
@@ -2083,7 +2086,7 @@ sets(OpenPeriod, Period.opening == Account.balance - Account.held)
 | Diagnostic | When |
 |---|---|
 | `SetsOffsetUnsupported` | A number is added to another column than the one written, the operator is not `==`, the amount is a column and one of the columns is not an `Int` without `@null` or is `@derived`, the column is not an `Int`, `Money` or `Decimal`, it is `@null` or `@derived`, or the line has `.when` (guard the use case with `applies_to` instead). |
-| `OffsetOnCreatedRow` (error) | The use case creates the row and the line adds to the column itself: it has no value before the step. Give the created row a value with `@default` or a literal `sets`. |
+| `OffsetOnCreatedRow` (error) | The use case creates the row and the column itself is on the right, as either of the two: it has no value before the step. Give the created row a value with `@default` or a literal `sets`. |
 | `ConflictingEffects` | An addition beside a literal, a copy or another addition of the same column. |
 | A parse error | `+` or `-` anywhere but the second argument of `sets`. |
 

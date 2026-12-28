@@ -300,7 +300,16 @@ impl<'m> Builder<'m> {
                 continue;
             };
             let site = Site::new(ModelRef::ColumnEffect(idx), &ce.site);
-            let on_own = matches!(ce.value, SetValue::AddColumn { base: None, .. });
+            // The column itself, on either side: a created row holds nothing there before the step.
+            let on_own = match &ce.value {
+                SetValue::AddColumn { base, amount, .. } => {
+                    let own = |c: &QualifiedModelColumnRef| {
+                        c.entity == ce.entity && c.column == ce.column
+                    };
+                    base.as_ref().is_none_or(own) || own(amount)
+                }
+                _ => false,
+            };
             if on_own && a.params[usize::from(p)].role == ParamRole::New {
                 let diag = StateDiag::OffsetOnCreatedRow {
                     usecase: model.use_cases[uc].id.clone(),

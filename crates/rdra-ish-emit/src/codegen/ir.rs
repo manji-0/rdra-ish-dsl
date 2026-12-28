@@ -1324,20 +1324,20 @@ pub fn amount_fits(
     ceiling: &Option<Ceiling>,
     lang: super::Lang,
 ) -> String {
-    // Rust's tests hold the sign of every amount but a number's.
+    // Rust's tests hold the sign of what is taken away but of no number's.
     let number = amount.parse::<i64>().is_ok_and(|n| n >= 0);
-    let mut least = match lang {
-        super::Lang::Rust if !number => format!("{amount} >= 0 && "),
-        super::Lang::TypeScript | super::Lang::Go if signed => format!("{amount} >= 0 && "),
+    let least = match (ceiling, lang) {
+        (None, super::Lang::Rust) if !number => format!("{amount} >= 0 && "),
+        (None, super::Lang::TypeScript | super::Lang::Go) if signed => {
+            format!("{amount} >= 0 && ")
+        }
+        // With both 0 or more, so is the sum.
+        (Some(_), super::Lang::TypeScript) if signed || own_signed => {
+            format!("{own} + {amount} >= 0 && ")
+        }
+        (Some(_), super::Lang::Go) if signed || own_signed => format!("{own}+{amount} >= 0 && "),
         _ => String::new(),
     };
-    // With an amount of 0 or more only a base below 0 can leave the sum there.
-    if own_signed && ceiling.is_some() && lang != super::Lang::Rust {
-        least.push_str(&match lang {
-            super::Lang::Go => format!("{own}+{amount} >= 0 && "),
-            _ => format!("{own} + {amount} >= 0 && "),
-        });
-    }
     match (ceiling, lang) {
         (None, super::Lang::Rust) => {
             format!("{least}i64::checked_sub({own}, {amount}).is_some_and(|n| n >= 0)")

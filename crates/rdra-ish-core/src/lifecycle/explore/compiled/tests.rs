@@ -206,6 +206,13 @@ fn a_compiled_sum_says_what_its_cases_do() {
                 let Some(sum) = guard.sum() else { continue };
                 let compiled = Compiled::guard(&ts, guard);
                 assert!(matches!(compiled.0, Body::Node(Node::Sum { .. })));
+                assert_eq!(
+                    sum.cases(&ts.bounds),
+                    sum.pred(&ts.bounds)
+                        .nodes()
+                        .filter(|p| matches!(p, Pred::And(_)))
+                        .count()
+                );
                 let vars = [&sum.before, &sum.amount, &sum.after].map(|t| match t {
                     Term::Slot { var, at } => (*var, matches!(at, At::Next(_))),
                     _ => unreachable!("a sum reads slots"),

@@ -295,7 +295,18 @@ impl TransitionSystem {
     }
 
     pub(super) fn successors(&self, act: ActId, params: &[u8], s: &StateSlice) -> Vec<State> {
-        let (action, plan) = (&self.actions[act.index()], &self.plans()[act.index()]);
+        self.successors_by(&self.actions[act.index()], act, params, s)
+    }
+
+    /// `successors` by the effects of `action`: `act`'s own, or some of its choices.
+    pub(super) fn successors_by(
+        &self,
+        action: &Action,
+        act: ActId,
+        params: &[u8],
+        s: &StateSlice,
+    ) -> Vec<State> {
+        let plan = &self.plans()[act.index()];
         let mut out = Vec::new();
         let mut scratch = s.to_owned();
         let every = |_: usize, _: &StateSlice| true;

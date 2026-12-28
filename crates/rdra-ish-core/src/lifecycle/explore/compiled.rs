@@ -516,8 +516,11 @@ pub(super) fn eval_guard(
         next: Some(next),
         ..Env::new(params)
     };
-    let (Some(sum), Pred::Or(cases)) = (guard.sum(), &guard.pred) else {
-        return ts.eval(&guard.pred, state, &mut env);
+    // `TransitionSystem::with_more_ints` widens the range of one action's guards alone: the cases
+    // of another's sum are those of the narrower range.
+    let (sum, cases) = match (guard.sum(), &guard.pred) {
+        (Some(sum), Pred::Or(cases)) if cases.len() == sum.cases(&ts.bounds) => (sum, cases),
+        _ => return ts.eval(&guard.pred, state, &mut env),
     };
     let read = |t: &Term| match t {
         Term::Slot {

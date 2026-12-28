@@ -709,6 +709,13 @@ impl Sum {
         Pred::Or(cases)
     }
 
+    /// How many cases `pred` lists.
+    #[cfg(any(test, feature = "shadow"))]
+    pub(crate) fn cases(&self, bounds: &Bounds) -> usize {
+        let numbers = usize::from(bounds.int_max) + 1;
+        numbers * (numbers + 1) / 2
+    }
+
     /// Where `pred` lists the case of `before` and `amount`; `None` where the range does not hold
     /// their sum.
     #[cfg(any(test, feature = "shadow"))]

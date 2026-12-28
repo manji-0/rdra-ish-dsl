@@ -221,11 +221,9 @@ impl Plan {
     }
 }
 
-/// The number of effects of `action` past which none writes a var that `pred` reads in the
-/// successor. An effect that deletes a row writes every column of it, and is applied before any
-/// choice is made (`each_successor`), so only effects that can be a choice are counted.
-fn read_after(action: &Action, pred: &Pred) -> usize {
-    let read: Vec<VarId> = (pred.terms())
+/// The vars `pred` reads in the successor.
+pub(super) fn read_after_step(pred: &Pred) -> Vec<VarId> {
+    (pred.terms())
         .filter_map(|t| match t {
             Term::Slot {
                 var,
@@ -233,7 +231,14 @@ fn read_after(action: &Action, pred: &Pred) -> usize {
             } => Some(*var),
             _ => None,
         })
-        .collect();
+        .collect()
+}
+
+/// The number of effects of `action` past which none writes a var that `pred` reads in the
+/// successor. An effect that deletes a row writes every column of it, and is applied before any
+/// choice is made (`each_successor`), so only effects that can be a choice are counted.
+fn read_after(action: &Action, pred: &Pred) -> usize {
+    let read = read_after_step(pred);
     let written = |eff: &Effect| match eff {
         Effect::Transition { var, .. } | Effect::Choose { var, .. } => read.contains(var),
         _ => false,
